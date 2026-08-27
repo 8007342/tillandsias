@@ -115,3 +115,24 @@ packets:
           no host uses a nix cache, 801-kqme is enclave-only by spec, and no
           nix cache can hold cargo's incremental artifacts until the build
           routes through crane.
+      - type: progress
+        ts: "2026-08-26T16:45:00Z"
+        agent_id: linux-lenovinha-claude-20260826
+        host: lenovinha
+        summary: |
+          Container build lane landed end-to-end toward this attractor. On
+          linux-immutable (no host nix, no passwordless sudo) the Rust build
+          now routes through a tillandsias-nix-builder container via
+          NIX_BUILD_LANE=container: scripts/nix-build-container.sh parses
+          flake.lock with jq, pre-fetches all 6 inputs with system curl
+          (working around nix's bundled libcurl/OpenSSL GitHub TLS failure),
+          and builds with --override-input (incl. nested
+          flake-utils/systems, rust-overlay/nixpkgs_2). .#tillandsias-x86_64-musl
+          built fully in-container; cargo-package-deps, router-sidecar and
+          tillandsias (tray) all compiled, installed, stripped. build.sh
+          --check clean. Committed linux-next@3d56d69b6. methodology.yaml
+          nix_store_policy.nix_build_lane_container documents the lane as
+          RECOMMENDED (becoming REQUIRED after two-host parity measurement).
+          This is the "throwaway toolbox can build without a cold compile"
+          half; the cache/push instrumentation halves (790-6n2k, 801-kqme host
+          consumers) remain open per the attractor's own scope.

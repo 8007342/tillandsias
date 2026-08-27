@@ -513,6 +513,57 @@ on_demand_experts:
         edge. Note the one real hazard this does NOT remove: a collection
         running concurrently with a build can evict a freshly written path that
         nothing has rooted yet, which is another reason `gc` pins first.
+      nix_build_lane_container:
+        authority: "The Tlatoāni, 2026-08-26 (operator directive: converge on a throwaway-toolbox nix build) — implemented by order 917-zkge / linux-next@3d56d69b6"
+        status: RECOMMENDED
+        becoming: "REQUIRED after the container lane is measured faster (or at parity) end-to-end on at least two hosts of different tiers, per the 917-zkge negative control."
+        rule: >
+          For nix builds on hosts where nix is NOT installed on the base OS
+          (Silverblue/immutable, no passwordless sudo), set
+          NIX_BUILD_LANE=container. build.sh detects `nix build` invocations
+          and re-execs into the tillandsias-nix-builder container, which carries
+          its own baked-in nix (2.35.2) and persistent store at /host-store.
+          The container lane is the supported path to a nix build on a
+          nix-less host; it is RECOMMENDED now and becomes REQUIRED once
+          validated against the cargo path on two+ hosts.
+        why_a_container: >
+          The host has no nix and cannot get one unattended (no passwordless
+          root). The toolbox rung (795-h8er) needs a host nix binary to run
+          against a user store, which this host lacks, so it can only return
+          blocked:no-nix-and-no-toolbox. A dedicated builder image with nix
+          baked in removes that precondition: the build runs where nix already
+          lives.
+        ssl_root_cause: >
+          nix's bundled libcurl 8.20.0 + OpenSSL 3.6.2 cannot verify GitHub
+          TLS certs on this host (hostname mismatch from a glibc DNS-resolution
+          difference), so `nix build` with flake inputs fetched over HTTPS
+          fails. System curl verifies the same certs fine. The container lane
+          works around this by PRE-FETCHING every flake input with system curl
+          (which works) and handing nix local paths via --override-input, so
+          nix never makes its own TLS call to GitHub.
+        override_input_protocol: >
+          scripts/nix-build-container.sh parses flake.lock with jq, resolves the
+          parent chain of every node, and emits one --override-input <path>
+          <localdir> flag per input. Transitive inputs use the nested form
+          --override-input <parent>/<child> <localdir> (e.g.
+          --override-input flake-utils/systems,
+          --override-input rust-overlay/nixpkgs_2). The local dirs are
+          populated by system curl from the locked revision's tarball URL. nix
+          build then realizes the graph entirely from local inputs.
+        guard: >
+          build.sh sources scripts/with-nix-builder.sh, which intercepts
+          `nix build` (and `nix <args> build`) commands and routes them through
+          scripts/nix-build-container.sh. Proxy env injected by the enclave
+          containers.conf is neutralized for the build (http_proxy= https_proxy=
+          HTTP_PROXY= HTTPS_PROXY= no_proxy=* NO_PROXY=*) because the build
+          fetches only from local paths and the enclave proxy otherwise breaks
+          microdnf in the image build and any residual network call.
+        evidence: >
+          End-to-end on linux-immutable (lenovinha) 2026-08-26:
+          .#tillandsias-x86_64-musl built in the container with all 6 flake
+          inputs pre-fetched and --override-input applied; all Rust crates
+          compiled, binaries installed and stripped; build.sh --check clean;
+          committed linux-next@3d56d69b6.
 
   development_environment_lifecycle:
     authority: "The Tlatoāni, 2026-08-13 (fleet-restart directive)"
