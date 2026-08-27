@@ -23941,6 +23941,13 @@ plan_index:
         - Nix/release lanes are untouched (exact provenance preserved)
         - SOURCE_DATE_EPOCH behavior for reproducible release builds is unchanged
 
+      events:
+        - type: progress
+          ts: "2026-08-26T19:36:34Z"
+          agent_id: "linux-lenovinha-opencode-20260826t193634z"
+          host: lenovinha
+          summary: |
+            765-evbt PARTIAL IMPLEMENTATION: (1) macOS tray build.rs: added TILLANDSIAS_GIT_SHA_OVERRIDE env var support with rerun-if-env-changed; when set, uses override SHA, constant non-artifact build time, and suppresses .git rerun directives. (2) Windows tray build.rs: made .git rerun directives conditional on BUILD_COMMIT_SHA_OVERRIDE not being set; moved env-changed directive before the conditional block. (3) build.sh: exports both overrides as non-artifact in --check path after memo check before clippy; added guard in --install and --release refusing with exit 1 if either override is set. Clippy passes on both crates, cargo test 254/254 green. Remaining exit criteria: (a) two consecutive commits produce zero tray-crate recompiles in check lanes, (b) e2e embedded-SHA freshness gate still fails loud on override-built binary, (c) Nix/release lanes untouched.
     - packet_id: thin-lto-dev-install-lane
       order: 765-rm6a
       status: ready
