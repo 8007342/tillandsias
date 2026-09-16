@@ -1,0 +1,43 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-tray-login-vault-poll-to-event
+    event:
+      type: investigated
+      ts: "2026-09-16T08:25:54Z"
+      agent_id: linux-lenovinha-claude-20260916t075100z
+      host: lenovinha
+      summary: |-
+        AUDIT HALF, and the row's conversion NEEDS AN EVENT SOURCE THAT DOES NOT EXIST YET — same shape the cron already recorded for the sibling 679-vdi6. Located by function name, not by line: 156's next_action warns the children's citations have drifted, and they have again. The site this packet cites as tray/mod.rs L3676-3688 is now inside the DBusMenu id=20 arm's spawned task; the sleep is at 4312 and the loop head at ~4300. Find it by 'for i in 0..120' around is_github_key_present, not by line.
+
+        WHAT ONE ITERATION ACTUALLY COSTS, read out of the callee rather than from the call site's description:
+
+            vault_stability_lease(false)        a resource lock
+            vault_data_volume_exists()          a filesystem stat            (cheap)
+            container_running(VAULT_CONTAINER)  podman inspect               SPAWN
+            read_and_handover_root_token(false) root-token acquisition
+            vault_exec_command(kv get -field=token)  podman exec             SPAWN
+
+        So roughly two process spawns per second, ~240 per GitHub Login click, and all 120 iterations run when a login is never completed — a cancelled login costs the same as a slow one.
+
+        THE CALL SITE SAID 'Fast presence-only check (no container launch, no value read)'. One clause of three survives: it does not LAUNCH the container. It DOES exec 'vault kv get -field=token' in the container; stdout is nulled so the host process never receives the secret, which makes the word 'presence' honest about the RESULT and wrong about the COST.
+
+        AND read_and_handover_root_token IS NOT READ-ONLY IN EVERY BRANCH, which is the part worth carrying forward. When a fresh-init handover file is present it persists credentials to the keychain, re-pairs the podman unseal secret (create_unseal_secret) and writes the VM credential fallbacks (write_vm_credential_fallbacks, 694-mhz8). A login clicked inside that post-init window runs that branch once per second for up to two minutes. Not observed failing — recorded because a read_-named function with a writing branch, invoked from a timer, is a hazard nobody has costed.
+
+        WHY THE POLL WAS NOT CONVERTED THIS CYCLE. The token is written by 'tillandsias --github-login' running in a TERMINAL THIS PROCESS SPAWNED but does not own: launch_in_terminal hands off to a terminal emulator, and the common ones (gnome-terminal and anything with a client/server split) fork and return immediately, so the child's exit is not the login's completion. Waiting on it would be an instrument that succeeds while the subject is untouched — the shape this fleet keeps finding. Vault itself pushes nothing.
+
+        TWO CANDIDATE DESIGNS, in preference order, neither started:
+
+          1. THE CONTROL SOCKET ALREADY EXISTS (spec:tray-host-control-socket, control_dispatch.rs). 'tillandsias --github-login' is OUR binary and knows the moment it has written the token, so it can send the tray a message instead of the tray guessing. This is the real conversion. It still needs a bounded deadline — a login may never finish — so the loop becomes a wait-with-timeout and the poll disappears only in the common case.
+          2. LOOP-SCOPED CREDENTIALS. If the poll survives in any form, acquire the root token ONCE for the wait rather than per iteration, which removes 119 of the 120 acquisitions and with them 119 chances to run the writing branch.
+
+        A TRAP FOR WHOEVER TAKES DESIGN 1 OR ANY 'make the check cheaper' VARIANT: do NOT swap the 'vault kv get -field=token' for a metadata probe to avoid reading the value. Vault KV metadata SURVIVES a delete, so a deleted secret would report present, the wait would end early and the tray would mark the user authenticated with no token. The expensive check is the correct one; its problem is how often it is called, not what it asks.
+
+        CHANGED THIS CYCLE: the call site's description and a doc comment on is_github_key_present now state the cost. Nothing behavioural. The polling criterion is NOT met and this packet is returned to ready.

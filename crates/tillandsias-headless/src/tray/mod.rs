@@ -4298,7 +4298,29 @@ impl DbusMenuIface {
                         // Vault log noise during the 2-minute wait window.
                         // The login flow's own output is already on stderr.
                         for i in 0..120 {
-                            // Fast presence-only check (no container launch, no value read).
+                            // ORDER 679-rp9m. This said "Fast presence-only
+                            // check (no container launch, no value read)".
+                            // Only the first clause survived a reading of the
+                            // callee: it does not LAUNCH the container. What it
+                            // does, EVERY iteration, is a `podman inspect` to
+                            // confirm Vault is running, a Vault stability lease,
+                            // a root-token acquisition, and a `podman exec` of
+                            // `vault kv get -field=token` whose stdout is nulled
+                            // — so the host never receives the value, but a
+                            // secret read is executed in the container. Two
+                            // process spawns per second, ~240 per login click.
+                            //
+                            // AND read_and_handover_root_token IS NOT READ-ONLY
+                            // in every branch: when a fresh-init handover file
+                            // is present it persists credentials to the keychain,
+                            // re-pairs the podman unseal secret and writes the VM
+                            // credential fallbacks. A login clicked inside that
+                            // post-init window runs that branch once per second.
+                            //
+                            // The description is corrected rather than the loop
+                            // because the conversion this order asks for needs an
+                            // event source that does not exist yet; see the
+                            // packet's next_action for the two candidate designs.
                             authed = crate::vault_bootstrap::is_github_key_present();
                             if authed {
                                 break;

@@ -995,6 +995,21 @@ fn vault_stability_lease(debug: bool) -> Result<crate::resource_lock::ResourceLo
 // Only caller today is the order-230 login probe inside the listen-vsock-gated
 // listener, so the default feature set sees this as dead.
 #[allow(dead_code)]
+/// Is the GitHub token in Vault?
+///
+/// NOT A CHEAP PROBE, and order 679-rp9m exists because a caller believed it
+/// was. One call costs a Vault stability lease, a `podman inspect`
+/// (`container_running`), a root-token acquisition, and a `podman exec` of
+/// `vault kv get` — two process spawns, plus whatever
+/// `read_and_handover_root_token` does, which in the fresh-init-handover
+/// branch includes WRITES: keychain persistence, podman unseal-secret
+/// re-pairing and the VM credential fallback files.
+///
+/// The value never reaches this process (stdout is nulled; only the exit
+/// status is consulted), so "presence" is honest about its RESULT. It is not
+/// honest about its COST. Anything calling this on a timer — the tray's
+/// github-login wait calls it 120 times at 1s — should read that sentence
+/// first.
 pub(crate) fn is_github_key_present() -> bool {
     // Order 235: skip the probe (presence unknown ≈ absent) rather than read
     // through a recreate window.
