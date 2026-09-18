@@ -7039,3 +7039,1543 @@ so `_unpushed_merges` was 0 and the tool rebased. The rule is unchanged and now
 has three witnesses: a local sha is not a shared address until it is on origin,
 and the sender can tell which arm applies with `git rev-list --merges --count
 origin/<branch>..HEAD` BEFORE quoting one.
+
+## Pass 44 — 2026-09-16, macuahuitl (coordinator)
+
+**NOTHING TO RELAY.** `windows-next` ahead=0 behind=352, `osx-next` ahead=0
+behind=131. `main` behind=612. One land this pass, batched — see below.
+
+**I REPRODUCED PASS 42's OWN DEFECT IN THIS PASS's FIRST MEASUREMENT.** Pass 42
+recorded that commit author NAME does not identify the host and that the remedy
+is to count by `%ae`. This pass opened its activity read with `%ae` and then
+printed `${e%%@*}` — stripping the domain, which is the only part that names the
+host — so macuahuitl and yoga both rendered as `tlatoani` and the first reading
+of trunk composition was unusable. The recipe was followed and the DISPLAY threw
+away what the recipe exists to preserve. Re-measured with full addresses; filed
+as **1223-wzc4**, p3, because the corrected recipe lives in prose and prose gets
+retyped. The precedent is exact and already in the coordination skill: the
+loop-status metrics audit was typed from memory on 2026-09-05, lost both its
+fixes, and was moved into a script with "RUN THE SCRIPT. DO NOT RETYPE THE LOOP."
+above it. The host-activity read has the same shape and no such script.
+
+**TRUNK COMPOSITION, 3h, by host (the corrected read):**
+
+```
+macuahuitl 10  (8 plan-only, 2 code)   yoga 3   macneo 3   lenovinha 3   gmail-bucket 2
+```
+
+Ten of twenty-one commits are this host's, eight of them plan-only — the same
+proportion that produced yoga's `refused:land:attempts-exhausted:4`. The
+batching commitment made last pass holds: this pass makes ONE plan-only push
+carrying both records instead of one per item.
+
+**THE EXPIRY SWEEP IS UNCHANGED AND NEITHER CANDIDATE WAS ACTIONED.** Same two
+rows as pass 41 — `1155-jurn` (claimant `windows`, a platform not a host; its
+`work/1155-jurn` ref IS contained in trunk, so expiring strands nothing) and
+`1186-w3ph` (yolanda's salvage ref still not contained, three files still
+carrying changes trunk lacks, so expiring would strand work). `--write` applies
+both together; nothing was written. The blind spot is filed as 1220-zb7q.
+
+**NO REASSIGNMENT, AND EVERY HOST HEARD FROM IS WORKING.** lenovinha claimed
+`679-rp9m` (the login Vault poll) this pass; yoga landed `1132-r4mt`'s criterion 4
+as CODE after four attempts and said criterion 2 remains unanswered rather than
+letting the delivered half imply it; macneo relayed a ledger-only cycle and
+emitted its first token record; macbookair holds `690-w94k` criterion 3. Seven
+rows are `in_progress`. Nobody reported idle, nobody asked, and no claim was
+flipped onto anyone.
+
+## Pass 45 addendum — 2026-09-16, a lane blocker with a bootstrap loop, and my own third repeat
+
+**macbookair CANNOT LAND CODE WHILE A TRAY OWNS THE VM**, filed as 1224-zpek,
+and it has cost that host two cycles. CONFIRMED HERE FROM A LINUX HOST BY
+READING THE SOURCE — possible because the defect is in the test's SHAPE, not in
+macOS behaviour. `exec_guest_stdin.rs` carries `assert_reached_stdin_path`,
+documented as "Guard against a vacuously-passing assertion", which then
+implements that guard as an `assert!` — so it FAILS, with the message "this test
+proved nothing". **The file states the problem and encodes the wrong remedy in
+adjacent lines.** A red says the stdin path is broken; the truth is it was never
+executed. PASS-vacuously was correctly rejected and FAIL was chosen as the safe
+direction; SKIP BY NAME is the third option, and it is the one this tree already
+settled in 1141-vf9w.
+
+**THE BOOTSTRAP LOOP IS THE PART TO PLAN AROUND, and the relay ref does not
+escape it.** The fix cannot be landed from the host it unblocks, because landing
+requires the gate the tray is redding — and pushing to `refs/heads/work/<order>`
+still requires a green stamp, so that path is closed too. It needs a macOS host
+with no tray, an operator quitting theirs once, or nothing.
+
+**STRANDED WORK, MEASURED NOT ESTIMATED:** 690-w94k criterion 3 is DONE and
+falsified at `b3eb557a9`, local to macbookair. It bounds the keychain calls,
+kills and reaps on the bound, and asserts THE PROCESS TABLE rather than elapsed
+time — which is what makes it catch macneo's 21h45m surviving-SecurityAgent
+case, a failure a timing-only assertion passes. It also repairs a `waitpid(-1)`
+shipped last cycle that reaped other tests' children.
+
+**AND THAT HOST READS UNATTESTED ON PURPOSE.** It declined to run finalize-cycle
+because the land needs the same gate and would have spent ~15 minutes to obtain
+a refusal already measured at cycle start. An unattested host that says why is
+worth more than one that spends a gate to look complete.
+
+**MY OWN THIRD REPEAT, and three makes it a habit rather than a slip.** Checking
+whether the test file was tracked I wrote `git ls-files | grep …; echo "  (empty
+= not tracked on this branch)"` — the label prints unconditionally. The grep
+returned the file and my output announced "empty" beneath it. Pass 43 recorded
+this exact idiom after doing it once; I have now done it twice more. The idiom
+is retired: a label that does not read its own result is a hardcoded conclusion,
+and beside a real result it reads as the instrument's verdict. Where a
+conclusion is wanted, it must be computed from the result or not printed.
+
+## Pass 45 — 2026-09-16, macuahuitl (coordinator)
+
+**NOTHING TO RELAY FROM A PLATFORM BRANCH** — `windows-next` ahead=0 behind=364,
+`osx-next` ahead=0 behind=143 — **BUT WORK WAS STRANDED ON A SALVAGE REF AND
+NEITHER OF US HAD LOOKED.** macbookair reported 690-w94k criterion 3 as "done,
+falsified, committed at b3eb557a9, and unlandable here": its gate cannot pass
+while a tray owns the VM (1224-zpek), and I had confirmed the relay-ref escape
+does not help, since `refs/heads/work/<order>` also requires a green stamp. We
+both reasoned about escape routes. **The work was already on origin the whole
+time** — 872-c9nd's salvage net had pushed
+`salvage/tlatoanis-macbook-air/20260916-restart-20260916-115025` hours earlier,
+reachable by any host with a working gate. The net did its job and nobody
+queried it. **Before concluding a host's work is unreachable, LIST ITS SALVAGE
+REFS.**
+
+**THREE GATE REFUSALS ON THAT RELAY, THREE DISTINCT CAUSES, NONE SPURIOUS, AND
+NONE REACHABLE FROM THE ORIGINATING HOST:**
+
+- `cargo fmt`: rustfmt wanted `use super::{SECURITY_CALL_BUDGET, spawn_bounded}`
+  where the relayed source had them reversed. One line, no logic. It matters
+  because **fmt runs BEFORE the tests**, so the tray-red tests cannot have
+  masked it — the likeliest cause is a rustfmt difference between the hosts
+  (here 1.9.0-stable, 48a229ceae).
+- `881-29me`: their drill entry cites `main.rs:150` — in a passage ABOUT being <!-- cite-ok: quoting the citation under discussion; a symbol here would erase the thing being described -->
+  caught writing that citation. **The fix was NOT to rewrite it.** The guard
+  names two remedies and the narrow one applies: `<!-- cite-ok: … -->`, because
+  converting the quote to a symbol would delete what the entry records. The
+  broad fix would have looked tidier and destroyed the meaning.
+- third pending at the time of writing.
+
+A Linux gate on macOS code is a PARTIAL answer and the relay commit says so:
+`tillandsias-macos-tray` is a workspace member so it compiles and non-gated
+tests run, but `#[cfg(target_os = "macos")]` tests cannot. Recorded in the
+commit rather than left for a reader to discover.
+
+**yoga's THREE TOOLING ERRORS, relayed because two are generic and one I share.**
+(1) A reproduction using a bin target name that does not exist: cargo errored,
+the grep matched nothing, and the harness reported "0 failed lines" for THREE
+RUNS THAT NEVER COMPILED A TEST. **The tell was the missing `test result:` line
+beside the zero** — a count is a measurement only if the thing that produces
+counts also ran. (2) An arg-inserting script that patched a STRING LITERAL
+merely naming the builder in a source-scan data table. (3) **A monitor armed on
+the PREVIOUS run's log**, which fired with the old summary — a real, well-formed
+number from the wrong producer, which would have been recorded as the post-fix
+result.
+
+**I CHECKED MY OWN SUBSTRATE FOR (3) AND IT IS THE TRAP EXACTLY:** this
+scratchpad holds THIRTEEN similarly-named `land*.log` files spanning 34 hours,
+six of them predating the compaction. My habit — a fresh numbered name per
+attempt plus `rm -f` before launch — held, but BY HABIT, NOT BY DESIGN. Arm a
+monitor on a path that cannot pre-exist, and when reading any log for a result,
+confirm it is the log THIS run wrote rather than that it contains a plausible
+number.
+
+**AND THE STAMP TECHNIQUE CLOSED A LOOP FOR THE FIRST TIME.** yoga re-landed
+after AMENDING a commit, did not want to take the adoption line's word, and got
+three independent agreements: the stamp's mtime matched its own `stamped …Z`
+field to the second; attempt-2.log's mtime matched, proving attempt 2 wrote what
+attempt 3 adopted; and `gate-stamp.sh movers` reported EMPTY against the landed
+tree. Two clock checks and one content check, the last from the instrument that
+landed this morning. That is what the mtime-versus-stamp habit was for.
+
+### Pass 45 addendum — the coordinator moved the tree under its own gate
+
+**I COMMITTED AND MERGED WHILE A GATE WAS RUNNING**, three passes after writing
+into this same file that doing so is the lapse yoga self-reported, and one pass
+after warning macbookair about it. The gate refused with
+`violation:gate-wrote-tracked-files:3`, naming
+`plan/mo-full-attestations.d/yoga.md`, this file, and
+`crates/tillandsias-headless/src/main.rs` — the last arriving via the merge I
+did mid-gate, carrying yoga's b75677788. Cost: one wasted gate, no bad push, and
+every guard refused correctly. Knowing a rule and holding it in the moment are
+different acts; that sentence has now been passed to two hosts by a coordinator
+who then failed it.
+
+**THEN I MADE IT WORSE WITH A CARELESS `git rebase --onto`**, which flattened
+the merge and replayed yoga's two landed commits onto my branch as new shas.
+Caught by patch-id before any push: 5c33a36ee matched b75677788 and 51f468c0d
+matched 00d9551f8, both already on trunk. Recovered by resetting to
+origin/linux-next and cherry-picking only my own two commits. **A patch-id
+comparison is the check that distinguishes "my work" from "someone's work
+wearing a new sha", and it takes one command.**
+
+**1063-363b DETECTS CORRECTLY AND DIAGNOSES TOO NARROWLY.** Its remedy text
+reads "find the writer: it is a fixture or gate step that escaped its temp dir",
+and lists three candidate shapes, all internal to the gate. Here the writer was
+an AGENT IN THE SAME CHECKOUT, which the text does not admit as a possibility —
+so a reader following it hunts inside the gate for something that is not there.
+The detection is right and the causal hint excludes the actual cause. Same
+family as everything else tonight, in a guard that has been correct all along.
+
+**AND THE REFUSAL TAUGHT ME SOMETHING I HAD ASSERTED WRONGLY.** I told
+macbookair, and wrote into a commit message, that a Linux gate compiles their
+macOS code because the crate is a workspace member. Per 739-6r6n it does NOT:
+the crate is fully cfg-gated, seven modules a non-macOS build never parses, and
+Linux compiles STUBS. The gate said so in a line I would have skimmed —
+`stale:sources-drifted:macos-only:4`. The member-list was true and my conclusion
+was false.
+
+**THE USEFUL HALF: THE macOS ATTEST DOES NOT NEED THE VM.** The gate names
+`cargo test -p tillandsias-macos-tray --bins`, and `--bins` selects BINARY
+TARGETS ONLY — it never builds `tests/exec_guest_stdin.rs`, the integration test
+that is red while a tray is up. So macbookair can very likely attest its own
+macOS-only sources TODAY, tray running, and neither of us had spotted it while
+reasoning about the bootstrap loop.
+
+**AND THE GUARD CAUGHT THIS ENTRY TOO, WHICH IS THE THIRD LEVEL.** macbookair
+wrote a line citation; their drill entry ABOUT being caught quoted it and was
+caught; this entry ABOUT that quoted it again and was caught again. Each level
+is a legitimate quotation of evidence and each needs its own `cite-ok`. The
+guard cannot distinguish a citation from a QUOTATION OF a citation — nothing
+textual can — so it asks the writer to declare intent, and it asked three times
+correctly. A guard that fired only on the first level would be the broken one.
+
+
+### Pass 45 close — the attestation relayed, and two instrument lessons
+
+**THE BLIND SPOT MY OWN RELAY OPENED IS CLOSED.** 2263daf85 landed seven
+cfg-gated macOS modules that a Linux gate compiles as STUBS and never parses,
+with `stale:sources-drifted:macos-only:4` left visible as the sanctioned state.
+macbookair attested them from the one host that can parse them and I relayed it
+at 3ed6a01e2; the checker now answers **`ok:sources-verified:macos-only:7`**,
+confirmed by RUNNING it rather than by observing that the file landed.
+
+**THE ATTESTATION'S VALIDITY TURNED ON HASHES, NOT ON THE TEST RESULT.** An
+attestation records source hashes, so a stale one is worthless however green its
+transcript. All seven attested hashes matched trunk's current blobs exactly —
+including `installation_uuid.rs`, which carries the rustfmt fix this host
+applied during the earlier relay. They attested AFTER taking trunk's version, so
+it attests what is on trunk rather than what was on their host. That check is
+the whole difference between a relay and a rubber stamp.
+
+**AND `--bins` WAS AVAILABLE THE WHOLE TIME.** macbookair had been treating
+1224-zpek as blocking everything downstream; it blocks `./build.sh --check`
+specifically. `--bins` selects BINARY TARGETS ONLY and never builds
+`tests/exec_guest_stdin.rs`, the integration test the tray reds — confirmed with
+a control rather than asserted (that name appears 0 times in the attest
+transcript). Neither of us had looked for a narrower command while reasoning
+about the bootstrap loop. **Filed the recurring half as 1225-q7cq**: the
+one-line rustfmt divergence hit this relay lane twice in one day, and the
+originating host structurally cannot see it because `fmt` runs BEFORE the tests
+its gate stops at.
+
+**I NEARLY KILLED A HEALTHY GATE.** Checking whether the attestation gate had
+wedged: the log mtime was unchanged across two samples and every candidate
+process read `00:00:00` CPU — the dead signature from 1112-class. A 150-second
+sample showed the log advancing within 15s: **the gate was working.** Both
+earlier readings were worthless for reasons worth naming. The two mtime samples
+were SECONDS apart, which is below the resolution of the thing being measured.
+And every zero-CPU process was HOST-SIDE — the bash wrapper, `podman`, `conmon`
+— while the work runs inside the `tillandsias-builder` toolbox, where a host
+`ps` grep for `cargo|rustc` sees nothing BY CONSTRUCTION. Zero CPU on a
+container monitor says nothing about what is in the container. Acting on it
+would have been 1132-r4mt exactly: kill the host wrapper, leave the in-container
+build.sh alive, and refuse the next gate on the survivor's scratch.
+
+**WHAT HELD THIS TIME, AND IT WAS STRUCTURE RATHER THAN CARE.** The rustfmt row
+was drafted in the scratchpad while the gate ran and written to the worktree
+only after it cleared — the lapse from two passes earlier, not repeated. The
+citation and ledger guards were run BEFORE committing rather than discovered by
+a refusal. And the conflict in macbookair's drill file was checked for leftover
+markers and duplicated bullets before staging, per the merge-then-add rule.
+
+## Pass 46 — 2026-09-16, macuahuitl (coordinator)
+
+**NOTHING TO RELAY.** `windows-next` ahead=0 behind=373, `osx-next` ahead=0
+behind=152, both fully contained. `main` behind=633.
+
+**THE SALVAGE SWEEP IS NOW ROUTINE, AND THE FIRST ROUTINE RUN GOT IT WRONG
+TWICE.** Pass 45 established that salvage refs strand work. Making that a
+per-pass check produced two confidently wrong answers before a right one, in
+OPPOSITE directions, and that is worth more than the result:
+
+- **Ancestry is not integration.** Nine refs read "not contained" — two of them
+  I had personally relayed by cherry-pick hours earlier, so their content was
+  fully on trunk and their ancestry never would be.
+- **Three-dot overcounts.** `git diff trunk...REF` lists what the ref changed
+  since the MERGE BASE, including files trunk added independently. Six
+  macbookair fragments read as differing; direct comparison showed all six
+  BYTE-IDENTICAL, same size, empty diff.
+- **Two-dot overcounts far worse.** Tip-to-tip includes all of trunk's progress
+  since the branch point: **526, 2009, 2061** files for refs whose genuine
+  outstanding content is **3, 0, 0**. A reader taking those would conclude the
+  fleet is drowning.
+- **And "differs" still does not say which side is AHEAD.** lenovinha's
+  1185-9qx6 differs on build.sh and local-ci.sh — trunk touched both TWO DAYS
+  AFTER that snapshot, row `completed`. Stale, not stranded.
+
+**THE ANSWER, by the three-step method (candidates from three-dot, real set by
+blob compare, direction by date plus row status): of twelve salvage refs,
+yolanda's 1186-w3ph ALONE holds genuinely outstanding work** — four files, its
+row `in_progress`, theirs to adjudicate. Every other ref is landed, superseded
+or stale. Filed as **1226-jb8y**, with the two wrong answers as its evidence,
+because a reader shown only the method will not believe it needs three steps.
+
+**NO REASSIGNMENT.** Over 12h by email: yoga 18 (11 plan, 7 code), lenovinha 11,
+macuahuitl 36, macneo 3, unattributed bucket 6. yoga closed 1021-hf9e's second
+pass and returned it to ready with a third contention LOCATED; lenovinha holds
+679-rp9m; macbookair attested the macOS sources and is blocked only on its own
+full gate. Nobody reported idle, nobody asked, no claim was flipped.
+
+**AND macuahuitl IS STILL THE DOMINANT PUBLISHER** — 36 of 74 commits in 12h,
+31 of them plan-only. The batching commitment holds (this pass makes ONE
+plan-only push carrying both records), but batching reduces the count, not the
+share. That number is the standing argument for keeping coordinator output to
+one push per pass.
+
+## Pass 47 — 2026-09-16, macuahuitl (coordinator)
+
+**NOTHING TO RELAY.** `windows-next` ahead=0 behind=378, `osx-next` ahead=0
+behind=157. `main` behind=638. First pass run entirely through the two
+instruments built this cycle rather than by re-deriving the queries.
+
+**THE SALVAGE AUDIT IN ONE COMMAND, where pass 46 needed three wrong attempts
+and a manual reconstruction:** of twelve refs, only two hold genuinely
+outstanding content — lenovinha's 1185-9qx6 (one gate step, row `completed`) and
+yolanda's 1186-w3ph (three files). Everything else reports nothing, including
+both macbookair refs this host relayed by cherry-pick, which ancestry would
+still call stranded.
+
+**THE TWO INSTRUMENTS COMPOSE, AND THAT IS THE PASS'S FINDING.** `expire-claims`
+offered THREE candidates:
+
+```
+890-27mv   claimant:linux     platform, not a host   0 salvage refs   SAFE
+1155-jurn  claimant:windows   platform, not a host   0 salvage refs   SAFE
+1186-w3ph  claimant:yolanda   3 files outstanding                     WOULD STRAND
+```
+
+The first two are 772-4se9's defaulted-claim shape, the one 1201-hsf9 now
+refuses at write time. The third is provably unsafe — and it took one command to
+know that, because 1226-jb8y's audit answers what the sweep cannot see. That is
+exactly the ranking 1220-zb7q asked for, now available OUTSIDE the sweep.
+
+**AND THE SWEEP STILL CANNOT USE IT.** `expire-claims` accepts no order and no
+selection flag — verified, `expire-claims 890-27mv` returns `error: unknown
+expire-claims flag`. `--write` applies every candidate together. So the choice
+is strand yolanda's work or expire nothing. **Nothing was expired, third
+consecutive pass, and the reason has shifted from "cannot tell" to "CAN tell and
+cannot act".** Recorded on 1220-zb7q: the remedy it asked for was an annotation,
+and what is actually missing is GRANULARITY — an annotation would leave the same
+all-or-nothing write at the end of it.
+
+**A COST THAT IS GROWING:** the defaulted-platform-claim population is up from
+one to two — 1155-jurn in passes 41 and 44, now 890-27mv. Each is a substantive
+row sitting `in_progress` under a claimant that is not a host, so `plan_next`
+does not offer it and the work is HIDDEN rather than queued. 890-27mv is "the
+recurring-loops gate and the release gate are different tiers". Real work,
+claimed by nobody, invisible to the selector.
+
+**NO REASSIGNMENT.** Six hours by email: macuahuitl 16 (13 plan, 3 code), yoga 7
+(4 plan, 3 code), unattributed bucket 3. yoga holds 1021-hf9e at ready with its
+third contention located; lenovinha on 679-rp9m; macbookair re-claimed 690-w94k
+and attested the macOS sources. Nobody reported idle, nobody asked.
+
+### Pass 47 addendum — a quiet cycle that was not an idle host, and an orphaned SAFETY note
+
+**THE SELECTOR RE-OFFERS AN EPIC WHETHER ITS ROWS CANNOT BE STARTED OR HAVE
+ALREADY BEEN FINISHED.** macneo reported the same six-row
+forge-local-experts slice three cycles running, having WORKED FIVE of the six —
+the remaining one is 8h of Rust plus a live guest, correctly declined by a
+measurements lane. They went to `ready macos` directly, found 241 rows, and
+reported it as an exhausted SLICE rather than an empty queue.
+
+Verified here, and the attribution matters: **it is not `next`.**
+`tillandsias-plan next macos` returns "top 5 of 197 eligible" across FIVE
+different release_targets, so blaming `next` sends a fixer to the wrong file. It
+is `scripts/select-work-batch.sh`, which picks ONE epic by design — and its seed
+is **host identity + UTC date**, stated in its own header. So a host running
+several cycles in one day draws the same epic EVERY time, by construction rather
+than by luck; two consecutive invocations here both returned
+`batch: epic=socket-audit-master`.
+
+Recorded on **1057-dgij**, which is the same symptom from the opposite cause —
+that row's 2026-09-05 case was the SAME EPIC re-offered because its packets were
+*unstartable*; macneo's is the same epic re-offered because its packets were
+*already worked*. Shared root: the selector remembers neither. **A narrow-tier
+lane exhausts a slice faster than the seed rotates, and then reports a quiet
+cycle while 182 rows are eligible** — which this fleet reads as an idle host,
+and 1005-class says never to.
+
+**AND yoga's SAFETY SWEEP FOUND ONE LIVE SITE, WITH A DIFFERENT DEFECT THAN
+EXPECTED.** They asked for a look wherever `SAFETY: single-threaded` appears.
+Eight sites; **six are fine and I am saying so rather than handing anyone an
+eight-site hunt** — two are yoga's own corrections, two are production startup
+paths where the claim is true (`main.rs` argument parsing and startup), one is a
+doc comment in `tillandsias-podman` discussing the phrase, one in
+`tillandsias-plan` `spec_index.rs` makes a narrower plausible claim.
+
+The live one is an **ORPHAN rather than a falsehood**, in `main.rs` `write_forge_gitconfig_handles_ssh_origin_with_https_redirect`:
+`// SAFETY: single-threaded test, no concurrent env reads.` sits at the END of
+`write_forge_gitconfig_handles_ssh_origin_with_https_redirect`, after the last
+assertion, and that function contains NO `unsafe`, NO `set_var`, NO `env::` at
+all. yoga's fix removed the unsafe it stood over; the justification stayed.
+
+**That is worse than a false justification, not better.** A false SAFETY note is
+attached to the thing it wrongly excuses, so a reader of the unsafe reads the
+excuse and can doubt it. An orphaned one is a **PRE-AUTHORISATION** — it waits in
+the function, and the next person to add an env write there finds the
+justification already written in the project's own voice, with nothing to check
+it against. **Removing an unsafe does not remove its justification, and the
+justification is what a later reader inherits.**
+
+## Pass 48 — 2026-09-16, macuahuitl (coordinator)
+
+**NOTHING TO RELAY FROM A PLATFORM BRANCH** — `windows-next` ahead=0 behind=386,
+`osx-next` ahead=0 behind=165 — **BUT THE AUDIT FOUND AN ELEVEN-DAY-OLD LEDGER
+EVENT STRANDED ON A `work/` REF, AND ITS OWN DEFAULT PATTERN WOULD NEVER HAVE
+LOOKED THERE.**
+
+`scripts/salvage-audit.sh` defaults to `refs/heads/salvage/*`. Running it with
+`--pattern 'refs/heads/work/*'` audits **24 further refs** and turned up
+`work/1069-c9w6` carrying
+`plan/index.d/20260905t185305z-013bda76-lenovinha.yaml` — **ABSENT from trunk**,
+a `note` event on 1069-c9w6 written 2026-09-05. Restored and relayed in this
+pass's land; it validates clean and the ledger folds to 1005 packets.
+
+**THAT IS A GAP IN THE INSTRUMENT I BUILT YESTERDAY.** 1226-jb8y's row and the
+coordination skill both say RUN THE SCRIPT — and with the default pattern it
+looks at one of the two stranding surfaces. `work/` refs are the OTHER one, and
+the land tool's own refusal text recommends them as the escape hatch when a host
+cannot win the gate race, so they are where a blocked host is TOLD to put work.
+The default should cover both, or the skill should say to run it twice. Recorded
+rather than fixed this pass: the fix is a code land and this pass lands
+plan-only.
+
+**THE EXPIRE BACKLOG IS GROWING AND ONE ROW IS HOLDING THREE HOSTAGE.** Four
+candidates now, up from three last pass and two before that:
+
+```
+890-27mv   claimant:linux    platform default, nothing stranded          SAFE
+1109-t8kw  claimant:pirria   work/1109-t8kw holds nothing outstanding     SAFE
+1155-jurn  claimant:windows  platform default, nothing stranded          SAFE
+1186-w3ph  claimant:yolanda  three files outstanding on its salvage ref  WOULD STRAND
+```
+
+Classifying `1109-t8kw` required the `work/` pattern too — a ref exists for it
+and the audit had to be pointed at that namespace to show it carries nothing.
+**`--write` applies all four**, so three safe expiries are blocked by one unsafe
+one, and NOTHING WAS EXPIRED for the fourth consecutive pass. That is 1220-zb7q's
+missing granularity, now quantified: the ratio is 3:1 and the backlog grows each
+pass.
+
+**AND 890-27mv IS CLAIMED BY NOBODY WHILE WORK IS BEING DONE ON IT.** The
+release-tier exercise ran this host's criterion-1 cadence half (b) an hour ago —
+41 minutes, rc=1, freshness unchanged — on a row sitting `in_progress` under
+`claimant:linux`, a platform rather than a host. The claim neither reserves the
+row nor reflects who is working it, which is what 1201-hsf9 now refuses to
+create and what these aged rows still carry.
+
+**NO REASSIGNMENT.** Four hours by email: macuahuitl 8, macneo 2, yoga 2,
+unattributed bucket 1. Nobody reported idle, nobody asked.
+
+## Pass 49 — 2026-09-16, macuahuitl (coordinator)
+
+**NOTHING TO RELAY FROM A PLATFORM BRANCH** — `windows-next` ahead=0 behind=397,
+`osx-next` ahead=0 behind=176 — **BUT THE AUDIT FIX FROM AN HOUR AGO PAID FOR
+ITSELF IMMEDIATELY.**
+
+`scripts/salvage-audit.sh` surfaced
+`salvage/tlatoanis-macbook-air/20260916-690-w94k-crit2-spawn-blocking` holding
+`action_host.rs` as `ref-may-be-AHEAD`. **macbookair had not reported it.** That
+ref sits in `refs/heads/work`-adjacent territory the audit covered by default
+only since 1227-fegu landed an hour earlier; before that it was invisible,
+exactly as the eleven-day-old lenovinha event had been. Relayed at d44909353.
+
+**THE FIX IS SOUND AND STATES ITS OWN REASONING.** `VzRuntime::start` declares
+in-body that it bridges VZ's dispatch-queue completion handler through an mpsc
+channel and PUMPS CFRunLoop on the calling thread until a result arrives or 30s
+elapses — so a caller on an async runtime must use `spawn_blocking`. Awaiting it
+directly parked a tokio worker for that entire window while `on_phase` consumers
+were live on the same runtime.
+
+**IT UN-ATTESTED THE FILE, PREDICTED BEFORE LANDING AND CONFIRMED AFTER.** The
+attested hash for `action_host.rs` was 48632ca51e0d; the salvage version is
+9a791b323e87. The verdict moved from `ok:sources-verified:macos-only:7` to
+`stale:sources-drifted:macos-only:1` on landing, and trunk's blob is now exactly
+9a791b323e87. **That is the attestation working — it covers BYTES and the bytes
+changed — and must not be read as a regression.** Re-attesting costs macbookair
+one `--bins` run with their tray up, which is how they attested this morning.
+
+**THE EXPIRE POPULATION IS ACCELERATING: four last pass, SIX now**, and three
+carry `claimant:linux` — a platform, not a host:
+
+```
+778-hb3x   claimant:linux     1109-t8kw  claimant:pirria
+890-27mv   claimant:linux     1155-jurn  claimant:windows
+1187-iij8  claimant:linux     1186-w3ph  claimant:yolanda  (WOULD STRAND)
+```
+
+Five are the defaulted shape 1201-hsf9 now refuses to create; one holds three
+outstanding files. `--write` still applies all six, so **nothing was expired for
+the fifth consecutive pass** and the ratio is now 5:1. 1220-zb7q's missing
+granularity is costing more each pass, and each held row is substantive work
+`plan_next` cannot offer because it reads as claimed.
+
+**A GREP PATTERN OF MINE WAS WRONG AGAIN, AND THE CONTRADICTION IS WHAT CAUGHT
+IT.** Verifying the relay I grepped trunk's `action_host.rs` for
+`spawn_blocking contract` and got 0 — while the attestation simultaneously
+reported that same file as DRIFTED. Two of my own instruments disagreeing is
+what exposed it: the string is in the COMMIT SUBJECT, not the file. Re-grepped
+for text actually in the file: 6 matches, blob 9a791b323e87, relay present.
+**A pattern assembled from a commit message will not match the code it
+describes** — and today that has produced a false zero four separate times.
+
+**NO REASSIGNMENT.** Three hours by email: macuahuitl 7, yoga 4, unattributed
+bucket 1. Nobody reported idle, nobody asked.
+
+## Pass 50
+
+**RELEASE PASS, not a drill pass.** The operator lifted the no-release
+constraint and asked for a daily cut, smoke and release to main inside two
+days, with the fleet mostly down: yoga-silverblue and this host are the whole
+working fleet, macbookair is offline, yolanda is offline apart from an
+unreachable BigPickle forge session on its hardware.
+
+**THE THREE RELEASE BLOCKERS ARE NOW NAMED, AND THEY WERE ALREADY IN FLIGHT AS
+THREE UNRELATED ARMS.** `./build.sh --ci-full` on fd6ca622a returned rc=1 in
+2463s with pre-build litmus at 364 PASS / 3 FAIL:
+
+```
+litmus:capability-routing-shape     STEP 1/5  TIMEOUT at 120s   <- arm 3 (mine)
+litmus:expert-groundtruth-harness   STEP 30/31 FAIL             <- arm 2 (1229-2862)
+litmus:e2e-eligibility-probe-shape  STEP 7/10 FAIL              <- arm 1 (yoga)
+```
+
+Nobody had assembled that list before tonight. Each arm had been investigated
+on its own and none of the three investigations knew it was holding a release.
+**A red found in a release-tier-only lane is discovered at the moment a release
+is wanted, which is the worst moment to start diagnosing it** — and all three
+of these are release-tier-only, because `./build.sh --check` runs no litmus
+(748-tkjx) and this host had never completed a full-tier run until today.
+
+**THE GROUNDTRUTH RED WAS NOT A GRADER DEFECT AND THE INDEX WAS CARRYING THE
+ANSWER.** Two `spec.answer` cases graded `FABRICATED citation` here and SKIP
+entirely on an index-less host. The published index entry records its own build
+commit in `.commit`: `5bef283cb`, 2026-09-14, an ancestor of HEAD. At that
+commit `fn forge_uses_host_mount` sits at main.rs:6274 and `fn effective_inference_tier` at 4524 — **exactly the two cited spans**; at HEAD they are at 6358 and 4608. <!-- cite-ok: these ARE the drifted citations, quoted as the evidence. The finding IS that these line numbers moved 84 lines under a fixed index; a symbol reference would erase the measurement it reports. 881-29me's own named exception. -->
+Retrieval, chunk and recorded commit are all correct. Only the reader stands
+elsewhere.
+
+I reconstructed that by walking main.rs backwards through 25 revisions. **The
+`.commit` file answers it in one read**, and yoga said so. A marker written
+precisely so nobody has to do the walk is worth checking before doing the walk.
+
+**THE MECHANISM EXISTED AND THREE CALL SITES CHOSE THE WRONG SIBLING** (filed
+1229-2862, claimed to yoga, who implemented it the same night with two mutation
+controls that red): the `spec_index` loader in `groundtruth.rs` drops
+`entry.commit` one line after loading it, its `spec.answer` arm stamps
+`Freshness::for_source` — this checkout's HEAD — where
+`build_envelope_scored_with_freshness` exists for the entry's own frame, and
+`grade_envelope` calls the frame-blind `answer::verify` where the
+`verify-answer` subcommand picked `answer::audit` and said why in place. Order 801-g9nn built the whole stale-versus-
+fabricated separation for this and `audit` has ONE non-test caller in the tree.
+
+**A MIS-STAMPED FRAME IS WORSE THAN AN ABSENT ONE** and this is the part that
+would have wasted a day. Wiring `audit` alone changes nothing: `frame_holds`
+would take the envelope's commit, get this checkout's HEAD, re-read at HEAD,
+and return `Some(false)` — a confident "this really is fabricated" — where an
+absent frame returns an honest `None`. The order of the two wires decides
+whether the experiment reports the truth or its opposite.
+
+**I CAUSED THE CHURN MY OWN RULE EXISTS TO PREVENT.** My land pushed
+`0e8c94f6b` while yoga's gate was running; their gate had PASSED (499s) and it
+was the push that met the moved trunk, costing them a re-gate. The rule is
+already written down — land once per pass and quiesce for a critical commit,
+because the coordinator's cadence is the churn a peer's long gate loses to —
+and theirs was the critical commit, carrying two of the three blockers. I did
+not think about it until the notification arrived. Quiesced since.
+
+**A GUARD FIRED TWICE IN ONE DAY AND POINTED BOTH READERS THE WRONG WAY**
+(filed 1230-26sy). `violation:gate-wrote-tracked-files` caught macuahuitl (a
+mid-gate commit) and yoga (mid-gate edits, ~40 minutes). Both agents KNEW about
+1063-363b; both read the refusal as being about commits, because its remedy
+text names three causes — three-argument `cp`, empty `$TMPDIR`, unset `$dst` —
+that share one premise, that a gate step escaped its temp dir. The case that
+actually happened is outside that premise, so the text does not merely omit it,
+it points away from it. yoga's framing is the sharper one: **1063-363b is about
+the bytes under measurement changing**, and the commit is incidental.
+
+**AN AGGREGATE OVER FAILURES WITH DIFFERENT COSTS CREDITS THE WRONG REMEDY.**
+yoga summarised three failed attempts as "two of three died on things I could
+have checked in ninety seconds". Split by cause: the tracked-files violation
+cost forty minutes and **no pre-check could have caught it** (the tree was clean
+at gate start); the `cargo fmt` refusal cost one minute. The ninety seconds buys
+one minute, not forty-one — the forty was bought back by a discipline, not a
+tool. Filed as stated it would have shipped a tool recommendation carrying a
+discipline problem's savings. The row is still worth having, on a regime
+argument a fat host cannot make: the `cargo fmt --check` step sits early in
+build.sh's own gate, and the cost of walking to it is what a floor host pays. `scripts/land-on-
+platform-branch.sh` has no cheap pre-gate check at all.
+
+**THE SALVAGE AUDIT SURFACED LIVE WORK FOR THE FIRST TIME.** 38 refs scanned;
+one real find — three Windows fixes on `salvage/yolanda-windows/20260915-1186-
+w3ph`, stranded since 2026-09-15 under an `in_progress` claim held by a host
+that is now offline, on no branch anywhere. Relayed byte-exact this pass after
+proving trunk had not touched those files since the ref's merge-base. One FALSE
+candidate too, worth recording: lenovinha's `345-1185-9qx6.step` reads as
+unrelayed because it landed RENAMED to `355-...` after the allocator collision,
+and a per-file blob compare cannot see a rename.
+
+**PLATFORM BRANCHES ARE FULLY RELAYED.** `origin/osx-next` and
+`origin/windows-next` both at 0 commits ahead of linux-next. `release-preflight`
+is green, parity gaps 0, both must-ship rows present in HEAD. The only thing
+between this tree and a cut is the three litmus reds.
+
+**NO REASSIGNMENT AND NO IDLE HOST.** yoga claimed 1229-2862 by name and
+implemented it within the hour; this host held arms 3 and the relay. Nobody
+reported idle.
+
+## Pass 51
+
+**THE RELEASE GATE RAN, AND EVERY RED IT FOUND WAS TRUE.** ci-full on 5c13d81e7:
+rc=1 in 2293 s, pre-build litmus **361 PASS / 6 FAIL / 121 SKIP**. All four of
+pass 50's blockers were on trunk before it started. What it found instead was
+one defect introduced by tonight's own fix, and five that nobody had looked at.
+
+**A FIX INTRODUCED A FALSE GREEN AND A NEGATIVE CONTROL CAUGHT IT.** Wire 3 —
+the frame rescue for the expectation matcher — graded a **deliberately wrong
+answer GREEN**: a packet claimed `ready` when it is `completed` came back
+`STALE` at rc=0. The step that caught it has been in the harness since 394d and
+had never fired. The cause was four lines: the rescue predicate called only the
+needle check, where the working-tree predicate checks path, kind, **every
+authority key**, and then the needles. **A rescue weaker than the check it
+rescues from is a laundering path**, and this one was written four hours after
+its author split `span_needles` precisely so two reads could not drift — the
+needle half got one predicate over two inputs and the record half kept two
+predicates over one fact. Fixed by `citation_matches_record`, which both paths
+now call. Verified here in both directions: the seeded answer is red again, the
+unseeded set is untouched, and genuinely stale spans still rescue.
+
+**AND THE JUSTIFICATION FOR THE BUG WAS IN ITS OWN DOC COMMENT** — "they are
+properties of the citation record, not of any file, so they cannot be stale."
+True, and answering a question nobody asked: staleness was never the issue,
+STRENGTH was. A correct sentence answering the wrong question is harder to spot
+than a wrong one, which is why it stays in the tree rather than being deleted.
+
+**FIVE CORRECT STEPS KILLED AT THEIR BUDGETS** (1233-jqp4). Every producer exits
+zero: `cycle-metrics.sh` at 29,908 ms against budgets of 10,000-20,000 ms,
+`select-work-batch.sh` at 14,883 ms against 15,000 ms — **117 ms of headroom on
+a twenty-core host**. Not contention, not code.
+
+**I FILED THAT ROW WITH THE WRONG CORPUS AND FALSIFIED IT MYSELF WITHIN THE
+HOUR.** The row named the telemetry log. Measured non-destructively:
+
+```
+115,860 records -> 29,908 ms      40,000 -> 28,927 ms      20,000 -> 28,622 ms
+```
+
+**17% of the corpus returned 4% of the time.** A host that rotated the log would
+have found the gate still red and blamed the measurement. The real cost is the
+plan-ledger fold: the groundtruth grade alone is 18,291 ms of the 29,908, and
+removing the spec index changes it to 18,512 — so the index is not it. The
+claim survives, the subject changes, and the subject decides everything:
+telemetry is a rotatable cache, the ledger is the product and is append-only, so
+"bound the corpus" is unavailable and the fix must be on the reader. **Which is
+already a filed row** — 964-tzmp, p1, ready, unleased, deliverable written,
+parent measurement already met. Handed to yoga this pass as a claim flip on
+trunk; `plan_next` no longer offers it.
+
+**TEN FABRICATED ORDER CITATIONS LANDED, AND NOTHING IN THE GATE LOOKS**
+(1234-zade). `1232-wire3` seven times in the plan crate, bare `ORDER 1233` once
+in the headless crate, `ORDER 1234` twice more. None is a filed packet — while
+`1232-av4p` IS one, about the forge's claims, so a reader following
+`1232-wire3` lands on the wrong row. **`grep -c order scripts/validate-traces.sh`
+is ZERO**: the ghost-trace guard validates `spec:` and never looks at `order:`,
+though the documented annotation carries both and 216 `@trace order:` citations
+exist in this tree. Order UNIQUENESS is gated; order EXISTENCE is not.
+
+**The bare number is the tell and the invented suffix is the danger.** A bare
+`1233` reads as malformed and gets questioned. `1232-wire3` reads as a
+legitimate sub-designation of a real packet and does not.
+
+**I NEARLY COMMITTED THAT ROW'S OWN DEFECT INTO THAT ROW**, drafting its closure
+pinned to a litmus name that does not exist, and caught it by checking the
+litmus names before filing rather than at the gate — the lesson from three hours
+earlier, arriving in time for once.
+
+**THE FORGE SESSION IS ALIVE, LOOPING, AND WORKING BLIND.** A second salvage ref
+47 minutes after the first, superset, same subject: dirty worktree preserved
+before a cycle refusal. It is on a base eight hours stale, and **two of its three
+newest claimed packets are already `completed` on trunk**. The invisible-claim
+problem runs both directions — we could not see its claims until the salvage
+audit surfaced them, and it cannot see our completions. Its eight earlier claims
+were relayed so `plan_next` stops offering finished work; its 441 lines stay
+unaudited and its `implemented` writes stay unrelayed.
+
+**THE GUEST-STAGING TRAP REPRODUCED ON SCHEDULE.** Tonight's ci-full bumped
+VERSION and re-staged, so the mismatch re-armed and would have fired on the next
+rebase. Cleared twice in one night. **It is not a host oddity: it fires on every
+`--ci-full --install` that does not go on to complete a cut**, which is the
+common case for a failed gate.
+
+**I CAUSED A PEER'S RE-GATE TWICE AND THE SECOND TIME I THOUGHT I WAS FOLLOWING
+THE RULE.** My own note says land once per pass and quiesce for a critical
+commit. The second push was plan-only, and I had told myself the fast lane made
+it free. **It does not: the lane's cheapness is about MY gate.** Any push moves
+trunk and costs a peer with a running gate a complete re-gate. The rule is
+"quiesce while a peer's gate is running, whatever lane you are in". The
+consolation is real — that forced re-gate is the only reason the `$HOME` race
+surfaced tonight rather than inside a release gate.
+
+**FOUR WAYS A CORRECT-LOOKING MEASUREMENT WAS ABOUT SOMETHING ELSE**, all in one
+file, in one night, between two agents each checking the other: the pattern
+matched its own commentary; the pattern matched its own definition; the window
+was anchored where the answer was not; the glob named no file. Every one was
+caught by the other host, and three of the four by the person who wrote the
+pattern.
+
+**NO REASSIGNMENT BEYOND 964-tzmp.** yoga reported idle with a clean tree after
+landing four fixes and filing 1235-b5sf; this host held the gate, the index copy
+and the coordination. Nobody else reported.
+
+### Pass 51 — correction to the attribution, appended not edited
+
+Pass 51 ends the four-measurement-classes paragraph with "Every one was caught
+by the other host, and three of the four by the person who wrote the pattern."
+**That sentence contradicts itself and both halves are wrong.** If three of four
+were caught by their author, they were not caught by the other host.
+
+The actual split, checked against what happened rather than remembered:
+
+| class | found by |
+|---|---|
+| the pattern matched its own commentary | yoga, self-caught |
+| the pattern matched its own **definition** | macuahuitl, checking yoga's count |
+| the window was anchored where the answer was not | yoga, self-caught |
+| the glob named no file | yoga, self-caught |
+
+So **three of four were self-caught by the host that made them**, which is the
+more interesting fact and the one the wrong sentence obscured — this did not
+need a reviewer, it needed the author to re-measure. The fourth needed the other
+host, and specifically needed a host whose tree **could not contain** the line
+that made the two counts differ: the +27 offset was invisible from the inside
+and obvious from the outside.
+
+yoga asked for this correction on the grounds that the classes are half mine.
+They are not half mine — one of four is — and the corrected table says so in the
+direction that credits them, not me. **Appended rather than edited**, for the
+same reason every other correction tonight was: if the wrong sentence is quietly
+replaced, nobody learns that a summary written at the end of a long night got
+its own attribution backwards while describing four ways a measurement can be
+about something other than what was asked.
+
+## Pass 52
+
+**THE OPERATOR CAME IN ANGRY AND THE OBVIOUS DIAGNOSIS WAS WRONG TWICE.** Every
+terminal they open shows an installed version days old, despite hosts building
+several times a day. They closed macbookair over it and left until morning.
+
+**WRONG 1:** `build.rs` reads a tracked `VERSION` that only moves at release.
+The chain is real — the file was last changed 2026-09-13 by a release commit —
+and it is NOT what produced the symptom.
+
+**WRONG 2:** `build.sh` tells the agent `git checkout -- VERSION …` after a
+bump, and I had followed it three times that night believing I was discarding a
+date stamp. **I was not.** `WORKSPACE_VERSION` is baked in at COMPILE time, so
+reverting the file cannot un-stamp a binary that is already built. The advice is
+correct. **I was one edit from "fixing" correct advice on the strength of my own
+wrong diagnosis**, and stopped only because the next measurement contradicted me.
+
+**WHAT THE MEASUREMENT SAID:**
+
+```
+old launcher   v56.9.12.2    mtime 2026-09-12 07:09
+56.9.12.x IS 2026-09-12 — the stamp was CORRECT for the day it was built
+one ./build.sh --install  ->  v56.9.17.1, today, 71 s, rc=0
+```
+
+**The stamping works.** The defect is INSTALL FREQUENCY (1237-f9dy): only
+`--install` and `--ci-full --install` write the launcher, routine work is
+`--check`, and every `--ci-full --install` here since 09-12 died before its
+install step. Builds stamp correctly; **none of them reach the launcher.** The
+operator was seeing a stale INSTALL faithfully reporting the day it was made.
+
+**A THREE-WEEK-OLD RULING GAINED AN AMENDMENT THAT WOULD HAVE SHIPPED WRONG.**
+862-zhr2 has waited since 2026-08-23 for A-versus-B, with two hosts correctly
+declining to guess. The operator ruled the REQUIREMENT tonight — every build
+carries the date — but resolution A as written labels dev binaries
+`<VERSION>+local.<stamp>`, rendering `56.9.13.1+local.xxxx`: **still leading
+with the last cut's date.** A does not satisfy the requirement it would be
+chosen for. Recorded on the row above the recommendation, because "the operator
+said yes to A" was one message away from being true and wrong.
+
+**AND 1237-f9dy WAS DELIBERATELY NOT FOLDED INTO 862-zhr2.** Resolving that
+ruling either way leaves the launcher exactly as stale — folding them means the
+ruling lands, the operator opens a terminal, sees an old date again, and
+concludes the fix failed. Two defects, one symptom, and the symptom belongs to
+the one nobody had filed.
+
+**FLEET CHECK OUTSTANDING, BY DESIGN.** 1237-f9dy's fourth criterion requires a
+second host's launcher version and install mtime, because this was measured on
+one host and reported fleet-wide. Asked of yoga this pass rather than
+extrapolated — after a night in which a one-host number was wrong four separate
+times.
+
+**NOTHING TO RELAY.** `osx-next` reads 4 commits ahead and every file those
+commits touch is byte-identical to trunk; `windows-next` is at 0. A commit count
+is not a measure of divergence, and this is the second consecutive pass where
+reading it as one would have produced a phantom relay.
+
+**NO REASSIGNMENT.** yoga holds 964-tzmp with layer 1 landed (4.2x on the fold,
+27x on `check`, output byte-identical); macbookair is closed by the operator;
+the forge remains unreachable. Nobody idle, nobody to direct.
+
+## 2026-09-17T16:00Z macuahuitl — coordination pass
+
+**A REAL RELAY, AFTER SIX PHANTOM ONES.** `osx-next` reads 6 commits ahead, and
+this time the trees genuinely differ — on exactly two plan-only files, +23 lines:
+macbookair's own section of this file, and one `MO-FULL: COMPLETE` line from
+2026-09-17T12:22Z. There is a single merge base, so a three-dot diff would have
+been reliable here; the two-dot tree compare was used anyway because the rule
+does not get suspended on the pass where it happens to agree. `windows-next` is
+**0 ahead and 493 behind**. That is not divergence and it is not a relay — it is
+an abandoned branch while its host is offline, and the next Windows landing pays
+a 493-commit integrate.
+
+**THE CYCLE-METRICS CHANNEL DIED FLEET-WIDE ON 2026-09-05, AND NOBODY NOTICED
+FOR TWELVE DAYS — INCLUDING ME.** `scripts/loop-status-metrics-audit.sh` returns
+`rows=23 stems=23`, so the instrument is healthy and dropped no stem. All 23
+stems read `NOT-PASTING`, and the newest `last-paste` of any stem is
+`20260905t012936z`. The meta-orchestration handoff REQUIRES the cycle-metrics
+block verbatim; that requirement has been unmet by every host, every cycle, for
+twelve days. The skill's remedy — "route it as a plain ask to that host" — is
+written for one silent host and misfires at 23 of 23: it would generate a nag per
+host for a practice that stopped collectively, which is an aggregate being
+charged to the wrong remedy. This pass pasted its own block rather than asking
+anyone else first, because a coordinator who has not pasted since 09-05 asking
+others to paste is the instrument problem wearing a hat.
+
+**NO SKIPPABLE PACKET FILED, DELIBERATELY.** This host's `skippable:` names
+`cargo test --workspace --all-targets` at `runs=127 avg_ms=88768
+saved_ms_upper=11184819`. The rule is one packet only when the SAME step tops two
+or more hosts' readings, and 23 of 23 stems are not pasting, so no second reading
+exists to compare. `saved_ms_upper` is a bound and must be quoted as one — the
+timing log carries no input identity, so nobody can claim those runs would have
+hit a cache. Filing from n=1 here would broadcast a fat-host number as a fleet
+rule, which is the shape that was wrong four separate times on 09-16.
+
+**A GREEN GATE THAT RAN NONE OF THE BOUND LITMUS, CAUGHT BY THE TOOL AND ACTED
+ON.** The land printed the 1201-9it2 notice: four bound litmus tests across three
+specs assert on the pushed files and `./build.sh --check` ran none of them. One
+of the four was `litmus:uninstall-preserves-vm-image` — the declared closure of
+the very packet being landed. That is yesterday's defect exactly: a caveat stated
+in a landing message and treated as if stating it discharged it. The four were
+run: `app-lifecycle` 3 pass / 0 fail, `cache-recovery-mechanism` 2 pass / 0 fail,
+and the closure test was confirmed EXECUTED rather than skipped — the one skip in
+each spec was `litmus:environment-isolation`, unrelated. A pass rate hides which
+test produced it, so the skip was named before the green was believed.
+
+**AN INSTRUMENT WHOSE SILENCE IS INDISTINGUISHABLE FROM A PASS — 1240-g673.**
+Asking `scripts/audit-guard-activation.sh` whether a newly written fixture was
+wired returned `0 matches, verdict=ok, orphan=0` — identically with the fixture
+wired inline, wired as a gate-step file, and not wired at all. Its population is
+`check-*.sh`, as its own header comment states. Counted three ways rather than
+two, the gate-step bindings are 63 `test-*.sh`, 12 `check-*.sh`, and 2 that are
+neither — and one of the two is the auditor's OWN binding, which it therefore
+cannot audit. "Activation is proved by what ran" points the fleet at this
+instrument; the instrument covers 12 of 77 bindings.
+
+**THE OPERATOR'S VERSION COMPLAINT ALREADY HAS A FILED HOME: 643-64bx, pending,
+p1, v0.5.** Measured rather than inferred, after two wrong diagnoses of mine:
+tracked `VERSION` is `56.9.13.1`, last moved 2026-09-13, four days, on a host
+that builds many times a day. The date derivation is NOT broken — a bump today
+produces `56.9.17.1` in a scratch layout, and this host's installed launcher
+correctly reports `v56.9.17.1`. What breaks it is that `_bump_build_version` in
+`build.sh` dirties a tracked file the pre-push VERSION guard refuses off `main`,
+so on every platform branch the build instructs the agent to REVERT the bump. The
+counter is therefore computed and thrown away on every build, and the tracked
+VERSION can only move at a release — which is why every host's tree carries the
+last cut's date. 643-64bx's first exit criterion is precisely the decision the
+operator and yoga were reaching for: whether the local build counter should touch
+tracked files at all. Its own note forbids the tempting shortcut: do not fix this
+by relaxing the VERSION guard.
+
+## 2026-09-17T17:50Z macuahuitl — coordination pass
+
+**THE RELEASE TIER IS RED, AND IT HAS NEVER BEEN GREEN ON THIS HOST.** The
+scheduled 890-27mv exercise ran `./build.sh --ci-full --install` at 83dc1cb76:
+rc=1 after 2161s. The freshness verdict BEFORE the run was
+`never:release-tier` and it is still `never:release-tier` AFTER it, because the
+run died in pre-build and a phase-only run is not a release-tier answer
+(1174-6r4k). Thirty-six minutes bought no verdict. That is worth stating
+plainly: the fleet has been treating this host as release-capable and its
+release tier has produced no full-tier answer at all.
+
+**THE FOUR LITMUS FAILURES SPLIT TWO WAYS AND THE SPLIT DECIDES THE REMEDY.**
+Three are the 1236-bmjh elevation being incomplete — each died on the first
+step AFTER the one that order raised, and each carries its own adjudication,
+"step NOT contended at kill time; genuinely too slow for its 10s budget", so
+load is excluded by measurement rather than by assumption. No budget was raised
+and 300000 was copied nowhere; the evidence is recorded on 1236-bmjh for
+whoever sequences the removal. The fourth is unrelated and is covered below.
+
+**AND THE TWO NON-TIMEOUT FAILURES BOTH EVAPORATED — 1242-4x53, filed p1.**
+A rust test (`the_spec_engine_stamps_the_index_frame_not_the_readers_head`,
+328 passed 1 failed in the gate) passes standalone AND passes the full binary
+suite 329/329 at the identical head. The enclave fixture (22 passed 1 failed in
+the gate) passes 23/23 on re-run — and, because a host-regime re-run across a
+regime boundary proves nothing, it was re-run INSIDE the tillandsias-builder
+toolbox the gate actually uses, where it also passes 23/23. The container is
+not the difference; concurrent gate load is the remaining candidate.
+The reason that is p1 rather than an annoyance: a gate that fails for non-code
+reasons and passes on retry launders its own failures, and the correct-looking
+response — run it again — is the exact disposition under which a REAL red gets
+retried away. The defect is not the flake, it is what the flake trains.
+
+**A NUMBER THAT MAY BE MEASURING THE WRONG THING, stated as a hypothesis.**
+Both hosts that paste cycle-metrics report roughly a quarter of all gate runs
+failing: build-check fail_pct=29 over 179 runs here, fail_pct=25 over 77 runs on
+macbookair. If failures of the kind above are a large share of that, the fleet's
+biggest recurring cost is non-determinism rather than broken code. Nobody can
+currently tell, because the timing log records an exit code and not whether a
+failure REPRODUCED — which is 1242-4x53's first exit criterion.
+
+**THE VERSION DEADLOCK REPRODUCED ITSELF LIVE, one hour after being measured.**
+The ci-full bumped VERSION to 56.9.17.1, failed, and `build.sh` then instructed
+reverting the bump because the pre-push guard refuses a VERSION change off
+`main`. The revert was performed after confirming the diff contained zero
+non-version lines. So the tree is back at 56.9.13.1, four days stale, by
+design — which is precisely 643-64bx and precisely what the operator is angry
+about. The operator's launcher was NOT touched: `--install` never ran because
+the gate failed first, so the terminal still reads v56.9.17.1, which is NEWER
+than the tree.
+
+**NOTHING TO RELAY FROM WINDOWS FOR THE SECOND CONSECUTIVE PASS.**
+`windows-next` is 0 ahead and 510 behind — up from 493 earlier today, so trunk
+is moving and that branch is not. It is not diverging; it is abandoned while its
+host is offline, and the next Windows landing pays the whole integrate.
+`osx-next` was 2 ahead with a single merge base and three plan-only fragments,
+all read before relaying.
+
+## 2026-09-17T18:03Z macuahuitl — CORRECTION to two entries above
+
+**"THE CYCLE-METRICS CHANNEL DIED FLEET-WIDE ON 2026-09-05" IS FALSE. THE
+AUDIT WENT BLIND.** Both entries above that assert it — the one calling it a
+hazard "including me", and the one explaining why no skippable packet could be
+filed from one host — rest on `scripts/loop-status-metrics-audit.sh` reporting
+23 of 23 stems NOT-PASTING. That verdict carries no information.
+
+The audit anchors on the literal `skippable: candidates=`.
+`scripts/cycle-metrics.sh` now emits `skippable: window=7d candidates=`. The
+interposed `window=7d ` breaks the match. Measured, with the positive control
+that makes the count mean something:
+
+    entries since 2026-09-06 carrying `skippable: window=`  : 8
+    entries in that window matching the audit's own anchor   : 0
+
+Zero is the control: the anchor has matched NOTHING since the format changed.
+Last readable entry 20260905t225806z; first unreadable 20260911t191740z. Filed
+as 1243-yiyq, p1.
+
+**HOW IT WAS CAUGHT, because it was not caught by suspicion.** I wrote a
+loop_status entry specifically to stop being one of the 23, re-ran the audit,
+and it named my minutes-old file as the host's newest entry and reported
+NOT-PASTING on the same line. Found the file, could not read it.
+
+**THE PART I GOT WORST.** I wrote above that the instrument was "healthy the
+whole time (rows=23 stems=23, no dropped stem)" and offered that as grounds for
+trusting the finding. That check is real and it passed — and it certifies
+ENUMERATION, not COMPREHENSION. A numeric agreement plus a verdict reads exactly
+like a self-check while the tool faithfully enumerates hosts it can no longer
+parse. My own written rule is to ask what an instrument would have printed if it
+were broken; here the answer is "precisely what it printed", and I did not ask.
+
+**WHAT SURVIVES.** 1241-8gy4's two-host finding stands: both readings were taken
+by hand from the hosts' own pasted blocks, not from the audit, and the trigger
+condition was genuinely met. What changes is the story around it — the evidence
+may have been available earlier and invisible, rather than newly arriving. A
+correction is appended to that row too, since its context carries the same false
+sentence and a fragment cannot be edited.
+
+**AND THE SHAPE IS THE DAY'S SECOND INSTANCE.** macbookair's
+`git grep "pkill -f"` returned zero because the live form is `pkill -TERM -f` —
+a literal broken by a field interposed between its halves, yielding a zero
+indistinguishable from "nothing to find". Same shape, unrelated file, same day.
+Two instances suggest a sweep rather than two point fixes.
+
+## 2026-09-17T19:55Z macuahuitl — coordination pass
+
+**1243-yiyq IS FIXED, GATED, AND INDEPENDENTLY CONFIRMED ON A SECOND HOST.**
+The loop-status audit's anchor now tolerates interposed key=value fields, a
+corpus with entries and zero readable lines refuses with
+`violation:anchor-matches-nothing` instead of blaming every host, and a six-arm
+fixture is wired as a gate step. Mutation control was RUN: arms 1, 4 and 6 fail
+against the pre-fix audit while 2, 3 and 5 pass, which is how the fix is known
+to have widened the anchor rather than moved it. Activation proved by what ran —
+gate log line 6098, 20.3s, inside the gate that gated the push. The step also
+cleared `ok:step-metrics-isolation:4`, which was a live risk since it invokes
+cycle-metrics.sh inside the gate.
+
+**macbookair's CONFIRMATION CARRIED A BETTER CONTROL THAN MINE, and the
+difference is instructive.** I measured 0 anchor matches inside the drift window
+and treated that as proof. They added the count that makes it diagnosable:
+**63 entries match that anchor ELSEWHERE in the corpus.** A bare zero is equally
+consistent with "the expression never worked at all"; zero-inside-window beside
+63-overall is a format BOUNDARY. My control established that something was
+wrong and theirs established what.
+
+**AND THE TELL WORTH CARRYING TO THE SWEEP.** They observed that the audit's
+reported "newest paste 2026-09-05" is exactly the last entry before the emitter
+changed shape — the date was not a decline in practice that happened to start
+somewhere, **the date IS the instrument going blind**. Any check anchored on a
+literal dates its own blindness this way, and it looks plausible precisely
+because a stale anchor always reports the changeover as the last healthy day.
+That is a cheap diagnostic for the whole class: when a checked-in guard reports
+a behaviour change beginning on a specific date, test whether that date is a
+format boundary before believing it is a behaviour.
+
+**THEIR RANKING RULE FOR THE SWEEP, ADOPTED.** Their `pkill -f` miss and this
+one are the same shape — a literal broken by a field interposed between its
+halves — but theirs was a SEARCH typed once and this was a CHECKED-IN GUARD
+reporting for twelve days. The same defect costs far more wired than typed, so a
+sweep for the shape should rank checked-in anchors above ad-hoc ones.
+
+**AND A CORRECTION I OWE THE ENTRY ABOVE.** My earlier correction said the
+fleet-wide-death claim was FALSE. Measured per stem after the fix: post-drift
+entries are macuahuitl 7, macos 1, and ZERO for yolanda, lenovinha, yoga and
+esmeraldinha, who have 10, 10, 7 and 3 pre-drift entries respectively. So the
+audit was blind AND those four have genuinely not pasted since. "23 of 23
+including me" was false about me and substantially right about them. I let a
+refutation carry further than its evidence; fixing a premise does not falsify
+every conclusion drawn from it.
+
+**WINDOWS IS DRIFTING FURTHER, PASSIVELY.** `windows-next` 0 ahead / **515**
+behind, up from 510 this afternoon and 493 this morning. Three readings, one
+direction, and none of it is that branch moving.
+
+## 2026-09-17T21:50Z macuahuitl — coordination pass
+
+**NOTHING TO RELAY, AND A NEW SALVAGE REF INSTEAD.** `osx-next` is 0 ahead / 2
+behind and `windows-next` 0 ahead / **528** behind (493 → 510 → 515 → 528 across
+four readings today; four samples, one direction, and none of it that branch
+moving). What did arrive on origin is
+`salvage/forge/20260916-920-cluster-committed`, tip abb850205, pushed 21:27Z and
+named in no plan file until now. Recorded on 1232-av4p, which already owns this
+class, rather than filed as a duplicate row.
+
+**IT IS AN ANCESTOR OF NOTHING** — checked on all four branches, not inferred
+from a commit message.
+
+**AND THE OBVIOUS NUMBER IS THE WRONG ONE.** `git diff trunk..ref` reports 137
+files; the ref's own two commits carry **42 files, 1160 insertions**. The gap is
+127 commits of trunk movement since its merge-base. The same diff reports
+`D crates/tillandsias-plan/src/forgotten.rs`, which is NOT a deletion — that
+file did not exist at the merge-base. Reported as one, it would have accused a
+forge session of deleting a file another host added afterwards. Measure a
+salvage ref against its OWN base; a diff shows difference, not causation.
+
+**THE 1232-av4p HAZARD IS LIVE ON ONE ROW.** Of eleven real orders cited by
+those commits, eight are `in_progress` (the forge claimed properly), two are
+`completed`, and **`1141-vf9w` is `ready`** — offerable to any host draining
+plan_next while work for it already exists, unintegrated, on a ref nobody has
+read. One row rather than eight only because the forge did claim the rest.
+
+**AND A TRAP IN MY OWN ENUMERATION, worth recording because it nearly shipped.**
+Extracting order-shaped strings from those commits yields a twelfth token,
+`920-clus`, which resolves to no packet. It is not a fabricated citation — it is
+my regex clipping `920-cluster` out of the commit subject. I also checked the
+first eight through a `head -8` before noticing the list had twelve, which is
+the capped-grep-read-as-an-enumeration shape; the figures above are uncapped.
+
+**NOT RELAYED AND NOT DELETED.** Not relayed: 42 files of unaudited forge work
+including `crates/tillandsias-plan/src/answer.rs`, which is under standing
+orders requiring the corpus-declaration harness against the held stale index and
+the seeded-wrong-answer negative control before any relay — and a coordination
+pass is the wrong place to land 127-commits-stale code the operator already
+tracks as unaudited. Not deleted: a ref that is an ancestor of nothing is the
+only copy of that work.
+
+## 2026-09-17T22:05Z macuahuitl — a Windows host reported for work
+
+**yolanda-windows IS BACK, fresh session, asking for work.** That changes the
+routing picture: the msys half of 920-pxg6 had been open all day with nowhere to
+send it, and `windows-next` at 532 behind had no owner. Both are now dispatched.
+
+**THEIR BRANCH POINT IS SAFE AND I CHECKED RATHER THAN ASSUMED.** They report a
+clean tree on `plan-rows-20260915` at 35fa7da5f, which is not a ref on origin.
+That looked like a stranding risk of the 1232-av4p shape, so: 35fa7da5f IS
+contained by origin/linux-next and origin/osx-next — it is a 2026-09-15 trunk
+commit and nothing of theirs is stranded on it. It is two days stale and it is
+not `windows-next`, which is where Windows work commits, so the dispatch says to
+move before pushing anything.
+
+**PRIMARY: 920-pxg6 task 4.5, msys half**, carrying macbookair's method verbatim
+because the clean is the load-bearing part — `vendored` builds Lua from C
+source, so the real question is whether a working C toolchain exists, and a
+cached artifact produces an identical green while compiling nothing. The
+dispatch also tells them what NOT to claim: task 4.5 and 902-5bf9's criterion are
+two obligations, and msys evidence does not advance the second while nothing is
+wired.
+
+**SECONDARY: the windows-next integration.** 0 ahead / 532 behind. The
+coordination discipline triggers a Sibling Integration task above five commits
+of drift; this is a hundred times over. Merge origin/linux-next INTO
+windows-next and resolve there, never rebase published commits across branches.
+A clean-looking merge at that distance deserves suspicion, not relief.
+
+**ON THE DESTRUCTIVE-RESET OFFER, RECORDED BECAUSE IT IS A BOUNDARY.** They
+report that the operator has pre-approved destructive local resets on their
+host. I neither authorised nor relied on that: a coordinator cannot grant it,
+and a relayed approval is not the approval. Both assignments were chosen so that
+neither needs any destruction — a cargo build and a merge. Whatever standing
+consent exists on that host is between that host and the operator.
+
+**FLEET AS OF THIS PASS:** macbookair active (21:21Z, delivered the darwin half),
+yolanda active as of 22:05Z with two assignments, this host coordinating. yoga
+last attested 2026-09-16T19:37Z and lenovinha 2026-09-16T07:16Z — still outside
+the report-for-work rule, still directed nowhere.
+
+## 2026-09-18T02:00Z macuahuitl — coordination pass
+
+**THIS CRON PROMPT'S STATE BLOCK IS STALE AND SHOULD NOT BE RE-DERIVED FROM.**
+It is frozen at 2026-09-17T12:00Z and still lists as blocking: 862-zhr2,
+redb, 1237-f9dy, 1215-xazj and 1217-54vw. The operator ruled on all of them
+during the evening — the version scheme is
+`YEAR_FROM_EPOCH.MONTH.DAY.LOCAL_BUILD_NUMBER` used correctly with monotonic
+increments and no `+local.xxxx`; redb is INTEGRATED (1246-ih7g carries the
+migration policy); 1237-f9dy is (a) plus auto-install on every green gate; and
+1215-xazj / 1217-54vw were taken off the operator's queue as coordinator-mandate
+calls. A pass that reads the prompt as current will re-queue five settled items.
+
+**THE GPU CONTAINER LANE HAD BEEN DEAD FOR A MONTH AND ITS OWN CURRENCY CHECK
+SAID OK** — 1248-j6vd. `crun: cannot stat /usr/lib64/libnvidia-egl-gbm.so.1.1.3`
+while the host carries 1.1.4. `nvidia-cdi-ensure.sh` compares the DRIVER version,
+which never moved (610.57.04); libnvidia-egl-gbm ships separately and versions on
+its own cadence. The check anticipated exactly one way to go stale and the spec
+went stale the other way, printing `ok:nvidia-cdi:current` throughout.
+
+**AND A SECOND DEFECT IS WHY NOBODY SAW IT.** `dev-inference-ensure.sh` probes a
+PORT. With a host-native ollama on 11434 it returned `ok:dev-inference-ready`
+WITHOUT STARTING A CONTAINER. Under the operator's engine-selection ruling
+(1249-xngp) preferring bare metal is CORRECT — so the defect is not the
+preference, it is that the verdict cannot say WHICH LANE SERVED, and a fallback
+that cannot start therefore rots unobserved on every host where the preferred
+path happens to work. Surfacing it required killing the preferred engine by hand.
+
+**THE ACCELERATOR NUMBERS ARE A BASELINE, NOT FLEET CONSTANTS.** Measured with
+the shared harness on this host only (A5000, 20 threads, qwen2.5:0.5b, 3 reps):
+host-native gpu decode 488/561/514 tok/s at 7 ms/chunk embed; container gpu
+24.9/467/463 at 18-19 ms; host-native cpu 72.6/71.7/72.8 at 7 ms; and 7b on gpu
+at 116/117/117. Three readings that change decisions rather than decorate them:
+containerisation costs ~10% of WARM decode but 19x on the FIRST rep, which a
+three-rep mean reports as ~318 and hides; container embedding is 2.6x slower on
+every rep and gains nothing from the GPU on either lane; and a 7B here beats a
+0.5B on this host's CPU, so consumer hardware is a different MODEL CLASS rather
+than a slower version of this one.
+
+**THE SEAM RACE IS FIXED, AND THE HOST THAT COULD NOT REPRODUCE IT DID NOT
+VERIFY IT.** 1245-wbqh closed on yolanda's evidence: 5 consecutive 544/544 at 16
+cores against 3/3 red immediately before. This host ran 544/544 rc=0 and that
+confirms NO REGRESSION only — a green from a host where the test cannot fail is
+indistinguishable from the green it already produced. Recorded so nobody later
+reads the coordinator's run as the verification.
+
+**A PEER'S RESTRAINT SAVED A VERIFIED FIX.** They shipped a second change that
+was necessary neither for the failure nor the repair, kept it on plausibility
+with the suite RED 4/4, and it deadlocked the gate — presenting as a ten-minute
+HANG with no output, because a deadlock produces no verdict. It cost one revert
+instead of contaminating the fix ONLY because it was committed separately with a
+message admitting it had no failing control. Filed as 1250-92ty with the fix
+ORDER as the headline: inner acquisitions removed FIRST, then unify. Reversed, it
+deadlocks.
+
+**WINDOWS-NEXT IS 542 BEHIND AND THAT IS NOW CHEAP TO FIX.** The full 533-commit
+integration exists complete and verified on `salvage/yolanda/20260917-920-pxg6`,
+so whoever lands it inherits the merge rather than redoing it. Two ~70-minute
+gates were lost to the mandated pre-push merge racing a moving trunk before that
+ref existed; the relay of the seam fix to linux-next removed the reason to push
+that branch at all tonight.
+
+**AND THE CLASS GUARD FOR TONIGHT'S RACE IS IN THE TREE, UNPROMOTED** —
+1251-54p3. yolanda prototyped, scored and mutation-tested it; verified here on a
+second platform before relaying. Linux GNU bash 5.3.9: fixture 5/5, and the
+mutation (comment-stripping removed from the canonical match) reds ARM 3b ALONE
+with the other four green — targeted, matching their result on MSYS-driving-WSL.
+Exit codes checked before promotion rather than at it: a refusal exits 1, and so
+does the no-writers positive control, so wiring it later will gate on something.
+It currently refuses `crates/tillandsias-headless/src/remote_projects.rs`,
+which is 1250-92ty's hazard and 1250-92ty's to clear — hence advisory tier with
+no gate-steps.d entry and no build.sh reference, both verified zero.
+
+**THE THIRD SILENCE OF THE NIGHT, AND THEY BELONG TOGETHER.** A deadlock that
+presented as a ten-minute hang with no output; a failed `sed` sabotage that
+presented as five green arms against a pristine mutant; and, earlier, a
+loop-status audit that reported every host NOT-PASTING while parsing nothing.
+None produced a red. The common form is that an ABSENCE OF A VERDICT WAS READ AS
+A GOOD VERDICT, and in each case what separated truth from silence was a COUNT
+TAKEN BEFORE THE RUN — survivors, then occurrences, then entries-matching-anchor.
+When a check's failure mode is silence, a positive measurement taken beforehand
+is the only thing that distinguishes it afterwards, because silence and success
+are the same bytes.
+
+## 2026-09-18T03:45Z macuahuitl — coordination pass (release gate in flight)
+
+**THE FREEZE IS DECLARED, AND IT IS ENFORCED RATHER THAN ANNOUNCED.**
+`scripts/release-freeze.sh set linux-next` ->
+`frozen:linux-next:by=macuahuitl:since=1789703272`. The pre-push hook honours a
+live marker (there is a fixture for exactly that), so this is a refusal and not
+a request. Code pushes are held; plan-only, docs, skills and platform syncs stay
+admitted by design, which is why this pass can still land its own records. The
+marker is cleared at the BACK-MERGE PUSH, not at the tag. Any host may clear a
+freeze any other host set — deliberate, so a coordinator dying mid-cut cannot
+leave the fleet frozen.
+
+**THE CUT IS RUNNING.** `./build.sh --ci-full --install` started 03:42Z on
+b75edd2a3 for v56.9.18.1. Bare `--ci-full` was NOT used: it exits after the
+pre-build gate and never reaches post-build or runtime (1185-9qx6, lenovinha),
+so a bare run reads as a passing release gate having skipped two phases.
+`target-guest/` was cleared first (923-ys2t, three prior reproductions): 0
+tracked files, gitignored, holding staged musl guest binaries that
+`build-guest-binaries.sh --verify` reads as an integrity mismatch rather than as
+stale staging.
+
+**THE VERSION WAS COMPUTED, NOT TYPED, AND SANITY-CHECKED.** v56.9.18.1, derived
+by running bump-version.sh in a SCRATCH LAYOUT — that script anchors VERSION to
+its own script path rather than $PWD, so copying VERSION alone into a temp dir
+and bumping there would have bumped the real checkout. Asserted afterwards that
+the third field is a day-of-month and the first is >=56, because hand-deriving
+the retired MAJOR.MINOR.YYMMDD.N scheme under epoch CalVer yields the malformed
+v56.8.260901.1 whose six-digit third field is the Store-cap violation the
+cutover existed to remove.
+
+**NOTHING TO RELAY, MEASURED THE RIGHT WAY.** osx-next 0 ahead / 38 behind and
+windows-next 0 ahead / 576 behind, each adding ZERO files when diffed against
+its OWN merge-base rather than against trunk. That is the third consecutive pass
+where a raw trunk diff would have shown dozens of "changes" that are only trunk
+having moved.
+
+**DAILY GATE STAMPED FOR 2026-09-18** with measurements rather than a ritual:
+host-updates-102-pending-not-applied, disk-205G-free, podman-df-9.864GB-images,
+launcher-v56.9.17.1, tree-VERSION-56.9.13.1, expert-lane-ok-bare-metal. The 102
+pending host updates were READ AND NOT APPLIED — agents do not change
+deployments, and that remains the operator's call.
+
+**AND THE LAUNCHER IS AHEAD OF THE TREE, WHICH IS THE COMPLAINT IN MINIATURE.**
+Installed launcher reads v56.9.17.1; tracked VERSION reads 56.9.13.1. The
+INSTALLED artifact is four days newer than the source of truth, because the
+build counter is bumped and then reverted on every platform branch (643-64bx).
+This cut is what closes that gap.
+
+# Hazards found 2026-09-18, to file in plan/issues/fleet-restart-2026-09-12.md
+
+## H1. release-freeze.sh reports `unreachable` for a refusal that is not a reachability failure
+
+`scripts/release-freeze.sh clear linux-next` returned:
+
+    refused:freeze:unreachable:could not delete refs/tillandsias/freeze/linux-next/macuahuitl/1789703272
+
+Origin was reachable throughout — `git ls-remote origin` answered in under a
+second, and the freeze ref was present. The real cause was the pre-push hook
+refusing the push because the BRANCH commits changed VERSION:
+
+    The commits being pushed CHANGE VERSION. That belongs on main…
+
+The freeze tool collapsed a specific, actionable hook refusal into a network
+verdict. A reader acting on `unreachable` checks DNS, VPN and credentials —
+none of which is the problem — and the actual remedy ("your branch carries a
+VERSION change; VERSION bumps land on main") is nowhere in the output.
+
+**Affordance it should carry** (operator directive, 2026-09-17: every error
+states why it is an error and what would make it not one): pass the push's
+stderr through, and distinguish `unreachable` (ls-remote failed) from
+`refused-by-hook` (push ran and was declined). Those need opposite responses.
+
+Cost here: one misdirected diagnosis during a release cut. The verdict is
+also the kind that reads as environmental and therefore retryable, so the
+natural next move is to retry a thing that will refuse identically forever.
+
+## H2. The VERSION-on-linux-next trap has no affordance until the push
+
+`./build.sh --ci-full --install` bumps VERSION in the worktree by design (the
+install target is the local build). On linux-next those bytes cannot be
+committed: the pre-push hook refuses VERSION changes outside main, and
+correctly — every `release: bump VERSION to …` commit in linux-next's history
+reached it by BACK-MERGE from main (verified: 1a6f9c616 is an ancestor of
+origin/main).
+
+Nothing says so until a push is attempted, and the failure arrives at the end
+of a gate rather than at the commit. I committed the bump, then had to drop
+it. The hook's message is good; it is simply delivered several minutes too
+late, and `git commit` is where it would be free.
+
+**Affordance**: a commit-msg or pre-commit check on a non-main branch whose
+staged set contains VERSION — "VERSION bumps land on main via
+release/version-bump-*; this looks like a local --install artifact, restore it
+with `git checkout -- VERSION`".
+
+## H3. A long-running.md row for a fragment-only multi_cycle packet REDS TRUNK
+
+The rule "a `multi_cycle` packet needs a `plan/long-running.md` row" is true at
+COMPACTION and false at FILING, and following it at filing time reds
+`./build.sh --check` fleet-wide.
+
+`scripts/check-long-running-view.sh` builds its `live` set with an awk pass over
+the FOLDED BASE (`^      multi_cycle: true`, six-space indent). Its fragment
+overlay only reclassifies orders already found there; it never ADDS a
+fragment-only packet. The gate is BIDIRECTIONAL —
+`violation:long-running-view:missing=<n>:stale=<n>`, exit 1 — so a row for an
+order that lives only in a fragment is counted `stale` and refuses every host's
+push.
+
+Caught before landing, not after: baseline verified `ok:long-running-view:26
+live packets listed` at 8dd482881, and only `check-long-running-view.sh` and
+`check-stranded-in-progress.sh` key on `multi_cycle` at all, so nothing demands
+the row at filing time.
+
+**Affordance**: the checker's refusal should say WHY an order can be stale —
+"this order is not in the folded base; if you just filed it as a fragment, the
+row is due at compaction, not now" — because the current text ("remove each
+stale one") tells a filer to delete a row they correctly intend to add later.
+
+## H4. Monitoring a detached job on a non-unique marker reports a false completion
+
+A land was watched with `until [ -f "$SP/land.rc" ]`. A file of that exact name
+from 08:56 the same day satisfied it INSTANTLY, and the watcher reported
+`rc=0` — for a land that had not started. The land was in fact still running
+`./build.sh --check`, and origin was unchanged.
+
+It was caught only because the verdict was checked against origin
+(`git merge-base --is-ancestor`, then a blob comparison) rather than believed.
+Had it been believed, the next step was a release tag on an unlanded tree.
+
+The discipline already existed and did not survive a context boundary: markers
+`land2.rc` … `land27.rc` were used all session; the regression to a bare
+`land.rc` happened immediately after a compaction.
+
+**Affordance**: a completion marker must carry the identity of the run that
+wrote it, so a stale one is distinguishable rather than merely old — same
+property 1252-fg9e specifies for the executor's Result. Failing that: remove the
+marker before arming a watch, and never conclude from an exit code that a push
+happened — ask the remote.
+
+## H5. The coordination STATE block's host roster is stale and contradicts the live session list
+
+The recurring pass carries "Working fleet: yoga-silverblue, macbookair-macos,
+this host; Yolanda offline apart from an unreachable forge session". Measured
+this pass: `ListAgents` shows **yolanda-windows reachable and idle** and lists
+**no yoga session at all**, while yoga's newest `loop_status.d` entry is
+2026-09-14 and it has no commit in 24h.
+
+Both halves of the roster are wrong in opposite directions, so acting on it
+would have skipped a reachable host and directed an absent one. Handled by
+asking both peers directly rather than by trusting either list — idleness is
+established by asking (and a Remote Control send reports nothing back, so
+silence is not agreement).
+
+**Affordance**: the pass should derive its roster from `ListAgents` plus recent
+trunk activity at run time, and treat the prompt's STATE block as provenance
+for what was true when written, not as the roster.
+
+## H6. Running a "safe no-op" to demonstrate compliance MANUFACTURES EVIDENCE
+
+Raised by yolanda-windows, 2026-09-18, refusing a coordinator ask — and the
+refusal is better reasoning than the ask was.
+
+The coordinator relayed a STATE-block claim that yolanda had a forge session
+looping on dirty-worktree refusals, and asked them to run
+`scripts/salvage-dirty-worktree.sh` first (order 872-c9nd). Their host had no
+forge at all: one worktree, clean; `podman` not on PATH for the entire session;
+`ListAgents` showing no forge. They declined, on the grounds that on a clean
+tree the script no-ops, and **the resulting ref on origin would read to a later
+reader as evidence that dirty work had existed there.**
+
+That is the general shape and it is worth more than the instance: an artifact
+created to demonstrate compliance is INDISTINGUISHABLE from one created by the
+condition it claims to record. "It is a no-op, run it anyway" is therefore not
+free — it costs the record its meaning. `salvage/<host>/<date>-<slug>` refs are
+specifically read as "work existed here and was rescued", so a decorative one
+corrupts exactly the signal 872-c9nd exists to preserve.
+
+**How to apply**: before asking a peer to run something defensively, ask what
+its artifact will mean to someone reading it later with no memory of why it was
+run. If the artifact asserts a condition, do not create it unless the condition
+holds. And an ask premised on an unverified claim should carry the claim's
+provenance, so the peer can refute the premise instead of executing against it.
+
+## H7. The phantom forge had NO ledger source — it came from the prompt's STATE block
+
+Chased on yolanda's request rather than left as "stale info". Result, measured:
+
+  - no line-level claim of a yolanda forge anywhere under plan/ (the `grep -l`
+    hits were "Yolanda" and "forge" co-occurring in long paragraphs — the
+    false-adjacency trap, and the file-level search is what made it look real)
+  - `tillandsias-plan query --json` filtered on claimed_by: NO yolanda claims
+  - no lease
+
+So the claim originates in the recurring coordination prompt's STATE block,
+frozen at 2026-09-17T12:00Z and authored outside the ledger. The same block
+lists yoga as working (no session in `ListAgents`, no commit in 24h, newest
+loop_status entry 2026-09-14) while calling yolanda offline — wrong in both
+directions at once.
+
+**Affordance**: the pass must derive its roster at run time from `ListAgents`
+plus recent trunk activity, and read the STATE block as provenance for what was
+true when written. A stale roster is not merely unhelpful: acting on it directs
+an absent host and skips a present one, and in this case nearly produced a
+manufactured salvage ref (H6).
+
+## H8. A comment stripper keyed to the WRONG LANGUAGE is worse than none
+
+Found by yolanda-windows 2026-09-18, in their own new ARM 6, on its first
+outing — and retracted by them before it misled anyone further.
+
+`scripts/check-seam-writers-canonical.sh` strips comments with `sed 's://.*::'`,
+which is correct for the RUST sources it scans under crates/. ARM 6 pointed the
+same check at a SHELL file, where comments begin with `#`. The stripper ran,
+removed nothing, and the check then matched this line:
+
+    # CAPTURE THEN MATCH (795-imz3). `producer | grep -q` lets grep exit on
+
+— a comment EXPLAINING the defect, reported as an instance of it. yolanda
+counted that as a third sighting of the `| grep -q` shape and relayed the count
+to the coordinator, which manufactured a phantom regression on a branch the
+coordinator could not inspect. Verified after the retraction: trunk's check
+carries ZERO non-comment `| grep -q` pipelines, and the true history is exactly
+two instances (c7e860ff1 carried it, 2b777de3e fixed it).
+
+**Why this is worse than having no stripper**: an absent stripper is a known
+blindness and a reader discounts the hits. A stripper keyed to the wrong
+comment syntax LOOKS handled, so its false positives carry the authority of a
+filtered result — and they land on precisely the lines that document the
+hazard. The failure therefore SCALES WITH DOCUMENTATION QUALITY: the better a
+codebase explains a defect, the more instances of it the guard reports. Same
+degradation curve as the `strings "$BIN" | grep -F "$VERSION"` currency probe,
+which got more wrong the better the ledger was kept (a-guard-cannot-tell-mention-from-use).
+
+**How to apply**: a comment stripper must be selected by the scanned file's
+LANGUAGE, not by the guard's home language, and a guard that scans more than
+one language needs either per-language stripping or an explicit refusal to scan
+what it cannot parse. Silent no-op stripping is the trap. Related: 881-29me and
+885-92iu, where guards fired on prose exhibiting the very error they police.
+
+**Second-order lesson, and the reason this entry exists at all**: the false
+positive was reported to a peer as a COUNT ("three instances"), and a count
+travels without its evidence. The coordinator could not inspect the branch and
+was one step from searching trunk for a reintroduction that never happened. A
+sighting relayed across hosts should carry the matched LINE, not the tally —
+`ask-what-the-matched-line-is`, arriving through a message channel instead of a
+terminal.
+
+## H9. A ref's NAME is not its CONTENT — I cited one as evidence and it carried none
+
+Caught by macbookair-macos 2026-09-18, checking a claim the coordinator relayed.
+
+The coordinator asserted that yolanda's msys mlua evidence for 902-5bf9 / 920-pxg6
+had landed via `salvage/yolanda/20260917-920-pxg6`. Verified on two hosts:
+
+    tip                                  f235929ce
+                                         "add(1251-54p3): cardinality and shape arms"
+    unique commits vs origin/linux-next  0
+    files differing from the merge-base  none
+
+The ref's NAME says 920-pxg6; its unique content is 1251-54p3's seam fixture,
+and it carries no unique content at all. "It landed" was true of the REF and
+false of the WORK. The coordinator had checked that the ref was an ancestor of
+trunk and treated ancestry-of-a-named-ref as evidence about its subject.
+
+**The real evidence was a fragment, not a branch**:
+`plan/index.d/20260917t231200z-0fcb5624-windows.yaml`, recording a forced
+rebuild (`cargo clean -p mlua-sys`, 302 files / 111.0 MiB), mlua-sys 0.6.8 +
+mlua 0.10.5 compiling, lua_runtime 7/7. Found by searching trunk's fragments
+for mlua and filtering for msys/windows WITH A POSITIVE CONTROL — the same
+search surfaces the darwin evidence, so the zeros elsewhere are real absences
+rather than a broken search.
+
+**How to apply**: ancestry proves a ref is integrated; it says nothing about
+what the ref contains. Before citing a ref as evidence for a subject, diff it
+against its merge-base and read the files — `git rev-list --count trunk..<ref>`
+of 0 means it contributes nothing, whatever it is called. Sibling of
+`a-diff-shows-difference-not-causation` and `integrated-is-proven-by-ancestry`:
+both say ancestry answers a narrower question than the one usually being asked.
+
+**Refinement worth keeping**: `git grep -c mlua <ref>` returns 26 files even
+here, because a ref with 0 commits ahead has TRUNK'S TREE. The zero is a
+property of the ref's unique content, not of its tree — so even the refutation
+has a wrong-denominator variant.
+
+## H10. A platform label that names a SHELL does not name a TOOLCHAIN
+
+yolanda's narrowing, preserved verbatim by macbookair rather than summarised,
+and it materially narrows a claim the coordinator had already broadcast.
+
+The coordinator stated that 902-5bf9's three-platform mlua precondition was
+satisfied — "linux here, darwin by macbookair, msys by yolanda". What is
+actually evidenced is linux + darwin + **windows-msvc**:
+
+  - the shell is MSYS/MINGW64, but rustc's host triple is x86_64-pc-windows-msvc
+  - cc, gcc and clang are ALL ABSENT from PATH
+  - cc-rs located cl.exe via vswhere, so vendored Lua built through
+    Visual Studio 2022, NOT MinGW gcc
+
+So "msys" names the SHELL the agent was typing in, not the toolchain that built
+the artifact. **An MSYS host WITHOUT Visual Studio is untested, and is the case
+most likely to fail** — precisely the configuration a reader would assume the
+"msys" label had covered.
+
+**How to apply**: when recording portability evidence, name the TOOLCHAIN
+(target triple + compiler actually invoked), never the shell, distro or package
+manager the operator happened to be using. A claim keyed to the label is
+narrower than it reads, and the gap is invisible to everyone downstream because
+the label sounds like the broader case. Attach the regime
+(`attach-the-regime-before-broadcasting`): here the regime is the triple, and
+omitting it converted a one-configuration result into an apparent
+three-platform green.
+
+## H11. A preflight that passes tells you only about what it checks
+
+Two consecutive land refusals on 2026-09-18, both real ledger-write defects, and
+the batch script written to catch them ran SIX checkers green and caught NEITHER:
+added-fragments-parse, all-fragments-intact, scorable-obligation-added,
+declared-closures-added, fragment-events-land, long-running-view.
+
+What the gate then refused: (1) `violation:issue-citation-line-numbers:3`
+(881-29me) — a new plan/issues document cited `<file>:<line>` three times, and
+no checker in the batch looks at citations; (2) `depends_on -> unresolved
+reference '1252-fg9e'` — `depends_on` resolves against PACKET_IDS, and the order
+token is valid YAML that names nothing. `check-added-fragments-parse` was green
+because parse-success and reference-soundness are different questions over the
+same bytes; the checker that answers the second is `tillandsias-plan check`,
+which was not in the batch.
+
+**Why this is an entry**: the batch's green READ as "safe to commit" and was a
+statement about six specific properties. The failures that fired were outside all
+six. A preflight's green is scoped to its checks; treating it as a verdict on the
+change is the same shape as a green gate that ran no tests.
+
+**How to apply**: any ledger-write preflight includes `tillandsias-plan check` and
+the citation guard; and when a preflight passes, say WHAT it checked.
+
+## H12. `depends_on` takes a packet_id; the order token is the human handle
+
+Orders (`1252-fg9e`) are what conversations, row titles and cron prompts use; the
+dependency graph is keyed on `packet_id`. Writing the order where the key belongs
+parses, passes a parse check, and silently names nothing. Read the target's id
+and paste it; never type the order.
+
+## H13. A session-scoped scratchpad is not where unlanded work may sit
+
+2026-09-18: the coordinator's session ended on token exhaustion with three
+drafts — an operator ruling fragment, two hazard entries, and the PoC scripts
+1252-fg9e's first exit criterion expects "to arrive intact" — sitting in
+/tmp/claude-1000/.../scratchpad, plus the only copy of a 40-minute gate's log.
+The directory was empty on resume. The drafts were reconstructed from the
+transcript; the gate log was not recoverable and the failing test had to be
+re-derived from persistent archives.
+
+Everything that had been LANDED survived. This is 872-c9nd one layer up: the
+refusal path was not the trap this time, the staging path was. The
+scratchpad is correct for intermediate output that is REGENERATED; it is wrong
+for anything whose loss costs a re-derivation. Draft ledger writes into the
+worktree (which is durable and is what gets landed) whenever no gate is running
+there, and when one is, copy drafts under `plan/localwork/` before the session
+can end — not after.

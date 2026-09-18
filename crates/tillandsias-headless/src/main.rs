@@ -7420,9 +7420,14 @@ fn build_opencode_forge_args(
     // the forge. lib-common.sh's rewrite_origin_for_enclave_push detects the
     // pre-injected config and skips redundant writes.
     // @trace plan/issues/forge-gitconfig-quarantine-and-injection-2026-07-07.md
-    if let Some(gitconfig_path) =
-        write_forge_gitconfig(project_name, mirror_id, host_checkout, resolved_remote_url)
-    {
+    if let Some(gitconfig_path) = write_forge_gitconfig(
+        project_name,
+        mirror_id,
+        host_checkout,
+        resolved_remote_url,
+        // ORDER 1021-hf9e: production resolves the root; tests pass their own.
+        &tillandsias_core::cache_root::cache_root(),
+    ) {
         args.extend([
             "--mount".into(),
             format!(
@@ -10941,9 +10946,26 @@ pub(crate) fn write_forge_gitconfig(
     mirror_id: Option<&str>,
     host_checkout: Option<&Path>,
     resolved_remote_url: Option<&str>,
+    // ORDER 1021-hf9e. PASSED IN, so a test needs no process-global write to
+    // redirect where this lands. It used to call cache_root() here, which reads
+    // XDG_CACHE_HOME falling back to HOME — and the tests that wanted to
+    // redirect it did so by SETTING HOME, under env_lock().
+    //
+    // THE VICTIM NEVER TOOK THAT LOCK. forge_credential_quarantine_mounts_present
+    // reaches this function through two builders and holds only the podman seam
+    // lock, so it raced the HOME writers: a lock protects only the participants
+    // who take it. When HOME pointed at another test's tempdir — or one already
+    // dropped — create_dir_all below failed, `.ok()?` turned that into None AT
+    // THE POINT IT HAPPENED, the gitconfig mount silently vanished, and an
+    // assertion several frames away failed in a test that did nothing wrong.
+    //
+    // Same remedy as tillandsias-core's ca_path, which was itself about HOME:
+    // remove the shared state at its SOURCE rather than serialise the readers.
+    // tillandsias_core::cache_root::cache_root_from is the injectable form that
+    // precedent already established.
+    cache_root: &Path,
 ) -> Option<PathBuf> {
-    // Order 815-gdjk: XDG-first via the shared resolver.
-    let forge_git_dir = tillandsias_core::cache_root::cache_root().join("forge-gitconfig");
+    let forge_git_dir = cache_root.join("forge-gitconfig");
     std::fs::create_dir_all(&forge_git_dir).ok()?;
 
     let config_path = forge_git_dir.join(format!("{}.config", project_name));
@@ -14849,6 +14871,13 @@ fn forge_spec_index_volume(project_name: &str) -> String {
     format!("tillandsias-spec-index-{project_name}")
 }
 
+// Same rationale the sibling builder below records: all arguments are distinct,
+// named forge-launch inputs, and bundling them into a struct would add
+// indirection without clarifying the call sites. ORDER 1021-hf9e added
+// `host_mount`, which crosses clippy's threshold — taking the value as an
+// argument is the point of that order, since reading it from the process env
+// inside the builder is exactly the shared state being removed.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_forge_agent_run_args(
     project_path: &Path,
     project_name: &str,
@@ -14857,6 +14886,9 @@ pub(crate) fn build_forge_agent_run_args(
     version: &str,
     mode: ForgeAgentMode,
     debug: bool,
+    // ORDER 1021-hf9e: explicit, so a test exercising either lane needs no
+    // process-global write. Production callers pass forge_uses_host_mount().
+    host_mount: bool,
 ) -> Vec<String> {
     build_forge_agent_run_args_with_vault(
         project_path,
@@ -14873,6 +14905,7 @@ pub(crate) fn build_forge_agent_run_args(
         debug,
         None,
         None,
+        host_mount,
     )
 }
 
@@ -14896,6 +14929,22 @@ fn build_forge_agent_run_args_with_vault(
     debug: bool,
     vault_secret: Option<&str>,
     prompt: Option<&str>,
+    // ORDER 1021-hf9e. PASSED IN, never read from the process env here. This
+    // used to call forge_uses_host_mount() inside the builder, so a test that
+    // exercised the opt-in host-mount lane had to SET THE PROCESS-GLOBAL
+    // TILLANDSIAS_FORGE_HOST_MOUNT — and cargo runs this suite's tests
+    // concurrently in ONE process, so an unrelated test building args at the
+    // same moment saw the other test's value.
+    //
+    // MEASURED on yoga 2026-09-16, four default parallel runs at one commit:
+    // three clean and one failing `forge_agent_run_args_export_debug_when_requested`
+    // on `assertion failed: !has_arg(&args, "TILLANDSIAS_PROJECT_HOST_MOUNT=1")`
+    // — an assertion about a lane that test never enabled.
+    //
+    // Same remedy as tillandsias-core's ca_path: REMOVE the shared state rather
+    // than serialise around it. A #[serial] or a wider env_lock() would hide the
+    // race and leave the global readable by anything else in the process.
+    host_mount: bool,
 ) -> Vec<String> {
     let image = forge_image_tag(version);
     // A prompt-driven Codex run is non-interactive (`codex exec "<prompt>"`):
@@ -14941,7 +14990,6 @@ fn build_forge_agent_run_args_with_vault(
     // Order 437: clone-only by default. The host-checkout bind mount at
     // /home/forge/src/<project> is the OPT-IN legacy shared-mount path; without
     // it the entrypoint's clone_project_from_mirror clones a fresh tree there.
-    let host_mount = forge_uses_host_mount();
     let spec = if host_mount {
         // Order 465 residual: never silent — announce the reduced isolation.
         warn_forge_host_mount_isolation_reduced();
@@ -15202,9 +15250,14 @@ fn build_forge_agent_run_args_with_vault(
     // /home/forge/.config/git — the file is owned by Tillandsias, stored
     // outside the project workspace, and bind-mounted read-only.
     // @trace plan/issues/forge-gitconfig-quarantine-and-injection-2026-07-07.md
-    if let Some(gitconfig_path) =
-        write_forge_gitconfig(project_name, mirror_id, host_checkout, resolved_remote_url)
-    {
+    if let Some(gitconfig_path) = write_forge_gitconfig(
+        project_name,
+        mirror_id,
+        host_checkout,
+        resolved_remote_url,
+        // ORDER 1021-hf9e: production resolves the root; tests pass their own.
+        &tillandsias_core::cache_root::cache_root(),
+    ) {
         spec = spec.bind_mount(
             gitconfig_path.display().to_string(),
             "/home/forge/.gitconfig",
@@ -15318,6 +15371,11 @@ fn build_forge_agent_run_args_with_vault(
 
 /// Build the full host-terminal command for an interactive tray launch.
 #[cfg_attr(not(feature = "tray"), allow(dead_code))]
+// ORDER 1021-hf9e, second pass. Same reason the sibling builders carry this:
+// `host_mount` crosses clippy's threshold, and taking it as an argument is the
+// entire point — reading it from the process env in here is the shared state
+// being removed.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_forge_agent_run_argv(
     project_path: &Path,
     project_name: &str,
@@ -15326,6 +15384,12 @@ pub(crate) fn build_forge_agent_run_argv(
     version: &str,
     mode: ForgeAgentMode,
     debug: bool,
+    // ORDER 1021-hf9e. The FIRST pass moved the env read out of the two arg
+    // builders and into THIS function's body, which left it still inside a
+    // function eight tests call — so forge_credential_quarantine_mounts_present
+    // kept failing in 2 of 10 parallel runs. Moving a global read one level up
+    // is not removing it. It is now the caller's to resolve.
+    host_mount: bool,
 ) -> Vec<String> {
     let mut argv = vec!["podman".to_string()];
     argv.push("run".to_string());
@@ -15360,6 +15424,7 @@ pub(crate) fn build_forge_agent_run_argv(
         version,
         mode,
         debug,
+        host_mount,
     ));
     argv
 }
@@ -15543,6 +15608,8 @@ fn run_forge_agent_cli_mode(
         debug,
         provider_vault_secret,
         prompt,
+        // ORDER 1021-hf9e: read the process env HERE, in the production lane.
+        forge_uses_host_mount(),
     );
 
     let rt = podman_runtime()?;
@@ -15689,6 +15756,9 @@ pub(crate) fn launch_forge_agent(
             VERSION.trim(),
             mode,
             debug,
+            // ORDER 1021-hf9e: the process env is read HERE, in the production
+            // launcher, and nowhere a test can reach concurrently.
+            forge_uses_host_mount(),
         )
     };
 
@@ -18044,23 +18114,6 @@ mod tests {
     /// secondary failures that bury the defect which caused them.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// ORDER 880-tdwn: pin the podman seam to /bin/false for a test's
-    /// lifetime, on its own dedicated mutex, restoring on drop. The forge
-    /// arg-builder family reaches `vault_bootstrap::container_running` (via
-    /// `read_provider_api_key`), which resolves podman — bare resolution in a
-    /// parallel test run is the race that stopped the live enclave. /bin/false
-    /// makes the vault probe a deterministic "not running" (the no-vault
-    /// builder path these hermetic tests mean to exercise anyway).
-    ///
-    /// LOCK ORDER: seam-users take this guard FIRST, before env_lock/
-    /// env_guard, consistently — a consistent order cannot deadlock.
-    /// EVERY writer of TILLANDSIAS_PODMAN_BIN in this tests mod serializes on
-    /// THIS mutex, taken before env_lock/env_guard — the fake-podman tests
-    /// hold it via `podman_seam_lock()` while their TestEnvRestore manages
-    /// the value. A writer outside the lock reintroduces the mid-test
-    /// var-drop this exists to end.
-    static PODMAN_SEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     /// ORDER 1119-w2rj. `set_current_dir` is PROCESS-GLOBAL and Rust runs tests
     /// as threads in one process, so a test that moves the CWD races every other
     /// test that touches a relative path. Serialised the same way ENV_LOCK
@@ -18068,8 +18121,26 @@ mod tests {
     /// directory must hold this and restore the original before releasing it.
     static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// ORDER 880-tdwn: pin the podman seam to /bin/false for a test's
+    /// lifetime, restoring on drop. The forge arg-builder family reaches
+    /// `vault_bootstrap::container_running` (via `read_provider_api_key`),
+    /// which resolves podman — bare resolution in a parallel test run is the
+    /// race that stopped the live enclave. /bin/false makes the vault probe a
+    /// deterministic "not running" (the no-vault builder path these hermetic
+    /// tests mean to exercise anyway).
+    ///
+    /// EVERY writer of TILLANDSIAS_PODMAN_BIN ANYWHERE IN THIS CRATE
+    /// serialises on the canonical `runtime_assets::podman_seam_lock`, which
+    /// this delegates to. It used to be a private `PODMAN_SEAM_LOCK` static
+    /// living in this tests mod — which is exactly why the invariant could say
+    /// "every writer in this tests mod" and be TRUE AS WRITTEN while
+    /// `accel_probe` repointed the same var under a mutex of its own. The
+    /// scope of the guarantee was the bug, not its wording.
+    ///
+    /// LOCK ORDER: seam-users take this guard FIRST, before env_lock/
+    /// env_guard, consistently — a consistent order cannot deadlock.
     fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
-        PODMAN_SEAM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        crate::runtime_assets::podman_seam_lock()
     }
 
     fn podman_false_seam() -> PodmanFalseSeam {
@@ -18317,6 +18388,33 @@ mod tests {
     /// mount changed — goes red here.
     #[test]
     fn nix_cache_launch_args_parity_is_two_sided() {
+        // ORDER 1235-b5sf. THIS TEST READS $HOME TWICE AND COMPARES THE RESULTS.
+        //
+        // Once below, to build `script_args` from the shell script's variable
+        // table, and again inside `build_nix_cache_run_args` (:5503), which
+        // derives the same paths for the Rust side. Two reads of a
+        // process-global that a neighbouring test mutates — so a writer landing
+        // between them makes the two sides disagree about a value neither side
+        // is testing, and the parity assertion fails on a difference it did not
+        // introduce.
+        //
+        // MEASURED on yoga 2026-09-16 BEFORE this line existed: 16 failures in
+        // 30 runs against `nvidia_cdi_available_honors_user_config_dir`, whose
+        // temp HOME (`/tmp/tilland-cdi-<pid>`) appeared in the Rust side of the
+        // diff while the real HOME appeared in the script side. It also reded a
+        // land gate on this host, having passed the attempt 20 minutes earlier.
+        //
+        // `env_lock()` IS THE RIGHT LOCK AND `env_guard()` IS NOT ENOUGH. There
+        // are two distinct mutexes here: ENV_LOCK (:18115, reached by
+        // env_guard, 7 call sites) and the canonical crate-wide lock (:20001,
+        // delegating to runtime_assets::env_lock, whose own comment says "two
+        // independent locks serialise nothing" — order 434 unified them once
+        // already). Every one of the 7 env_guard callers ALSO takes env_lock,
+        // so the canonical lock is the one every HOME writer in this binary
+        // holds, and taking it is what makes a READER safe. Taking env_guard
+        // instead would serialise this against seven writers and leave it
+        // racing the rest.
+        let _env = env_lock();
         let script_path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../scripts/nix-cache-service.sh"
@@ -20196,6 +20294,7 @@ mod tests {
             "1.2.3",
             ForgeAgentMode::Maintenance,
             true,
+            false,
         );
 
         assert_eq!(argv.first().map(|s| s.as_str()), Some("podman"));
@@ -20610,6 +20709,7 @@ mod tests {
                 "1.2.3",
                 mode,
                 false,
+                false,
             );
             assert!(
                 !has_arg(&argv, "--replace"),
@@ -20685,6 +20785,7 @@ mod tests {
             &PathBuf::from("/tmp/ca"),
             "1.2.3",
             ForgeAgentMode::Claude,
+            false,
             false,
         );
 
@@ -20783,6 +20884,7 @@ mod tests {
             "1.2.3",
             ForgeAgentMode::Claude,
             false,
+            false,
         );
 
         let mut found_ssh = false;
@@ -20861,6 +20963,7 @@ mod tests {
             "1.2.3",
             ForgeAgentMode::Claude,
             false,
+            false,
         );
         let joined = argv.join(" ");
         assert!(
@@ -20894,6 +20997,7 @@ mod tests {
             &PathBuf::from("/tmp/ca"),
             "1.2.3",
             ForgeAgentMode::Claude,
+            false,
             false,
         );
         let joined = argv.join(" ");
@@ -20951,6 +21055,7 @@ mod tests {
             "0.2.260518",
             ForgeAgentMode::Claude,
             true,
+            false,
         );
         eprintln!("=== SAMPLE ARGV (Claude, tillandsias project) ===");
         for (i, a) in argv.iter().enumerate() {
@@ -22959,6 +23064,7 @@ mod tests {
             false,
             None,
             Some("delegated codex"),
+            false,
         );
         for (lane, args) in [("opencode", opencode), ("codex", codex)] {
             assert!(
@@ -23070,6 +23176,7 @@ mod tests {
             false,
             None,
             None,
+            false,
         );
         for (lane, args) in [("opencode", &opencode), ("agent", &agent)] {
             assert!(
@@ -23109,6 +23216,7 @@ mod tests {
             false,
             None,
             None,
+            false,
         );
         for (lane, args) in [("opencode", &opencode), ("agent", &agent)] {
             assert!(
@@ -23209,6 +23317,7 @@ mod tests {
             false,
             None,
             None,
+            false,
         );
         for (lane, args) in [("opencode", &opencode), ("agent", &agent)] {
             assert!(
@@ -24424,6 +24533,7 @@ esac
             "1.2.3",
             ForgeAgentMode::Codex,
             false,
+            false,
         );
 
         assert!(has_arg(&argv, "PROJECT=alpha"));
@@ -24459,6 +24569,7 @@ esac
                 false,
                 Some("provider-forge-lease"),
                 None,
+                false,
             );
             assert!(
                 has_arg(&args, "--secret"),
@@ -24485,6 +24596,7 @@ esac
                 false,
                 Some("must-not-mount"),
                 None,
+                false,
             );
             assert!(
                 !args.iter().any(|arg| arg.contains("must-not-mount")),
@@ -24515,6 +24627,7 @@ esac
             false,
             Some("codex-forge-lease"),
             Some(prompt),
+            false,
         );
         assert!(
             has_arg(&with_prompt, &format!("TILLANDSIAS_CODEX_PROMPT={prompt}")),
@@ -24539,6 +24652,7 @@ esac
             false,
             Some("codex-forge-lease"),
             None,
+            false,
         );
         assert!(
             has_arg(&no_prompt, "--tty") && has_arg(&no_prompt, "--interactive"),
@@ -24609,8 +24723,9 @@ esac
             (ForgeAgentMode::Antigravity, "antigravity"),
             (ForgeAgentMode::Maintenance, "terminal"),
         ] {
-            let args =
-                build_forge_agent_run_args(&project, "alpha", None, &certs, "1.2.3", mode, false);
+            let args = build_forge_agent_run_args(
+                &project, "alpha", None, &certs, "1.2.3", mode, false, false,
+            );
             let identity = format!("TILLANDSIAS_AGENT={expected}");
             assert!(
                 has_arg(&args, &identity),
@@ -24670,6 +24785,7 @@ esac
             "1.2.3",
             ForgeAgentMode::Codex,
             true,
+            false,
         );
 
         assert_eq!(args.first().map(|s| s.as_str()), Some("--rm"));
@@ -24710,6 +24826,7 @@ esac
                 &PathBuf::from("/tmp/ca"),
                 "1.2.3",
                 mode,
+                false,
                 false,
             );
             assert!(
@@ -25151,7 +25268,8 @@ esac
             ForgeAgentMode::Codex,
             false,
             None,                 // vault_secret
-            Some("do the thing"), // prompt — this is the arg that matters
+            Some("do the thing"), // prompt — this is the arg that matters,
+            false,
         );
         assert!(
             !has_arg(&args, "--tty"),
@@ -25286,8 +25404,14 @@ esac
         std::fs::create_dir_all(cache.parent().unwrap()).expect("mkdir cache dir");
         std::fs::write(&cache, "ssh-ed25519 AAAATESTCAKEY host-ca\n").expect("write cache");
 
-        let path = write_forge_gitconfig("laneproj", Some("abc123mid"), Some(&proj), None)
-            .expect("config written");
+        let path = write_forge_gitconfig(
+            "laneproj",
+            Some("abc123mid"),
+            Some(&proj),
+            None,
+            temp.path(),
+        )
+        .expect("config written");
         let text = std::fs::read_to_string(&path).expect("read config");
 
         assert!(
@@ -25368,8 +25492,8 @@ esac
             .current_dir(&proj)
             .status();
 
-        let path =
-            write_forge_gitconfig("noca", Some("abc123mid"), Some(&proj), None).expect("config");
+        let path = write_forge_gitconfig("noca", Some("abc123mid"), Some(&proj), None, temp.path())
+            .expect("config");
         let text = std::fs::read_to_string(&path).expect("read");
         assert!(
             text.contains("SSH push lane ENABLED but NOT wired"),
@@ -25471,8 +25595,8 @@ esac
             return; // no git binary on this host; the resolver test covers the rest
         }
 
-        let path =
-            write_forge_gitconfig("local-only", None, Some(&proj), None).expect("config written");
+        let path = write_forge_gitconfig("local-only", None, Some(&proj), None, temp.path())
+            .expect("config written");
         let text = std::fs::read_to_string(&path).expect("read config");
         assert!(
             !text.contains("[url "),
@@ -25534,12 +25658,22 @@ esac
             String::from_utf8_lossy(&status.stderr)
         );
 
-        // Store original HOME so we can restore it.
-        let orig_home = std::env::var("HOME").ok();
-        // SAFETY: single-threaded test, no concurrent env reads.
-        unsafe { std::env::set_var("HOME", tmp.path().to_string_lossy().as_ref()) }
+        // ORDER 1021-hf9e: THIS TEST NO LONGER TOUCHES HOME. It used to set the
+        // process-global purely to redirect where write_forge_gitconfig writes;
+        // that destination is now a parameter, so the redirect needs no global.
+        //
+        // The comment that stood here said "SAFETY: single-threaded test, no
+        // concurrent env reads". That was FALSE and is part of why this lasted:
+        // cargo runs this suite's tests CONCURRENTLY IN ONE PROCESS, so the
+        // write was visible to every other test in flight.
 
-        let result = write_forge_gitconfig("test-project", None, Some(&project_path), None);
+        let result = write_forge_gitconfig(
+            "test-project",
+            None,
+            Some(&project_path),
+            None,
+            &tillandsias_core::cache_root::cache_root_from(None, Some(tmp.path().to_path_buf())),
+        );
         assert!(result.is_some(), "write_forge_gitconfig should succeed");
         let config_path = result.unwrap();
 
@@ -25584,13 +25718,6 @@ esac
             config_path.ends_with("test-project.config"),
             "config filename should end with project name"
         );
-
-        // Restore original HOME.
-        // SAFETY: single-threaded test, no concurrent env reads.
-        match orig_home {
-            Some(h) => unsafe { std::env::set_var("HOME", h) },
-            None => unsafe { std::env::remove_var("HOME") },
-        }
     }
 
     #[test]
@@ -25622,11 +25749,22 @@ esac
             .expect("git remote add");
         assert!(status.status.success(), "git remote add failed");
 
-        let orig_home = std::env::var("HOME").ok();
-        // SAFETY: single-threaded test, no concurrent env reads.
-        unsafe { std::env::set_var("HOME", tmp.path().to_string_lossy().as_ref()) }
+        // ORDER 1021-hf9e: THIS TEST NO LONGER TOUCHES HOME. It used to set the
+        // process-global purely to redirect where write_forge_gitconfig writes;
+        // that destination is now a parameter, so the redirect needs no global.
+        //
+        // The comment that stood here said "SAFETY: single-threaded test, no
+        // concurrent env reads". That was FALSE and is part of why this lasted:
+        // cargo runs this suite's tests CONCURRENTLY IN ONE PROCESS, so the
+        // write was visible to every other test in flight.
 
-        let result = write_forge_gitconfig("ssh-test", None, Some(&project_path), None);
+        let result = write_forge_gitconfig(
+            "ssh-test",
+            None,
+            Some(&project_path),
+            None,
+            &tillandsias_core::cache_root::cache_root_from(None, Some(tmp.path().to_path_buf())),
+        );
         assert!(result.is_some(), "write_forge_gitconfig should succeed");
         let contents =
             std::fs::read_to_string(result.as_ref().unwrap()).expect("read forge gitconfig");
@@ -25643,10 +25781,6 @@ esac
         );
 
         // SAFETY: single-threaded test, no concurrent env reads.
-        match orig_home {
-            Some(h) => unsafe { std::env::set_var("HOME", h) },
-            None => unsafe { std::env::remove_var("HOME") },
-        }
     }
 
     // Pins the git-less-host fallback for the mirror insteadOf injection
@@ -25901,6 +26035,10 @@ esac
             "1.2.3",
             ForgeAgentMode::Claude,
             false,
+            // ORDER 1021-hf9e: host_mount, passed EXPLICITLY. This test is about
+            // the opt-in host-mount lane, and it used to say so by setting a
+            // process-global that every concurrently-running test could read.
+            true,
         );
         let raw_args = build_opencode_forge_args(
             &project_path,
@@ -25977,6 +26115,8 @@ esac
             "1.2.3",
             ForgeAgentMode::Claude,
             false,
+            // ORDER 1021-hf9e: host_mount — this whole test exercises the opt-in lane.
+            true,
         );
         let fail_closed_raw = build_opencode_forge_args(
             &project_path,
@@ -26224,7 +26364,12 @@ esac
     #[test]
     fn hot_src_tmpfs_is_clone_only_never_over_the_host_mount() {
         let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"));
-        let window = source_window(source, "let host_mount = forge_uses_host_mount();");
+        // ORDER 1021-hf9e: the env read moved OUT of the builder and into the
+        // production call sites, so the builder now receives `host_mount` as a
+        // parameter. Anchor on the builder's own signature instead; the
+        // property this test pins — clone-only never binds over the host mount —
+        // lives in the builder, not at the call site that resolved the flag.
+        let window = source_window(source, "fn build_forge_agent_run_args_with_vault(");
 
         let call = window
             .find("forge_hot_src_tmpfs(project_name)")
@@ -26614,7 +26759,7 @@ esac
         std::env::set_current_dir(temp.path()).expect("enter temp cwd");
         // The cloud lane resolved this; it is what the forge must be told.
         let resolved = "https://github.com/example/REAL-CLOUD-REPO.git";
-        let written = write_forge_gitconfig("strayproj", None, None, Some(resolved));
+        let written = write_forge_gitconfig("strayproj", None, None, Some(resolved), temp.path());
         std::env::set_current_dir(&original).expect("restore cwd");
 
         let path = written.expect("config written");
@@ -26638,8 +26783,13 @@ esac
         // nothing.
         let original = std::env::current_dir().expect("cwd");
         std::env::set_current_dir(temp.path()).expect("enter temp cwd");
-        let prefix_shaped =
-            write_forge_gitconfig("strayproj", None, Some(Path::new("strayproj")), None);
+        let prefix_shaped = write_forge_gitconfig(
+            "strayproj",
+            None,
+            Some(Path::new("strayproj")),
+            None,
+            temp.path(),
+        );
         std::env::set_current_dir(&original).expect("restore cwd");
         let control_text =
             std::fs::read_to_string(prefix_shaped.expect("control config")).expect("read control");
@@ -26657,7 +26807,10 @@ esac
     /// decoy planted here has to be ignored without any CWD gymnastics.
     #[test]
     fn cloud_mode_gitconfig_with_no_resolved_origin_states_the_cloud_reason() {
-        let path = write_forge_gitconfig("nocloudorigin", None, None, None)
+        // ORDER 1021-hf9e: its own root, so this test writes nowhere another
+        // test can redirect and needs no process-global of its own.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = write_forge_gitconfig("nocloudorigin", None, None, None, temp.path())
             .expect("config written even with no redirect");
         let text = std::fs::read_to_string(&path).expect("read config");
         assert!(
@@ -28165,6 +28318,7 @@ esac
             false,
             None,
             None,
+            false,
         );
 
         let args_str = args.join(" ");
