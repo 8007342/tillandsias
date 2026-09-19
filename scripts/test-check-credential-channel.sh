@@ -636,7 +636,39 @@ do
 done
 
 if [ "$fail" -eq 0 ]; then
-    echo "ok:credential-channel-fixture:all"
+    
+# ── ORDER 1265-8qr6: inside a container the guard must NOT probe, and must say so
+# The probe it declines is a busctl GetProperty against the HOST's secret
+# service, which crashes gnome-keyring-daemon across the namespace and leaves it
+# re-activated LOCKED — so the probe CAUSES the failure it reports.
+#
+# ARM: the verdict is `unknown:`, NOT `blocked:` and NOT `ok:`. That three-way
+# distinction is the point (1260-2qgi): the guard did not find a problem and did
+# not clear the channel; it declined to ask. A caller must be able to tell
+# "I could not look" from "I looked and it is fine".
+_1265_src="$GUARD"
+if [ -f "$_1265_src" ]; then
+    if grep -q 'unknown:secret-service-unprobed-in-container' "$_1265_src"; then
+        ok "1265-8qr6: the container verdict exists and is unknown:, not blocked: or ok:"
+    else
+        bad "1265-8qr6: no container verdict — an in-container gate will probe the host keyring"
+    fi
+    # The short-circuit must precede BOTH busctl calls, or it does not prevent
+    # the crash. Asserted on ORDER, not on presence.
+    # EXECUTABLE lines only. The first version of this arm grepped for
+    # `busctl --user` and matched the COMMENT that explains why the container
+    # branch exists — prose, not a call — and reported the ordering backwards.
+    # Same prose-versus-executable confusion the fleet has paid for twice today.
+    _cg="$(grep -nE '^[[:space:]]*if \[ -f /run/\.containerenv' "$_1265_src" | head -1 | cut -d: -f1)"
+    _bc="$(grep -nE '^[[:space:]]*[^#]*busctl --user' "$_1265_src" | head -1 | cut -d: -f1)"
+    if [ -n "$_cg" ] && [ -n "$_bc" ] && [ "$_cg" -lt "$_bc" ]; then
+        ok "1265-8qr6: the container short-circuit precedes every busctl call ($_cg < $_bc)"
+    else
+        bad "1265-8qr6: the container check does not precede busctl (container=$_cg busctl=$_bc)"
+    fi
+fi
+
+echo "ok:credential-channel-fixture:all"
     exit 0
 fi
 echo "fail:credential-channel-fixture"

@@ -638,6 +638,30 @@ credential_channel_verdict() {
       # "no secret-service on the bus" there is a confident wrong verdict about
       # a question this guard was never taught to ask on that platform, so say
       # so instead (order 988, macneo 2026-09-03).
+      # ORDER 1265-8qr6. DO NOT TOUCH THE SECRET SERVICE FROM INSIDE A
+      # CONTAINER. A `busctl --user get-property ... Locked` issued from the
+      # toolbox reaches the HOST's session bus, and the daemon cannot resolve
+      # the caller's PID to a client across the namespace:
+      #     gkd_secret_service_get_pkcs11_session: assertion 'client' failed
+      #     GLib-GIO:ERROR:gdbusconnection.c:4765:invoke_get_property_in_idle_cb:
+      #         assertion failed: (error != NULL)
+      # and the daemon DUMPS CORE. D-Bus re-activates it LOCKED, so the next
+      # push on that host fails authentication for a token that was never
+      # missing. Measured on two Fedora 44 hosts on 2026-09-19, same assertion,
+      # same file, both inside a gate — and `./build.sh --check` re-execs into
+      # tillandsias-builder, so EVERY gate ran this probe from inside a
+      # container.
+      #
+      # AND THE ANSWER WOULD BE MEANINGLESS ANYWAY, which is the reason this is
+      # a refusal to ask rather than a workaround. Whatever a container learns
+      # about a secret service belongs to a namespace that is not the pusher's:
+      # the push happens on the host, against the host's collection. A verdict
+      # obtained here would be about the wrong world even if the call were safe.
+      if [ -f /run/.containerenv ] || [ -f /.dockerenv ]; then
+        echo "[check-credential-channel] inside a container: NOT probing the secret service (1265-8qr6). The call crashes gnome-keyring-daemon across the namespace, and the answer would describe a namespace that is not the pusher's anyway." >&2
+        printf 'unknown-secret-service-unprobed-in-container'
+        return 0
+      fi
       if ! command -v busctl >/dev/null 2>&1; then
         echo "[check-credential-channel] no busctl(1): this guard cannot inspect the credential store on this platform (order 988). Reporting indeterminate rather than guessing." >&2
         printf 'indeterminate'
@@ -671,6 +695,24 @@ credential_channel_verdict() {
         echo "  Then re-run this guard. Do NOT go looking at secret-service." >&2
         echo "blocked:credential-rejected-by-github"
         return 1 ;;
+      unknown-secret-service-unprobed-in-container)
+        # NOT a blocked:* verdict, and that distinction is the whole point. The
+        # guard did not FIND a problem and did not CLEAR the channel either —
+        # it declined to ask a question whose answer would be about the wrong
+        # namespace, and whose asking crashes the host's keyring daemon
+        # (1265-8qr6). Reported as unknown: so a caller cannot read it as
+        # either, and exits 0 so an in-container gate is not failed for running
+        # where it was told to run.
+        echo "[check-credential-channel] INDETERMINATE BY DESIGN — this is a container, and the credential channel that matters is the HOST's." >&2
+        echo "  Nothing was probed: a busctl get-property against the host's" >&2
+        echo "  secret service from inside a namespace crashes gnome-keyring-daemon" >&2
+        echo "  (gdbusconnection.c:4765, assertion 'error != NULL'), and D-Bus" >&2
+        echo "  re-activates it LOCKED — so the probe CAUSES the failure it reports." >&2
+        echo "  The push happens on the host, against the host's collection." >&2
+        echo "  REMEDY: run this guard on the HOST to learn anything about the" >&2
+        echo "  credential channel. Inside a container there is nothing to learn." >&2
+        echo "unknown:secret-service-unprobed-in-container"
+        return 0 ;;
       unretrievable-no-service)
         echo "[check-credential-channel] THE CREDENTIAL COULD NOT BE RETRIEVED — org.freedesktop.secrets is not on the session bus." >&2
         echo "  This is a LOCAL retrieval failure, not an account problem. gh cannot reach" >&2
