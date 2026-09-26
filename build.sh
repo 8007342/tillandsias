@@ -3570,6 +3570,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Fragment-backlog advisory reported"
 
+    # Order 1395-ue3i. The CentiColon R line — obligations below
+    # positively_tested, with the satisfied count, denominator, histogram and
+    # regime — printed on EVERY --check. ADVISORY by operator ruling
+    # (2026-09-26): it warns on a lost satisfaction and never refuses, so the
+    # script always exits 0; a non-zero exit here means it could not run.
+    _step "Reporting the CentiColon R line (1395-ue3i, advisory)..."
+    if ! _run bash "$SCRIPT_DIR/scripts/check-centicolon-ratchet.sh" 2>&1; then
+        _error "the CentiColon advisory could not run — that is a broken checkout, not a score"
+        exit 1
+    fi
+    _info "CentiColon advisory reported"
+
     # Order 810-k8jy. Which file classes under a corpus root the RAG indexer
     # indexes, declines, or has never been told about. ADVISORY like the
     # carry-forward line above, and for the same reason: a new file class in the
@@ -4144,7 +4156,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # stopped being true.
     _step "Checking skills have exactly one source of truth (631-wpkd)..."
     if ! _run bash "$SCRIPT_DIR/scripts/check-skills-single-source.sh" 2>&1; then
-        _error "a skill has drifted out of canonical skills/ — declare it in skills/HARNESS-SCOPED.txt or link it (631-wpkd)"
+        # Order 1256-f7td. The remedy follows the VIOLATION printed above, and it
+        # never offers HARNESS-SCOPED.txt for a link-shape problem: a skill that
+        # is reachable is not harness-scoped, and "declare it" is the one-commit
+        # exit that silences this check permanently under push pressure.
+        _error "skills are not single-source (631-wpkd): read the violation line above. missing-from-runtime / link-leaves-canonical / a real directory where a link belongs => LINK the runtime tree to canonical skills/ (one directory symlink or per-skill links). skills/HARNESS-SCOPED.txt is ONLY for a skill that genuinely exists for one runtime alone, never a fix for a link-shape mismatch."
         exit 1
     fi
     _info "Skills single-source check passed"
