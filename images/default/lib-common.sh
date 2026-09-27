@@ -3453,6 +3453,48 @@ seed_claude_first_run_defaults() {
     trace_lifecycle "config" "claude first-run defaults seeded (onboarding, theme)"
 }
 
+# Pre-accept the bypass-permissions consent in a FORGE (order 1437-y2wu; spec
+# default-image "Forge harness permission bypass is pre-accepted at launch,
+# never prompted"; operator answer 2026-09-27 to 1419-e2sm: pre-accept). The
+# forge already passes --dangerously-skip-permissions under the same gate, so
+# the consent dialog only ever asked the operator to confirm a choice the
+# architecture made; after a Vault wipe it blocked the first launch.
+#
+# Writes BOTH keys the installed claude consults (read from 2.1.283's bundle:
+# the gate is `!N1() && !le().bypassPermissionsModeAccepted`, and a migration
+# copies the global-config key into user settings as
+# skipDangerousModePermissionPrompt), ADDITIVELY: an existing value, including
+# an explicit false, is never overwritten. Gated on TILLANDSIAS_HOST_KIND=forge
+# exactly like the flag, so a non-forge caller writes nothing.
+# Call AFTER seed_claude_first_run_defaults and BEFORE the approvals restore;
+# the restore merges vault-under-local (`$v * .`), so a seeded true survives it.
+seed_claude_bypass_consent() {
+    [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
+    local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
+    local settings="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
+    local tmp
+    mkdir -p "$(dirname "$user_cfg")" "$(dirname "$settings")"
+    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
+    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
+        jq '. + {bypassPermissionsModeAccepted: (if has("bypassPermissionsModeAccepted") then .bypassPermissionsModeAccepted else true end)}' \
+            "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
+    else
+        printf '{"bypassPermissionsModeAccepted": true}\n' >"$tmp"
+    fi
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$user_cfg"
+    tmp="$(mktemp "${settings}.tmp.XXXXXX")" || return 1
+    if [ -s "$settings" ] && jq -e 'type == "object"' "$settings" >/dev/null 2>&1; then
+        jq '. + {skipDangerousModePermissionPrompt: (if has("skipDangerousModePermissionPrompt") then .skipDangerousModePermissionPrompt else true end)}' \
+            "$settings" >"$tmp" || { rm -f "$tmp"; return 1; }
+    else
+        printf '{"skipDangerousModePermissionPrompt": true}\n' >"$tmp"
+    fi
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$settings"
+    trace_lifecycle "config" "claude bypass-permissions consent pre-accepted (forge)"
+}
+
 # Pre-trust the forge project folder (2026-08-31, minted-session blocker #2:
 # after the theme picker was seeded away, claude's workspace-trust dialog —
 # "Yes, I trust this folder / Enter to confirm" — blocked the prompt next).

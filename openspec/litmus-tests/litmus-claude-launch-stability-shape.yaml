@@ -38,6 +38,11 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: no host Claude credentials mounted"
 
+  - step: "a Claude forge pre-accepts the bypass-permissions consent at launch, never prompting (1437-y2wu)"
+    command: "bash scripts/test-claude-forge-bypass-preaccepted.sh >/dev/null && echo 'ok: forge bypass consent pre-accepted'"
+    timeout_ms: 10000
+    expected_behavior: "ok: forge bypass consent pre-accepted"
+
 observability:
   traces:
     - "@trace spec:default-image"

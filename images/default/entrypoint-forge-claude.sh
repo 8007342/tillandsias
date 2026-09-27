@@ -88,6 +88,8 @@ fi
 # in the same document. The overlay merge preserves every non-MCP field.
 apply_claude_config_overlay
 seed_claude_first_run_defaults
+# Order 1437-y2wu: the bypass consent is SEEDED (forge-gated), not vaulted.
+seed_claude_bypass_consent
 # Operator-approved interactive dialogs, restored from vault (2026-08-31):
 # first-ever launch prompts once — those are valid prompts — the watcher
 # below harvests the approval, and every later forge launch restores it.

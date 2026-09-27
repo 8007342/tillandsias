@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # @trace spec:tillandsias-vault
 # claude-approvals-vault — restore/harvest the operator's one-time interactive
-# approvals (workspace trust, bypass-permissions consent, onboarding/theme)
-# for claude forge sessions, the same rail provider-oauth-vault rides for the
+# approvals (workspace trust, onboarding/theme) for claude forge sessions.
+#
+# THE BYPASS-PERMISSIONS CONSENT IS NO LONGER VAULTED FIRST (order 1437-y2wu,
+# operator answer 2026-09-27: pre-accept). A forge SEEDS it at launch
+# (lib-common.sh seed_claude_bypass_consent, gated on TILLANDSIAS_HOST_KIND=
+# forge like --dangerously-skip-permissions), so the first launch after a Vault
+# wipe no longer prompts. The key is still harvested and restored below, which
+# is harmless: the restore merges vault under local, so the seed wins.
+#
+# It rides the same rail provider-oauth-vault rides for the
 # OAuth document (operator directive 2026-08-31: "prompt the first time —
 # those are valid prompts — then save the verified approval in the vault,
 # just like the auth tokens; one approval on the first launch is acceptable,
