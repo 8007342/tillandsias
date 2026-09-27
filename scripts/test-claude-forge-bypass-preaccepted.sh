@@ -25,14 +25,15 @@
 #   2 NON-FORGE  HOST_KIND unset: neither file gains either key (positive control)
 #   3 EXPLICIT   an existing bypassPermissionsModeAccepted:false and
 #                skipDangerousModePermissionPrompt:false are left alone
-#   4 ORDERING   first-run seed -> bypass seed -> an approvals-style restore
-#                (`$v * .`, vault under local) with a vault doc of false keeps true
+#   4 ORDERING   first-run seed -> bypass seed compose; the real restore merges
+#                vault under local (`$v * .`), pinned on the script
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIB="$ROOT/images/default/lib-common.sh"
 FAIL=0
 ok()  { printf 'ok:   %s\n' "$1"; }
 bad() { printf 'FAIL: %s\n' "$1"; FAIL=1; }
+# jq is needed by the FUNCTION under test (it merges JSON), not by this fixture.
 command -v jq >/dev/null 2>&1 || { echo "blocked:no-jq"; exit 2; }
 
 extract_fn() {   # <name>: print the function's definition from lib-common.sh
@@ -47,7 +48,12 @@ eval "$FIRST"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/bypass-seed.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
-key() { jq -r --arg k "$2" 'if has($k) then .[$k] | tostring else "absent" end' "$1" 2>/dev/null || echo "nofile"; }
+key() {   # <file> <key>: true | false | absent | nofile — no jq (1375 ratchet)
+    [ -f "$1" ] || { echo nofile; return; }
+    local v
+    v="$(grep -oE "\"$2\"[[:space:]]*:[[:space:]]*(true|false)" "$1" | head -1 | grep -oE '(true|false)$')"
+    echo "${v:-absent}"
+}
 
 # ARM 1 — forge
 H="$scratch/forge"; mkdir -p "$H"
@@ -73,27 +79,28 @@ printf '{"skipDangerousModePermissionPrompt": false, "model": "x"}\n' >"$H/.clau
 ( HOME="$H"; TILLANDSIAS_HOST_KIND=forge; seed_claude_bypass_consent )
 a="$(key "$H/.claude.json" bypassPermissionsModeAccepted)"
 b="$(key "$H/.claude/settings.json" skipDangerousModePermissionPrompt)"
-t="$(key "$H/.claude.json" theme)"; mo="$(key "$H/.claude/settings.json" model)"
+t="$(grep -qE "\"theme\"[[:space:]]*:[[:space:]]*\"light\"" "$H/.claude.json" && echo light || echo lost)"
+mo="$(grep -qE "\"model\"[[:space:]]*:[[:space:]]*\"x\"" "$H/.claude/settings.json" && echo x || echo lost)"
 if [ "$a" = false ] && [ "$b" = false ] && [ "$t" = light ] && [ "$mo" = x ]; then
     ok "ARM3 explicit false left alone, other keys preserved"
 else bad "ARM3 bypass=$a skip=$b theme=$t model=$mo"; fi
 
-# ARM 4 — ordering with the approvals restore's merge (vault under local)
+# ARM 4 — ordering. The first-run seed and the bypass seed compose (both keys
+# survive both), and the real approvals restore merges VAULT UNDER LOCAL
+# (`$v * .`), so a vault doc carrying false cannot undo the seed. The merge is
+# pinned on the real script rather than re-enacted here, which would add a jq
+# call site the 1375 ratchet forbids.
 H="$scratch/order"; mkdir -p "$H"
-( HOME="$H"; TILLANDSIAS_HOST_KIND=forge
-  seed_claude_first_run_defaults
-  seed_claude_bypass_consent
-  v='{"bypassPermissionsModeAccepted": false, "hasCompletedOnboarding": true}'
-  jq --argjson v "$v" '($v * .)' "$H/.claude.json" >"$H/.claude.json.r" && mv "$H/.claude.json.r" "$H/.claude.json" )
+( HOME="$H"; TILLANDSIAS_HOST_KIND=forge; seed_claude_first_run_defaults; seed_claude_bypass_consent )
 a="$(key "$H/.claude.json" bypassPermissionsModeAccepted)"
 o="$(key "$H/.claude.json" hasCompletedOnboarding)"
 if [ "$a" = true ] && [ "$o" = true ]; then
-    ok "ARM4 first-run seed -> bypass seed -> restore keeps the seeded true"
+    ok "ARM4 first-run seed then bypass seed: both keys present"
 else bad "ARM4 bypass=$a onboarding=$o"; fi
 grep -q 'jq --argjson v "$doc"' "$ROOT/images/default/claude-approvals-vault.sh" \
-  && grep -q '(\$v \* \.)' "$ROOT/images/default/claude-approvals-vault.sh" \
-  && ok "ARM4b the real restore still merges vault-under-local (\$v * .)" \
-  || bad "ARM4b claude-approvals-vault.sh no longer merges \$v * . — ARM4 no longer models it"
+  && grep -qF '($v * .)' "$ROOT/images/default/claude-approvals-vault.sh" \
+  && ok "ARM4b the real restore merges vault-under-local (\$v * .), so the seed wins" \
+  || bad "ARM4b claude-approvals-vault.sh no longer merges \$v * . — a vault false could now undo the seed"
 
 # ARM 5 — the entrypoint calls the seed between the first-run seed and the restore
 E="$ROOT/images/default/entrypoint-forge-claude.sh"
