@@ -17,6 +17,7 @@ use std::sync::Arc;
 use url::Url;
 use uuid::Uuid;
 
+use crate::engine::{WebKitControl, WindowEngine};
 use crate::window_cdp::{DeviceEmulation, WindowCdp};
 use crate::window_registry::WindowEntry;
 
@@ -96,6 +97,9 @@ pub struct ContainerHandle {
     /// The window's CDP relay socket, in a per-window host directory only
     /// the tray mounts (order 1655-urz9). `None`: the window has no CDP.
     pub cdp_socket: Option<PathBuf>,
+    /// A WebKit window's control socket (order 1656-twhk), same kind of
+    /// tray-only per-window directory. `None`: no control session.
+    pub control_socket: Option<PathBuf>,
     /// Something the user should be told about this open, e.g. that the
     /// WebKit engine was prepared on first use (order 1656-tjv4).
     pub notice: Option<String>,
@@ -195,6 +199,7 @@ pub fn launch(
             let profile_dir = handle.profile_dir.clone();
             let socket = handle.cdp_socket.clone();
             let notice = handle.notice.clone();
+            let control = handle.control_socket.clone();
             let running = RunningContainer {
                 handle,
                 host: Arc::clone(host),
@@ -206,14 +211,21 @@ pub fn launch(
             } else {
                 socket
             };
-            let cdp = match socket {
-                Some(socket) => {
+            let cdp: Option<Arc<dyn WindowEngine>> = match (engine, socket, control) {
+                (Engine::Chromium, Some(socket), _) => {
                     let cdp = WindowCdp::attach(&socket, device.clone(), dev, CDP_CONNECT_BUDGET)
                         .and_then(|cdp| cdp.navigate(url.as_str()).map(|()| cdp))
                         .map_err(|e| LaunchError::Cdp(e.to_string()))?;
                     Some(Arc::new(cdp))
                 }
-                None => None,
+                // Order 1656-twhk: the WebKit launcher navigates itself; the
+                // tray takes over its control socket, dev gate included.
+                (Engine::WebKit, _, Some(control)) => {
+                    let control = WebKitControl::connect(&control, CDP_CONNECT_BUDGET, dev)
+                        .map_err(|e| LaunchError::Cdp(e.to_string()))?;
+                    Some(Arc::new(control))
+                }
+                _ => None,
             };
             (Some(running), cdp, default_title(url), profile_dir, notice)
         }

@@ -370,6 +370,12 @@ impl WindowCdp {
         self.state.0.lock().pages.first().cloned()
     }
 
+    /// The first page session, or the error a tool reports.
+    pub fn page(&self) -> Result<String, CdpError> {
+        self.main_session()
+            .ok_or_else(|| CdpError::WindowNotRunning("the window has no page".into()))
+    }
+
     pub fn device(&self) -> DeviceEmulation {
         self.state.0.lock().device.clone()
     }

@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 
 use crate::launcher::RunningContainer;
-use crate::window_cdp::WindowCdp;
+use crate::engine::WindowEngine;
 use tracing::{debug, info};
 
 /// Stable browser window identifier.
@@ -38,7 +38,7 @@ pub struct WindowEntry {
     pub notice: Option<String>,
     /// The window's ONE CDP session (order 1655-urz9). Dropped before the
     /// container, so the relay ends Chromium as the session closes.
-    pub cdp: Option<Arc<WindowCdp>>,
+    pub cdp: Option<Arc<dyn WindowEngine>>,
     /// The window's container; dropping it stops the container (1649-xqet).
     pub container: Option<RunningContainer>,
     /// @trace spec:browser-window-timeout
@@ -131,7 +131,7 @@ impl WindowRegistry {
         &self,
         window_id: &str,
         lane: &str,
-    ) -> Option<(Option<Arc<WindowCdp>>, bool, crate::launcher::Engine)> {
+    ) -> Option<(Option<Arc<dyn WindowEngine>>, bool, crate::launcher::Engine)> {
         self.windows
             .lock()
             .get(window_id)

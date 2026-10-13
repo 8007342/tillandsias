@@ -7,7 +7,8 @@ use crate::allowlist::{self, BrowserAllowlist};
 use crate::cdp_client::CdpError;
 use crate::framing::{RpcRequest, RpcResponse};
 use crate::launcher::{self, BrowserContainers, Engine, LaunchError, LaunchMode};
-use crate::window_cdp::{DeviceEmulation, WindowCdp};
+use crate::engine::WindowEngine;
+use crate::window_cdp::DeviceEmulation;
 use crate::window_registry::{DebounceTable, WindowRegistry, close_window};
 use base64::Engine as _;
 use serde_json::json;
@@ -199,30 +200,25 @@ impl BrowserMcpServer {
         &self,
         id: u64,
         window_id: &str,
-    ) -> Result<(Arc<WindowCdp>, String, bool), RpcResponse> {
+    ) -> Result<(Arc<dyn WindowEngine>, Option<String>, bool), RpcResponse> {
         match self.windows.cdp_for(window_id, &self.owner()) {
             None => Err(Self::tool_error(
                 id,
                 format!("WINDOW_NOT_FOUND: {window_id}"),
             )),
-            Some((None, _, Engine::WebKit)) => Err(Self::tool_error(
+            Some((None, _, engine)) => Err(Self::tool_error(
                 id,
                 format!(
-                    "ENGINE_UNSUPPORTED: this tool needs CDP, and a {} window speaks the Playwright protocol; engine-neutral tools are order 1656-twhk",
-                    Engine::WebKit.label()
+                    "WINDOW_NOT_RUNNING: the {} window has no control session (fake launch mode)",
+                    engine.label()
                 ),
             )),
-            Some((None, _, Engine::Chromium)) => Err(Self::tool_error(
-                id,
-                "WINDOW_NOT_RUNNING: the window has no CDP session (fake launch mode)",
-            )),
-            Some((Some(cdp), dev, _)) => match cdp.main_session() {
-                Some(page) => Ok((cdp, page, dev)),
-                None => Err(Self::tool_error(
-                    id,
-                    "WINDOW_NOT_RUNNING: the window has no page",
-                )),
-            },
+            // Order 1656-twhk: any engine. The page session is CDP's, when
+            // the engine speaks CDP (browser.cdp's default target).
+            Some((Some(session), dev, _)) => {
+                let page = session.raw_cdp().and_then(|cdp| cdp.main_session());
+                Ok((session, page, dev))
+            }
         }
     }
 
@@ -232,7 +228,7 @@ impl BrowserMcpServer {
         id: u64,
         window_id: &str,
         tool: &str,
-    ) -> Result<(Arc<WindowCdp>, String), RpcResponse> {
+    ) -> Result<(Arc<dyn WindowEngine>, Option<String>), RpcResponse> {
         let (cdp, page, dev) = self.window_page(id, window_id)?;
         if !dev {
             return Err(Self::tool_error(
@@ -637,15 +633,6 @@ impl BrowserMcpServer {
                 }
             },
         };
-        if dev && engine == Engine::WebKit {
-            return Self::tool_error(
-                id,
-                format!(
-                    "ENGINE_UNSUPPORTED: development mode is CDP, and a {} window speaks the Playwright protocol (order 1656-twhk); open it with engine: \"chromium\" for dev mode",
-                    Engine::WebKit.label()
-                ),
-            );
-        }
 
         if let Some((elapsed, existing_window_id)) =
             self.debounce.get(&self.project_label, &allowed.host)
@@ -727,9 +714,9 @@ impl BrowserMcpServer {
             Err(response) => return response,
         };
         match cdp.set_device(device.clone()) {
-            Ok(()) => RpcResponse::Success {
+            Ok(notice) => RpcResponse::Success {
                 id,
-                result: json!({ "window_id": window_id, "device": device.summary() }),
+                result: json!({ "window_id": window_id, "device": device.summary(), "notice": notice }),
             },
             Err(e) => Self::tool_error(id, format!("SET_DEVICE_FAILED: {e}")),
         }
@@ -794,9 +781,24 @@ impl BrowserMcpServer {
                 "browser.cdp arguments.params must be an object",
             );
         }
+        // Order 1656-twhk: raw CDP is CDP itself, whatever the dev flag.
+        if let Ok((session, _, _)) = self.window_page(id, window_id)
+            && session.raw_cdp().is_none()
+        {
+            return Self::tool_error(
+                id,
+                format!(
+                    "ENGINE_UNSUPPORTED: browser.cdp is the Chrome DevTools Protocol, and this {} window (engine: webkit) speaks the Playwright protocol; use the typed tools",
+                    session.engine().label()
+                ),
+            );
+        }
         let (cdp, page) = match self.dev_window(id, window_id, "browser.cdp") {
             Ok(found) => found,
             Err(r) => return r,
+        };
+        let Some(raw) = cdp.raw_cdp() else {
+            return Self::tool_error(id, "ENGINE_UNSUPPORTED: browser.cdp needs a CDP window");
         };
         let browser_level = args
             .get("browser_level")
@@ -805,9 +807,9 @@ impl BrowserMcpServer {
         let session = match args.get("sessionId").and_then(|v| v.as_str()) {
             _ if browser_level => None,
             Some(explicit) => Some(explicit.to_string()),
-            None => Some(page),
+            None => page,
         };
-        match cdp.connection().call(session.as_deref(), method, params) {
+        match raw.connection().call(session.as_deref(), method, params) {
             Ok(result) => RpcResponse::Success { id, result },
             Err(e) => Self::tool_error(id, format!("CDP_ERROR: {e}")),
         }
@@ -869,9 +871,12 @@ impl BrowserMcpServer {
         } else {
             cdp.network_tail(limit)
         };
-        RpcResponse::Success {
-            id,
-            result: json!({ "entries": entries }),
+        match entries {
+            Ok(entries) => RpcResponse::Success {
+                id,
+                result: json!({ "entries": entries }),
+            },
+            Err(e) => Self::tool_error(id, format!("TAIL_FAILED: {e}")),
         }
     }
 
@@ -959,12 +964,12 @@ impl BrowserMcpServer {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let (cdp, page, _) = match self.window_page(id, window_id) {
+        let (cdp, _, _) = match self.window_page(id, window_id) {
             Ok(found) => found,
             Err(response) => return response,
         };
 
-        match cdp.connection().screenshot(&page, full_page) {
+        match cdp.screenshot(full_page) {
             Ok(png_bytes) => {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
                 RpcResponse::Success {
@@ -991,12 +996,12 @@ impl BrowserMcpServer {
             return Self::json_rpc_error(id, -32602, "browser.click requires arguments.selector");
         };
 
-        let (cdp, page, _) = match self.window_page(id, window_id) {
+        let (cdp, _, _) = match self.window_page(id, window_id) {
             Ok(found) => found,
             Err(response) => return response,
         };
 
-        match cdp.connection().click(&page, selector) {
+        match cdp.click(selector) {
             Ok(_) => RpcResponse::Success {
                 id,
                 result: json!({
@@ -1027,12 +1032,12 @@ impl BrowserMcpServer {
             return Self::json_rpc_error(id, -32602, "browser.type requires arguments.text");
         };
 
-        let (cdp, page, _) = match self.window_page(id, window_id) {
+        let (cdp, _, _) = match self.window_page(id, window_id) {
             Ok(found) => found,
             Err(response) => return response,
         };
 
-        match cdp.connection().type_text(&page, selector, text) {
+        match cdp.type_text(selector, text) {
             Ok(_) => RpcResponse::Success {
                 id,
                 result: json!({

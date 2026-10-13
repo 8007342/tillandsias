@@ -62,6 +62,9 @@ pub enum CdpError {
     /// a Unix socket; a Windows/WSLg path brings its own transport).
     #[error("CDP unsupported on this host: {0}")]
     Unsupported(String),
+    /// A development-mode operation on a window opened without dev: true.
+    #[error("{0} needs a development-mode window")]
+    DevModeRequired(String),
 }
 
 type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Result<Value, CdpError>>>>>;

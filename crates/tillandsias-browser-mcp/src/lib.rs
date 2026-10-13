@@ -8,6 +8,7 @@
 
 pub mod allowlist;
 pub mod cdp_client;
+pub mod engine;
 pub mod framing;
 pub mod launcher;
 pub mod server;
