@@ -2,155 +2,83 @@
 
 You are running inside a **Tillandsias forge container**
 (`TILLANDSIAS_HOST_KIND=forge`; your project is `$TILLANDSIAS_PROJECT`).
-Two distinct web flows exist — pick by the user's intent:
 
-1. **Iterating on a dev server** ("run my app", hot reload, debugging) —
-   run the framework's dev server *inside the forge*, following the strict
-   conventions below.
-2. **Hosting/publishing the project** ("host this project", "serve this
-   locally", "publish this") — do **NOT** run a server in the forge.
-   A web service lives in a **sibling container** on the enclave, managed
-   by the host. Delegate through the Tillandsias MCP tools (the
-   `host-browser` MCP server carries them):
+**Only services published with `publish_local` get a URL.** The router
+routes nothing else. A dev server you start in this forge is NOT reachable
+from the user's browser, whatever port or address it binds, so never hand
+the user a URL for one (order 1662-udb3).
 
-   - `publish_local {"category": "WEB", "runtime": "auto"}` — the host
-     selects the managed static or local-Wrangler profile for this authenticated
-     lane's live worktree and returns its actual local preview URL. `auto` is
-     the default; `static` and `wrangler` are the only explicit choices.
-     Re-publishing reconciles the same service.
-   - `service_status {}` — the published service's state, and after a
-     failed publish its `last_failure`: step, reason, time and `remedy`
-     (`agent`: fix or build the project; `host-retry`: call again;
-     `operator`: tell the user). A `source_not_found` reason names what
-     the host looked for; when it says an assets directory does not exist
-     yet, build the project first, then publish again.
-   - `service_reload {"category": "WEB"}` — restart/reload the existing
-     preview runtime while retaining its authenticated lane and live source.
-   - `service_stop {"category": "WEB"}` — stop it and remove its route.
+## "Show / open / serve / host / publish the project" → `publish_local`
 
-   Safety model: the host attributes the project from **your session**
-   (never from the request), so you can only ever publish the project you
-   are working in. You cannot widen mounts, ports, or categories from in
-   here — that is by design; don't try to work around it with raw podman
-   (there is no podman in the forge) or port publishing.
+Do **NOT** run a server in the forge for the user to open. A web service
+lives in a **sibling container** on the enclave, managed by the host.
+Delegate through the Tillandsias MCP tools (the `host-browser` MCP server
+carries them):
 
-   Publishing is **local-only by default** (`*.localhost`, loopback). The
-   Wrangler profile runs `wrangler dev --local`; it never deploys, logs in, or
-   uses Cloudflare production bindings. Do not pass commands, paths, tokens,
-   ports, or remote flags to these tools: the host deliberately refuses them.
-   Public sharing via Cloudflare tunnels is a planned capability — when a
-   user asks to share publicly today, publish locally and tell them the
-   public-share flow is coming.
+- `publish_local {"category": "WEB", "runtime": "auto"}` — the host
+  selects the managed static or local-Wrangler profile for this authenticated
+  lane's live worktree and returns its actual local preview URL, e.g.
+  `https://www.<project>.localhost:<preview port>/`. Hand the user exactly the
+  URL it returns. `auto` is the default; `static` and `wrangler` are the only
+  explicit choices. Re-publishing reconciles the same service.
+- `service_status {}` — the published service's state, and after a
+  failed publish its `last_failure`: step, reason, time and `remedy`
+  (`agent`: fix or build the project; `host-retry`: call again;
+  `operator`: tell the user). A `source_not_found` reason names what
+  the host looked for; when it says an assets directory does not exist
+  yet, build the project first (in this forge), then publish again.
+- `service_reload {"category": "WEB"}` — restart/reload the existing
+  preview runtime while retaining its authenticated lane and live source.
+- `service_stop {"category": "WEB"}` — stop it and remove its route.
 
-When the user asks you to run a dev server (Flutter web, Vite, Next.js,
-Storybook, Jupyter, an HTTP API, etc.) the convention is **strict**.
-Follow it exactly. Don't improvise hostnames or port numbers.
+The preview serves the project's **built** output. The host never runs your
+project's build or dev commands: build here, then publish.
 
-## URL the user opens
+Safety model: the host attributes the project from **your session**
+(never from the request), so you can only ever publish the project you
+are working in. You cannot widen mounts, ports, or categories from in
+here — that is by design; don't try to work around it with raw podman
+(there is no podman in the forge) or port publishing.
 
-```
-http://<service>.<project>.localhost/
-```
+Publishing is **local-only by default** (`*.localhost`, loopback). The
+Wrangler profile runs `wrangler dev --local`; it never deploys, logs in, or
+uses Cloudflare production bindings. Do not pass commands, paths, tokens,
+ports, or remote flags to these tools: the host deliberately refuses them.
+Public sharing via Cloudflare tunnels is a planned capability — when a
+user asks to share publicly today, publish locally and tell them the
+public-share flow is coming.
 
-- `<project>` — the project's directory name (e.g., `lakanoa`,
-  `java`). You can read it from the `TILLANDSIAS_PROJECT` env var.
-- `<service>` — the kind of server (see "Service ports" below).
-- Port `80` is **always** implicit. Never include a port in the URL
-  you give the user.
+## Running a dev server in the forge (your own checks only)
 
-Examples:
+You may run a framework's dev server or a test server in here to check
+your own work — tests, `curl`, a headless browser — from **inside the
+forge**, e.g. `curl -fsS http://127.0.0.1:5173/`. It gets no URL, and the
+user cannot open it. When the user wants to see the project, publish it.
 
-```
-http://flutter.lakanoa.localhost/
-http://opencode.java.localhost/
-http://vite.thinking-service.localhost/
-http://next.my-api.localhost/
-```
+Hot-reload previews that the user can open (an explicit per-lane call that
+routes a dev server you name) are planned (order 1665-8n8d); until then,
+rebuild and `service_reload` to refresh what the user sees.
 
-## How to bind the server inside the forge
+## Host names, when you mention one
 
-Bind to **`0.0.0.0` on the conventional port for that service**. Never
-bind to `localhost` or `127.0.0.1`:
-
-- `localhost` inside the forge container points at the *container's
-  own loopback*, not the host. The Tillandsias router can't reach it.
-- `0.0.0.0` accepts connections from the enclave network — the only
-  network the forge can be reached on. The enclave is firewalled off
-  from the user's LAN by the host network namespace, so binding
-  `0.0.0.0` is **not** an external exposure.
-
-### Service ports (use these exactly)
-
-| `<service>`   | Internal port | Recommended launch flags |
-|---------------|---------------|--------------------------|
-| `opencode`    | 4096          | (handled by entrypoint) |
-| `flutter`     | 8080          | `flutter run -d web-server --web-hostname 0.0.0.0 --web-port 8080` |
-| `vite`        | 5173          | `vite --host 0.0.0.0 --port 5173` |
-| `next`        | 3000          | `next dev -H 0.0.0.0 -p 3000` |
-| `storybook`   | 6006          | `storybook dev -h 0.0.0.0 -p 6006` |
-| `webpack`     | 8080          | `webpack-dev-server --host 0.0.0.0 --port 8080` |
-| `jupyter`     | 8888          | `jupyter notebook --ip 0.0.0.0 --port 8888` |
-| `streamlit`   | 8501          | `streamlit run app.py --server.address 0.0.0.0 --server.port 8501` |
-| `python-http` | 8000          | `python -m http.server 8000 --bind 0.0.0.0` |
-
-If the framework you need isn't in this list, pick the framework's
-default port and tell the user: "I'm running it as
-`<project>.<framework>.localhost` — you can adjust the alias if you
-want." The router accepts arbitrary `<service>` segments by convention.
-
-### Example: Flutter web
-
-User asks: "Run my Flutter app."
-
-You should:
-
-```bash
-cd /home/forge/src/$TILLANDSIAS_PROJECT
-flutter run -d web-server --web-hostname 0.0.0.0 --web-port 8080
-```
-
-And tell the user:
-
-> Flutter web running. Open
-> `http://flutter.$TILLANDSIAS_PROJECT.localhost/` in your browser.
-
-Substitute the actual project name in the URL. **Do not** print
-`http://localhost:8080` — that URL is meaningless to the human.
-
-## Self-testing the server from inside the forge
-
-If you want to verify the server is up before telling the user, use
-`curl` from inside the forge:
-
-```bash
-curl -fsS http://flutter.$TILLANDSIAS_PROJECT.localhost/
-```
-
-The forge has `HTTP_PROXY=http://proxy:3128` set, and the proxy
-recognises `*.localhost` as enclave-internal traffic. The request goes
-through the proxy to the router and back to the right container. You
-do not need to do anything special — `curl` and friends pick up the
-proxy automatically.
+A routed host is always `<service>.<project>.localhost`, service first:
+`www.<project>.localhost` is a published preview of `<project>`. Never invent
+one: give the user only the URL `publish_local` returned.
 
 ## Things you must NOT do
 
+- **Never** hand the user a URL for a dev server you run in the forge,
+  `http://localhost:<port>`, or a `*.localhost` name you made up. None of
+  them reaches anything from the user's browser.
 - **Never** publish container ports to the host with `-p <port>:<port>`
   or `--publish`. The Tillandsias router handles all host-side access.
-  Adding `-p` would expose the server outside the enclave.
-- **Never** suggest `http://localhost:<port>` to the user — that URL
-  refers to the container's loopback, not the host's, and the user
-  can't reach it.
-- **Never** bind to `127.0.0.1` inside the container — same reason.
-- **Never** include a port number in the URL you give the user. Always
-  port 80 (implicit).
 - **Never** open external firewall ports, modify `/etc/hosts`, or ask
-  the user to. The `*.localhost` routing is automatic.
+  the user to.
 
 ## Why this works
 
-`*.localhost` resolves to `127.0.0.1` by RFC 6761 (hardcoded in
-Chromium M64+, Firefox 84+, systemd-resolved v245+). The router binds
-to `127.0.0.1:80` on the host. So `myproject.flutter.localhost:80`
-hits the router on the user's loopback only — never reachable from
-their LAN, never reachable from the internet, never going through any
-external DNS resolver.
+`*.localhost` resolves to the user's loopback (RFC 6761: Chromium, Firefox,
+systemd-resolved). The router listens on the host's loopback and routes each
+published service's exact host to that service's container on the enclave,
+and nothing else: an unrouted host of a project answers 404 with the routes
+that project does have.

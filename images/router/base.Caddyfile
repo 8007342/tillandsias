@@ -37,10 +37,11 @@
 }
 
 # Default catchall. The dynamic Caddyfile prepends per-project servers
-# that match more specific hostnames (e.g., `lakanoa.flutter.localhost`);
-# anything that falls through here is either an unknown
-# <project>.<service> combination or a bogus Host header from a source
-# that shouldn't be talking to us.
+# that match more specific hostnames (e.g., `www.lakanoa.localhost`), and per
+# project a `*.<project>.localhost` catch-all whose 404 lists that project's
+# routes (order 1662-udb3). Anything that falls through here is a host of no
+# routed project or a bogus Host header from a source that shouldn't be
+# talking to us.
 :8080 {
     # @trace spec:subdomain-routing-via-reverse-proxy
     # Defence-in-depth source-IP allowlist. The container can ONLY be

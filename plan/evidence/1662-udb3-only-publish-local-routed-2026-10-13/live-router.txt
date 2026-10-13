@@ -1,0 +1,4 @@
+unrouted-demo tillandsias-router: no route for devserver.demo.localhost. Routes for project demo: www.demo.localhost, web.demo.localhost. Only services published with publish_local are routed; a dev server inside a forge gets no URL. http=404
+exact-www-demo {"error":"host not allowed: www.demo.localhost:8080"}
+unrouted-other tillandsias-router: no route for nope.other.localhost. Routes for project other: www.other.localhost. Only services published with publish_local are routed; a dev server inside a forge gets no URL. http=404
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 831 filtered out; finished in 0.57s

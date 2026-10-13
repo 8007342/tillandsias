@@ -7142,7 +7142,52 @@ reverse_proxy {upstream_host}:{port}\n    \
 }}\n"
         ));
     }
+    routes.push_str(&project_catch_alls(routes_to_render));
     routes
+}
+
+/// Order 1662-udb3: per project, a catch-all for `*.<project>.localhost` on
+/// :8080, after the exact routes (Caddy prefers an exact host to a
+/// wildcard). Its 404 names THAT project's routes, and only those, and says
+/// what is routed, so an agent that tried an unrouted host (a dev server in
+/// its forge, a misspelled service) can correct itself. It keeps the base
+/// catch-all's source allowlist.
+fn project_catch_alls(routes: &[RouterRoute]) -> String {
+    let mut by_project: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for route in routes {
+        let subdomain = route.subdomain.as_str();
+        let project = subdomain.rsplit('.').next().unwrap_or(subdomain);
+        let entry = by_project.entry(project).or_default();
+        let host = format!("{subdomain}.localhost");
+        let shown = if route.preview_tls {
+            format!("{host} (https preview)")
+        } else {
+            host
+        };
+        if !entry.contains(&shown) {
+            entry.push(shown);
+        }
+    }
+    let mut out = String::new();
+    for (project, hosts) in by_project {
+        // Route names are [a-z0-9.-]; nothing here can close the string.
+        let listed = hosts.join(", ");
+        out.push_str(&format!(
+            "http://*.{project}.localhost:8080 {{\n    \
+@untrusted not remote_ip 127.0.0.1 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16\n    \
+handle @untrusted {{\n        \
+respond \"denied (source must be loopback or enclave-internal)\" 403 {{\n            \
+close\n        \
+}}\n    \
+}}\n    \
+handle {{\n        \
+respond \"tillandsias-router: no route for {{host}}. Routes for project {project}: {listed}. Only services published with publish_local are routed; a dev server inside a forge gets no URL.\" 404\n    \
+}}\n\
+}}\n\n"
+        ));
+    }
+    out
 }
 
 fn router_host_port_candidates(port_override: Option<u16>) -> Vec<u16> {
@@ -33465,6 +33510,169 @@ esac
         assert_eq!(
             args.last().map(|s| s.as_str()),
             Some("tillandsias-router:v1.2.3")
+        );
+    }
+
+    /// Order 1662-udb3 (operator, yoga, 2026-10-13): an agent that hit an
+    /// unrouted host of its project got "no route for <host>" and nothing it
+    /// could act on. Each project with routes gets a catch-all whose 404 names
+    /// THAT project's routes (and no other project's), and says what is routed.
+    #[test]
+    fn an_unrouted_host_of_a_project_lists_that_projects_routes() {
+        let mut www = RouterRoute::public_service("www.demo", "tillandsias-demo-web", 8080);
+        www.preview_tls = true;
+        let routes = vec![
+            www,
+            RouterRoute::new("opencode.demo", "tillandsias-demo-forge", 4096),
+            RouterRoute::public_service("www.other", "tillandsias-other-web", 8080),
+        ];
+        let config = generate_dynamic_caddyfile(&routes);
+        let start = config
+            .find("http://*.demo.localhost:8080 {")
+            .unwrap_or_else(|| panic!("no catch-all for project demo: {config}"));
+        let block = &config[start..start + config[start..].find("\n}\n").unwrap()];
+        assert!(block.contains("respond "), "{block}");
+        assert!(
+            block.contains("www.demo.localhost") && block.contains("opencode.demo.localhost"),
+            "{block}"
+        );
+        assert!(
+            !block.contains("other"),
+            "another project's routes leaked: {block}"
+        );
+        assert!(
+            block.contains("publish_local"),
+            "the answer names what is routed: {block}"
+        );
+        assert!(block.contains(" 404"), "{block}");
+        assert!(
+            block.contains("not remote_ip 127.0.0.1 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"),
+            "the catch-all keeps the base's source allowlist: {block}"
+        );
+        // The real routes still come first and stay exact.
+        assert!(config.find("http://www.demo.localhost:8080 {").unwrap() < start);
+        assert!(config.contains("http://*.other.localhost:8080 {"));
+    }
+
+    /// Order 1662-udb3 live arm: the REAL router image accepts the rendered
+    /// catch-alls next to exact routes. Opt-in (needs podman and a router
+    /// image, named by TILLANDSIAS_ROUTER_IMAGE); runs in a throwaway
+    /// container with --network none and curls by Host header from inside.
+    #[test]
+    #[ignore = "live: needs podman and TILLANDSIAS_ROUTER_IMAGE"]
+    fn live_router_lists_a_projects_routes_for_an_unrouted_host() {
+        let image = std::env::var("TILLANDSIAS_ROUTER_IMAGE").expect("TILLANDSIAS_ROUTER_IMAGE");
+        let routes = vec![
+            // Upstream on the router's own loopback: the sidecar port, so the
+            // exact route answers something without any network.
+            RouterRoute::public_service("www.demo", "127.0.0.1", 2019),
+            RouterRoute::public_service("web.demo", "127.0.0.1", 2019),
+            RouterRoute::public_service("www.other", "127.0.0.1", 2019),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("dynamic.Caddyfile");
+        std::fs::write(&file, generate_dynamic_caddyfile(&routes)).unwrap();
+        let name = format!("tillandsias-1662-probe-{}", std::process::id());
+        let run = crate::podman_command()
+            .args([
+                "run",
+                "-d",
+                "--rm",
+                "--pull=never",
+                "--network",
+                "none",
+                "--name",
+                &name,
+                "--tmpfs",
+                "/run/router:size=8m",
+                "-v",
+                &format!("{}:/run/router/dynamic.Caddyfile:ro,z", file.display()),
+                &image,
+            ])
+            .output_bounded(std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let curl = |host: &str| {
+            let mut last = String::new();
+            for _ in 0..30 {
+                let out = crate::podman_command()
+                    .args([
+                        "exec",
+                        &name,
+                        "curl",
+                        "-s",
+                        "-o",
+                        "/dev/stdout",
+                        "-w",
+                        " http=%{http_code}",
+                        "-H",
+                        &format!("Host: {host}"),
+                        "http://127.0.0.1:8080/",
+                    ])
+                    .output_bounded(std::time::Duration::from_secs(60))
+                    .unwrap();
+                last = String::from_utf8_lossy(&out.stdout).to_string();
+                if last.contains("http=") && !last.contains("http=000") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            last
+        };
+        let unrouted = curl("devserver.demo.localhost:8080");
+        let exact = curl("www.demo.localhost:8080");
+        let other = curl("nope.other.localhost:8080");
+        let logs = crate::podman_command()
+            .args(["logs", &name])
+            .output_bounded(std::time::Duration::from_secs(60))
+            .unwrap();
+        let _ = crate::podman_command()
+            .args(["rm", "-f", "-t", "0", &name])
+            .output_bounded(std::time::Duration::from_secs(60));
+        println!("unrouted-demo {unrouted}");
+        println!("exact-www-demo {exact}");
+        println!("unrouted-other {other}");
+        assert!(
+            unrouted.contains("http=404"),
+            "{unrouted}\n{}",
+            String::from_utf8_lossy(&logs.stderr)
+        );
+        assert!(
+            unrouted.contains("Routes for project demo: www.demo.localhost, web.demo.localhost"),
+            "{unrouted}"
+        );
+        assert!(!unrouted.contains("other"), "{unrouted}");
+        assert!(
+            !exact.contains("no route"),
+            "the exact route must win over the wildcard: {exact}"
+        );
+        assert!(
+            other.contains("Routes for project other: www.other.localhost")
+                && !other.contains("demo"),
+            "{other}"
+        );
+    }
+
+    /// Order 1662-udb3, option (c): the forge context states that only
+    /// publish_local services get a URL, and never promises one for a dev
+    /// server run in the forge.
+    #[test]
+    fn the_forge_context_says_only_publish_local_is_routed() {
+        const LIB: &str = include_str!("../../../images/default/lib-common.sh");
+        let start = LIB.find("## Web servers").expect("Web servers block");
+        let block = &LIB[start..start + LIB[start..].find("CONTEXT_EOF").unwrap()];
+        assert!(
+            block.contains("Only services published with `publish_local` get a URL")
+                || block.contains("Only services published with \\`publish_local\\` get a URL"),
+            "the context must say only publish_local is routed: {block}"
+        );
+        assert!(
+            !block.contains("(no port)") && !block.contains("Hand the\n   user"),
+            "the context must not promise a URL for a forge dev server: {block}"
         );
     }
 

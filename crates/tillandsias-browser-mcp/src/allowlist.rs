@@ -557,17 +557,20 @@ mod tests {
 
     /// Every `http(s)://….localhost` host in a text, with its line.
     fn guidance_hosts(text: &str) -> Vec<(usize, String)> {
+        // Order 1662-udb3: scheme-less mentions (`x.y.localhost`) and hosts
+        // with a :port count too; 1661's version missed both.
         let mut out = Vec::new();
         for (n, line) in text.lines().enumerate() {
-            let mut rest = line;
-            while let Some(at) = rest.find("://") {
-                let tail = &rest[at + 3..];
-                let end = tail.find(['/', '`', ' ', ')', '\\']).unwrap_or(tail.len());
-                let host = &tail[..end];
-                if host.ends_with(".localhost") {
+            for token in line.split([' ', '`', '(', ')', '\'', '"', ',', ';', '\\']) {
+                let token = token.split_once("://").map_or(token, |(_, rest)| rest);
+                let token = token.split('/').next().unwrap_or("");
+                let host = token.split(':').next().unwrap_or("").trim_end_matches('.');
+                if host.ends_with(".localhost")
+                    && host.split('.').count() >= 3
+                    && !host.starts_with('*')
+                {
                     out.push((n + 1, host.to_string()));
                 }
-                rest = &tail[end..];
             }
         }
         out

@@ -1,0 +1,5 @@
+thread 'tests::an_unrouted_host_of_a_project_lists_that_projects_routes' (2074390) panicked at crates/tillandsias-headless/src/main.rs:33487:32:
+no catch-all for project demo: http://www.demo.localhost:8080 {
+thread 'tests::the_forge_context_says_only_publish_local_is_routed' (2074391) panicked at crates/tillandsias-headless/src/main.rs:33511:9:
+the context must say only publish_local is routed: ## Web servers — you are in a FORGE container (read before starting one)
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 829 filtered out; finished in 0.00s

@@ -5091,21 +5091,23 @@ symbol search) over grepping source when resolving code questions.
 
 ## Web servers — you are in a FORGE container (read before starting one)
 
-Two flows; pick by intent:
+Only services published with \`publish_local\` get a URL. The router routes
+nothing else (order 1662-udb3). Two flows; pick by intent:
 
-1. **Dev server (iterating)**: run it in here, but bind \`0.0.0.0\` on the
-   framework's conventional port — NEVER \`localhost\`/\`127.0.0.1\` (that is
-   this container's own loopback; the router cannot reach it and the
-   enclave blocks direct ingress — the server will look dead). Hand the
-   user \`http://<service>.${project_name}.localhost/\` (no port). Full
-   conventions: the web-services instruction / \`tellme about web\`.
-2. **Hosting/publishing** ("host/serve/publish this project"): do NOT run
+1. **Dev server (your own checks only)**: you may run one in here for tests or
+   \`curl\` from INSIDE the forge, but it gets NO URL and the user cannot open
+   it. Never hand the user a URL for it. Full conventions: the web-services
+   instruction / \`tellme about web\`.
+2. **Showing/hosting/publishing** ("show/open/serve/host/publish this
+   project"): do NOT run
    a server in here. Delegate to the host over the MCP tools
     (\`host-browser\` server): \`publish_local {"category":"WEB",\
     "runtime":"auto"}\` selects the managed static or local-Wrangler
     preview against this lane's live worktree; \`service_status\`,
     \`service_reload {"category":"WEB"}\`, and \`service_stop\` manage it.
-    The host attributes the project and lane from your session. Publishing is
+    It returns the URL, e.g. \`https://www.${project_name}.localhost:<port>/\`:
+    hand the user exactly that. Build first: the preview never runs your
+    build. The host attributes the project and lane from your session. Publishing is
     local-only: Wrangler local preview never deploys, logs in, or accepts
     remote bindings/commands from an agent.
 CONTEXT_EOF
