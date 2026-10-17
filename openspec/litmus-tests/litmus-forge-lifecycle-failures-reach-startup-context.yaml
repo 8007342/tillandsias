@@ -1,0 +1,32 @@
+# @trace spec:forge-hot-cold-split
+# @trace order:1747-we43
+#
+# Order 1747-we43: every forge launch on yolanda (2026-10-16, 56.10.16.1)
+# logged "hot-paths | FAILED: ... cp: preserving times for
+# '/opt/cheatsheets/.': Operation not permitted", because `cp -a src/. dst/`
+# also sets times on a tmpfs root the forge uid does not own. Nothing the
+# agent reads carried the line. The copy now copies entries, and every
+# lifecycle FAILED line reaches the startup context as launch_failures=.
+name: litmus:forge-lifecycle-failures-reach-startup-context
+spec: forge-hot-cold-split
+phase: pre-build
+description: >
+  populate_hot_paths copies into a root-owned, writable target (/var/tmp)
+  without logging FAILED, while the pre-fix `cp -a src/. dst/` into the same
+  target does log FAILED (premise); lib-launch-failures.sh projects lifecycle
+  FAILED lines to launch_failures=<phases> once each in order, none for a
+  clean log and unreadable for a missing one; and the startup context, the
+  lib-common source line and the Containerfile COPY carry it.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-forge-lifecycle-failures-reach-startup-context.lua
+  - /var/tmp is writable and owned by another uid, or the fixture answers could-not-run
+  - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
+
+critical_path:
+  - step: "the premise is red, the fixed copy is green, the projection and its wiring hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-forge-lifecycle-failures-reach-startup-context.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-lifecycle-failures-reach-startup-context:4:of:4"

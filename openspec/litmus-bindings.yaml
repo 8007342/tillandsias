@@ -482,6 +482,7 @@ specs:
   - litmus:forge-hot-cold-split-shape
   - litmus:harness-contract-probe
   - litmus:forge-hot-cold-split-tmpfs-shape
+  - litmus:forge-lifecycle-failures-reach-startup-context
   coverage_ratio: 92
   last_verified: '2026-05-30'
 - spec_id: forge-offline
