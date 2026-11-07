@@ -13,9 +13,6 @@
 # scratch store cannot be built, rather than reddening a host for a defect it
 # does not have.
 #
-# The verifier under test is scripts/lua/verify-image-usable.lua (ported from
-# verify-image-usable.sh, 2006-me5t); this step is how the gate reaches it.
-#
 # STEP_SCRIPT is a LITERAL path on purpose: a binding assembled from a
 # variable is invisible to every name-based scan, including the
 # bound-or-retired guard (1063-nraf). Keep it a plain string.
