@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # @trace order:1144-jfr5
-# test-stale-ready-rows.sh — pins check-stale-ready-rows.sh's first pass
+# test-stale-ready-rows.sh — pins scripts/lua/check-stale-ready-rows.lua's first pass
+# (the Lua port of check-stale-ready-rows.sh, 2041-i3nk)
 # (cites-the-order) in a hermetic scratch repo: candidates, the three negative
 # controls, the count-and-newest grammar, and exit 0. The real-tree arm only
 # asserts the summary grammar, since a live candidate is a coincidence.
 # bash 3.2 clean (761-g36m).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
-check="$here/check-stale-ready-rows.sh"
+check="$here/lua/check-stale-ready-rows.lua"
+. "$here/plan-binary-probe.sh"
+# Resolve from the CHECKOUT and absolutise before any cd (1401-x76w).
+PLAN="$(cd "$here/.." && _p="$(resolve_plan_binary 2>/dev/null)" &&
+    case "$_p" in (/*) printf '%s' "$_p" ;; (*) printf '%s/%s' "$PWD" "${_p#./}" ;; esac)" || PLAN=""
+[ -n "$PLAN" ] || { echo "FAIL: stale-ready-rows fixture: no plan binary resolves"; exit 1; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/test-stale-ready-rows.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT INT TERM
 fails=0; passes=0
@@ -26,7 +32,7 @@ c "fix(278): numeric order"
 c "fix(1278-zzzz): must not match 278"
 c "test(1001-aaaa): the second citing commit, newest"
 printf '%s\n' 1001-aaaa 1002-bbbb 1003-cccc 1005-eeee 278 '# comment' > "$tmp/orders"
-out="$(bash "$check" --repo "$repo" --orders-file "$tmp/orders")"; rc=$?
+out="$("$PLAN" script run "$check" -- --repo "$repo" --orders-file "$tmp/orders")"; rc=$?
 [ "$rc" -eq 0 ] && ok "exit 0 (advisory)" || fail "exit $rc, wanted 0"
 newest="$(git rev-parse --short HEAD)"
 printf '%s\n' "$out" | grep -qx "stale-candidate:1001-aaaa:2:${newest}" && ok "two citing commits counted, newest sha first" || fail "1001-aaaa line wrong: $(printf '%s\n' "$out" | grep 1001-aaaa)"
@@ -47,13 +53,13 @@ printf 'status:\n  - packet_id: pkt-cccc\n    field: status\n    value: complete
 git add plan/index.d; git -c commit.gpgsign=false commit -q -m "plan(1003-cccc): closed on the sibling"
 git checkout -q trunk-sim
 printf '%s\n' '1001-aaaa	pkt-aaaa' '1003-cccc	pkt-cccc' > "$tmp/orders2"
-out2="$(bash "$check" --repo "$repo" --orders-file "$tmp/orders2" --siblings sib-sim --trunk trunk-sim)"
+out2="$("$PLAN" script run "$check" -- --repo "$repo" --orders-file "$tmp/orders2" --siblings sib-sim --trunk trunk-sim)"
 printf '%s\n' "$out2" | grep -q '^stale-candidate:1003-cccc:1:[0-9a-f]*:closed-on:sib-sim$' && ok "a candidate closed on a sibling branch says closed-on:<branch>" || fail "closed-on missing: $(printf '%s\n' "$out2" | grep 1003)"
 printf '%s\n' "$out2" | grep -q '^stale-candidate:1001-aaaa:2:[0-9a-f]*$' && ok "NEGATIVE CONTROL: a candidate with no sibling closure has no closed-on suffix" || fail "1001-aaaa line wrong: $(printf '%s\n' "$out2" | grep 1001)"
 
 # Real tree: grammar only.
 cd "$here/.." || exit 2
-real="$(bash "$check" 2>/dev/null | tail -1)"
+real="$("$PLAN" script run "$check" -- 2>/dev/null | tail -1)"
 printf '%s\n' "$real" | grep -q -E '^ok:stale-ready-rows:[0-9]+/[0-9]+:pass=cites-order' && ok "real tree: summary grammar holds ($real)" || fail "real tree summary: $real"
 echo "stale-ready-rows fixture: ${passes} passed, ${fails} failed"
 [ "$fails" -eq 0 ] && { echo "ok:stale-ready-rows-fixture:all"; exit 0; } || exit 1
