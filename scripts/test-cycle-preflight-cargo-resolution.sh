@@ -189,7 +189,13 @@ got2="$(env -i PATH="$NOCARGO" HOME="$W/home" bash -c '
 #      fresh or re-imaged host looks like. GIT_CONFIG_NOSYSTEM and an empty HOME
 #      remove the global and system files; without both, the runner's own
 #      identity leaks in and the arm passes for the wrong reason.
-GUARD="$ROOT/scripts/check-committable-branch.sh"
+# The guard is Lua (shell-to-lua, 2041-i3nk); run it through the plan binary,
+# resolved from the CHECKOUT and absolutised before any cd (1401-x76w). env -i
+# below drops PWD, and the port reads the caller's directory from PWD, so
+# each call passes it.
+GUARD="$ROOT/scripts/lua/check-committable-branch.lua"
+GPLAN="$(cd "$ROOT" && . "$ROOT/scripts/plan-binary-probe.sh" && _p="$(resolve_plan_binary 2>/dev/null)" &&
+    case "$_p" in (/*) printf '%s' "$_p" ;; (*) printf '%s/%s' "$PWD" "${_p#./}" ;; esac)" || GPLAN=""
 mkdir -p "$W/norepo"
 git init -q "$W/noident"
 # HOST-REGIME NOTE. On pirria the hostname is `pirria.(none)` and git refuses
@@ -201,16 +207,16 @@ git init -q "$W/noident"
 # cannot auto-detect, regardless of what the fixture host's hostname is.
 ( cd "$W/noident" && git config user.useConfigOnly true )
 ( cd "$W/noident" && git checkout -q -b linux-next 2>/dev/null || true )
-got="$(cd "$W/noident" && env -i PATH="$NOCARGO" HOME="$W/empty-home" \
-        GIT_CONFIG_NOSYSTEM=1 bash "$GUARD" 2>/dev/null)"
+got="$(cd "$W/noident" && env -i PATH="$NOCARGO" HOME="$W/empty-home" PWD="$W/noident" \
+        GIT_CONFIG_NOSYSTEM=1 "$GPLAN" script run "$GUARD" 2>/dev/null)"
 [ "$got" = "blocked:no-git-identity" ] \
     && ok "a host with no git identity is refused (blocked:no-git-identity)" \
     || bad "no-identity host — want blocked:no-git-identity, got: $got"
 
 # The remedy must be PRINTED, not implied: the measured incident cost a whole
 # cycle's work because the failure named no fix at the point it was hit.
-remedy="$(cd "$W/noident" && env -i PATH="$NOCARGO" HOME="$W/empty-home" \
-        GIT_CONFIG_NOSYSTEM=1 bash "$GUARD" 2>&1 >/dev/null)"
+remedy="$(cd "$W/noident" && env -i PATH="$NOCARGO" HOME="$W/empty-home" PWD="$W/noident" \
+        GIT_CONFIG_NOSYSTEM=1 "$GPLAN" script run "$GUARD" 2>&1 >/dev/null)"
 case "$remedy" in
     *"git config user.email"*) ok "the refusal names the exact git config remedy" ;;
     *) bad "the refusal does not name the remedy: $remedy" ;;
@@ -219,8 +225,8 @@ esac
 # TRUE NEGATIVE: an identity present must NOT be refused, or the guard would
 # stop every healthy host in the fleet.
 ( cd "$W/noident" && git config user.name t && git config user.email t@example.invalid )
-got="$(cd "$W/noident" && env -i PATH="$NOCARGO" HOME="$W/empty-home" \
-        GIT_CONFIG_NOSYSTEM=1 bash "$GUARD" 2>/dev/null)"
+got="$(cd "$W/noident" && env -i PATH="$NOCARGO" HOME="$W/empty-home" PWD="$W/noident" \
+        GIT_CONFIG_NOSYSTEM=1 "$GPLAN" script run "$GUARD" 2>/dev/null)"
 case "$got" in
     ok:branch-*) ok "an identity present passes the guard ($got)" ;;
     *) bad "identity present — want ok:branch-*, got: $got" ;;
