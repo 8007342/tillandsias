@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: scripts/provider-limit-relay.sh on-exit (order 1957-msjs).
+events:
+  - packet_id: a-provider-usage-limit-deadline-recorded-on-one-host-holds-every-host-of-the-fleet
+    event:
+      type: note
+      ts: "2026-11-09T04:02:30Z"
+      host: macuahuitl
+      summary: |-
+        provider-usage-limit provider=opencode retry_after=2026-11-09T18:57:06Z retry_after_epoch=1794250626 recorded_by=macuahuitl recorded=2026-11-08T18:57:06Z
