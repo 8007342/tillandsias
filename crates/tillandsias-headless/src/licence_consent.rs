@@ -842,9 +842,121 @@ fn scenario_body(o: &Obligation, artefact: &str) -> String {
 /// Verifies an acknowledgement's SSHSIG with stock `ssh-keygen -Y verify`
 /// against the host's enrolled allowed-signers file (os-verified-approval-gates
 /// D5). The file is written by enrolment on the host; the forge never writes it.
+///
+/// Order 2083-nfne (incident 2026-11-14): a line in allowed_signers is
+/// TRUSTED only when it carries host-enrol provenance, meaning [`enrol_key`]
+/// recorded the private key it came from in `<allowed_signers>.enrolled` and
+/// this host can still re-derive the line's public key from that key
+/// (`ssh-keygen -y`). A line pasted or appended by anyone else, the trust
+/// anchor that arrived by clipboard in the incident, is unattested: it is
+/// left out of the file `ssh-keygen -Y verify` sees, so no record verifies
+/// against it.
 #[derive(Debug, Clone)]
 pub struct Verifier {
     pub allowed_signers: PathBuf,
+}
+
+/// The provenance file [`enrol_key`] writes beside `allowed_signers`: one
+/// absolute private-key path per line.
+pub fn provenance_path(allowed_signers: &Path) -> PathBuf {
+    let mut name = allowed_signers
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".enrolled");
+    allowed_signers.with_file_name(name)
+}
+
+/// The public key (type, base64 blob) this host re-derives from a private
+/// key or FIDO2 key handle it holds.
+fn derive_public(key: &Path) -> Result<(String, String), String> {
+    let out = Command::new("ssh-keygen")
+        .args(["-y", "-P", "", "-f"])
+        .arg(key)
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("ssh-keygen: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cannot re-derive the public key of {}: {}",
+            key.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut it = text.split_whitespace();
+    match (it.next(), it.next()) {
+        (Some(t), Some(b)) => Ok((t.to_string(), b.to_string())),
+        _ => Err(format!("{}: no public key derived", key.display())),
+    }
+}
+
+/// The host's own enrol path: re-derive `key`'s public half, append its
+/// allowed-signers line for `principal`, and record the key in the
+/// provenance file. Returns the line written. This is the ONLY writer of
+/// trusted lines; nothing else (a paste, an agent, a skill) can make one.
+pub fn enrol_key(allowed_signers: &Path, key: &Path, principal: &str) -> Result<String, String> {
+    if principal.is_empty() || principal.contains(char::is_whitespace) {
+        return Err(format!("principal '{principal}' must be one word"));
+    }
+    let key = key
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", key.display()))?;
+    let key_text = key
+        .to_str()
+        .filter(|s| !s.contains('\n'))
+        .ok_or_else(|| format!("{}: not a usable key path", key.display()))?
+        .to_string();
+    let (kt, blob) = derive_public(&key)?;
+    let line = format!("{principal} namespaces=\"{NAMESPACE}\" {kt} {blob}\n");
+    if let Some(parent) = allowed_signers.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let append = |path: &Path, text: &str| -> Result<(), String> {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    append(&provenance_path(allowed_signers), &format!("{key_text}\n"))?;
+    append(allowed_signers, &line)?;
+    Ok(line)
+}
+
+/// Split `allowed_signers` into its attested lines (as file text) and the
+/// count of lines without host-enrol provenance.
+pub fn attested_signers(allowed_signers: &Path) -> Result<(String, usize), String> {
+    let text = fs::read_to_string(allowed_signers)
+        .map_err(|e| format!("{}: {e}", allowed_signers.display()))?;
+    let derived: Vec<(String, String)> = fs::read_to_string(provenance_path(allowed_signers))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter_map(|k| derive_public(Path::new(k)).ok())
+        .collect();
+    let mut attested = String::new();
+    let mut unattested = 0;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let words: Vec<&str> = t.split_whitespace().collect();
+        let held = words
+            .windows(2)
+            .any(|w| derived.iter().any(|(kt, b)| w[0] == kt && w[1] == b));
+        if held {
+            attested.push_str(t);
+            attested.push('\n');
+        } else {
+            unattested += 1;
+        }
+    }
+    Ok((attested, unattested))
 }
 
 impl Verifier {
@@ -854,17 +966,11 @@ impl Verifier {
         }
     }
 
-    /// The host's enrolled signers: `TILLANDSIAS_APPROVAL_ALLOWED_SIGNERS`, or
-    /// `<state dir>/approvals/allowed_signers`.
+    /// The host's enrolled signers: `<approval state dir>/allowed_signers`.
+    /// There is no separate override for this file (2083-nfne): a variable
+    /// that points the gate at any file is a second, unenrolled writer.
     pub fn for_host() -> Self {
-        let p = std::env::var_os("TILLANDSIAS_APPROVAL_ALLOWED_SIGNERS")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                tillandsias_core::config::state_dir()
-                    .join("approvals")
-                    .join("allowed_signers")
-            });
-        Self::new(&p)
+        Self::new(&crate::approval::state_dir().join("allowed_signers"))
     }
 
     pub fn verify(&self, statement: &str, armored: &str, principal: &str) -> Result<(), String> {
@@ -877,6 +983,22 @@ impl Verifier {
                 self.allowed_signers.display()
             ));
         }
+        let (attested, unattested) = attested_signers(&self.allowed_signers)?;
+        if attested.is_empty() {
+            return Err(format!(
+                "unattested: no line in {} carries host-enrol provenance ({unattested} unattested line(s)); \
+                 a signer is trusted only after the host's own enrol path writes it (`tillandsias approval enrol`)",
+                self.allowed_signers.display()
+            ));
+        }
+        let mut signers = tempfile::Builder::new()
+            .prefix("tillandsias-signers-")
+            .tempfile()
+            .map_err(|e| format!("signers tempfile: {e}"))?;
+        signers
+            .write_all(attested.as_bytes())
+            .and_then(|_| signers.flush())
+            .map_err(|e| format!("signers tempfile: {e}"))?;
         let mut sig = tempfile::Builder::new()
             .prefix("tillandsias-ack-")
             .suffix(".sig")
@@ -887,7 +1009,7 @@ impl Verifier {
             .map_err(|e| format!("sig tempfile: {e}"))?;
         let mut child = Command::new("ssh-keygen")
             .args(["-Y", "verify", "-n", NAMESPACE, "-I", principal, "-f"])
-            .arg(&self.allowed_signers)
+            .arg(signers.path())
             .arg("-s")
             .arg(sig.path())
             .stdin(Stdio::piped())
@@ -1266,16 +1388,73 @@ pub(crate) mod tests {
             .status()
             .expect("ssh-keygen");
         assert!(st.success());
-        let pubkey = fs::read_to_string(dir.join("approval-key.pub")).unwrap();
+        let signers = dir.join("allowed_signers");
+        super::enrol_key(&signers, &key, grantor).expect("enrol");
+        (key, signers)
+    }
+
+    /// A key generated beside `dir` whose allowed-signers line is appended
+    /// by hand (the incident's paste), never through [`super::enrol_key`].
+    fn pasted_key(dir: &Path, signers: &Path, grantor: &str) -> PathBuf {
+        let key = dir.join("pasted-key");
+        let st = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", grantor, "-f"])
+            .arg(&key)
+            .status()
+            .expect("ssh-keygen");
+        assert!(st.success());
+        let pubkey = fs::read_to_string(dir.join("pasted-key.pub")).unwrap();
         let mut it = pubkey.split_whitespace();
         let line = format!(
             "{grantor} namespaces=\"{NAMESPACE}\" {} {}\n",
             it.next().unwrap(),
             it.next().unwrap()
         );
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(signers)
+            .unwrap();
+        f.write_all(line.as_bytes()).unwrap();
+        key
+    }
+
+    /// 2083-nfne: a signer line nobody enrolled is not trusted. A record
+    /// signed by a pasted key is refused, both when the pasted line is the
+    /// only one and when it sits beside a genuinely enrolled line; the
+    /// enrolled key still verifies. The provenance file is consulted, so a
+    /// pasted line re-pointing it at a key this host does not hold changes
+    /// nothing either.
+    #[test]
+    fn a_signer_line_not_written_by_enrol_is_not_trusted() {
+        let ack = super::operator_standing_acknowledgement();
+        // Alone: the pasted line is the whole file.
+        let dir = disk_scratch("pasted-alone");
         let signers = dir.join("allowed_signers");
-        fs::write(&signers, line).unwrap();
-        (key, signers)
+        let pasted = pasted_key(&dir, &signers, "operator");
+        let signed = sign(&dir, &pasted, ack.clone());
+        let err = Verifier::new(&signers)
+            .verify(&signed.statement_text(), &signed.signature, "operator")
+            .expect_err("a pasted line admitted a record");
+        assert!(err.contains("unattested"), "{err}");
+
+        // Beside an enrolled line: the enrolled key verifies, the pasted
+        // one does not.
+        let dir = disk_scratch("pasted-beside");
+        let (key, signers) = enrol(&dir, "operator");
+        let pasted = pasted_key(&dir, &signers, "operator");
+        let verifier = Verifier::new(&signers);
+        let good = sign(&dir, &key, ack.clone());
+        verifier
+            .verify(&good.statement_text(), &good.signature, "operator")
+            .expect("the enrolled key verifies");
+        let bad = sign(&dir, &pasted, ack);
+        assert!(
+            verifier
+                .verify(&bad.statement_text(), &bad.signature, "operator")
+                .is_err(),
+            "a pasted line beside an enrolled one admitted a record"
+        );
     }
 
     /// Sign `ack`'s statement with the enrolled key (D2: `ssh-keygen -Y sign`
@@ -1636,7 +1815,7 @@ pub(crate) mod tests {
         fs::write(&signers, "").unwrap();
         // SAFETY: tests in this module run in one process; the variable is
         // read back immediately and only names a path inside the scratch dir.
-        unsafe { std::env::set_var("TILLANDSIAS_APPROVAL_ALLOWED_SIGNERS", &signers) };
+        unsafe { std::env::set_var("TILLANDSIAS_APPROVAL_STATE_DIR", &dir) };
         let verifier = Verifier::for_host();
         assert_eq!(verifier.allowed_signers, signers);
         let permissive = ModelFile {
@@ -1867,5 +2046,76 @@ pub(crate) mod tests {
         unsafe { std::env::set_var("TILLANDSIAS_LICENCE_ACK_DIR", &acks) };
         assert_eq!(project_acknowledgement_dir("demon_attack"), acks);
         let _ = admits_restricted("demon_attack", &ck);
+    }
+
+    /// The words that would walk a user through a manual approval flow
+    /// (incident 2026-11-14, 2083-nfne).
+    const MANUAL_FLOW: &[&str] = &[
+        "ssh-keygen",
+        "--approval-enrol",
+        "--approval-sign",
+        "heredoc",
+        "<<",
+        "paste",
+        "clipboard",
+        "copying",
+        "copy the",
+    ];
+
+    /// Every bullet item of `skill` that names a manual-flow word without
+    /// being a prohibition, and how many prohibition items name one. An
+    /// item is a prohibition when it opens with "Do NOT" or "NEVER".
+    fn manual_flow_instructions(skill: &str) -> (Vec<String>, usize) {
+        let mut items: Vec<String> = Vec::new();
+        for line in skill.lines() {
+            let t = line.trim_start();
+            if let Some(rest) = t.strip_prefix("- ").or_else(|| {
+                t.split_once(". ")
+                    .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                    .map(|(_, r)| r)
+            }) {
+                items.push(rest.to_string());
+            } else if t.is_empty() || t.starts_with('#') {
+                items.push(String::new());
+            } else if let Some(last) = items.last_mut() {
+                last.push(' ');
+                last.push_str(t);
+            } else {
+                items.push(t.to_string());
+            }
+        }
+        let mut offending = Vec::new();
+        let mut prohibitions = 0;
+        for item in items {
+            let lower = item.to_lowercase();
+            if !MANUAL_FLOW.iter().any(|w| lower.contains(w)) {
+                continue;
+            }
+            if item.starts_with("Do NOT") || item.starts_with("NEVER") {
+                prohibitions += 1;
+            } else {
+                offending.push(item);
+            }
+        }
+        (offending, prohibitions)
+    }
+
+    /// 2083-nfne: the accept-licence skill can never instruct a manual or
+    /// terminal flow. Every mention of ssh-keygen, the tray's enrol/sign
+    /// flags, a heredoc or a paste sits inside a prohibition, and the
+    /// prohibition itself is present (so a skill that drops the section is
+    /// not green by having nothing to check).
+    #[test]
+    fn the_accept_licence_skill_never_instructs_a_manual_flow() {
+        let skill = include_str!("../../../skills/accept-licence/SKILL.md");
+        let (offending, prohibitions) = manual_flow_instructions(skill);
+        assert!(
+            prohibitions >= 1,
+            "the skill lost its prohibition of the manual flow"
+        );
+        assert!(
+            offending.is_empty(),
+            "the skill instructs a manual flow: {offending:#?}"
+        );
     }
 }

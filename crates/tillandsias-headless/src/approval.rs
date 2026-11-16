@@ -439,6 +439,18 @@ fn polkit_check() -> Result<(), Refusal> {
     }
 }
 
+/// Order 2083-nfne: the host's own enrol path, the only writer of trusted
+/// allowed_signers lines. The key stays on this host; its public half is
+/// re-derived here, never pasted. A software key is enrolled only after the
+/// polkit user check (on a fingerprint-reader host that prompt is answered
+/// by fprintd through PAM), and every record it later signs says
+/// `software-password`, the strength it really has.
+pub fn enrol(key: &Path, principal: &str) -> Result<String, Refusal> {
+    polkit_check()?;
+    let signers = Verifier::for_host().allowed_signers;
+    crate::licence_consent::enrol_key(&signers, key, principal)
+        .map_err(|e| refuse("enrol-failed", e))
+}
 fn random_nonce() -> String {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).expect("the OS random source is available");
@@ -703,7 +715,7 @@ pub fn verify(body: &str, expect: &Expect, now: DateTime<Utc>) -> Result<Stateme
     }
 }
 
-const USAGE: &str = "usage: tillandsias approval request --action <kind> --project <owner/name> --detail <sentence> --key <private key> [--target <ref>] [--from <sha>] [--to <sha>] [--repo <path>] [--forge-instance <id>] [--forge-agent <name>] [--forge-project <label>] [--forge-launched <time>]\n       tillandsias approval verify <record> [--action <kind>] [--project <owner/name>] [--target <ref>] [--from <sha>] [--to <sha>]";
+const USAGE: &str = "usage: tillandsias approval request --action <kind> --project <owner/name> --detail <sentence> --key <private key> [--target <ref>] [--from <sha>] [--to <sha>] [--repo <path>] [--forge-instance <id>] [--forge-agent <name>] [--forge-project <label>] [--forge-launched <time>]\n       tillandsias approval enrol --key <private key> [--principal <name>]\n       tillandsias approval verify <record> [--action <kind>] [--project <owner/name>] [--target <ref>] [--from <sha>] [--to <sha>]";
 
 /// Positional arguments, and `--name value` pairs in order.
 type Parsed = (Vec<String>, Vec<(String, String)>);
@@ -813,6 +825,31 @@ pub fn run_cli(args: &[String]) -> i32 {
                     0
                 }
                 Err(r) => print_refusal("request", &r),
+            }
+        }
+        "enrol" => {
+            let (pos, flags) = match take_flags(&args[1..], &["key", "principal"]) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("approval enrol: {e}\n{USAGE}");
+                    return 2;
+                }
+            };
+            let Some(key) = flag(&flags, "key") else {
+                eprintln!("approval enrol: --key is required\n{USAGE}");
+                return 2;
+            };
+            if !pos.is_empty() {
+                eprintln!("approval enrol: unexpected argument\n{USAGE}");
+                return 2;
+            }
+            let principal = flag(&flags, "principal").unwrap_or_else(|| PRINCIPAL.to_string());
+            match enrol(Path::new(&key), &principal) {
+                Ok(line) => {
+                    println!("ok:approval-enrol:{}", enrolment_id(&line));
+                    0
+                }
+                Err(r) => print_refusal("enrol", &r),
             }
         }
         "verify" => {
