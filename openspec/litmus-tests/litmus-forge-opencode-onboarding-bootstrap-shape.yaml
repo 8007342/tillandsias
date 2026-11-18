@@ -126,6 +126,14 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "export_project_env"
 
+  - step: "Req 3 web landing: the proxy opens the server cwd as the project (order 1802-9xix)"
+    # A page load of / redirects to the checkout's route and the bootstrap
+    # seeds it into the web app's browser-held project list; without both,
+    # a fresh incognito window shows "New project" with nothing open.
+    command: "node --test images/default/sse-keepalive-proxy.test.js"
+    timeout_ms: 10000
+    expected_behavior: "pass 6"
+
 observability:
   traces:
     - "@trace spec:forge-opencode-onboarding"
