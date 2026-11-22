@@ -125,3 +125,5 @@ shape: *detail on recent releases, summary on old ones.*
 GPL-3.0-or-later
 
 <!-- 2162-bpqz pair probe -->
+
+<!-- 2162-bpqz third-gate probe -->
