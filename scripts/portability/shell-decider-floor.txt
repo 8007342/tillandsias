@@ -212,7 +212,6 @@ scripts/test-git-mirror-existing-volume-hardening.sh
 scripts/test-git-mirror-ref-convergence.sh
 scripts/test-git-mirror-relay-token-expiry.sh
 scripts/test-git-mirror-relay-verified-ack.sh
-scripts/test-git-mirror-startup-per-ref.sh
 scripts/test-git-mirror-unborn-head.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-github-token-auto-rotation.sh
@@ -378,7 +377,6 @@ scripts/test-repeat-model-flag.sh
 scripts/test-requirement-ids.sh
 scripts/test-reset-flags-are-accepted.sh
 scripts/test-reset-state-contract.sh
-scripts/test-resolve-open-pr.sh
 scripts/test-resolve-release-run.sh
 scripts/test-resumable-claim-dirt.sh
 scripts/test-run-verb-agent-door.sh
