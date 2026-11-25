@@ -172,7 +172,6 @@ litmus openspec/litmus-tests/litmus-installer-wsl-preflight-shape.yaml 2
 litmus openspec/litmus-tests/litmus-integration-strategy-consistency.yaml 1
 litmus openspec/litmus-tests/litmus-issue-citation-convention.yaml 4
 litmus openspec/litmus-tests/litmus-join-the-fleet-idempotent.yaml 1
-litmus openspec/litmus-tests/litmus-json-get-help-names-its-subset.yaml 1
 litmus openspec/litmus-tests/litmus-knowledge-source-of-truth-shape.yaml 1
 litmus openspec/litmus-tests/litmus-land-refusals-carry-affordance.yaml 1
 litmus openspec/litmus-tests/litmus-land-verdict-through-a-pipe.yaml 2
@@ -519,7 +518,6 @@ scripts scripts/test-append-event-archived-refusal.sh 4
 scripts scripts/test-append-vs-origin-fold.sh 7
 scripts scripts/test-archiver-ruby-could-not-run.sh 8
 scripts scripts/test-awk-float-lc-numeric.sh 6
-scripts scripts/test-bash-composition-hazards.sh 2
 scripts scripts/test-bench-prompt-uniqueness.sh 1
 scripts scripts/test-bound-litmus-is-runnable.sh 5
 scripts scripts/test-branch-discipline-verb.sh 1
@@ -602,7 +600,6 @@ scripts scripts/test-image-usability-check.sh 1
 scripts scripts/test-installer-probes-by-attempt-not-by-help.sh 2
 scripts scripts/test-installers-quiet-progress.sh 3
 scripts scripts/test-join-the-fleet-idempotent.sh 8
-scripts scripts/test-json-get-help-names-its-subset.sh 23
 scripts scripts/test-json-query-jq-parity.sh 4
 scripts scripts/test-land-gate-refusal-names-its-step.sh 12
 scripts scripts/test-land-queue.sh 1

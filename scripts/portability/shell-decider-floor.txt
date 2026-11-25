@@ -65,7 +65,6 @@ scripts/test-append-event-archived-refusal.sh
 scripts/test-append-vs-origin-fold.sh
 scripts/test-archiver-ruby-could-not-run.sh
 scripts/test-awk-float-lc-numeric.sh
-scripts/test-bash-composition-hazards.sh
 scripts/test-bench-prompt-uniqueness.sh
 scripts/test-bound-litmus-is-runnable.sh
 scripts/test-branch-discipline-verb.sh
@@ -184,7 +183,6 @@ scripts/test-initialize-bare-metal-host-idempotent.sh
 scripts/test-installer-probes-by-attempt-not-by-help.sh
 scripts/test-installers-quiet-progress.sh
 scripts/test-join-the-fleet-idempotent.sh
-scripts/test-json-get-help-names-its-subset.sh
 scripts/test-json-query-jq-parity.sh
 scripts/test-land-gate-refusal-names-its-step.sh
 scripts/test-land-merges-trunk.sh
