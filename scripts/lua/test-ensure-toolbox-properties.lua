@@ -64,6 +64,7 @@ exit 0
 ]==])
 exe("fake/rpm-ostree", "#!/usr/bin/env bash\nexit 0\n")
 exe("fake/curl", "#!/usr/bin/env bash\nexit 22\n") -- the init path fetches cargo-nextest, fail-soft; this never reaches the network
+-- native-argv: a tool NAME to look up and link, never a program to spawn
 for _, t in ipairs{ "bash", "dirname" } do T:must{ "ln", "-s", fixture.which(t), W.abs .. "/min/" .. t } end
 
 -- A copy of the three scripts under <tag>/, with `edit` applied to one of them: a plain
