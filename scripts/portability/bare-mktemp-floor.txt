@@ -47,7 +47,6 @@ scripts/select-work-batch.sh 4
 scripts/stamp-requirement-ids.sh 2
 scripts/test-build-image-installed-version-alias.sh 1
 scripts/test-check-credential-channel.sh 1
-scripts/test-cloudflare-oauth-core.sh 1
 scripts/test-codex-oauth-restore.sh 1
 scripts/test-concurrent-forge-shared-stack.sh 1
 scripts/test-e2e-preflight-live-runtime.sh 2
