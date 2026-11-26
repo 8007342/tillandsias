@@ -1,4 +1,4 @@
--- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_SKIP_STRESS
+-- @env PATH HOME TILLANDSIAS_SKIP_STRESS
 -- @trace order:1437-5czv, order:2410-g5vq
 --
 -- test-headless-env-lock-is-single.lua — exactly one crate-wide ENV_LOCK/ENV_LOCK2 mutex
@@ -38,7 +38,7 @@ else
     for i = 1, 10 do
         local c = T:run{ "cargo", "test", "--quiet", "-p", "tillandsias-headless", "--features", "tray,listen-vsock",
             "mcp_connection_serves_browser_family_over_the_socket", "--", "--test-threads=8",
-            timeout_ms = 1200000, env = { CARGO_TARGET_DIR = env.get("CARGO_TARGET_DIR") }, refusal_ok = true }
+            timeout_ms = 1200000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, refusal_ok = true }
         if c.code == 0 then ok = ok + 1 else why[#why + 1] = "round " .. i .. ": " .. ((c.stdout or "") .. (c.stderr or "")):sub(-400) end
     end
     T:arm("2 the stress shape passes 10/10 rounds", ok == 10, ok .. "/10 " .. table.concat(why, " | "))

@@ -1,4 +1,4 @@
--- @env PATH HOME CARGO_TARGET_DIR
+-- @env PATH HOME
 -- @trace spec:init-command, spec:cli-diagnostics, order:1277-g5k9, order:2410-g5vq
 --
 -- test-spawn-failure-names-program.lua — ORDER 1277-g5k9. Ported from the .sh of the same name
@@ -25,7 +25,7 @@ local T = fixture.new("spawn-failure-names-program")
 if not fixture.which("cargo") then verdict.emit("skip:spawn-failure-names-program:no-cargo", 0) end
 for i, arm in ipairs{ "a_spawn_failure_names_the_program_and_the_path", "only_a_real_spawn_miss_is_collapsible" } do
     local r = T:run{ "cargo", "test", "-p", "tillandsias-headless", "--offline", "--bin", "tillandsias", "--", "--exact", "tests::" .. arm,
-        timeout_ms = 1200000, env = { CARGO_TARGET_DIR = env.get("CARGO_TARGET_DIR") }, refusal_ok = true }
+        timeout_ms = 1200000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, refusal_ok = true }
     local out = (r.stdout or "") .. "\n" .. (r.stderr or "")
     T:arm(i .. " " .. arm, r.code == 0 and out:find("test result: ok%. 1 passed") ~= nil, "rc=" .. tostring(r.code) .. " " .. out:sub(-500))
 end

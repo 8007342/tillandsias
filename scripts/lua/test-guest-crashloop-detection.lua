@@ -1,4 +1,4 @@
--- @env PATH HOME CARGO_TARGET_DIR
+-- @env PATH HOME
 -- @trace spec:guest-crashloop-detection, order:2410-g5vq
 --
 -- test-guest-crashloop-detection.lua — falsifiable, offline proof of host-side guest CRASH-LOOP
@@ -21,7 +21,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("guest-crashloop-detection")
 local r = T:run{ "cargo", "test", "-p", "tillandsias-control-wire", "--lib", "crashloop", "--", "--nocapture",
-    timeout_ms = 900000, env = { CARGO_TARGET_DIR = env.get("CARGO_TARGET_DIR") }, refusal_ok = true }
+    timeout_ms = 900000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, refusal_ok = true }
 local log = (r.stdout or "") .. "\n" .. (r.stderr or "")
 local passed = tonumber(log:match("test result: ok%. (%d+) passed; 0 failed") or "0")
 T:arm("1 the crashloop suite passes and ran tests", r.code == 0 and passed > 0, "rc=" .. tostring(r.code) .. " passed=" .. passed .. " " .. log:sub(-600))
