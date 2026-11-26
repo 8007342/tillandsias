@@ -12,13 +12,13 @@ events:
       ts: "2026-11-26T18:58:32Z"
       host: yoga
       summary: |
-        Seven ports on work/2410-g5vq; each .sh deleted, callers (litmus, spec, portability floors) run the .lua.
-        forge-localization-staged 4; claude-forge-remote-control-args 5;
+        Five ports on work/2410-g5vq; each .sh deleted, callers (litmus, spec, portability floors) run the .lua.
+        (no localization or remote-control: see below)
         forge-src-budget-report 5; guest-crashloop-detection 4; spawn-failure-names-program 2;
         headless-env-lock-is-single 2 (10/10 stress rounds); if-not-pipeline-guard 3 (added to the batch).
-        Each agrees with its .sh on one tree; 2 subject mutants each for the static four, 1 each for the three
+        Each agrees with its .sh on one tree; 2 subject mutants each for the two static ones, 1 each for the three
         cargo ones (a renamed test or a second ENV_LOCK), all caught. Two holes closed: spawn-failure's
         rc=0-with-no-test case is an arm failure, and if-not's arm 1 reads the guard's verdict, not any non-zero exit.
-        build-image-network-isolation was DROPPED from this batch: work/2106-dk7q (PR #1150, Family D, not mine
-        to touch) already ports it, and check-carried-obligations refused the overlap. Its .sh and litmus stay as
+        build-image-network-isolation, forge-localization-staged and claude-forge-remote-control-args were DROPPED: work/2106-dk7q (PR #1150, Family D, not mine
+        to touch) already ports them, and check-carried-obligations refused the overlap. Their .sh and litmus stay as
         on trunk. The three cargo ports drop the gate's TILLANDSIAS_* and CARGO_TARGET_DIR on the cargo call (2305-zm8j).
