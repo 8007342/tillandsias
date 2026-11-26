@@ -60,8 +60,6 @@ scripts/test-enclave-network-internal-discovery.sh
 scripts/test-exec-bits-guard-end-to-end.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-findings-persisted.sh
-scripts/test-forge-localization-staged.sh
-scripts/test-forge-src-budget-report.sh
 scripts/test-forge-swap-service.sh
 scripts/test-fragment-batch-never-collapses-verdicts.sh
 scripts/test-fragment-status-loss-row-boundary.sh
@@ -73,16 +71,13 @@ scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-github-token-auto-rotation.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
-scripts/test-guest-crashloop-detection.sh
 scripts/test-guest-staging-refuses-a-wireless-binary.sh
 scripts/test-harness-rollback.sh
-scripts/test-headless-env-lock-is-single.sh
 scripts/test-headless-sidecar-target-gate.sh
 scripts/test-hook-mover-enumeration-is-batched.sh
 scripts/test-host-kind-evidence-not-from-workspace.sh
 scripts/test-host-slug-resolution.sh
 scripts/test-host-tools.sh
-scripts/test-if-not-pipeline-guard.sh
 scripts/test-image-build-convergence.sh
 scripts/test-image-usability-check.sh
 scripts/test-macos-vsock-inference-closure.sh
@@ -134,7 +129,6 @@ scripts/test-skill-canonicalization-remedy.sh
 scripts/test-smoke-evidence-dir-is-fresh.sh
 scripts/test-smoke-forge-lane-cold-host-outcome.sh
 scripts/test-smoke-verifies-a-signature.sh
-scripts/test-spawn-failure-names-program.sh
 scripts/test-spec-index-endpoint-classification.sh
 scripts/test-timing-clock-resolution.sh
 scripts/test-token-instrument.sh

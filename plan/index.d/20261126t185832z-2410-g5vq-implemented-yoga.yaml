@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: shell-fixtures-ported-to-lua-batch-7
+    field: status
+    value: implemented
+    ts: "2026-11-26T18:58:32Z"
+    host: yoga
+events:
+  - packet_id: shell-fixtures-ported-to-lua-batch-7
+    event:
+      type: implemented
+      ts: "2026-11-26T18:58:32Z"
+      host: yoga
+      summary: |
+        Eight ports on work/2410-g5vq; each .sh deleted, callers (litmus, spec, portability floors) run the .lua.
+        build-image-network-isolation 3 arms; forge-localization-staged 4; claude-forge-remote-control-args 5;
+        forge-src-budget-report 5; guest-crashloop-detection 4; spawn-failure-names-program 2;
+        headless-env-lock-is-single 2 (10/10 stress rounds); if-not-pipeline-guard 3 (an 8th small one).
+        Each agrees with its .sh on one tree; 2 subject mutants each for the static five, 1 each for the three
+        cargo ones (a renamed test or a second ENV_LOCK), all caught. Two holes closed: spawn-failure's
+        rc=0-with-no-test case is an arm failure, and if-not's arm 1 reads the guard's verdict, not any non-zero exit.
