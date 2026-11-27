@@ -1,0 +1,247 @@
+trace: spec:methodology-accountability
+
+# THE TELEMETRY ARTIFACT CATALOG (openspec change build-telemetry-otel).
+#
+# Every file the system writes about its own work has a lifecycle, and it is
+# declared HERE: what it is, who writes it, who reads it, how long it lives,
+# how it is bounded, whether it can hold something sensitive, where it lives
+# and what removes it. A writer with no entry is refused by
+# scripts/lua/check-telemetry-artifact-catalog.lua.
+#
+# ASK, DON'T READ. Each key is a citable path for the methodology expert:
+#   tillandsias-plan methodology telemetry_artifacts.artifacts.build_trace_spans
+#   tillandsias-plan methodology telemetry_artifacts.queries.spans_for_land
+# and the same through the forge-plan MCP tool `methodology_path`.
+#
+# `status: enforced` means the code does what the entry says today.
+# `status: gap` means the entry is the lifecycle the file MUST have and the
+# code does not do it yet; `gap` says what is missing. A gap is never written
+# as if it were true.
+
+telemetry_artifacts:
+  version: v0.1
+  purpose: "One declared lifecycle per file the system writes about its own work."
+
+  vocabulary:
+    readers: "agent | coordinator | report | operator | gate"
+    lifespan: "per-step | per-gate | per-land | per-forge | per-host-rolling | durable-ledger"
+    location: "checkout-cache | checkout-target | xdg-state | forge-tmpfs | tmpdir | ledger"
+    sensitivity: "none | pii-possible | credential-possible"
+    status: "enforced | gap"
+
+  cost_budget:
+    rule: "Telemetry costs a traced gate step at most 15 ms of wall clock and an untraced one nothing but a variable test."
+    per_gate_step_traced: "two clock reads, two `times` reads and one cksum: 6 ms measured on macuahuitl 2026-11-27 (200 iterations, another gate running on the host); budget 15 ms"
+    per_script_run_traced: "one getrusage pair and one appended line: under 1 ms; budget 2 ms"
+    per_step_untraced: "one empty-string test per hook; no process is started"
+    per_audit_record: "one stat for the rotation check"
+    per_gate_bytes: "about 600 bytes a span; a 320-step gate writes under 1 MiB"
+
+  artifacts:
+    build_trace_spans:
+      what: "OTel-shaped spans of one gate as OTLP-JSON lines: the gate, its phases, its gate steps (gate.otlp.jsonl) and every Lua script run inside it (script.otlp.jsonl)."
+      path: "target/trace/<run id>/*.otlp.jsonl"
+      env: TILLANDSIAS_TRACE_DIR
+      basenames: "gate.otlp.jsonl script.otlp.jsonl"
+      writers: "build.sh (_trace_span); tillandsias-plan script run (trace_span.rs); lib/lua/common/trace.lua through the runner"
+      readers: "report agent operator"
+      read_with: "tillandsias-plan script run scripts/lua/trace-report.lua"
+      lifespan: per-gate
+      location: checkout-target
+      retention: "the newest 20 run directories (TILLANDSIAS_TRACE_KEEP)"
+      rotation: "none inside a run; a new directory per gate"
+      size_cap: "about 1 MiB a run, 20 runs"
+      sensitivity: none
+      sensitivity_note: "Attribute keys are a closed shape and string values a safe character set cut at 200-256 bytes; no argv, no environment, no output is recorded. host.name is the build host's name."
+      removed_by: "build.sh _trace_begin prunes beyond the newest 20 at the start of each traced gate; cargo clean removes target/"
+      status: enforced
+
+    build_trace_latest:
+      what: "The name of the newest trace run directory, so the report needs no argument."
+      path: "target/trace/latest"
+      env: none
+      writers: "build.sh (_trace_begin)"
+      readers: "report"
+      lifespan: per-host-rolling
+      location: checkout-target
+      retention: "one line, overwritten by each traced gate"
+      rotation: "overwritten"
+      size_cap: "under 100 bytes"
+      sensitivity: none
+      removed_by: "cargo clean"
+      status: enforced
+
+    command_policy_audit:
+      what: "One JSON line per command-policy decision (allow, deny, consent): rule id, caller, argv digest, redacted argv."
+      path: ".cache/metrics/command-policy-audit.jsonl and .cache/metrics/command-policy-audit.jsonl.1; outside a Tillandsias checkout, $HOME/.cache/tillandsias/metrics/"
+      env: TILLANDSIAS_POLICY_AUDIT_LOG
+      basenames: "command-policy-audit.jsonl"
+      writers: "tillandsias-plan (command_policy.rs audit_append): every proc.run, the run verb and the Bash-policy hook"
+      readers: "operator agent report"
+      read_with: "tillandsias-plan policy audit --since <duration>"
+      lifespan: per-host-rolling
+      location: checkout-cache
+      retention: "two generations: the live file and one .1"
+      rotation: "at 256 MiB (TILLANDSIAS_POLICY_AUDIT_MAX_BYTES; 0 turns it off) the live file is renamed over .1"
+      size_cap: "512 MiB"
+      sensitivity: credential-possible
+      sensitivity_note: "argv is recorded only as a sha256 digest plus a copy passed through redact(); cwd and workspace paths can carry a user name."
+      removed_by: "rotation replaces the older generation; nothing removes the live file"
+      status: enforced
+      history: "Unbounded until this change: 8.3 GiB on macuahuitl 2026-11-27. The first record written after the change renames that file to .1; it is replaced at the next rotation."
+
+    timing_log:
+      what: "One JSON line per timed build, test or litmus step (682-emvg), and one per script run."
+      path: ".cache/metrics/tillandsias-timing.jsonl"
+      env: TILLANDSIAS_TIMING_LOG
+      basenames: "tillandsias-timing.jsonl"
+      writers: "scripts/cycle-metrics.sh --emit-timing and --emit-timing-batch (from build.sh, local-ci.sh, run-litmus-test.sh); tillandsias-plan script run when the variable is set"
+      readers: "coordinator agent report"
+      read_with: "scripts/cycle-metrics.sh (the timing line)"
+      lifespan: per-host-rolling
+      location: checkout-cache
+      retention: "90 days of records"
+      rotation: "at 64 MiB the live file is renamed over .1"
+      size_cap: "128 MiB"
+      sensitivity: none
+      removed_by: "rotation"
+      status: gap
+      gap: "No rotation exists: 208 MiB on macuahuitl 2026-11-27. The same file is written from inside the builder toolbox, where host reads toolbx, so one host appears under two names."
+
+    preflight_bench:
+      what: "Per-guard duration history of the preflight door, one row per guard, per host."
+      path: ".cache/metrics/preflight-bench.<host>.tsv"
+      env: none
+      writers: "build.sh (the preflight door)"
+      readers: "gate"
+      lifespan: per-host-rolling
+      location: checkout-cache
+      retention: "one row per guard, rewritten whole"
+      rotation: "rewritten whole each run"
+      size_cap: "one row per guard: a few KiB"
+      sensitivity: none
+      removed_by: "rewritten; a header that does not match the host discards it"
+      status: enforced
+
+    gate_private_fallback:
+      what: "The timing log of one gate's children that had no checkout to write to (1966-ubsw)."
+      path: "target/gate-fallback/<run id>/tillandsias-timing.jsonl"
+      env: TILLANDSIAS_METRICS_FALLBACK_DIR
+      writers: "children of one gate"
+      readers: "gate"
+      lifespan: per-gate
+      location: checkout-target
+      retention: "the newest 20 run directories"
+      rotation: "a new directory per gate"
+      size_cap: "a few KiB a run"
+      sensitivity: none
+      removed_by: "cargo clean"
+      status: gap
+      gap: "Nothing prunes target/gate-fallback; a directory is left by every gate."
+
+    land_queue_run_logs:
+      what: "One directory per land-queue run: each candidate's full gate log, the queue order (next), the open train (bundle), the gating line (current) and the plan-refresh inputs."
+      path: "target/land-queue-logs/<utc>-<pid>/"
+      env: TILLANDSIAS_LAND_QUEUE_LOGDIR
+      writers: "scripts/land-queue.sh"
+      readers: "coordinator agent operator"
+      lifespan: per-land
+      location: checkout-target
+      retention: "the newest 10 run directories (TILLANDSIAS_LAND_QUEUE_LOG_KEEP)"
+      rotation: "a new directory per run"
+      size_cap: "bounded by the count; a gate log is a few MiB"
+      sensitivity: pii-possible
+      sensitivity_note: "A gate log is free text: paths with a user name, host names, and whatever a failing step printed."
+      removed_by: "scripts/land-queue.sh prunes beyond the newest 10 at the start of each run; cargo clean"
+      status: enforced
+
+    land_queue_ledgers:
+      what: "The land queue's rolling ledgers: one line per train (trains.log), per bundle (bundles.log) and per shadow intake (shadow-intake.log)."
+      path: "target/land-queue-logs/trains.log, bundles.log, shadow-intake.log"
+      env: "TILLANDSIAS_LAND_QUEUE_TRAIN_LOG TILLANDSIAS_LAND_QUEUE_BUNDLE_LOG TILLANDSIAS_LAND_QUEUE_SHADOW_LOG"
+      writers: "scripts/land-queue.sh"
+      readers: "coordinator report"
+      lifespan: per-host-rolling
+      location: checkout-target
+      retention: "the newest 5000 lines each"
+      rotation: "trimmed to the newest 5000 lines at the start of a run"
+      size_cap: "about 1 MiB each"
+      sensitivity: none
+      removed_by: "cargo clean"
+      status: gap
+      gap: "Append-only with no trim today. They sit beside the run directories and are not touched by the run-directory prune."
+
+    relay_preflight_output:
+      what: "The relay preflight's answer: one verdict line on stdout and one item line per check on stderr, plus a snapshot of the script itself in a temp file."
+      path: "stdout and stderr of scripts/relay-preflight.sh; $TMPDIR/relay-preflight-self.XXXXXX"
+      env: none
+      writers: "scripts/relay-preflight.sh"
+      readers: "coordinator"
+      lifespan: per-land
+      location: tmpdir
+      retention: "kept beside the land's run directory, pruned with it"
+      rotation: "a new file per pass"
+      size_cap: "a few KiB a pass"
+      sensitivity: none
+      removed_by: "the script removes its snapshot on exit"
+      status: gap
+      gap: "The verdict and item lines are not kept anywhere: they exist only in the caller's scrollback, so a land cannot be asked afterwards what its preflight said."
+
+    expert_usage_log:
+      what: "One JSON line per MCP tool call: server, tool, outcome, latency, confidence (682-m8ek)."
+      path: ".cache/metrics/forge-expert-usage.jsonl; in a forge without a checkout, /tmp/forge-expert-usage.jsonl"
+      env: TILLANDSIAS_EXPERT_USAGE_LOG
+      basenames: "forge-expert-usage.jsonl"
+      writers: "images/default/config-overlay/mcp/mcp-usage-log.sh"
+      readers: "coordinator agent report"
+      read_with: "scripts/cycle-metrics.sh (the mcp and experts lines)"
+      lifespan: per-host-rolling
+      location: checkout-cache
+      retention: "90 days of records"
+      rotation: "at 64 MiB the live file is renamed over .1"
+      size_cap: "128 MiB"
+      sensitivity: none
+      sensitivity_note: "Tool names and outcomes only; no question text and no answer text."
+      removed_by: "rotation; in a forge the file dies with the forge"
+      status: gap
+      gap: "No rotation exists: 114 MiB on macuahuitl 2026-11-27."
+
+  queries:
+    spans_for_land:
+      question: "Where are the spans for land N?"
+      answer: "The land's run directory names the trace: target/land-queue-logs/<run>/trace-<pr> holds the trace directory of each candidate's gate. Read it with trace-report.lua --dir."
+      status: gap
+      gap: "scripts/land-queue.sh does not set TILLANDSIAS_TRACE=1 for its gates or write the pointer yet (tasks 5.1, 5.2)."
+    spans_for_last_gate:
+      question: "Where are the spans of the last gate on this checkout?"
+      answer: "target/trace/<the name in target/trace/latest>/; `tillandsias-plan script run scripts/lua/trace-report.lua` reads it with no argument."
+      status: enforced
+    gate_p50_this_week:
+      question: "What is the gate p50 this week?"
+      answer: "tillandsias-plan script run scripts/lua/trace-report.lua -- --summary --days 7 prints count, p50 and p90 of the recorded gates, per tier."
+      status: enforced
+      limit: "It answers over the traces this checkout still holds (the newest 20), and only gates run with tracing on."
+    top_bottlenecks:
+      question: "Which steps decided the length of the last gate?"
+      answer: "tillandsias-plan script run scripts/lua/trace-report.lua prints the ten largest steps on the critical path."
+      status: enforced
+
+  # Names the writer scan matches that are NOT a place telemetry is written,
+  # each with the reason. The guard refuses one the tree no longer carries.
+  not_writers:
+    TILLANDSIAS_TIMING_LOG_DIR: "The directory scripts/timing-log.sh was sourced from, resolved once (697-s3by); nothing is written there."
+    TILLANDSIAS_LOG: "The runtime's module-level log filter (crates/tillandsias-logging config.rs), a level setting and not a path."
+
+  # Writer names found in the tree that have no entry above yet. The guard
+  # refuses a name that is in neither place, and refuses a name listed here
+  # that the tree no longer carries: this list only shrinks.
+  uncatalogued_baseline: >-
+    TILLANDSIAS_CONSECUTIVE_LANE_LOG TILLANDSIAS_CONTEXT_LOG
+    TILLANDSIAS_CYCLE_FLOW_LOG TILLANDSIAS_EXPERT_ACCURACY_LOG
+    TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_FLAKY_LOG
+    TILLANDSIAS_HARNESS_FALLBACK_DIR TILLANDSIAS_HEALTH_LOG
+    TILLANDSIAS_HOOK_LOG
+    TILLANDSIAS_IMAGE_BUILD_LOG TILLANDSIAS_LIFECYCLE_LOG
+    TILLANDSIAS_METRICS_LOG TILLANDSIAS_NIX_CACHE_METRICS_LOG
+    TILLANDSIAS_PLAN_PARSE_LOG TILLANDSIAS_SMOKE_LOCK_LOG
+    TILLANDSIAS_TOKENS_LOG

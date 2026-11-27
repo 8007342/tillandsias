@@ -1032,7 +1032,13 @@ impl ChildEnv {
         call: &[(String, String)],
         unset: &[String],
     ) -> Result<ChildEnv, EnvRefusal> {
-        let runner: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let mut runner: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        // build-telemetry-otel: a child started now is parented to the span
+        // that is open now, not to the one this runner was started under.
+        if let Some(tp) = crate::trace_span::child_traceparent() {
+            runner.retain(|(k, _)| k != crate::trace_span::TRACE_PARENT_ENV);
+            runner.push((crate::trace_span::TRACE_PARENT_ENV.into(), tp.into()));
+        }
         let env = Self::build_unset_with(&runner, declared, call, unset, fold())?;
         env.report_once();
         Ok(env)

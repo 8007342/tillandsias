@@ -840,6 +840,9 @@ fn register(
             })?,
         )?;
         g.set("env", env)?;
+        // build-telemetry-otel: the host half of lib/lua/common/trace.lua. A
+        // clock and fresh ids are not pure, so observing scripts only.
+        crate::trace_span::install(lua)?;
 
         // ORDER 2243-wosv: stdin.read(), ONLY for a script whose header says
         // `-- @stdin <max-bytes>`. EOF-safe: a terminal stdin is never read
@@ -1213,6 +1216,13 @@ fn env_record(header: &Header) -> EnvRecord {
 /// falls back to /tmp/tillandsias-timing.jsonl (1204-3s2s). Without a timing
 /// log, the warn census goes to stderr, names only, so it is never lost.
 fn emit_timing(name: &str, line: &str, code: i32, elapsed: Duration) {
+    // The run's own span (build-telemetry-otel): the same exits, one hook.
+    crate::trace_span::finish_script(
+        name,
+        classify(code, None, line).token(),
+        line.split_whitespace().next().unwrap_or(""),
+        code,
+    );
     let env = ENV_RECORD
         .lock()
         .ok()
@@ -1421,6 +1431,9 @@ pub fn cli_run(args: &[String]) -> ! {
         );
         std::process::exit(3);
     }
+    // build-telemetry-otel: this run's span opens before any script code, so
+    // every child it starts is parented to it. A no-op without TILLANDSIAS_TRACE_DIR.
+    crate::trace_span::begin();
     let t0 = Instant::now();
     // ORDER 2031-dwwy (design 2029-39bt §4.5): the header is judged BEFORE any
     // script code runs, so a refusal is a refusal of the script with no

@@ -96,6 +96,8 @@ pub mod run_verb;
 // ORDER 1384-bqhy: `script run` (the Lua decider runner) and the one classify.
 pub mod scratch_root;
 pub mod script_run;
+// OTel-shaped spans as local OTLP-JSON lines (openspec change build-telemetry-otel).
+pub mod trace_span;
 
 /// Order 977-56fd — the seven-state obligation lattice, the product order over
 /// spec and project states, and the refinement operator that

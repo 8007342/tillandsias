@@ -61,6 +61,9 @@ methodology_catalog:
     agent_observability:
       file: methodology/agent-observability.yaml
       provides: "Agent event stream and handoff protocol."
+    telemetry_artifacts:
+      file: methodology/telemetry-artifacts.yaml
+      provides: "The lifecycle of every file the system writes about its own work: writers, readers, lifespan, retention, sensitivity, location."
     unknown_event_register:
       file: methodology/event/index.yaml
       provides: "Unknown intake and semantic distillation closure."

@@ -616,6 +616,17 @@ _phase_close() {
     fi
     _PHASE_LOG="${_PHASE_LOG}${elapsed}	${work}	${_PHASE_NAME}	${cpu}
 "
+    # build-telemetry-otel: the phase as a span under the gate's. Main shell only:
+    # a pool or lane worker holds a COPY of the open phase and must not close it.
+    if [ -n "$_TRACE_ID" ] && [ -n "$_PHASE_SPAN" ] && [ "${BASH_SUBSHELL:-0}" = 0 ]; then
+        _trace_s tillandsias.kind phase
+        _trace_s tillandsias.tier "$_TRACE_TIER"
+        _trace_i tillandsias.wall_ms "$elapsed"
+        _trace_i tillandsias.work_ms "$work"
+        _trace_cpu "$elapsed" "$cpu"
+        _trace_span "$_PHASE_SPAN" "$_TRACE_ROOT" "$_PHASE_NAME" "$_PHASE_T0" "$now" 0
+    fi
+    _PHASE_SPAN=""
     _PHASE_NAME=""
 }
 
@@ -1466,6 +1477,7 @@ _step()  {
     _phase_close
     _PHASE_NAME="$*"
     _PHASE_T0="$(_now_ms)"
+    if [ -n "$_TRACE_ID" ]; then _trace_rand_id; _PHASE_SPAN="$_TRACE_NEW_ID"; fi
     _PHASE_WORK_MS=0
     _PHASE_RAN_WORK=0
     _cpu_children_now
@@ -1561,6 +1573,119 @@ _gate_fallback_begin() {
     TILLANDSIAS_METRICS_FALLBACK_DIR="$SCRIPT_DIR/target/gate-fallback/${TILLANDSIAS_TIMING_RUN_ID:-gate-$(_now_ms)-$$}"
     mkdir -p "$TILLANDSIAS_METRICS_FALLBACK_DIR" 2>/dev/null || true
     export TILLANDSIAS_METRICS_FALLBACK_DIR
+}
+
+# ---------------------------------------------------------------------------
+# build-telemetry-otel (openspec/changes/build-telemetry-otel, design §3-§5):
+# THE GATE AS OTEL-SHAPED SPANS — one for the gate, one per phase, one per
+# gate step — each ONE OTLP-JSON line appended to a LOCAL file. No SDK, no
+# collector, no socket: the "exporter" is printf. Read it back with
+#   tillandsias-plan script run scripts/lua/trace-report.lua
+#
+# OFF unless TILLANDSIAS_TRACE=1 (a new trace under target/trace/<run id>/) or
+# TILLANDSIAS_TRACE_DIR is already set (a gate started by a traced parent: it
+# joins the parent's trace through TILLANDSIAS_TRACE_PARENT, a W3C
+# traceparent). Off, every function here returns at its first test.
+#
+# BEST-EFFORT, the 682-emvg contract: nothing here alters output or an exit
+# code. A span that cannot be written is not written.
+#
+# NOT THE TIMING LOG. These files are never the 1204-3s2s shared path and are
+# not read by cycle-metrics.sh; a step may write into the trace dir freely
+# (that is how a step's own runner hangs its span under the step's).
+#
+# IDS. $RANDOM inside $(...) does not advance the caller's sequence, and pool
+# workers are forks that share one, so ids are built with `printf -v` in the
+# calling shell and a step's id starts with the CRC of its file name.
+_TRACE_ID=""; _TRACE_ROOT=""; _TRACE_ROOT_PARENT=""; _TRACE_T0=""; _TRACE_TIER=""
+_TRACE_ATTRS=""; _TRACE_RESOURCE=""; _TRACE_NEW_ID=""; _TRACE_ENDED=0; _TRACE_CACHE_HIT=false
+_PHASE_SPAN=""; _GS_SCHED="serial"; _GS_LANE=""
+_TRACE_UNSAFE='[^A-Za-z0-9 _.:/@=+,()#-]'
+
+_trace_rand_id() { printf -v _TRACE_NEW_ID '%04x%04x%04x%04x' "$RANDOM" "$RANDOM" "$RANDOM" "$(( RANDOM | 1 ))"; }
+_trace_step_id() {  # <name> <ms> -> _TRACE_NEW_ID
+    local _c
+    _c="$(printf '%s' "$1" | cksum 2>/dev/null)" || _c=""
+    _c="${_c%% *}"
+    case "$_c" in ''|*[!0-9]*) _c="$RANDOM" ;; esac
+    printf -v _TRACE_NEW_ID '%08x%04x%04x' "$_c" "$(( $2 & 65535 ))" "$(( RANDOM | 1 ))"
+}
+# Attributes are a closed shape, not free text: a string value keeps a safe
+# character set (anything else becomes _) and is cut at 200 characters.
+_trace_s() { local _v="${2//$_TRACE_UNSAFE/_}"; _TRACE_ATTRS="${_TRACE_ATTRS:+$_TRACE_ATTRS,}{\"key\":\"$1\",\"value\":{\"stringValue\":\"${_v:0:200}\"}}"; }
+_trace_i() { case "$2" in ''|*[!0-9]*) return 0 ;; esac; _TRACE_ATTRS="${_TRACE_ATTRS:+$_TRACE_ATTRS,}{\"key\":\"$1\",\"value\":{\"intValue\":\"$2\"}}"; }
+_trace_b() { _TRACE_ATTRS="${_TRACE_ATTRS:+$_TRACE_ATTRS,}{\"key\":\"$1\",\"value\":{\"boolValue\":$2}}"; }
+# wall and cpu in ms -> cpu_ms and wait_ms. wait is wall clock no child spent
+# on a CPU (I/O, a lock, a sleep, a busy host); parallel children can make cpu
+# exceed wall, and the wait is then zero. An unreadable cpu (-1) writes neither.
+_trace_cpu() {  # <wall ms> <cpu ms>
+    case "$2" in ''|*[!0-9]*) return 0 ;; esac
+    _trace_i tillandsias.cpu_ms "$2"
+    _trace_i tillandsias.wait_ms "$(( $1 > $2 ? $1 - $2 : 0 ))"
+}
+# _trace_span <span id> <parent id or ""> <name> <start ms> <end ms> <rc> —
+# append one span; its attributes are _TRACE_ATTRS, consumed here.
+_trace_span() {
+    local _a="$_TRACE_ATTRS" _n="${3//$_TRACE_UNSAFE/_}" _st=1
+    _TRACE_ATTRS=""
+    [ -n "$_TRACE_ID" ] || return 0
+    case "$4$5" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$6" = 0 ] || _st=2
+    { printf '{"resourceSpans":[{"resource":{"attributes":[%s]},"scopeSpans":[{"scope":{"name":"tillandsias-build/build.sh"},"spans":[{"traceId":"%s","spanId":"%s",%s"name":"%s","kind":1,"startTimeUnixNano":"%s000000","endTimeUnixNano":"%s000000","attributes":[%s],"status":{"code":%s}}]}]}]}\n' \
+        "$_TRACE_RESOURCE" "$_TRACE_ID" "$1" "${2:+\"parentSpanId\":\"$2\",}" "${_n:0:200}" "$4" "$5" "$_a" "$_st" \
+        >> "$TILLANDSIAS_TRACE_DIR/gate.otlp.jsonl"; } 2>/dev/null || true
+    return 0
+}
+_trace_begin() {  # <tier>
+    [ -z "$_TRACE_ID" ] || return 0
+    if [ -z "${TILLANDSIAS_TRACE_DIR:-}" ]; then
+        [ "${TILLANDSIAS_TRACE:-0}" = 1 ] || return 0
+        TILLANDSIAS_TRACE_DIR="$SCRIPT_DIR/target/trace/${TILLANDSIAS_TIMING_RUN_ID:-gate-$(_now_ms)-$$}"
+        mkdir -p "$TILLANDSIAS_TRACE_DIR" 2>/dev/null || { unset TILLANDSIAS_TRACE_DIR; return 0; }
+        # The report's default: the newest trace this checkout recorded.
+        printf '%s\n' "${TILLANDSIAS_TRACE_DIR##*/}" > "$SCRIPT_DIR/target/trace/latest" 2>/dev/null || true
+        # RETENTION (methodology/telemetry-artifacts.yaml, build_trace_spans): only the
+        # newest TILLANDSIAS_TRACE_KEEP run directories stay (default 20). Run ids
+        # start with the gate's start in ms, so name order is age order.
+        { ls -1d "$SCRIPT_DIR"/target/trace/gate-*/ 2>/dev/null | sort \
+            | awk -v k="${TILLANDSIAS_TRACE_KEEP:-20}" '{ a[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print a[i] }' \
+            | while IFS= read -r _trace_old; do
+                [ "${_trace_old%/}" = "$TILLANDSIAS_TRACE_DIR" ] || rm -rf "${_trace_old%/}"
+              done; } 2>/dev/null || true
+    fi
+    mkdir -p "$TILLANDSIAS_TRACE_DIR" 2>/dev/null || return 0
+    if [[ "${TILLANDSIAS_TRACE_PARENT:-}" =~ ^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$ ]]; then
+        _TRACE_ID="${BASH_REMATCH[1]}"; _TRACE_ROOT_PARENT="${BASH_REMATCH[2]}"
+    else
+        _trace_rand_id; _TRACE_ID="$_TRACE_NEW_ID"
+        _trace_rand_id; _TRACE_ID="$_TRACE_ID$_TRACE_NEW_ID"
+        _TRACE_ROOT_PARENT=""
+    fi
+    _TRACE_T0="$(_now_ms)"; _TRACE_TIER="$1"; _TRACE_ENDED=0
+    _trace_step_id "gate-$$" "$_TRACE_T0"; _TRACE_ROOT="$_TRACE_NEW_ID"
+    _TRACE_ATTRS=""
+    _trace_s service.name tillandsias-build
+    _trace_s host.name "${TILLANDSIAS_HOST_ID:-$(hostname 2>/dev/null || echo unknown)}"
+    _trace_s os.type "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+    [ -z "${TILLANDSIAS_TIMING_RUN_ID:-}" ] || _trace_s tillandsias.run_id "$TILLANDSIAS_TIMING_RUN_ID"
+    _TRACE_RESOURCE="$_TRACE_ATTRS"; _TRACE_ATTRS=""
+    export TILLANDSIAS_TRACE_DIR
+    export TILLANDSIAS_TRACE_PARENT="00-$_TRACE_ID-$_TRACE_ROOT-01"
+}
+# The gate's own span, written last and once. A gate killed before this leaves
+# its phases and steps on disk; the report gathers them under an
+# "(unrecorded parent)" root, so the gate that died is still readable.
+_trace_end() {  # <rc>
+    [ -n "$_TRACE_ID" ] && [ "$_TRACE_ENDED" = 0 ] && [ "${BASH_SUBSHELL:-0}" = 0 ] || return 0
+    _TRACE_ENDED=1
+    _TRACE_ATTRS=""
+    _trace_s tillandsias.kind gate
+    _trace_s tillandsias.tier "$_TRACE_TIER"
+    _trace_i process.exit_code "$1"
+    _trace_i tillandsias.gate_step_jobs "${TILLANDSIAS_GATE_STEP_JOBS:-1}"
+    # A memoised gate re-ran nothing: the whole gate was a cache hit.
+    _trace_b tillandsias.cache_hit "$_TRACE_CACHE_HIT"
+    _trace_span "$_TRACE_ROOT" "$_TRACE_ROOT_PARENT" "gate $_TRACE_TIER" "$_TRACE_T0" "$(_now_ms)" "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -3188,6 +3313,17 @@ _gs_exec_step() {
     # only its stdout and stderr, and close that fd in the step. fd 8, not
     # {var}: darwin's /bin/bash 3.2 has no named-fd allocation.
     local _gs_tee
+    # build-telemetry-otel: this execution as a span. The step is handed the span
+    # as its trace parent, so its runner's span and its children hang under it.
+    local _gs_t0="" _gs_t1 _gs_sid="" _gs_tp_old="${TILLANDSIAS_TRACE_PARENT:-}" _gs_cpu0=-1
+    if [ -n "$_TRACE_ID" ]; then
+        _gs_t0="$(_now_ms)"; _gs_attempt=$(( ${_gs_attempt:-0} + 1 ))
+        _trace_step_id "${_step_file##*/}" "$_gs_t0"; _gs_sid="$_TRACE_NEW_ID"
+        # Its own file: pool workers read `times` at once (never the shared default).
+        local _PHASE_CPU_FILE="$TILLANDSIAS_TRACE_DIR/.cpu-$_gs_sid"
+        _cpu_children_now; _gs_cpu0="$_CPU_NOW"
+        export TILLANDSIAS_TRACE_PARENT="00-$_TRACE_ID-$_gs_sid-01"
+    fi
     exec 8> >(tee "$_step_out")
     _gs_tee=$!
     # 2059-s42d: point stdout/stderr at the tee with `exec`, never as a
@@ -3207,6 +3343,24 @@ _gs_exec_step() {
     fi
     exec 1>&9 2>&6 9>&- 6>&-
     _gs_await_step_pipe "$_gs_tee"
+    if [ -n "$_gs_sid" ]; then
+        export TILLANDSIAS_TRACE_PARENT="$_gs_tp_old"
+        _gs_t1="$(_now_ms)"; _cpu_children_now
+        rm -f "$_PHASE_CPU_FILE" 2>/dev/null || true
+        _trace_s tillandsias.kind gate-step
+        _trace_s tillandsias.step "${_step_file##*/}"
+        _trace_s tillandsias.tier "$_TRACE_TIER"
+        if [ -n "$STEP_LUA" ]; then _trace_s tillandsias.runner lua; else _trace_s tillandsias.runner bash; fi
+        _trace_s tillandsias.script "${STEP_SCRIPT:-$STEP_LUA}"
+        _trace_s tillandsias.schedule "$_GS_SCHED"
+        [ -z "$_GS_LANE" ] || _trace_s tillandsias.lane "$_GS_LANE"
+        _trace_i tillandsias.attempt "$_gs_attempt"
+        _trace_b tillandsias.cache_hit false
+        _trace_i process.exit_code "$_step_rc"
+        _trace_i tillandsias.wall_ms "$(( _gs_t1 - _gs_t0 ))"
+        if [ "$_gs_cpu0" -ge 0 ] && [ "$_CPU_NOW" -ge "$_gs_cpu0" ]; then _trace_cpu "$(( _gs_t1 - _gs_t0 ))" "$(( _CPU_NOW - _gs_cpu0 ))"; fi
+        _trace_span "$_gs_sid" "$_gs_tparent" "gate-step ${_step_file##*/}" "$_gs_t0" "$_gs_t1" "$_step_rc"
+    fi
 }
 
 # ORDER 1924-dcoy — THE STEP'S PIPE CLOSES WHEN THE STEP DOES. tee ends at EOF,
@@ -3308,7 +3462,14 @@ _gs_one() {
         _error "gate step ${_step_file##*/} is a Lua step and no tillandsias-plan binary resolves to run it — refused, not skipped (1384-bqhy)"
         return 1
     fi
+    # build-telemetry-otel: the step's span hangs under the phase that holds it.
+    # In a pool or lane worker that is the phase open in the main shell (read
+    # BEFORE _step, which opens a copy this subshell never closes); in the
+    # serial loop it is the step's own phase.
+    local _gs_tparent="$_PHASE_SPAN" _gs_attempt=0 _gs_tnow
     _step "$STEP_DESC..."
+    [ "${BASH_SUBSHELL:-0}" != 0 ] || _gs_tparent="$_PHASE_SPAN"
+    [ -n "$_gs_tparent" ] || _gs_tparent="$_TRACE_ROOT"
     # ORDER 2118-tnut (operator 2026-11-20, P10 item a): a step may declare
     # STEP_INPUTS — the class selector's grammar (765-xpct): gate-stamp
     # classes and path:<glob> narrowings. When none of the changed paths
@@ -3342,6 +3503,13 @@ _gs_one() {
         if _class_may_skip "$_gs_id" $_gs_inputs; then
             # shellcheck disable=SC2086
             _class_skip_line "$_gs_id" $_gs_inputs
+            if [ -n "$_TRACE_ID" ]; then
+                # Nothing the step reads changed, so it did not run: a cache hit.
+                _gs_tnow="$(_now_ms)"; _trace_step_id "${_step_file##*/}" "$_gs_tnow"
+                _trace_s tillandsias.kind gate-step; _trace_s tillandsias.step "${_step_file##*/}"
+                _trace_s tillandsias.tier "$_TRACE_TIER"; _trace_b tillandsias.cache_hit true
+                _trace_span "$_TRACE_NEW_ID" "$_gs_tparent" "gate-step ${_step_file##*/}" "$_gs_tnow" "$_gs_tnow" 0
+            fi
             return 0
         fi
     fi
@@ -3588,7 +3756,7 @@ _gs_pool() {
         printf '%s\n' "$_f" > "$_d/$_i.name"
         # A worker never inherits the pool size: a fixture that runs a nested
         # gate (--gate-steps on a scratch tree) must run it serially.
-        { ( unset TILLANDSIAS_GATE_STEP_JOBS; _gs_one "$_f" ) > "$_d/$_i.out" 2>&1; echo $? > "$_d/$_i.rc"; } &
+        { ( unset TILLANDSIAS_GATE_STEP_JOBS; _GS_SCHED=pool; _gs_one "$_f" ) > "$_d/$_i.out" 2>&1; echo $? > "$_d/$_i.rc"; } &
     done
     wait
     _n=$_i; _i=0
@@ -3652,6 +3820,7 @@ _gs_lanes() {
         # spare fd (fd 9 is the shared-target lock's, fd 8 the step tee's —
         # measured: fd 9 died after a lane's first step).
         ( unset TILLANDSIAS_GATE_STEP_JOBS
+          _GS_SCHED=lane; _GS_LANE="${_l##*/lane-}"; _GS_LANE="${_GS_LANE%.list}"
           _li=(); while IFS= read -r _ln; do _li+=("$_ln"); done < "$_l"
           for _ln in ${_li[@]+"${_li[@]}"}; do
               _i="${_ln%%$'\t'*}"; _f="${_ln#*$'\t'}"
@@ -3675,6 +3844,7 @@ _gs_lanes() {
     _ln="$(ls "$_d"/lane-*.list 2>/dev/null | sed 's|.*/lane-||; s|\.list$||' | tr '\n' ' ')"
     rm -rf "$_d"
     _info "gate-steps lanes: $_n step(s) in lanes [${_ln% }] in $((SECONDS - _t0))s; ${#_excl[@]} exclusive step(s) next"
+    _GS_SCHED=exclusive; _GS_LANE=""
     for _f in ${_excl[@]+"${_excl[@]}"}; do
         _gs_one "$_f" || return 1
     done
@@ -3704,10 +3874,16 @@ if [ -n "$GATE_STEPS_ROOT" ]; then
         _gs_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _gs_plan=""
         case "$_gs_plan" in ./*) _gs_plan="$SCRIPT_DIR/${_gs_plan#./}" ;; esac
         _gate_fallback_begin
+        _trace_begin gate-step
+        [ -z "$_TRACE_ID" ] || trap '_gs_rc=$?; _phase_close; _trace_end "$_gs_rc"' EXIT
         _gs_one "${_gs_sel[0]}"
         exit $?
     fi
     _kg_arm
+    _trace_begin gate-steps
+    # A refused step EXITS from inside the loop, so the gate's own span is closed
+    # by a trap, with the real exit code. Set only while a trace is recorded.
+    [ -z "$_TRACE_ID" ] || trap '_gs_rc=$?; _phase_close; _trace_end "$_gs_rc"' EXIT
     _run_gate_steps "$_gs_root_abs" || builtin exit $?
     _kg_summary || builtin exit 1  # ORDER 2253-iher
     builtin exit 0
@@ -4383,11 +4559,12 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 682-emvg contract, never alters the gate's exit.
     _gate_run_id_begin
     _kg_arm  # ORDER 2253-iher: no-op unless --keep-going
+    _trace_begin check  # build-telemetry-otel: no-op unless TILLANDSIAS_TRACE=1
     timing_emit build-preamble check "${_PREAMBLE_T0:-$(timing_now_ms)}" 0 || true
     _CHECK_T0="$(timing_now_ms)"
     # 1915-gtph: a FAILED gate flushes its phase rows too — the gate that died
     # at minute 20 is the one whose minutes most need attributing.
-    trap '_gate_rc=$?; _phase_emit_timing; timing_emit build-check check "$_CHECK_T0" "$_gate_rc"; bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" psi gate-end 2>/dev/null || true' EXIT
+    trap '_gate_rc=$?; _phase_emit_timing; _trace_end "$_gate_rc"; timing_emit build-check check "$_CHECK_T0" "$_gate_rc"; bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" psi gate-end 2>/dev/null || true' EXIT
     # ORDER 2150-qd38 (priority:build-speed): host pressure at both ends of the gate
     # and the checkout's untracked scratch, so a slow gate can say whether the
     # HOST or the TREE was the cause. ~0.1 s; a warning never blocks, and only
@@ -4514,6 +4691,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 fi
                 _info "Issue citation convention check passed"
                 trap - EXIT
+                _phase_close; _TRACE_CACHE_HIT=true; _trace_end 0
                 timing_emit build-check-memoized-plan check "$_CHECK_T0" 0 || true
                 exit 0
                 ;;
@@ -4521,6 +4699,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 _info "ok:gate-fresh (stamped ${_memo_verdict#ok:gate-fresh }; TILLANDSIAS_FORCE_CHECK=1 to re-run)"
                 _info "  Tree bytes and toolchain are unchanged since that passing gate; nothing re-run."
                 trap - EXIT
+                _phase_close; _TRACE_CACHE_HIT=true; _trace_end 0
                 timing_emit build-check-memoized check "$_CHECK_T0" 0 || true
                 exit 0
                 ;;
@@ -7603,6 +7782,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 765-dfry: flush per-phase records AFTER the printed report (report reads
     # the same log; the flush consumes it).
     _phase_emit_timing
+    _trace_end 0
     timing_emit build-check check "$_CHECK_T0" 0
 
     # Order 1237-f9dy: the check is green and its stamp is written; install the

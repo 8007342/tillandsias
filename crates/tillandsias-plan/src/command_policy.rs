@@ -1948,6 +1948,7 @@ fn audit_append(path: &Path, line: &serde_json::Value) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    audit_rotate_if_over(path, audit_max_bytes());
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -1955,6 +1956,46 @@ fn audit_append(path: &Path, line: &serde_json::Value) {
         .open(path)
     {
         let _ = writeln!(f, "{line}");
+    }
+}
+
+/// build-telemetry-otel (methodology/telemetry-artifacts.yaml, artifact
+/// `command_policy_audit`): THE AUDIT LOG IS BOUNDED. It was append-only with
+/// no cap and reached 8.3 GB on one host (macuahuitl, 2026-11-27), which
+/// `policy audit --since` then read whole. At or over the cap the file becomes
+/// `<name>.1`, replacing the previous `.1`, and a new one starts: two
+/// generations, so at most twice the cap on disk and at least one cap of
+/// history. The cost is one stat per record.
+///
+/// Two processes can both see the file over the cap; the second rename then
+/// moves the first's new, nearly empty file over `.1`. That window is one stat
+/// wide, and what it can lose is the older generation, which rotation
+/// discards by design.
+pub const AUDIT_MAX_BYTES_ENV: &str = "TILLANDSIAS_POLICY_AUDIT_MAX_BYTES";
+pub const AUDIT_MAX_BYTES_DEFAULT: u64 = 256 * 1024 * 1024;
+
+/// The cap in bytes: the env value when it is a number, else the default.
+/// 0 turns rotation off.
+pub fn audit_max_bytes() -> u64 {
+    std::env::var(AUDIT_MAX_BYTES_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(AUDIT_MAX_BYTES_DEFAULT)
+}
+
+/// Rotate `path` to `<path>.1` when it holds `cap` bytes or more. True when
+/// it rotated. Never an error: an audit that cannot rotate still appends.
+pub fn audit_rotate_if_over(path: &Path, cap: u64) -> bool {
+    if cap == 0 {
+        return false;
+    }
+    match std::fs::metadata(path) {
+        Ok(m) if m.len() >= cap => {
+            let mut old = path.as_os_str().to_owned();
+            old.push(".1");
+            std::fs::rename(path, PathBuf::from(old)).is_ok()
+        }
+        _ => false,
     }
 }
 
@@ -2073,6 +2114,32 @@ pub fn parse_since(s: &str) -> Option<chrono::Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // build-telemetry-otel: the audit log rotates at its cap and keeps two generations.
+    #[test]
+    fn the_audit_log_rotates_at_its_cap_and_keeps_one_older_generation() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(AUDIT_BASENAME);
+        let old = d.path().join(format!("{AUDIT_BASENAME}.1"));
+        std::fs::write(&p, "0123456789").unwrap();
+        assert!(!audit_rotate_if_over(&p, 11), "under the cap: untouched");
+        assert!(!audit_rotate_if_over(&p, 0), "0 turns rotation off");
+        assert!(p.exists() && !old.exists());
+        assert!(audit_rotate_if_over(&p, 10), "at the cap: rotated");
+        assert!(!p.exists());
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "0123456789");
+        std::fs::write(&p, "abcdefghijkl").unwrap();
+        assert!(audit_rotate_if_over(&p, 10));
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "abcdefghijkl",
+            "one older generation, replaced"
+        );
+        assert!(
+            !audit_rotate_if_over(&p, 10),
+            "an absent file is not rotated"
+        );
+    }
 
     fn req(argv: &[&str], k: HostKind) -> Request {
         Request {

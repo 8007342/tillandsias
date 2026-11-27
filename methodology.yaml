@@ -21,6 +21,7 @@ methodology:
     task_router: methodology/bootstrap/router.yaml
     component_catalog: methodology/catalog.yaml
     agent_observability: methodology/agent-observability.yaml
+    telemetry_artifacts: methodology/telemetry-artifacts.yaml
     forge_diagnostics: methodology/forge-diagnostics.yaml
     multi_host_development: methodology/multi-host-development.yaml
     distributed_work: methodology/distributed-work.yaml
