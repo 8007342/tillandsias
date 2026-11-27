@@ -141,9 +141,22 @@ for n, r in ipairs(ranked) do
 end
 
 -- Largest steps that ran BESIDE the path: speeding one up alone ends the gate no sooner.
+-- Only THIS gate's steps: a step of a gate some fixture started inside one of
+-- them (another gate span between it and the root) is that fixture's business.
+local by_id = {}
+for _, s in ipairs(spans) do if s.trace_id == root.trace_id then by_id[s.span_id] = s end end
+local function own_step(s)
+    local p, hops = by_id[s.parent or ""], 0
+    while p and hops < 64 do
+        if p.span_id == root.span_id then return true end
+        if p.attrs["tillandsias.kind"] == "gate" then return false end
+        p, hops = by_id[p.parent or ""], hops + 1
+    end
+    return root.synthetic == true
+end
 local off = {}
 for _, s in ipairs(spans) do
-    if s.trace_id == root.trace_id and s.attrs["tillandsias.kind"] == "gate-step" and not on_path[s.span_id] then
+    if s.trace_id == root.trace_id and s.attrs["tillandsias.kind"] == "gate-step" and not on_path[s.span_id] and own_step(s) then
         off[#off + 1] = s
     end
 end
