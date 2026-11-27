@@ -172,6 +172,12 @@ one.
 - **host.name differs** between build.sh inside the builder toolbox (`toolbx`)
   and the runner (the real name) unless `TILLANDSIAS_HOST_ID` is exported. The
   same split exists in the timing log (1915-gtph). Task 4.4.
+- **A trace parent is per process.** A child is parented to the span of the
+  door that started it, so two doors started from different processes hand
+  their children different values of `TILLANDSIAS_TRACE_PARENT`. The first
+  traced gate found the one test that compared two doors' child environments
+  value for value (`lua_proc::managed_script::two_doors_one_answer`); it now
+  runs both doors untraced. A fixture that compares environments does the same.
 - **Old plan binary.** A resolved binary without `tracing` runs scripts
   unchanged; `common.trace` treats a missing table as off.
 

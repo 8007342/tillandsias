@@ -2680,16 +2680,21 @@ printf '%s' "$id"
             fs.write('doors-env.txt', r.stdout)
             verdict.ok('doors')
         "#;
+        // build-telemetry-otel: a trace parent is PER PROCESS (each door's child is
+        // parented to that door's own span), so under a traced gate the two
+        // doors differ in that one value by construction. This test is about
+        // the policy, so both doors run untraced.
+        let untraced = ["TILLANDSIAS_TRACE_DIR", "TILLANDSIAS_TRACE_PARENT"];
         for (header, flags) in [
             ("", vec![]),
             ("-- @env-profile podman", vec!["--env-profile", "podman"]),
         ] {
-            let out = dwwy_script(&f, header, script_body, &envs, &[]);
+            let out = dwwy_script(&f, header, script_body, &envs, &untraced);
             assert_ok(&out, "the proc.run door");
             let lua_env = std::fs::read_to_string(f.dir.path().join("doors-env.txt")).unwrap();
             let mut args = flags.clone();
             args.extend(["--env", "ADDED_2031=yes", "--", "env"]);
-            let out = dwwy_run_verb(&f, &args, &envs, &[]);
+            let out = dwwy_run_verb(&f, &args, &envs, &untraced);
             assert_ok(&out, "the run verb");
             let verb_env = String::from_utf8_lossy(&out.stdout).into_owned();
             assert_eq!(
