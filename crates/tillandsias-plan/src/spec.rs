@@ -509,7 +509,7 @@ pub const CORPUS_ROOTS: &[(&str, &str)] = &[
     // would have matched zero files and silently indexed nothing — the failure
     // would have looked like an empty result, not an error.
     ("crates", "code"),
-    ("scripts", "code"),
+    ("scripts", "code"), // cargo-test-inputs: broad-reader (2438-kfgv: a test chunking the real corpus is in BROAD_READERS)
     // The third root the packet named, and the one that carried its own
     // worked example. 803-su4n's Q2 scorecard says the tier MECHANISM is
     // invisible because "entrypoint.sh:165 reads TILLANDSIAS_INFERENCE_TIER" is
@@ -529,7 +529,7 @@ pub const CORPUS_DOMAINS: &[(&str, &str)] = &[
     ("openspec/specs", "spec"),
     ("methodology", "methodology"),
     ("crates", "code"),
-    ("scripts", "code"),
+    ("scripts", "code"), // cargo-test-inputs: broad-reader (2438-kfgv)
     ("images", "code"),
 ];
 

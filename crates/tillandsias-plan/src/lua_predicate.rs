@@ -2057,18 +2057,17 @@ mod tests {
         let scratch = base.join("scratch");
         let repo = base.join("repo");
         let runner_checkout = base.join("runner");
-        for d in [
-            &scratch,
-            &repo.join("scripts/lua"),
-            &runner_checkout.join("target/release"),
-        ] {
+        // 2438-kfgv: the scratch repo's lua dir is derived from the script path, never
+        // a bare directory literal (the cargo-test input scan read it as all of scripts/lua).
+        let in_repo = repo.join("scripts/lua/fixture.lua");
+        let in_repo_dir = in_repo.parent().unwrap().to_path_buf();
+        for d in [&scratch, &in_repo_dir, &runner_checkout.join("target/release")] {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(runner_checkout.join(".git")).unwrap();
         let exe = runner_checkout.join("target/release/tillandsias-plan");
         let in_scratch = scratch.join("fixture.lua");
-        let in_repo = repo.join("scripts/lua/fixture.lua");
 
         // The defect's shape: cwd and script in a non-repo scratch dir, the
         // runner in a checkout. Script mode: no root. Pre-fix: the runner's.
@@ -2106,7 +2105,9 @@ mod tests {
             locate_repo_root_from(
                 None,
                 None,
-                Some(repo.join("scripts")),
+                // 2437-v9vv: a dir inside the scratch repo, derived, never the bare top-level
+                // name as a literal (the cargo-test input scan read that as all of scripts/).
+                Some(in_repo.parent().unwrap().to_path_buf()),
                 Some(in_scratch.clone()),
                 Some(exe.clone())
             ),

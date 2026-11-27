@@ -1096,7 +1096,7 @@ fn check_no_python_scripts() {
     violations.sort();
 
     if violations.is_empty() {
-        println!("ok: no Python runtime references in scripts/harness files");
+        println!("ok: no Python runtime references in scripts/harness files"); // cargo-test-inputs: not-a-read (a message, 2438-kfgv)
         return;
     }
 
@@ -1215,7 +1215,7 @@ fn is_script_or_harness(root: &Path, path: &Path) -> bool {
     let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
 
     matches!(ext, "sh" | "bash" | "ps1" | "bat" | "py")
-        || rel_str.starts_with("scripts/")
+        || rel_str.starts_with("scripts/") // cargo-test-inputs: not-a-read (a path classifier, 2438-kfgv)
         || (rel_str.starts_with("openspec/litmus-tests/") && matches!(ext, "yaml" | "yml"))
         || matches!(
             file_name,
@@ -5442,7 +5442,7 @@ mod tests {
     fn should_skip_dir_skips_a_nested_checkout_but_not_a_plain_dir() {
         let base = std::env::temp_dir().join(format!("policy-skip-{}", std::process::id()));
         let wt = base.join("worktrees").join("agent-x");
-        let plain = base.join("scripts");
+        let plain = base.join("plain-dir"); // 2437-v9vv: not a top-level repo name (the input scan)
         fs::create_dir_all(&wt).unwrap();
         fs::create_dir_all(&plain).unwrap();
         fs::write(wt.join(".git"), "gitdir: /elsewhere\n").unwrap();
@@ -5451,7 +5451,7 @@ mod tests {
             "a linked worktree must be skipped"
         );
         assert!(
-            !should_skip_dir("scripts", &plain),
+            !should_skip_dir("plain-dir", &plain),
             "a plain directory must stay in scope"
         );
         let _ = fs::remove_dir_all(&base);
