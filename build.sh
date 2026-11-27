@@ -618,7 +618,7 @@ _phase_close() {
 "
     # build-telemetry-otel: the phase as a span under the gate's. Main shell only:
     # a pool or lane worker holds a COPY of the open phase and must not close it.
-    if [ -n "$_TRACE_ID" ] && [ -n "$_PHASE_SPAN" ] && [ "${BASH_SUBSHELL:-0}" = 0 ]; then
+    if [ -n "${_TRACE_ID:-}" ] && [ -n "${_PHASE_SPAN:-}" ] && [ "${BASH_SUBSHELL:-0}" = 0 ]; then
         _trace_s tillandsias.kind phase
         _trace_s tillandsias.tier "$_TRACE_TIER"
         _trace_i tillandsias.wall_ms "$elapsed"
@@ -1477,7 +1477,7 @@ _step()  {
     _phase_close
     _PHASE_NAME="$*"
     _PHASE_T0="$(_now_ms)"
-    if [ -n "$_TRACE_ID" ]; then _trace_rand_id; _PHASE_SPAN="$_TRACE_NEW_ID"; fi
+    if [ -n "${_TRACE_ID:-}" ]; then _trace_rand_id; _PHASE_SPAN="$_TRACE_NEW_ID"; fi
     _PHASE_WORK_MS=0
     _PHASE_RAN_WORK=0
     _cpu_children_now
@@ -1628,7 +1628,7 @@ _trace_cpu() {  # <wall ms> <cpu ms>
 _trace_span() {
     local _a="$_TRACE_ATTRS" _n="${3//$_TRACE_UNSAFE/_}" _st=1
     _TRACE_ATTRS=""
-    [ -n "$_TRACE_ID" ] || return 0
+    [ -n "${_TRACE_ID:-}" ] || return 0
     case "$4$5" in ''|*[!0-9]*) return 0 ;; esac
     [ "$6" = 0 ] || _st=2
     { printf '{"resourceSpans":[{"resource":{"attributes":[%s]},"scopeSpans":[{"scope":{"name":"tillandsias-build/build.sh"},"spans":[{"traceId":"%s","spanId":"%s",%s"name":"%s","kind":1,"startTimeUnixNano":"%s000000","endTimeUnixNano":"%s000000","attributes":[%s],"status":{"code":%s}}]}]}]}\n' \
@@ -1637,7 +1637,7 @@ _trace_span() {
     return 0
 }
 _trace_begin() {  # <tier>
-    [ -z "$_TRACE_ID" ] || return 0
+    [ -z "${_TRACE_ID:-}" ] || return 0
     if [ -z "${TILLANDSIAS_TRACE_DIR:-}" ]; then
         [ "${TILLANDSIAS_TRACE:-0}" = 1 ] || return 0
         TILLANDSIAS_TRACE_DIR="$SCRIPT_DIR/target/trace/${TILLANDSIAS_TIMING_RUN_ID:-gate-$(_now_ms)-$$}"
@@ -1676,7 +1676,7 @@ _trace_begin() {  # <tier>
 # its phases and steps on disk; the report gathers them under an
 # "(unrecorded parent)" root, so the gate that died is still readable.
 _trace_end() {  # <rc>
-    [ -n "$_TRACE_ID" ] && [ "$_TRACE_ENDED" = 0 ] && [ "${BASH_SUBSHELL:-0}" = 0 ] || return 0
+    [ -n "${_TRACE_ID:-}" ] && [ "$_TRACE_ENDED" = 0 ] && [ "${BASH_SUBSHELL:-0}" = 0 ] || return 0
     _TRACE_ENDED=1
     _TRACE_ATTRS=""
     _trace_s tillandsias.kind gate
@@ -3316,7 +3316,7 @@ _gs_exec_step() {
     # build-telemetry-otel: this execution as a span. The step is handed the span
     # as its trace parent, so its runner's span and its children hang under it.
     local _gs_t0="" _gs_t1 _gs_sid="" _gs_tp_old="${TILLANDSIAS_TRACE_PARENT:-}" _gs_cpu0=-1
-    if [ -n "$_TRACE_ID" ]; then
+    if [ -n "${_TRACE_ID:-}" ]; then
         _gs_t0="$(_now_ms)"; _gs_attempt=$(( ${_gs_attempt:-0} + 1 ))
         _trace_step_id "${_step_file##*/}" "$_gs_t0"; _gs_sid="$_TRACE_NEW_ID"
         # Its own file: pool workers read `times` at once (never the shared default).
@@ -3466,10 +3466,10 @@ _gs_one() {
     # In a pool or lane worker that is the phase open in the main shell (read
     # BEFORE _step, which opens a copy this subshell never closes); in the
     # serial loop it is the step's own phase.
-    local _gs_tparent="$_PHASE_SPAN" _gs_attempt=0 _gs_tnow
+    local _gs_tparent="${_PHASE_SPAN:-}" _gs_attempt=0 _gs_tnow
     _step "$STEP_DESC..."
-    [ "${BASH_SUBSHELL:-0}" != 0 ] || _gs_tparent="$_PHASE_SPAN"
-    [ -n "$_gs_tparent" ] || _gs_tparent="$_TRACE_ROOT"
+    [ "${BASH_SUBSHELL:-0}" != 0 ] || _gs_tparent="${_PHASE_SPAN:-}"
+    [ -n "$_gs_tparent" ] || _gs_tparent="${_TRACE_ROOT:-}"
     # ORDER 2118-tnut (operator 2026-11-20, P10 item a): a step may declare
     # STEP_INPUTS — the class selector's grammar (765-xpct): gate-stamp
     # classes and path:<glob> narrowings. When none of the changed paths
@@ -3503,7 +3503,7 @@ _gs_one() {
         if _class_may_skip "$_gs_id" $_gs_inputs; then
             # shellcheck disable=SC2086
             _class_skip_line "$_gs_id" $_gs_inputs
-            if [ -n "$_TRACE_ID" ]; then
+            if [ -n "${_TRACE_ID:-}" ]; then
                 # Nothing the step reads changed, so it did not run: a cache hit.
                 _gs_tnow="$(_now_ms)"; _trace_step_id "${_step_file##*/}" "$_gs_tnow"
                 _trace_s tillandsias.kind gate-step; _trace_s tillandsias.step "${_step_file##*/}"
@@ -3875,7 +3875,7 @@ if [ -n "$GATE_STEPS_ROOT" ]; then
         case "$_gs_plan" in ./*) _gs_plan="$SCRIPT_DIR/${_gs_plan#./}" ;; esac
         _gate_fallback_begin
         _trace_begin gate-step
-        [ -z "$_TRACE_ID" ] || trap '_gs_rc=$?; _phase_close; _trace_end "$_gs_rc"' EXIT
+        [ -z "${_TRACE_ID:-}" ] || trap '_gs_rc=$?; _phase_close; _trace_end "$_gs_rc"' EXIT
         _gs_one "${_gs_sel[0]}"
         exit $?
     fi
@@ -3883,7 +3883,7 @@ if [ -n "$GATE_STEPS_ROOT" ]; then
     _trace_begin gate-steps
     # A refused step EXITS from inside the loop, so the gate's own span is closed
     # by a trap, with the real exit code. Set only while a trace is recorded.
-    [ -z "$_TRACE_ID" ] || trap '_gs_rc=$?; _phase_close; _trace_end "$_gs_rc"' EXIT
+    [ -z "${_TRACE_ID:-}" ] || trap '_gs_rc=$?; _phase_close; _trace_end "$_gs_rc"' EXIT
     _run_gate_steps "$_gs_root_abs" || builtin exit $?
     _kg_summary || builtin exit 1  # ORDER 2253-iher
     builtin exit 0
