@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: litmus-gate-step-private-metrics-fallback-times-out-at-600s-in-a-forge
+    order: "2454-dzc3"
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge, litmus, gate, metrics]
+    estimated_hours: 3
+    title: "litmus:gate-step-private-metrics-fallback hits its 600s timeout with empty stdout and stderr in a Linux forge on 9a858c6c3, and is tagged size instant"
+    context: |
+      Measured 2026-11-28 in the yoga-silverblue podman forge (session a3c84d), HEAD 9a858c6c3,
+      instant pre-build suite:
+        [STEP 1/1] a foreign id-less record warns, a falling-back child refuses ... (timeout: 600s) -> [TIMEOUT]
+        [FAIL] spec=ci-release test=litmus:gate-step-private-metrics-fallback
+      The kept stderr is empty, and cpu.pressure excluded CPU starvation (390ms of stalls over 600s).
+      The fixture runs the real step loop (`./build.sh --gate-steps <root>`) over a scratch root. In a
+      forge with no prebuilt tillandsias-policy binary (see 2454-3u6e), build.sh's step loop likely
+      compiles workspace binaries or waits on the shared cargo target lock. Not yet re-run alone: a
+      600s step was not repeated while the host's land work held the queue.
+      A test tagged size:instant that budgets 600s and spends all of it makes the instant tier take
+      more than 15 minutes in a forge. Not among the 2445-epv5 WSL2 reds.
+    exit_criteria:
+      - "In a forge on clean linux-next, the litmus passes, or refuses with a named could-not-run (no policy/plan binary, cargo lock held) inside its first minute rather than a silent 600s timeout."
+      - "The test's size tag matches its measured duration on a forge (instant only if it finishes in seconds)."
+    unscoreable: "fixture-scored"
+    provenance: "yoga-silverblue forge a3c84d instant pre-build litmus on 9a858c6c3, 2026-11-28, for coordinator macuahuitl-fedora"
+    related: [2445-epv5, 2454-3u6e, 2454-miwk, 1966-ubsw]
