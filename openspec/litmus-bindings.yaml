@@ -172,6 +172,7 @@ specs:
   - litmus:floor-merge-driver-merges-clean
   - litmus:archive-answerability-tree-copy
   - litmus:local-ci-landed-guards
+  - litmus:pre-push-smoke-attest-exemption
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
@@ -870,6 +871,7 @@ specs:
   - litmus:git-delta-wait-shape
   - litmus:opencode-prompt-e2e-shape
   - litmus:smoke-agent-prompt-is-minimal
+  - litmus:smoke-gate-precedes-destruction
   - litmus:forge-liveness-probe-shape
   - litmus:forge-e2e-rate-limit-shape
   - litmus:codex-e2e-launch-parity

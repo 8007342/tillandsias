@@ -436,9 +436,10 @@ pub(crate) fn kernel_reboot_line(text: &str) -> Option<String> {
     let installed = field("kernel_installed").unwrap_or_else(|| "unknown".into());
     match field("kernel_reboot_pending")?.as_str() {
         "yes" => Some(format!(
-            "Guest kernel: {installed} installed, {running} running. EXPECTED after a first \
-             provision: the OS upgrade takes effect at the VM's next cold boot. Quit the tray \
-             and launch it again to boot the new kernel."
+            "Guest kernel: {installed} installed, {running} running. Provisioning reboots \
+             once into an upgraded kernel before building anything (2449-kxrb), and this \
+             guest is still on the old one. Quit the tray and launch it again to boot the \
+             new kernel."
         )),
         "no" => Some(format!(
             "Guest kernel: {running}, the newest installed; no reboot pending."
@@ -2032,6 +2033,8 @@ pub fn exec_guest_main(argv: Vec<String>, required_cap: Option<&'static str>) ->
                 }
             }
         };
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
         report_exec(result)
@@ -2890,6 +2893,8 @@ pub fn list_cloud_projects_main() -> i32 {
             },
         )
         .await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
@@ -3075,6 +3080,8 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             let _ = std::io::stdout().flush();
         })
         .await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
@@ -4422,7 +4429,7 @@ mod tests {
         assert!(
             l.contains("7.3.4-200.fc44.aarch64 installed")
                 && l.contains("6.19.10-300.fc44.aarch64 running")
-                && l.contains("EXPECTED")
+                && l.contains("2449-kxrb")
                 && l.contains("launch it again"),
             "{l}"
         );
