@@ -810,7 +810,10 @@ fn the_tray_is_dark_when_the_flag_is_unset() {
     for on in [Some("1"), Some("on"), Some("TRUE"), Some(" true ")] {
         assert!(opted_in_from(on), "{on:?} opts in");
     }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("src");
     let code = |f: &str| -> String {
         std::fs::read_to_string(src.join(f))
             .unwrap()

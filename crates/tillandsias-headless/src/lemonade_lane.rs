@@ -680,7 +680,10 @@ mod tests {
             "not armed: a forge start starts no forwarder"
         );
 
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let src = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("src");
         let read = |f: &str| std::fs::read_to_string(src.join(f)).unwrap();
         let code_lines = |text: String| -> Vec<String> {
             text.lines()
