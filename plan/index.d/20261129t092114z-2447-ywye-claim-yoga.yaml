@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: test-change-class-unsets-every-class-variable-by-prefix
+    field: status
+    value: in_progress
+    ts: "2026-11-29T09:21:14Z"
+    host: yoga
+events:
+  - packet_id: test-change-class-unsets-every-class-variable-by-prefix
+    event: {type: claimed, ts: "2026-11-29T09:21:14Z", host: yoga, summary: "claimed by yoga (coordinator 2026-11-29). Work ref work/2447-ywye."}
