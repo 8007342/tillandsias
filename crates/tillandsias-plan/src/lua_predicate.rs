@@ -247,6 +247,7 @@ pub fn policy_gate(
         regime,
         caller: caller.to_string(),
         env: env.to_vec(),
+        script: script_rel(&root),
     };
     let d = cp::decide_execution(
         &req,
@@ -793,6 +794,7 @@ fn fixture_write_guard(root: &Path, target: &Path, verb: &str) -> Result<(), mlu
         regime: "fixture".into(),
         caller: verb.to_string(),
         env: Vec::new(),
+        script: None,
     };
     cp::audit_decision(&req, &d, None);
     Err(mlua::Error::RuntimeError(format!(
@@ -1122,6 +1124,16 @@ fn validate_repo_root(root: PathBuf) -> Result<PathBuf, String> {
 /// against the real tree — fs.*, proc.run's default cwd and the port's own
 /// probe all resolved there (27/27 where a dead ELF should have skipped).
 static SCRIPT_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The running script's path relative to `root`, both canonicalised; `None`
+/// outside script mode or when the script is not under `root`. It comes from
+/// the runner's argv, so a script cannot name itself as another (2469-qigv).
+fn script_rel(root: &Path) -> Option<String> {
+    let script = SCRIPT_PATH.get()?.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    let rel = script.strip_prefix(&root).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
 
 /// Enter script mode for this process (see [`SCRIPT_PATH`]). Idempotent.
 pub(crate) fn enter_script_mode(script: &Path) {

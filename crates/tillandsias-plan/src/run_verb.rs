@@ -277,6 +277,7 @@ pub fn execute(spec: &RunSpec, caller: &str) -> RunOutcome {
         regime,
         caller: caller.to_string(),
         env: spec.env.clone(),
+        script: None,
     };
     // Honor refused loads before resolving consent. Audit once below when the
     // run identity (if any) is known. Only this execution path may spend a token.

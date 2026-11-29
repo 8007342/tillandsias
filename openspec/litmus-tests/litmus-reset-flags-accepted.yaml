@@ -1,4 +1,4 @@
-# @trace order:1286-4437, spec:ci-release
+# @trace order:1286-4437, order:2469-qigv, spec:ci-release
 name: litmus:reset-flags-accepted
 spec: ci-release
 description: >
@@ -18,12 +18,12 @@ severity: critical
 size: instant
 phase: post-build
 preconditions:
-  - workspace contains scripts/test-reset-flags-are-accepted.sh
+  - workspace contains scripts/lua/test-reset-flags-are-accepted.lua
   - workspace contains crates/tillandsias-headless/src/main.rs
 critical_path:
-  - step: "the fixture runs the built binary and every arm holds (7/7)"
-    command: "bash scripts/test-reset-flags-are-accepted.sh 2>&1"
-    expected_behavior: "reset-flags-accepted 7/7"
+  - step: "the fixture runs the built binary and every arm holds (7 arms)"
+    command: "tillandsias-plan script run scripts/lua/test-reset-flags-are-accepted.lua 2>&1"
+    expected_behavior: "ok:reset-flags-accepted:7 arms"
     assert_exit: 0
     assert_output_matches: "^(ok:reset-flags-accepted:|skip:reset-flags-accepted:)"
     assert_output_nonempty: true
