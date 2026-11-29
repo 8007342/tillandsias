@@ -32,7 +32,7 @@ local T = fixture.new("reset-flags-accepted")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
 
 -- Resolve through the shared probe (721-nyev), never a hardcoded target/ path.
-local probe = proc.run{ argv = { SH, "-s" }, cwd = ROOT, timeout_ms = 60000,
+local probe = proc.run{ argv = { SH, "-s" }, cwd = ROOT, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
     stdin = '. scripts/plan-binary-probe.sh 2>/dev/null\n'
         .. 'b="$(resolve_target_binary tillandsias release . 2>/dev/null)" || b=""\n'
         .. '[ -n "$b" ] || b="$(resolve_target_binary tillandsias debug . 2>/dev/null)" || b=""\n'
@@ -45,7 +45,7 @@ end
 BIN = fixture.native_path(BIN)
 
 local function run(flag)
-    local r = proc.run{ argv = { BIN, flag }, cwd = ROOT, timeout_ms = 30000,
+    local r = proc.run{ argv = { BIN, flag }, cwd = ROOT, timeout_ms = 30000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
         env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_DESTRUCTIVE_RESET_OK = "0" } }
     local out = (r.stdout or "") .. (r.stderr or "")
     return r.status, r.code, out, "status=" .. tostring(r.status) .. " rc=" .. tostring(r.code)
