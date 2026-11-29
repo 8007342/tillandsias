@@ -52,7 +52,6 @@ scripts/test-exec-bits-guard-end-to-end.sh 1
 scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
-scripts/test-git-credential-helper.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
 scripts/test-groundtruth-corpus-declaration.sh 3
 scripts/test-guest-binaries-nix-lane.sh 1
