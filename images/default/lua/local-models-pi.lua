@@ -1,7 +1,7 @@
--- @trace order:2454-lhar, spec:default-image
+-- @trace order:2454-lhar, order:2473-ocla, spec:default-image
 -- @class observing
--- @env LEMONADE_MODELS_ANSWER PI_SETTINGS_FILE
--- @read-env LEMONADE_MODELS_ANSWER PI_SETTINGS_FILE
+-- @env LEMONADE_MODELS_ANSWER PI_SETTINGS_FILE OPENCODE_CONFIG_FILE
+-- @read-env LEMONADE_MODELS_ANSWER PI_SETTINGS_FILE OPENCODE_CONFIG_FILE
 --
 -- local-models-pi.lua — the body of lemonade_pi_config (images/default/
 -- lib-local-models.sh), run by `tillandsias-plan script run --helper`
@@ -13,6 +13,11 @@
 --             $LEMONADE_MODELS_ANSWER, with baseUrl = argument 2
 --   settings  print settings.json: $PI_SETTINGS_FILE (when it exists) with
 --             defaultProvider, defaultModel and enabledModels set
+--   opencode  print $OPENCODE_CONFIG_FILE (OpenCode config.json) with a
+--             provider "lemonade" (baseURL = argument 2) and two primary
+--             agents, local-build and local-plan, on the chosen model
+--             (order 2473-ocla). Choice rule: a tool-calling model first,
+--             then the largest context_length, then the smallest id.
 -- Exit 3 with `refused:pi-config:no-local-chat-model` on stderr when the answer
 -- lists no downloaded chat or tool-calling model; 2 on a bad call.
 --
@@ -56,8 +61,8 @@ end
 local function main()
 local mode = arg[1]
 local answer_path = env.get("LEMONADE_MODELS_ANSWER") or ""
-if mode ~= "models" and mode ~= "settings" then
-    die(2, "refused:pi-config:usage (local-models-pi.lua models <base-url> | settings)")
+if mode ~= "models" and mode ~= "settings" and mode ~= "opencode" then
+    die(2, "refused:pi-config:usage (local-models-pi.lua models <base-url> | settings | opencode <base-url>)")
 end
 if answer_path == "" then die(2, "refused:pi-config:no-answer (LEMONADE_MODELS_ANSWER unset)") end
 
@@ -71,7 +76,51 @@ if #models == 0 then
     die(3, "refused:pi-config:no-local-chat-model (Lemonade lists no downloaded chat or tool-calling model)")
 end
 
-if mode == "models" then
+if mode == "opencode" then
+    local base = arg[2]
+    local cpath = env.get("OPENCODE_CONFIG_FILE") or ""
+    if not base or base == "" or cpath == "" then
+        die(2, "refused:pi-config:usage (OPENCODE_CONFIG_FILE=<config.json> local-models-pi.lua opencode <base-url>)")
+    end
+    local rok, craw = pcall(fs.read, cpath)
+    if not rok or not craw then die(2, "refused:pi-config:opencode-config-unreadable:" .. cpath) end
+    local jok, cfg = pcall(json.parse, craw)
+    if not jok or type(cfg) ~= "table" then die(2, "refused:pi-config:opencode-config-not-json") end
+    local best
+    local function rank(m)
+        return has(m.labels, "tool-calling") and 1 or 0, tonumber(m.context_length) or 0
+    end
+    for _, m in ipairs(models) do
+        if not best then best = m else
+            local mt, mc = rank(m)
+            local bt, bc = rank(best)
+            if mt > bt or (mt == bt and (mc > bc or (mc == bc and m.id < best.id))) then best = m end
+        end
+    end
+    local mlist = {}
+    for _, m in ipairs(models) do mlist[m.id] = { name = m.id .. " (Lemonade, local)" } end
+    cfg.provider = cfg.provider or {}
+    cfg.provider.lemonade = {
+        npm = "@ai-sdk/openai-compatible",
+        name = "Lemonade Server (host, local models)",
+        options = { baseURL = base, apiKey = "lemonade-local" },
+        models = mlist,
+    }
+    cfg.agent = cfg.agent or {}
+    local chosen = "lemonade/" .. best.id
+    cfg.agent["local-build"] = {
+        model = chosen,
+        mode = "primary",
+        description = "Build on a LOCAL model served by the host's Lemonade Server (" .. best.id .. "); nothing leaves the machine (order 2473-ocla).",
+    }
+    cfg.agent["local-plan"] = {
+        model = chosen,
+        mode = "primary",
+        description = "Plan on a LOCAL model served by the host's Lemonade Server (" .. best.id .. "): read-only, no write, edit or bash (order 2473-ocla).",
+        tools = { write = false, edit = false, bash = false },
+    }
+    print(json.encode(cfg))
+elseif mode == "models" then
     local base = arg[2]
     if not base or base == "" then die(2, "refused:pi-config:usage (local-models-pi.lua models <base-url>)") end
     local list = {}
