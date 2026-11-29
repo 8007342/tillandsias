@@ -16,7 +16,13 @@ set -uo pipefail
 # to test; nothing about the selector is inherited. 2443-r9sm: that includes
 # TILLANDSIAS_CLASS_UNGATED_PATHS, which the land queue exports since 1705 and
 # which evicted #1732 (N1 red only inside the queue).
-unset TILLANDSIAS_CLASS_SELECTOR TILLANDSIAS_CLASS_BASE TILLANDSIAS_CLASS_UNGATED_PATHS TILLANDSIAS_CHANGE_CLASS_REMOTE \
+# 2447-ywye: the selector's own variables are swept BY PREFIX, so the next one it adds
+# cannot leak in from the land queue the way TILLANDSIAS_CLASS_UNGATED_PATHS did. The
+# names below are the ones outside that prefix; keep listing those.
+for _v in $(compgen -e); do
+    case "$_v" in TILLANDSIAS_CLASS_*) unset "$_v" ;; esac
+done
+unset _v TILLANDSIAS_CHANGE_CLASS_REMOTE \
     TILLANDSIAS_TRUNK_BRANCH TILLANDSIAS_FULL_GATE_MARKER TILLANDSIAS_FULL_GATE_MAX_AGE_S
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
