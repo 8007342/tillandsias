@@ -127,8 +127,8 @@ forge_step_done config-overlay
 # Local-model Tab agents (local-build, local-plan) on the host's Lemonade
 # Server, added only when it answers with a usable model; otherwise nothing
 # is added and one note: line says why. Lemonade is reached directly.
-forge_step_mark
 lemonade_export_no_proxy || true
+forge_step_mark
 lemonade_opencode_config /home/forge/.config/opencode/config.json
 forge_step_done local-agents
 
