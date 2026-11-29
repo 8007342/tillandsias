@@ -72,10 +72,33 @@ record() { # rc skipped
 # elects exactly one winner. The trap approximates flock's auto-release; a
 # SIGKILLed cycle is covered by the liveness check on the next fire.
 exec 9>"$LOCK" || { echo "fail:cycle-driver:rc=3"; exit 3; }
+# ORDER 2471-kdkr: WHO HOLDS IT. A held flock used to say only
+# `skip:overlap-lock-held`, which is also exactly what a LEAKED holder produced
+# (a child that inherited fd 9 and outlived its cycle), so a dead cadence and a
+# busy one read the same. Name every process with the lock file open, from
+# /proc (Linux); elsewhere say holders=unknown rather than guess. Same grammar
+# as cycle-checkout-lock.sh: skip:overlap-lock-held:<holder-description>.
+_flock_holders() {
+    local _p _fd _out="" _abs
+    # $LOCK is built from `git rev-parse --git-dir`, which is RELATIVE (.git) in a
+    # plain checkout; /proc fd links are absolute, so compare the resolved path.
+    _abs="$(cd "$(dirname "$LOCK")" 2>/dev/null && pwd -P)/$(basename "$LOCK")"
+    [ -d /proc/self/fd ] || { printf 'unknown'; return; }
+    for _p in /proc/[0-9]*; do
+        [ "${_p#/proc/}" = "$$" ] && continue
+        for _fd in "$_p"/fd/*; do
+            if [ "$(readlink "$_fd" 2>/dev/null)" = "$_abs" ]; then
+                _out="${_out:+$_out,}${_p#/proc/}/$(cat "$_p/comm" 2>/dev/null)"
+                break
+            fi
+        done
+    done
+    printf '%s' "${_out:-unknown}"
+}
 if command -v flock >/dev/null 2>&1; then
     if ! flock -n 9; then
         record 0 true
-        echo "skip:overlap-lock-held"
+        echo "skip:overlap-lock-held:holders=$(_flock_holders)"
         exit 0
     fi
     # ORDER 873-zcim — CROSS-ARM CHECK. Prompt-launched cycles (an operator
@@ -147,7 +170,14 @@ else
         --prompt "${TILLANDSIAS_CYCLE_PROMPT:-Use the ./skills/meta-orchestration skill.}"
 fi
 
-"$@"
+# ORDER 2471-kdkr: THE CYCLE RUNS WITHOUT THE LOCK FD. fd 9 holds the flock for
+# this whole process; a child that inherits it holds the lock too, and a child
+# that outlives the cycle (toolbox's p11-kit-server, started during a gate) kept
+# every later fire skipping. `9>&-` closes fd 9 for the command only: bash keeps
+# its own close-on-exec copy, so this driver still holds the lock and no child
+# can (measured 2026-11-29: the child sees 0 lock fds, the lock stays held, and
+# frees when the driver exits).
+"$@" 9>&-
 RC=$?
 record "$RC" false
 if [ "$RC" -eq 0 ]; then
