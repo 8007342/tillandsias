@@ -796,6 +796,17 @@ if [ -z "$_cands" ]; then
 fi
 
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
+# ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
+# check-native-lint-attested.sh's ref_host reads refs/attest/native-lint/<tree>
+# from THIS clone only, and nothing fetched that namespace: #1740 and #1741 were
+# evicted three times on attestations already on origin (2026-11-29). The smoke
+# namespace (refs/attest/smoke/*, read by the promote gate) is fetched with it.
+# A failed fetch is said by name; the candidates are then judged on what this
+# clone holds, which is never more than the remote, so it can only refuse.
+if ! git fetch -q "$REMOTE" "+refs/attest/native-lint/*:refs/attest/native-lint/*" \
+        "+refs/attest/smoke/*:refs/attest/smoke/*" 2>/dev/null; then
+    say "note:land-queue:attest-fetch-failed — native-lint and smoke attestations are judged from this clone's refs"
+fi
 
 _n=0
 _deferred=""

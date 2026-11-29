@@ -1,0 +1,33 @@
+# @trace spec:ci-release
+# @trace order:2471-8ifv
+#
+# The land queue fetches refs/attest/native-lint/* and refs/attest/smoke/* from its
+# remote before it gates anything, so an attestation another host pushed is seen.
+# Red on the pre-fix queue (arm 1 evicted native-lint, arm 2 no smoke ref).
+name: litmus:land-queue-attest-fetch
+spec: ci-release
+phase: pre-build
+description: the land queue fetches the attestation namespaces before gating, so a remote-only native-lint attestation lands its candidate and an unattested one is still evicted
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); bash; git; jq; a scratch bare remote and clones under target/plan-scratch; gh stubbed; no network, no podman
+
+critical_path:
+  - step: "remote-only native-lint attestation lands its candidate; a remote-only smoke ref is fetched; an unattested candidate is still evicted"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-land-queue-attest-fetch.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:land-queue-attest-fetch:4 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "four arms"
+  log_fields:
+    spec: "ci-release"
+    test: "land-queue-attest-fetch"
+
+rollback:
+  on_failure: "read the FAIL lines; the fetch is the 2471-8ifv block after the trunk fetch in scripts/land-queue.sh"
+  command: "grep -n '2471-8ifv' scripts/land-queue.sh"

@@ -173,6 +173,7 @@ specs:
   - litmus:archive-answerability-tree-copy
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
+  - litmus:land-queue-attest-fetch
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
