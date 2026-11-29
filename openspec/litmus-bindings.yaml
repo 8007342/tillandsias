@@ -173,6 +173,7 @@ specs:
   - litmus:archive-answerability-tree-copy
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
+  - litmus:land-queue-attest-fetch
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
@@ -502,6 +503,7 @@ specs:
   - litmus:spec-index-ensure-refusals-carry-affordance
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:lane-observed-startup-log
+  - litmus:plan-status-detail
   - litmus:onboarding-cold-start-discovery
   - litmus:forge-environment-discoverability-install-shape
   - litmus:forge-stage-cache-cli

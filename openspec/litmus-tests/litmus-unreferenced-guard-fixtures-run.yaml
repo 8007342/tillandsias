@@ -35,9 +35,9 @@ critical_path:
     timeout_ms: 120000
   - step: "cycle driver passes outcomes through and skips on overlap"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-cycle-driver.lua 2>&1"
-    expected_behavior: "ok:cycle-driver:8 arms"
+    expected_behavior: "ok:cycle-driver:12 arms"
     assert_exit: 0
-    assert_output_contains: "ok:cycle-driver:8 arms"
+    assert_output_contains: "ok:cycle-driver:12 arms"
     timeout_ms: 120000
   - step: "e2e preflight refuses a live runtime"
     command: "bash scripts/test-e2e-preflight-live-runtime.sh 2>&1"
