@@ -24,7 +24,8 @@
 --              an allow-list entry
 --   4 CONTROL  an unknown flag is still refused "Unsupported option"
 --   5 SCOPE    the door still refuses OK=1, any other argv, --reset-state, and the same argv
---              from any other script (status=policy_consent_required, never run)
+--              from any other script, even one naming the fixture in its args or env, and a
+--              planted x/tillandsias (status=policy_consent_required, never run)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-reset-flags-are-accepted.lua
 -- Verdict: ok:reset-flags-accepted:<n> arms | skip:... | violation:...
@@ -108,4 +109,21 @@ local o = proc.run{ argv = { RUNNER, "script", "run", d.abs .. "/other.lua" }, c
     env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, env = { PATH = env.get("PATH"), HOME = env.get("HOME") } }
 local a4 = (o.stdout or ""):match("other:([^\n]*)") or ("no-answer rc=" .. tostring(o.code) .. " " .. (o.stderr or ""):sub(1, 200))
 T:arm("5d SCOPE the same argv from any other script is still refused by the door", a4 == ASK, a4)
+
+-- 5e: the same script name passed to the other script as an argument and in the env names
+-- nothing: Request.script comes only from the runner's own argv (the file it was asked to run).
+local o2 = proc.run{ argv = { RUNNER, "script", "run", d.abs .. "/other.lua", "--", "scripts/lua/test-reset-flags-are-accepted.lua" },
+    cwd = ROOT, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
+    env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_SCRIPT = "scripts/lua/test-reset-flags-are-accepted.lua" } }
+local a5 = (o2.stdout or ""):match("other:([^\n]*)") or ("no-answer rc=" .. tostring(o2.code) .. " " .. (o2.stderr or ""):sub(1, 200))
+T:arm("5e SCOPE another script naming the fixture in its args and env is still refused", a5 == ASK, a5)
+
+-- 5f: a planted binary with the launcher's basename. The door refuses before spawning, so the
+-- planted file never runs (it is an empty file).
+local pd = T:scratch()
+fs.write(pd.rel .. "/tillandsias", "")
+local a6 = door({ fixture.native_path(pd.abs .. "/tillandsias"), "--reset-guest" }, "0")
+T:arm("5f SCOPE a planted x/tillandsias is still refused (argv[0] must be the checkout's or the installed launcher)", a6 == ASK, a6)
+-- The one env-table case the door cannot express: a Lua table has one value per key, so
+-- [OK=0, OK=1] is covered by the command_policy unit test (the LAST value is the one read).
 T:finish()

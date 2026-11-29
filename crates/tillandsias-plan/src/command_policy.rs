@@ -697,9 +697,47 @@ const STANDING_CONSENTS: [StandingConsent; 1] = [StandingConsent {
     env: ("TILLANDSIAS_DESTRUCTIVE_RESET_OK", "0"),
 }];
 
+/// The value the CHILD sees for `key`: the LAST occurrence in `req.env`, since
+/// a later entry overrides an earlier one when the command is built. Matching
+/// any occurrence would let `[OK=0, OK=1]` pass on the 0 and run a real reset.
+fn effective_env<'a>(req: &'a Request, key: &str) -> Option<&'a str> {
+    req.env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+/// argv[0], canonicalised (relative to the request's cwd), is the checkout's
+/// own `target/{debug,release}/tillandsias` or the installed launcher
+/// `$HOME/.local/bin/tillandsias`, also canonicalised. A basename check
+/// admitted any planted `x/tillandsias` (coordinator review of #1765).
+fn is_trusted_launcher(req: &Request) -> bool {
+    let p = Path::new(&req.argv[0]);
+    let p = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        req.cwd.join(p)
+    };
+    let Ok(bin) = p.canonicalize() else {
+        return false;
+    };
+    let mut trusted = vec![
+        req.workspace.join("target/debug/tillandsias"),
+        req.workspace.join("target/release/tillandsias"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        trusted.push(PathBuf::from(home).join(".local/bin/tillandsias"));
+    }
+    trusted
+        .iter()
+        .filter_map(|t| t.canonicalize().ok())
+        .any(|t| t == bin)
+}
+
 fn standing_consent(req: &Request, class: &str) -> Option<Decision> {
     let script = req.script.as_deref()?;
-    if program_name(&req.argv[0]) != "tillandsias" {
+    if !is_trusted_launcher(req) {
         return None;
     }
     STANDING_CONSENTS
@@ -711,10 +749,7 @@ fn standing_consent(req: &Request, class: &str) -> Option<Decision> {
                     .iter()
                     .map(String::as_str)
                     .eq(sc.args.iter().copied())
-                && req
-                    .env
-                    .iter()
-                    .any(|(ek, ev)| ek == sc.env.0 && ev == sc.env.1)
+                && effective_env(req, sc.env.0) == Some(sc.env.1)
         })
         .map(|_| {
             Decision::allow(
@@ -2686,46 +2721,99 @@ mod tests {
     /// env, and every neighbour of that triple still asks.
     #[test]
     fn standing_consent_is_scoped_to_one_script_argv_and_env() {
+        let ws = tempfile::tempdir().unwrap();
+        let evil = tempfile::tempdir().unwrap();
+        for d in [ws.path().join("target/debug"), evil.path().to_path_buf()] {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("tillandsias"), b"").unwrap();
+        }
         let fx = "scripts/lua/test-reset-flags-are-accepted.lua";
-        let t = |argv: &[&str], script: Option<&str>, ok: &str| {
+        const OK: &str = "TILLANDSIAS_DESTRUCTIVE_RESET_OK";
+        let t = |argv: &[&str], script: Option<&str>, env: &[&str]| {
             let mut r = req(argv, HostKind::BareMetal);
+            r.workspace = ws.path().to_path_buf();
+            r.cwd = ws.path().to_path_buf();
             r.script = script.map(str::to_string);
-            r.env = vec![("TILLANDSIAS_DESTRUCTIVE_RESET_OK".into(), ok.into())];
+            r.env = env
+                .iter()
+                .map(|v| (OK.to_string(), v.to_string()))
+                .collect();
             evaluate(&r, None, &prot()).token
         };
-        let bin = "/w/target/debug/tillandsias";
+        let good = ws.path().join("target/debug/tillandsias");
+        let bin = good.to_str().unwrap();
         let ask = "consent:policy:soft-reset";
+        let yes = "ok:policy:soft-reset:standing-consent:2469-qigv";
+        assert_eq!(t(&[bin, "--reset-guest"], Some(fx), &["0"]), yes);
         assert_eq!(
-            t(&[bin, "--reset-guest"], Some(fx), "0"),
-            "ok:policy:soft-reset:standing-consent:2469-qigv"
+            t(
+                &["target/debug/tillandsias", "--reset-guest"],
+                Some(fx),
+                &["0"]
+            ),
+            yes,
+            "a cwd-relative spelling of the same file"
         );
         assert_eq!(
-            t(&[bin, "--reset-guest"], Some(fx), "1"),
+            t(&[bin, "--reset-guest"], Some(fx), &["1"]),
             ask,
             "OK=1 is a real reset"
         );
         assert_eq!(
-            t(&[bin, "--reset-state"], Some(fx), "0"),
+            t(&[bin, "--reset-guest"], Some(fx), &["0", "1"]),
+            ask,
+            "the child sees the LAST value: [OK=0, OK=1] is OK=1"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some(fx), &["1", "0"]),
+            yes,
+            "last value 0"
+        );
+        assert_eq!(t(&[bin, "--reset-guest"], Some(fx), &[]), ask, "OK unset");
+        let planted = evil.path().join("tillandsias");
+        assert_eq!(
+            t(
+                &[planted.to_str().unwrap(), "--reset-guest"],
+                Some(fx),
+                &["0"]
+            ),
+            ask,
+            "a planted binary with the launcher's basename"
+        );
+        assert_eq!(
+            t(
+                &["/nonexistent/tillandsias", "--reset-guest"],
+                Some(fx),
+                &["0"]
+            ),
+            ask
+        );
+        assert_eq!(
+            t(&[bin, "--reset-state"], Some(fx), &["0"]),
             ask,
             "--reset-state provisions"
         );
         assert_eq!(
-            t(&[bin, "--reset-guest", "--x"], Some(fx), "0"),
+            t(&[bin, "--reset-guest", "--x"], Some(fx), &["0"]),
             ask,
             "argv is exact"
         );
         assert_eq!(
-            t(&[bin, "--reset-guest"], Some("scripts/lua/other.lua"), "0"),
+            t(
+                &[bin, "--reset-guest"],
+                Some("scripts/lua/other.lua"),
+                &["0"]
+            ),
             ask
         );
         assert_eq!(
-            t(&[bin, "--reset-guest"], None, "0"),
+            t(&[bin, "--reset-guest"], None, &["0"]),
             ask,
             "no script: another door"
         );
-        assert_eq!(t(&["podman", "system", "reset"], Some(fx), "0"), ask);
+        assert_eq!(t(&["podman", "system", "reset"], Some(fx), &["0"]), ask);
         assert_eq!(
-            t(&["tillandsias-tray", "--reset-guest"], Some(fx), "0"),
+            t(&["tillandsias-tray", "--reset-guest"], Some(fx), &["0"]),
             "consent:policy:hard-reset"
         );
     }

@@ -21,9 +21,9 @@ preconditions:
   - workspace contains scripts/lua/test-reset-flags-are-accepted.lua
   - workspace contains crates/tillandsias-headless/src/main.rs
 critical_path:
-  - step: "the fixture runs the built binary and every arm holds (11 arms)"
+  - step: "the fixture runs the built binary and every arm holds (13 arms)"
     command: "tillandsias-plan script run scripts/lua/test-reset-flags-are-accepted.lua 2>&1"
-    expected_behavior: "ok:reset-flags-accepted:11 arms"
+    expected_behavior: "ok:reset-flags-accepted:13 arms"
     assert_exit: 0
     assert_output_matches: "^(ok:reset-flags-accepted:|skip:reset-flags-accepted:)"
     assert_output_nonempty: true
