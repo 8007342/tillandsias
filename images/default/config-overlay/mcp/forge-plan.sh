@@ -1377,7 +1377,7 @@ while IFS= read -r line; do
             emit_frame "$(jq -c --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{tools:.}}' <<'TOOLS_JSON'
 [
                 {"name":"plan_check","description":"Run integrity + schema validation on the plan ledger (shell: tillandsias-plan check)","inputSchema":{"type":"object","properties":{}}},
-                {"name":"plan_status","description":"Get the status line of a packet by id or order number","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
+                {"name":"plan_status","description":"Get the status line of a packet by id or order number; detail=true adds the claim-relevant fields (title, owned_files, unscoreable, verifiable_closure, exit_criteria, the effective next_action and the newest events), each capped (order 1386-xht9)","inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"detail":{"type":"boolean"}},"required":["reference"]}},
                 {"name":"discipline_show","description":"BRANCH DISCIPLINE (order 1443-w79y). The project's branch-discipline seed (.tillandsias/branch-discipline.yaml) as JSON: level (0 bare, 1 integration branch + PRs, 2 work refs), per-rule enforcement (advised|warn|enforced), default_branch, integration branch per platform, work_ref and salvage grammar, and the seed's sha256 digest. source=default level=0 means the project has no seed and nothing is refused.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_ready","description":"List ready packets, optionally filtered by pickup role","inputSchema":{"type":"object","properties":{"role":{"type":"string"}}}},
                 {"name":"plan_blocked_by","description":"List packets directly blocked by a given packet","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
@@ -1417,8 +1417,13 @@ TOOLS_JSON
                     result=$(plan_query "check")
                     ;;
                 "plan_status")
-                    ref=$(echo "$args" | jq -r '.reference')
-                    result=$(plan_query "status" "$ref")
+                    # 1386-xht9: one jq read for both arguments (no new call site).
+                    IFS=$'\t' read -r ref detail < <(echo "$args" | jq -r '"\(.reference)\t\(.detail // false)"')
+                    if [ "$detail" = "true" ]; then
+                        result=$(plan_query "status" "$ref" "--detail")
+                    else
+                        result=$(plan_query "status" "$ref")
+                    fi
                     ;;
                 "discipline_show")
                     # Order 1443-w79y. Same JSON as `discipline show --json`;
