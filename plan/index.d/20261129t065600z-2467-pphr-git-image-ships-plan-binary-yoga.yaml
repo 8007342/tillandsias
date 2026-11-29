@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: git-image-ships-the-static-plan-binary-as-its-lua-runner
+    order: "2467-pphr"
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, images, shell-to-lua, portability]
+    estimated_hours: 6
+    owned_files: [images/git/Containerfile, scripts/build-image.sh]
+    title: "images/git ships the static tillandsias-plan the forge already stages, so its 18 shell scripts can be ported to Lua (operator ruling: option A)"
+    context: |
+      OPERATOR RULING 2026-11-28, in session on yoga: "Option A sounds great."
+      The options were: A ship the static tillandsias-plan the forge already stages (~11 MB, reproducible) and have the
+      image's hooks run `script run --helper`; B alpine's lua5.4 with no door, policy or kit; C leave the image and port
+      only the host-side scripts/test-*.sh that drive it (the stopgap 2373-8vq6 used). images/git holds credentials,
+      which is why the choice was the operator's.
+      This row is the image change only. Porting the image's 18 scripts follows in their own rows, after this lands.
+    exit_criteria:
+      - "images/git's Containerfile installs the same static tillandsias-plan build the forge stages (no second build recipe), and `tillandsias-plan --version` runs inside the built image."
+      - "One image script is ported as the proof: it runs through `script run` inside the built image, its .sh is deleted, and the existing litmus that drives that script stays green."
+      - "The image's size growth is measured and stated on the row (the ~11 MB estimate is a source claim until then)."
+    unscoreable: "fixture-scored: the built image's litmus is the proof"
+    provenance: "operator ruling 2026-11-28 (option A); yoga"
+    related: [2373-8vq6, 2372-snfs]
+    events:
+      - {type: filed, ts: "2026-11-29T06:56:00Z", host: yoga, summary: "filed with the operator's option-A ruling"}
