@@ -66,12 +66,9 @@ scripts/test-fragment-status-loss-row-boundary.sh
 scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-gate-step-skip-exit.sh
-scripts/test-git-credential-helper.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
-scripts/test-github-token-auto-rotation.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
-scripts/test-guest-crashloop-detection.sh
 scripts/test-guest-staging-refuses-a-wireless-binary.sh
 scripts/test-headless-env-lock-is-single.sh
 scripts/test-hook-mover-enumeration-is-batched.sh
@@ -116,12 +113,10 @@ scripts/test-salvage-net.sh
 scripts/test-scorable-closure-quoting.sh
 scripts/test-script-exec-bits.sh
 scripts/test-seam-writers-canonical.sh
-scripts/test-secrets.sh
 scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-set-field-refuses-unknown-flags.sh
 scripts/test-shipped-diagnostic-tool-dispatch.sh
 scripts/test-sigpipe-verdict-pipelines.sh
-scripts/test-silverblue-update-skew-probe.sh
 scripts/test-skill-canonicalization-remedy.sh
 scripts/test-smoke-evidence-dir-is-fresh.sh
 scripts/test-smoke-forge-lane-cold-host-outcome.sh

@@ -3053,6 +3053,9 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
         refresh_github_login(hwnd).await;
         refresh_cloudflare_login(hwnd).await;
         refresh_cloud_projects(hwnd).await;
+        // ORDER 2456-lrly: (re)announce the Lemonade relay on every
+        // (re)subscribe; the guest's tmpfs target dies with each boot.
+        announce_lemonade_relay().await;
 
         // ORDER 1439-p853: guest progress through the 1420-9vpk renderer. The
         // GUI tray has no console, so its sink is plain lines into tray.log;
@@ -3377,6 +3380,18 @@ fn apply_cloudflare_login(observed: CloudflareLoginState) {
             tracing::info!(from = ?menu.cloudflare_login, to = ?next, "cloudflare sign-in state resolved");
             menu.cloudflare_login = next;
         }
+    }
+}
+
+/// ORDER 2456-lrly: (re)arm the Lemonade relay dialer. Fetches the guest's
+/// lanes and boot id over the control wire; a new boot id (VM restart) re-arms
+/// the dialer and retires the old pool. Opt-in (`TILLANDSIAS_LEMONADE_RELAY=1`).
+async fn announce_lemonade_relay() {
+    if !crate::lemonade_relay::relay_opted_in() {
+        return;
+    }
+    if let Err(err) = crate::lemonade_relay::hv::announce().await {
+        tracing::warn!(%err, "lemonade relay: guest lanes unavailable; not dialing");
     }
 }
 
@@ -5727,6 +5742,9 @@ mod tests {
             ("antigravity", PtyIntent::Agent(SelectedAgent::Antigravity)),
             // 2063-nfag
             ("copilot", PtyIntent::Agent(SelectedAgent::Copilot)),
+            // 2454-lhar, 2455-lomp
+            ("pi", PtyIntent::Agent(SelectedAgent::Pi)),
+            ("omp", PtyIntent::Agent(SelectedAgent::Omp)),
         ];
         for (label, intent) in &lanes {
             for project in ["myapp", "8007342/tillandsias"] {

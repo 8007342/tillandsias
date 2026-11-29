@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows at the coordinator's request (2026-11-29).
+packets:
+  - packet_id: every-store-key-instance-stamped
+    order: 2475-ckal
+    status: in_progress
+    kind: test
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [vault, ca, wsl, headless]
+    estimated_hours: 1
+    owned_files: [crates/tillandsias-headless/src/ca_key_store.rs]
+    related: [2468-ckin, 2474-trcn]
+    title: |
+      Pin that intermediate.key, preview-ca.key and vault.key all take 2468-ckin's instance stamp and its distro-restart discard
+    context: |
+      On doris (2026-11-29), vault.key wedged with the same ca-key-pass-mismatch as intermediate.key. #1757 covers both
+      through the one at_rest path, but only from reading the code; no test named vault.key or preview-ca.key.
+    verifiable_closure: |
+      cargo test -p tillandsias-headless every_store_key_is_stamped_and_discarded_after_a_distro_restart, red when
+      publish skips the stamp for any one of the three names.
+    unscoreable: "unpinnable-until-the-guard-exists: closure is the named ca_key_store cargo test"
+    next_action: Land on linux-next before the next RC cut.

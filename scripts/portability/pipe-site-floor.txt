@@ -505,9 +505,7 @@ scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-gate-step-skip-exit.sh 3
-scripts scripts/test-git-credential-helper.sh 5
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
-scripts scripts/test-github-token-auto-rotation.sh 1
 scripts scripts/test-groundtruth-corpus-declaration.sh 8
 scripts scripts/test-guest-binaries-nix-lane.sh 9
 scripts scripts/test-hook-mover-enumeration-is-batched.sh 1
@@ -543,12 +541,10 @@ scripts scripts/test-salvage-net.sh 13
 scripts scripts/test-scorable-closure-quoting.sh 5
 scripts scripts/test-script-exec-bits.sh 3
 scripts scripts/test-seam-writers-canonical.sh 7
-scripts scripts/test-secrets.sh 7
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-set-field-refuses-unknown-flags.sh 8
 scripts scripts/test-shipped-diagnostic-tool-dispatch.sh 4
 scripts scripts/test-sigpipe-verdict-pipelines.sh 3
-scripts scripts/test-silverblue-update-skew-probe.sh 7
 scripts scripts/test-smoke-verifies-a-signature.sh 7
 scripts scripts/test-spawn-failure-names-program.sh 3
 scripts scripts/test-support/github-login-fake.sh 2

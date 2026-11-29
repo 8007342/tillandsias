@@ -192,11 +192,29 @@ zero_trace_check() {
     # would have hidden the cost entirely. Every number above is /usr/bin/grep,
     # which is what the hook gets.
     local referenced
-    referenced="$(grep -rhoE 'spec:[a-zA-Z0-9._-]+' \
-        --include='*.rs' --include='*.sh' --include='*.toml' --include='Containerfile*' \
-        --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules \
-        "$REPO_ROOT" 2>/dev/null \
-        | sed 's/^spec://' \
+    # ORDER 2468-h333: *.lua is code too. The shell-to-Lua program moves a spec's
+    # trace from a .sh into a .lua and DELETES the .sh, so without it every port
+    # turned its spec into a false zero-trace notice (#1752: the guest crash-loop
+    # detection spec). Lua scripts that carry no extension (the
+    # forge CLIs, e.g. images/default/cli/tellme) are found by their `lua`
+    # shebang among git's tracked files: one ls-files and one grep, no
+    # per-file spawn (the budget this phase is held to, above).
+    local lua_noext=()
+    local _f
+    while IFS= read -r _f; do
+        case "${_f##*/}" in *.*) continue ;; esac
+        [[ -f "$REPO_ROOT/$_f" ]] || continue
+        IFS= read -r _first <"$REPO_ROOT/$_f" 2>/dev/null || continue
+        case "$_first" in '#!'*lua*) lua_noext+=("$REPO_ROOT/$_f") ;; esac
+    done < <(git -C "$REPO_ROOT" ls-files -- images scripts 2>/dev/null)
+    referenced="$( {
+        grep -rhoE 'spec:[a-zA-Z0-9._-]+' \
+            --include='*.rs' --include='*.sh' --include='*.toml' --include='*.lua' --include='Containerfile*' \
+            --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules \
+            "$REPO_ROOT" 2>/dev/null
+        [[ "${#lua_noext[@]}" -gt 0 ]] && grep -hoE 'spec:[a-zA-Z0-9._-]+' -- "${lua_noext[@]}" 2>/dev/null
+        true
+        } | sed 's/^spec://' \
         | sort -u)" || true
 
     # Space-delimited string sets, not `local -A` (784-dwkh): associative

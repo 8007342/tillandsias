@@ -52,7 +52,6 @@ scripts/test-exec-bits-guard-end-to-end.sh 1
 scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
-scripts/test-git-credential-helper.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
 scripts/test-groundtruth-corpus-declaration.sh 3
 scripts/test-guest-binaries-nix-lane.sh 1
@@ -77,7 +76,6 @@ scripts/test-running-image-freshness.sh 1
 scripts/test-salvage-net.sh 1
 scripts/test-set-field-refuses-unknown-flags.sh 1
 scripts/test-sigpipe-verdict-pipelines.sh 1
-scripts/test-silverblue-update-skew-probe.sh 1
 scripts/test-skill-canonicalization-remedy.sh 1
 scripts/test-smoke-verifies-a-signature.sh 1
 scripts/test-spec-index-endpoint-classification.sh 1
