@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lib-local-models.sh — model config for the local-model lanes (Pi, Oh My Pi).
 #
-# @trace order:2454-lhar, order:2455-lomp, spec:default-image
+# @trace order:2454-lhar, order:2455-lomp, order:2473-ocla, spec:default-image
 #
 # Both lanes talk ONLY to the Lemonade Server the host runs. The endpoint is
 # TILLANDSIAS_LEMONADE_URL (default http://127.0.0.1:13305/api/v1): inside each forge
@@ -12,7 +12,8 @@
 # THIS code against a stub /models answer (no network):
 #   lemonade_pi_config   <models.json answer> <agent dir>  → models.json + settings.json
 #   lemonade_omp_config  <agent dir>                       → models.yml + config.yml
-#   lemonade_fetch_models <out file>                       → GET $base/models
+#   lemonade_fetch_models <out file> [timeout s]           → GET $base/models
+#   lemonade_opencode_config <config.json> [answer]        → + local-build/local-plan
 # No jq: the Pi generator is lua/local-models-pi.lua on tillandsias-plan.
 
 LEMONADE_DEFAULT_URL="http://127.0.0.1:13305/api/v1"
@@ -60,7 +61,44 @@ lemonade_export_no_proxy() {
 lemonade_fetch_models() {
     local base
     base="$(lemonade_base_url)" || return 1
-    curl -fsS --max-time 15 "$base/models" -o "$1"
+    curl -fsS --max-time "${2:-15}" "$base/models" -o "$1"
+}
+
+# OpenCode lane (order 2473-ocla): when Lemonade answers /models (3 s) with a
+# usable model, add provider "lemonade" and the Tab agents local-build and
+# local-plan to <config.json>. Otherwise leave the file untouched and print one
+# note: line, so no dead Tab entry appears. Never fails the launch (returns 0).
+# [answer] is a test seam: a /models answer file used instead of fetching.
+lemonade_opencode_config() {
+    local cfg="$1" answer="${2:-}" fetched="" base lua="" c plan first
+    [ -f "$cfg" ] || { echo "note:opencode-local:no-config:$cfg"; return 0; }
+    base="$(lemonade_base_url 2>/dev/null)" || { echo "note:opencode-local:lemonade-url-refused"; return 0; }
+    for c in "${BASH_SOURCE[0]%/*}/lua/local-models-pi.lua" /usr/local/lib/tillandsias/lua/local-models-pi.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
+    if [ -z "$lua" ] || ! command -v "$plan" >/dev/null 2>&1; then
+        echo "note:opencode-local:helper-missing"
+        return 0
+    fi
+    if [ -z "$answer" ]; then
+        fetched="$(mktemp "${TMPDIR:-/tmp}/lemonade-models.XXXXXX")" || return 0
+        if ! lemonade_fetch_models "$fetched" 3 2>/dev/null; then
+            rm -f "$fetched"
+            echo "note:opencode-local:lemonade-unavailable ($base/models did not answer; no local agents added)"
+            return 0
+        fi
+        answer="$fetched"
+    fi
+    LEMONADE_MODELS_ANSWER="$answer" OPENCODE_CONFIG_FILE="$cfg"         "$plan" script run --helper "$lua" -- opencode "$base" > "$cfg.tmp" 2>/dev/null || true
+    [ -n "$fetched" ] && rm -f "$fetched"
+    IFS= read -r first < "$cfg.tmp" || first=""
+    case "$first" in
+        "{"*) mv -f "$cfg.tmp" "$cfg"; echo "note:opencode-local:agents-added (local-build, local-plan)" ;;
+        refused:pi-config:no-local-chat-model*) rm -f "$cfg.tmp"; echo "note:opencode-local:no-local-chat-model (Lemonade lists no downloaded chat or tool-calling model)" ;;
+        *) rm -f "$cfg.tmp"; echo "note:opencode-local:not-added (${first:-helper gave no output})" ;;
+    esac
+    return 0
 }
 
 # Pi has no model discovery, so its models.json is generated from the answer.

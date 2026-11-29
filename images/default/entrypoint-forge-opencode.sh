@@ -42,6 +42,7 @@ if [ "${TILLANDSIAS_FORGE_MSG_DRY_RUN:-}" = "1" ]; then
 fi
 
 source /usr/local/lib/tillandsias/lib-common.sh
+source /usr/local/lib/tillandsias/lib-local-models.sh
 
 # @trace gap:ON-008
 # Load agent profile configuration from config overlay.
@@ -121,6 +122,15 @@ forge_step_done require-openspec
 forge_step_mark
 apply_opencode_config_overlay
 forge_step_done config-overlay
+
+# @trace order:2473-ocla, order:2456-lrly
+# Local-model Tab agents (local-build, local-plan) on the host's Lemonade
+# Server, added only when it answers with a usable model; otherwise nothing
+# is added and one note: line says why. Lemonade is reached directly.
+forge_step_mark
+lemonade_export_no_proxy || true
+lemonade_opencode_config /home/forge/.config/opencode/config.json
+forge_step_done local-agents
 
 # @trace spec:default-image, spec:tillandsias-vault
 # Preserve the existing Gemini credential source, but adapt it inside the

@@ -363,6 +363,7 @@ specs:
   - litmus:forge-opencode-is-pinned
   - litmus:forge-copilot-harness
   - litmus:forge-pi-omp-harness
+  - litmus:forge-opencode-local-agents
   - litmus:harness-crash-supervision-shape
   - litmus:forge-ledger-freshness-shape
   - litmus:provider-usage-limit
