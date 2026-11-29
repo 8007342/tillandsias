@@ -1120,6 +1120,37 @@ mod tests {
         );
     }
 
+    // 2475-ckal: every key this store holds takes the same stamp and the same
+    // distro-restart discard. On doris, vault.key wedged exactly like
+    // intermediate.key; a per-name carve-out would bring the wedge back.
+    #[test]
+    fn every_store_key_is_stamped_and_discarded_after_a_distro_restart() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        for name in ["intermediate.key", "preview-ca.key", "vault.key"] {
+            let dir = tempfile::tempdir().unwrap();
+            let minted = encrypted_key(dir.path(), "the-wiped-passphrase");
+            let staged = dir.path().join(format!("{name}.1.tmp"));
+            std::fs::rename(&minted, &staged).unwrap();
+            let key = dir.path().join(name);
+            with_boot(instance("boot-d", "inst-1", 0), || {
+                at_rest::publish(&staged, &key)
+            })
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(at_rest::stamp_path(&key))
+                    .unwrap_or_default()
+                    .trim(),
+                "boot-d inst-1",
+                "{name} must carry the instance stamp"
+            );
+            let answer = with_boot(instance("boot-d", "inst-2", 0), || {
+                at_rest::materialize(&key)
+            });
+            assert_eq!(answer, Materialized::Gone, "{name} must re-mint");
+            assert!(!key.exists(), "{name}'s dead ciphertext is removed");
+        }
+    }
+
     #[test]
     fn a_guest_key_stamped_in_a_previous_boot_is_discarded_for_a_re_mint() {
         let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
