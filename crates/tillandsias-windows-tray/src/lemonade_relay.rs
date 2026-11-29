@@ -402,7 +402,7 @@ impl ModelCatalog for UpstreamCatalog {
 }
 
 /// Split one HTTP response into its (de-chunked) body; 200 only.
-fn response_body(raw: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn response_body(raw: &[u8]) -> Result<Vec<u8>, String> {
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut resp = httparse::Response::new(&mut headers);
     let head_len = match resp.parse(raw) {
