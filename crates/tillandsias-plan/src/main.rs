@@ -1718,6 +1718,174 @@ fn resolve_ts(supplied: Option<String>, backfill: bool, subcommand: &str) -> Str
     ts
 }
 
+// ORDER 1386-xht9. The claim-relevant fields of one row, for `status <ref>
+// --detail`. Every value is the FOLDED one (what `--field` prints); each is
+// capped so one row can never dump the ledger, and the cap is SAID, never silent.
+const DETAIL_FIELD_CAP: usize = 1200;
+const DETAIL_EVENTS: usize = 5;
+const DETAIL_EVENT_CAP: usize = 240;
+
+fn detail_cap(s: &str, cap: usize) -> String {
+    let s = s.trim_end();
+    if s.chars().count() <= cap {
+        return s.to_string();
+    }
+    let kept: String = s.chars().take(cap).collect();
+    format!("{kept} …[truncated at {cap} chars; `status <ref> --field <name>` prints it whole]")
+}
+
+fn detail_value(v: &serde_yaml::Value) -> String {
+    match v {
+        serde_yaml::Value::String(s) => s.clone(),
+        serde_yaml::Value::Sequence(items) => items
+            .iter()
+            .map(|i| format!("- {}", detail_value(i).trim_end()))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => serde_yaml::to_string(other)
+            .unwrap_or_default()
+            .trim_end()
+            .to_string(),
+    }
+}
+
+fn status_detail(header: &str, p: &serde_yaml::Value) -> String {
+    let mut out = format!("{header}\n");
+    let mut section = |name: &str, body: Option<String>| {
+        out.push_str(&format!("{name}:"));
+        match body {
+            Some(b) if !b.trim().is_empty() => {
+                out.push('\n');
+                for l in detail_cap(&b, DETAIL_FIELD_CAP).lines() {
+                    out.push_str(&format!("  {l}\n"));
+                }
+            }
+            _ => out.push_str(" (none)\n"),
+        }
+    };
+    for field in [
+        "title",
+        "owned_files",
+        "unscoreable",
+        "verifiable_closure",
+        "exit_criteria",
+    ] {
+        section(field, p.get(field).map(detail_value));
+    }
+    // The EFFECTIVE next_action: newest event or set-field, never the
+    // creation-time field (864-r9wt), through the one shared reader.
+    section(
+        "next_action",
+        tillandsias_plan::answer::effective_next_action(p).map(|(t, _)| t.to_string()),
+    );
+    let mut evs: Vec<&serde_yaml::Value> = p
+        .get("events")
+        .and_then(serde_yaml::Value::as_sequence)
+        .map(|s| s.iter().collect())
+        .unwrap_or_default();
+    let ts_of = |e: &serde_yaml::Value| {
+        e.get("ts")
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    evs.sort_by_key(|e| std::cmp::Reverse(ts_of(e)));
+    let total = evs.len();
+    let s = |e: &serde_yaml::Value, k: &str| {
+        e.get(k)
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("?")
+            .to_string()
+    };
+    let mut ev_out = String::new();
+    for e in evs.iter().take(DETAIL_EVENTS) {
+        let summary = detail_cap(&s(e, "summary").replace('\n', " "), DETAIL_EVENT_CAP);
+        ev_out.push_str(&format!(
+            "{} {} {}: {}\n",
+            s(e, "ts"),
+            s(e, "type"),
+            s(e, "host"),
+            summary
+        ));
+    }
+    if total > DETAIL_EVENTS {
+        ev_out.push_str(&format!(
+            "({} older event(s) not shown)\n",
+            total - DETAIL_EVENTS
+        ));
+    }
+    out.push_str(&format!(
+        "events (newest {} of {total}):",
+        DETAIL_EVENTS.min(total)
+    ));
+    if ev_out.is_empty() {
+        out.push_str(" (none)\n");
+    } else {
+        out.push('\n');
+        for l in ev_out.lines() {
+            out.push_str(&format!("  {l}\n"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod status_detail_tests {
+    use super::*;
+
+    fn row(yaml: &str) -> serde_yaml::Value {
+        serde_yaml::from_str(yaml).expect("test yaml parses")
+    }
+
+    #[test]
+    fn prints_every_claim_field_and_names_absent_ones() {
+        let p = row(
+            "title: T\nowned_files: [a.rs, b.lua]\nunscoreable: |\n  why it cannot be scored\nexit_criteria:\n  - one\n",
+        );
+        let d = status_detail("1-abcd\tready\tslug", &p);
+        assert!(d.starts_with("1-abcd\tready\tslug\n"), "{d}");
+        assert!(d.contains("title:\n  T\n"), "{d}");
+        assert!(d.contains("owned_files:\n  - a.rs\n  - b.lua\n"), "{d}");
+        assert!(
+            d.contains("unscoreable:\n  why it cannot be scored\n"),
+            "{d}"
+        );
+        assert!(d.contains("exit_criteria:\n  - one\n"), "{d}");
+        assert!(d.contains("verifiable_closure: (none)\n"), "{d}");
+        assert!(d.contains("events (newest 0 of 0): (none)\n"), "{d}");
+    }
+
+    #[test]
+    fn events_are_newest_first_and_capped_in_count() {
+        let mut y = String::from("title: T\nevents:\n");
+        for i in 0..7 {
+            y.push_str(&format!(
+                "  - {{type: note, ts: \"2026-11-2{i}T00:00:00Z\", host: h, summary: \"n{i}\"}}\n"
+            ));
+        }
+        let d = status_detail("h", &row(&y));
+        let first = d.find("n6").expect("newest shown");
+        let second = d.find("n5").expect("second newest shown");
+        assert!(first < second, "newest first: {d}");
+        assert!(
+            !d.contains(": n1\n") && !d.contains(": n0\n"),
+            "older beyond the cap are not shown: {d}"
+        );
+        assert!(
+            d.contains("events (newest 5 of 7):") && d.contains("(2 older event(s) not shown)"),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn a_long_field_is_truncated_and_says_so() {
+        let long = "x".repeat(DETAIL_FIELD_CAP + 50);
+        let d = status_detail("h", &row(&format!("title: {long}\n")));
+        assert!(d.contains("…[truncated at 1200 chars"), "{d}");
+        assert!(!d.contains(&long), "the whole value is not printed");
+    }
+}
+
 fn line(ledger: &Ledger, p: &serde_yaml::Value) -> String {
     let id = ledger.id_of(p);
     let order = p
@@ -8944,6 +9112,19 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                         std::process::exit(1);
                     }
                 }
+                return;
+            }
+            // ORDER 1386-xht9. `--detail` prints what a CLAIMER must read first:
+            // the bare status line said only order/status/slug, so every claim
+            // fell back to reading the fragment file for its most important read.
+            // Folded values, each capped, the effective next_action (the same
+            // reader as `next-action`), and the newest events by ts.
+            if args.get(2).map(String::as_str) == Some("--detail") {
+                let Some(p) = ledger.resolve(reference) else {
+                    eprintln!("error: {}", unresolved_reason(&ledger, reference));
+                    std::process::exit(1);
+                };
+                print!("{}", status_detail(&line(&ledger, p), p));
                 return;
             }
             match ledger.resolve(reference) {
