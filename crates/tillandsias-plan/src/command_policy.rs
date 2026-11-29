@@ -675,7 +675,6 @@ fn reset_class(req: &Request) -> Option<&'static str> {
 
 /// The operator's STANDING consents to a floor class: each one names exactly
 /// one script, one argv and one environment, and nothing else matches it.
-/// (script, class, argv after argv[0] (program basename `tillandsias`), env pair)
 ///
 /// ORDER 2469-qigv (operator, 2026-11-29: "You can have a standing consent for
 /// that one test"). test-reset-flags-are-accepted runs `tillandsias
@@ -683,12 +682,20 @@ fn reset_class(req: &Request) -> Option<&'static str> {
 /// refuses and destroys nothing, to prove the flag passes the allow-list. Scope
 /// is that fixture only: no general soft-reset exemption, and any other argv,
 /// env or script still asks.
-const STANDING_CONSENTS: [(&str, &str, &[&str], (&str, &str)); 1] = [(
-    "scripts/lua/test-reset-flags-are-accepted.lua",
-    "soft-reset",
-    &["--reset-guest"],
-    ("TILLANDSIAS_DESTRUCTIVE_RESET_OK", "0"),
-)];
+struct StandingConsent {
+    script: &'static str,
+    class: &'static str,
+    /// argv after argv[0], whose basename must be `tillandsias`
+    args: &'static [&'static str],
+    env: (&'static str, &'static str),
+}
+
+const STANDING_CONSENTS: [StandingConsent; 1] = [StandingConsent {
+    script: "scripts/lua/test-reset-flags-are-accepted.lua",
+    class: "soft-reset",
+    args: &["--reset-guest"],
+    env: ("TILLANDSIAS_DESTRUCTIVE_RESET_OK", "0"),
+}];
 
 fn standing_consent(req: &Request, class: &str) -> Option<Decision> {
     let script = req.script.as_deref()?;
@@ -697,14 +704,17 @@ fn standing_consent(req: &Request, class: &str) -> Option<Decision> {
     }
     STANDING_CONSENTS
         .iter()
-        .find(|(s, c, args, (k, v))| {
-            *s == script
-                && *c == class
+        .find(|sc| {
+            sc.script == script
+                && sc.class == class
                 && req.argv[1..]
                     .iter()
                     .map(String::as_str)
-                    .eq(args.iter().copied())
-                && req.env.iter().any(|(ek, ev)| ek == k && ev == v)
+                    .eq(sc.args.iter().copied())
+                && req
+                    .env
+                    .iter()
+                    .any(|(ek, ev)| ek == sc.env.0 && ev == sc.env.1)
         })
         .map(|_| {
             Decision::allow(
