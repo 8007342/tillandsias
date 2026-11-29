@@ -14,7 +14,7 @@ packets:
       - crates/tillandsias-windows-tray/src/lemonade_models.rs
       - crates/tillandsias-windows-tray/src/lemonade_models_tests.rs
     related: [2457-lcat, 2458-whel]
-    blocks: [2478-lcal]
+    blocks: [lemonade-catalog-tray-caller]
     title: |
       Lemonade pulls: only permissive-register licences take a tray click; a stored grant cannot be forged
     context: |
@@ -43,7 +43,7 @@ packets:
       - crates/tillandsias-windows-tray/src/main.rs
       - crates/tillandsias-windows-tray/src/lemonade_models.rs
     related: [2457-lcat, 2466-lflg]
-    blocked_by: [2477-lgrt]
+    depends_on: [lemonade-pull-grant-unforgeable]
     title: |
       The tray calls the 2457 Lemonade catalog: first-use model recommend and pull, behind TILLANDSIAS_LEMONADE_RELAY
     context: |
