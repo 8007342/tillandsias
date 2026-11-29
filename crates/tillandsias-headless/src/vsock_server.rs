@@ -899,6 +899,31 @@ pub async fn run_preview_relay_listener(port: u32, shutdown: Arc<AtomicBool>) ->
     Ok(())
 }
 
+/// ORDER 2456-lrly: the Lemonade relay listener. Same accept loop and same
+/// handshake as the preview relay; the "upstream" is the next forge connection
+/// on a live lane, prefixed with that lane's preamble
+/// (`lemonade_lane::next_forge_connection`). The tray dials in and does all
+/// HTTP parsing and policy on its side.
+///
+/// @trace order:2456-lrly, spec:vsock-transport
+#[cfg(unix)]
+pub async fn run_lemonade_relay_listener(port: u32, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    let transport = Transport::Vsock {
+        cid: vmaddr_cid_any(),
+        port,
+    };
+    let mut listener = bind(&transport).await?;
+    eprintln!("[tillandsias] lemonade relay bound port={port}");
+    serve_preview_relay(
+        &mut listener,
+        shutdown,
+        secure_control_wire_mode(),
+        crate::lemonade_lane::next_forge_connection,
+    )
+    .await;
+    Ok(())
+}
+
 /// The relay's accept loop. The wire mode and the upstream dialer are
 /// parameters (the mode as in [`handle_connection_with_mode`]), so a test can
 /// serve it on a Unix socket against a local upstream.
@@ -1725,6 +1750,29 @@ async fn serve_ready_stream(
                     body: ControlMessage::CloudflareLoginStatusReply {
                         seq_in_reply_to: seq,
                         logged_in,
+                    },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::LemonadeLanesRequest { seq } => {
+                // This request IS the tray's announcement: only a tray whose
+                // host opted in sends it, and only then does the relay bind.
+                #[cfg(unix)]
+                crate::lemonade_lane::start_relay_listener_once();
+                // ORDER 2456-lrly: the live Lemonade lanes and their current
+                // credentials, so the tray can check each relayed preamble.
+                // Only ever answered on this authenticated control wire.
+                let reply = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::LemonadeLanesReply {
+                        seq,
+                        boot_id: std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default(),
+                        lanes: crate::lemonade_lane::snapshot(),
                     },
                 };
                 if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {

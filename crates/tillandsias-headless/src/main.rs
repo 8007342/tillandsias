@@ -23842,6 +23842,9 @@ mod pty_handler;
 pub mod pty_input_probe;
 #[cfg(feature = "listen-vsock")]
 mod vsock_server;
+// ORDER 2456-lrly: guest half of the forge -> host Lemonade relay. The pure
+// lane rules are testable everywhere; the IO half is listen-vsock + unix.
+mod lemonade_lane;
 
 /// Classify `vsock_loopback` availability from the two places the kernel
 /// reports a module (order 620-duta). Pure so the states can be tested
@@ -24325,6 +24328,15 @@ fn maybe_spawn_vsock_listener(
                                 Some(n) => n,
                                 _ => continue,
                             };
+                            // ORDER 2456-lrly: forge start/stop drives its Lemonade lane
+                            // (a no-op until a tray has dialed the relay).
+                            #[cfg(unix)]
+                            {
+                                let (a, n) = (action.to_string(), name.to_string());
+                                tokio::spawn(async move {
+                                    crate::lemonade_lane::on_container_event(&a, &n).await;
+                                });
+                            }
                             let display = match action {
                                 "create" | "start" | "init" => {
                                     if name.contains("forge") {
@@ -24387,6 +24399,13 @@ fn maybe_spawn_vsock_listener(
                 eprintln!("[tillandsias] preview relay on port {relay_port} failed: {err}");
             }
         });
+
+        // ORDER 2456-lrly: the Lemonade relay is DARK here. Nothing binds at
+        // service start; the listener starts only when a tray announces it
+        // (`LemonadeLanesRequest`, sent only by a tray whose host opted in).
+        // This only hands the relay the shutdown flag it will need then.
+        #[cfg(unix)]
+        crate::lemonade_lane::set_shutdown(shutdown.clone());
 
         match vsock_server::run_vsock_listener(port, shutdown, state).await {
             Ok(()) => {}
