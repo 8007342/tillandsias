@@ -59,6 +59,10 @@ mod wslconfig_ensure;
 // The policy core is portable and tested everywhere; only the hvsocket
 // listener inside is Windows-only.
 mod lemonade_relay;
+// ORDER 2457-lcat: the model catalog per role and the first-use pull behind
+// consent, dark behind the same host-only TILLANDSIAS_LEMONADE_RELAY flag.
+#[allow(dead_code)]
+mod lemonade_models;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
