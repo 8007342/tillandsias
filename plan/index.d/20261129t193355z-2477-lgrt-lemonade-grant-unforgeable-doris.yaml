@@ -14,7 +14,7 @@ packets:
       - crates/tillandsias-windows-tray/src/lemonade_models.rs
       - crates/tillandsias-windows-tray/src/lemonade_models_tests.rs
     related: [2457-lcat, 2458-whel]
-    blocks: [2457-lcat-caller]
+    blocks: [2478-lcal]
     title: |
       Lemonade pulls: only permissive-register licences take a tray click; a stored grant cannot be forged
     context: |
@@ -30,3 +30,27 @@ packets:
       no agent-reachable path calls redeem. Red first on the current #1769 code.
     unscoreable: "closure is cargo unit tests in tillandsias-windows-tray, not a litmus"
     next_action: Implement before the 2457 tray caller lands.
+  - packet_id: lemonade-catalog-tray-caller
+    order: 2478-lcal
+    status: blocked
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [tray, lemonade]
+    estimated_hours: 3
+    owned_files:
+      - crates/tillandsias-windows-tray/src/main.rs
+      - crates/tillandsias-windows-tray/src/lemonade_models.rs
+    related: [2457-lcat, 2466-lflg]
+    blocked_by: [2477-lgrt]
+    title: |
+      The tray calls the 2457 Lemonade catalog: first-use model recommend and pull, behind TILLANDSIAS_LEMONADE_RELAY
+    context: |
+      #1769 landed lemonade_models dark with no caller (dead_code). This row wires ensure_role into the tray behind the
+      host-only flag, only after 2477-lgrt makes grants unforgeable and enforces the permissive-register licence rule.
+    verifiable_closure: |
+      With the flag off, a unit test proves no offer is minted and no pull is sent; with it on, a missing register model
+      asks once and a gated one is refused by name.
+    unscoreable: "closure is cargo unit tests in tillandsias-windows-tray, not a litmus"
+    next_action: Wait for 2477-lgrt, then wire the caller.
