@@ -452,6 +452,7 @@ mod runtime {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(forge.to_string(), task);
+        // launch-images-ok: a lane arms only for a forge already running, and the forge image is built FROM this forge-base, so it is present
         let image = crate::versioned_image_tag("forge-base", crate::VERSION.trim());
         let args = build_forwarder_args(&image, forge, &dir);
         match tillandsias_podman::PodmanClient::new()
