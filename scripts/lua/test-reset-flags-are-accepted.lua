@@ -23,6 +23,8 @@
 --   3 EVERY    every `let reset_<x> = user_args.iter().any(|a| a == "--reset-<x>")` flag has
 --              an allow-list entry
 --   4 CONTROL  an unknown flag is still refused "Unsupported option"
+--   5 SCOPE    the door still refuses OK=1, any other argv, --reset-state, and the same argv
+--              from any other script (status=policy_consent_required, never run)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-reset-flags-are-accepted.lua
 -- Verdict: ok:reset-flags-accepted:<n> arms | skip:... | violation:...
@@ -78,4 +80,32 @@ T:arm("3 every parsed --reset-* flag has an allow-list entry",
 
 local st2, _, out2, why2 = run("--definitely-not-a-flag-1286")
 T:arm("4 CONTROL an unknown flag is still refused", st2 == "exited" and text.contains(out2, "Unsupported option"), why2)
+
+-- 5 SCOPE (2469-qigv). The standing consent covers THIS script, THIS argv and OK=0, nothing
+-- else; each neighbour must come back from the door unrun (status=policy_consent_required).
+-- The door refuses before spawning, so none of these executes the binary.
+local function door(argv, ok)
+    local r = proc.run{ argv = argv, cwd = ROOT, timeout_ms = 30000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_DESTRUCTIVE_RESET_OK = ok } }
+    return tostring(r.status) .. "/" .. tostring(r.decision)
+end
+local ASK = "policy_consent_required/consent:policy:soft-reset"
+local a1 = door({ BIN, "--reset-guest" }, "1")
+T:arm("5a SCOPE OK=1 (a real reset) is still refused by the door", a1 == ASK, a1)
+local a2 = door({ BIN, "--reset-guest", "--debug" }, "0")
+T:arm("5b SCOPE any other argv is still refused by the door", a2 == ASK, a2)
+local a3 = door({ BIN, "--reset-state" }, "0")
+T:arm("5c SCOPE --reset-state (which provisions under OK=0) is still refused", a3 == ASK, a3)
+
+-- Another script: the same probe from a script at a different path, run by this runner.
+local RUNNER = fixture.plan_binary()
+if RUNNER == "" then T:refuse("no-plan-binary", "fixture.plan_binary() resolved nothing; arm 5d needs a runner") end
+local d = T:scratch()
+fs.write(d.rel .. "/other.lua", 'local r = proc.run{ argv = { ' .. string.format("%q", BIN)
+    .. ', "--reset-guest" }, env = { TILLANDSIAS_DESTRUCTIVE_RESET_OK = "0" } }\n'
+    .. 'print("other:" .. tostring(r.status) .. "/" .. tostring(r.decision))\n')
+local o = proc.run{ argv = { RUNNER, "script", "run", d.abs .. "/other.lua" }, cwd = ROOT, timeout_ms = 60000,
+    env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, env = { PATH = env.get("PATH"), HOME = env.get("HOME") } }
+local a4 = (o.stdout or ""):match("other:([^\n]*)") or ("no-answer rc=" .. tostring(o.code) .. " " .. (o.stderr or ""):sub(1, 200))
+T:arm("5d SCOPE the same argv from any other script is still refused by the door", a4 == ASK, a4)
 T:finish()
