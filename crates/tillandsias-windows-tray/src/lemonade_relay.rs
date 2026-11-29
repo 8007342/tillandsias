@@ -1198,9 +1198,13 @@ impl Relay {
 /// guest never arms a lane, mints a credential or starts a forwarder.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn relay_opted_in() -> bool {
-    std::env::var("TILLANDSIAS_LEMONADE_RELAY")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
-        .unwrap_or(false)
+    opted_in_from(std::env::var("TILLANDSIAS_LEMONADE_RELAY").ok().as_deref())
+}
+
+/// The flag's meaning, without the env read. Unset, empty or anything but an
+/// explicit yes is OFF: #1747 lands dark. Read on the HOST only.
+pub fn opted_in_from(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
 }
 
 // ─── The dialer (platform-neutral) ───────────────────────────────────────────
@@ -1208,8 +1212,35 @@ pub fn relay_opted_in() -> bool {
 /// Parked tray connections kept open per VM boot. Two per lane is the lane
 /// cap; four covers two busy lanes without a dial on the request path.
 pub const PARKED_DIALS: usize = 4;
-/// Pause after a failed dial before the next (the guest may be booting).
-const DIAL_RETRY: Duration = Duration::from_secs(2);
+/// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
+/// then 8 s; back to 1 s after a successful dial.
+#[derive(Debug)]
+pub struct DialBackoff {
+    next: Duration,
+}
+
+impl DialBackoff {
+    pub const FIRST: Duration = Duration::from_secs(1);
+    pub const MAX: Duration = Duration::from_secs(8);
+
+    /// The delay before the next attempt, then double it up to the cap.
+    pub fn next_delay(&mut self) -> Duration {
+        let d = self.next;
+        self.next = (self.next * 2).min(Self::MAX);
+        d
+    }
+
+    /// A dial succeeded.
+    pub fn reset(&mut self) {
+        self.next = Self::FIRST;
+    }
+}
+
+impl Default for DialBackoff {
+    fn default() -> Self {
+        Self { next: Self::FIRST }
+    }
+}
 
 /// Keeps [`PARKED_DIALS`] outbound connections parked on the guest's relay
 /// listener, for ONE guest boot at a time. [`Dialer::arm`] with a new boot id
@@ -1282,6 +1313,7 @@ async fn dial_worker<D, F, S>(
     F: Future<Output = io::Result<S>> + Send + 'static,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let mut backoff = DialBackoff::default();
     loop {
         if *generation.borrow() != mine {
             return;
@@ -1295,10 +1327,14 @@ async fn dial_worker<D, F, S>(
         };
         let work = async {
             match dial().await {
-                Ok(stream) => relay.serve_parked(stream).await,
+                Ok(stream) => {
+                    backoff.reset();
+                    relay.serve_parked(stream).await
+                }
                 Err(e) => {
-                    tracing::debug!(error = %e, "lemonade relay: dial failed; retrying");
-                    tokio::time::sleep(DIAL_RETRY).await;
+                    let wait = backoff.next_delay();
+                    tracing::debug!(error = %e, ?wait, "lemonade relay: dial failed; backing off");
+                    tokio::time::sleep(wait).await;
                 }
             }
         };

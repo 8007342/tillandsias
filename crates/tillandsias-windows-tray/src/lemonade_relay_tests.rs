@@ -737,3 +737,106 @@ async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
         "no upstream connection for the stale credential"
     );
 }
+
+// ─── Round 3: capped dial backoff ────────────────────────────────────────────
+
+#[test]
+fn dial_backoff_is_1_2_4_then_capped_at_8_and_resets() {
+    let mut b = DialBackoff::default();
+    let secs: Vec<u64> = (0..6).map(|_| b.next_delay().as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 8, 8]);
+    b.reset();
+    assert_eq!(b.next_delay().as_secs(), 1);
+}
+
+/// The worker itself waits 1, 2, 4, 8 s between failed dials, and 1 s again
+/// after a successful one (tokio's paused clock, so no real waiting).
+#[tokio::test(start_paused = true)]
+async fn the_dial_worker_backs_off_and_resets_after_a_successful_dial() {
+    let f = fixture().await;
+    let attempts = Arc::new(std::sync::Mutex::new(Vec::<tokio::time::Instant>::new()));
+    let a = attempts.clone();
+    let dial = move || {
+        let a = a.clone();
+        Box::pin(async move {
+            let n = {
+                let mut v = a.lock().unwrap();
+                v.push(tokio::time::Instant::now());
+                v.len()
+            };
+            if n == 5 {
+                // One success: the guest end closes at once, so the parked
+                // connection ends and the worker dials again.
+                let (tray_end, _guest_end) = tokio::io::duplex(64);
+                Ok(tray_end)
+            } else {
+                Err(std::io::Error::other("guest not up"))
+            }
+        }) as DialFuture
+    };
+    let dialer = Dialer::default();
+    let workers = dialer.arm("boot-a", f.relay.clone(), 1, dial).unwrap();
+    while attempts.lock().unwrap().len() < 7 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    for w in workers {
+        w.abort();
+    }
+    let t = attempts.lock().unwrap().clone();
+    let gaps: Vec<u64> = t.windows(2).map(|w| (w[1] - w[0]).as_secs()).collect();
+    // attempts 1-4 fail (waits 1,2,4,8), 5 succeeds (no wait, reset), 6 fails (wait 1)
+    assert_eq!(gaps, vec![1, 2, 4, 8, 0, 1], "{gaps:?}");
+}
+
+// ─── #1747 lands dark ────────────────────────────────────────────────────────
+
+/// With TILLANDSIAS_LEMONADE_RELAY unset the tray never announces and never
+/// dials: the opt-in gate is the first statement of the only announce path,
+/// and that path is the only place the dialer is armed. Without an
+/// announcement the guest binds nothing (headless'
+/// `the_guest_is_dark_until_the_tray_announces`).
+#[test]
+fn the_tray_is_dark_when_the_flag_is_unset() {
+    for off in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("off"),
+        Some("false"),
+        Some("yes please"),
+    ] {
+        assert!(!opted_in_from(off), "{off:?} must leave the relay dark");
+    }
+    for on in [Some("1"), Some("on"), Some("TRUE"), Some(" true ")] {
+        assert!(opted_in_from(on), "{on:?} opts in");
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let code = |f: &str| -> String {
+        std::fs::read_to_string(src.join(f))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let icon = code("notify_icon.rs");
+    let at = icon
+        .find("async fn announce_lemonade_relay()")
+        .expect("announce path");
+    let body = &icon[at..at + 400];
+    let gate = body.find("relay_opted_in()").expect("the opt-in gate");
+    let announce = body
+        .find("lemonade_relay::hv::announce()")
+        .expect("the announce call");
+    assert!(gate < announce, "the gate precedes the announcement");
+    assert_eq!(icon.matches("lemonade_relay::hv::announce()").count(), 1);
+    let relay = code("lemonade_relay.rs");
+    let arm_calls = relay.matches(".arm(").count();
+    let in_announce = relay[relay.find("pub async fn announce()").unwrap()..]
+        .matches(".arm(")
+        .count();
+    assert_eq!(
+        arm_calls, in_announce,
+        "the dialer is armed only from hv::announce"
+    );
+}

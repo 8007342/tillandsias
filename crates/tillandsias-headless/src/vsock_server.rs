@@ -1757,6 +1757,10 @@ async fn serve_ready_stream(
                 }
             }
             ControlMessage::LemonadeLanesRequest { seq } => {
+                // This request IS the tray's announcement: only a tray whose
+                // host opted in sends it, and only then does the relay bind.
+                #[cfg(unix)]
+                crate::lemonade_lane::start_relay_listener_once();
                 // ORDER 2456-lrly: the live Lemonade lanes and their current
                 // credentials, so the tray can check each relayed preamble.
                 // Only ever answered on this authenticated control wire.

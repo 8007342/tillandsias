@@ -26,7 +26,7 @@
 //!
 //! DORMANT until a tray has dialed: [`armed`] turns true on the first tray
 //! connection that passes the handshake, which only a tray started with
-//! `TILLANDSIAS_LEMONADE_RELAY=1` makes. Linux and macOS never dial, so they
+//! the host opt-in flag makes (the guest never reads that flag). Linux and macOS never dial, so they
 //! never mint, bind or start anything.
 //!
 //! @trace order:2456-lrly, spec:vsock-transport
@@ -60,6 +60,14 @@ pub(crate) fn armed() -> bool {
 /// Mark armed; true when this call made the transition.
 pub(crate) fn arm() -> bool {
     !ARMED.swap(true, Ordering::SeqCst)
+}
+
+static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+
+/// True once a tray has announced the relay (sent `LemonadeLanesRequest`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn relay_announced() -> bool {
+    ANNOUNCED.load(Ordering::SeqCst)
 }
 
 fn table() -> &'static Mutex<HashMap<String, [u8; 32]>> {
@@ -125,11 +133,25 @@ pub(crate) fn preamble(lane: &str, token: &[u8; 32]) -> String {
 
 /// Whether a container name is a forge that gets a lane. Forwarders (whose
 /// names also contain "-forge") are excluded, or each would get a lane.
-pub(crate) fn is_forge_container(name: &str) -> bool {
+/// The longest lane name the tray accepts in a preamble. A longer forge name is
+/// REFUSED by name, never truncated (a truncated name could collide).
+pub(crate) const MAX_LANE_NAME: usize = 64;
+
+fn forge_shaped(name: &str) -> bool {
     name.starts_with("tillandsias-")
         && name.contains("-forge")
         && !name.starts_with(FORWARDER_PREFIX)
-        && name.len() <= 64
+}
+
+/// The named refusal for a forge whose name cannot be a lane.
+pub(crate) fn lane_name_refusal(name: &str) -> Option<String> {
+    (forge_shaped(name) && name.len() > MAX_LANE_NAME)
+        .then(|| format!("refused:lemonade-relay:lane-name-too-long:{name}"))
+}
+
+pub(crate) fn is_forge_container(name: &str) -> bool {
+    forge_shaped(name)
+        && name.len() <= MAX_LANE_NAME
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
@@ -194,9 +216,17 @@ pub(crate) enum LaneEvent {
     Arm,
     Disarm,
     Ignore,
+    /// A forge that cannot get a lane; the refusal is logged, no forwarder.
+    Refuse(String),
 }
 
 pub(crate) fn classify_event(action: &str, name: &str, armed: bool) -> LaneEvent {
+    if action == "start"
+        && armed
+        && let Some(refusal) = lane_name_refusal(name)
+    {
+        return LaneEvent::Refuse(refusal);
+    }
     if !is_forge_container(name) {
         return LaneEvent::Ignore;
     }
@@ -205,6 +235,60 @@ pub(crate) fn classify_event(action: &str, name: &str, armed: bool) -> LaneEvent
         "died" | "die" | "stop" | "remove" | "cleanup" => LaneEvent::Disarm,
         _ => LaneEvent::Ignore,
     }
+}
+
+/// How long a forge request may wait for a parked tray connection before it
+/// is answered with a named 503 (order 2456-lrly): never an unbounded wait.
+pub(crate) const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The body a queue-timed-out forge request receives.
+pub(crate) const QUEUE_TIMEOUT_REFUSAL: &str = "refused:lemonade-relay:queue-timeout";
+
+/// A queued forge connection, claimed EXACTLY once: by the pairing (a tray
+/// connection took it) or by its queue timer (it waited too long).
+pub(crate) struct Claim<S>(std::sync::Arc<tokio::sync::Mutex<Option<S>>>);
+
+impl<S> Clone for Claim<S> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<S> Claim<S> {
+    pub(crate) fn new(stream: S) -> Self {
+        Self(std::sync::Arc::new(tokio::sync::Mutex::new(Some(stream))))
+    }
+
+    pub(crate) async fn take(&self) -> Option<S> {
+        self.0.lock().await.take()
+    }
+}
+
+/// Answer `claim` with the named 503 if nobody has taken it after `after`.
+pub(crate) fn arm_queue_timeout<S>(
+    claim: Claim<S>,
+    after: std::time::Duration,
+    lane: String,
+) -> tokio::task::JoinHandle<()>
+where
+    S: AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        let Some(mut stream) = claim.take().await else {
+            return;
+        };
+        use tokio::io::AsyncWriteExt;
+        eprintln!("[tillandsias] lemonade lane {lane}: {QUEUE_TIMEOUT_REFUSAL} after {after:?}");
+        let body = format!("{QUEUE_TIMEOUT_REFUSAL}\n");
+        let resp = format!(
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+        let _ = stream.shutdown().await;
+    })
 }
 
 #[cfg(all(feature = "listen-vsock", unix))]
@@ -219,7 +303,7 @@ mod runtime {
 
     pub(crate) struct Pending {
         lane: String,
-        stream: tokio::net::UnixStream,
+        claim: Claim<tokio::net::UnixStream>,
     }
 
     fn queue() -> &'static (
@@ -234,6 +318,34 @@ mod runtime {
             let (tx, rx) = mpsc::channel(64);
             (tx, tokio::sync::Mutex::new(rx))
         })
+    }
+
+    static SHUTDOWN: std::sync::OnceLock<std::sync::Arc<AtomicBool>> = std::sync::OnceLock::new();
+
+    /// The service's shutdown flag, handed over at startup (no bind there).
+    pub(crate) fn set_shutdown(flag: std::sync::Arc<AtomicBool>) {
+        let _ = SHUTDOWN.set(flag);
+    }
+
+    /// The tray announced the relay: bind the listener, ONCE. This is the only
+    /// place the guest starts it, so a guest whose tray never announces (no
+    /// host opt-in) binds nothing, is never dialed and never arms a lane.
+    pub(crate) fn start_relay_listener_once() {
+        if ANNOUNCED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shutdown = SHUTDOWN
+            .get()
+            .cloned()
+            .unwrap_or_else(|| std::sync::Arc::new(AtomicBool::new(false)));
+        tokio::spawn(async move {
+            let port = tillandsias_control_wire::transport::LEMONADE_RELAY_VSOCK_PORT;
+            eprintln!("[tillandsias] lemonade relay announced by the tray; binding port {port}");
+            if let Err(err) = crate::vsock_server::run_lemonade_relay_listener(port, shutdown).await
+            {
+                eprintln!("[tillandsias] lemonade relay on port {port} failed: {err}");
+            }
+        });
     }
 
     fn accept_tasks() -> &'static Mutex<HashMap<String, tokio::task::JoinHandle<()>>> {
@@ -253,8 +365,12 @@ mod runtime {
         }
         loop {
             let next = queue().1.lock().await.recv().await;
-            let Some(Pending { lane, stream }) = next else {
+            let Some(Pending { lane, claim }) = next else {
                 return Err(io::Error::other("lemonade relay queue closed"));
+            };
+            // Timed out in the queue (already answered 503): skip it.
+            let Some(stream) = claim.take().await else {
+                continue;
             };
             // Rotated or revoked since the forge connected: drop, do not relay.
             let Some(token) = current_token(&lane) else {
@@ -271,8 +387,11 @@ mod runtime {
             return;
         };
         for name in String::from_utf8_lossy(&out.stdout).lines() {
-            if is_forge_container(name.trim()) {
-                arm_lane(name.trim()).await;
+            let name = name.trim();
+            if let Some(why) = lane_name_refusal(name) {
+                eprintln!("[tillandsias] lemonade lane NOT armed for forge {name}: {why}");
+            } else if is_forge_container(name) {
+                arm_lane(name).await;
             }
         }
     }
@@ -283,6 +402,9 @@ mod runtime {
             LaneEvent::Arm => arm_lane(name).await,
             LaneEvent::Disarm => disarm_lane(name).await,
             LaneEvent::Ignore => {}
+            LaneEvent::Refuse(why) => {
+                eprintln!("[tillandsias] lemonade lane NOT armed for forge {name}: {why}")
+            }
         }
     }
 
@@ -315,11 +437,13 @@ mod runtime {
         let lane = forge.to_string();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
+                let claim = Claim::new(stream);
+                arm_queue_timeout(claim.clone(), QUEUE_TIMEOUT, lane.clone());
                 let _ = queue()
                     .0
                     .send(Pending {
                         lane: lane.clone(),
-                        stream,
+                        claim,
                     })
                     .await;
             }
@@ -462,5 +586,144 @@ mod tests {
                 "07".repeat(32)
             )
         );
+    }
+
+    /// 2456-lrly round 3: a forge name too long to be a lane is refused BY
+    /// NAME on start (never truncated, never silently ignored), and the
+    /// refusal carries the forge.
+    #[test]
+    fn a_lane_name_over_64_chars_is_refused_by_name_not_truncated() {
+        let long = format!("tillandsias-{}-forge", "p".repeat(60));
+        assert!(long.len() > MAX_LANE_NAME);
+        match classify_event("start", &long, true) {
+            LaneEvent::Refuse(why) => {
+                assert_eq!(
+                    why,
+                    format!("refused:lemonade-relay:lane-name-too-long:{long}")
+                )
+            }
+            other => panic!("a long forge name must be refused by name; got {other:?}"),
+        }
+        assert!(
+            !is_forge_container(&long),
+            "never armed under a truncated name"
+        );
+        let exact = format!("tillandsias-{}-forge", "p".repeat(64 - 18));
+        assert_eq!(exact.len(), 64);
+        assert_eq!(classify_event("start", &exact, true), LaneEvent::Arm);
+    }
+
+    /// 2456-lrly round 3: a forge request nobody pairs within the queue
+    /// timeout gets a named 503, never an unbounded wait.
+    #[tokio::test]
+    async fn a_queued_request_times_out_with_a_named_503() {
+        assert_eq!(QUEUE_TIMEOUT, std::time::Duration::from_secs(60));
+        let (mut forge, relay_side) = tokio::io::duplex(4096);
+        let claim = Claim::new(relay_side);
+        let timer = arm_queue_timeout(
+            claim.clone(),
+            std::time::Duration::from_millis(50),
+            "tillandsias-p-forge".into(),
+        );
+        let mut got = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            forge.read_to_end(&mut got),
+        )
+        .await
+        .expect("the forge is answered, not left waiting")
+        .unwrap();
+        let text = String::from_utf8(got).unwrap();
+        assert!(text.starts_with("HTTP/1.1 503 "), "{text}");
+        assert!(
+            text.ends_with("refused:lemonade-relay:queue-timeout\n"),
+            "{text}"
+        );
+        timer.await.unwrap();
+        assert!(
+            claim.take().await.is_none(),
+            "a timed-out request is never paired"
+        );
+    }
+
+    /// The pairing claims first: the timer then writes nothing.
+    #[tokio::test]
+    async fn a_paired_request_is_not_answered_by_the_queue_timer() {
+        let (mut forge, relay_side) = tokio::io::duplex(4096);
+        let claim = Claim::new(relay_side);
+        let timer = arm_queue_timeout(
+            claim.clone(),
+            std::time::Duration::from_millis(50),
+            "tillandsias-p-forge".into(),
+        );
+        let paired = claim.take().await.expect("pairing takes it first");
+        timer.await.unwrap();
+        drop(paired);
+        let mut got = Vec::new();
+        forge.read_to_end(&mut got).await.unwrap();
+        assert!(got.is_empty(), "{}", String::from_utf8_lossy(&got));
+    }
+
+    /// 2456-lrly: #1747 lands DARK. Until a tray announces (it sends
+    /// `LemonadeLanesRequest` only when ITS host has the opt-in flag), the
+    /// guest binds no relay listener, so nothing can dial it, nothing arms,
+    /// and no `tillandsias-lemonade-fwd-*` container starts. The guest never
+    /// reads the flag itself: it acts on the tray's announcement only.
+    #[test]
+    fn the_guest_is_dark_until_the_tray_announces() {
+        assert!(!relay_announced(), "no announcement: the relay is dark");
+        assert!(!armed(), "no listener, so no tray dial, so not armed");
+        assert_eq!(
+            classify_event("start", "tillandsias-p-forge", armed()),
+            LaneEvent::Ignore,
+            "not armed: a forge start starts no forwarder"
+        );
+
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let read = |f: &str| std::fs::read_to_string(src.join(f)).unwrap();
+        let code_lines = |text: String| -> Vec<String> {
+            text.lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .map(str::to_string)
+                .collect()
+        };
+        // The listener is started ONLY from the announcement path, never at
+        // service start.
+        let needle = ["run_lemonade_", "relay_listener("].concat();
+        assert!(
+            !code_lines(read("main.rs"))
+                .iter()
+                .any(|l| l.contains(&needle)),
+            "main.rs must not bind the lemonade relay listener at startup"
+        );
+        let lane = code_lines(read("lemonade_lane.rs")).join("\n");
+        assert_eq!(lane.matches(&needle).count(), 1, "one call site");
+        let at = lane.find(&needle).unwrap();
+        let fn_start = lane[..at].rfind("fn ").unwrap();
+        assert!(
+            lane[fn_start..at].starts_with("fn start_relay_listener_once("),
+            "the only bind is inside start_relay_listener_once"
+        );
+        let vsock = code_lines(read("vsock_server.rs")).join("\n");
+        let req = vsock
+            .find("ControlMessage::LemonadeLanesRequest { seq } =>")
+            .expect("handler");
+        assert!(
+            vsock[req..req + 400].contains("start_relay_listener_once()"),
+            "the tray's announcement is what starts the listener"
+        );
+        // The opt-in flag is the HOST's; no guest source reads it.
+        let flag = ["TILLANDSIAS_", "LEMONADE_RELAY"].concat();
+        for entry in std::fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    !code_lines(text).iter().any(|l| l.contains(&flag)),
+                    "{} reads the host opt-in flag; the guest must act only on the tray's announcement",
+                    path.display()
+                );
+            }
+        }
     }
 }

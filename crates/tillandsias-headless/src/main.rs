@@ -24358,20 +24358,12 @@ fn maybe_spawn_vsock_listener(
             }
         });
 
-        // ORDER 2456-lrly: the Lemonade relay. The tray dials out to this, as it
-        // does the control channel; each connection parks until a forge lane
-        // has a request for it.
+        // ORDER 2456-lrly: the Lemonade relay is DARK here. Nothing binds at
+        // service start; the listener starts only when a tray announces it
+        // (`LemonadeLanesRequest`, sent only by a tray whose host opted in).
+        // This only hands the relay the shutdown flag it will need then.
         #[cfg(unix)]
-        let lemonade_shutdown = shutdown.clone();
-        #[cfg(unix)]
-        let _lemonade_relay = tokio::spawn(async move {
-            let port = tillandsias_control_wire::transport::LEMONADE_RELAY_VSOCK_PORT;
-            if let Err(err) =
-                vsock_server::run_lemonade_relay_listener(port, lemonade_shutdown).await
-            {
-                eprintln!("[tillandsias] lemonade relay on port {port} failed: {err}");
-            }
-        });
+        crate::lemonade_lane::set_shutdown(shutdown.clone());
 
         match vsock_server::run_vsock_listener(port, shutdown, state).await {
             Ok(()) => {}
