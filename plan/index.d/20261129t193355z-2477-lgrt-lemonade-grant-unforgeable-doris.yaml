@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the coordinator-approved licence rule for 2457-lcat pulls (2026-11-29).
+packets:
+  - packet_id: lemonade-pull-grant-unforgeable
+    order: 2477-lgrt
+    status: ready
+    kind: security
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [tray, lemonade, licence, consent]
+    estimated_hours: 3
+    owned_files:
+      - crates/tillandsias-windows-tray/src/lemonade_models.rs
+      - crates/tillandsias-windows-tray/src/lemonade_models_tests.rs
+    related: [2457-lcat, 2458-whel]
+    blocks: [2457-lcat-caller]
+    title: |
+      Lemonade pulls: only permissive-register licences take a tray click; a stored grant cannot be forged
+    context: |
+      #1769 (2457-lcat) landed dark with no caller. Its stored grant is an unsigned line in
+      %LOCALAPPDATA%\tillandsias\lemonade-pull-grants.tsv that granted() trusts, so a planted line could
+      authorise a download, and open:<spdx> is not checked against the permissive register. Coordinator-approved
+      rule: an SPDX id IN the permissive register needs only a tray click as download consent; any other licence
+      goes to OS-verified accept-licence (2458-whel) or is refused; gated and research-only terms are refused
+      outright; an agent never accepts or mints a grant. Before any caller wires 2457 up.
+    verifiable_closure: |
+      In lemonade_models_tests, a planted grant line does not authorise a pull (grant held in memory or signed and
+      verified on read); an open:<spdx> id outside the permissive register is refused or routed to accept-licence;
+      no agent-reachable path calls redeem. Red first on the current #1769 code.
+    unscoreable: "closure is cargo unit tests in tillandsias-windows-tray, not a litmus"
+    next_action: Implement before the 2457 tray caller lands.
