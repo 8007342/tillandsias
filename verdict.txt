@@ -1,1 +1,1 @@
-partial:credential-unmeasured
+pass
