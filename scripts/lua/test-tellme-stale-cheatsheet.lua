@@ -6,12 +6,12 @@
 --
 -- WHY (2080-kkki). 185 of 256 sheets were last verified in April or May, and a stale one
 -- (wsl-bash.md) misled a blind designer; an agent reading a sheet had no way to see its age.
--- RULING (coordinator, 2026-11-27): the age is the operator's; until then it is ONE config value
--- (CHEATSHEET_STALE_DAYS in images/default/cli/tellme, or TILLANDSIAS_CHEATSHEET_STALE_DAYS),
--- defaulting to unset, so the ruling is a one-line change.
---   1 DEFAULT   the shipped value is unset (nil)
+-- RULING (operator, 2026-11-28): stale at 3 months, i.e. 90 days. It is ONE config value
+-- (CHEATSHEET_STALE_DAYS in images/default/cli/tellme, or TILLANDSIAS_CHEATSHEET_STALE_DAYS per forge).
+-- It was nil (no marking) until this ruling.
+--   1 DEFAULT   the shipped value is 90 days (operator ruling 2026-11-28: "stale at 3 months")
 --   (each arm runs `tellme about <sheet> --full`, the path that prints one sheet)
---   2 UNSET     with no age, an old sheet prints with no STALE banner (today's behaviour)
+--   2 DEFAULT   with no variable set, the shipped 90 days applies: an old sheet prints a STALE banner
 --   3 OLD       with 90 days, a sheet last verified 2020-01-01 prints a STALE banner naming its date
 --   4 FRESH     with 90 days, a sheet verified today prints no banner
 --   5 NO DATE   with 90 days, a sheet recording no last_verified reads stale
@@ -27,7 +27,7 @@ local SH = fixture.posix_shell()
 local ROOT = fixture.repo_root()
 local SUBJECT = "images/default/cli/tellme"
 local src = fs.read(SUBJECT) or ""
-T:arm("1 DEFAULT the shipped stale age is unset", src:find("\nlocal CHEATSHEET_STALE_DAYS = nil\n", 1, true) ~= nil)
+T:arm("1 DEFAULT the shipped stale age is 90 days", src:find("\nlocal CHEATSHEET_STALE_DAYS = 90 ", 1, true) ~= nil)
 
 local W = T:scratch()
 fs.mkdir(W.rel .. "/cheatsheets/runtime")
@@ -63,7 +63,7 @@ local function tellme(args, days)
 end
 
 local o = tellme({ "about", "oldsheet", "--full" }, nil)
-T:arm("2 UNSET an old sheet prints with no STALE banner", text.contains(o, "body of oldsheet") and not text.contains(o, "[STALE"), o:sub(1, 300))
+T:arm("2 DEFAULT with no variable the shipped 90 days marks an old sheet STALE", text.contains(o, "body of oldsheet") and text.contains(o, "[STALE: last verified 2020-01-01"), o:sub(1, 300))
 o = tellme({ "about", "oldsheet", "--full" }, "90")
 T:arm("3 OLD a sheet past the age prints a STALE banner naming its date", text.contains(o, "[STALE: last verified 2020-01-01") and text.contains(o, "body of oldsheet"), o:sub(1, 300))
 o = tellme({ "about", "freshsheet", "--full" }, "90")
