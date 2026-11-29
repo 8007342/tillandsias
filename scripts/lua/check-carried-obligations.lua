@@ -1,5 +1,5 @@
--- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, spec:ci-release
--- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE
+-- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
+-- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-carried-obligations.lua — what does THIS change owe each carried
 -- obligation backlog? The rule is methodology/convergence.yaml
@@ -537,9 +537,51 @@ local function wrapper_callee(path)
     return nil
 end
 
+-- ORDER 2470-jqnv. AN ITEM AN OPEN ROW BLOCKS IS NOT IN REACH.
+-- scripts/portability/shell-to-lua-blocked.txt names, one `<path> <order>` per
+-- line, an item whose port an OPEN plan row blocks (2469-qigv: the Lua door
+-- refuses test-reset-flags-are-accepted.sh's inert --reset-guest probe). Until
+-- this, the obligation offered that same item to every change in its area and
+-- each needed the same blocked-by waiver. An item is skipped only while the
+-- plan binary answers its order with an OPEN status; once the row closes it is
+-- offered again, so the list is never a permanent exemption. An order the plan
+-- cannot answer (no binary, unknown order) blocks NOTHING and says so: a
+-- lookup failure must not quietly hide work.
+local CLOSED = { implemented = true, verified = true, completed = true, done = true, obsoleted = true, obsolete = true }
+local blocked_cache
+local function blocked_items()
+    if blocked_cache then return blocked_cache end
+    blocked_cache = {}
+    local ok, listing = git({ "show", HEAD .. ":scripts/portability/shell-to-lua-blocked.txt" })
+    if not ok then return blocked_cache end
+    local plan = env.get("TILLANDSIAS_PLAN_BIN")
+    if not plan or plan == "" then plan = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
+    for _, l in ipairs(lines(listing)) do
+        local path, order = l:match("^%s*([^#%s]%S*)%s+(%d+%-%w+)%s*$")
+        if path then
+            local st = nil
+            if plan and plan ~= "" then
+                local r = proc.run({ argv = { plan, "status", order }, timeout_ms = 60000 })
+                if r.status == "exited" and r.code == 0 then
+                    st = text.trim(r.stdout or ""):match("^%S+\t(%S+)")
+                end
+            end
+            if not st then
+                log.raw("  blocked-unknown:" .. order .. " " .. path .. " (the plan could not answer the order's status; offered as usual)")
+            elseif CLOSED[st] then
+                log.raw("  blocked-closed:" .. order .. " " .. path .. " (" .. st .. "; offered again)")
+            else
+                blocked_cache[path] = order .. ":" .. st
+            end
+        end
+    end
+    return blocked_cache
+end
+
 local function candidates(pop, ceiling)
     local items = {}
     local taken = taken_items()
+    local blocked = blocked_items()
     for _, f in ipairs(pop) do
         local n = line_count(f:match("^([^:]+)") or f)
         local callee = n and n <= ceiling and wrapper_callee(f) or nil
@@ -550,6 +592,8 @@ local function candidates(pop, ceiling)
         end
         if n and n <= ceiling and taken[f] then
             log.raw("  taken-by:" .. taken[f] .. " " .. f .. " snapshot=" .. snapshot())
+        elseif n and n <= ceiling and blocked[f] then
+            log.raw("  blocked-by:" .. blocked[f] .. " " .. f .. " (2470-jqnv: an open row blocks its port)")
         elseif n and n <= ceiling then
             items[#items + 1] = { f, n, f:match("^scripts/test%-") and 1 or 0 }
         end

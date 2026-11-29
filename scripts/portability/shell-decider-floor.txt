@@ -117,7 +117,6 @@ scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-set-field-refuses-unknown-flags.sh
 scripts/test-shipped-diagnostic-tool-dispatch.sh
 scripts/test-sigpipe-verdict-pipelines.sh
-scripts/test-silverblue-update-skew-probe.sh
 scripts/test-skill-canonicalization-remedy.sh
 scripts/test-smoke-evidence-dir-is-fresh.sh
 scripts/test-smoke-forge-lane-cold-host-outcome.sh
