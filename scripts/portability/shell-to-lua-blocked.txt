@@ -3,4 +3,3 @@
 # the item while the plan answers the order with an open status, and offers it
 # again once the row is implemented/verified/completed/done/obsoleted. Remove a
 # line when its port lands (the item is gone either way).
-scripts/test-reset-flags-are-accepted.sh 2469-qigv
