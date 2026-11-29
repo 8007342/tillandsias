@@ -57,9 +57,9 @@ if serving_note ~= "" then err("tellme: " .. serving_note .. "\n") end
 local INDEX_PATH = cheatsheets_dir .. "/INDEX.md"
 
 -- ── a stale cheatsheet says so (order 2080-kkki) ────────────────────────────
--- The age past which a sheet's `last_verified` reads stale is the OPERATOR's ruling, not yet
--- made: nil means no stale marking. The ruling is this one line (or the variable, per forge).
-local CHEATSHEET_STALE_DAYS = nil
+-- The age past which a sheet's `last_verified` reads stale is the OPERATOR's ruling:
+-- 90 days (operator, 2026-11-28: "A cheatsheet is stale at 3 months"). The variable overrides it per forge.
+local CHEATSHEET_STALE_DAYS = 90  -- operator ruling 2026-11-28: "A cheatsheet is stale at 3 months."
 local function stale_note(path)
     local days = tonumber(env("TILLANDSIAS_CHEATSHEET_STALE_DAYS") or "") or CHEATSHEET_STALE_DAYS
     if not days then return "" end
