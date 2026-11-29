@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:2080-zcur
+-- @trace order:2080-zcur, spec:guest-crashloop-detection
 --
 -- test-guest-crashloop-detection.lua — the guest crash-loop detector
 -- (tillandsias-control-wire, `crashloop` unit tests) trips on a driven
