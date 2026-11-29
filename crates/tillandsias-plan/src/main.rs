@@ -1829,63 +1829,6 @@ fn status_detail(header: &str, p: &serde_yaml::Value) -> String {
     out
 }
 
-#[cfg(test)]
-mod status_detail_tests {
-    use super::*;
-
-    fn row(yaml: &str) -> serde_yaml::Value {
-        serde_yaml::from_str(yaml).expect("test yaml parses")
-    }
-
-    #[test]
-    fn prints_every_claim_field_and_names_absent_ones() {
-        let p = row(
-            "title: T\nowned_files: [a.rs, b.lua]\nunscoreable: |\n  why it cannot be scored\nexit_criteria:\n  - one\n",
-        );
-        let d = status_detail("1-abcd\tready\tslug", &p);
-        assert!(d.starts_with("1-abcd\tready\tslug\n"), "{d}");
-        assert!(d.contains("title:\n  T\n"), "{d}");
-        assert!(d.contains("owned_files:\n  - a.rs\n  - b.lua\n"), "{d}");
-        assert!(
-            d.contains("unscoreable:\n  why it cannot be scored\n"),
-            "{d}"
-        );
-        assert!(d.contains("exit_criteria:\n  - one\n"), "{d}");
-        assert!(d.contains("verifiable_closure: (none)\n"), "{d}");
-        assert!(d.contains("events (newest 0 of 0): (none)\n"), "{d}");
-    }
-
-    #[test]
-    fn events_are_newest_first_and_capped_in_count() {
-        let mut y = String::from("title: T\nevents:\n");
-        for i in 0..7 {
-            y.push_str(&format!(
-                "  - {{type: note, ts: \"2026-11-2{i}T00:00:00Z\", host: h, summary: \"n{i}\"}}\n"
-            ));
-        }
-        let d = status_detail("h", &row(&y));
-        let first = d.find("n6").expect("newest shown");
-        let second = d.find("n5").expect("second newest shown");
-        assert!(first < second, "newest first: {d}");
-        assert!(
-            !d.contains(": n1\n") && !d.contains(": n0\n"),
-            "older beyond the cap are not shown: {d}"
-        );
-        assert!(
-            d.contains("events (newest 5 of 7):") && d.contains("(2 older event(s) not shown)"),
-            "{d}"
-        );
-    }
-
-    #[test]
-    fn a_long_field_is_truncated_and_says_so() {
-        let long = "x".repeat(DETAIL_FIELD_CAP + 50);
-        let d = status_detail("h", &row(&format!("title: {long}\n")));
-        assert!(d.contains("…[truncated at 1200 chars"), "{d}");
-        assert!(!d.contains(&long), "the whole value is not printed");
-    }
-}
-
 fn line(ledger: &Ledger, p: &serde_yaml::Value) -> String {
     let id = ledger.id_of(p);
     let order = p
@@ -14242,5 +14185,62 @@ mod printed_metrics_path_tests_2392_nuca {
             printed_metrics_path(Path::new(r"C:/r\.cache\metrics\x.jsonl"), true, true, tmp),
             "/c/r/.cache/metrics/x.jsonl"
         );
+    }
+}
+
+#[cfg(test)]
+mod status_detail_tests {
+    use super::*;
+
+    fn row(yaml: &str) -> serde_yaml::Value {
+        serde_yaml::from_str(yaml).expect("test yaml parses")
+    }
+
+    #[test]
+    fn prints_every_claim_field_and_names_absent_ones() {
+        let p = row(
+            "title: T\nowned_files: [a.rs, b.lua]\nunscoreable: |\n  why it cannot be scored\nexit_criteria:\n  - one\n",
+        );
+        let d = status_detail("1-abcd\tready\tslug", &p);
+        assert!(d.starts_with("1-abcd\tready\tslug\n"), "{d}");
+        assert!(d.contains("title:\n  T\n"), "{d}");
+        assert!(d.contains("owned_files:\n  - a.rs\n  - b.lua\n"), "{d}");
+        assert!(
+            d.contains("unscoreable:\n  why it cannot be scored\n"),
+            "{d}"
+        );
+        assert!(d.contains("exit_criteria:\n  - one\n"), "{d}");
+        assert!(d.contains("verifiable_closure: (none)\n"), "{d}");
+        assert!(d.contains("events (newest 0 of 0): (none)\n"), "{d}");
+    }
+
+    #[test]
+    fn events_are_newest_first_and_capped_in_count() {
+        let mut y = String::from("title: T\nevents:\n");
+        for i in 0..7 {
+            y.push_str(&format!(
+                "  - {{type: note, ts: \"2026-11-2{i}T00:00:00Z\", host: h, summary: \"n{i}\"}}\n"
+            ));
+        }
+        let d = status_detail("h", &row(&y));
+        let first = d.find("n6").expect("newest shown");
+        let second = d.find("n5").expect("second newest shown");
+        assert!(first < second, "newest first: {d}");
+        assert!(
+            !d.contains(": n1\n") && !d.contains(": n0\n"),
+            "older beyond the cap are not shown: {d}"
+        );
+        assert!(
+            d.contains("events (newest 5 of 7):") && d.contains("(2 older event(s) not shown)"),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn a_long_field_is_truncated_and_says_so() {
+        let long = "x".repeat(DETAIL_FIELD_CAP + 50);
+        let d = status_detail("h", &row(&format!("title: {long}\n")));
+        assert!(d.contains("…[truncated at 1200 chars"), "{d}");
+        assert!(!d.contains(&long), "the whole value is not printed");
     }
 }
