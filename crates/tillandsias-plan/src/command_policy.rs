@@ -373,6 +373,11 @@ pub struct Request {
     /// What the child's environment adds to the base set (proc.run `env`, the
     /// run verb's --env). The fixture rules read GIT_DIR/GIT_COMMON_DIR here.
     pub env: Vec<(String, String)>,
+    /// The repository-relative path of the `script run` script making the
+    /// request, set by the Lua door from the runner's own argv (never by
+    /// script code); `None` for every other door. Read only by
+    /// [`standing_consent`].
+    pub script: Option<String>,
 }
 
 // ── decision ────────────────────────────────────────────────────────────────
@@ -666,6 +671,47 @@ fn reset_class(req: &Request) -> Option<&'static str> {
         _ => {}
     }
     None
+}
+
+/// The operator's STANDING consents to a floor class: each one names exactly
+/// one script, one argv and one environment, and nothing else matches it.
+/// (script, class, argv after argv[0] (program basename `tillandsias`), env pair)
+///
+/// ORDER 2469-qigv (operator, 2026-11-29: "You can have a standing consent for
+/// that one test"). test-reset-flags-are-accepted runs `tillandsias
+/// --reset-guest` under TILLANDSIAS_DESTRUCTIVE_RESET_OK=0, the path that
+/// refuses and destroys nothing, to prove the flag passes the allow-list. Scope
+/// is that fixture only: no general soft-reset exemption, and any other argv,
+/// env or script still asks.
+const STANDING_CONSENTS: [(&str, &str, &[&str], (&str, &str)); 1] = [(
+    "scripts/lua/test-reset-flags-are-accepted.lua",
+    "soft-reset",
+    &["--reset-guest"],
+    ("TILLANDSIAS_DESTRUCTIVE_RESET_OK", "0"),
+)];
+
+fn standing_consent(req: &Request, class: &str) -> Option<Decision> {
+    let script = req.script.as_deref()?;
+    if program_name(&req.argv[0]) != "tillandsias" {
+        return None;
+    }
+    STANDING_CONSENTS
+        .iter()
+        .find(|(s, c, args, (k, v))| {
+            *s == script
+                && *c == class
+                && req.argv[1..]
+                    .iter()
+                    .map(String::as_str)
+                    .eq(args.iter().copied())
+                && req.env.iter().any(|(ek, ev)| ek == k && ev == v)
+        })
+        .map(|_| {
+            Decision::allow(
+                class,
+                format!("ok:policy:{class}:standing-consent:2469-qigv"),
+            )
+        })
 }
 
 /// `tillandsias-plan [--index p] policy consent grant …`: minting a consent
@@ -991,6 +1037,9 @@ pub fn floor_decide(req: &Request, protected: &[String]) -> Option<Decision> {
         ));
     }
     if let Some(class) = reset_class(req) {
+        if let Some(d) = standing_consent(req, class) {
+            return Some(d);
+        }
         let forge = req.host_kind == HostKind::Forge;
         return Some(match (class, forge) {
             ("hard-reset", true) => Decision::deny(
@@ -1550,6 +1599,7 @@ pub fn check_cannot_loosen(
                 regime: "interactive".into(),
                 caller: "seed-load".into(),
                 env: Vec::new(),
+                script: None,
             };
             if let Some(f) = floor_decide(&req, protected)
                 && f.strictness > r.decision
@@ -2492,6 +2542,7 @@ mod tests {
             regime: "interactive".into(),
             caller: "test".into(),
             env: Vec::new(),
+            script: None,
         }
     }
     fn prot() -> Vec<String> {
@@ -2618,6 +2669,54 @@ mod tests {
         assert_eq!(
             tok(&["bash", "scripts/x.sh"], HostKind::BareMetal),
             "ok:policy:allow:default"
+        );
+    }
+
+    /// ORDER 2469-qigv: the standing consent matches its one script, argv and
+    /// env, and every neighbour of that triple still asks.
+    #[test]
+    fn standing_consent_is_scoped_to_one_script_argv_and_env() {
+        let fx = "scripts/lua/test-reset-flags-are-accepted.lua";
+        let t = |argv: &[&str], script: Option<&str>, ok: &str| {
+            let mut r = req(argv, HostKind::BareMetal);
+            r.script = script.map(str::to_string);
+            r.env = vec![("TILLANDSIAS_DESTRUCTIVE_RESET_OK".into(), ok.into())];
+            evaluate(&r, None, &prot()).token
+        };
+        let bin = "/w/target/debug/tillandsias";
+        let ask = "consent:policy:soft-reset";
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some(fx), "0"),
+            "ok:policy:soft-reset:standing-consent:2469-qigv"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some(fx), "1"),
+            ask,
+            "OK=1 is a real reset"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-state"], Some(fx), "0"),
+            ask,
+            "--reset-state provisions"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest", "--x"], Some(fx), "0"),
+            ask,
+            "argv is exact"
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], Some("scripts/lua/other.lua"), "0"),
+            ask
+        );
+        assert_eq!(
+            t(&[bin, "--reset-guest"], None, "0"),
+            ask,
+            "no script: another door"
+        );
+        assert_eq!(t(&["podman", "system", "reset"], Some(fx), "0"), ask);
+        assert_eq!(
+            t(&["tillandsias-tray", "--reset-guest"], Some(fx), "0"),
+            "consent:policy:hard-reset"
         );
     }
 
@@ -3312,6 +3411,7 @@ mod tests {
             regime: "fixture".into(),
             caller: "test".into(),
             env: Vec::new(),
+            script: None,
         }
     }
 
