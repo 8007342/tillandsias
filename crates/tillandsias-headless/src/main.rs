@@ -1111,7 +1111,7 @@ fn main() {
         // help line and THIS ENTRY are five sites, and the first four all
         // produce a binary that mentions the flag everywhere a reader or a
         // source scan would look while refusing it at runtime.
-        // scripts/test-reset-flags-are-accepted.sh runs the binary rather than
+        // scripts/lua/test-reset-flags-are-accepted.lua runs the binary rather than
         // reading it, which is the only check that could have caught this.
         "--reset-guest",
         "--reset-state",

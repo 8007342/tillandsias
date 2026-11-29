@@ -5729,6 +5729,7 @@ fn run_policy(args: &[String]) -> ! {
             regime: "interactive".into(),
             caller: "consent-grant".into(),
             env: Vec::new(),
+            script: None,
         };
         let d = cp::decide_loaded(&req, loaded.as_ref(), &load, &protected);
         if d.strictness != cp::Strictness::Consent || d.rule_id != class {
@@ -5847,6 +5848,7 @@ fn run_policy(args: &[String]) -> ! {
                 regime,
                 caller,
                 env: Vec::new(),
+                script: None,
             };
             let d = cp::decide_loaded(&req, loaded.as_ref(), &load, &protected);
             cp::audit_decision(&req, &d, None);
