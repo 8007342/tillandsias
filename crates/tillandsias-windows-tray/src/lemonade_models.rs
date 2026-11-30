@@ -34,8 +34,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::lemonade_relay;
 pub use crate::lemonade_relay::BoxFuture;
 
-pub use tillandsias_core::local_models::CATALOG_TSV;
-
 /// How long an offer's token stays valid (same as imagegen_consent).
 pub const TOKEN_TTL: Duration = Duration::from_secs(600);
 
@@ -59,9 +57,9 @@ pub const PERMISSIVE_SPDX: &[&str] = &[
     "cc-by-4.0",
 ];
 
-pub use tillandsias_core::local_models::{
-    Device, Entry, HostDevices, Licence, catalog, parse_catalog, recommend,
-};
+pub use tillandsias_core::local_models::{Entry, HostDevices, Licence, recommend};
+#[cfg(test)]
+use tillandsias_core::local_models::{catalog, parse_catalog};
 
 /// One model's state in `GET /api/v1/downloads`.
 #[derive(Debug, Clone, PartialEq)]
