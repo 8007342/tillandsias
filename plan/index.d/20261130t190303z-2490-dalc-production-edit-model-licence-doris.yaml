@@ -1,0 +1,11 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: a licence finding on the 2490-dalc contract's edit models (2026-11-30).
+packets:
+  - packet_id: forge-local-inference-contract-on-host-lemonade
+    order: 2490-dalc
+    next_action: |
+      Benchmark Flux-2-Klein-4B edits first; it is the production edit model (black-forest-labs/FLUX.2-klein-4B, Apache-2.0).
+      Qwen-Image-2.1-Turbo-INT8 is evaluation-only: its upstream Qwen/Qwen-Image-2.1 is under the Qwen RESEARCH
+      licence ("research or evaluation purposes only"), so per 2477-lgrt no Tillandsias default or catalog row may
+      select it for production. Krea-2-Turbo's krea-2-community-license is not yet read, so its outputs are held.
+      Rerun from a forge once the relay is live.
