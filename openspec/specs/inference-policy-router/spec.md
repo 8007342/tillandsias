@@ -362,6 +362,38 @@ underlying silicon.
 - **THEN** the router MUST prefer the Vulkan lane for every workload class,
   including `background`
 
+### Requirement: A forge can rely on a stable local-inference contract served by host Lemonade
+<!-- req-id: 670f192b -->
+
+On a host that runs Lemonade (Windows with the relay flag on, order 2466-lflg), every forge SHALL
+reach one OpenAI-compatible base URL, `http://127.0.0.1:13305/api/v1`, through its per-forge relay
+(2456-lrly). It SHALL NOT go through the egress proxy. The contract has to hold after a forge
+relaunch with no per-project setup, so that projects ship pipelines against it instead of
+workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pipeline.
+
+- Workloads are placed by device so they don't contend:
+  - image generation, edits and upscaling run on the GPU (sd-cpp / TheNoise backends);
+  - vision review and bulk text run on the NPU (FLM / ryzenai);
+  - CPU rendering stays inside the forge.
+- The endpoints the forge can rely on are `/models`, `/chat/completions` (including image input),
+  `/images/generations`, `/images/edits` (multiple reference images, mask, seed) and `/images/upscale`.
+- A forge SHALL decide its backend from the answer to `GET /models` at start: lemonade if it answers,
+  otherwise the project's own fallback.
+- A forge SHALL NOT download models. Downloads go through the tray's consent flow (2477-lgrt,
+  2478-lcal), or through the operator directly.
+- Lemonade exposes no ControlNet conditioning. The contract offers reference-conditioned edits instead,
+  and a project that needs pixel-locked conditioning SHALL make silhouette fidelity a property of its
+  own bake step, not assume the model provides it.
+
+#### Scenario: A relaunched forge finds the contract with no setup
+- **WHEN** a forge starts on a host with Lemonade up and the relay on
+- **THEN** `GET http://127.0.0.1:13305/api/v1/models` SHALL answer from inside the forge
+- **AND** `/images/edits` with several `image[]` references and a `seed` SHALL return images
+
+#### Scenario: No Lemonade
+- **WHEN** the probe gets no answer
+- **THEN** the forge SHALL use its fallback backend and print one note: line naming the cause (2480-pilr)
+
 ## Gating for dependent packets
 
 - **Order 484 (`inference-policy-router`)** is gated on this spec in full.
