@@ -220,6 +220,23 @@ pub(crate) enum LaneEvent {
     Refuse(String),
 }
 
+/// The (action, container name) of one `podman events --format json` line
+/// (order 2482-pevt). Podman writes `Status` and a top-level `Name`; the
+/// Docker shape (`Action`, `Actor.Attributes.name`) is still read.
+pub(crate) fn event_action_and_name(v: &serde_json::Value) -> Option<(&str, &str)> {
+    let action = v
+        .get("Status")
+        .or_else(|| v.get("Action"))
+        .and_then(|a| a.as_str())?;
+    let name = v.get("Name").and_then(|n| n.as_str()).or_else(|| {
+        v.get("Actor")
+            .and_then(|a| a.get("Attributes"))
+            .and_then(|a| a.get("name"))
+            .and_then(|n| n.as_str())
+    })?;
+    Some((action, name))
+}
+
 pub(crate) fn classify_event(action: &str, name: &str, armed: bool) -> LaneEvent {
     if action == "start"
         && armed
@@ -486,6 +503,33 @@ mod runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2482-pevt: a line exactly as podman v5 writes it on the guest. The
+    /// events loop read only the Docker shape, so no forge start ever armed a
+    /// lane and the liveness probe never got a nudge.
+    #[test]
+    fn a_podman_shaped_event_yields_its_action_and_name() {
+        let line = r#"{"ID":"2d1e","Image":"localhost/tillandsias-forge:v56.11.29.1","Name":"tillandsias-tlatoani.net-forge-pi","Status":"start","time":1796012341,"Type":"container","Attributes":{"io.buildah.version":"1.43.5"}}"#;
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            event_action_and_name(&v),
+            Some(("start", "tillandsias-tlatoani.net-forge-pi"))
+        );
+        assert_eq!(
+            classify_event("start", "tillandsias-tlatoani.net-forge-pi", true),
+            LaneEvent::Arm
+        );
+    }
+
+    #[test]
+    fn a_docker_shaped_event_still_yields_its_action_and_name() {
+        let line = r#"{"Actor":{"Attributes":{"name":"tillandsias-x-forge"}},"Action":"die"}"#;
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            event_action_and_name(&v),
+            Some(("die", "tillandsias-x-forge"))
+        );
+    }
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
