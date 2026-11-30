@@ -11,7 +11,6 @@ packets:
     capability_tags: [fleet, inference, gpu, npu, storage, router]
     estimated_hours: 40
     related: [2490-dalc, 2456-lrly]
-    depends_on: [forge-local-inference-contract-on-host-lemonade]
     title: |
       FLEET milestone: a shared pool of GPU, NPU, CPU and storage, reached transparently behind the same forge-local inference URL
     context: |
@@ -28,4 +27,4 @@ packets:
       Policy routes it to another fleet host's device, and the answer and the chosen upstream are recorded on the
       event stream. With the fleet host gone, the same request falls back to the local device.
     unscoreable: "milestone; decomposed into packets when it is picked up"
-    next_action: Decompose after 2490-dalc closes. First questions are fleet transport, auth between hosts, and router policy inputs.
+    next_action: Add depends_on forge-local-inference-contract-on-host-lemonade once 2490-dalc has landed (unresolved until then). Decompose after 2490-dalc closes. First questions are fleet transport, auth between hosts, and router policy inputs.
