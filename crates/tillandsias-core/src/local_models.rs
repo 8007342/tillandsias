@@ -126,7 +126,6 @@ pub fn recommend<'a>(cat: &'a [Entry], role: &str, host: &HostDevices) -> Option
         })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,7 +142,10 @@ mod tests {
             npu_gen: Some("xdna1".into()),
             source: "sysfs",
         };
-        let as_windows = HostDevices { source: "dxgi", ..uma.clone() };
+        let as_windows = HostDevices {
+            source: "dxgi",
+            ..uma.clone()
+        };
         let mut roles: Vec<&str> = cat.iter().map(|e| e.role.as_str()).collect();
         roles.dedup();
         for role in roles {
@@ -156,7 +158,9 @@ mod tests {
         // the fallback never claims an NPU, so a role with an NPU row must
         // not be placed on it through the NPU
         for e in cat.iter().filter(|e| e.device == Device::Npu) {
-            assert!(recommend(std::slice::from_ref(e), &e.role, &HostDevices::fallback()).is_none());
+            assert!(
+                recommend(std::slice::from_ref(e), &e.role, &HostDevices::fallback()).is_none()
+            );
             assert!(recommend(std::slice::from_ref(e), &e.role, &uma).is_some());
         }
     }

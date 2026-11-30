@@ -28,7 +28,10 @@ fn read_u64(p: &Path) -> Option<u64> {
 /// Map an amdxdna `vbnv` string to the shared generation label.
 pub fn npu_gen_from_vbnv(vbnv: &str) -> Option<String> {
     let v = vbnv.trim().to_ascii_lowercase();
-    let n = v.rsplit("npu").next()?.trim_matches(|c: char| !c.is_ascii_digit());
+    let n = v
+        .rsplit("npu")
+        .next()?
+        .trim_matches(|c: char| !c.is_ascii_digit());
     match n.parse::<u32>().ok()? {
         1 => Some("xdna1".into()),
         2..=6 => Some("xdna2".into()),
@@ -109,9 +112,21 @@ mod tests {
     fn hawk_point_fixture_gives_32_shared_and_xdna1() {
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
-        w(r, "class/drm/card1/device/mem_info_vram_total", "3221225472\n");
-        w(r, "class/drm/card1/device/mem_info_vis_vram_total", "3221225472\n");
-        w(r, "class/drm/card1/device/mem_info_gtt_total", "32014073856\n");
+        w(
+            r,
+            "class/drm/card1/device/mem_info_vram_total",
+            "3221225472\n",
+        );
+        w(
+            r,
+            "class/drm/card1/device/mem_info_vis_vram_total",
+            "3221225472\n",
+        );
+        w(
+            r,
+            "class/drm/card1/device/mem_info_gtt_total",
+            "32014073856\n",
+        );
         w(r, "class/drm/card1-eDP-1/device/mem_info_vram_total", "1\n");
         w(r, "class/accel/accel0/device/vbnv", "RyzenAI-npu1\n");
         let h = host_devices_at(r);

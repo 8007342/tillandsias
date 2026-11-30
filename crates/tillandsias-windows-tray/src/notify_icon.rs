@@ -4905,8 +4905,8 @@ mod local_models {
         ConsentBook, HttpAdmin, LemonadeAdmin, Outcome, PollPolicy, click_role, local_models_menu,
         tray_host_devices,
     };
-    use tillandsias_core::local_models::catalog;
     use std::sync::OnceLock;
+    use tillandsias_core::local_models::catalog;
 
     #[derive(Default)]
     struct View {
