@@ -9367,6 +9367,13 @@ fn build_router_run_args(certs_dir: &Path, image: &str, host_port: u16) -> Vec<S
         "--security-opt=label=disable".into(),
         "--userns=keep-id".into(),
         "--pids-limit=64".into(),
+        // Order 2486-rpid: Go and tokio size their pools by host cores; on a
+        // 24-core host Caddy + sidecar held 56 of 64 pids and `caddy reload`
+        // died with EAGAIN. Capped pools keep the bound on any host.
+        "--env".into(),
+        "GOMAXPROCS=2".into(),
+        "--env".into(),
+        "TOKIO_WORKER_THREADS=2".into(),
         "--read-only".into(),
         "--tmpfs".into(),
         "/tmp:size=64m".into(),
@@ -39774,6 +39781,27 @@ esac
             reuse_idx < probe_idx,
             "run_opencode_web_mode must reuse an existing router before probing ports"
         );
+    }
+
+    /// 2486-rpid: Go and tokio size their thread pools by the host's cores.
+    /// On a 24-core host, Caddy plus the sidecar held 56 of the router's 64
+    /// pids, and a `caddy reload` could not start its threads (EAGAIN), so a
+    /// forge launch failed with router_not_ready. The pools are capped so the
+    /// pids bound holds on any host.
+    #[test]
+    fn router_thread_pools_are_capped_under_its_pids_limit() {
+        let args = build_router_run_args(&PathBuf::from("/tmp/ca"), "r:v1", 8080);
+        let env = |k: &str| {
+            args.windows(2)
+                .find(|w| w[0] == "--env" && w[1].starts_with(&format!("{k}=")))
+                .map(|w| w[1].clone())
+        };
+        assert_eq!(env("GOMAXPROCS").as_deref(), Some("GOMAXPROCS=2"));
+        assert_eq!(
+            env("TOKIO_WORKER_THREADS").as_deref(),
+            Some("TOKIO_WORKER_THREADS=2")
+        );
+        assert!(has_arg(&args, "--pids-limit=64"));
     }
 
     // @trace spec:subdomain-routing-via-reverse-proxy
