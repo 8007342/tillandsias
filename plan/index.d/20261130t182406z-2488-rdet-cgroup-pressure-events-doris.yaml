@@ -1,0 +1,75 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed from doris-windows (2026-11-30) after the router pids-limit incident (v56.11.29.1, 24-core host:
+# 56/64 threads, `caddy reload` failed with "failed to create new OS thread (errno=11)", surfaced only as
+# "router_not_ready: Caddy rejected or could not reload configuration"). Spec: headless-mode req 4e7a91c2.
+# Event-driven, no new watchdog timer: inotify on cgroup v2 pids.events/memory.events.
+packets:
+  - packet_id: cgroup-pressure-events-from-inotify
+    order: 2488-rdet
+    status: ready
+    kind: enhancement
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [headless, podman, cgroup, observability]
+    estimated_hours: 4
+    owned_files:
+      - crates/tillandsias-headless/src/main.rs
+      - crates/tillandsias-headless/src/cgroup_pressure.rs
+    related: [2486-rpid, 2482-pevt, 690-xeda]
+    title: |
+      The headless daemon publishes container.pids_limit_hit / pids_pressure / oom_kill from inotify on each container's cgroup
+    context: |
+      Podman events don't report pids-limit EAGAIN: a thread that fails to start is not a container event.
+      The kernel reports it in <cgroup>/pids.events `max`, and a change to that file raises inotify IN_MODIFY
+      (cgroup-v2.rst). On a podman `start` event, resolve .State.CgroupPath and add a watch. On `died` or `remove`, drop
+      the watch. Sample pids.current/pids.max only when a podman event or inotify event fires, never on a timer
+      (690-xeda house rule). Warn at >=80% with hysteresis at 70%.
+    verifiable_closure: |
+      Red-first unit test in cgroup_pressure.rs: a fake cgroup dir (tempdir with pids.events/pids.max/pids.current)
+      whose pids.events `max 0` is rewritten to `max 1` makes the watcher emit exactly one container.pids_limit_hit
+      with current/max. Writing pids.current to 52/64 emits one pids_pressure, and 53/64 emits none. Also a guest litmus:
+      a container started with --pids-limit=8 running a thread bomb produces container.pids_limit_hit on the stream.
+    next_action: Write the tempdir unit test red, then the inotify watcher wired to the events_monitor loop.
+  - packet_id: router-and-launch-failures-name-pids-cause
+    order: 2488-rdet-b
+    status: ready
+    kind: bugfix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [headless, router, errors]
+    estimated_hours: 2
+    owned_files:
+      - crates/tillandsias-headless/src/local_web_preview.rs
+      - crates/tillandsias-headless/src/main.rs
+    related: [2488-rdet, 2486-rpid, 2482-pevt, 690-xeda]
+    title: |
+      router_not_ready and generic launch failures say "pids limit reached (N/M)" when the cgroup recorded a hit
+    context: |
+      strict_reload() maps every failure to "Caddy rejected or could not reload configuration". After a failure,
+      read the router's pids.events max and pids.current/pids.max once, on the error path, and
+      rewrite the message when max>0. Apply the same check to the generic launch/exec failure path.
+    verifiable_closure: |
+      Red-first unit test: a cause classifier given a fake cgroup with pids.events `max 3`, current 56, max 64 returns
+      "router_not_ready: pids limit reached (56/64) in tillandsias-router". With `max 0` it returns the original message.
+    next_action: Extract a pure classify_failure(cgroup_dir, base_msg) and test it red, then call it from strict_reload.
+  - packet_id: tray-offers-named-restart-on-resource-limit
+    order: 2488-rdet-c
+    status: ready
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [tray, router, recovery]
+    estimated_hours: 3
+    related: [2488-rdet, 2488-rdet-b, 2486-rpid, 690-xeda]
+    title: |
+      On container.pids_limit_hit / oom_kill the tray shows a named "Restart <service>" offer; nothing restarts silently
+    context: |
+      The recovery is an offer the user starts. The daemon never auto-restarts on this signal. The 690-xeda
+      re-ensure of a dead container is unchanged.
+    verifiable_closure: |
+      Red-first test: feeding a container.pids_limit_hit event for tillandsias-router to the tray state reducer
+      yields a pending offer "Restart router", and no restart command is issued until the offer is accepted.
+    next_action: Add the event to the tray reducer with the offer, test it red first.
