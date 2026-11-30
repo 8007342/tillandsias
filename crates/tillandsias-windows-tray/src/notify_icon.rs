@@ -4902,9 +4902,10 @@ unsafe fn handle_menu_command(hwnd: HWND, cmd_id: u16) {
 mod local_models {
     use super::*;
     use crate::lemonade_models::{
-        ConsentBook, HttpAdmin, LemonadeAdmin, Outcome, PollPolicy, catalog, click_role,
-        local_models_menu, tray_host_devices,
+        ConsentBook, HttpAdmin, LemonadeAdmin, Outcome, PollPolicy, click_role, local_models_menu,
+        tray_host_devices,
     };
+    use tillandsias_core::local_models::catalog;
     use std::sync::OnceLock;
 
     #[derive(Default)]
