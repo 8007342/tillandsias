@@ -29,8 +29,9 @@ packets:
       from both the builder and the image entrypoint, or (c) limit < declared steady + reload headroom.
       Red first: on linux-next before 2486-rpid the router arm fails (no GOMAXPROCS/TOKIO_WORKER_THREADS), and the
       git arm fails until 2487-rlim-b lands. One gate command, no jq.
+    unscoreable: "unpinnable-until-the-guard-exists: the future litmus is openspec/litmus-tests/litmus-pids-limit-pins-core-scaled-pools.yaml, written in the same commit as its guard"
     verifiable_closure: |
-      litmus:pids-limit-pins-core-scaled-pools passes pre-build, printing ok:pids-limit-pins:<N> builders, and was
+      the future litmus pids-limit-pins-core-scaled-pools passes pre-build, printing ok:pids-limit-pins:<N> builders, and was
       red on the commit before 2486-rpid (router arm) and before 2487-rlim-b (git arm).
     next_action: Write the Lua policy table and litmus red-first; land after 2486-rpid.
 
@@ -53,8 +54,9 @@ packets:
       cores+5 threads) beside git daemon, which forks git-upload-pack/receive-pack plus hooks per connection.
       On 24 cores that leaves ~30 for forks; on 64 cores vault-agent alone exceeds the limit. Set GOMAXPROCS=2
       in build_git_run_args (and a test asserting it).
+    unscoreable: "unpinnable-until-the-guard-exists: closed by the git arm of the future litmus pids-limit-pins-core-scaled-pools"
     verifiable_closure: |
-      litmus:pids-limit-pins-core-scaled-pools git arm passes (it is red before this packet).
+      the future litmus pids-limit-pins-core-scaled-pools git arm passes (it is red before this packet).
     next_action: Add --env GOMAXPROCS=2 to build_git_run_args with a unit test.
 
   - packet_id: nix-cache-harmonia-blocking-pool-cap
