@@ -1282,6 +1282,14 @@ timing_begin smoke-forge-lane smoke
 rm -f target/smoke-e2e/04-agent-watch.txt
 scripts/smoke-agent-watch.sh watch --out target/smoke-e2e --grace 300 > target/smoke-e2e/04-agent-watch.log 2>&1 &
 _WATCH_PID=$!
+# 2027-e2cf: record the lane's sockets to the proxy, opencode's own log and the
+# proxy's opencode lines WHILE the lane runs; the forge's state is gone after
+# teardown. The EPROTO agent death is intermittent and five deliberate repro
+# lanes (2026-11-30) all answered, so the next natural failure must be captured
+# by the smoke that hits it. Costs no agent turns. Evidence stays on the host.
+tillandsias-plan script run scripts/lua/smoke-lane-capture.lua -- --out target/smoke-e2e \
+  > target/smoke-e2e/04c-lane-capture.log 2>&1 &
+_CAPTURE_PID=$!
 # 1941-smkp: ONE short agent turn, never the /meta-orchestration loop. The
 # forge's model is a hosted free tier every fleet host shares; a full loop is
 # 100+ requests per smoke, and on 2026-11-01 that ended in a 429 with
@@ -1299,6 +1307,11 @@ LANE_RC=${PIPESTATUS[0]}; printf 'opencode_exit=%s\n' "$LANE_RC" | tee target/sm
 grep -Eq '^[[:space:]]*SMOKE-AGENT-OK[[:space:]]*$' target/smoke-e2e/04-opencode.log \
   && echo 'agent_turn=answered' || echo 'agent_turn=NO-TOKEN (finding)'
 kill "$_WATCH_PID" 2>/dev/null; wait "$_WATCH_PID" 2>/dev/null
+# The capture ends on its own once the forge is gone (then reads the proxy log):
+# WAIT for it, never kill it. `eproto=yes` is a 2027-e2cf capture: file the
+# 04c-* evidence against that row; its first red is the fix's exit criterion.
+wait "$_CAPTURE_PID" 2>/dev/null
+tail -n1 target/smoke-e2e/04c-lane-capture.log
 # The watch's verdict, when it issued one, IS the §4 verdict: the agent died and
 # the watch stopped the forge so the lane could return.
 if [ -f target/smoke-e2e/04-agent-watch.txt ]; then
