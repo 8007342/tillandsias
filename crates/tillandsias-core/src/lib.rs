@@ -17,6 +17,7 @@ pub mod genus;
 pub mod guest_bin_path;
 pub mod icons;
 pub mod image_builder;
+pub mod local_models;
 pub mod preflight;
 pub mod project;
 pub mod reset_state;
