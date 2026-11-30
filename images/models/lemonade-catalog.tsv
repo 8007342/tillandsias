@@ -1,0 +1,47 @@
+# @trace order:2457-lcat
+# THE LEMONADE MODEL CATALOG. One row per (role, model). The tray reads it to
+# recommend a model per role and to pull a missing one on first use, behind
+# consent (crates/tillandsias-windows-tray/src/lemonade_models.rs). Lineup:
+# plan/issues/local-harnesses-pi-omp-lemonade-2026-11-28.md.
+# TAB-separated, no interpreter.
+#
+# Columns:
+#   role      chat | coder | coder-large | reasoning | vision | fast | embedding
+#             | rerank | stt | tts | image | image-edit | music | sfx | 3d | video
+#   id        the Lemonade model id (GET /api/v1/models)
+#   device    preferred device: gpu | npu | cpu
+#   size_gb   download size in GB (decimal)
+#   licence   open:<spdx> or gated:<licence-name>. A gated row is NEVER pulled
+#             by the tray until the OS-verified approval signer (2458-whel)
+#             exists; "gated:unverified" marks a licence nobody has read yet.
+#
+# Within a role, rows are in preference order (GPU > NPU > CPU, then larger).
+# The chooser takes the first row whose device is present and, for gpu, whose
+# size fits the DXGI VRAM budget (968-mp4e memory_model / vram_gb).
+coder	Qwen3-Coder-30B-A3B-Instruct-GGUF	gpu	18.6	open:apache-2.0
+coder-large	Qwen3-Coder-Next-GGUF	gpu	48.0	open:apache-2.0
+reasoning	gpt-oss-20b-mxfp4-GGUF	gpu	11.3	open:apache-2.0
+reasoning	gpt-oss-120b-mxfp-GGUF	gpu	63.4	open:apache-2.0
+vision	Qwen3.6-35B-A3B-GGUF	gpu	23.3	open:apache-2.0
+vision	qwen3.6-moe-35b-a3b-FLM	npu	20.6	open:apache-2.0
+chat	Qwen3-14B-GGUF	gpu	8.0	open:apache-2.0
+fast	qwen3.5-9b-FLM	npu	7.6	open:apache-2.0
+fast	Qwen3-1.7B-NPU	npu	2.7	open:apache-2.0
+embedding	nomic-embed-text-v1-GGUF	gpu	0.07	open:apache-2.0
+embedding	Qwen3-Embedding-4B-GGUF	cpu	4.9	open:apache-2.0
+rerank	bge-reranker-v2-m3-GGUF	cpu	0.6	open:apache-2.0
+stt	whisper-v3-turbo-FLM	npu	1.5	open:mit
+stt	Whisper-Large-v3-Turbo	cpu	1.5	open:mit
+tts	OpenMOSS-TTS	gpu	12.5	gated:unverified
+tts	kokoro-v1	cpu	0.35	open:apache-2.0
+image	Qwen-Image-2512-GGUF	gpu	20.7	open:apache-2.0
+image	Z-Image-Turbo	gpu	12.0	gated:unverified
+image	SDXL-Turbo	gpu	6.9	gated:sai-nc-community
+image	SD-Turbo	gpu	4.9	gated:sai-nc-community
+image	SDXL-Base-1.0	gpu	6.9	open:openrail++
+image-edit	Flux-2-Klein-4B	gpu	16.1	open:apache-2.0
+music	ACE-Step-Music	gpu	16.1	open:apache-2.0
+sfx	ThinkSound-SFX	gpu	10.4	gated:unverified
+sfx	MOSS-SoundEffect	gpu	6.6	gated:unverified
+3d	TRELLIS-3D	gpu	3.9	open:mit
+video	Wan2.1-T2V-1.3B	gpu	8.8	open:apache-2.0

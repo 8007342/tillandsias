@@ -99,12 +99,14 @@ if [ ! -x "${OMP_BIN:-}" ]; then
     exit 1
 fi
 
-if ! lemonade_omp_config "$PI_CODING_AGENT_DIR"; then
-    echo ""
-    echo "ERROR: the Lemonade URL was refused (TILLANDSIAS_LEMONADE_URL)."
-    exit 1
-fi
-trace_lifecycle "models" "omp: lemonade only at $(lemonade_base_url)"
+# ── Models: local-router on Lemonade, else the CPU fallback ─
+# order 2480-pilr: never exits for an unreachable Lemonade; the note: line
+# says whether the relay is off or Lemonade is not running.
+forge_step_mark
+local_models_prepare omp "$PI_CODING_AGENT_DIR"
+forge_step_done local-models
+trace_lifecycle "models" "omp: local-router state=${LOCAL_MODELS_STATE:-none}"
+[ "${LOCAL_MODELS_STATE:-none}" = none ] && local_models_hold_shell "Oh My Pi"
 
 forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_us)}) / 1000))"
 trace_lifecycle "exec" "launching omp"
