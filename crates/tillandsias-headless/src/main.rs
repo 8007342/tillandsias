@@ -24306,10 +24306,12 @@ fn maybe_spawn_vsock_listener(
                                 Ok(p) => p,
                                 _ => continue,
                             };
-                            let action = match parsed.get("Action").and_then(|v| v.as_str()) {
-                                Some(a) => a,
-                                _ => continue,
-                            };
+                            // Order 2482-pevt: podman's shape (Status, Name), not Docker's.
+                            let (action, name) =
+                                match crate::lemonade_lane::event_action_and_name(&parsed) {
+                                    Some(an) => an,
+                                    _ => continue,
+                                };
                             // Order 690-xeda: container-down events nudge
                             // the liveness probe so re-ensure runs when
                             // something actually died instead of on a 30s
@@ -24319,15 +24321,6 @@ fn maybe_spawn_vsock_listener(
                             if matches!(action, "died" | "die" | "stop" | "remove" | "cleanup") {
                                 events_liveness_nudge.notify_one();
                             }
-                            let name = match parsed
-                                .get("Actor")
-                                .and_then(|a| a.get("Attributes"))
-                                .and_then(|a| a.get("name"))
-                                .and_then(|v| v.as_str())
-                            {
-                                Some(n) => n,
-                                _ => continue,
-                            };
                             // ORDER 2456-lrly: forge start/stop drives its Lemonade lane
                             // (a no-op until a tray has dialed the relay).
                             #[cfg(unix)]
