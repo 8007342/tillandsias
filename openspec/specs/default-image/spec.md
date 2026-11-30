@@ -923,6 +923,7 @@ the architecture already decided.
 - **AND** the watcher MAY still harvest the project-trust and theme keys.
 
 ### Requirement: Local-model lanes default to the local router and fail soft when Lemonade is unreachable
+<!-- req-id: 487605c4 -->
 
 The Pi and Oh My Pi lanes (orders 2454-lhar, 2455-lomp) SHALL select the local
 models router as their default model, so a session never opens with no model
