@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the local-inference contract agreed with demon_attack-forge (2026-11-30).
+packets:
+  - packet_id: forge-local-inference-contract-on-host-lemonade
+    order: 2490-dalc
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [lemonade, inference, forge, image, npu, gpu]
+    estimated_hours: 8
+    owned_files:
+      - openspec/specs/inference-policy-router/spec.md
+    related: [2456-lrly, 2466-lflg, 2477-lgrt, 2478-lcal, 2480-pilr, 2482-pevt]
+    title: |
+      A forge relies on one local-inference contract from host Lemonade: chat, vision, image generation, edits and upscaling, placed by device
+    context: |
+      The operator made demon_attack a testbed for local inference on doris, which has an NPU, a Radeon 890M iGPU,
+      24 cores and 62 GB. Its boss-art pipeline needs:
+      A) Blender in the forge (CPU).
+      B) SDXL-class img2img with conditioning, plus an upscaler (iGPU).
+      C) Vision-LLM review (NPU).
+      D) Bulk text (NPU).
+      E) Optionally, TRELLIS-3D image-to-3D blockouts.
+      Contract draft v1 was accepted by the forge. Lemonade has no ControlNet, so B uses reference-conditioned
+      /images/edits, judged by the project's fidelity gate (silhouette IoU >= 0.95, anchors within 3 px). If that
+      fails, the project projection-bakes onto its rig with the id mask as a hard matte. The operator approved
+      model downloads; RealESRGAN-x4plus (BSD-3) and Flux-2-Klein-4B were requested on 2026-11-30.
+    verifiable_closure: |
+      From inside a forge on a release carrying #1775: GET /models, a vision /chat/completions with an image,
+      /images/edits with image[] = [clay, depth, lineart] and a seed, and /images/upscale all answer through
+      127.0.0.1:13305. Seconds per 1024x1024 image is recorded per model. The fidelity gate result for
+      Qwen-Image-2.1-Turbo-INT8 is recorded in a plan/issues file.
+    unscoreable: "closure is a live run from a forge on a release plus measured numbers, not a pre-build litmus"
+    next_action: Benchmark Qwen-Image-2.1-Turbo-INT8 edits host-side on the forge's bundle, then rerun from the forge once the relay is live.
