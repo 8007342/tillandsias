@@ -30,6 +30,7 @@ packets:
       whose pids.events `max 0` is rewritten to `max 1` makes the watcher emit exactly one container.pids_limit_hit
       with current/max. Writing pids.current to 52/64 emits one pids_pressure, and 53/64 emits none. Also a guest litmus:
       a container started with --pids-limit=8 running a thread bomb produces container.pids_limit_hit on the stream.
+    unscoreable: "closure is red-first cargo unit tests in tillandsias-headless or the tray, plus a live run; no litmus yet"
     next_action: Write the tempdir unit test red, then the inotify watcher wired to the events_monitor loop.
   - packet_id: router-and-launch-failures-name-pids-cause
     order: 2488-rdet-b
@@ -53,6 +54,7 @@ packets:
     verifiable_closure: |
       Red-first unit test: a cause classifier given a fake cgroup with pids.events `max 3`, current 56, max 64 returns
       "router_not_ready: pids limit reached (56/64) in tillandsias-router". With `max 0` it returns the original message.
+    unscoreable: "closure is red-first cargo unit tests in tillandsias-headless or the tray, plus a live run; no litmus yet"
     next_action: Extract a pure classify_failure(cgroup_dir, base_msg) and test it red, then call it from strict_reload.
   - packet_id: tray-offers-named-restart-on-resource-limit
     order: 2488-rdet-c
@@ -72,4 +74,5 @@ packets:
     verifiable_closure: |
       Red-first test: feeding a container.pids_limit_hit event for tillandsias-router to the tray state reducer
       yields a pending offer "Restart router", and no restart command is issued until the offer is accepted.
+    unscoreable: "closure is red-first cargo unit tests in tillandsias-headless or the tray, plus a live run; no litmus yet"
     next_action: Add the event to the tray reducer with the offer, test it red first.
