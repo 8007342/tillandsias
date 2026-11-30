@@ -39,7 +39,7 @@ image	Z-Image-Turbo	gpu	12.0	gated:unverified
 image	SDXL-Turbo	gpu	6.9	gated:sai-nc-community
 image	SD-Turbo	gpu	4.9	gated:sai-nc-community
 image	SDXL-Base-1.0	gpu	6.9	open:openrail++
-image-edit	Flux-2-Klein-4B	gpu	8.0	gated:flux-non-commercial
+image-edit	Flux-2-Klein-4B	gpu	16.1	open:apache-2.0
 music	ACE-Step-Music	gpu	16.1	open:apache-2.0
 sfx	ThinkSound-SFX	gpu	10.4	gated:unverified
 sfx	MOSS-SoundEffect	gpu	6.6	gated:unverified
