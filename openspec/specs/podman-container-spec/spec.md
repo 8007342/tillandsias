@@ -49,6 +49,40 @@ flags, entrypoints, and trailing command arguments.
 - **THEN** it can express detached operation without `--rm`
 - **AND** it still preserves the immutable hardening defaults
 
+### Requirement: A pids-limited container pins every core-scaled thread pool
+<!-- req-id: 2ac69030 -->
+
+The pids cgroup counts threads, not processes. Every launch that sets a
+finite `--pids-limit` SHALL pin, through its run arguments or its image
+entrypoint, each runtime inside it whose thread or worker count defaults
+to the host core count: Go (`GOMAXPROCS`), tokio (`TOKIO_WORKER_THREADS`),
+actix/harmonia (`workers`), ollama and llama.cpp (`OLLAMA_NUM_THREAD` or
+an explicit thread count), OpenMP/rayon (`OMP_NUM_THREADS`,
+`RAYON_NUM_THREADS`). The limit SHALL be at least the steady thread peak
+with those pins, plus the headroom of the largest fork or reload the
+container performs (a `caddy reload` is a whole second Go process), so the
+count is independent of the host's core count. A launch whose contents
+cannot be pinned SHALL use `--pids-limit=-1` with a recorded reason
+instead of a finite limit that holds only on small hosts.
+
+(Incident 2026-11-30, host doris, 24 cores: the router at
+`--pids-limit=64` held 56 threads, Caddy at 30 and the tokio sidecar at
+25, and `caddy reload` failed with `newosproc errno=11`. Fixed for the
+router by 2486-rpid; enforced for every launch by 2487-rlim.)
+
+#### Scenario: A new pids-limited launch without the pins fails pre-build
+- **WHEN** a run-argument builder sets a finite `--pids-limit` for an
+  image that runs a Go, tokio, actix or llama.cpp runtime
+- **AND** the builder or the image entrypoint does not set that runtime's
+  pin
+- **THEN** the pre-build litmus `litmus:pids-limit-pins-core-scaled-pools`
+  fails and names the builder and the missing variable
+
+#### Scenario: The count does not grow with the host
+- **WHEN** the same container runs on a 24-core and a 64-core host
+- **THEN** its steady thread count is the same on both
+- **AND** it stays below its limit minus its reload headroom
+
 ## Litmus Chain
 
 Agents iterating on the spec layer SHOULD start with the pure builder tests
