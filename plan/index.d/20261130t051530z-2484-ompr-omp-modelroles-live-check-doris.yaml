@@ -2,7 +2,7 @@
 # Filed by doris-windows: the coordinator asked for this live-check row on #1776 (2026-11-30).
 packets:
   - packet_id: omp-modelroles-default-verified-on-pinned-omp
-    order: 2483-ompr
+    order: 2484-ompr
     status: ready
     kind: verification
     priority: p2
