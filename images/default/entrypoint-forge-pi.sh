@@ -100,23 +100,14 @@ if [ ! -x "${PI_BIN:-}" ]; then
     exit 1
 fi
 
-# ── Models: only what Lemonade serves ───────────────────────
-_answer="$(mktemp /tmp/lemonade-models.XXXXXX)"
-if ! lemonade_fetch_models "$_answer"; then
-    trace_lifecycle "error" "lemonade unreachable at $(lemonade_base_url 2>/dev/null)"
-    echo ""
-    echo "ERROR: Lemonade Server did not answer at $(lemonade_base_url 2>/dev/null)/models."
-    echo "  Pi uses local models only. Start Lemonade on the host and relaunch."
-    exit 1
-fi
-if ! lemonade_pi_config "$_answer" "$PI_CODING_AGENT_DIR"; then
-    echo ""
-    echo "ERROR: Lemonade lists no downloaded chat or tool-calling model."
-    echo "  Download one in Lemonade, then relaunch."
-    exit 1
-fi
-rm -f "$_answer"
-trace_lifecycle "models" "pi: $("${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" json get '.providers.lemonade.models | length' "$PI_CODING_AGENT_DIR/models.json") local model(s)"
+# ── Models: local-router on Lemonade, else the CPU fallback ─
+# order 2480-pilr: never exits for an unreachable Lemonade; the note: line
+# says whether the relay is off or Lemonade is not running.
+forge_step_mark
+local_models_prepare pi "$PI_CODING_AGENT_DIR"
+forge_step_done local-models
+trace_lifecycle "models" "pi: local-router state=${LOCAL_MODELS_STATE:-none}"
+[ "${LOCAL_MODELS_STATE:-none}" = none ] && local_models_hold_shell "Pi"
 
 forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_us)}) / 1000))"
 trace_lifecycle "exec" "launching pi"

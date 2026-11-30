@@ -1,23 +1,24 @@
 -- @env PATH
--- @trace order:2454-lhar, order:2455-lomp, spec:default-image
+-- @trace order:2454-lhar, order:2455-lomp, order:2480-pilr, spec:default-image
 --
 -- test-forge-pi-omp-harness.lua — the Pi and Oh My Pi lanes use ONLY the local
 -- models Lemonade Server serves. Runs the REAL generators in
 -- images/default/lib-local-models.sh against a stub Lemonade /models answer
 -- (a file; no network):
---   1 PI-FILTER  models.json names one provider, lemonade, and only the
+--   1 PI-FILTER  models.json names lemonade and local-router (2480-pilr), and only the
 --                downloaded models labelled chat or tool-calling (no image,
 --                audio, tts, transcription, embeddings or 3d model)
 --   2 PI-SHAPE   openai-completions, a dummy key, contextWindow from
 --                context_length, maxTokens = min(16384, ctx/4), the compat
 --                flags; settings.json defaults to lemonade and a tool-calling
---                model, and enables lemonade/* only
+--                model through local-router (2480-pilr), and enables only
+--                local-router/* and lemonade/*
 --   3 PI-EMPTY   an answer with no usable chat model is refused, no file
 --   4 OMP        models.yml has exactly the lemonade provider (auth none,
 --                openai-models-list discovery, baseUrl from the env) and
 --                config.yml disables every cloud provider, never lemonade
 --   5 URL        a base URL that could inject YAML/JSON is refused
---   6 WIRED      the entrypoints call these generators, give each harness its
+--   6 WIRED      the entrypoints call these generators (via local_models_prepare), give each harness its
 --                own PI_CODING_AGENT_DIR, set PI_OFFLINE / OTEL_SDK_DISABLED /
 --                OMP_SKIP_SETUP, and omp is pinned by version and sha256
 --   7 NO-CLOUD   no cloud model API host appears in the lane's files
@@ -88,8 +89,9 @@ for k, _ in pairs(pim.providers or {}) do provs[#provs + 1] = k end
 local lem = (pim.providers or {}).lemonade or {}
 for _, m in ipairs(lem.models or {}) do ids[#ids + 1] = m.id end
 table.sort(ids)
-arm("1 PI-FILTER only the lemonade provider, only downloaded chat/tool-calling models",
-    r1.code == 0 and #provs == 1 and provs[1] == "lemonade"
+table.sort(provs)
+arm("1 PI-FILTER only the lemonade and local-router providers, only downloaded chat/tool-calling models",
+    r1.code == 0 and table.concat(provs, ",") == "lemonade,local-router"
         and table.concat(ids, ",") == "Gemma-3-4b-it,Qwen3-Coder-30B",
     "code=" .. tostring(r1.code) .. " providers=" .. table.concat(provs, ",") .. " ids=" .. table.concat(ids, ",") .. " err=" .. (r1.stderr or ""))
 
@@ -99,12 +101,12 @@ for _, m in ipairs(lem.models or {}) do
 end
 q = q or {}; g = g or {}
 local en = pis.enabledModels or {}
-arm("2 PI-SHAPE openai-completions, ctx and maxTokens, compat; settings default to lemonade and enable lemonade/* only",
+arm("2 PI-SHAPE openai-completions, ctx and maxTokens, compat; settings default to local-router and enable local-router/* and lemonade/* only",
     lem.api == "openai-completions" and lem.baseUrl == BASE and type(lem.apiKey) == "string" and lem.apiKey ~= ""
         and q.contextWindow == 65536 and q.maxTokens == 16384 and g.contextWindow == 8192 and g.maxTokens == 2048
         and (q.compat or {}).supportsDeveloperRole == false and (q.compat or {}).supportsStore == false
-        and pis.defaultProvider == "lemonade" and pis.defaultModel == "Qwen3-Coder-30B"
-        and #en == 1 and en[1] == "lemonade/*",
+        and pis.defaultProvider == "local-router" and pis.defaultModel == "Qwen3-Coder-30B"
+        and #en == 2 and en[1] == "local-router/*" and en[2] == "lemonade/*",
     json.encode(pim) .. " " .. json.encode(pis))
 
 -- 3 nothing usable
@@ -156,7 +158,9 @@ local pi_dir = epi:match('export PI_CODING_AGENT_DIR="([^"]+)"')
 local omp_dir = eomp:match('export PI_CODING_AGENT_DIR="([^"]+)"')
 local omp_sha = lc:match('OMP_LINUX_X64_SHA256="(%x+)"') or ""
 arm("6 WIRED entrypoints call the generators, own agent dirs, offline env, omp pinned by version and sha256",
-    epi:find("lemonade_pi_config", 1, true) and eomp:find("lemonade_omp_config", 1, true)
+    epi:find("local_models_prepare pi ", 1, true) and eomp:find("local_models_prepare omp ", 1, true)
+        and (rd("images/default/lib-local-models.sh") or ""):find("pi) lemonade_pi_config", 1, true)
+        and (rd("images/default/lib-local-models.sh") or ""):find("omp) lemonade_omp_config", 1, true)
         and epi:find("export PI_OFFLINE=1", 1, true)
         and eomp:find("export OTEL_SDK_DISABLED=true", 1, true) and eomp:find("export OMP_SKIP_SETUP=1", 1, true)
         and pi_dir and omp_dir and pi_dir ~= omp_dir
