@@ -4,8 +4,12 @@ packets:
   - packet_id: forge-local-inference-contract-on-host-lemonade
     order: 2490-dalc
     next_action: |
-      Benchmark Flux-2-Klein-4B edits first; it is the production edit model (black-forest-labs/FLUX.2-klein-4B, Apache-2.0).
+      Benchmark Flux-2-Klein-4B edits first; it is the production edit model. Licence: black-forest-labs/FLUX.2-klein-4B LICENSE.md at revision
+      e7b7dc27f91deacad38e78976d1f2b499d76a294, Apache License 2.0, sha256
+      ca02bc51900ab07789d1b70283329e7137f5af98f5161c23a1c81fc38a4af1fe (fetched 2026-11-30). Its text encoder and VAE
+      re-hosts (Comfy-Org) are pinned separately in demon_attack's licence record.
       Qwen-Image-2.1-Turbo-INT8 is evaluation-only: its upstream Qwen/Qwen-Image-2.1 is under the Qwen RESEARCH
       licence ("research or evaluation purposes only"), so per 2477-lgrt no Tillandsias default or catalog row may
-      select it for production. Krea-2-Turbo's krea-2-community-license is not yet read, so its outputs are held.
+      select it for production, and nothing produced with it ships in demon_attack assets. Krea-2-Turbo is unlisted until its krea-2-community-license goes through 2477-lgrt; no agent reads and accepts it,
+      and the operator decides.
       Rerun from a forge once the relay is live.
