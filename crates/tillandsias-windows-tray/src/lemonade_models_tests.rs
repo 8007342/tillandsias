@@ -52,8 +52,11 @@ impl LemonadeAdmin for FakeAdmin {
 
 fn host() -> HostDevices {
     HostDevices {
-        gpu_vram_gb: Some(24.0),
+        gpu_mem_gb: Some(24.0),
+        gpu_mem_kind: tillandsias_core::local_models::GpuMemKind::Dedicated,
         npu: true,
+        npu_gen: None,
+        source: "default",
     }
 }
 
@@ -115,8 +118,11 @@ fn recommend_follows_device_and_vram() {
     );
     // 8 GB of VRAM: it does not, the NPU row is next.
     let small = HostDevices {
-        gpu_vram_gb: Some(8.0),
+        gpu_mem_gb: Some(8.0),
+        gpu_mem_kind: tillandsias_core::local_models::GpuMemKind::Dedicated,
         npu: true,
+        npu_gen: None,
+        source: "default",
     };
     assert_eq!(
         recommend(&cat, "vision", &small).unwrap().id,
@@ -124,8 +130,11 @@ fn recommend_follows_device_and_vram() {
     );
     // Unknown VRAM, no NPU: only CPU rows remain.
     let cpu_only = HostDevices {
-        gpu_vram_gb: None,
+        gpu_mem_gb: None,
+        gpu_mem_kind: tillandsias_core::local_models::GpuMemKind::Dedicated,
         npu: false,
+        npu_gen: None,
+        source: "default",
     };
     assert_eq!(
         recommend(&cat, "stt", &cpu_only).unwrap().id,
