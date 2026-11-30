@@ -9,7 +9,7 @@
 --   1 AGENTS       provider lemonade (openai-compatible, baseURL from the env,
 --                  only downloaded chat/tool-calling models) and two primary
 --                  agents: local-build (full tools) and local-plan (write, edit,
---                  bash off), both on lemonade/<chosen>; everything else kept
+--                  bash off), both on lemonade/local-router (2480-pilr), whose id is the choice
 --   2 RULE         the chosen model is the tool-calling one with the largest
 --                  context_length (ties: smallest id), never a bigger chat-only
 --   3 UNAVAILABLE  Lemonade unreachable: config byte-identical, exit 0, one
@@ -85,15 +85,17 @@ local lb, lp = ag["local-build"] or {}, ag["local-plan"] or {}
 local lpt = lp.tools or {}
 arm("1 AGENTS lemonade provider + local-build/local-plan primaries; defaults and existing agents kept",
     r1.code == 0 and prov.npm == "@ai-sdk/openai-compatible" and (prov.options or {}).baseURL == BASE
-        and table.concat(ids, ",") == "Alt-Tool,Big-Tool,Huge-Chat,Small-Tool"
+        and table.concat(ids, ",") == "Alt-Tool,Big-Tool,Huge-Chat,Small-Tool,local-router"
         and lb.mode == "primary" and lp.mode == "primary" and lb.tools == nil
         and lpt.write == false and lpt.edit == false and lpt.bash == false
         and c.default_agent == "build" and c.model == "opencode/big-pickle"
         and ag["local-experts"] ~= nil and (c.provider or {}).ollama ~= nil and c.mcp ~= nil,
     "code=" .. tostring(r1.code) .. " ids=" .. table.concat(ids, ",") .. " out=" .. (r1.stdout or "") .. " err=" .. (r1.stderr or ""))
-arm("2 RULE tool-calling first, then largest context_length, then smallest id",
-    lb.model == "lemonade/Alt-Tool" and lp.model == "lemonade/Alt-Tool",
-    tostring(lb.model) .. "/" .. tostring(lp.model))
+-- 2480-pilr: the agents name lemonade/local-router; its `id` is the choice.
+local lrm = (prov.models or {})["local-router"] or {}
+arm("2 RULE local-router resolves to tool-calling first, then largest context_length, then smallest id",
+    lb.model == "lemonade/local-router" and lp.model == "lemonade/local-router" and lrm.id == "Alt-Tool",
+    tostring(lb.model) .. "/" .. tostring(lp.model) .. " id=" .. tostring(lrm.id))
 
 -- 3 unreachable
 local r3 = run({ ABS .. "/cfg-b.json" }, "http://127.0.0.1:1/api/v1")

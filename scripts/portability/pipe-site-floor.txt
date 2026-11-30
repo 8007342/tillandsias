@@ -530,7 +530,6 @@ scripts scripts/test-pre-push-plan-lane-fails-closed-without-binary.sh 7
 scripts scripts/test-pre-push-work-ref-lane.sh 12
 scripts scripts/test-pretooluse-command-policy.sh 3
 scripts scripts/test-provider-device-auth.sh 1
-scripts scripts/test-reclaim-stranded-claims.sh 9
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-release-asset-integrity.sh 4
 scripts scripts/test-reopen-is-history-not-loss.sh 4

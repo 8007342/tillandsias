@@ -946,6 +946,26 @@ v56.11.29.1 Windows smoke test (2026-11-30, order 2480-pilr).
 #### Scenario: Default model
 - **WHEN** Lemonade is reachable
 - **THEN** the lane's default model SHALL be the local router entry, not empty
+- **AND** the entry SHALL be named `local-router` in Pi (provider), Oh My Pi
+  (provider, with `modelRoles` `default` and `plan`) and OpenCode (a
+  `lemonade` model whose `id` is the resolved model, used by the
+  `local-build` and `local-plan` Tab agents)
+- **AND** it SHALL resolve to the first `coder` row of
+  `images/models/lemonade-catalog.tsv` that Lemonade lists, else to a
+  tool-calling model, then GPU over NPU over CPU, then the larger context
+
+#### Scenario: CPU fallback
+- **WHEN** Lemonade is unreachable and the forge's ollama
+  (`TILLANDSIAS_LOCAL_FALLBACK_URL`, default `http://inference:11434/v1`) lists
+  a chat model
+- **THEN** `local-router` SHALL point at that ollama model and the lane SHALL
+  start
+- **AND** the one `note:` line SHALL still name the cause and say the model in
+  use is not Lemonade's
+- **AND** with no fallback either, the lane SHALL keep the terminal open as a
+  shell instead of starting a harness that cannot answer
+- Pre-fix result: FAILS, measured by `litmus:forge-local-router-failsoft`
+  (7 of 8 arms red on linux-next 912aff398)
 
 ## Sources of Truth
 
