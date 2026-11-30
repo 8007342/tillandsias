@@ -487,3 +487,156 @@ fn nothing_forge_facing_can_spend_a_consent_token() {
         assert!(!relay.contains(name), "lemonade_relay.rs names {name}");
     }
 }
+
+// ---- 2478-lcal: the "Local models" menu model and the click path ----
+
+fn leaves(m: &tillandsias_host_shell::menu_state::MenuItem) -> Vec<(String, String)> {
+    m.children
+        .iter()
+        .map(|c| (c.id.clone(), c.label.clone()))
+        .collect()
+}
+
+#[test]
+fn flag_off_builds_no_local_models_menu_and_mints_nothing() {
+    let book = ConsentBook::in_memory();
+    let menu = local_models_menu(false, &catalog(), &host(), &[], &HashMap::new());
+    assert!(menu.is_none(), "flag off must not show Local models");
+    assert_eq!(book.offers_minted(), 0);
+}
+
+#[tokio::test]
+async fn flag_off_click_is_dark_and_sends_nothing() {
+    let admin = FakeAdmin::with(&[]);
+    let book = ConsentBook::in_memory();
+    let out = click_role(
+        false,
+        &catalog(),
+        "coder",
+        &host(),
+        &admin,
+        &book,
+        fast(),
+        |_| async { panic!("no dialog when dark") },
+    )
+    .await;
+    assert_eq!(out, Outcome::Dark);
+    assert_eq!(admin.calls(), 0);
+    assert_eq!(book.offers_minted(), 0);
+}
+
+#[test]
+fn flag_on_lists_every_role_with_status() {
+    let cat = catalog();
+    let have = vec!["Qwen3-14B-GGUF".to_string()];
+    let menu = local_models_menu(true, &cat, &host(), &have, &HashMap::new()).expect("menu");
+    assert_eq!(menu.id, MENU_LOCAL_MODELS);
+    assert_eq!(menu.label, "Local models");
+    let l = leaves(&menu);
+    let get = |role: &str| {
+        l.iter()
+            .find(|(id, _)| role_for_menu_id(id) == Some(role))
+            .map(|(_, lab)| lab.clone())
+            .unwrap_or_else(|| panic!("no leaf for {role}"))
+    };
+    assert_eq!(get("chat"), "chat: ready: Qwen3-14B-GGUF");
+    assert_eq!(
+        get("coder"),
+        "coder: not downloaded (Qwen3-Coder-30B-A3B-Instruct-GGUF)"
+    );
+    // sfx's first placeable row is gated: refused by name, never offered.
+    assert!(
+        get("sfx").starts_with("sfx: refused: refused:model-pull:licence-gated:ThinkSound-SFX"),
+        "{}",
+        get("sfx")
+    );
+    let mut roles: Vec<&str> = cat.iter().map(|e| e.role.as_str()).collect();
+    roles.dedup();
+    assert_eq!(l.len(), roles.len());
+}
+
+#[tokio::test]
+async fn click_on_missing_permissive_model_shows_the_verbatim_ask() {
+    let cat = catalog();
+    let admin = FakeAdmin::with(&[]);
+    let book = ConsentBook::in_memory();
+    let expected = ask_download(recommend(&cat, "coder", &host()).unwrap());
+    let shown = Mutex::new(None);
+    let out = click_role(true, &cat, "coder", &host(), &admin, &book, fast(), |ask| {
+        *shown.lock().unwrap() = Some(ask);
+        async { true }
+    })
+    .await;
+    assert_eq!(shown.lock().unwrap().as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        out,
+        Outcome::Pulled {
+            id: "Qwen3-Coder-30B-A3B-Instruct-GGUF".into()
+        }
+    );
+    assert_eq!(admin.pulls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn click_on_gated_row_is_refused_by_name_without_an_offer() {
+    let admin = FakeAdmin::with(&[]);
+    let book = ConsentBook::in_memory();
+    let out = click_role(
+        true,
+        &catalog(),
+        "sfx",
+        &host(),
+        &admin,
+        &book,
+        fast(),
+        |_| async { panic!("a gated model is never offered") },
+    )
+    .await;
+    match out {
+        Outcome::Refused(r) => assert!(r.contains("licence-gated:ThinkSound-SFX"), "{r}"),
+        o => panic!("expected refusal, got {o:?}"),
+    }
+    assert_eq!(book.offers_minted(), 0);
+    assert_eq!(admin.pulls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn declining_spends_the_token_and_pulls_nothing() {
+    let admin = FakeAdmin::with(&[]);
+    let book = ConsentBook::in_memory();
+    let out = click_role(
+        true,
+        &catalog(),
+        "coder",
+        &host(),
+        &admin,
+        &book,
+        fast(),
+        |_| async { false },
+    )
+    .await;
+    match out {
+        Outcome::Refused(r) => assert_eq!(r, "refused:model-pull:declined"),
+        o => panic!("expected declined, got {o:?}"),
+    }
+    assert_eq!(book.offers_minted(), 1);
+    assert!(!book.granted("Qwen3-Coder-30B-A3B-Instruct-GGUF"));
+    assert_eq!(admin.pulls.load(Ordering::SeqCst), 0);
+    // The declined offer is spent: no live offer remains to redeem.
+    assert!(book.state.lock().unwrap().offers.is_empty());
+}
+
+#[test]
+fn a_last_click_refusal_is_shown_on_the_role() {
+    let mut last = HashMap::new();
+    last.insert(
+        "coder".to_string(),
+        "refused:model-pull:pull-failed:x:boom".to_string(),
+    );
+    let menu = local_models_menu(true, &catalog(), &host(), &[], &last).unwrap();
+    assert!(
+        leaves(&menu)
+            .iter()
+            .any(|(_, l)| l == "coder: refused: refused:model-pull:pull-failed:x:boom")
+    );
+}
