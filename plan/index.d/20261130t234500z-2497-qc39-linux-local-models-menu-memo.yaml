@@ -2,7 +2,7 @@
 # Filed by memo at the coordinator's request, splitting 2492-tdev (2026-11-30).
 packets:
   - packet_id: linux-tray-local-models-menu
-    order: 2496-hws3
+    order: 2497-qc39
     status: blocked
     blocked_by: [2471-5awp]
     kind: feature
