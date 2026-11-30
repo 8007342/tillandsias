@@ -7370,7 +7370,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Plan-lane merge-scoping fixture passed"
 
     _step "Checking the reclaim-stranded-claims fixture (943-unii)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-reclaim-stranded-claims.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-reclaim-stranded-claims.lua" 2>&1; then
         _error "the stranded-claim reaper regressed (943-unii) — see the failing case above"
         exit 1
     fi
