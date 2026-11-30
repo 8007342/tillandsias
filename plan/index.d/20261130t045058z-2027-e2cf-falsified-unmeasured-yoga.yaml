@@ -1,0 +1,13 @@
+status:
+  - packet_id: a-cold-opencode-lane-agent-dies-on-eproto-tls-handshake-inside-the-spliced-proxy-tunnel
+    field: status
+    value: falsified
+    ts: "2026-11-30T04:50:58Z"
+    host: yoga
+events:
+  - packet_id: a-cold-opencode-lane-agent-dies-on-eproto-tls-handshake-inside-the-spliced-proxy-tunnel
+    event: {type: note, ts: "2026-11-30T04:50:58Z", host: yoga, summary: "STATUS CORRECTION: the 2026-11-17 'implemented' came from ancestry on c20ddead1, lenovinha's opencode release-installer change (litmus harness-curl-install-shape), which only names 2027-e2cf in its subject and does not touch EPROTO. Nothing has fixed it; the v56.11.29.1 cold smoke (2026-11-30) failed on it again. Moved back via falsified."}
+  - packet_id: a-cold-opencode-lane-agent-dies-on-eproto-tls-handshake-inside-the-spliced-proxy-tunnel
+    event: {type: note, ts: "2026-11-30T04:50:58Z", host: yoga, summary: "UNMEASURED, not fixed (yoga 2026-11-30, operator allowed 5 turns): 5 of 5 lanes ANSWERED, no EPROTO: runs 1-2 warm, 3-5 cold (reset + cred clear + init, then the 1941-smkp prompt). Socket (ss in-forge every 0.25 s), squid and opencode logs were captured each run. A synthetic probe on the enclave net (16 parallel npm downloads + 40 concurrent opencode.ai fetches via squid, curl and node over CONNECT) answered 120 of 120. So no criterion that reds on today's code exists yet; the failure is intermittent (yoga: EPROTO in v56.10.31.1, v56.10.31.2, v56.11.7.1, v56.11.29.1; answered in v56.11.28.1, v56.11.28.2 and today's 5)."}
+  - packet_id: a-cold-opencode-lane-agent-dies-on-eproto-tls-handshake-inside-the-spliced-proxy-tunnel
+    event: {type: note, ts: "2026-11-30T04:50:58Z", host: yoga, summary: "v56.11.29.1 lane window (squid): opencode.ai is spliced; the failing request rode a NEW tunnel (CONNECT 291.518, 132 ms, 4359 B: about a certificate and an alert), not the 11-01 reused-idle-tunnel shape, while the forge warm-up pulled npm/crates/pypi/release-assets. Next: keep the in-forge socket and log capture on every cold lane (cheap, no turns), so the next natural failure is recorded; the fix (bounded retry of the one failed request, logged, or a fresh tunnel per stream) waits for that red."}
