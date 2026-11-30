@@ -174,7 +174,7 @@ async fn a_missing_model_asks_once_and_pulls_once_and_a_second_use_does_not_ask(
 }
 
 #[tokio::test]
-async fn a_held_grant_repulls_without_asking() {
+async fn a_held_grant_repulls_without_asking_and_a_restart_asks_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("grants.tsv");
     let book = ConsentBook::at(path.clone());
@@ -184,18 +184,27 @@ async fn a_held_grant_repulls_without_asking() {
     };
     ensure(true, "chat", &admin, &book, Some(&token)).await;
 
-    // A restarted tray (fresh book on the same file) and an emptied cache:
-    // the yes is standing, so it pulls without a second ask.
-    let book2 = ConsentBook::at(path);
+    // The same tray, the cache emptied: the yes stands, no second ask.
     let admin2 = FakeAdmin::with(&[]);
-    let out = ensure(true, "chat", &admin2, &book2, None).await;
+    let out = ensure(true, "chat", &admin2, &book, None).await;
     assert_eq!(
         out,
         Outcome::Pulled {
             id: "Qwen3-14B-GGUF".into()
         }
     );
-    assert_eq!(book2.offers_minted(), 0);
+    assert_eq!(book.offers_minted(), 1);
+
+    // 2477-lgrt: a restarted tray on the same file asks again. The file is
+    // an audit log, and a grant is never read back from disk.
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Qwen3-14B-GGUF	")
+    );
+    let book2 = ConsentBook::at(path);
+    let out = ensure(true, "chat", &FakeAdmin::with(&[]), &book2, None).await;
+    assert!(matches!(out, Outcome::Ask { .. }), "{out:?}");
 }
 
 #[tokio::test]
@@ -236,11 +245,12 @@ async fn a_declined_offer_pulls_nothing() {
 async fn a_gated_licence_without_approval_is_refused_by_name() {
     let admin = FakeAdmin::with(&[]);
     let book = ConsentBook::in_memory();
-    let out = ensure(true, "image-edit", &admin, &book, None).await;
+    let cat = one_row("gated:flux-non-commercial");
+    let out = ensure_role(true, &cat, "coder", &host(), &admin, &book, None, fast()).await;
     assert_eq!(
         out,
         Outcome::Refused(
-            "refused:model-pull:licence-gated:Flux-2-Klein-4B:flux-non-commercial".into()
+            "refused:model-pull:licence-gated:Test-Model-GGUF:flux-non-commercial".into()
         )
     );
     assert_eq!(admin.pulls.load(Ordering::SeqCst), 0);
@@ -250,13 +260,14 @@ async fn a_gated_licence_without_approval_is_refused_by_name() {
 #[tokio::test]
 async fn a_gated_model_already_downloaded_is_ready() {
     // The operator's own downloads are theirs: no refusal, no pull.
-    let admin = FakeAdmin::with(&["Flux-2-Klein-4B"]);
+    let admin = FakeAdmin::with(&["Test-Model-GGUF"]);
     let book = ConsentBook::in_memory();
-    let out = ensure(true, "image-edit", &admin, &book, None).await;
+    let cat = one_row("gated:flux-non-commercial");
+    let out = ensure_role(true, &cat, "coder", &host(), &admin, &book, None, fast()).await;
     assert_eq!(
         out,
         Outcome::Ready {
-            id: "Flux-2-Klein-4B".into()
+            id: "Test-Model-GGUF".into()
         }
     );
     assert_eq!(admin.pulls.load(Ordering::SeqCst), 0);
@@ -384,4 +395,95 @@ fn the_default_upstream_is_host_loopback_lemonade() {
             .parse::<SocketAddr>()
             .unwrap()
     );
+}
+
+// ── 2477-lgrt: unforgeable grants and the permissive register ──
+
+fn one_row(licence: &str) -> Vec<Entry> {
+    parse_catalog(&format!("coder\tTest-Model-GGUF\tgpu\t1.0\t{licence}\n")).unwrap()
+}
+
+#[tokio::test]
+async fn a_planted_grant_line_does_not_authorise_a_pull() {
+    // Anything that can write the user's files could append this line.
+    let dir = std::env::temp_dir().join(format!("lgrt-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("lemonade-pull-grants.tsv");
+    std::fs::write(&path, "Test-Model-GGUF\t2026-11-30T00:00:00Z\n").unwrap();
+    let book = ConsentBook::at(path);
+    let admin = FakeAdmin::with(&[]);
+    let cat = one_row("open:apache-2.0");
+    let out = ensure_role(true, &cat, "coder", &host(), &admin, &book, None, fast()).await;
+    assert!(
+        matches!(out, Outcome::Ask { .. }),
+        "a file line is not a grant: {out:?}"
+    );
+    assert_eq!(admin.pulls.load(Ordering::SeqCst), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_open_licence_outside_the_permissive_register_is_refused() {
+    let admin = FakeAdmin::with(&[]);
+    let book = ConsentBook::in_memory();
+    let cat = one_row("open:llama3.1-community");
+    let out = ensure_role(true, &cat, "coder", &host(), &admin, &book, None, fast()).await;
+    assert_eq!(
+        out,
+        Outcome::Refused(
+            "refused:model-pull:licence-not-permissive:Test-Model-GGUF:llama3.1-community".into()
+        )
+    );
+    assert_eq!(
+        book.offers_minted(),
+        0,
+        "a non-register licence is never offered"
+    );
+    assert_eq!(admin.pulls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_permissive_set_is_the_media_licence_register_s_allowed_list() {
+    let lua = include_str!("../../../scripts/lua/check-model-licence-register.lua");
+    let start = lua.find("local ALLOWED = {").expect("ALLOWED table");
+    let body = &lua[start..start + lua[start..].find("\n}").expect("table end")];
+    let mut theirs: Vec<&str> = body
+        .split("[\"")
+        .skip(1)
+        .filter_map(|s| s.split_once("\"]").map(|(k, _)| k))
+        .collect();
+    theirs.sort_unstable();
+    let mut ours = PERMISSIVE_SPDX.to_vec();
+    ours.sort_unstable();
+    assert_eq!(ours, theirs);
+}
+
+#[test]
+fn every_open_catalog_row_is_in_the_permissive_register() {
+    for e in catalog() {
+        if let Licence::Open(l) = &e.licence {
+            assert!(PERMISSIVE_SPDX.contains(&l.as_str()), "{}: {l}", e.id);
+        }
+    }
+}
+
+#[test]
+fn flux_2_klein_4b_is_catalogued_as_apache() {
+    // black-forest-labs/FLUX.2-klein-4B LICENSE.md, Apache-2.0, sha256
+    // ca02bc51900ab07789d1b70283329e7137f5af98f5161c23a1c81fc38a4af1fe (2490-dalc).
+    let e = catalog()
+        .into_iter()
+        .find(|e| e.id == "Flux-2-Klein-4B")
+        .unwrap();
+    assert_eq!(e.licence, Licence::Open("apache-2.0".into()));
+}
+
+#[test]
+fn nothing_forge_facing_can_spend_a_consent_token() {
+    // The relay is what a forge reaches. It must never name the consent book
+    // or the first-use flow, so only the tray's own UI can redeem a grant.
+    let relay = include_str!("lemonade_relay.rs");
+    for name in ["ConsentBook", "ensure_role", "redeem("] {
+        assert!(!relay.contains(name), "lemonade_relay.rs names {name}");
+    }
 }

@@ -42,6 +42,23 @@ pub const TOKEN_TTL: Duration = Duration::from_secs(600);
 /// Assumed fetch rate for the minutes estimate.
 pub const ASSUMED_DOWNLOAD_BYTES_PER_S: u64 = 10_000_000;
 
+/// The permissive register (2477-lgrt): the SPDX ids the media licence register
+/// allows (scripts/lua/check-model-licence-register.lua `ALLOWED`; a test keeps
+/// the two equal). Only these take a tray click as download consent; any other
+/// licence needs the OS-verified accept-licence (2458-whel) and until then is
+/// refused.
+pub const PERMISSIVE_SPDX: &[&str] = &[
+    "apache-2.0",
+    "mit",
+    "bsd-3-clause",
+    "unlicense",
+    "openrail++",
+    "creativeml-openrail-m",
+    "openrail",
+    "openrail-m",
+    "cc-by-4.0",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Gpu,
@@ -288,8 +305,10 @@ struct BookState {
     minted: usize,
 }
 
-/// Standing host grants per model id plus the single-use offers. With a path,
-/// grants persist one per row (`id<TAB>granted_at`) so a restart never re-asks.
+/// Host grants per model id plus the single-use offers. Grants live in memory
+/// for this tray process (2477-lgrt). With a path, each grant is also appended
+/// (`id<TAB>granted_at`) as an audit log that is never read back, so after a
+/// restart the operator is asked again.
 pub struct ConsentBook {
     state: Mutex<BookState>,
     path: Option<PathBuf>,
@@ -331,23 +350,13 @@ impl ConsentBook {
     }
 
     pub fn granted(&self, id: &str) -> bool {
-        if self
-            .state
+        // 2477-lgrt: only a grant spent in THIS tray process counts. The file
+        // is an append-only audit log, never read back: a line anything could
+        // plant in the user's files must not authorise a download.
+        self.state
             .lock()
             .map(|s| s.granted.contains(id))
             .unwrap_or(false)
-        {
-            return true;
-        }
-        let held = self
-            .path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .is_some_and(|b| b.lines().any(|r| r.split('\t').next() == Some(id)));
-        if held && let Ok(mut s) = self.state.lock() {
-            s.granted.insert(id.to_string());
-        }
-        held
     }
 
     fn offer(&self, role: &str, id: &str) -> String {
@@ -500,6 +509,13 @@ pub async fn ensure_role(
     if let Licence::Gated(l) = &e.licence {
         // Until 2458-whel's OS-verified signer exists, never pulled.
         return refused(&format!("licence-gated:{}:{l}", e.id));
+    }
+    if let Licence::Open(l) = &e.licence
+        && !PERMISSIVE_SPDX.contains(&l.as_str())
+    {
+        // 2477-lgrt: outside the permissive register a click is not enough;
+        // the OS-verified accept-licence (2458-whel) does not exist yet.
+        return refused(&format!("licence-not-permissive:{}:{l}", e.id));
     }
     if !book.granted(&e.id) {
         match token.filter(|t| !t.is_empty()) {
