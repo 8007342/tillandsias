@@ -922,6 +922,31 @@ the architecture already decided.
   not depend on the document
 - **AND** the watcher MAY still harvest the project-trust and theme keys.
 
+### Requirement: Local-model lanes default to the local router and fail soft when Lemonade is unreachable
+<!-- req-id: 487605c4 -->
+
+The Pi and Oh My Pi lanes (orders 2454-lhar, 2455-lomp) SHALL select the local
+models router as their default model, so a session never opens with no model
+chosen. When the forge cannot reach Lemonade, either because the host relay
+(`TILLANDSIAS_LEMONADE_RELAY`, 2466-lflg) is off or because Lemonade is not
+running on the host, the lane SHALL NOT crash. It SHALL say which of the two it
+is, and how to fix it, in one line, and keep the terminal open. Found in the
+v56.11.29.1 Windows smoke test (2026-11-30, order 2480-pilr).
+
+#### Scenario: Relay off
+- **WHEN** a Pi or Omp lane starts with the host relay flag unset
+- **THEN** the lane SHALL print a `note:` line naming the relay flag as the cause
+- **AND** the session SHALL stay open instead of exiting
+
+#### Scenario: Lemonade not running
+- **WHEN** the relay is on but host Lemonade does not answer `/models`
+- **THEN** the lane SHALL print a `note:` line saying Lemonade is not running on the host
+- **AND** a later relaunch SHALL connect once Lemonade is up, with no forge rebuild
+
+#### Scenario: Default model
+- **WHEN** Lemonade is reachable
+- **THEN** the lane's default model SHALL be the local router entry, not empty
+
 ## Sources of Truth
 
 - `cheatsheets/runtime/forge-container.md` — Forge Container reference and patterns

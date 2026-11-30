@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: v56.11.29.1 Windows smoke findings on the Pi and Omp lanes (2026-11-30).
+packets:
+  - packet_id: pi-omp-fail-soft-and-default-to-the-local-router
+    order: 2480-pilr
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [forge, lemonade, pi, omp]
+    estimated_hours: 4
+    owned_files:
+      - images/default/lib-local-models.sh
+      - images/default/lua/local-models-pi.lua
+      - openspec/specs/default-image/spec.md
+    related: [2454-lhar, 2455-lomp, 2466-lflg, 2456-lrly]
+    title: |
+      Pi and Omp default to the local router, and fail soft naming the cause when Lemonade is unreachable
+    context: |
+      In the v56.11.29.1 Windows smoke test, the Pi lane crashed when Lemonade was not running. After Lemonade was
+      started, it crashed again with the same "cannot connect" error. Omp showed "Discovery Failed: ECONNREFUSED" and
+      had no default model. The host relay flag was unset, so the forge could not reach host Lemonade by design.
+      The bugs: the crash, the message not naming the relay flag or the stopped Lemonade, and the empty default model.
+      See plan/issues/smoke-e2e-findings-v56.11.29.1-2026-11-30-windows-doris.md and the default-image requirement
+      "Local-model lanes default to the local router and fail soft when Lemonade is unreachable".
+    verifiable_closure: |
+      A litmus starts the Pi and Omp entrypoints against no Lemonade. Each prints one note: line naming the cause and
+      does not exit non-zero. Against a stub /models, the default model is the local router entry.
+    unscoreable: "the litmus that closes this is written with the fix"
+    next_action: Red litmus first, then make the entrypoints fail soft and set the router default.
