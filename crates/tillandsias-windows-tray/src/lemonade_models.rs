@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tillandsias_host_shell::menu_state::MenuItem;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::lemonade_relay;
@@ -556,6 +557,137 @@ pub async fn ensure_role(
         tokio::time::sleep(poll.interval).await;
     }
     refused(&format!("pull-timeout:{}", e.id))
+}
+
+// ---- 2478-lcal: the operator-initiated "Local models" tray submenu ----
+
+/// Menu id of the submenu, and the prefix of each role leaf's id.
+pub const MENU_LOCAL_MODELS: &str = "lemonade-local-models";
+pub const MENU_ROLE_PREFIX: &str = "lemonade-model:";
+
+/// What a role's leaf shows. Computed without minting an offer, with the same
+/// order of checks as [`ensure_role`], so a gated or non-permissive model is
+/// shown refused by name and is never offered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoleStatus {
+    Ready(String),
+    Missing(String),
+    Refused(String),
+}
+
+pub fn role_status(cat: &[Entry], role: &str, host: &HostDevices, have: &[String]) -> RoleStatus {
+    if let Some(e) = cat
+        .iter()
+        .filter(|e| e.role == role)
+        .find(|e| have.iter().any(|h| h == &e.id))
+    {
+        return RoleStatus::Ready(e.id.clone());
+    }
+    let Some(e) = recommend(cat, role, host) else {
+        return RoleStatus::Refused(format!("refused:model-pull:no-model-for-role:{role}"));
+    };
+    match &e.licence {
+        Licence::Gated(l) => {
+            RoleStatus::Refused(format!("refused:model-pull:licence-gated:{}:{l}", e.id))
+        }
+        Licence::Open(l) if !PERMISSIVE_SPDX.contains(&l.as_str()) => RoleStatus::Refused(format!(
+            "refused:model-pull:licence-not-permissive:{}:{l}",
+            e.id
+        )),
+        Licence::Open(_) => RoleStatus::Missing(e.id.clone()),
+    }
+}
+
+/// The catalog's roles, first-seen order.
+fn roles(cat: &[Entry]) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for e in cat {
+        if !out.contains(&e.role.as_str()) {
+            out.push(&e.role);
+        }
+    }
+    out
+}
+
+/// The "Local models" submenu, or `None` when the host-only flag is off. Pure:
+/// it reads the catalog, the last-known downloaded list and the last click's
+/// refusal per role; it never talks to Lemonade or mints an offer.
+pub fn local_models_menu(
+    opted_in: bool,
+    cat: &[Entry],
+    host: &HostDevices,
+    have: &[String],
+    last: &HashMap<String, String>,
+) -> Option<MenuItem> {
+    if !opted_in {
+        return None;
+    }
+    let children = roles(cat)
+        .into_iter()
+        .map(|role| {
+            let status = match (role_status(cat, role, host, have), last.get(role)) {
+                (RoleStatus::Ready(id), _) => format!("ready: {id}"),
+                (_, Some(why)) => format!("refused: {why}"),
+                (RoleStatus::Missing(id), None) => format!("not downloaded ({id})"),
+                (RoleStatus::Refused(why), None) => format!("refused: {why}"),
+            };
+            MenuItem::leaf(
+                format!("{MENU_ROLE_PREFIX}{role}"),
+                format!("{role}: {status}"),
+            )
+        })
+        .collect();
+    Some(MenuItem::submenu(
+        MENU_LOCAL_MODELS,
+        "Local models",
+        children,
+    ))
+}
+
+pub fn role_for_menu_id(id: &str) -> Option<&str> {
+    id.strip_prefix(MENU_ROLE_PREFIX).filter(|r| !r.is_empty())
+}
+
+/// One operator click on a role. `confirm` is the modal Yes/No dialog: it is
+/// handed [`Outcome::Ask`]'s `ask` verbatim. Yes spends the token and pulls;
+/// No declines it (spent, nothing granted, nothing pulled). Only the tray's
+/// own click path calls this.
+#[allow(clippy::too_many_arguments)]
+pub async fn click_role<F, Fut>(
+    opted_in: bool,
+    cat: &[Entry],
+    role: &str,
+    host: &HostDevices,
+    admin: &dyn LemonadeAdmin,
+    book: &ConsentBook,
+    poll: PollPolicy,
+    confirm: F,
+) -> Outcome
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let first = ensure_role(opted_in, cat, role, host, admin, book, None, poll).await;
+    let Outcome::Ask { token, ask, .. } = first else {
+        return first;
+    };
+    if confirm(ask).await {
+        ensure_role(opted_in, cat, role, host, admin, book, Some(&token), poll).await
+    } else {
+        book.decline(&token);
+        refused("declined")
+    }
+}
+
+/// What the tray assumes about this host until a DXGI probe exists in the
+/// tray crate (968-mp4e's `vram_gb` lives in the in-VM headless crate): a
+/// discrete GPU with a 16 GB budget and no NPU. Conservative: it only narrows
+/// what is recommended; the operator's own downloads always count as ready.
+pub fn tray_host_devices() -> HostDevices {
+    HostDevices {
+        gpu_vram_gb: Some(16.0),
+        npu: false,
+    }
 }
 
 #[cfg(test)]
