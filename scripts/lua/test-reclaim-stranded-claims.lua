@@ -1,6 +1,6 @@
 -- @env PATH HOME
 -- @trace order:662-s9z5, order:943-unii, order:2027-e2cf, spec:ci-release
--- inputs: scripts/reclaim-stranded-claims.sh scripts/check-stranded-in-progress.sh scripts/plan-binary-probe.sh crates/tillandsias-plan/
+-- inputs: images/default/lib-common.sh plan/index.yaml scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/lib/tool-dispatch.sh scripts/lua/check-fragment-status-loss.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/reclaim-stranded-claims.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
 --
 -- test-reclaim-stranded-claims.lua — scripts/reclaim-stranded-claims.sh after its 662-s9z5
 -- rewrite (delegate to expire-claims; typed refusals; an apply that reclaims nothing exits
