@@ -9,7 +9,7 @@ packets:
   desired_release: v0.5
   pickup_role: windows
   capability_tags: [lemonade, relay, windows, image]
-  size: XS
+  size: S
   implementer_tier: sonnet
   estimated_hours: 1
   title: 'The relay''s serialised media routes wait up to 600 s for the upstream response (Lemonade''s own cap), not the 120 s JSON idle cap that cut warm 512² Klein edits off at about 121 s'
