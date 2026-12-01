@@ -496,6 +496,7 @@ impl VzRuntime {
             ],
             nvram: Some(existing("nvram.bin").unwrap_or_else(|| tmp.path().join("nvram.bin"))),
             entropy,
+            balloon: true,
             identity: None,
             ..boot::VzBootConfig::defaults()
         };
@@ -1133,7 +1134,16 @@ impl VzRuntime {
         });
 
         // 1. Write user-data
-        let user_data_content = provision_user_data(secure_control_wire);
+        let measure = measurement_overrides(&|k| std::env::var(k).ok(), u64::MAX);
+        if measure.skip_kernel_upgrade || measure.kernel_args.is_some() {
+            eprintln!(
+                "[tillandsias-vz] MEASUREMENT OVERRIDE (2521-kpan): guest skip_kernel_upgrade={} \
+                 kernel_args={:?}. Not a supported configuration.",
+                measure.skip_kernel_upgrade, measure.kernel_args
+            );
+        }
+        let user_data_content =
+            apply_guest_measurement(&provision_user_data(secure_control_wire), &measure);
 
         // 1055-e8ie. THE PROVISIONING SCRIPT IS PART OF THE INSTANCE IDENTITY.
         //
@@ -1252,6 +1262,78 @@ fn home_src_dir() -> std::path::PathBuf {
 /// asserted by a test WITHOUT booting a VM. The readiness work this packet adds
 /// is about not trusting signals nobody verified; a systemd unit that only ever
 /// gets read by a human is one of those signals.
+/// Order 2521-kpan. MEASUREMENT SEAMS for the macOS guest-fault investigation
+/// (memory size, balloon, guest kernel command line, skipping the 1925-gupg
+/// upgrade). Like `TILLANDSIAS_VZ_CPU_COUNT_FOR_MEASUREMENT` these are NOT
+/// configuration: they are read from the environment only, are unset in every
+/// normal launch, and with all of them unset this returns exactly the defaults
+/// (pinned by `measurement_settings_unset_leave_every_default`). Memory can only
+/// CONSTRAIN the guest (2..=the host-derived GiB), never grow it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MeasurementOverrides {
+    pub memory_bytes: u64,
+    pub balloon: bool,
+    pub kernel_args: Option<String>,
+    pub skip_kernel_upgrade: bool,
+}
+
+pub(crate) const MEASURE_MEMORY_GIB: &str = "TILLANDSIAS_VZ_MEMORY_GIB_FOR_MEASUREMENT";
+pub(crate) const MEASURE_BALLOON: &str = "TILLANDSIAS_VZ_BALLOON_FOR_MEASUREMENT";
+pub(crate) const MEASURE_KERNEL_ARGS: &str = "TILLANDSIAS_VZ_GUEST_KERNEL_ARGS_FOR_MEASUREMENT";
+pub(crate) const MEASURE_SKIP_UPGRADE: &str = "TILLANDSIAS_VZ_SKIP_GUEST_UPGRADE_FOR_MEASUREMENT";
+
+pub(crate) fn measurement_overrides(
+    get: &dyn Fn(&str) -> Option<String>,
+    derived_memory_bytes: u64,
+) -> MeasurementOverrides {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let memory_bytes = get(MEASURE_MEMORY_GIB)
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|g| *g >= 2 && g.saturating_mul(GIB) <= derived_memory_bytes)
+        .map(|g| g * GIB)
+        .unwrap_or(derived_memory_bytes);
+    let balloon = get(MEASURE_BALLOON).is_none_or(|v| v.trim() != "0");
+    // Only a plain token list reaches a shell line and the kernel command line.
+    let kernel_args = get(MEASURE_KERNEL_ARGS)
+        .map(|v| v.trim().to_string())
+        .filter(|v| {
+            !v.is_empty()
+                && v.len() <= 200
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " ._=,-".contains(c))
+        });
+    let skip_kernel_upgrade = get(MEASURE_SKIP_UPGRADE).is_some_and(|v| v.trim() == "1");
+    MeasurementOverrides {
+        memory_bytes,
+        balloon,
+        kernel_args,
+        skip_kernel_upgrade,
+    }
+}
+
+/// Apply the guest-side 2521-kpan seams to the provisioning script. With no
+/// guest-side override the script is returned byte-identical.
+///
+/// Kernel args ride every `grubby ... console=hvc0` line, so they take effect
+/// from the 2449-kxrb reboot on. With the upgrade skipped there is no reboot
+/// and the whole run stays on the release-day kernel (the 6.19.10 arm).
+pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -> String {
+    let mut s = script.to_string();
+    if ov.skip_kernel_upgrade {
+        s = s.replace(
+            "if dnf -y upgrade --refresh; then",
+            "if echo \"tillandsias-guest-upgrade SKIPPED for measurement (2521-kpan)\" >> /var/log/tillandsias-provision-marker && false; then",
+        );
+    }
+    if let Some(args) = &ov.kernel_args {
+        s = s.replace(
+            "--args=\"console=hvc0\"",
+            &format!("--args=\"console=hvc0 {args}\""),
+        );
+    }
+    s
+}
+
 fn provision_user_data(secure_control_wire: &str) -> String {
     r#"#!/bin/bash
 # 1055-e8ie. THIS SCRIPT MUST SAY WHERE IT DIED.
@@ -2877,6 +2959,9 @@ pub mod boot {
         /// boot. The save-restore probe also tries `false`, because Tart drops
         /// this device for VMs it can suspend.
         pub entropy: bool,
+        /// 2521-kpan: attach the virtio traditional memory balloon (the
+        /// default). `false` only under TILLANDSIAS_VZ_BALLOON_FOR_MEASUREMENT=0.
+        pub balloon: bool,
         /// 1918-vzsr: the machine identifier and MAC address to pin. `None`
         /// lets VZ pick fresh ones; a restore must reuse the saved VM's.
         pub identity: Option<MachineIdentity>,
@@ -2921,6 +3006,7 @@ pub mod boot {
                 nvram: None,
                 serial_writer_fd: None,
                 entropy: true,
+                balloon: true,
                 identity: None,
             }
         }
@@ -3287,10 +3373,12 @@ pub mod boot {
                 cfg.setEntropyDevices(&arr_e);
             }
 
-            let balloon = VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new();
-            let arr_b: Retained<NSArray<VZMemoryBalloonDeviceConfiguration>> =
-                NSArray::from_id_slice(&[Retained::cast(balloon)]);
-            cfg.setMemoryBalloonDevices(&arr_b);
+            if spec.balloon {
+                let balloon = VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new();
+                let arr_b: Retained<NSArray<VZMemoryBalloonDeviceConfiguration>> =
+                    NSArray::from_id_slice(&[Retained::cast(balloon)]);
+                cfg.setMemoryBalloonDevices(&arr_b);
+            }
 
             // virtio-fs shares. `home-src` is mounted by cloud-init at
             // /home/forge/src before the staged headless binary is installed;
@@ -3716,6 +3804,18 @@ impl VmRuntime for VzRuntime {
         // Baseline record: cheatsheets/runtime/macos-vz-guest-boot-baseline.md
         let (pinned_cpu_count, guest_memory_bytes) =
             guest_sizing(host_logical_cores(), host_memory_bytes());
+        // 2521-kpan measurement seams (memory, balloon); unset = these defaults.
+        let measure = measurement_overrides(&|k| std::env::var(k).ok(), guest_memory_bytes);
+        if measure.memory_bytes != guest_memory_bytes || !measure.balloon {
+            eprintln!(
+                "[tillandsias-vz] MEASUREMENT OVERRIDE (2521-kpan): memory={} GiB balloon={} \
+                 (host-derived default {} GiB, balloon on). Not a supported configuration.",
+                measure.memory_bytes / (1024 * 1024 * 1024),
+                measure.balloon,
+                guest_memory_bytes / (1024 * 1024 * 1024)
+            );
+        }
+        let guest_memory_bytes = measure.memory_bytes;
         eprintln!(
             "[tillandsias-vz] guest sizing: {pinned_cpu_count} vCPU / {} GiB (host: {} cores / {} \
              GiB) — order 919-jii2 host-headroom-aware allocation",
@@ -3919,6 +4019,7 @@ impl VmRuntime for VzRuntime {
             nvram: Some(self.image_root.join("nvram.bin")),
             serial_writer_fd,
             entropy: true,
+            balloon: measure.balloon,
             identity: Some(identity),
         };
 
@@ -6135,6 +6236,82 @@ mod tests {
         // 10 GiB: half is 5, the reserve allows 6 — half wins.
         let (_, mem) = guest_sizing(8, 10 * gib);
         assert_eq!(mem, 5 * gib);
+    }
+
+    #[test]
+    fn measurement_settings_unset_leave_every_default() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let none = |_: &str| None;
+        let ov = measurement_overrides(&none, 8 * GIB);
+        assert_eq!(
+            ov,
+            MeasurementOverrides {
+                memory_bytes: 8 * GIB,
+                balloon: true,
+                kernel_args: None,
+                skip_kernel_upgrade: false
+            }
+        );
+        let script = provision_user_data("off");
+        assert_eq!(
+            apply_guest_measurement(&script, &ov),
+            script,
+            "unset must not touch the script"
+        );
+    }
+
+    #[test]
+    fn measurement_settings_apply_only_within_their_bounds() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let set = env(&[
+            (MEASURE_MEMORY_GIB, "4"),
+            (MEASURE_BALLOON, "0"),
+            (MEASURE_KERNEL_ARGS, "arm64.nopauth"),
+            (MEASURE_SKIP_UPGRADE, "1"),
+        ]);
+        let ov = measurement_overrides(&set, 8 * GIB);
+        assert_eq!(ov.memory_bytes, 4 * GIB);
+        assert!(!ov.balloon);
+        assert_eq!(ov.kernel_args.as_deref(), Some("arm64.nopauth"));
+        let script = apply_guest_measurement(&provision_user_data("off"), &ov);
+        assert!(
+            !script.contains("if dnf -y upgrade --refresh; then"),
+            "upgrade not skipped"
+        );
+        assert!(script.contains("SKIPPED for measurement (2521-kpan)"));
+        assert!(script.contains("--args=\"console=hvc0 arm64.nopauth\""));
+        assert!(
+            !script.contains("--args=\"console=hvc0\""),
+            "every grubby line carries the args"
+        );
+
+        // Memory can only constrain, never grow; junk is ignored, never honoured.
+        for bad in ["16", "1", "x", ""] {
+            let pairs: &'static [(&'static str, &'static str)] = match bad {
+                "16" => &[(MEASURE_MEMORY_GIB, "16")],
+                "1" => &[(MEASURE_MEMORY_GIB, "1")],
+                "x" => &[(MEASURE_MEMORY_GIB, "x")],
+                _ => &[(MEASURE_MEMORY_GIB, "")],
+            };
+            assert_eq!(
+                measurement_overrides(&env(pairs), 8 * GIB).memory_bytes,
+                8 * GIB,
+                "{bad}"
+            );
+        }
+        // A kernel arg that could break out of the shell line is refused.
+        let inj = env(&[(MEASURE_KERNEL_ARGS, "x\" ; rm -rf / #")]);
+        assert_eq!(measurement_overrides(&inj, 8 * GIB).kernel_args, None);
+        // Balloon stays on for anything but "0".
+        assert!(measurement_overrides(&env(&[(MEASURE_BALLOON, "1")]), 8 * GIB).balloon);
     }
 
     /// The policy must never hand the guest more memory than the host has.
