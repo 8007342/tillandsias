@@ -167,6 +167,13 @@ const ROUTES: &[Route] = &[
         body: BodyKind::Media,
         serialised: true,
     },
+    // 2512-rups: in the 2490-dalc contract; JSON {model, image: base64}.
+    Route {
+        method: "POST",
+        path: "/api/v1/images/upscale",
+        body: BodyKind::Media,
+        serialised: true,
+    },
 ];
 
 /// Relay limits and the fixed upstream. Built by [`RelayConfig::tray_default`];

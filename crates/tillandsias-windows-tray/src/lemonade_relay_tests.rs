@@ -843,3 +843,22 @@ fn the_tray_is_dark_when_the_flag_is_unset() {
         "the dialer is armed only from hv::announce"
     );
 }
+
+/// 2512-rups: /images/upscale is in the 2490-dalc contract (spec
+/// inference-policy-router), JSON `{model, image: base64}`. The relay must pass
+/// it like the other image routes instead of refusing route-not-allowed.
+#[tokio::test]
+async fn images_upscale_is_relayed_with_a_media_sized_json_body() {
+    let f = fixture().await;
+    let body = format!(
+        "{{\"model\":\"{APPROVED}\",\"image\":\"{}\"}}",
+        "A".repeat(JSON_BODY_CAP + 16)
+    );
+    let reply = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/images/upscale", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 1);
+}
