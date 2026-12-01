@@ -1,0 +1,394 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by macuahuitl-fedora (coordinator), 2026-12-01, from the fleet velocity retrospective
+# (plan/issues/velocity-retro-2026-12-01.md) and the shell triage
+# (plan/issues/shell-to-lua-module-bound-2026-12-01.md).
+packets:
+- packet_id: fleet-velocity-retro-2026-12-01
+  order: 2523-vrto
+  status: done
+  kind: research
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [process, methodology]
+  related: [2524-mbnd, 2525-prow, 2526-smrc, 2527-pbin, 2528-cstp, 2529-lgat, 2530-smdr, 2531-skmg, 2532-ccab, 2533-sbrv, 2534-dlsh, 2535-cmlu, 2536-fgis]
+  title: "fleet velocity retrospective 2026-11-16..12-01: five host reports distilled into a pain ranking and thirteen rows"
+  context: |
+    Operator request, 2026-12-01, after v56.11.30.1 went stable. Reports from doris, yolanda, yoga, memo and macbookair.
+  next_action: >-
+    None. The distilled report is plan/issues/velocity-retro-2026-12-01.md, and the work lives in the related rows.
+  exit_criteria:
+    - "plan/issues/velocity-retro-2026-12-01.md exists and every simplification in its table names a filed order."
+  verifiable_closure: "the report file and the related rows on trunk."
+  unscoreable: "research: a distilled report, not a fixture"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'retro distilled from five host reports'}
+- packet_id: shell-to-lua-obligation-is-diff-local-and-module-bound
+  order: 2524-mbnd
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [hooks, lua, process]
+  related: [2523-vrto, 2535-cmlu]
+  title: "the push-time shell-to-Lua obligation offers ports unrelated to the diff; make it diff-local and module-bound (PROPOSED, needs the operator's ruling)"
+  context: |
+    yoga carried 71 waivers in two weeks (29 no-item-in-reach), and #1804, a capture fix, had to port an unrelated
+    test. The waiver trailer is accepted only on HEAD, so a merge HEAD needs an extra empty commit (yolanda).
+    The module table is plan/issues/shell-to-lua-module-bound-2026-12-01.md.
+  next_action: >-
+    Wait for the operator's ruling on the rule stated in that file. Then make the carried-obligation check owe a
+    port only from the module lists the diff touches, and accept the waiver trailer on any commit in the push range.
+  exit_criteria:
+    - "A fixture that FAILS on today's hook: a push touching only module A is offered a script from module B. With the change it is offered only A's list, or nothing."
+    - "A waiver trailer on a non-HEAD commit in the range satisfies the obligation (fails today)."
+  verifiable_closure: "the carried-obligation fixture pair."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'proposed from the velocity retro; operator ruling pending'}
+- packet_id: plan-push-row-one-command
+  order: 2525-prow
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [rust, plan, process]
+  related: [2523-vrto, 2527-pbin, 2536-fgis]
+  title: "a row change takes 10-15 min of rebuild, push, verify and rm by hand; one plan push-row command does all four"
+  context: |
+    yolanda, memo and macbookair: rebuild the plan binary when trunk moves or the push is refused STALE, push,
+    check for ok:fragments-on-trunk, cat-file, then rm by literal path. A refused push followed by rm loses the row.
+    set-field rejects --agent while append-event requires it.
+  next_action: >-
+    Add `tillandsias-plan push-row <fragment>`: rebuild if stale (2527-pbin), push through the fragments lane, verify
+    the blob is on origin/linux-next, and remove the local copy only after that. Make --agent consistent.
+  exit_criteria:
+    - "A fixture where the lane refuses: today's sequence removes the local fragment; push-row keeps it and exits non-zero."
+    - "A fixture where the push lands: push-row prints ok:push-row:<blob> and the local copy is gone."
+  verifiable_closure: "cargo test on push-row plus a Lua fixture for the refused-push arm."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (3 hosts)'}
+- packet_id: attest-smoke-writes-the-smoke-record
+  order: 2526-smrc
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [lua, smoke, release]
+  related: [2523-vrto, 2300-j4cv, 2530-smdr]
+  title: "a smoke result is recorded twice (attest ref, then a smoke-record PR); attest-smoke writes the record in the same call"
+  context: |
+    doris: 2-3 extra plan PRs per release (#1773, #1774, #1801, #1811, #1814, #1815). yoga: attest-smoke failed on
+    a second host until the local ref was reset by hand. macbookair: the stale-evidence check refused twice on file
+    timestamps, and smoke-record refused a verdict over 100 chars. 2300-j4cv is the earlier half of this.
+  next_action: >-
+    attest-smoke.lua fetches the remote attest ref and stacks on it, then emits the smoke-record fragment in the
+    same invocation (and pushes it through 2525-prow when that exists). Judge staleness by content, not mtime.
+  exit_criteria:
+    - "A fixture with a remote attest ref ahead of the local one: today's attest-smoke refuses; after the change it stacks and succeeds."
+    - "One attest-smoke call leaves both the attest ref and the smoke-record fragment (fails today)."
+  verifiable_closure: "the attest-smoke Lua fixtures."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (3 hosts)'}
+- packet_id: plan-binaries-rebuild-themselves-when-stale
+  order: 2527-pbin
+  status: ready
+  kind: enhancement
+  priority: p0
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [rust, lua, build, hooks]
+  related: [2523-vrto, 2525-prow, 2535-cmlu]
+  title: "a stale tillandsias-plan is refused, not rebuilt; 122 of 172 cargo calls on one host were only refreshes, and worktrees cannot find the binary"
+  context: |
+    macbookair: 166 min across 172 cargo calls, 122 of them rebuilding tillandsias-plan; a stale binary also produced
+    false reds (duplicate-order, fragments-to-trunk STALE). doris: 205 no-plan-binary refusals because
+    TILLANDSIAS_PLAN_BIN does not resolve from worktrees. The retro's own next-order call was refused stale.
+  next_action: >-
+    One resolver (common.planbin, 2535-cmlu) that finds the checkout's binary from any worktree and, when its
+    validator surface does not match, rebuilds it in place (cargo build --release -p tillandsias-plan) instead of
+    refusing. Preflight, attest and the fragments lane call it.
+  exit_criteria:
+    - "A fixture with a stale binary: next-order today refuses with stale-plan-binary; after the change it rebuilds and mints."
+    - "From a linked worktree the pre-push hook finds the main checkout's binary (refuses no-plan-binary today)."
+  verifiable_closure: "the resolver fixture pair."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (all hosts)'}
+- packet_id: gate-stamp-content-addressed-over-inputs-read
+  order: 2528-cstp
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [build, hooks, gate]
+  related: [2523-vrto, 2529-lgat]
+  title: "a commit that touches nothing the gate read still forces a 20-35 min re-gate; make the stamp content-addressed over the inputs read"
+  context: |
+    yoga: 13 'tree changed since ./build.sh --check' refusals in two weeks, each a 20-35 min re-gate, from
+    fragment-only commits, doc commits and trunk merges that touched none of the gate's inputs.
+  next_action: >-
+    Record the set of paths each gate step read (declared inputs plus listed_read) and their hashes in the stamp;
+    the pre-push check compares only those. A path outside the set never invalidates the stamp.
+  exit_criteria:
+    - "A fixture: --check, then a commit adding only a plan/index.d fragment. Today the push is refused; after the change it passes."
+    - "A commit changing a declared input still refuses (negative control)."
+  verifiable_closure: "the gate-stamp fixture pair."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: L
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (yoga)'}
+- packet_id: pre-push-landed-gates-entry-runs-linux-gates-from-windows
+  order: 2529-lgat
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [lua, windows, wsl, gate]
+  related: [2523-vrto, 2528-cstp, 2496-wnla]
+  title: "most evictions come from Linux-only checks Windows never runs before pushing; one pre-push landed-gates entry runs them (through WSL on Windows)"
+  context: |
+    doris: at least 5 evictions in two weeks (fmt on cfg(windows) code, manifest-dir-env, relay-policy drift,
+    size XS), 3-10 h of queue time. yolanda: the hand-off checklist is about 10 named lua checks plus fmt plus
+    preflight by hand, with about 23 host-artefact refusals attributed by hand. Three gate runners exist:
+    fleet-run.lua, local-ci-landed-guards.lua and run-litmus-test.sh.
+  next_action: >-
+    One Lua entry that runs every landed gate the queue will run, with per-host expected refusals declared in one
+    file; on Windows it runs the Linux-only gates in WSL through one guest-exec helper (no hand-typed
+    MSYS2_ARG_CONV_EXCL).
+  exit_criteria:
+    - "On Windows, a change that today's queue evicts for a Linux-only check is refused by the entry before push."
+    - "A host-artefact refusal declared in the expected-refusals file is reported as expected, not as red."
+  verifiable_closure: "the entry's fixture on a Windows host plus one replayed eviction."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: L
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (doris, yolanda)'}
+- packet_id: one-lua-smoke-driver-steps-as-data
+  order: 2530-smdr
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [lua, smoke, skills]
+  related: [2523-vrto, 2526-smrc, 2531-skmg]
+  title: "three smoke skills (about 2.9k lines) repeat install/reset/provision/evidence steps as bash blocks the Bash hook refuses; one Lua driver with per-platform steps as data"
+  context: |
+    macbookair: smoke-curl-install-and-test-e2e (1,927 lines), build-install-and-smoke-test-e2e (627) and
+    build-macos-tray (337) repeat each other; their bash -c and pipe blocks are refused, so hosts hand-copy them
+    into scratch scripts. yoga: the section 0.2 awk blocks carry unsubstituted placeholders.
+  next_action: >-
+    A Lua driver: archive, install, cosign (host or container), reset, provision, lane, attest, record, with each
+    platform's steps as data. The three skills shrink to how to call it, and their bash blocks are deleted.
+  exit_criteria:
+    - "The driver runs a smoke end to end on linux, macos and windows, and each produces an attest ref."
+    - "The three skills carry no bash block the Bash policy hook refuses (a lint fixture over skills/ fails today)."
+  verifiable_closure: "three smoke attest refs from the driver plus the skills lint fixture."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: L
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (macbookair, yoga)'}
+- packet_id: merge-orchestration-skills-and-end-skills-duplication
+  order: 2531-skmg
+  status: ready
+  kind: chore
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [skills, docs]
+  related: [2523-vrto, 2530-smdr]
+  title: "four orchestration skills overlap and .claude/skills duplicates ./skills; merge them into one coordinator skill and one copy"
+  context: |
+    doris, yolanda and yoga: advance-work-from-plan, coordinate-multihost-work, multihost-orchestration (an alias)
+    and meta-orchestration overlap; hosts read them but work from memory notes. .claude/skills duplicates ./skills
+    (23 skills plus 11 OpenSpec). Possibly stale: hello-world, forge-quick-intro, haiku-delegate,
+    probe-macos-tray-on-windows.
+  next_action: >-
+    Keep advance-work-from-plan (worker) and coordinate-multihost-work (coordinator); fold the alias and the overlap
+    of meta-orchestration into them; make one tree canonical and the other a generated copy or symlink; retire the
+    stale skills or record why they stay.
+  exit_criteria:
+    - "A check that every skill name exists once (canonical) and the other tree is derived from it; fails today."
+    - "No skill references a script path that does not exist (a link check over skills/; fails today on check-tokens-log-has-main-ctx.sh)."
+  verifiable_closure: "the two skills-tree checks."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: sonnet
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (3 hosts)'}
+- packet_id: check-claims-across-branches-script-error
+  order: 2532-ccab
+  status: ready
+  kind: defect
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [lua, windows]
+  related: [2523-vrto, 2316-6kzg]
+  title: "refused:script-error:check-claims-across-branches repeated 44 times on a Windows host"
+  context: |
+    doris counted 44 refused:script-error:check-claims-across-branches in its transcript, the most repeated refusal.
+    The error was never filed as its own row.
+  next_action: >-
+    Reproduce on Windows, capture the script error, and fix it; the refusal must name its cause and remedy.
+  exit_criteria:
+    - "On a Windows host, check-claims-across-branches.lua returns ok or a named refusal, never script-error, on the reproducing input."
+  verifiable_closure: "a fixture with the reproducing input run on Windows."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (doris)'}
+- packet_id: stale-base-revert-guard-misses-merge-deletions
+  order: 2533-sbrv
+  status: ready
+  kind: defect
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [hooks, git]
+  related: [2523-vrto]
+  title: "pre-push-no-stale-base-revert refuses a fast-forward when a merge commit made the deletion (git log --name-only skips merges)"
+  context: |
+    Measured 2026-12-01 at the v56.11.30.1 promotion. Moving refs/tags/stable from 1dfa88f2 to 19e52560 (an
+    ancestor fast-forward) was refused as reverting observatorium/index.html, which a merge in the range deleted.
+    The guard's `touched` set comes from git log --name-only, which lists no paths for merge commits. The
+    workaround was to delete the remote tag and push it as a new ref, which the guard skips by design. yolanda
+    also lost about 30 min twice to this guard on old peer refs.
+  next_action: >-
+    Build `touched` with merges included (git log -m --first-parent --name-only, or diff each merge against its
+    first parent); a range where the remote sha is an ancestor of the local sha and every deletion is explained by
+    some commit in the range passes.
+  exit_criteria:
+    - "A fixture where a merge in the range deletes a file and the push is a fast-forward: refused today, passes after."
+    - "The original stale-base case (deletion only from a stale base) still refuses (negative control)."
+  verifiable_closure: "the stale-base guard Lua fixture pair."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'measured at the v56.11.30.1 stable promotion'}
+- packet_id: delete-dead-shell-scripts-2026-12
+  order: 2534-dlsh
+  status: ready
+  kind: chore
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [shell, cleanup]
+  related: [2523-vrto, 2524-mbnd]
+  title: "eight .sh files (985 lines) have no live caller; delete them after a caller check"
+  context: |
+    From the shell triage: build-all-images.sh, run-tillandsia.sh, run_smoke.sh, bench-hot-path-placement.sh,
+    measure-forge-memory-budget.sh, measure-forge-spill.sh, research-warp-sidecar-rootless.sh,
+    test-dashboard-refresh-detection.sh. Some sit in ratchet floors (pipe-site-floor.txt) or a litmus grep.
+  next_action: >-
+    Re-check callers for each file; delete it; lower any ratchet floor and fix the litmus shape that names it.
+  exit_criteria:
+    - "git ls-files '*.sh' drops by the number deleted, and ./build.sh --check is green on the result."
+  verifiable_closure: "the .sh count delta plus a green --check."
+  unscoreable: "count-scored: git ls-files delta"
+  notes: |
+    size: S
+    implementer_tier: sonnet
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the shell triage'}
+- packet_id: common-lua-modules-planbin-verdict-scratch-git-host
+  order: 2535-cmlu
+  status: ready
+  kind: enhancement
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [lua, shell]
+  related: [2523-vrto, 2524-mbnd, 2527-pbin]
+  title: "the plan-binary probe is sourced by 107 files and the verdict grammar is spelled inline in hundreds; ship common.planbin, verdict, scratch, git and host"
+  context: |
+    Shell triage: plan-binary probe 107 files; ok:/refused:/could-not-run: verdicts 236/105/49 files; mktemp 194,
+    trap 186; uname BSD/GNU forks; GIT_* env hygiene in 5+ scripts (yoga: #1732 was evicted for exactly this).
+    Every port re-implements them, which makes ports slower and inconsistent.
+  next_action: >-
+    Add the five modules to the Lua runtime with a fixture each, then port one hot script (relay-preflight or
+    gate-changed) onto them as the proving caller.
+  exit_criteria:
+    - "Each module has a fixture; the proving port uses the modules and its side-by-side run matches the .sh."
+  verifiable_closure: "the module fixtures plus the proving port's side-by-side."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: L
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the shell triage and the velocity retro'}
+- packet_id: fragments-lane-carries-issue-markdown
+  order: 2536-fgis
+  status: ready
+  kind: enhancement
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [plan, hooks]
+  related: [2523-vrto, 2525-prow, 2509-qibr]
+  title: "the fragments lane carries plan/index.d only, so a smoke report or finding .md needs a work ref, a PR and a land run"
+  context: |
+    macbookair: every smoke report and finding under plan/issues costs one PR and one land run. memo: the
+    pending-row rule is implemented twice (push-plan-fragments-to-trunk.sh and the preflight fragment check),
+    and their disagreement wedged every host's plan push for about 25 min (2509-qibr).
+  next_action: >-
+    Port push-plan-fragments-to-trunk.sh to Lua on the preflight pending-row logic (one rule), and let it carry
+    new plan/issues/*.md files that its fragment names, append-only (no edits to existing issue files).
+  exit_criteria:
+    - "A fixture: a fragment plus a new plan/issues/x.md it names reaches trunk through the lane (refused today)."
+    - "An edit to an existing plan/issues file is still refused by the lane (negative control)."
+  verifiable_closure: "the lane fixture pair."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (macbookair, memo)'}

@@ -104,7 +104,11 @@ Bare metal (all three OSes):
    creates or reuses `tillandsias-builder` (methodology `toolbox_first_scripts`).
    macOS and Windows hosts have no toolbox; the checker skips this by name.
 4. **A runnable, current plan binary**: `scripts/cycle-preflight.sh` resolves
-   or rebuilds it; `bash scripts/check-plan-binary-current.sh` must end with
+   or rebuilds it. On a FRESH host nothing has built it yet: run
+   `cargo build --release -p tillandsias-plan` (inside the toolbox on
+   Silverblue), and rebuild it the same way whenever a plan command says
+   `stale-plan-binary` (until 2527-pbin rebuilds it for you). Then
+   `bash scripts/check-plan-binary-current.sh` must end with
    `ok:plan-binary-current` — its stamp line reads
    `stamped:plan-binary-validator-surface:<hash>`, `ok:plan-binary-write-is-opt-in`
    is a read-only pass that mints nothing, and any `stale:` or `blocked:` line
@@ -201,7 +205,7 @@ there.
   winner from the loser: any claim hides the row. A hand-off by message
   separates nobody; the claim on trunk does (1140-d6ni).
 - **Before calling a packet unclaimed**, fold the sibling branches:
-  `scripts/check-claims-across-branches.sh --batch <order>…` (1034-whsp).
+  `tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <order>…` (1034-whsp).
 - **The work-ref flow** (methodology `work_ref_lane`, 1315-4a7j; operator
   direction 2026-09-20). This is the PREFERRED workflow, in this order and no
   other:
@@ -216,7 +220,9 @@ there.
      name must match `work/<order>` exactly, the packet-id grammar
      (`work/[0-9]{3,4}-[a-z0-9]{4}`): the hook does not check the name, a
      non-conforming one takes the ordinary branch path, and the stray sweep
-     reaps it hours later without telling you (yoga, 2026-09-21). MERGE, THEN
+     reaps it hours later without telling you (yoga, 2026-09-21). The land
+     queue lands ONLY refs named exactly `work/<order>`: `work/2495-7n4z-x`
+     is skipped as not-a-work-ref (memo's first PR, 2026-11-30). MERGE, THEN
      REBUILD, THEN PUSH — CONDITIONALLY, on what the merge touches. The plan
      binary's VALIDATOR SURFACE is crates/tillandsias-plan/src/*.rs (the files
      matching `_vs_surface_files` in scripts/check-plan-binary-current.sh), the
@@ -449,8 +455,8 @@ there.
   harness transcript and fills `main_ctx`, the sub-agent totals and
   `by_model`, or records `source=absent` when no transcript exists). A
   host whose last five rows are all `main_ctx=0` while a transcript exists
-  is running the old attestation, which
-  `scripts/check-tokens-log-has-main-ctx.sh` (1437-3ynw) reports. Every
+  is running the old attestation (the former
+  `check-tokens-log-has-main-ctx.sh`, 1437-3ynw, is retired; read the rows). Every
   host and every forge records; the coordinator-only log is the defect.
 - **Cross-session message budget: ON HOLD** (operator question pending,
   2026-09-27; 1437-arjg is blocked). The shape (600 bytes, 8 lines, verdict

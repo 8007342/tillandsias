@@ -77,7 +77,7 @@ via `tillandsias-plan loop-status-append` and stop.
 **Before calling any packet unclaimed, fold the sibling branches:**
 
 ```bash
-scripts/check-claims-across-branches.sh --batch <id>...   # or a single <id>
+tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <id>...   # or a single <id>
 ```
 
 `tillandsias-plan ready`, `status` and `expire-claims` all read the fold of

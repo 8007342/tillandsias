@@ -148,6 +148,13 @@ download cache.
 
 ## Credentials: the operator signs in, never you (2028-j4a7)
 
+**Which verdict an agent can reach.** A full `pass` record needs a human
+sign-in after the reset, so an agent running alone records
+`partial:credential-unmeasured`: the credential guard stopping at
+`blocked:upstream-no-credential` is the expected cold-host outcome. Say so in
+the report's first lines. Promotion treats that record as blocking until the
+operator signs in, or approves it (velocity retro 2026-12-01, 2523-vrto).
+
 A reset in this run wipes the Vault, and the run needs credentials again
 afterwards. **Never start a sign-in yourself.** That means no `tillandsias` or
 tray with any `--*-login`/`--*-logout` flag, and no `gh auth login|refresh`. Never
@@ -634,6 +641,12 @@ without the tool has not found a bad signature, it has found nothing. It is a
 THIRD verdict, and §5 requires it in the report's opening lines so a run that
 could not verify cannot be filed as an unqualified PASS. That requirement is the
 part that closes this gap rather than re-declaring it.
+
+Before settling for `could-not-run`, try cosign in a container: no layering and
+no sudo is needed. Run `podman run --rm -v "$PWD:/w:Z" -w /w
+ghcr.io/sigstore/cosign/cosign:<pinned tag> verify-blob …` with the same
+arguments `verify.sh` uses. memo used this on 2026-12-01, and the image runs
+as non-root, so make the bundle and asset world-readable first.
 
 Linux — use the release's own `verify.sh`, which ships with every release:
 

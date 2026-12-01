@@ -718,6 +718,16 @@ carried_obligations:
     - name: shell-to-lua
       stage: gentle
       since: "2026-10-10"
+      proposed_module_bound: >
+        PROPOSED 2026-12-01 (order 2524-mbnd), NOT approved. It needs The
+        Tlatoāni's ruling recorded in approved_bar_raises. The obligation
+        becomes diff-local: a change owes one port from the module lists its
+        diff touches (plan/issues/shell-to-lua-module-bound-2026-12-01.md),
+        or a waiver. Scripts in untouched modules are never owed, and the
+        waiver trailer counts on any commit in the push range. MIGRATE-NOW
+        scripts are scheduled rows, and KEEP-SHELL scripts are never owed.
+        Why: 71 waivers in two weeks on one host, and unrelated ports forced
+        onto fixes (velocity retro 2026-12-01).
       area:
         - scripts/check-*.sh
         - scripts/test-*.sh
