@@ -28,6 +28,14 @@ Provenance: the numbers are a LOCAL MEASUREMENT on one host (derived, not upstre
 claims). The sources above document the servers and recipes; they do not vouch
 for these figures. Re-run before trusting them on another host.
 
+## Provenance
+
+- **Local measurement:** benchmark run by doris-windows on 2026-12-01 (AMD Ryzen AI 9 HX 370, Radeon 890M gfx1150, XDNA2 NPU, 64 GB, Windows 11, Lemonade 2026.48.3) through the Lemonade OpenAI-compatible API; raw results.jsonl kept host-side, numbers transcribed in Results above.
+- <https://lemonade-server.ai/docs/> — Lemonade server API, `/models` fields and recipes.
+- <https://github.com/lemonade-sdk/lemonade> — Lemonade source; llamacpp, ryzenai-llm and flm recipes.
+- <https://github.com/FastFlowLM/FastFlowLM> — FastFlowLM, the NPU runtime behind the `flm` recipe.
+- **Last updated:** 2026-12-01
+
 ## Method
 
 - ~300-token prompt, `max_tokens` 200, 1 warm-up then 3 runs, streamed through Lemonade's OpenAI-compatible `/chat/completions`.
