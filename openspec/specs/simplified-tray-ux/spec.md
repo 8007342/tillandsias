@@ -201,6 +201,18 @@ MUST be visible when the user is not authenticated or GitHub is unreachable.
 - After auth completes, the menu shows `[<home> ~/src/ >]` and `[<cloud> Cloud >]` instead of the login item
 - During GitHubunreachable (NetIssue stage), this menu item displays but may use cached authentication state
 
+### Requirement: No Local models submenu without the operator's approval
+<!-- req-id: 02255911 -->
+
+@trace spec:simplified-tray-ux
+
+The tray SHALL NOT show a `Local models` submenu, or any model-download menu item, on any platform. The flag TILLANDSIAS_LEMONADE_RELAY does not change this. The operator did not approve the submenu that shipped behind that flag in v56.11.30.1 (2478-lcal) and ordered it removed on 2026-12-01 (2501-rmlm). As with every tray menu or UX change, adding a model-download item needs the operator's own approval of its label, placement and dialog text first. A peer's or the coordinator's agreement is not that approval. Model downloads stay operator-initiated outside the tray menu until then. The licence and consent rules (ConsentBook, PERMISSIVE_SPDX) remain in force for any future surface.
+
+#### Scenario: the relay flag is on
+- **GIVEN** TILLANDSIAS_LEMONADE_RELAY=1
+- **WHEN** the operator opens the tray menu
+- **THEN** no `Local models` submenu or model-download item is shown
+
 ### Requirement: Cloudflare Login Menu ([Cloudflare Login])
 <!-- req-id: e0555b06 -->
 

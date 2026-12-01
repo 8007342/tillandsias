@@ -649,3 +649,14 @@ fn a_last_click_refusal_is_shown_on_the_role() {
             .any(|(_, l)| l == "coder: refused: refused:model-pull:pull-failed:x:boom")
     );
 }
+
+/// 2501-rmlm: the operator never approved a "Local models" tray submenu, and
+/// every tray menu change needs the operator's approval first. The pure model
+/// may stay; the tray must not paint it or route clicks to it.
+#[test]
+fn the_tray_paints_no_local_models_submenu() {
+    let tray = include_str!("notify_icon.rs");
+    for wired in ["local_models_menu(", "role_for_menu_id(", "click_role("] {
+        assert!(!tray.contains(wired), "notify_icon.rs wires {wired}");
+    }
+}
