@@ -130,8 +130,8 @@ resolve_embed_endpoint() {
 #   anything else (Linux)                       -> ollama, exactly as before:
 #       nothing is exported or rewritten.
 # An operator's explicit endpoint or model always wins. The model names are
-# PLACEHOLDER defaults until order 2553's host benchmark records the
-# largest-before-the-knee choice per role (FORGE-ROUTER-2 requires that).
+# the benchmark-selected defaults recorded in
+# cheatsheets/runtime/lemonade-role-model-benchmark.md (order 2553-lxbn).
 # Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Never probes,
 # never downloads a model, always returns 0.
 LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="nomic-embed-text-v1-GGUF"

@@ -183,6 +183,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 - image-lifecycle.md                        — Understanding how images are built, stored, referenced, and cleaned up; debuggi… [bundled, unverified]
 - image-versioning.md [DRAFT]               — Managing container image version tags and tracking. [bundled, unverified]
 - linux-user-session-podman.md              — documenting the Linux runtime boundary for Tillandsias on a real desktop sessio… [pull-on-demand: stub]
+- lemonade-role-model-benchmark.md          — choosing or changing the default model for a router role (classifier, FAST, … [pull-on-demand: project-committed]
 - local-inference.md                        — an agent inside the forge needs to call a local LLM — for triggers, summarisati… [pull-on-demand: stub]
 - logging-levels.md                         — Configuring log verbosity, enabling accountability windows, or troubleshooting … [bundled, unverified]
 - low-end-cpu-inference-floor.md            — deciding whether a small x86 host can serve the expert layer, hold a [pull-on-demand: project-committed]

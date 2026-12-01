@@ -20,6 +20,14 @@
 --               /health answers, and a chat completion (plain and streamed)
 --               is a 200 whose text says Lemonade is unreachable. Skipped
 --               (named, not passed) when node is not on PATH.
+--   7 DEFAULTS  (order 2553-lxbn) the router names the benchmark-picked role
+--               defaults (cheatsheets/runtime/lemonade-role-model-benchmark.md),
+--               each overridable by OPENCODE_ROUTER_MODEL_<ROLE>, and no longer
+--               prefers an NPU (ryzenai-llm) judge
+--   8 ROLES     live, against a fake Lemonade: with the defaults downloaded the
+--               classifier is Qwen3-4B-Instruct-2507-GGUF and a CODE turn goes to
+--               gpt-oss-20b-mxfp4-GGUF; an override wins; a default that is not
+--               downloaded falls back to capability scoring. Skipped like 6.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-opencode-router-mode.lua
 -- Verdict: ok:forge-opencode-router-mode:<n> arms | violation:forge-opencode-router-mode:<n>-failed
@@ -124,6 +132,70 @@ else
             and stream:find("HTTP200", 1, true) ~= nil and stream:find("Lemonade is unreachable", 1, true) ~= nil
             and stream:find("data: [DONE]", 1, true) ~= nil,
         o .. (r6.stderr or ""))
+end
+
+-- 7 role defaults (2553-lxbn)
+local defaults = {
+    { "ROUTER", "Qwen3-4B-Instruct-2507-GGUF" }, { "FAST", "Qwen3.5-4B-MTP-GGUF" },
+    { "CODE", "gpt-oss-20b-mxfp4-GGUF" }, { "THINK", "gpt-oss-20b-mxfp4-GGUF" },
+    { "VISION", "gemma4-it-e4b-FLM" },
+}
+local miss7 = {}
+for _, d in ipairs(defaults) do
+    if src:find("OPENCODE_ROUTER_MODEL_" .. d[1], 1, true) == nil or src:find('"' .. d[2] .. '"', 1, true) == nil then
+        miss7[#miss7 + 1] = d[1]
+    end
+end
+arm("7 DEFAULTS benchmark role defaults present and overridable; no NPU-judge preference",
+    #miss7 == 0 and src:find('recipe === "ryzenai-llm" && /npu/i', 1, true) == nil
+        and src:find("lemonade-role-model-benchmark", 1, true) ~= nil,
+    "missing=" .. table.concat(miss7, ","))
+
+-- 8 live role picks against a fake Lemonade
+if node.code ~= 0 or src == "" then
+    skipped[#skipped + 1] = "8 ROLES (node not on PATH or router absent)"
+    out.line("skip: 8 ROLES — node not on PATH or router absent")
+else
+    fs.write(REL .. "/fake-lemonade.mjs", table.concat({
+        'import http from "node:http";',
+        'const all = process.env.FAKE_MODELS.split(",");',
+        'const m = id => ({ id, downloaded: true, recipe: "llamacpp", size: 4, labels: ["chat", "tool-calling"] });',
+        'http.createServer(async (req, res) => {',
+        '  let raw = ""; for await (const p of req) raw += p;',
+        '  res.writeHead(200, { "content-type": "application/json" });',
+        '  if (req.url.endsWith("/models")) return res.end(JSON.stringify({ data: all.map(m) }));',
+        '  const b = JSON.parse(raw);',
+        '  const judge = b.max_tokens === 8;',
+        '  res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: judge ? "CODE" : "served-by:" + b.model } }] }));',
+        '}).listen(Number(process.env.FAKE_PORT), "127.0.0.1");',
+    }, "\n") .. "\n")
+    fs.write(REL .. "/roles.sh", table.concat({
+        "#!/usr/bin/env bash",
+        'router="$1"; fake="$2"; fport="$3"; rport="$4"; models="$5"; shift 5',
+        'FAKE_PORT="$fport" FAKE_MODELS="$models" node "$fake" 2>/dev/null & fpid=$!',
+        'env "$@" OPENCODE_ROUTER_PORT="$rport" TILLANDSIAS_LEMONADE_URL="http://127.0.0.1:$fport/api/v1" node "$router" 2>/dev/null & rpid=$!',
+        'for i in $(seq 1 50); do curl -fsS -m 1 "http://127.0.0.1:$rport/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+        'curl -sS -m 10 -D - -H "content-type: application/json" -d \'{"model":"auto","messages":[{"role":"user","content":"write a function"}]}\' "http://127.0.0.1:$rport/v1/chat/completions" | tr -d "\\r"',
+        'kill "$fpid" "$rpid" 2>/dev/null; wait 2>/dev/null; exit 0',
+    }, "\n") .. "\n")
+    local base = 20000 + (time.now_ms() % 15000)
+    local function roles(n, models, envs)
+        local argv = { "bash", ABS .. "/roles.sh", ROOT .. "/" .. ROUTER, ABS .. "/fake-lemonade.mjs",
+            tostring(base + 2 * n + 1), tostring(base + 2 * n + 2), models }
+        for _, e in ipairs(envs or {}) do argv[#argv + 1] = e end
+        local r = proc.run({ argv = argv, timeout_ms = 60000 })
+        local o = (r.stdout or ""):lower()
+        return o:match("x%-local%-route%-model: ([^\n]*)") or "", o:match("x%-local%-route%-judge: ([^\n]*)") or "", o
+    end
+    local ALL = "Qwen3-4B-Instruct-2507-GGUF,Qwen3.5-4B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,gemma4-it-e4b-FLM,Qwen2.5-Coder-7B-Instruct-NPU"
+    local m1, j1, o1 = roles(1, ALL)
+    local m2 = roles(2, ALL, { "OPENCODE_ROUTER_MODEL_CODE=Qwen3.5-4B-MTP-GGUF" })
+    local m3, j3 = roles(3, "Qwen2.5-Coder-7B-Instruct-NPU,Qwen3-14B-GGUF")
+    arm("8 ROLES live: judge Qwen3-4B-Instruct-2507, CODE -> gpt-oss-20b; override wins; absent default -> scoring",
+        j1 == "qwen3-4b-instruct-2507-gguf" and m1 == "gpt-oss-20b-mxfp4-gguf"
+            and m2 == "qwen3.5-4b-mtp-gguf"
+            and (m3 == "qwen2.5-coder-7b-instruct-npu" or m3 == "qwen3-14b-gguf") and j3 ~= "",
+        "j1=" .. j1 .. " m1=" .. m1 .. " m2=" .. m2 .. " m3=" .. m3 .. " j3=" .. j3 .. " o1=" .. o1)
 end
 
 proc.run({ argv = { "rm", "-rf", ABS } })
