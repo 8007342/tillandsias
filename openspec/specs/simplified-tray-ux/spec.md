@@ -213,6 +213,23 @@ The tray SHALL NOT show a `Local models` submenu, or any model-download menu ite
 - **WHEN** the operator opens the tray menu
 - **THEN** no `Local models` submenu or model-download item is shown
 
+### Requirement: The login item is withheld until the login state is known
+<!-- req-id: 38e238e7 -->
+
+@trace spec:simplified-tray-ux
+
+The tray SHALL NOT show `[<key> GitHub Login]` until the guest has confirmed that no GitHub credential exists. While the state is not yet known, the tray SHALL show one disabled `Checking GitHub sign-in…` item in its place, and neither the login item nor the Cloud menu. This holds while the guest's services are starting or images are being recreated after an upgrade, while the vault is sealed or unreachable, when a probe times out, and when an older guest cannot answer. The guest's login reply SHALL distinguish `signed-out` (the vault answered and holds no token) from `unknown` (it could not tell), and only `signed-out` reveals the login item. A login state confirmed earlier in this tray process SHALL be kept, not downgraded, while a later probe answers `unknown`.
+
+#### Scenario: an upgrade recreates the containers
+- **GIVEN** a user whose GitHub token is in the vault
+- **WHEN** the tray starts after an upgrade and only the vault and proxy are up yet
+- **THEN** the tray shows `Checking GitHub sign-in…`, never `GitHub Login`
+- **AND** the Cloud menu appears once the guest confirms the login
+
+#### Scenario: genuinely signed out
+- **WHEN** the vault answers and holds no GitHub token
+- **THEN** the tray shows `[<key> GitHub Login]`
+
 ### Requirement: Cloudflare Login Menu ([Cloudflare Login])
 <!-- req-id: e0555b06 -->
 
