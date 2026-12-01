@@ -399,6 +399,16 @@ impl JobQueue {
         self.evaluations
     }
 
+    /// The jobs this queue started that are running now (2094-mzap: at
+    /// `critical` with none left, the babysitter only notifies).
+    pub(crate) fn running_ids(&self) -> Vec<String> {
+        self.jobs
+            .values()
+            .filter(|j| j.state == State::Running)
+            .map(|j| j.id.clone())
+            .collect()
+    }
+
     pub(crate) fn job(&self, id: &str) -> Option<&Job> {
         self.jobs.get(id)
     }
@@ -1069,8 +1079,83 @@ pub(crate) fn tool_descriptors(policy: &Policy, host: HostFigures) -> Vec<Value>
 
 pub(crate) mod live {
     use super::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
     use std::sync::{Condvar, Mutex, OnceLock};
     use std::time::{Duration, Instant};
+
+    /// The level 2094-mzap's listener last set; every admission reads it.
+    static LEVEL: AtomicU8 = AtomicU8::new(0);
+
+    pub(crate) fn set_pressure(p: Pressure) {
+        LEVEL.store(
+            match p {
+                Pressure::Calm => 0,
+                Pressure::Tight => 1,
+                Pressure::Critical => 2,
+            },
+            Ordering::SeqCst,
+        );
+    }
+
+    fn current_pressure() -> Pressure {
+        match LEVEL.load(Ordering::SeqCst) {
+            0 => Pressure::Calm,
+            1 => Pressure::Tight,
+            _ => Pressure::Critical,
+        }
+    }
+
+    /// A pressure wakeup: `f` runs under the queue lock and returns the jobs
+    /// it admitted, which are started here, and a value for the caller.
+    pub(crate) fn on_pressure<R>(f: impl FnOnce(&mut JobQueue, u64) -> (Vec<String>, R)) -> R {
+        let l = live();
+        let mut q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
+        let (admitted, out) = f(&mut q, now());
+        start(&mut q, admitted);
+        l.changed.notify_all();
+        out
+    }
+
+    /// The lanes with a queue-started job running, for the pressure listener.
+    pub(crate) fn running_lanes() -> Vec<String> {
+        let q = live().queue.lock().unwrap_or_else(|p| p.into_inner());
+        let mut lanes: Vec<String> = q
+            .running_ids()
+            .iter()
+            .filter_map(|id| q.job(id).map(|j| j.lane.clone()))
+            .collect();
+        lanes.dedup();
+        lanes
+    }
+
+    /// Job id -> (launch number, PID of the `podman exec` it runs under).
+    fn children() -> &'static Mutex<HashMap<String, (u32, u32)>> {
+        static C: OnceLock<Mutex<HashMap<String, (u32, u32)>>> = OnceLock::new();
+        C.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// Stop a job this queue started: SIGTERM to the `podman exec` it runs
+    /// under, then SIGKILL after 30 s if that same launch is still alive.
+    /// Only PIDs recorded by [`spawn_in_forge`] are ever signalled.
+    pub(crate) fn stop(id: &str) {
+        use nix::sys::signal::{Signal as Sig, kill};
+        use nix::unistd::Pid;
+        let Some((launch, pid)) = children().lock().ok().and_then(|c| c.get(id).copied()) else {
+            return;
+        };
+        let _ = kill(Pid::from_raw(pid as i32), Sig::SIGTERM);
+        let id = id.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(30));
+            let same = children()
+                .lock()
+                .ok()
+                .is_some_and(|c| c.get(&id) == Some(&(launch, pid)));
+            if same {
+                let _ = kill(Pid::from_raw(pid as i32), Sig::SIGKILL);
+            }
+        });
+    }
 
     struct Live {
         queue: Mutex<JobQueue>,
@@ -1101,14 +1186,14 @@ pub(crate) mod live {
         }
     }
 
-    /// The live snapshot. Pressure is calm until 2094-mzap's kernel events
-    /// arrive; MemAvailable and SwapFree are read when an event fires.
+    /// The live snapshot: the level 2094-mzap's listener last set; MemAvailable
+    /// and SwapFree are read when an event fires.
     #[cfg(not(test))]
     fn snapshot() -> Snapshot {
         Snapshot {
             mem_available: read_meminfo("MemAvailable").unwrap_or(0),
             swap_free: read_meminfo("SwapFree").unwrap_or(0),
-            pressure: Pressure::Calm,
+            pressure: current_pressure(),
         }
     }
 
@@ -1256,15 +1341,27 @@ pub(crate) mod live {
                     let mut child = cmd
                         .spawn_caller_owned_lifetime()
                         .map_err(|e| format!("podman exec: {e}"))?;
+                    if let Ok(mut c) = children().lock() {
+                        c.insert(job.id.clone(), (job.launches, child.id()));
+                    }
                     child
                         .wait()
                         .map(|s| s.code().unwrap_or(-1))
                         .map_err(|e| format!("waiting for the job: {e}"))
                 });
+            if let Ok(mut c) = children().lock()
+                && c.get(&job.id).is_some_and(|(n, _)| *n == job.launches)
+            {
+                c.remove(&job.id);
+            }
             let l = live();
             let mut q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
+            // A launch stopped for memory and since re-admitted is a newer
+            // launch: this older one's exit must not end it.
+            let current = q.job(&job.id).is_some_and(|j| j.launches == job.launches);
             match outcome {
-                Ok(code) => q.on_exit(&job.id, code),
+                Ok(code) if current => q.on_exit(&job.id, code),
+                Ok(_) => {}
                 Err(e) => q.on_start_failed(&job.id, "forge-not-running", &e),
             }
             let admitted = q.on_event(now(), snapshot());

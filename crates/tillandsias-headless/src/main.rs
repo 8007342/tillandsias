@@ -23394,6 +23394,9 @@ mod host_tools;
 // 2094-ay52 / 2095-kgdj: the job admission queue (rules only) and watch.wait.
 #[cfg(feature = "host-services")]
 mod job_queue;
+// 2094-mzap: memory pressure as a kernel event, feeding the job queue.
+#[cfg(feature = "host-services")]
+mod pressure;
 // 1956-4pxj: push events from the git mirror to every forge of a project.
 #[cfg(feature = "host-services")]
 mod lane_events;

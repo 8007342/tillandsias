@@ -4125,6 +4125,10 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     // on the desktop, once per episode, instead of freezing silently.
     #[cfg(target_os = "linux")]
     crate::memory_stall_watch::spawn(Box::new(notify_memory_stall));
+    // Order 2094-mzap: pressure-stall triggers feed the job queue; at
+    // critical with no queue-started job left, one desktop notification.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    crate::pressure::live::spawn(Box::new(notify_memory_stall));
     // Order 363: the NDJSON MCP tool socket for in-forge agents. A bind
     // failure degrades the tray to no-agent-publish rather than killing
     // it — the control socket above is load-bearing, this one is not
