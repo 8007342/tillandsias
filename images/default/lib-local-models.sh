@@ -178,6 +178,33 @@ lemonade_opencode_config() {
     return 0
 }
 
+# In-forge OpenCode router (order 2550-lrtr, FORGE-ROUTER-1): start
+# opencode-router.mjs under node on 127.0.0.1:${OPENCODE_ROUTER_PORT:-13306},
+# upstream $(lemonade_base_url). Backs the always-present "Router
+# LemonadeLocal" mode; the router itself says why when Lemonade is down.
+# Fail soft: no node, no script, or a port already served each print one
+# note: line and return 0. Never downloads a model.
+opencode_router_start() {
+    local port="${OPENCODE_ROUTER_PORT:-13306}" script="" c base node
+    for c in "${BASH_SOURCE[0]%/*}/opencode-router.mjs" /usr/local/lib/tillandsias/opencode-router.mjs; do
+        if [ -r "$c" ]; then script="$c"; break; fi
+    done
+    [ -n "$script" ] || { echo "note:opencode-router:script-missing"; return 0; }
+    node="$(command -v node 2>/dev/null)" || { echo "note:opencode-router:node-missing (the Router LemonadeLocal mode will not answer)"; return 0; }
+    base="$(lemonade_base_url 2>/dev/null)" || { echo "note:opencode-router:lemonade-url-refused"; return 0; }
+    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+        echo "note:opencode-router:already-listening (127.0.0.1:$port)"
+        return 0
+    fi
+    # OpenCode must reach the router directly, never through the egress proxy.
+    case ",${NO_PROXY:-}," in *",127.0.0.1,"*) ;; *) export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1" ;; esac
+    case ",${no_proxy:-}," in *",127.0.0.1,"*) ;; *) export no_proxy="${no_proxy:+$no_proxy,}127.0.0.1" ;; esac
+    OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" \
+        nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
+    echo "note:opencode-router:started (127.0.0.1:$port -> $base, pid $!)"
+    return 0
+}
+
 # Pi has no model discovery, so its models.json is generated from the answer.
 # The selection and the JSON are lua/local-models-pi.lua on `tillandsias-plan
 # script run --helper` (openspec forge-lua-helpers): new forge code carries no

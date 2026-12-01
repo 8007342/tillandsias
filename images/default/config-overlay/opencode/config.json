@@ -16,6 +16,11 @@
     "/home/forge/.config-overlay/opencode/instructions/web-services.md"
   ],
   "agent": {
+    "Router LemonadeLocal": {
+      "model": "lemonade-router/auto",
+      "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on 127.0.0.1:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
+      "mode": "primary"
+    },
     "local-experts": {
       "model": "tillandsias-experts/all",
       "description": "Grounded local experts: retrieval from the published spec index, citations kept only if used, typed unsupported: refusals — served by tillandsias-plan expert-serve beside the MCP servers (order 920-pxg6).",
@@ -29,6 +34,16 @@
     }
   },
   "provider": {
+    "lemonade-router": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Lemonade local router (in-forge)",
+      "options": {
+        "baseURL": "http://127.0.0.1:13306/v1"
+      },
+      "models": {
+        "auto": { "name": "auto (best local Lemonade model per turn)" }
+      }
+    },
     "tillandsias-experts": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Tillandsias grounded experts (in-forge)",
