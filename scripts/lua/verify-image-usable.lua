@@ -32,7 +32,7 @@
 -- `image tree` reads metadata and is fooled, though it LOOKS layer-aware.
 --
 -- ONE IMPLEMENTATION ON PURPOSE. build-image.sh and with-nix-builder.sh call
--- this, scripts/test-image-usability-check.sh tests it; any other caller that
+-- this, scripts/lua/test-image-usability-check.lua tests it; any other caller that
 -- needs a usability assertion calls it rather than re-deriving one (1081-gynk).
 --
 -- Environment: TILLANDSIAS_PODMAN (the podman to run, default `podman`) and
