@@ -1,1 +1,1 @@
-fail:forge-lane-git-image-build-hung-on-guest-dns
+fail:git-image-build-hung-guest-dns
