@@ -33,7 +33,7 @@ The run started at 2026-11-29T00:43:34Z. The evidence is on the host in
 - **2450-gkop was not exercised.** The guest never died, so there was no stale
   connection for it to name.
 
-## Finding 1: the git image build hangs forever on a network RUN step (new)
+## Finding 1: the git image build hangs forever on a network RUN step (new, filed 2518-ghng)
 
 What the guest journal (boot 441dff92) shows:
 
@@ -57,7 +57,7 @@ Evidence: `06-git-build-evidence.txt` and `06-git-build-journal-b2.txt` … `b4.
 n=1. On v56.11.28.1 the same image path ran on the old kernel, so it gives no
 comparison.
 
-## Finding 2: the tray does not exit after the one-shot budget (new)
+## Finding 2: the tray does not exit after the one-shot budget (new, filed 2519-txit)
 
 The tray printed `one-shot passed its 90 min budget … removing
 tillandsias-tillandsias-forge` and `failed:timeout`. Then it stayed alive for about 49 h
@@ -65,15 +65,21 @@ with the VM still running, until it was killed by PID. A one-shot that has given
 verdict must exit non-zero and stop the VM. `sample` of the hung process:
 `04-tray-hang-sample.txt`.
 
-## Finding 3: read-only `--exec-guest` boots wipe the guest Vault (observation)
+## Finding 3: `--exec-guest` boots without the tray wipe the guest Vault (filed 2520-vwip, p0)
 
-Each later `--exec-guest` boot (no tray, so no Keychain share was delivered) logged
-`[tillandsias-vault] WIPING /var/lib/tillandsias/identity/vault-data: the unseal
-share … is in neither the keyring nor the host's delivery`. Here that was harmless,
-because the clean room held nothing. On a workstation, a "read-only" diagnostic boot
-destroys the Vault store. It also logged `warn:ca-key-prior-boot` and `ca-reminted`.
-That is the ca-key path 2444-ckrb (#1733) addresses, so it should be checked against
-that fix before filing.
+Each later `--exec-guest` boot logged that it was waiting up to 90 s for the host's
+delivery and then `[tillandsias-vault] WIPING /var/lib/tillandsias/identity/vault-data`.
+No tray was running, so nothing delivered the Keychain share.
+
+**This is accidental, not designed.** The operator's rule (methodology/philosophy.yaml
+`credentials_at_rest`) says a store is wiped only on positive evidence: a connected host
+answered "no share", or a delivered share failed to unseal. A missing deliverer, such as no
+tray or a CLI-mode guest boot, leaves the store sealed, never wiped. A wait that times out is
+a missing deliverer.
+
+**`warn:ca-key-prior-boot` and `warn:ca-reminted` are designed.** 2444-ckrb discards a guest
+CA key stamped in a previous boot (its passphrase lived in tmpfs for that one boot) and
+re-mints it: vault material is thrown away, not recovered. These lines are not a finding.
 
 ## Not looked at
 
