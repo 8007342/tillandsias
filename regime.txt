@@ -1,1 +1,1 @@
-linux-silverblue-yoga
+linux-x86_64
