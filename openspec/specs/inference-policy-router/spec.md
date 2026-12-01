@@ -376,7 +376,7 @@ workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pi
   - vision review and bulk text run on the NPU (FLM / ryzenai);
   - CPU rendering stays inside the forge.
 - The endpoints the forge can rely on are `/models`, `/chat/completions` (including image input),
-  `/images/generations`, `/images/edits` (multiple reference images, mask, seed) and `/images/upscale`.
+  `/images/generations`, `/images/edits` (multiple reference images, mask, seed) and `/images/upscale`. The relay allowlists `POST /api/v1/images/upscale` as a serialised media route with a 600 s response wait (2512-rups, 2514-ridl; the coordinator approved it on 2026-12-01 as an extension of the media allowlist ruled under 2456-lrly).
 - A forge SHALL decide its backend from the answer to `GET /models` at start: lemonade if it answers,
   otherwise the project's own fallback.
 - A forge SHALL NOT download models. Downloads go through the tray's consent flow (2477-lgrt,
