@@ -1765,11 +1765,9 @@ start_forge_experts_async() {
         if declare -F local_experts_backend_env >/dev/null; then
             local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
         fi
-        if [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ]; then
-            trace_lifecycle "warm" "skipped (lemonade-backend): Local Experts use host Lemonade (2552-lexl)"
-        else
-            warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
-        fi
+        # The lemonade-backend skip lives inside warm_tier_model_fail_soft, so
+        # the lane keeps its warm-before-serve order (test-warm-tier-model arm 6).
+        warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 920-pxg6: the grounded OpenAI-compatible endpoint the
         # local-experts OpenCode agent talks to. AFTER ensure_forge_experts,
         # so the capabilities probe sees the freshly installed binary, and
@@ -1986,6 +1984,12 @@ _tillandsias_select_warm_model() {
 # no candidate model, a failed request, or a missing curl each write a state
 # and return 0. A cold model is slow, not broken.
 warm_tier_model_fail_soft() {
+    # ORDER 2552-lexl: the warm is an ollama step; Windows/macOS hosts serve
+    # Local Experts from host Lemonade, so there is nothing to warm.
+    if [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ]; then
+        trace_lifecycle "warm" "skipped (lemonade-backend): Local Experts use host Lemonade (2552-lexl)"
+        return 0
+    fi
     local ep model accel_class available started elapsed state_dir
     state_dir="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}"
     mkdir -p "$state_dir" 2>/dev/null || true
