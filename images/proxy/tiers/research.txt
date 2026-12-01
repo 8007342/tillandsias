@@ -39,3 +39,9 @@
 .masteringthemix.com
 .audiogang.org
 .musicbrainz.org
+# Official band sites cited for album credits (same approval).
+.dragonforce.com
+.sabaton.net
+.sonataarctica.info
+.within-temptation.com
+.disturbed1.com
