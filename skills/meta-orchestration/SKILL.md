@@ -1936,7 +1936,7 @@ ROUTES a row to another host — ask whether a sibling branch already holds it
 (order 1513-pppk):
 
 ```bash
-scripts/check-claims-across-branches.sh --batch <order>...
+tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <order>...
 # -> claimed-elsewhere:<order>:<branch> per held row, then ok:cross-branch-claims:<n>
 #    blocked:* means the fold could not be read: do not treat it as "free"
 ```
