@@ -5,7 +5,7 @@
 packets:
 - packet_id: fleet-velocity-retro-2026-12-01
   order: 2523-vrto
-  status: done
+  status: ready
   kind: research
   priority: p2
   desired_release: v0.5
@@ -17,7 +17,7 @@ packets:
   context: |
     Operator request, 2026-12-01, after v56.11.30.1 went stable. Reports from doris, yolanda, yoga, memo and macbookair.
   next_action: >-
-    None. The distilled report is plan/issues/velocity-retro-2026-12-01.md, and the work lives in the related rows.
+    Close with evidence once the PR carrying plan/issues/velocity-retro-2026-12-01.md lands; the work lives in the related rows.
   exit_criteria:
     - "plan/issues/velocity-retro-2026-12-01.md exists and every simplification in its table names a filed order."
   verifiable_closure: "the report file and the related rows on trunk."
