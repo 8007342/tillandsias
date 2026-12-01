@@ -862,3 +862,23 @@ async fn images_upscale_is_relayed_with_a_media_sized_json_body() {
     assert_eq!(status(&reply), 200, "{}", text(&reply));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 1);
 }
+
+/// 2514-ridl: a warm 512² Klein edit is ~123 s of upstream silence before the
+/// response head. The serialised media routes wait up to Lemonade's own 600 s
+/// cap (2490-dalc); JSON routes keep the 120 s idle cap.
+#[test]
+fn serialised_media_routes_wait_out_lemonades_600_s_cap() {
+    let cfg = RelayConfig::tray_default();
+    for r in ROUTES {
+        let idle = read_idle_for(r, &cfg);
+        if r.serialised {
+            assert!(
+                idle >= std::time::Duration::from_secs(600),
+                "{}: {idle:?}",
+                r.path
+            );
+        } else {
+            assert_eq!(idle, std::time::Duration::from_secs(120), "{}", r.path);
+        }
+    }
+}

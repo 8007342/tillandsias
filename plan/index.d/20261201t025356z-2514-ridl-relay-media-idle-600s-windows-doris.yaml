@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, with its fix.
+packets:
+- packet_id: the-lemonade-relay-waits-out-lemonades-600-s-cap-on-media-routes
+  order: 2514-ridl
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, windows, image]
+  size: XS
+  implementer_tier: sonnet
+  estimated_hours: 1
+  title: 'The relay''s serialised media routes wait up to 600 s for the upstream response (Lemonade''s own cap), not the 120 s JSON idle cap that cut warm 512² Klein edits off at about 121 s'
+  context: >-
+    demon_attack-forge, 2026-12-01: two Klein-4B /images/edits calls (512², 3 refs, 8 steps) from the forge ended "EOF" at 121 s and 120 s. A warm edit takes about 123 s (benchmark 1), and a 26 s SD-Turbo generation passed.
+    Cause: Relay::serve reads the upstream response under config.idle_timeout = 120 s. Media generation is silent until its head arrives.
+    Fix: read_idle_for(route) returns media_idle_timeout = 600 s for serialised routes and keeps 120 s for the rest. total_timeout (30 min) still bounds every request.
+  exit_criteria:
+  - 'RED: serialised_media_routes_wait_out_lemonades_600_s_cap does not build or pass against linux-next.'
+  - 'GREEN: it passes, and the tray suite, clippy -D warnings and fmt are clean on Windows.'
+  - 'Live: an 8-step 512² 3-ref edit from a forge returns 200 on the next release.'
+  verifiable_closure: 'cargo test -p tillandsias-windows-tray serialised_media_routes_wait_out_lemonades_600_s_cap'
+  next_action: 'Land with 2512-rups, then live-check with demon_attack.'
+  provenance: 'doris-windows 2026-12-01, from the demon_attack forge report.'
+  events:
+  - {type: filed, ts: '2026-12-01T02:53:56Z', host: doris-windows, summary: 'filed with its fix'}

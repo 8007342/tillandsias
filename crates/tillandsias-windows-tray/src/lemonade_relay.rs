@@ -176,6 +176,16 @@ const ROUTES: &[Route] = &[
     },
 ];
 
+/// The response idle cap for one route: media generation runs silent for
+/// minutes before its head arrives (2514-ridl).
+fn read_idle_for(route: &Route, cfg: &RelayConfig) -> Duration {
+    if route.serialised {
+        cfg.media_idle_timeout
+    } else {
+        cfg.idle_timeout
+    }
+}
+
 /// Relay limits and the fixed upstream. Built by [`RelayConfig::tray_default`];
 /// tests point `upstream` at a stub, nothing else may.
 #[derive(Debug, Clone)]
@@ -183,6 +193,8 @@ pub struct RelayConfig {
     pub upstream: SocketAddr,
     pub connect_timeout: Duration,
     pub idle_timeout: Duration,
+    /// 2514-ridl: the serialised media routes' response wait, Lemonade's own cap.
+    pub media_idle_timeout: Duration,
     pub total_timeout: Duration,
     pub preamble_timeout: Duration,
 }
@@ -195,6 +207,7 @@ impl RelayConfig {
                 .expect("constant loopback address"),
             connect_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(120),
+            media_idle_timeout: Duration::from_secs(600),
             total_timeout: Duration::from_secs(30 * 60),
             preamble_timeout: Duration::from_secs(10),
         }
@@ -942,8 +955,8 @@ impl Relay {
             .await;
             return;
         }
-        // 7. Response back, under the idle cap.
-        let idle = self.config.idle_timeout;
+        // 7. Response back, under the route's idle cap.
+        let idle = read_idle_for(checked.route, &self.config);
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
             match tokio::time::timeout(idle, upstream.read(&mut chunk)).await {
@@ -955,7 +968,7 @@ impl Relay {
                 }
                 Ok(Err(_)) => break,
                 Err(_) => {
-                    tracing::warn!(%lane, route, "lemonade relay: idle timeout (120 s) hit");
+                    tracing::warn!(%lane, route, "lemonade relay: idle timeout hit");
                     break;
                 }
             }
