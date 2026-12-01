@@ -19,7 +19,7 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/smoke-lane-capture.lua -- --out target/smoke-e2e \
 --          [--wait-s 900] [--interval-ms 250]
--- Verdict: ok:smoke-lane-capture:samples=<n>:eproto=<yes|no> | skip:smoke-lane-capture:no-forge
+-- Verdict: ok:smoke-lane-capture:samples=<n>:eproto=<yes|no>:squid=<n> | skip:smoke-lane-capture:no-forge
 --          | could-not-run:smoke-lane-capture:<why>
 
 local args = arg or {}
@@ -41,12 +41,14 @@ local function utc() local _, o = run({ "date", "-u", "+%Y-%m-%dT%H:%M:%S.%NZ" }
 local function nap() run({ "sleep", tostring(INTERVAL) }, 5000) end
 
 local started = utc()
-local ok_ip, ip = run({ "podman", "inspect", "tillandsias-proxy", "--format",
-    '{{with index .NetworkSettings.Networks "tillandsias-enclave"}}{{.IPAddress}}{{end}}' })
-ip = text.trim(ip)
-if not ok_ip or ip == "" then
-    verdict.emit("could-not-run:smoke-lane-capture:no-proxy-ip", 3)
-    return
+-- The proxy is resolved WHEN THE LANE RUNS, never at start: the smoke's §3b stops every
+-- container before §4, so at t=0 there is no proxy and a one-shot inspect always answered
+-- no-proxy-ip (found by memo on the v56.11.30.1 smoke). The lane itself restarts it.
+local function proxy_ip()
+    local ok, o = run({ "podman", "inspect", "tillandsias-proxy", "--format",
+        '{{with index .NetworkSettings.Networks "tillandsias-enclave"}}{{.IPAddress}}{{end}}' })
+    o = text.trim(o)
+    if ok and o ~= "" then return o end
 end
 
 local function forge()
@@ -64,10 +66,15 @@ for _ = 1, deadline do
 end
 if not name then verdict.emit("skip:smoke-lane-capture:no-forge", 0) return end
 
-local sockets, samples, oclog = {}, 0, nil
+local sockets, samples, oclog, ip = {}, 0, nil, nil
 while forge() == name do
-    local _, s = run({ "podman", "exec", name, "ss", "-tnpi", "dst", ip })
-    sockets[#sockets + 1] = "@" .. utc() .. "\n" .. s
+    ip = ip or proxy_ip()
+    if ip then
+        local _, s = run({ "podman", "exec", name, "ss", "-tnpi", "dst", ip })
+        sockets[#sockets + 1] = "@" .. utc() .. "\n" .. s
+    else
+        sockets[#sockets + 1] = "@" .. utc() .. "\nno-proxy-ip-yet"
+    end
     samples = samples + 1
     local okl, l = run({ "podman", "exec", name, "find", "/home/forge/.local/share/opencode/log", "-name", "*.log", "-exec", "cat", "{}", "+" })
     if okl and l ~= "" then oclog = l end
@@ -85,5 +92,10 @@ local hits = {}
 for line in logs:gmatch("[^\n]+") do if line:find("opencode", 1, true) then hits[#hits + 1] = line end end
 fs.write(OUT .. "/04c-squid-opencode.txt", table.concat(hits, "\n") .. "\n")
 
+if not ip then
+    -- the lane ran and ended with no proxy ever resolvable: nothing was observed on the wire
+    verdict.emit("could-not-run:smoke-lane-capture:no-proxy-ip:samples=" .. samples, 3)
+    return
+end
 local eproto = oclog and text.contains(oclog, "EPROTO") and "yes" or "no"
-verdict.ok("smoke-lane-capture", "samples=" .. samples .. ":eproto=" .. eproto)
+verdict.ok("smoke-lane-capture", "samples=" .. samples .. ":eproto=" .. eproto .. ":squid=" .. #hits)

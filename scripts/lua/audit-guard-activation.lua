@@ -108,7 +108,7 @@ local SURFACES = {
     -- with-nix-builder.sh at runtime, and in the gate by this fixture (bound
     -- as gate step 105-1073-dqtx); the .sh it replaced was outside the
     -- population, so the port made it countable.
-    "scripts/test-image-usability-check.sh",
+    "scripts/lua/test-image-usability-check.lua",
 }
 
 local function ends_with(s, suffix) return suffix == "" or s:sub(-#suffix) == suffix end
