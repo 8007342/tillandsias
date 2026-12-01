@@ -86,13 +86,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, HMENU, IDI_APPLICATION, IDYES, KillTimer, LoadIconW,
-    MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE,
-    MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
-    SetTimer, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_COMMAND, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW,
+    GetCursorPos, GetMessageW, HMENU, IDI_APPLICATION, KillTimer, LoadIconW, MF_CHECKED,
+    MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
+    WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -4766,15 +4764,9 @@ unsafe fn show_context_menu(hwnd: HWND) {
         }
     };
 
-    // 2478-lcal: "Local models" exists only with the host-only relay flag on.
-    let mut items: Vec<MenuItem> = menu.top_items().to_vec();
-    if let Some(local) = local_models::menu_item() {
-        let at = items
-            .iter()
-            .rposition(|i| i.id == menu_state::ids::QUIT)
-            .unwrap_or(items.len());
-        items.insert(at, local);
-    }
+    // 2501-rmlm: no "Local models" submenu. The operator never approved it,
+    // and every tray menu change needs the operator's approval first.
+    let items: Vec<MenuItem> = menu.top_items().to_vec();
 
     let mut table = HashMap::<u16, String>::new();
     let hmenu = match build_popup_menu(&items, MENU_ID_BASE, &mut table) {
@@ -4887,124 +4879,9 @@ unsafe fn handle_menu_command(hwnd: HWND, cmd_id: u16) {
     if logical_id.is_empty() {
         return;
     }
-    if let Some(role) = crate::lemonade_models::role_for_menu_id(&logical_id) {
-        local_models::on_click(role.to_string());
-        return;
-    }
     let action = menu_action::resolve(&logical_id);
     tracing::info!(menu_id = %logical_id, action = ?action, "tray menu click");
     dispatch_action(hwnd, action);
-}
-
-/// 2478-lcal: the operator-initiated "Local models" submenu. The menu model is
-/// the pure `lemonade_models::local_models_menu`; this is only the Win32 and
-/// runtime glue. A pull starts only from a role click AND the dialog's Yes.
-mod local_models {
-    use super::*;
-    use crate::lemonade_models::{
-        ConsentBook, HttpAdmin, LemonadeAdmin, Outcome, PollPolicy, click_role, local_models_menu,
-        tray_host_devices,
-    };
-    use std::sync::OnceLock;
-    use tillandsias_core::local_models::catalog;
-
-    #[derive(Default)]
-    struct View {
-        have: Vec<String>,
-        last: HashMap<String, String>,
-    }
-
-    fn view() -> &'static Mutex<View> {
-        static V: OnceLock<Mutex<View>> = OnceLock::new();
-        V.get_or_init(|| Mutex::new(View::default()))
-    }
-
-    fn book() -> &'static ConsentBook {
-        static B: OnceLock<ConsentBook> = OnceLock::new();
-        B.get_or_init(ConsentBook::tray_default)
-    }
-
-    fn admin() -> &'static HttpAdmin {
-        static A: OnceLock<HttpAdmin> = OnceLock::new();
-        A.get_or_init(HttpAdmin::tray_default)
-    }
-
-    /// Refresh the downloaded list in the background; the next paint shows it.
-    fn refresh() {
-        bg_runtime().spawn(async {
-            if let Ok(have) = admin().downloaded().await
-                && let Ok(mut v) = view().lock()
-            {
-                v.have = have;
-            }
-        });
-    }
-
-    pub(super) fn menu_item() -> Option<MenuItem> {
-        if !crate::lemonade_relay::relay_opted_in() {
-            return None;
-        }
-        refresh();
-        let v = view().lock().ok()?;
-        local_models_menu(true, &catalog(), &tray_host_devices(), &v.have, &v.last)
-    }
-
-    fn message_box(body: &str, style: MESSAGEBOX_STYLE) -> bool {
-        let text = to_utf16(body);
-        let title = to_utf16("Tillandsias \u{2014} Local models");
-        unsafe {
-            MessageBoxW(
-                None,
-                PCWSTR(text.as_ptr()),
-                PCWSTR(title.as_ptr()),
-                style | MB_SETFOREGROUND,
-            ) == IDYES
-        }
-    }
-
-    pub(super) fn on_click(role: String) {
-        let opted_in = crate::lemonade_relay::relay_opted_in();
-        bg_runtime().spawn(async move {
-            let out = click_role(
-                opted_in,
-                &catalog(),
-                &role,
-                &tray_host_devices(),
-                admin(),
-                book(),
-                PollPolicy::default(),
-                |ask| async move {
-                    // The ask, verbatim, in a modal Yes/No off the UI thread.
-                    tokio::task::spawn_blocking(move || {
-                        message_box(&ask, MB_YESNO | MB_ICONQUESTION)
-                    })
-                    .await
-                    .unwrap_or(false)
-                },
-            )
-            .await;
-            tracing::info!(role = %role, outcome = ?out, "local models click");
-            if let Ok(mut v) = view().lock() {
-                match &out {
-                    Outcome::Refused(why) if why != "refused:model-pull:declined" => {
-                        v.last.insert(role.clone(), why.clone());
-                    }
-                    _ => {
-                        v.last.remove(&role);
-                    }
-                }
-            }
-            refresh();
-            if let Outcome::Refused(why) = out
-                && why != "refused:model-pull:declined"
-            {
-                let _ = tokio::task::spawn_blocking(move || {
-                    message_box(&why, MB_OK | MB_ICONINFORMATION)
-                })
-                .await;
-            }
-        });
-    }
 }
 
 /// Route a resolved [`MenuAction`] to its handler.
