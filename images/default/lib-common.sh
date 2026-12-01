@@ -1759,7 +1759,17 @@ start_forge_experts_async() {
         # latency. Measured cold-vs-warm on an RTX A5000: 7b 23353ms -> 938ms,
         # 14b 9996ms -> 1474ms; both warm figures fit Quick's 3000ms, both
         # cold ones do not. Fail-soft — a cold model is slow, not broken.
-        warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
+        # ORDER 2552-lexl: Windows/macOS hosts serve Local Experts from host
+        # Lemonade (relay URL); Linux keeps ollama. Resolved BEFORE the warm,
+        # which is an ollama step and is skipped on the lemonade backend.
+        if declare -F local_experts_backend_env >/dev/null; then
+            local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        if [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ]; then
+            trace_lifecycle "warm" "skipped (lemonade-backend): Local Experts use host Lemonade (2552-lexl)"
+        else
+            warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
         # ORDER 920-pxg6: the grounded OpenAI-compatible endpoint the
         # local-experts OpenCode agent talks to. AFTER ensure_forge_experts,
         # so the capabilities probe sees the freshly installed binary, and
