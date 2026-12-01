@@ -33,6 +33,9 @@ local APPROVED_ROUTES = {
     "POST /api/v1/audio/speech",
     "POST /api/v1/images/generations",
     "POST /api/v1/images/edits",
+    -- 2512-rups: the coordinator approved upscale on 2026-12-01 as an extension of
+    -- the media allowlist (serialised, 600 s, behind the flag, RealESRGAN).
+    "POST /api/v1/images/upscale",
 }
 
 local PINNED_TESTS = {
