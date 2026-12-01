@@ -394,6 +394,69 @@ workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pi
 - **WHEN** the probe gets no answer
 - **THEN** the forge SHALL use its fallback backend and print one note: line naming the cause (2480-pilr)
 
+### Requirement: FORGE-ROUTER-1 — OpenCode in a forge ships a local router and two router modes
+<!-- req-id: 7c3e91a2 -->
+
+Every forge MUST ship, out of the box, a local OpenCode router modelled on the
+host router (`~/.config/lemonade/opencode-router.mjs`): a node process on
+`127.0.0.1:13306` that reads Lemonade `/models`, asks a resident NPU model to
+classify each request as FAST, CODE, or COMPLEX, picks a downloaded chat model
+by vision, tool-calling, and context needs, serialises requests, and proxies
+`/chat/completions`. The forge reaches Lemonade through the relay at
+`127.0.0.1:13305/api/v1` on Windows and through
+`host.containers.internal:13305` on Linux once order 2490-dalc lands.
+
+OpenCode MUST show Build and Plan plus two modes named exactly
+`Router LemonadeLocal` (picks among local Lemonade models only) and
+`Router Cloud + LemonadeLocal` (picks among local models and cloud models:
+Big Pickle always; Luna, Terra, Sol, and Astra only when signed in). The
+operator approved these names on 2026-12-01. Cloud credentials MUST NOT be
+held by the router; for cloud picks it MUST hand the choice back to OpenCode's
+own provider path. This supersedes the order 2508-ocln direction.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Lemonade unreachable
+- **WHEN** the forge cannot reach Lemonade
+- **THEN** both router modes MUST stay visible in OpenCode
+- **AND** selecting one MUST say why it cannot route, not fail silently
+
+#### Scenario: Cloud mode without sign-in
+- **WHEN** the user is not signed in
+- **THEN** `Router Cloud + LemonadeLocal` MUST offer only local models and Big Pickle
+
+### Requirement: FORGE-ROUTER-2 — Local Experts use host Lemonade on Windows and macOS, with benchmark-selected models
+<!-- req-id: 4b8d0f6e -->
+
+Local Experts MUST keep its own dedicated tab. On Windows and macOS it MUST use
+the host Lemonade server instead of ollama; Linux MAY keep ollama until host
+Lemonade is reachable from Linux forges. The model for each role (router
+classifier, each expert, embeddings) MUST be the largest model before the
+speed knee in a recorded benchmark on the host, and the benchmark record MUST
+name the model, device, and measured latency. Embedding models MUST be fast
+enough that the router and experts are not slowed by them.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Model choice is recorded
+- **WHEN** a role's model is chosen
+- **THEN** the choice MUST cite the benchmark row showing it is the largest before the knee
+
+### Requirement: FORGE-ROUTER-3 — Agent call graph (pending operator review)
+<!-- req-id: e5a27c19 -->
+
+Status: recorded for operator review before implementation ("We might need to
+discuss this", 2026-12-01). Cloud agents MAY call local agents. Local agents
+MAY call sibling local agents and answer their parent. Local agents MUST NOT
+call cloud agents. The goal is frontier cloud models orchestrating local
+models that do file reading and busy work.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Local agent tries to call a cloud agent
+- **WHEN** a local agent attempts to invoke a cloud agent
+- **THEN** the call MUST be refused and the refusal reported to its parent
+
 ## Gating for dependent packets
 
 - **Order 484 (`inference-policy-router`)** is gated on this spec in full.
