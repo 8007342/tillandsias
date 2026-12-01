@@ -90,10 +90,11 @@ git author, so per-host PR counts are approximate. "M" means measured from tool 
 | 2528-cstp | gate stamp content-addressed over the inputs the gate read | yoga | ~20 min × 13+ re-gates |
 | 2529-lgat | one pre-push landed-gates Lua entry; runs the Linux-only gates through WSL from Windows | doris, yolanda | 3–10 h of queue time per fortnight |
 | 2530-smdr | one Lua smoke driver with per-platform steps as data; delete the bash blocks in 3 skills | macbookair, yoga | 30–45 min per smoke; ~1.2–1.5k skill lines |
-| 2531-skmg | merge the 4 orchestration skills; end the `.claude/skills` vs `./skills` duplication | doris, yolanda, yoga | onboarding confusion |
+| 2531-skmg | merge the 4 orchestration skills into one (APPROVED 2026-12-01) | doris, yolanda, yoga | onboarding confusion |
+| 2537-rmcs | remove `.claude/skills` entirely; `./skills` is the single home for every harness (APPROVED 2026-12-01) | doris, operator | one tree |
 | 2532-ccab | fix `refused:script-error:check-claims-across-branches` | doris | 44 refusals |
 | 2533-sbrv | `pre-push-no-stale-base-revert` false positive on merge-deleted files and tag moves | coordinator (measured at promotion) | removes a refusal that pushes toward `--no-verify` |
-| 2524-mbnd | diff-local, module-bound shell-to-Lua obligation (PROPOSED) | yoga, yolanda | 71 waivers and unrelated ports |
+| 2524-mbnd | diff-local, module-bound shell-to-Lua obligation (RULED 2026-12-01) | yoga, yolanda | 71 waivers and unrelated ports |
 | 2535-cmlu | shared `common.*` Lua modules: planbin, verdict, scratch, git, host | yoga, doris, triage | one resolver instead of 107–122 copies |
 | 2534-dlsh | delete 8 dead `.sh` | triage | 985 lines |
 | 2536-fgis | the fragments lane carries `plan/issues/*.md` with its `index.d` fragment | macbookair | one PR and one land run per report |
@@ -126,3 +127,13 @@ Reported, not yet filed:
 
 The full per-module triage is in `plan/issues/shell-to-lua-module-bound-2026-12-01.md`:
 21 MIGRATE-NOW, 311 MODULE-BOUND, 163 KEEP-SHELL and 8 DELETE.
+
+## Operator rulings and direction (2026-12-01)
+
+- The module-bound, diff-local shell-to-Lua obligation is RULED: touch module X, migrate
+  at least one script from its list (2524-mbnd).
+- Skills: merge the four orchestration skills into one (2531-skmg), and remove
+  `.claude/skills` so that `./skills` is the single home (2537-rmcs).
+- New direction, /fleet-agents and /fleet-resources:
+  `plan/issues/fleet-agents-and-resources-direction-2026-12-01.md`, rows 2538-fagt,
+  2539-cftr, 2540-tres and 2541-fprf.

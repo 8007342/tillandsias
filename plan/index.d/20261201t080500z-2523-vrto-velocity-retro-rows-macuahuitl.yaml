@@ -37,14 +37,15 @@ packets:
   pickup_role: linux
   capability_tags: [hooks, lua, process]
   related: [2523-vrto, 2535-cmlu]
-  title: "the push-time shell-to-Lua obligation offers ports unrelated to the diff; make it diff-local and module-bound (PROPOSED, needs the operator's ruling)"
+  title: "the push-time shell-to-Lua obligation offers ports unrelated to the diff; make it diff-local and module-bound (RULED 2026-12-01)"
   context: |
     yoga carried 71 waivers in two weeks (29 no-item-in-reach), and #1804, a capture fix, had to port an unrelated
     test. The waiver trailer is accepted only on HEAD, so a merge HEAD needs an extra empty commit (yolanda).
     The module table is plan/issues/shell-to-lua-module-bound-2026-12-01.md.
   next_action: >-
-    Wait for the operator's ruling on the rule stated in that file. Then make the carried-obligation check owe a
-    port only from the module lists the diff touches, and accept the waiver trailer on any commit in the push range.
+    The operator APPROVED this on 2026-12-01: touch module X, migrate at least one script from X's list (the whole
+    bundle is welcome). Make the carried-obligation check owe a port only from the module lists the diff touches,
+    and accept the waiver trailer on any commit in the push range.
   exit_criteria:
     - "A fixture that FAILS on today's hook: a push touching only module A is offered a script from module B. With the change it is offered only A's list, or nothing."
     - "A waiver trailer on a non-HEAD commit in the range satisfies the obligation (fails today)."
@@ -54,7 +55,7 @@ packets:
     size: M
     implementer_tier: opus
   events:
-  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'proposed from the velocity retro; operator ruling pending'}
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro; operator ruled 2026-12-01 (approved)'}
 - packet_id: plan-push-row-one-command
   order: 2525-prow
   status: ready
@@ -234,19 +235,19 @@ packets:
   owner_host: any
   pickup_role: any
   capability_tags: [skills, docs]
-  related: [2523-vrto, 2530-smdr]
-  title: "four orchestration skills overlap and .claude/skills duplicates ./skills; merge them into one coordinator skill and one copy"
+  related: [2523-vrto, 2530-smdr, 2537-rmcs]
+  title: "four orchestration skills overlap; merge them into one (APPROVED 2026-12-01)"
   context: |
     doris, yolanda and yoga: advance-work-from-plan, coordinate-multihost-work, multihost-orchestration (an alias)
     and meta-orchestration overlap; hosts read them but work from memory notes. .claude/skills duplicates ./skills
     (23 skills plus 11 OpenSpec). Possibly stale: hello-world, forge-quick-intro, haiku-delegate,
     probe-macos-tray-on-windows.
   next_action: >-
-    Keep advance-work-from-plan (worker) and coordinate-multihost-work (coordinator); fold the alias and the overlap
-    of meta-orchestration into them; make one tree canonical and the other a generated copy or symlink; retire the
-    stale skills or record why they stay.
+    The operator APPROVED this on 2026-12-01: merge advance-work-from-plan, coordinate-multihost-work,
+    multihost-orchestration and meta-orchestration into ONE skill in ./skills. Retire the stale skills or record
+    why they stay.
   exit_criteria:
-    - "A check that every skill name exists once (canonical) and the other tree is derived from it; fails today."
+    - "skills/ holds one orchestration skill, and no other skill or methodology file names the three retired ones (a grep fixture; fails today)."
     - "No skill references a script path that does not exist (a link check over skills/; fails today on check-tokens-log-has-main-ctx.sh)."
   verifiable_closure: "the two skills-tree checks."
   unscoreable: "unpinnable-until-the-guard-exists"
@@ -392,3 +393,145 @@ packets:
     implementer_tier: opus
   events:
   - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'from the velocity retro (macbookair, memo)'}
+- packet_id: remove-claude-skills-tree-skills-is-the-single-home
+  order: 2537-rmcs
+  status: ready
+  kind: chore
+  priority: p1
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [skills, harness]
+  related: [2523-vrto, 2531-skmg]
+  title: ".claude/skills is a Claude-only symlink tree beside ./skills; remove it entirely so every harness reads one home (APPROVED 2026-12-01)"
+  context: |
+    The operator APPROVED this on 2026-12-01: .claude/skills is Claude-specific, and other harnesses (Codex,
+    OpenCode, Pi, OhMyPi, Antigravity, Copilot) work in this repo. ./skills becomes the single home. It touches
+    harness loading, so it needs its own gate and is not part of the 2523-vrto PR.
+  next_action: >-
+    Find every reader of .claude/skills (harness config, scripts, litmus, docs). Point Claude Code at ./skills by
+    the harness's supported setting or a single documented link step, and delete the tree. Verify a fresh Claude
+    session still lists the skills.
+  exit_criteria:
+    - "git ls-files .claude/skills is empty, and a fixture asserts nothing in the repo reads that path (fails today)."
+    - "A fresh Claude Code session in the checkout lists join-the-fleet (measured, recorded in the closure)."
+  verifiable_closure: "the no-reader fixture plus the recorded session listing."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: S
+    implementer_tier: sonnet
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'operator approved 2026-12-01'}
+- packet_id: fleet-agents-discovers-agents-across-harnesses
+  order: 2538-fagt
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.6
+  owner_host: any
+  pickup_role: any
+  capability_tags: [mcp, messaging, thin-client]
+  related: [1506-3xu7, 2539-cftr, 2540-tres]
+  title: "/fleet-agents: no surface lists the agents running in forges across harnesses (Claude, Codex, OpenCode, Pi, OhMyPi, Antigravity, Copilot) or lets them message each other"
+  context: |
+    Operator direction 2026-12-01 (plan/issues/fleet-agents-and-resources-direction-2026-12-01.md). The existing
+    base is tillandsias-plan msg (<host>/<lane> mailboxes, TTL sweep, via:<rung>), exposed as forge-plan msg_*.
+    What is missing is discovery: which harness, model and lane runs where. Low-end and thin-client hosts
+    (calmecacpilli, esme, pirria) are the intended pickers.
+  next_action: >-
+    Each forge registers its running agents (harness, model, lane, project) as a msg presence record with a TTL;
+    a /fleet-agents MCP tool and CLI list the live records and send to any of them through the existing msg rungs.
+  exit_criteria:
+    - "Two forges on two hosts running different harnesses both appear in /fleet-agents, and one delivers a msg to the other with an infrastructure ack (measured)."
+    - "A forge that stops disappears from the list after its TTL (fixture; fails today, because no presence record exists)."
+  verifiable_closure: "the TTL fixture plus a recorded two-host, two-harness listing and delivery."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'operator direction 2026-12-01'}
+- packet_id: msg-cloudflare-free-tier-transport-rung
+  order: 2539-cftr
+  status: blocked
+  kind: feature
+  priority: p1
+  desired_release: v0.6
+  owner_host: any
+  pickup_role: any
+  capability_tags: [cloudflare, messaging]
+  related: [1506-3xu7, 2538-fagt, 1830-hzsc]
+  title: "msg has no off-LAN rung; add a Cloudflare free-tier transport (queue, or KV with eviction) on the operator's account"
+  context: |
+    Operator direction 2026-12-01. The stored Cloudflare sign-in lacks account-settings.read and the host tools make
+    read-only GETs, so creating a queue or KV namespace needs the operator to re-consent with wider scopes. The
+    cloud/coordinator Worker proof of concept exists, and its deploy is operator-gated. Free tier only.
+  next_action: >-
+    BLOCKED on one plain operator ask: re-consent the Cloudflare sign-in from the tray with the scopes to create one
+    queue or KV namespace. Then add a msg rung that writes and reads through it (low volume, eviction by TTL) behind
+    the existing via:<rung> ladder. The rung is used only when no LAN rung reaches the peer.
+  exit_criteria:
+    - "With the LAN rung disabled, a msg between two hosts is delivered via:cloudflare and acked (measured)."
+    - "The free-tier usage after a day of fleet traffic, read from cloud.usage, is recorded and under the free limits."
+  verifiable_closure: "the via:cloudflare delivery record plus the cloud.usage reading."
+  unscoreable: "measured on the operator's account, not a fixture"
+  notes: |
+    size: L
+    implementer_tier: opus
+    blocked_on: operator re-consent of Cloudflare scopes (one plain ask)
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'operator direction 2026-12-01; blocked on scope re-consent'}
+- packet_id: tray-publishes-host-resources-to-the-fleet
+  order: 2540-tres
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.6
+  owner_host: any
+  pickup_role: any
+  capability_tags: [tray, rust, inference, thin-client]
+  related: [808-7yrd, 2538-fagt, 2541-fprf]
+  title: "/fleet-resources: trays do not publish their host's GPU, NPU and RAM (and what is loaded) to the fleet"
+  context: |
+    Operator direction 2026-12-01. Known resources: macuahuitl RTX A5000 plus a large NPU (to explore), lenovinha GPU,
+    doris and memo large RAM plus NPUs. capability-matrix holds static rows; gpu_status and queue.* know the live state.
+  next_action: >-
+    The tray publishes a resource record (devices, VRAM and RAM free, NPU, models loaded, admission queue depth) as a
+    msg presence record with a TTL, refreshed on change (events, not fast polling). /fleet-resources lists them.
+  exit_criteria:
+    - "/fleet-resources on a thin client lists at least two other hosts' devices and free memory (measured)."
+    - "A record from a stopped tray expires after its TTL (fixture; fails today)."
+  verifiable_closure: "the TTL fixture plus a recorded thin-client listing."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'operator direction 2026-12-01'}
+- packet_id: forge-prefers-local-resources-and-falls-back-to-remote
+  order: 2541-fprf
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.6
+  owner_host: any
+  pickup_role: any
+  capability_tags: [inference, routing, thin-client]
+  related: [2540-tres]
+  title: "a forge cannot choose between a local model endpoint and a bigger remote one; prefer local for latency, fall back to remote"
+  context: |
+    Operator direction 2026-12-01. Calmecacpilli (8 GB DDR3) is the reference consumer of
+    [macuahuitl, doris, memo, yoga, yolanda] x [CPU, NPU, GPU].
+  next_action: >-
+    A resolver over the /fleet-resources records: pick a local endpoint when it fits the request (model, memory),
+    otherwise the nearest remote one with capacity; expose the choice to OpenCode and Pi through the existing router.
+  exit_criteria:
+    - "A fixture with a local endpoint that fits and a remote one that is bigger: the local one is chosen; with the local one too small, the remote one is chosen (fails today: no resolver)."
+    - "A request from calmecacpilli is served by a remote GPU host (measured)."
+  verifiable_closure: "the resolver fixture plus the recorded thin-client request."
+  unscoreable: "unpinnable-until-the-guard-exists"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T08:05:00Z", host: macuahuitl, summary: 'operator direction 2026-12-01'}

@@ -5,12 +5,13 @@
 Produced by the coordinator (macuahuitl-fedora) on operator request, 2026-12-01,
 after v56.11.30.1 was promoted to stable. 503 tracked `.sh` files remain.
 
-## The rule this ledger serves (PROPOSED, pending the operator's ruling)
+## The rule this ledger serves (RULED by the operator, 2026-12-01)
 
 - **MIGRATE-NOW** rows are scheduled work. Each is its own packet, picked by capability.
 - **MODULE-BOUND** scripts are not scheduled. If your change touches a module in the
-  table below, migrate ONE script from that module's list in the same PR, or carry a
-  `Carried-Waiver:` naming why none was in reach. Scripts in other modules are never
+  table below, migrate AT LEAST ONE script from that module's list in the same PR, or
+  carry a `Carried-Waiver:` naming why none was in reach. Migrating the whole bundle is
+  welcome: the cleanup may matter more than the originally intended work. Scripts in other modules are never
   owed. This replaces the current push-time obligation, which offers ports unrelated
   to the diff (yoga: 71 waivers in two weeks; #1804, a capture fix, had to port an
   unrelated test).
