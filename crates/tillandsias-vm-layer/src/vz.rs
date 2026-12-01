@@ -1255,13 +1255,6 @@ fn home_src_dir() -> std::path::PathBuf {
 /// HTTP 500 (the order-406 root cause).
 ///
 /// @trace order:804-deux, order:804-bpke
-#[cfg(target_os = "macos")]
-/// The cloud-init `user-data` provisioning script for the macOS VZ guest.
-///
-/// Hoisted out of `provision` (order 740-3k4s) so the units it installs can be
-/// asserted by a test WITHOUT booting a VM. The readiness work this packet adds
-/// is about not trusting signals nobody verified; a systemd unit that only ever
-/// gets read by a human is one of those signals.
 /// Order 2521-kpan. MEASUREMENT SEAMS for the macOS guest-fault investigation
 /// (memory size, balloon, guest kernel command line, skipping the 1925-gupg
 /// upgrade). Like `TILLANDSIAS_VZ_CPU_COUNT_FOR_MEASUREMENT` these are NOT
@@ -1269,6 +1262,7 @@ fn home_src_dir() -> std::path::PathBuf {
 /// normal launch, and with all of them unset this returns exactly the defaults
 /// (pinned by `measurement_settings_unset_leave_every_default`). Memory can only
 /// CONSTRAIN the guest (2..=the host-derived GiB), never grow it.
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MeasurementOverrides {
     pub memory_bytes: u64,
@@ -1277,11 +1271,16 @@ pub(crate) struct MeasurementOverrides {
     pub skip_kernel_upgrade: bool,
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) const MEASURE_MEMORY_GIB: &str = "TILLANDSIAS_VZ_MEMORY_GIB_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
 pub(crate) const MEASURE_BALLOON: &str = "TILLANDSIAS_VZ_BALLOON_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
 pub(crate) const MEASURE_KERNEL_ARGS: &str = "TILLANDSIAS_VZ_GUEST_KERNEL_ARGS_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
 pub(crate) const MEASURE_SKIP_UPGRADE: &str = "TILLANDSIAS_VZ_SKIP_GUEST_UPGRADE_FOR_MEASUREMENT";
 
+#[cfg(target_os = "macos")]
 pub(crate) fn measurement_overrides(
     get: &dyn Fn(&str) -> Option<String>,
     derived_memory_bytes: u64,
@@ -1317,6 +1316,7 @@ pub(crate) fn measurement_overrides(
 /// Kernel args ride every `grubby ... console=hvc0` line, so they take effect
 /// from the 2449-kxrb reboot on. With the upgrade skipped there is no reboot
 /// and the whole run stays on the release-day kernel (the 6.19.10 arm).
+#[cfg(target_os = "macos")]
 pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -> String {
     let mut s = script.to_string();
     if ov.skip_kernel_upgrade {
@@ -1334,6 +1334,13 @@ pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -
     s
 }
 
+#[cfg(target_os = "macos")]
+/// The cloud-init `user-data` provisioning script for the macOS VZ guest.
+///
+/// Hoisted out of `provision` (order 740-3k4s) so the units it installs can be
+/// asserted by a test WITHOUT booting a VM. The readiness work this packet adds
+/// is about not trusting signals nobody verified; a systemd unit that only ever
+/// gets read by a human is one of those signals.
 fn provision_user_data(secure_control_wire: &str) -> String {
     r#"#!/bin/bash
 # 1055-e8ie. THIS SCRIPT MUST SAY WHERE IT DIED.
@@ -6238,6 +6245,7 @@ mod tests {
         assert_eq!(mem, 5 * gib);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn measurement_settings_unset_leave_every_default() {
         const GIB: u64 = 1024 * 1024 * 1024;
@@ -6260,6 +6268,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn measurement_settings_apply_only_within_their_bounds() {
         const GIB: u64 = 1024 * 1024 * 1024;
