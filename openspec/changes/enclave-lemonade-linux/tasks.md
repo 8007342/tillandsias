@@ -17,4 +17,4 @@
 ## 3. GPU churn guard [2557-9tjn]
 
 - [ ] 3.1 Reproduce load/evict churn safely: CPU-only first, then a rate-limited Vulkan run
-- [ ] 3.2 Serialise and rate-limit model loads in the lane; keep one GPU runtime per container
+- [x] 3.2 One GPU runtime per container (`no_fetch_executables=true` after the pinned backend installs; a `/load` naming another backend fails) and three resident slots (`max_loaded_models=3`, `TILLANDSIAS_LEMONADE_MAX_LOADED`) so mixed traffic does not evict. Verified on CPU 2026-12-02. Open: a true load-rate floor needs a proxy in front of lemond, since lemond has no such setting

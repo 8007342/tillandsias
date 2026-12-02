@@ -78,14 +78,25 @@ tillandsias_lemonade_provision() {
         sleep 1
     done
     _tlp_backend="$(tillandsias_lemonade_backend)"
+    # max_loaded_models (order 2557-9tjn): the freeze came from two clients
+    # evicting each other from the single default slot. Three slots let an
+    # embedder and two chat models stay resident, so mixed traffic never
+    # churns loads on the shared GPU.
     # -b/-ub 2048: an embedding input must fit one micro-batch; the 512 default
     # turned every chunk over 512 tokens into an HTTP 500 (measured 2026-12-01).
     "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set \
         "llamacpp.backend=$_tlp_backend" "llamacpp.args=-b 2048 -ub 2048" \
-        broadcast=false auto_check_model_updates=false >/dev/null 2>&1 \
+        broadcast=false auto_check_model_updates=false \
+        "max_loaded_models=${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" >/dev/null 2>&1 \
         || echo "[inference] lemonade: config set failed" >&2
     if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" backends install "llamacpp:$_tlp_backend" >/dev/null 2>&1; then
         echo "[inference] lemonade: backend llamacpp:$_tlp_backend ready" >&2
+        # One GPU runtime per container (order 2557-9tjn): once the pinned
+        # backend is in place, lemond may not fetch another, so a /load that
+        # asks for a different llamacpp_backend fails instead of bringing a
+        # second runtime onto the iGPU.
+        "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set no_fetch_executables=true >/dev/null 2>&1 \
+            || echo "[inference] lemonade: could not lock the backend set" >&2
     else
         echo "[inference] lemonade: backend llamacpp:$_tlp_backend install failed — lemonade answers /models but cannot load" >&2
     fi

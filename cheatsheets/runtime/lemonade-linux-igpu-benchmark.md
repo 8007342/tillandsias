@@ -84,7 +84,7 @@ The prompt was about 300 tokens, with 200 generated tokens. One warm-up run, the
 On 2026-12-01, two clients took turns on Lemonade's single embedding slot. That
 forced a load and an eviction every 3–6 s, alternating ROCm and Vulkan on the
 same 780M, and the host hard-froze within a minute. The lane now pins one backend
-per container (`llamacpp.backend`). A load-rate floor is still open in 2557-9tjn.
+per container (`llamacpp.backend`, then `no_fetch_executables=true`, so a request for another backend fails), and keeps three models resident (`max_loaded_models=3`). A fourth concurrent model would still evict; a load-rate floor (lemond has none) is open in 2557-9tjn.
 
 ## Pull on demand
 
