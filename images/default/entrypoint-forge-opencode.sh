@@ -149,6 +149,12 @@ forge_step_mark
 opencode_actual_auth_ok "$OC_BIN"
 forge_step_done auth-check
 
+# @trace order:2551-rclc, order:2554-acgr, spec:inference-policy-router
+# Cloud subagents for "Router Cloud + LemonadeLocal": Big Pickle always, the
+# latest OpenAI Luna/Terra/Sol/Astra only with an OpenAI login. After the auth
+# check so `opencode auth list` sees the login. Never fails the launch.
+opencode_cloud_agents_config "$OC_BIN" /home/forge/.config/opencode/config.json
+
 trace_lifecycle "entrypoint" "opencode ready"
 
 # ── Inference probe (async-inference-launch contract) ───────
