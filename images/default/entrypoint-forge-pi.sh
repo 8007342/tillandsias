@@ -111,4 +111,4 @@ trace_lifecycle "models" "pi: local-router state=${LOCAL_MODELS_STATE:-none}"
 
 forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_us)}) / 1000))"
 trace_lifecycle "exec" "launching pi"
-exec "$PI_BIN" "$@"
+local_models_run_harness Pi "$PI_BIN" "$@"

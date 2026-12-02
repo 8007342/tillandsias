@@ -110,4 +110,4 @@ trace_lifecycle "models" "omp: local-router state=${LOCAL_MODELS_STATE:-none}"
 
 forge_step_line total "$((($(_forge_now_us) - ${FORGE_ENTRY_T0_US:-$(_forge_now_us)}) / 1000))"
 trace_lifecycle "exec" "launching omp"
-exec "$OMP_BIN" "$@"
+local_models_run_harness "Oh My Pi" "$OMP_BIN" "$@"

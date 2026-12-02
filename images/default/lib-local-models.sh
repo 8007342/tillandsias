@@ -16,6 +16,7 @@
 #   lemonade_opencode_config <config.json> [answer]        → + local-build/local-plan
 #   lemonade_classify <curl rc> <http code> <body file>    → the one note: line
 #   local_models_prepare <pi|omp> <agent dir>              → probe, write, fail soft
+#   local_models_run_harness <name> <cmd...>              → run it; on a crash restore the tty, one line
 #
 # Every lane defaults to `local-router` (order 2480-pilr): a generated entry on
 # the best local model (lua/local-models-pi.lua says how it is chosen). When
@@ -342,6 +343,7 @@ lemonade_omp_config() {
 # again, so a Lemonade started later is used with no forge rebuild.
 # shellcheck disable=SC2034  # LOCAL_MODELS_STATE is read by the entrypoint
 local_models_prepare() {
+    LOCAL_MODELS_NOTE=""
     local lane="$1" dir="$2" answer note="" fbbase fbans fbfetched="" best
     LOCAL_MODELS_STATE=none
     answer="$(mktemp "${TMPDIR:-/tmp}/lemonade-models.XXXXXX")" || { echo "note:local-models:lemonade-unavailable (no temp file)"; return 0; }
@@ -369,6 +371,7 @@ local_models_prepare() {
         fi
         [ -n "$fbfetched" ] && rm -f "$fbfetched"
     fi
+    LOCAL_MODELS_NOTE="$note"
     echo "$note"
     return 0
 }
@@ -397,4 +400,32 @@ _local_models_write() {
         omp) lemonade_omp_config "$2" "$3" "$4" "$5" ;;
         *) echo "refused:local-models:unknown-lane:$1" >&2; return 1 ;;
     esac
+}
+
+# Run the lane's harness (order 2480-pilr, v56.11.30.1): NOT exec, so a
+# harness that crashes in raw mode (Pi exited 1 when Lemonade was down and
+# spilled control characters) gets the terminal put back. On a non-zero exit:
+# stty sane, leave the alternate screen, show the cursor, turn off bracketed
+# paste, mouse reporting and the kitty keyboard protocol, then print ONE plain
+# line naming the cause and keep a shell open (on a tty). Returns 0 then.
+local_models_run_harness() {
+    local name="$1" rc url fix
+    shift
+    "$@"
+    rc=$?
+    [ "$rc" = 0 ] && return 0
+    [ -t 0 ] && stty sane 2>/dev/null
+    printf '\033[?1049l\033[?25h\033[?2004l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[<u\033[0m\r\n'
+    [ "$rc" = 130 ] && return 0  # the user's Ctrl-C: nothing to explain
+    url="$(lemonade_base_url 2>/dev/null)" || url="${TILLANDSIAS_LEMONADE_URL:-$LEMONADE_DEFAULT_URL}"
+    case "${LOCAL_MODELS_NOTE:-}" in
+        *relay-off*) fix="turn on the host relay (TILLANDSIAS_LEMONADE_RELAY=1), restart the tray, then relaunch $name" ;;
+        *) fix="start Lemonade on the host, then relaunch $name" ;;
+    esac
+    case "${LOCAL_MODELS_STATE:-none}" in
+        ready) echo "$name exited with code $rc; the terminal was restored." ;;
+        *) echo "$name exited with code $rc: Lemonade is not reachable at $url; $fix." ;;
+    esac
+    [ -t 0 ] && local_models_hold_shell "$name"
+    return 0
 }

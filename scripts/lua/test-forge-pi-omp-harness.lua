@@ -22,9 +22,11 @@
 --                own PI_CODING_AGENT_DIR, set PI_OFFLINE / OTEL_SDK_DISABLED /
 --                OMP_SKIP_SETUP, and omp is pinned by version and sha256
 --   7 NO-CLOUD   no cloud model API host appears in the lane's files
+--   8 RESTORE    a crashing harness leaves the terminal sane, one plain reason line, rc 0
+--   9 WIRED-RUN  both entrypoints run the harness via local_models_run_harness
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-pi-omp-harness.lua
--- Verdict: ok:forge-pi-omp-harness:7 arms | violation:forge-pi-omp-harness:<n>-failed
+-- Verdict: ok:forge-pi-omp-harness:9 arms | violation:forge-pi-omp-harness:<n>-failed
 
 local NAME = "forge-pi-omp-harness"
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
@@ -180,6 +182,42 @@ for _, h in ipairs({ "api.openai.com", "api.anthropic.com", "generativelanguage.
     end
 end
 arm("7 NO-CLOUD no cloud model API host in the lane's files", libsrc ~= "" and #hits == 0, table.concat(hits, ","))
+
+
+-- 8 RESTORE (2480-pilr, v56.11.30.1): a harness that crashes leaves a raw
+-- terminal behind. The lane runs it through local_models_run_harness, which
+-- puts the terminal back, prints ONE plain line naming the cause, and does
+-- not exit non-zero. The stub harness exits 1 after switching modes.
+local SH = require("common.fixture").posix_shell()
+fs.write(REL .. "/crash.sh", "#!/bin/sh\nprintf '\\033[?1049h\\033[?25l\\033[?2004h\\033[>1u'\nexit 1\n")
+fs.write(REL .. "/run.sh", table.concat({
+    'lib="$1"; shift',
+    '. "$lib"',
+    'LOCAL_MODELS_STATE=fallback',
+    'LOCAL_MODELS_NOTE="note:local-models:lemonade-not-running (x)"',
+    'local_models_run_harness Pi "$@"',
+    'echo "rc=$?"',
+}, "\n") .. "\n")
+local r8 = proc.run({ argv = { "env", "TILLANDSIAS_LEMONADE_URL=" .. BASE, SH, ABS .. "/run.sh", LIB, SH, ABS .. "/crash.sh" },
+    timeout_ms = 60000 })
+local o8 = r8.stdout or ""
+local tail8 = o8:match("\27%[%?1049h.*$") or ""
+local reason = {}
+for line in o8:gmatch("[^\n]+") do
+    if line:find("Lemonade is not reachable at " .. BASE, 1, true) then reason[#reason + 1] = line end
+end
+arm("8 RESTORE a crashed harness: alt screen left, cursor shown, paste and kitty keys off, one plain reason line, rc 0",
+    r8.code == 0 and o8:find("rc=0", 1, true) ~= nil
+        and tail8:find("\27[?1049l", 1, true) and tail8:find("\27[?25h", 1, true)
+        and tail8:find("\27[?2004l", 1, true) and tail8:find("\27[<u", 1, true)
+        and #reason == 1 and not reason[1]:find("\27", 1, true),
+    "code=" .. tostring(r8.code) .. " out=" .. json.encode(o8) .. " err=" .. (r8.stderr or ""))
+
+-- 9 WIRED-RUN both entrypoints run the harness through local_models_run_harness, never a bare exec
+arm("9 WIRED-RUN Pi and omp run under local_models_run_harness, not exec",
+    epi:find('local_models_run_harness Pi "$PI_BIN"', 1, true) and eomp:find('local_models_run_harness "Oh My Pi" "$OMP_BIN"', 1, true)
+        and not epi:find('exec "$PI_BIN"', 1, true) and not eomp:find('exec "$OMP_BIN"', 1, true),
+    "pi/omp entrypoints still exec the harness")
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
