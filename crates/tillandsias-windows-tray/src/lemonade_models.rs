@@ -34,9 +34,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::lemonade_relay;
 pub use crate::lemonade_relay::BoxFuture;
 
-/// The tracked catalog.
-pub const CATALOG_TSV: &str = include_str!("../../../images/models/lemonade-catalog.tsv");
-
 /// How long an offer's token stays valid (same as imagegen_consent).
 pub const TOKEN_TTL: Duration = Duration::from_secs(600);
 
@@ -60,92 +57,9 @@ pub const PERMISSIVE_SPDX: &[&str] = &[
     "cc-by-4.0",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Device {
-    Gpu,
-    Npu,
-    Cpu,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Licence {
-    Open(String),
-    Gated(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Entry {
-    pub role: String,
-    pub id: String,
-    pub device: Device,
-    pub size_gb: f64,
-    pub licence: Licence,
-}
-
-/// Parse the catalog TSV; any malformed row refuses the whole catalog.
-pub fn parse_catalog(body: &str) -> Result<Vec<Entry>, String> {
-    let mut out = Vec::new();
-    for (n, line) in body.lines().enumerate() {
-        let line = line.trim_end_matches('\r');
-        if line.trim().is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let c: Vec<&str> = line.split('\t').collect();
-        let [role, id, device, size, licence] = c[..] else {
-            return Err(format!("catalog line {}: want 5 columns", n + 1));
-        };
-        let device = match device {
-            "gpu" => Device::Gpu,
-            "npu" => Device::Npu,
-            "cpu" => Device::Cpu,
-            d => return Err(format!("catalog line {}: unknown device {d}", n + 1)),
-        };
-        let size_gb: f64 = size
-            .parse()
-            .map_err(|_| format!("catalog line {}: bad size {size}", n + 1))?;
-        let licence = match licence.split_once(':') {
-            Some(("open", l)) if !l.is_empty() => Licence::Open(l.to_string()),
-            Some(("gated", l)) if !l.is_empty() => Licence::Gated(l.to_string()),
-            _ => return Err(format!("catalog line {}: bad licence {licence}", n + 1)),
-        };
-        if role.is_empty() || id.is_empty() {
-            return Err(format!("catalog line {}: empty role or id", n + 1));
-        }
-        out.push(Entry {
-            role: role.to_string(),
-            id: id.to_string(),
-            device,
-            size_gb,
-            licence,
-        });
-    }
-    Ok(out)
-}
-
-/// The tracked catalog, parsed. The file is checked in, so a parse failure is
-/// a build defect the catalog test catches.
-pub fn catalog() -> Vec<Entry> {
-    parse_catalog(CATALOG_TSV).expect("images/models/lemonade-catalog.tsv parses")
-}
-
-/// What this host can run: the discrete VRAM budget (None = no discrete GPU
-/// or unknown, so no GPU row is chosen) and whether an NPU is present.
-#[derive(Debug, Clone)]
-pub struct HostDevices {
-    pub gpu_vram_gb: Option<f64>,
-    pub npu: bool,
-}
-
-/// The role's first row this host can place.
-pub fn recommend<'a>(cat: &'a [Entry], role: &str, host: &HostDevices) -> Option<&'a Entry> {
-    cat.iter()
-        .filter(|e| e.role == role)
-        .find(|e| match e.device {
-            Device::Gpu => host.gpu_vram_gb.is_some_and(|v| e.size_gb <= v),
-            Device::Npu => host.npu,
-            Device::Cpu => true,
-        })
-}
+pub use tillandsias_core::local_models::{Entry, HostDevices, Licence, recommend};
+#[cfg(test)]
+use tillandsias_core::local_models::{catalog, parse_catalog};
 
 /// One model's state in `GET /api/v1/downloads`.
 #[derive(Debug, Clone, PartialEq)]
@@ -679,15 +593,10 @@ where
     }
 }
 
-/// What the tray assumes about this host until a DXGI probe exists in the
-/// tray crate (968-mp4e's `vram_gb` lives in the in-VM headless crate): a
-/// discrete GPU with a 16 GB budget and no NPU. Conservative: it only narrows
-/// what is recommended; the operator's own downloads always count as ready.
+/// What the tray assumes about this host until the DXGI probe lands
+/// (2492-tdev, Windows side): the shared conservative fallback.
 pub fn tray_host_devices() -> HostDevices {
-    HostDevices {
-        gpu_vram_gb: Some(16.0),
-        npu: false,
-    }
+    HostDevices::fallback()
 }
 
 #[cfg(test)]

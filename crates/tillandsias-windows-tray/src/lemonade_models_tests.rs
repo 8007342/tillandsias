@@ -52,8 +52,11 @@ impl LemonadeAdmin for FakeAdmin {
 
 fn host() -> HostDevices {
     HostDevices {
-        gpu_vram_gb: Some(24.0),
+        gpu_mem_gb: Some(24.0),
+        gpu_mem_kind: tillandsias_core::local_models::GpuMemKind::Dedicated,
         npu: true,
+        npu_gen: None,
+        source: "default",
     }
 }
 
@@ -115,8 +118,11 @@ fn recommend_follows_device_and_vram() {
     );
     // 8 GB of VRAM: it does not, the NPU row is next.
     let small = HostDevices {
-        gpu_vram_gb: Some(8.0),
+        gpu_mem_gb: Some(8.0),
+        gpu_mem_kind: tillandsias_core::local_models::GpuMemKind::Dedicated,
         npu: true,
+        npu_gen: None,
+        source: "default",
     };
     assert_eq!(
         recommend(&cat, "vision", &small).unwrap().id,
@@ -124,8 +130,11 @@ fn recommend_follows_device_and_vram() {
     );
     // Unknown VRAM, no NPU: only CPU rows remain.
     let cpu_only = HostDevices {
-        gpu_vram_gb: None,
+        gpu_mem_gb: None,
+        gpu_mem_kind: tillandsias_core::local_models::GpuMemKind::Dedicated,
         npu: false,
+        npu_gen: None,
+        source: "default",
     };
     assert_eq!(
         recommend(&cat, "stt", &cpu_only).unwrap().id,
@@ -639,4 +648,15 @@ fn a_last_click_refusal_is_shown_on_the_role() {
             .iter()
             .any(|(_, l)| l == "coder: refused: refused:model-pull:pull-failed:x:boom")
     );
+}
+
+/// 2501-rmlm: the operator never approved a "Local models" tray submenu, and
+/// every tray menu change needs the operator's approval first. The pure model
+/// may stay; the tray must not paint it or route clicks to it.
+#[test]
+fn the_tray_paints_no_local_models_submenu() {
+    let tray = include_str!("notify_icon.rs");
+    for wired in ["local_models_menu(", "role_for_menu_id(", "click_role("] {
+        assert!(!tray.contains(wired), "notify_icon.rs wires {wired}");
+    }
 }

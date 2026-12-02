@@ -843,3 +843,42 @@ fn the_tray_is_dark_when_the_flag_is_unset() {
         "the dialer is armed only from hv::announce"
     );
 }
+
+/// 2512-rups: /images/upscale is in the 2490-dalc contract (spec
+/// inference-policy-router), JSON `{model, image: base64}`. The relay must pass
+/// it like the other image routes instead of refusing route-not-allowed.
+#[tokio::test]
+async fn images_upscale_is_relayed_with_a_media_sized_json_body() {
+    let f = fixture().await;
+    let body = format!(
+        "{{\"model\":\"{APPROVED}\",\"image\":\"{}\"}}",
+        "A".repeat(JSON_BODY_CAP + 16)
+    );
+    let reply = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/images/upscale", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 1);
+}
+
+/// 2514-ridl: a warm 512² Klein edit is ~123 s of upstream silence before the
+/// response head. The serialised media routes wait up to Lemonade's own 600 s
+/// cap (2490-dalc); JSON routes keep the 120 s idle cap.
+#[test]
+fn serialised_media_routes_wait_out_lemonades_600_s_cap() {
+    let cfg = RelayConfig::tray_default();
+    for r in ROUTES {
+        let idle = read_idle_for(r, &cfg);
+        if r.serialised {
+            assert!(
+                idle >= std::time::Duration::from_secs(600),
+                "{}: {idle:?}",
+                r.path
+            );
+        } else {
+            assert_eq!(idle, std::time::Duration::from_secs(120), "{}", r.path);
+        }
+    }
+}

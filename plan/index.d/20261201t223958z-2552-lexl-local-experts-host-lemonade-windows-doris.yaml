@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, from the operator's local-router direction.
+packets:
+- packet_id: local-experts-use-host-lemonade-on-windows-and-macos
+  order: 2552-lexl
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [inference, local-experts, windows, macos]
+  size: M
+  implementer_tier: opus
+  title: 'Local Experts keeps its tab and uses host Lemonade instead of ollama on Windows and macOS'
+  context: >-
+    Linux keeps ollama until host Lemonade is reachable from Linux forges (2490-dalc). Grounded in images/default/lib-local-models.sh and instructions/model-routing.md.
+    Operator direction 2026-12-01: frontier cloud models orchestrate local models doing file reading and busy work; doris-windows (big NPU, lots of RAM) leads. Spec: inference-policy-router FORGE-ROUTER-1..3.
+  exit_criteria:
+  - 'On Windows and macOS, a Local Experts call is served by host Lemonade and no ollama process runs in the forge.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is local-experts-lemonade-backend-shape.'
+  next_action: 'Swap the Local Experts backend selection by platform.'
+  provenance: 'doris-windows 2026-12-01, from the operator direction on in-forge OpenCode routing.'
+  events:
+  - {type: filed, ts: '2026-12-01T22:39:58Z', host: doris-windows, summary: 'filed with the spec requirements'}

@@ -120,3 +120,45 @@ resolve_embed_endpoint() {
     printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
     return 1
 }
+
+# local_experts_backend_env — ORDER 2552-lexl, spec:inference-policy-router
+# FORGE-ROUTER-2 (req 4b8d0f6e). Chooses the backend the Local Experts tab
+# (expert-serve) embeds and synthesises with:
+#   Windows / macOS host (TILLANDSIAS_HOST_OS)  -> host Lemonade, through the
+#       same relay URL the local-model lanes use (TILLANDSIAS_LEMONADE_URL,
+#       default http://127.0.0.1:13305/api/v1); the ollama warm step is skipped.
+#   anything else (Linux)                       -> ollama, exactly as before:
+#       nothing is exported or rewritten.
+# An operator's explicit endpoint or model always wins. The model names are
+# the benchmark-selected defaults recorded in
+# cheatsheets/runtime/lemonade-role-model-benchmark.md (order 2553-lxbn).
+# Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Never probes,
+# never downloads a model, always returns 0.
+LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="nomic-embed-text-v1-GGUF"
+LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT="Qwen3-4B-Instruct-2507-GGUF"
+local_experts_backend_env() {
+    local _leb_url
+    case "${TILLANDSIAS_HOST_OS:-}" in
+        [Ww]indows* | [Mm]ac[Oo][Ss]* | [Dd]arwin*) ;;
+        *)
+            export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=ollama
+            printf 'ok:local-experts-backend:ollama\n'
+            return 0
+            ;;
+    esac
+    _leb_url="${TILLANDSIAS_LEMONADE_URL:-http://127.0.0.1:13305/api/v1}"
+    _leb_url="${_leb_url%/}"
+    export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade
+    case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in
+        ok:embed-endpoint:explicit:*) : ;;
+        *) export TILLANDSIAS_EMBED_ENDPOINT="$_leb_url" ;;
+    esac
+    [ -n "${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-}" ] || export TILLANDSIAS_SPEC_EXPERT_ENDPOINT="$_leb_url"
+    case "${TILLANDSIAS_EMBED_MODEL:-}" in
+        # lib-common's ollama default is not a Lemonade model name.
+        "" | nomic-embed-text) export TILLANDSIAS_EMBED_MODEL="$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ;;
+    esac
+    [ -n "${TILLANDSIAS_INFERENCE_MODEL:-}" ] || export TILLANDSIAS_INFERENCE_MODEL="$LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT"
+    printf 'ok:local-experts-backend:lemonade:%s\n' "$_leb_url"
+    return 0
+}
