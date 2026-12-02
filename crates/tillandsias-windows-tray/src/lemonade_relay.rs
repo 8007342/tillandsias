@@ -356,6 +356,21 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Where the downloaded-model list comes from.
 pub trait ModelCatalog: Send + Sync {
     fn downloaded(&self) -> BoxFuture<'_, io::Result<Vec<String>>>;
+
+    /// The downloaded models as catalog entry objects (id plus Lemonade's own
+    /// metadata: labels, recipe, downloaded, size, context length). GET /models
+    /// passes these through, filtered by the approved set, because the forge
+    /// router and embed picker read those fields. The default is bare entries.
+    fn entries(&self) -> BoxFuture<'_, io::Result<Vec<serde_json::Value>>> {
+        Box::pin(async move {
+            Ok(self
+                .downloaded()
+                .await?
+                .into_iter()
+                .map(|id| serde_json::json!({"id": id, "object": "model", "owned_by": "lemonade"}))
+                .collect())
+        })
+    }
 }
 
 /// THE narrowing point: approved = downloaded ∩ approved list. Today the list
@@ -407,9 +422,10 @@ pub struct UpstreamCatalog {
     pub read_timeout: Duration,
 }
 
-impl ModelCatalog for UpstreamCatalog {
-    fn downloaded(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
-        Box::pin(async move {
+impl UpstreamCatalog {
+    /// `GET /api/v1/models` on the fixed upstream; the de-chunked 200 body.
+    async fn fetch(&self) -> io::Result<Vec<u8>> {
+        {
             let mut sock = tokio::time::timeout(
                 self.connect_timeout,
                 tokio::net::TcpStream::connect(self.upstream),
@@ -440,9 +456,22 @@ impl ModelCatalog for UpstreamCatalog {
             })
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "catalog read timeout"))??;
-            let body = response_body(&raw).map_err(io::Error::other)?;
-            parse_downloaded_models(&body).map_err(io::Error::other)
-        })
+            response_body(&raw).map_err(io::Error::other)
+        }
+    }
+}
+
+impl ModelCatalog for UpstreamCatalog {
+    fn downloaded(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        Box::pin(
+            async move { parse_downloaded_models(&self.fetch().await?).map_err(io::Error::other) },
+        )
+    }
+
+    fn entries(&self) -> BoxFuture<'_, io::Result<Vec<serde_json::Value>>> {
+        Box::pin(
+            async move { parse_downloaded_entries(&self.fetch().await?).map_err(io::Error::other) },
+        )
     }
 }
 
@@ -493,6 +522,15 @@ pub(crate) fn response_body(raw: &[u8]) -> Result<Vec<u8>, String> {
 
 /// The ids Lemonade reports downloaded (`downloaded != false`).
 pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
+    Ok(parse_downloaded_entries(body)?
+        .iter()
+        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .collect())
+}
+
+/// The downloaded entries of a Lemonade listing, as Lemonade wrote them
+/// (entries with a string id and `downloaded` not false).
+pub fn parse_downloaded_entries(body: &[u8]) -> Result<Vec<serde_json::Value>, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("catalog is not JSON: {e}"))?;
     let data = v
@@ -502,7 +540,8 @@ pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
     Ok(data
         .iter()
         .filter(|m| m.get("downloaded").and_then(|d| d.as_bool()) != Some(false))
-        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .filter(|m| m.get("id").and_then(|i| i.as_str()).is_some())
+        .cloned()
         .collect())
 }
 
@@ -943,16 +982,10 @@ impl Relay {
             }
         };
         let route = checked.route.path;
-        // 4. GET /models: built locally from the approved set.
+        // 4. GET /models: the approved set, each with its upstream metadata.
         if checked.route.body == BodyKind::None {
-            match self.approved().await {
-                Ok(set) => {
-                    let data: Vec<serde_json::Value> = set
-                        .iter()
-                        .map(|id| {
-                            serde_json::json!({"id": id, "object": "model", "owned_by": "lemonade"})
-                        })
-                        .collect();
+            match self.approved_entries().await {
+                Ok(data) => {
                     let body = serde_json::json!({"object": "list", "data": data}).to_string();
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -1084,6 +1117,27 @@ impl Relay {
             }
         }
         let _ = guest.shutdown().await;
+    }
+
+    /// One catalog entry per approved id, in approved (sorted) order, as the
+    /// upstream catalog wrote it. Approval is decided on ids exactly as in
+    /// [`Relay::approved`]; the entry only adds metadata.
+    async fn approved_entries(&self) -> io::Result<Vec<serde_json::Value>> {
+        let entries = self.catalog.entries().await?;
+        let ids: Vec<String> = entries
+            .iter()
+            .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+            .collect();
+        let set = approved_models_except(&ids, &withheld_models());
+        Ok(set
+            .iter()
+            .filter_map(|id| {
+                entries
+                    .iter()
+                    .find(|m| m.get("id").and_then(|i| i.as_str()) == Some(id.as_str()))
+                    .cloned()
+            })
+            .collect())
     }
 
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
