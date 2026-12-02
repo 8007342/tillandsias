@@ -132,6 +132,12 @@ forge_step_mark
 lemonade_opencode_config /home/forge/.config/opencode/config.json
 forge_step_done local-agents
 
+# @trace order:2550-lrtr, spec:inference-policy-router
+# The "Router LemonadeLocal" mode is in the overlay unconditionally; its
+# router starts here on 127.0.0.1:13306 and answers "Lemonade is unreachable"
+# itself when it is, so the mode never vanishes. Never fails the launch.
+opencode_router_start
+
 # @trace spec:default-image, spec:tillandsias-vault
 # Preserve the existing Gemini credential source, but adapt it inside the
 # container to OpenCode's no-file environment contract. Both the actual
