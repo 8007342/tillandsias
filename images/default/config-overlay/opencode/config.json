@@ -5,6 +5,7 @@
   "permission": "allow",
   "model": "opencode/big-pickle",
   "small_model": "opencode/gpt-5-nano",
+  "subagent_depth": 3,
   "instructions": [
     "/home/forge/.config-overlay/opencode/instructions/methodology.md",
     "/home/forge/.config-overlay/opencode/instructions/forge-discovery.md",
@@ -20,6 +21,41 @@
       "model": "lemonade-router/auto",
       "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on localhost:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
       "mode": "primary"
+    },
+    "Router Cloud + LemonadeLocal": {
+      "model": "opencode/big-pickle",
+      "mode": "primary",
+      "description": "Routes each turn to a local Lemonade model or a cloud model (Big Pickle always; the latest Luna, Terra, Sol and Astra only with an OpenCode OpenAI login): asks the in-forge router for a pick and delegates the turn to that model's subagent (order 2551-rclc).",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "cloud-*": "allow",
+          "lemon-*": "allow"
+        }
+      },
+      "prompt": "You are Router Cloud + LemonadeLocal (order 2551-rclc). You do not answer the task yourself. For each user turn: (1) ask the in-forge router for a pick, without proxying: curl -sS -X POST http://localhost:13306/v1/route -H 'content-type: application/json' -d '{\"messages\":[{\"role\":\"user\",\"content\":\"<the user turn, JSON-escaped>\"}]}'. It answers JSON with target (local or cloud), agent, model, class and the allowed cloud list. (2) Delegate the whole turn with the task tool to the subagent named in agent (cloud-* for a cloud model, lemon-router for local Lemonade), passing the user's request and the context it needs. (3) Relay the subagent's answer. If the router is unreachable, delegate to cloud-big-pickle and say the router was down. Call graph (FORGE-ROUTER-3): cloud agents may call local lemon-* agents; local agents may call sibling local agents and answer their parent; local agents never call cloud agents. The router never holds cloud credentials; OpenCode calls cloud providers itself."
+    },
+    "cloud-big-pickle": {
+      "model": "opencode/big-pickle",
+      "mode": "subagent",
+      "description": "Cloud subagent on Big Pickle for Router Cloud + LemonadeLocal. May delegate busy work (file reading, search, summaries) to local lemon-* subagents; never to another cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-router": {
+      "model": "lemonade-router/auto",
+      "mode": "subagent",
+      "description": "Local subagent on the best downloaded Lemonade model (in-forge router). May call sibling local lemon-* subagents and answers its parent; never calls a cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
     },
     "local-experts": {
       "model": "tillandsias-experts/all",
