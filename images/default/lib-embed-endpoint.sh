@@ -196,7 +196,15 @@ local_experts_backend_env() {
 #               -ub 2048": Lemonade's default n_ubatch 512 returns HTTP 500 on
 #               long chunks (cheatsheets/runtime/lemonade-role-model-benchmark.md).
 # Fail-soft: every miss prints a note:/skip: line and returns 0. Through the
-# Windows relay /load is not an allowed route, so there it is refused and noted.
+# Windows relay /load is not an allowed route.
+# RULING (b), 2026-12-02 (coordinator; the operator may override): on Windows
+# the relay is the transport and the TRAY pre-loads the embed model host-side
+# with the pinned args (lemonade_models::tray_preload_embed). So the forge
+# POSTs no /load there. The relay's /models lists approved ids only (no
+# downloaded/labels): the forge keeps the default if listed, else 4B, else
+# nomic v1. If none is listed (the tray's preload failed and withheld them, or
+# none is downloaded) it prints a note and UNSETS TILLANDSIAS_EMBED_ENDPOINT,
+# so experts degrade exactly as with no endpoint, never reaching a 500.
 LEMONADE_EMBED_LLAMACPP_ARGS="--parallel 1 -b 2048 -ub 2048"
 # No jq (scripts/check-jq-callsite-ratchet.sh): the /models answer is read with
 # node, which the forge image carries (node 22), on stdin; argv[1] = the model.
@@ -207,11 +215,42 @@ if(d.some(x=>x.id===m)){console.log(m);return}
 const e=d.filter(x=>Array.isArray(x.labels)&&x.labels.includes("embeddings"));
 const p=e.find(x=>x.id==="Qwen3-Embedding-4B-GGUF")||e.find(x=>x.id==="nomic-embed-text-v1-GGUF")||e[0];
 if(p)console.log(p.id)})'
+# Relay variant: ids only; argv[1] = the model, argv[2] = 1 when it is the
+# default (fallbacks allowed; an operator model is never replaced).
+_LEMONADE_EMBED_RELAY_PICK_JS='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch(e){process.exit(2)}
+const ids=new Set((j.data||[]).map(x=>x&&x.id));
+const c=process.argv[2]==="1"?[process.argv[1],"Qwen3-Embedding-4B-GGUF","nomic-embed-text-v1-GGUF"]:[process.argv[1]];
+const p=c.find(m=>ids.has(m));
+if(p)console.log(p)})'
 lemonade_embed_prepare() {
     [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ] || { printf 'skip:lemonade-embed-prepare:backend-not-lemonade\n'; return 0; }
     local _lep_base="${TILLANDSIAS_EMBED_ENDPOINT%/}" _lep_model="${TILLANDSIAS_EMBED_MODEL:-}" _lep_list _lep_pick _lep_rc
     [ -n "$_lep_base" ] && [ -n "$_lep_model" ] || { printf 'skip:lemonade-embed-prepare:no-endpoint-or-model\n'; return 0; }
     command -v curl >/dev/null 2>&1 || { printf 'skip:lemonade-embed-prepare:no-curl\n'; return 0; }
+    case "${TILLANDSIAS_HOST_OS:-}" in
+        [Ww]indows*)
+            if ! command -v node >/dev/null 2>&1; then
+                printf 'note:lemonade-embed-prepare:relay:no-node:unchecked:%s\n' "$_lep_model"
+                return 0
+            fi
+            if ! _lep_list="$(curl -fsS -m 5 "$_lep_base/models" 2>/dev/null)"; then
+                printf 'note:lemonade-embed-prepare:relay:models-unreachable:%s\n' "$_lep_base"
+                return 0
+            fi
+            _lep_pick="$(printf '%s' "$_lep_list" | node -e "$_LEMONADE_EMBED_RELAY_PICK_JS" "$_lep_model" "$([ "$_lep_model" = "$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ] && echo 1 || echo 0)" 2>/dev/null)"
+            if [ -z "$_lep_pick" ]; then
+                unset TILLANDSIAS_EMBED_ENDPOINT
+                printf 'note:lemonade-embed-prepare:embed-model-unavailable:%s (the relay lists no embedding model: the host preload failed or none is downloaded; experts run without retrieval)\n' "$_lep_model"
+                return 0
+            fi
+            if [ "$_lep_pick" != "$_lep_model" ]; then
+                export TILLANDSIAS_EMBED_MODEL="$_lep_pick"
+                printf 'note:lemonade-embed-prepare:relay:default-missing:%s:fallback:%s\n' "$_lep_model" "$_lep_pick"
+            fi
+            printf 'ok:lemonade-embed-prepare:relay:host-preloaded:%s\n' "$_lep_pick"
+            return 0
+            ;;
+    esac
     if [ "$_lep_model" = "$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ]; then
         if ! command -v node >/dev/null 2>&1; then
             printf 'note:lemonade-embed-prepare:no-node:default-unchecked:%s\n' "$_lep_model"

@@ -3393,6 +3393,11 @@ async fn announce_lemonade_relay() {
     if let Err(err) = crate::lemonade_relay::hv::announce().await {
         tracing::warn!(%err, "lemonade relay: guest lanes unavailable; not dialing");
     }
+    // ORDER 2557-qemb ruling (b): pre-load the embed model host-side with the
+    // pinned llamacpp_args (the relay keeps denying /load). Fail closed.
+    tokio::spawn(async {
+        crate::lemonade_models::tray_preload_embed().await;
+    });
 }
 
 /// Order 1719-83po slice 5: ask the in-VM headless whether a Cloudflare login

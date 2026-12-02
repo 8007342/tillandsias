@@ -524,6 +524,16 @@ fn approved_models_is_the_downloaded_set_for_now() {
 }
 
 #[test]
+fn withheld_embed_models_leave_the_approved_set() {
+    // 2557-qemb ruling (b): a failed host-side preload withholds the embedding
+    // models, so GET /models omits them and a request naming one is refused
+    // as unapproved (a named 403), never forwarded to an auto-load that 500s.
+    let all = vec!["Chat".to_string(), "Emb".to_string()];
+    let got = approved_models_except(&all, &["Emb".to_string()]);
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["Chat"]);
+}
+
+#[test]
 fn the_tray_default_upstream_is_fixed_loopback_13305() {
     assert_eq!(
         RelayConfig::tray_default().upstream,

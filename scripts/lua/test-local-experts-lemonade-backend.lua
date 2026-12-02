@@ -27,6 +27,11 @@
 --  12 SOFT     a refused /load prints a note and returns 0; an operator model
 --              is never replaced
 --  13 ORDER    the lifecycle runs prepare after the backend and before the index
+--  14 RELAY    ruling (b): on Windows (relay transport) the tray pre-loads, so
+--              the forge POSTs no /load and keeps a listed model (fallback too)
+--  15 CLOSED   relay /models lists no embed model (the tray's preload failed and
+--              withheld them): a note, and TILLANDSIAS_EMBED_ENDPOINT is unset so
+--              experts degrade as with no endpoint, never a 500
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -145,6 +150,7 @@ fs.write(REL .. "/prep.sh", table.concat({
     'export TILLANDSIAS_EMBED_MODEL="${PREP_MODEL:-$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT}"',
     'lemonade_embed_prepare; echo "RC=$?"',
     'echo "EMODEL=$TILLANDSIAS_EMBED_MODEL"',
+    'echo "EEP=${TILLANDSIAS_EMBED_ENDPOINT:-}"',
 }, "\n") .. "\n")
 local function models(list)
     local d = {}
@@ -162,7 +168,7 @@ local function prep(list, env)
     argv[#argv + 1] = SH; argv[#argv + 1] = ABS .. "/prep.sh"; argv[#argv + 1] = LIB; argv[#argv + 1] = ABS .. "/bin"
     local r = proc.run({ argv = argv, timeout_ms = 30000 })
     local o = (r.stdout or "") .. (r.stderr or "")
-    return { raw = o, model = o:match("EMODEL=([^\n]*)"), rc = o:match("RC=(%d+)"),
+    return { raw = o, model = o:match("EMODEL=([^\n]*)"), rc = o:match("RC=(%d+)"), ep = o:match("EEP=([^\n]*)"),
         log = rd(REL .. "/load" .. n .. ".log") or "" }
 end
 local E = { "embeddings" }
@@ -184,6 +190,23 @@ local op = prep({ { "Qwen3-Embedding-4B-GGUF", true, E } }, { "PREP_MODEL=op-emb
 arm("12 SOFT refused /load notes and returns 0; operator model kept",
     rf.rc == "0" and rf.raw:find("note:lemonade-embed-prepare:load-refused", 1, true) ~= nil
         and op.model == "op-embed" and op.rc == "0", rf.raw .. "|" .. op.raw)
+-- The relay builds /models from the approved set: ids only, no downloaded/labels.
+local function relay(list, env)
+    local rows = {}
+    for _, id in ipairs(list) do rows[#rows + 1] = { id } end
+    local e = { "TILLANDSIAS_HOST_OS=Windows" }
+    for _, x in ipairs(env or {}) do e[#e + 1] = x end
+    return prep(rows, e)
+end
+local rw = relay({ "Qwen3-Embedding-0.6B-GGUF", "Chat" })
+local rf4 = relay({ "Qwen3-Embedding-4B-GGUF", "Chat" })
+arm("14 RELAY Windows: no forge /load, listed model kept, fallback by listed id",
+    rw.log == "" and rw.model == "Qwen3-Embedding-0.6B-GGUF" and rw.ep ~= ""
+        and rf4.log == "" and rf4.model == "Qwen3-Embedding-4B-GGUF", rw.raw .. rw.log .. "|" .. rf4.raw)
+local rc = relay({ "Chat" })
+arm("15 CLOSED withheld embed models: note, endpoint unset, rc 0",
+    rc.rc == "0" and rc.ep == "" and rc.log == ""
+        and rc.raw:find("note:lemonade-embed-prepare:embed-model-unavailable", 1, true) ~= nil, rc.raw)
 local s_prep = lc:find("lemonade_embed_prepare >>/tmp/forge-lifecycle.log", 1, true)
 local s_idx = lc:find("ensure_forge_spec_index >>/tmp/forge-lifecycle.log", 1, true)
 arm("13 ORDER prepare runs after the backend, before the spec index",
