@@ -27,6 +27,7 @@ vision	qwen3.6-moe-35b-a3b-FLM	npu	20.6	open:apache-2.0
 chat	Qwen3-14B-GGUF	gpu	8.0	open:apache-2.0
 fast	qwen3.5-9b-FLM	npu	7.6	open:apache-2.0
 fast	Qwen3-1.7B-NPU	npu	2.7	open:apache-2.0
+embedding	Qwen3-Embedding-0.6B-GGUF	gpu	0.64	open:apache-2.0
 embedding	nomic-embed-text-v1-GGUF	gpu	0.07	open:apache-2.0
 embedding	Qwen3-Embedding-4B-GGUF	cpu	4.9	open:apache-2.0
 rerank	bge-reranker-v2-m3-GGUF	cpu	0.6	open:apache-2.0

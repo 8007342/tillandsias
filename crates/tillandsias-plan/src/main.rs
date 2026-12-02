@@ -7023,11 +7023,10 @@ fn main() {
                     .filter(|s| !s.is_empty())
                     .or_else(|| marker(".model"))
                     .unwrap_or_else(|| "nomic-embed-text".to_string());
-                let query_prefix = if marker(".prefix").is_some() {
-                    "search_query: "
-                } else {
-                    ""
-                };
+                let query_prefix = tillandsias_plan::spec_index::query_prefix_for(
+                    &model,
+                    marker(".prefix").as_deref(),
+                );
                 let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
                     .ok()
                     .filter(|s| !s.is_empty())

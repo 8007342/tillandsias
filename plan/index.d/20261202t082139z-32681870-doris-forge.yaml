@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: qwen3-embedding-0-6b-is-the-lemonade-embedding-default
+    field: status
+    value: completed
+    ts: "2026-12-02T08:21:39Z"
+    host: doris-forge
+
+events:
+  - packet_id: qwen3-embedding-0-6b-is-the-lemonade-embedding-default
+    event:
+      type: completed
+      ts: "2026-12-02T08:21:39Z"
+      host: doris-forge
+      summary: |-
+        status 'completed' with evidence_refs: 3bfbe3d76 (#1829 merged to linux-next): test-local-experts-lemonade-backend.lua and spec_index::query_prefix_for unit test pass in the PR gate
+  - packet_id: qwen3-embedding-0-6b-is-the-lemonade-embedding-default
+    event:
+      type: note
+      ts: "2026-12-02T08:21:39Z"
+      host: doris-forge
+      summary: |-
+        closed: both exit tests landed green in #1829

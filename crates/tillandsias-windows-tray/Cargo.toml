@@ -84,6 +84,13 @@ windows = { version = "0.58", features = [
     # 1420-ev7i: GetConsoleMode/SetConsoleMode, to turn on virtual-terminal
     # processing before the provisioning console draws coloured bars.
     "Win32_System_Console",
+    # 2492-tdev: DXGI adapter enumeration (VRAM/shared budget) and SetupAPI
+    # ComputeAccelerator presence (NPU), both admin-free.
+    "Win32_Graphics_Dxgi",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    # 2492-tdev: D3D12_FEATURE_ARCHITECTURE.UMA tells integrated from discrete.
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
 ] }
 # 1335-jz8c: decode the embedded 32x32 tray PNGs into icon resources for
 # CreateIconFromResourceEx. Already in the lockfile via the build-time

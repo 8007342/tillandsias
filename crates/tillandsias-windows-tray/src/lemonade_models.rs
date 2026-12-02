@@ -204,6 +204,185 @@ impl LemonadeAdmin for HttpAdmin {
     }
 }
 
+// ─── Embed preload (order 2557-qemb, ruling (b)) ────────────────────────────
+
+/// The Local Experts embedding default (cheatsheets/runtime/
+/// lemonade-role-model-benchmark.md).
+pub const EMBED_DEFAULT_MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
+/// Fallback order after the default; then any other embeddings model.
+pub const EMBED_FALLBACK_ORDER: &[&str] = &["Qwen3-Embedding-4B-GGUF", "nomic-embed-text-v1-GGUF"];
+/// PINNED: Lemonade's default n_ubatch 512 answers HTTP 500 on long chunks.
+pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";
+
+/// The `/api/v1/load` body for an embedding model.
+pub fn embed_load_body(id: &str) -> String {
+    serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS }).to_string()
+}
+
+/// Ids Lemonade reports `downloaded: true` AND labels `embeddings`.
+pub fn parse_downloaded_embedding_models(body: &[u8]) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /models json: {e}"))?;
+    let data = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .ok_or("no data array in /models")?;
+    Ok(data
+        .iter()
+        .filter(|m| m.get("downloaded").and_then(|d| d.as_bool()) == Some(true))
+        .filter(|m| {
+            m.get("labels")
+                .and_then(|l| l.as_array())
+                .is_some_and(|l| l.iter().any(|x| x.as_str() == Some("embeddings")))
+        })
+        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .collect())
+}
+
+/// Default, then [`EMBED_FALLBACK_ORDER`], then the first other one.
+pub fn pick_embed_model(embedding: &[String]) -> Option<String> {
+    std::iter::once(EMBED_DEFAULT_MODEL)
+        .chain(EMBED_FALLBACK_ORDER.iter().copied())
+        .find(|want| embedding.iter().any(|h| h == want))
+        .map(str::to_string)
+        .or_else(|| embedding.first().cloned())
+}
+
+/// What the preload needs from Lemonade: the raw model list and a load. No pull.
+pub trait EmbedAdmin: Send + Sync {
+    fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>>;
+    fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>>;
+    /// Model ids Lemonade has resident now (`GET /api/v1/health`,
+    /// `all_models_loaded[].model_name`). Order 2560-erpl.
+    fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        Box::pin(async { Err(io::Error::other("loaded_models unsupported")) })
+    }
+}
+
+/// `all_models_loaded[].model_name` from a Lemonade `/health` body.
+pub fn parse_loaded_models(body: &[u8]) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
+    let all = v
+        .get("all_models_loaded")
+        .and_then(|d| d.as_array())
+        .ok_or("no all_models_loaded array in /health")?;
+    Ok(all
+        .iter()
+        .filter_map(|m| {
+            m.get("model_name")
+                .and_then(|i| i.as_str())
+                .map(str::to_string)
+        })
+        .collect())
+}
+
+impl EmbedAdmin for HttpAdmin {
+    fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        Box::pin(async move { self.call("GET", "/api/v1/models", None).await })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>> {
+        Box::pin(async move {
+            self.call("POST", "/api/v1/load", Some(&body)).await?;
+            Ok(())
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        Box::pin(async move {
+            let body = self.call("GET", "/api/v1/health", None).await?;
+            parse_loaded_models(&body).map_err(io::Error::other)
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbedPreload {
+    Loaded(String),
+    /// The default is not downloaded; a fallback was loaded instead.
+    Fallback {
+        missing: String,
+        loaded: String,
+    },
+    /// No downloaded embeddings model: nothing loaded, nothing pulled.
+    NoModel,
+    /// The list or the load failed. Every embedding model is withheld.
+    LoadFailed {
+        model: String,
+        error: String,
+    },
+}
+
+/// Pre-load the embedding model host-side with the pinned args. FAIL CLOSED:
+/// on a failed load `withhold` receives every downloaded embeddings model, so
+/// the relay drops them from the approved set and the forge sees no embed
+/// model (it degrades as with no endpoint) instead of a 500. On success
+/// `withhold` receives an empty list. Never pulls.
+pub async fn preload_embed(
+    admin: &dyn EmbedAdmin,
+    withhold: &mut (dyn FnMut(Vec<String>) + Send),
+) -> EmbedPreload {
+    let listed = admin
+        .models_raw()
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|b| parse_downloaded_embedding_models(&b));
+    let embedding = match listed {
+        Ok(e) => e,
+        Err(error) => {
+            return EmbedPreload::LoadFailed {
+                model: EMBED_DEFAULT_MODEL.into(),
+                error,
+            };
+        }
+    };
+    let Some(pick) = pick_embed_model(&embedding) else {
+        return EmbedPreload::NoModel;
+    };
+    match admin.load(embed_load_body(&pick)).await {
+        Ok(()) => {
+            withhold(Vec::new());
+            if pick == EMBED_DEFAULT_MODEL {
+                EmbedPreload::Loaded(pick)
+            } else {
+                EmbedPreload::Fallback {
+                    missing: EMBED_DEFAULT_MODEL.into(),
+                    loaded: pick,
+                }
+            }
+        }
+        Err(e) => {
+            withhold(embedding);
+            EmbedPreload::LoadFailed {
+                model: pick,
+                error: e.to_string(),
+            }
+        }
+    }
+}
+
+/// The tray's preload against host Lemonade, with a load-sized timeout; the
+/// result goes to tray.log and the withheld set to the relay.
+pub async fn tray_preload_embed() -> EmbedPreload {
+    let mut admin = HttpAdmin::tray_default();
+    admin.timeout = Duration::from_secs(180);
+    let got = preload_embed(&admin, &mut lemonade_relay::set_withheld_models).await;
+    match &got {
+        EmbedPreload::Loaded(m) => tracing::info!(model = %m, "lemonade embed preload: loaded"),
+        EmbedPreload::Fallback { missing, loaded } => tracing::info!(
+            %missing, %loaded,
+            "lemonade embed preload: default not downloaded; loaded fallback"
+        ),
+        EmbedPreload::NoModel => {
+            tracing::info!("lemonade embed preload: no downloaded embeddings model; nothing loaded")
+        }
+        EmbedPreload::LoadFailed { model, error } => tracing::warn!(
+            %model, %error,
+            "lemonade embed preload failed; embedding models withheld from the relay (forge degrades)"
+        ),
+    }
+    got
+}
+
 // ─── Consent (the imagegen_consent shape) ────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -593,10 +772,10 @@ where
     }
 }
 
-/// What the tray assumes about this host until the DXGI probe lands
-/// (2492-tdev, Windows side): the shared conservative fallback.
+/// What this host can run (2492-tdev, Windows side): DXGI adapters and PnP
+/// ComputeAccelerator presence, or the shared fallback when the probe fails.
 pub fn tray_host_devices() -> HostDevices {
-    HostDevices::fallback()
+    crate::host_devices::host_devices()
 }
 
 #[cfg(test)]

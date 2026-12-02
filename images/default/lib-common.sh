@@ -1759,6 +1759,19 @@ start_forge_experts_async() {
         # latency. Measured cold-vs-warm on an RTX A5000: 7b 23353ms -> 938ms,
         # 14b 9996ms -> 1474ms; both warm figures fit Quick's 3000ms, both
         # cold ones do not. Fail-soft — a cold model is slow, not broken.
+        # ORDER 2552-lexl: Windows/macOS hosts serve Local Experts from host
+        # Lemonade (relay URL); Linux keeps ollama. Resolved BEFORE the warm,
+        # which is an ollama step and is skipped on the lemonade backend.
+        if declare -F local_experts_backend_env >/dev/null; then
+            local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # ORDER 2557-qemb: pick a downloaded embed model and /load it with the
+        # batch args before anything embeds. Fail-soft; no-op off lemonade.
+        if declare -F lemonade_embed_prepare >/dev/null; then
+            lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # The lemonade-backend skip lives inside warm_tier_model_fail_soft, so
+        # the lane keeps its warm-before-serve order (test-warm-tier-model arm 6).
         warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 920-pxg6: the grounded OpenAI-compatible endpoint the
         # local-experts OpenCode agent talks to. AFTER ensure_forge_experts,
@@ -1976,6 +1989,12 @@ _tillandsias_select_warm_model() {
 # no candidate model, a failed request, or a missing curl each write a state
 # and return 0. A cold model is slow, not broken.
 warm_tier_model_fail_soft() {
+    # ORDER 2552-lexl: the warm is an ollama step; Windows/macOS hosts serve
+    # Local Experts from host Lemonade, so there is nothing to warm.
+    if [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ]; then
+        trace_lifecycle "warm" "skipped (lemonade-backend): Local Experts use host Lemonade (2552-lexl)"
+        return 0
+    fi
     local ep model accel_class available started elapsed state_dir
     state_dir="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}"
     mkdir -p "$state_dir" 2>/dev/null || true

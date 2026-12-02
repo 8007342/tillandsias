@@ -356,12 +356,52 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Where the downloaded-model list comes from.
 pub trait ModelCatalog: Send + Sync {
     fn downloaded(&self) -> BoxFuture<'_, io::Result<Vec<String>>>;
+
+    /// The downloaded models as catalog entry objects (id plus Lemonade's own
+    /// metadata: labels, recipe, downloaded, size, context length). GET /models
+    /// passes these through, filtered by the approved set, because the forge
+    /// router and embed picker read those fields. The default is bare entries.
+    fn entries(&self) -> BoxFuture<'_, io::Result<Vec<serde_json::Value>>> {
+        Box::pin(async move {
+            Ok(self
+                .downloaded()
+                .await?
+                .into_iter()
+                .map(|id| serde_json::json!({"id": id, "object": "model", "owned_by": "lemonade"}))
+                .collect())
+        })
+    }
 }
 
 /// THE narrowing point: approved = downloaded ∩ approved list. Today the list
 /// is "everything downloaded"; a catalog narrows it here and nowhere else.
 pub fn approved_models(downloaded: &[String]) -> BTreeSet<String> {
     downloaded.iter().cloned().collect()
+}
+
+/// ORDER 2557-qemb ruling (b): models withheld from the approved set because
+/// the tray's host-side embed preload failed (fail closed). Empty by default.
+static WITHHELD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Replace the withheld set (the tray's embed preload is the only writer).
+pub fn set_withheld_models(ids: Vec<String>) {
+    if let Ok(mut w) = WITHHELD.lock() {
+        *w = ids;
+    }
+}
+
+fn withheld_models() -> Vec<String> {
+    WITHHELD.lock().map(|w| w.clone()).unwrap_or_default()
+}
+
+/// [`approved_models`] minus `withheld`: GET /models omits them and a request
+/// naming one is refused as unapproved.
+pub fn approved_models_except(downloaded: &[String], withheld: &[String]) -> BTreeSet<String> {
+    let mut set = approved_models(downloaded);
+    for id in withheld {
+        set.remove(id);
+    }
+    set
 }
 
 /// A fixed list (tests, and a future pinned catalog).
@@ -382,9 +422,10 @@ pub struct UpstreamCatalog {
     pub read_timeout: Duration,
 }
 
-impl ModelCatalog for UpstreamCatalog {
-    fn downloaded(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
-        Box::pin(async move {
+impl UpstreamCatalog {
+    /// `GET /api/v1/models` on the fixed upstream; the de-chunked 200 body.
+    async fn fetch(&self) -> io::Result<Vec<u8>> {
+        {
             let mut sock = tokio::time::timeout(
                 self.connect_timeout,
                 tokio::net::TcpStream::connect(self.upstream),
@@ -415,9 +456,22 @@ impl ModelCatalog for UpstreamCatalog {
             })
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "catalog read timeout"))??;
-            let body = response_body(&raw).map_err(io::Error::other)?;
-            parse_downloaded_models(&body).map_err(io::Error::other)
-        })
+            response_body(&raw).map_err(io::Error::other)
+        }
+    }
+}
+
+impl ModelCatalog for UpstreamCatalog {
+    fn downloaded(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        Box::pin(
+            async move { parse_downloaded_models(&self.fetch().await?).map_err(io::Error::other) },
+        )
+    }
+
+    fn entries(&self) -> BoxFuture<'_, io::Result<Vec<serde_json::Value>>> {
+        Box::pin(
+            async move { parse_downloaded_entries(&self.fetch().await?).map_err(io::Error::other) },
+        )
     }
 }
 
@@ -468,6 +522,15 @@ pub(crate) fn response_body(raw: &[u8]) -> Result<Vec<u8>, String> {
 
 /// The ids Lemonade reports downloaded (`downloaded != false`).
 pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
+    Ok(parse_downloaded_entries(body)?
+        .iter()
+        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .collect())
+}
+
+/// The downloaded entries of a Lemonade listing, as Lemonade wrote them
+/// (entries with a string id and `downloaded` not false).
+pub fn parse_downloaded_entries(body: &[u8]) -> Result<Vec<serde_json::Value>, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("catalog is not JSON: {e}"))?;
     let data = v
@@ -477,7 +540,8 @@ pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
     Ok(data
         .iter()
         .filter(|m| m.get("downloaded").and_then(|d| d.as_bool()) != Some(false))
-        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .filter(|m| m.get("id").and_then(|i| i.as_str()).is_some())
+        .cloned()
         .collect())
 }
 
@@ -707,6 +771,7 @@ fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// A parsed, policy-checked request, ready to rebuild upstream.
 struct Checked {
     route: &'static Route,
+    model: Option<String>,
     content_type: Option<String>,
     accept: Option<String>,
     body: Vec<u8>,
@@ -739,6 +804,53 @@ pub struct Relay {
     media_gate: Arc<Semaphore>,
     lane_source: Option<Arc<dyn LaneSource>>,
     last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    embed_guard: Option<EmbedGuard>,
+}
+
+/// How long a "the embed model is resident" answer is trusted (2560-erpl).
+pub const EMBED_RESIDENT_TTL: Duration = Duration::from_secs(30);
+
+/// ORDER 2560-erpl: before an `/embeddings` request is relayed, make sure
+/// Lemonade has the model resident, loaded with the pinned
+/// [`crate::lemonade_models::EMBED_LLAMACPP_ARGS`]. Lemonade's own auto-reload
+/// after an eviction uses n_ubatch 512, which answers HTTP 500 on long chunks.
+/// The check and the load run under one lock, so concurrent embeds load once.
+struct EmbedGuard {
+    admin: Arc<dyn crate::lemonade_models::EmbedAdmin>,
+    /// model id -> when it was last seen resident (or loaded by us).
+    resident: tokio::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+}
+
+impl EmbedGuard {
+    /// Ok when the model is resident (or was just loaded with the pinned
+    /// args); Err with the reason when the load failed (fail closed).
+    async fn ensure(&self, model: &str) -> Result<(), String> {
+        let mut resident = self.resident.lock().await;
+        if resident
+            .get(model)
+            .is_some_and(|t| t.elapsed() < EMBED_RESIDENT_TTL)
+        {
+            return Ok(());
+        }
+        let loaded = self.admin.loaded_models().await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "lemonade relay: /health unavailable; re-preloading embed model");
+            Vec::new()
+        });
+        if !loaded.iter().any(|m| m == model) {
+            tracing::info!(%model, "lemonade relay: embed model not resident; preloading with pinned args");
+            self.admin
+                .load(crate::lemonade_models::embed_load_body(model))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        resident.insert(model.to_string(), std::time::Instant::now());
+        Ok(())
+    }
+
+    /// Drop the cached answer (the upstream answered 500).
+    async fn invalidate(&self, model: &str) {
+        self.resident.lock().await.remove(model);
+    }
 }
 
 impl Relay {
@@ -754,7 +866,18 @@ impl Relay {
             media_gate: Arc::new(Semaphore::new(1)),
             lane_source: None,
             last_refresh: tokio::sync::Mutex::new(None),
+            embed_guard: None,
         }
+    }
+
+    /// Re-preload an evicted embed model before relaying `/embeddings`
+    /// (order 2560-erpl).
+    pub fn with_embed_guard(mut self, admin: Arc<dyn crate::lemonade_models::EmbedAdmin>) -> Self {
+        self.embed_guard = Some(EmbedGuard {
+            admin,
+            resident: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+        });
+        self
     }
 
     /// Learn lanes from `source` when a preamble names an unknown or rotated
@@ -859,16 +982,10 @@ impl Relay {
             }
         };
         let route = checked.route.path;
-        // 4. GET /models: built locally from the approved set.
+        // 4. GET /models: the approved set, each with its upstream metadata.
         if checked.route.body == BodyKind::None {
-            match self.approved().await {
-                Ok(set) => {
-                    let data: Vec<serde_json::Value> = set
-                        .iter()
-                        .map(|id| {
-                            serde_json::json!({"id": id, "object": "model", "owned_by": "lemonade"})
-                        })
-                        .collect();
+            match self.approved_entries().await {
+                Ok(data) => {
                     let body = serde_json::json!({"object": "list", "data": data}).to_string();
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -899,6 +1016,25 @@ impl Relay {
             }
         } else {
             None
+        };
+        // 5b. Embed residency (2560-erpl): fail closed with the same named 403
+        // as a withheld model, before any byte reaches Lemonade.
+        let embed_model = match (&self.embed_guard, &checked.model) {
+            (Some(guard), Some(model)) if route == "/api/v1/embeddings" => {
+                if let Err(e) = guard.ensure(model).await {
+                    tracing::warn!(%lane, %model, error = %e, "lemonade relay: embed re-preload failed; refusing");
+                    self.refuse(
+                        &mut guest,
+                        &lane,
+                        route,
+                        Refusal::with(403, "model-not-approved", model),
+                    )
+                    .await;
+                    return;
+                }
+                Some((guard, model.clone()))
+            }
+            _ => None,
         };
         // 6. Upstream: fixed address, rebuilt head, exactly one request.
         let mut upstream = match tokio::time::timeout(
@@ -958,10 +1094,17 @@ impl Relay {
         // 7. Response back, under the route's idle cap.
         let idle = read_idle_for(checked.route, &self.config);
         let mut chunk = vec![0u8; 64 * 1024];
+        let mut first = true;
         loop {
             match tokio::time::timeout(idle, upstream.read(&mut chunk)).await {
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => {
+                    if std::mem::take(&mut first)
+                        && let Some((guard, model)) = &embed_model
+                        && chunk[..n].starts_with(b"HTTP/1.1 500")
+                    {
+                        guard.invalidate(model).await;
+                    }
                     if guest.write_all(&chunk[..n]).await.is_err() {
                         break;
                     }
@@ -976,8 +1119,32 @@ impl Relay {
         let _ = guest.shutdown().await;
     }
 
+    /// One catalog entry per approved id, in approved (sorted) order, as the
+    /// upstream catalog wrote it. Approval is decided on ids exactly as in
+    /// [`Relay::approved`]; the entry only adds metadata.
+    async fn approved_entries(&self) -> io::Result<Vec<serde_json::Value>> {
+        let entries = self.catalog.entries().await?;
+        let ids: Vec<String> = entries
+            .iter()
+            .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+            .collect();
+        let set = approved_models_except(&ids, &withheld_models());
+        Ok(set
+            .iter()
+            .filter_map(|id| {
+                entries
+                    .iter()
+                    .find(|m| m.get("id").and_then(|i| i.as_str()) == Some(id.as_str()))
+                    .cloned()
+            })
+            .collect())
+    }
+
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
-        Ok(approved_models(&self.catalog.downloaded().await?))
+        Ok(approved_models_except(
+            &self.catalog.downloaded().await?,
+            &withheld_models(),
+        ))
     }
 
     async fn refuse<S: AsyncWrite + Unpin>(
@@ -1182,6 +1349,7 @@ impl Relay {
         }
 
         // Model.
+        let mut checked_model = None;
         if route.body != BodyKind::None {
             let ct = content_type.clone().unwrap_or_default();
             let mime = ct
@@ -1203,9 +1371,11 @@ impl Relay {
             if !approved.contains(&model) {
                 return Err(err(Refusal::with(403, "model-not-approved", &model)));
             }
+            checked_model = Some(model);
         }
         Ok(Checked {
             route,
+            model: checked_model,
             content_type,
             accept,
             body,
@@ -1433,9 +1603,12 @@ pub mod hv {
                     connect_timeout: config.connect_timeout,
                     read_timeout: Duration::from_secs(30),
                 });
+                let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
+                admin.timeout = Duration::from_secs(180);
                 Arc::new(
                     Relay::new(config, Arc::new(LaneRegistry::default()), catalog)
-                        .with_lane_source(Arc::new(ControlWireLanes)),
+                        .with_lane_source(Arc::new(ControlWireLanes))
+                        .with_embed_guard(Arc::new(admin)),
                 )
             })
             .clone()
