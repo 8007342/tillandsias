@@ -17,6 +17,9 @@ packets:
   exit_criteria:
   - 'test-forge-opencode-router-mode arms 9 READABLE and 10 DUALSTACK pass; no forge Lemonade/router default names 127.0.0.1.'
   - 'FORGE-ROUTER-5 is recorded; the Linux enclave Lemonade lands under its own packet from memo-silverblue.'
+  verifiable_closure: |
+    scripts/lua/test-forge-opencode-router-mode.lua arms 9 READABLE and 10 DUALSTACK: no forge Lemonade or router default
+    names 127.0.0.1, and a live router answers curl -4 localhost, curl 127.0.0.1 and curl -6 localhost. Red before, green after.
   next_action: 'Land the R1 change; memo-silverblue files and builds the Linux images/inference Lemonade side (R2).'
   provenance: 'doris-windows 2026-12-02, from the operator decisions R1 and R2 of 2026-12-01.'
   events:
