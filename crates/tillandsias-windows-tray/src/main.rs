@@ -59,6 +59,10 @@ mod wslconfig_ensure;
 // The policy core is portable and tested everywhere; only the hvsocket
 // listener inside is Windows-only.
 mod lemonade_relay;
+// ORDER 2515-wprv: the host browser's loopback listener for guest previews,
+// dark behind the host-only TILLANDSIAS_WINDOWS_PREVIEW_RELAY flag. Portable
+// core, tested everywhere; the HvSocket dial is in notify_icon.rs.
+mod preview_relay;
 // ORDER 2457-lcat: the model catalog per role and the first-use pull behind
 // consent, dark behind the same host-only TILLANDSIAS_LEMONADE_RELAY flag.
 // 2478-lcal: its caller is the tray's operator-initiated "Local models" menu.
