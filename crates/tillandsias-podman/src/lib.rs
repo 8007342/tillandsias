@@ -1623,9 +1623,18 @@ exit 0
     }
 
     #[test]
+    #[cfg(unix)] // stub_podman is cfg(unix)
     fn local_transport_uses_host_defaults_without_isolation_env() {
+        // 880-tdwn: resolve through the stub seam UNDER the env lock. This test
+        // used to call find_podman_path() before taking the lock and with no
+        // stub, so a parallel test's seam drop tripped TILLANDSIAS_PODMAN_REFUSE_REAL
+        // (measured: v56.12.2.1 cut, --ci-full, 2026-12-02).
+        let (_guard, _stub) = stub_podman(
+            "#!/bin/sh
+exit 0
+",
+        );
         let mut cmd = std::process::Command::new(find_podman_path());
-        let _guard = env_lock();
         unsafe {
             std::env::remove_var("TILLANDSIAS_PODMAN_GRAPHROOT");
             std::env::remove_var("TILLANDSIAS_PODMAN_RUNROOT");
