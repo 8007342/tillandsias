@@ -198,44 +198,47 @@ local_experts_backend_env() {
 # Fail-soft: every miss prints a note:/skip: line and returns 0. Through the
 # Windows relay /load is not an allowed route, so there it is refused and noted.
 LEMONADE_EMBED_LLAMACPP_ARGS="--parallel 1 -b 2048 -ub 2048"
+# No jq (scripts/check-jq-callsite-ratchet.sh): the /models answer is read with
+# node, which the forge image carries (node 22), on stdin; argv[1] = the model.
+# Prints the model to use, or nothing when no downloaded embeddings model exists.
+_LEMONADE_EMBED_PICK_JS='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch(e){process.exit(2)}
+const m=process.argv[1],d=(j.data||[]).filter(x=>x&&x.downloaded===true);
+if(d.some(x=>x.id===m)){console.log(m);return}
+const e=d.filter(x=>Array.isArray(x.labels)&&x.labels.includes("embeddings"));
+const p=e.find(x=>x.id==="Qwen3-Embedding-4B-GGUF")||e.find(x=>x.id==="nomic-embed-text-v1-GGUF")||e[0];
+if(p)console.log(p.id)})'
 lemonade_embed_prepare() {
-    [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ] || { printf 'skip:lemonade-embed-prepare:backend-not-lemonade
-'; return 0; }
-    local _lep_base="${TILLANDSIAS_EMBED_ENDPOINT%/}" _lep_model="${TILLANDSIAS_EMBED_MODEL:-}" _lep_list _lep_pick _lep_body
-    [ -n "$_lep_base" ] && [ -n "$_lep_model" ] || { printf 'skip:lemonade-embed-prepare:no-endpoint-or-model
-'; return 0; }
-    command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { printf 'skip:lemonade-embed-prepare:no-curl-or-jq
-'; return 0; }
+    [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ] || { printf 'skip:lemonade-embed-prepare:backend-not-lemonade\n'; return 0; }
+    local _lep_base="${TILLANDSIAS_EMBED_ENDPOINT%/}" _lep_model="${TILLANDSIAS_EMBED_MODEL:-}" _lep_list _lep_pick _lep_rc
+    [ -n "$_lep_base" ] && [ -n "$_lep_model" ] || { printf 'skip:lemonade-embed-prepare:no-endpoint-or-model\n'; return 0; }
+    command -v curl >/dev/null 2>&1 || { printf 'skip:lemonade-embed-prepare:no-curl\n'; return 0; }
     if [ "$_lep_model" = "$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ]; then
-        if _lep_list="$(curl -fsS -m 5 "$_lep_base/models" 2>/dev/null)"; then
-            if ! printf '%s' "$_lep_list" | jq -e --arg m "$_lep_model"                 '[.data[]? | select(.id == $m and .downloaded == true)] | length > 0' >/dev/null 2>&1; then
-                _lep_pick="$(printf '%s' "$_lep_list" | jq -r '
-                    [.data[]? | select(.downloaded == true and ((.labels // []) | index("embeddings")))] as $e
-                    | ([$e[] | select(.id == "Qwen3-Embedding-4B-GGUF")]
-                       + [$e[] | select(.id == "nomic-embed-text-v1-GGUF")] + $e)[0].id // empty' 2>/dev/null)"
-                if [ -n "$_lep_pick" ]; then
-                    export TILLANDSIAS_EMBED_MODEL="$_lep_pick"
-                    printf 'note:lemonade-embed-prepare:default-missing:%s:fallback:%s
-' "$_lep_model" "$_lep_pick"
-                    _lep_model="$_lep_pick"
-                else
-                    printf 'note:lemonade-embed-prepare:default-missing:%s:no-downloaded-embedding-model
-' "$_lep_model"
-                    return 0
-                fi
+        if ! command -v node >/dev/null 2>&1; then
+            printf 'note:lemonade-embed-prepare:no-node:default-unchecked:%s\n' "$_lep_model"
+        elif _lep_list="$(curl -fsS -m 5 "$_lep_base/models" 2>/dev/null)"; then
+            _lep_pick="$(printf '%s' "$_lep_list" | node -e "$_LEMONADE_EMBED_PICK_JS" "$_lep_model" 2>/dev/null)"; _lep_rc=$?
+            if [ "$_lep_rc" -ne 0 ]; then
+                printf 'note:lemonade-embed-prepare:models-unparsed:%s\n' "$_lep_base"
+            elif [ -z "$_lep_pick" ]; then
+                printf 'note:lemonade-embed-prepare:default-missing:%s:no-downloaded-embedding-model\n' "$_lep_model"
+                return 0
+            elif [ "$_lep_pick" != "$_lep_model" ]; then
+                export TILLANDSIAS_EMBED_MODEL="$_lep_pick"
+                printf 'note:lemonade-embed-prepare:default-missing:%s:fallback:%s\n' "$_lep_model" "$_lep_pick"
+                _lep_model="$_lep_pick"
             fi
         else
-            printf 'note:lemonade-embed-prepare:models-unreachable:%s
-' "$_lep_base"
+            printf 'note:lemonade-embed-prepare:models-unreachable:%s\n' "$_lep_base"
         fi
     fi
-    _lep_body="$(jq -cn --arg m "$_lep_model" --arg a "$LEMONADE_EMBED_LLAMACPP_ARGS" '{model_name:$m, llamacpp_args:$a}')"
-    if curl -fsS -m 180 -o /dev/null -X POST -H 'Content-Type: application/json'         -d "$_lep_body" "$_lep_base/load" 2>/dev/null; then
-        printf 'ok:lemonade-embed-prepare:loaded:%s
-' "$_lep_model"
+    # Model ids are Lemonade catalog names (no quotes or backslashes), so the
+    # body is built with printf rather than a JSON tool.
+    if curl -fsS -m 180 -o /dev/null -X POST -H 'Content-Type: application/json' \
+        -d "$(printf '{"model_name":"%s","llamacpp_args":"%s"}' "$_lep_model" "$LEMONADE_EMBED_LLAMACPP_ARGS")" \
+        "$_lep_base/load" 2>/dev/null; then
+        printf 'ok:lemonade-embed-prepare:loaded:%s\n' "$_lep_model"
     else
-        printf 'note:lemonade-embed-prepare:load-refused:%s:%s (the Windows relay does not allow /load; Lemonade auto-loads with n_ubatch 512)
-' "$_lep_model" "$_lep_base"
+        printf 'note:lemonade-embed-prepare:load-refused:%s:%s (the Windows relay does not allow /load; Lemonade auto-loads with n_ubatch 512)\n' "$_lep_model" "$_lep_base"
     fi
     return 0
 }
