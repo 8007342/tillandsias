@@ -364,6 +364,31 @@ pub fn approved_models(downloaded: &[String]) -> BTreeSet<String> {
     downloaded.iter().cloned().collect()
 }
 
+/// ORDER 2557-qemb ruling (b): models withheld from the approved set because
+/// the tray's host-side embed preload failed (fail closed). Empty by default.
+static WITHHELD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Replace the withheld set (the tray's embed preload is the only writer).
+pub fn set_withheld_models(ids: Vec<String>) {
+    if let Ok(mut w) = WITHHELD.lock() {
+        *w = ids;
+    }
+}
+
+fn withheld_models() -> Vec<String> {
+    WITHHELD.lock().map(|w| w.clone()).unwrap_or_default()
+}
+
+/// [`approved_models`] minus `withheld`: GET /models omits them and a request
+/// naming one is refused as unapproved.
+pub fn approved_models_except(downloaded: &[String], withheld: &[String]) -> BTreeSet<String> {
+    let mut set = approved_models(downloaded);
+    for id in withheld {
+        set.remove(id);
+    }
+    set
+}
+
 /// A fixed list (tests, and a future pinned catalog).
 pub struct StaticCatalog(pub Vec<String>);
 
@@ -977,7 +1002,10 @@ impl Relay {
     }
 
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
-        Ok(approved_models(&self.catalog.downloaded().await?))
+        Ok(approved_models_except(
+            &self.catalog.downloaded().await?,
+            &withheld_models(),
+        ))
     }
 
     async fn refuse<S: AsyncWrite + Unpin>(

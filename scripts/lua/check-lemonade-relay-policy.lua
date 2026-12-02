@@ -18,6 +18,7 @@
 --   violation:lemonade-relay-policy:allowlist-drift:<route>      exit 1
 --   violation:lemonade-relay-policy:runner-failed                exit 1
 --   violation:lemonade-relay-policy:missing-test:<name>          exit 1
+--   violation:lemonade-relay-policy:embed-load-args-drift        exit 1
 --   violation:lemonade-relay-policy:tests-failed:<name>          exit 1
 -- Test seam: LEMONADE_RELAY_FIXTURE_FILE names a recorded cargo transcript.
 
@@ -57,7 +58,15 @@ local PINNED_TESTS = {
     "the_dial_worker_backs_off_and_resets_after_a_successful_dial",
     -- #1747 lands dark
     "the_tray_is_dark_when_the_flag_is_unset",
+    -- 2557-qemb ruling (b): a failed host-side embed preload fails closed
+    "withheld_embed_models_leave_the_approved_set",
 }
+
+-- 2557-qemb ruling (b): the tray pre-loads the embed model host-side (the relay
+-- keeps denying /load); its llamacpp_args are policy, pinned here.
+local MODELS_SOURCE = "crates/tillandsias-windows-tray/src/lemonade_models.rs"
+local EMBED_ARGS_PIN = 'pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";'
+
 
 -- 1. Static allowlist pin.
 local src = fs.read(SOURCE) or ""
@@ -74,6 +83,10 @@ for _, r in ipairs(APPROVED_ROUTES) do
 end
 for _, r in ipairs(found) do
     if not approved[r] then verdict.emit("violation:lemonade-relay-policy:allowlist-drift:added:" .. r, 1) end
+end
+
+if not text.contains(fs.read(MODELS_SOURCE) or "", EMBED_ARGS_PIN) then
+    verdict.emit("violation:lemonade-relay-policy:embed-load-args-drift", 1)
 end
 
 -- 2. Run the policy tests.
