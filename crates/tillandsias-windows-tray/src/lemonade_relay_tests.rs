@@ -1011,3 +1011,121 @@ async fn non_embed_routes_skip_the_residency_check() {
     assert_eq!(status(&r), 200, "{}", text(&r));
     assert_eq!(admin.health_calls.load(Ordering::SeqCst), 0);
 }
+
+// ─── GET /models carries upstream metadata (order RMETA) ─────────────────────
+
+/// A stub Lemonade that answers every request with a fixed catalog listing.
+async fn stub_catalog(listing: &'static str) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{listing}",
+                    listing.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    addr
+}
+
+const UPSTREAM_LISTING: &str = r#"{"object":"list","data":[
+ {"id":"Qwen3-4B-GGUF","object":"model","owned_by":"lemonade","downloaded":true,"labels":["chat","tool-calling"],"recipe":"llamacpp","size":2.5,"max_context_length":32768},
+ {"id":"Qwen3-Embedding-4B-GGUF","object":"model","downloaded":true,"labels":["embeddings"],"recipe":"llamacpp","size":2.3},
+ {"id":"Not-Downloaded-GGUF","object":"model","downloaded":false,"labels":["chat"],"recipe":"llamacpp"}
+]}"#;
+
+/// The forge router's filter (images/default/opencode-router.mjs `inventory`).
+fn forge_chat_models(v: &serde_json::Value) -> Vec<String> {
+    v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| {
+            let labels: Vec<&str> = m["labels"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|l| l.as_str()).collect())
+                .unwrap_or_default();
+            let recipe = m["recipe"].as_str();
+            m["downloaded"].as_bool() == Some(true)
+                && labels.contains(&"chat")
+                && !recipe.is_some_and(|r| r.starts_with("collection."))
+                && recipe != Some("cloud")
+                && !labels.contains(&"single-turn")
+        })
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn relay_models_from_upstream_catalog() -> serde_json::Value {
+    let upstream = stub_catalog(UPSTREAM_LISTING).await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = upstream;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-meta");
+    let catalog = Arc::new(UpstreamCatalog {
+        upstream,
+        connect_timeout: std::time::Duration::from_secs(2),
+        read_timeout: std::time::Duration::from_secs(2),
+    });
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    let reply = exchange(
+        &relay,
+        with_preamble(
+            &cred,
+            b"GET /api/v1/models HTTP/1.1\r\nHost: lemonade:13305\r\n\r\n",
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    let t = text(&reply);
+    serde_json::from_str(&t[t.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+}
+
+#[tokio::test]
+async fn get_models_passes_upstream_metadata_so_the_forge_router_finds_chat_models() {
+    let v = relay_models_from_upstream_catalog().await;
+    assert_eq!(
+        forge_chat_models(&v),
+        vec!["Qwen3-4B-GGUF"],
+        "forge-shaped filter must find the approved chat model: {v}"
+    );
+    let qwen = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "Qwen3-4B-GGUF")
+        .unwrap();
+    assert_eq!(qwen["recipe"], "llamacpp");
+    assert_eq!(qwen["max_context_length"], 32768);
+    assert_eq!(qwen["size"], 2.5);
+}
+
+#[tokio::test]
+async fn get_models_metadata_stays_restricted_to_the_approved_set() {
+    let v = relay_models_from_upstream_catalog().await;
+    let ids: Vec<&str> = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    // Sorted like the approved BTreeSet; the not-downloaded entry is absent.
+    assert_eq!(ids, vec!["Qwen3-4B-GGUF", "Qwen3-Embedding-4B-GGUF"]);
+    let emb = &v["data"][1];
+    assert!(
+        emb["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "embeddings"),
+        "{v}"
+    );
+}
