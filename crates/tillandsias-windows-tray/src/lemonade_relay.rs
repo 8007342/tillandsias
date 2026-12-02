@@ -732,6 +732,7 @@ fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// A parsed, policy-checked request, ready to rebuild upstream.
 struct Checked {
     route: &'static Route,
+    model: Option<String>,
     content_type: Option<String>,
     accept: Option<String>,
     body: Vec<u8>,
@@ -764,6 +765,53 @@ pub struct Relay {
     media_gate: Arc<Semaphore>,
     lane_source: Option<Arc<dyn LaneSource>>,
     last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    embed_guard: Option<EmbedGuard>,
+}
+
+/// How long a "the embed model is resident" answer is trusted (2560-erpl).
+pub const EMBED_RESIDENT_TTL: Duration = Duration::from_secs(30);
+
+/// ORDER 2560-erpl: before an `/embeddings` request is relayed, make sure
+/// Lemonade has the model resident, loaded with the pinned
+/// [`crate::lemonade_models::EMBED_LLAMACPP_ARGS`]. Lemonade's own auto-reload
+/// after an eviction uses n_ubatch 512, which answers HTTP 500 on long chunks.
+/// The check and the load run under one lock, so concurrent embeds load once.
+struct EmbedGuard {
+    admin: Arc<dyn crate::lemonade_models::EmbedAdmin>,
+    /// model id -> when it was last seen resident (or loaded by us).
+    resident: tokio::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+}
+
+impl EmbedGuard {
+    /// Ok when the model is resident (or was just loaded with the pinned
+    /// args); Err with the reason when the load failed (fail closed).
+    async fn ensure(&self, model: &str) -> Result<(), String> {
+        let mut resident = self.resident.lock().await;
+        if resident
+            .get(model)
+            .is_some_and(|t| t.elapsed() < EMBED_RESIDENT_TTL)
+        {
+            return Ok(());
+        }
+        let loaded = self.admin.loaded_models().await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "lemonade relay: /health unavailable; re-preloading embed model");
+            Vec::new()
+        });
+        if !loaded.iter().any(|m| m == model) {
+            tracing::info!(%model, "lemonade relay: embed model not resident; preloading with pinned args");
+            self.admin
+                .load(crate::lemonade_models::embed_load_body(model))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        resident.insert(model.to_string(), std::time::Instant::now());
+        Ok(())
+    }
+
+    /// Drop the cached answer (the upstream answered 500).
+    async fn invalidate(&self, model: &str) {
+        self.resident.lock().await.remove(model);
+    }
 }
 
 impl Relay {
@@ -779,7 +827,18 @@ impl Relay {
             media_gate: Arc::new(Semaphore::new(1)),
             lane_source: None,
             last_refresh: tokio::sync::Mutex::new(None),
+            embed_guard: None,
         }
+    }
+
+    /// Re-preload an evicted embed model before relaying `/embeddings`
+    /// (order 2560-erpl).
+    pub fn with_embed_guard(mut self, admin: Arc<dyn crate::lemonade_models::EmbedAdmin>) -> Self {
+        self.embed_guard = Some(EmbedGuard {
+            admin,
+            resident: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+        });
+        self
     }
 
     /// Learn lanes from `source` when a preamble names an unknown or rotated
@@ -925,6 +984,25 @@ impl Relay {
         } else {
             None
         };
+        // 5b. Embed residency (2560-erpl): fail closed with the same named 403
+        // as a withheld model, before any byte reaches Lemonade.
+        let embed_model = match (&self.embed_guard, &checked.model) {
+            (Some(guard), Some(model)) if route == "/api/v1/embeddings" => {
+                if let Err(e) = guard.ensure(model).await {
+                    tracing::warn!(%lane, %model, error = %e, "lemonade relay: embed re-preload failed; refusing");
+                    self.refuse(
+                        &mut guest,
+                        &lane,
+                        route,
+                        Refusal::with(403, "model-not-approved", model),
+                    )
+                    .await;
+                    return;
+                }
+                Some((guard, model.clone()))
+            }
+            _ => None,
+        };
         // 6. Upstream: fixed address, rebuilt head, exactly one request.
         let mut upstream = match tokio::time::timeout(
             self.config.connect_timeout,
@@ -983,10 +1061,17 @@ impl Relay {
         // 7. Response back, under the route's idle cap.
         let idle = read_idle_for(checked.route, &self.config);
         let mut chunk = vec![0u8; 64 * 1024];
+        let mut first = true;
         loop {
             match tokio::time::timeout(idle, upstream.read(&mut chunk)).await {
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => {
+                    if std::mem::take(&mut first)
+                        && let Some((guard, model)) = &embed_model
+                        && chunk[..n].starts_with(b"HTTP/1.1 500")
+                    {
+                        guard.invalidate(model).await;
+                    }
                     if guest.write_all(&chunk[..n]).await.is_err() {
                         break;
                     }
@@ -1210,6 +1295,7 @@ impl Relay {
         }
 
         // Model.
+        let mut checked_model = None;
         if route.body != BodyKind::None {
             let ct = content_type.clone().unwrap_or_default();
             let mime = ct
@@ -1231,9 +1317,11 @@ impl Relay {
             if !approved.contains(&model) {
                 return Err(err(Refusal::with(403, "model-not-approved", &model)));
             }
+            checked_model = Some(model);
         }
         Ok(Checked {
             route,
+            model: checked_model,
             content_type,
             accept,
             body,
@@ -1461,9 +1549,12 @@ pub mod hv {
                     connect_timeout: config.connect_timeout,
                     read_timeout: Duration::from_secs(30),
                 });
+                let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
+                admin.timeout = Duration::from_secs(180);
                 Arc::new(
                     Relay::new(config, Arc::new(LaneRegistry::default()), catalog)
-                        .with_lane_source(Arc::new(ControlWireLanes)),
+                        .with_lane_source(Arc::new(ControlWireLanes))
+                        .with_embed_guard(Arc::new(admin)),
                 )
             })
             .clone()

@@ -892,3 +892,122 @@ fn serialised_media_routes_wait_out_lemonades_600_s_cap() {
         }
     }
 }
+
+// ─── Re-preload after eviction (order 2560-erpl) ─────────────────────────────
+
+const EMBED: &str = "Qwen3-Embedding-0.6B-GGUF";
+
+/// A fake host Lemonade admin: reports `loaded` from /health, records loads.
+struct FakeEmbedAdmin {
+    loaded: std::sync::Mutex<Vec<String>>,
+    load_ok: bool,
+    health_calls: AtomicUsize,
+    loads: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeEmbedAdmin {
+    fn new(loaded: &[&str], load_ok: bool) -> Arc<Self> {
+        Arc::new(Self {
+            loaded: std::sync::Mutex::new(loaded.iter().map(|s| s.to_string()).collect()),
+            load_ok,
+            health_calls: AtomicUsize::new(0),
+            loads: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl crate::lemonade_models::EmbedAdmin for FakeEmbedAdmin {
+    fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
+        Box::pin(async { Err(std::io::Error::other("not used")) })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, std::io::Result<()>> {
+        Box::pin(async move {
+            // A load takes a moment: concurrent embeds must not double-load.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            self.loads.lock().unwrap().push(body);
+            if self.load_ok {
+                self.loaded.lock().unwrap().push(EMBED.to_string());
+                Ok(())
+            } else {
+                Err(std::io::Error::other("load 500"))
+            }
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, std::io::Result<Vec<String>>> {
+        Box::pin(async move {
+            self.health_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.loaded.lock().unwrap().clone())
+        })
+    }
+}
+
+async fn embed_fixture(admin: Arc<FakeEmbedAdmin>) -> Fixture {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string(), EMBED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog).with_embed_guard(admin));
+    Fixture { relay, stub, cred }
+}
+
+fn embed_request(cred: &LaneCredential) -> Vec<u8> {
+    let body = format!("{{\"model\":\"{EMBED}\",\"input\":\"a long chunk\"}}");
+    with_preamble(cred, &post_json("/api/v1/embeddings", &body, ""))
+}
+
+#[tokio::test]
+async fn embed_model_is_repreloaded_after_eviction() {
+    let admin = FakeEmbedAdmin::new(&[APPROVED], true); // evicted: only chat loaded
+    let f = embed_fixture(admin.clone()).await;
+    let (a, b) = tokio::join!(
+        exchange(&f.relay, embed_request(&f.cred)),
+        exchange(&f.relay, embed_request(&f.cred))
+    );
+    assert_eq!(status(&a), 200, "{}", text(&a));
+    assert_eq!(status(&b), 200, "{}", text(&b));
+    let loads = admin.loads.lock().unwrap().clone();
+    assert_eq!(loads.len(), 1, "serialised: one load, not two: {loads:?}");
+    assert!(loads[0].contains(EMBED) && loads[0].contains("--parallel 1 -b 2048 -ub 2048"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 2);
+    // Cached: a third embed inside the window asks /health no more.
+    let before = admin.health_calls.load(Ordering::SeqCst);
+    let c = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&c), 200);
+    assert_eq!(admin.health_calls.load(Ordering::SeqCst), before);
+    assert_eq!(admin.loads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_loaded_embed_model_is_not_reloaded() {
+    let admin = FakeEmbedAdmin::new(&[EMBED], true);
+    let f = embed_fixture(admin.clone()).await;
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_repreload_is_the_named_403_and_nothing_is_forwarded() {
+    let admin = FakeEmbedAdmin::new(&[], false);
+    let f = embed_fixture(admin.clone()).await;
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 403, "{}", text(&r));
+    assert!(text(&r).contains("refused:lemonade-relay:model-not-approved"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn non_embed_routes_skip_the_residency_check() {
+    let admin = FakeEmbedAdmin::new(&[], true);
+    let f = embed_fixture(admin.clone()).await;
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let r = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/chat/completions", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert_eq!(admin.health_calls.load(Ordering::SeqCst), 0);
+}

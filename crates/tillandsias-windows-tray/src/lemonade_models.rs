@@ -252,6 +252,29 @@ pub fn pick_embed_model(embedding: &[String]) -> Option<String> {
 pub trait EmbedAdmin: Send + Sync {
     fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>>;
     fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>>;
+    /// Model ids Lemonade has resident now (`GET /api/v1/health`,
+    /// `all_models_loaded[].model_name`). Order 2560-erpl.
+    fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        Box::pin(async { Err(io::Error::other("loaded_models unsupported")) })
+    }
+}
+
+/// `all_models_loaded[].model_name` from a Lemonade `/health` body.
+pub fn parse_loaded_models(body: &[u8]) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
+    let all = v
+        .get("all_models_loaded")
+        .and_then(|d| d.as_array())
+        .ok_or("no all_models_loaded array in /health")?;
+    Ok(all
+        .iter()
+        .filter_map(|m| {
+            m.get("model_name")
+                .and_then(|i| i.as_str())
+                .map(str::to_string)
+        })
+        .collect())
 }
 
 impl EmbedAdmin for HttpAdmin {
@@ -262,6 +285,12 @@ impl EmbedAdmin for HttpAdmin {
         Box::pin(async move {
             self.call("POST", "/api/v1/load", Some(&body)).await?;
             Ok(())
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        Box::pin(async move {
+            let body = self.call("GET", "/api/v1/health", None).await?;
+            parse_loaded_models(&body).map_err(io::Error::other)
         })
     }
 }
