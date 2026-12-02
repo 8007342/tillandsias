@@ -466,9 +466,10 @@ models that do file reading and busy work.
 OpenCode per-agent `permission.task` rules MUST enforce this. The router
 primary may task only `cloud-*` and `lemon-*` agents. Every `cloud-*` subagent
 may task only `lemon-*` agents, and every `lemon-*` subagent may task only
-`lemon-*` agents. `subagent_depth: 2` MUST cap local nesting: a local agent's
-sibling cannot spawn another agent, and a local agent under a cloud agent
-cannot spawn at all, because OpenCode 1.19.6 counts depth from the root session.
+`lemon-*` agents. `subagent_depth: 3` MUST cap nesting. OpenCode 1.19.6 counts
+depth from the root session, so a local agent serving a cloud subagent may call
+one sibling local agent (primary, cloud, local, sibling), and that sibling
+cannot spawn anything further.
 
 @trace spec:inference-policy-router
 

@@ -5,7 +5,7 @@
   "permission": "allow",
   "model": "opencode/big-pickle",
   "small_model": "opencode/gpt-5-nano",
-  "subagent_depth": 2,
+  "subagent_depth": 3,
   "instructions": [
     "/home/forge/.config-overlay/opencode/instructions/methodology.md",
     "/home/forge/.config-overlay/opencode/instructions/forge-discovery.md",

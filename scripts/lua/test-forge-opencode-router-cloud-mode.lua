@@ -11,8 +11,11 @@
 --               task only lemon-* (cloud may call local)
 --   3 LOCAL     lemon-router is a subagent on lemonade-router/auto that may task
 --               only lemon-* (siblings) and no agent named lemon-* allows cloud-*
---   4 DEPTH     subagent_depth is 2: primary -> cloud -> local, or
---               primary -> local -> sibling; a sibling's sibling is refused
+--   4 DEPTH     subagent_depth is 3
+--  10 CHAIN     modelled on OpenCode 1.19.6 tool/task.ts (a session at depth d
+--               may spawn only while d < subagent_depth) plus each agent's
+--               task rules: primary -> cloud -> local -> sibling local is
+--               allowed; the sibling spawning again, and local -> cloud, are refused
 --   5 SIGNEDOUT the helper, with no OpenAI login in `opencode auth list`, adds no
 --               cloud agent and lists only opencode/big-pickle
 --   6 SIGNEDIN  with an OpenAI login it adds the LATEST Luna, Terra, Sol, Astra
@@ -87,7 +90,7 @@ arm("3 LOCAL lemon-router subagent may task only lemon-*; no local agent may tas
     lr.mode == "subagent" and lr.model == "lemonade-router/auto" and only(task_of(lr), { "lemon-*" }) and #bad3 == 0,
     json.encode(lr) .. " bad=" .. table.concat(bad3, ","))
 
-arm("4 DEPTH subagent_depth is 2", cfg.subagent_depth == 2, tostring(cfg.subagent_depth))
+arm("4 DEPTH subagent_depth is 3", cfg.subagent_depth == 3, tostring(cfg.subagent_depth))
 
 -- 5/6 helper
 local HELPER = "images/default/lua/opencode-cloud-agents.lua"
@@ -185,6 +188,32 @@ arm("9 WIRED entrypoint runs opencode_cloud_agents_config after the auth check; 
     s_auth and s_cloud and s_cloud > s_auth and lib:find("opencode_cloud_agents_config()", 1, true) ~= nil
         and (cf:find("lua/", 1, true) ~= nil),
     tostring(s_auth) .. "/" .. tostring(s_cloud))
+
+-- 10 chain: walk a call path the way OpenCode 1.19.6 judges it
+local function glob_ok(rules, target)
+    local verdict_ = rules["*"]
+    for pat, v in pairs(rules) do
+        if pat ~= "*" and target:sub(1, #pat - 1) == pat:sub(1, -2) then verdict_ = v end
+    end
+    return verdict_ == "allow"
+end
+local function path_ok(c, path)
+    local depth = cfg.subagent_depth or 1
+    for i = 1, #path - 1 do
+        local caller = (c.agent or {})[path[i]] or {}
+        if (i - 1) >= depth then return false end
+        if not glob_ok(task_of(caller), path[i + 1]) then return false end
+    end
+    return true
+end
+local cc = c6 or cfg
+arm("10 CHAIN primary -> cloud -> local -> sibling allowed; deeper or local -> cloud refused",
+    path_ok(cc, { MODE, "cloud-gpt-6.2-sol", "lemon-router", "lemon-router" })
+        and path_ok(cc, { MODE, "cloud-big-pickle", "lemon-router", "lemon-router" })
+        and not path_ok(cc, { MODE, "cloud-big-pickle", "lemon-router", "lemon-router", "lemon-router" })
+        and not path_ok(cc, { MODE, "lemon-router", "cloud-big-pickle" })
+        and not path_ok(cc, { MODE, "cloud-big-pickle", "cloud-gpt-6.2-sol" }),
+    "subagent_depth=" .. tostring(cfg.subagent_depth))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
