@@ -5,14 +5,21 @@
 //! adapters (Microsoft Basic Render Driver) are skipped. The adapter with the
 //! largest budget wins.
 //!
-//! Budget rule, matching the Linux sysfs detector (carveout + GTT, floored):
-//! - an adapter with at least [`DISCRETE_MIN_DEDICATED`] of dedicated memory
-//!   is treated as discrete: `gpu_mem_gb = floor(DedicatedVideoMemory)`,
+//! Budget rule, matching the Linux sysfs detector (carveout + GTT, floored).
+//! Integrated vs discrete comes from D3D12: one device per adapter, queried
+//! for `D3D12_FEATURE_ARCHITECTURE.UMA` and released at once (no admin). Only
+//! when device creation fails does the [`DISCRETE_MIN_DEDICATED`] heuristic
+//! decide (dedicated >= 4 GiB = discrete).
+//! - a discrete adapter (UMA false) is budgeted as `gpu_mem_gb = floor(DedicatedVideoMemory)`,
 //!   `Dedicated`. Its SharedSystemMemory is spill-over, not a budget.
-//! - below that it is a UMA iGPU: `gpu_mem_gb = floor(DedicatedVideoMemory +
+//! - a UMA iGPU: `gpu_mem_gb = floor(DedicatedVideoMemory +
 //!   SharedSystemMemory)`, `Shared`. On Windows the dedicated figure is the
 //!   BIOS carveout and SharedSystemMemory is the WDDM shared segment (half of
 //!   RAM by default), the same pair Linux reads as vram + GTT.
+//!
+//! Cross-check (doris, 2026-12-02): this reports 47 GB Shared on a Radeon
+//! 890M with 62 GB RAM, matching Lemonade's own /system-info (vram 1.83 GB +
+//! virtual_mem 45.6 GB). Kept uncapped by coordinator ruling.
 //!
 //! NPU: any present device in the ComputeAccelerator setup class
 //! (`{f01a9d53-3ff6-48d2-9f97-c8a7004be10c}`), read with SetupAPI. The AMD
@@ -22,7 +29,8 @@ use tillandsias_core::local_models::{GpuMemKind, HostDevices};
 
 const GIB: f64 = (1u64 << 30) as f64;
 
-/// Dedicated memory at or above this marks a discrete GPU. UMA carveouts on
+/// Fallback only (D3D12 unavailable): dedicated memory at or above this marks
+/// a discrete GPU. UMA carveouts on
 /// current AMD/Intel laptops are 0.5–2 GB by default (doris: 2 GB on a Radeon
 /// 890M); discrete parts start at 4 GB in practice.
 pub const DISCRETE_MIN_DEDICATED: u64 = 4 << 30;
@@ -37,6 +45,9 @@ pub struct AdapterDesc {
     pub shared: u64,
     /// `DXGI_ADAPTER_FLAG_SOFTWARE`.
     pub software: bool,
+    /// `D3D12_FEATURE_DATA_ARCHITECTURE.UMA`; None when no D3D12 device could
+    /// be created on the adapter.
+    pub uma: Option<bool>,
 }
 
 impl AdapterDesc {
@@ -66,7 +77,11 @@ pub fn npu_gen_from_hwid(hwid: &str) -> Option<String> {
 pub fn host_devices_from(adapters: &[AdapterDesc], npu_hwids: &[String]) -> HostDevices {
     let mut best: Option<(f64, GpuMemKind)> = None;
     for a in adapters.iter().filter(|a| !a.is_software()) {
-        let cand = if a.dedicated >= DISCRETE_MIN_DEDICATED {
+        let discrete = match a.uma {
+            Some(uma) => !uma,
+            None => a.dedicated >= DISCRETE_MIN_DEDICATED,
+        };
+        let cand = if discrete {
             (a.dedicated as f64 / GIB, GpuMemKind::Dedicated)
         } else {
             (
@@ -117,8 +132,13 @@ mod probe {
         DIGCF_PRESENT, SP_DEVINFO_DATA, SPDRP_HARDWAREID, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
     };
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_FEATURE_ARCHITECTURE, D3D12_FEATURE_DATA_ARCHITECTURE, D3D12CreateDevice,
+        ID3D12Device,
+    };
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory1,
     };
     use windows::core::{GUID, PCWSTR};
 
@@ -142,9 +162,29 @@ mod probe {
                     dedicated: d.DedicatedVideoMemory as u64,
                     shared: d.SharedSystemMemory as u64,
                     software: d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
+                    uma: uma(&adapter),
                 });
             }
             Ok(out)
+        }
+    }
+
+    /// D3D12 architecture UMA flag; the device is dropped (released) here.
+    fn uma(adapter: &IDXGIAdapter1) -> Option<bool> {
+        // SAFETY: the out-pointer and the feature struct live on this frame;
+        // the struct size passed matches the feature queried.
+        unsafe {
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut dev).ok()?;
+            let dev = dev?;
+            let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE::default();
+            dev.CheckFeatureSupport(
+                D3D12_FEATURE_ARCHITECTURE,
+                &mut arch as *mut _ as *mut core::ffi::c_void,
+                std::mem::size_of::<D3D12_FEATURE_DATA_ARCHITECTURE>() as u32,
+            )
+            .ok()?;
+            Some(arch.UMA.as_bool())
         }
     }
 
@@ -216,6 +256,7 @@ mod tests {
             dedicated,
             shared,
             software: false,
+            uma: None,
         }
     }
 
@@ -227,6 +268,7 @@ mod tests {
             dedicated: 0,
             shared: 31 * G,
             software: true,
+            uma: None,
         }
     }
 
@@ -262,6 +304,26 @@ mod tests {
         assert_eq!(h.gpu_mem_kind, GpuMemKind::Dedicated);
         assert!(!h.npu);
         assert_eq!(h.source, "dxgi");
+    }
+
+    #[test]
+    fn d3d12_uma_flag_overrides_the_size_heuristic() {
+        // A small discrete card: UMA=false, 2 GiB -> Dedicated 2.
+        let small = AdapterDesc {
+            uma: Some(false),
+            ..adapter("GTX 1050 2GB", 0x10de, 2 * G, 16 * G)
+        };
+        let h = host_devices_from(&[small], &[]);
+        assert_eq!(h.gpu_mem_gb, Some(2.0));
+        assert_eq!(h.gpu_mem_kind, GpuMemKind::Dedicated);
+        // A UMA part with a large carveout is still Shared.
+        let big_uma = AdapterDesc {
+            uma: Some(true),
+            ..adapter("Strix Halo", 0x1002, 8 * G, 24 * G)
+        };
+        let h = host_devices_from(&[big_uma], &[]);
+        assert_eq!(h.gpu_mem_gb, Some(32.0));
+        assert_eq!(h.gpu_mem_kind, GpuMemKind::Shared);
     }
 
     #[test]

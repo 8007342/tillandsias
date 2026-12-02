@@ -88,6 +88,9 @@ windows = { version = "0.58", features = [
     # ComputeAccelerator presence (NPU), both admin-free.
     "Win32_Graphics_Dxgi",
     "Win32_Devices_DeviceAndDriverInstallation",
+    # 2492-tdev: D3D12_FEATURE_ARCHITECTURE.UMA tells integrated from discrete.
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
 ] }
 # 1335-jz8c: decode the embedded 32x32 tray PNGs into icon resources for
 # CreateIconFromResourceEx. Already in the lockfile via the build-time
