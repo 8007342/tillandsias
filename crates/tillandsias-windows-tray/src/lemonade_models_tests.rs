@@ -806,3 +806,11 @@ async fn a_failed_preload_withholds_every_embedding_model() {
     );
     assert!(none.loads.lock().unwrap().is_empty());
 }
+
+/// 2492-tdev: on Windows the tray's devices come from DXGI, not the fixed
+/// default (red while tray_host_devices() returned HostDevices::fallback()).
+#[cfg(target_os = "windows")]
+#[test]
+fn tray_host_devices_is_detected_by_dxgi() {
+    assert_eq!(tray_host_devices().source, "dxgi");
+}

@@ -65,6 +65,9 @@ mod lemonade_relay;
 // Off Windows the menu (notify_icon) is a stub, so the caller is absent there.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod lemonade_models;
+// 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_devices;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
