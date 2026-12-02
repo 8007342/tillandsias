@@ -399,7 +399,8 @@ workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pi
 
 Every forge MUST ship, out of the box, a local OpenCode router modelled on the
 host router (`~/.config/lemonade/opencode-router.mjs`): a node process on
-`127.0.0.1:13306` that reads Lemonade `/models`, asks a resident NPU model to
+`127.0.0.1:13306` that reads Lemonade `/models`, asks a fast non-reasoning model
+(the benchmark-selected classifier, FORGE-ROUTER-2) to
 classify each request as FAST, CODE, or COMPLEX, picks a downloaded chat model
 by vision, tool-calling, and context needs, serialises requests, and proxies
 `/chat/completions`. The forge reaches Lemonade through the relay at

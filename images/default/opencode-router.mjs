@@ -4,9 +4,15 @@
 // @trace order:2550-lrtr, spec:inference-policy-router (FORGE-ROUTER-1, req 7c3e91a2)
 //
 // Ported from the host router (~/.config/lemonade/opencode-router.mjs): read
-// Lemonade /models, ask the smallest resident NPU model to classify the turn
+// Lemonade /models, ask a fast non-reasoning model to classify the turn
 // FAST / CODE / COMPLEX, pick a downloaded chat model by vision, tool-calling
 // and context needs, serialise requests, proxy /chat/completions.
+//
+// Role defaults (order 2553-lxbn, FORGE-ROUTER-2 req 4b8d0f6e) come from the
+// benchmark in cheatsheets/runtime/lemonade-role-model-benchmark.md. Each is
+// overridable by OPENCODE_ROUTER_MODEL_<ROLE>, is used only when Lemonade lists
+// it as downloaded (and it meets the turn's tool/context needs); otherwise the
+// capability scoring below picks as before.
 //
 // Forge differences:
 //   - upstream is TILLANDSIAS_LEMONADE_URL (default the per-forge relay,
@@ -22,6 +28,18 @@ import { Readable } from "node:stream";
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://127.0.0.1:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
 const jsonHeaders = { "content-type": "application/json" };
+const ROLE_DEFAULTS = {
+  ROUTER: "Qwen3-4B-Instruct-2507-GGUF", // the only fast non-reasoning model measured (0.07 s TTFT)
+  FAST: "Qwen3.5-4B-MTP-GGUF",
+  CODE: "gpt-oss-20b-mxfp4-GGUF",
+  THINK: "gpt-oss-20b-mxfp4-GGUF",
+  VISION: "gemma4-it-e4b-FLM" // ranked on text speed; no image prompt was benchmarked
+};
+// Env names, spelled out for grep: OPENCODE_ROUTER_MODEL_ROUTER, OPENCODE_ROUTER_MODEL_FAST,
+// OPENCODE_ROUTER_MODEL_CODE, OPENCODE_ROUTER_MODEL_THINK, OPENCODE_ROUTER_MODEL_VISION.
+function roleModel(role) {
+  return (process.env[`OPENCODE_ROUTER_MODEL_${role}`] || "").trim() || ROLE_DEFAULTS[role];
+}
 let queue = Promise.resolve();
 function serial(task) {
   const next = queue.then(task, task);
@@ -77,10 +95,19 @@ function hasImages(messages) {
   return messages.some(m => Array.isArray(m.content) && m.content.some(p =>
     p?.type === "image_url" || p?.type === "input_image" || p?.type === "image"));
 }
+// The judge: the ROUTER role model if downloaded, else the smallest downloaded
+// model without the "reasoning" label. NPU ryzenai-llm models measured 2-4 tok/s,
+// so they are no longer preferred.
+function judgeFor(models) {
+  const wanted = roleModel("ROUTER");
+  return models.find(m => m.id === wanted) ??
+    models.filter(m => !m.labels.includes("reasoning"))
+      .sort((a, b) => (Number(a.size) || 100) - (Number(b.size) || 100) || a.id.localeCompare(b.id))[0];
+}
 async function classify(models, text, signal) {
-  const judges = models.filter(m => m.recipe === "ryzenai-llm" && /npu/i.test(m.id))
-    .sort((a, b) => (a.size || 100) - (b.size || 100));
-  if (!judges.length || !text.trim()) return "COMPLEX";
+  const judge = judgeFor(models);
+  if (!judge || !text.trim()) return "COMPLEX";
+  const judges = [judge];
   try {
     const r = await fetch(`${upstream}/chat/completions`, {
       method: "POST", headers: jsonHeaders, signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
@@ -100,9 +127,13 @@ async function classify(models, text, signal) {
   }
 }
 function pick(models, task, images, tools, chars) {
-  const candidates = models.filter(m => (!images || m.labels.includes("vision")) &&
-    (!tools || m.labels.includes("tool-calling")) &&
-    (!m.context_length || m.context_length >= Math.ceil(chars / 3) + 2048));
+  const fits = m => (!tools || m.labels.includes("tool-calling")) &&
+    (!m.context_length || m.context_length >= Math.ceil(chars / 3) + 2048);
+  const role = images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK";
+  const preferred = models.find(m => m.id === roleModel(role) && fits(m) &&
+    (!images || m.labels.includes("vision")));
+  if (preferred) return preferred;
+  const candidates = models.filter(m => (!images || m.labels.includes("vision")) && fits(m));
   if (!candidates.length) return null;
   function score(m) {
     const size = Number(m.size) || 4;
@@ -148,6 +179,7 @@ async function route(req, res, payload, controller) {
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,
     "x-local-route-class": task,
+    "x-local-route-judge": judgeFor(models)?.id ?? "none",
     "cache-control": "no-store"
   });
   if (!response.body) return res.end();
