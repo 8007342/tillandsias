@@ -113,7 +113,7 @@ else
         'echo "STREAM:$(curl -sS -m 10 -w " HTTP%{http_code}" -H "content-type: application/json" -d \'{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}\' "http://127.0.0.1:$port/v1/chat/completions" | tr "\\n" " ")"',
         'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 0',
     }, "\n") .. "\n")
-    local r6 = proc.run({ argv = { "bash", ABS .. "/live.sh", ROOT .. "/" .. ROUTER, port }, timeout_ms = 60000 })
+    local r6 = proc.run({ argv = { require("common.fixture").posix_shell(), ABS .. "/live.sh", ROOT .. "/" .. ROUTER, port }, timeout_ms = 60000 })
     local o = r6.stdout or ""
     local plain = o:match("PLAIN:([^\n]*)") or ""
     local stream = o:match("STREAM:([^\n]*)") or ""
