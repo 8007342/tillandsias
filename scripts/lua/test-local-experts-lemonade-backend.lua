@@ -20,6 +20,13 @@
 --   8 LINUXLEM a Linux forge with TILLANDSIAS_LEMONADE_URL takes Lemonade + Qwen
 --   9 KEYED    the spec-index fingerprint covers the embed model, so a nomic
 --              index is never reused for a Qwen build
+--  10 LOAD     lemonade_embed_prepare POSTs <base>/load with the embed model and
+--              llamacpp_args "--parallel 1 -b 2048 -ub 2048" (fake curl)
+--  11 FALLBACK default not downloaded -> 4B, else nomic v1, else any embeddings
+--              model; a note names the missing default; nothing downloads
+--  12 SOFT     a refused /load prints a note and returns 0; an operator model
+--              is never replaced
+--  13 ORDER    the lifecycle runs prepare after the backend and before the index
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -115,6 +122,72 @@ local fe = fs0 and ens:find('INDEX_DIR=', fs0, true)
 local fp = (fs0 and fe) and ens:sub(fs0, fe) or ""
 arm("9 KEYED spec-index fingerprint includes the embed model",
     fp:find('"$EMBED_MODEL"', 1, true) ~= nil, fp)
+
+-- ── 2557-qemb follow-up: /load args and downloaded-model fallback ─────────
+fs.mkdir(REL .. "/bin")
+fs.write(REL .. "/bin/curl", table.concat({
+    "#!/usr/bin/env bash",
+    'url=""; body=""; post=0',
+    'while [ $# -gt 0 ]; do case "$1" in -d) body="$2"; shift ;; -X) [ "$2" = POST ] && post=1; shift ;; -o|-m|-H) shift ;; http*) url="$1" ;; esac; shift; done',
+    'case "$url" in',
+    '  */models) [ -n "$FAKE_MODELS" ] && cat "$FAKE_MODELS" || exit 7 ;;',
+    '  */load) printf "%s\n" "$body" >> "$FAKE_LOG"; exit "${FAKE_LOAD_RC:-0}" ;;',
+    '  */pull*) echo PULL >> "$FAKE_LOG" ;;',
+    'esac',
+}, "\n") .. "\n")
+proc.run({ argv = { "chmod", "+x", ABS .. "/bin/curl" } })
+fs.write(REL .. "/prep.sh", table.concat({
+    "#!/usr/bin/env bash",
+    'b="$2"; command -v cygpath >/dev/null 2>&1 && b="$(cygpath -u "$b")"; export PATH="$b:$PATH"',
+    '. "$1" || exit 3',
+    'declare -F lemonade_embed_prepare >/dev/null || { echo "MISSING"; exit 4; }',
+    'export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade TILLANDSIAS_EMBED_ENDPOINT=http://lem:1/api/v1',
+    'export TILLANDSIAS_EMBED_MODEL="${PREP_MODEL:-$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT}"',
+    'lemonade_embed_prepare; echo "RC=$?"',
+    'echo "EMODEL=$TILLANDSIAS_EMBED_MODEL"',
+}, "\n") .. "\n")
+local function models(list)
+    local d = {}
+    for _, m in ipairs(list) do d[#d + 1] = { id = m[1], downloaded = m[2], labels = m[3] } end
+    return json.encode({ data = d })
+end
+local n = 0
+local function prep(list, env)
+    n = n + 1
+    local mf, lf = ABS .. "/models" .. n .. ".json", ABS .. "/load" .. n .. ".log"
+    fs.write(REL .. "/models" .. n .. ".json", models(list))
+    fs.write(REL .. "/load" .. n .. ".log", "")
+    local argv = { "env", "FAKE_MODELS=" .. mf, "FAKE_LOG=" .. lf }
+    for _, e in ipairs(env or {}) do argv[#argv + 1] = e end
+    argv[#argv + 1] = SH; argv[#argv + 1] = ABS .. "/prep.sh"; argv[#argv + 1] = LIB; argv[#argv + 1] = ABS .. "/bin"
+    local r = proc.run({ argv = argv, timeout_ms = 30000 })
+    local o = (r.stdout or "") .. (r.stderr or "")
+    return { raw = o, model = o:match("EMODEL=([^\n]*)"), rc = o:match("RC=(%d+)"),
+        log = rd(REL .. "/load" .. n .. ".log") or "" }
+end
+local E = { "embeddings" }
+local q = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E }, { "nomic-embed-text-v1-GGUF", true, E } })
+arm("10 LOAD posts the embed model with the batch llamacpp_args",
+    q.model == "Qwen3-Embedding-0.6B-GGUF" and q.log:find('"model_name":"Qwen3-Embedding-0.6B-GGUF"', 1, true)
+        and q.log:find('"llamacpp_args":"--parallel 1 -b 2048 -ub 2048"', 1, true), q.raw .. q.log)
+local f4 = prep({ { "Qwen3-Embedding-0.6B-GGUF", false, E }, { "nomic-embed-text-v1-GGUF", true, E }, { "Qwen3-Embedding-4B-GGUF", true, E } })
+local fn = prep({ { "Other-Embed-GGUF", true, E }, { "nomic-embed-text-v1-GGUF", true, E }, { "Qwen3-4B-Instruct-2507-GGUF", true, { "chat" } } })
+local fo = prep({ { "Qwen3-4B-Instruct-2507-GGUF", true, { "chat" } }, { "Other-Embed-GGUF", true, E } })
+arm("11 FALLBACK 4B > nomic v1 > any, note names the missing default, no download",
+    f4.model == "Qwen3-Embedding-4B-GGUF" and fn.model == "nomic-embed-text-v1-GGUF" and fo.model == "Other-Embed-GGUF"
+        and f4.raw:find("default-missing:Qwen3-Embedding-0.6B-GGUF", 1, true) ~= nil
+        and f4.log:find('"model_name":"Qwen3-Embedding-4B-GGUF"', 1, true) ~= nil
+        and not (f4.log .. fn.log .. fo.log):find("PULL", 1, true),
+    f4.raw .. "|" .. fn.raw .. "|" .. fo.raw)
+local rf = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E } }, { "FAKE_LOAD_RC=22" })
+local op = prep({ { "Qwen3-Embedding-4B-GGUF", true, E } }, { "PREP_MODEL=op-embed" })
+arm("12 SOFT refused /load notes and returns 0; operator model kept",
+    rf.rc == "0" and rf.raw:find("note:lemonade-embed-prepare:load-refused", 1, true) ~= nil
+        and op.model == "op-embed" and op.rc == "0", rf.raw .. "|" .. op.raw)
+local s_prep = lc:find("lemonade_embed_prepare >>/tmp/forge-lifecycle.log", 1, true)
+local s_idx = lc:find("ensure_forge_spec_index >>/tmp/forge-lifecycle.log", 1, true)
+arm("13 ORDER prepare runs after the backend, before the spec index",
+    s_prep and s_be and s_idx and s_be < s_prep and s_prep < s_idx, tostring(s_prep))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

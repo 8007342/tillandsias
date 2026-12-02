@@ -183,3 +183,59 @@ local_experts_backend_env() {
     printf 'ok:local-experts-backend:lemonade:%s\n' "$_leb_url"
     return 0
 }
+
+# lemonade_embed_prepare — ORDER 2557-qemb. Once per forge start, after
+# local_experts_backend_env and before the spec index embeds:
+#   1 FALLBACK  if the embed model is the Lemonade default and GET <base>/models
+#               does not list it downloaded:true, use the first downloaded
+#               embeddings-labelled model: Qwen3-Embedding-4B-GGUF, then
+#               nomic-embed-text-v1-GGUF, then any other. Never downloads. An
+#               operator-chosen model is never replaced. The index fingerprint
+#               keys on the model, so a fallback index stays separate.
+#   2 LOAD      POST <base>/load with llamacpp_args "--parallel 1 -b 2048
+#               -ub 2048": Lemonade's default n_ubatch 512 returns HTTP 500 on
+#               long chunks (cheatsheets/runtime/lemonade-role-model-benchmark.md).
+# Fail-soft: every miss prints a note:/skip: line and returns 0. Through the
+# Windows relay /load is not an allowed route, so there it is refused and noted.
+LEMONADE_EMBED_LLAMACPP_ARGS="--parallel 1 -b 2048 -ub 2048"
+lemonade_embed_prepare() {
+    [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ] || { printf 'skip:lemonade-embed-prepare:backend-not-lemonade
+'; return 0; }
+    local _lep_base="${TILLANDSIAS_EMBED_ENDPOINT%/}" _lep_model="${TILLANDSIAS_EMBED_MODEL:-}" _lep_list _lep_pick _lep_body
+    [ -n "$_lep_base" ] && [ -n "$_lep_model" ] || { printf 'skip:lemonade-embed-prepare:no-endpoint-or-model
+'; return 0; }
+    command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { printf 'skip:lemonade-embed-prepare:no-curl-or-jq
+'; return 0; }
+    if [ "$_lep_model" = "$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ]; then
+        if _lep_list="$(curl -fsS -m 5 "$_lep_base/models" 2>/dev/null)"; then
+            if ! printf '%s' "$_lep_list" | jq -e --arg m "$_lep_model"                 '[.data[]? | select(.id == $m and .downloaded == true)] | length > 0' >/dev/null 2>&1; then
+                _lep_pick="$(printf '%s' "$_lep_list" | jq -r '
+                    [.data[]? | select(.downloaded == true and ((.labels // []) | index("embeddings")))] as $e
+                    | ([$e[] | select(.id == "Qwen3-Embedding-4B-GGUF")]
+                       + [$e[] | select(.id == "nomic-embed-text-v1-GGUF")] + $e)[0].id // empty' 2>/dev/null)"
+                if [ -n "$_lep_pick" ]; then
+                    export TILLANDSIAS_EMBED_MODEL="$_lep_pick"
+                    printf 'note:lemonade-embed-prepare:default-missing:%s:fallback:%s
+' "$_lep_model" "$_lep_pick"
+                    _lep_model="$_lep_pick"
+                else
+                    printf 'note:lemonade-embed-prepare:default-missing:%s:no-downloaded-embedding-model
+' "$_lep_model"
+                    return 0
+                fi
+            fi
+        else
+            printf 'note:lemonade-embed-prepare:models-unreachable:%s
+' "$_lep_base"
+        fi
+    fi
+    _lep_body="$(jq -cn --arg m "$_lep_model" --arg a "$LEMONADE_EMBED_LLAMACPP_ARGS" '{model_name:$m, llamacpp_args:$a}')"
+    if curl -fsS -m 180 -o /dev/null -X POST -H 'Content-Type: application/json'         -d "$_lep_body" "$_lep_base/load" 2>/dev/null; then
+        printf 'ok:lemonade-embed-prepare:loaded:%s
+' "$_lep_model"
+    else
+        printf 'note:lemonade-embed-prepare:load-refused:%s:%s (the Windows relay does not allow /load; Lemonade auto-loads with n_ubatch 512)
+' "$_lep_model" "$_lep_base"
+    fi
+    return 0
+}
