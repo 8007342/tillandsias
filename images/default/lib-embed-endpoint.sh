@@ -126,7 +126,7 @@ resolve_embed_endpoint() {
 # (expert-serve) embeds and synthesises with:
 #   Windows / macOS host (TILLANDSIAS_HOST_OS)  -> host Lemonade, through the
 #       same relay URL the local-model lanes use (TILLANDSIAS_LEMONADE_URL,
-#       default http://127.0.0.1:13305/api/v1); the ollama warm step is skipped.
+#       default http://localhost:13305/api/v1); the ollama warm step is skipped.
 #   anything else (Linux)                       -> ollama, exactly as before:
 #       nothing is exported or rewritten.
 # An operator's explicit endpoint or model always wins. The model names are
@@ -146,7 +146,7 @@ local_experts_backend_env() {
             return 0
             ;;
     esac
-    _leb_url="${TILLANDSIAS_LEMONADE_URL:-http://127.0.0.1:13305/api/v1}"
+    _leb_url="${TILLANDSIAS_LEMONADE_URL:-http://localhost:13305/api/v1}"
     _leb_url="${_leb_url%/}"
     export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade
     case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in

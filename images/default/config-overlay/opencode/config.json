@@ -18,7 +18,7 @@
   "agent": {
     "Router LemonadeLocal": {
       "model": "lemonade-router/auto",
-      "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on 127.0.0.1:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
+      "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on localhost:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
       "mode": "primary"
     },
     "local-experts": {
@@ -38,7 +38,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "Lemonade local router (in-forge)",
       "options": {
-        "baseURL": "http://127.0.0.1:13306/v1"
+        "baseURL": "http://localhost:13306/v1"
       },
       "models": {
         "auto": { "name": "auto (best local Lemonade model per turn)" }

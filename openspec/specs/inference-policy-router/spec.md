@@ -366,7 +366,7 @@ underlying silicon.
 <!-- req-id: 670f192b -->
 
 On a host that runs Lemonade (Windows with the relay flag on, order 2466-lflg), every forge SHALL
-reach one OpenAI-compatible base URL, `http://127.0.0.1:13305/api/v1`, through its per-forge relay
+reach one OpenAI-compatible base URL, `http://localhost:13305/api/v1`, through its per-forge relay
 (2456-lrly). It SHALL NOT go through the egress proxy. The contract has to hold after a forge
 relaunch with no per-project setup, so that projects ship pipelines against it instead of
 workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pipeline.
@@ -387,7 +387,7 @@ workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pi
 
 #### Scenario: A relaunched forge finds the contract with no setup
 - **WHEN** a forge starts on a host with Lemonade up and the relay on
-- **THEN** `GET http://127.0.0.1:13305/api/v1/models` SHALL answer from inside the forge
+- **THEN** `GET http://localhost:13305/api/v1/models` SHALL answer from inside the forge
 - **AND** `/images/edits` with several `image[]` references and a `seed` SHALL return images
 
 #### Scenario: No Lemonade
@@ -399,13 +399,13 @@ workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pi
 
 Every forge MUST ship, out of the box, a local OpenCode router modelled on the
 host router (`~/.config/lemonade/opencode-router.mjs`): a node process on
-`127.0.0.1:13306` that reads Lemonade `/models`, asks a fast non-reasoning model
+`localhost:13306` that reads Lemonade `/models`, asks a fast non-reasoning model
 (the benchmark-selected classifier, FORGE-ROUTER-2) to
 classify each request as FAST, CODE, or COMPLEX, picks a downloaded chat model
 by vision, tool-calling, and context needs, serialises requests, and proxies
 `/chat/completions`. The forge reaches Lemonade through the relay at
-`127.0.0.1:13305/api/v1` on Windows and through
-`host.containers.internal:13305` on Linux once order 2490-dalc lands.
+`localhost:13305/api/v1` on Windows and, on Linux, through the enclave-only
+Lemonade in `images/inference` at `inference:13305` (FORGE-ROUTER-5).
 
 OpenCode MUST show Build and Plan plus two modes named exactly
 `Router LemonadeLocal` (picks among local Lemonade models only) and
@@ -457,6 +457,55 @@ models that do file reading and busy work.
 #### Scenario: Local agent tries to call a cloud agent
 - **WHEN** a local agent attempts to invoke a cloud agent
 - **THEN** the call MUST be refused and the refusal reported to its parent
+
+### Requirement: FORGE-ROUTER-4 — Local endpoints are named, never numeric loopback
+<!-- req-id: aecd4221 -->
+
+Every default for a local inference endpoint MUST use a readable host name,
+never `127.0.0.1`. The forge's Lemonade default is
+`http://localhost:13305/api/v1` (the router, `lib-local-models.sh`,
+`lib-embed-endpoint.sh`, and their tests), the in-forge router listens on
+`localhost:13306`, and OpenCode's `lemonade-router` provider uses
+`http://localhost:13306/v1`. Because `localhost` may resolve to `::1`, `127.0.0.1`,
+or both, the router MUST listen on every loopback address `localhost` resolves to,
+so IPv4-only and IPv6 clients both reach it. It MUST NOT listen on a
+non-loopback address. The operator approved this on 2026-12-01 (order 2556-lhrn,
+R1).
+
+@trace spec:inference-policy-router
+
+#### Scenario: IPv4 client reaches the router by name
+- **WHEN** the router starts with no host override and a client runs `curl -4 http://localhost:13306/health`
+- **THEN** the client MUST get `{"status":"ok",...}`
+- **AND** `curl -6` to the same URL MUST also answer when the host has `::1`
+
+#### Scenario: No numeric loopback default
+- **WHEN** the forge's Lemonade and router defaults are read
+- **THEN** none of them MUST name `127.0.0.1:13305` or `127.0.0.1:13306`
+
+### Requirement: FORGE-ROUTER-5 — Local model servers live on the private enclave only
+<!-- req-id: f3df3ecd -->
+
+Local model servers MUST be reachable only on the private enclave network. The
+host MUST reach them only through socket channels (a unix socket or vsock), never
+through a published TCP port. On Linux, `images/inference` runs Lemonade
+(`lemond`) enclave-only at `http://inference:13305/api/v1`, and the forge profile
+sets `TILLANDSIAS_LEMONADE_URL` to that URL; the forge defaults stay unchanged,
+so Linux behaviour changes only through that variable. This replaces the order
+2490-dalc idea of reaching host Lemonade via `host.containers.internal`. The
+operator approved this on 2026-12-01 (order 2556-lhrn, R2); the Linux container
+is implemented by memo-silverblue, not here.
+
+@trace spec:inference-policy-router
+
+#### Scenario: No published port
+- **WHEN** a local model server runs for forges
+- **THEN** it MUST NOT be published on a host TCP port
+- **AND** the host MUST reach it only through a unix socket or vsock
+
+#### Scenario: Linux forge finds enclave Lemonade
+- **WHEN** a Linux forge starts with the inference container running Lemonade
+- **THEN** `TILLANDSIAS_LEMONADE_URL` MUST be `http://inference:13305/api/v1`
 
 ## Gating for dependent packets
 
