@@ -62,6 +62,26 @@ pub(crate) fn arm() -> bool {
     !ARMED.swap(true, Ordering::SeqCst)
 }
 
+/// The enclave Lemonade the inference container serves (order 2555-xx2m).
+/// A name on the private enclave network, never an IP: the inference container
+/// publishes no host port.
+pub(crate) const ENCLAVE_LEMONADE_URL: &str = "http://inference:13305/api/v1";
+
+/// Where a forge launched NOW should find Lemonade, or `None` to leave the
+/// forge's own default (its loopback relay) in place.
+///
+/// A tray that dialed or announced the relay serves the host's Lemonade (the
+/// Windows NPU/GPU lanes), so the forge keeps the relay. Every other host —
+/// Linux and macOS, which never dial — gets the inference container's
+/// Lemonade on the enclave.
+pub(crate) fn forge_lemonade_url() -> Option<&'static str> {
+    forge_lemonade_url_for(armed() || relay_announced())
+}
+
+pub(crate) fn forge_lemonade_url_for(relay_live: bool) -> Option<&'static str> {
+    (!relay_live).then_some(ENCLAVE_LEMONADE_URL)
+}
+
 static ANNOUNCED: AtomicBool = AtomicBool::new(false);
 
 /// True once a tray has announced the relay (sent `LemonadeLanesRequest`).
@@ -503,6 +523,15 @@ mod runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2555-xx2m: no live relay -> the enclave Lemonade, by name; a live relay
+    /// -> leave the forge's relay default alone.
+    #[test]
+    fn forge_lemonade_url_is_the_enclave_name_unless_a_relay_is_live() {
+        assert_eq!(forge_lemonade_url_for(false), Some("http://inference:13305/api/v1"));
+        assert_eq!(forge_lemonade_url_for(true), None);
+        assert!(!ENCLAVE_LEMONADE_URL.contains("127.0.0.1"));
+    }
 
     /// 2482-pevt: a line exactly as podman v5 writes it on the guest. The
     /// events loop read only the Docker shape, so no forge start ever armed a
