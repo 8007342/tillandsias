@@ -11865,6 +11865,12 @@ fn build_opencode_forge_args(
             ca_trust_dir_for(certs_dir).display()
         ),
     ]);
+    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
+    for (name, value) in
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+    {
+        args.extend(["--env".into(), format!("{name}={value}")]);
+    }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
@@ -23050,6 +23056,12 @@ fn build_forge_agent_run_args_with_vault(
         .tmpfs(FORGE_GH_QUARANTINE_TMPFS)
         .env("TILLANDSIAS_CHEATSHEETS", "/opt/cheatsheets")
         .entrypoint(mode.entrypoint());
+    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
+    for (name, value) in
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+    {
+        spec = spec.env(name, value);
+    }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path
     // sets HOST_MOUNT instead so clone_project_from_mirror uses the bind-mounted
