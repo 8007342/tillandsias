@@ -4605,6 +4605,20 @@ fn spawn_provisioning(hwnd: HWND) {
                         tokio::spawn(run_vm_status_push_listener(hwnd));
                         // ORDER 2505-lrep: bounded re-ask of an owed cloud answer.
                         tokio::spawn(run_cloud_refresh_retry(hwnd));
+                        // ORDER 2515-wprv: this host's browser reaches a guest
+                        // preview through a loopback listener carried over
+                        // HvSocket. DARK: TILLANDSIAS_WINDOWS_PREVIEW_RELAY=1.
+                        let _preview_relay = crate::preview_relay::start(
+                            crate::preview_relay::opted_in(),
+                            || async {
+                                crate::hvsocket::open_and_wrap_hvsocket_stream(
+                                    crate::preview_relay::PREVIEW_RELAY_VSOCK_PORT,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())
+                            },
+                        )
+                        .await;
                         // SC-16 (slice 4): hold a watch receiver so the tick
                         // wait ends early on a healthy→down transition and
                         // the fallback round runs immediately.
