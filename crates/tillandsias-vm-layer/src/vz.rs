@@ -1383,6 +1383,21 @@ echo "tillandsias-provision-start $(date -u +%FT%TZ)" > /var/log/tillandsias-pro
 trap 'rc=$?; { echo "tillandsias-provision-FAILED line=$LINENO rc=$rc cmd=$BASH_COMMAND $(date -u +%FT%TZ)"; echo "--- systemd state at failure ---"; systemctl --no-pager --failed 2>&1 | head -20; systemctl status tillandsias-headless-fetch.service tillandsias-headless.service --no-pager 2>&1 | head -40; } >> /var/log/tillandsias-provision-marker; { echo "tillandsias-provision-state v1"; echo "written_at $(date -u +%s)"; echo "written_at_iso $(date -u +%FT%TZ)"; echo "phase failed"; echo "line $LINENO"; echo "rc $rc"; echo "cmd $BASH_COMMAND"; } > "$PROV_STATE" 2>/dev/null || true' ERR
 set -euo pipefail
 
+# ORDER 1642-cc54 / 2521-kpan. THE FIRST BOOT'S KERNEL MESSAGES REACH hvc0.
+# This boot comes from the cloud image's own GRUB entry, whose cmdline has no
+# console=hvc0 (that is added by grubby below and takes effect only from the
+# next boot), and journald's ForwardToConsole does NOT forward kernel
+# messages. MEASURED 2026-12-02: 25 lane consoles, 0 "kernel:" lines, and the
+# arm that never rebooted (kernel upgrade skipped) carried no kernel line at
+# all, so a guest kernel fault on the provisioning boot was invisible. dmesg
+# --follow replays the ring buffer from boot 0 and then follows it, so
+# everything before this line reaches console.log too. A transient unit, so it
+# outlives this script; skipped when the cmdline already routes the console.
+if ! grep -qw 'console=hvc0' /proc/cmdline; then
+  systemd-run --quiet --collect --unit=tillandsias-first-boot-kmsg \
+    /bin/sh -c 'exec dmesg --follow >/dev/hvc0' || true
+fi
+
 # Order 272 (guest-ssh-backdoor-closure): the secure control wire is the
 # ONLY host<->guest channel. No SSH keys are injected, and every sshd
 # surface is masked — the NAT-reachable daemon AND the AF_VSOCK socket
@@ -6111,6 +6126,25 @@ mod tests {
             dead_guest_verdict("vsock connect: refused", oops, Some(idle), idle, "/c.log"),
             None
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn provision_user_data_follows_the_first_boots_kernel_log_to_the_console() {
+        // 1642-cc54: the provisioning boot's cmdline has no console=hvc0, and
+        // journald never forwards kernel messages, so its faults were invisible.
+        let script = provision_user_data("off");
+        let follow = ["dmesg --follow", " >/dev/hvc0"].concat();
+        let at = script.find(&follow).expect("a dmesg follower onto hvc0");
+        let guard = ["grep -qw 'console=hvc0'", " /proc/cmdline"].concat();
+        let g = script.find(&guard).expect("guarded on the cmdline");
+        assert!(g < at, "the guard precedes the follower");
+        assert!(
+            script[g..at].contains("systemd-run"),
+            "a transient unit, so it outlives the script"
+        );
+        let wait = script.find("Waiting for network").expect("network wait");
+        assert!(at < wait, "started before the network wait and the upgrade");
     }
 
     /// 2029-b87w: kernel fault reports must reach hvc0 without journald.
