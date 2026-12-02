@@ -772,10 +772,10 @@ where
     }
 }
 
-/// What the tray assumes about this host until the DXGI probe lands
-/// (2492-tdev, Windows side): the shared conservative fallback.
+/// What this host can run (2492-tdev, Windows side): DXGI adapters and PnP
+/// ComputeAccelerator presence, or the shared fallback when the probe fails.
 pub fn tray_host_devices() -> HostDevices {
-    HostDevices::fallback()
+    crate::host_devices::host_devices()
 }
 
 #[cfg(test)]
