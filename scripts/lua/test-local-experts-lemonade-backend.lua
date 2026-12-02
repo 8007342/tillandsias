@@ -32,6 +32,12 @@
 --  15 CLOSED   relay /models lists no embed model (the tray's preload failed and
 --              withheld them): a note, and TILLANDSIAS_EMBED_ENDPOINT is unset so
 --              experts degrade as with no endpoint, never a 500
+--  16 LAUNCHED (2562-lxwr) the env a Windows launcher really hands the forge
+--              (TILLANDSIAS_LEMONADE_URL + TILLANDSIAS_LEMONADE_TRANSPORT=relay,
+--              no TILLANDSIAS_HOST_OS) selects Lemonade and the relay branch:
+--              embed endpoint set, no forge /load
+--  17 LAUNCHER both headless forge builders inject that env, gated on the
+--              relay being armed (a Linux host never arms it)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -207,6 +213,20 @@ local rc = relay({ "Chat" })
 arm("15 CLOSED withheld embed models: note, endpoint unset, rc 0",
     rc.rc == "0" and rc.ep == "" and rc.log == ""
         and rc.raw:find("note:lemonade-embed-prepare:embed-model-unavailable", 1, true) ~= nil, rc.raw)
+-- 2562-lxwr: what the launcher really sends. No TILLANDSIAS_HOST_OS anywhere.
+local RL = "http://127.0.0.1:13305/api/v1"
+local lw = run({ "TILLANDSIAS_LEMONADE_URL=" .. RL, "TILLANDSIAS_LEMONADE_TRANSPORT=relay" })
+local lp = prep({ { "Qwen3-Embedding-0.6B-GGUF" }, { "Chat" } }, { "TILLANDSIAS_LEMONADE_TRANSPORT=relay" })
+arm("16 LAUNCHED relay env without HOST_OS: Lemonade backend, embed endpoint set, no forge /load",
+    lw.BACKEND == "lemonade" and lw.EMBED == RL and lw.EMODEL == "Qwen3-Embedding-0.6B-GGUF"
+        and lp.log == "" and lp.ep ~= "" and lp.rc == "0"
+        and lp.raw:find("ok:lemonade-embed-prepare:relay:host-preloaded", 1, true) ~= nil,
+    lw.raw .. "|" .. lp.raw .. lp.log)
+local hm = rd("crates/tillandsias-headless/src/main.rs") or ""
+local _, calls = hm:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::armed%(%)%)", "")
+local ll_src = rd("crates/tillandsias-headless/src/lemonade_lane.rs") or ""
+arm("17 LAUNCHER both forge builders inject the relay env when armed",
+    calls >= 2 and ll_src:find('"TILLANDSIAS_LEMONADE_TRANSPORT"', 1, true) ~= nil, tostring(calls))
 local s_prep = lc:find("lemonade_embed_prepare >>/tmp/forge-lifecycle.log", 1, true)
 local s_idx = lc:find("ensure_forge_spec_index >>/tmp/forge-lifecycle.log", 1, true)
 arm("13 ORDER prepare runs after the backend, before the spec index",

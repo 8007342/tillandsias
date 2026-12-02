@@ -62,6 +62,25 @@ pub(crate) fn arm() -> bool {
     !ARMED.swap(true, Ordering::SeqCst)
 }
 
+/// ORDER 2562-lxwr: the env a forge needs to use the relay. Nothing else tells
+/// it: the launcher sets no TILLANDSIAS_HOST_OS, so without this the forge's
+/// Local Experts resolved to ollama at `inference:11434` on Windows and refused
+/// with "no embedding endpoint". Empty unless `armed` (only a Windows tray
+/// arms the relay), so a Linux or macOS forge's env is unchanged.
+/// Read by images/default/lib-embed-endpoint.sh.
+pub(crate) fn lemonade_relay_forge_env(armed: bool) -> Vec<(&'static str, String)> {
+    if !armed {
+        return Vec::new();
+    }
+    vec![
+        (
+            "TILLANDSIAS_LEMONADE_URL",
+            format!("http://127.0.0.1:{FORGE_LOOPBACK_PORT}/api/v1"),
+        ),
+        ("TILLANDSIAS_LEMONADE_TRANSPORT", "relay".to_string()),
+    ]
+}
+
 static ANNOUNCED: AtomicBool = AtomicBool::new(false);
 
 /// True once a tray has announced the relay (sent `LemonadeLanesRequest`).
@@ -773,5 +792,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn relay_forge_env_is_empty_unless_armed_2562() {
+        assert!(lemonade_relay_forge_env(false).is_empty());
+        let env = lemonade_relay_forge_env(true);
+        assert!(env.contains(&(
+            "TILLANDSIAS_LEMONADE_URL",
+            "http://127.0.0.1:13305/api/v1".to_string()
+        )));
+        assert!(env.contains(&("TILLANDSIAS_LEMONADE_TRANSPORT", "relay".to_string())));
     }
 }
