@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows (claim host doris-forge), 2026-12-02, from the operator's 2026-12-01 decisions R1 and R2.
+packets:
+- packet_id: local-inference-endpoints-use-readable-names-and-stay-on-the-enclave
+  order: 2556-lhrn
+  status: in_progress
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [opencode, inference, network]
+  size: S
+  implementer_tier: opus
+  title: 'Local inference defaults say localhost, never 127.0.0.1; local model servers stay on the private enclave, reached by the host only over sockets'
+  context: >-
+    Operator decisions 2026-12-01. R1: readable names in every default; Lemonade defaults become http://localhost:13305/api/v1 and the in-forge router listens on localhost:13306 (every loopback address localhost resolves to, so IPv4 clients still reach it). R2: local model servers are reachable only on the private enclave; the host reaches them only through a unix socket or vsock, never a published TCP port. On Linux, images/inference runs Lemonade (lemond) enclave-only at http://inference:13305/api/v1 and the forge profile sets TILLANDSIAS_LEMONADE_URL to it; memo-silverblue implements that side, replacing the 2490-dalc host.containers.internal idea. Spec: inference-policy-router FORGE-ROUTER-4 (req aecd4221), FORGE-ROUTER-5 (req f3df3ecd).
+  exit_criteria:
+  - 'test-forge-opencode-router-mode arms 9 READABLE and 10 DUALSTACK pass; no forge Lemonade/router default names 127.0.0.1.'
+  - 'FORGE-ROUTER-5 is recorded; the Linux enclave Lemonade lands under its own packet from memo-silverblue.'
+  next_action: 'Land the R1 change; memo-silverblue files and builds the Linux images/inference Lemonade side (R2).'
+  provenance: 'doris-windows 2026-12-02, from the operator decisions R1 and R2 of 2026-12-01.'
+  events:
+  - {type: filed, ts: '2026-12-02T05:28:17Z', host: doris-forge, summary: 'filed from operator decisions R1 and R2'}
+  - {type: claimed, ts: '2026-12-02T05:28:17Z', host: doris-forge, summary: 'claimed by doris-forge; work ref work/2556-lhrn'}
