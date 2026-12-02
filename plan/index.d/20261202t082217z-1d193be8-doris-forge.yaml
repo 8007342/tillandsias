@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: the-tray-repreloads-the-embed-model-when-lemonade-has-evicted-it
+    event:
+      type: progress
+      ts: "2026-12-02T08:22:17Z"
+      agent_id: windows-doris-claude-20261202t082203z
+      host: doris-forge
+      summary: |
+        Landed on linux-next in #1830 (merge 67e313f80), RED/GREEN in the PR. Live check owed on the next release: after Lemonade unloads all models, a forge spec-index embed of a long chunk returns 200. Not closed.
