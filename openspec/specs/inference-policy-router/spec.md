@@ -443,6 +443,12 @@ enough that the router and experts are not slowed by them.
 - **WHEN** a role's model is chosen
 - **THEN** the choice MUST cite the benchmark row showing it is the largest before the knee
 
+#### Scenario: Lemonade embedding default (order 2557-qemb)
+- **WHEN** Local Experts embeds on the Lemonade backend (Windows, macOS, or Linux with `TILLANDSIAS_LEMONADE_URL` set) and no operator model is set
+- **THEN** the embedding model MUST be `Qwen3-Embedding-0.6B-GGUF`, with `Qwen3-Embedding-4B-GGUF` as the documented quality override
+- **AND** queries MUST carry the Qwen3-Embedding instruction prefix while documents carry none, and nomic models MUST keep `search_query:` / `search_document:`
+- **AND** a spec index built with another embedding model MUST NOT be queried with this one (the index is keyed by its model)
+
 ### Requirement: FORGE-ROUTER-3 — Agent call graph (pending operator review)
 <!-- req-id: e5a27c19 -->
 

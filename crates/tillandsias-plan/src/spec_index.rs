@@ -200,6 +200,26 @@ fn is_read_only(path: &std::path::Path) -> bool {
         .unwrap_or(true)
 }
 
+/// ORDER 2557-qemb. The instruction Qwen3-Embedding queries carry; documents
+/// carry no prefix. Measured on two hosts (cheatsheets/runtime/
+/// lemonade-role-model-benchmark.md).
+pub const QWEN3_EMBED_QUERY_PREFIX: &str = "Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage
+Query: ";
+
+/// The prefix a query against an index embedded by `model` must carry.
+/// Qwen3-Embedding always takes its instruction (its documents are bare);
+/// nomic-style entries embedded with a document prefix take `search_query: `;
+/// anything else is embedded bare.
+pub fn query_prefix_for(model: &str, doc_prefix: Option<&str>) -> &'static str {
+    if model.to_ascii_lowercase().contains("qwen3-embedding") {
+        QWEN3_EMBED_QUERY_PREFIX
+    } else if doc_prefix.is_some_and(|p| !p.is_empty()) {
+        "search_query: "
+    } else {
+        ""
+    }
+}
+
 /// One published, content-addressed index entry, loaded whole.
 ///
 /// The markers are the producer's (scripts/spec-index-ensure.sh): `.commit`
@@ -328,6 +348,28 @@ impl SpecIndexEntry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn query_prefix_follows_the_index_model() {
+        // 2557-qemb: Qwen3-Embedding gets its instruction, nomic keeps search_query:.
+        assert_eq!(
+            super::query_prefix_for("Qwen3-Embedding-0.6B-GGUF", None),
+            super::QWEN3_EMBED_QUERY_PREFIX
+        );
+        assert_eq!(
+            super::query_prefix_for("qwen3-embedding:4b", Some("search_document:")),
+            super::QWEN3_EMBED_QUERY_PREFIX
+        );
+        assert!(super::QWEN3_EMBED_QUERY_PREFIX.ends_with(
+            "
+Query: "
+        ));
+        assert_eq!(
+            super::query_prefix_for("nomic-embed-text-v1-GGUF", Some("search_document:")),
+            "search_query: "
+        );
+        assert_eq!(super::query_prefix_for("nomic-embed-text", None), "");
+    }
+
     use super::*;
 
     /// Rung 4 (931-p26p) must anchor to the checkout, NOT to $HOME.

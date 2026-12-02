@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2552-lexl, spec:inference-policy-router
+-- @trace order:2552-lexl, order:2557-qemb, spec:inference-policy-router
 --
 -- test-local-experts-lemonade-backend.lua — FORGE-ROUTER-2 (req 4b8d0f6e):
 -- Local Experts keeps its tab; on Windows and macOS hosts its embedding and
@@ -14,6 +14,12 @@
 --   5 TAB      the overlay still has the local-experts primary agent
 --   6 WIRED    the lifecycle lane resolves the backend before warming, and the
 --              ollama warm step is skipped on the lemonade backend
+--   7 QWEN     (2557-qemb) the lemonade embedding default is Qwen3-Embedding-0.6B-GGUF;
+--              the benchmark sheet names 4B as the quality override and the
+--              llamacpp_args the embedding load needs (n_ubatch 512 -> HTTP 500)
+--   8 LINUXLEM a Linux forge with TILLANDSIAS_LEMONADE_URL takes Lemonade + Qwen
+--   9 KEYED    the spec-index fingerprint covers the embed model, so a nomic
+--              index is never reused for a Qwen build
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -46,13 +52,14 @@ fs.write(REL .. "/drive.sh", table.concat({
     'echo "IMODEL=${TILLANDSIAS_INFERENCE_MODEL:-}"',
 }, "\n") .. "\n")
 
+local SH = require("common.fixture").posix_shell()
 local LEM = "http://localhost:13305/api/v1" -- readable default (order 2556-lhrn, R1)
 local function run(env)
     local argv = { "env", "-u", "TILLANDSIAS_EMBED_ENDPOINT", "-u", "TILLANDSIAS_SPEC_EXPERT_ENDPOINT",
         "-u", "TILLANDSIAS_EMBED_MODEL", "-u", "TILLANDSIAS_INFERENCE_MODEL", "-u", "TILLANDSIAS_LEMONADE_URL",
         "-u", "TILLANDSIAS_EMBED_ENDPOINT_VERDICT" }
     for _, e in ipairs(env) do argv[#argv + 1] = e end
-    argv[#argv + 1] = "bash"; argv[#argv + 1] = ABS .. "/drive.sh"; argv[#argv + 1] = LIB
+    argv[#argv + 1] = SH; argv[#argv + 1] = ABS .. "/drive.sh"; argv[#argv + 1] = LIB
     local r = proc.run({ argv = argv, timeout_ms = 30000 })
     local o = r.stdout or ""
     local t = { raw = o .. (r.stderr or "") }
@@ -61,7 +68,7 @@ local function run(env)
 end
 local function lemonade(t)
     return t.BACKEND == "lemonade" and t.EMBED == LEM and t.SYNTH == LEM
-        and t.EMODEL == "nomic-embed-text-v1-GGUF" and t.IMODEL == "Qwen3-4B-Instruct-2507-GGUF"
+        and t.EMODEL == "Qwen3-Embedding-0.6B-GGUF" and t.IMODEL == "Qwen3-4B-Instruct-2507-GGUF"
 end
 
 local w = run({ "TILLANDSIAS_HOST_OS=Windows" })
@@ -90,6 +97,24 @@ local s_warm = lc:find("warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log", 1
 local skip = lc:find('TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade', 1, true)
 arm("6 WIRED backend resolved before the warm; warm skips ollama on lemonade",
     s_be and s_warm and s_be < s_warm and skip ~= nil, tostring(s_be) .. "/" .. tostring(s_warm) .. "/" .. tostring(skip))
+
+local sheet = rd("cheatsheets/runtime/lemonade-role-model-benchmark.md") or ""
+arm("7 QWEN sheet names the 0.6B default, the 4B override and the embedding load args",
+    sheet:find("| Embeddings | Qwen3-Embedding-0.6B-GGUF", 1, true) ~= nil
+        and sheet:find("Qwen3-Embedding-4B-GGUF", 1, true) ~= nil
+        and sheet:find("--parallel 1 -b 2048 -ub 2048", 1, true) ~= nil, "sheet rows")
+
+local IL = "http://inference:13305/api/v1"
+local ll = run({ "TILLANDSIAS_HOST_OS=Fedora Silverblue 45", "TILLANDSIAS_LEMONADE_URL=" .. IL,
+    "TILLANDSIAS_EMBED_MODEL=nomic-embed-text" })
+arm("8 LINUXLEM Linux with a Lemonade URL embeds with Qwen3-Embedding-0.6B on lemond",
+    ll.BACKEND == "lemonade" and ll.EMBED == IL and ll.EMODEL == "Qwen3-Embedding-0.6B-GGUF", ll.raw)
+local ens = rd("scripts/spec-index-ensure.sh") or ""
+local fs0 = ens:find('fingerprint="$(', 1, true)
+local fe = fs0 and ens:find('INDEX_DIR=', fs0, true)
+local fp = (fs0 and fe) and ens:sub(fs0, fe) or ""
+arm("9 KEYED spec-index fingerprint includes the embed model",
+    fp:find('"$EMBED_MODEL"', 1, true) ~= nil, fp)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

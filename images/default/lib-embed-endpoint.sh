@@ -128,19 +128,40 @@ resolve_embed_endpoint() {
 #       same relay URL the local-model lanes use (TILLANDSIAS_LEMONADE_URL,
 #       default http://localhost:13305/api/v1); the ollama warm step is skipped.
 #   anything else (Linux)                       -> ollama, exactly as before:
-#       nothing is exported or rewritten.
+#       nothing is exported or rewritten — unless TILLANDSIAS_LEMONADE_URL
+#       is set (the Linux inference image's lemond, 2555-xx2m), which takes
+#       the Lemonade path above.
 # An operator's explicit endpoint or model always wins. The model names are
 # the benchmark-selected defaults recorded in
 # cheatsheets/runtime/lemonade-role-model-benchmark.md (order 2553-lxbn).
+# ORDER 2557-qemb: the lemonade embedding default is Qwen3-Embedding-0.6B-GGUF
+# (R@5 .90 vs nomic .85 on two hosts, ~13-18 docs/s); Qwen3-Embedding-4B-GGUF
+# is the quality override (TILLANDSIAS_EMBED_MODEL). Vectors are 1024-d, not
+# 768: spec-index-ensure.sh reuses a generation only when its .model marker
+# matches, and queries use the index's own .model, so a nomic index is never
+# queried with a Qwen embedder. Queries get the Qwen instruction prefix
+# (spec_index::query_prefix_for); documents get none. A Lemonade load of the
+# embedding model needs llamacpp_args "--parallel 1 -b 2048 -ub 2048" (see the
+# sheet): nothing here loads it explicitly.
 # Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Never probes,
 # never downloads a model, always returns 0.
-LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="nomic-embed-text-v1-GGUF"
+LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="Qwen3-Embedding-0.6B-GGUF"
 LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT="Qwen3-4B-Instruct-2507-GGUF"
 local_experts_backend_env() {
     local _leb_url
     case "${TILLANDSIAS_HOST_OS:-}" in
         [Ww]indows* | [Mm]ac[Oo][Ss]* | [Dd]arwin*) ;;
         *)
+            # 2557-qemb: a Linux forge whose launcher announced a Lemonade URL
+            # (the inference image's lemond, order 2555-xx2m) takes the
+            # Lemonade path; without one it stays on ollama, unchanged.
+            [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ] && { _leb_linux_lemonade=1; } || _leb_linux_lemonade=0
+            ;;
+    esac
+    case "${TILLANDSIAS_HOST_OS:-}:${_leb_linux_lemonade:-0}" in
+        [Ww]indows* | [Mm]ac[Oo][Ss]* | [Dd]arwin* | *:1) unset _leb_linux_lemonade ;;
+        *)
+            unset _leb_linux_lemonade
             export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=ollama
             printf 'ok:local-experts-backend:ollama\n'
             return 0

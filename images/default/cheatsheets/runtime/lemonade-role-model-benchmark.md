@@ -19,7 +19,7 @@ committed_for_project: true
 
 # Lemonade Role Model Benchmark (doris-windows, 2026-12-01)
 
-@trace order:2553-lxbn, spec:inference-policy-router (FORGE-ROUTER-2, req 4b8d0f6e)
+@trace order:2553-lxbn, order:2557-qemb, spec:inference-policy-router (FORGE-ROUTER-2, req 4b8d0f6e)
 
 **Version baseline**: Lemonade Server on the doris-windows host (AMD Ryzen AI, NPU + iGPU), models already downloaded; nothing was pulled for the run.
 **Use when**: choosing or changing the default model for a router role (classifier, FAST, CODE, THINK, vision) or for embeddings; `images/default/opencode-router.mjs` and `images/default/lib-embed-endpoint.sh` cite this sheet.
@@ -63,6 +63,30 @@ for these figures. Re-run before trusting them on another host.
 |---|---|---|---|
 | nomic-embed-text-v1-GGUF | 1.7 | 36.3 | 768 |
 
+### Embedding retrieval quality (order 2557-qemb)
+
+Retrieval over the project's own corpus, not throughput alone. Two hosts agree.
+
+Provenance: local measurement, doris-windows (Radeon 890M, Lemonade, Vulkan), 2026-12-01 — 749 requirement chunks, 300 heading queries.
+Provenance: local measurement, memo (Radeon 780M gfx1103, Lemonade, Vulkan), 2026-12-01 — 9,300 chunks including 4,000 distractors, 745 queries plus 3 spec-rung1 ground-truth cases.
+
+| Host | Model | R@5 | R@10 | MRR | docs/s | Notes |
+|---|---|---|---|---|---|---|
+| doris | Qwen3-Embedding-0.6B-GGUF | .903 | .930 | .806 | 12.9 | 52 ms/query |
+| doris | Qwen3-Embedding-4B-GGUF | .953 | — | .841 | 2.2 | |
+| doris | nomic-embed-text-v1-GGUF | .850 | — | .731 | — | previous default |
+| memo | Qwen3-Embedding-0.6B-GGUF | .892 | .928 | .766 | 18.4 | 3/3 ground truth |
+| memo | Qwen3-Embedding-4B-GGUF | — | +.004–.012 | — | — | 5x slower than 0.6B |
+| memo | nomic-embed-text-v1-GGUF | .849 | — | — | — | 2/3 ground truth on GPU |
+
+- Default: **Qwen3-Embedding-0.6B-GGUF** (the knee: 4B buys +.05 R@5 on the small corpus and almost nothing on the large one, at 5-6x the cost). Quality override: `TILLANDSIAS_EMBED_MODEL=Qwen3-Embedding-4B-GGUF`.
+- Vectors are 1024-d (nomic: 768). An index is keyed by its `.model` marker: a nomic index is rebuilt, never queried with a Qwen embedder.
+- Queries carry `Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage
+Query: `; documents carry no prefix. nomic keeps `search_query:` / `search_document:`.
+- Load the embedding model with llamacpp_args `--parallel 1 -b 2048 -ub 2048`. The default n_ubatch 512 returns HTTP 500 on long chunks. Example body for `POST /api/v1/load`: `{"model_name":"Qwen3-Embedding-0.6B-GGUF","llamacpp_args":"--parallel 1 -b 2048 -ub 2048"}`.
+- A reranker (bge-reranker-v2-m3) did not help (R@1 .730 -> .713 on memo). Do not add one.
+- Linux: the inference image's lemond (order 2555-xx2m) serves the same default whenever `TILLANDSIAS_LEMONADE_URL` is set; without it Linux keeps ollama `nomic-embed-text`. The memo numbers above are summarised from `cheatsheets/runtime/lemonade-linux-igpu-benchmark.md` (memo's sheet, the full Linux/gfx1103 record); read that sheet for detail rather than this summary.
+
 ## Role picks (largest before the speed knee)
 
 | Role | Default | Why (knee) | Override |
@@ -72,7 +96,7 @@ for these figures. Re-run before trusting them on another host.
 | CODE, THINK | gpt-oss-20b-mxfp4-GGUF | 20B at 22.6 tok/s, 0.2 s TTFT; Qwen3-14B drops to 7.7 tok/s; the 35B FLM MoE is bigger but 5.6 s TTFT | `OPENCODE_ROUTER_MODEL_CODE`, `OPENCODE_ROUTER_MODEL_THINK` |
 | Vision | gemma4-it-e4b-FLM | NPU, 12.2 tok/s, 0.6 s TTFT; qwen3.5-9b-FLM is larger but 8.4 tok/s. **Ranked on text speed only — no image prompt was run.** | `OPENCODE_ROUTER_MODEL_VISION` |
 | Local Experts chat | Qwen3-4B-Instruct-2507-GGUF | same knee as the classifier | `TILLANDSIAS_INFERENCE_MODEL` |
-| Embeddings | nomic-embed-text-v1-GGUF | the only embedding model downloaded; 36 docs/s | `TILLANDSIAS_EMBED_MODEL` |
+| Embeddings | Qwen3-Embedding-0.6B-GGUF | R@5 .90 vs nomic .85 on two hosts at 13-18 docs/s; 4B is +.05 R@5 at 5-6x slower | `TILLANDSIAS_EMBED_MODEL` (quality: Qwen3-Embedding-4B-GGUF) |
 
 A default is used only when Lemonade lists it as downloaded; otherwise the
 router's capability scoring picks, as before.
