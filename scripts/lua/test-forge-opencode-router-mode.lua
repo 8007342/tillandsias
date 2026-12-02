@@ -98,7 +98,7 @@ fs.write(REL .. "/drive.sh", table.concat({
     'lemonade_opencode_config "$@"',
 }, "\n") .. "\n")
 local r5 = proc.run({ argv = { "env", "TILLANDSIAS_LEMONADE_URL=http://127.0.0.1:1/api/v1", "TILLANDSIAS_PLAN_BIN=" .. PLAN,
-    "bash", ABS .. "/drive.sh", ROOT .. "/images/default/lib-local-models.sh", ABS .. "/cfg.json" }, timeout_ms = 60000 })
+    require("common.fixture").posix_shell(), ABS .. "/drive.sh", ROOT .. "/images/default/lib-local-models.sh", ABS .. "/cfg.json" }, timeout_ms = 60000 })
 local c5 = rd(REL .. "/cfg.json") or ""
 arm("5 UNAVAIL router mode survives an unreachable Lemonade",
     r5.code == 0 and c5:find('"Router LemonadeLocal"', 1, true) ~= nil, "code=" .. tostring(r5.code))
@@ -180,7 +180,7 @@ else
     }, "\n") .. "\n")
     local base = 20000 + (time.now_ms() % 15000)
     local function roles(n, models, envs)
-        local argv = { "bash", ABS .. "/roles.sh", ROOT .. "/" .. ROUTER, ABS .. "/fake-lemonade.mjs",
+        local argv = { require("common.fixture").posix_shell(), ABS .. "/roles.sh", ROOT .. "/" .. ROUTER, ABS .. "/fake-lemonade.mjs",
             tostring(base + 2 * n + 1), tostring(base + 2 * n + 2), models }
         for _, e in ipairs(envs or {}) do argv[#argv + 1] = e end
         local r = proc.run({ argv = argv, timeout_ms = 60000 })
