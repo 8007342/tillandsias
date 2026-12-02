@@ -227,8 +227,11 @@ lemonade_embed_prepare() {
     local _lep_base="${TILLANDSIAS_EMBED_ENDPOINT%/}" _lep_model="${TILLANDSIAS_EMBED_MODEL:-}" _lep_list _lep_pick _lep_rc
     [ -n "$_lep_base" ] && [ -n "$_lep_model" ] || { printf 'skip:lemonade-embed-prepare:no-endpoint-or-model\n'; return 0; }
     command -v curl >/dev/null 2>&1 || { printf 'skip:lemonade-embed-prepare:no-curl\n'; return 0; }
-    case "${TILLANDSIAS_HOST_OS:-}" in
-        [Ww]indows*)
+    # 2562-lxwr: the headless launcher never sets TILLANDSIAS_HOST_OS; a forge
+    # behind the Windows relay learns it from TILLANDSIAS_LEMONADE_TRANSPORT,
+    # which the launcher sets only while the relay is armed (never on Linux).
+    case "${TILLANDSIAS_HOST_OS:-}:${TILLANDSIAS_LEMONADE_TRANSPORT:-}" in
+        [Ww]indows* | *:relay)
             if ! command -v node >/dev/null 2>&1; then
                 printf 'note:lemonade-embed-prepare:relay:no-node:unchecked:%s\n' "$_lep_model"
                 return 0
