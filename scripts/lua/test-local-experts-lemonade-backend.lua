@@ -46,7 +46,7 @@ fs.write(REL .. "/drive.sh", table.concat({
     'echo "IMODEL=${TILLANDSIAS_INFERENCE_MODEL:-}"',
 }, "\n") .. "\n")
 
-local LEM = "http://127.0.0.1:13305/api/v1"
+local LEM = "http://localhost:13305/api/v1" -- readable default (order 2556-lhrn, R1)
 local function run(env)
     local argv = { "env", "-u", "TILLANDSIAS_EMBED_ENDPOINT", "-u", "TILLANDSIAS_SPEC_EXPERT_ENDPOINT",
         "-u", "TILLANDSIAS_EMBED_MODEL", "-u", "TILLANDSIAS_INFERENCE_MODEL", "-u", "TILLANDSIAS_LEMONADE_URL",
