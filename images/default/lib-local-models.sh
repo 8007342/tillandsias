@@ -205,6 +205,35 @@ opencode_router_start() {
     return 0
 }
 
+# Router Cloud + LemonadeLocal (order 2551-rclc, FORGE-ROUTER-1/3): add the
+# cloud subagents to OpenCode's config. Big Pickle is in the overlay; with an
+# OpenCode OpenAI login the latest Luna, Terra, Sol and Astra (and -fast) are
+# added. Login PRESENCE comes from `opencode auth list` (provider names only);
+# no credential is read here. The allowed list goes to the router's
+# OPENCODE_ROUTER_CLOUD_FILE. Fail soft: one note: line, return 0.
+opencode_cloud_agents_config() {
+    local oc="$1" cfg="$2" lua="" c plan dir first
+    local list="${OPENCODE_ROUTER_CLOUD_FILE:-${TMPDIR:-/tmp}/opencode-router-cloud.txt}"
+    [ -f "$cfg" ] || { echo "note:cloud-agents:no-config:$cfg"; return 0; }
+    for c in "${BASH_SOURCE[0]%/*}/lua/opencode-cloud-agents.lua" /usr/local/lib/tillandsias/lua/opencode-cloud-agents.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
+    if [ -z "$lua" ] || ! command -v "$plan" >/dev/null 2>&1; then echo "note:cloud-agents:helper-missing"; return 0; fi
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/cloud-agents.XXXXXX")" || return 0
+    timeout 20 "$oc" auth list </dev/null >"$dir/auth" 2>/dev/null || true
+    timeout 20 "$oc" models openai </dev/null >"$dir/models" 2>/dev/null || true
+    OPENCODE_CONFIG_FILE="$cfg" OPENCODE_AUTH_LIST_FILE="$dir/auth" OPENCODE_MODELS_FILE="$dir/models" \
+        OPENCODE_CLOUD_LIST_OUT="$list" "$plan" script run --helper "$lua" > "$cfg.tmp" 2>/dev/null || true
+    rm -rf "$dir"
+    IFS= read -r first < "$cfg.tmp" || first=""
+    case "$first" in
+        "{"*) mv -f "$cfg.tmp" "$cfg"; echo "note:cloud-agents:added ($(tr '\n' ' ' < "$list" 2>/dev/null))" ;;
+        *) rm -f "$cfg.tmp"; echo "note:cloud-agents:not-added (${first:-helper gave no output})" ;;
+    esac
+    return 0
+}
+
 # Pi has no model discovery, so its models.json is generated from the answer.
 # The selection and the JSON are lua/local-models-pi.lua on `tillandsias-plan
 # script run --helper` (openspec forge-lua-helpers): new forge code carries no

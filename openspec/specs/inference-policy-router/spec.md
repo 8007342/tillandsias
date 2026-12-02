@@ -415,6 +415,18 @@ operator approved these names on 2026-12-01. Cloud credentials MUST NOT be
 held by the router; for cloud picks it MUST hand the choice back to OpenCode's
 own provider path. This supersedes the order 2508-ocln direction.
 
+`Router Cloud + LemonadeLocal` (order 2551-rclc; the operator approved the design
+on 2026-12-01) is a primary agent on `opencode/big-pickle`. For each turn it asks
+the router for a pick with `GET` or `POST /v1/route`. The router answers JSON
+(`target`, `agent`, `model`, `class`, `reason`, `cloud`) and proxies nothing.
+The primary agent then hands the turn to that model's subagent with OpenCode's
+`task` tool: `lemon-router` for local Lemonade, or `cloud-big-pickle` /
+`cloud-<openai model id>` for cloud. Big Pickle is always offered. The latest
+Luna, Terra, Sol, and Astra, and their `-fast` variants, are offered only when
+an OpenCode OpenAI login exists. "Latest" comes from `opencode models openai`
+of the OpenCode installed in the forge. The login is detected by its presence
+in `opencode auth list`, and no credential is read.
+
 @trace spec:inference-policy-router
 
 #### Scenario: Lemonade unreachable
@@ -443,14 +455,21 @@ enough that the router and experts are not slowed by them.
 - **WHEN** a role's model is chosen
 - **THEN** the choice MUST cite the benchmark row showing it is the largest before the knee
 
-### Requirement: FORGE-ROUTER-3 — Agent call graph (pending operator review)
+### Requirement: FORGE-ROUTER-3 — Agent call graph
 <!-- req-id: e5a27c19 -->
 
-Status: recorded for operator review before implementation ("We might need to
-discuss this", 2026-12-01). Cloud agents MAY call local agents. Local agents
+Status: the operator approved this on 2026-12-01 (order 2554-acgr). Cloud agents MAY call local agents. Local agents
 MAY call sibling local agents and answer their parent. Local agents MUST NOT
 call cloud agents. The goal is frontier cloud models orchestrating local
 models that do file reading and busy work.
+
+OpenCode per-agent `permission.task` rules MUST enforce this. The router
+primary may task only `cloud-*` and `lemon-*` agents. Every `cloud-*` subagent
+may task only `lemon-*` agents, and every `lemon-*` subagent may task only
+`lemon-*` agents. `subagent_depth: 3` MUST cap nesting. OpenCode 1.19.6 counts
+depth from the root session, so a local agent serving a cloud subagent may call
+one sibling local agent (primary, cloud, local, sibling), and that sibling
+cannot spawn anything further.
 
 @trace spec:inference-policy-router
 
