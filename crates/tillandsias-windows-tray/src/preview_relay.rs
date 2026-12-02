@@ -26,9 +26,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-pub(crate) use tillandsias_control_wire::transport::{
-    PREVIEW_RELAY_VSOCK_PORT, VM_HOST_PREVIEW_TLS_PORT,
-};
+#[cfg(target_os = "windows")]
+pub(crate) use tillandsias_control_wire::transport::PREVIEW_RELAY_VSOCK_PORT;
+pub(crate) use tillandsias_control_wire::transport::VM_HOST_PREVIEW_TLS_PORT;
 
 /// The host-only flag that turns the listener on.
 pub(crate) const FLAG: &str = "TILLANDSIAS_WINDOWS_PREVIEW_RELAY";
