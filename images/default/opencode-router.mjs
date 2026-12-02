@@ -1,7 +1,7 @@
 // opencode-router.mjs — the forge's local OpenAI-compatible router for the
 // OpenCode mode "Router LemonadeLocal" (provider lemonade-router, model auto).
 //
-// @trace order:2550-lrtr, order:2551-rclc, spec:inference-policy-router (FORGE-ROUTER-1, req 7c3e91a2)
+// @trace order:2550-lrtr, order:2551-rclc, order:2556-lhrn, spec:inference-policy-router (FORGE-ROUTER-1, req 7c3e91a2)
 //
 // Ported from the host router (~/.config/lemonade/opencode-router.mjs): read
 // Lemonade /models, ask a fast non-reasoning model to classify the turn
@@ -16,8 +16,10 @@
 //
 // Forge differences:
 //   - upstream is TILLANDSIAS_LEMONADE_URL (default the per-forge relay,
-//     http://127.0.0.1:13305/api/v1), the same URL lib-local-models.sh uses;
-//   - it binds 127.0.0.1 only (OPENCODE_ROUTER_PORT, default 13306);
+//     http://localhost:13305/api/v1), the same URL lib-local-models.sh uses;
+//   - it binds loopback only: every address "localhost" resolves to (IPv4 and
+//     IPv6), so curl -4 and -6 to localhost:13306 both reach it
+//     (OPENCODE_ROUTER_PORT, default 13306; readable names, order 2556-lhrn R1);
 //   - it FAILS SOFT: when Lemonade cannot be reached or lists no usable model,
 //     the answer is a normal assistant message (plain or streamed) saying why,
 //     so the mode never vanishes and never fails silently.
@@ -31,10 +33,11 @@
 // opencode_cloud_agents_config); the router holds no cloud credential, and
 // OpenCode calls the cloud provider itself.
 import http from "node:http";
+import { lookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { readFileSync } from "node:fs";
 
-const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://127.0.0.1:13305/api/v1").replace(/\/+$/, "");
+const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
 const jsonHeaders = { "content-type": "application/json" };
 const ROLE_DEFAULTS = {
@@ -237,7 +240,7 @@ async function routeOnly(res, payload, controller) {
   if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
   return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
 }
-http.createServer(async (req, res) => {
+async function handle(req, res) {
   if (req.headers.origin || req.headers["sec-fetch-site"]) return fail(res, 403, "Browser requests are not allowed.");
   if (req.method === "GET" && req.url === "/health") {
     res.writeHead(200, jsonHeaders); return res.end(JSON.stringify({ status: "ok", upstream }));
@@ -265,5 +268,16 @@ http.createServer(async (req, res) => {
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
   }
-}).listen(port, "127.0.0.1", () => console.error(`Lemonade router listening on 127.0.0.1:${port} -> ${upstream}`))
-  .on("error", e => { console.error(`Lemonade router: ${e.message}`); process.exitCode = 1; });
+}
+// Listen on every loopback address "localhost" names. Node's listen("localhost")
+// binds only the first answer (often ::1), which an IPv4-only client misses.
+const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
+const hosts = [...new Set((await lookup("localhost", { all: true }).catch(() => []))
+  .map(a => a.address).filter(a => LOOPBACK.test(a)))];
+let bound = 0;
+await Promise.all((hosts.length ? hosts : ["localhost"]).map(host => new Promise(resolve => {
+  http.createServer(handle).listen(port, host, () => {
+    bound++; console.error(`Lemonade router listening on localhost:${port} (${host}) -> ${upstream}`); resolve();
+  }).on("error", e => { console.error(`Lemonade router: ${host}: ${e.message}`); resolve(); });
+})));
+if (!bound) process.exit(1);

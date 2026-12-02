@@ -162,9 +162,9 @@ else
         'router="$1"; port="$2"; cloud="$3"',
         'OPENCODE_ROUTER_CLOUD_FILE="$cloud" OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL=http://127.0.0.1:1/api/v1 node "$router" 2>/dev/null &',
         'pid=$!',
-        'for i in $(seq 1 50); do curl -fsS -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && break; sleep 0.1; done',
-        'echo "GET:$(curl -sS -m 10 -w " HTTP%{http_code}" "http://127.0.0.1:$port/v1/route")"',
-        'echo "POST:$(curl -sS -m 10 -w " HTTP%{http_code}" -H "content-type: application/json" -d \'{"messages":[{"role":"user","content":"hi"}]}\' "http://127.0.0.1:$port/v1/route")"',
+        'for i in $(seq 1 50); do curl -fsS -m 1 "http://localhost:$port/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+        'echo "GET:$(curl -sS -m 10 -w " HTTP%{http_code}" "http://localhost:$port/v1/route")"',
+        'echo "POST:$(curl -sS -m 10 -w " HTTP%{http_code}" -H "content-type: application/json" -d \'{"messages":[{"role":"user","content":"hi"}]}\' "http://localhost:$port/v1/route")"',
         'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 0',
     }, "\n") .. "\n")
     local r8 = proc.run({ argv = { require("common.fixture").posix_shell(), ABS .. "/route.sh", ROOT .. "/" .. ROUTER, port, ABS .. "/cloud.txt" }, timeout_ms = 60000 })

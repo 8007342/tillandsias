@@ -134,7 +134,7 @@ forge_step_done local-agents
 
 # @trace order:2550-lrtr, spec:inference-policy-router
 # The "Router LemonadeLocal" mode is in the overlay unconditionally; its
-# router starts here on 127.0.0.1:13306 and answers "Lemonade is unreachable"
+# router starts here on localhost:13306 and answers "Lemonade is unreachable"
 # itself when it is, so the mode never vanishes. Never fails the launch.
 opencode_router_start
 

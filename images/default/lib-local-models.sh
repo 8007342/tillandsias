@@ -4,7 +4,7 @@
 # @trace order:2454-lhar, order:2455-lomp, order:2473-ocla, order:2480-pilr, spec:default-image
 #
 # Both lanes talk ONLY to the Lemonade Server the host runs. The endpoint is
-# TILLANDSIAS_LEMONADE_URL (default http://127.0.0.1:13305/api/v1): inside each forge
+# TILLANDSIAS_LEMONADE_URL (default http://localhost:13305/api/v1): inside each forge
 # the per-forge relay forwarder (order 2456-lrly) listens there; not this
 # file. Nothing here names a cloud model API host.
 #
@@ -24,7 +24,7 @@
 # lane says why in ONE note: line. It never exits non-zero for that.
 # No jq: the Pi generator is lua/local-models-pi.lua on tillandsias-plan.
 
-LEMONADE_DEFAULT_URL="http://127.0.0.1:13305/api/v1"
+LEMONADE_DEFAULT_URL="http://localhost:13305/api/v1"
 LOCAL_FALLBACK_DEFAULT_URL="http://inference:11434/v1"
 
 # Every built-in cloud provider omp v19.2.1 documents (docs/models.md and
@@ -179,7 +179,7 @@ lemonade_opencode_config() {
 }
 
 # In-forge OpenCode router (order 2550-lrtr, FORGE-ROUTER-1): start
-# opencode-router.mjs under node on 127.0.0.1:${OPENCODE_ROUTER_PORT:-13306},
+# opencode-router.mjs under node on localhost:${OPENCODE_ROUTER_PORT:-13306},
 # upstream $(lemonade_base_url). Backs the always-present "Router
 # LemonadeLocal" mode; the router itself says why when Lemonade is down.
 # Fail soft: no node, no script, or a port already served each print one
@@ -192,16 +192,16 @@ opencode_router_start() {
     [ -n "$script" ] || { echo "note:opencode-router:script-missing"; return 0; }
     node="$(command -v node 2>/dev/null)" || { echo "note:opencode-router:node-missing (the Router LemonadeLocal mode will not answer)"; return 0; }
     base="$(lemonade_base_url 2>/dev/null)" || { echo "note:opencode-router:lemonade-url-refused"; return 0; }
-    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
-        echo "note:opencode-router:already-listening (127.0.0.1:$port)"
+    if (exec 3<>"/dev/tcp/localhost/${port}") 2>/dev/null; then
+        echo "note:opencode-router:already-listening (localhost:$port)"
         return 0
     fi
     # OpenCode must reach the router directly, never through the egress proxy.
-    case ",${NO_PROXY:-}," in *",127.0.0.1,"*) ;; *) export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1" ;; esac
-    case ",${no_proxy:-}," in *",127.0.0.1,"*) ;; *) export no_proxy="${no_proxy:+$no_proxy,}127.0.0.1" ;; esac
+    case ",${NO_PROXY:-}," in *",localhost,"*) ;; *) export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost" ;; esac
+    case ",${no_proxy:-}," in *",localhost,"*) ;; *) export no_proxy="${no_proxy:+$no_proxy,}localhost" ;; esac
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
-    echo "note:opencode-router:started (127.0.0.1:$port -> $base, pid $!)"
+    echo "note:opencode-router:started (localhost:$port -> $base, pid $!)"
     return 0
 }
 
