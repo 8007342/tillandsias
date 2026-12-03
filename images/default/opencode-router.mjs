@@ -1,7 +1,7 @@
 // opencode-router.mjs — the forge's local OpenAI-compatible router for the
 // OpenCode mode "Router LemonadeLocal" (provider lemonade-router, model auto).
 //
-// @trace order:2550-lrtr, spec:inference-policy-router (FORGE-ROUTER-1, req 7c3e91a2)
+// @trace order:2550-lrtr, order:2551-rclc, order:2556-lhrn, spec:inference-policy-router (FORGE-ROUTER-1, req 7c3e91a2)
 //
 // Ported from the host router (~/.config/lemonade/opencode-router.mjs): read
 // Lemonade /models, ask a fast non-reasoning model to classify the turn
@@ -16,16 +16,28 @@
 //
 // Forge differences:
 //   - upstream is TILLANDSIAS_LEMONADE_URL (default the per-forge relay,
-//     http://127.0.0.1:13305/api/v1), the same URL lib-local-models.sh uses;
-//   - it binds 127.0.0.1 only (OPENCODE_ROUTER_PORT, default 13306);
+//     http://localhost:13305/api/v1), the same URL lib-local-models.sh uses;
+//   - it binds loopback only: every address "localhost" resolves to (IPv4 and
+//     IPv6), so curl -4 and -6 to localhost:13306 both reach it
+//     (OPENCODE_ROUTER_PORT, default 13306; readable names, order 2556-lhrn R1);
 //   - it FAILS SOFT: when Lemonade cannot be reached or lists no usable model,
 //     the answer is a normal assistant message (plain or streamed) saying why,
 //     so the mode never vanishes and never fails silently.
 // It never downloads, installs or loads-by-pull a model.
+//
+// /v1/route (order 2551-rclc, "Router Cloud + LemonadeLocal"): GET or POST
+// answers the pick as JSON, without proxying: { target: local|cloud, agent,
+// model, class, reason, cloud, local }. The primary agent delegates the turn
+// to that subagent with OpenCode's task tool. Cloud candidates are model ids
+// read per request from OPENCODE_ROUTER_CLOUD_FILE (written by
+// opencode_cloud_agents_config); the router holds no cloud credential, and
+// OpenCode calls the cloud provider itself.
 import http from "node:http";
+import { lookup } from "node:dns/promises";
 import { Readable } from "node:stream";
+import { readFileSync } from "node:fs";
 
-const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://127.0.0.1:13305/api/v1").replace(/\/+$/, "");
+const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
 const jsonHeaders = { "content-type": "application/json" };
 const ROLE_DEFAULTS = {
@@ -191,7 +203,44 @@ async function route(req, res, payload, controller) {
     source.pipe(res);
   });
 }
-http.createServer(async (req, res) => {
+function cloudModels() {
+  const file = process.env.OPENCODE_ROUTER_CLOUD_FILE || `${process.env.TMPDIR || "/tmp"}/opencode-router-cloud.txt`;
+  let ids = [];
+  try { ids = readFileSync(file, "utf8").split(/\s+/).filter(id => /^[a-z0-9-]+\/[A-Za-z0-9._-]+$/.test(id)); } catch {}
+  return [...new Set(["opencode/big-pickle", ...ids])];
+}
+const cloudAgent = id => id === "opencode/big-pickle" ? "cloud-big-pickle" : `cloud-${id.split("/")[1]}`;
+// The cloud pick for a COMPLEX turn or when no local model can serve: the
+// newest non-fast Sol, then any non-fast OpenAI model, then Big Pickle.
+function cloudPick(cloud) {
+  const openai = cloud.filter(id => id.startsWith("openai/") && !id.endsWith("-fast"));
+  return openai.find(id => /-sol$/.test(id)) ?? openai[0] ?? "opencode/big-pickle";
+}
+async function routeOnly(res, payload, controller) {
+  const cloud = cloudModels();
+  const messages = Array.isArray(payload?.messages) ? payload.messages : [];
+  const answer = (o) => { res.writeHead(200, { ...jsonHeaders, "cache-control": "no-store" }); res.end(JSON.stringify({ ...o, cloud })); };
+  const toCloud = (cls, reason, local = []) => {
+    const model = cloudPick(cloud);
+    return answer({ target: "cloud", agent: cloudAgent(model), model, class: cls, reason, local });
+  };
+  let models;
+  try {
+    models = await inventory(controller.signal);
+  } catch (e) {
+    if (e instanceof Unreachable) return toCloud("COMPLEX", `Lemonade is unreachable at ${upstream} (${e.message})`);
+    throw e;
+  }
+  const local = models.map(m => m.id);
+  if (!models.length) return toCloud("COMPLEX", "Lemonade lists no downloaded local chat model", local);
+  const text = [...messages].reverse().find(m => m.role === "user");
+  const task = messages.length ? await classify(models, contentText(text?.content), controller.signal) : "COMPLEX";
+  const chars = JSON.stringify(messages).length + JSON.stringify(payload?.tools ?? []).length;
+  const selected = pick(models, task, hasImages(messages), Array.isArray(payload?.tools) && payload.tools.length > 0, chars);
+  if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
+  return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
+}
+async function handle(req, res) {
   if (req.headers.origin || req.headers["sec-fetch-site"]) return fail(res, 403, "Browser requests are not allowed.");
   if (req.method === "GET" && req.url === "/health") {
     res.writeHead(200, jsonHeaders); return res.end(JSON.stringify({ status: "ok", upstream }));
@@ -200,9 +249,14 @@ http.createServer(async (req, res) => {
     res.writeHead(200, jsonHeaders);
     return res.end(JSON.stringify({ object: "list", data: [{ id: "auto", object: "model", owned_by: "lemonade-router" }] }));
   }
-  if (req.method !== "POST" || req.url !== "/v1/chat/completions") return fail(res, 404, "Not found.");
+  const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
+  if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");
   const controller = new AbortController();
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+  if (isRoute && req.method === "GET") {
+    try { return await serial(() => routeOnly(res, {}, controller)); }
+    catch (e) { if (!controller.signal.aborted) return fail(res, 502, `Local router error: ${e.message}`); return; }
+  }
   try {
     let raw = "";
     for await (const part of req) {
@@ -210,9 +264,20 @@ http.createServer(async (req, res) => {
       if (raw.length > 16 * 1024 * 1024) return fail(res, 413, "Request is too large.");
     }
     const payload = JSON.parse(raw);
-    await serial(() => route(req, res, payload, controller));
+    await serial(() => isRoute ? routeOnly(res, payload, controller) : route(req, res, payload, controller));
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
   }
-}).listen(port, "127.0.0.1", () => console.error(`Lemonade router listening on 127.0.0.1:${port} -> ${upstream}`))
-  .on("error", e => { console.error(`Lemonade router: ${e.message}`); process.exitCode = 1; });
+}
+// Listen on every loopback address "localhost" names. Node's listen("localhost")
+// binds only the first answer (often ::1), which an IPv4-only client misses.
+const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
+const hosts = [...new Set((await lookup("localhost", { all: true }).catch(() => []))
+  .map(a => a.address).filter(a => LOOPBACK.test(a)))];
+let bound = 0;
+await Promise.all((hosts.length ? hosts : ["localhost"]).map(host => new Promise(resolve => {
+  http.createServer(handle).listen(port, host, () => {
+    bound++; console.error(`Lemonade router listening on localhost:${port} (${host}) -> ${upstream}`); resolve();
+  }).on("error", e => { console.error(`Lemonade router: ${host}: ${e.message}`); resolve(); });
+})));
+if (!bound) process.exit(1);

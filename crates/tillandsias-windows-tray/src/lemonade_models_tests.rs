@@ -660,3 +660,157 @@ fn the_tray_paints_no_local_models_submenu() {
         assert!(!tray.contains(wired), "notify_icon.rs wires {wired}");
     }
 }
+
+// ── 2557-qemb ruling (b): the tray pre-loads the embed model host-side ──────
+
+struct FakeEmbed {
+    models: io::Result<String>,
+    load_ok: bool,
+    loads: Mutex<Vec<String>>,
+    pulls: AtomicUsize,
+}
+
+impl FakeEmbed {
+    fn new(models: &str, load_ok: bool) -> Self {
+        Self {
+            models: Ok(models.to_string()),
+            load_ok,
+            loads: Mutex::new(Vec::new()),
+            pulls: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl EmbedAdmin for FakeEmbed {
+    fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        let r = match &self.models {
+            Ok(s) => Ok(s.clone().into_bytes()),
+            Err(e) => Err(io::Error::other(e.to_string())),
+        };
+        Box::pin(async move { r })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>> {
+        self.loads.lock().unwrap().push(body);
+        let ok = self.load_ok;
+        Box::pin(async move {
+            if ok {
+                Ok(())
+            } else {
+                Err(io::Error::other("catalog answered Some(500)"))
+            }
+        })
+    }
+}
+
+fn models_json(rows: &[(&str, bool, &[&str])]) -> String {
+    let data: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(id, d, l)| serde_json::json!({"id": id, "downloaded": d, "labels": l}))
+        .collect();
+    serde_json::json!({ "data": data }).to_string()
+}
+
+const E: &[&str] = &["embeddings"];
+
+#[test]
+fn the_embed_load_args_are_pinned() {
+    assert_eq!(EMBED_DEFAULT_MODEL, "Qwen3-Embedding-0.6B-GGUF");
+    assert_eq!(EMBED_LLAMACPP_ARGS, "--parallel 1 -b 2048 -ub 2048");
+    let b: serde_json::Value = serde_json::from_str(&embed_load_body("M")).unwrap();
+    assert_eq!(b["model_name"], "M");
+    assert_eq!(b["llamacpp_args"], "--parallel 1 -b 2048 -ub 2048");
+}
+
+#[test]
+fn embed_pick_falls_back_4b_then_nomic_then_any() {
+    let pick = |rows: &[(&str, bool, &[&str])]| {
+        pick_embed_model(&parse_downloaded_embedding_models(models_json(rows).as_bytes()).unwrap())
+    };
+    assert_eq!(
+        pick(&[
+            ("nomic-embed-text-v1-GGUF", true, E),
+            ("Qwen3-Embedding-0.6B-GGUF", true, E)
+        ])
+        .as_deref(),
+        Some("Qwen3-Embedding-0.6B-GGUF")
+    );
+    assert_eq!(
+        pick(&[
+            ("Qwen3-Embedding-0.6B-GGUF", false, E),
+            ("nomic-embed-text-v1-GGUF", true, E),
+            ("Qwen3-Embedding-4B-GGUF", true, E)
+        ])
+        .as_deref(),
+        Some("Qwen3-Embedding-4B-GGUF")
+    );
+    assert_eq!(
+        pick(&[
+            ("Other-Embed", true, E),
+            ("nomic-embed-text-v1-GGUF", true, E)
+        ])
+        .as_deref(),
+        Some("nomic-embed-text-v1-GGUF")
+    );
+    assert_eq!(
+        pick(&[("Chat", true, &["chat"]), ("Other-Embed", true, E)]).as_deref(),
+        Some("Other-Embed")
+    );
+    assert_eq!(pick(&[("Chat", true, &["chat"])]), None);
+}
+
+#[tokio::test]
+async fn preload_loads_with_the_pinned_args_and_never_pulls() {
+    let f = FakeEmbed::new(
+        &models_json(&[("Qwen3-Embedding-0.6B-GGUF", true, E)]),
+        true,
+    );
+    let mut blocked = Vec::new();
+    let got = preload_embed(&f, &mut |b| blocked = b).await;
+    assert_eq!(
+        got,
+        EmbedPreload::Loaded("Qwen3-Embedding-0.6B-GGUF".into())
+    );
+    let loads = f.loads.lock().unwrap();
+    assert_eq!(loads.len(), 1);
+    assert!(
+        loads[0].contains("--parallel 1 -b 2048 -ub 2048"),
+        "{}",
+        loads[0]
+    );
+    assert_eq!(f.pulls.load(Ordering::SeqCst), 0);
+    assert!(blocked.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_preload_withholds_every_embedding_model() {
+    // Fail closed: the forge must see no embed model (it degrades as with no
+    // endpoint), never reach an auto-loaded model that 500s on long chunks.
+    let rows = models_json(&[
+        ("Qwen3-Embedding-0.6B-GGUF", true, E),
+        ("nomic-embed-text-v1-GGUF", true, E),
+        ("Chat", true, &["chat"]),
+    ]);
+    let f = FakeEmbed::new(&rows, false);
+    let mut blocked = Vec::new();
+    let got = preload_embed(&f, &mut |b| blocked = b).await;
+    assert!(matches!(got, EmbedPreload::LoadFailed { .. }), "{got:?}");
+    blocked.sort();
+    assert_eq!(
+        blocked,
+        vec!["Qwen3-Embedding-0.6B-GGUF", "nomic-embed-text-v1-GGUF"]
+    );
+    let none = FakeEmbed::new(&models_json(&[("Chat", true, &["chat"])]), true);
+    assert_eq!(
+        preload_embed(&none, &mut |_| {}).await,
+        EmbedPreload::NoModel
+    );
+    assert!(none.loads.lock().unwrap().is_empty());
+}
+
+/// 2492-tdev: on Windows the tray's devices come from DXGI, not the fixed
+/// default (red while tray_host_devices() returned HostDevices::fallback()).
+#[cfg(target_os = "windows")]
+#[test]
+fn tray_host_devices_is_detected_by_dxgi() {
+    assert_eq!(tray_host_devices().source, "dxgi");
+}

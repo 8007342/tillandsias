@@ -59,12 +59,19 @@ mod wslconfig_ensure;
 // The policy core is portable and tested everywhere; only the hvsocket
 // listener inside is Windows-only.
 mod lemonade_relay;
+// ORDER 2515-wprv: the host browser's loopback listener for guest previews,
+// dark behind the host-only TILLANDSIAS_WINDOWS_PREVIEW_RELAY flag. Portable
+// core, tested everywhere; the HvSocket dial is in notify_icon.rs.
+mod preview_relay;
 // ORDER 2457-lcat: the model catalog per role and the first-use pull behind
 // consent, dark behind the same host-only TILLANDSIAS_LEMONADE_RELAY flag.
 // 2478-lcal: its caller is the tray's operator-initiated "Local models" menu.
 // Off Windows the menu (notify_icon) is a stub, so the caller is absent there.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod lemonade_models;
+// 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_devices;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]

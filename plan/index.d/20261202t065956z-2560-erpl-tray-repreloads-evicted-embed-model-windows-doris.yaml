@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-02.
+packets:
+- packet_id: the-tray-repreloads-the-embed-model-when-lemonade-has-evicted-it
+  order: 2560-erpl
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, windows, local-experts]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 2
+  title: 'When the relay sees the default embed model unloaded, the tray loads it again with the pinned "--parallel 1 -b 2048 -ub 2048" args before passing the next /embeddings request on'
+  context: >-
+    2557-qemb (#1829, ruling (b)) preloads the embed model host-side when the tray announces the relay, not on each forge launch.
+    If Lemonade later evicts the model (another model loads, a restart, an idle unload), its auto-reload on the next /embeddings call uses the default n_ubatch 512. That returns HTTP 500 on long chunks; doris and memo both measured this on 2026-12-01.
+    Fix: before relaying /embeddings, check Lemonade's loaded models (GET /health all_models_loaded). If the embed model is absent, run the same pinned preload, and keep the fail-closed behaviour.
+  exit_criteria:
+  - 'RED: a relay test where the embed model is not loaded forwards /embeddings without a preload.'
+  - 'GREEN: the relay preloads with the pinned args first. A failed preload gives the named 403 the 2557 fail-closed path gives, never a 500.'
+  - 'Live: after Lemonade unloads all models, a forge spec-index embed of a long chunk returns 200.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the windows-tray relay test embed_model_is_repreloaded_after_eviction.'
+  next_action: 'Implement in crates/tillandsias-windows-tray lemonade_relay.rs and lemonade_models.rs, red first.'
+  provenance: 'doris-windows 2026-12-02, follow-up to #1829, as macuahuitl asked in run188.'
+  events:
+  - {type: filed, ts: '2026-12-02T06:59:56Z', host: doris-forge, summary: 'filed as the 2557-qemb follow-up'}

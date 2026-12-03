@@ -1135,11 +1135,14 @@ impl VzRuntime {
 
         // 1. Write user-data
         let measure = measurement_overrides(&|k| std::env::var(k).ok(), u64::MAX);
-        if measure.skip_kernel_upgrade || measure.kernel_args.is_some() {
+        if measure.skip_kernel_upgrade
+            || measure.kernel_args.is_some()
+            || measure.containers_fs.is_some()
+        {
             eprintln!(
                 "[tillandsias-vz] MEASUREMENT OVERRIDE (2521-kpan): guest skip_kernel_upgrade={} \
-                 kernel_args={:?}. Not a supported configuration.",
-                measure.skip_kernel_upgrade, measure.kernel_args
+                 kernel_args={:?} containers_fs={:?}. Not a supported configuration.",
+                measure.skip_kernel_upgrade, measure.kernel_args, measure.containers_fs
             );
         }
         let user_data_content =
@@ -1269,6 +1272,8 @@ pub(crate) struct MeasurementOverrides {
     pub balloon: bool,
     pub kernel_args: Option<String>,
     pub skip_kernel_upgrade: bool,
+    /// 2567-ctfs: `xfs` or `ext4` puts /var/lib/containers on its own disk.
+    pub containers_fs: Option<&'static str>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1279,6 +1284,8 @@ pub(crate) const MEASURE_BALLOON: &str = "TILLANDSIAS_VZ_BALLOON_FOR_MEASUREMENT
 pub(crate) const MEASURE_KERNEL_ARGS: &str = "TILLANDSIAS_VZ_GUEST_KERNEL_ARGS_FOR_MEASUREMENT";
 #[cfg(target_os = "macos")]
 pub(crate) const MEASURE_SKIP_UPGRADE: &str = "TILLANDSIAS_VZ_SKIP_GUEST_UPGRADE_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
+pub(crate) const MEASURE_CONTAINERS_FS: &str = "TILLANDSIAS_VZ_CONTAINERS_FS_FOR_MEASUREMENT";
 
 #[cfg(target_os = "macos")]
 pub(crate) fn measurement_overrides(
@@ -1302,11 +1309,17 @@ pub(crate) fn measurement_overrides(
                     .all(|c| c.is_ascii_alphanumeric() || " ._=,-".contains(c))
         });
     let skip_kernel_upgrade = get(MEASURE_SKIP_UPGRADE).is_some_and(|v| v.trim() == "1");
+    let containers_fs = match get(MEASURE_CONTAINERS_FS).as_deref().map(str::trim) {
+        Some("xfs") => Some("xfs"),
+        Some("ext4") => Some("ext4"),
+        _ => None,
+    };
     MeasurementOverrides {
         memory_bytes,
         balloon,
         kernel_args,
         skip_kernel_upgrade,
+        containers_fs,
     }
 }
 
@@ -1331,7 +1344,61 @@ pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -
             &format!("--args=\"console=hvc0 {args}\""),
         );
     }
+    if let Some(fs) = ov.containers_fs {
+        s = s.replacen(
+            CONTAINERS_FS_ANCHOR,
+            &format!("{}{CONTAINERS_FS_ANCHOR}", containers_fs_block(fs)),
+            1,
+        );
+    }
     s
+}
+
+/// 2567-ctfs inserts its block before this line: after the network wait (so
+/// xfsprogs can be installed) and before podman is installed or first runs.
+#[cfg(target_os = "macos")]
+const CONTAINERS_FS_ANCHOR: &str = "# Order 1925-gupg. UPGRADE THE GUEST OS FIRST.";
+
+/// 2567-ctfs, MEASUREMENT ONLY. Puts /var/lib/containers on the host's
+/// `tillandsias-ctrs` disk, formatted `fs`, so a 2521-kpan arm can tell btrfs
+/// faults from faults below the filesystem. A failure aborts provisioning
+/// (through the ERR trap) rather than silently measuring btrfs again.
+#[cfg(target_os = "macos")]
+fn containers_fs_block(fs: &str) -> String {
+    let mkfs = if fs == "xfs" {
+        "mkfs.xfs -q -f -L tillandsias-ctrs"
+    } else {
+        "mkfs.ext4 -q -F -L tillandsias-ctrs"
+    };
+    let install = if fs == "xfs" {
+        "command -v mkfs.xfs >/dev/null || dnf -y install xfsprogs || return 1"
+    } else {
+        "command -v mkfs.ext4 >/dev/null || dnf -y install e2fsprogs || return 1"
+    };
+    format!(
+        r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): /var/lib/containers on {fs}.
+tillandsias_measure_containers_fs() {{
+  local dev=/dev/disk/by-id/virtio-tillandsias-ctrs mnt=/var/lib/containers rc=0
+  [ -b "$dev" ] || {{ echo "[tillandsias-provision] no $dev for the {fs} containers arm" >&2; return 1; }}
+  {install}
+  blkid -p "$dev" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" = 2 ]; then
+    {mkfs} "$dev" || return 1
+  elif [ "$rc" != 0 ]; then
+    return 1
+  fi
+  mkdir -p "$mnt" || return 1
+  grep -q "^LABEL=tillandsias-ctrs " /etc/fstab \
+    || echo "LABEL=tillandsias-ctrs $mnt {fs} nofail 0 0" >> /etc/fstab || return 1
+  mountpoint -q "$mnt" || mount "$mnt" || return 1
+  mountpoint -q "$mnt" || return 1
+  restorecon -R "$mnt" 2>/dev/null || true
+  echo "tillandsias-containers-fs {fs} $(findmnt -no FSTYPE "$mnt") (2567-ctfs)" >> /var/log/tillandsias-provision-marker
+}}
+tillandsias_measure_containers_fs || {{ echo "tillandsias-containers-fs FAILED (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
+
+"#
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -1382,6 +1449,21 @@ PROV_STATE=__PROVISION_STATE_GUEST_DIR__/provision.state
 echo "tillandsias-provision-start $(date -u +%FT%TZ)" > /var/log/tillandsias-provision-marker
 trap 'rc=$?; { echo "tillandsias-provision-FAILED line=$LINENO rc=$rc cmd=$BASH_COMMAND $(date -u +%FT%TZ)"; echo "--- systemd state at failure ---"; systemctl --no-pager --failed 2>&1 | head -20; systemctl status tillandsias-headless-fetch.service tillandsias-headless.service --no-pager 2>&1 | head -40; } >> /var/log/tillandsias-provision-marker; { echo "tillandsias-provision-state v1"; echo "written_at $(date -u +%s)"; echo "written_at_iso $(date -u +%FT%TZ)"; echo "phase failed"; echo "line $LINENO"; echo "rc $rc"; echo "cmd $BASH_COMMAND"; } > "$PROV_STATE" 2>/dev/null || true' ERR
 set -euo pipefail
+
+# ORDER 1642-cc54 / 2521-kpan. THE FIRST BOOT'S KERNEL MESSAGES REACH hvc0.
+# This boot comes from the cloud image's own GRUB entry, whose cmdline has no
+# console=hvc0 (that is added by grubby below and takes effect only from the
+# next boot), and journald's ForwardToConsole does NOT forward kernel
+# messages. MEASURED 2026-12-02: 25 lane consoles, 0 "kernel:" lines, and the
+# arm that never rebooted (kernel upgrade skipped) carried no kernel line at
+# all, so a guest kernel fault on the provisioning boot was invisible. dmesg
+# --follow replays the ring buffer from boot 0 and then follows it, so
+# everything before this line reaches console.log too. A transient unit, so it
+# outlives this script; skipped when the cmdline already routes the console.
+if ! grep -qw 'console=hvc0' /proc/cmdline; then
+  systemd-run --quiet --collect --unit=tillandsias-first-boot-kmsg \
+    /bin/sh -c 'exec dmesg --follow >/dev/hvc0' || true
+fi
 
 # Order 272 (guest-ssh-backdoor-closure): the secure control wire is the
 # ONLY host<->guest channel. No SSH keys are injected, and every sshd
@@ -2695,6 +2777,10 @@ pub const SWAP_IMAGE_FILE: &str = "vm-swap.img";
 /// `wipe_provisioned_artifacts`. Module scope so the reset code on every
 /// target can name it.
 pub const IDENTITY_IMAGE_FILE: &str = "vm-identity.img";
+/// 2567-ctfs, MEASUREMENT ONLY: removed with the VM directory by every destroy.
+pub const CONTAINERS_IMAGE_FILE: &str = "vm-containers-measurement.img";
+/// Sparse; the guest image store for a full lane fits with room to spare.
+pub const CONTAINERS_IMAGE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 /// Logical size of a new identity image. Sparse, so it costs only what the
 /// Vault store writes (kilobytes to a few MiB).
@@ -2950,6 +3036,10 @@ pub mod boot {
         /// [`IDENTITY_BLOCK_DEVICE_ID`]. Created once with
         /// [`ensure_identity_image`] and KEPT across rebuilds.
         pub identity_disk: Option<PathBuf>,
+        /// 2567-ctfs, MEASUREMENT ONLY: the disk that holds the guest's
+        /// /var/lib/containers, attached under [`CONTAINERS_BLOCK_DEVICE_ID`].
+        /// `None` unless TILLANDSIAS_VZ_CONTAINERS_FS_FOR_MEASUREMENT is set.
+        pub containers_disk: Option<PathBuf>,
         /// Host directories exposed to the guest over virtio-fs, in order.
         /// Empty installs no directory-sharing device at all — which is what
         /// `None` used to mean.
@@ -3009,6 +3099,7 @@ pub mod boot {
                 cidata_iso: None,
                 swap_disk: None,
                 identity_disk: None,
+                containers_disk: None,
                 shares: Vec::new(),
                 nvram: None,
                 serial_writer_fd: None,
@@ -3030,12 +3121,17 @@ pub mod boot {
     /// Defined at module scope (all targets) and re-exported here: the
     /// cross-platform `stop()` cleanup names it too (1377-hcnv relay-fix).
     pub use super::SWAP_IMAGE_FILE;
-    pub use super::{IDENTITY_IMAGE_BYTES, IDENTITY_IMAGE_FILE};
+    pub use super::{
+        CONTAINERS_IMAGE_BYTES, CONTAINERS_IMAGE_FILE, IDENTITY_IMAGE_BYTES, IDENTITY_IMAGE_FILE,
+    };
 
     /// virtio-blk serial of the identity disk (1642-cc54), seen by the guest
     /// as `/dev/disk/by-id/virtio-tillandsias-id`. Short on purpose: a
     /// virtio-blk serial holds at most 20 bytes.
     pub const IDENTITY_BLOCK_DEVICE_ID: &str = "tillandsias-id";
+    /// 2567-ctfs: the guest finds the measurement containers disk as
+    /// `/dev/disk/by-id/virtio-tillandsias-ctrs`.
+    pub const CONTAINERS_BLOCK_DEVICE_ID: &str = "tillandsias-ctrs";
 
     /// virtio-blk serial the guest finds its swap disk by, as
     /// `/dev/disk/by-id/virtio-tillandsias-swap`. By identity rather than
@@ -3077,6 +3173,13 @@ pub mod boot {
                 path: path.clone(),
                 read_only: false,
                 identifier: Some(IDENTITY_BLOCK_DEVICE_ID),
+            });
+        }
+        if let Some(path) = &spec.containers_disk {
+            plan.push(StorageAttachment {
+                path: path.clone(),
+                read_only: false,
+                identifier: Some(CONTAINERS_BLOCK_DEVICE_ID),
             });
         }
         if let Some(path) = &spec.cidata_iso {
@@ -4015,6 +4118,25 @@ impl VmRuntime for VzRuntime {
                 }
             };
 
+        // 2567-ctfs, MEASUREMENT ONLY: the containers disk exists only while
+        // the override is set. Created once (the guest formats it on its first
+        // boot and the 2449-kxrb reboot must find it again); a destroy removes
+        // it with the VM directory. Refuse to boot rather than silently run
+        // the arm on btrfs.
+        let containers_disk = match measure.containers_fs {
+            None => None,
+            Some(fs) => {
+                let path = self.image_root.join(boot::CONTAINERS_IMAGE_FILE);
+                boot::ensure_identity_image(&path, boot::CONTAINERS_IMAGE_BYTES).map_err(|e| {
+                    format!(
+                        "2567-ctfs: could not create the {fs} containers disk {}: {e}",
+                        path.display()
+                    )
+                })?;
+                Some(path)
+            }
+        };
+
         let spec = boot::VzBootConfig {
             cpu_count,
             memory_bytes: guest_memory_bytes,
@@ -4022,6 +4144,7 @@ impl VmRuntime for VzRuntime {
             cidata_iso: Some(cidata_iso_path),
             swap_disk,
             identity_disk,
+            containers_disk,
             shares,
             nvram: Some(self.image_root.join("nvram.bin")),
             serial_writer_fd,
@@ -5537,6 +5660,34 @@ mod tests {
         assert!(plan.iter().all(|d| d.identifier.is_none()));
     }
 
+    /// 2567-ctfs: the measurement containers disk is attached only when set,
+    /// under its own serial, before the read-only cidata ISO.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_measurement_containers_disk_is_attached_only_when_set() {
+        use super::boot::{CONTAINERS_BLOCK_DEVICE_ID, VzBootConfig, storage_attachment_plan};
+        use std::path::PathBuf;
+        let mut spec = VzBootConfig::defaults();
+        spec.root_disk = Some(PathBuf::from("/vm/rootfs.img"));
+        spec.cidata_iso = Some(PathBuf::from("/vm/cidata.iso"));
+        let plan = storage_attachment_plan(&spec);
+        assert!(
+            plan.iter()
+                .all(|d| d.identifier != Some(CONTAINERS_BLOCK_DEVICE_ID)),
+            "unset attaches nothing"
+        );
+        spec.containers_disk = Some(PathBuf::from("/vm/vm-containers-measurement.img"));
+        let plan = storage_attachment_plan(&spec);
+        assert_eq!(plan.len(), 3);
+        assert_eq!(plan[1].identifier, Some(CONTAINERS_BLOCK_DEVICE_ID));
+        assert!(!plan[1].read_only);
+        assert_eq!(
+            plan[2].path,
+            PathBuf::from("/vm/cidata.iso"),
+            "cidata stays last"
+        );
+    }
+
     /// Operator ruling (relayed 2026-09-26): a NEW swapfile every launch,
     /// deleted on shutdown. The image is created sparse at its full logical
     /// size, anything left behind (a crash, the previous boot) is REPLACED
@@ -6113,6 +6264,25 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn provision_user_data_follows_the_first_boots_kernel_log_to_the_console() {
+        // 1642-cc54: the provisioning boot's cmdline has no console=hvc0, and
+        // journald never forwards kernel messages, so its faults were invisible.
+        let script = provision_user_data("off");
+        let follow = ["dmesg --follow", " >/dev/hvc0"].concat();
+        let at = script.find(&follow).expect("a dmesg follower onto hvc0");
+        let guard = ["grep -qw 'console=hvc0'", " /proc/cmdline"].concat();
+        let g = script.find(&guard).expect("guarded on the cmdline");
+        assert!(g < at, "the guard precedes the follower");
+        assert!(
+            script[g..at].contains("systemd-run"),
+            "a transient unit, so it outlives the script"
+        );
+        let wait = script.find("Waiting for network").expect("network wait");
+        assert!(at < wait, "started before the network wait and the upgrade");
+    }
+
     /// 2029-b87w: kernel fault reports must reach hvc0 without journald.
     #[cfg(target_os = "macos")]
     #[test]
@@ -6257,7 +6427,8 @@ mod tests {
                 memory_bytes: 8 * GIB,
                 balloon: true,
                 kernel_args: None,
-                skip_kernel_upgrade: false
+                skip_kernel_upgrade: false,
+                containers_fs: None,
             }
         );
         let script = provision_user_data("off");
@@ -6266,6 +6437,44 @@ mod tests {
             script,
             "unset must not touch the script"
         );
+    }
+
+    /// 2567-ctfs: only xfs or ext4 move /var/lib/containers; the block runs once,
+    /// after the network wait and before the upgrade and podman, and the
+    /// rendered script still parses.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_containers_fs_override_accepts_only_xfs_or_ext4_and_lands_before_podman() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        for v in ["btrfs", "XFS", "", "ext4;rm", "zfs"] {
+            let v = v.to_string();
+            let get = move |k: &str| (k == MEASURE_CONTAINERS_FS).then(|| v.clone());
+            assert_eq!(measurement_overrides(&get, 8 * GIB).containers_fs, None);
+        }
+        for fs in ["xfs", "ext4"] {
+            let get = move |k: &str| (k == MEASURE_CONTAINERS_FS).then(|| format!(" {fs} "));
+            let ov = measurement_overrides(&get, 8 * GIB);
+            assert_eq!(ov.containers_fs, Some(fs));
+            let script = apply_guest_measurement(&provision_user_data("off"), &ov);
+            let call = "\ntillandsias_measure_containers_fs || ";
+            assert_eq!(script.matches(call).count(), 1, "{fs}: runs once");
+            let at = script.find(call).unwrap();
+            assert!(script.find("Waiting for network").unwrap() < at);
+            assert!(at < script.find(CONTAINERS_FS_ANCHOR).unwrap());
+            assert!(at < script.find("dnf install -y podman").unwrap_or(usize::MAX));
+            assert!(script.contains("mnt=/var/lib/containers"));
+            assert!(script.contains(&format!("LABEL=tillandsias-ctrs $mnt {fs} nofail")));
+            let path = std::env::temp_dir().join(format!("ctfs-{fs}-{}.sh", std::process::id()));
+            std::fs::write(&path, &script).unwrap();
+            let ok = std::process::Command::new("/bin/bash")
+                .arg("-n")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success();
+            let _ = std::fs::remove_file(&path);
+            assert!(ok, "{fs}: the rendered script parses");
+        }
     }
 
     #[cfg(target_os = "macos")]

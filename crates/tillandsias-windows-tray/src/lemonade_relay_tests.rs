@@ -524,6 +524,16 @@ fn approved_models_is_the_downloaded_set_for_now() {
 }
 
 #[test]
+fn withheld_embed_models_leave_the_approved_set() {
+    // 2557-qemb ruling (b): a failed host-side preload withholds the embedding
+    // models, so GET /models omits them and a request naming one is refused
+    // as unapproved (a named 403), never forwarded to an auto-load that 500s.
+    let all = vec!["Chat".to_string(), "Emb".to_string()];
+    let got = approved_models_except(&all, &["Emb".to_string()]);
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["Chat"]);
+}
+
+#[test]
 fn the_tray_default_upstream_is_fixed_loopback_13305() {
     assert_eq!(
         RelayConfig::tray_default().upstream,
@@ -881,4 +891,241 @@ fn serialised_media_routes_wait_out_lemonades_600_s_cap() {
             assert_eq!(idle, std::time::Duration::from_secs(120), "{}", r.path);
         }
     }
+}
+
+// ─── Re-preload after eviction (order 2560-erpl) ─────────────────────────────
+
+const EMBED: &str = "Qwen3-Embedding-0.6B-GGUF";
+
+/// A fake host Lemonade admin: reports `loaded` from /health, records loads.
+struct FakeEmbedAdmin {
+    loaded: std::sync::Mutex<Vec<String>>,
+    load_ok: bool,
+    health_calls: AtomicUsize,
+    loads: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeEmbedAdmin {
+    fn new(loaded: &[&str], load_ok: bool) -> Arc<Self> {
+        Arc::new(Self {
+            loaded: std::sync::Mutex::new(loaded.iter().map(|s| s.to_string()).collect()),
+            load_ok,
+            health_calls: AtomicUsize::new(0),
+            loads: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl crate::lemonade_models::EmbedAdmin for FakeEmbedAdmin {
+    fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
+        Box::pin(async { Err(std::io::Error::other("not used")) })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, std::io::Result<()>> {
+        Box::pin(async move {
+            // A load takes a moment: concurrent embeds must not double-load.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            self.loads.lock().unwrap().push(body);
+            if self.load_ok {
+                self.loaded.lock().unwrap().push(EMBED.to_string());
+                Ok(())
+            } else {
+                Err(std::io::Error::other("load 500"))
+            }
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, std::io::Result<Vec<String>>> {
+        Box::pin(async move {
+            self.health_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.loaded.lock().unwrap().clone())
+        })
+    }
+}
+
+async fn embed_fixture(admin: Arc<FakeEmbedAdmin>) -> Fixture {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string(), EMBED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog).with_embed_guard(admin));
+    Fixture { relay, stub, cred }
+}
+
+fn embed_request(cred: &LaneCredential) -> Vec<u8> {
+    let body = format!("{{\"model\":\"{EMBED}\",\"input\":\"a long chunk\"}}");
+    with_preamble(cred, &post_json("/api/v1/embeddings", &body, ""))
+}
+
+#[tokio::test]
+async fn embed_model_is_repreloaded_after_eviction() {
+    let admin = FakeEmbedAdmin::new(&[APPROVED], true); // evicted: only chat loaded
+    let f = embed_fixture(admin.clone()).await;
+    let (a, b) = tokio::join!(
+        exchange(&f.relay, embed_request(&f.cred)),
+        exchange(&f.relay, embed_request(&f.cred))
+    );
+    assert_eq!(status(&a), 200, "{}", text(&a));
+    assert_eq!(status(&b), 200, "{}", text(&b));
+    let loads = admin.loads.lock().unwrap().clone();
+    assert_eq!(loads.len(), 1, "serialised: one load, not two: {loads:?}");
+    assert!(loads[0].contains(EMBED) && loads[0].contains("--parallel 1 -b 2048 -ub 2048"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 2);
+    // Cached: a third embed inside the window asks /health no more.
+    let before = admin.health_calls.load(Ordering::SeqCst);
+    let c = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&c), 200);
+    assert_eq!(admin.health_calls.load(Ordering::SeqCst), before);
+    assert_eq!(admin.loads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_loaded_embed_model_is_not_reloaded() {
+    let admin = FakeEmbedAdmin::new(&[EMBED], true);
+    let f = embed_fixture(admin.clone()).await;
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_repreload_is_the_named_403_and_nothing_is_forwarded() {
+    let admin = FakeEmbedAdmin::new(&[], false);
+    let f = embed_fixture(admin.clone()).await;
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 403, "{}", text(&r));
+    assert!(text(&r).contains("refused:lemonade-relay:model-not-approved"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn non_embed_routes_skip_the_residency_check() {
+    let admin = FakeEmbedAdmin::new(&[], true);
+    let f = embed_fixture(admin.clone()).await;
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let r = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/chat/completions", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert_eq!(admin.health_calls.load(Ordering::SeqCst), 0);
+}
+
+// ─── GET /models carries upstream metadata (order RMETA) ─────────────────────
+
+/// A stub Lemonade that answers every request with a fixed catalog listing.
+async fn stub_catalog(listing: &'static str) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{listing}",
+                    listing.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    addr
+}
+
+const UPSTREAM_LISTING: &str = r#"{"object":"list","data":[
+ {"id":"Qwen3-4B-GGUF","object":"model","owned_by":"lemonade","downloaded":true,"labels":["chat","tool-calling"],"recipe":"llamacpp","size":2.5,"max_context_length":32768},
+ {"id":"Qwen3-Embedding-4B-GGUF","object":"model","downloaded":true,"labels":["embeddings"],"recipe":"llamacpp","size":2.3},
+ {"id":"Not-Downloaded-GGUF","object":"model","downloaded":false,"labels":["chat"],"recipe":"llamacpp"}
+]}"#;
+
+/// The forge router's filter (images/default/opencode-router.mjs `inventory`).
+fn forge_chat_models(v: &serde_json::Value) -> Vec<String> {
+    v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| {
+            let labels: Vec<&str> = m["labels"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|l| l.as_str()).collect())
+                .unwrap_or_default();
+            let recipe = m["recipe"].as_str();
+            m["downloaded"].as_bool() == Some(true)
+                && labels.contains(&"chat")
+                && !recipe.is_some_and(|r| r.starts_with("collection."))
+                && recipe != Some("cloud")
+                && !labels.contains(&"single-turn")
+        })
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn relay_models_from_upstream_catalog() -> serde_json::Value {
+    let upstream = stub_catalog(UPSTREAM_LISTING).await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = upstream;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-meta");
+    let catalog = Arc::new(UpstreamCatalog {
+        upstream,
+        connect_timeout: std::time::Duration::from_secs(2),
+        read_timeout: std::time::Duration::from_secs(2),
+    });
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    let reply = exchange(
+        &relay,
+        with_preamble(
+            &cred,
+            b"GET /api/v1/models HTTP/1.1\r\nHost: lemonade:13305\r\n\r\n",
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    let t = text(&reply);
+    serde_json::from_str(&t[t.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+}
+
+#[tokio::test]
+async fn get_models_passes_upstream_metadata_so_the_forge_router_finds_chat_models() {
+    let v = relay_models_from_upstream_catalog().await;
+    assert_eq!(
+        forge_chat_models(&v),
+        vec!["Qwen3-4B-GGUF"],
+        "forge-shaped filter must find the approved chat model: {v}"
+    );
+    let qwen = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "Qwen3-4B-GGUF")
+        .unwrap();
+    assert_eq!(qwen["recipe"], "llamacpp");
+    assert_eq!(qwen["max_context_length"], 32768);
+    assert_eq!(qwen["size"], 2.5);
+}
+
+#[tokio::test]
+async fn get_models_metadata_stays_restricted_to_the_approved_set() {
+    let v = relay_models_from_upstream_catalog().await;
+    let ids: Vec<&str> = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    // Sorted like the approved BTreeSet; the not-downloaded entry is absent.
+    assert_eq!(ids, vec!["Qwen3-4B-GGUF", "Qwen3-Embedding-4B-GGUF"]);
+    let emb = &v["data"][1];
+    assert!(
+        emb["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "embeddings"),
+        "{v}"
+    );
 }
