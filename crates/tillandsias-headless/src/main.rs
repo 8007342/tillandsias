@@ -18894,6 +18894,65 @@ async fn run_agent_container_attached(
     }
 }
 
+/// 2521-kpan. MEASUREMENT ONLY, never a user-facing surface: when set to "1",
+/// the OpenCode lane brings the whole enclave up (every image build, vault,
+/// mirror, router) and stops before the agent container, so a VM measurement
+/// arm exercises the guest workload without spending a provider turn.
+/// MEASURED 2026-12-02: 45 arm lanes hit the opencode usage limit and blocked
+/// every lane for about 24 h. Any other value, or unset, leaves the lane as is.
+pub(crate) const LANE_STOP_AT_FORGE_LAUNCH: &str =
+    "TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT";
+pub(crate) const LANE_STOPPED_AT_FORGE_LAUNCH_VERDICT: &str =
+    "ok:lane:stopped-at-forge-launch:no-provider-turn";
+
+fn lane_stops_at_forge_launch(get: &dyn Fn(&str) -> Option<String>) -> bool {
+    get(LANE_STOP_AT_FORGE_LAUNCH).as_deref() == Some("1")
+}
+
+#[cfg(test)]
+mod lane_stop_at_forge_launch_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_value_1_stops_the_lane() {
+        assert!(!lane_stops_at_forge_launch(&|_| None));
+        for v in ["0", "", "true", "yes", " 1", "1 "] {
+            let v = v.to_string();
+            assert!(!lane_stops_at_forge_launch(&|_| Some(v.clone())), "{v:?}");
+        }
+        assert!(lane_stops_at_forge_launch(&|k| {
+            (k == LANE_STOP_AT_FORGE_LAUNCH).then(|| "1".to_string())
+        }));
+    }
+
+    #[test]
+    fn the_stop_skips_only_the_agent_container_and_still_cleans_up() {
+        let src = include_str!("main.rs");
+        let body = src
+            .split(&["fn run_opencode_mode", "("].concat())
+            .nth(1)
+            .expect("run_opencode_mode");
+        let body = &body[..body.find("\n}\n").expect("end of fn")];
+        let gate = body
+            .find(&["if lane_stops_at_forge_launch", "("].concat())
+            .expect("the gate");
+        let images = body.find("ensure_versioned_images(").expect("images");
+        let agent = gate
+            + body[gate..]
+                .find(&["run_agent_container_attached", "("].concat())
+                .expect("the agent run after the gate");
+        assert!(images < gate, "every image is ensured before the stop");
+        assert!(
+            body[gate..agent].contains(&["} else", " {"].concat()),
+            "the agent run is the else branch"
+        );
+        assert!(
+            body[agent..].contains("cleanup_shared_stack_if_no_running_forge("),
+            "cleanup runs after both branches"
+        );
+    }
+}
+
 /// Run in OpenCode mode — launch the full enclave stack and OpenCode TUI.
 ///
 /// @trace spec:cli-mode
@@ -19291,15 +19350,22 @@ fn run_opencode_mode(
             debug,
         );
         let run_container_name = forge_container_name(project_name);
-        let result = run_agent_container_attached(
-            &client,
-            "opencode",
-            &run_container_name,
-            &opencode_args,
-            debug,
-            delegated.as_ref(),
-        )
-        .await;
+        let result = if lane_stops_at_forge_launch(&|k| std::env::var(k).ok()) {
+            // 2521-kpan: every image, the vault, mirror and router are up;
+            // the agent container (the only provider turn) is not started.
+            println!("{LANE_STOPPED_AT_FORGE_LAUNCH_VERDICT}");
+            Ok(())
+        } else {
+            run_agent_container_attached(
+                &client,
+                "opencode",
+                &run_container_name,
+                &opencode_args,
+                debug,
+                delegated.as_ref(),
+            )
+            .await
+        };
         // 1957-msjs: share any provider usage limit this forge recorded.
         provider_limit_relay::relay_on_exit(&forge_tool_cache_volume(project_name));
         cleanup_forge_ram_workspace(project_name, debug)?;
