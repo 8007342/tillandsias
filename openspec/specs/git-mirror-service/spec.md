@@ -311,6 +311,48 @@ deprecated `--legacy-keyring-secrets` fallback was removed in v0.3.
 - **AND** inherited credential helpers SHALL be reset before the Tillandsias helper
 - **AND** the token SHALL not appear in process arguments, environment variables, or logs
 
+### Requirement: Mirror AppRole credential never outlives its container unattended
+The git service container's lifetime is bounded by its forges, not by time,
+while its SecretID expires after a fixed 48h. The host SHALL therefore rotate
+mirror credentials on its own, before they lapse, with no agent or operator
+in the loop. A mirror whose Vault Agent can no longer authenticate SHALL be
+treated as a defect the host repairs, not a condition it only reports.
+
+Incident 2026-12-04 (escriba on calmecacpilli): mirror started 2026-11-28T20:42Z,
+SecretID lapsed, last client token hit max_ttl at 2026-12-01T19:23Z (~48h+22.7h),
+Agent re-login failed "invalid role or secret ID", the retry loop tripped
+Vault user-lockout, and every forge push was rejected for ~3 days until a host
+agent intervened by hand.
+
+@trace spec:git-mirror-service
+
+#### Scenario: SecretID approaches expiry under a running mirror
+- **WHEN** a running git service container's SecretID age reaches
+  SecretID TTL minus client-token max_ttl (24h for 48h/24h)
+- **THEN** the host lifecycle (tray, `--ensure-enclave`, or the lane launcher
+  heartbeat, whichever runs first) SHALL issue a fresh SecretID and recreate the
+  mirror container between relay transactions, preserving its repository volume
+- **AND** SHALL destroy the superseded SecretID accessor only after the new
+  container's Agent has written a valid token
+- **AND** no Vault client token SHALL ever be in use whose SecretID can no
+  longer re-authenticate
+
+#### Scenario: Mirror Agent is already unauthenticated
+- **WHEN** the mirror publishes `upstream-auth:agent-unauthenticated`
+- **THEN** the next `--ensure-enclave`, tray tick, or lane launch SHALL
+  recreate that mirror with fresh AppRole material instead of reporting
+  `ok:enclave-ensured`
+- **AND** SHALL wait out or clear the AppRole user-lockout for that role
+  before the new Agent's first login
+- **AND** SHALL NOT touch the GitHub credential or prompt for GitHub Login
+
+#### Scenario: Agent re-login keeps failing
+- **WHEN** the mirror's Vault Agent AppRole login fails with
+  "invalid role or secret ID"
+- **THEN** the mirror SHALL stop retrying after fewer attempts than Vault's
+  user-lockout threshold and publish `agent-unauthenticated`
+- **AND** SHALL NOT trip the lockout that would block its own replacement
+
 ### Requirement: Git service container lifecycle
 <!-- req-id: b7e7e755 -->
 The git service container SHALL be started per-project when the first forge container launches and stopped when all forge containers for that project stop. The container name SHALL be `tillandsias-git-<project>`.
