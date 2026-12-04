@@ -2953,6 +2953,22 @@ pub fn opencode_cloud_target(args: &[String]) -> Result<String, String> {
     Ok(cloud.clone())
 }
 
+/// 2521-kpan, MEASUREMENT ONLY: the headless lane reads this in the guest, which
+/// does not inherit the host env, so the tray forwards it, and only the exact
+/// value "1". The lane then stops before the agent container (no provider turn).
+pub const LANE_STOP_AT_FORGE_LAUNCH: &str = "TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT";
+
+pub fn with_measurement_lane_stop(cmd: String, get: &dyn Fn(&str) -> Option<String>) -> String {
+    if get(LANE_STOP_AT_FORGE_LAUNCH).as_deref() == Some("1") {
+        eprintln!(
+            "[opencode] measurement: {LANE_STOP_AT_FORGE_LAUNCH}=1, stopping at the forge launch"
+        );
+        format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; {cmd}")
+    } else {
+        cmd
+    }
+}
+
 /// The guest shell command for a cloud forge launch. Pure, so a test pins
 /// that the guest receives `--cloud` and never a path.
 pub fn opencode_guest_command(cloud: &str, prompt: Option<&str>) -> String {
@@ -3072,7 +3088,10 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             };
         eprintln!("[opencode] control wire ready; launching forge in guest…");
 
-        let headless_cmd = opencode_guest_command(&cloud, prompt.as_deref());
+        let headless_cmd =
+            with_measurement_lane_stop(opencode_guest_command(&cloud, prompt.as_deref()), &|k| {
+                std::env::var(k).ok()
+            });
         let argv: &[&str] = &["/bin/bash", "-lc", &headless_cmd];
         let result = exec_over_stream_with_input_streaming(stream, argv, &[], |chunk| {
             use std::io::Write;
@@ -4334,6 +4353,27 @@ mod tests {
             checked, 7,
             "the seven VM-booting CLI modes (1918-vzsr added --measure-save-restore) were found and checked"
         );
+    }
+
+    /// 2521-kpan: the measurement-only lane stop reaches the guest only for "1".
+    #[test]
+    fn the_measurement_lane_stop_is_forwarded_only_for_exactly_1() {
+        use super::{LANE_STOP_AT_FORGE_LAUNCH, with_measurement_lane_stop};
+        let base = opencode_guest_command("o/r", None);
+        assert_eq!(with_measurement_lane_stop(base.clone(), &|_| None), base);
+        for v in ["0", "", "true", "1 "] {
+            let v = v.to_string();
+            assert_eq!(
+                with_measurement_lane_stop(base.clone(), &|_| Some(v.clone())),
+                base,
+                "{v:?}"
+            );
+        }
+        let on = with_measurement_lane_stop(base.clone(), &|k| {
+            (k == LANE_STOP_AT_FORGE_LAUNCH).then(|| "1".to_string())
+        });
+        assert!(on.starts_with(&format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; ")));
+        assert!(on.ends_with(&base), "the lane command itself is unchanged");
     }
 
     /// Order 1925-mcld: a CLI cloud launch passes validation and reaches the
