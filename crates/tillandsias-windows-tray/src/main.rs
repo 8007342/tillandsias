@@ -55,6 +55,23 @@ mod tray_phase_icon;
 // GUI startup. The rules are portable and tested everywhere; only the startup
 // step (path resolution, logging, the shared-VM restart) is Windows-only.
 mod wslconfig_ensure;
+// ORDER 2456-lrly: the host relay from forges to Lemonade on 127.0.0.1:13305.
+// The policy core is portable and tested everywhere; only the hvsocket
+// listener inside is Windows-only.
+mod lemonade_relay;
+// ORDER 2515-wprv: the host browser's loopback listener for guest previews,
+// dark behind the host-only TILLANDSIAS_WINDOWS_PREVIEW_RELAY flag. Portable
+// core, tested everywhere; the HvSocket dial is in notify_icon.rs.
+mod preview_relay;
+// ORDER 2457-lcat: the model catalog per role and the first-use pull behind
+// consent, dark behind the same host-only TILLANDSIAS_LEMONADE_RELAY flag.
+// 2478-lcal: its caller is the tray's operator-initiated "Local models" menu.
+// Off Windows the menu (notify_icon) is a stub, so the caller is absent there.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod lemonade_models;
+// 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_devices;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
@@ -732,7 +749,7 @@ fn ",
     /// empty window to inspect.
     ///
     /// The independent checks that do NOT come from this file:
-    /// `scripts/check-purge-clears-vault-credentials.sh` refuses a purge path
+    /// `scripts/lua/check-purge-clears-vault-credentials.lua` refuses a purge path
     /// that unregisters the distro without calling the helper (a second reader,
     /// not this one), and the behaviour itself is only observable on a real
     /// Windows host with a real `cmdkey`. Neither is a substitute for the

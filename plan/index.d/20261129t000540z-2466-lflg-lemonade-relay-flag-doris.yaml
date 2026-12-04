@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the dark-landing flag row for 2456-lrly (#1747), per the operator-approved
+# rolling pattern (2026-11-28): land dark behind a host-only flag, test live on regular releases.
+packets:
+  - packet_id: lemonade-relay-flag-decision
+    order: 2466-lflg
+    status: pending
+    kind: decision
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [tray, forge, local-inference, feature-flag]
+    estimated_hours: 1
+    owned_files: []
+    related: [2456-lrly, 2454-lhar, 2455-lomp]
+    deadline: 2026-12-12
+    title: |
+      TILLANDSIAS_LEMONADE_RELAY: turn the Lemonade relay on by default, or remove it, by 2026-12-12
+    context: |
+      2456-lrly lands dark. The flag is read by the Windows tray on the host only, never from guest or forge input.
+      Unset, the tray never sends LemonadeLanesRequest, so the guest binds no vsock 42431 listener and starts no
+      tillandsias-lemonade-fwd-* container. Pinned by the_tray_is_dark_when_the_flag_is_unset and
+      the_guest_is_dark_until_the_tray_announces (gate step 987-2456-lrly). Only the operator sets the flag.
+      Open for the live run on a regular release: whether --network container:<forge> works with
+      --userns=keep-id on rootless podman (fallback --userns=container:<forge>).
+    verifiable_closure: |
+      Either the flag is removed and the relay is on by default with litmus lemonade-relay-policy still green, or
+      the relay code and the flag are removed; in both cases no reference to TILLANDSIAS_LEMONADE_RELAY remains.
+    unscoreable: "decision-row: closed by the operator's on-or-remove call after a live run on a release"
+    next_action: Operator sets TILLANDSIAS_LEMONADE_RELAY=1 on doris after a release carries #1747; a forge probes Lemonade.

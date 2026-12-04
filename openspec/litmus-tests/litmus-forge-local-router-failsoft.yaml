@@ -1,0 +1,38 @@
+# @trace spec:default-image
+# @trace order:2480-pilr, order:2454-lhar, order:2455-lomp, order:2473-ocla
+#
+# The local-model lanes default to `local-router` and fail soft when Lemonade
+# is unreachable (default-image requirement req-id 487605c4). Red before
+# 2480-pilr: 7 of 8 arms fail on linux-next 912aff398 (no local_models_prepare,
+# no lemonade_classify, Pi defaults to provider lemonade, OpenCode's agents
+# name a concrete model, omp has no local-router or modelRoles, the Pi
+# entrypoint exits 1 on an unreachable Lemonade). Arm 4b, OpenCode's config
+# byte-identical when Lemonade is unreachable, is the 2473 contract held as a
+# positive control and passes before and after.
+name: litmus:forge-local-router-failsoft
+spec: default-image
+phase: pre-build
+description: With nothing listening on the relay port, local_models_prepare exits 0 and prints one note:local-models:relay-off line naming TILLANDSIAS_LEMONADE_RELAY; a relay 502 upstream-unreachable classifies as note:local-models:lemonade-not-running. Pi and omp default to a generated local-router entry on the best local model (catalog coder row first, else tool-calling, GPU > NPU > CPU, context), omp through modelRoles default and plan; OpenCode's local-build and local-plan use lemonade/local-router. With Lemonade unreachable and the forge's ollama answering, local-router falls back to ollama's chat model. The Pi and Omp entrypoints keep one command per bring-up step and never exit on an unreachable Lemonade.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and bash; stub /models answers in scratch files; an unreachable Lemonade is 127.0.0.1:1 (no network)
+
+critical_path:
+  - step: "relay-off note and exit 0; not-running classification; Pi, OpenCode and omp default to local-router; OpenCode untouched when unreachable; ollama fallback; entrypoints fail soft"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-local-router-failsoft.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-local-router-failsoft:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "eight arms: RELAY-OFF, NOT-RUNNING, PI-ROUTER, OC-ROUTER, OC-UNTOUCHED, OMP-ROUTER, FALLBACK, WIRED"
+  log_fields:
+    spec: "default-image"
+    test: "forge-local-router-failsoft"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is local_models_prepare, lemonade_classify and lemonade_omp_config in images/default/lib-local-models.sh and choose() in images/default/lua/local-models-pi.lua"
+  command: "grep -nE 'local_models_prepare|lemonade_classify|lemonade_probe|local-router' images/default/lib-local-models.sh images/default/lua/local-models-pi.lua images/default/entrypoint-forge-pi.sh images/default/entrypoint-forge-omp.sh"

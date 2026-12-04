@@ -1,0 +1,83 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows after the 2026-11-30 router incident (newosproc errno=11 on caddy reload, 24 cores).
+packets:
+  - packet_id: pids-limit-pins-core-scaled-pools
+    order: 2487-rlim
+    status: ready
+    kind: implementation
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [enclave, podman, litmus]
+    estimated_hours: 4
+    owned_files:
+      - openspec/litmus-tests/litmus-pids-limit-pins-core-scaled-pools.yaml
+      - scripts/lua/test-pids-limit-pins.lua
+      - openspec/specs/podman-container-spec/spec.md
+    related: [2486-rpid]
+    title: |
+      Pre-build litmus: every pids-limited launch pins its core-scaled thread pools
+    context: |
+      The pids cgroup counts threads. Go (GOMAXPROCS), tokio and actix size pools by host cores, so a fixed
+      --pids-limit that holds on 8 cores breaks on 24 or 64. The router hit this (2486-rpid). Requirement
+      req-id 2ac69030 in podman-container-spec states the invariant.
+      Design: a Lua script (run via `tillandsias-plan script run`) holds a policy table of
+      builder -> {limit, runtimes, required pins}. It reads each builder window in
+      crates/tillandsias-headless/src/main.rs, imagegen_models.rs, imagegen_tool.rs, forge_budget.rs and
+      container_profile.rs, extracts the finite --pids-limit / .pids_limit(N), and fails when (a) a builder with a
+      finite limit is not in the table (a new launch must declare its runtimes), (b) a declared pin is missing
+      from both the builder and the image entrypoint, or (c) limit < declared steady + reload headroom.
+      Red first: on linux-next before 2486-rpid the router arm fails (no GOMAXPROCS/TOKIO_WORKER_THREADS), and the
+      git arm fails until 2487-rlim-b lands. One gate command, no jq.
+    unscoreable: "unpinnable-until-the-guard-exists: the future litmus is openspec/litmus-tests/litmus-pids-limit-pins-core-scaled-pools.yaml, written in the same commit as its guard"
+    verifiable_closure: |
+      the future litmus pids-limit-pins-core-scaled-pools passes pre-build, printing ok:pids-limit-pins:<N> builders, and was
+      red on the commit before 2486-rpid (router arm) and before 2487-rlim-b (git arm).
+    next_action: Write the Lua policy table and litmus red-first; land after 2486-rpid.
+
+  - packet_id: git-mirror-vault-agent-gomaxprocs
+    order: 2487-rlim-b
+    status: ready
+    kind: implementation
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [enclave, git-mirror, vault]
+    estimated_hours: 1
+    owned_files:
+      - crates/tillandsias-headless/src/main.rs
+    related: [2486-rpid, 2487-rlim]
+    title: |
+      Git mirror (pids 64) pins vault-agent GOMAXPROCS
+    context: |
+      build_git_run_args sets --pids-limit=64. The git image runs vault-agent (Go, GOMAXPROCS=cores, about
+      cores+5 threads) beside git daemon, which forks git-upload-pack/receive-pack plus hooks per connection.
+      On 24 cores that leaves ~30 for forks; on 64 cores vault-agent alone exceeds the limit. Set GOMAXPROCS=2
+      in build_git_run_args (and a test asserting it).
+    unscoreable: "unpinnable-until-the-guard-exists: closed by the git arm of the future litmus pids-limit-pins-core-scaled-pools"
+    verifiable_closure: |
+      the future litmus pids-limit-pins-core-scaled-pools git arm passes (it is red before this packet).
+    next_action: Add --env GOMAXPROCS=2 to build_git_run_args with a unit test.
+
+  - packet_id: nix-cache-harmonia-blocking-pool-cap
+    order: 2487-rlim-c
+    status: ready
+    kind: investigation
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [enclave, nix-cache]
+    estimated_hours: 1
+    owned_files:
+      - scripts/nix-cache-service.sh
+    related: [2487-rlim]
+    title: |
+      Measure harmonia's thread peak under the nix-cache pids limit (256)
+    context: |
+      harmonia.toml pins workers = 4, but actix workers sit on tokio, whose blocking pool defaults to 512 threads.
+      Concurrent NAR reads during a large forge build could exceed 256. Measure pids.peak under a parallel fetch;
+      pin or raise only if the peak is within 2x of the limit.
+    unscoreable: "a load measurement on a live nix-cache; the static arm of 2487-rlim covers the pins only"
+    verifiable_closure: |
+      A recorded pids.peak for tillandsias-nix-cache during a cold forge build, with the decision (pin, raise, or none).
+    next_action: Read pids.peak on a live host during a cold build.

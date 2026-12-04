@@ -416,8 +416,45 @@ pub(crate) fn headless_service_line(
     }
 }
 
+/// The guest kernel as provisioning left it (order 2352-pvcm).
+///
+/// PENDING IS EXPECTED, AND SAID. Provisioning upgrades the guest OS (1925-gupg),
+/// which installs a newer kernel-core, but the guest keeps the kernel it booted
+/// until its next COLD boot; provisioning runs once, on the first. The VM boots
+/// through EFI and GRUB picks the newest entry, and the tray's quit is a cold
+/// stop, so the next launch runs the new kernel. Before this line the mismatch was
+/// visible only to someone who asked the guest for both versions (v56.11.24.1
+/// macOS smoke, finding 3). A guest provisioned before the record existed says
+/// nothing: absent, never read as "no reboot pending".
+pub(crate) fn kernel_reboot_line(text: &str) -> Option<String> {
+    let field = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix(' ')))
+            .map(|v| v.trim().to_string())
+    };
+    let running = field("kernel_running").unwrap_or_else(|| "unknown".into());
+    let installed = field("kernel_installed").unwrap_or_else(|| "unknown".into());
+    match field("kernel_reboot_pending")?.as_str() {
+        "yes" => Some(format!(
+            "Guest kernel: {installed} installed, {running} running. Provisioning reboots \
+             once into an upgraded kernel before building anything (2449-kxrb), and this \
+             guest is still on the old one. Quit the tray and launch it again to boot the \
+             new kernel."
+        )),
+        "no" => Some(format!(
+            "Guest kernel: {running}, the newest installed; no reboot pending."
+        )),
+        _ => Some(format!(
+            "Guest kernel: could not compare installed ({installed}) with running ({running})."
+        )),
+    }
+}
+
 pub(crate) fn provision_report_line() -> String {
     let text = std::fs::read_to_string(provision_state_path()).unwrap_or_default();
+    let kernel = kernel_reboot_line(&text)
+        .map(|l| format!("\n{l}"))
+        .unwrap_or_default();
     match provision_record_from(&text) {
         ProvisionRecord::Complete {
             written_at,
@@ -425,18 +462,20 @@ pub(crate) fn provision_report_line() -> String {
             headless_service_state,
             headless_start_timestamp,
             headless_result,
-        } => format!(
-            "Provisioning: COMPLETE — the guest script recorded its own completion{}\n{}\n{}",
-            written_at
-                .map(|t| format!(" at {}", format_utc(t)))
-                .unwrap_or_default(),
-            guest_binary_skew_line(guest_binary_sha256.as_deref()),
-            headless_service_line(
-                headless_service_state.as_deref(),
-                headless_start_timestamp.as_deref(),
-                headless_result.as_deref(),
-            )
-        ),
+        } => {
+            format!(
+                "Provisioning: COMPLETE — the guest script recorded its own completion{}\n{}\n{}",
+                written_at
+                    .map(|t| format!(" at {}", format_utc(t)))
+                    .unwrap_or_default(),
+                guest_binary_skew_line(guest_binary_sha256.as_deref()),
+                headless_service_line(
+                    headless_service_state.as_deref(),
+                    headless_start_timestamp.as_deref(),
+                    headless_result.as_deref(),
+                )
+            ) + &kernel
+        }
         ProvisionRecord::Failed {
             written_at,
             line,
@@ -1994,6 +2033,8 @@ pub fn exec_guest_main(argv: Vec<String>, required_cap: Option<&'static str>) ->
                 }
             }
         };
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
         report_exec(result)
@@ -2852,6 +2893,8 @@ pub fn list_cloud_projects_main() -> i32 {
             },
         )
         .await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
@@ -2908,6 +2951,22 @@ pub fn opencode_cloud_target(args: &[String]) -> Result<String, String> {
     tillandsias_host_shell::pty::validate_project_name(cloud)
         .map_err(|e| format!("--cloud {owner}/{repo} refused: {e}"))?;
     Ok(cloud.clone())
+}
+
+/// 2521-kpan, MEASUREMENT ONLY: the headless lane reads this in the guest, which
+/// does not inherit the host env, so the tray forwards it, and only the exact
+/// value "1". The lane then stops before the agent container (no provider turn).
+pub const LANE_STOP_AT_FORGE_LAUNCH: &str = "TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT";
+
+pub fn with_measurement_lane_stop(cmd: String, get: &dyn Fn(&str) -> Option<String>) -> String {
+    if get(LANE_STOP_AT_FORGE_LAUNCH).as_deref() == Some("1") {
+        eprintln!(
+            "[opencode] measurement: {LANE_STOP_AT_FORGE_LAUNCH}=1, stopping at the forge launch"
+        );
+        format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; {cmd}")
+    } else {
+        cmd
+    }
 }
 
 /// The guest shell command for a cloud forge launch. Pure, so a test pins
@@ -3029,7 +3088,10 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             };
         eprintln!("[opencode] control wire ready; launching forge in guest…");
 
-        let headless_cmd = opencode_guest_command(&cloud, prompt.as_deref());
+        let headless_cmd =
+            with_measurement_lane_stop(opencode_guest_command(&cloud, prompt.as_deref()), &|k| {
+                std::env::var(k).ok()
+            });
         let argv: &[&str] = &["/bin/bash", "-lc", &headless_cmd];
         let result = exec_over_stream_with_input_streaming(stream, argv, &[], |chunk| {
             use std::io::Write;
@@ -3037,6 +3099,8 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             let _ = std::io::stdout().flush();
         })
         .await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
@@ -4291,6 +4355,27 @@ mod tests {
         );
     }
 
+    /// 2521-kpan: the measurement-only lane stop reaches the guest only for "1".
+    #[test]
+    fn the_measurement_lane_stop_is_forwarded_only_for_exactly_1() {
+        use super::{LANE_STOP_AT_FORGE_LAUNCH, with_measurement_lane_stop};
+        let base = opencode_guest_command("o/r", None);
+        assert_eq!(with_measurement_lane_stop(base.clone(), &|_| None), base);
+        for v in ["0", "", "true", "1 "] {
+            let v = v.to_string();
+            assert_eq!(
+                with_measurement_lane_stop(base.clone(), &|_| Some(v.clone())),
+                base,
+                "{v:?}"
+            );
+        }
+        let on = with_measurement_lane_stop(base.clone(), &|k| {
+            (k == LANE_STOP_AT_FORGE_LAUNCH).then(|| "1".to_string())
+        });
+        assert!(on.starts_with(&format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; ")));
+        assert!(on.ends_with(&base), "the lane command itself is unchanged");
+    }
+
     /// Order 1925-mcld: a CLI cloud launch passes validation and reaches the
     /// guest as `--cloud`; the retired local-path form is refused with the
     /// guest's remedy. On v56.10.30.1 the tray accepted only a `~/src` path,
@@ -4374,6 +4459,29 @@ mod tests {
     /// line and nothing else. A fixture that only proved failure-is-detected
     /// would pass on that broken marker, because the broken marker detects
     /// failure too. What it could not do is tell success from silence.
+    /// 2352-pvcm: the pending kernel reboot is SAID, as expected, with both
+    /// versions; a matching kernel says none is pending; an old record says nothing.
+    #[test]
+    fn a_pending_guest_kernel_reboot_is_reported_as_expected() {
+        let pending = "phase complete\nkernel_running 6.19.10-300.fc44.aarch64\n\
+                       kernel_installed 7.3.4-200.fc44.aarch64\nkernel_reboot_pending yes\n";
+        let l = super::kernel_reboot_line(pending).expect("a line");
+        assert!(
+            l.contains("7.3.4-200.fc44.aarch64 installed")
+                && l.contains("6.19.10-300.fc44.aarch64 running")
+                && l.contains("2449-kxrb")
+                && l.contains("launch it again"),
+            "{l}"
+        );
+        let current = "phase complete\nkernel_running 7.3.4\nkernel_installed 7.3.4\nkernel_reboot_pending no\n";
+        assert!(
+            super::kernel_reboot_line(current)
+                .unwrap()
+                .contains("no reboot pending")
+        );
+        assert_eq!(super::kernel_reboot_line("phase complete\n"), None);
+    }
+
     #[test]
     fn provision_record_distinguishes_complete_aborted_and_failed() {
         let complete = "tillandsias-provision-state v1\nwritten_at 1800000000\nphase complete\n";

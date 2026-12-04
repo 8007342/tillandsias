@@ -125,6 +125,13 @@ pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
     ("never:", &[1]),
     ("drift:", &[1]),
     ("missing:", &[0, 1]),
+    // check-claims-across-branches (1034-whsp, ported in its Lua port): a sibling
+    // holds the packet (exit 1), and no branch or local fold knows it (exit 2).
+    ("claimed-elsewhere:", &[1]),
+    ("unknown-packet:", &[2]),
+    // check-deslop-sweep-health (829-dkuc, ported in 2400-hwnk): a rule that could
+    // not be scored is NOT a pass, and gets its own exit (2), never ok's 0.
+    ("unknown:", &[2]),
 ];
 
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {
@@ -292,8 +299,14 @@ pub fn parse_header(src: &str) -> Result<Header, crate::child_env::EnvRefusal> {
 }
 
 /// The name a verdict-less script is refused under: the file stem.
+///
+/// ORDER 2451-7wm7. On Windows a path may separate with `\` (a native temp dir,
+/// `C:\Users\...\helper.lua`), and splitting on `/` alone named the verdict
+/// `refused:no-verdict:C:\Users\...\helper`. A backslash is a separator there
+/// only: on unix it is a legal filename character, so it is kept.
 pub fn script_name(path: &str) -> String {
-    let base = path.rsplit('/').next().unwrap_or(path);
+    let is_sep = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+    let base = path.rsplit(is_sep).next().unwrap_or(path);
     base.strip_suffix(".lua").unwrap_or(base).to_string()
 }
 
@@ -725,8 +738,10 @@ fn register(
                 fs_t.set(
                     "read",
                     lua.create_function(move |_, p: String| {
-                        if std::path::Path::new(&p).is_absolute()
-                            && let Some(c) = within(&p)
+                        // 2453-ap8y: msys /c/... is absolute here too.
+                        let host = crate::lua_predicate::host_path_str(&p).into_owned();
+                        if std::path::Path::new(&host).is_absolute()
+                            && let Some(c) = within(&host)
                         {
                             return std::fs::read_to_string(&c)
                                 .map_err(|e| LuaError::RuntimeError(format!("fs.read: {p}: {e}")));
@@ -739,14 +754,21 @@ fn register(
             fs_t.set(
                 "walk",
                 lua.create_function(move |lua, (dir, opts): (String, Option<LuaTable>)| {
-                    if std::path::Path::new(&dir).is_absolute() {
+                    // 2453-ap8y: msys /c/... is an absolute path on Windows too.
+                    let host = crate::lua_predicate::host_path_str(&dir).into_owned();
+                    if std::path::Path::new(&host).is_absolute() {
                         // An absolute path is walkable when its realpath is inside
                         // the repo (a fixture's target/plan-scratch) or inside a
                         // declared read root; anywhere else is refused.
-                        let in_repo = crate::lua_predicate::find_repo_root()
-                            .ok()
-                            .and_then(|r| std::fs::canonicalize(&dir).ok().filter(|c| c.starts_with(&r)));
-                        let Some(base) = in_repo.or_else(|| within(&dir)) else {
+                        // strip_verbatim (2453-ap8y): Windows canonicalize answers
+                        // \\?\C:\..., which never starts_with the C:\ root.
+                        let in_repo = crate::lua_predicate::find_repo_root().ok().and_then(|r| {
+                            std::fs::canonicalize(&host)
+                                .ok()
+                                .map(crate::lua_predicate::strip_verbatim)
+                                .filter(|c| c.starts_with(&r))
+                        });
+                        let Some(base) = in_repo.or_else(|| within(&host)) else {
                             return Err(LuaError::RuntimeError(format!(
                                 "fs.walk: '{dir}' is outside the repo and every declared read root (-- @read-env)"
                             )));
@@ -870,6 +892,35 @@ fn register(
     Ok(())
 }
 
+/// ORDER 2417-jzhh. A module's source: `<root>/<rel>` first, then the
+/// checkout holding the running script, so a checker that a fixture roots in a
+/// scratch tree (cwd or TILLANDSIAS_REPO_ROOT) still finds the library beside
+/// it. Only `require` looks there; fs.*, proc.run and the root are unchanged.
+/// Neither present: an error naming every path tried.
+fn resolve_module_source(
+    name: &str,
+    rel: &str,
+    root: &std::path::Path,
+    script_root: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let mut tried = vec![root.join(rel)];
+    if let Some(sr) = script_root
+        && sr != root
+    {
+        tried.push(sr.join(rel));
+    }
+    for p in &tried {
+        if let Ok(src) = std::fs::read_to_string(p) {
+            return Ok(src);
+        }
+    }
+    let shown: Vec<String> = tried.iter().map(|p| p.display().to_string()).collect();
+    Err(format!(
+        "require: module '{name}' not found at {rel} (tried {})",
+        shown.join(", ")
+    ))
+}
+
 /// ORDER 2080-zcur. `require "common.fixture"` loads `lib/lua/common/fixture.lua`
 /// from the repo root, once per script. Only `[a-z0-9_]` segments joined by
 /// dots resolve, so a module name can never leave `lib/lua/`. There is no
@@ -898,9 +949,9 @@ fn install_require(lua: &Lua) -> LuaResult<()> {
         }
         let root = crate::lua_predicate::find_repo_root().map_err(LuaError::RuntimeError)?;
         let rel = format!("lib/lua/{}.lua", name.replace('.', "/"));
-        let src = std::fs::read_to_string(root.join(&rel)).map_err(|e| {
-            LuaError::RuntimeError(format!("require: module '{name}' not found at {rel}: {e}"))
-        })?;
+        let script_root = crate::lua_predicate::script_repo_root();
+        let src = resolve_module_source(&name, &rel, &root, script_root.as_deref())
+            .map_err(LuaError::RuntimeError)?;
         let v: LuaValue = lua
             .load(&src)
             .set_name(format!("@{rel}"))
@@ -1546,6 +1597,96 @@ pub fn cli_classify(args: &[String]) -> ! {
 
 #[cfg(test)]
 mod tests {
+
+    /// ORDER 2451-7wm7. The verdict name is the file stem on every platform;
+    /// a backslash separates on Windows only.
+    #[test]
+    fn the_script_name_is_the_stem_for_either_separator() {
+        assert_eq!(super::script_name("scripts/lua/test-x.lua"), "test-x");
+        assert_eq!(super::script_name("helper.lua"), "helper");
+        let back = super::script_name(r"C:\Users\u\.tmpA\helper.lua");
+        if cfg!(windows) {
+            assert_eq!(back, "helper");
+        } else {
+            assert_eq!(
+                back, r"C:\Users\u\.tmpA\helper",
+                "a backslash is a filename char on unix"
+            );
+        }
+    }
+
+    // ORDER 2417-jzhh: require's two places, and the error when neither has it.
+    fn module_tree(with: bool) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        if with {
+            std::fs::create_dir_all(d.path().join("lib/lua/common")).unwrap();
+            std::fs::write(
+                d.path().join("lib/lua/common/m.lua"),
+                format!("return '{}'", d.path().display()),
+            )
+            .unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn require_reads_the_module_under_the_root_first() {
+        let (root, script) = (module_tree(true), module_tree(true));
+        let src = super::resolve_module_source(
+            "common.m",
+            "lib/lua/common/m.lua",
+            root.path(),
+            Some(script.path()),
+        )
+        .unwrap();
+        assert!(src.contains(&root.path().display().to_string()), "{src}");
+    }
+
+    #[test]
+    fn require_falls_back_to_the_scripts_checkout() {
+        let (root, script) = (module_tree(false), module_tree(true));
+        let src = super::resolve_module_source(
+            "common.m",
+            "lib/lua/common/m.lua",
+            root.path(),
+            Some(script.path()),
+        )
+        .unwrap();
+        assert!(src.contains(&script.path().display().to_string()), "{src}");
+    }
+
+    #[test]
+    fn require_names_both_paths_when_neither_has_the_module() {
+        let (root, script) = (module_tree(false), module_tree(false));
+        let e = super::resolve_module_source(
+            "common.m",
+            "lib/lua/common/m.lua",
+            root.path(),
+            Some(script.path()),
+        )
+        .unwrap_err();
+        assert!(e.contains("module 'common.m' not found"), "{e}");
+        assert!(
+            e.contains(
+                &root
+                    .path()
+                    .join("lib/lua/common/m.lua")
+                    .display()
+                    .to_string()
+            ),
+            "{e}"
+        );
+        assert!(
+            e.contains(
+                &script
+                    .path()
+                    .join("lib/lua/common/m.lua")
+                    .display()
+                    .to_string()
+            ),
+            "{e}"
+        );
+    }
     use super::*;
 
     #[test]

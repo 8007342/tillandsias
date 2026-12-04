@@ -1,0 +1,35 @@
+# @trace spec:default-image
+# @trace order:2473-ocla, order:2454-lhar, order:2456-lrly
+#
+# The OpenCode lane offers local-model agents on Tab (local-build, local-plan)
+# served by the host's Lemonade Server, but only when Lemonade lists a usable
+# model; otherwise nothing is added and the lane starts as before. Red before
+# 2473-ocla: all five arms fail (no lemonade_opencode_config, entrypoint not
+# wired).
+name: litmus:forge-opencode-local-agents
+spec: default-image
+phase: pre-build
+description: With a stub Lemonade /models answer, the OpenCode config gains provider lemonade (openai-compatible, baseURL from TILLANDSIAS_LEMONADE_URL, only downloaded chat/tool-calling models) and primary agents local-build (full tools) and local-plan (write, edit, bash off) on the chosen model (tool-calling first, then largest context_length, then smallest id), keeping default_agent, model and existing agents. Unreachable or empty Lemonade leaves config.json byte-identical with one note:opencode-local line. The entrypoint exports NO_PROXY for Lemonade and runs the generator after the overlay.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash and curl; a stub Lemonade /models answer in a scratch file and an unreachable 127.0.0.1:1 URL (no network)
+
+critical_path:
+  - step: "agents added with a usable answer; selection rule; unreachable and empty answers leave the config unchanged with a note; entrypoint wired"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-opencode-local-agents.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-opencode-local-agents:5 arms"
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "five arms: AGENTS, RULE, UNAVAILABLE, EMPTY, WIRED"
+  log_fields:
+    spec: "default-image"
+    test: "forge-opencode-local-agents"
+
+rollback:
+  on_failure: "read the FAIL lines; the generator is lemonade_opencode_config in images/default/lib-local-models.sh and the opencode mode of images/default/lua/local-models-pi.lua"
+  command: "grep -nE 'lemonade_opencode_config|mode == \"opencode\"' images/default/lib-local-models.sh images/default/lua/local-models-pi.lua images/default/entrypoint-forge-opencode.sh"

@@ -143,9 +143,11 @@ pub const PROC_RUN_FIELDS: &[&str] = &[
     "argv",
     "cwd",
     "env",
+    "env_unset",
     "stdin",
     "timeout_ms",
     "group",
+    "detach",
     "capture_bytes",
 ];
 
@@ -163,8 +165,9 @@ pub const PROC_RUN_DEFAULT_TIMEOUT_MS: u64 = 300_000;
 pub(crate) fn base_env_command(
     argv: Vec<String>,
     call: &[(String, String)],
+    unset: &[String],
 ) -> Result<tillandsias_exec::Command, crate::child_env::EnvRefusal> {
-    Ok(crate::child_env::ChildEnv::for_call(call)?.command(argv))
+    Ok(crate::child_env::ChildEnv::for_call(call, unset)?.command(argv))
 }
 
 /// The cwd a door runs in when the call names none: the repository root, else
@@ -206,7 +209,7 @@ pub(crate) fn prepare_shell(
             d.remedy.unwrap_or_default()
         )));
     }
-    let mut cmd = base_env_command(argv, &[])
+    let mut cmd = base_env_command(argv, &[], &[])
         .map_err(|r| mlua::Error::RuntimeError(format!("sh.run: {}", r.lines())))?
         .current_dir(&cwd);
     let timeout_ms = timeout_ms.unwrap_or(PROC_RUN_DEFAULT_TIMEOUT_MS);
@@ -244,6 +247,7 @@ pub fn policy_gate(
         regime,
         caller: caller.to_string(),
         env: env.to_vec(),
+        script: script_rel(&root),
     };
     let d = cp::decide_execution(
         &req,
@@ -256,7 +260,7 @@ pub fn policy_gate(
     (d.strictness != cp::Strictness::Allow).then_some(d)
 }
 
-/// `proc.run{argv=..., cwd, env, stdin, timeout_ms, group}` (order 1384-aixy,
+/// `proc.run{argv=..., cwd, env, env_unset, stdin, timeout_ms, group}` (order 1384-aixy,
 /// design section 4.1): one process, run to completion, returned as a VALUE.
 /// A non-zero exit, a signal and a timeout are all DATA; only programmer
 /// errors raise. proc.run remains synchronous; the scoped script runner adds
@@ -407,9 +411,34 @@ pub(crate) fn validate_proc(
             )));
         }
     }
+    // ORDER 2305-zm8j: names this call drops from the inherited environment.
+    let mut env_unset: Vec<String> = Vec::new();
+    match spec.get::<LuaValue>("env_unset")? {
+        LuaValue::Nil => {}
+        LuaValue::Table(t) => {
+            for pair in t.pairs::<LuaValue, LuaValue>() {
+                let (LuaValue::Integer(_), LuaValue::String(p)) = pair? else {
+                    return Err(err("env_unset must be a list of strings".into()));
+                };
+                let p = p.to_str()?.to_string();
+                if !crate::child_env::unset_pattern_ok(&p) {
+                    return Err(err(format!(
+                        "env_unset entry '{p}' must be a variable name, or a name prefix ending in one '*'"
+                    )));
+                }
+                env_unset.push(p);
+            }
+        }
+        other => {
+            return Err(err(format!(
+                "env_unset must be a list of strings, not a {}",
+                other.type_name()
+            )));
+        }
+    }
     // ORDER 2031-dwwy: the one builder; a per-call class-A literal is a
     // programmer error and raises before anything is authorised or spawned.
-    let mut cmd = base_env_command(argv.clone(), &env_added)
+    let mut cmd = base_env_command(argv.clone(), &env_added, &env_unset)
         .map_err(|r| err(r.lines()))?
         .current_dir(&cwd);
 
@@ -456,6 +485,30 @@ pub(crate) fn validate_proc(
             "group=false is not supported by script-owned {caller}"
         )));
     }
+
+    // ORDER 2294-dtch. `detach = true`: the group is NOT reaped when the
+    // leader exits (by itself or by a kill from the script), so a fixture can
+    // see what its subject left behind. The deadline, `:kill()` and the
+    // script's scope close still end the whole group. Without it every
+    // "nothing survived" arm passes on a subject that leaks, because the
+    // runner reaped the leak first. The caller owns killing what survives.
+    // Unix only: on Windows the job object still ends descendants.
+    let detach = match spec.get::<LuaValue>("detach")? {
+        LuaValue::Nil => false,
+        LuaValue::Boolean(b) => b,
+        other => {
+            return Err(err(format!(
+                "detach must be a boolean, not a {}",
+                other.type_name()
+            )));
+        }
+    };
+    if detach && !group {
+        return Err(err(format!(
+            "detach=true needs group (the default); with group=false there is no group to leave unreaped in {caller}"
+        )));
+    }
+    cmd = cmd.detach(detach);
 
     // Per-fd capture cap (order 1443-esm5). Unset keeps the executor's default
     // (tillandsias_exec::DEFAULT_CAPTURE_BYTES); a clipped capture comes back
@@ -602,7 +655,7 @@ pub(crate) fn proc_result_to_lua(
 /// on native Windows while porting the archiver, order 1380-u7sq). Strip the
 /// prefix for drive-letter paths only; UNC and device paths are left as they
 /// are. A no-op everywhere else.
-fn strip_verbatim(p: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(s) = p.to_str()
@@ -613,6 +666,30 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
         }
     }
     p
+}
+
+/// ORDER 2453-ap8y (census item cens-a). A path a script received from Git bash on Windows is in
+/// msys form, `/c/Users/...`. Natively that has a root but no drive prefix, so
+/// `is_absolute()` is false and `root.join` turned it into `C:\c\Users\...`,
+/// which every fs verb then refused as "outside the repository root" even for
+/// a scratch dir under <repo>/target (doris's msys census, 2026-11-27: about 9
+/// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
+/// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
+/// ordinary absolute path and is returned unchanged.
+pub(crate) fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        let b = s.as_bytes();
+        if b.len() >= 2
+            && b[0] == b'/'
+            && b[1].is_ascii_alphabetic()
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            let drive = (b[1] as char).to_ascii_uppercase();
+            let rest = if b.len() == 2 { "/" } else { &s[2..] };
+            return std::borrow::Cow::Owned(format!("{drive}:{rest}"));
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
 }
 
 /// The path the CONTAINMENT test compares against the (canonical) root: the
@@ -664,7 +741,8 @@ fn resolve_write_path(root: &Path, path_str: &str, verb: &str) -> Result<PathBuf
     if path_str.is_empty() {
         return Err(format!("{verb}: refused — empty path"));
     }
-    let path = Path::new(path_str);
+    let host = host_path_str(path_str);
+    let path = Path::new(host.as_ref());
     let normalized = if path.is_absolute() {
         normalize_path(path)
     } else {
@@ -716,6 +794,7 @@ fn fixture_write_guard(root: &Path, target: &Path, verb: &str) -> Result<(), mlu
         regime: "fixture".into(),
         caller: verb.to_string(),
         env: Vec::new(),
+        script: None,
     };
     cp::audit_decision(&req, &d, None);
     Err(mlua::Error::RuntimeError(format!(
@@ -1046,6 +1125,16 @@ fn validate_repo_root(root: PathBuf) -> Result<PathBuf, String> {
 /// probe all resolved there (27/27 where a dead ELF should have skipped).
 static SCRIPT_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// The running script's path relative to `root`, both canonicalised; `None`
+/// outside script mode or when the script is not under `root`. It comes from
+/// the runner's argv, so a script cannot name itself as another (2469-qigv).
+fn script_rel(root: &Path) -> Option<String> {
+    let script = SCRIPT_PATH.get()?.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    let rel = script.strip_prefix(&root).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
 /// Enter script mode for this process (see [`SCRIPT_PATH`]). Idempotent.
 pub(crate) fn enter_script_mode(script: &Path) {
     let abs = if script.is_absolute() {
@@ -1058,7 +1147,34 @@ pub(crate) fn enter_script_mode(script: &Path) {
     let _ = SCRIPT_PATH.set(abs);
 }
 
+/// Whether `root` is the cwd's NEAREST repository: the first ancestor of the
+/// cwd, itself included, holding plan/index.yaml or .git, both canonicalised.
+/// Containment alone is not enough: fixtures build scratch trees under the
+/// checkout's own target/, so the cwd is inside PROJECT_ROOT while its tree is
+/// the scratch one (2120-a44w). No marker above the cwd keeps the old answer
+/// (PROJECT_ROOT counts when it contains the cwd); no cwd, or an unreadable cwd
+/// or root, answers false.
+fn project_root_is_the_cwds_repo(root: &Path, cwd: Option<&Path>) -> bool {
+    let (Some(Ok(cwd)), Ok(root)) = (cwd.map(|c| c.canonicalize()), root.canonicalize()) else {
+        return false;
+    };
+    match walk_up_to_repo(cwd.clone()) {
+        Some(nearest) => nearest == root,
+        None => cwd.starts_with(&root),
+    }
+}
+
 /// The first ancestor of `start` (inclusive) that holds plan/index.yaml or .git.
+/// ORDER 2417-jzhh. The repository containing the running script, for
+/// `require` only: a library module travels with the script that requires it.
+/// A fixture that roots a checker in a scratch tree (cwd or
+/// TILLANDSIAS_REPO_ROOT) keeps fs.* and proc.run there, but the checker's
+/// `require "common.x"` still finds the module beside the checker.
+pub(crate) fn script_repo_root() -> Option<PathBuf> {
+    let script = SCRIPT_PATH.get()?;
+    walk_up_to_repo(script.parent()?.to_path_buf())
+}
+
 fn walk_up_to_repo(mut dir: PathBuf) -> Option<PathBuf> {
     loop {
         if dir.join("plan/index.yaml").is_file() || dir.join(".git").exists() {
@@ -1089,11 +1205,20 @@ fn locate_repo_root_from(
     script: Option<PathBuf>,
     exe: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    for p in [repo_root_env, project_root_env].into_iter().flatten() {
-        let pb = PathBuf::from(p);
-        if pb.is_dir() {
-            return Some(pb);
-        }
+    if let Some(pb) = repo_root_env.map(PathBuf::from).filter(|p| p.is_dir()) {
+        return Some(pb);
+    }
+    // ORDER 2120-a44w: PROJECT_ROOT counts only when it is the cwd's own repo.
+    // The litmus runner exports it for its children (1268-m2ir), so a fixture
+    // that runs a guard from a scratch repo used to have the guard read the REAL
+    // checkout instead: a negative control "passed a dead glob", and the
+    // status-loss fixture read real rows. Otherwise the cwd's own repo wins (the
+    // walk below). TILLANDSIAS_REPO_ROOT stays an explicit override.
+    if let Some(pb) = project_root_env
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir() && project_root_is_the_cwds_repo(p, cwd.as_deref()))
+    {
+        return Some(pb);
     }
     if let Some(found) = cwd.and_then(walk_up_to_repo) {
         return Some(found);
@@ -1405,7 +1530,8 @@ pub fn build_environment_logged(class: PredicateClass, reads: ReadLog) -> Result
                         "fs.read: refused — empty path".to_string(),
                     ));
                 }
-                let path = Path::new(&path_str);
+                let host = host_path_str(&path_str);
+                let path = Path::new(host.as_ref());
                 let normalized = if path.is_absolute() {
                     normalize_path(path)
                 } else {
@@ -1824,6 +1950,26 @@ impl PredicateRegistry {
 mod tests {
     use super::*;
 
+    /// ORDER 2453-ap8y (census item cens-a). On Windows an msys path gains its drive; elsewhere
+    /// `/c/x` is an ordinary absolute path and is left exactly as written.
+    /// Strings that only look similar (`/cx`, `//c/x`, a relative `c/x`) never
+    /// translate.
+    #[test]
+    fn an_msys_path_gains_its_drive_on_windows_only() {
+        let cases = [("/c/Users/x", "C:/Users/x"), ("/d", "D:/"), ("/c/", "C:/")];
+        for (input, windows) in cases {
+            let want = if cfg!(windows) { windows } else { input };
+            assert_eq!(host_path_str(input), want, "{input}");
+        }
+        for unchanged in ["/cx/y", "//c/x", "c/x", "C:/Users/x", "", "/", "/1/x"] {
+            assert_eq!(
+                host_path_str(unchanged),
+                unchanged,
+                "{unchanged:?} must not translate"
+            );
+        }
+    }
+
     /// Order 1470-dbuw: replacing source must never replay the old verdict.
     #[test]
     fn re_registering_a_predicate_invalidates_its_memo() {
@@ -1908,13 +2054,64 @@ mod tests {
         assert!(validate_repo_root(std::env::temp_dir()).is_ok());
     }
 
+    /// ORDER 2120-a44w. PROJECT_ROOT names the real checkout (the litmus runner
+    /// exports it); a fixture's scratch repository lives under that checkout's
+    /// target/. From inside the scratch repo the scratch repo is the root, not
+    /// the checkout; from the checkout itself PROJECT_ROOT is honoured; and
+    /// TILLANDSIAS_REPO_ROOT is still the explicit override.
+    #[test]
+    fn project_root_is_honoured_only_from_its_own_repository() {
+        let base = std::env::temp_dir().join(format!("a44w-{}", std::process::id()));
+        let project = base.join("project");
+        let scratch = project.join("target/plan-scratch/fixture");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::create_dir_all(scratch.join(".git")).unwrap();
+        let pr = Some(project.to_string_lossy().into_owned());
+        let canon = |p: Option<PathBuf>| p.map(|p| p.canonicalize().unwrap());
+
+        // The defect: PROJECT_ROOT beat the scratch repo the cwd is in.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                None,
+                pr.clone(),
+                Some(scratch.clone()),
+                None,
+                None
+            )),
+            Some(scratch.canonicalize().unwrap())
+        );
+        // From the project itself (or a subdir with no marker of its own) it counts.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                None,
+                pr.clone(),
+                Some(project.join("target")),
+                None,
+                None
+            )),
+            Some(project.canonicalize().unwrap())
+        );
+        // The explicit override is not narrowed.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                Some(project.to_string_lossy().into_owned()),
+                None,
+                Some(scratch.clone()),
+                None,
+                None
+            )),
+            Some(project.canonicalize().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// ORDER 2213-ag5u. In script mode the runner binary's own checkout is
     /// never the root: a scratch dir that is not a repository (the fixture
     /// that measured the real tree 27/27) resolves to NOTHING, and a script
     /// inside a repository roots at that repository even from a foreign cwd.
     #[test]
     fn script_mode_never_falls_back_to_the_runners_checkout() {
-        let base = std::env::temp_dir().join(format!("ag5u-{}", std::process::id()));
+        let base = crate::test_scratch::path(format!("ag5u-{}", std::process::id()));
         let scratch = base.join("scratch");
         let repo = base.join("repo");
         let runner_checkout = base.join("runner");

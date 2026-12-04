@@ -102,13 +102,13 @@ local SURFACES = {
     -- bound as gate steps, one hop further than the list reached; reported as
     -- orphans for a day while actively guarding (and "fixing" that by wiring
     -- them again would have double-run them).
-    "scripts/test-jq-multiline-capture.sh",
-    "scripts/test-wt-reparse-scan.sh",
+    "scripts/lua/test-jq-multiline-capture.lua",
+    "scripts/lua/test-wt-reparse-scan.lua",
     -- 2031-zq68: lua/verify-image-usable.lua is run by build-image.sh and
     -- with-nix-builder.sh at runtime, and in the gate by this fixture (bound
     -- as gate step 105-1073-dqtx); the .sh it replaced was outside the
     -- population, so the port made it countable.
-    "scripts/test-image-usability-check.sh",
+    "scripts/lua/test-image-usability-check.lua",
 }
 
 local function ends_with(s, suffix) return suffix == "" or s:sub(-#suffix) == suffix end

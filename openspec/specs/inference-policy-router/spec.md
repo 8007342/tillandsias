@@ -362,6 +362,183 @@ underlying silicon.
 - **THEN** the router MUST prefer the Vulkan lane for every workload class,
   including `background`
 
+### Requirement: A forge can rely on a stable local-inference contract served by host Lemonade
+<!-- req-id: 670f192b -->
+
+On a host that runs Lemonade (Windows with the relay flag on, order 2466-lflg), every forge SHALL
+reach one OpenAI-compatible base URL, `http://localhost:13305/api/v1`, through its per-forge relay
+(2456-lrly). It SHALL NOT go through the egress proxy. The contract has to hold after a forge
+relaunch with no per-project setup, so that projects ship pipelines against it instead of
+workarounds. Order 2490-dalc; the first consumer is the demon_attack boss-art pipeline.
+
+- Workloads are placed by device so they don't contend:
+  - image generation, edits and upscaling run on the GPU (sd-cpp / TheNoise backends);
+  - vision review and bulk text run on the NPU (FLM / ryzenai);
+  - CPU rendering stays inside the forge.
+- The endpoints the forge can rely on are `/models`, `/chat/completions` (including image input),
+  `/images/generations`, `/images/edits` (multiple reference images, mask, seed) and `/images/upscale`. The relay allowlists `POST /api/v1/images/upscale` as a serialised media route with a 600 s response wait (2512-rups, 2514-ridl; the coordinator approved it on 2026-12-01 as an extension of the media allowlist ruled under 2456-lrly).
+- A forge SHALL decide its backend from the answer to `GET /models` at start: lemonade if it answers,
+  otherwise the project's own fallback.
+- A forge SHALL NOT download models. Downloads go through the tray's consent flow (2477-lgrt,
+  2478-lcal), or through the operator directly.
+- Lemonade exposes no ControlNet conditioning. The contract offers reference-conditioned edits instead,
+  and a project that needs pixel-locked conditioning SHALL make silhouette fidelity a property of its
+  own bake step, not assume the model provides it.
+
+#### Scenario: A relaunched forge finds the contract with no setup
+- **WHEN** a forge starts on a host with Lemonade up and the relay on
+- **THEN** `GET http://localhost:13305/api/v1/models` SHALL answer from inside the forge
+- **AND** `/images/edits` with several `image[]` references and a `seed` SHALL return images
+
+#### Scenario: No Lemonade
+- **WHEN** the probe gets no answer
+- **THEN** the forge SHALL use its fallback backend and print one note: line naming the cause (2480-pilr)
+
+### Requirement: FORGE-ROUTER-1 — OpenCode in a forge ships a local router and two router modes
+<!-- req-id: 7c3e91a2 -->
+
+Every forge MUST ship, out of the box, a local OpenCode router modelled on the
+host router (`~/.config/lemonade/opencode-router.mjs`): a node process on
+`localhost:13306` that reads Lemonade `/models`, asks a fast non-reasoning model
+(the benchmark-selected classifier, FORGE-ROUTER-2) to
+classify each request as FAST, CODE, or COMPLEX, picks a downloaded chat model
+by vision, tool-calling, and context needs, serialises requests, and proxies
+`/chat/completions`. The forge reaches Lemonade through the relay at
+`localhost:13305/api/v1` on Windows and, on Linux, through the enclave-only
+Lemonade in `images/inference` at `inference:13305` (FORGE-ROUTER-5).
+
+OpenCode MUST show Build and Plan plus two modes named exactly
+`Router LemonadeLocal` (picks among local Lemonade models only) and
+`Router Cloud + LemonadeLocal` (picks among local models and cloud models:
+Big Pickle always; Luna, Terra, Sol, and Astra only when signed in). The
+operator approved these names on 2026-12-01. Cloud credentials MUST NOT be
+held by the router; for cloud picks it MUST hand the choice back to OpenCode's
+own provider path. This supersedes the order 2508-ocln direction.
+
+`Router Cloud + LemonadeLocal` (order 2551-rclc; the operator approved the design
+on 2026-12-01) is a primary agent on `opencode/big-pickle`. For each turn it asks
+the router for a pick with `GET` or `POST /v1/route`. The router answers JSON
+(`target`, `agent`, `model`, `class`, `reason`, `cloud`) and proxies nothing.
+The primary agent then hands the turn to that model's subagent with OpenCode's
+`task` tool: `lemon-router` for local Lemonade, or `cloud-big-pickle` /
+`cloud-<openai model id>` for cloud. Big Pickle is always offered. The latest
+Luna, Terra, Sol, and Astra, and their `-fast` variants, are offered only when
+an OpenCode OpenAI login exists. "Latest" comes from `opencode models openai`
+of the OpenCode installed in the forge. The login is detected by its presence
+in `opencode auth list`, and no credential is read.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Lemonade unreachable
+- **WHEN** the forge cannot reach Lemonade
+- **THEN** both router modes MUST stay visible in OpenCode
+- **AND** selecting one MUST say why it cannot route, not fail silently
+
+#### Scenario: Cloud mode without sign-in
+- **WHEN** the user is not signed in
+- **THEN** `Router Cloud + LemonadeLocal` MUST offer only local models and Big Pickle
+
+### Requirement: FORGE-ROUTER-2 — Local Experts use host Lemonade on Windows and macOS, with benchmark-selected models
+<!-- req-id: 4b8d0f6e -->
+
+Local Experts MUST keep its own dedicated tab. On Windows and macOS it MUST use
+the host Lemonade server instead of ollama; Linux MAY keep ollama until host
+Lemonade is reachable from Linux forges. The model for each role (router
+classifier, each expert, embeddings) MUST be the largest model before the
+speed knee in a recorded benchmark on the host, and the benchmark record MUST
+name the model, device, and measured latency. Embedding models MUST be fast
+enough that the router and experts are not slowed by them.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Model choice is recorded
+- **WHEN** a role's model is chosen
+- **THEN** the choice MUST cite the benchmark row showing it is the largest before the knee
+
+#### Scenario: Lemonade embedding default (order 2557-qemb)
+- **WHEN** Local Experts embeds on the Lemonade backend (Windows, macOS, or Linux with `TILLANDSIAS_LEMONADE_URL` set) and no operator model is set
+- **THEN** the embedding model MUST be `Qwen3-Embedding-0.6B-GGUF`, with `Qwen3-Embedding-4B-GGUF` as the documented quality override
+- **AND** queries MUST carry the Qwen3-Embedding instruction prefix while documents carry none, and nomic models MUST keep `search_query:` / `search_document:`
+- **AND** a spec index built with another embedding model MUST NOT be queried with this one (the index is keyed by its model)
+
+#### Scenario: Windows tray pre-loads the embed model (order 2557-qemb, ruling (b))
+Ruled by the coordinator on 2026-12-02 (the operator may override).
+- **WHEN** a forge launches on Windows with the Lemonade relay
+- **THEN** the tray MUST load the embed model host-side through `POST /api/v1/load` with llamacpp_args `--parallel 1 -b 2048 -ub 2048`, falling back to the first downloaded of Qwen3-Embedding-4B-GGUF, nomic-embed-text-v1-GGUF, then any embeddings model, and MUST never pull
+- **AND** the relay MUST keep denying `/load`, `/pull`, `/unload` and `/delete`, and the forge MUST NOT POST `/load` through it
+- **AND** if the host-side load fails, the relay MUST withhold the embedding models from its approved set, so the forge sees no embed model and experts degrade as they do without an embed endpoint, never with an HTTP 500
+
+### Requirement: FORGE-ROUTER-3 — Agent call graph
+<!-- req-id: e5a27c19 -->
+
+Status: the operator approved this on 2026-12-01 (order 2554-acgr). Cloud agents MAY call local agents. Local agents
+MAY call sibling local agents and answer their parent. Local agents MUST NOT
+call cloud agents. The goal is frontier cloud models orchestrating local
+models that do file reading and busy work.
+
+OpenCode per-agent `permission.task` rules MUST enforce this. The router
+primary may task only `cloud-*` and `lemon-*` agents. Every `cloud-*` subagent
+may task only `lemon-*` agents, and every `lemon-*` subagent may task only
+`lemon-*` agents. `subagent_depth: 3` MUST cap nesting. OpenCode 1.19.6 counts
+depth from the root session, so a local agent serving a cloud subagent may call
+one sibling local agent (primary, cloud, local, sibling), and that sibling
+cannot spawn anything further.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Local agent tries to call a cloud agent
+- **WHEN** a local agent attempts to invoke a cloud agent
+- **THEN** the call MUST be refused and the refusal reported to its parent
+
+### Requirement: FORGE-ROUTER-4 — Local endpoints are named, never numeric loopback
+<!-- req-id: aecd4221 -->
+
+Every default for a local inference endpoint MUST use a readable host name,
+never `127.0.0.1`. The forge's Lemonade default is
+`http://localhost:13305/api/v1` (the router, `lib-local-models.sh`,
+`lib-embed-endpoint.sh`, and their tests), the in-forge router listens on
+`localhost:13306`, and OpenCode's `lemonade-router` provider uses
+`http://localhost:13306/v1`. Because `localhost` may resolve to `::1`, `127.0.0.1`,
+or both, the router MUST listen on every loopback address `localhost` resolves to,
+so IPv4-only and IPv6 clients both reach it. It MUST NOT listen on a
+non-loopback address. The operator approved this on 2026-12-01 (order 2556-lhrn,
+R1).
+
+@trace spec:inference-policy-router
+
+#### Scenario: IPv4 client reaches the router by name
+- **WHEN** the router starts with no host override and a client runs `curl -4 http://localhost:13306/health`
+- **THEN** the client MUST get `{"status":"ok",...}`
+- **AND** `curl -6` to the same URL MUST also answer when the host has `::1`
+
+#### Scenario: No numeric loopback default
+- **WHEN** the forge's Lemonade and router defaults are read
+- **THEN** none of them MUST name `127.0.0.1:13305` or `127.0.0.1:13306`
+
+### Requirement: FORGE-ROUTER-5 — Local model servers live on the private enclave only
+<!-- req-id: f3df3ecd -->
+
+Local model servers MUST be reachable only on the private enclave network. The
+host MUST reach them only through socket channels (a unix socket or vsock), never
+through a published TCP port. On Linux, `images/inference` runs Lemonade
+(`lemond`) enclave-only at `http://inference:13305/api/v1`, and the forge profile
+sets `TILLANDSIAS_LEMONADE_URL` to that URL; the forge defaults stay unchanged,
+so Linux behaviour changes only through that variable. This replaces the order
+2490-dalc idea of reaching host Lemonade via `host.containers.internal`. The
+operator approved this on 2026-12-01 (order 2556-lhrn, R2); the Linux container
+is implemented by memo-silverblue, not here.
+
+@trace spec:inference-policy-router
+
+#### Scenario: No published port
+- **WHEN** a local model server runs for forges
+- **THEN** it MUST NOT be published on a host TCP port
+- **AND** the host MUST reach it only through a unix socket or vsock
+
+#### Scenario: Linux forge finds enclave Lemonade
+- **WHEN** a Linux forge starts with the inference container running Lemonade
+- **THEN** `TILLANDSIAS_LEMONADE_URL` MUST be `http://inference:13305/api/v1`
+
 ## Gating for dependent packets
 
 - **Order 484 (`inference-policy-router`)** is gated on this spec in full.
