@@ -189,9 +189,16 @@ opencode_router_start() {
     # OpenCode must reach the router directly, never through the egress proxy.
     case ",${NO_PROXY:-}," in *",localhost,"*) ;; *) export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost" ;; esac
     case ",${no_proxy:-}," in *",localhost,"*) ;; *) export no_proxy="${no_proxy:+$no_proxy,}localhost" ;; esac
-    OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" \
+    # 2574-lmrc: the role-map profile (local-models-roles.json): windows when
+    # Lemonade comes through the tray relay (2562-lxwr), else linux. A host may
+    # set OPENCODE_ROUTER_HOST_PROFILE itself.
+    local profile="${OPENCODE_ROUTER_HOST_PROFILE:-}"
+    if [ -z "$profile" ]; then
+        if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then profile=windows; else profile=linux; fi
+    fi
+    OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
-    echo "note:opencode-router:started (localhost:$port -> $base, pid $!)"
+    echo "note:opencode-router:started (localhost:$port -> $base, profile $profile, pid $!)"
     return 0
 }
 

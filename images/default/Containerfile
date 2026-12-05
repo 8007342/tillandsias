@@ -152,6 +152,8 @@ COPY lib-local-models.sh /usr/local/lib/tillandsias/lib-local-models.sh
 # 2550-lrtr: the in-forge OpenCode router (mode "Router LemonadeLocal"), run by
 # node from the image; started by opencode_router_start in lib-local-models.sh.
 COPY opencode-router.mjs /usr/local/lib/tillandsias/opencode-router.mjs
+# 2574-lmrc: the per-host role map the router reads beside itself.
+COPY local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json
 
 # ── Entrypoints ────────────────────────────────────────────────
 COPY entrypoint.sh /usr/local/bin/tillandsias-entrypoint.sh
