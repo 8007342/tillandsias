@@ -96,10 +96,12 @@ impl EmbedAdmin for FakeLemonade {
             .lock()
             .unwrap()
             .iter()
-            .map(|m| serde_json::json!({ "model_name": m, "type": "llm" }))
+            .map(|m| loaded_entry(m, "llm", true))
             .collect();
         let b = serde_json::json!({
             "all_models_loaded": loaded,
+            "model_loaded": null,
+            "pinned_models": { "llm": 0, "embedding": 0 },
             "max_models": { "llm": 99, "embedding": 99 }
         })
         .to_string()
@@ -294,6 +296,24 @@ async fn retries_exhausted_stops_the_run_without_hammering() {
     assert!(matches!(got, RolePreload::LoadFailed { ref model, .. } if model == "a"));
 }
 
+/// One `all_models_loaded` entry in lemond 2026.48.3's real shape.
+fn loaded_entry(name: &str, pool: &str, with_type: bool) -> serde_json::Value {
+    let mut e = serde_json::json!({
+        "model_name": name,
+        "slot_pool": format!("standard/{pool}"),
+        "residency_class": "standard",
+        "pinned": false,
+        "is_busy": false,
+        "is_streaming": false,
+        "loaded": true,
+        "status": "ready"
+    });
+    if with_type {
+        e["type"] = serde_json::json!(pool);
+    }
+    e
+}
+
 // ── memo's measurement: lemond never refuses, it evicts LRU per pool ───────
 
 /// A fake lemond: every load answers 200; a load into a full pool silently
@@ -305,6 +325,10 @@ struct FakeLemond {
     max: Vec<(String, i64)>,
     /// Omit `type` from `all_models_loaded` entries (field names unseen live).
     omit_type: bool,
+    /// Fail this many loads; a failed load makes /health report an EMPTY
+    /// all_models_loaded while the models really stay resident.
+    fail_and_blank: Mutex<usize>,
+    blank: Mutex<bool>,
     /// Resident (id, pool), oldest first.
     resident: Mutex<Vec<(String, String)>>,
     loads: Mutex<Vec<String>>,
@@ -323,6 +347,8 @@ impl FakeLemond {
             max: max.iter().map(|(p, n)| (p.to_string(), *n)).collect(),
             resident: Mutex::new(resident),
             omit_type: false,
+            fail_and_blank: Mutex::new(0),
+            blank: Mutex::new(false),
             catalog,
             loads: Mutex::new(Vec::new()),
             evicted: Mutex::new(Vec::new()),
@@ -351,6 +377,14 @@ impl EmbedAdmin for FakeLemond {
         self.loads.lock().unwrap().push(body.clone());
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         let id = v["model_name"].as_str().unwrap().to_string();
+        {
+            let mut f = self.fail_and_blank.lock().unwrap();
+            if *f > 0 {
+                *f -= 1;
+                *self.blank.lock().unwrap() = true;
+                return Box::pin(async { Err(io::Error::other("load failed")) });
+            }
+        }
         let pool = self
             .catalog
             .iter()
@@ -374,38 +408,48 @@ impl EmbedAdmin for FakeLemond {
         Box::pin(async { Ok(()) })
     }
     fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
-        let r = self
-            .resident
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(i, _)| i.clone())
-            .collect();
-        Box::pin(async move { Ok(r) })
+        // Through the real parser, from the real-shape body.
+        let body = self.health_body();
+        Box::pin(async move {
+            crate::lemonade_models::parse_loaded_models(&body).map_err(io::Error::other)
+        })
     }
     fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
-        let loaded: Vec<serde_json::Value> = self
-            .resident
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(i, p)| {
-                if self.omit_type {
-                    serde_json::json!({ "model_name": i })
-                } else {
-                    serde_json::json!({ "model_name": i, "type": p })
-                }
-            })
-            .collect();
+        let b = self.health_body();
+        Box::pin(async move { Ok(b) })
+    }
+}
+
+impl FakeLemond {
+    fn health_body(&self) -> Vec<u8> {
+        let loaded: Vec<serde_json::Value> = if *self.blank.lock().unwrap() {
+            Vec::new()
+        } else {
+            self.resident
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(i, p)| loaded_entry(i, p, !self.omit_type))
+                .collect()
+        };
         let max: serde_json::Map<String, serde_json::Value> = self
             .max
             .iter()
             .map(|(p, n)| (p.clone(), serde_json::json!(n)))
             .collect();
-        let b = serde_json::json!({ "all_models_loaded": loaded, "max_models": max })
-            .to_string()
-            .into_bytes();
-        Box::pin(async move { Ok(b) })
+        let pinned: serde_json::Map<String, serde_json::Value> = self
+            .max
+            .iter()
+            .map(|(p, _)| (p.clone(), serde_json::json!(0)))
+            .collect();
+        serde_json::json!({
+            "all_models_loaded": loaded,
+            "max_models": max,
+            "pinned_models": pinned,
+            "model_loaded": null
+        })
+        .to_string()
+        .into_bytes()
     }
 }
 
@@ -563,5 +607,29 @@ fn a_models_own_type_field_wins_over_its_labels() {
             ("m".to_string(), "classification".to_string()),
             ("n".to_string(), "embedding".to_string())
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_load_that_blanks_the_resident_list_stops_the_run_unretried() {
+    // memo: after a failed load all_models_loaded can come back EMPTY while
+    // the models stay resident. That is never "free slots": stop, no retry.
+    let f = FakeLemond::new(
+        &[("a", "llm"), ("b", "llm"), ("user-x", "llm")],
+        &[("llm", 2)],
+        &["user-x"],
+    );
+    *f.fail_and_blank.lock().unwrap() = 1;
+    let (_s, sleep) = recorder();
+    let got = preload_roles(true, &f, &set(&["a", "b"], 9), &fast_backoff(), &sleep).await;
+    assert_eq!(
+        f.loads.lock().unwrap().len(),
+        1,
+        "no load after the list went blank"
+    );
+    assert!(f.evicted.lock().unwrap().is_empty());
+    assert!(
+        matches!(got, RolePreload::LoadFailed { ref model, .. } if model == "a"),
+        "{got:?}"
     );
 }
