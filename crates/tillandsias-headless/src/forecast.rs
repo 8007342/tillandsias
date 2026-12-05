@@ -253,7 +253,7 @@ mod tests {
         );
         assert_eq!(f["fits"], false, "2.3 GiB does not fit in 1 GiB");
         assert_eq!(f["would_wait_seconds"], 17);
-        let other = vec!["0x150e".to_string()];
+        let other = vec!["0xffff".to_string()];
         let f = forecast(
             &table(),
             &Inputs {
