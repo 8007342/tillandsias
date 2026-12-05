@@ -94,7 +94,7 @@ critical_path:
     assert_output_contains: "ok:hook-mover-enumeration-is-batched:all"
     timeout_ms: 120000
   - step: "host slug resolves without the hostname executable"
-    command: "bash scripts/test-host-slug-resolution.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-host-slug-resolution.lua 2>&1"
     expected_behavior: "ok:host-slug-resolution:"
     assert_exit: 0
     assert_output_contains: "ok:host-slug-resolution:"

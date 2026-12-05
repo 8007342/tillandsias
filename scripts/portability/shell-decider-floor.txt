@@ -57,7 +57,6 @@ scripts/test-gate-step-skip-exit.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
-scripts/test-host-slug-resolution.sh
 scripts/test-host-tools.sh
 scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
