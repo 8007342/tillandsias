@@ -49,7 +49,6 @@ scripts/test-check-carry-forward.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
 scripts/test-concurrent-forge-shared-stack.sh
-scripts/test-e2e-preflight-live-runtime.sh
 scripts/test-enclave-network-internal-discovery.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-swap-service.sh
