@@ -12,10 +12,9 @@ STEP_DESC="Checking the preflight door asks cargo fmt and clippy (1631-6w8z)"
 STEP_LUA="scripts/lua/test-rust-lints.lua"
 STEP_ERROR="the preflight door no longer asks the gate's fmt or clippy refusals, or reports a slow one as refused (1631-6w8z) — see the FAIL lines above"
 STEP_OK="Door cargo-lints fixture passed"
-# 2607-npk6 added arm 11 (the extracted door defines every _pf_* helper it
-# calls), a pure-Lua text check with no OS dependence. The darwin record below
-# was taken at 10 arms; a fresh darwin run replaces it when one is made.
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-10-12 darwin ok:rust-lints-fixture:10 arms"
+# Second-regime record at 11 arms (2610-fpud), replacing the 2026-10-12 one taken
+# before 2607-npk6 added arm 11. Run with TILLANDSIAS_PLAN_BIN set, as the gate does.
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:rust-lints-fixture:11 arms at 34235ffab"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"
