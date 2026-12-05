@@ -65,7 +65,10 @@ local r = T:run{ SH, IMG .. "/provider-oauth-vault.sh", "restore", timeout_ms = 
 local cred = WR .. "/home/.claude/.credentials.json"
 local ok, body = pcall(fs.read, cred)
 body = ok and body or ""
-local mode = text.trim((T:run{ "stat", "-c", "%a", W .. "/home/.claude/.credentials.json" }.stdout) or "")
+-- 2611-bsdp: GNU stat -c, then BSD stat -f %Lp (darwin's /usr/bin/stat has no -c).
+local m = T:run{ "stat", "-c", "%a", W .. "/home/.claude/.credentials.json" }
+if m.code ~= 0 then m = T:run{ "stat", "-f", "%Lp", W .. "/home/.claude/.credentials.json" } end
+local mode = text.trim(m.stdout or "")
 T:arm("2.1 restore materialises the credential file", r.code == 0 and body ~= "", "rc=" .. tostring(r.code))
 T:arm("2.2 credential file is 0600", r.code == 0 and mode == "600", "mode=" .. mode)
 T:arm("2.3 opaque document byte-identical", r.code == 0 and body == DOC, "document corrupted")
