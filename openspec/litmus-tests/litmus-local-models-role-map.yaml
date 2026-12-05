@@ -1,5 +1,5 @@
 # @trace spec:inference-policy-router
-# @trace order:2574-lmrc, order:2568-tj5m
+# @trace order:2574-lmrc
 #
 # FORGE-ROUTER-6: the Local Models router reads a per-host role map (data),
 # runs an NPU router on Windows, waits out busy replies and never evicts or

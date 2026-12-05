@@ -30,7 +30,7 @@
 // subagents (lemon-delegate -> delegate, lemon-coder -> code), busy back-off
 // (2, 4, 8, 16 s, retry_after honoured, then "resource busy, try again"), a
 // residency bound that never evicts, media routes, and a hook for the tray's
-// load forecast (2568-tj5m).
+// load forecast (memo's resources.forecast, not yet on trunk).
 //
 // /v1/route (order 2551-rclc, "Router Cloud + LemonadeLocal"): GET or POST
 // answers the pick as JSON, without proxying: { target: local|cloud, agent,
@@ -124,7 +124,7 @@ const unreachable = cause => `Router LemonadeLocal cannot route: Lemonade is unr
   "Build and Plan still work on their own models.";
 class Unreachable extends Error {}
 // Busy (operator ruling 2026-12-04, relayed for 2574-lmrc): model loads are
-// rate-limited host-side (the tray's limiter, 2568-ghcn). A busy reply (503 or
+// rate-limited host-side (the tray's load limiter, memo's work). A busy reply (503 or
 // 429, or an error typed busy) is waited out: 2, 4, 8, 16 s, each wait the
 // reply's retry_after when it gives one, capped at 16 s. After the last wait
 // the turn gets a plain "resource busy, try again" answer. The router NEVER
@@ -164,7 +164,7 @@ async function upstreamFetch(url, init, signal, perTryMs = 0) {
     await sleep(wait * backoffUnit(), signal);
   }
 }
-// Load-admission hook for the tray's forecast (row 2568-tj5m,
+// Load-admission hook for the tray's load forecast (memo's
 // resources.forecast). Not built here: when OPENCODE_ROUTER_FORECAST_URL is
 // set, GET <url>?model=<id> must answer { admit: bool, reason }; a refusal is
 // a Busy, waited out like any other. Unset (the default): every pick admitted.
