@@ -1,0 +1,15 @@
+# Gate step 2529-lgat — data, not code.
+#
+# The pre-push landed-gates entry classifies a preflight run against the
+# declared expected refusals: an undeclared refusal is red, a declared one is
+# expected, a declaration for another platform does not apply, and a log with no
+# preflight summary is could-not-run. The fixture judges saved logs through the
+# entry's --classify door, so it runs the same on every platform.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the pre-push landed-gates entry sorts preflight refusals against the declarations (2529-lgat)"
+STEP_LUA="scripts/lua/test-pre-push-landed-gates.lua"
+STEP_ERROR="the landed-gates entry misclassifies a preflight refusal (2529-lgat) — see the FAIL lines above"
+STEP_OK="Landed-gates entry sorts refusals into expected and red"
+STEP_SECOND_REGIME="yolanda 2026-12-02 msys ok:pre-push-landed-gates-fixture:11 arms"
+STEP_READS="scripts/lua/test-pre-push-landed-gates.lua scripts/lua/pre-push-landed-gates.lua scripts/landed-gates-expected-refusals.txt lib/lua/common/fixture.lua lib/lua/common/verdict.lua"

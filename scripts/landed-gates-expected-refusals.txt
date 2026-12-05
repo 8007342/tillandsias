@@ -1,0 +1,11 @@
+# landed-gates-expected-refusals.txt (2529-lgat), read by scripts/lua/pre-push-landed-gates.lua.
+#
+# One preflight refusal per line that a host gives for a reason that is not the
+# diff's fault:  <scope> <decider-file> <reason...>
+# scope is a platform (linux, macos, windows), a host name, or * .
+# A declared refusal is reported as expected:, not as red. A declaration that
+# no longer fires is reported as unfired:, so delete it when you see that.
+#
+# Declare a refusal only with its reason and, where there is one, the order that
+# will fix it. A line here is a known hole in what the host checks before push,
+# not a pass.
