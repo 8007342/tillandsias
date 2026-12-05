@@ -7239,7 +7239,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # exercises the ledger arms — a fix of "skip always" would pass the first
     # arm and remove the validation the lane depends on.
     _step "Checking an unrunnable plan binary skips with a reason, not a precondition FAIL (1058-fenk)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-runnability-precondition.sh" 2>&1; then
+    # The fixture is Lua. No runnable plan binary is a failed check.
+    _pbrp_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbrp_plan=""
+    case "$_pbrp_plan" in ./*) _pbrp_plan="$SCRIPT_DIR/${_pbrp_plan#./}" ;; esac
+    if [[ -z "$_pbrp_plan" ]]; then
+        _error "could-not-run:plan-binary-runnability:no-plan-binary — scripts/lua/test-plan-binary-runnability-precondition.lua needs tillandsias-plan script run (1058-fenk)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run env TILLANDSIAS_PLAN_BIN="$_pbrp_plan" "$_pbrp_plan" script run scripts/lua/test-plan-binary-runnability-precondition.lua) 2>&1; then
         _error "the issue-capture precondition no longer distinguishes an unrunnable binary from an absent one (1058-fenk) — see the verdict line above"
         exit 1
     fi
