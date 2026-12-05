@@ -1973,47 +1973,12 @@ WantedBy=multi-user.target
         // now unconditional. The guest-side gate lives in tillandsias-headless
         // main.rs (local_inference_disabled), which a --listen-vsock guest
         // also sets for itself.
-        let low_power_env = WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE;
         // ORDER 793-a8e7: the WSL2 Vulkan opt-in reaches the guest the same
         // way. The guest-side gate is wsl2_vulkan_opt_in_tier in
         // tillandsias-headless main.rs.
         let gpu_env =
             inference_gpu_unit_line(std::env::var("TILLANDSIAS_INFERENCE_GPU").ok().as_deref());
-        let headless_unit = format!(
-            r#"[Unit]
-Description=Tillandsias headless (in-VM vsock control wire)
-After=network-online.target podman.socket tillandsias-headless-fetch.service
-Wants=network-online.target podman.socket
-Requires=tillandsias-headless-fetch.service
-# Bound the restart loop (order 735-ewzp). A daemon that can never start
-# should end in `failed`, loudly and once, not restart every two seconds
-# forever. This used to say "the restart loop the ExecStartPost readiness
-# probe can create"; that probe is no longer on this unit (757-4hdt) and the
-# stale wording briefly made a `grep -c ExecStartPost` on the generated file
-# report 1 during verification -- a comment answering a check about
-# directives, which is the shape 601-462g names. These are [Unit] directives on
-# modern systemd -- placing them under [Service], where they read more
-# naturally, gets them silently ignored, which would be the same
-# looks-configured-does-nothing shape this packet exists to remove.
-StartLimitIntervalSec=120
-StartLimitBurst=3
-[Service]
-Type=exec
-ExecStartPre=/usr/bin/mkdir -p /run/user/0
-ExecStartPre=/usr/bin/chmod 0700 /run/user/0
-ExecStartPre=/usr/local/lib/tillandsias/headless-preflight.sh
-Environment=HOME=/root
-Environment=XDG_RUNTIME_DIR=/run/user/0
-Environment=TILLANDSIAS_VAULT_API_BASE_URL=https://vault:8200
-{low_power_env}{gpu_env}ExecStart=/usr/local/bin/tillandsias-headless --listen-vsock 42420
-Restart=on-failure
-RestartSec=2s
-StandardOutput=journal+console
-StandardError=journal+console
-[Install]
-WantedBy=multi-user.target
-"#
-        );
+        let headless_unit = headless_unit_text(gpu_env);
         self.wsl_root_write(
             "/etc/systemd/system/tillandsias-headless.service",
             &headless_unit,
@@ -2430,6 +2395,47 @@ fn parse_headless_version(stdout: &str) -> Option<String> {
 const WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE: &str = "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
 ";
 
+/// ORDER 2580-wnol: the guest's tillandsias-headless.service. Always carries
+/// the no-local-inference switch, so the Windows guest never runs ollama.
+fn headless_unit_text(gpu_env: &str) -> String {
+    let low_power_env = WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE;
+    format!(
+        r#"[Unit]
+Description=Tillandsias headless (in-VM vsock control wire)
+After=network-online.target podman.socket tillandsias-headless-fetch.service
+Wants=network-online.target podman.socket
+Requires=tillandsias-headless-fetch.service
+# Bound the restart loop (order 735-ewzp). A daemon that can never start
+# should end in `failed`, loudly and once, not restart every two seconds
+# forever. This used to say "the restart loop the ExecStartPost readiness
+# probe can create"; that probe is no longer on this unit (757-4hdt) and the
+# stale wording briefly made a `grep -c ExecStartPost` on the generated file
+# report 1 during verification -- a comment answering a check about
+# directives, which is the shape 601-462g names. These are [Unit] directives on
+# modern systemd -- placing them under [Service], where they read more
+# naturally, gets them silently ignored, which would be the same
+# looks-configured-does-nothing shape this packet exists to remove.
+StartLimitIntervalSec=120
+StartLimitBurst=3
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/mkdir -p /run/user/0
+ExecStartPre=/usr/bin/chmod 0700 /run/user/0
+ExecStartPre=/usr/local/lib/tillandsias/headless-preflight.sh
+Environment=HOME=/root
+Environment=XDG_RUNTIME_DIR=/run/user/0
+Environment=TILLANDSIAS_VAULT_API_BASE_URL=https://vault:8200
+{low_power_env}{gpu_env}ExecStart=/usr/local/bin/tillandsias-headless --listen-vsock 42420
+Restart=on-failure
+RestartSec=2s
+StandardOutput=journal+console
+StandardError=journal+console
+[Install]
+WantedBy=multi-user.target
+"#
+    )
+}
+
 /// ORDER 793-a8e7: the guest-unit line that forwards the WSL2 Vulkan opt-in.
 /// Only the exact opt-in value is forwarded, so an unset or mistyped variable
 /// writes the same unit as before this order (byte-identical default).
@@ -2448,16 +2454,26 @@ mod tests {
     /// whatever the tray's own environment says.
     #[test]
     fn windows_guest_unit_always_disables_local_inference_2580() {
-        assert_eq!(
-            super::WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE,
-            "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
-"
-        );
-        let src = include_str!("wsl_lifecycle.rs");
-        assert!(src.contains("let low_power_env = WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE;"));
-        assert!(
-            src.contains("{low_power_env}{gpu_env}ExecStart=/usr/local/bin/tillandsias-headless")
-        );
+        // Behaviour, not source text: the unit the tray writes, with and
+        // without the Vulkan opt-in, sets the switch before ExecStart.
+        for gpu in [
+            "",
+            "Environment=TILLANDSIAS_INFERENCE_GPU=vulkan
+",
+        ] {
+            let unit = super::headless_unit_text(gpu);
+            let line = unit
+                .find(
+                    "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
+",
+                )
+                .expect("the switch must be in the unit");
+            let exec = unit
+                .find("ExecStart=/usr/local/bin/tillandsias-headless")
+                .unwrap();
+            assert!(line < exec, "{unit}");
+            assert_eq!(unit.matches("TILLANDSIAS_NO_LOCAL_INFERENCE").count(), 1);
+        }
     }
 
     /// ORDER 793-a8e7: the opt-in reaches the guest unit only when it says
@@ -3180,11 +3196,9 @@ mod tests {
     #[test]
     fn wsl_headless_service_prepares_runtime_env() {
         let source = include_str!("wsl_lifecycle.rs");
-        let headless_unit = source
-            .split("// 4. tillandsias-headless.service")
-            .nth(1)
-            .and_then(|tail| tail.split("// Enable AND start the units now.").next())
-            .expect("headless unit window");
+        // 2580-wnol: the unit is the VALUE headless_unit_text builds, not a
+        // source window (the definition moved out of the provisioner).
+        let headless_unit = &super::headless_unit_text("");
 
         assert!(source.contains("cat > {path}"));
         assert!(source.contains("/usr/local/lib/tillandsias/headless-preflight.sh"));
