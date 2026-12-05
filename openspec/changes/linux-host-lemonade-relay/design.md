@@ -120,3 +120,101 @@ The goal is a suite of models resident at the same time:
    answers? The design assumes an explicit opt-in.
 2. Where should the roles run on macuahuitl (GPU, NPU or CPU)? The design
    measures first and asks after.
+
+## The router owns the model lifecycle (operator direction, 2026-12-05)
+
+Operator, verbatim: "We won't have the forge's themselves load or pull models,
+but the router should be able to ;) We'll want to pre-load and keep a tiny
+model warm, for the local experts, and to be an expert on Tillandsias, the
+Forge, Windows, OSX, and Linux, Pulling and Loading models, measuring
+resources, etc, so all prompts go through the local router which quickly and
+efficiently shall measure resources, use a local classifier model or even a
+tiny thinking model, and decide to load or even pull and load other models.
+Since frontier models keep getting updated we'll have this router updated
+every few releases, and we have to make sure their downloaded models have
+eviction policies, autodownloads, auto updates, and survive forge restarts,
+and tillandsias upgrades :D"
+
+### Consequence: the router is host-side
+
+Ruling (b) is still in force: a forge is refused `/load`, `/unload`, `/pull` and
+`/delete`. The router may use those routes. Anything that runs inside a forge
+can do whatever the forge can do, so the router cannot run in the forge. Today
+it does (`opencode-router.mjs` on the forge's `localhost:13306`). So:
+
+- **The router runs in the tray, one per host.** On Linux it runs
+  in-process or as a tray-supervised service. On Windows and macOS it runs in
+  the tray beside the relay. Forges reach it only through their relay lane,
+  and the relay sends a forge's chat requests to the router, not to lemond.
+- **Only the router's own connection may call the lifecycle routes.** That
+  connection is in the host process and needs no lane credential. A forge's
+  lane is never given the lifecycle routes, whatever it sends.
+- The forge side keeps one OpenAI-shaped endpoint, `TILLANDSIAS_LEMONADE_URL`.
+  Whether a request runs on a resident model, a newly loaded one or a newly
+  pulled one is the router's decision, and the forge never sees it.
+
+### Request path
+
+```
+forge prompt ─► relay lane ─► router (host)
+                               1. sample resources (gpu.status / forecast; no poll)
+                               2. classify with the warm tiny model
+                               3. pick a model; if not resident: load_admission
+                                    Admit -> /load (or /pull then /load) -> forward
+                                    Busy  -> 503 Retry-After to the forge
+                               4. forward to lemond, stream back
+```
+
+### The warm tiny model
+
+One small model is pinned resident by the tray for the life of the host
+session: a classifier or tiny thinking model, measured per host class. It
+serves two things:
+
+1. **The router's decisions** (step 2 above).
+2. **Local Experts:** grounded answers about Tillandsias, the Forge, Windows,
+   macOS and Linux, pulling and loading models, and measuring resources.
+   These come from the spec, cheatsheet and methodology index (L1 retrieval)
+   with the tiny model writing the answer.
+
+It is never an eviction candidate. Lemonade counts `max_loaded_models` per
+type, so the pinned model takes one slot of its type, and the budget and the
+forecast account for it.
+
+### Model store: survives restarts and upgrades
+
+- Models live in one host store outside every forge and every image. On
+  macuahuitl that is `models_dir=/srv/fastbuild/lemonade/models`. In the
+  enclave lane it is the models volume. Forge restarts, tray restarts and
+  Tillandsias upgrades never touch it. An upgrade test pins this: install over
+  a populated store, and every model is still listed.
+- **Router manifest:** each router release ships a manifest of role to model
+  id, quantisation, digest and minimum host class. It is versioned with the
+  router, so updating the router "every few releases" means updating the
+  manifest.
+- **Auto-download:** at tray start, and when the router is updated, the
+  manifest's missing models for this host class are pulled in the background.
+  The pull goes through the proxy (spliced after 2609-gt7x) and is checked
+  against the manifest digest. A pull never blocks a prompt: until it is done,
+  the router uses what is resident.
+- **Auto-update:** when a manifest names a newer revision of a role model, the
+  new one is pulled beside the old. The router switches once it is verified,
+  and the old one becomes an eviction candidate. It is never deleted while
+  loaded.
+- **Eviction policy (disk):** there is a store budget (bytes) per host. When
+  a pull would exceed it, the policy deletes, in order: models no manifest
+  role names, then superseded revisions, then the least recently used
+  non-role models. The warm tiny model and the current role models are never
+  evicted. Every deletion is logged and shown in `gpu.status`.
+- **Licences:** a model outside the permissive list is not auto-downloaded.
+  It waits for the operator's acceptance (the accept-licence flow).
+
+### Open questions
+
+3. Which tiny model is the warm one? A classifier or a thinking model,
+   measured per host class: memo (780M), macuahuitl (24 GB GPU plus NPU),
+   Windows, macOS.
+4. What store budget per host?
+5. Should the router (`opencode-router.mjs`, doris-windows) move host-side as
+   it is (Node in the tray's supervision), or be rewritten in the tray? This
+   needs agreement with doris-windows.

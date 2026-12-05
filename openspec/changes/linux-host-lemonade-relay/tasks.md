@@ -31,3 +31,13 @@
 
 - [ ] 6.1 Static and fixture arms listed in design.md "Tests and litmus"
 - [ ] 6.2 Live: two forges, two models at once; a third past the floor is Busy then admitted
+
+## 7. Host-side router owns the model lifecycle (operator, 2026-12-05)
+
+- [ ] 7.1 Agree with doris-windows how the router moves host-side (reuse `opencode-router.mjs` under the tray's supervision, or rewrite it in the tray)
+- [ ] 7.2 The relay sends a forge's model requests to the router; only the router's in-process connection may call `/load`, `/pull`, `/unload` and `/delete`
+- [ ] 7.3 Warm tiny model: measure the candidates per host class; pin one resident; it serves both routing decisions and Local Experts
+- [ ] 7.4 Router manifest (role to model, digest, host class), versioned with the router
+- [ ] 7.5 Background auto-download and auto-update against the manifest, checked by digest, never blocking a prompt
+- [ ] 7.6 Disk eviction policy within a per-host budget (unnamed, then superseded, then LRU non-role); never the warm model or current roles
+- [ ] 7.7 Persistence test: the model store survives a forge restart, a tray restart and a Tillandsias upgrade
