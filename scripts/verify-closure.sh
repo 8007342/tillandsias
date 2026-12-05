@@ -3,6 +3,12 @@
 #
 # verify-closure.sh <order> [--index <plan/index.yaml>] [--root <dir>]
 #
+# KEPT ON PURPOSE BESIDE ITS LUA PORT (2619-vcls, 2620-vcrt). scripts/lua/
+# verify-closure.lua is the same verifier, but its unmet:/unscoreable: verdicts
+# need a plan binary carrying them in LEGACY_VERDICT_WORDS, and the callers (the
+# meta-orchestration skill, a forge's installed tillandsias-plan) run whatever
+# binary they have. Retire this file once a STABLE release carries that table.
+#
 # Runs a packet's OWN verifiable_closure command(s) and compares the PRINTED
 # output with what the closure says it prints. This is the acceptance an
 # orchestrator runs instead of reading a delegate's "met" (operator ruling 2,
