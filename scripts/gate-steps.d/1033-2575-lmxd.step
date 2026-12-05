@@ -1,0 +1,11 @@
+# Gate step 2575-lmxd — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The local coding agents can get grounded project context:
+# the lemon-experts subagent (in-forge expert-serve) and the forge-plan MCP's
+# spec_answer / methodology_ask tools. Red before 2575-lmxd: 3 of 5 arms.
+STEP_DESC="Checking Local Experts feed the local coding agents (2575-lmxd)"
+STEP_LUA="scripts/lua/test-local-models-experts-context.lua"
+STEP_ERROR="the local coding agents lost their Local Experts context (2575-lmxd); see which arm failed above"
+STEP_OK="the local coding agents can ask Local Experts for grounded context"
+STEP_READS="images/default/config-overlay/opencode/config.json images/default/config-overlay/mcp/forge-plan.sh scripts/lua/test-local-models-experts-context.lua"
+STEP_SECOND_REGIME="doris 2026-12-05 msys ok:local-models-experts-context:5 arms"
