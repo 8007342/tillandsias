@@ -290,15 +290,31 @@ fit the resources AND the project."
   weekly.
 - **A manifest change is a reviewed PR,** never applied by the job itself.
 
-### Device placement: NPU warm, GPU fat
+### Device placement: NPU, then iGPU, then GPU, then CPU (operator, 2026-12-05)
 
-- The warm model prefers the NPU: low memory, low energy, always on. It
-  falls back to the CPU where no NPU backend exists. Measure whether
-  Lemonade's NPU backends run on Linux on memo (XDNA) and macuahuitl; this is
-  not assumed.
-- Large models (coder, reasoning, vision) run on the GPU or as large CPU
-  models. The router loads them on demand within `load_admission`, and they
-  are the eviction candidates.
+Operator, verbatim: "The order is NPU/iGPU/GPU/CPU for the warm models. CPU
+models are usually far slower on benchmarks, unless proven otherwise this
+shall be the fallback hiearchy. NPU's are slower and are only preferred for
+being energy efficient, we only pick them when we find an embedding model that
+runs quickly and with modest resources in the NPU. That's where we want our
+local experts and model router to live, then the heavy models can use the GPU
+and other expensive resources."
+
+- **Fallback order for the warm models** (the router's classifier or tiny
+  thinking model, and the Local Experts embedder): NPU, then iGPU, then
+  discrete GPU, then CPU. CPU is last unless a measurement shows otherwise
+  on that host.
+- **The NPU is chosen on a measured bar, not by default.** It is preferred
+  for energy, not speed. The warm models go to the NPU only when a model on
+  it is fast enough and modest in memory; the bar is set from the scorecard
+  (8.1) against the iGPU result on the same host. If no model clears the bar,
+  the next device in the order is used.
+- **Heavy models** (coder, reasoning, vision) use the discrete GPU and the
+  other expensive resources. The router loads them on demand within
+  `load_admission`, and they are the eviction candidates. The warm models do
+  not compete with them for the GPU where an NPU or iGPU can hold them.
+- Whether Lemonade's NPU backends run on Linux (memo's XDNA, macuahuitl) is
+  measured first, not assumed (task 8.2).
 
 ### What the warm router knows (its RAG and live context)
 
