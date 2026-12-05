@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2574-lmrc, order:2568-tj5m, spec:inference-policy-router
+-- @trace order:2574-lmrc, spec:inference-policy-router
 --
 -- test-local-models-role-map.lua — the Local Models router (operator direction
 -- 2026-12-04): a per-host role map as DATA, an NPU router on Windows, the big
@@ -20,7 +20,7 @@
 --   6 RESIDENT   live, linux: 3 models loaded and the CODE override not loaded:
 --                the router picks a loaded model instead of evicting one
 --   7 FORECAST   live: a forecast hook answering admit:false makes the router
---                answer busy without calling the model (hook for 2568-tj5m)
+--                answer busy without calling the model (hook for the tray's load forecast)
 --   8 SUBAGENTS  the overlay has lemon-delegate and lemon-coder on role-pinned
 --                router models; lemon-* may task only lemon-*; depth 3
 --   9 WIRED      opencode_router_start passes the host profile; the image
@@ -169,9 +169,9 @@ else
     local fport7 = base + 2 * 7 + 1
     local _, _, o7, s7 = live(7, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN,
         "OPENCODE_ROUTER_FORECAST_URL=http://127.0.0.1:" .. fport7 .. "/forecast" })
-    arm("7 FORECAST a forecast hook that refuses makes the answer busy, with no model call (2568-tj5m)",
+    arm("7 FORECAST a forecast hook that refuses makes the answer busy, with no model call (the tray's load forecast hook)",
         o7:find("resource busy, try again", 1, true) ~= nil and s7.chat == 0 and (s7.forecast or 0) >= 1
-            and src:find("2568-tj5m", 1, true) ~= nil,
+            and src:find("OPENCODE_ROUTER_FORECAST_URL", 1, true) ~= nil,
         "chat=" .. tostring(s7.chat) .. " forecast=" .. tostring(s7.forecast) .. " " .. o7)
     proc.run({ argv = { "rm", "-rf", ABS } })
 end

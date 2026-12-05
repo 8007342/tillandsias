@@ -564,7 +564,8 @@ scoring. `OPENCODE_ROUTER_MODEL_<ROLE>` MUST override a role on one host.
   cloud one, and the router MUST have no load or unload path.
 - When `OPENCODE_ROUTER_FORECAST_URL` is set, the router MUST ask it before
   each pick and treat a refusal as busy. This is the hook for the tray's
-  `resources.forecast` (2568-tj5m). The forecast itself is not built here.
+  `resources.forecast` (memo's tray load forecast, not yet on trunk). The
+  forecast itself is not built here.
 - Subagents: `lemon-delegate` (a tiny fast model) MAY task `lemon-coder` (the
   big coder) and other `lemon-*` agents, within FORGE-ROUTER-3 and
   `subagent_depth: 3`.
