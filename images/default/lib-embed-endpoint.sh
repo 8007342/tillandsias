@@ -77,7 +77,15 @@ resolve_embed_endpoint() {
     fi
 
     local _ree_candidate
-    if [ -n "${OLLAMA_HOST:-}" ]; then
+    if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = "relay" ] && [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ]; then
+        # ORDER 2576-embr: the launcher handed this forge the Lemonade relay
+        # (2562-lxwr, only while a Windows tray armed it). lib-common.sh runs
+        # this at source time, BEFORE the entrypoint exports
+        # TILLANDSIAS_HOST_KIND=forge, so the fallback below picked the host
+        # loopback 11434 (doris v56.12.3.1). The relay URL already ends in
+        # /api/v1; it is probed like any candidate. No relay env: unchanged.
+        _ree_candidate="${TILLANDSIAS_LEMONADE_URL%/}"
+    elif [ -n "${OLLAMA_HOST:-}" ]; then
         # One operator's way of spelling the endpoint, not the fleet's.
         _ree_candidate="${OLLAMA_HOST%/}"
     else
