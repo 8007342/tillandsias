@@ -33,11 +33,9 @@ critical_path:
     command: "! grep -RInE 'toolbox|ImageBuilder trait not yet integrated' build-*.sh crates/tillandsias-core/src/bin/build-image.rs && echo 'ok: no placeholder wrapper path'"
     timeout_ms: 3000
     expected_behavior: "ok:"
-
-  - step: "all-image wrapper contains full dependency-ordered matrix"
-    command: "grep -F 'chromium-core' build-all-images.sh && grep -F 'chromium-framework' build-all-images.sh && grep -F 'scripts/build-image.sh' build-all-images.sh && echo 'ok: full matrix wrapper'"
-    timeout_ms: 3000
-    expected_behavior: "ok:"
+  # The "all-image wrapper contains full dependency-ordered matrix" step is gone
+  # with build-all-images.sh itself (2534-dlsh): no script, skill or doc called
+  # the wrapper; the per-image build-<name>.sh wrappers above remain pinned.
 
 observability:
   traces:

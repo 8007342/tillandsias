@@ -1,0 +1,5 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, /advance-work-from-plan pass: diagnosis of 836-ww2g.
+events:
+  - packet_id: tray-test-binary-orphans-a-handshake-child-that-outlives-the-run
+    event: {type: note, ts: "2026-12-05T02:28:02Z", host: tlatoanis-macbook-air, summary: 'Diagnosis. The packet says the binary re-executes itself; it does not. No code in tillandsias-macos-tray passes "handshake" as an argv. The only self re-exec (tray_log.rs:264) passes a full test path with --exact. The orphan argv "<test-bin> handshake" is libtest name-filter form, as left by "cargo test handshake": a filtered test run whose parent died while a handshake test was still running. It started about 2026-08-17, the day 7fb88daaa (733-mppc) bounded the macOS handshakes. Before that commit a silent peer blocked forever. Today the filtered run finishes in 0.21 s (4 tests, all bounded) and leaves no process behind. What remains is the deliverable''s second half: a fail-loud check that no tillandsias test process outlives its run. Narrowed scope: build only that check.'}

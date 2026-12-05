@@ -205,7 +205,7 @@ end
 
 -- 9 readable defaults (2556-lhrn R1)
 local DEFAULT_FILES = { ROUTER, OVERLAY, "images/default/lib-local-models.sh", "images/default/lib-embed-endpoint.sh",
-    "images/default/entrypoint-forge-opencode.sh", "images/default/entrypoint-forge-omp.sh", "images/default/entrypoint-forge-pi.sh" }
+    "images/default/entrypoint-forge-opencode.sh" }
 local raw9 = {}
 for _, f in ipairs(DEFAULT_FILES) do
     local s = rd(f) or ""

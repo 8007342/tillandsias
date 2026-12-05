@@ -9,7 +9,7 @@
 #
 # Harness-specific IS a legitimate choice. Undocumented divergence is not. This
 # file is the difference: an entry here is a declared exception with a reason;
-# anything else is a defect, and scripts/check-skills-single-source.sh fails on
+# anything else is a defect, and scripts/lua/check-skills-single-source.lua fails on
 # it.
 #
 # Format: one glob per line, `#` comments ignored. Globs, not names, because the

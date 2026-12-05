@@ -1,0 +1,55 @@
+# Measured local-model figures for resources.forecast (order 2568-tyqn).
+#
+# Each row was measured on a named GPU (its PCI device id) with one Lemonade
+# llama.cpp backend, one run at a time in a fresh container. Source and method:
+# cheatsheets/runtime/lemonade-linux-igpu-benchmark.md (memo, Radeon 780M,
+# 2026-12-01/02). Add rows from other hosts the same way; never guess a row.
+#
+# size_gib: the model's weights on disk (what a load must find room for).
+# load_s:   seconds from /load to ready.  tok_s: chat decode.  docs_s: embedding.
+
+[[gpu]]
+pci_device = "0x1900"
+name = "Radeon 780M (gfx1103)"
+
+[[row]]
+model = "Qwen3-Embedding-0.6B-GGUF"
+type = "embedding"
+size_gib = 0.6
+gpu = "0x1900"
+by_backend = { cpu = { load_s = 2.1, docs_s = 5.7 }, vulkan = { load_s = 1.9, docs_s = 18.4 }, rocm = { load_s = 1.3, docs_s = 20.6 } }
+
+[[row]]
+model = "Qwen3-Embedding-4B-GGUF"
+type = "embedding"
+size_gib = 4.0
+gpu = "0x1900"
+by_backend = { cpu = { load_s = 5.6, docs_s = 0.8 }, vulkan = { load_s = 2.9, docs_s = 3.4 }, rocm = { load_s = 1.9, docs_s = 4.2 } }
+
+[[row]]
+model = "nomic-embed-text-v1-GGUF"
+type = "embedding"
+size_gib = 0.1
+gpu = "0x1900"
+by_backend = { cpu = { load_s = 0.5, docs_s = 17.8 }, vulkan = { load_s = 0.6, docs_s = 42.6 }, rocm = { load_s = 0.9, docs_s = 42.4 } }
+
+[[row]]
+model = "nomic-embed-text-v2-moe-GGUF"
+type = "embedding"
+size_gib = 0.5
+gpu = "0x1900"
+by_backend = { vulkan = { load_s = 1.1, docs_s = 31.3 }, rocm = { load_s = 1.3, docs_s = 30.1 } }
+
+[[row]]
+model = "Qwen3-4B-Instruct-2507-GGUF"
+type = "llm"
+size_gib = 2.3
+gpu = "0x1900"
+by_backend = { cpu = { load_s = 13.3, tok_s = 20.5 }, vulkan = { load_s = 7.8, tok_s = 25.6 }, rocm = { load_s = 5.1, tok_s = 23.3 } }
+
+[[row]]
+model = "gpt-oss-20b-mxfp4-GGUF"
+type = "llm"
+size_gib = 11.3
+gpu = "0x1900"
+by_backend = { cpu = { load_s = 9.1, tok_s = 20.2 }, vulkan = { load_s = 3.1, tok_s = 24.8 }, rocm = { load_s = 2.8, tok_s = 22.4 } }

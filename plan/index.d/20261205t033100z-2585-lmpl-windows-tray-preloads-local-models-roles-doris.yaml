@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: follow-up from 2574-lmrc (Local Models role map).
+packets:
+  - packet_id: windows-tray-preloads-the-local-models-role-set-host-side
+    order: 2585-lmpl
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [tray, windows, lemonade, local-models]
+    size: M
+    estimated_hours: 4
+    related: [2574-lmrc, 2568-tj5m, 2568-ghcn]
+    title: |
+      The Windows tray preloads the Local Models role set (the windows profile's preload list) host-side, dark behind a flag
+    context: |
+      2574-lmrc ships images/default/local-models-roles.json with a per-host preload list (windows: the NPU router,
+      Qwen3-Embedding-0.6B, Qwen3-4B-Instruct-2507, Qwen3.6-35B-A3B-MTP; about 28 GB of 64). Ruling (b): the tray
+      loads host-side and the relay keeps denying /load and /unload to forges. Today the tray preloads only the
+      embedding model. Load through memo's limiter (2568-ghcn), consult resources.forecast (2568-tj5m) when it
+      lands, never evict a model another lane holds, and skip models Lemonade does not list as downloaded.
+    exit_criteria:
+      - 'The tray reads the windows preload list (embedded from the role map) and loads each listed, downloaded model once, behind a host-only flag that is off by default.'
+      - 'Off-proof test: with the flag unset no /load is sent; on, the load order follows the list and stops at max_resident.'
+    verifiable_closure: 'cargo test -p tillandsias-windows-tray green with a preload test against a fake Lemonade, and a flag row filed with a deadline.'
+    next_action: Read the existing embedding preload in crates/tillandsias-windows-tray/src/lemonade_models.rs and extend it to the role map's preload list.

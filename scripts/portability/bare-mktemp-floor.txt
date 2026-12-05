@@ -44,7 +44,6 @@ scripts/select-work-batch.sh 4
 scripts/stamp-requirement-ids.sh 2
 scripts/test-build-image-installed-version-alias.sh 1
 scripts/test-check-credential-channel.sh 1
-scripts/test-codex-oauth-restore.sh 1
 scripts/test-concurrent-forge-shared-stack.sh 1
 scripts/test-e2e-preflight-live-runtime.sh 2
 scripts/test-enclave-network-internal-discovery.sh 2
@@ -56,7 +55,6 @@ scripts/test-git-mirror-vault-agent-auto-auth.sh 1
 scripts/test-groundtruth-corpus-declaration.sh 3
 scripts/test-guest-binaries-nix-lane.sh 1
 scripts/test-guest-staging-refuses-a-wireless-binary.sh 2
-scripts/test-headless-env-lock-is-single.sh 1
 scripts/test-hook-mover-enumeration-is-batched.sh 2
 scripts/test-host-slug-resolution.sh 2
 scripts/test-image-build-convergence.sh 1

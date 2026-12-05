@@ -1,0 +1,9 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, 2026-12-05: 2521-kpan round 4 and macOS evidence for 2568-m3ym.
+events:
+  - packet_id: macos-vz-guest-kernel-faults-across-kernels-and-subsystems
+    event: {type: note, ts: "2026-12-05T02:25:22Z", host: tlatoanis-macbook-air, summary: 'round 4 on v56.12.3.1: first-boot kernel console check passes (#1835); k6.19 0/15 faults in stop mode; the base run faulted on 7.3.6 (btrfs extent-map shrinker list_del) with the oops captured. plan/issues/kpan-measurement-round4-2026-12-04-macos-macbookair.md'}
+  - packet_id: measurement-lanes-stop-at-the-forge-launch-without-a-provider-turn
+    event: {type: note, ts: "2026-12-05T02:25:22Z", host: tlatoanis-macbook-air, summary: 'live exit criterion met: 15/15 macOS lanes on v56.12.3.1 printed ok:lane:stopped-at-forge-launch:no-provider-turn'}
+  - packet_id: opencode-harness-install-fails-on-fresh-reset-windows
+    event: {type: note, ts: "2026-12-05T02:25:22Z", host: tlatoanis-macbook-air, summary: 'also fails on macOS, so cross-platform, not WSL: v56.12.3.1 curl-install smoke after a full reset; the --opencode lane exited 1 after 361 s with "the opencode agent harness is not installed and its launch-time npm install failed"; no harness lifecycle lines (2568-52k2). Evidence: target/smoke-e2e/04-opencode.log on tlatoanis-macbook-air. Credential step UNMEASURED.'}

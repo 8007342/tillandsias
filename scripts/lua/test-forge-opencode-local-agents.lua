@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2473-ocla, order:2454-lhar, order:2456-lrly, spec:default-image
+-- @trace order:2473-ocla, order:2456-lrly, spec:default-image
 --
 -- test-forge-opencode-local-agents.lua — the OpenCode lane offers local-model
 -- agents (local-build, local-plan) on Tab ONLY when the host's Lemonade Server
@@ -26,7 +26,7 @@ local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
 local PLAN = require("common.fixture").plan_binary()
-if PLAN == nil or PLAN == "" then verdict.could_not_run(NAME, "no plan binary to run lua/local-models-pi.lua with") end
+if PLAN == nil or PLAN == "" then verdict.could_not_run(NAME, "no plan binary to run lua/local-models.lua with") end
 local LIB = ROOT .. "/images/default/lib-local-models.sh"
 local OVERLAY = "images/default/config-overlay/opencode/config.json"
 

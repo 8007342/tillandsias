@@ -101,6 +101,18 @@ Query: `; documents carry no prefix. nomic keeps `search_query:` / `search_docum
 A default is used only when Lemonade lists it as downloaded; otherwise the
 router's capability scoring picks, as before.
 
+## Local Models per-host role map (order 2574-lmrc)
+
+The role defaults above apply with no host profile. The Local Models router reads
+`images/default/local-models-roles.json` (profiles `windows`, `linux`), where each role is an ordered list:
+
+- **Windows router: gemma4-it-e4b-FLM (NPU).** It is the fastest NPU classifier in Results: 0.61 s TTFT, cls_acc 0.9, 10 turns in 8.16 s (qwen3.5-9b-FLM 18.28 s, qwen3.6-moe-35b-a3b-FLM 35.2 s). Classifying on the NPU uses little power and leaves the iGPU to the coders. Next in the list is Qwen3-4B-Instruct-2507-GGUF (0.074 s TTFT, cls_acc 0.8) for when no FLM model is listed. ryzenai-llm NPU models (2-4 tok/s) are never the router, and neither is gpt-oss, which spends an 8-token budget on reasoning.
+- **Heavy roles:** CODE and THINK use Qwen3.6-35B-A3B-MTP-GGUF, then qwen3.6-moe-35b-a3b-FLM (cls_acc 1.0, 17 tok/s, 5.6 s TTFT).
+- **Delegators and media:** Qwen3-4B-Instruct-2507-GGUF and Qwen3.5-4B-MTP-GGUF delegate. Media roles go through Lemonade's own routes.
+- **Windows preload (~28 GB of 64 GB):** the router, Qwen3-Embedding-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF and Qwen3.6-35B-A3B-MTP-GGUF; `max_resident` 5.
+- **Linux:** at most 3 resident (embed, router and one coder; memo, iGPU churn). The router is Qwen3-4B-Instruct-2507-GGUF and the coder is unset until measured.
+- Checked 2026-12-05 on doris: Lemonade listed no FLM model (only `Llama-3.1-8B-NPU`, ryzenai-llm), so the router used its fallback there.
+
 ## Pitfalls
 
 - NPU ryzenai-llm models (`-NPU`, `-Hybrid`) ran at 2-4 tok/s and lost to Vulkan GGUF in every role, so the router no longer prefers an NPU judge.

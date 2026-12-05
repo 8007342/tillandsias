@@ -6466,7 +6466,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # standing record the sweep files to now that its old target is archived;
     # every line must parse and name a ref still on origin or marked deleted.
     _step "Checking the salvage-refs ledger (1148-3439)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-salvage-refs-ledger.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-salvage-refs-ledger.lua" 2>&1; then
         _error "the salvage-refs ledger carries a malformed line or names a ref that is gone without a ' deleted' marker (plan/salvage-refs.d/)"
         exit 1
     fi
@@ -7051,7 +7051,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # depend on which harness launched it, and prose could not notice it had
     # stopped being true.
     _step "Checking skills have exactly one source of truth (631-wpkd)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-skills-single-source.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-skills-single-source.lua" 2>&1; then
         # Order 1256-f7td. The remedy follows the VIOLATION printed above, and it
         # never offers HARNESS-SCOPED.txt for a link-shape problem: a skill that
         # is reachable is not harness-scoped, and "declare it" is the one-commit
@@ -7471,9 +7471,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "scripts/lua/test-check-engine-cpu-dispatch.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
-    _step "Checking test-forge-findings-persisted (1063-nraf; 283ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-forge-findings-persisted.sh" 2>&1; then
-        _error "scripts/test-forge-findings-persisted.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    _step "Checking the forge findings-persistence fixture (1063-nraf, 741-3y48; 283ms)..."
+    if ! _run bash "$SCRIPT_DIR/scripts/check-forge-findings-persisted.sh" fixture 2>&1; then
+        _error "scripts/check-forge-findings-persisted.sh fixture failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the git credential helper fixture (1063-nraf; 28ms)..."

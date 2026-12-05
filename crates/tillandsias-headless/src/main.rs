@@ -103,6 +103,12 @@ mod imagegen_warm;
 // 1956-x7xp: the shared GPU queue, provenance v1 and studio.run_workflow.
 #[cfg(feature = "host-services")]
 mod gpu_queue;
+// 2568-ghcn: model-load admission (floor, churn breaker, per-lane back-off).
+#[cfg(feature = "host-services")]
+mod load_admission;
+// 2568-tyqn: the measured forecast behind gpu.forecast.
+#[cfg(feature = "host-services")]
+mod forecast;
 #[cfg(feature = "host-services")]
 mod provenance;
 #[cfg(feature = "host-services")]
@@ -759,6 +765,13 @@ fn main() {
         },
         None => None,
     };
+    if let Some((key, value)) = vm_guest_inference_env(listen_vsock_port.is_some()) {
+        // SAFETY: single-threaded argument parsing, before any subsystem runs.
+        // Exported (not a static) so every lane this guest spawns inherits it.
+        unsafe {
+            std::env::set_var(key, value);
+        }
+    }
     let debug = user_args.iter().any(|a| a == "--debug");
     let diagnostics = user_args.iter().any(|a| a == "--diagnostics");
     let init = user_args.iter().any(|a| a == "--init");
@@ -873,9 +886,6 @@ fn main() {
     let bash = user_args.iter().any(|a| a == "--bash");
     let antigravity = user_args.iter().any(|a| a == "--antigravity");
     let copilot = user_args.iter().any(|a| a == "--copilot");
-    // @trace order:2454-lhar, order:2455-lomp: local-model (Lemonade) lanes.
-    let pi = user_args.iter().any(|a| a == "--pi");
-    let omp = user_args.iter().any(|a| a == "--omp");
     let opencode_web = user_args.iter().any(|a| a == "--opencode-web");
     // 1860-auhm: `--studio <id>` opens the project in a registered web studio.
     let studio_id: Option<String> = match user_args.iter().position(|a| a == "--studio") {
@@ -1183,8 +1193,6 @@ fn main() {
         "--bash",
         "--antigravity",
         "--copilot",
-        "--pi",
-        "--omp",
         "--opencode-web",
         "--studio",
         "--observatorium",
@@ -1243,8 +1251,6 @@ fn main() {
         || bash
         || antigravity
         || copilot
-        || pi
-        || omp
         || opencode_web
         // 1953-stsk: --studio was missing, so a studio launch SIGTERMed the
         // running tray (lenovinha 2026-11-01).
@@ -1703,8 +1709,6 @@ fn main() {
             (claude, "--claude"),
             (antigravity, "--antigravity"),
             (copilot, "--copilot"),
-            (pi, "--pi"),
-            (omp, "--omp"),
             (bash, "--bash"),
         ]
         .into_iter()
@@ -2177,8 +2181,6 @@ fn print_usage(version: &str) {
     println!("       tillandsias --claude <project> [--no-remote-control] [--debug|--diagnostics]");
     println!("       tillandsias --bash <project> [--debug|--diagnostics]");
     println!("       tillandsias --copilot <project> [--debug|--diagnostics]");
-    println!("       tillandsias --pi <project> [--debug|--diagnostics]");
-    println!("       tillandsias --omp <project> [--debug|--diagnostics]");
     println!(
         "       tillandsias --opencode-web <project> [--prompt <text>] [--debug|--diagnostics]"
     );
@@ -2193,8 +2195,6 @@ fn print_usage(version: &str) {
     println!("  --claude       Launch Claude Code inside the forge for a project");
     println!("  --antigravity  Launch Antigravity inside the forge for a project");
     println!("  --copilot      Launch the GitHub Copilot CLI inside the forge for a project");
-    println!("  --pi           Launch Pi inside the forge on local Lemonade models only");
-    println!("  --omp          Launch Oh My Pi inside the forge on local Lemonade models only");
     println!("  --bash         Launch the forge welcome shell for a project");
     println!("  --opencode-web Launch OpenCode Web plus isolated browser");
     println!("  --observatorium Launch the project Observatorium viewer");
@@ -8025,6 +8025,28 @@ fn inference_disable_flag(value: Option<&str>) -> bool {
 /// expert-system feature nothing consumes yet, and every consumer (tellme
 /// howto, forge startup context, opencode entrypoints) already degrades
 /// cleanly when the endpoint is absent.
+/// ORDER 2580-wnol: the images `--init` builds. With local inference off the
+/// `inference` (ollama) image is dropped; every other image keeps its order.
+fn init_images(all: [&'static str; 11], no_local_inference: bool) -> Vec<&'static str> {
+    all.into_iter()
+        .filter(|i| !(no_local_inference && *i == "inference"))
+        .collect()
+}
+
+/// ORDER 2580-wnol (operator, 2026-12-05): the Windows (WSL2) and macOS VM
+/// guests use the host's Lemonade server and never run the ollama container.
+/// A headless that serves the control wire on vsock is exactly such a guest:
+/// Linux runs the headless natively and never passes `--listen-vsock`. Pure,
+/// so the three-host truth table is unit-tested.
+fn vm_guest_skips_local_inference(listen_vsock: bool) -> bool {
+    listen_vsock
+}
+
+/// The env a VM guest exports for itself and its lanes (2580-wnol).
+fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static str)> {
+    vm_guest_skips_local_inference(listen_vsock).then_some(("TILLANDSIAS_NO_LOCAL_INFERENCE", "1"))
+}
+
 fn local_inference_disabled() -> bool {
     inference_disable_flag(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
@@ -11865,6 +11887,10 @@ fn build_opencode_forge_args(
             ca_trust_dir_for(certs_dir).display()
         ),
     ]);
+    // Order 2555-xx2m: the enclave Lemonade unless a tray relays the host's.
+    if let Some(url) = lemonade_lane::forge_lemonade_url() {
+        args.extend(["--env".into(), format!("TILLANDSIAS_LEMONADE_URL={url}")]);
+    }
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
         crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
@@ -12999,7 +13025,9 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
     // hit its first vault build mid-login and every login re-invoked podman
     // build. Login stays a pure runtime operation when init has run;
     // build_vault_image keeps a fail-soft on-demand fallback.
-    let images = INIT_IMAGES;
+    // ORDER 2580-wnol: a host with local inference off (every Windows and
+    // macOS VM guest) never builds the ollama image either.
+    let images = init_images(INIT_IMAGES, local_inference_disabled());
 
     // @trace spec:forge-staleness, spec:forge-cache-dual
     // VERSION changes only move aliases. Content identity comes from the exact
@@ -21439,10 +21467,6 @@ pub(crate) enum ForgeAgentMode {
     Antigravity,
     /// ORDER 2063-nfag: GitHub's official copilot CLI.
     Copilot,
-    /// ORDER 2454-lhar: the Pi coding agent, local Lemonade models only.
-    Pi,
-    /// ORDER 2455-lomp: Oh My Pi, local Lemonade models only.
-    Omp,
     Maintenance,
 }
 
@@ -21454,8 +21478,6 @@ impl ForgeAgentMode {
             ForgeAgentMode::OpenCode => "/usr/local/bin/entrypoint-forge-opencode.sh",
             ForgeAgentMode::Antigravity => "/usr/local/bin/entrypoint-forge-antigravity.sh",
             ForgeAgentMode::Copilot => "/usr/local/bin/entrypoint-forge-copilot.sh",
-            ForgeAgentMode::Pi => "/usr/local/bin/entrypoint-forge-pi.sh",
-            ForgeAgentMode::Omp => "/usr/local/bin/entrypoint-forge-omp.sh",
             ForgeAgentMode::Maintenance => "/usr/local/bin/entrypoint-terminal.sh",
         }
     }
@@ -21467,8 +21489,6 @@ impl ForgeAgentMode {
             ForgeAgentMode::OpenCode => "opencode",
             ForgeAgentMode::Antigravity => "antigravity",
             ForgeAgentMode::Copilot => "copilot",
-            ForgeAgentMode::Pi => "pi",
-            ForgeAgentMode::Omp => "omp",
             ForgeAgentMode::Maintenance => "maintenance",
         }
     }
@@ -21487,8 +21507,6 @@ impl ForgeAgentMode {
                 ("Antigravity session open", "Antigravity session ended")
             }
             ForgeAgentMode::Copilot => ("Copilot session open", "Copilot session ended"),
-            ForgeAgentMode::Pi => ("Pi session open", "Pi session ended"),
-            ForgeAgentMode::Omp => ("Oh My Pi session open", "Oh My Pi session ended"),
             ForgeAgentMode::Maintenance => ("Terminal open", "Terminal closed"),
         }
     }
@@ -21503,8 +21521,6 @@ impl ForgeAgentMode {
             ForgeAgentMode::OpenCode => "opencode",
             ForgeAgentMode::Antigravity => "antigravity",
             ForgeAgentMode::Copilot => "copilot",
-            ForgeAgentMode::Pi => "pi",
-            ForgeAgentMode::Omp => "omp",
             ForgeAgentMode::Maintenance => "terminal",
         }
     }
@@ -21520,8 +21536,6 @@ fn forge_agent_lane(args: &[String]) -> Option<(ForgeAgentMode, &'static str)> {
         ("--claude", ForgeAgentMode::Claude),
         ("--antigravity", ForgeAgentMode::Antigravity),
         ("--copilot", ForgeAgentMode::Copilot),
-        ("--pi", ForgeAgentMode::Pi),
-        ("--omp", ForgeAgentMode::Omp),
         ("--bash", ForgeAgentMode::Maintenance),
     ]
     .into_iter()
@@ -23095,6 +23109,11 @@ fn build_forge_agent_run_args_with_vault(
         // EFFECTIVE inference tier (hardware truth AND podman deliverability)
         // without probing hardware they cannot see.
         .env("TILLANDSIAS_INFERENCE_TIER", effective_inference_tier())
+        // Order 2555-xx2m: the enclave Lemonade unless a tray relays the host's.
+        .env_opt(
+            "TILLANDSIAS_LEMONADE_URL",
+            lemonade_lane::forge_lemonade_url(),
+        )
         // Order 480 follow-up: the tier string alone cannot express "this node
         // has an NPU but no engine for it" or "this GPU exists but the runtime
         // cannot hand it to you", which is exactly the two-tier distinction
@@ -23551,13 +23570,7 @@ fn lane_api_provider(mode: ForgeAgentMode) -> Option<crate::vault_bootstrap::Pro
         ForgeAgentMode::Antigravity => Some(crate::vault_bootstrap::ProviderId::Gemini),
         // 2063-nfag: copilot has no API-key provider; its token is restored
         // inside its own forge from secret/copilot/oauth.
-        // 2454-lhar / 2455-lomp: Pi and Oh My Pi use local Lemonade models
-        // only, so no cloud key ever reaches their forge.
-        ForgeAgentMode::OpenCode
-        | ForgeAgentMode::Copilot
-        | ForgeAgentMode::Pi
-        | ForgeAgentMode::Omp
-        | ForgeAgentMode::Maintenance => None,
+        ForgeAgentMode::OpenCode | ForgeAgentMode::Copilot | ForgeAgentMode::Maintenance => None,
     }
 }
 
@@ -23582,11 +23595,7 @@ fn mode_provider_pair(
         )),
         // 2063-nfag: copilot signs in by device code only (no API key).
         ForgeAgentMode::Copilot => Some((ProviderId::Copilot, None)),
-        // 2454-lhar / 2455-lomp: local models only, no provider sign-in.
-        ForgeAgentMode::OpenCode
-        | ForgeAgentMode::Pi
-        | ForgeAgentMode::Omp
-        | ForgeAgentMode::Maintenance => None,
+        ForgeAgentMode::OpenCode | ForgeAgentMode::Maintenance => None,
     }
 }
 
@@ -29324,8 +29333,6 @@ mod tests {
             "bash",
             "antigravity",
             "copilot",
-            "pi",
-            "omp",
             "opencode_web",
             "observatorium",
             "inference_tier",
@@ -36331,45 +36338,6 @@ esac
         assert_eq!(sel(&["--copilot-login"]), None, "the login is not the lane");
     }
 
-    /// ORDER 2454-lhar / 2455-lomp. `--pi` and `--omp` select their own
-    /// local-model lanes (own entrypoint, own identity) and carry NO cloud
-    /// provider credential: both map to no ProviderId at all.
-    /// @trace order:2454-lhar, order:2455-lomp
-    #[test]
-    fn the_pi_and_omp_flags_select_local_model_lanes_without_providers() {
-        let sel = |a: &[&str]| {
-            let v: Vec<String> = a.iter().map(|s| s.to_string()).collect();
-            forge_agent_lane(&v)
-        };
-        assert_eq!(sel(&["--pi", "/p"]), Some((ForgeAgentMode::Pi, "--pi")));
-        assert_eq!(
-            sel(&["--cloud", "owner/repo", "--omp"]),
-            Some((ForgeAgentMode::Omp, "--omp"))
-        );
-        assert_eq!(
-            ForgeAgentMode::Pi.entrypoint(),
-            "/usr/local/bin/entrypoint-forge-pi.sh"
-        );
-        assert_eq!(
-            ForgeAgentMode::Omp.entrypoint(),
-            "/usr/local/bin/entrypoint-forge-omp.sh"
-        );
-        assert_eq!(ForgeAgentMode::Pi.agent_identity(), "pi");
-        assert_eq!(ForgeAgentMode::Omp.agent_identity(), "omp");
-        for mode in [ForgeAgentMode::Pi, ForgeAgentMode::Omp] {
-            assert!(
-                mode_provider_pair(mode).is_none(),
-                "{mode:?} must carry no cloud provider credential"
-            );
-            assert!(lane_api_provider(mode).is_none());
-        }
-        // Existing lanes keep their flags.
-        assert_eq!(
-            sel(&["--copilot", "/p"]),
-            Some((ForgeAgentMode::Copilot, "--copilot"))
-        );
-    }
-
     #[test]
     fn forge_launch_args_export_exact_harness_identity() {
         let _pseam = podman_false_seam();
@@ -40564,8 +40532,36 @@ esac
             window.contains("&INIT_IMAGES"),
             "cleanup_init_logs must walk INIT_IMAGES"
         );
-        let init = source_window(source, "let images = INIT_IMAGES;");
+        let init = source_window(source, "let images = init_images(INIT_IMAGES,");
         assert!(!init.is_empty(), "the init build loop must use INIT_IMAGES");
+    }
+
+    /// ORDER 2580-wnol: Windows and macOS VM guests (`--listen-vsock`) skip
+    /// the inference container and its image; Linux keeps both.
+    #[test]
+    fn vm_guest_skips_local_inference_2580() {
+        // Windows (WSL2) and macOS guests serve the wire on vsock: they export
+        // the switch, so every lane they spawn inherits it.
+        assert_eq!(
+            vm_guest_inference_env(true),
+            Some(("TILLANDSIAS_NO_LOCAL_INFERENCE", "1"))
+        );
+        assert!(inference_disable_flag(Some("1")));
+        // Linux runs natively: no vsock, nothing exported, inference stays.
+        assert_eq!(vm_guest_inference_env(false), None);
+    }
+
+    #[test]
+    fn init_images_drop_inference_only_when_disabled_2580() {
+        let guest = init_images(INIT_IMAGES, true);
+        assert!(!guest.contains(&"inference"), "{guest:?}");
+        assert_eq!(guest.len(), INIT_IMAGES.len() - 1);
+        let linux = init_images(INIT_IMAGES, false);
+        assert_eq!(
+            linux,
+            INIT_IMAGES.to_vec(),
+            "Linux builds the same set as before"
+        );
     }
 
     #[test]
