@@ -75,28 +75,15 @@ RUN microdnf install -y caddy \
 # (no host port is ever published; the tray reaches it with `podman exec`, the same
 # socket channel it uses for ollama). The "embeddable" build is used, not the fc44
 # RPM: the RPM pulls systemd and its scriptlets fail in a container (measured
-# 2026-12-01). Pinned by the sha256 GitHub publishes for the release asset.
+# 2026-12-01).
 # Backends (llama.cpp cpu/vulkan/rocm) are NOT baked: lemond installs them on
 # demand into the model volume and verifies each against the sha256 table in its
 # own resources/backend_versions.json.
-ARG LEMONADE_VERSION=2026.48.3
-ARG LEMONADE_X64_SHA256=9552749597fc6bae03f37794bd157d2388cbd488f7ad9bab6098d8918e57470d
-ARG LEMONADE_ARM64_SHA256=c30ddbdf031d7899d619cf1a3cf96e51d55c381879cb2635d48b02a77310acaf
+# The engine itself is fetched, verified against its pinned SHA-256 and
+# unpacked at FIRST RUN into the model volume (lemonade-lane.sh, order
+# 2589-lmfr): image creation stays microdnf-only. These are its runtime libs.
 RUN microdnf install -y openssl-libs libcurl libgomp zlib \
-    && microdnf clean all \
-    && case "$(uname -m)" in \
-         x86_64)  _arch=x64;   _sha="$LEMONADE_X64_SHA256" ;; \
-         aarch64) _arch=arm64; _sha="$LEMONADE_ARM64_SHA256" ;; \
-         *) echo "lemonade: unsupported arch $(uname -m)" >&2; exit 1 ;; \
-       esac \
-    && _name="lemonade-embeddable-${LEMONADE_VERSION}-ubuntu-${_arch}" \
-    && curl -fsSL -o /tmp/lemonade.tar.gz \
-         "https://github.com/lemonade-sdk/lemonade/releases/download/v${LEMONADE_VERSION}/${_name}.tar.gz" \
-    && echo "${_sha}  /tmp/lemonade.tar.gz" | sha256sum -c - \
-    && mkdir -p /opt/lemonade \
-    && tar -xzf /tmp/lemonade.tar.gz -C /opt/lemonade --strip-components=1 \
-    && rm -f /tmp/lemonade.tar.gz \
-    && /opt/lemonade/lemond --version
+    && microdnf clean all
 
 # -- Create non-root user --
 # DISTRO: useradd (Fedora shadow-utils), NOT adduser -D (Alpine)

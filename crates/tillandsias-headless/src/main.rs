@@ -103,6 +103,9 @@ mod imagegen_warm;
 // 1956-x7xp: the shared GPU queue, provenance v1 and studio.run_workflow.
 #[cfg(feature = "host-services")]
 mod gpu_queue;
+// 2568-ghcn: model-load admission (floor, churn breaker, per-lane back-off).
+#[cfg(feature = "host-services")]
+mod load_admission;
 #[cfg(feature = "host-services")]
 mod provenance;
 #[cfg(feature = "host-services")]

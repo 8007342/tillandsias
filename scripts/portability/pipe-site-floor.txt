@@ -367,7 +367,6 @@ scripts scripts/check-refusal-affordance-added.sh 3
 scripts scripts/check-release-asset-integrity.sh 12
 scripts scripts/check-resumable-claim-dirt.sh 1
 scripts scripts/check-running-image-freshness.sh 6
-scripts scripts/check-salvage-refs-ledger.sh 3
 scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/check-script-exec-bits.sh 6
 scripts scripts/check-sigpipe-verdict-pipelines-added.sh 15

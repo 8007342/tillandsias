@@ -35,7 +35,6 @@ scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-resumable-claim-dirt.sh
 scripts/check-running-image-freshness.sh
-scripts/check-salvage-refs-ledger.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-sigpipe-verdict-pipelines-added.sh
@@ -67,7 +66,6 @@ scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
 scripts/test-guest-staging-refuses-a-wireless-binary.sh
-scripts/test-headless-env-lock-is-single.sh
 scripts/test-hook-mover-enumeration-is-batched.sh
 scripts/test-host-slug-resolution.sh
 scripts/test-host-tools.sh

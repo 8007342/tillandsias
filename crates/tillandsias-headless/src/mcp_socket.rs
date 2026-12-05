@@ -874,6 +874,19 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         )
                     })
                 }
+                // 2568-ghcn: load advice, per lane (the back-off is the lane's).
+                "gpu.load_advice" => {
+                    let empty = serde_json::json!({});
+                    let arguments = req["params"].get("arguments").unwrap_or(&empty);
+                    match crate::gpu_queue::load_advice(project_label, arguments) {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 // 1957-emar: GPU status and an unload routed through the arbiter.
                 "gpu.status" | "gpu.unload_model" => {
                     let empty = serde_json::json!({});
