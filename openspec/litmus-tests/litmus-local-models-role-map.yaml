@@ -15,7 +15,7 @@ severity: high
 size: instant
 
 preconditions:
-  - the plan binary, a POSIX shell, node and curl for the live arms (skipped, named, without node); a fake Lemonade on loopback (no network)
+  - the plan binary, a POSIX shell, node and curl for the live arms (without node the verdict is could-not-run naming node, never ok); a fake Lemonade on loopback (no network)
 
 critical_path:
   - step: "role map data, NPU router, busy back-off, residency bound, forecast hook, subagents, wiring"

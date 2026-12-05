@@ -1,0 +1,41 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed and claimed by doris-forge (Windows): from 2589-tp7a item 4 and 2557-9tjn.
+packets:
+  - packet_id: role-map-litmus-names-a-missing-node-and-windows-loads-chat-models-with-a-32k-context
+    order: 2611-m2w7
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [litmus, local-models, lemonade, windows, tray]
+    size: S
+    estimated_hours: 2
+    related: [2589-tp7a, 2574-lmrc, 2557-9tjn]
+    title: |
+      local-models-role-map reports a host without node as could-not-run, and the Windows tray loads chat models with ctx_size 32768
+    context: |
+      (a) 2589-tp7a item 4: on lenovinha the litmus printed ok:local-models-role-map:3 arms (skipped ...),
+      which the 13-arm pin failed. The fixture skips the ten live arms only when node --version fails
+      (the router file is tracked), so the cause is the host: no node on lenovinha's PATH. Reproduced on
+      doris by hiding node from PATH; the output matched lenovinha's line for line. The fixture now ends
+      could-not-run naming node instead of ok with fewer arms; a missing router is a FAIL. No arm is weakened.
+      (b) lemond's default ctx_size -1 sizes a chat model to its maximum context (Qwen3-4B ~194k tokens,
+      ~30 GB, OOM-killed; 2557-9tjn bounded the Linux lane). The role map carries chat_ctx_size 32768 per
+      profile as data; the Windows tray's role preload sends it with every chat-role model it loads. The
+      embedding model keeps its pinned llamacpp_args. The router never loads and the relay denies /load,
+      but a chat request to a model that is not loaded makes lemond load it implicitly at its default
+      context; the Windows host has no server-wide bound yet.
+    exit_criteria:
+      - 'scripts/lua/test-local-models-role-map.lua without node ends could-not-run naming node, never ok; with node all 13 arms pass.'
+      - 'role_preload load bodies for chat-role models carry ctx_size 32768 from the role map; the embed body is unchanged; a map without chat_ctx_size is refused.'
+    verifiable_closure: 'cargo test -p tillandsias-windows-tray role_preload green, and litmus:local-models-role-map ok:13 arms with node.'
+    next_action: Land the PR; then decide where Windows bounds lemond's implicit loads server-wide.
+events:
+  - packet_id: role-map-litmus-names-a-missing-node-and-windows-loads-chat-models-with-a-32k-context
+    event:
+      type: note
+      ts: "2026-12-05T21:47:24Z"
+      host: doris-forge
+      summary: |-
+        claimed at filing by doris-forge (windows-doris-claude worker)
