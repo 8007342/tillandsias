@@ -39,10 +39,12 @@
 --                router does not read that as free capacity
 --  The fake's /health is the real 2026.48.3 entry shape (model_name, type,
 --  slot_pool, is_busy, is_streaming, pinned, status, backend_url).
--- Red before 2574-lmrc; arms 10-11 red before 2587-rbsy. Live arms are skipped (named) without node.
+-- Red before 2574-lmrc; arms 10-11 red before 2587-rbsy. Without node the live arms
+-- are not run and the verdict is could-not-run naming node (2611-m2w7), never ok.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-models-role-map.lua
 -- Verdict: ok:local-models-role-map:<n> arms | violation:local-models-role-map:<n>-failed
+--          | could-not-run:local-models-role-map:node is not on this host's PATH ...
 
 local NAME = "local-models-role-map"
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
@@ -107,12 +109,18 @@ arm("9 WIRED the router start passes the host profile; the image ships the role 
     "lib/Containerfile")
 
 -- live arms
+-- A missing router is the tree's fault (FAIL). A missing node is the host's
+-- (2611-m2w7: lenovinha's release tier read "ok:...:3 arms (skipped: ...)",
+-- which the arm-count pin then failed as if the router had regressed). The
+-- live arms are never counted as passed without node: the run stops as
+-- could-not-run, naming node, after the static arms have been judged.
 local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 10000 })
 local src = rd("images/default/opencode-router.mjs")
-if node.code ~= 0 or src == "" then
-    for _, n in ipairs({ "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST", "10 POOL-FULL", "11 POOL-FREE", "12 UNLIMITED", "13 EMPTIED" }) do
-        skipped[#skipped + 1] = n; out.line("skip: " .. n .. " — node not on PATH or router absent")
-    end
+local LIVE = { "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST", "10 POOL-FULL", "11 POOL-FREE", "12 UNLIMITED", "13 EMPTIED" }
+if src == "" then
+    for _, n in ipairs(LIVE) do arm(n, false, "images/default/opencode-router.mjs is missing or unreadable") end
+elseif node.code ~= 0 then
+    for _, n in ipairs(LIVE) do skipped[#skipped + 1] = n end
 else
     fs.mkdir(REL)
     fs.write(REL .. "/fake.mjs", table.concat({
@@ -238,4 +246,8 @@ else
 end
 
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
-verdict.emit("ok:" .. NAME .. ":" .. passed .. " arms" .. (#skipped > 0 and (" (skipped: " .. table.concat(skipped, ", ") .. ")") or ""), 0)
+if #skipped > 0 then
+    verdict.could_not_run(NAME, "node is not on this host's PATH; the live arms (" .. table.concat(skipped, ", ")
+        .. ") run the router under node. Install node (any LTS) on the host, or run where it is")
+end
+verdict.emit("ok:" .. NAME .. ":" .. passed .. " arms", 0)
