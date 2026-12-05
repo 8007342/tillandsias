@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05 at macuahuitl-fedora's request, carved out of #1193.
+packets:
+  - packet_id: run-litmus-test-diff-scope-self-check-lets-sigpipe-skip-a-changed-litmus
+    order: 2605-dc5q
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [litmus, shell, sigpipe]
+    title: "run-litmus-test.sh --diff-scope checks whether a litmus file itself changed with `! printf | grep -qxF`, so SIGPIPE can skip a changed test as 'inputs untouched'"
+    context: |
+      scripts/run-litmus-test.sh (diff-scope branch, near line 2599) decides a test may be skipped with
+        ! printf '%s\n' "$DIFF_SCOPE_CHANGED" | grep -qxF "$test_file_rel"
+      Under pipefail, grep -q exits on the first MATCH and printf can die of SIGPIPE. The pipeline
+      then reports failure on a match, `!` turns that into "the litmus file is not in the diff",
+      and a test whose own yaml changed is skipped as "declared inputs untouched". The skip is
+      silent and in the wrong direction (795-imz3, 792-ksr8).
+      This is the one live site left from PR #1193 (2126-4cyq, the n-z here-string batch,
+      last touched 2026-11-21). Its other 38 sites are gone from trunk, fixed differently or in
+      deleted files. Per the coordinator, #1193 is closed and this site is fixed alone, from trunk.
+    exit_criteria:
+      - "The check uses a here-string (grep -qxF \"$test_file_rel\" <<<\"$DIFF_SCOPE_CHANGED\"), pipe-site-floor.txt is lowered by one for run-litmus-test.sh, and check-sigpipe-verdict-pipelines-added reports 0."
+    verifiable_closure: "scripts/run-litmus-test.sh --diff-scope origin/linux-next --compact still selects the litmus whose own yaml the change touched"
+    notes: |
+      size: S
+      implementer_tier: haiku
+    events:
+      - type: filed
+        ts: "2026-12-05T17:57:00Z"
+        host: lenovinha
+        summary: "carved out of #1193 at the coordinator's request"
