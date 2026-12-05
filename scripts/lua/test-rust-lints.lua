@@ -138,7 +138,7 @@ end
 local build = fs.read("build.sh")
 local parts = {}
 for _, n in ipairs({ "_preflight_roster", "_preflight_preconditions", "_pf_predecide", "_pf_long_lane",
-    "_pf_sweep_under", "_pf_sweep_guard_tmp", "_pf_sweep_fixture_scratch", "_pf_sweep_kit_scratch", "_pf_sweep_declared_artifacts", "_pf_index_lock_held", "_pf_sweep_index_lock",
+    "_pf_worktree_list", "_pf_sweep_under", "_pf_sweep_guard_tmp", "_pf_sweep_fixture_scratch", "_pf_sweep_kit_scratch", "_pf_sweep_declared_artifacts", "_pf_index_lock_held", "_pf_sweep_index_lock",
     "_pf_now", "_pf_budget", "_pf_run_guard", "_pf_guard_deadline", "_pf_launcher" }) do
     local f = extract(build, n)
     if f == "" then
@@ -219,8 +219,32 @@ o = bash({ "set -u", "SCRIPT_DIR=" .. DA, ". " .. A .. "/door-post.sh", "W=$(mkt
 arm("10 LAUNCHER the roster launcher leaves an own-deadline guard to the lane, and runs a bare one",
     o:find("1.rc", 1, true) == nil and o:find("2.rc=0", 1, true) ~= nil, o)
 
+-- 11 (2607-npk6): the extracted door is COMPLETE. Every _pf_* function its
+-- bodies call is defined in it. Arms 1-10 survived a missing helper because a
+-- bash "command not found" in a sweep only prints; it never failed an arm, so
+-- that path went untested. This arm names any helper called and not extracted.
+local defined, missing, seen = {}, {}, {}
+for l in (fns .. "\n"):gmatch("(.-)\n") do
+    local d = l:match("^(_pf_[%w_]+)%(%) {")
+    if d then defined[d] = true end
+end
+for l in (fns .. "\n"):gmatch("(.-)\n") do
+    if not l:match("^%s*#") then
+        for pre, name, post in l:gmatch("([%$%w_{]?)(_pf_[%w_]+)(.?)") do
+            -- a call, not a variable ($_pf_x, ${_pf_x}), an assignment (_pf_x=) or a definition (_pf_x() {)
+            if pre == "" and post ~= "=" and post ~= "(" and not defined[name] and not seen[name] then
+                seen[name] = true
+                missing[#missing + 1] = name
+            end
+        end
+    end
+end
+table.sort(missing)
+arm("11 COMPLETE every _pf_* helper the extracted door calls is extracted with it",
+    #missing == 0, #missing == 0 and "none missing" or ("called but not extracted: " .. table.concat(missing, " ")))
+
 proc.run({ argv = { "rm", "-rf", A }, timeout_ms = 60000 })
 if #failed > 0 then
     verdict.emit("violation:rust-lints-fixture:" .. #failed .. "-failed", 1)
 end
-verdict.ok("rust-lints-fixture", "10 arms")
+verdict.ok("rust-lints-fixture", "11 arms")
