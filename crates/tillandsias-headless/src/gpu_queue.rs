@@ -374,6 +374,17 @@ impl Arbiter {
     /// never lands in the middle of another engine's job. Ollama's residents
     /// first, then Lemonade's (2568-w65c).
     pub fn unload_model(&self, model: &str) -> Result<serde_json::Value, String> {
+        self.unload_model_as(model, Caller::Host)
+    }
+
+    /// [`Arbiter::unload_model`] on behalf of `caller`. A forge may unload an
+    /// ollama resident (1957-emar) but never a Lemonade one: Lemonade's load
+    /// and unload stay out of the forges' reach (relay ruling (b); 2568-w65c).
+    pub fn unload_model_as(
+        &self,
+        model: &str,
+        caller: Caller,
+    ) -> Result<serde_json::Value, String> {
         let residents = self.llm.ps().as_deref().and_then(parse_ps);
         if let Some(r) = residents.iter().flatten().find(|r| r.name == model) {
             let _turn = wait_for_gpu(&mut |_| {});
@@ -395,6 +406,12 @@ impl Arbiter {
         let Some(r) = lres.iter().flatten().find(|r| r.name == model) else {
             return Err(format!("not_resident: {model} holds no GPU memory now"));
         };
+        if caller == Caller::Forge {
+            return Err(format!(
+                "host_only: {model} is a Lemonade model; only the tray or the operator unloads Lemonade models. \
+                 Waiting does not change this. The tray frees the slot itself when a request needs it."
+            ));
+        }
         let _turn = wait_for_gpu(&mut |_| {});
         lem.unload(model)?;
         let deadline = Instant::now() + self.settle;
@@ -427,6 +444,14 @@ impl Arbiter {
 // Lemonade itself never refuses a load (it evicts silently, measured
 // 2026-12-05), so the tray has to see its residents to arbitrate them.
 // ---------------------------------------------------------------------------
+
+/// Who asks the arbiter to unload. Every call through `call_tool` comes from a
+/// forge's MCP lane socket (mcp_socket.rs), so it is [`Caller::Forge`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    Forge,
+    Host,
+}
 
 /// Lemonade's API, as the arbiter needs it.
 pub trait LemonadeEngine: Send + Sync {
@@ -680,7 +705,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.unload_model",
-            "description": "Unload one resident model from the GPU now (ollama keep_alive 0, or Lemonade /unload), waiting its turn behind any running image job. The inference engine loads it back on its next request.",
+            "description": "Unload one resident model from the GPU now (ollama keep_alive 0). A Lemonade model (engine lemonade in gpu.status) is refused host_only: only the tray or the operator unloads those. waiting its turn behind any running image job. The inference engine loads it back on its next request.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "model": { "type": "string", "description": "A holder name from gpu.status, e.g. qwen2.5:14b" } },
@@ -698,7 +723,8 @@ pub fn call_tool(
     match name {
         "gpu.status" => Some(Ok(arbiter().status())),
         "gpu.unload_model" => Some(match args.get("model").and_then(|m| m.as_str()) {
-            Some(m) if !m.trim().is_empty() => arbiter().unload_model(m.trim()),
+            // The forge lane: a Lemonade resident is refused host_only.
+            Some(m) if !m.trim().is_empty() => arbiter().unload_model_as(m.trim(), Caller::Forge),
             _ => Err(
                 "bad_request: gpu.unload_model needs model (a holder name from gpu.status)".into(),
             ),
@@ -1221,6 +1247,59 @@ mod tests {
             None,
             "could not ask is not 'nothing resident'"
         );
+    }
+
+    #[test]
+    fn a_forge_cannot_unload_a_lemonade_model_through_the_tool() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // The arbiter seam is shared with an_image_job_evicts_a_resident_llm_and_runs.
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        let lem = Arc::new(StubLemonade(Mutex::new(vec![
+            "Qwen3-Embedding-0.6B-GGUF".into(),
+        ])));
+        install_lemonade(Some(lem.clone()));
+        install_arbiter(Some(Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        }));
+        // The forge lane (mcp_socket.rs dispatches here): refused, nothing unloaded.
+        let e = call_tool(
+            "gpu.unload_model",
+            &serde_json::json!({"model": "Qwen3-Embedding-0.6B-GGUF"}),
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(e.starts_with("host_only:"), "{e}");
+        assert_eq!(
+            *lem.0.lock().unwrap(),
+            vec!["Qwen3-Embedding-0.6B-GGUF".to_string()]
+        );
+        // gpu.status stays readable from the forge lane.
+        assert!(
+            call_tool("gpu.status", &serde_json::json!({}))
+                .unwrap()
+                .is_ok()
+        );
+        // An ollama resident is still the forge's to unload (1957-emar, unchanged).
+        let a = arbiter();
+        let r = a.unload_model_as("qwen2.5:14b", Caller::Forge);
+        assert!(r.is_ok(), "{r:?}");
+        // The tray (host) may unload the Lemonade model.
+        assert!(
+            arbiter()
+                .unload_model_as("Qwen3-Embedding-0.6B-GGUF", Caller::Host)
+                .is_ok()
+        );
+        assert!(lem.0.lock().unwrap().is_empty());
+        install_arbiter(None);
+        install_lemonade(None);
     }
 
     #[test]
