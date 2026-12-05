@@ -68,7 +68,6 @@ scripts/test-skill-canonicalization-remedy.sh 1
 scripts/test-smoke-verifies-a-signature.sh 1
 scripts/test-spec-index-endpoint-classification.sh 1
 scripts/test-tool-materialize-litmus-surfaces-arm.sh 1
-scripts/test-uninstall-matcher-spares-bystanders.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
 scripts/update-convergence-dashboard.sh 2
