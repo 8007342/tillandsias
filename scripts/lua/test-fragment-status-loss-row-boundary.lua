@@ -47,7 +47,7 @@ local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then verdict.emit("skip:" .. NAME .. ":no-plan-binary", 0) end
-if PLAN:sub(1, 1) ~= "/" then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. (PLAN:gsub("^%./", "")) end
 local SH = fixture.posix_shell()
 if not SH or SH == "" then verdict.could_not_run(NAME, "no POSIX shell") end
 
