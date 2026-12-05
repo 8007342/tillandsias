@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-native-stream-audit
+    field: next_action
+    value: |-
+      AUDIT HALF DONE (yoga, this event). Production polling sites in the linux tray path are THREE, not fourteen: mod.rs:813 and mod.rs:4764 (shutdown AtomicBool 250ms, both 679-vdi6) and mod.rs:4373 (github-login Vault token 1s, 679-rp9m). Two other sleeps are NOT defects and must not be swept in: mod.rs:3014 is a fixed 2s cosmetic menu delay (a different defect) and mod.rs:5172 is bounded test-support quiescence with a 10s ceiling and a recorded reason. Criterion 3 is ALREADY MET (mpsc::unbounded = 0, broadcast/watch = 6). WHAT REMAINS: criterion 1, SC-01..SC-15 across the path, which needs this packet's four-agent verification and is not a one-host slice; and the refactor, which is the two child packets. LOCATE BY FUNCTION NAME, NOT LINE: the children's cited lines have drifted (679-vdi6 says ~L640-655 and ~L4081-4082; the sites are 813 and 4764). 679-vdi6's conversion must preserve the flush_pending_emit() call in the 4764 loop body — the coalesced-burst trailing flush (944-jaef) — or it silently drops coalescing.
+
+      [2026-12-05T03:40:16Z yoga] yoga verification slice 2026-12-05 over crates/tillandsias-headless/src at trunk 2bf84ad02 (children 679-vdi6 and 679-rp9m are completed). SC-04 PASS - zero unbounded_channel. SC-05 PASS - the single try_send (tray/mod.rs AsyncTaskExecutor::spawn_task) returns Err, and all 10 production callers branch on is_err and surface a status; none drop it silently. SC-13 PASS - an awk scan for .output() lexically inside async fn bodies outside spawn_blocking hits only lemonade_lane.rs:422, which is tokio Command .output().await (not blocking). SC-12 - podman exec appears only in exec_allowlist.rs (allowlist matching, not the PTY data path). NOT DONE by this slice - SC-06..SC-11, SC-14, SC-15 need integration/perf/protocol tests and the four-agent verification_required list; SC-01 has tokio::time::sleep in 7 files and needs a per-site manual read.
+    ts: "2026-12-05T03:40:16Z"
+    host: yoga
+
+events:
+  - packet_id: linux-native-stream-audit
+    event:
+      type: note
+      ts: "2026-12-05T03:40:16Z"
+      host: yoga
+      summary: |-
+        verification slice, no code change

@@ -20,7 +20,13 @@
     "Router LemonadeLocal": {
       "model": "lemonade-router/auto",
       "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on localhost:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
-      "mode": "primary"
+      "mode": "primary",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
     },
     "Router Cloud + LemonadeLocal": {
       "model": "opencode/big-pickle",
@@ -39,6 +45,28 @@
       "model": "opencode/big-pickle",
       "mode": "subagent",
       "description": "Cloud subagent on Big Pickle for Router Cloud + LemonadeLocal. May delegate busy work (file reading, search, summaries) to local lemon-* subagents; never to another cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-delegate": {
+      "model": "lemonade-router/delegate",
+      "mode": "subagent",
+      "description": "Small, fast local thinker (order 2574-lmrc): breaks a task down and delegates the coding to lemon-coder and other local lemon-* subagents, then answers its parent. Never calls a cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-coder": {
+      "model": "lemonade-router/code",
+      "mode": "subagent",
+      "description": "Local coding specialist on the host's big Qwen coder (order 2574-lmrc). Writes and edits code for its parent; may call sibling local lemon-* subagents; never calls a cloud agent.",
       "permission": {
         "task": {
           "*": "deny",
@@ -77,7 +105,12 @@
         "baseURL": "http://localhost:13306/v1"
       },
       "models": {
-        "auto": { "name": "auto (best local Lemonade model per turn)" }
+        "auto": { "name": "auto (best local Lemonade model per turn)" },
+        "delegate": { "name": "delegate (tiny fast local model that hands work to specialists)" },
+        "fast": { "name": "fast (small local model)" },
+        "code": { "name": "code (big local coding model)" },
+        "think": { "name": "think (big local reasoning model)" },
+        "vision": { "name": "vision (local model that reads images)" }
       }
     },
     "tillandsias-experts": {
