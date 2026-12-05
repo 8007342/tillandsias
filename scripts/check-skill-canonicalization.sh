@@ -169,7 +169,7 @@ for h in "${HARNESSES[@]}"; do
     # files they are canonical copies of.
     #
     # THE TWO-CHECK RULE, and it is why this widening exists at all. The sibling
-    # guard check-skills-single-source.sh was widened for this shape and is the
+    # guard check-skills-single-source.lua was widened for this shape and is the
     # one ./build.sh --check runs; THIS check is reached only through
     # litmus:skills-canonical-and-mcp-first-shape, which --check does not
     # execute (measured: a --check gate log has 63 litmus mentions and 0
