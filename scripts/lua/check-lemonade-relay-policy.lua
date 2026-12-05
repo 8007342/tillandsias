@@ -1,4 +1,4 @@
--- @trace order:2456-lrly
+-- @trace order:2456-lrly, order:2587-rbsy
 -- @env LEMONADE_RELAY_FIXTURE_FILE
 -- check-lemonade-relay-policy.lua: the forge -> host Lemonade relay keeps its
 -- approved security policy (order 2456-lrly).
@@ -26,6 +26,8 @@ local SOURCE = "crates/tillandsias-windows-tray/src/lemonade_relay.rs"
 
 local APPROVED_ROUTES = {
     "GET /api/v1/models",
+    -- 2587-rbsy: read-only residency for the forge router's busy decision.
+    "GET /api/v1/health",
     "POST /api/v1/chat/completions",
     "POST /api/v1/completions",
     "POST /api/v1/embeddings",
@@ -60,6 +62,8 @@ local PINNED_TESTS = {
     "the_tray_is_dark_when_the_flag_is_unset",
     -- 2557-qemb ruling (b): a failed host-side embed preload fails closed
     "withheld_embed_models_leave_the_approved_set",
+    -- 2587-rbsy: /health is forwarded read-only; /load, /unload, /pull, /delete stay 403
+    "get_health_is_forwarded_read_only",
 }
 
 -- 2557-qemb ruling (b): the tray pre-loads the embed model host-side (the relay

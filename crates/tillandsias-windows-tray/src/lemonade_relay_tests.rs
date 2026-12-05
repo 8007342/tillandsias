@@ -164,7 +164,6 @@ async fn every_refused_route_is_a_named_403_and_opens_no_upstream_connection() {
         "POST /api/v1/install",
         "POST /api/v1/params",
         "GET /api/v1/system-info",
-        "GET /api/v1/health",
         "GET /api/v1/stats",
         "GET /api/v1/logs",
         "GET /api/v1/downloads",
@@ -491,6 +490,51 @@ async fn get_models_is_built_from_the_approved_set_without_upstream() {
         .collect();
     assert_eq!(ids, vec![APPROVED, APPROVED_ASR]);
     assert_eq!(v["object"], "list");
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+/// 2587-rbsy: GET /health is BUILT from upstream's: residency fields only,
+/// never backend_url; a body or another method is still refused.
+const UPSTREAM_HEALTH: &str = r#"{"status":"ok","version":"2026.48.3","max_models":{"llm":-1,"embedding":3},"all_models_loaded":[{"model_name":"Qwen3-Embedding-0.6B-GGUF","type":"embedding","slot_pool":"standard/embedding","is_busy":false,"is_streaming":false,"pinned":false,"status":"ready","backend_url":"http://127.0.0.1:8001/v1","checkpoint":"C:/Users/x/model.gguf"}]}"#;
+
+#[tokio::test]
+async fn get_health_is_forwarded_read_only() {
+    let upstream = stub_catalog(UPSTREAM_HEALTH).await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = upstream;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-health");
+    let relay = Arc::new(Relay::new(
+        config,
+        lanes,
+        Arc::new(StaticCatalog(vec![APPROVED.to_string()])),
+    ));
+    let get = b"GET /api/v1/health?x=1 HTTP/1.1\r\nHost: lemonade:13305\r\nAuthorization: Bearer s\r\n\r\n";
+    let reply = exchange(&relay, with_preamble(&cred, get)).await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    let t = text(&reply);
+    let v: serde_json::Value = serde_json::from_str(&t[t.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    assert_eq!(v["max_models"]["llm"], -1);
+    assert_eq!(v["max_models"]["embedding"], 3);
+    let m = &v["all_models_loaded"][0];
+    assert_eq!(m["model_name"], "Qwen3-Embedding-0.6B-GGUF");
+    assert_eq!(m["type"], "embedding");
+    assert_eq!(m["is_busy"], false);
+    assert_eq!(m["status"], "ready");
+    assert!(
+        !t.contains("backend_url") && !t.contains("8001") && !t.contains("checkpoint"),
+        "{t}"
+    );
+    // Refused shapes open no upstream connection (the counting stub).
+    let f = fixture().await;
+    let refused: [&[u8]; 2] = [
+        b"POST /api/v1/health HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n",
+        b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}",
+    ];
+    for raw in refused {
+        let reply = exchange(&f.relay, with_preamble(&f.cred, raw)).await;
+        assert!(matches!(status(&reply), 403 | 413), "{}", text(&reply));
+    }
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
 

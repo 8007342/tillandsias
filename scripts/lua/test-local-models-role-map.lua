@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2574-lmrc, spec:inference-policy-router
+-- @trace order:2574-lmrc, order:2587-rbsy, spec:inference-policy-router
 --
 -- test-local-models-role-map.lua — the Local Models router (operator direction
 -- 2026-12-04): a per-host role map as DATA, an NPU router on Windows, the big
@@ -25,7 +25,21 @@
 --                router models; lemon-* may task only lemon-*; depth 3
 --   9 WIRED      opencode_router_start passes the host profile; the image
 --                ships the role map beside the router
--- Red before 2574-lmrc. Live arms are skipped (named) without node.
+--  10 POOL-FULL  live (2587-rbsy): a fake lemond that, like the real one,
+--                ALWAYS answers 200 and evicts silently; /health reports the
+--                llm pool full (3 of max_models.llm 3) and the embedding pool
+--                empty. The router answers busy and sends no request that
+--                would load a model (no judge call, no chat call, no eviction):
+--                the empty slot in the other pool does not count
+--  11 POOL-FREE  live (2587-rbsy): one free llm slot: the target is sent and
+--                served, nothing evicted
+--  12 UNLIMITED  live (2587-rbsy): the 2026.48.3 shape, every max_models -1
+--                (unlimited): the role map's max_resident bounds the pool
+--  13 EMPTIED    live (2587-rbsy): /health empties after a failed load; the
+--                router does not read that as free capacity
+--  The fake's /health is the real 2026.48.3 entry shape (model_name, type,
+--  slot_pool, is_busy, is_streaming, pinned, status, backend_url).
+-- Red before 2574-lmrc; arms 10-11 red before 2587-rbsy. Live arms are skipped (named) without node.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-models-role-map.lua
 -- Verdict: ok:local-models-role-map:<n> arms | violation:local-models-role-map:<n>-failed
@@ -96,7 +110,7 @@ arm("9 WIRED the router start passes the host profile; the image ships the role 
 local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 10000 })
 local src = rd("images/default/opencode-router.mjs")
 if node.code ~= 0 or src == "" then
-    for _, n in ipairs({ "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST" }) do
+    for _, n in ipairs({ "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST", "10 POOL-FULL", "11 POOL-FREE", "12 UNLIMITED", "13 EMPTIED" }) do
         skipped[#skipped + 1] = n; out.line("skip: " .. n .. " — node not on PATH or router absent")
     end
 else
@@ -104,19 +118,30 @@ else
     fs.write(REL .. "/fake.mjs", table.concat({
         'import http from "node:http";',
         'const all = (process.env.FAKE_MODELS || "").split(",").filter(Boolean);',
-        'const loaded = (process.env.FAKE_LOADED || "").split(",").filter(Boolean);',
+        'const loaded = (process.env.FAKE_LOADED || "").split(",").filter(Boolean).map(s => s.split(":"));',
+        'const maxModels = process.env.FAKE_MAX ? Object.fromEntries(process.env.FAKE_MAX.split("/").map(kv => kv.split("=")).map(([k, v]) => [k, Number(v)])) : undefined;',
+        'const typeOf = id => /Embedding/.test(id) ? "embedding" : "llm";',
+        'const isLoaded = id => loaded.some(([l]) => l === id);',
+        '// Like lemond 2026.48.3: a request for a model that is not loaded, into a full pool, evicts silently.',
+        'const evicts = id => maxModels && !isLoaded(id) && loaded.filter(([l, t]) => (t || typeOf(l)) === typeOf(id)).length >= (maxModels[typeOf(id)] > 0 ? maxModels[typeOf(id)] : Infinity);',
         'const busy = process.env.FAKE_BUSY || "0";',
-        'const stats = { chat: 0, load: 0, models: 0, forecast: 0 };',
-        'const m = id => ({ id, downloaded: true, recipe: /FLM$/.test(id) ? "flm" : "llamacpp", size: 4, labels: ["chat", "tool-calling"] });',
+        'let health = 0;',
+        'const stats = { chat: 0, judge: 0, evict: 0, load: 0, models: 0, forecast: 0 };',
+        'const m = id => ({ id, downloaded: true, recipe: /FLM$/.test(id) ? "flm" : "llamacpp", size: 4, labels: typeOf(id) === "embedding" ? ["embeddings"] : ["chat", "tool-calling"] });',
         'http.createServer(async (req, res) => {',
         '  let raw = ""; for await (const p of req) raw += p;',
         '  const json = (s, o, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(o)); };',
         '  if (req.url === "/__stats") return json(200, stats);',
         '  if (req.url.startsWith("/forecast")) { stats.forecast++; return json(200, { admit: false, reason: "fake forecast says no room" }); }',
         '  if (req.url.endsWith("/load") || req.url.endsWith("/unload")) { stats.load++; return json(200, {}); }',
-        '  if (req.url.endsWith("/health")) return json(200, { status: "ok", all_models_loaded: loaded.map(model_name => ({ model_name })) });',
+        '  if (req.url.endsWith("/health")) { health++; const now = process.env.FAKE_DROP && health > 1 ? [] : loaded;',
+        '    return json(200, { status: "ok", max_models: maxModels, all_models_loaded: now.map(([model_name, type]) => ({ model_name, type: type || typeOf(model_name),',
+        '      slot_pool: "standard/" + (type || typeOf(model_name)), is_busy: false, is_streaming: false, pinned: false, status: "ready",',
+        '      backend_url: "http://127.0.0.1:8001/v1" })) }); }',
         '  if (req.url.endsWith("/models")) { stats.models++; return json(200, { data: all.map(m) }); }',
         '  const b = JSON.parse(raw || "{}");',
+        '  if (evicts(b.model)) stats.evict++;',
+        '  if (b.max_tokens === 8) stats.judge++;',
         '  if (b.max_tokens === 8) return json(200, { choices: [{ message: { role: "assistant", content: "CODE" } }] });',
         '  stats.chat++;',
         '  if (busy === "always" || stats.chat <= Number(busy)) return json(503, { error: { message: "model busy", type: "busy" }, retry_after: 1 }, { "retry-after": "1" });',
@@ -163,7 +188,8 @@ else
     local m6, _, o6 = live(6, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=linux",
         "OPENCODE_ROUTER_MODEL_CODE=Big-Coder-GGUF",
         "FAKE_MODELS=Qwen3-4B-Instruct-2507-GGUF,Big-Coder-GGUF,Mid-Coder-GGUF,Qwen3-Embedding-0.6B-GGUF",
-        "FAKE_LOADED=Qwen3-Embedding-0.6B-GGUF,Qwen3-4B-Instruct-2507-GGUF,Mid-Coder-GGUF" })
+        "FAKE_LOADED=Qwen3-Embedding-0.6B-GGUF:embedding,Qwen3-4B-Instruct-2507-GGUF:llm,Mid-Coder-GGUF:llm,Other-LLM-GGUF:llm",
+        "FAKE_MAX=llm=3/embedding=1" })
     arm("6 RESIDENT linux, 3 loaded, CODE override not loaded: a loaded model serves, none evicted",
         m6 ~= "" and m6 ~= "big-coder-gguf" and (m6 == "mid-coder-gguf" or m6 == "qwen3-4b-instruct-2507-gguf"), "m=" .. m6 .. " " .. o6)
     local fport7 = base + 2 * 7 + 1
@@ -173,6 +199,41 @@ else
         o7:find("resource busy, try again", 1, true) ~= nil and s7.chat == 0 and (s7.forecast or 0) >= 1
             and src:find("OPENCODE_ROUTER_FORECAST_URL", 1, true) ~= nil,
         "chat=" .. tostring(s7.chat) .. " forecast=" .. tostring(s7.forecast) .. " " .. o7)
+    -- 10/11: per-pool residency (2587-rbsy). Loaded llm models are not chat-listed,
+    -- so no loaded model can stand in: the only choices are busy or evict.
+    local POOL = { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN .. ",Qwen3-Embedding-0.6B-GGUF",
+        "FAKE_MAX=llm=3/embedding=3" }
+    local function with(t, extra) local r = {} for _, v in ipairs(t) do r[#r + 1] = v end r[#r + 1] = extra return r end
+    local _, _, o10, s10 = live(8, "/v1/chat/completions", CODE_TURN,
+        with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm"))
+    arm("10 POOL-FULL llm pool full (embedding pool empty), lemond never busy: busy answer, no judge/chat call, no eviction",
+        o10:find("resource busy, try again", 1, true) ~= nil and o10:find("HTTP/1.1 200", 1, true) ~= nil
+            and s10.chat == 0 and s10.judge == 0 and s10.evict == 0 and s10.load == 0,
+        "chat=" .. tostring(s10.chat) .. " judge=" .. tostring(s10.judge) .. " evict=" .. tostring(s10.evict) .. " " .. o10)
+    local m11, _, o11, s11 = live(9, "/v1/chat/completions", CODE_TURN,
+        with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm"))
+    arm("11 POOL-FREE one free llm slot: the CODE pick is sent and served, nothing evicted",
+        m11 == "qwen3.6-35b-a3b-mtp-gguf" and s11.chat == 1 and s11.evict == 0,
+        "m=" .. m11 .. " chat=" .. tostring(s11.chat) .. " evict=" .. tostring(s11.evict) .. " " .. o11)
+    -- 12: the doris shape, every pool -1 (unlimited): the role map's max_resident
+    -- (windows 5) bounds the llm pool; -1 is never read as zero.
+    local UNL = "FAKE_MAX=classification=-1/embedding=-1/image=-1/llm=-1/reranking=-1/transcription=-1/tts=-1"
+    local W12 = { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, UNL }
+    local _, _, o12, s12 = live(10, "/v1/chat/completions", CODE_TURN,
+        with(W12, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm,Busy-D-GGUF:llm,Busy-E-GGUF:llm"))
+    local m12b, _, o12b, s12b = live(11, "/v1/chat/completions", CODE_TURN,
+        with(W12, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm,Qwen3-Embedding-0.6B-GGUF:embedding"))
+    arm("12 UNLIMITED max_models all -1: max_resident 5 bounds llm (5 loaded: busy, no call); 3 loaded: sent",
+        o12:find("resource busy, try again", 1, true) ~= nil and s12.chat == 0 and s12.judge == 0
+            and m12b == "qwen3.6-35b-a3b-mtp-gguf" and s12b.chat == 1,
+        "chat=" .. tostring(s12.chat) .. " judge=" .. tostring(s12.judge) .. " m=" .. m12b .. " " .. o12 .. o12b)
+    -- 13: a failed load empties all_models_loaded; the empty list right after a
+    -- full one is not free capacity (busy, no call).
+    local _, _, o13, s13 = live(12, "/v1/chat/completions", CODE_TURN,
+        with(with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm"), "FAKE_DROP=1"))
+    arm("13 EMPTIED an empty all_models_loaded right after a full one (failed load) is not free capacity",
+        o13:find("resource busy, try again", 1, true) ~= nil and s13.chat == 0 and s13.judge == 0,
+        "chat=" .. tostring(s13.chat) .. " judge=" .. tostring(s13.judge) .. " " .. o13)
     proc.run({ argv = { "rm", "-rf", ABS } })
 end
 

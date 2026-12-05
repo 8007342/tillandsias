@@ -185,28 +185,92 @@ async function admitted(model, signal) {
     await sleep(BACKOFF_S[attempt] * backoffUnit(), signal);
   }
 }
-// Which models Lemonade holds now: GET <base>/health all_models_loaded. Null
-// when it does not say (the Windows relay does not forward /health).
-async function loadedModels(signal) {
+// Residency, per pool (order 2587-rbsy). Measured on lemond 2026.48.3
+// (cheatsheets/runtime/lemonade-linux-igpu-benchmark.md): lemond NEVER answers
+// busy. It queues, and a load into a full pool silently evicts that pool's
+// least-recently-used model. max_models counts per pool, not in all. So the router decides busy
+// itself, BEFORE it sends a request that would make Lemonade load a model.
+// GET <base>/health gives all_models_loaded[] (model_name, type, status,
+// is_busy) and max_models (per type). Windows reaches it through the relay's read-only
+// GET /api/v1/health; Linux reaches lemond directly at inference:13305.
+// Null when /health does not answer: the request is then sent as before.
+// An empty list soon after a non-empty one (a failed load empties it) is NOT
+// free capacity, and an entry whose status is not "ready" is a load in flight:
+// both read as busy until /health settles.
+const SETTLE_MS = 60000;
+let lastNonEmptyAt = 0;
+// Lemonade 2026.48.3 keys: llm, embedding, reranking, classification,
+// transcription, image, tts; -1 means unlimited, so the role map's
+// max_resident applies (a -1 is never read as zero).
+const POOLS = [[/classif/i, "classification"], [/embed/i, "embedding"], [/rerank/i, "reranking"], [/tts|speech|kokoro/i, "tts"],
+  [/whisper|transcri|audio|asr/i, "transcription"], [/image|diffusion|sd-cpp|^sd$/i, "image"]];
+const canonPool = s => (POOLS.find(([re]) => re.test(String(s || ""))) || [null, "llm"])[1];
+// The pool of a catalog entry: its labels and recipe, else its id.
+function poolOf(m) {
+  if (!m) return "llm";
+  const labels = (m.labels || []).join(" ");
+  for (const hint of [labels, m.recipe, m.id]) {
+    const p = canonPool(hint);
+    if (p !== "llm") return p;
+  }
+  return "llm";
+}
+async function residency(signal) {
   try {
     const r = await fetch(`${upstream}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
     if (!r.ok) return null;
     const b = await r.json();
-    return Array.isArray(b.all_models_loaded) ? b.all_models_loaded.map(m => m.model_name ?? m.id).filter(Boolean) : null;
+    if (!Array.isArray(b.all_models_loaded)) return null;
+    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
+    const unsettled = loaded.some(l => l.status && l.status !== "ready") ||
+      (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
+    if (loaded.length) lastNonEmptyAt = Date.now();
+    let max = {};
+    if (b.max_models && typeof b.max_models === "object") {
+      for (const [k, v] of Object.entries(b.max_models)) if (Number(v) > 0) max[canonPool(k)] = Number(v);
+    } else if (Number(b.max_models) > 0) max = { "*": Number(b.max_models) };
+    return { loaded, max, unsettled };
   } catch (e) {
     if (signal.aborted) throw e;
     return null;
   }
 }
-// Residency bound: with max_resident models already loaded, a pick that is
-// not loaded would evict one. Keep to the loaded models that fit instead;
-// null when none does (the turn is then answered busy).
-async function pickResident(selected, models, fits, signal) {
-  if (!PROFILE.max_resident || !selected) return selected;
-  const loaded = await loadedModels(signal);
-  if (!loaded || loaded.includes(selected.id) || loaded.length < PROFILE.max_resident) return selected;
-  const resident = models.filter(m => loaded.includes(m.id) && fits(m));
-  return resident.find(m => m.labels.includes("tool-calling")) ?? resident[0] ?? null;
+// Whether sending a request for `model` (a catalog entry) loads nothing that
+// evicts: it is loaded, or its pool has a free slot. A pool with no bound
+// (none in max_models, and no profile max_resident) is free.
+function admits(h, model, catalog) {
+  if (!h) return true;
+  if (h.loaded.some(l => l.id === model.id && (!l.status || l.status === "ready"))) return true;
+  if (h.unsettled) return false;
+  const pool = poolOf(model);
+  const bound = h.max[pool] ?? h.max["*"] ?? PROFILE.max_resident;
+  if (!bound) return true;
+  const inPool = h.loaded.filter(l => (l.type ? canonPool(l.type) : poolOf(catalog.find(m => m.id === l.id) ?? { id: l.id })) === pool);
+  return inPool.length < bound;
+}
+// Wait for a free slot in the model's pool through the busy back-off (2, 4,
+// 8, 16 s); throw Busy after the schedule. Never sends the request itself.
+async function awaitSlot(model, catalog, signal) {
+  for (let attempt = 0; ; attempt++) {
+    if (admits(await residency(signal), model, catalog)) return;
+    if (attempt >= BACKOFF_S.length) {
+      throw new Busy(`the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`);
+    }
+    await sleep(BACKOFF_S[attempt] * backoffUnit(), signal);
+  }
+}
+// Residency bound: a pick that is not loaded, in a full pool, would evict.
+// Keep to a loaded model that fits instead; with none, wait for a slot, then
+// busy.
+async function pickResident(selected, models, fits, catalog, signal) {
+  if (!selected) return selected;
+  const h = await residency(signal);
+  if (admits(h, selected, catalog)) return selected;
+  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && (!l.status || l.status === "ready")) && fits(m));
+  const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
+  if (hit) return hit;
+  await awaitSlot(selected, catalog, signal);
+  return selected;
 }
 async function inventory(signal) {
   let r;
@@ -218,8 +282,11 @@ async function inventory(signal) {
   }
   if (!r.ok) throw new Unreachable(`HTTP ${r.status} from /models`);
   const body = await r.json();
-  return (body.data ?? []).filter(m => m.downloaded && m.labels?.includes("chat") &&
+  const catalog = body.data ?? [];
+  const chat = catalog.filter(m => m.downloaded && m.labels?.includes("chat") &&
     !m.recipe?.startsWith("collection.") && m.recipe !== "cloud" && !m.labels.includes("single-turn"));
+  chat.catalog = catalog;
+  return chat;
 }
 function contentText(content) {
   if (typeof content === "string") return content;
@@ -246,6 +313,8 @@ function judgeFor(models) {
 async function classify(models, text, signal) {
   const judge = judgeFor(models);
   if (!judge || !text.trim()) return "COMPLEX";
+  // 2587-rbsy: a judge that is not loaded, in a full pool, is not asked.
+  if (!admits(await residency(signal), judge, models.catalog ?? models)) return "COMPLEX";
   const judges = [judge];
   try {
     const r = await fetch(`${upstream}/chat/completions`, {
@@ -321,8 +390,7 @@ async function routeTurn(res, payload, controller) {
   const task = pinned ?? await classify(models, contentText(text?.content), controller.signal);
   let selected = pick(models, task, images, tools, chars, pinned);
   if (!selected) return explain(res, payload, "Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs.");
-  selected = await pickResident(selected, models, fitsFor(tools, chars), controller.signal);
-  if (!selected) throw new Busy(`${PROFILE.max_resident} models are loaded and none fits this turn; loading another would evict one`);
+  selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
   await admitted(selected.id, controller.signal);
   const body = { ...payload, model: selected.id };
   let response;
@@ -359,6 +427,7 @@ const MEDIA = { "/v1/images/generations": "IMAGE", "/v1/audio/speech": "TTS", "/
 async function media(req, res, raw, controller) {
   const role = MEDIA[req.url];
   let body = raw;
+  let modelId = null;
   if ((req.headers["content-type"] || "").includes("json")) {
     let p;
     try { p = JSON.parse(raw.toString("utf8")); } catch { return fail(res, 400, "Body is not JSON."); }
@@ -368,9 +437,15 @@ async function media(req, res, raw, controller) {
       p.model = model;
     }
     body = JSON.stringify(p);
+    modelId = p.model;
   }
   let r;
   try {
+    if (modelId) {
+      // 2587-rbsy: never load into a full pool (images, speech, transcription).
+      const catalog = await inventory(controller.signal).then(c => c.catalog, () => []);
+      await awaitSlot(catalog.find(m => m.id === modelId) ?? { id: modelId, labels: [role.toLowerCase()] }, catalog, controller.signal);
+    }
     r = await upstreamFetch(`${upstream}${req.url.replace(/^\/v1/, "")}`, {
       method: "POST", headers: { "content-type": req.headers["content-type"] || "application/json" }, body
     }, controller.signal);
