@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: proxy-cache-never-hits
+    field: next_action
+    value: |-
+      On a mutable Linux Podman host, check out the implementation commit from linux-next and run the sanctioned `tillandsias --init --debug` boundary so the rebuilt proxy's entrypoint proves `squid -k parse`. From a CA-initialized forge/client container, resolve one small public GitHub release asset once and request that identical final release-assets.githubusercontent.com URL twice through the strict proxy. Record equal checksums plus TCP_MISS then TCP_HIT without recording signed query terms. Separately repeat the public redirect and record whether its final signed key changes; if it does, keep the packet open and file a fixture-backed StoreID decision rather than normalizing here. Confirm github.com, api.github.com, one package registry, and one provider endpoint remain TCP_TUNNEL.
+
+
+      [2026-12-05T04:40:41Z yoga] yoga attempt 2026-12-05 at installed v56.11.30.1 - LIVE half NOT reached. `tillandsias --init --debug` exited 0 but brought up only the vault; the existing tillandsias-proxy container cannot start (getxattr /run/user/1000/tillandsias/secrets/tillandsias-ca-key - no such file), so the CA secret is minted on the forge/proxy launch path, not by --init. The live probe therefore needs a full enclave launch (proxy plus a CA-initialized client), which the next_action's "--init boundary proves squid -k parse" premise does not provide. Squid splice rules untouched.
+    ts: "2026-12-05T04:40:41Z"
+    host: yoga
+
+events:
+  - packet_id: proxy-cache-never-hits
+    event:
+      type: note
+      ts: "2026-12-05T04:40:41Z"
+      host: yoga
+      summary: |-
+        live probe attempt, blocked on enclave launch path
