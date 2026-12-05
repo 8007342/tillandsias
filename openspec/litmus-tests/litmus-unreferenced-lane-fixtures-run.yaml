@@ -82,7 +82,7 @@ critical_path:
     assert_output_contains: "ok:skills-single-source-fixture:15 arms"
     timeout_ms: 120000
   - step: "smoke evidence dir is fresh per run"
-    command: "bash scripts/test-smoke-evidence-dir-is-fresh.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-smoke-evidence-dir-is-fresh.lua 2>&1"
     expected_behavior: "ok:smoke-evidence-dir-is-fresh:"
     assert_exit: 0
     assert_output_contains: "ok:smoke-evidence-dir-is-fresh:"
