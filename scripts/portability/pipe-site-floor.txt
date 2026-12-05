@@ -400,7 +400,6 @@ scripts scripts/fleet-activity.sh 5
 scripts scripts/fleet-heartbeat.sh 9
 scripts scripts/forge-diagnostics-annex.sh 3
 scripts scripts/forge-e2e-rate-limit.sh 3
-scripts scripts/forge-liveness-probe.sh 2
 scripts scripts/forge-validate.sh 1
 scripts scripts/freshness-inventory.sh 16
 scripts scripts/freshness-regime-budget.sh 18
