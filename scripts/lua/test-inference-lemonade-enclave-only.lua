@@ -6,7 +6,8 @@
 -- the launcher; no download, no container.
 --
 --   1 a concrete Lemonade version          2 every arch has a 64-hex digest
---   3 verified before unpacking            4 forges get the enclave NAME, never an IP
+--   3 verified before unpacking, at first run (2589-lmfr), never at image creation
+--               4 forges get the enclave NAME, never an IP
 --   5 the launcher publishes no Lemonade port to the host
 --   6 the lane pins one backend and locks fetching (2557)   7 opt-out exists
 --   8 CONTROL the spec still has the enclave-only requirement
@@ -30,16 +31,22 @@ local LANE = code("images/inference/lemonade-lane.sh")
 local LL = code("crates/tillandsias-headless/src/lemonade_lane.rs")
 local MAIN = code("crates/tillandsias-headless/src/main.rs")
 
-T:arm("1 a concrete Lemonade version is pinned", CF:find("ARG LEMONADE_VERSION=%d+%.%d+%.%d+") ~= nil, "no pinned LEMONADE_VERSION")
+-- 2589-lmfr: the engine is fetched at FIRST RUN by the lane (image creation is
+-- microdnf-only), so the pin and the verify live in lemonade-lane.sh.
+T:arm("1 a concrete Lemonade version is pinned", LANE:find('LEMONADE_VERSION="%d+%.%d+%.%d+"') ~= nil, "no pinned LEMONADE_VERSION")
 local bare = {}
-for _, a in ipairs{ "X64", "ARM64" } do
-    local hex = CF:match("ARG LEMONADE_" .. a .. "_SHA256=([0-9a-f]+)")
+for _, a in ipairs{ "x64", "arm64" } do
+    local hex = LANE:match('LEMONADE_ARCH="' .. a .. '";%s*LEMONADE_SHA256="([0-9a-f]+)"')
     if not hex or #hex ~= 64 then bare[#bare + 1] = a end
 end
 T:arm("2 x64 and arm64 each carry a 64-hex digest", #bare == 0, "without: " .. table.concat(bare, " "))
-local v = CF:find("sha256sum -c", 1, true)
-local x = CF:find("/tmp/lemonade.tar.gz -C /opt/lemonade", 1, true)
-T:arm("3 the digest is checked before the archive is unpacked", v ~= nil and x ~= nil and v < x, "verify=" .. tostring(v) .. " extract=" .. tostring(x))
+local v = LANE:find("payload-digest-mismatch", 1, true)
+local x = LANE:find("tar -xzf", 1, true)
+T:arm("3a the digest is checked before the archive is unpacked", v ~= nil and x ~= nil and v < x, "verify=" .. tostring(v) .. " extract=" .. tostring(x))
+for _, r in ipairs{ "no-pinned-digest", "no-verifier", "payload-digest-mismatch" } do
+    T:arm("3b refuses: " .. r, text.contains(LANE, "engine-integrity-refused:" .. r), "that path falls through to an unverified engine")
+end
+T:arm("3c image creation downloads no Lemonade archive", not text.contains(CF, "lemonade.tar.gz"), "the Containerfile still fetches the engine")
 
 T:arm("4a the forge URL is the enclave name", text.contains(LL, 'ENCLAVE_LEMONADE_URL: &str = "http://inference:13305/api/v1"'), "ENCLAVE_LEMONADE_URL is not http://inference:13305/api/v1")
 T:arm("4b the launcher hands forges that URL", text.contains(MAIN, "lemonade_lane::forge_lemonade_url()"), "main.rs never sets TILLANDSIAS_LEMONADE_URL from forge_lemonade_url")
