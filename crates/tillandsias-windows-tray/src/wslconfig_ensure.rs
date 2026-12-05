@@ -16,7 +16,10 @@
 //! - `[wsl2] swapFile`: absent or empty -> added; any other path -> kept.
 //! - `[experimental] sparseVhd`: anything but `true` -> `true`.
 //! - `[experimental] autoMemoryReclaim`: anything but `gradual` -> `gradual`.
-//! - `memory` and `processors` are the user's and never touched.
+//! - `processors` is the user's and never touched. `[wsl2] memory` is the
+//!   user's when they wrote it; ORDER 2581-wmem makes it the tray's ONLY when
+//!   it is absent (added under [`MEMORY_MARKER`]) or already sits under that
+//!   marker. See [`decide_memory`] for the 2 GB -> 4 GB failover.
 //!
 //! An added key sits under a `# tillandsias:` comment; a replaced one under a
 //! `# tillandsias: replaced <key>=<old>` comment. The backup
@@ -247,11 +250,157 @@ pub struct FileOutcome {
     pub backup: Option<PathBuf>,
 }
 
+// ---------------------------------------------------------------------------
+// ORDER 2581-wmem: the WSL2 VM memory size, 2 GB with a 4 GB failover.
+//
+// Operator, 2026-12-05: with ollama gone from the guest (2580-wnol) the VM can
+// be kept at a predictable size: 2 GB, failing over to 4 GB.
+//
+// Mechanism (deterministic, file-backed, per host): a one-word state file
+// `%LOCALAPPDATA%\tillandsias\wsl-memory.state`.
+// - Startup: `decide_memory(state)` picks the size. A `2GB-pending` left by
+//   the previous start means that 2 GB boot never reached Ready (the headless
+//   was OOM-killed, the VM hung, the tray died mid bring-up): fail over to 4.
+// - Bring-up result: `after_bringup(state, ok)`. Ready at 2 GB -> `2GB-ok`;
+//   a failed provision/launch at 2 GB -> `4GB` at once.
+// - `4GB` is sticky for the host; deleting the state file returns to 2 GB.
+// ---------------------------------------------------------------------------
+
+/// The comment that marks a `memory=` line as the tray's own.
+pub const MEMORY_MARKER: &str =
+    "# tillandsias: memory owned by the Tillandsias tray (order 2581-wmem)";
+pub const MEMORY_DEFAULT_GB: u32 = 2;
+pub const MEMORY_FAILOVER_GB: u32 = 4;
+
+/// The per-host memory state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryState {
+    /// No state yet (first start, or the file was removed).
+    Fresh,
+    /// A 2 GB boot started and has not reached Ready.
+    Pending2,
+    /// A 2 GB boot reached Ready.
+    Ok2,
+    /// Failed over; sticky.
+    Failover4,
+}
+
+impl MemoryState {
+    pub fn parse(s: &str) -> Self {
+        match s.trim() {
+            "2GB-pending" => Self::Pending2,
+            "2GB-ok" => Self::Ok2,
+            "4GB" => Self::Failover4,
+            _ => Self::Fresh,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fresh => "",
+            Self::Pending2 => "2GB-pending",
+            Self::Ok2 => "2GB-ok",
+            Self::Failover4 => "4GB",
+        }
+    }
+}
+
+/// Startup: the size to write and the state to persist before booting.
+pub fn decide_memory(prev: MemoryState) -> (u32, MemoryState) {
+    match prev {
+        MemoryState::Fresh | MemoryState::Ok2 => (MEMORY_DEFAULT_GB, MemoryState::Pending2),
+        MemoryState::Pending2 | MemoryState::Failover4 => {
+            (MEMORY_FAILOVER_GB, MemoryState::Failover4)
+        }
+    }
+}
+
+/// After a bring-up: the state to persist.
+pub fn after_bringup(prev: MemoryState, ready: bool) -> MemoryState {
+    match (prev, ready) {
+        (MemoryState::Failover4, _) => MemoryState::Failover4,
+        (_, true) => MemoryState::Ok2,
+        (_, false) => MemoryState::Failover4,
+    }
+}
+
+/// Set `[wsl2] memory` to `gb` ONLY where the tray owns it: absent (added under
+/// [`MEMORY_MARKER`]) or directly under the marker (replaced in place). A
+/// `memory=` line without the marker is the user's and is kept. Pure.
+pub fn merge_memory(input: &[String], gb: u32) -> Merge {
+    let want = format!("memory={gb}GB");
+    let mut section = String::new();
+    let mut wsl2_last: Option<usize> = None;
+    let mut found: Vec<(usize, bool)> = Vec::new();
+    for (i, raw) in input.iter().enumerate() {
+        let t = raw.trim();
+        if t.starts_with('[') && t.ends_with(']') && t.len() > 2 {
+            section = t[1..t.len() - 1].trim().to_ascii_lowercase();
+            if section == "wsl2" {
+                wsl2_last = Some(i);
+            }
+            continue;
+        }
+        if section != "wsl2" || t.is_empty() || t.starts_with('#') || t.starts_with(';') {
+            continue;
+        }
+        wsl2_last = Some(i);
+        if let Some((k, _)) = t.split_once('=')
+            && k.trim().eq_ignore_ascii_case("memory")
+        {
+            let ours = i > 0 && input[i - 1].trim() == MEMORY_MARKER;
+            found.push((i, ours));
+        }
+    }
+    let mut out = Merge {
+        lines: input.to_vec(),
+        added: Vec::new(),
+        replaced: Vec::new(),
+        kept: Vec::new(),
+    };
+    if found.is_empty() {
+        let block = vec![MEMORY_MARKER.to_string(), want.clone()];
+        match wsl2_last {
+            Some(at) => {
+                out.lines.splice(at + 1..at + 1, block);
+            }
+            None => {
+                if !out.lines.is_empty() {
+                    out.lines.push(String::new());
+                }
+                out.lines.push("[wsl2]".to_string());
+                out.lines.extend(block);
+            }
+        }
+        out.added.push(format!("[wsl2] {want}"));
+        return out;
+    }
+    for (i, ours) in found {
+        let old = input[i].trim().to_string();
+        if !ours {
+            out.kept.push(format!("[wsl2] {old}"));
+        } else if !old.eq_ignore_ascii_case(&want) {
+            out.lines[i] = want.clone();
+            out.replaced.push(format!("[wsl2] {old} -> {want}"));
+        }
+    }
+    out
+}
+
 /// The one write: read `path` (absent = empty), merge, and only when something
 /// changed copy the backup FIRST, then write the file (UTF-8 without a BOM,
 /// CRLF, as the installer's WriteAllLines does). A file that is not UTF-8 is
 /// refused untouched rather than rewritten from a lossy read.
 pub fn ensure_file(path: &Path, swap_file: &str, swap_gb: u32) -> io::Result<FileOutcome> {
+    ensure_file_with_memory(path, swap_file, swap_gb, None)
+}
+
+/// [`ensure_file`], plus the tray-owned `memory=` when `memory_gb` is given.
+pub fn ensure_file_with_memory(
+    path: &Path,
+    swap_file: &str,
+    swap_gb: u32,
+    memory_gb: Option<u32>,
+) -> io::Result<FileOutcome> {
     let input: Vec<String> = match std::fs::read(path) {
         Ok(bytes) => {
             let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
@@ -268,7 +417,14 @@ pub fn ensure_file(path: &Path, swap_file: &str, swap_gb: u32) -> io::Result<Fil
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
-    let merge = merge(&input, swap_file, swap_gb);
+    let mut merge = merge(&input, swap_file, swap_gb);
+    if let Some(gb) = memory_gb {
+        let m = merge_memory(&merge.lines, gb);
+        merge.lines = m.lines;
+        merge.added.extend(m.added);
+        merge.replaced.extend(m.replaced);
+        merge.kept.extend(m.kept);
+    }
     let mut backup = None;
     if merge.changed() {
         if path.exists() {
@@ -283,6 +439,39 @@ pub fn ensure_file(path: &Path, swap_file: &str, swap_gb: u32) -> io::Result<Fil
         std::fs::write(path, out)?;
     }
     Ok(FileOutcome { merge, backup })
+}
+
+/// `%LOCALAPPDATA%\tillandsias\wsl-memory.state`.
+pub fn memory_state_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|l| {
+        PathBuf::from(l)
+            .join("tillandsias")
+            .join("wsl-memory.state")
+    })
+}
+
+/// 2581-wmem: record a bring-up result. A failure at 2 GB fails over to 4 GB
+/// and re-runs the startup ensure, so the next provision (Retry) boots at 4 GB.
+#[cfg(target_os = "windows")]
+pub fn record_bringup(ready: bool) {
+    let Some(sp) = memory_state_path() else {
+        return;
+    };
+    let prev = MemoryState::parse(&std::fs::read_to_string(&sp).unwrap_or_default());
+    let next = after_bringup(prev, ready);
+    if next == prev {
+        return;
+    }
+    let _ = std::fs::write(&sp, next.as_str());
+    tracing::info!(
+        from = prev.as_str(),
+        to = next.as_str(),
+        "wslconfig: VM memory state"
+    );
+    if next == MemoryState::Failover4 {
+        tracing::warn!("wslconfig: bring-up failed at 2GB; failing over to 4GB");
+        ensure_at_startup();
+    }
 }
 
 /// The tray-startup step. Resolves `%USERPROFILE%\.wslconfig` (or the
@@ -319,7 +508,29 @@ pub fn ensure_at_startup() {
             return;
         }
     };
-    let outcome = match ensure_file(&path, &swap_file, SWAP_FLOOR_GB as u32) {
+    // 2581-wmem: the VM size, from the per-host state (scratch seam: none).
+    let memory_gb = if scratch {
+        None
+    } else {
+        memory_state_path().map(|sp| {
+            let prev = MemoryState::parse(&std::fs::read_to_string(&sp).unwrap_or_default());
+            let (gb, next) = decide_memory(prev);
+            if prev == MemoryState::Pending2 {
+                tracing::warn!(
+                    "wslconfig: the last 2GB boot never reached Ready; failing over to {gb}GB"
+                );
+            }
+            let _ = std::fs::write(&sp, next.as_str());
+            tracing::info!(
+                memory_gb = gb,
+                state = next.as_str(),
+                "wslconfig: VM memory size chosen"
+            );
+            gb
+        })
+    };
+    let outcome = match ensure_file_with_memory(&path, &swap_file, SWAP_FLOOR_GB as u32, memory_gb)
+    {
         Ok(o) => o,
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "wslconfig: could not ensure the swap and memory-reclaim keys");
@@ -511,6 +722,86 @@ mod tests {
                 .any(|a| a == "[experimental] autoMemoryReclaim=gradual"),
             "{m:?}"
         );
+    }
+
+    // ---- 2581-wmem ----
+
+    #[test]
+    fn wsl_memory_defaults_to_2gb_and_fails_over_to_4gb() {
+        use MemoryState::*;
+        assert_eq!(decide_memory(Fresh), (2, Pending2));
+        assert_eq!(decide_memory(Ok2), (2, Pending2));
+        // The last 2 GB boot never reached Ready (OOM, hang, tray died).
+        assert_eq!(decide_memory(Pending2), (4, Failover4));
+        assert_eq!(decide_memory(Failover4), (4, Failover4), "sticky per host");
+        assert_eq!(after_bringup(Pending2, true), Ok2);
+        assert_eq!(after_bringup(Pending2, false), Failover4);
+        assert_eq!(after_bringup(Failover4, true), Failover4);
+        for st in [Fresh, Pending2, Ok2, Failover4] {
+            assert_eq!(MemoryState::parse(st.as_str()), st);
+        }
+        assert_eq!(MemoryState::parse("garbage"), Fresh);
+    }
+
+    #[test]
+    fn wsl_memory_absent_is_added_under_the_marker() {
+        let m = merge_memory(&lines(&["[wsl2]", "swap=8GB"]), 2);
+        assert_eq!(
+            m.lines,
+            lines(&["[wsl2]", "swap=8GB", MEMORY_MARKER, "memory=2GB"])
+        );
+        let m = merge_memory(&lines(&["[experimental]", "sparseVhd=true"]), 2);
+        assert_eq!(
+            m.lines,
+            lines(&[
+                "[experimental]",
+                "sparseVhd=true",
+                "",
+                "[wsl2]",
+                MEMORY_MARKER,
+                "memory=2GB"
+            ])
+        );
+    }
+
+    #[test]
+    fn wsl_memory_ours_is_resized_and_the_users_is_never_touched() {
+        let ours = lines(&["[wsl2]", MEMORY_MARKER, "memory=2GB", "processors=4"]);
+        let m = merge_memory(&ours, 4);
+        assert_eq!(m.lines[2], "memory=4GB");
+        assert_eq!(m.lines[3], "processors=4");
+        assert!(merge_memory(&m.lines, 4).added.is_empty() && !merge_memory(&m.lines, 4).changed());
+        let user = lines(&["[wsl2]", "memory=8GB"]);
+        let m = merge_memory(&user, 2);
+        assert!(!m.changed(), "{m:?}");
+        assert_eq!(m.lines, user);
+        assert_eq!(m.kept, vec!["[wsl2] memory=8GB".to_string()]);
+    }
+
+    #[test]
+    fn wsl_memory_ensure_file_keeps_other_keys() {
+        let dir = std::env::temp_dir().join(format!("wslmem-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join(".wslconfig");
+        std::fs::write(
+            &p,
+            "[wsl2]
+kernelCommandLine=foo
+processors=2
+",
+        )
+        .unwrap();
+        ensure_file_with_memory(&p, SF, 8, Some(2)).unwrap();
+        let after = std::fs::read_to_string(&p).unwrap();
+        assert!(after.contains("kernelCommandLine=foo") && after.contains("processors=2"));
+        assert!(after.contains("memory=2GB"), "{after}");
+        ensure_file_with_memory(&p, SF, 8, Some(4)).unwrap();
+        let after = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            after.contains("memory=4GB") && !after.contains("memory=2GB"),
+            "{after}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
