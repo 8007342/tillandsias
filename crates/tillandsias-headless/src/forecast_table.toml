@@ -1,9 +1,15 @@
 # Measured local-model figures for resources.forecast (order 2568-tyqn).
 #
 # Each row was measured on a named GPU (its PCI device id) with one Lemonade
-# llama.cpp backend, one run at a time in a fresh container. Source and method:
-# cheatsheets/runtime/lemonade-linux-igpu-benchmark.md (memo, Radeon 780M,
-# 2026-12-01/02). Add rows from other hosts the same way; never guess a row.
+# llama.cpp backend, one run at a time. Each [[gpu]] names its source, the
+# cheatsheet with the method and the raw numbers:
+#   0x1900  memo, Radeon 780M, 2026-12-01/02, in a fresh container:
+#           cheatsheets/runtime/lemonade-linux-igpu-benchmark.md
+#   0x150e  doris, Radeon 890M, 2026-12-01, Windows host Lemonade 2026.48.3
+#           (order 2553-lxbn): cheatsheets/runtime/lemonade-role-model-benchmark.md
+# Add rows from other hosts the same way; never guess a row, and never copy
+# another GPU's numbers. A model measured without a load time has no row.
+# NPU (FastFlowLM, ryzenai-llm) results are not GPU backends and are not here.
 #
 # size_gib: the model's weights on disk (what a load must find room for).
 # load_s:   seconds from /load to ready.  tok_s: chat decode.  docs_s: embedding.
@@ -11,6 +17,12 @@
 [[gpu]]
 pci_device = "0x1900"
 name = "Radeon 780M (gfx1103)"
+source = "cheatsheets/runtime/lemonade-linux-igpu-benchmark.md"
+
+[[gpu]]
+pci_device = "0x150e"
+name = "Radeon 890M (gfx1150)"
+source = "cheatsheets/runtime/lemonade-role-model-benchmark.md"
 
 [[row]]
 model = "Qwen3-Embedding-0.6B-GGUF"
@@ -53,3 +65,42 @@ type = "llm"
 size_gib = 11.3
 gpu = "0x1900"
 by_backend = { cpu = { load_s = 9.1, tok_s = 20.2 }, vulkan = { load_s = 3.1, tok_s = 24.8 }, rocm = { load_s = 2.8, tok_s = 22.4 } }
+
+# ── doris, Radeon 890M (0x150e), Vulkan only (the only GPU backend measured).
+# size_gib: the GGUF files in doris's Lemonade cache (Qwen3.5-4B-MTP includes
+# its 0.63 GiB mmproj).
+
+[[row]]
+model = "Qwen3-4B-Instruct-2507-GGUF"
+type = "llm"
+size_gib = 2.3
+gpu = "0x150e"
+by_backend = { vulkan = { load_s = 5.2, tok_s = 24.5 } }
+
+[[row]]
+model = "Qwen3.5-4B-MTP-GGUF"
+type = "llm"
+size_gib = 3.4
+gpu = "0x150e"
+by_backend = { vulkan = { load_s = 6.4, tok_s = 31.4 } }
+
+[[row]]
+model = "gpt-oss-20b-mxfp4-GGUF"
+type = "llm"
+size_gib = 11.3
+gpu = "0x150e"
+by_backend = { vulkan = { load_s = 9.1, tok_s = 22.6 } }
+
+[[row]]
+model = "Qwen3-14B-GGUF"
+type = "llm"
+size_gib = 8.0
+gpu = "0x150e"
+by_backend = { vulkan = { load_s = 9.0, tok_s = 7.7 } }
+
+[[row]]
+model = "nomic-embed-text-v1-GGUF"
+type = "embedding"
+size_gib = 0.1
+gpu = "0x150e"
+by_backend = { vulkan = { load_s = 1.7, docs_s = 36.3 } }

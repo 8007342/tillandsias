@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed and claimed by doris-forge (Windows): follow-up to 2568-tyqn with 2553-lxbn's data.
+packets:
+  - packet_id: the-forecast-table-carries-doris-radeon-890m-rows-from-its-own-benchmark
+    order: 2612-t3ph
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [forecast, local-models, lemonade, gpu]
+    size: XS
+    estimated_hours: 1
+    related: [2568-tyqn, 2553-lxbn]
+    title: |
+      forecast_table.toml has Radeon 890M (0x150e) Vulkan rows from doris's measurement, and each GPU cites its own benchmark
+    context: |
+      2568-tyqn's table held only memo's 780M rows, and every forecast cited the Linux iGPU cheatsheet.
+      doris (Radeon 890M, PCI 0x150e) measured five GGUF models on Vulkan in
+      cheatsheets/runtime/lemonade-role-model-benchmark.md: Qwen3-4B-Instruct-2507, Qwen3.5-4B-MTP,
+      gpt-oss-20b, Qwen3-14B and nomic-embed-text-v1. Each [[gpu]] now names its source and the basis
+      cites it. Qwen3-Embedding-0.6B has docs/s on doris but no load time, so it gets no row; NPU
+      results are not GPU backends. size_gib comes from the GGUF files in doris's Lemonade cache.
+    exit_criteria:
+      - 'forecast for Qwen3-4B-Instruct-2507-GGUF on 0x150e with vulkan is measured: load_s 5.2, tok_s 24.5, source the role-model benchmark.'
+      - 'memo''s 0x1900 rows are unchanged and still cite the Linux iGPU benchmark.'
+    verifiable_closure: 'cargo test -p tillandsias-headless --features host-services forecast:: green on a Linux host.'
+    next_action: Run the forecast tests on a Linux host (host-services is unix-only; doris cannot build it).
+events:
+  - packet_id: the-forecast-table-carries-doris-radeon-890m-rows-from-its-own-benchmark
+    event:
+      type: note
+      ts: "2026-12-05T21:55:31Z"
+      host: doris-forge
+      summary: |-
+        claimed at filing by doris-forge (windows-doris-claude worker)
