@@ -69,6 +69,10 @@ mod preview_relay;
 // Off Windows the menu (notify_icon) is a stub, so the caller is absent there.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod lemonade_models;
+// ORDER 2585-lmpl: the tray preloads the Local Models role set host-side,
+// dark behind the host-only TILLANDSIAS_LEMONADE_ROLE_PRELOAD flag.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod role_preload;
 // 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod host_devices;
