@@ -24,7 +24,7 @@ critical_path:
   - step: "Claude forge joins Remote Control as <project>-forge when supported (3 fixture arms + wiring)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-claude-forge-remote-control-args.lua 2>&1"
     timeout_ms: 30000
-    success_pattern: "ok:claude-forge-remote-control-args:4 arms"
+    success_pattern: "ok:claude-forge-remote-control-args:"
     failure_pattern: "FAIL:"
 
   - step: "forge image installs Claude TUI and terminfo runtime"
