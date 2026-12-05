@@ -41,3 +41,10 @@
 - [ ] 7.5 Background auto-download and auto-update against the manifest, checked by digest, never blocking a prompt
 - [ ] 7.6 Disk eviction policy within a per-host budget (unnamed, then superseded, then LRU non-role); never the warm model or current roles
 - [ ] 7.7 Persistence test: the model store survives a forge restart, a tray restart and a Tillandsias upgrade
+
+## 8. Warm model selection and re-measurement (operator, 2026-12-05)
+
+- [ ] 8.1 Fixed scorecard: routing accuracy on a labelled prompt set, spec-rung1 and recall@5, first-token latency, tok/s, resident memory, watts; per device, NPU first
+- [ ] 8.2 Measure Lemonade's NPU backends on Linux (memo XDNA, macuahuitl); record whether they work
+- [ ] 8.3 Weekly re-measurement job per host class (new revisions only, bench rules); it files a table and a manifest-proposal PR; monthly after 4 stable weeks; a new upstream release resets it to weekly
+- [ ] 8.4 Router context: L1 Tillandsias and Forge corpus, live resources and model inventory (sizes, downloaded or not, usage), and the checked-out project's markers and index; route on prompt, project and resources

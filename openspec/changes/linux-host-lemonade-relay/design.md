@@ -240,3 +240,86 @@ forecast account for it.
    Lemonade container as it is (Node beside lemond), or be rewritten? This needs
    agreement with doris-windows. The image rule (microdnf only) applies to its
    runtime.
+
+## Choosing and re-measuring the warm model (operator, 2026-12-05)
+
+Operator, verbatim: "use the previous measurements, and the latest ones, as Qwen
+embedding models keep updating, some might perform better in a few days :P
+we're going to need to re-measeure quickly the latest models once a week at
+first, then once a month if we notice they remain stable. We'll likely want
+something to run quikly-ish on the NPU to keep it nice and memory and energy
+efficient, then the ruoter can delegate the fat models that chug on power and
+resources accordingly :) but we want a router to be quick, and warm with RAG,
+on Forge and Tillandsias info and usage, we want this to be aware of
+resources, local models, model usage, model sizes, first time downloads, etc,
+and the Local Experts shall also be aware of the local project recently
+checked out, so combining those the model shall route the models that best
+fit the resources AND the project."
+
+### Selection is measured, never picked by hand
+
+- **Starting point (already measured on memo):** the embedder is
+  Qwen3-Embedding-0.6B (R@5 .89, 3/3 ground truth on CPU, Vulkan and ROCm),
+  and the small chat model is Qwen3-4B-Instruct-2507 (ctx 32k). Sources:
+  `cheatsheets/runtime/lemonade-linux-igpu-benchmark.md` and
+  `lemonade-role-model-benchmark.md`.
+- **Candidates for the warm router and expert model:** the newest small
+  releases of the measured families (Qwen embedding and instruct, and any new
+  tiny thinking or classifier models) plus the incumbents, restricted to
+  permissive licences.
+- **The scorecard is fixed, so results compare across weeks:**
+  - routing accuracy on a labelled prompt set (which role should answer);
+  - spec-rung1 and recall@5 on the spec corpus;
+  - first-token latency;
+  - tok/s;
+  - resident memory;
+  - watts where the platform reports them.
+  It is measured per device: NPU first, then CPU, then GPU.
+- **The winner per host class** goes into the router manifest (task 7.4).
+  A challenger replaces the incumbent only if it is better on routing accuracy
+  and recall, and no worse on latency and memory.
+
+### Re-measurement cadence
+
+- **Weekly at first** (a scheduled job per host class). It checks for new
+  revisions of the candidate families, pulls only the new ones, runs the
+  scorecard one model at a time with the bench rules (flock, memory cap,
+  CPU first, no churn), and files the table plus a manifest proposal.
+- **Monthly after that,** once the winner has held for four consecutive
+  weekly runs. A new upstream release of a candidate family returns it to
+  weekly.
+- **A manifest change is a reviewed PR,** never applied by the job itself.
+
+### Device placement: NPU warm, GPU fat
+
+- The warm model prefers the NPU: low memory, low energy, always on. It
+  falls back to the CPU where no NPU backend exists. Measure whether
+  Lemonade's NPU backends run on Linux on memo (XDNA) and macuahuitl; this is
+  not assumed.
+- Large models (coder, reasoning, vision) run on the GPU or as large CPU
+  models. The router loads them on demand within `load_admission`, and they
+  are the eviction candidates.
+
+### What the warm router knows (its RAG and live context)
+
+1. **Static knowledge,** from L1 retrieval over the indexed corpus: Tillandsias
+   and Forge specs, cheatsheets and methodology, plus Windows, macOS and Linux
+   notes and model-handling docs.
+2. **Live host state,** read on each decision with no background polling:
+   - resources (`gpu.status`, `free_bytes`, the forecast);
+   - resident models and their sizes;
+   - downloaded versus not-yet-downloaded models, and first-download cost
+     from the manifest size;
+   - recent model usage (per-model request counts and last use, kept by the
+     router).
+3. **The project,** from the forge's recently checked-out project:
+   - its language and toolchain markers;
+   - its size;
+   - its own spec, plan and cheatsheet index where it has one (the existing
+     per-project spec index; Local Experts already builds it at forge
+     launch).
+
+The route is the best fit for both the prompt and project and the resources:
+for example, a Rust-heavy repo with a free GPU gets the coder model, while
+a battery host under memory pressure gets the NPU model's answer or a busy
+retry.
