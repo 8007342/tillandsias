@@ -122,7 +122,7 @@ if [ "${1:-}" = "--self-test" ]; then
     out="$(FRESHNESS_FIXTURE_DIR="$TDIR" "$0")"
     fail=0
     grep -q <<<"$out"  '^freshness-stale: stale.sh '        || { echo "SELFTEST-FAIL: stale fixture not flagged stale"; fail=1; }
-    echo "$out" | grep -qv '^freshness-stale: fresh.sh '        || { echo "SELFTEST-FAIL: fresh fixture flagged stale"; fail=1; }
+    grep -q <<<"$out"  '^freshness-stale: fresh.sh '        && { echo "SELFTEST-FAIL: fresh fixture flagged stale"; fail=1; }
     grep -q <<<"$out"  '^freshness-stale: boundary.sh '     && { echo "SELFTEST-FAIL: boundary fixture flagged stale (must be fresh at exactly threshold)"; fail=1; }
     grep -q <<<"$out"  '^freshness-malformed: malformed.sh' || { echo "SELFTEST-FAIL: malformed date not surfaced"; fail=1; }
     grep -q <<<"$out"  '^freshness-clock-skew: future.sh '  || { echo "SELFTEST-FAIL: future date not surfaced as clock skew"; fail=1; }

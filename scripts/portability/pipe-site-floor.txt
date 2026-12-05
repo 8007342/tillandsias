@@ -403,7 +403,7 @@ scripts scripts/forge-diagnostics-annex.sh 3
 scripts scripts/forge-e2e-rate-limit.sh 3
 scripts scripts/forge-liveness-probe.sh 2
 scripts scripts/forge-validate.sh 1
-scripts scripts/freshness-inventory.sh 17
+scripts scripts/freshness-inventory.sh 16
 scripts scripts/freshness-regime-budget.sh 18
 scripts scripts/gate-stamp.sh 34
 scripts scripts/generate-dashboard.sh 40
