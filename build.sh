@@ -734,6 +734,48 @@ _pf_sweep_fixture_scratch() {  # $1 = guard path, $2 = its pid, $3 = outfile
         echo "swept:fixture-scratch-failed:$_d" >> "$3.swept"
     fi
 }
+# ORDER 2604-yg5s. A KILLed guard's LUA FIXTURE-KIT SCRATCH. The kit's root is
+# target/plan-scratch (lib/lua/common/fixture.lua, 2106-scrt), which none of the
+# sweeps above reach. Measured 2026-12-05: a deadline KILL left a fixture's git
+# worktree REGISTERED in the checkout's .git, and the root held 876 leftover
+# leaves. The scratch door records the guard tag the launcher exports beside each
+# top-level leaf (<root>/.guard-tags/<leaf>), so this sweeps EXACTLY the leaves
+# whose record names the killed guard's tag. That attribution is by name, never
+# by age, so a sibling guard's leaves cannot be touched. It unregisters any
+# worktree under such a leaf first, then removes the leaf and its record.
+# Recorded as swept:kit-worktree:<path> and swept:kit-scratch:<path>.
+_pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
+    local _root _rec _tag _leaf _k _wt
+    _root="$(cd "$SCRIPT_DIR/target/plan-scratch" 2>/dev/null && pwd -P)" || return 0
+    [ -n "$1" ] && [ -d "$_root/.guard-tags" ] || return 0
+    for _rec in "$_root/.guard-tags"/*; do
+        [ -f "$_rec" ] || continue
+        _tag=""; read -r _tag < "$_rec" || true
+        [ "$_tag" = "$1" ] || continue
+        _leaf="$_root/${_rec##*/}"
+        # 1753-p925: listed into a file, never `< <(git …)`
+        git -C "$SCRIPT_DIR" worktree list --porcelain > "$2.kitwt" 2>/dev/null || : > "$2.kitwt"
+        while read -r _k _wt; do
+            [ "$_k" = worktree ] || continue
+            case "$_wt" in
+                "$_leaf"/*|"$_leaf")
+                    # -f -f: a guard KILLed inside `git worktree add` leaves it locked
+                    if git -C "$SCRIPT_DIR" worktree remove -f -f "$_wt" >/dev/null 2>&1; then
+                        echo "swept:kit-worktree:$_wt" >> "$2.swept"
+                    else
+                        echo "swept:kit-worktree-failed:$_wt" >> "$2.swept"
+                    fi ;;
+            esac
+        done < "$2.kitwt"
+        rm -f "$2.kitwt"
+        if [ ! -e "$_leaf" ] || rm -rf "$_leaf"; then
+            echo "swept:kit-scratch:$_leaf" >> "$2.swept"
+            rm -f "$_rec"
+        else
+            echo "swept:kit-scratch-failed:$_leaf" >> "$2.swept"
+        fi
+    done
+}
 # ORDER 1630-dwab. A KILLed guard's DECLARED IN-CHECKOUT ARTIFACTS. A writer
 # that must keep its copies beside the scripts it copies is declared in
 # scripts/portability/checkout-writers.txt (1611-imnj), and its declaration may
@@ -1145,10 +1187,17 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
     # ORDER 1650-fb7z: the guard's start mark, against which a lock it may
     # leave is dated (_pf_sweep_index_lock)
     : > "$_out.start" 2>/dev/null || true
+    # ORDER 2604-yg5s: the guard tag. The Lua scratch door records it beside every
+    # top-level leaf the guard (or a child it spawns) creates, as
+    # <root>/.guard-tags/<leaf>, so _pf_sweep_kit_scratch can sweep a KILLed
+    # guard's leaves by name. <stem>.<pid>, where pid is THIS subshell: it is $!
+    # below and the pid exec keeps. `sh -c 'echo $PPID'` reads it on bash 3.2,
+    # which has no BASHPID.
+    local _gstem="${_p##*/}"; _gstem="${_gstem%.sh}"; _gstem="${_gstem%.lua}"
     if [ -n "$_PF_SETSID" ]; then
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     else
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     fi
     _pid=$!
     _pf_now; _t0=$_PF_NOW
@@ -1178,6 +1227,7 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
         kill -KILL "-$_pid" 2>/dev/null || kill -KILL "$_pid" 2>/dev/null
         wait "$_pid" 2>/dev/null
         _pf_sweep_fixture_scratch "$_p" "$_pid" "$_out"
+        _pf_sweep_kit_scratch "$_gstem.$_pid" "$_out"
         _pf_sweep_declared_artifacts "$_p" "$_out"
         _pf_sweep_index_lock "$_out.start" "$_out"
         rm -f "$_out.start"
