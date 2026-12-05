@@ -650,20 +650,68 @@ impl VramMeter for HostVram {
         {
             return Some(mib * 1024 * 1024);
         }
-        let read = |p: &std::path::Path| -> Option<u64> {
-            std::fs::read_to_string(p).ok()?.trim().parse().ok()
-        };
-        std::fs::read_dir("/sys/class/drm")
-            .ok()?
-            .flatten()
-            .find_map(|card| {
-                let dev = card.path().join("device");
-                Some(
-                    read(&dev.join("mem_info_vram_total"))?
-                        .saturating_sub(read(&dev.join("mem_info_vram_used"))?),
-                )
-            })
+        let mem_available = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|m| mem_available_bytes(&m));
+        free_bytes_at(std::path::Path::new("/sys"), mem_available)
     }
+}
+
+// ---------------------------------------------------------------------------
+// 2568-rnzy: free GPU memory on an integrated GPU. Its models live in GTT,
+// which is system RAM, so dedicated-VRAM free memory alone says nothing (the
+// 780M reports a 3 GiB carveout and a 30 GiB GTT). The usable figure is the
+// carveout left plus the GTT left, never more than the RAM actually free, less
+// a reserve for the display the same GPU drives. A discrete card keeps
+// VRAM total - used.
+// ---------------------------------------------------------------------------
+
+/// The display reserve on an integrated GPU: the larger of this floor and
+/// [`DISPLAY_RESERVE_PERCENT`] of its carveout + GTT. PROVISIONAL figures
+/// (2568-tj5m question Q2, awaiting the operator's ruling).
+pub const DISPLAY_RESERVE_MIN: u64 = 2 << 30;
+pub const DISPLAY_RESERVE_PERCENT: u64 = 10;
+
+/// `MemAvailable` from a /proc/meminfo body, in bytes.
+pub fn mem_available_bytes(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// Free device memory from a sysfs root ("/sys", or a fixture tree), the
+/// largest across amdgpu cards. `mem_available` caps an integrated GPU's GTT
+/// share; unknown RAM leaves it uncapped.
+pub fn free_bytes_at(sys: &std::path::Path, mem_available: Option<u64>) -> Option<u64> {
+    let read = |p: &std::path::Path| -> Option<u64> {
+        std::fs::read_to_string(p).ok()?.trim().parse().ok()
+    };
+    std::fs::read_dir(sys.join("class/drm"))
+        .ok()?
+        .flatten()
+        .filter(|c| {
+            let n = c.file_name().to_string_lossy().into_owned();
+            n.starts_with("card") && !n.contains('-')
+        })
+        .filter_map(|card| {
+            let dev = card.path().join("device");
+            let vram = read(&dev.join("mem_info_vram_total"))?;
+            let vram_free = vram.saturating_sub(read(&dev.join("mem_info_vram_used"))?);
+            let ev = crate::accel_probe::GpuMemoryEvidence {
+                vram_total: Some(vram),
+                vis_vram_total: read(&dev.join("mem_info_vis_vram_total")),
+                largest_prefetchable_bar: None,
+            };
+            if crate::accel_probe::memory_model_from_evidence(&ev) == Some("discrete") {
+                return Some(vram_free);
+            }
+            let gtt = read(&dev.join("mem_info_gtt_total")).unwrap_or(0);
+            let gtt_free = gtt.saturating_sub(read(&dev.join("mem_info_gtt_used")).unwrap_or(0));
+            let gtt_free = mem_available.map_or(gtt_free, |m| gtt_free.min(m));
+            let reserve = DISPLAY_RESERVE_MIN.max((vram + gtt) / 100 * DISPLAY_RESERVE_PERCENT);
+            Some((vram_free + gtt_free).saturating_sub(reserve))
+        })
+        .max()
 }
 
 fn arbiter_seam() -> &'static Mutex<Option<Arc<Arbiter>>> {
@@ -1400,6 +1448,79 @@ mod tests {
             Some(1200.0)
         );
     }
+    fn fake_card(root: &std::path::Path, card: &str, files: &[(&str, u64)]) {
+        let dev = root.join("class/drm").join(card).join("device");
+        std::fs::create_dir_all(&dev).unwrap();
+        for (f, v) in files {
+            std::fs::write(dev.join(f), v.to_string()).unwrap();
+        }
+    }
+
+    /// 2568-rnzy: memo's Radeon 780M, read 2026-12-05 (3 GiB carveout, ~29.8 GiB GTT).
+    #[test]
+    fn an_igpu_counts_gtt_capped_by_free_ram_less_the_display_reserve() {
+        let d = tempfile::tempdir().unwrap();
+        fake_card(
+            d.path(),
+            "card1",
+            &[
+                ("mem_info_vram_total", 3_221_225_472),
+                ("mem_info_vis_vram_total", 3_221_225_472),
+                ("mem_info_vram_used", 626_278_400),
+                ("mem_info_gtt_total", 32_014_094_336),
+                ("mem_info_gtt_used", 52_830_208),
+            ],
+        );
+        fake_card(d.path(), "card1-eDP-1", &[]); // a connector, not a card
+        let reserve = (3_221_225_472u64 + 32_014_094_336) / 100 * 10; // 10% > 2 GiB
+        let carve_free = 3_221_225_472u64 - 626_278_400;
+        // Plenty of RAM: carveout left + GTT left - reserve.
+        let gtt_free = 32_014_094_336u64 - 52_830_208;
+        assert_eq!(
+            free_bytes_at(d.path(), Some(50 * GIB)),
+            Some(carve_free + gtt_free - reserve)
+        );
+        // GTT is system RAM: 8 GiB free RAM caps it.
+        assert_eq!(
+            free_bytes_at(d.path(), Some(8 * GIB)),
+            Some((carve_free + 8 * GIB).saturating_sub(reserve))
+        );
+        // Far more than the dedicated-VRAM-only reading this replaced (2.4 GiB).
+        assert!(free_bytes_at(d.path(), Some(50 * GIB)).unwrap() > 20 * GIB);
+        // Almost no RAM: the reserve wins, never an underflow.
+        assert_eq!(free_bytes_at(d.path(), Some(0)), Some(0));
+    }
+
+    #[test]
+    fn a_discrete_card_keeps_vram_left_and_the_larger_card_wins() {
+        let d = tempfile::tempdir().unwrap();
+        fake_card(
+            d.path(),
+            "card0",
+            &[
+                ("mem_info_vram_total", 24 * GIB),
+                ("mem_info_vis_vram_total", 256 << 20),
+                ("mem_info_vram_used", 4 * GIB),
+                ("mem_info_gtt_total", 30 * GIB),
+                ("mem_info_gtt_used", 0),
+            ],
+        );
+        assert_eq!(
+            free_bytes_at(d.path(), Some(GIB)),
+            Some(20 * GIB),
+            "GTT and RAM do not count for a discrete card"
+        );
+        assert_eq!(
+            free_bytes_at(&d.path().join("nope"), None),
+            None,
+            "no sysfs: cannot say"
+        );
+        assert_eq!(
+            mem_available_bytes("MemTotal: 10 kB\nMemAvailable:   2048 kB\n"),
+            Some(2 << 20)
+        );
+    }
+
     #[test]
     fn tickets_are_served_in_order_and_a_waiter_learns_its_position() {
         // 1969-scp2: a private queue. On the process-wide one an image or

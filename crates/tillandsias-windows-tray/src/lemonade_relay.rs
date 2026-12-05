@@ -16,7 +16,7 @@
 //!    normalisation. `..`/`.` segments, any percent-encoded `/`, `\` or `.`,
 //!    backslashes, and a query string on a body route are refused. Every other
 //!    route (`/pull`, `/load`, `/unload`, `/delete`, `/install`, `/params`,
-//!    `/system-info`, `/health`, `/stats`, `/logs`, `/downloads`, admin routes,
+//!    `/system-info`, `/stats`, `/logs`, `/downloads`, admin routes,
 //!    websockets) is a 403 with `refused:lemonade-relay:route-not-allowed:<path>`.
 //! 3. **Models**: `model` in the JSON body must be in the approved set
 //!    ([`approved_models`]: today, every model Lemonade reports downloaded;
@@ -116,6 +116,16 @@ const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/v1/models",
+        body: BodyKind::None,
+        serialised: false,
+    },
+    // 2587-rbsy: read-only residency (all_models_loaded, max_models per pool)
+    // so the forge router can answer busy before a request would make lemond
+    // load and evict. BUILT by [`project_health`]: only the residency fields
+    // pass (never backend_url); /load stays denied.
+    Route {
+        method: "GET",
+        path: "/api/v1/health",
         body: BodyKind::None,
         serialised: false,
     },
@@ -476,6 +486,62 @@ impl ModelCatalog for UpstreamCatalog {
 }
 
 /// Split one HTTP response into its (de-chunked) body; 200 only.
+/// Fields of one `all_models_loaded` entry that reach a forge (2587-rbsy).
+/// Everything else (backend_url, checkpoint, recipe_options, ...) is dropped.
+const HEALTH_MODEL_FIELDS: &[&str] = &[
+    "model_name",
+    "type",
+    "slot_pool",
+    "is_busy",
+    "is_streaming",
+    "pinned",
+    "status",
+];
+
+/// Lemonade's `/health` body, reduced to residency: `status`, `max_models`
+/// (numbers per pool, -1 = unlimited) and `all_models_loaded` with
+/// [`HEALTH_MODEL_FIELDS`] only. Built, never edited in place.
+pub(crate) fn project_health(body: &[u8]) -> Result<String, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
+    let loaded = v
+        .get("all_models_loaded")
+        .and_then(|a| a.as_array())
+        .ok_or("no all_models_loaded array in /health")?;
+    let models: Vec<serde_json::Value> = loaded
+        .iter()
+        .filter_map(|m| m.as_object())
+        .map(|m| {
+            HEALTH_MODEL_FIELDS
+                .iter()
+                .filter_map(|k| {
+                    m.get(*k)
+                        .filter(|x| x.is_string() || x.is_boolean())
+                        .map(|x| ((*k).to_string(), x.clone()))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        })
+        .collect();
+    let max_models: serde_json::Map<String, serde_json::Value> = v
+        .get("max_models")
+        .and_then(|m| m.as_object())
+        .map(|m| {
+            m.iter()
+                .filter(|(_, n)| n.is_i64())
+                .map(|(k, n)| (printable(k), n.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let status = v.get("status").and_then(|s| s.as_str()).map(printable);
+    Ok(serde_json::json!({
+        "status": status,
+        "max_models": max_models,
+        "all_models_loaded": models,
+    })
+    .to_string())
+}
+
 pub(crate) fn response_body(raw: &[u8]) -> Result<Vec<u8>, String> {
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut resp = httparse::Response::new(&mut headers);
@@ -983,7 +1049,32 @@ impl Relay {
         };
         let route = checked.route.path;
         // 4. GET /models: the approved set, each with its upstream metadata.
-        if checked.route.body == BodyKind::None {
+        // 4b. GET /health (2587-rbsy): fetched here and projected.
+        if checked.route.path == "/api/v1/health" {
+            match self.upstream_health().await {
+                Ok(body) => {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = guest.write_all(resp.as_bytes()).await;
+                    let _ = guest.shutdown().await;
+                }
+                Err(e) => {
+                    tracing::warn!(%lane, route, error = %e, "lemonade relay: /health unavailable");
+                    self.refuse(
+                        &mut guest,
+                        &lane,
+                        route,
+                        Refusal::new(502, "health-unavailable"),
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+        if checked.route.path == "/api/v1/models" {
             match self.approved_entries().await {
                 Ok(data) => {
                     let body = serde_json::json!({"object": "list", "data": data}).to_string();
@@ -1138,6 +1229,40 @@ impl Relay {
                     .cloned()
             })
             .collect())
+    }
+
+    /// `GET /api/v1/health` from the fixed upstream, projected (2587-rbsy).
+    async fn upstream_health(&self) -> io::Result<String> {
+        let mut sock = tokio::time::timeout(
+            self.config.connect_timeout,
+            tokio::net::TcpStream::connect(self.config.upstream),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timeout"))??;
+        sock.write_all(
+            format!(
+                "GET /api/v1/health HTTP/1.1\r\nHost: {UPSTREAM_HOST_HEADER}\r\n\
+                 Accept: application/json\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await?;
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let n = tokio::time::timeout(self.config.idle_timeout, sock.read(&mut chunk))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "read timeout"))??;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..n]);
+            if raw.len() > JSON_BODY_CAP {
+                return Err(io::Error::other("health response too large"));
+            }
+        }
+        let body = response_body(&raw).map_err(io::Error::other)?;
+        project_health(&body).map_err(io::Error::other)
     }
 
     async fn approved(&self) -> io::Result<BTreeSet<String>> {
