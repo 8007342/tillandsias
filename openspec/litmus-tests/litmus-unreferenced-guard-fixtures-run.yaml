@@ -70,7 +70,7 @@ critical_path:
     assert_output_contains: "ok:fragment-batch-never-collapses-verdicts:all"
     timeout_ms: 120000
   - step: "status-loss gate row boundary"
-    command: "bash scripts/test-fragment-status-loss-row-boundary.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-status-loss-row-boundary.lua 2>&1"
     expected_behavior: "ok:fragment-status-loss-row-boundary:"
     assert_exit: 0
     assert_output_contains: "ok:fragment-status-loss-row-boundary:"
