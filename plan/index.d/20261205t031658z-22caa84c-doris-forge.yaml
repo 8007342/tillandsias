@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: local-models-launcher-opencode-yolo-router-default
+    event:
+      type: progress
+      ts: "2026-12-05T03:16:58Z"
+      agent_id: windows-doris-claude-20261205t025909z
+      host: doris-forge
+      summary: |-
+        PR #1852 (work/2573-lmlb, based on work/2572-lmpa): tray entry labelled exactly Local Models on every tray, --local-models lane, OpenCode --auto with default_agent Router LemonadeLocal; relay on Windows, inference:13305 on Linux; Windows unreachable = one note:local-models:lemonade-not-reachable line, Linux CPU-ollama fallback. litmus:local-models-launcher red first 7/7, now 7 arms ok.

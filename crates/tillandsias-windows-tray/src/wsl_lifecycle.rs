@@ -767,6 +767,10 @@ impl WslLifecycle {
             started.elapsed().as_millis(),
             if r.is_ok() { 0 } else { 1 },
         );
+        // 2581-wmem: Ready at 2 GB confirms it; a failure fails over to 4 GB.
+        let ready = r.is_ok();
+        let _ = tokio::task::spawn_blocking(move || crate::wslconfig_ensure::record_bringup(ready))
+            .await;
         r
     }
 
