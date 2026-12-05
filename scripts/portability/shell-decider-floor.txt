@@ -53,7 +53,6 @@ scripts/test-codex-oauth-restore.sh
 scripts/test-concurrent-forge-shared-stack.sh
 scripts/test-e2e-preflight-live-runtime.sh
 scripts/test-enclave-network-internal-discovery.sh
-scripts/test-exec-bits-guard-end-to-end.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-findings-persisted.sh
 scripts/test-forge-src-budget-report.sh

@@ -58,7 +58,7 @@ critical_path:
     assert_output_contains: "PASS: enclave network discovery"
     timeout_ms: 120000
   - step: "exec-bits guard end to end"
-    command: "bash scripts/test-exec-bits-guard-end-to-end.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-exec-bits-guard-end-to-end.lua 2>&1"
     expected_behavior: "ok:exec-bits-guard-end-to-end:"
     assert_exit: 0
     assert_output_contains: "ok:exec-bits-guard-end-to-end:"
