@@ -513,6 +513,8 @@ pub fn parse_lemonade_health(body: &str) -> Option<Vec<LemonadeResident>> {
 
 /// Production: the inference container's Lemonade, asked from inside it over
 /// `podman exec` (a socket channel; the container publishes no port).
+// Tests use a stub (default_lemonade), so only a non-test build constructs it.
+#[cfg_attr(test, allow(dead_code))]
 pub struct ContainerLemonade;
 
 impl LemonadeEngine for ContainerLemonade {
