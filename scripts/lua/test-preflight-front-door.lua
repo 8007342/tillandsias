@@ -243,14 +243,14 @@ rm(GO_A, GO_B, GO_C, "scripts/gate-steps.d/999-zz-1496-gate-only.step")
 -- deadline before its cleanup, and leaked a container and image.
 local GO_L = "scripts/lua/test-zz-1496-gate-only-lua.lua"
 fs.write(SCR_REL .. "/" .. GO_L, "-- preflight: gate-only — a planted Lua fixture that must not run here\n"
-    .. 'fs.write("gate-only-ran.lua", "ran\\n")\nverdict.ok("zz-1496-gate-only-lua", "ran")\n')
+    .. 'proc.run{ argv = { "touch", "' .. GO_MARK .. '.lua" } }\nverdict.ok("zz-1496-gate-only-lua", "ran")\n')
 fs.write(SCR_REL .. "/scripts/gate-steps.d/999-zz-1496-gate-only-lua.step",
     'STEP_DESC="planted"\nSTEP_LUA="' .. GO_L .. '"\nSTEP_ERROR="planted"\nSTEP_OK="planted"\n')
 rc, o = door{ TILLANDSIAS_PREFLIGHT_TIMEOUT = "5" }
 T:arm("2g a Lua fixture declaring `-- preflight: gate-only` is a named skip and is not run (2607-9ffc)",
     text.contains(o, "test-zz-1496-gate-only-lua") and text.contains(o, ":gate-only — a planted Lua fixture that must not run here")
-        and not fs.exists(SCR_REL .. "/gate-only-ran.lua"), tail(o, "zz%-1496"))
-rm(GO_L, "scripts/gate-steps.d/999-zz-1496-gate-only-lua.step", "gate-only-ran.lua")
+        and not fs.exists(W.rel .. "/gate-only-ran.lua"), tail(o, "zz%-1496"))
+rm(GO_L, "scripts/gate-steps.d/999-zz-1496-gate-only-lua.step")
 
 -- ── ARM 2d: A SERIAL GUARD RUNS WITH NOTHING BESIDE IT (1499-m9fj) ─────────────────────────
 local SER_LOG = W.abs .. "/serial.log"
