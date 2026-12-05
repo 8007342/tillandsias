@@ -29,7 +29,7 @@ A mention can still mislead. The **signal** column shows the exact match, so any
 | **listener** | any host; opens a socket, so check port use | 2 | 1 | 0 | 0 | 1 | 0 | **4** | 2 |
 | **all** | | 221 | 70 | 43 | 9 | 108 | 7 | **458** | 87 |
 
-**Not portable by design:** `skills/start-a-new-project/scaffold.sh` (see its row). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
+**Not free to port** (see each row's note): `skills/start-a-new-project/scaffold.sh` and `scripts/test-support/secret-tool-fake.sh` stay shell; `scripts/tillandsias-host-push-cert.sh` mints a credential; `scripts/test-token-instrument.sh` anchors another fixture. **Done from this pool so far:** validate-spec-cheatsheet-binding (#1936), verify-closure (#1937, the .sh kept until the next stable, 2620-vcrt). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
 
 ## Every file
 
@@ -308,11 +308,11 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/test-skill-canonicalization-remedy.sh` | fixture | 231 | - | #1192 |  |  |
 | pure | `scripts/test-support/private-session-bus.sh` | fixture | 25 | - |  |  |  |
 | pure | `scripts/test-support/scratch-git.sh` | fixture | 85 | - |  |  |  |
-| pure | `scripts/test-support/secret-tool-fake.sh` | fixture | 64 | - |  |  |  |
-| pure | `scripts/test-token-instrument.sh` | fixture | 231 | - |  |  |  |
+| pure | `scripts/test-support/secret-tool-fake.sh` | fixture | 64 | - |  |  | **stays shell, do not port**: a fake `secret-tool` EXECUTABLE that tests put on PATH, so it must be a program, not a Lua script |
+| pure | `scripts/test-token-instrument.sh` | fixture | 231 | - |  |  | **port only with its anchor**: test-gate-changed-intake.lua arm 2 uses this .sh as the live example of a `preflight: gate-only` fixture; re-anchor that arm first |
 | pure | `scripts/test-tray-surface-parity-gate.sh` | fixture | 146 | - | #1202 |  |  |
 | pure | `scripts/tillandsias-cycle-driver.sh` | tool | 200 | - |  |  |  |
-| pure | `scripts/tillandsias-host-push-cert.sh` | tool | 151 | - |  |  |  |
+| pure | `scripts/tillandsias-host-push-cert.sh` | tool | 151 | - |  |  | **not a free port**: it mints this host's ssh push certificate from a Vault AppRole, so verifying a port means minting a credential; an operator-attended row, not pool work |
 | pure | `scripts/timing-log.sh` | tool | 304 | - |  |  |  |
 | pure | `scripts/trace-coverage.sh` | tool | 333 | - |  |  |  |
 | pure | `scripts/update-convergence-dashboard.sh` | tool | 585 | - |  |  |  |
