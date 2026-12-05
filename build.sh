@@ -1277,15 +1277,17 @@ _pf_predecide() {  # $1 = roster path, $2 = label
     # in the guard, as STEP_SECOND_REGIME does) and feeds the SAME
     # declared-skip category as the table above, with the same line shape.
     # Three limits, each enforced here: the REASON is required (a bare
-    # declaration runs anyway); only fixtures (scripts/test-*) may declare,
+    # declaration runs anyway); only fixtures (scripts/test-* and, spelled
+    # `-- preflight: gate-only — <reason>`, scripts/lua/test-*: 2607-9ffc, a
+    # port whose `--` copy was dead here and leaked podman state) may declare,
     # because a check-* is a push decider the door exists to run; and the
     # full gate still runs every declared guard.
     # (`gate-only-decider`, 1518-8p5k below, is a different token: excluded here.)
-    _go="$(sed -n '1,40{/^# preflight: gate-only-decider/d;s/^# preflight: gate-only[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1)"
-    if [ -n "$(sed -n '1,40{/^# preflight: gate-only-decider/d;/^# preflight: gate-only/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
+    _go="$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/d;s/^(#|--) preflight: gate-only[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1)"
+    if [ -n "$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/d;/^(#|--) preflight: gate-only/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
         _reason="$(printf '%s' "$_go" | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
         case "$_p" in
-            scripts/test-*)
+            scripts/test-*|scripts/lua/test-*)
                 if [ -n "$_reason" ]; then
                     echo "skip:preflight:$_l:gate-only — $_reason"
                     return 10
