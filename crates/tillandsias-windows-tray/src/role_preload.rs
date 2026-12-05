@@ -46,8 +46,27 @@ pub struct PreloadSet {
 
 /// A profile's preload list and residency bound. A missing bound is an error.
 pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
-    let _ = (json, profile);
-    Err("unimplemented".into())
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
+    let p = v
+        .get("profiles")
+        .and_then(|p| p.get(profile))
+        .ok_or_else(|| format!("no profile {profile} in the role map"))?;
+    let models = p
+        .get("preload")
+        .and_then(|l| l.as_array())
+        .ok_or_else(|| format!("profile {profile} has no preload list"))?
+        .iter()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect();
+    let max_resident = p
+        .get("max_resident")
+        .and_then(|n| n.as_u64())
+        .ok_or_else(|| format!("profile {profile} has no max_resident"))?;
+    Ok(PreloadSet {
+        models,
+        max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
+    })
 }
 
 /// Every id Lemonade reports `downloaded: true`.
@@ -124,8 +143,77 @@ pub async fn preload_roles(
     backoff: &Backoff,
     sleep: &Sleeper,
 ) -> RolePreload {
-    let _ = (enabled, admin, set, backoff, sleep, load_body("x"));
-    RolePreload::Unavailable("unimplemented".into())
+    if !enabled {
+        return RolePreload::Disabled;
+    }
+    let downloaded = match admin.models_raw().await {
+        Ok(b) => match parse_downloaded_models(&b) {
+            Ok(d) => d,
+            Err(e) => return RolePreload::Unavailable(e),
+        },
+        Err(e) => return RolePreload::Unavailable(e.to_string()),
+    };
+    let mut resident = match admin.loaded_models().await {
+        Ok(r) => r,
+        Err(e) => return RolePreload::Unavailable(e.to_string()),
+    };
+    let (mut loaded, mut missing, mut already, mut capped) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for id in &set.models {
+        if resident.contains(id) {
+            already.push(id.clone());
+            continue;
+        }
+        if !downloaded.contains(id) {
+            missing.push(id.clone());
+            continue;
+        }
+        if resident.len() >= set.max_resident {
+            capped.push(id.clone());
+            continue;
+        }
+        if !loaded.is_empty() {
+            sleep(backoff.gap).await;
+        }
+        let mut tries = backoff.retry_delays.iter();
+        loop {
+            match admin.load(load_body(id)).await {
+                Ok(()) => break,
+                Err(e) => match tries.next() {
+                    Some(d) => sleep(*d).await,
+                    None => {
+                        return RolePreload::LoadFailed {
+                            model: id.clone(),
+                            error: e.to_string(),
+                        };
+                    }
+                },
+            }
+        }
+        let now = match admin.loaded_models().await {
+            Ok(r) => r,
+            Err(e) => return RolePreload::Unavailable(e.to_string()),
+        };
+        let lost: Vec<String> = resident
+            .iter()
+            .filter(|m| !now.contains(m))
+            .cloned()
+            .collect();
+        if !lost.is_empty() {
+            return RolePreload::Evicted {
+                by: id.clone(),
+                lost,
+            };
+        }
+        resident = now;
+        loaded.push(id.clone());
+    }
+    RolePreload::Done {
+        loaded,
+        missing,
+        already,
+        capped,
+    }
 }
 
 /// The tray's run against host Lemonade: the windows profile, default
