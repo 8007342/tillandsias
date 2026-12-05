@@ -226,7 +226,7 @@ trace_lifecycle() {
     local phase="$1"
     shift
     local line="[lifecycle] $phase | $*"
-    echo "$line" >> /tmp/forge-lifecycle.log 2>/dev/null || true
+    echo "$line" >> "${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true
     # if-form, NOT `[ ... ] && echo`: as the function's LAST statement the
     # &&-chain returns 1 whenever DEBUG is unset, and under this file's own
     # `set -e` that killed EVERY sourcing shell at the first source-time
@@ -3561,12 +3561,22 @@ _require_harness() {
 # Prints an actionable banner (the exit_pause trap only shows a bare exit
 # code) and exits 1 — callers invoke this INSTEAD of letting set -e fire.
 harness_missing_fatal() {
-    local name="$1"
+    local name="$1" lc="${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" got
     echo "" >&2
     echo "ERROR: the '$name' agent harness is not installed and its launch-time" >&2
-    echo "npm install failed (see the 'harness' lifecycle lines above for the" >&2
-    echo "real npm error — commonly enclave egress/proxy after 'podman system" >&2
-    echo "reset' emptied the persistent npm cache volume)." >&2
+    echo "install failed. The install's own lifecycle lines follow (2568-52k2):" >&2
+    # The lines go to a file in this container and reach stderr only under
+    # TILLANDSIAS_DEBUG, and the container is removed when this exits. So the
+    # banner carries them itself, or the real error is lost with the container
+    # (yolanda, v56.12.3.1 smoke: zero harness lines anywhere).
+    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null | tail -n 12)" || got=""
+    if [ -n "$got" ]; then
+        printf '%s\n' "$got" | sed 's/^/  /' >&2
+    else
+        echo "  (no 'harness' lifecycle line was recorded in $lc)" >&2
+    fi
+    echo "Commonly enclave egress/proxy after a substrate reset emptied the" >&2
+    echo "persistent harness cache volume." >&2
     echo "Recovery: check network/proxy, then relaunch — the install retries" >&2
     echo "at every launch. A maintenance terminal still works for diagnosis." >&2
     exit 1

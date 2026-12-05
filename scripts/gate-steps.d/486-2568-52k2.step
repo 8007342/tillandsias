@@ -1,0 +1,15 @@
+# Gate step 2568-52k2 — data, not code.
+#
+# harness_missing_fatal's banner carries the 'harness' lifecycle lines it points
+# at. They are written to a file inside the forge container, which is removed
+# when the banner exits, so without this the real install error is lost (the
+# v56.12.3.1 Windows smoke, §4). The fixture executes the real functions cut out
+# of images/default/lib-common.sh.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the harness-missing banner carries the install's lifecycle lines (2568-52k2)"
+STEP_LUA="scripts/lua/test-harness-missing-banner-carries-lines.lua"
+STEP_ERROR="harness_missing_fatal drops the harness lifecycle lines again (2568-52k2) — see the FAIL lines above"
+STEP_OK="Harness-missing banner carries its lifecycle lines"
+STEP_SECOND_REGIME="yolanda 2026-12-05 msys ok:harness-missing-banner-fixture:5 arms (red 4/5 on trunk lib-common.sh first)"
+STEP_READS="scripts/lua/test-harness-missing-banner-carries-lines.lua images/default/lib-common.sh lib/lua/common/fixture.lua"
