@@ -22,7 +22,7 @@ local W = T:scratch()
 fs.write(W.rel .. "/drive.sh", '. "$1" || exit 3\ndeclare -F build_network_args >/dev/null || exit 4\nbuild_network_args "$2"\n')
 
 local function ask(mode)
-    local r = T:run{ "bash", W.abs .. "/drive.sh", ROOT .. "/scripts/lib/build-network.sh", mode }
+    local r = T:run{ fixture.posix_shell(), W.abs .. "/drive.sh", ROOT .. "/scripts/lib/build-network.sh", mode }
     return r.code, text.trim(r.stdout or "")
 end
 local rc, out = ask("chroot")

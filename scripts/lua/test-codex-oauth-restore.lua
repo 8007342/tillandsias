@@ -54,7 +54,7 @@ local E = {
 }
 local AUTH = W.rel .. "/home/.codex/auth.json"
 
-local r = T:run{ "bash", ROOT .. "/images/default/codex-oauth-vault.sh", "restore", cwd = W.abs .. "/project", env = E }
+local r = T:run{ fixture.posix_shell(), ROOT .. "/images/default/codex-oauth-vault.sh", "restore", cwd = W.abs .. "/project", env = E }
 T:arm("1 restore exits 0", r.code == 0, "rc=" .. tostring(r.code) .. " " .. tostring(r.stderr))
 T:arm("2 auth.json is byte-identical to the vault value", fs.exists(AUTH) and fs.read(AUTH) == EXPECTED,
     fs.exists(AUTH) and fs.read(AUTH) or "absent")
