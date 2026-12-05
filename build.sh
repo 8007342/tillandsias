@@ -734,6 +734,48 @@ _pf_sweep_fixture_scratch() {  # $1 = guard path, $2 = its pid, $3 = outfile
         echo "swept:fixture-scratch-failed:$_d" >> "$3.swept"
     fi
 }
+# ORDER 2604-yg5s. A KILLed guard's LUA FIXTURE-KIT SCRATCH. The kit's root is
+# target/plan-scratch (lib/lua/common/fixture.lua, 2106-scrt), which none of the
+# sweeps above reach. Measured 2026-12-05: a deadline KILL left a fixture's git
+# worktree REGISTERED in the checkout's .git, and the root held 876 leftover
+# leaves. The scratch door records the guard tag the launcher exports beside each
+# top-level leaf (<root>/.guard-tags/<leaf>), so this sweeps EXACTLY the leaves
+# whose record names the killed guard's tag. That attribution is by name, never
+# by age, so a sibling guard's leaves cannot be touched. It unregisters any
+# worktree under such a leaf first, then removes the leaf and its record.
+# Recorded as swept:kit-worktree:<path> and swept:kit-scratch:<path>.
+_pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
+    local _root _rec _tag _leaf _k _wt
+    _root="$(cd "$SCRIPT_DIR/target/plan-scratch" 2>/dev/null && pwd -P)" || return 0
+    [ -n "$1" ] && [ -d "$_root/.guard-tags" ] || return 0
+    for _rec in "$_root/.guard-tags"/*; do
+        [ -f "$_rec" ] || continue
+        _tag=""; read -r _tag < "$_rec" || true
+        [ "$_tag" = "$1" ] || continue
+        _leaf="$_root/${_rec##*/}"
+        # 1753-p925: listed into a file, never `< <(git …)`
+        git -C "$SCRIPT_DIR" worktree list --porcelain > "$2.kitwt" 2>/dev/null || : > "$2.kitwt"
+        while read -r _k _wt; do
+            [ "$_k" = worktree ] || continue
+            case "$_wt" in
+                "$_leaf"/*|"$_leaf")
+                    # -f -f: a guard KILLed inside `git worktree add` leaves it locked
+                    if git -C "$SCRIPT_DIR" worktree remove -f -f "$_wt" >/dev/null 2>&1; then
+                        echo "swept:kit-worktree:$_wt" >> "$2.swept"
+                    else
+                        echo "swept:kit-worktree-failed:$_wt" >> "$2.swept"
+                    fi ;;
+            esac
+        done < "$2.kitwt"
+        rm -f "$2.kitwt"
+        if [ ! -e "$_leaf" ] || rm -rf "$_leaf"; then
+            echo "swept:kit-scratch:$_leaf" >> "$2.swept"
+            rm -f "$_rec"
+        else
+            echo "swept:kit-scratch-failed:$_leaf" >> "$2.swept"
+        fi
+    done
+}
 # ORDER 1630-dwab. A KILLed guard's DECLARED IN-CHECKOUT ARTIFACTS. A writer
 # that must keep its copies beside the scripts it copies is declared in
 # scripts/portability/checkout-writers.txt (1611-imnj), and its declaration may
@@ -1145,10 +1187,17 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
     # ORDER 1650-fb7z: the guard's start mark, against which a lock it may
     # leave is dated (_pf_sweep_index_lock)
     : > "$_out.start" 2>/dev/null || true
+    # ORDER 2604-yg5s: the guard tag. The Lua scratch door records it beside every
+    # top-level leaf the guard (or a child it spawns) creates, as
+    # <root>/.guard-tags/<leaf>, so _pf_sweep_kit_scratch can sweep a KILLed
+    # guard's leaves by name. <stem>.<pid>, where pid is THIS subshell: it is $!
+    # below and the pid exec keeps. `sh -c 'echo $PPID'` reads it on bash 3.2,
+    # which has no BASHPID.
+    local _gstem="${_p##*/}"; _gstem="${_gstem%.sh}"; _gstem="${_gstem%.lua}"
     if [ -n "$_PF_SETSID" ]; then
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     else
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     fi
     _pid=$!
     _pf_now; _t0=$_PF_NOW
@@ -1178,6 +1227,7 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
         kill -KILL "-$_pid" 2>/dev/null || kill -KILL "$_pid" 2>/dev/null
         wait "$_pid" 2>/dev/null
         _pf_sweep_fixture_scratch "$_p" "$_pid" "$_out"
+        _pf_sweep_kit_scratch "$_gstem.$_pid" "$_out"
         _pf_sweep_declared_artifacts "$_p" "$_out"
         _pf_sweep_index_lock "$_out.start" "$_out"
         rm -f "$_out.start"
@@ -5338,7 +5388,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # idioms, so if `tee|head` ever stops truncating — or the pipe-status rule
     # changes — this fails and tells us the helper's premise moved.
     _step "Checking the evidence capture helper (899-6pwv)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-capture-helper.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-capture-helper.lua" 2>&1; then
         _error "capture.sh regressed — evidence files can be silently truncated by the excerpt that displays them"
         exit 1
     fi
@@ -5617,7 +5667,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # repaired BY HAND on two hosts. This fixture pins the converger that
     # removes the block and the check that would have caught the drift.
     _step "Checking the containers.conf proxy-env converger (923-rmtw)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-containers-conf-proxy-env.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-containers-conf-proxy-env.lua" 2>&1; then
         _error "the containers.conf proxy-env check broke — a stale enclave proxy can strand fleet hosts again"
         exit 1
     fi
@@ -6466,7 +6516,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # standing record the sweep files to now that its old target is archived;
     # every line must parse and name a ref still on origin or marked deleted.
     _step "Checking the salvage-refs ledger (1148-3439)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-salvage-refs-ledger.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-salvage-refs-ledger.lua" 2>&1; then
         _error "the salvage-refs ledger carries a malformed line or names a ref that is gone without a ' deleted' marker (plan/salvage-refs.d/)"
         exit 1
     fi
@@ -7051,7 +7101,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # depend on which harness launched it, and prose could not notice it had
     # stopped being true.
     _step "Checking skills have exactly one source of truth (631-wpkd)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-skills-single-source.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-skills-single-source.lua" 2>&1; then
         # Order 1256-f7td. The remedy follows the VIOLATION printed above, and it
         # never offers HARNESS-SCOPED.txt for a link-shape problem: a skill that
         # is reachable is not harness-scoped, and "declare it" is the one-commit
@@ -7239,7 +7289,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # exercises the ledger arms — a fix of "skip always" would pass the first
     # arm and remove the validation the lane depends on.
     _step "Checking an unrunnable plan binary skips with a reason, not a precondition FAIL (1058-fenk)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-runnability-precondition.sh" 2>&1; then
+    # The fixture is Lua. No runnable plan binary is a failed check.
+    _pbrp_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbrp_plan=""
+    case "$_pbrp_plan" in ./*) _pbrp_plan="$SCRIPT_DIR/${_pbrp_plan#./}" ;; esac
+    if [[ -z "$_pbrp_plan" ]]; then
+        _error "could-not-run:plan-binary-runnability:no-plan-binary — scripts/lua/test-plan-binary-runnability-precondition.lua needs tillandsias-plan script run (1058-fenk)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run env TILLANDSIAS_PLAN_BIN="$_pbrp_plan" "$_pbrp_plan" script run scripts/lua/test-plan-binary-runnability-precondition.lua) 2>&1; then
         _error "the issue-capture precondition no longer distinguishes an unrunnable binary from an absent one (1058-fenk) — see the verdict line above"
         exit 1
     fi
@@ -7471,9 +7528,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "scripts/lua/test-check-engine-cpu-dispatch.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
-    _step "Checking test-forge-findings-persisted (1063-nraf; 283ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-forge-findings-persisted.sh" 2>&1; then
-        _error "scripts/test-forge-findings-persisted.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    _step "Checking the forge findings-persistence fixture (1063-nraf, 741-3y48; 283ms)..."
+    if ! _run bash "$SCRIPT_DIR/scripts/check-forge-findings-persisted.sh" fixture 2>&1; then
+        _error "scripts/check-forge-findings-persisted.sh fixture failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the git credential helper fixture (1063-nraf; 28ms)..."

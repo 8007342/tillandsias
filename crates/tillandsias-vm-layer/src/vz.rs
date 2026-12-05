@@ -1273,6 +1273,8 @@ pub(crate) struct MeasurementOverrides {
     pub kernel_args: Option<String>,
     pub skip_kernel_upgrade: bool,
     /// 2567-ctfs: `xfs` or `ext4` puts /var/lib/containers on its own disk.
+    /// `btrfs-control` attaches the same disk the same way but leaves
+    /// /var/lib/containers on the root btrfs (the late-attach control arm).
     pub containers_fs: Option<&'static str>,
 }
 
@@ -1312,6 +1314,7 @@ pub(crate) fn measurement_overrides(
     let containers_fs = match get(MEASURE_CONTAINERS_FS).as_deref().map(str::trim) {
         Some("xfs") => Some("xfs"),
         Some("ext4") => Some("ext4"),
+        Some("btrfs-control") => Some("btrfs-control"),
         _ => None,
     };
     MeasurementOverrides {
@@ -1346,6 +1349,14 @@ pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -
     }
     if let Some(fs) = ov.containers_fs {
         s = s.replacen(
+            CONTAINERS_FS_PREINSTALL_ANCHOR,
+            &format!(
+                "{}{CONTAINERS_FS_PREINSTALL_ANCHOR}",
+                containers_fs_preinstall(fs)
+            ),
+            1,
+        );
+        s = s.replacen(
             CONTAINERS_FS_ANCHOR,
             &format!("{}{CONTAINERS_FS_ANCHOR}", containers_fs_block(fs)),
             1,
@@ -1354,10 +1365,57 @@ pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -
     s
 }
 
-/// 2567-ctfs inserts its block before this line: after the network wait (so
-/// xfsprogs can be installed) and before podman is installed or first runs.
+/// 2567-ctfs inserts its block before this line: AFTER the 2449-kxrb reboot
+/// block, so only the run that goes on to build reaches it (the resumed run on
+/// the upgraded kernel), and before podman is installed or first runs.
+///
+/// MEASURED 2026-12-05 (v56.12.3.1, n=11 + 2 diagnostics): a blank virtio disk
+/// attached on the FIRST boot hangs cloud-init between its init and config
+/// stages, so the provisioning script never starts. The host therefore
+/// attaches the disk only from the kxrb reboot on (see `start`), and the block
+/// must sit where that boot is the one running it.
 #[cfg(target_os = "macos")]
-const CONTAINERS_FS_ANCHOR: &str = "# Order 1925-gupg. UPGRADE THE GUEST OS FIRST.";
+const CONTAINERS_FS_ANCHOR: &str =
+    "# socat is the readiness probe's only external dependency (order 740-3k4s).";
+
+/// 2567-ctfs: the mkfs tool is installed BEFORE this line, on the first boot,
+/// which is the boot cloud-init ran with the network already up.
+///
+/// MEASURED 2026-12-05 (v56.12.5.1, n=2): with `dnf -y install xfsprogs` inside
+/// the block, i.e. on the resumed boot, tillandsias-provision-resume failed
+/// about 3 s into that boot with nothing on the console, and the guest never
+/// reached Ready. The btrfs-control arm, which installs nothing and mounts
+/// nothing, provisioned on the same cut.
+#[cfg(target_os = "macos")]
+const CONTAINERS_FS_PREINSTALL_ANCHOR: &str =
+    "TILLANDSIAS_RESUME_FLAG=/var/lib/tillandsias/provision-resume\n";
+
+/// 2567-ctfs: the first-boot half: install the mkfs tool while the network is
+/// known to be up. Nothing for the btrfs control, which formats nothing.
+#[cfg(target_os = "macos")]
+fn containers_fs_preinstall(fs: &str) -> String {
+    let (tool, pkg) = match fs {
+        "xfs" => ("mkfs.xfs", "xfsprogs"),
+        "ext4" => ("mkfs.ext4", "e2fsprogs"),
+        _ => return String::new(),
+    };
+    format!(
+        r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): install {pkg} on the first boot.
+echo "tillandsias-ctfs: preinstall {pkg}" > /dev/kmsg 2>/dev/null || true
+command -v {tool} >/dev/null || dnf -y install {pkg} || {{ echo "tillandsias-ctfs: FAILED to install {pkg}" > /dev/kmsg 2>/dev/null; echo "tillandsias-containers-fs FAILED: could not install {pkg} (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
+"#
+    )
+}
+
+/// 2567-ctfs: whether this boot gets the measurement containers disk. Never on
+/// the first boot (cloud-init hangs on it); from the 2449-kxrb reboot on, and
+/// on every later boot of a provisioned guest, it does.
+#[cfg(target_os = "macos")]
+pub(crate) fn containers_disk_attaches_this_boot(provision_state: &str) -> bool {
+    provision_state
+        .lines()
+        .any(|l| matches!(l.trim(), "phase reboot-requested" | "phase complete"))
+}
 
 /// 2567-ctfs, MEASUREMENT ONLY. Puts /var/lib/containers on the host's
 /// `tillandsias-ctrs` disk, formatted `fs`, so a 2521-kpan arm can tell btrfs
@@ -1365,37 +1423,49 @@ const CONTAINERS_FS_ANCHOR: &str = "# Order 1925-gupg. UPGRADE THE GUEST OS FIRS
 /// (through the ERR trap) rather than silently measuring btrfs again.
 #[cfg(target_os = "macos")]
 fn containers_fs_block(fs: &str) -> String {
+    if fs == "btrfs-control" {
+        return r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): late-attach CONTROL, /var/lib/containers stays on btrfs.
+[ -b /dev/disk/by-id/virtio-tillandsias-ctrs ] || { echo "tillandsias-containers-fs FAILED: no late-attached disk (2567-ctfs control)" >> /var/log/tillandsias-provision-marker; false; }
+echo "tillandsias-containers-fs btrfs-control $(findmnt -no FSTYPE /var/lib/containers 2>/dev/null || findmnt -no FSTYPE /) (2567-ctfs)" >> /var/log/tillandsias-provision-marker
+
+"#
+        .to_string();
+    }
     let mkfs = if fs == "xfs" {
         "mkfs.xfs -q -f -L tillandsias-ctrs"
     } else {
         "mkfs.ext4 -q -F -L tillandsias-ctrs"
     };
-    let install = if fs == "xfs" {
-        "command -v mkfs.xfs >/dev/null || dnf -y install xfsprogs || return 1"
-    } else {
-        "command -v mkfs.ext4 >/dev/null || dnf -y install e2fsprogs || return 1"
-    };
+    let tool = if fs == "xfs" { "mkfs.xfs" } else { "mkfs.ext4" };
     format!(
         r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): /var/lib/containers on {fs}.
+# Every step goes to /dev/kmsg, so a failure names itself in console.log.
+tillandsias_ctfs_log() {{ echo "tillandsias-ctfs: $*" > /dev/kmsg 2>/dev/null || true; }}
 tillandsias_measure_containers_fs() {{
   local dev=/dev/disk/by-id/virtio-tillandsias-ctrs mnt=/var/lib/containers rc=0
-  [ -b "$dev" ] || {{ echo "[tillandsias-provision] no $dev for the {fs} containers arm" >&2; return 1; }}
-  {install}
+  tillandsias_ctfs_log "start {fs}"
+  udevadm settle --timeout=30 || true
+  [ -b "$dev" ] || {{ tillandsias_ctfs_log "no $dev"; return 1; }}
+  command -v {tool} >/dev/null || {{ tillandsias_ctfs_log "no {tool} (the first-boot install did not run)"; return 1; }}
   blkid -p "$dev" >/dev/null 2>&1 || rc=$?
+  tillandsias_ctfs_log "blkid rc=$rc"
   if [ "$rc" = 2 ]; then
-    {mkfs} "$dev" || return 1
+    {mkfs} "$dev" || {{ tillandsias_ctfs_log "{tool} failed"; return 1; }}
+    udevadm settle --timeout=30 || true
   elif [ "$rc" != 0 ]; then
     return 1
   fi
   mkdir -p "$mnt" || return 1
   grep -q "^LABEL=tillandsias-ctrs " /etc/fstab \
     || echo "LABEL=tillandsias-ctrs $mnt {fs} nofail 0 0" >> /etc/fstab || return 1
-  mountpoint -q "$mnt" || mount "$mnt" || return 1
+  # By device path: the LABEL link may not exist yet this soon after mkfs.
+  mountpoint -q "$mnt" || mount -t {fs} "$dev" "$mnt" || {{ tillandsias_ctfs_log "mount failed"; return 1; }}
   mountpoint -q "$mnt" || return 1
   restorecon -R "$mnt" 2>/dev/null || true
+  tillandsias_ctfs_log "mounted $(findmnt -no FSTYPE "$mnt")"
   echo "tillandsias-containers-fs {fs} $(findmnt -no FSTYPE "$mnt") (2567-ctfs)" >> /var/log/tillandsias-provision-marker
 }}
-tillandsias_measure_containers_fs || {{ echo "tillandsias-containers-fs FAILED (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
+tillandsias_measure_containers_fs || {{ tillandsias_ctfs_log "FAILED"; echo "tillandsias-containers-fs FAILED (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
 
 "#
     )
@@ -4125,6 +4195,8 @@ impl VmRuntime for VzRuntime {
         // the arm on btrfs.
         let containers_disk = match measure.containers_fs {
             None => None,
+            // Never on the first boot: cloud-init hangs on a blank disk there.
+            Some(_) if !containers_disk_attaches_this_boot(&self.provision_state_text()) => None,
             Some(fs) => {
                 let path = self.image_root.join(boot::CONTAINERS_IMAGE_FILE);
                 boot::ensure_identity_image(&path, boot::CONTAINERS_IMAGE_BYTES).map_err(|e| {
@@ -6439,31 +6511,85 @@ mod tests {
         );
     }
 
-    /// 2567-ctfs: only xfs or ext4 move /var/lib/containers; the block runs once,
-    /// after the network wait and before the upgrade and podman, and the
-    /// rendered script still parses.
+    /// 2567-ctfs: only xfs, ext4 or the btrfs-control arm are accepted. The
+    /// block runs once, AFTER the 2449-kxrb reboot block (only the boot that
+    /// builds reaches it; the disk is attached from that boot on) and before
+    /// podman, and the rendered script still parses.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_containers_fs_override_accepts_only_xfs_or_ext4_and_lands_before_podman() {
         const GIB: u64 = 1024 * 1024 * 1024;
-        for v in ["btrfs", "XFS", "", "ext4;rm", "zfs"] {
+        for v in ["btrfs", "XFS", "", "ext4;rm", "zfs", "control"] {
             let v = v.to_string();
             let get = move |k: &str| (k == MEASURE_CONTAINERS_FS).then(|| v.clone());
             assert_eq!(measurement_overrides(&get, 8 * GIB).containers_fs, None);
         }
-        for fs in ["xfs", "ext4"] {
+        for fs in ["xfs", "ext4", "btrfs-control"] {
             let get = move |k: &str| (k == MEASURE_CONTAINERS_FS).then(|| format!(" {fs} "));
             let ov = measurement_overrides(&get, 8 * GIB);
             assert_eq!(ov.containers_fs, Some(fs));
             let script = apply_guest_measurement(&provision_user_data("off"), &ov);
-            let call = "\ntillandsias_measure_containers_fs || ";
+            let call = if fs == "btrfs-control" {
+                "\n[ -b /dev/disk/by-id/virtio-tillandsias-ctrs ] || "
+            } else {
+                "\ntillandsias_measure_containers_fs || "
+            };
             assert_eq!(script.matches(call).count(), 1, "{fs}: runs once");
             let at = script.find(call).unwrap();
-            assert!(script.find("Waiting for network").unwrap() < at);
+            assert!(
+                script.find("phase reboot-requested").unwrap() < at,
+                "{fs}: after the kxrb reboot block"
+            );
             assert!(at < script.find(CONTAINERS_FS_ANCHOR).unwrap());
-            assert!(at < script.find("dnf install -y podman").unwrap_or(usize::MAX));
-            assert!(script.contains("mnt=/var/lib/containers"));
-            assert!(script.contains(&format!("LABEL=tillandsias-ctrs $mnt {fs} nofail")));
+            assert!(at < script.find("dnf install -y podman").unwrap());
+            if fs != "btrfs-control" {
+                assert!(script.contains("mnt=/var/lib/containers"));
+                assert!(script.contains(&format!("LABEL=tillandsias-ctrs $mnt {fs} nofail")));
+                // MEASURED 2026-12-05 (v56.12.5.1, n=2): installing the mkfs tool
+                // on the resumed boot failed provisioning about 3 s in. The install
+                // runs on the FIRST boot, before the reboot block, and the resumed
+                // block installs nothing.
+                let pkg = if fs == "xfs" { "xfsprogs" } else { "e2fsprogs" };
+                let install = script
+                    .find(&format!("dnf -y install {pkg}"))
+                    .unwrap_or_else(|| panic!("{fs}: {pkg} is installed somewhere"));
+                assert!(
+                    install < script.find("echo \"phase reboot-requested\"").unwrap(),
+                    "{fs}: {pkg} is installed on the first boot, before the kxrb reboot block"
+                );
+                assert_eq!(
+                    script.matches(&format!("dnf -y install {pkg}")).count(),
+                    1,
+                    "{fs}: no second install on the resumed boot"
+                );
+                // Mount by device path after udev settles: the LABEL link may not
+                // exist yet right after mkfs.
+                let mount = script
+                    .find(&format!("mount -t {fs} \"$dev\" \"$mnt\""))
+                    .unwrap_or_else(|| panic!("{fs}: mounted by device path"));
+                assert!(
+                    !script.contains("|| mount \"$mnt\""),
+                    "{fs}: no mount by LABEL"
+                );
+                let mkfs = script
+                    .find(if fs == "xfs" {
+                        "mkfs.xfs -q"
+                    } else {
+                        "mkfs.ext4 -q"
+                    })
+                    .unwrap();
+                let settle = script[mkfs..].find("udevadm settle").map(|p| p + mkfs);
+                assert!(
+                    settle.is_some_and(|p| p < mount),
+                    "{fs}: udevadm settle between mkfs and mount"
+                );
+                // Each step names itself on the console.
+                assert!(
+                    script.contains("> /dev/kmsg"),
+                    "{fs}: steps are echoed to /dev/kmsg"
+                );
+                assert!(script.contains("tillandsias_ctfs_log \"mount failed\""));
+            }
             let path = std::env::temp_dir().join(format!("ctfs-{fs}-{}.sh", std::process::id()));
             std::fs::write(&path, &script).unwrap();
             let ok = std::process::Command::new("/bin/bash")
@@ -6475,6 +6601,23 @@ mod tests {
             let _ = std::fs::remove_file(&path);
             assert!(ok, "{fs}: the rendered script parses");
         }
+    }
+
+    /// 2567-ctfs: the host never attaches the containers disk on the first
+    /// boot (cloud-init hangs on a blank disk, measured 2026-12-05); it does
+    /// from the 2449-kxrb reboot on and on every boot of a provisioned guest.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_containers_disk_attaches_only_after_the_first_boot() {
+        assert!(!containers_disk_attaches_this_boot(""));
+        assert!(!containers_disk_attaches_this_boot(
+            "tillandsias-provision-state v1\nphase start\n"
+        ));
+        assert!(!containers_disk_attaches_this_boot("phase failed\n"));
+        assert!(containers_disk_attaches_this_boot(
+            "tillandsias-provision-state v1\nphase reboot-requested\nkernel_reboot_pending yes\n"
+        ));
+        assert!(containers_disk_attaches_this_boot("phase complete\n"));
     }
 
     #[cfg(target_os = "macos")]

@@ -874,6 +874,25 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         )
                     })
                 }
+                // 2568-ghcn: load advice, per lane (the back-off is the lane's);
+                // 2568-tyqn: the forecast, a dry run of it.
+                "gpu.load_advice" | "gpu.forecast" => {
+                    let empty = serde_json::json!({});
+                    let arguments = req["params"].get("arguments").unwrap_or(&empty);
+                    let answer = if tool_name == "gpu.forecast" {
+                        crate::gpu_queue::forecast(project_label, arguments)
+                    } else {
+                        crate::gpu_queue::load_advice(project_label, arguments)
+                    };
+                    match answer {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 // 1957-emar: GPU status and an unload routed through the arbiter.
                 "gpu.status" | "gpu.unload_model" => {
                     let empty = serde_json::json!({});

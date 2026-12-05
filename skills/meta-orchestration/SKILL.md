@@ -304,7 +304,7 @@ its own marker in the one command that prints it.
 
 Any full-mode run that exits without a valid, converging `MO-FULL:` marker
 has not completed its exit contract — regardless of the process exit code.
-`scripts/mo-full-attest.sh fixture` / `scripts/test-mo-full-attest.sh`
+`scripts/mo-full-attest.sh fixture`
 reproduce the breach shapes hermetically (missing marker, malformed, unpushed
 local commit, branch mismatch, remote-head mismatch, a well-formed but
 fabricated SHA that matches nothing on the remote, clean pass — 7/7).
@@ -508,7 +508,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    On Linux, confirm this host is not carrying the orphaned enclave proxy
    block (order 923-rmtw):
    ```bash
-   scripts/check-containers-conf-proxy-env.sh   # ok:… | drift:… | unavailable:…
+   tillandsias-plan script run scripts/lua/check-containers-conf-proxy-env.lua   # ok:… | drift:… | unavailable:…
    ```
    `[engine] env` in containers.conf is injected into EVERY container on every
    network, and `proxy` resolves only inside the enclave. Init used to write

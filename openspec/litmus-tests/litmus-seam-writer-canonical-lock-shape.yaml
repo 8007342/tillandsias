@@ -21,7 +21,7 @@ phase: pre-build
 
 preconditions:
   - workspace contains scripts/lua/check-seam-writers-canonical.lua (1384-ddua port of the .sh)
-  - workspace contains scripts/test-seam-writers-canonical.sh
+  - workspace contains scripts/lua/test-seam-writers-canonical.lua (ported from .sh by 2599-kjdi)
 
 critical_path:
   # THE COUNT IS PART OF THE ASSERTION, not incidental. An arm silently removed
@@ -31,7 +31,7 @@ critical_path:
   # When an arm is legitimately added, update this number deliberately rather
   # than loosening the match.
   - step: "the guard's seven arms hold: comment-only rejection, the no-writers positive control, cardinality under pipefail, and the shape ban"
-    command: "bash scripts/test-seam-writers-canonical.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-seam-writers-canonical.lua"
     timeout_ms: 60000
     expected_behavior: "ok:seam-writers-canonical-fixture:7"
 

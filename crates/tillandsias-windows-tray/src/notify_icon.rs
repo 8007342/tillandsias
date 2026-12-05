@@ -3566,6 +3566,9 @@ async fn announce_lemonade_relay() {
     // pinned llamacpp_args (the relay keeps denying /load). Fail closed.
     tokio::spawn(async {
         crate::lemonade_models::tray_preload_embed().await;
+        // ORDER 2585-lmpl: then the role set, sequentially, never evicting.
+        // Dark: TILLANDSIAS_LEMONADE_ROLE_PRELOAD off sends nothing.
+        crate::role_preload::tray_preload_roles().await;
     });
 }
 

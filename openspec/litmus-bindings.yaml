@@ -664,6 +664,7 @@ specs:
   litmus_tests:
   - litmus:credential-isolation
   - litmus:github-credential-health-shape
+  - litmus:forge-lane-logs-credential-guard-verdict
   coverage_ratio: 67
   last_verified: '2026-05-30'
 - spec_id: guest-crashloop-detection
@@ -740,6 +741,7 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:local-models-experts-context
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command

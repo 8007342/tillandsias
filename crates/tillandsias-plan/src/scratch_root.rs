@@ -111,6 +111,59 @@ fn resolve_through_existing(p: &Path) -> std::io::Result<PathBuf> {
     Ok(r)
 }
 
+/// ORDER 2604-yg5s. Where a guard's leaves are attributed: `<root>/.guard-tags/<leaf>`.
+const GUARD_TAGS: &str = ".guard-tags";
+
+/// The guard tag the preflight door hands each guard it launches
+/// (`<guard-stem>.<pid>`), read here because the Lua side cannot read it without
+/// every caller declaring it in its `@env` header. Children inherit it, since
+/// proc.run passes TILLANDSIAS_*, so a nested script's leaves are attributed to
+/// the guard the door started. A tag outside a conservative charset is ignored:
+/// it becomes a filename's contents, never a path.
+fn guard_tag() -> Option<String> {
+    let t = std::env::var("TILLANDSIAS_GUARD_TAG").ok()?;
+    let ok = !t.is_empty()
+        && t.len() <= 128
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_');
+    ok.then_some(t)
+}
+
+/// The top-level leaf of `real` under `root`, if `real` is inside a leaf
+/// (not the root itself, and not the tag directory).
+fn top_leaf(root: &Path, real: &Path) -> Option<std::ffi::OsString> {
+    let first = real.strip_prefix(root).ok()?.components().next()?;
+    let name = first.as_os_str().to_os_string();
+    (name != GUARD_TAGS).then_some(name)
+}
+
+/// ORDER 2604-yg5s. Record which guard created a top-level leaf, so the door can
+/// sweep exactly that guard's leaves after it KILLs it (a KILL runs no cleanup).
+/// The record is a SIDECAR, not a file inside the leaf, so a fixture listing its
+/// own directory never sees it. Best effort: a failed record costs only the
+/// sweep, never the script. An existing record is kept: first creator owns it.
+fn record_guard_tag(root: &Path, real: &Path) {
+    let (Some(tag), Some(leaf)) = (guard_tag(), top_leaf(root, real)) else {
+        return;
+    };
+    let dir = root.join(GUARD_TAGS);
+    let rec = dir.join(&leaf);
+    if std::fs::symlink_metadata(&rec).is_ok() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&rec, format!("{tag}\n")));
+}
+
+/// Drop a top-level leaf's sidecar when the leaf itself is removed.
+fn forget_guard_tag(root: &Path, removed: &Path) {
+    if removed.parent() == Some(root)
+        && let Some(leaf) = removed.file_name()
+        && leaf != GUARD_TAGS
+    {
+        let _ = std::fs::remove_file(root.join(GUARD_TAGS).join(leaf));
+    }
+}
+
 #[derive(Default)]
 struct State {
     root: Option<PathBuf>,
@@ -295,6 +348,7 @@ pub(crate) fn install(lua: &Lua) -> LuaResult<()> {
             if !real.starts_with(&root) {
                 return err("mkdir", format!("'{p}' resolved outside the scratch root"));
             }
+            record_guard_tag(&root, &real);
             Ok(real.display().to_string())
         })?,
     )?;
@@ -388,6 +442,9 @@ pub(crate) fn install(lua: &Lua) -> LuaResult<()> {
                 std::fs::remove_file(&path)
             }
             .or_else(|e| err("rm", format!("'{p}': {e}")))?;
+            if let Some(root) = st.root.as_ref() {
+                forget_guard_tag(root, &path);
+            }
             Ok(true)
         })?,
     )?;
@@ -487,6 +544,16 @@ pub(crate) fn install(lua: &Lua) -> LuaResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_leaf_names_the_first_component_and_skips_the_tag_dir() {
+        let root = Path::new("/r");
+        assert_eq!(top_leaf(root, Path::new("/r/a-1/wt/x")).unwrap(), "a-1");
+        assert_eq!(top_leaf(root, Path::new("/r/a-1")).unwrap(), "a-1");
+        assert!(top_leaf(root, Path::new("/r")).is_none());
+        assert!(top_leaf(root, Path::new("/r/.guard-tags/a-1")).is_none());
+        assert!(top_leaf(root, Path::new("/elsewhere/a-1")).is_none());
+    }
 
     #[test]
     fn lexical_refuses_a_climb_above_the_start() {

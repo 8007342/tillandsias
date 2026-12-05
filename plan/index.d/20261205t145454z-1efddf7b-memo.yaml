@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: gpu-status-lists-lemonade-residents
+    event:
+      type: progress
+      ts: "2026-12-05T14:54:54Z"
+      agent_id: linux-memo-claude-20261205t145453z
+      host: memo
+      summary: |-
+        code landed #1864 (d3215d1aa); exit criterion is a live run on memo through the installed tray, pending v56.12.5.1 install (smoke needs the operator's OK)

@@ -1014,6 +1014,12 @@ elif [ -r /usr/local/bin/tillandsias-decode-floor-pin.sh ]; then
     fi
 fi
 
+# Lemonade Server beside ollama (order 2555-xx2m): enclave-only on
+# inference:13305, a background job so supervise.sh forwards SIGTERM to it.
+# shellcheck source=lemonade-lane.sh
+. /usr/local/bin/tillandsias-lemonade-lane.sh
+tillandsias_lemonade_lane
+
 # Wait on ollama as PID 1 and pass SIGTERM/SIGINT on to it and every
 # background job (order 1859-v5iv: a bare `wait` here ignored `podman stop`
 # and the container was SIGKILLed with 137). See supervise.sh.

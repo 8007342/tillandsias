@@ -569,6 +569,13 @@ scoring. `OPENCODE_ROUTER_MODEL_<ROLE>` MUST override a role on one host.
 - Subagents: `lemon-delegate` (a tiny fast model) MAY task `lemon-coder` (the
   big coder) and other `lemon-*` agents, within FORGE-ROUTER-3 and
   `subagent_depth: 3`.
+- Local Experts context (order 2575-lmxd): the read-only leaf subagent
+  `lemon-experts` MUST run on the in-forge grounded experts
+  (`tillandsias-experts/*`, expert-serve on loopback), so a local agent calling
+  it stays local. The `lemon-*` agents MUST be told to ask it, or the
+  forge-plan MCP's `spec_answer` and `methodology_ask`, for targeted context
+  before they write code. Those tools MUST be enabled for `lemon-coder` and
+  `lemon-delegate`. Measured by `litmus:local-models-experts-context`.
 
 @trace spec:inference-policy-router
 

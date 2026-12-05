@@ -182,6 +182,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 - idiomatic-vm-exec.md [DRAFT]              — writing host-shell code that needs to invoke a process inside the VM, debugging… [bundled, unverified]
 - image-lifecycle.md                        — Understanding how images are built, stored, referenced, and cleaned up; debuggi… [bundled, unverified]
 - image-versioning.md [DRAFT]               — Managing container image version tags and tracking. [bundled, unverified]
+- lemonade-linux-igpu-benchmark.md          — choosing the llama.cpp backend or the Local Experts embedding model [pull-on-demand: stub]
 - lemonade-role-model-benchmark.md          — choosing or changing the default model for a router role (classifier, FAST, COD… [pull-on-demand: project-committed]
 - linux-user-session-podman.md              — documenting the Linux runtime boundary for Tillandsias on a real desktop sessio… [pull-on-demand: stub]
 - local-inference.md                        — an agent inside the forge needs to call a local LLM — for triggers, summarisati… [pull-on-demand: stub]

@@ -62,11 +62,42 @@ pub(crate) fn arm() -> bool {
     !ARMED.swap(true, Ordering::SeqCst)
 }
 
+/// The enclave Lemonade the inference container serves (order 2555-xx2m).
+/// A name on the private enclave network, never an IP: the inference container
+/// publishes no host port.
+pub(crate) const ENCLAVE_LEMONADE_URL: &str = "http://inference:13305/api/v1";
+
+/// Where a forge launched NOW should find Lemonade, or `None` to leave the
+/// forge's own default (its loopback relay) in place.
+///
+/// A tray that dialed or announced the relay serves the host's Lemonade (the
+/// Windows NPU/GPU lanes), so the forge keeps the relay. Every other host —
+/// Linux, which never dials, gets the inference container's Lemonade on the
+/// enclave.
+///
+/// ORDER 2577-mhin: a VM guest (Windows or macOS, 2580-wnol) never starts the
+/// inference container, so `inference:13305` does not exist there. Before the
+/// tray arms or announces the relay, such a forge gets NO URL, never a dead
+/// one: Local Experts then refuses with a named cause instead of probing it.
+pub(crate) fn forge_lemonade_url() -> Option<&'static str> {
+    forge_lemonade_url_for(
+        armed() || relay_announced(),
+        crate::local_inference_disabled(),
+    )
+}
+
+pub(crate) fn forge_lemonade_url_for(
+    relay_live: bool,
+    no_inference_container: bool,
+) -> Option<&'static str> {
+    (!relay_live && !no_inference_container).then_some(ENCLAVE_LEMONADE_URL)
+}
+
 /// ORDER 2562-lxwr: the env a forge needs to use the relay. Nothing else tells
 /// it: the launcher sets no TILLANDSIAS_HOST_OS, so without this the forge's
 /// Local Experts resolved to ollama at `inference:11434` on Windows and refused
-/// with "no embedding endpoint". Empty unless `armed` (only a Windows tray
-/// arms the relay), so a Linux or macOS forge's env is unchanged.
+/// with "no embedding endpoint". Empty unless `armed` (a tray armed the relay;
+/// a Linux host never does), so a Linux forge's env is unchanged.
 /// Read by images/default/lib-embed-endpoint.sh.
 pub(crate) fn lemonade_relay_forge_env(armed: bool) -> Vec<(&'static str, String)> {
     if !armed {
@@ -522,6 +553,22 @@ mod runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2555-xx2m: no live relay -> the enclave Lemonade, by name; a live relay
+    /// -> leave the forge's relay default alone.
+    #[test]
+    fn forge_lemonade_url_is_the_enclave_name_unless_a_relay_is_live() {
+        assert_eq!(
+            forge_lemonade_url_for(false, false),
+            Some("http://inference:13305/api/v1")
+        );
+        assert_eq!(forge_lemonade_url_for(true, false), None);
+        assert!(!ENCLAVE_LEMONADE_URL.contains("127.0.0.1"));
+        // 2577-mhin: a VM guest (macOS or Windows) runs no inference container,
+        // so it never gets the enclave name, relay or not.
+        assert_eq!(forge_lemonade_url_for(false, true), None);
+        assert_eq!(forge_lemonade_url_for(true, true), None);
+    }
 
     /// 2482-pevt: a line exactly as podman v5 writes it on the guest. The
     /// events loop read only the Docker shape, so no forge start ever armed a

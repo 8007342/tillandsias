@@ -2,7 +2,7 @@
 -- @env PATH HOME
 --
 -- test-litmus-diff-scope.lua — fixtures for order 765-mza8. Ported from test-litmus-diff-scope.sh
--- (2387-lrg2); same twenty checks in six scenarios, in its order.
+-- (2387-lrg2); the twenty checks in six scenarios, in its order, plus G1/G2 (2606-cizd).
 --
 -- The selector REMOVES coverage, so the property is not "it skips tests" — any broken
 -- implementation does that. It is: EVERY uncertainty runs the full suite.
@@ -15,6 +15,8 @@
 --      than 24h / corrupt anchor each leave DIFF_SCOPE_ACTIVE=0 and say why
 --   D  happy path: ACTIVE=1, uncommitted AND untracked paths captured, sentinel written
 --   E  gate-stamp veto: build.sh's _write_gate_stamp refuses and consumes the sentinel
+--   G  the skip decision (2606-cizd): a test whose own yaml changed runs though its inputs
+--      miss; the same test unchanged is skipped (control)
 --   F  dead-glob guard negative control (634-39ik): check-litmus-dead-inputs.lua passes a
 --      live glob and refuses a dead one by name
 --
@@ -43,7 +45,7 @@ local W = T:scratch()
 fs.write(W.rel .. "/harness.sh", [==[
 RUNNER="$1"; BUILD="$2"; mode="$3"; shift 3
 extract_fn() { awk -v fn="$1" '$0 ~ "^" fn "\\(\\) \\{" { c=1 } c { print } c && /^\}/ { exit }' "$2"; }
-for fn in get_test_inputs litmus_inputs_intersect_diff litmus_resolve_diff_scope litmus_record_full_anchor litmus_mark_scoped_run; do
+for fn in get_test_inputs litmus_inputs_intersect_diff litmus_diff_scope_skips litmus_resolve_diff_scope litmus_record_full_anchor litmus_mark_scoped_run; do
     body="$(extract_fn "$fn" "$RUNNER")"
     case "$body" in "$fn() {"*) ;; *) echo "STALE:$fn"; exit 3 ;; esac
     eval "$body"
@@ -78,6 +80,8 @@ parity)
     echo "FILES=$files"; echo "ANNOTATED=$ann"; echo "MISMATCHES=$bad" ;;
 intersect)
     if litmus_inputs_intersect_diff "$1" "$2"; then echo HIT; else echo MISS; fi ;;
+skips)
+    if litmus_diff_scope_skips "$1" "$2" "$3"; then echo SKIP; else echo RUN; fi ;;
 resolve)
     PROJECT_ROOT="$1"; litmus_resolve_diff_scope "$2"
     echo "ACTIVE=$DIFF_SCOPE_ACTIVE"; printf '%s' "$LOG_LINES"
@@ -124,6 +128,16 @@ T:arm("B1 crates/** matches a nested path", text.trim(H("intersect", { "crates/*
 T:arm("B2 unrelated globs do not intersect", text.trim(H("intersect", { "images/git/**\nscripts/build-image.sh", CH })) == "MISS", "")
 T:arm("B3 an empty annotation never intersects (unannotated => always runs)", text.trim(H("intersect", { "", CH })) == "MISS", "")
 T:arm("B4 an exact-subtree glob matches", text.trim(H("intersect", { "plan/index.d/**", CH })) == "HIT", "")
+
+-- G (2606-cizd): the skip decision itself. A test whose inputs miss the diff but
+-- whose OWN yaml is in it must RUN: editing a test is the one edit that must
+-- always re-run it. G2 is the control: the same inputs with the yaml unchanged
+-- DO skip, so G1 cannot pass on a decider that never skips.
+local OWN = "openspec/litmus-tests/litmus-own.yaml"
+local g1 = text.trim(H("skips", { "images/git/**", OWN, CH .. "\n" .. OWN }))
+T:arm("G1 a test whose own yaml changed RUNS even when its inputs miss the diff", g1 == "RUN", g1)
+local g2 = text.trim(H("skips", { "images/git/**", OWN, CH }))
+T:arm("G2 control: the same test with its yaml unchanged and inputs missed is SKIPPED", g2 == "SKIP", g2)
 
 -- C
 local function new_repo(tag, edit)

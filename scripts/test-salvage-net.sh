@@ -188,8 +188,13 @@ if want sweep; then
         TILLANDSIAS_CYCLE_STATE_DIR="$D/state" \
             bash "$SWEEP" "$@"
     }
+    # The checker is Lua now (shell-to-lua debt); it runs on the plan binary's
+    # script runner, resolved the sanctioned way.
+    PLAN_BIN="$(cd "$REAL_ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary)" || PLAN_BIN=""
+    case "$PLAN_BIN" in ./*) PLAN_BIN="$REAL_ROOT/${PLAN_BIN#./}" ;; esac
     env_checker() {
-        TILLANDSIAS_SALVAGE_ROOT="$D/root" bash "$REAL_ROOT/scripts/check-salvage-refs-ledger.sh"
+        [ -n "$PLAN_BIN" ] || { echo "could-not-run:no-plan-binary"; return 3; }
+        TILLANDSIAS_SALVAGE_ROOT="$D/root" "$PLAN_BIN" script run "$REAL_ROOT/scripts/lua/check-salvage-refs-ledger.lua"
     }
 
     out="$(env_sweep | tail -1)"
@@ -242,7 +247,7 @@ if want sweep; then
     good_out="$(env_checker)"; good_rc=$?
     case "$good_out" in
         ok:salvage-refs-ledger:*)
-            [ "$good_rc" -eq 0 ] && ok "check-salvage-refs-ledger.sh passes on the produced file" \
+            [ "$good_rc" -eq 0 ] && ok "check-salvage-refs-ledger.lua passes on the produced file" \
                                   || bad "checker exited $good_rc on a good file: $good_out" ;;
         *) bad "checker verdict on a good file: $good_out" ;;
     esac
@@ -253,7 +258,7 @@ if want sweep; then
     bad_out="$(env_checker)"; bad_rc=$?
     case "$bad_out" in
         violation:salvage-refs-ledger:*)
-            [ "$bad_rc" -ne 0 ] && ok "check-salvage-refs-ledger.sh refuses a four-field line" \
+            [ "$bad_rc" -ne 0 ] && ok "check-salvage-refs-ledger.lua refuses a four-field line" \
                                  || bad "checker did not exit non-zero on a four-field line" ;;
         *) bad "checker did not name a violation on a four-field line: $bad_out" ;;
     esac

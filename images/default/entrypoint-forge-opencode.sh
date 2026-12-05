@@ -353,6 +353,8 @@ if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ] \
     exit 75
 fi
 if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
+    # 2609-pqts: the guard's verdict on the lane log, measured, not inferred.
+    forge_print_credential_guard_verdict "${PROJECT_DIR:-$PWD}"
     trace_lifecycle "exec" "launching prompted opencode run (supervised, 767-nkkq)"
     # 1385-h6uz: `opencode run` prints a tool call only when it FINISHES, so a
     # long call (a build) was silent for hours. Announce each call as it
