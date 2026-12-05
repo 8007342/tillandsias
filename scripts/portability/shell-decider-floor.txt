@@ -54,7 +54,6 @@ scripts/test-e2e-preflight-live-runtime.sh
 scripts/test-enclave-network-internal-discovery.sh
 scripts/test-exec-bits-guard-end-to-end.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
-scripts/test-forge-src-budget-report.sh
 scripts/test-forge-swap-service.sh
 scripts/test-fragment-batch-never-collapses-verdicts.sh
 scripts/test-fragment-status-loss-row-boundary.sh
@@ -111,7 +110,6 @@ scripts/test-skill-canonicalization-remedy.sh
 scripts/test-smoke-evidence-dir-is-fresh.sh
 scripts/test-smoke-forge-lane-cold-host-outcome.sh
 scripts/test-smoke-verifies-a-signature.sh
-scripts/test-spawn-failure-names-program.sh
 scripts/test-spec-index-endpoint-classification.sh
 scripts/test-timing-clock-resolution.sh
 scripts/test-token-instrument.sh

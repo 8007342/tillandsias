@@ -497,7 +497,6 @@ scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
 scripts scripts/test-enclave-network-internal-discovery.sh 1
 scripts scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh 13
-scripts scripts/test-forge-src-budget-report.sh 1
 scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts scripts/test-fragment-status-loss.sh 7
@@ -540,7 +539,6 @@ scripts scripts/test-set-field-refuses-unknown-flags.sh 8
 scripts scripts/test-shipped-diagnostic-tool-dispatch.sh 4
 scripts scripts/test-sigpipe-verdict-pipelines.sh 3
 scripts scripts/test-smoke-verifies-a-signature.sh 7
-scripts scripts/test-spawn-failure-names-program.sh 3
 scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
