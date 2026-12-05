@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: macos-forge-uses-host-inference-through-the-relay-and-never-starts-the-ollama-container
+    event: {type: note, ts: "2026-12-05T03:04:21Z", host: tlatoanis-macbook-air, summary: 'Per memo (#1849): when no relay is live at forge launch, lemonade_lane.rs forge_lemonade_url_for(armed()||relay_announced()) sets TILLANDSIAS_LEMONADE_URL=http://inference:13305/api/v1, which does not exist on macOS. cfg(target_os) cannot tell the platforms apart, because headless runs in the Linux guest. One switch: forge_lemonade_url_for takes a second bool, "this host runs no inference container", driven by the same signal that skips the container. Add a macOS arm to forge_lemonade_url_is_the_enclave_name_unless_a_relay_is_live. In-forge lib-embed-endpoint.sh trusts the env and has no hard-coded inference address.'}
