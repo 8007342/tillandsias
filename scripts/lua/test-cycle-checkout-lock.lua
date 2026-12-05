@@ -69,7 +69,8 @@ x = sh [==[
 drive() { TILLANDSIAS_CYCLE_ROOT="$D" TILLANDSIAS_CYCLE_CMD=true bash "$R/scripts/tillandsias-cycle-driver.sh" </dev/null 2>/dev/null | tail -n 1; }
 as $$ acquire --lane loop --source s >/dev/null; say held "$(drive)"; as $$ release >/dev/null; say after "$(drive)"
 ]==]
-T:arm("4a the driver skips a checkout a prompt lane holds", x.held == "skip:overlap-lock-held", x.why)
+-- 2603-cdfl: the driver now names the lock-dir holder, as it names a flock holder.
+T:arm("4a the driver skips a checkout a prompt lane holds, naming it", text.starts_with(x.held or "", "skip:overlap-lock-held:holders="), x.why)
 T:arm("4b and fires once it is released", x.after == "ok:cycle-fired:rc=0", x.why)
 x = sh 'as $$ acquire --lane a --source s >/dev/null; as 99999999 acquire --lane b --source rec-test >/dev/null\n'
 local f = x.w.rel .. "/state/overlap-refusals.jsonl"

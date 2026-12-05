@@ -41,7 +41,7 @@ L="$W/root/.git/tillandsias-cycle.lock"
 export TILLANDSIAS_CYCLE_ROOT="$W/root" TILLANDSIAS_CYCLE_STATE_DIR="$W/state" TILLANDSIAS_CYCLE_CMD="$cmd"
 dir() { mkdir "$L.d" && printf '%s\n' "$1" >"$L.d/pid" && date +%s >"$L.d/epoch" || exit 91; }
 case $hold in
-  live) if [ "$farm" = no ] && command -v flock >/dev/null 2>&1; then exec 8>"$L"; flock -n 8 || exit 92; echo $$ >holderpid; else dir $$; fi ;;
+  live) if [ "$farm" = no ] && command -v flock >/dev/null 2>&1; then exec 8>"$L"; flock -n 8 || exit 92; echo $$ >holderpid; else dir $$; echo $$ >holderpid; fi ;;
   dead) dir 99999999 ;;
 esac
 B="$(command -v bash)" P=$PATH
@@ -84,7 +84,7 @@ T:arm("4 the lock is free again once the holder lets go", f.again == FIRED, f.ag
 f = fire("true", true)
 T:arm("5 no flock: fires and releases its lock directory", f.rc == 0 and f.verdict == FIRED and f.lock == "free", f.why)
 f = fire("true", true, "live")
-T:arm("6 no flock: a live holder skips and keeps its lock", f.rc == 0 and f.verdict == SKIP and f.lock == "held", f.why)
+T:arm("6 no flock: a live holder skips, NAMED (2603-cdfl), and keeps its lock", f.rc == 0 and text.starts_with(f.verdict, SKIP .. ":holders=") and f.lock == "held", f.why)
 f = fire("true", true, "dead")
 T:arm("7 no flock: a dead holder is reclaimed and released", f.rc == 0 and f.verdict == FIRED and f.lock == "free", f.why)
 f = fire("true", true, "live", NEUTERED)
@@ -126,6 +126,14 @@ local g = leak(DRIVER)
 T:arm("9 PREMISE the first cycle fired and its backgrounded child was still alive after the driver exited",
     g.first == FIRED and g.sleeper == "alive", "first=[" .. g.first .. "] sleeper=" .. g.sleeper)
 T:arm("9 a child outliving its cycle does not hold the lock: the next fire runs", g.second == FIRED, "second=[" .. g.second .. "]")
+-- 2603-cdfl: arm 10 is FLOCK-ONLY by construction. Without flock(1) (stock macOS) the driver holds
+-- the lock DIRECTORY, which no child can inherit and the driver's trap removes on exit, so the
+-- control's premise (an inherited fd 9) does not exist there. A NAMED skip, never a silent pass.
+local HAS_FLOCK = fixture.which("flock") ~= nil
+if not HAS_FLOCK then
+    out.line("skip: 10 CONTROL is flock-only (no flock(1) on PATH): the lock directory has no fd for a child to inherit — NOT a pass")
+    T:finish()
+end
 g = leak(INHERITS)
 T:arm("10 CONTROL without `9>&-` the outliving child holds the lock: the next fire skips, naming it",
     g.sleeper == "alive" and text.starts_with(g.second, SKIP .. ":holders=") and text.contains(g.second, "/sleep"),
