@@ -1,0 +1,96 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by calmecacpilli, 2026-12-04, at macuahuitl's request after #1845 landed (merge 282ca26c8).
+# Spec: openspec/specs/git-mirror-service/spec.md req-id 47699fdb.
+# Packet: plan/issues/mirror-secretid-outlived-by-long-running-mirror-2026-12-04-calmecacpilli.md
+packets:
+- packet_id: git-mirror-approle-rotated-before-secretid-ttl
+  order: 2568-yu6q
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: linux
+  pickup_role: linux
+  capability_tags: [rust, podman, vault, git-mirror]
+  related: [828-k3mq, 2265-2sxu, 2568-ut8k, 2568-k3yk]
+  title: "a running git mirror loses Vault auth ~72h after start: nothing rotates its 48h SecretID"
+  context: |
+    escriba on calmecacpilli: mirror up from 2026-11-28T20:42Z; Agent re-login failed "invalid role or
+    secret ID" at 2026-12-01T19:23Z (48h SecretID TTL + 24h token max_ttl), the retries tripped Vault's
+    AppRole lockout, and every forge push was rejected for ~3 days. 828-k3mq stopped DESTROYING a live
+    mirror's SecretID; the TTL is a second clock nothing watches.
+  next_action: >-
+    Record SecretID issue time with the mirror's AppRole registration. On any host lifecycle tick (tray,
+    --ensure-enclave, lane launch), when age >= secret_id_ttl - token_max_ttl, issue fresh material,
+    recreate the mirror between relay transactions (repo volume kept), and destroy the old accessor only
+    after the new Agent has written a token.
+  exit_criteria:
+    - "RED FIRST: a unit test with an injected clock shows a mirror registration aged 24h01m is reported fresh today (no rotation decision) — the test fails before the fix."
+    - "Age >= ttl - max_ttl yields a rotate decision; age below does not (boundary arms at -1s and +0s)."
+    - "The superseded accessor is destroyed only after the new container's token is observed (ordering pinned by a fake Vault client)."
+    - "Live: on a Linux host, a mirror whose registration is backdated past 24h is recreated by --ensure-enclave and relays a push."
+  verifiable_closure: "cargo test -p tillandsias-headless mirror_approle_rotation; live arm on a podman host."
+  unscoreable: "fixture-scored: cargo test mirror_approle_rotation; live arm on a podman host"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-04T23:30:00Z", host: calmecacpilli, summary: 'filed from req 47699fdb scenario 1 at macuahuitl''s request'}
+- packet_id: ensure-enclave-repairs-agent-unauthenticated-mirror
+  order: 2568-ut8k
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: linux
+  pickup_role: linux
+  capability_tags: [rust, podman, vault, git-mirror]
+  related: [2568-yu6q, 2568-k3yk]
+  title: "--ensure-enclave reports ok over a mirror whose Vault Agent is unauthenticated"
+  context: |
+    On calmecacpilli, with tillandsias-git-escriba publishing upstream-auth:agent-unauthenticated for
+    three days, `tillandsias --ensure-enclave` printed ok:enclave-ensured:proxy=running and touched nothing.
+  next_action: >-
+    In ensure-enclave (and the tray tick / lane launch path that shares it), read each running mirror's
+    newest refs/tillandsias/upstream-auth/* verdict; on agent-unauthenticated, wait out or clear the
+    git-mirror-agent lockout, then recreate the mirror with fresh AppRole material. Never touch the
+    GitHub credential.
+  exit_criteria:
+    - "RED FIRST: a test feeding an agent-unauthenticated verdict asserts ensure-enclave does NOT print ok:enclave-ensured unrepaired — fails today."
+    - "With the verdict present, the plan is recreate-mirror, preceded by a lockout wait/clear step; absent, no mirror action (control)."
+    - "No code path in the repair reads or writes secret/github/token or invokes GitHub Login (source pin)."
+  verifiable_closure: "cargo test -p tillandsias-headless ensure_enclave_repairs_unauthenticated_mirror"
+  unscoreable: "fixture-scored: cargo test ensure_enclave_repairs_unauthenticated_mirror"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-04T23:30:00Z", host: calmecacpilli, summary: 'filed from req 47699fdb scenario 2 at macuahuitl''s request'}
+- packet_id: mirror-agent-relogin-capped-below-vault-lockout
+  order: 2568-k3yk
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: linux
+  pickup_role: linux
+  capability_tags: [vault, git-mirror, images]
+  related: [2568-yu6q, 2568-ut8k]
+  title: "the mirror's Vault Agent retries a dead SecretID until Vault locks the AppRole out"
+  context: |
+    tillandsias-vault logged "login attempts exceeded, user is locked out: request_path=auth/approle/login"
+    every ~4 min for hours; the lockout also blocks a correctly-provisioned replacement until it lapses.
+  next_action: >-
+    In images/git, bound Agent auto-auth retries (exit_on_err / a supervising counter) to fewer attempts
+    per lockout window than Vault's threshold (5 / 15m), then stop and publish agent-unauthenticated.
+  exit_criteria:
+    - "RED FIRST: a fixture driving the Agent against a Vault returning 'invalid role or secret ID' counts > 5 logins in 15m today."
+    - "After the fix the count stays below the threshold and the agent-unauthenticated ref is published."
+    - "A valid SecretID still logs in on the first attempt (control)."
+  verifiable_closure: "scripts/lua fixture under images/git or litmus:forge-upstream-auth-gate extension, run on a podman host."
+  unscoreable: "unpinnable-until-the-guard-exists: future litmus-mirror-agent-relogin-cap.yaml, written with the fix"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-04T23:30:00Z", host: calmecacpilli, summary: 'filed from req 47699fdb scenario 3 at macuahuitl''s request'}
