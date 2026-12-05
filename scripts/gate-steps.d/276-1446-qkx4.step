@@ -17,4 +17,4 @@ STEP_LANES="checkout"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="images/default/config-overlay/mcp/** images/default/config-overlay/mcp/agent-profile.sh scripts/check-skills-single-source.sh scripts/lua/test-project-discipline-skill.lua skills/project-discipline/** skills/project-discipline/SKILL.md"
+STEP_READS="images/default/config-overlay/mcp/** images/default/config-overlay/mcp/agent-profile.sh scripts/lua/check-skills-single-source.lua scripts/lua/test-project-discipline-skill.lua skills/project-discipline/** skills/project-discipline/SKILL.md"

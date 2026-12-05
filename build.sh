@@ -7051,7 +7051,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # depend on which harness launched it, and prose could not notice it had
     # stopped being true.
     _step "Checking skills have exactly one source of truth (631-wpkd)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-skills-single-source.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-skills-single-source.lua" 2>&1; then
         # Order 1256-f7td. The remedy follows the VIOLATION printed above, and it
         # never offers HARNESS-SCOPED.txt for a link-shape problem: a skill that
         # is reachable is not harness-scoped, and "declare it" is the one-commit

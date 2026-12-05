@@ -182,7 +182,7 @@ _result "arm4-names-the-offending-entry" "yes" "$named"
 # reported all 17 as "a real directory where a symlink belongs". The gate stayed
 # green because ./build.sh --check does not EXECUTE litmus (measured: 63 litmus
 # mentions, 0 executions in a --check log), so only the litmus lane went red --
-# which is why this check and check-skills-single-source.sh must widen together.
+# which is why this check and check-skills-single-source.lua must widen together.
 R5="$WORK/dirlink"
 build_repo "$R5"
 git -C "$R5" rm -q --cached .claude/skills/hello-world >/dev/null 2>&1
