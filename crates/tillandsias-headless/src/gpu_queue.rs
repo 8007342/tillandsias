@@ -749,6 +749,18 @@ pub fn arbiter() -> Arc<Arbiter> {
 pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
+            "name": "gpu.load_advice",
+            "description": "Ask BEFORE sending a request that names a Lemonade model which may not be loaded. Lemonade never refuses: a request for an unloaded model silently pushes another model out of its pool, and swapping models on a shared GPU can freeze the host. Answers {admit: true, evicts} (evicts names the model that will be pushed out, or null) or {admit: false, busy: true, reason, retry_after_seconds}. On busy, wait retry_after_seconds, then ask again; each repeated busy doubles your wait (2 s up to 120 s). Never fall back to a cloud model because of busy. A model already loaded, or a free slot, is always admitted. Read-only: it loads nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The Lemonade model name, e.g. Qwen3-4B-Instruct-2507-GGUF" },
+                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" }
+                },
+                "required": ["model"]
+            }
+        }),
+        serde_json::json!({
             "name": "gpu.status",
             "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -763,6 +775,42 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
             }
         }),
     ]
+}
+
+/// 2568-ghcn: `gpu.load_advice` for `lane` (the caller's project lane). Reads
+/// Lemonade's residents now (no poll) and asks [`crate::load_admission`].
+pub fn load_advice(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let model = args
+        .get("model")
+        .and_then(|m| m.as_str())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .ok_or("bad_request: gpu.load_advice needs model (the Lemonade model name you are about to use)")?;
+    let kind = args.get("type").and_then(|t| t.as_str()).unwrap_or("llm");
+    let health = lemonade()
+        .health()
+        .ok_or("inference_unreachable: Lemonade did not answer /api/v1/health")?;
+    let resident = parse_lemonade_health(&health)
+        .ok_or("inference_unreachable: Lemonade's /api/v1/health was not a health answer")?;
+    let pool = resident
+        .iter()
+        .find(|r| r.kind == kind)
+        .map(|r| r.slot_pool.clone())
+        .unwrap_or_else(|| format!("standard/{kind}"));
+    let max = crate::load_admission::pool_max(&health, kind).unwrap_or(1);
+    let slots: Vec<crate::load_admission::Slot> = resident
+        .iter()
+        .map(|r| crate::load_admission::Slot {
+            name: r.name.clone(),
+            pool: r.slot_pool.clone(),
+            busy: r.busy,
+        })
+        .collect();
+    let advice = crate::load_admission::host()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .advise(lane, model, &pool, max, &slots, Instant::now());
+    Ok(advice.to_json())
 }
 
 /// Dispatch one GPU tool; `None` when `name` is not one.
@@ -1297,6 +1345,41 @@ mod tests {
             None,
             "could not ask is not 'nothing resident'"
         );
+    }
+
+    #[test]
+    fn load_advice_admits_one_swap_then_answers_busy_with_retry_after() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lem = Arc::new(StubLemonade(Mutex::new(vec![
+            "Qwen3-Embedding-0.6B-GGUF".into(),
+        ])));
+        install_lemonade(Some(lem));
+        let ask = |lane: &str, m: &str| {
+            load_advice(lane, &serde_json::json!({"model": m, "type": "embedding"})).unwrap()
+        };
+        // Resident: admitted, nothing evicted. Unique lane names keep the shared host state clean.
+        assert_eq!(ask("la-test-a", "Qwen3-Embedding-0.6B-GGUF")["admit"], true);
+        let first = ask("la-test-a", "nomic-embed-text-v1-GGUF");
+        let second = ask("la-test-b", "nomic-embed-text-v2-moe-GGUF");
+        // The host state may already hold a swap from another test; at least one of
+        // these two must be busy, and a busy answer carries reason and retry_after.
+        let busy = [&first, &second]
+            .into_iter()
+            .find(|a| a["busy"] == true)
+            .expect("a second swap within the floor is busy");
+        assert!(
+            busy["retry_after_seconds"].as_u64().is_some_and(|s| s >= 1),
+            "{busy}"
+        );
+        assert!(busy["reason"].as_str().is_some());
+        assert!(
+            load_advice("x", &serde_json::json!({}))
+                .unwrap_err()
+                .starts_with("bad_request:")
+        );
+        install_lemonade(None);
     }
 
     #[test]
