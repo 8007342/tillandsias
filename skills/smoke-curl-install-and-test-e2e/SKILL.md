@@ -275,7 +275,8 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
    # MOVE ASIDE, NEVER DELETE — prior evidence is worth keeping, and a step
    # that deletes it makes the previous run unreconstructable.
    if [ -d "$SMOKE_EVIDENCE_DIR" ] && [ -n "$(ls -A "$SMOKE_EVIDENCE_DIR" 2>/dev/null)" ]; then
-       SMOKE_ARCHIVE="$SMOKE_EVIDENCE_DIR/_archived-$(date -u +%Y%m%dt%H%M%Sz)"
+       # -$$: two runs inside one second must not share (and overwrite) an archive (2598-5zid).
+       SMOKE_ARCHIVE="$SMOKE_EVIDENCE_DIR/_archived-$(date -u +%Y%m%dt%H%M%Sz)-$$"
        mkdir -p "$SMOKE_ARCHIVE"
        # Move every entry except the archive dirs themselves.
        for _e in "$SMOKE_EVIDENCE_DIR"/*; do

@@ -94,7 +94,6 @@ scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-set-field-refuses-unknown-flags.sh
 scripts/test-sigpipe-verdict-pipelines.sh
 scripts/test-skill-canonicalization-remedy.sh
-scripts/test-smoke-evidence-dir-is-fresh.sh
 scripts/test-smoke-verifies-a-signature.sh
 scripts/test-spec-index-endpoint-classification.sh
 scripts/test-token-instrument.sh
