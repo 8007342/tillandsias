@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05: one .sh-to-Lua migration per pass (coordinator lane).
+packets:
+  - packet_id: test-smoke-forge-lane-cold-host-outcome-moves-onto-the-lua-fixture-kit
+    order: 2596-5ntx
+    status: in_progress
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [lua, shell-to-lua, fixture-hygiene]
+    title: "Port scripts/test-smoke-forge-lane-cold-host-outcome.sh to scripts/lua/test-smoke-forge-lane-cold-host-outcome.lua and repoint litmus:unreferenced-lane-fixtures-run"
+    context: |
+      Hermetic 7-step fixture (order 1190-swen): the smoke runbook carries the 4a-cold
+      assertion, and a cold-host forge lane log is judged by its guard-stop line
+      (blocked:upstream-no-credential|auth-unpublished), never by the lane exit code.
+      Only caller: litmus-unreferenced-lane-fixtures-run. No spawn, no podman, no toolchain.
+      Not ported on any origin/work/* ref (checked 2026-12-05), not claimed by yoga
+      (2590-2595 are theirs).
+    exit_criteria:
+      - "scripts/lua/test-smoke-forge-lane-cold-host-outcome.lua prints ok:smoke-forge-lane-cold-host-outcome:7 step(s) on trunk, and is red with GUARD_RE broken and with the exit code made to matter."
+      - "The litmus step runs the Lua port; the .sh and its floor entries are deleted."
+    verifiable_closure: "scripts/run-litmus-test.sh <spec> --test litmus:unreferenced-lane-fixtures-run"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+      - type: filed
+        ts: "2026-12-05T13:47:59Z"
+        host: lenovinha
+        summary: "filed and claimed by lenovinha for the hourly sh-to-Lua pass"
