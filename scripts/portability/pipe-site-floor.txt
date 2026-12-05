@@ -517,7 +517,6 @@ scripts scripts/test-pretooluse-command-policy.sh 3
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-release-asset-integrity.sh 4
 scripts scripts/test-reopen-is-history-not-loss.sh 4
-scripts scripts/test-reset-state-contract.sh 3
 scripts scripts/test-running-image-freshness.sh 6
 scripts scripts/test-salvage-net.sh 13
 scripts scripts/test-scorable-closure-quoting.sh 5

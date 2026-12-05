@@ -4138,7 +4138,7 @@ const VAULT_IMAGE_REMEDY: &str = "The lines above name the step that failed. On 
 /// survive every destructive reset (tillandsias-vault, host-state-lifecycle).
 /// Its caller is `--uninstall`, which lands with 1437-evzi; until then it has
 /// none, which is why dead code is allowed here rather than the function being
-/// deleted and rewritten. `scripts/test-reset-state-contract.sh` ARM 8 fails if
+/// deleted and rewritten. `scripts/lua/test-reset-state-contract.lua` ARM 8 fails if
 /// a reset body calls it.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
