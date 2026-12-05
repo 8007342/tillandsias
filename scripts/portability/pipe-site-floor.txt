@@ -514,7 +514,6 @@ scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-no-competing-gate.sh 2
 scripts scripts/test-opencode-vault-auth-content.sh 3
-scripts scripts/test-order-citations-resolve.sh 7
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
 scripts scripts/test-plan-binary-copy-refresh.sh 1
 scripts scripts/test-plan-binary-runnability-precondition.sh 10
