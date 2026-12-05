@@ -749,6 +749,18 @@ pub fn arbiter() -> Arc<Arbiter> {
 pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
+            "name": "gpu.forecast",
+            "description": "An educated guess, before you start, of how this host will respond to loading a Lemonade model: fits (true/false against free GPU memory, null when unknown), would_evict (the model it would push out, or null), would_wait_seconds (0, or how long gpu.load_advice would hold it), expected {load_s, tok_s, docs_s} and confidence: measured (a row measured on this GPU and backend), interpolated (this GPU, backend unknown: a load_s_range) or unknown (never measured here; no numbers are invented). basis names the GPU, backend and source. Read-only and a dry run: it changes nothing and does not count as a load. Call it before a heavy model job; then call gpu.load_advice right before the load.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The Lemonade model name, e.g. gpt-oss-20b-mxfp4-GGUF" },
+                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" }
+                },
+                "required": ["model"]
+            }
+        }),
+        serde_json::json!({
             "name": "gpu.load_advice",
             "description": "Ask BEFORE sending a request that names a Lemonade model which may not be loaded. Lemonade never refuses: a request for an unloaded model silently pushes another model out of its pool, and swapping models on a shared GPU can freeze the host. Answers {admit: true, evicts} (evicts names the model that will be pushed out, or null) or {admit: false, busy: true, reason, retry_after_seconds}. On busy, wait retry_after_seconds, then ask again; each repeated busy doubles your wait (2 s up to 120 s). Never fall back to a cloud model because of busy. A model already loaded, or a free slot, is always admitted. Read-only: it loads nothing.",
             "inputSchema": {
@@ -780,12 +792,24 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
 /// 2568-ghcn: `gpu.load_advice` for `lane` (the caller's project lane). Reads
 /// Lemonade's residents now (no poll) and asks [`crate::load_admission`].
 pub fn load_advice(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    lemonade_decision(lane, args, true).map(|(advice, _, _)| advice.to_json())
+}
+
+/// The admission decision for `args` on `lane`, from Lemonade's residents now.
+/// `record` false is a dry run: the host state is not changed (gpu.forecast).
+/// Also returns the backend Lemonade is using (if any model is loaded) and the
+/// model name.
+fn lemonade_decision(
+    lane: &str,
+    args: &serde_json::Value,
+    record: bool,
+) -> Result<(crate::load_admission::Advice, Option<String>, String), String> {
     let model = args
         .get("model")
         .and_then(|m| m.as_str())
         .map(str::trim)
         .filter(|m| !m.is_empty())
-        .ok_or("bad_request: gpu.load_advice needs model (the Lemonade model name you are about to use)")?;
+        .ok_or("bad_request: needs model (the Lemonade model name you are about to use)")?;
     let kind = args.get("type").and_then(|t| t.as_str()).unwrap_or("llm");
     let health = lemonade()
         .health()
@@ -806,11 +830,44 @@ pub fn load_advice(lane: &str, args: &serde_json::Value) -> Result<serde_json::V
             busy: r.busy,
         })
         .collect();
-    let advice = crate::load_admission::host()
+    let backend = serde_json::from_str::<serde_json::Value>(&health)
+        .ok()
+        .and_then(|v| {
+            v.get("all_models_loaded")?
+                .as_array()?
+                .iter()
+                .find_map(|m| {
+                    m.pointer("/recipe_options/llamacpp_backend")?
+                        .as_str()
+                        .map(str::to_string)
+                })
+        });
+    let mut host = crate::load_admission::host()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .advise(lane, model, &pool, max, &slots, Instant::now());
-    Ok(advice.to_json())
+        .unwrap_or_else(|e| e.into_inner());
+    let advice = if record {
+        host.advise(lane, model, &pool, max, &slots, Instant::now())
+    } else {
+        host.clone()
+            .advise(lane, model, &pool, max, &slots, Instant::now())
+    };
+    Ok((advice, backend, model.to_string()))
+}
+
+/// 2568-tyqn: gpu.forecast. A dry run of gpu.load_advice plus the measured table.
+pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let (advice, backend, model) = lemonade_decision(lane, args, false)?;
+    let ids = crate::forecast::gpu_ids_at(std::path::Path::new("/sys"));
+    Ok(crate::forecast::forecast(
+        &crate::forecast::table(),
+        &crate::forecast::Inputs {
+            model: &model,
+            backend: backend.as_deref(),
+            gpu_ids: &ids,
+            free_bytes: arbiter().meter.free_bytes(),
+            advice: &advice,
+        },
+    ))
 }
 
 /// Dispatch one GPU tool; `None` when `name` is not one.
