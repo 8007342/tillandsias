@@ -89,6 +89,23 @@ impl EmbedAdmin for FakeLemonade {
         let r = self.resident.lock().unwrap().clone();
         Box::pin(async move { Ok(r) })
     }
+    fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        *self.calls.lock().unwrap() += 1;
+        let loaded: Vec<serde_json::Value> = self
+            .resident
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| serde_json::json!({ "model_name": m, "type": "llm" }))
+            .collect();
+        let b = serde_json::json!({
+            "all_models_loaded": loaded,
+            "max_models": { "llm": 99, "embedding": 99 }
+        })
+        .to_string()
+        .into_bytes();
+        Box::pin(async move { Ok(b) })
+    }
 }
 
 fn fast_backoff() -> Backoff {
@@ -275,4 +292,173 @@ async fn retries_exhausted_stops_the_run_without_hammering() {
         "one try plus two retries, then stop"
     );
     assert!(matches!(got, RolePreload::LoadFailed { ref model, .. } if model == "a"));
+}
+
+// ── memo's measurement: lemond never refuses, it evicts LRU per pool ───────
+
+/// A fake lemond: every load answers 200; a load into a full pool silently
+/// evicts that pool's least-recently-loaded model (max_loaded_models is per
+/// type). Records every load body and every eviction.
+struct FakeLemond {
+    /// (id, pool) for every downloaded model.
+    catalog: Vec<(String, String)>,
+    max: Vec<(String, usize)>,
+    /// Resident (id, pool), oldest first.
+    resident: Mutex<Vec<(String, String)>>,
+    loads: Mutex<Vec<String>>,
+    evicted: Mutex<Vec<String>>,
+}
+
+impl FakeLemond {
+    fn new(catalog: &[(&str, &str)], max: &[(&str, usize)], resident: &[&str]) -> Self {
+        let catalog: Vec<(String, String)> = catalog
+            .iter()
+            .map(|(i, p)| (i.to_string(), p.to_string()))
+            .collect();
+        let pool = |id: &str| catalog.iter().find(|(i, _)| i == id).unwrap().1.clone();
+        let resident = resident.iter().map(|r| (r.to_string(), pool(r))).collect();
+        Self {
+            max: max.iter().map(|(p, n)| (p.to_string(), *n)).collect(),
+            resident: Mutex::new(resident),
+            catalog,
+            loads: Mutex::new(Vec::new()),
+            evicted: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl EmbedAdmin for FakeLemond {
+    fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        let data: Vec<serde_json::Value> = self
+            .catalog
+            .iter()
+            .map(|(id, pool)| {
+                let labels: Vec<&str> = match pool.as_str() {
+                    "embedding" => vec!["embeddings"],
+                    "llm" => vec![],
+                    other => vec![other],
+                };
+                serde_json::json!({ "id": id, "downloaded": true, "labels": labels })
+            })
+            .collect();
+        let b = serde_json::json!({ "data": data }).to_string().into_bytes();
+        Box::pin(async move { Ok(b) })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>> {
+        self.loads.lock().unwrap().push(body.clone());
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let id = v["model_name"].as_str().unwrap().to_string();
+        let pool = self
+            .catalog
+            .iter()
+            .find(|(i, _)| *i == id)
+            .unwrap()
+            .1
+            .clone();
+        let cap = self
+            .max
+            .iter()
+            .find(|(p, _)| *p == pool)
+            .map_or(1, |(_, n)| *n);
+        let mut res = self.resident.lock().unwrap();
+        if res.iter().filter(|(_, p)| *p == pool).count() >= cap {
+            let at = res.iter().position(|(_, p)| *p == pool).unwrap();
+            let (gone, _) = res.remove(at);
+            self.evicted.lock().unwrap().push(gone);
+        }
+        res.push((id, pool));
+        Box::pin(async { Ok(()) })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
+        let r = self
+            .resident
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(i, _)| i.clone())
+            .collect();
+        Box::pin(async move { Ok(r) })
+    }
+    fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        let loaded: Vec<serde_json::Value> = self
+            .resident
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(i, p)| serde_json::json!({ "model_name": i, "type": p }))
+            .collect();
+        let max: serde_json::Map<String, serde_json::Value> = self
+            .max
+            .iter()
+            .map(|(p, n)| (p.clone(), serde_json::json!(n)))
+            .collect();
+        let b = serde_json::json!({ "all_models_loaded": loaded, "max_models": max })
+            .to_string()
+            .into_bytes();
+        Box::pin(async move { Ok(b) })
+    }
+}
+
+#[tokio::test]
+async fn a_full_pool_stops_the_run_before_any_evicting_load_is_sent() {
+    // llm pool holds 2 and the user already has one llm resident: one free
+    // llm slot. The embedding pool holds 1 and is empty.
+    let f = FakeLemond::new(
+        &[
+            ("emb", "embedding"),
+            ("a", "llm"),
+            ("b", "llm"),
+            ("c", "llm"),
+            ("user-x", "llm"),
+        ],
+        &[("llm", 2), ("embedding", 1)],
+        &["user-x"],
+    );
+    let (_s, sleep) = recorder();
+    let got = preload_roles(
+        true,
+        &f,
+        &set(&["emb", "a", "b", "c"], 9),
+        &fast_backoff(),
+        &sleep,
+    )
+    .await;
+    assert!(
+        f.evicted.lock().unwrap().is_empty(),
+        "an evicting load was sent"
+    );
+    let sent: Vec<String> = f
+        .loads
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            serde_json::from_str::<serde_json::Value>(b).unwrap()["model_name"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(sent, vec!["emb", "a"]);
+    assert_eq!(
+        got,
+        RolePreload::PoolFull {
+            model: "b".into(),
+            pool: "llm".into(),
+            resident: 2,
+            max: 2
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_pool_with_no_known_limit_is_not_loaded_into() {
+    let f = FakeLemond::new(&[("img", "image")], &[("llm", 2)], &[]);
+    let (_s, sleep) = recorder();
+    let got = preload_roles(true, &f, &set(&["img"], 9), &fast_backoff(), &sleep).await;
+    assert!(f.loads.lock().unwrap().is_empty());
+    assert!(
+        matches!(got, RolePreload::PoolFull { ref pool, max: 0, .. } if pool == "image"),
+        "{got:?}"
+    );
 }

@@ -130,6 +130,15 @@ pub enum RolePreload {
     Unavailable(String),
     /// Retries exhausted on `model`; the run stopped.
     LoadFailed { model: String, error: String },
+    /// `model`'s pool (`llm`, `embedding`, ...) has no free slot, or no known
+    /// limit (`max` 0): lemond would evict its LRU model with a 200, so the
+    /// load was not sent and the run stopped.
+    PoolFull {
+        model: String,
+        pool: String,
+        resident: usize,
+        max: usize,
+    },
     /// Loading `by` made Lemonade drop `lost`; the run stopped.
     Evicted { by: String, lost: Vec<String> },
 }

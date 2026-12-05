@@ -257,6 +257,11 @@ pub trait EmbedAdmin: Send + Sync {
     fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
         Box::pin(async { Err(io::Error::other("loaded_models unsupported")) })
     }
+    /// The raw `GET /api/v1/health` body (`all_models_loaded[].type`,
+    /// `max_models` per pool). Order 2585-lmpl.
+    fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        Box::pin(async { Err(io::Error::other("health unsupported")) })
+    }
 }
 
 /// `all_models_loaded[].model_name` from a Lemonade `/health` body.
@@ -292,6 +297,9 @@ impl EmbedAdmin for HttpAdmin {
             let body = self.call("GET", "/api/v1/health", None).await?;
             parse_loaded_models(&body).map_err(io::Error::other)
         })
+    }
+    fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
+        Box::pin(async move { self.call("GET", "/api/v1/health", None).await })
     }
 }
 
