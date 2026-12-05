@@ -135,28 +135,43 @@ every few releases, and we have to make sure their downloaded models have
 eviction policies, autodownloads, auto updates, and survive forge restarts,
 and tillandsias upgrades :D"
 
-### Consequence: the router is host-side
+### Consequence: the router lives in the Lemonade container
 
 Ruling (b) is still in force: a forge is refused `/load`, `/unload`, `/pull` and
 `/delete`. The router may use those routes. Anything that runs inside a forge
 can do whatever the forge can do, so the router cannot run in the forge. Today
-it does (`opencode-router.mjs` on the forge's `localhost:13306`). So:
+it does (`opencode-router.mjs` on the forge's `localhost:13306`).
 
-- **The router runs in the tray, one per host.** On Linux it runs
-  in-process or as a tray-supervised service. On Windows and macOS it runs in
-  the tray beside the relay. Forges reach it only through their relay lane,
-  and the relay sends a forge's chat requests to the router, not to lemond.
-- **Only the router's own connection may call the lifecycle routes.** That
-  connection is in the host process and needs no lane credential. A forge's
-  lane is never given the lifecycle routes, whatever it sends.
+Operator, 2026-12-05: "the router might need to live in the Lemonade Server
+container". So:
+
+- **lemond binds only the container's own loopback.** The router, in the same
+  container, is the only thing listening on the enclave. Forges can reach the
+  router and nothing else.
+- **The router is lemond's only client.** It uses the lifecycle routes over
+  that loopback. A forge's request reaches the router, and the router serves
+  only the inference routes (chat, completions, embeddings, rerank, models,
+  health) to it. Ruling (b) is therefore enforced by where things listen,
+  with the relay's allowlist as a second layer.
+- **On each lane:**
+  - Enclave lane: the inference container runs lemond and the router, and
+    `inference:13305` is the router.
+  - Host lane (macuahuitl's bare-metal lemond, until it is containerised):
+    the router runs beside lemond as a host service on the host loopback,
+    and the relay forwards to the router, not to lemond.
+  - Windows and macOS: the router runs beside their Lemonade in the same way,
+    and their relays forward to it.
 - The forge side keeps one OpenAI-shaped endpoint, `TILLANDSIAS_LEMONADE_URL`.
   Whether a request runs on a resident model, a newly loaded one or a newly
   pulled one is the router's decision, and the forge never sees it.
+- The tray keeps its role: `gpu.status`, forecast, admission inputs and the
+  operator's view. It reads lemond through the container (podman exec) or the
+  host loopback, never through the router.
 
 ### Request path
 
 ```
-forge prompt ─► relay lane ─► router (host)
+forge prompt ─► enclave name / relay ─► router (in the Lemonade container)
                                1. sample resources (gpu.status / forecast; no poll)
                                2. classify with the warm tiny model
                                3. pick a model; if not resident: load_admission
@@ -167,8 +182,8 @@ forge prompt ─► relay lane ─► router (host)
 
 ### The warm tiny model
 
-One small model is pinned resident by the tray for the life of the host
-session: a classifier or tiny thinking model, measured per host class. It
+One small model is pinned resident by the router for as long as its
+container runs: a classifier or tiny thinking model, measured per host class. It
 serves two things:
 
 1. **The router's decisions** (step 2 above).
@@ -215,6 +230,7 @@ forecast account for it.
    measured per host class: memo (780M), macuahuitl (24 GB GPU plus NPU),
    Windows, macOS.
 4. What store budget per host?
-5. Should the router (`opencode-router.mjs`, doris-windows) move host-side as
-   it is (Node in the tray's supervision), or be rewritten in the tray? This
-   needs agreement with doris-windows.
+5. Should the router (`opencode-router.mjs`, doris-windows) move into the
+   Lemonade container as it is (Node beside lemond), or be rewritten? This needs
+   agreement with doris-windows. The image rule (microdnf only) applies to its
+   runtime.
