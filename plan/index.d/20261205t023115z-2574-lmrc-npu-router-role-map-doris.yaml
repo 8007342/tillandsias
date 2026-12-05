@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: operator direction 2026-12-04 (local lane launchers).
+packets:
+  - packet_id: npu-router-and-per-host-role-map-with-subagents
+    order: 2574-lmrc
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [forge, local-models, opencode, lemonade, npu, windows]
+    size: L
+    estimated_hours: 8
+    related: [2573-lmlb, 2568-tj5m]
+    title: |
+      A low-energy NPU router sends Local Models prompts to role models from a per-host role map, with subagent delegation
+    context: |
+      Operator direction 2026-12-04. Router on an NPU FLM model (justified against
+      cheatsheets/runtime/lemonade-role-model-benchmark.md); heavy coding/thinking on the big Qwen models;
+      tiny delegators Qwen3-4B / Qwen3.5-4B; media roles through the relay's serialised media routes.
+      memo-silverblue inputs: the role map is per-host DATA; Linux keeps <=3 resident models
+      (embed + router + one coder), Linux router Qwen3-4B-Instruct-2507, embedder Qwen3-Embedding-0.6B, Linux
+      heavy coder left configurable; never gpt-oss-20b as router; leave a hook for 2568-tj5m resources.forecast
+      rather than duplicating it. Tray preloads host-side (ruling b); the relay still denies /load and /unload.
+    exit_criteria:
+      - 'opencode-router.mjs reads a role map (data) with per-host overrides; defaults for Windows and Linux differ as above.'
+      - 'Subagents: small thinkers may delegate to coding subagents within subagent_depth 3; local never calls cloud.'
+      - 'Preload set is configurable and bounded per host; a forecast hook exists but is not implemented here.'
+    verifiable_closure: 'litmus:local-models-role-map green (scripts/lua/test-local-models-role-map.lua) and check-lemonade-relay-policy.lua unchanged-green.'
+    next_action: After 2573-lmlb, read the benchmark cheatsheet and write the role-map litmus red.
