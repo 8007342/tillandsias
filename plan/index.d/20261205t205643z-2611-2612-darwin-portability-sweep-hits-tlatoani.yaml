@@ -23,7 +23,7 @@ packets:
   next_action: "Fall back to `stat -f %Lp` when `stat -c` fails, as test-command-policy-consent.lua does."
   exit_criteria:
     - "test-provider-device-auth.lua is green on darwin (arm 2.2 reads 600) and unchanged on Linux."
-  verifiable_closure: "scripts/lua/test-provider-device-auth.lua on tlatoanis-macbook-air: ok:provider-device-auth with arm 2.2 ok."
+  verifiable_closure: "litmus:provider-device-auth-shape green on tlatoanis-macbook-air (scripts/lua/test-provider-device-auth.lua, arm 2.2 reads 600)."
   notes: |
     size: S
     implementer_tier: haiku
@@ -50,7 +50,7 @@ packets:
   next_action: "Feed base64 the file on stdin (portable to GNU and BSD), keep joining the lines in Lua."
   exit_criteria:
     - "test-codex-oauth-restore.lua runs its arms on darwin and is unchanged on Linux."
-  verifiable_closure: "scripts/lua/test-codex-oauth-restore.lua on tlatoanis-macbook-air reaches its arms and answers ok."
+  verifiable_closure: "litmus:codex-device-auth-shape green on tlatoanis-macbook-air (scripts/lua/test-codex-oauth-restore.lua reaches its arms)."
   notes: |
     size: S
     implementer_tier: haiku
