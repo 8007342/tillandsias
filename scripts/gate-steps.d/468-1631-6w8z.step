@@ -15,7 +15,7 @@ STEP_OK="Door cargo-lints fixture passed"
 # 2607-npk6 added arm 11 (the extracted door defines every _pf_* helper it
 # calls), a pure-Lua text check with no OS dependence. The darwin record below
 # was taken at 10 arms; a fresh darwin run replaces it when one is made.
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-10-12 darwin ok:rust-lints-fixture:10 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:rust-lints-fixture:11 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"
