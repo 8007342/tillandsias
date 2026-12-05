@@ -62,7 +62,6 @@ scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
 scripts/test-guest-staging-refuses-a-wireless-binary.sh
-scripts/test-hook-mover-enumeration-is-batched.sh
 scripts/test-host-slug-resolution.sh
 scripts/test-host-tools.sh
 scripts/test-if-not-pipeline-guard.sh
