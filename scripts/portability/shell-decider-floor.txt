@@ -80,7 +80,6 @@ scripts/test-preflight-fixtures-default-target.sh
 scripts/test-pretooluse-command-policy.sh
 scripts/test-refusal-affordance-added.sh
 scripts/test-relay-preflight.sh
-scripts/test-running-image-freshness.sh
 scripts/test-salvage-net.sh
 scripts/test-script-exec-bits.sh
 scripts/test-selector-drops-cross-branch-claims.sh
