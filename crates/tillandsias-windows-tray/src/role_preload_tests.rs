@@ -302,7 +302,9 @@ async fn retries_exhausted_stops_the_run_without_hammering() {
 struct FakeLemond {
     /// (id, pool) for every downloaded model.
     catalog: Vec<(String, String)>,
-    max: Vec<(String, usize)>,
+    max: Vec<(String, i64)>,
+    /// Omit `type` from `all_models_loaded` entries (field names unseen live).
+    omit_type: bool,
     /// Resident (id, pool), oldest first.
     resident: Mutex<Vec<(String, String)>>,
     loads: Mutex<Vec<String>>,
@@ -310,7 +312,7 @@ struct FakeLemond {
 }
 
 impl FakeLemond {
-    fn new(catalog: &[(&str, &str)], max: &[(&str, usize)], resident: &[&str]) -> Self {
+    fn new(catalog: &[(&str, &str)], max: &[(&str, i64)], resident: &[&str]) -> Self {
         let catalog: Vec<(String, String)> = catalog
             .iter()
             .map(|(i, p)| (i.to_string(), p.to_string()))
@@ -320,6 +322,7 @@ impl FakeLemond {
         Self {
             max: max.iter().map(|(p, n)| (p.to_string(), *n)).collect(),
             resident: Mutex::new(resident),
+            omit_type: false,
             catalog,
             loads: Mutex::new(Vec::new()),
             evicted: Mutex::new(Vec::new()),
@@ -361,7 +364,8 @@ impl EmbedAdmin for FakeLemond {
             .find(|(p, _)| *p == pool)
             .map_or(1, |(_, n)| *n);
         let mut res = self.resident.lock().unwrap();
-        if res.iter().filter(|(_, p)| *p == pool).count() >= cap {
+        // -1 is lemond's "unlimited".
+        if cap >= 0 && res.iter().filter(|(_, p)| *p == pool).count() as i64 >= cap {
             let at = res.iter().position(|(_, p)| *p == pool).unwrap();
             let (gone, _) = res.remove(at);
             self.evicted.lock().unwrap().push(gone);
@@ -385,7 +389,13 @@ impl EmbedAdmin for FakeLemond {
             .lock()
             .unwrap()
             .iter()
-            .map(|(i, p)| serde_json::json!({ "model_name": i, "type": p }))
+            .map(|(i, p)| {
+                if self.omit_type {
+                    serde_json::json!({ "model_name": i })
+                } else {
+                    serde_json::json!({ "model_name": i, "type": p })
+                }
+            })
             .collect();
         let max: serde_json::Map<String, serde_json::Value> = self
             .max
@@ -460,5 +470,98 @@ async fn a_pool_with_no_known_limit_is_not_loaded_into() {
     assert!(
         matches!(got, RolePreload::PoolFull { ref pool, max: 0, .. } if pool == "image"),
         "{got:?}"
+    );
+}
+
+// ── The real shape (doris, Lemonade 2026.48.3): every pool -1 = unlimited ──
+
+const REAL_MAX: &[(&str, i64)] = &[
+    ("classification", -1),
+    ("embedding", -1),
+    ("image", -1),
+    ("llm", -1),
+    ("reranking", -1),
+    ("transcription", -1),
+    ("tts", -1),
+];
+
+#[tokio::test]
+async fn unlimited_pools_defer_to_the_role_maps_max_resident() {
+    let f = FakeLemond::new(
+        &[
+            ("emb", "embedding"),
+            ("a", "llm"),
+            ("b", "llm"),
+            ("c", "llm"),
+            ("user-x", "llm"),
+        ],
+        REAL_MAX,
+        &["user-x"],
+    );
+    let (_s, sleep) = recorder();
+    let got = preload_roles(
+        true,
+        &f,
+        &set(&["emb", "a", "b", "c"], 3),
+        &fast_backoff(),
+        &sleep,
+    )
+    .await;
+    assert!(f.evicted.lock().unwrap().is_empty());
+    match got {
+        RolePreload::Done { loaded, capped, .. } => {
+            assert_eq!(loaded, vec!["emb", "a"]);
+            assert_eq!(capped, vec!["b", "c"]);
+        }
+        other => panic!("-1 must not refuse: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn loaded_entries_without_a_type_are_pooled_by_their_labels() {
+    let mut f = FakeLemond::new(
+        &[("a", "llm"), ("b", "llm"), ("user-x", "llm")],
+        &[("llm", 2), ("embedding", -1)],
+        &["user-x"],
+    );
+    f.omit_type = true;
+    let (_s, sleep) = recorder();
+    let got = preload_roles(true, &f, &set(&["a", "b"], 9), &fast_backoff(), &sleep).await;
+    assert!(
+        f.evicted.lock().unwrap().is_empty(),
+        "an evicting load was sent"
+    );
+    assert!(
+        matches!(got, RolePreload::PoolFull { ref model, .. } if model == "b"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn labels_map_to_lemonds_exact_pool_keys() {
+    assert_eq!(pool_of(&["embeddings"]), "embedding");
+    assert_eq!(pool_of(&["classification"]), "classification");
+    assert_eq!(pool_of(&["reranking"]), "reranking");
+    assert_eq!(pool_of(&["image"]), "image");
+    assert_eq!(pool_of(&["tts"]), "tts");
+    assert_eq!(pool_of(&["transcription"]), "transcription");
+    assert_eq!(pool_of(&["audio"]), "llm", "lemond has no audio pool");
+    assert_eq!(pool_of(&["tool-calling"]), "llm");
+}
+
+#[test]
+fn a_models_own_type_field_wins_over_its_labels() {
+    let body = serde_json::json!({ "data": [
+        { "id": "m", "downloaded": true, "labels": ["embeddings"], "type": "classification" },
+        { "id": "n", "downloaded": true, "labels": ["embeddings"] }
+    ]})
+    .to_string();
+    let p = parse_pools(body.as_bytes()).unwrap();
+    assert_eq!(
+        p,
+        vec![
+            ("m".to_string(), "classification".to_string()),
+            ("n".to_string(), "embedding".to_string())
+        ]
     );
 }

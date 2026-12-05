@@ -103,7 +103,7 @@ fn pool_of(labels: &[&str]) -> &'static str {
 }
 
 /// The pool of every downloaded model in a `/models` body.
-fn parse_pools(body: &[u8]) -> Result<Vec<(String, &'static str)>, String> {
+fn parse_pools(body: &[u8]) -> Result<Vec<(String, String)>, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("bad /models json: {e}"))?;
     let data = v
@@ -119,7 +119,7 @@ fn parse_pools(body: &[u8]) -> Result<Vec<(String, &'static str)>, String> {
                 .and_then(|l| l.as_array())
                 .map(|l| l.iter().filter_map(|x| x.as_str()).collect())
                 .unwrap_or_default();
-            Some((id, pool_of(&labels)))
+            Some((id, pool_of(&labels).to_string()))
         })
         .collect())
 }
@@ -253,7 +253,7 @@ pub async fn preload_roles(
         let pool = pools
             .iter()
             .find(|(m, _)| m == id)
-            .map_or("llm", |(_, p)| *p);
+            .map_or("llm", |(_, p)| p.as_str());
         let usage = match admin.health_raw().await {
             Ok(b) => pool_usage(&b, pool),
             Err(e) => Err(e.to_string()),
