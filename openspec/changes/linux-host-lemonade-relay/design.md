@@ -159,8 +159,14 @@ container". So:
   - Host lane (macuahuitl's bare-metal lemond, until it is containerised):
     the router runs beside lemond as a host service on the host loopback,
     and the relay forwards to the router, not to lemond.
-  - Windows and macOS: the router runs beside their Lemonade in the same way,
-    and their relays forward to it.
+  - Windows and macOS: Lemonade runs on the host itself, so the guest runs
+    a router-only container where Linux runs the Lemonade container. Operator:
+    "on Non-Linux hosts [it] might just be a router that can interact with the
+    Lemonade Server running on the host". The router reaches the host's
+    Lemonade through its own relay lane. That lane is the only one the tray
+    grants the lifecycle routes; every forge lane is still refused them. The
+    tray tells the two kinds apart by the lane credential it minted, never by
+    anything the guest asserts.
 - The forge side keeps one OpenAI-shaped endpoint, `TILLANDSIAS_LEMONADE_URL`.
   Whether a request runs on a resident model, a newly loaded one or a newly
   pulled one is the router's decision, and the forge never sees it.
