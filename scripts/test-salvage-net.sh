@@ -308,7 +308,8 @@ if want unreachable-origin; then
     # THE CONTENT IS THE POINT, not the ref. Without this the arm passes on a
     # ref pointing at an empty tree.
     ref6="${out6#ok:salvaged-local:}"; ref6="${ref6%:*}"
-    if git -C "$D/work" ls-tree -r --name-only "$ref6" 2>/dev/null | grep -qx untracked.txt; then
+    tree6="$(git -C "$D/work" ls-tree -r --name-only "$ref6" 2>/dev/null)"
+    if grep -qx untracked.txt <<<"$tree6"; then
         ok "the untracked file is inside the local salvage commit"
     else
         bad "the local salvage ref does not contain the untracked file"
@@ -497,7 +498,7 @@ if want symlink && [ -n "${D:-}" ]; then
         ok:salvaged:refs/heads/salvage/*/*-symlink-slug:*) ok "salvage still lands with one path skipped" ;;
         *) bad "symlink verdict: $verdict" ;;
     esac
-    printf '%s\n' "$out" | grep -qx "skip:salvage:unstageable:dangling" \
+    grep -qx "skip:salvage:unstageable:dangling" <<<"$out" \
         && ok "the unstageable path is named on stdout" \
         || bad "no skip:salvage:unstageable:dangling line in: $out"
     sha="${verdict##*:}"
@@ -505,7 +506,8 @@ if want symlink && [ -n "${D:-}" ]; then
     [ "$got_tracked" = edited ] \
         && ok "the ordinary modified file IS on the salvage ref despite the skip" \
         || bad "modified file missing from salvage commit: got=$got_tracked"
-    if git -C "$D/work" ls-tree -r --name-only "$sha" 2>/dev/null | grep -qx dangling; then
+    tree_names="$(git -C "$D/work" ls-tree -r --name-only "$sha" 2>/dev/null)"
+    if grep -qx dangling <<<"$tree_names"; then
         bad "the skipped path was staged into the salvage tree anyway"
     else
         ok "the skipped path is absent from the salvage tree"
@@ -520,8 +522,8 @@ if want symlink && [ -n "${D:-}" ]; then
     dirt="$(git -C "$D/work" status --porcelain=v1 --untracked-files=all)"
     n_dirt="$(printf '%s\n' "$dirt" | grep -c .)"
     if [ "$n_dirt" = 2 ] \
-        && printf '%s\n' "$dirt" | grep -qx ' M tracked.txt' \
-        && printf '%s\n' "$dirt" | grep -qx '?? dangling'; then
+        && grep -qx ' M tracked.txt' <<<"$dirt" \
+        && grep -qx '?? dangling' <<<"$dirt"; then
         ok "the skip path left the worktree and real index untouched"
     else
         bad "worktree state changed under a skip: $dirt"
