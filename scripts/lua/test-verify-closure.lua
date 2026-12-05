@@ -1,9 +1,10 @@
 -- @trace order:1443-qwpj, spec:meta-orchestration
--- scripts/verify-closure.sh over a scratch ledger and a scratch repo holding the script the
+-- scripts/lua/verify-closure.lua over a scratch ledger and a scratch repo holding the script the
 -- closures name. The arms that matter are the ones that must NOT accept: a wrong count, a
 -- wrong rc, an empty placeholder, prose with no command (5), a delegate's "met" (6), a prose
 -- threshold beside a command that exits 0 (7, the 1437-gbwi misreport), a skip (8).
--- Port of test-verify-closure.sh. The verdict line is the one its callers match.
+-- Port of test-verify-closure.sh; since 2619-vcls it drives the Lua verifier, whose verdict
+-- lines are byte-identical to the .sh's. The verdict line is the one its callers match.
 local fixture = require "common.fixture"
 local T = fixture.new("verify-closure")
 local plan = fixture.plan_binary()
@@ -29,7 +30,7 @@ row("1-eeee", "bash scripts/x.sh exits 0 with the four arms above.")
 -- What x.sh prints and exits is a file, not an environment the verifier might not pass on.
 local function vc(line, rc, order, ...)
     fs.write(d.rel .. "/repo/scripts/x.conf", "X_LINE='" .. line .. "'\nX_RC=" .. rc .. "\n")
-    local argv = { fixture.posix_shell(), "scripts/verify-closure.sh", order }
+    local argv = { plan, "script", "run", "scripts/lua/verify-closure.lua", "--", order }
     for _, a in ipairs({ ... }) do argv[#argv + 1] = a end
     for _, a in ipairs({ "--index", d.abs .. "/repo/plan/index.yaml", "--root", d.abs .. "/repo" }) do argv[#argv + 1] = a end
     argv.env = { TILLANDSIAS_PLAN_BIN = plan }

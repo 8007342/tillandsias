@@ -2,7 +2,7 @@
 name: litmus:verify-closure-shape
 spec: ci-release
 description: >
-  ORDER 1443-qwpj. scripts/verify-closure.sh is the acceptance an orchestrator
+  ORDER 1443-qwpj. scripts/lua/verify-closure.lua is the acceptance an orchestrator
   runs instead of reading a delegate's "met": it runs the packet's own
   verifiable_closure command and compares the PRINTED output with the token
   the closure names. On 2026-09-27 a Haiku implementer reported 1437-gbwi met
@@ -20,7 +20,7 @@ severity: critical
 size: instant
 phase: pre-build
 preconditions:
-  - workspace contains scripts/verify-closure.sh
+  - workspace contains scripts/lua/verify-closure.lua
   - workspace contains scripts/lua/test-verify-closure.lua
 critical_path:
   - step: "every arm of the verifier holds, refusals included (8/8)"
