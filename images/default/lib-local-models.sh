@@ -1,37 +1,27 @@
 #!/usr/bin/env bash
-# lib-local-models.sh — model config for the local-model lanes (Pi, Oh My Pi).
+# lib-local-models.sh — Lemonade model config for the forge's OpenCode lanes.
 #
-# @trace order:2454-lhar, order:2455-lomp, order:2473-ocla, order:2480-pilr, spec:default-image
+# @trace order:2473-ocla, order:2480-pilr, order:2572-lmpa, spec:default-image
 #
-# Both lanes talk ONLY to the Lemonade Server the host runs. The endpoint is
+# The local lanes talk ONLY to the Lemonade Server the host runs. The endpoint is
 # TILLANDSIAS_LEMONADE_URL (default http://localhost:13305/api/v1): inside each forge
 # the per-forge relay forwarder (order 2456-lrly) listens there; not this
 # file. Nothing here names a cloud model API host.
 #
-# Pure functions over files, so scripts/lua/test-forge-pi-omp-harness.lua runs
-# THIS code against a stub /models answer (no network):
-#   lemonade_pi_config   <models.json answer> <agent dir>  → models.json + settings.json
-#   lemonade_omp_config  <agent dir>                       → models.yml + config.yml
+# Pure functions over files, so scripts/lua/test-forge-local-router-failsoft.lua
+# runs THIS code against a stub /models answer (no network):
 #   lemonade_fetch_models <out file> [timeout s]           → GET $base/models
 #   lemonade_opencode_config <config.json> [answer]        → + local-build/local-plan
 #   lemonade_classify <curl rc> <http code> <body file>    → the one note: line
-#   local_models_prepare <pi|omp> <agent dir>              → probe, write, fail soft
 #
-# Every lane defaults to `local-router` (order 2480-pilr): a generated entry on
-# the best local model (lua/local-models-pi.lua says how it is chosen). When
-# Lemonade is unreachable, local-router falls back to the forge's CPU ollama
-# (TILLANDSIAS_LOCAL_FALLBACK_URL, default http://inference:11434/v1), and the
-# lane says why in ONE note: line. It never exits non-zero for that.
-# No jq: the Pi generator is lua/local-models-pi.lua on tillandsias-plan.
+# The local agents use `local-router` (order 2480-pilr): a generated entry on
+# the best local model (lua/local-models.lua says how it is chosen). When
+# Lemonade is unreachable the lane says why in ONE note: line and never exits
+# non-zero for that. No jq: the generator is lua/local-models.lua on
+# tillandsias-plan.
 
 LEMONADE_DEFAULT_URL="http://localhost:13305/api/v1"
 LOCAL_FALLBACK_DEFAULT_URL="http://inference:11434/v1"
-
-# Every built-in cloud provider omp v19.2.1 documents (docs/models.md and
-# docs/environment-variables.md), plus its implicit local discoveries, which
-# would probe ports other than Lemonade's. The lane keeps exactly one
-# provider: lemonade.
-OMP_DISABLED_PROVIDERS="abliteration aiand aimlapi alibaba-coding-plan alibaba-token-plan amazon-bedrock anthropic antigravity apple-foundation-models azure-openai-responses baseten bifrost cerebras charm-hyper chutes cline-pass cloudflare-ai-gateway cloudflare-workers-ai commandcode coralbricks coreweave cursor deepinfra deepseek devin fireworks firepass github-copilot gitlab-duo gitlab-duo-agent gmi-cloud google google-antigravity google-gemini-cli google-vertex groq helmcode huggingface inception kilo kimi kimi-code kiro litellm llama.cpp lm-studio meta minimax minimax-code minimax-code-cn mistral modal modular moonshot nanogpt novita nvidia ollama ollama-cloud openai openai-codex opencode-go opencode-zen openrouter otari perplexity qianfan qwen-portal sakana sambanova scaleway siliconflow siliconflow-cn singularityapi-dev singularityapi-tech snowflake stepfun synthetic together umans venice vercel-ai-gateway vllm wafer-serverless xai xai-oauth xiaomi xiaomi-token-plan-ams xiaomi-token-plan-cn xiaomi-token-plan-sgp yolo-auto zai zenmux zhipu-coding-plan"
 
 # The Lemonade base URL, refused unless it is a plain http(s) URL: it is
 # written into YAML and JSON, and a quote or newline would let it add keys.
@@ -93,7 +83,7 @@ _local_models_catalog() {
 
 _local_models_lua() {
     local c
-    for c in "${BASH_SOURCE[0]%/*}/lua/local-models-pi.lua" /usr/local/lib/tillandsias/lua/local-models-pi.lua; do
+    for c in "${BASH_SOURCE[0]%/*}/lua/local-models.lua" /usr/local/lib/tillandsias/lua/local-models.lua; do
         if [ -r "$c" ]; then printf '%s\n' "$c"; return 0; fi
     done
     return 1
@@ -149,7 +139,7 @@ lemonade_opencode_config() {
     local cfg="$1" answer="${2:-}" fetched="" base lua="" c plan first
     [ -f "$cfg" ] || { echo "note:opencode-local:no-config:$cfg"; return 0; }
     base="$(lemonade_base_url 2>/dev/null)" || { echo "note:opencode-local:lemonade-url-refused"; return 0; }
-    for c in "${BASH_SOURCE[0]%/*}/lua/local-models-pi.lua" /usr/local/lib/tillandsias/lua/local-models-pi.lua; do
+    for c in "${BASH_SOURCE[0]%/*}/lua/local-models.lua" /usr/local/lib/tillandsias/lua/local-models.lua; do
         if [ -r "$c" ]; then lua="$c"; break; fi
     done
     plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
@@ -172,7 +162,7 @@ lemonade_opencode_config() {
     IFS= read -r first < "$cfg.tmp" || first=""
     case "$first" in
         "{"*) mv -f "$cfg.tmp" "$cfg"; echo "note:opencode-local:agents-added (local-build, local-plan)" ;;
-        refused:pi-config:no-local-chat-model*) rm -f "$cfg.tmp"; echo "note:opencode-local:no-local-chat-model (Lemonade lists no downloaded chat or tool-calling model)" ;;
+        refused:local-models:no-local-chat-model*) rm -f "$cfg.tmp"; echo "note:opencode-local:no-local-chat-model (Lemonade lists no downloaded chat or tool-calling model)" ;;
         *) rm -f "$cfg.tmp"; echo "note:opencode-local:not-added (${first:-helper gave no output})" ;;
     esac
     return 0
@@ -239,169 +229,4 @@ opencode_cloud_agents_config() {
         *) rm -f "$cfg.tmp"; echo "note:cloud-agents:not-added (${first:-helper gave no output})" ;;
     esac
     return 0
-}
-
-# Pi has no model discovery, so its models.json is generated from the answer.
-# The selection and the JSON are lua/local-models-pi.lua on `tillandsias-plan
-# script run --helper` (openspec forge-lua-helpers): new forge code carries no
-# jq. The module sits beside this file (images/default/lua/ in a checkout,
-# /usr/local/lib/tillandsias/lua/ in the image).
-lemonade_pi_config() {
-    local answer="$1" dir="$2" source="${4:-lemonade}" base lua="" c plan
-    if [ -n "${3:-}" ]; then base="$(_local_models_safe_url "$3")" || return 1
-    else base="$(lemonade_base_url)" || return 1; fi
-    mkdir -p "$dir" || return 1
-    for c in "${BASH_SOURCE[0]%/*}/lua/local-models-pi.lua" /usr/local/lib/tillandsias/lua/local-models-pi.lua; do
-        if [ -r "$c" ]; then lua="$c"; break; fi
-    done
-    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
-    if [ -z "$lua" ] || ! command -v "$plan" >/dev/null 2>&1; then
-        echo "refused:pi-config:helper-missing (lua/local-models-pi.lua or $plan is absent from this image)" >&2
-        return 1
-    fi
-    LOCAL_MODELS_SOURCE="$source" _lemonade_pi_emit models "$dir/models.json" "$answer" "$dir/settings.json" "$lua" "$plan" "$base" || return 1
-    LOCAL_MODELS_SOURCE="$source" _lemonade_pi_emit settings "$dir/settings.json" "$answer" "$dir/settings.json" "$lua" "$plan" || return 1
-}
-
-# One helper call → one file. A helper may not call verdict.*, so a refusal is
-# the helper's only stdout line, starting `refused:`; it goes to stderr here and
-# nothing is written.
-_lemonade_pi_emit() {
-    local mode="$1" dest="$2" answer="$3" settings="$4" lua="$5" plan="$6" first
-    shift 6
-    LEMONADE_MODELS_ANSWER="$answer" PI_SETTINGS_FILE="$settings" LEMONADE_CATALOG_FILE="$(_local_models_catalog)" \
-        LOCAL_MODELS_SOURCE="${LOCAL_MODELS_SOURCE:-lemonade}" "$plan" script run --helper "$lua" -- "$mode" "$@" > "$dest.tmp" || { rm -f "$dest.tmp"; return 1; }
-    IFS= read -r first < "$dest.tmp" || first=""
-    case "$first" in
-        refused:*) printf '%s\n' "$first" >&2; rm -f "$dest.tmp"; return 1 ;;
-        "{"*) mv -f "$dest.tmp" "$dest" ;;
-        *) echo "refused:pi-config:helper-gave-no-json:$mode" >&2; rm -f "$dest.tmp"; return 1 ;;
-    esac
-}
-
-# omp discovers the models itself (openai-models-list); the file names the
-# provider, and config.yml disables every built-in one. With an [answer], a
-# static `local-router` provider on the chosen model is added and
-# config.yml's modelRoles default and plan name it (order 2480-pilr), so omp
-# opens with a model even before discovery answers. [base] and [source]
-# (ollama) are the CPU fallback: then only local-router is written.
-lemonade_omp_config() {
-    local dir="$1" answer="${2:-}" source="${4:-lemonade}" base p best="" lua plan
-    if [ -n "${3:-}" ]; then base="$(_local_models_safe_url "$3")" || return 1
-    else base="$(lemonade_base_url)" || return 1; fi
-    mkdir -p "$dir" || return 1
-    if [ -n "$answer" ]; then
-        lua="$(_local_models_lua)" || { echo "refused:omp-config:helper-missing" >&2; return 1; }
-        plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
-        IFS= read -r best < <(LEMONADE_MODELS_ANSWER="$answer" LEMONADE_CATALOG_FILE="$(_local_models_catalog)" \
-            LOCAL_MODELS_SOURCE="$source" "$plan" script run --helper "$lua" -- best 2>/dev/null)
-        case "$best" in
-            "" | refused:*) echo "${best:-refused:omp-config:no-local-chat-model}" >&2; return 1 ;;
-        esac
-        # Written into YAML: refuse anything that could add a key.
-        if printf '%s' "$best" | grep -q '[^A-Za-z0-9._:/@+-]'; then
-            echo "refused:omp-config:unsafe-model-id" >&2
-            return 1
-        fi
-    fi
-    {
-        echo "# Generated by entrypoint-forge-omp.sh (orders 2455-lomp, 2480-pilr): local models only."
-        echo "providers:"
-        if [ -n "$best" ]; then
-            echo "  local-router:"
-            echo "    baseUrl: \"$base\""
-            echo "    api: openai-completions"
-            echo "    auth: none"
-            echo "    models:"
-            echo "      - id: \"$best\""
-            echo "        name: \"local-router → $best\""
-        fi
-        if [ "$source" != ollama ]; then
-            echo "  lemonade:"
-            echo "    baseUrl: \"$base\""
-            echo "    api: openai-completions"
-            echo "    auth: none"
-            echo "    discovery:"
-            echo "      type: openai-models-list"
-            echo "      injectV1: false"
-        fi
-    } > "$dir/models.yml.tmp" && mv -f "$dir/models.yml.tmp" "$dir/models.yml" || return 1
-    {
-        echo "# Generated by entrypoint-forge-omp.sh (order 2455-lomp): no cloud provider."
-        if [ -n "$best" ]; then
-            echo "modelRoles:"
-            echo "  default: \"local-router/$best\""
-            echo "  plan: \"local-router/$best\""
-        fi
-        echo "disabledProviders:"
-        for p in $OMP_DISABLED_PROVIDERS; do
-            echo "  - $p"
-        done
-    } > "$dir/config.yml.tmp" && mv -f "$dir/config.yml.tmp" "$dir/config.yml"
-}
-
-# The lane's whole model step (order 2480-pilr), ONE command for the
-# entrypoint's forge_step_mark/forge_step_done gate. Sets LOCAL_MODELS_STATE:
-#   ready     Lemonade answered; local-router is its best model
-#   fallback  Lemonade did not; local-router is the forge's CPU ollama
-#   none      neither; the lane opens a shell instead of the harness
-# Prints the note: line naming the cause. Always returns 0. A relaunch probes
-# again, so a Lemonade started later is used with no forge rebuild.
-# shellcheck disable=SC2034  # LOCAL_MODELS_STATE is read by the entrypoint
-local_models_prepare() {
-    local lane="$1" dir="$2" answer note="" fbbase fbans fbfetched="" best
-    LOCAL_MODELS_STATE=none
-    answer="$(mktemp "${TMPDIR:-/tmp}/lemonade-models.XXXXXX")" || { echo "note:local-models:lemonade-unavailable (no temp file)"; return 0; }
-    if note="$(lemonade_probe "$answer")"; then
-        if _local_models_write "$lane" "$dir" "$answer" "" lemonade 2>/dev/null; then
-            LOCAL_MODELS_STATE=ready
-            rm -f "$answer"
-            return 0
-        fi
-        note="note:local-models:no-local-chat-model (Lemonade lists no downloaded chat or tool-calling model: download one in Lemonade, then relaunch)"
-    fi
-    rm -f "$answer"
-    if fbbase="$(local_fallback_url 2>/dev/null)"; then
-        fbans="${LOCAL_MODELS_FALLBACK_ANSWER:-}"
-        if [ -z "$fbans" ]; then
-            fbfetched="$(mktemp "${TMPDIR:-/tmp}/fallback-models.XXXXXX")" || fbfetched=""
-            if [ -n "$fbfetched" ] && curl -fsS --connect-timeout 3 --max-time 5 "$fbbase/models" -o "$fbfetched" 2>/dev/null; then
-                fbans="$fbfetched"
-            fi
-        fi
-        if [ -n "$fbans" ] && _local_models_write "$lane" "$dir" "$fbans" "$fbbase" ollama 2>/dev/null; then
-            LOCAL_MODELS_STATE=fallback
-            best="$(_local_models_best "$fbans" ollama)"
-            note="$note; local-router uses the forge's CPU ollama model ${best:-?} at $fbbase, not Lemonade"
-        fi
-        [ -n "$fbfetched" ] && rm -f "$fbfetched"
-    fi
-    echo "$note"
-    return 0
-}
-
-_local_models_best() {
-    local lua
-    lua="$(_local_models_lua)" || return 0
-    LEMONADE_MODELS_ANSWER="$1" LEMONADE_CATALOG_FILE="$(_local_models_catalog)" LOCAL_MODELS_SOURCE="$2" \
-        "${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" script run --helper "$lua" -- best 2>/dev/null | head -n 1
-}
-
-# No local model anywhere: keep the terminal open (the spec's "the session
-# SHALL stay open") as a login shell in the project, instead of a harness
-# that would crash on its first request.
-local_models_hold_shell() {
-    echo ""
-    echo "$1 needs a local model and none is reachable (the note: line above says why)."
-    echo "Fix that, then relaunch $1 from the tray; this shell stays open meanwhile."
-    exec bash -l
-}
-
-# <lane> <dir> <answer> <base or ""> <source>
-_local_models_write() {
-    case "$1" in
-        pi) lemonade_pi_config "$3" "$2" "$4" "$5" ;;
-        omp) lemonade_omp_config "$2" "$3" "$4" "$5" ;;
-        *) echo "refused:local-models:unknown-lane:$1" >&2; return 1 ;;
-    esac
 }

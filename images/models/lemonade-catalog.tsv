@@ -2,7 +2,7 @@
 # THE LEMONADE MODEL CATALOG. One row per (role, model). The tray reads it to
 # recommend a model per role and to pull a missing one on first use, behind
 # consent (crates/tillandsias-windows-tray/src/lemonade_models.rs). Lineup:
-# plan/issues/local-harnesses-pi-omp-lemonade-2026-11-28.md.
+# plan/issues/local-harnesses-pi-omp-lemonade-2026-11-28.md (Pi/omp removed by 2572-lmpa).
 # TAB-separated, no interpreter.
 #
 # Columns:

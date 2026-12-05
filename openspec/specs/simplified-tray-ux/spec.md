@@ -80,14 +80,14 @@ The version line (e.g., `v0.1.168.224`) and the signature `— by Tlatoāni` app
 
 When authenticated, MUST show all local projects found in `~/.tillandsias/watch/` (or configured watch path), alphabetically sorted. Each project MUST display exactly 7 tools:
 
-> **⚠ Implementation reality (as of 2026-11-29):** the deployed
+> **⚠ Implementation reality (as of 2026-12-04):** the deployed
 > `LeafAction` enum in `crates/tillandsias-headless/src/tray/mod.rs`
-> has **10 variants**, and `LeafAction::ALL` lists them in menu order:
-> `Claude` / `Codex` / `OpenCode` / `Antigravity` / `Copilot` / `Pi` /
-> `Omp` (Oh My Pi) / `OpenCodeWeb` / `Observatorium` / `Maintenance`.
-> Pi and Omp (orders 2454-lhar, 2455-lomp) are local-model lanes on the
-> host's Lemonade Server; their id offsets are 9 and 10, because 8 is the
-> submenu node. Reconcile this table with the
+> has **8 variants**, and `LeafAction::ALL` lists them in menu order:
+> `Claude` / `Codex` / `OpenCode` / `Antigravity` / `Copilot` /
+> `OpenCodeWeb` / `Observatorium` / `Maintenance`. The Pi and Oh My Pi
+> lanes were removed completely (order 2572-lmpa, operator direction
+> 2026-12-04); no tray, launch flag or image file names them, pinned by
+> `litmus:no-pi-omp-lanes`. Reconcile this table with the
 > deployed set so the tray contract and the implementation stay aligned.
 > The drift is pinned by `litmus:simplified-tray-ux-leaf-action-shape`.
 
