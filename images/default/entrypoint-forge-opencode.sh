@@ -123,6 +123,17 @@ forge_step_mark
 apply_opencode_config_overlay
 forge_step_done config-overlay
 
+# @trace order:2573-lmlb
+# The Local Models lane: pick the Lemonade URL (relay on Windows,
+# inference:13305 on Linux) and say in ONE note: line when it is not
+# reachable (Linux falls back to the inference container's CPU ollama).
+# Before the config steps, which read TILLANDSIAS_LEMONADE_URL.
+if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+    forge_step_mark
+    local_models_lane_prepare
+    forge_step_done local-models-lane
+fi
+
 # @trace order:2473-ocla, order:2456-lrly
 # Local-model Tab agents (local-build, local-plan) on the host's Lemonade
 # Server, added only when it answers with a usable model; otherwise nothing
@@ -137,6 +148,11 @@ forge_step_done local-agents
 # router starts here on localhost:13306 and answers "Lemonade is unreachable"
 # itself when it is, so the mode never vanishes. Never fails the launch.
 opencode_router_start
+
+# @trace order:2573-lmlb: the Local Models lane opens on the local router.
+if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+    local_models_default_agent /home/forge/.config/opencode/config.json
+fi
 
 # @trace spec:default-image, spec:tillandsias-vault
 # Preserve the existing Gemini credential source, but adapt it inside the
@@ -303,6 +319,10 @@ done
 # real flag is `--auto` ("auto-approve permissions that are not explicitly
 # denied"), so pass that and make the intent actual rather than accidental.
 oc_auto_args=(--auto)
+# 2573-lmlb: the Local Models lane auto-approves in the TUI too, as the other
+# harnesses do (opencode ignores flags it does not know, so this is safe).
+oc_tui_args=()
+if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then oc_tui_args=(--auto); fi
 
 # Structured output (order 429), opt-in. Delegated runs need a machine-readable
 # transcript so the dispatcher can tell success from failure from timeout;
@@ -353,5 +373,5 @@ elif [ "$IS_DIAGNOSTICS" = "true" ]; then
         "$OC_BIN" run "${oc_auto_args[@]}" "${oc_format_args[@]}" "run /startup"
 else
     trace_lifecycle "exec" "launching opencode ($OC_BIN)"
-    exec "$OC_BIN" "$@"
+    exec "$OC_BIN" "${oc_tui_args[@]}" "$@"
 fi

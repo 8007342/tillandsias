@@ -331,6 +331,8 @@ enum LaunchKind {
     Antigravity,
     /// GitHub Copilot CLI lane (2063-nfag).
     Copilot,
+    /// OpenCode on local Lemonade models, router default (@trace order:2573-lmlb).
+    LocalModels,
     Maintenance,
 }
 
@@ -2251,6 +2253,7 @@ fn handle_launch_cloud_project(service: Arc<TrayService>, cloud: ProjectEntry, k
                 LaunchKind::OpenCode => "--opencode",
                 LaunchKind::Antigravity => "--antigravity",
                 LaunchKind::Copilot => "--copilot",
+                LaunchKind::LocalModels => "--local-models",
                 LaunchKind::Maintenance => "--bash",
                 LaunchKind::OpenCodeWeb => "--opencode-web",
                 LaunchKind::Observatorium => "--observatorium",
@@ -2452,6 +2455,7 @@ fn build_separator_item(id: i32) -> MenuNode {
 // | +6     | Maintenance     | 🔧      |
 // | +7     | Copilot         | 🛩️      |
 // | +8     | (submenu node)  | —       |
+// | +9     | Local Models    | —       |
 //
 // Display order is `LeafAction::ALL` (Copilot after Antigravity); offsets
 // are ids only, so adding Copilot at +7 left every older id unchanged.
@@ -2465,18 +2469,20 @@ enum LeafAction {
     OpenCode,
     Antigravity,
     Copilot,
+    LocalModels,
     OpenCodeWeb,
     Observatorium,
     Maintenance,
 }
 
 impl LeafAction {
-    const ALL: [LeafAction; 8] = [
+    const ALL: [LeafAction; 9] = [
         LeafAction::Claude,
         LeafAction::Codex,
         LeafAction::OpenCode,
         LeafAction::Antigravity,
         LeafAction::Copilot,
+        LeafAction::LocalModels,
         LeafAction::OpenCodeWeb,
         LeafAction::Observatorium,
         LeafAction::Maintenance,
@@ -2492,6 +2498,9 @@ impl LeafAction {
             LeafAction::Observatorium => 5,
             LeafAction::Maintenance => 6,
             LeafAction::Copilot => 7,
+            // 2573-lmlb: 8 is the submenu node, so Local Models takes 9 and no
+            // older id moves.
+            LeafAction::LocalModels => 9,
         }
     }
 
@@ -2502,6 +2511,7 @@ impl LeafAction {
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
             LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
+            LeafAction::LocalModels => "Local Models",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -2520,6 +2530,7 @@ impl From<LeafAction> for LaunchKind {
             LeafAction::OpenCode => LaunchKind::OpenCode,
             LeafAction::Antigravity => LaunchKind::Antigravity,
             LeafAction::Copilot => LaunchKind::Copilot,
+            LeafAction::LocalModels => LaunchKind::LocalModels,
             LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
             LeafAction::Observatorium => LaunchKind::Observatorium,
             LeafAction::Maintenance => LaunchKind::Maintenance,
@@ -2543,9 +2554,10 @@ const LOADING_CLOUD_ID: i32 = 0x7FFF_FFFE;
 /// `handle_cloud_overflow_click`); a future GtkWindow picker would replace
 /// that fallback in place. @trace spec:tray-ux
 const CLOUD_OVERFLOW_ID: i32 = 0x7FFF_FFFC;
-/// One past the submenu node (offset 8), which sits above the highest leaf
-/// offset (7). `project_action_from_id` tests for the submenu id first.
-const PROJECT_LEAF_COUNT: i32 = 9;
+/// One past the highest leaf offset. The submenu node (offset 8) sits inside
+/// this range since 2573-lmlb added Local Models at offset 9, so
+/// `project_action_from_id` tests for the submenu id first.
+const PROJECT_LEAF_COUNT: i32 = 10;
 const PROJECT_SUBMENU_OFFSET: i32 = 8;
 
 /// Maximum number of cloud projects rendered as top-level entries inside the
@@ -3066,6 +3078,7 @@ fn shared_id_to_int(id: &str) -> i32 {
                     "observatorium" => 5,
                     "maintenance" => 6,
                     "copilot" => 7,
+                    "local-models" => 9,
                     "" => PROJECT_SUBMENU_OFFSET,
                     _ => return fallback_menu_id(other),
                 };
@@ -7457,9 +7470,9 @@ mod tests {
     }
 
     #[test]
-    fn project_submenu_has_eight_leaves_in_order() {
-        // Per-project submenus are 8-leaf flat menus: Claude, Codex,
-        // OpenCode, Antigravity, Copilot (2063-nfag), OpenCode Web,
+    fn project_submenu_has_nine_leaves_in_order() {
+        // Per-project submenus are 9-leaf flat menus: Claude, Codex,
+        // OpenCode, Antigravity, Copilot (2063-nfag), Local Models (2573-lmlb), OpenCode Web,
         // Observatorium, Maintenance. Order is locked by `LeafAction::ALL`.
         let project = ProjectEntry {
             name: "alpha".to_string(),
@@ -7473,7 +7486,7 @@ mod tests {
             .build();
         let submenu = build_project_submenu(&state, &project, ProjectScope::Cloud);
 
-        assert_eq!(submenu.2.len(), 8);
+        assert_eq!(submenu.2.len(), 9);
         let leaf_labels = labels(&submenu);
         assert_eq!(leaf_labels[0], "alpha");
         assert!(leaf_labels[1].contains("Claude"));
@@ -7481,9 +7494,27 @@ mod tests {
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
         assert!(leaf_labels[5].contains("Copilot"));
-        assert!(leaf_labels[6].contains("OpenCode Web"));
-        assert!(leaf_labels[7].contains("Observatorium"));
-        assert!(leaf_labels[8].contains("Maintenance"));
+        // 2573-lmlb: labelled exactly "Local Models".
+        assert_eq!(leaf_labels[6], "Local Models");
+        assert!(leaf_labels[7].contains("OpenCode Web"));
+        assert!(leaf_labels[8].contains("Observatorium"));
+        assert!(leaf_labels[9].contains("Maintenance"));
+    }
+
+    /// @trace order:2573-lmlb. Local Models takes offset 9 (8 stays the submenu
+    /// node), so every older id is unchanged and it stays inside the stride.
+    #[test]
+    fn local_models_leaf_id_round_trips_and_stays_inside_its_project() {
+        let a = LeafAction::LocalModels;
+        assert_eq!(LeafAction::from_offset(a.offset()), Some(a));
+        assert_ne!(a.offset(), PROJECT_SUBMENU_OFFSET);
+        assert!(a.offset() < PROJECT_LEAF_COUNT);
+        assert_eq!(
+            shared_id_to_int("project.cloud.alpha.local-models"),
+            cloud_project_base("alpha") + a.offset()
+        );
+        assert_eq!(LaunchKind::from(a), LaunchKind::LocalModels);
+        assert_eq!(LeafAction::Copilot.offset(), 7);
     }
 
     #[test]
