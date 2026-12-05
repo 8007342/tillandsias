@@ -538,7 +538,6 @@ scripts scripts/trace-coverage.sh 5
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
 scripts scripts/update-convergence-dashboard.sh 32
-scripts scripts/validate-spec-cheatsheet-binding.sh 3
 scripts scripts/validate-traces.sh 17
 scripts scripts/verify-closure.sh 37
 scripts scripts/verify-version-monotonic.sh 2
