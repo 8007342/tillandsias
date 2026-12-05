@@ -130,12 +130,19 @@ tillandsias_lemonade_provision() {
     # evicting each other from the single default slot. Three slots let an
     # embedder and two chat models stay resident, so mixed traffic never
     # churns loads on the shared GPU.
+    # ctx_size (order 2557-9tjn): left at -1, lemond auto-tunes a chat model's
+    # context to its maximum (194,438 for Qwen3-4B), and the KV cache alone then
+    # needs ~30 GB: killed with 137 under a 16 GB cap, and on an iGPU taken from
+    # the RAM the display shares. Measured on CPU 2026-12-05: 8k 3.1 GB,
+    # 32k 6.7 GB, 64k 11.6 GB resident. 32k is the default; a forge that needs
+    # more context asks for it per load.
     # -b/-ub 2048: an embedding input must fit one micro-batch; the 512 default
     # turned every chunk over 512 tokens into an HTTP 500 (measured 2026-12-01).
     "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" config set \
         "llamacpp.backend=$_tlp_backend" "llamacpp.args=-b 2048 -ub 2048" \
         broadcast=false auto_check_model_updates=false \
-        "max_loaded_models=${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" >/dev/null 2>&1 \
+        "max_loaded_models=${TILLANDSIAS_LEMONADE_MAX_LOADED:-3}" \
+        "ctx_size=${TILLANDSIAS_LEMONADE_CTX:-32768}" >/dev/null 2>&1 \
         || echo "[inference] lemonade: config set failed" >&2
     if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" backends install "llamacpp:$_tlp_backend" >/dev/null 2>&1; then
         echo "[inference] lemonade: backend llamacpp:$_tlp_backend ready" >&2
