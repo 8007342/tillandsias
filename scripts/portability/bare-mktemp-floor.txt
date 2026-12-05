@@ -6,7 +6,6 @@ scripts/census-litmus-layer-classification.sh 1
 scripts/census-litmus-step-enforcement.sh 1
 scripts/check-append-vs-origin-fold.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-containers-conf-proxy-env.sh 1
 scripts/check-daily-maintenance.sh 1
 scripts/check-dead-env-branches.sh 1
 scripts/check-enclave-ca-consistency.sh 1
@@ -47,7 +46,6 @@ scripts/test-check-credential-channel.sh 1
 scripts/test-concurrent-forge-shared-stack.sh 1
 scripts/test-e2e-preflight-live-runtime.sh 2
 scripts/test-enclave-network-internal-discovery.sh 2
-scripts/test-exec-bits-guard-end-to-end.sh 1
 scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1

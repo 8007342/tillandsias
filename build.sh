@@ -5617,7 +5617,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # repaired BY HAND on two hosts. This fixture pins the converger that
     # removes the block and the check that would have caught the drift.
     _step "Checking the containers.conf proxy-env converger (923-rmtw)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-containers-conf-proxy-env.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-containers-conf-proxy-env.lua" 2>&1; then
         _error "the containers.conf proxy-env check broke — a stale enclave proxy can strand fleet hosts again"
         exit 1
     fi
