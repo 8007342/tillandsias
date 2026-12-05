@@ -1963,23 +1963,13 @@ WantedBy=multi-user.target
         // on "securing vault" forever. Confining the vsock listener is a
         // separate packet (split units / socket delegation); see
         // plan/issues/headless-podman-events-watcher-rootless-wedge-2026-07-12.md.
-        // Low-end-host kill switch (N100 field host, 2026-08-08): when the
-        // TRAY's environment carries TILLANDSIAS_NO_LOCAL_INFERENCE, forward
-        // it into the guest service so lane launches skip the
-        // tillandsias-inference container (~2.1GB ollama self-install +
-        // resident serve). The guest-side gate lives in tillandsias-headless
-        // main.rs (local_inference_disabled).
-        let low_power_env = if std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
-            .map(|v| {
-                let v = v.trim();
-                !v.is_empty() && v != "0"
-            })
-            .unwrap_or(false)
-        {
-            "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1\n"
-        } else {
-            ""
-        };
+        // ORDER 2580-wnol (operator, 2026-12-05): the Windows guest never runs
+        // the tillandsias-inference (ollama) container; inference goes to the
+        // host's Lemonade server. Was opt-in (N100 field host, 2026-08-08);
+        // now unconditional. The guest-side gate lives in tillandsias-headless
+        // main.rs (local_inference_disabled), which a --listen-vsock guest
+        // also sets for itself.
+        let low_power_env = WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE;
         // ORDER 793-a8e7: the WSL2 Vulkan opt-in reaches the guest the same
         // way. The guest-side gate is wsl2_vulkan_opt_in_tier in
         // tillandsias-headless main.rs.
@@ -2432,6 +2422,10 @@ fn parse_headless_version(stdout: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
+/// ORDER 2580-wnol: the guest-unit line that keeps ollama out of the WSL VM.
+const WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE: &str = "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
+";
+
 /// ORDER 793-a8e7: the guest-unit line that forwards the WSL2 Vulkan opt-in.
 /// Only the exact opt-in value is forwarded, so an unset or mistyped variable
 /// writes the same unit as before this order (byte-identical default).
@@ -2445,6 +2439,22 @@ fn inference_gpu_unit_line(value: Option<&str>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    /// ORDER 2580-wnol: the Windows guest unit always disables local inference,
+    /// whatever the tray's own environment says.
+    #[test]
+    fn windows_guest_unit_always_disables_local_inference_2580() {
+        assert_eq!(
+            super::WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE,
+            "Environment=TILLANDSIAS_NO_LOCAL_INFERENCE=1
+"
+        );
+        let src = include_str!("wsl_lifecycle.rs");
+        assert!(src.contains("let low_power_env = WINDOWS_GUEST_NO_LOCAL_INFERENCE_LINE;"));
+        assert!(
+            src.contains("{low_power_env}{gpu_env}ExecStart=/usr/local/bin/tillandsias-headless")
+        );
+    }
 
     /// ORDER 793-a8e7: the opt-in reaches the guest unit only when it says
     /// vulkan; anything else leaves the unit exactly as it was.

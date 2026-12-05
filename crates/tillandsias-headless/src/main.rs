@@ -759,6 +759,13 @@ fn main() {
         },
         None => None,
     };
+    if vm_guest_skips_local_inference(listen_vsock_port.is_some()) {
+        // SAFETY: single-threaded argument parsing, before any subsystem runs.
+        // Exported (not a static) so every lane this guest spawns inherits it.
+        unsafe {
+            std::env::set_var("TILLANDSIAS_NO_LOCAL_INFERENCE", "1");
+        }
+    }
     let debug = user_args.iter().any(|a| a == "--debug");
     let diagnostics = user_args.iter().any(|a| a == "--diagnostics");
     let init = user_args.iter().any(|a| a == "--init");
@@ -8025,6 +8032,23 @@ fn inference_disable_flag(value: Option<&str>) -> bool {
 /// expert-system feature nothing consumes yet, and every consumer (tellme
 /// howto, forge startup context, opencode entrypoints) already degrades
 /// cleanly when the endpoint is absent.
+/// ORDER 2580-wnol: the images `--init` builds. With local inference off the
+/// `inference` (ollama) image is dropped; every other image keeps its order.
+fn init_images(all: [&'static str; 11], no_local_inference: bool) -> Vec<&'static str> {
+    all.into_iter()
+        .filter(|i| !(no_local_inference && *i == "inference"))
+        .collect()
+}
+
+/// ORDER 2580-wnol (operator, 2026-12-05): the Windows (WSL2) and macOS VM
+/// guests use the host's Lemonade server and never run the ollama container.
+/// A headless that serves the control wire on vsock is exactly such a guest:
+/// Linux runs the headless natively and never passes `--listen-vsock`. Pure,
+/// so the three-host truth table is unit-tested.
+fn vm_guest_skips_local_inference(listen_vsock: bool) -> bool {
+    listen_vsock
+}
+
 fn local_inference_disabled() -> bool {
     inference_disable_flag(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
@@ -12999,7 +13023,9 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
     // hit its first vault build mid-login and every login re-invoked podman
     // build. Login stays a pure runtime operation when init has run;
     // build_vault_image keeps a fail-soft on-demand fallback.
-    let images = INIT_IMAGES;
+    // ORDER 2580-wnol: a host with local inference off (every Windows and
+    // macOS VM guest) never builds the ollama image either.
+    let images = init_images(INIT_IMAGES, local_inference_disabled());
 
     // @trace spec:forge-staleness, spec:forge-cache-dual
     // VERSION changes only move aliases. Content identity comes from the exact
@@ -40564,8 +40590,40 @@ esac
             window.contains("&INIT_IMAGES"),
             "cleanup_init_logs must walk INIT_IMAGES"
         );
-        let init = source_window(source, "let images = INIT_IMAGES;");
+        let init = source_window(source, "let images = init_images(INIT_IMAGES,");
         assert!(!init.is_empty(), "the init build loop must use INIT_IMAGES");
+    }
+
+    /// ORDER 2580-wnol: Windows and macOS VM guests (`--listen-vsock`) skip
+    /// the inference container and its image; Linux keeps both.
+    #[test]
+    fn vm_guest_skips_local_inference_2580() {
+        // Windows (WSL2) and macOS guests serve the wire on vsock.
+        assert!(vm_guest_skips_local_inference(true));
+        // Linux runs natively: no vsock, inference stays.
+        assert!(!vm_guest_skips_local_inference(false));
+        let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"));
+        let w = source_window(
+            source,
+            "if vm_guest_skips_local_inference(listen_vsock_port.is_some())",
+        );
+        assert!(
+            w.contains("set_var(\"TILLANDSIAS_NO_LOCAL_INFERENCE\", \"1\")"),
+            "the guest must export the switch so spawned lanes inherit it"
+        );
+    }
+
+    #[test]
+    fn init_images_drop_inference_only_when_disabled_2580() {
+        let guest = init_images(INIT_IMAGES, true);
+        assert!(!guest.contains(&"inference"), "{guest:?}");
+        assert_eq!(guest.len(), INIT_IMAGES.len() - 1);
+        let linux = init_images(INIT_IMAGES, false);
+        assert_eq!(
+            linux,
+            INIT_IMAGES.to_vec(),
+            "Linux builds the same set as before"
+        );
     }
 
     #[test]
