@@ -122,7 +122,7 @@ git push --follow-tags
 ## Forge-specific
 
 - `npm install -g` will fail because the global prefix lives on the image's read-only layer. Use per-project installs and `npx`, or rely on the baked agents at `/opt/agents/` (`claude`, `opencode`, `openspec`).
-- The npm cache (`~/.npm/`) is ephemeral — every fresh forge attach re-downloads. The enclave proxy caches the registry HTTP responses, so the second pull within a project is fast even if `node_modules` was wiped.
+- The npm cache (`~/.npm/`) is ephemeral — every fresh forge attach re-downloads. The enclave proxy does NOT cache (its cache was retired 2026-12-05, order 2609-gt7x): a re-download goes back to the registry. The per-project package cache (`npm_config_cache`, see `runtime/forge-cache-semantics.md`) is what keeps repeat installs fast.
 - Registry traffic flows through the enclave proxy with a domain allowlist; `registry.npmjs.org` is allowed by default. Custom registries need a proxy config update — `npm config set registry <url>` alone won't bypass the allowlist.
 
 ## See also

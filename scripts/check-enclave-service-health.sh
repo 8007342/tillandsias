@@ -385,6 +385,12 @@ if [ "$ACT" -eq 1 ] && [ -n "${down_list:-}" ]; then
 "
             continue
         fi
+        # ORDER 2609-gt7x: THIS BLOCK NO LONGER FIRES. The proxy holds no CA
+        # material any more, so check-enclave-ca-consistency.sh always answers
+        # `skip:` with exit 0 and the secret refresh below is never reached. It
+        # is kept, with its history, until the acting-arm fixture (arm 20 of
+        # scripts/lua/test-enclave-service-health.lua) is retired with it.
+        #
         # ORDER 975-rsgm. RESTORE THE PRECONDITION BEFORE STARTING THE PROXY,
         # because `podman start` alone is what CREATES the second failure.
         #

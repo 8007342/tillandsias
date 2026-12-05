@@ -6,8 +6,8 @@
 # peek. Both directions of a name mismatch are refused, and so is a missing
 # SNI. Port 3128 keeps serving the union. Whether the SNI resolves to the
 # CONNECT address is 2041-8azp, not this test.
-# Network: allowlisted hosts plus the deliberate refusals, and no credentials;
-# a throwaway CA is made for the run. Cleanup removes only the container it
+# Network: allowlisted hosts plus the deliberate refusals, no credentials and
+# no CA (the proxy makes its own throwaway listener pair, 2609-gt7x). Cleanup removes only the container it
 # started (by ID) and the image tag it built (by name).
 name: litmus:proxy-tier-ports-live
 spec: proxy-container

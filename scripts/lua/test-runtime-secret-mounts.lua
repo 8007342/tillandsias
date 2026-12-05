@@ -5,8 +5,9 @@
 -- check reads into target/, and runs every check through its seam:
 --   GREEN: the tree as it is -> ok for forge-opencode, forge-agent and proxy;
 --   RED:   a second token in the opencode builder, a bind of intermediate.key
---          in the proxy builder, and a runtime_secret_path that leaves the
---          runtime dir -> each a violation.
+--          in the proxy builder, a CA key runtime secret back in the proxy
+--          builder, and a runtime_secret_path that leaves the runtime dir
+--          -> each a violation.
 
 local runner = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 if runner == "" then
@@ -58,10 +59,23 @@ plant(replace_once(main0, token, token .. "\n            " .. token), vb0)
 local code, out = check("forge-opencode")
 expect(code == 1 and out:find("2 runtime-secret token mounts", 1, true), "RED: a second opencode token is a violation", out)
 
-local crt = '"{}:/etc/squid/certs/intermediate.crt:ro",'
-plant(replace_once(main0, crt, crt .. '\n            "{}/intermediate.key:/run/secrets/tillandsias-ca-key:ro",'), vb0)
+-- The proxy builder holds no certificate material (2609-gt7x). Anchor: its
+-- last flag before the image.
+local pb = main0:find("\nfn build_proxy_run_args(", 1, true)
+assert(pb, "fixture anchor missing: fn build_proxy_run_args(")
+local anchor = '"DEBUG_PROXY=1".into(),'
+local as, ae = main0:find(anchor, pb, true)
+assert(as, "fixture anchor missing: " .. anchor)
+local function proxy_with(extra)
+    return main0:sub(1, ae) .. "\n        " .. extra .. main0:sub(ae + 1)
+end
+plant(proxy_with('"-v".into(), "/ca/intermediate.key:/run/secrets/tillandsias-ca-key:ro".into(),'), vb0)
 code, out = check("proxy")
 expect(code == 1 and out:find("binds intermediate.key", 1, true), "RED: a durable intermediate.key bind is a violation", out)
+
+plant(proxy_with('"--volume".into(), crate::vault_bootstrap::runtime_secret_volume("k", "mode=0400"),'), vb0)
+code, out = check("proxy")
+expect(code == 1 and out:find("delivers CA material again", 1, true), "RED: a CA key runtime secret back in the proxy is a violation", out)
 
 local p = vb0:find("pub(crate) fn runtime_secret_path(", 1, true)
 local e = vb0:find("\n}\n", p, true)
@@ -74,4 +88,4 @@ proc.run{ argv = { "rm", "-rf", root } }
 if fails > 0 then
     verdict.emit("violation:runtime-secret-mounts-fixture:" .. fails, 1)
 end
-verdict.emit("ok:runtime-secret-mounts-fixture:6", 0)
+verdict.emit("ok:runtime-secret-mounts-fixture:7", 0)

@@ -2472,12 +2472,12 @@ pub fn github_login_main() -> i32 {
                 //   2. Clamp the ephemeral CA key to 0o600 and heal an existing
                 //      widened key DOWN (772-shi9).
                 //      This block used to chmod 644 "so Squid (uid 1000) can read
-                //      it". That reason is FALSE since 755-qcxh: the key reaches
-                //      the proxy as the `tillandsias-ca-key` podman secret
-                //      (uid=1000,gid=1000,mode=0400 — main.rs
-                //      PROXY_CA_KEY_SECRET_OPTS), and images/proxy/entrypoint.sh
-                //      reads ONLY /run/secrets/tillandsias-ca-key, exiting 1 when
-                //      it is absent. Nothing in the guest reads this file's mode:
+                //      it". That reason is FALSE: since order 2609-gt7x the proxy
+                //      receives no CA material at all (it no longer intercepts
+                //      TLS; images/proxy/entrypoint.sh generates a throwaway
+                //      listener pair in the container), and before that the key
+                //      reached it as a secret (755-qcxh), never through this
+                //      file's mode. Nothing in the guest reads this file's mode:
                 //      the headless that writes and re-reads it runs as root
                 //      (vz.rs writes the unit with no User=).
                 //      The heal is UNCONDITIONAL, outside the `test -s` guard,
