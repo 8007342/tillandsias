@@ -44,11 +44,9 @@ scripts/check-yaml-reader-availability.sh
 scripts/test-awk-float-lc-numeric.sh
 scripts/test-build-image-installed-version-alias.sh
 scripts/test-change-class.sh
-scripts/test-check-carry-forward.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
 scripts/test-concurrent-forge-shared-stack.sh
-scripts/test-e2e-preflight-live-runtime.sh
 scripts/test-enclave-network-internal-discovery.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-swap-service.sh
@@ -61,7 +59,6 @@ scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
 scripts/test-host-slug-resolution.sh
 scripts/test-host-tools.sh
-scripts/test-if-not-pipeline-guard.sh
 scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
@@ -103,7 +100,6 @@ scripts/test-smoke-evidence-dir-is-fresh.sh
 scripts/test-smoke-forge-lane-cold-host-outcome.sh
 scripts/test-smoke-verifies-a-signature.sh
 scripts/test-spec-index-endpoint-classification.sh
-scripts/test-timing-clock-resolution.sh
 scripts/test-token-instrument.sh
 scripts/test-tool-materialize-litmus-surfaces-arm.sh
 scripts/test-tool-materialize.sh
