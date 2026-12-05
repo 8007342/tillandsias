@@ -1349,6 +1349,14 @@ pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -
     }
     if let Some(fs) = ov.containers_fs {
         s = s.replacen(
+            CONTAINERS_FS_PREINSTALL_ANCHOR,
+            &format!(
+                "{}{CONTAINERS_FS_PREINSTALL_ANCHOR}",
+                containers_fs_preinstall(fs)
+            ),
+            1,
+        );
+        s = s.replacen(
             CONTAINERS_FS_ANCHOR,
             &format!("{}{CONTAINERS_FS_ANCHOR}", containers_fs_block(fs)),
             1,
@@ -1369,6 +1377,35 @@ pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -
 #[cfg(target_os = "macos")]
 const CONTAINERS_FS_ANCHOR: &str =
     "# socat is the readiness probe's only external dependency (order 740-3k4s).";
+
+/// 2567-ctfs: the mkfs tool is installed BEFORE this line, on the first boot,
+/// which is the boot cloud-init ran with the network already up.
+///
+/// MEASURED 2026-12-05 (v56.12.5.1, n=2): with `dnf -y install xfsprogs` inside
+/// the block, i.e. on the resumed boot, tillandsias-provision-resume failed
+/// about 3 s into that boot with nothing on the console, and the guest never
+/// reached Ready. The btrfs-control arm, which installs nothing and mounts
+/// nothing, provisioned on the same cut.
+#[cfg(target_os = "macos")]
+const CONTAINERS_FS_PREINSTALL_ANCHOR: &str =
+    "TILLANDSIAS_RESUME_FLAG=/var/lib/tillandsias/provision-resume\n";
+
+/// 2567-ctfs: the first-boot half: install the mkfs tool while the network is
+/// known to be up. Nothing for the btrfs control, which formats nothing.
+#[cfg(target_os = "macos")]
+fn containers_fs_preinstall(fs: &str) -> String {
+    let (tool, pkg) = match fs {
+        "xfs" => ("mkfs.xfs", "xfsprogs"),
+        "ext4" => ("mkfs.ext4", "e2fsprogs"),
+        _ => return String::new(),
+    };
+    format!(
+        r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): install {pkg} on the first boot.
+echo "tillandsias-ctfs: preinstall {pkg}" > /dev/kmsg 2>/dev/null || true
+command -v {tool} >/dev/null || dnf -y install {pkg} || {{ echo "tillandsias-ctfs: FAILED to install {pkg}" > /dev/kmsg 2>/dev/null; echo "tillandsias-containers-fs FAILED: could not install {pkg} (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
+"#
+    )
+}
 
 /// 2567-ctfs: whether this boot gets the measurement containers disk. Never on
 /// the first boot (cloud-init hangs on it); from the 2449-kxrb reboot on, and
@@ -1399,32 +1436,36 @@ echo "tillandsias-containers-fs btrfs-control $(findmnt -no FSTYPE /var/lib/cont
     } else {
         "mkfs.ext4 -q -F -L tillandsias-ctrs"
     };
-    let install = if fs == "xfs" {
-        "command -v mkfs.xfs >/dev/null || dnf -y install xfsprogs || return 1"
-    } else {
-        "command -v mkfs.ext4 >/dev/null || dnf -y install e2fsprogs || return 1"
-    };
+    let tool = if fs == "xfs" { "mkfs.xfs" } else { "mkfs.ext4" };
     format!(
         r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): /var/lib/containers on {fs}.
+# Every step goes to /dev/kmsg, so a failure names itself in console.log.
+tillandsias_ctfs_log() {{ echo "tillandsias-ctfs: $*" > /dev/kmsg 2>/dev/null || true; }}
 tillandsias_measure_containers_fs() {{
   local dev=/dev/disk/by-id/virtio-tillandsias-ctrs mnt=/var/lib/containers rc=0
-  [ -b "$dev" ] || {{ echo "[tillandsias-provision] no $dev for the {fs} containers arm" >&2; return 1; }}
-  {install}
+  tillandsias_ctfs_log "start {fs}"
+  udevadm settle --timeout=30 || true
+  [ -b "$dev" ] || {{ tillandsias_ctfs_log "no $dev"; return 1; }}
+  command -v {tool} >/dev/null || {{ tillandsias_ctfs_log "no {tool} (the first-boot install did not run)"; return 1; }}
   blkid -p "$dev" >/dev/null 2>&1 || rc=$?
+  tillandsias_ctfs_log "blkid rc=$rc"
   if [ "$rc" = 2 ]; then
-    {mkfs} "$dev" || return 1
+    {mkfs} "$dev" || {{ tillandsias_ctfs_log "{tool} failed"; return 1; }}
+    udevadm settle --timeout=30 || true
   elif [ "$rc" != 0 ]; then
     return 1
   fi
   mkdir -p "$mnt" || return 1
   grep -q "^LABEL=tillandsias-ctrs " /etc/fstab \
     || echo "LABEL=tillandsias-ctrs $mnt {fs} nofail 0 0" >> /etc/fstab || return 1
-  mountpoint -q "$mnt" || mount "$mnt" || return 1
+  # By device path: the LABEL link may not exist yet this soon after mkfs.
+  mountpoint -q "$mnt" || mount -t {fs} "$dev" "$mnt" || {{ tillandsias_ctfs_log "mount failed"; return 1; }}
   mountpoint -q "$mnt" || return 1
   restorecon -R "$mnt" 2>/dev/null || true
+  tillandsias_ctfs_log "mounted $(findmnt -no FSTYPE "$mnt")"
   echo "tillandsias-containers-fs {fs} $(findmnt -no FSTYPE "$mnt") (2567-ctfs)" >> /var/log/tillandsias-provision-marker
 }}
-tillandsias_measure_containers_fs || {{ echo "tillandsias-containers-fs FAILED (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
+tillandsias_measure_containers_fs || {{ tillandsias_ctfs_log "FAILED"; echo "tillandsias-containers-fs FAILED (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
 
 "#
     )
@@ -6504,6 +6545,50 @@ mod tests {
             if fs != "btrfs-control" {
                 assert!(script.contains("mnt=/var/lib/containers"));
                 assert!(script.contains(&format!("LABEL=tillandsias-ctrs $mnt {fs} nofail")));
+                // MEASURED 2026-12-05 (v56.12.5.1, n=2): installing the mkfs tool
+                // on the resumed boot failed provisioning about 3 s in. The install
+                // runs on the FIRST boot, before the reboot block, and the resumed
+                // block installs nothing.
+                let pkg = if fs == "xfs" { "xfsprogs" } else { "e2fsprogs" };
+                let install = script
+                    .find(&format!("dnf -y install {pkg}"))
+                    .unwrap_or_else(|| panic!("{fs}: {pkg} is installed somewhere"));
+                assert!(
+                    install < script.find("echo \"phase reboot-requested\"").unwrap(),
+                    "{fs}: {pkg} is installed on the first boot, before the kxrb reboot block"
+                );
+                assert_eq!(
+                    script.matches(&format!("dnf -y install {pkg}")).count(),
+                    1,
+                    "{fs}: no second install on the resumed boot"
+                );
+                // Mount by device path after udev settles: the LABEL link may not
+                // exist yet right after mkfs.
+                let mount = script
+                    .find(&format!("mount -t {fs} \"$dev\" \"$mnt\""))
+                    .unwrap_or_else(|| panic!("{fs}: mounted by device path"));
+                assert!(
+                    !script.contains("|| mount \"$mnt\""),
+                    "{fs}: no mount by LABEL"
+                );
+                let mkfs = script
+                    .find(if fs == "xfs" {
+                        "mkfs.xfs -q"
+                    } else {
+                        "mkfs.ext4 -q"
+                    })
+                    .unwrap();
+                let settle = script[mkfs..].find("udevadm settle").map(|p| p + mkfs);
+                assert!(
+                    settle.is_some_and(|p| p < mount),
+                    "{fs}: udevadm settle between mkfs and mount"
+                );
+                // Each step names itself on the console.
+                assert!(
+                    script.contains("> /dev/kmsg"),
+                    "{fs}: steps are echoed to /dev/kmsg"
+                );
+                assert!(script.contains("tillandsias_ctfs_log \"mount failed\""));
             }
             let path = std::env::temp_dir().join(format!("ctfs-{fs}-{}.sh", std::process::id()));
             std::fs::write(&path, &script).unwrap();
