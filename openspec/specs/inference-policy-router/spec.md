@@ -539,6 +539,44 @@ is implemented by memo-silverblue, not here.
 - **WHEN** a Linux forge starts with the inference container running Lemonade
 - **THEN** `TILLANDSIAS_LEMONADE_URL` MUST be `http://inference:13305/api/v1`
 
+### Requirement: FORGE-ROUTER-6 — Local Models role map, busy back-off and bounded residency
+<!-- req-id: 2574a1c6 -->
+
+Status: operator direction 2026-12-04 (order 2574-lmrc). The in-forge router
+MUST read its roles from DATA, `images/default/local-models-roles.json`, with
+one profile per host class (`windows`, `linux`). Each role is an ordered list
+of Lemonade model ids. The router MUST use the first id that Lemonade lists as
+downloaded and that fits the turn, and MUST then fall back to capability
+scoring. `OPENCODE_ROUTER_MODEL_<ROLE>` MUST override a role on one host.
+
+- The Windows router MUST be an NPU (FLM) model chosen from
+  `cheatsheets/runtime/lemonade-role-model-benchmark.md`, falling back to
+  Qwen3-4B-Instruct-2507-GGUF. gpt-oss MUST NOT be the router or the fallback
+  judge.
+- The Linux profile MUST keep at most 3 resident models (embed, router and
+  one coder). When `max_resident` models are loaded and the pick is not one of
+  them, the router MUST serve the turn on a loaded model that fits, or answer
+  busy. It MUST NOT load a model that evicts another.
+- A busy upstream reply (503, 429, or an error typed busy) MUST be waited out
+  at 2, 4, 8 and 16 s. Each wait MUST be the reply's `retry_after` when it
+  gives one, capped at 16 s. After the last wait the turn MUST get a plain
+  "resource busy, try again" answer. Busy MUST NOT turn a local turn into a
+  cloud one, and the router MUST have no load or unload path.
+- When `OPENCODE_ROUTER_FORECAST_URL` is set, the router MUST ask it before
+  each pick and treat a refusal as busy. This is the hook for the tray's
+  `resources.forecast` (2568-tj5m). The forecast itself is not built here.
+- Subagents: `lemon-delegate` (a tiny fast model) MAY task `lemon-coder` (the
+  big coder) and other `lemon-*` agents, within FORGE-ROUTER-3 and
+  `subagent_depth: 3`.
+
+@trace spec:inference-policy-router
+
+#### Scenario: Always busy
+- **WHEN** Lemonade answers busy to every try
+- **THEN** the router MUST make 1 + 4 tries and answer "resource busy, try again"
+- **AND** it MUST NOT call `/load` or pick a cloud model
+- Measured by `litmus:local-models-role-map`
+
 ## Gating for dependent packets
 
 - **Order 484 (`inference-policy-router`)** is gated on this spec in full.

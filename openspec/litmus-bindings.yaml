@@ -738,6 +738,7 @@ specs:
   litmus_tests:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
+  - litmus:local-models-role-map
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command

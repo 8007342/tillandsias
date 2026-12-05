@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2574-lmrc, order:2568-tj5m
+#
+# FORGE-ROUTER-6: the Local Models router reads a per-host role map (data),
+# runs an NPU router on Windows, waits out busy replies and never evicts or
+# falls back to the cloud on busy, keeps Linux to <= 3 resident models, and
+# offers a hook for the tray's load forecast. Red before 2574-lmrc: 7 of 9 arms
+# failed on linux-next (1 DATA and 3 NO-FLM passed: the data file was already
+# staged, and the judge already fell back to the smallest non-reasoning model).
+name: litmus:local-models-role-map
+spec: inference-policy-router
+phase: pre-build
+description: local-models-roles.json has windows/linux profiles (FLM router first on Windows, no gpt-oss router, linux max_resident <= 3 with CODE unset). Live against a fake Lemonade, the windows judge is gemma4-it-e4b-FLM (Qwen3-4B-Instruct-2507 without FLM) and CODE goes to Qwen3.6-35B-A3B-MTP-GGUF; two busy replies are waited out; an always-busy upstream gets 1+4 tries, then "resource busy, try again", no /load and a local /v1/route; with 3 loaded the router serves on a loaded model; a refusing forecast hook makes the turn busy without a model call. lemon-delegate and lemon-coder task only lemon-*.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary, a POSIX shell, node and curl for the live arms (skipped, named, without node); a fake Lemonade on loopback (no network)
+
+critical_path:
+  - step: "role map data, NPU router, busy back-off, residency bound, forecast hook, subagents, wiring"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-models-role-map.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:local-models-role-map:9 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "nine arms: DATA, PROFILE, NO-FLM, BUSY, BUSY-CAP, RESIDENT, FORECAST, SUBAGENTS, WIRED"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "local-models-role-map"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is loadProfile/roleModels, upstreamFetch (busy), pickResident, admitted (forecast hook) in images/default/opencode-router.mjs and the data in images/default/local-models-roles.json"
+  command: "grep -nE 'loadProfile|roleModels|upstreamFetch|pickResident|admitted|BACKOFF' images/default/opencode-router.mjs"

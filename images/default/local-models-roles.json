@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "_doc": "Per-host role map for the in-forge OpenCode router (images/default/opencode-router.mjs, order 2574-lmrc). DATA, not code: each role is an ordered list of Lemonade model ids; the router uses the first one Lemonade lists as downloaded that fits the turn, then falls back to capability scoring. OPENCODE_ROUTER_MODEL_<ROLE> overrides a role on one host; OPENCODE_ROUTER_ROLES_FILE replaces this file; OPENCODE_ROUTER_HOST_PROFILE picks the profile (windows when the forge reaches Lemonade through the tray relay, else linux). max_resident bounds how many models the router lets Lemonade hold: a pick that is not loaded is never sent when that would load past the bound (it picks a loaded model or answers busy). preload is the set the HOST loads (ruling b: the forge's relay denies /load and /unload). Role choices are justified in cheatsheets/runtime/lemonade-role-model-benchmark.md.",
+  "profiles": {
+    "windows": {
+      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder.",
+      "max_resident": 5,
+      "roles": {
+        "ROUTER": ["gemma4-it-e4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
+        "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
+        "FAST": ["Qwen3.5-4B-MTP-GGUF", "Qwen3-4B-Instruct-2507-GGUF"],
+        "CODE": ["Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
+        "THINK": ["Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
+        "VISION": ["gemma4-it-e4b-FLM", "Qwen3.5-4B-MTP-GGUF"],
+        "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
+        "IMAGE": ["SD-Turbo", "Flux-2-Klein-4B"],
+        "TTS": ["kokoro-v1"],
+        "TRANSCRIBE": ["Whisper-Large-v3-Turbo", "Whisper-Base"],
+        "MUSIC": ["ACE-Step-Music"]
+      },
+      "preload": ["gemma4-it-e4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
+    },
+    "linux": {
+      "_why": "memo-class host (iGPU, one GPU backend per container): at most 3 resident models (embed + router + one coder); a fourth evicts, and model churn froze an iGPU host. ROUTER and DELEGATE: Qwen3-4B-Instruct-2507-GGUF (memo's measurement; never gpt-oss-20b, which scored 0/10 on the 780M with a small max_tokens). The heavy coder is left unset until memo measures one: set OPENCODE_ROUTER_MODEL_CODE on the host.",
+      "max_resident": 3,
+      "roles": {
+        "ROUTER": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "FAST": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "CODE": [],
+        "THINK": [],
+        "VISION": [],
+        "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
+        "IMAGE": [],
+        "TTS": [],
+        "TRANSCRIBE": [],
+        "MUSIC": []
+      },
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF"]
+    }
+  }
+}
