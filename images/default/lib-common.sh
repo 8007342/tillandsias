@@ -6075,3 +6075,37 @@ load_agent_profile() {
     echo "[forge]   remedy: rebuild the forge image; if this persists, report 1517-p83m with the output of: ls -la ~/.config-overlay/mcp/" >&2
     return 0
 }
+
+# ORDER 2609-pqts. The prompted forge lane prints the Credential Channel
+# Guard's verdict ITSELF, once, on the lane's stdout, before the agent runs.
+# Until now the verdict reached the lane log only if the agent chose to echo
+# it. yolanda's v56.12.5.1 Windows §4 log was 35 lines with zero guard lines,
+# so the attest's credential step could only be INFERRED from the clone
+# succeeding.
+#
+# NO SECRET CAN BE PRINTED: only the guard's LAST stdout line is used, its
+# stderr is discarded, and the line is printed only when it is made of the
+# verdict alphabet ([A-Za-z0-9:._/=,@+-], no spaces) and carries no
+# token-shaped prefix. Anything else prints as `unparseable`.
+# Bounded at 60 s with timeout(1) when present. The guard never blocks the
+# lane: this reports, the agent still decides.
+forge_print_credential_guard_verdict() {
+    local _dir="${1:-$PWD}" _guard _out _rc _v
+    _guard="$_dir/scripts/check-credential-channel.sh"
+    if [ ! -f "$_guard" ]; then
+        echo "credential-guard: absent (this project has no scripts/check-credential-channel.sh)"
+        return 0
+    fi
+    if command -v timeout >/dev/null 2>&1; then
+        _out="$(cd "$_dir" && timeout 60 bash "$_guard" 2>/dev/null </dev/null)"; _rc=$?
+    else
+        _out="$(cd "$_dir" && bash "$_guard" 2>/dev/null </dev/null)"; _rc=$?
+    fi
+    _v="${_out##*$'\n'}"
+    case "$_v" in
+        ""|*[!A-Za-z0-9:._/=,@+-]*) _v="unparseable" ;;
+        *ghp_*|*gho_*|*ghu_*|*ghs_*|*ghr_*|*github_pat_*|*glpat-*|*xox[abp]-*) _v="unparseable" ;;
+    esac
+    echo "credential-guard: $_v rc=$_rc"
+    return 0
+}
