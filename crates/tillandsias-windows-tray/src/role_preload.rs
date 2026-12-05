@@ -84,6 +84,68 @@ pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// lemond's pool for a model, from its `/models` labels. `max_loaded_models`
+/// applies per pool. A label this does not know falls to `llm`; a pool the
+/// health body gives no limit for is never loaded into.
+fn pool_of(labels: &[&str]) -> &'static str {
+    for l in labels {
+        match *l {
+            "embeddings" | "embedding" => return "embedding",
+            "reranking" => return "reranking",
+            "image" => return "image",
+            "audio" => return "audio",
+            "tts" => return "tts",
+            "transcription" => return "transcription",
+            _ => {}
+        }
+    }
+    "llm"
+}
+
+/// The pool of every downloaded model in a `/models` body.
+fn parse_pools(body: &[u8]) -> Result<Vec<(String, &'static str)>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /models json: {e}"))?;
+    let data = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .ok_or("no data array in /models")?;
+    Ok(data
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?.to_string();
+            let labels: Vec<&str> = m
+                .get("labels")
+                .and_then(|l| l.as_array())
+                .map(|l| l.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            Some((id, pool_of(&labels)))
+        })
+        .collect())
+}
+
+/// From a `/health` body: how many models `pool` holds now, and its limit
+/// (`max_models.<pool>`, 0 when absent).
+fn pool_usage(body: &[u8], pool: &str) -> Result<(usize, usize), String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
+    let loaded = v
+        .get("all_models_loaded")
+        .and_then(|d| d.as_array())
+        .ok_or("no all_models_loaded array in /health")?;
+    let used = loaded
+        .iter()
+        .filter(|m| m.get("type").and_then(|t| t.as_str()) == Some(pool))
+        .count();
+    let max = v
+        .get("max_models")
+        .and_then(|m| m.get(pool))
+        .and_then(|n| n.as_u64())
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
+    Ok((used, max))
+}
+
 /// The `/api/v1/load` body: an embedding model keeps its pinned args.
 fn load_body(id: &str) -> String {
     if id == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&id) {
@@ -155,12 +217,13 @@ pub async fn preload_roles(
     if !enabled {
         return RolePreload::Disabled;
     }
-    let downloaded = match admin.models_raw().await {
-        Ok(b) => match parse_downloaded_models(&b) {
-            Ok(d) => d,
-            Err(e) => return RolePreload::Unavailable(e),
-        },
-        Err(e) => return RolePreload::Unavailable(e.to_string()),
+    let listed = match admin.models_raw().await {
+        Ok(b) => parse_downloaded_models(&b).and_then(|d| Ok((d, parse_pools(&b)?))),
+        Err(e) => Err(e.to_string()),
+    };
+    let (downloaded, pools) = match listed {
+        Ok(l) => l,
+        Err(e) => return RolePreload::Unavailable(e),
     };
     let mut resident = match admin.loaded_models().await {
         Ok(r) => r,
@@ -183,6 +246,33 @@ pub async fn preload_roles(
         }
         if !loaded.is_empty() {
             sleep(backoff.gap).await;
+        }
+        // lemond never refuses a load: a full pool evicts its LRU model
+        // with a 200. So check the pool BEFORE sending; the diff below is the
+        // backstop.
+        let pool = pools
+            .iter()
+            .find(|(m, _)| m == id)
+            .map_or("llm", |(_, p)| *p);
+        let usage = match admin.health_raw().await {
+            Ok(b) => pool_usage(&b, pool),
+            Err(e) => Err(e.to_string()),
+        };
+        match usage {
+            Ok((used, max)) if used < max => {}
+            Ok((used, max)) => {
+                tracing::warn!(
+                    model = %id, %pool, resident = used, max,
+                    "lemonade role preload: pool full; load not sent (it would evict); run stopped"
+                );
+                return RolePreload::PoolFull {
+                    model: id.clone(),
+                    pool: pool.to_string(),
+                    resident: used,
+                    max,
+                };
+            }
+            Err(e) => return RolePreload::Unavailable(e),
         }
         let mut tries = backoff.retry_delays.iter();
         loop {
