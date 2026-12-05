@@ -759,11 +759,11 @@ fn main() {
         },
         None => None,
     };
-    if vm_guest_skips_local_inference(listen_vsock_port.is_some()) {
+    if let Some((key, value)) = vm_guest_inference_env(listen_vsock_port.is_some()) {
         // SAFETY: single-threaded argument parsing, before any subsystem runs.
         // Exported (not a static) so every lane this guest spawns inherits it.
         unsafe {
-            std::env::set_var("TILLANDSIAS_NO_LOCAL_INFERENCE", "1");
+            std::env::set_var(key, value);
         }
     }
     let debug = user_args.iter().any(|a| a == "--debug");
@@ -8047,6 +8047,11 @@ fn init_images(all: [&'static str; 11], no_local_inference: bool) -> Vec<&'stati
 /// so the three-host truth table is unit-tested.
 fn vm_guest_skips_local_inference(listen_vsock: bool) -> bool {
     listen_vsock
+}
+
+/// The env a VM guest exports for itself and its lanes (2580-wnol).
+fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static str)> {
+    vm_guest_skips_local_inference(listen_vsock).then_some(("TILLANDSIAS_NO_LOCAL_INFERENCE", "1"))
 }
 
 fn local_inference_disabled() -> bool {
@@ -40598,19 +40603,15 @@ esac
     /// the inference container and its image; Linux keeps both.
     #[test]
     fn vm_guest_skips_local_inference_2580() {
-        // Windows (WSL2) and macOS guests serve the wire on vsock.
-        assert!(vm_guest_skips_local_inference(true));
-        // Linux runs natively: no vsock, inference stays.
-        assert!(!vm_guest_skips_local_inference(false));
-        let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"));
-        let w = source_window(
-            source,
-            "if vm_guest_skips_local_inference(listen_vsock_port.is_some())",
+        // Windows (WSL2) and macOS guests serve the wire on vsock: they export
+        // the switch, so every lane they spawn inherits it.
+        assert_eq!(
+            vm_guest_inference_env(true),
+            Some(("TILLANDSIAS_NO_LOCAL_INFERENCE", "1"))
         );
-        assert!(
-            w.contains("set_var(\"TILLANDSIAS_NO_LOCAL_INFERENCE\", \"1\")"),
-            "the guest must export the switch so spawned lanes inherit it"
-        );
+        assert!(inference_disable_flag(Some("1")));
+        // Linux runs natively: no vsock, nothing exported, inference stays.
+        assert_eq!(vm_guest_inference_env(false), None);
     }
 
     #[test]
