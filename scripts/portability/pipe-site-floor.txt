@@ -499,7 +499,6 @@ scripts scripts/test-enclave-network-internal-discovery.sh 1
 scripts scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh 13
 scripts scripts/test-forge-src-budget-report.sh 1
 scripts scripts/test-forge-swap-service.sh 6
-scripts scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-gate-step-skip-exit.sh 3
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18

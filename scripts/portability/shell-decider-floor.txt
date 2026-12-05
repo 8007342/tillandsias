@@ -56,7 +56,6 @@ scripts/test-exec-bits-guard-end-to-end.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-src-budget-report.sh
 scripts/test-forge-swap-service.sh
-scripts/test-fragment-batch-never-collapses-verdicts.sh
 scripts/test-fragment-status-loss-row-boundary.sh
 scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
