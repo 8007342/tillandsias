@@ -1,5 +1,5 @@
 # @trace spec:default-image
-# @trace order:2473-ocla, order:2454-lhar, order:2456-lrly
+# @trace order:2473-ocla, order:2456-lrly
 #
 # The OpenCode lane offers local-model agents on Tab (local-build, local-plan)
 # served by the host's Lemonade Server, but only when Lemonade lists a usable
@@ -31,5 +31,5 @@ observability:
     test: "forge-opencode-local-agents"
 
 rollback:
-  on_failure: "read the FAIL lines; the generator is lemonade_opencode_config in images/default/lib-local-models.sh and the opencode mode of images/default/lua/local-models-pi.lua"
-  command: "grep -nE 'lemonade_opencode_config|mode == \"opencode\"' images/default/lib-local-models.sh images/default/lua/local-models-pi.lua images/default/entrypoint-forge-opencode.sh"
+  on_failure: "read the FAIL lines; the generator is lemonade_opencode_config in images/default/lib-local-models.sh and the opencode mode of images/default/lua/local-models.lua"
+  command: "grep -nE 'lemonade_opencode_config|mode == \"opencode\"' images/default/lib-local-models.sh images/default/lua/local-models.lua images/default/entrypoint-forge-opencode.sh"

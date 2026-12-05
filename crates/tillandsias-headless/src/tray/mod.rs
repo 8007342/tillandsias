@@ -331,10 +331,6 @@ enum LaunchKind {
     Antigravity,
     /// GitHub Copilot CLI lane (2063-nfag).
     Copilot,
-    /// Pi on local Lemonade models (@trace order:2454-lhar).
-    Pi,
-    /// Oh My Pi on local Lemonade models (@trace order:2455-lomp).
-    Omp,
     Maintenance,
 }
 
@@ -2255,8 +2251,6 @@ fn handle_launch_cloud_project(service: Arc<TrayService>, cloud: ProjectEntry, k
                 LaunchKind::OpenCode => "--opencode",
                 LaunchKind::Antigravity => "--antigravity",
                 LaunchKind::Copilot => "--copilot",
-                LaunchKind::Pi => "--pi",
-                LaunchKind::Omp => "--omp",
                 LaunchKind::Maintenance => "--bash",
                 LaunchKind::OpenCodeWeb => "--opencode-web",
                 LaunchKind::Observatorium => "--observatorium",
@@ -2471,22 +2465,18 @@ enum LeafAction {
     OpenCode,
     Antigravity,
     Copilot,
-    Pi,
-    Omp,
     OpenCodeWeb,
     Observatorium,
     Maintenance,
 }
 
 impl LeafAction {
-    const ALL: [LeafAction; 10] = [
+    const ALL: [LeafAction; 8] = [
         LeafAction::Claude,
         LeafAction::Codex,
         LeafAction::OpenCode,
         LeafAction::Antigravity,
         LeafAction::Copilot,
-        LeafAction::Pi,
-        LeafAction::Omp,
         LeafAction::OpenCodeWeb,
         LeafAction::Observatorium,
         LeafAction::Maintenance,
@@ -2502,10 +2492,6 @@ impl LeafAction {
             LeafAction::Observatorium => 5,
             LeafAction::Maintenance => 6,
             LeafAction::Copilot => 7,
-            // 2454-lhar / 2455-lomp: 8 is the submenu node, so the new
-            // leaves take 9 and 10 and no older id moves.
-            LeafAction::Pi => 9,
-            LeafAction::Omp => 10,
         }
     }
 
@@ -2516,8 +2502,6 @@ impl LeafAction {
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
             LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
-            LeafAction::Pi => "\u{1F967} Pi",
-            LeafAction::Omp => "\u{1F370} Oh My Pi",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -2536,8 +2520,6 @@ impl From<LeafAction> for LaunchKind {
             LeafAction::OpenCode => LaunchKind::OpenCode,
             LeafAction::Antigravity => LaunchKind::Antigravity,
             LeafAction::Copilot => LaunchKind::Copilot,
-            LeafAction::Pi => LaunchKind::Pi,
-            LeafAction::Omp => LaunchKind::Omp,
             LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
             LeafAction::Observatorium => LaunchKind::Observatorium,
             LeafAction::Maintenance => LaunchKind::Maintenance,
@@ -2561,10 +2543,9 @@ const LOADING_CLOUD_ID: i32 = 0x7FFF_FFFE;
 /// `handle_cloud_overflow_click`); a future GtkWindow picker would replace
 /// that fallback in place. @trace spec:tray-ux
 const CLOUD_OVERFLOW_ID: i32 = 0x7FFF_FFFC;
-/// One past the highest leaf offset. The submenu node (offset 8) sits inside
-/// this range since 2454-lhar / 2455-lomp added offsets 9 and 10, so
-/// `project_action_from_id` tests for the submenu id first.
-const PROJECT_LEAF_COUNT: i32 = 11;
+/// One past the submenu node (offset 8), which sits above the highest leaf
+/// offset (7). `project_action_from_id` tests for the submenu id first.
+const PROJECT_LEAF_COUNT: i32 = 9;
 const PROJECT_SUBMENU_OFFSET: i32 = 8;
 
 /// Maximum number of cloud projects rendered as top-level entries inside the
@@ -3085,8 +3066,6 @@ fn shared_id_to_int(id: &str) -> i32 {
                     "observatorium" => 5,
                     "maintenance" => 6,
                     "copilot" => 7,
-                    "pi" => 9,
-                    "omp" => 10,
                     "" => PROJECT_SUBMENU_OFFSET,
                     _ => return fallback_menu_id(other),
                 };
@@ -7494,7 +7473,7 @@ mod tests {
             .build();
         let submenu = build_project_submenu(&state, &project, ProjectScope::Cloud);
 
-        assert_eq!(submenu.2.len(), 10);
+        assert_eq!(submenu.2.len(), 8);
         let leaf_labels = labels(&submenu);
         assert_eq!(leaf_labels[0], "alpha");
         assert!(leaf_labels[1].contains("Claude"));
@@ -7502,12 +7481,9 @@ mod tests {
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
         assert!(leaf_labels[5].contains("Copilot"));
-        // 2454-lhar / 2455-lomp
-        assert!(leaf_labels[6].contains("Pi") && !leaf_labels[6].contains("Oh My"));
-        assert!(leaf_labels[7].contains("Oh My Pi"));
-        assert!(leaf_labels[8].contains("OpenCode Web"));
-        assert!(leaf_labels[9].contains("Observatorium"));
-        assert!(leaf_labels[10].contains("Maintenance"));
+        assert!(leaf_labels[6].contains("OpenCode Web"));
+        assert!(leaf_labels[7].contains("Observatorium"));
+        assert!(leaf_labels[8].contains("Maintenance"));
     }
 
     #[test]
@@ -7531,30 +7507,6 @@ mod tests {
             cloud_project_base("alpha") + LeafAction::Copilot.offset()
         );
     }
-
-    /// @trace order:2454-lhar, order:2455-lomp. Pi and Oh My Pi take offsets
-    /// 9 and 10 (8 stays the submenu node), so every older id is unchanged and
-    /// the new leaves stay inside the project's 16-id stride.
-    #[test]
-    fn pi_and_omp_leaf_ids_round_trip_and_stay_inside_their_project() {
-        for (verb, action, kind) in [
-            ("pi", LeafAction::Pi, LaunchKind::Pi),
-            ("omp", LeafAction::Omp, LaunchKind::Omp),
-        ] {
-            assert_eq!(LeafAction::from_offset(action.offset()), Some(action));
-            assert_ne!(action.offset(), PROJECT_SUBMENU_OFFSET);
-            assert!(action.offset() < 16);
-            assert_eq!(
-                shared_id_to_int(&format!("project.cloud.alpha.{verb}")),
-                cloud_project_base("alpha") + action.offset()
-            );
-            assert_eq!(LaunchKind::from(action), kind);
-        }
-        // Older ids are unchanged.
-        assert_eq!(LeafAction::Copilot.offset(), 7);
-        assert_eq!(LeafAction::Maintenance.offset(), 6);
-    }
-
     #[test]
     fn project_leaves_disabled_when_podman_missing() {
         let project = ProjectEntry {
