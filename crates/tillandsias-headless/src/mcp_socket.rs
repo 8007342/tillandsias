@@ -874,11 +874,17 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         )
                     })
                 }
-                // 2568-ghcn: load advice, per lane (the back-off is the lane's).
-                "gpu.load_advice" => {
+                // 2568-ghcn: load advice, per lane (the back-off is the lane's);
+                // 2568-tyqn: the forecast, a dry run of it.
+                "gpu.load_advice" | "gpu.forecast" => {
                     let empty = serde_json::json!({});
                     let arguments = req["params"].get("arguments").unwrap_or(&empty);
-                    match crate::gpu_queue::load_advice(project_label, arguments) {
+                    let answer = if tool_name == "gpu.forecast" {
+                        crate::gpu_queue::forecast(project_label, arguments)
+                    } else {
+                        crate::gpu_queue::load_advice(project_label, arguments)
+                    };
+                    match answer {
                         Ok(result) => serde_json::json!({
                             "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                         }),

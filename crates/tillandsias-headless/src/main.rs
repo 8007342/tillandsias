@@ -106,6 +106,9 @@ mod gpu_queue;
 // 2568-ghcn: model-load admission (floor, churn breaker, per-lane back-off).
 #[cfg(feature = "host-services")]
 mod load_admission;
+// 2568-tyqn: the measured forecast behind gpu.forecast.
+#[cfg(feature = "host-services")]
+mod forecast;
 #[cfg(feature = "host-services")]
 mod provenance;
 #[cfg(feature = "host-services")]
