@@ -25,7 +25,7 @@ critical_path:
   - step: "latest resolved, verified and recorded; baseline on no-avx2; digest mismatch refused; no digest refused; failed probe rolls back; current does not download; TTL does no network; offline uses last-good; lanes refresh only their own harness; unpinned npm named; require_opencode wired; the marked release installs; a marked v2 or non-full release is refused before download"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-opencode-is-pinned.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:forge-opencode-is-pinned:13 arms"
+    expected_behavior: "ok:forge-opencode-is-pinned:15 arms"
 
 observability:
   traces:
