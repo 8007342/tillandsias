@@ -82,7 +82,6 @@ scripts/test-preflight-fixtures-default-target.sh
 scripts/test-pretooluse-command-policy.sh
 scripts/test-refusal-affordance-added.sh
 scripts/test-relay-preflight.sh
-scripts/test-release-asset-integrity.sh
 scripts/test-reopen-is-history-not-loss.sh
 scripts/test-reset-state-contract.sh
 scripts/test-running-image-freshness.sh
