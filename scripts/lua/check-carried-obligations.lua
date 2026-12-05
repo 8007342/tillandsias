@@ -1,5 +1,5 @@
--- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, spec:ci-release
--- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE
+-- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
+-- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-carried-obligations.lua — what does THIS change owe each carried
 -- obligation backlog? The rule is methodology/convergence.yaml
@@ -211,6 +211,46 @@ local function shell_population(ref, b)
     table.sort(pop)
     return pop
 end
+-- ORDER 2219-crmv: a RETIRED uncounted script pays too. Deleting a top-level
+-- scripts/*.sh outside the population (a wrapper or a tombstone) is exactly
+-- the cleanup the backlog wants, yet it lowers no counter, so it used to need
+-- an uncounted-item waiver. It pays when the change deletes more top-level
+-- scripts/*.sh (bootstrap shell and the population excluded: the counter
+-- above judges those) than it adds, so a rename, or a delete beside a new
+-- script, never does. Returns the first such deletion.
+local function retired_uncounted(base, head, b)
+    local globs = (type(b) == "table" and type(b.population) == "table" and #b.population > 0) and b.population or DEFAULT_POPULATION
+    local pats = {}
+    for _, g in ipairs(globs) do pats[#pats + 1] = glob_to_pattern(g) end
+    local function in_pop(f)
+        for _, pat in ipairs(pats) do if f:match(pat) then return true end end
+        return false
+    end
+    local excl = (type(b) == "table" and type(b.population_excludes) == "string") and b.population_excludes
+        or "scripts/portability/bootstrap-shell-allowlist.txt"
+    local function top_sh(ref)
+        local _, allow = git({ "show", ref .. ":" .. excl })
+        local boot = {}
+        for _, l in ipairs(text.lines(allow)) do
+            local f = l:match("^%s*(%S+)")
+            if f and not f:find("^#") then boot[f] = true end
+        end
+        local _, tree = git({ "ls-tree", "--name-only", ref, "scripts/" })
+        local set = {}
+        for _, f in ipairs(lines(tree)) do
+            if f:match("^scripts/[^/]+%.sh$") and not boot[f] and not in_pop(f) then set[f] = true end
+        end
+        return set
+    end
+    local at_base, at_head = top_sh(base), top_sh(head)
+    local deleted, added = {}, 0
+    for f in pairs(at_base) do if not at_head[f] then deleted[#deleted + 1] = f end end
+    for f in pairs(at_head) do if not at_base[f] then added = added + 1 end end
+    if #deleted <= added then return nil end
+    table.sort(deleted)
+    return deleted[1]
+end
+
 -- ── the forge-helper-shell counter, at a ref (order 2049-w2q6 / 2049-74tx) ──
 -- openspec change forge-lua-helpers D4: the shell-outs in the forge image's
 -- sourced helpers, images/default/lib-*.sh, are a carried-obligation backlog
@@ -459,8 +499,17 @@ local function taken_items()
             mbr = text.trim(mbr)
             if mbr ~= "" then
                 local _, del = git({ "diff", "--name-only", "--diff-filter=D", mbr, ref })
+                -- ORDER 2122-hv95. ONE PAYMENT, ONE COMMIT. When both refs
+                -- later merge newer trunk, merge-base --all(HEAD, ref) has two
+                -- answers and git may pick the trunk one, from which our OWN
+                -- inherited deletion shows again (#1149/#1150/#1152 evicted by
+                -- #1156, 2026-11-19). A deletion is the other ref's only if a
+                -- commit HEAD does not already contain performs it.
+                local _, own_del = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
+                local by_ref = {}
+                for _, f in ipairs(lines(own_del)) do by_ref[f] = true end
                 for _, f in ipairs(lines(del)) do
-                    if not taken_cache[f] then taken_cache[f] = ref:gsub("^origin/", "") end
+                    if by_ref[f] and not taken_cache[f] then taken_cache[f] = ref:gsub("^origin/", "") end
                 end
             end
         end
@@ -488,9 +537,51 @@ local function wrapper_callee(path)
     return nil
 end
 
+-- ORDER 2470-jqnv. AN ITEM AN OPEN ROW BLOCKS IS NOT IN REACH.
+-- scripts/portability/shell-to-lua-blocked.txt names, one `<path> <order>` per
+-- line, an item whose port an OPEN plan row blocks (2469-qigv: the Lua door
+-- refuses test-reset-flags-are-accepted.sh's inert --reset-guest probe). Until
+-- this, the obligation offered that same item to every change in its area and
+-- each needed the same blocked-by waiver. An item is skipped only while the
+-- plan binary answers its order with an OPEN status; once the row closes it is
+-- offered again, so the list is never a permanent exemption. An order the plan
+-- cannot answer (no binary, unknown order) blocks NOTHING and says so: a
+-- lookup failure must not quietly hide work.
+local CLOSED = { implemented = true, verified = true, completed = true, done = true, obsoleted = true, obsolete = true }
+local blocked_cache
+local function blocked_items()
+    if blocked_cache then return blocked_cache end
+    blocked_cache = {}
+    local ok, listing = git({ "show", HEAD .. ":scripts/portability/shell-to-lua-blocked.txt" })
+    if not ok then return blocked_cache end
+    local plan = env.get("TILLANDSIAS_PLAN_BIN")
+    if not plan or plan == "" then plan = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
+    for _, l in ipairs(lines(listing)) do
+        local path, order = l:match("^%s*([^#%s]%S*)%s+(%d+%-%w+)%s*$")
+        if path then
+            local st = nil
+            if plan and plan ~= "" then
+                local r = proc.run({ argv = { plan, "status", order }, timeout_ms = 60000 })
+                if r.status == "exited" and r.code == 0 then
+                    st = text.trim(r.stdout or ""):match("^%S+\t(%S+)")
+                end
+            end
+            if not st then
+                log.raw("  blocked-unknown:" .. order .. " " .. path .. " (the plan could not answer the order's status; offered as usual)")
+            elseif CLOSED[st] then
+                log.raw("  blocked-closed:" .. order .. " " .. path .. " (" .. st .. "; offered again)")
+            else
+                blocked_cache[path] = order .. ":" .. st
+            end
+        end
+    end
+    return blocked_cache
+end
+
 local function candidates(pop, ceiling)
     local items = {}
     local taken = taken_items()
+    local blocked = blocked_items()
     for _, f in ipairs(pop) do
         local n = line_count(f:match("^([^:]+)") or f)
         local callee = n and n <= ceiling and wrapper_callee(f) or nil
@@ -501,6 +592,8 @@ local function candidates(pop, ceiling)
         end
         if n and n <= ceiling and taken[f] then
             log.raw("  taken-by:" .. taken[f] .. " " .. f .. " snapshot=" .. snapshot())
+        elseif n and n <= ceiling and blocked[f] then
+            log.raw("  blocked-by:" .. blocked[f] .. " " .. f .. " (2470-jqnv: an open row blocks its port)")
         elseif n and n <= ceiling then
             items[#items + 1] = { f, n, f:match("^scripts/test%-") and 1 or 0 }
         end
@@ -537,20 +630,38 @@ for _, b in ipairs(backlogs) do
         local base_pop, head_pop = counter(MERGE_BASE, b), counter(HEAD, b)
         local head_set = {}
         for _, f in ipairs(head_pop) do head_set[f] = true end
-        local removed = nil
-        for _, f in ipairs(base_pop) do if not head_set[f] then removed = f; break end end
+        local removed_all = {}
+        for _, f in ipairs(base_pop) do if not head_set[f] then removed_all[#removed_all + 1] = f end end
+        local removed = removed_all[1]
         -- 1589-hm2r (measured by yoga): taken-by used to filter only the
         -- OFFER, so a port duplicating another open work ref read as paid.
         -- After the refresh, an item another open ref already deletes is not
         -- this change's to pay with, unless the change carries a waiver.
-        local paid_by = (#head_pop < #base_pop and removed) and taken_items()[removed] or nil
+        -- 2240-bkdb: EVERY removed item is judged, not only the first. #1379
+        -- removed three; the first was free, so it read as paid while a later
+        -- one duplicated #1376. The refusal and its waiver name the TAKEN item.
+        local paid_by = nil
+        if #head_pop < #base_pop and removed then
+            local taken = taken_items()
+            for _, f in ipairs(removed_all) do
+                if taken[f] then paid_by = taken[f]; removed = f; break end
+            end
+        end
         if paid_by and not waivers[name] then
             paid_taken = paid_taken or (paid_by .. ":" .. removed)
             log.raw("  " .. removed .. " is already deleted by another open work ref (" .. paid_by .. ", snapshot=" .. snapshot() ..
                 "): two changes paid with the same item. Land one; on this one write `Carried-Waiver: " .. name ..
                 " conflict:" .. removed .. " (#<pr>)` in the message's last paragraph.")
+            -- 2152-t5p9: the waiver as its OWN line, at column 0, keyed by the
+            -- BACKLOG name. land-queue copies the first such line into its
+            -- eviction hint; without it the queue fell back to the verdict's
+            -- third field and told people to write `Carried-Waiver:
+            -- paid-but-taken-by <reason>`, which no backlog answers to.
+            log.raw("Carried-Waiver: " .. name .. " conflict:" .. removed .. " (#<pr>)")
         elseif #head_pop < #base_pop and removed and not paid_by then
             out.line("carried:" .. name .. ":paid:" .. removed)
+        elseif name == "shell-to-lua" and #head_pop <= #base_pop and retired_uncounted(MERGE_BASE, HEAD, b) then
+            out.line("carried:" .. name .. ":paid:retired-uncounted:" .. retired_uncounted(MERGE_BASE, HEAD, b))
         elseif waivers[name] then
             out.line("carried:" .. name .. ":waived:" .. waivers[name])
         else
@@ -566,6 +677,8 @@ for _, b in ipairs(backlogs) do
                 log.raw("  candidates (smallest existing items at or under " .. ceiling .. " lines; the offered one is picked by the work ref's order) snapshot=" .. snapshot() .. ":")
                 for _, c in ipairs(top) do log.raw("    " .. c[1] .. " (" .. c[2] .. " lines)") end
                 log.raw("  pay it: port one to scripts/lua/ on `tillandsias-plan script run`, delete the .sh, lower both floors with check-shell-ratchet.lua --dump-floors;")
+                -- 2263-6xsp: every new port declares what it reads.
+                log.raw("  a ported test fixture declares its inputs: `-- inputs: <paths>` in its header (gate-changed.sh --check-declared holds it honest), unless it scans the live tree;")
                 log.raw("  or put this trailer on any commit in the change, in the message's LAST paragraph next to Co-Authored-By (git reads trailers only there); one line; reasons too-big:<item>:<lines>, blocked-by:<order>, no-item-in-reach, conflict:<work-ref>, uncounted-item:<path>:")
                 log.raw("Carried-Waiver: " .. name .. " <reason>")
             end

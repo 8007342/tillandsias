@@ -63,6 +63,10 @@ pub struct VzRuntime {
     /// probe escapes don't spill onto the user's terminal; the tray leaves it
     /// false (serial on stderr for live diagnostics).
     serial_to_log: std::sync::atomic::AtomicBool,
+    /// 2450-gkop: console.log's length when `start()` opened it for this
+    /// boot, so a dead-guest verdict reads only what THIS boot wrote (the log
+    /// is appended across boots). `u64::MAX` before any start.
+    console_boot_offset: std::sync::atomic::AtomicU64,
     /// 1642-cc54: this boot's clean-power-off token, minted by `start()` and
     /// handed to the guest through cidata. `stop()` honours the guest's
     /// clean-off line only when it carries this token.
@@ -399,6 +403,7 @@ impl VzRuntime {
             #[cfg(target_os = "macos")]
             host_listener: std::sync::Mutex::new(None),
             serial_to_log: std::sync::atomic::AtomicBool::new(false),
+            console_boot_offset: std::sync::atomic::AtomicU64::new(u64::MAX),
             shutdown_token: std::sync::Mutex::new(None),
             restore_from: std::sync::Mutex::new(None),
             #[cfg(target_os = "macos")]
@@ -491,6 +496,7 @@ impl VzRuntime {
             ],
             nvram: Some(existing("nvram.bin").unwrap_or_else(|| tmp.path().join("nvram.bin"))),
             entropy,
+            balloon: true,
             identity: None,
             ..boot::VzBootConfig::defaults()
         };
@@ -686,6 +692,12 @@ impl VzRuntime {
         std::fs::read_to_string(self.provision_state_path())
             .map(|t| t.lines().any(|l| l.trim() == "phase complete"))
             .unwrap_or(false)
+    }
+
+    /// The provision record as text, empty when absent (order 2449-kxrb reads
+    /// it when the guest stops on its own; see `guest_stopped_verdict`).
+    pub(crate) fn provision_state_text(&self) -> String {
+        std::fs::read_to_string(self.provision_state_path()).unwrap_or_default()
     }
 
     /// Host-side directory shared into the guest so the provisioning script can
@@ -1122,7 +1134,19 @@ impl VzRuntime {
         });
 
         // 1. Write user-data
-        let user_data_content = provision_user_data(secure_control_wire);
+        let measure = measurement_overrides(&|k| std::env::var(k).ok(), u64::MAX);
+        if measure.skip_kernel_upgrade
+            || measure.kernel_args.is_some()
+            || measure.containers_fs.is_some()
+        {
+            eprintln!(
+                "[tillandsias-vz] MEASUREMENT OVERRIDE (2521-kpan): guest skip_kernel_upgrade={} \
+                 kernel_args={:?} containers_fs={:?}. Not a supported configuration.",
+                measure.skip_kernel_upgrade, measure.kernel_args, measure.containers_fs
+            );
+        }
+        let user_data_content =
+            apply_guest_measurement(&provision_user_data(secure_control_wire), &measure);
 
         // 1055-e8ie. THE PROVISIONING SCRIPT IS PART OF THE INSTANCE IDENTITY.
         //
@@ -1234,6 +1258,149 @@ fn home_src_dir() -> std::path::PathBuf {
 /// HTTP 500 (the order-406 root cause).
 ///
 /// @trace order:804-deux, order:804-bpke
+/// Order 2521-kpan. MEASUREMENT SEAMS for the macOS guest-fault investigation
+/// (memory size, balloon, guest kernel command line, skipping the 1925-gupg
+/// upgrade). Like `TILLANDSIAS_VZ_CPU_COUNT_FOR_MEASUREMENT` these are NOT
+/// configuration: they are read from the environment only, are unset in every
+/// normal launch, and with all of them unset this returns exactly the defaults
+/// (pinned by `measurement_settings_unset_leave_every_default`). Memory can only
+/// CONSTRAIN the guest (2..=the host-derived GiB), never grow it.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MeasurementOverrides {
+    pub memory_bytes: u64,
+    pub balloon: bool,
+    pub kernel_args: Option<String>,
+    pub skip_kernel_upgrade: bool,
+    /// 2567-ctfs: `xfs` or `ext4` puts /var/lib/containers on its own disk.
+    pub containers_fs: Option<&'static str>,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) const MEASURE_MEMORY_GIB: &str = "TILLANDSIAS_VZ_MEMORY_GIB_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
+pub(crate) const MEASURE_BALLOON: &str = "TILLANDSIAS_VZ_BALLOON_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
+pub(crate) const MEASURE_KERNEL_ARGS: &str = "TILLANDSIAS_VZ_GUEST_KERNEL_ARGS_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
+pub(crate) const MEASURE_SKIP_UPGRADE: &str = "TILLANDSIAS_VZ_SKIP_GUEST_UPGRADE_FOR_MEASUREMENT";
+#[cfg(target_os = "macos")]
+pub(crate) const MEASURE_CONTAINERS_FS: &str = "TILLANDSIAS_VZ_CONTAINERS_FS_FOR_MEASUREMENT";
+
+#[cfg(target_os = "macos")]
+pub(crate) fn measurement_overrides(
+    get: &dyn Fn(&str) -> Option<String>,
+    derived_memory_bytes: u64,
+) -> MeasurementOverrides {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let memory_bytes = get(MEASURE_MEMORY_GIB)
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|g| *g >= 2 && g.saturating_mul(GIB) <= derived_memory_bytes)
+        .map(|g| g * GIB)
+        .unwrap_or(derived_memory_bytes);
+    let balloon = get(MEASURE_BALLOON).is_none_or(|v| v.trim() != "0");
+    // Only a plain token list reaches a shell line and the kernel command line.
+    let kernel_args = get(MEASURE_KERNEL_ARGS)
+        .map(|v| v.trim().to_string())
+        .filter(|v| {
+            !v.is_empty()
+                && v.len() <= 200
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " ._=,-".contains(c))
+        });
+    let skip_kernel_upgrade = get(MEASURE_SKIP_UPGRADE).is_some_and(|v| v.trim() == "1");
+    let containers_fs = match get(MEASURE_CONTAINERS_FS).as_deref().map(str::trim) {
+        Some("xfs") => Some("xfs"),
+        Some("ext4") => Some("ext4"),
+        _ => None,
+    };
+    MeasurementOverrides {
+        memory_bytes,
+        balloon,
+        kernel_args,
+        skip_kernel_upgrade,
+        containers_fs,
+    }
+}
+
+/// Apply the guest-side 2521-kpan seams to the provisioning script. With no
+/// guest-side override the script is returned byte-identical.
+///
+/// Kernel args ride every `grubby ... console=hvc0` line, so they take effect
+/// from the 2449-kxrb reboot on. With the upgrade skipped there is no reboot
+/// and the whole run stays on the release-day kernel (the 6.19.10 arm).
+#[cfg(target_os = "macos")]
+pub(crate) fn apply_guest_measurement(script: &str, ov: &MeasurementOverrides) -> String {
+    let mut s = script.to_string();
+    if ov.skip_kernel_upgrade {
+        s = s.replace(
+            "if dnf -y upgrade --refresh; then",
+            "if echo \"tillandsias-guest-upgrade SKIPPED for measurement (2521-kpan)\" >> /var/log/tillandsias-provision-marker && false; then",
+        );
+    }
+    if let Some(args) = &ov.kernel_args {
+        s = s.replace(
+            "--args=\"console=hvc0\"",
+            &format!("--args=\"console=hvc0 {args}\""),
+        );
+    }
+    if let Some(fs) = ov.containers_fs {
+        s = s.replacen(
+            CONTAINERS_FS_ANCHOR,
+            &format!("{}{CONTAINERS_FS_ANCHOR}", containers_fs_block(fs)),
+            1,
+        );
+    }
+    s
+}
+
+/// 2567-ctfs inserts its block before this line: after the network wait (so
+/// xfsprogs can be installed) and before podman is installed or first runs.
+#[cfg(target_os = "macos")]
+const CONTAINERS_FS_ANCHOR: &str = "# Order 1925-gupg. UPGRADE THE GUEST OS FIRST.";
+
+/// 2567-ctfs, MEASUREMENT ONLY. Puts /var/lib/containers on the host's
+/// `tillandsias-ctrs` disk, formatted `fs`, so a 2521-kpan arm can tell btrfs
+/// faults from faults below the filesystem. A failure aborts provisioning
+/// (through the ERR trap) rather than silently measuring btrfs again.
+#[cfg(target_os = "macos")]
+fn containers_fs_block(fs: &str) -> String {
+    let mkfs = if fs == "xfs" {
+        "mkfs.xfs -q -f -L tillandsias-ctrs"
+    } else {
+        "mkfs.ext4 -q -F -L tillandsias-ctrs"
+    };
+    let install = if fs == "xfs" {
+        "command -v mkfs.xfs >/dev/null || dnf -y install xfsprogs || return 1"
+    } else {
+        "command -v mkfs.ext4 >/dev/null || dnf -y install e2fsprogs || return 1"
+    };
+    format!(
+        r#"# 2567-ctfs MEASUREMENT ONLY (2521-kpan): /var/lib/containers on {fs}.
+tillandsias_measure_containers_fs() {{
+  local dev=/dev/disk/by-id/virtio-tillandsias-ctrs mnt=/var/lib/containers rc=0
+  [ -b "$dev" ] || {{ echo "[tillandsias-provision] no $dev for the {fs} containers arm" >&2; return 1; }}
+  {install}
+  blkid -p "$dev" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" = 2 ]; then
+    {mkfs} "$dev" || return 1
+  elif [ "$rc" != 0 ]; then
+    return 1
+  fi
+  mkdir -p "$mnt" || return 1
+  grep -q "^LABEL=tillandsias-ctrs " /etc/fstab \
+    || echo "LABEL=tillandsias-ctrs $mnt {fs} nofail 0 0" >> /etc/fstab || return 1
+  mountpoint -q "$mnt" || mount "$mnt" || return 1
+  mountpoint -q "$mnt" || return 1
+  restorecon -R "$mnt" 2>/dev/null || true
+  echo "tillandsias-containers-fs {fs} $(findmnt -no FSTYPE "$mnt") (2567-ctfs)" >> /var/log/tillandsias-provision-marker
+}}
+tillandsias_measure_containers_fs || {{ echo "tillandsias-containers-fs FAILED (2567-ctfs)" >> /var/log/tillandsias-provision-marker; false; }}
+
+"#
+    )
+}
+
 #[cfg(target_os = "macos")]
 /// The cloud-init `user-data` provisioning script for the macOS VZ guest.
 ///
@@ -1283,6 +1450,21 @@ echo "tillandsias-provision-start $(date -u +%FT%TZ)" > /var/log/tillandsias-pro
 trap 'rc=$?; { echo "tillandsias-provision-FAILED line=$LINENO rc=$rc cmd=$BASH_COMMAND $(date -u +%FT%TZ)"; echo "--- systemd state at failure ---"; systemctl --no-pager --failed 2>&1 | head -20; systemctl status tillandsias-headless-fetch.service tillandsias-headless.service --no-pager 2>&1 | head -40; } >> /var/log/tillandsias-provision-marker; { echo "tillandsias-provision-state v1"; echo "written_at $(date -u +%s)"; echo "written_at_iso $(date -u +%FT%TZ)"; echo "phase failed"; echo "line $LINENO"; echo "rc $rc"; echo "cmd $BASH_COMMAND"; } > "$PROV_STATE" 2>/dev/null || true' ERR
 set -euo pipefail
 
+# ORDER 1642-cc54 / 2521-kpan. THE FIRST BOOT'S KERNEL MESSAGES REACH hvc0.
+# This boot comes from the cloud image's own GRUB entry, whose cmdline has no
+# console=hvc0 (that is added by grubby below and takes effect only from the
+# next boot), and journald's ForwardToConsole does NOT forward kernel
+# messages. MEASURED 2026-12-02: 25 lane consoles, 0 "kernel:" lines, and the
+# arm that never rebooted (kernel upgrade skipped) carried no kernel line at
+# all, so a guest kernel fault on the provisioning boot was invisible. dmesg
+# --follow replays the ring buffer from boot 0 and then follows it, so
+# everything before this line reaches console.log too. A transient unit, so it
+# outlives this script; skipped when the cmdline already routes the console.
+if ! grep -qw 'console=hvc0' /proc/cmdline; then
+  systemd-run --quiet --collect --unit=tillandsias-first-boot-kmsg \
+    /bin/sh -c 'exec dmesg --follow >/dev/hvc0' || true
+fi
+
 # Order 272 (guest-ssh-backdoor-closure): the secure control wire is the
 # ONLY host<->guest channel. No SSH keys are injected, and every sshd
 # surface is masked — the NAT-reachable daemon AND the AF_VSOCK socket
@@ -1331,6 +1513,71 @@ if dnf -y upgrade --refresh; then
   echo "tillandsias-guest-upgrade ok installed_kernel=$(rpm -q --last kernel-core | head -1 | cut -d' ' -f1) running_kernel=$(uname -r) $(date -u +%FT%TZ)" >> /var/log/tillandsias-provision-marker
 else
   echo "tillandsias-guest-upgrade FAILED rc=$? running_kernel=$(uname -r) (continuing on release-day packages) $(date -u +%FT%TZ)" >> /var/log/tillandsias-provision-marker
+fi
+
+# Order 2449-kxrb. BOOT THE UPGRADED KERNEL BEFORE ANYTHING IS BUILT ON IT.
+# The upgrade above replaces the kernel in place, but the guest keeps running the
+# release-day one until it boots again. Everything below (podman, the headless,
+# Vault, the five image builds) then ran on the kernel just replaced. Measured on
+# the v56.11.28.1 macOS smoke (2026-11-28, n=1): the guest oopsed in the vsock
+# transport and then in the 6.19.10 btrfs extent-map shrinker during the image
+# builds, and the lane died at the 300 s idle timeout.
+#
+# So when a newer kernel is installed than the one running, this run stops HERE.
+# It records `phase reboot-requested` for the host, enables a one-shot unit that
+# re-runs this same script on the next boot, and powers off cleanly. The host
+# boots the VM once more (VzRuntime: guest_stopped_verdict), and the re-run finds
+# the kernel current and provisions normally. The re-run is safe because this
+# script is already re-runnable (1055-e8ie re-provision). No headless unit,
+# Vault or CA has started yet, so nothing has to survive the reboot (2444-ckrb).
+#
+# AT MOST ONE REBOOT. The flag says this run IS the resumed one. If the kernel
+# is still not current then (GRUB did not pick the new entry), provisioning goes
+# on, on the running kernel, and says so, rather than rebooting forever.
+TILLANDSIAS_RESUME_FLAG=/var/lib/tillandsias/provision-resume
+_kr_running="$(uname -r 2>/dev/null || true)"
+_kr_installed="$(rpm -q --last kernel-core 2>/dev/null | head -1 | cut -d' ' -f1 || true)"
+_kr_installed="${_kr_installed#kernel-core-}"
+if [ -n "$_kr_running" ] && [ -n "$_kr_installed" ] && [ "$_kr_running" != "$_kr_installed" ]; then
+  if [ -e "$TILLANDSIAS_RESUME_FLAG" ]; then
+    echo "tillandsias-provision-reboot-skipped kernel_running=$_kr_running kernel_installed=$_kr_installed (already rebooted once; provisioning on the running kernel) $(date -u +%FT%TZ)" >> /var/log/tillandsias-provision-marker
+    rm -f "$TILLANDSIAS_RESUME_FLAG"
+  else
+    mkdir -p /var/lib/tillandsias /usr/local/libexec
+    cp -- "$0" /usr/local/libexec/tillandsias-provision.sh
+    chmod 0755 /usr/local/libexec/tillandsias-provision.sh
+    : > "$TILLANDSIAS_RESUME_FLAG"
+    cat > /etc/systemd/system/tillandsias-provision-resume.service << 'RESUME_UNIT'
+[Unit]
+Description=Tillandsias: finish provisioning on the upgraded kernel (2449-kxrb)
+ConditionPathExists=/var/lib/tillandsias/provision-resume
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/tillandsias-provision.sh
+
+[Install]
+WantedBy=multi-user.target
+RESUME_UNIT
+    systemctl daemon-reload
+    systemctl enable tillandsias-provision-resume.service
+    # The kernel's own console on hvc0 (1642-cc54, below) takes effect at the
+    # next boot. Set it now, so the boot that builds the images reports a
+    # kernel oops in console.log (2450-gkop). The 2026-11-28 oops reached no
+    # host-readable log because that boot had no kernel console.
+    grubby --update-kernel=ALL --args="console=hvc0" || true
+    echo "tillandsias-provision-reboot-requested kernel_running=$_kr_running kernel_installed=$_kr_installed $(date -u +%FT%TZ)" >> /var/log/tillandsias-provision-marker
+    { echo "tillandsias-provision-state v1"; echo "written_at $(date -u +%s)"; echo "written_at_iso $(date -u +%FT%TZ)"; echo "phase reboot-requested"; echo "kernel_running $_kr_running"; echo "kernel_installed $_kr_installed"; echo "kernel_reboot_pending yes"; } > "$PROV_STATE" 2>/dev/null || true
+    sync
+    systemctl poweroff --no-block
+    exit 0
+  fi
+elif [ -e "$TILLANDSIAS_RESUME_FLAG" ]; then
+  echo "tillandsias-provision-resumed kernel_running=$_kr_running $(date -u +%FT%TZ)" >> /var/log/tillandsias-provision-marker
+  rm -f "$TILLANDSIAS_RESUME_FLAG"
 fi
 
 # socat is the readiness probe's only external dependency (order 740-3k4s).
@@ -1937,9 +2184,31 @@ READY_STATE="$(systemctl is-active tillandsias-headless-ready.service 2>/dev/nul
 # for further records by anything parsing this file line-wise.
 HEADLESS_LOG="$(journalctl -u tillandsias-headless.service -n 20 --no-pager 2>/dev/null | sed 's/^/log /' || true)"
 
+# Order 2352-pvcm. KERNEL REBOOT PENDING IS EXPECTED, AND SAID. The 1925-gupg
+# upgrade above installs the newest kernel-core, but the guest keeps running the
+# kernel it booted until its next COLD boot (EFI -> GRUB picks the newest entry);
+# provisioning runs once, on the first boot. The tray's quit is a cold stop, so the
+# next launch boots the new kernel. Recorded here so the host can say so instead of
+# leaving an installed/running mismatch for a smoke to find (v56.11.24.1 finding 3).
+# Since 2449-kxrb the first run reboots into the new kernel before reaching this
+# point, so `yes` here now means that one reboot did not boot the new kernel.
+KERNEL_RUNNING="$(uname -r 2>/dev/null || true)"; [ -n "$KERNEL_RUNNING" ] || KERNEL_RUNNING=unknown
+KERNEL_INSTALLED="$(rpm -q --last kernel-core 2>/dev/null | head -1 | cut -d' ' -f1 || true)"
+KERNEL_INSTALLED="${KERNEL_INSTALLED#kernel-core-}"; [ -n "$KERNEL_INSTALLED" ] || KERNEL_INSTALLED=unknown
+KERNEL_REBOOT_PENDING=unknown
+if [ "$KERNEL_INSTALLED" != unknown ] && [ "$KERNEL_RUNNING" != unknown ]; then
+  if [ "$KERNEL_INSTALLED" = "$KERNEL_RUNNING" ]; then KERNEL_REBOOT_PENDING=no; else KERNEL_REBOOT_PENDING=yes; fi
+fi
+
+# Order 2352-pvcm. THE IN-GUEST MARKER GETS ITS COMPLETION LINE. It carried start,
+# upgrade and FAILED lines and never a completion, so a guest at Ready read exactly
+# like one that stopped after the upgrade (v56.11.24.1 smoke, finding 3). Best-effort
+# and BEFORE the state record below, which stays the last statement.
+echo "tillandsias-provision-complete kernel_running=$KERNEL_RUNNING kernel_installed=$KERNEL_INSTALLED kernel_reboot_pending=$KERNEL_REBOOT_PENDING $(date -u +%FT%TZ)" >> /var/log/tillandsias-provision-marker 2>/dev/null || true
+
 # Written LAST on purpose. Anything after it could fail while the record says
 # complete, which would be a fresh instance of this packet's defect.
-{ echo "tillandsias-provision-state v1"; echo "written_at $(date -u +%s)"; echo "written_at_iso $(date -u +%FT%TZ)"; echo "phase complete"; echo "guest_binary_sha256 $GUEST_BIN_SHA"; echo "headless_service_state $HEADLESS_STATE"; echo "headless_exec_main_start_timestamp $HEADLESS_START_TS"; echo "headless_exec_main_status $HEADLESS_EXIT_STATUS"; echo "headless_result $HEADLESS_RESULT"; echo "headless_nrestarts $HEADLESS_NRESTARTS"; echo "ready_service_state $READY_STATE"; echo "ready_service_state_note started --no-block; not-yet-active here is EXPECTED"; [ -n "$HEADLESS_LOG" ] && printf '%s\n' "$HEADLESS_LOG"; } > "$PROV_STATE" 2>/dev/null || true
+{ echo "tillandsias-provision-state v1"; echo "written_at $(date -u +%s)"; echo "written_at_iso $(date -u +%FT%TZ)"; echo "phase complete"; echo "guest_binary_sha256 $GUEST_BIN_SHA"; echo "kernel_running $KERNEL_RUNNING"; echo "kernel_installed $KERNEL_INSTALLED"; echo "kernel_reboot_pending $KERNEL_REBOOT_PENDING"; echo "headless_service_state $HEADLESS_STATE"; echo "headless_exec_main_start_timestamp $HEADLESS_START_TS"; echo "headless_exec_main_status $HEADLESS_EXIT_STATUS"; echo "headless_result $HEADLESS_RESULT"; echo "headless_nrestarts $HEADLESS_NRESTARTS"; echo "ready_service_state $READY_STATE"; echo "ready_service_state_note started --no-block; not-yet-active here is EXPECTED"; [ -n "$HEADLESS_LOG" ] && printf '%s\n' "$HEADLESS_LOG"; } > "$PROV_STATE" 2>/dev/null || true
 "#
     .replace("__SECURE_CONTROL_WIRE__", secure_control_wire)
     // ORDER 1055-e8ie. Substituted rather than interpolated: this script is a
@@ -2508,6 +2777,10 @@ pub const SWAP_IMAGE_FILE: &str = "vm-swap.img";
 /// `wipe_provisioned_artifacts`. Module scope so the reset code on every
 /// target can name it.
 pub const IDENTITY_IMAGE_FILE: &str = "vm-identity.img";
+/// 2567-ctfs, MEASUREMENT ONLY: removed with the VM directory by every destroy.
+pub const CONTAINERS_IMAGE_FILE: &str = "vm-containers-measurement.img";
+/// Sparse; the guest image store for a full lane fits with room to spare.
+pub const CONTAINERS_IMAGE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 /// Logical size of a new identity image. Sparse, so it costs only what the
 /// Vault store writes (kilobytes to a few MiB).
@@ -2763,6 +3036,10 @@ pub mod boot {
         /// [`IDENTITY_BLOCK_DEVICE_ID`]. Created once with
         /// [`ensure_identity_image`] and KEPT across rebuilds.
         pub identity_disk: Option<PathBuf>,
+        /// 2567-ctfs, MEASUREMENT ONLY: the disk that holds the guest's
+        /// /var/lib/containers, attached under [`CONTAINERS_BLOCK_DEVICE_ID`].
+        /// `None` unless TILLANDSIAS_VZ_CONTAINERS_FS_FOR_MEASUREMENT is set.
+        pub containers_disk: Option<PathBuf>,
         /// Host directories exposed to the guest over virtio-fs, in order.
         /// Empty installs no directory-sharing device at all — which is what
         /// `None` used to mean.
@@ -2779,6 +3056,9 @@ pub mod boot {
         /// boot. The save-restore probe also tries `false`, because Tart drops
         /// this device for VMs it can suspend.
         pub entropy: bool,
+        /// 2521-kpan: attach the virtio traditional memory balloon (the
+        /// default). `false` only under TILLANDSIAS_VZ_BALLOON_FOR_MEASUREMENT=0.
+        pub balloon: bool,
         /// 1918-vzsr: the machine identifier and MAC address to pin. `None`
         /// lets VZ pick fresh ones; a restore must reuse the saved VM's.
         pub identity: Option<MachineIdentity>,
@@ -2819,10 +3099,12 @@ pub mod boot {
                 cidata_iso: None,
                 swap_disk: None,
                 identity_disk: None,
+                containers_disk: None,
                 shares: Vec::new(),
                 nvram: None,
                 serial_writer_fd: None,
                 entropy: true,
+                balloon: true,
                 identity: None,
             }
         }
@@ -2839,12 +3121,17 @@ pub mod boot {
     /// Defined at module scope (all targets) and re-exported here: the
     /// cross-platform `stop()` cleanup names it too (1377-hcnv relay-fix).
     pub use super::SWAP_IMAGE_FILE;
-    pub use super::{IDENTITY_IMAGE_BYTES, IDENTITY_IMAGE_FILE};
+    pub use super::{
+        CONTAINERS_IMAGE_BYTES, CONTAINERS_IMAGE_FILE, IDENTITY_IMAGE_BYTES, IDENTITY_IMAGE_FILE,
+    };
 
     /// virtio-blk serial of the identity disk (1642-cc54), seen by the guest
     /// as `/dev/disk/by-id/virtio-tillandsias-id`. Short on purpose: a
     /// virtio-blk serial holds at most 20 bytes.
     pub const IDENTITY_BLOCK_DEVICE_ID: &str = "tillandsias-id";
+    /// 2567-ctfs: the guest finds the measurement containers disk as
+    /// `/dev/disk/by-id/virtio-tillandsias-ctrs`.
+    pub const CONTAINERS_BLOCK_DEVICE_ID: &str = "tillandsias-ctrs";
 
     /// virtio-blk serial the guest finds its swap disk by, as
     /// `/dev/disk/by-id/virtio-tillandsias-swap`. By identity rather than
@@ -2886,6 +3173,13 @@ pub mod boot {
                 path: path.clone(),
                 read_only: false,
                 identifier: Some(IDENTITY_BLOCK_DEVICE_ID),
+            });
+        }
+        if let Some(path) = &spec.containers_disk {
+            plan.push(StorageAttachment {
+                path: path.clone(),
+                read_only: false,
+                identifier: Some(CONTAINERS_BLOCK_DEVICE_ID),
             });
         }
         if let Some(path) = &spec.cidata_iso {
@@ -3189,10 +3483,12 @@ pub mod boot {
                 cfg.setEntropyDevices(&arr_e);
             }
 
-            let balloon = VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new();
-            let arr_b: Retained<NSArray<VZMemoryBalloonDeviceConfiguration>> =
-                NSArray::from_id_slice(&[Retained::cast(balloon)]);
-            cfg.setMemoryBalloonDevices(&arr_b);
+            if spec.balloon {
+                let balloon = VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new();
+                let arr_b: Retained<NSArray<VZMemoryBalloonDeviceConfiguration>> =
+                    NSArray::from_id_slice(&[Retained::cast(balloon)]);
+                cfg.setMemoryBalloonDevices(&arr_b);
+            }
 
             // virtio-fs shares. `home-src` is mounted by cloud-init at
             // /home/forge/src before the staged headless binary is installed;
@@ -3569,6 +3865,12 @@ impl VmRuntime for VzRuntime {
             // 54 KB / 78 boots ~22 hours later, i.e. ~680 bytes per start and
             // strictly monotonic. Not urgent by volume; unbounded by design.
             Self::rotate_console_log_if_oversized(&self.console_log_path());
+            self.console_boot_offset.store(
+                std::fs::metadata(self.console_log_path())
+                    .map(|m| m.len())
+                    .unwrap_or(0),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -3612,6 +3914,18 @@ impl VmRuntime for VzRuntime {
         // Baseline record: cheatsheets/runtime/macos-vz-guest-boot-baseline.md
         let (pinned_cpu_count, guest_memory_bytes) =
             guest_sizing(host_logical_cores(), host_memory_bytes());
+        // 2521-kpan measurement seams (memory, balloon); unset = these defaults.
+        let measure = measurement_overrides(&|k| std::env::var(k).ok(), guest_memory_bytes);
+        if measure.memory_bytes != guest_memory_bytes || !measure.balloon {
+            eprintln!(
+                "[tillandsias-vz] MEASUREMENT OVERRIDE (2521-kpan): memory={} GiB balloon={} \
+                 (host-derived default {} GiB, balloon on). Not a supported configuration.",
+                measure.memory_bytes / (1024 * 1024 * 1024),
+                measure.balloon,
+                guest_memory_bytes / (1024 * 1024 * 1024)
+            );
+        }
+        let guest_memory_bytes = measure.memory_bytes;
         eprintln!(
             "[tillandsias-vz] guest sizing: {pinned_cpu_count} vCPU / {} GiB (host: {} cores / {} \
              GiB) — order 919-jii2 host-headroom-aware allocation",
@@ -3804,6 +4118,25 @@ impl VmRuntime for VzRuntime {
                 }
             };
 
+        // 2567-ctfs, MEASUREMENT ONLY: the containers disk exists only while
+        // the override is set. Created once (the guest formats it on its first
+        // boot and the 2449-kxrb reboot must find it again); a destroy removes
+        // it with the VM directory. Refuse to boot rather than silently run
+        // the arm on btrfs.
+        let containers_disk = match measure.containers_fs {
+            None => None,
+            Some(fs) => {
+                let path = self.image_root.join(boot::CONTAINERS_IMAGE_FILE);
+                boot::ensure_identity_image(&path, boot::CONTAINERS_IMAGE_BYTES).map_err(|e| {
+                    format!(
+                        "2567-ctfs: could not create the {fs} containers disk {}: {e}",
+                        path.display()
+                    )
+                })?;
+                Some(path)
+            }
+        };
+
         let spec = boot::VzBootConfig {
             cpu_count,
             memory_bytes: guest_memory_bytes,
@@ -3811,10 +4144,12 @@ impl VmRuntime for VzRuntime {
             cidata_iso: Some(cidata_iso_path),
             swap_disk,
             identity_disk,
+            containers_disk,
             shares,
             nvram: Some(self.image_root.join("nvram.bin")),
             serial_writer_fd,
             entropy: true,
+            balloon: measure.balloon,
             identity: Some(identity),
         };
 
@@ -4168,106 +4503,158 @@ impl VmRuntime for VzRuntime {
         // start → wait_ready → vsock connect has consistent perceived
         // latency in the tray.
 
-        // ── Stage 1: structural state-poll ────────────────────────────
-        let deadline = Instant::now() + timeout;
-        let backoff_ms = [250u64, 500, 1000, 2000, 4000];
-        let mut step = 0usize;
-        loop {
-            // Re-acquire the lock briefly each iteration so we don't hold
-            // it across the multi-second CFRunLoop pump (would block
-            // concurrent stop()).
-            let state = {
-                let guard = self
-                    .vm
-                    .lock()
-                    .map_err(|e| format!("vm lock poisoned: {e}"))?;
-                let vm = match guard.as_ref() {
-                    Some(h) => &h.0,
-                    None => {
-                        return Err("VzRuntime::wait_ready: VM not running (start() first)".into());
-                    }
+        // Order 2449-kxrb: as in wait_phase_ready, a guest that powers off to
+        // boot its upgraded kernel is started again once, with a fresh deadline.
+        let mut rebooted = false;
+        'boot: loop {
+            // ── Stage 1: structural state-poll ────────────────────────────
+            let deadline = Instant::now() + timeout;
+            let backoff_ms = [250u64, 500, 1000, 2000, 4000];
+            let mut step = 0usize;
+            loop {
+                // Re-acquire the lock briefly each iteration so we don't hold
+                // it across the multi-second CFRunLoop pump (would block
+                // concurrent stop()).
+                let state = {
+                    let guard = self
+                        .vm
+                        .lock()
+                        .map_err(|e| format!("vm lock poisoned: {e}"))?;
+                    let vm = match guard.as_ref() {
+                        Some(h) => &h.0,
+                        None => {
+                            return Err(
+                                "VzRuntime::wait_ready: VM not running (start() first)".into()
+                            );
+                        }
+                    };
+                    unsafe { vm.state() }.0
                 };
-                unsafe { vm.state() }.0
-            };
-            // 1 = VZVirtualMachineStateRunning → proceed to stage 2.
-            if state == 1 {
-                break;
+                // 1 = VZVirtualMachineStateRunning → proceed to stage 2.
+                if state == 1 {
+                    break;
+                }
+                // 3 = Error; abort immediately.
+                if state == 3 {
+                    return Err(format!(
+                        "VzRuntime::wait_ready: VM state Error (={state}) during stage 1"
+                    ));
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "VzRuntime::wait_ready: stage 1 timeout after {}s; final state={state}",
+                        timeout.as_secs()
+                    ));
+                }
+                let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
+                step = step.saturating_add(1);
+                boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
             }
-            // 3 = Error; abort immediately.
-            if state == 3 {
-                return Err(format!(
-                    "VzRuntime::wait_ready: VM state Error (={state}) during stage 1"
-                ));
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "VzRuntime::wait_ready: stage 1 timeout after {}s; final state={state}",
-                    timeout.as_secs()
-                ));
-            }
-            let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
-            step = step.saturating_add(1);
-            boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
-        }
 
-        // ── Stage 2: functional vsock-probe ───────────────────────────
-        // CONTROL_WIRE_VSOCK_PORT comes from tillandsias-control-wire (the
-        // shared canonical constant). The in-VM headless's vsock_server
-        // binds (VMADDR_CID_ANY, 42420) on startup; we treat a successful
-        // host-side connect as proof the listener is up.
-        use tillandsias_control_wire::transport::CONTROL_WIRE_VSOCK_PORT;
-        let mut step = 0usize;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(format!(
-                    "VzRuntime::wait_ready: stage 2 timeout after {}s (vsock listener \
+            // ── Stage 2: functional vsock-probe ───────────────────────────
+            // CONTROL_WIRE_VSOCK_PORT comes from tillandsias-control-wire (the
+            // shared canonical constant). The in-VM headless's vsock_server
+            // binds (VMADDR_CID_ANY, 42420) on startup; we treat a successful
+            // host-side connect as proof the listener is up.
+            use tillandsias_control_wire::transport::CONTROL_WIRE_VSOCK_PORT;
+            let mut step = 0usize;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(format!(
+                        "VzRuntime::wait_ready: stage 2 timeout after {}s (vsock listener \
                      never came up at port {CONTROL_WIRE_VSOCK_PORT})",
-                    timeout.as_secs()
-                ));
-            }
-            // Cap per-probe budget at 1s so we don't burn the whole
-            // remaining timeout in a single connect attempt that hits
-            // VFR-internal slow paths.
-            let probe_timeout = remaining.min(Duration::from_secs(1));
-            let connect_result = {
-                let guard = self
-                    .vm
-                    .lock()
-                    .map_err(|e| format!("vm lock poisoned: {e}"))?;
-                let vm = match guard.as_ref() {
-                    Some(h) => &h.0,
-                    None => {
-                        return Err("VzRuntime::wait_ready: VM stopped during stage 2".into());
-                    }
+                        timeout.as_secs()
+                    ));
+                }
+                if self
+                    .reboot_if_guest_requested(rebooted, "VzRuntime::wait_ready")
+                    .await?
+                {
+                    rebooted = true;
+                    continue 'boot;
+                }
+                // Cap per-probe budget at 1s so we don't burn the whole
+                // remaining timeout in a single connect attempt that hits
+                // VFR-internal slow paths.
+                let probe_timeout = remaining.min(Duration::from_secs(1));
+                let connect_result = {
+                    let guard = self
+                        .vm
+                        .lock()
+                        .map_err(|e| format!("vm lock poisoned: {e}"))?;
+                    let vm = match guard.as_ref() {
+                        Some(h) => &h.0,
+                        None => {
+                            return Err("VzRuntime::wait_ready: VM stopped during stage 2".into());
+                        }
+                    };
+                    crate::transport_macos::connect_to_vm_vsock(
+                        vm,
+                        CONTROL_WIRE_VSOCK_PORT,
+                        probe_timeout,
+                    )
                 };
-                crate::transport_macos::connect_to_vm_vsock(
-                    vm,
-                    CONTROL_WIRE_VSOCK_PORT,
-                    probe_timeout,
-                )
-            };
-            match connect_result {
-                Ok(_vsock_fd) => {
-                    // Drop immediately — the probe is success-on-connect.
-                    // Hello/HelloAck handshake is the host-shell's job.
-                    return Ok(());
-                }
-                Err(crate::transport_macos::ConnectError::NoSocketDevice)
-                | Err(crate::transport_macos::ConnectError::UnexpectedSocketDeviceKind) => {
-                    // Structural config error — no point retrying.
-                    return Err(
-                        "VzRuntime::wait_ready: VM config missing virtio-vsock device".to_string(),
-                    );
-                }
-                Err(_transient) => {
-                    // Timeout / VzError / NullConnection — keep retrying.
-                    let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
-                    step = step.saturating_add(1);
-                    boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
+                match connect_result {
+                    Ok(_vsock_fd) => {
+                        // Drop immediately — the probe is success-on-connect.
+                        // Hello/HelloAck handshake is the host-shell's job.
+                        return Ok(());
+                    }
+                    Err(crate::transport_macos::ConnectError::NoSocketDevice)
+                    | Err(crate::transport_macos::ConnectError::UnexpectedSocketDeviceKind) => {
+                        // Structural config error — no point retrying.
+                        return Err(
+                            "VzRuntime::wait_ready: VM config missing virtio-vsock device"
+                                .to_string(),
+                        );
+                    }
+                    Err(_transient) => {
+                        // Timeout / VzError / NullConnection — keep retrying.
+                        let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
+                        step = step.saturating_add(1);
+                        boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
+                    }
                 }
             }
         }
+    }
+}
+
+/// Order 2449-kxrb. What a ready-wait does when the guest STOPPED on its own.
+///
+/// The provisioning script powers the guest off once, on purpose, when the OS
+/// upgrade installed a newer kernel than the one running, so that nothing is
+/// built on the replaced kernel (v56.11.28.1 macOS smoke, n=1: two kernel oopses
+/// during the image builds). It records `phase reboot-requested` first. That
+/// stop is answered by booting the VM again, once. Any other stop while waiting,
+/// or a second request in one wait, is an error that names its case.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) enum GuestStopped {
+    BootUpgradedKernel,
+    Fail(String),
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn guest_stopped_verdict(
+    provision_state: &str,
+    already_rebooted: bool,
+    who: &str,
+) -> GuestStopped {
+    let requested = provision_state
+        .lines()
+        .any(|l| l.trim() == "phase reboot-requested");
+    match (requested, already_rebooted) {
+        (true, false) => GuestStopped::BootUpgradedKernel,
+        (true, true) => GuestStopped::Fail(format!(
+            "{who}: the guest asked for a second kernel reboot in one boot sequence \
+             (2449-kxrb allows one); not rebooting again"
+        )),
+        (false, _) => GuestStopped::Fail(format!(
+            "{who}: the guest powered off while the host waited for it, without \
+             requesting a kernel reboot"
+        )),
     }
 }
 
@@ -4279,6 +4666,40 @@ impl VmRuntime for VzRuntime {
 /// @trace plan/issues/osx-next-work-queue-2026-05-25.md#macos-tray/wait-ready-phase-signal
 #[cfg(target_os = "macos")]
 impl VzRuntime {
+    /// The VZ state now, `None` when no VM handle is held. 0 is stopped.
+    fn vm_state_now(&self) -> Result<Option<isize>, VmError> {
+        let guard = self
+            .vm
+            .lock()
+            .map_err(|e| format!("vm lock poisoned: {e}"))?;
+        Ok(guard.as_ref().map(|h| unsafe { h.0.state() }.0))
+    }
+
+    /// Order 2449-kxrb: when the guest stopped on its own, boot it again if it
+    /// asked for that (`Ok(true)`), else return the named error. `Ok(false)`
+    /// means it has not stopped.
+    async fn reboot_if_guest_requested(
+        &self,
+        already_rebooted: bool,
+        who: &str,
+    ) -> Result<bool, VmError> {
+        if self.vm_state_now()? != Some(0) {
+            return Ok(false);
+        }
+        match guest_stopped_verdict(&self.provision_state_text(), already_rebooted, who) {
+            GuestStopped::BootUpgradedKernel => {
+                eprintln!(
+                    "[tillandsias-vz] the guest powered off to boot its upgraded kernel \
+                     before building anything (2449-kxrb); starting it again"
+                );
+                VmRuntime::stop(self, Duration::from_secs(10)).await?;
+                VmRuntime::start(self).await?;
+                Ok(true)
+            }
+            GuestStopped::Fail(msg) => Err(msg),
+        }
+    }
+
     /// Wait until the in-VM headless reports `VmPhase::Ready` (podman up,
     /// enclave network live) via a Hello/HelloAck + `VmStatusRequest` round-trip.
     ///
@@ -4319,76 +4740,191 @@ impl VzRuntime {
         use std::time::Instant;
         use tillandsias_control_wire::VmPhase;
 
-        // Stage 1: wait until VZ kernel is Running (same as wait_ready stage 1).
-        let deadline = Instant::now() + timeout;
-        let backoff_ms = [250u64, 500, 1000, 2000, 4000];
-        let mut step = 0usize;
-        loop {
-            let state = {
-                let guard = self
-                    .vm
-                    .lock()
-                    .map_err(|e| format!("vm lock poisoned: {e}"))?;
-                let vm = match guard.as_ref() {
-                    Some(h) => &h.0,
-                    None => {
-                        return Err(
-                            "VzRuntime::wait_phase_ready: VM not running (start() first)".into(),
-                        );
-                    }
+        // Order 2449-kxrb: a guest that powers off to boot its upgraded kernel
+        // is started again ONCE, and the wait begins again with a fresh
+        // deadline (the first boot spent its window upgrading the OS).
+        let mut rebooted = false;
+        'boot: loop {
+            // Stage 1: wait until VZ kernel is Running (same as wait_ready stage 1).
+            let deadline = Instant::now() + timeout;
+            let backoff_ms = [250u64, 500, 1000, 2000, 4000];
+            let mut step = 0usize;
+            loop {
+                let state = {
+                    let guard = self
+                        .vm
+                        .lock()
+                        .map_err(|e| format!("vm lock poisoned: {e}"))?;
+                    let vm = match guard.as_ref() {
+                        Some(h) => &h.0,
+                        None => {
+                            return Err(
+                                "VzRuntime::wait_phase_ready: VM not running (start() first)"
+                                    .into(),
+                            );
+                        }
+                    };
+                    unsafe { vm.state() }.0
                 };
-                unsafe { vm.state() }.0
-            };
-            if state == 1 {
-                break;
+                if state == 1 {
+                    break;
+                }
+                if state == 3 {
+                    return Err(format!(
+                        "VzRuntime::wait_phase_ready: VM state Error (={state})"
+                    ));
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "VzRuntime::wait_phase_ready: stage 1 timeout after {}s; state={state}",
+                        timeout.as_secs()
+                    ));
+                }
+                let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
+                step = step.saturating_add(1);
+                boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
             }
-            if state == 3 {
-                return Err(format!(
-                    "VzRuntime::wait_phase_ready: VM state Error (={state})"
-                ));
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "VzRuntime::wait_phase_ready: stage 1 timeout after {}s; state={state}",
-                    timeout.as_secs()
-                ));
-            }
-            let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
-            step = step.saturating_add(1);
-            boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
-        }
 
-        // Stage 2: probe VmPhase over the control wire until Ready.
-        // Connect → Hello/HelloAck → VmStatusRequest → VmStatusReply.
-        // Retry on Starting/Provisioning (headless up but enclave not yet live).
-        step = 0;
-        loop {
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "VzRuntime::wait_phase_ready: timeout after {}s (phase never reached Ready)",
-                    timeout.as_secs()
-                ));
-            }
-            match probe_once(Duration::from_secs(2)).await {
-                Ok(VmPhase::Ready) => return Ok(()),
-                Ok(VmPhase::Failed) => {
-                    return Err("VzRuntime::wait_phase_ready: VM phase is Failed".to_string());
+            // Stage 2: probe VmPhase over the control wire until Ready.
+            // Connect → Hello/HelloAck → VmStatusRequest → VmStatusReply.
+            // Retry on Starting/Provisioning (headless up but enclave not yet live).
+            step = 0;
+            loop {
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "VzRuntime::wait_phase_ready: timeout after {}s (phase never reached Ready)",
+                        timeout.as_secs()
+                    ));
                 }
-                Ok(phase) => {
-                    // Starting / Provisioning / Draining / Stopping — keep waiting.
-                    let _ = phase; // phase is Debug but we don't want the dep here
-                    let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
-                    step = step.saturating_add(1);
-                    boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
+                if self
+                    .reboot_if_guest_requested(rebooted, "VzRuntime::wait_phase_ready")
+                    .await?
+                {
+                    rebooted = true;
+                    continue 'boot;
                 }
-                Err(_probe_err) => {
-                    // Wire error (headless just started, framing not ready) — retry.
-                    let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
-                    step = step.saturating_add(1);
-                    boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
+                match probe_once(Duration::from_secs(2)).await {
+                    Ok(VmPhase::Ready) => return Ok(()),
+                    Ok(VmPhase::Failed) => {
+                        return Err("VzRuntime::wait_phase_ready: VM phase is Failed".to_string());
+                    }
+                    Ok(phase) => {
+                        // Starting / Provisioning / Draining / Stopping — keep waiting.
+                        let _ = phase; // phase is Debug but we don't want the dep here
+                        let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
+                        step = step.saturating_add(1);
+                        boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
+                    }
+                    Err(_probe_err) => {
+                        // Wire error (headless just started, framing not ready) — retry.
+                        let wait_ms = backoff_ms[step.min(backoff_ms.len() - 1)];
+                        step = step.saturating_add(1);
+                        boot::pump_cf_loop_for(Duration::from_millis(wait_ms));
+                    }
                 }
             }
         }
+    }
+}
+
+/// Order 2450-gkop. Kernel fault lines that mean the guest kernel itself failed.
+pub const GUEST_KERNEL_FAULT_MARKERS: &[&str] = &[
+    "Kernel panic",
+    "Internal error: Oops",
+    "Unable to handle kernel",
+    "BUG: ",
+    "soft lockup",
+    "hard LOCKUP",
+    "blocked for more than",
+];
+
+/// Order 2450-gkop. Name a DEAD guest instead of a stale connection.
+///
+/// The vsock exec's idle timeout says only that no bytes arrived for the idle
+/// period. On the v56.11.28.1 macOS smoke (2026-11-28, n=1) the guest kernel
+/// had oopsed seven minutes before that error fired, and the error read
+/// `connection stale`, as if the guest were slow or the network had hiccupped.
+/// This reads what THIS boot wrote to the serial console and answers, in order:
+///
+/// - `guest-panic:<line>` / `guest-kernel-oops:<line>`: the console carries a
+///   kernel fault (the first one is quoted).
+/// - `guest-unresponsive`: no fault line, but the console has been silent at
+///   least as long as the vsock exec. A live guest keeps logging (health checks,
+///   journald forwarding), so a guest that is silent on both channels is wedged,
+///   not slow. That was this run's evidence: the console stopped 11 s after the
+///   oops and never printed it, because that boot had no kernel console (2449-kxrb).
+///
+/// Anything else, or an error that is not the idle timeout, returns `None`, and
+/// the caller keeps the original error.
+pub fn dead_guest_verdict(
+    err: &str,
+    boot_console: &str,
+    console_silent_for: Option<Duration>,
+    idle: Duration,
+    console_path: &str,
+) -> Option<String> {
+    if !err.contains("connection stale") {
+        return None;
+    }
+    // The first fault line, quoted from its marker on (no timestamp prefix).
+    if let Some(line) = boot_console.lines().find_map(|l| {
+        GUEST_KERNEL_FAULT_MARKERS
+            .iter()
+            .find_map(|m| l.find(m))
+            .map(|at| &l[at..])
+    }) {
+        let kind = if line.contains("Kernel panic") {
+            "guest-panic"
+        } else {
+            "guest-kernel-oops"
+        };
+        return Some(format!(
+            "{kind}:{} — the guest kernel failed, which is why the exec went silent \
+             (console: {console_path}; was: {err})",
+            line.trim()
+        ));
+    }
+    match console_silent_for {
+        Some(s) if s >= idle => Some(format!(
+            "guest-unresponsive: the guest console has also been silent for {}s, so the \
+             guest is wedged, not slow (console: {console_path}; was: {err})",
+            s.as_secs()
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl VzRuntime {
+    /// Order 2450-gkop: rewrite an exec error as a dead-guest verdict when this
+    /// boot's console shows the guest died (see [`dead_guest_verdict`]); else
+    /// return it unchanged. Call it BEFORE `stop()`, which appends its own lines.
+    pub fn explain_exec_error(&self, err: String) -> String {
+        let path = self.console_log_path();
+        let from = self
+            .console_boot_offset
+            .load(std::sync::atomic::Ordering::Relaxed);
+        // No boot of ours wrote console.log (serial went to stderr): its age
+        // says nothing about this guest, so make no claim.
+        if from == u64::MAX {
+            return err;
+        }
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        let from = usize::try_from(from).unwrap_or(usize::MAX).min(bytes.len());
+        let boot_console = String::from_utf8_lossy(&bytes[from..]);
+        let silent = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok());
+        let idle = crate::vsock_exec::exec_idle_timeout().unwrap_or(Duration::from_secs(300));
+        dead_guest_verdict(
+            &err,
+            &boot_console,
+            silent,
+            idle,
+            &path.display().to_string(),
+        )
+        .unwrap_or(err)
     }
 }
 
@@ -5124,6 +5660,34 @@ mod tests {
         assert!(plan.iter().all(|d| d.identifier.is_none()));
     }
 
+    /// 2567-ctfs: the measurement containers disk is attached only when set,
+    /// under its own serial, before the read-only cidata ISO.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_measurement_containers_disk_is_attached_only_when_set() {
+        use super::boot::{CONTAINERS_BLOCK_DEVICE_ID, VzBootConfig, storage_attachment_plan};
+        use std::path::PathBuf;
+        let mut spec = VzBootConfig::defaults();
+        spec.root_disk = Some(PathBuf::from("/vm/rootfs.img"));
+        spec.cidata_iso = Some(PathBuf::from("/vm/cidata.iso"));
+        let plan = storage_attachment_plan(&spec);
+        assert!(
+            plan.iter()
+                .all(|d| d.identifier != Some(CONTAINERS_BLOCK_DEVICE_ID)),
+            "unset attaches nothing"
+        );
+        spec.containers_disk = Some(PathBuf::from("/vm/vm-containers-measurement.img"));
+        let plan = storage_attachment_plan(&spec);
+        assert_eq!(plan.len(), 3);
+        assert_eq!(plan[1].identifier, Some(CONTAINERS_BLOCK_DEVICE_ID));
+        assert!(!plan[1].read_only);
+        assert_eq!(
+            plan[2].path,
+            PathBuf::from("/vm/cidata.iso"),
+            "cidata stays last"
+        );
+    }
+
     /// Operator ruling (relayed 2026-09-26): a NEW swapfile every launch,
     /// deleted on shutdown. The image is created sparse at its full logical
     /// size, anything left behind (a crash, the previous boot) is REPLACED
@@ -5358,6 +5922,367 @@ mod tests {
         );
     }
 
+    /// 2352-pvcm (v56.11.24.1 macOS smoke, finding 3): a provision that reaches
+    /// its end writes a COMPLETION line into the in-guest marker, and says
+    /// whether the upgraded kernel waits for the next boot — in the marker and in
+    /// the host-read state, where diagnose reports it. The tail of the generated
+    /// script (from the kernel block through the final state write) is RUN, with
+    /// rpm and uname faked. Pre-fix: red, the marker had no completion line.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_completed_provision_writes_its_completion_line_and_kernel_state() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let script = provision_user_data("off");
+        let start = script
+            .find("KERNEL_RUNNING=\"$(uname -r")
+            .expect("pre-fix: no kernel record and no completion line in the provision script");
+        let end = start
+            + script[start..]
+                .find("echo \"phase complete\";")
+                .expect("the final state write");
+        let end = end + script[end..].find('\n').expect("its newline") + 1;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("marker");
+        let state = dir.path().join("provision.state");
+        let tail = script[start..end].replace(
+            "/var/log/tillandsias-provision-marker",
+            marker.to_str().unwrap(),
+        );
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let fake = |name: &str, body: &str| {
+            let p = bin.join(name);
+            std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fake("uname", "echo 6.19.10-300.fc44.aarch64");
+        let run = |installed: &str| -> (String, String) {
+            fake(
+                "rpm",
+                &format!("echo kernel-core-{installed} Tue 25 Nov 2026"),
+            );
+            let _ = std::fs::remove_file(&marker);
+            std::fs::write(
+                &marker,
+                "tillandsias-provision-start 2026-11-25T00:57:27Z\n",
+            )
+            .unwrap();
+            let out = std::process::Command::new("/bin/bash")
+                .arg("-c")
+                .arg(format!(
+                    "set -euo pipefail\ntrap 'echo TRAPPED; exit 99' ERR\nPROV_STATE='{}'\n\
+                     GUEST_BIN_SHA=abc HEADLESS_STATE=active HEADLESS_START_TS=t HEADLESS_EXIT_STATUS=0 \
+                     HEADLESS_RESULT=success HEADLESS_NRESTARTS=0 READY_STATE=activating HEADLESS_LOG=\n{tail}",
+                    state.display()
+                ))
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .output()
+                .expect("bash");
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(
+                out.status.success() && !stdout.contains("TRAPPED"),
+                "{stdout}"
+            );
+            (
+                std::fs::read_to_string(&marker).unwrap_or_default(),
+                std::fs::read_to_string(&state).unwrap_or_default(),
+            )
+        };
+        let (m, s) = run("7.3.4-200.fc44.aarch64");
+        let done = m
+            .lines()
+            .last()
+            .filter(|l| l.starts_with("tillandsias-provision-complete "));
+        assert!(
+            done.is_some(),
+            "no completion line is the marker's last: {m}"
+        );
+        assert!(
+            m.contains("kernel_running=6.19.10-300.fc44.aarch64 kernel_installed=7.3.4-200.fc44.aarch64 kernel_reboot_pending=yes"),
+            "{m}"
+        );
+        assert!(
+            s.contains("phase complete\n") && s.contains("kernel_reboot_pending yes\n"),
+            "{s}"
+        );
+        // CONTROL: the same kernel installed and running is not pending.
+        let (m, s) = run("6.19.10-300.fc44.aarch64");
+        assert!(
+            m.contains("kernel_reboot_pending=no") && s.contains("kernel_reboot_pending no\n"),
+            "{m}{s}"
+        );
+    }
+
+    /// 2449-kxrb (v56.11.28.1 macOS smoke, n=1): with a newer kernel installed
+    /// than the one running, the first boot must power off BEFORE anything is
+    /// installed or started on the replaced kernel. Pre-fix: red, the built
+    /// script has no poweroff at all, so the headless starts and the image
+    /// builds run on the old kernel.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pending_kernel_reboots_before_podman_or_the_headless_start() {
+        let script = provision_user_data("off");
+        let poweroff = script
+            .find("systemctl poweroff --no-block")
+            .expect("pre-fix: provisioning never reboots into the upgraded kernel");
+        let upgrade = script
+            .find("if dnf -y upgrade --refresh; then")
+            .expect("the 1925-gupg upgrade");
+        let podman = script
+            .find("dnf install -y podman socat")
+            .expect("the podman install");
+        let headless = script
+            .find("systemctl start tillandsias-headless-fetch.service tillandsias-headless.service")
+            .expect("the headless start");
+        assert!(
+            upgrade < poweroff && poweroff < podman && poweroff < headless,
+            "the reboot must sit between the OS upgrade and the first install or start: \
+             upgrade={upgrade} poweroff={poweroff} podman={podman} headless={headless}"
+        );
+    }
+
+    /// 2449-kxrb, behavioural: the reboot block cut from the BUILT script is
+    /// run with rpm, uname and systemctl faked and its paths moved into a
+    /// tempdir. Four cases: a pending kernel reboots once; a resumed run whose
+    /// kernel is still old goes on (at most one reboot); a resumed run on the
+    /// new kernel clears its flag and goes on; a current kernel does nothing.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_kernel_reboot_block_reboots_once_and_resumes() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let script = provision_user_data("off");
+        let start = script
+            .find("TILLANDSIAS_RESUME_FLAG=/var/lib/tillandsias/provision-resume")
+            .expect("the reboot block");
+        let resumed = start
+            + script[start..]
+                .find("tillandsias-provision-resumed")
+                .expect("its resumed arm");
+        let end = resumed + script[resumed..].find("\nfi\n").expect("its fi") + "\nfi\n".len();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let marker = root.join("marker");
+        let state = root.join("provision.state");
+        let calls = root.join("systemctl.calls");
+        let block = script[start..end]
+            .replace(
+                "/var/log/tillandsias-provision-marker",
+                marker.to_str().unwrap(),
+            )
+            .replace("/var/lib/tillandsias", root.join("var").to_str().unwrap())
+            .replace("/usr/local/libexec", root.join("libexec").to_str().unwrap())
+            .replace("/etc/systemd/system", root.join("etc").to_str().unwrap());
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let fake = |name: &str, body: &str| {
+            let p = bin.join(name);
+            std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fake("uname", "echo 6.19.10-300.fc44.aarch64");
+        fake(
+            "systemctl",
+            &format!("echo \"$*\" >> '{}'", calls.display()),
+        );
+        fake("sync", "true");
+        fake(
+            "grubby",
+            &format!("echo \"grubby $*\" >> '{}'", calls.display()),
+        );
+        let self_script = root.join("part-001");
+        std::fs::write(&self_script, "#!/bin/bash\necho provisioning\n").unwrap();
+        let flag = root.join("var").join("provision-resume");
+        let run = |installed: &str, flag_present: bool| -> (String, String, String, String) {
+            fake(
+                "rpm",
+                &format!("echo kernel-core-{installed} Fri 28 Nov 2026"),
+            );
+            for p in [&marker, &state, &calls] {
+                let _ = std::fs::remove_file(p);
+            }
+            let _ = std::fs::remove_file(&flag);
+            if flag_present {
+                std::fs::create_dir_all(flag.parent().unwrap()).unwrap();
+                std::fs::write(&flag, "").unwrap();
+            }
+            let out = std::process::Command::new("/bin/bash")
+                .arg("-c")
+                .arg(format!(
+                    "set -euo pipefail\ntrap 'echo TRAPPED; exit 99' ERR\nPROV_STATE='{}'\n{block}echo CONTINUED\n",
+                    state.display()
+                ))
+                .arg(&self_script)
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .output()
+                .expect("bash");
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(
+                out.status.success() && !stdout.contains("TRAPPED"),
+                "installed={installed} flag={flag_present}: {stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+            (stdout, read(&marker), read(&state), read(&calls))
+        };
+
+        // 1. Pending, first run: reboot requested, resume unit enabled, stop here.
+        let (out, m, s, c) = run("7.3.6-200.fc44.aarch64", false);
+        assert!(
+            !out.contains("CONTINUED"),
+            "provisioning went on past a pending reboot: {out}"
+        );
+        assert!(
+            m.contains("tillandsias-provision-reboot-requested kernel_running=6.19.10-300.fc44.aarch64 kernel_installed=7.3.6-200.fc44.aarch64"),
+            "{m}"
+        );
+        assert!(
+            s.contains("phase reboot-requested\n") && s.contains("kernel_reboot_pending yes\n"),
+            "{s}"
+        );
+        assert!(
+            c.contains("enable tillandsias-provision-resume.service")
+                && c.contains("poweroff --no-block"),
+            "{c}"
+        );
+        let grubby = c.find("grubby ").unwrap_or(usize::MAX);
+        let poweroff = c.find("poweroff").unwrap_or(0);
+        assert!(
+            grubby < poweroff && c.contains("--args=console=hvc0"),
+            "the kernel console for the building boot must be set before the poweroff: {c}"
+        );
+        assert!(flag.exists(), "the resume flag was not written");
+        assert!(
+            root.join("libexec")
+                .join("tillandsias-provision.sh")
+                .exists()
+                && root
+                    .join("etc")
+                    .join("tillandsias-provision-resume.service")
+                    .exists(),
+            "the resume script or unit is missing"
+        );
+
+        // 2. Resumed, kernel STILL old: no second reboot, provisioning goes on.
+        let (out, m, _, c) = run("7.3.6-200.fc44.aarch64", true);
+        assert!(out.contains("CONTINUED"), "{out}");
+        assert!(m.contains("tillandsias-provision-reboot-skipped"), "{m}");
+        assert!(!c.contains("poweroff"), "rebooted a second time: {c}");
+        assert!(!flag.exists(), "the resume flag survived");
+
+        // 3. Resumed on the new kernel: say so, clear the flag, go on.
+        let (out, m, _, c) = run("6.19.10-300.fc44.aarch64", true);
+        assert!(
+            out.contains("CONTINUED") && m.contains("tillandsias-provision-resumed"),
+            "{out}{m}"
+        );
+        assert!(c.is_empty(), "{c}");
+        assert!(!flag.exists(), "the resume flag survived");
+
+        // 4. CONTROL: a current kernel on a first run changes nothing.
+        let (out, m, s, c) = run("6.19.10-300.fc44.aarch64", false);
+        assert!(out.contains("CONTINUED"), "{out}");
+        assert!(m.is_empty() && s.is_empty() && c.is_empty(), "{m}{s}{c}");
+    }
+
+    /// 2449-kxrb, host side: a guest stop answers by booting again only after
+    /// a recorded reboot request, and only once.
+    #[test]
+    fn a_guest_stop_reboots_only_on_a_recorded_request_and_only_once() {
+        use super::{GuestStopped, guest_stopped_verdict};
+        let asked =
+            "tillandsias-provision-state v1\nphase reboot-requested\nkernel_reboot_pending yes\n";
+        assert_eq!(
+            guest_stopped_verdict(asked, false, "w"),
+            GuestStopped::BootUpgradedKernel
+        );
+        match guest_stopped_verdict(asked, true, "w") {
+            GuestStopped::Fail(m) => assert!(m.contains("second kernel reboot"), "{m}"),
+            v => panic!("a second request rebooted again: {v:?}"),
+        }
+        for not_asked in [
+            "",
+            "tillandsias-provision-state v1\nphase start\n",
+            "phase complete\n",
+        ] {
+            match guest_stopped_verdict(not_asked, false, "w") {
+                GuestStopped::Fail(m) => assert!(m.contains("without requesting"), "{m}"),
+                v => panic!("rebooted without a request on {not_asked:?}: {v:?}"),
+            }
+        }
+    }
+
+    /// 2450-gkop (v56.11.28.1 macOS smoke, n=1): an idle-timeout error from a
+    /// guest whose kernel failed is reported as that failure, not as a stale
+    /// connection. The fault lines are this run's own, from its journal. The
+    /// stale error is the exact text that lane printed.
+    #[test]
+    fn a_dead_guest_is_named_instead_of_a_stale_connection() {
+        use super::dead_guest_verdict;
+        use std::time::Duration;
+        let stale = "vsock_exec: no data from guest for 300s — connection stale \
+                     (override with TILLANDSIAS_VSOCK_EXEC_IDLE_TIMEOUT_SECS)";
+        let idle = Duration::from_secs(300);
+        let oops = "[  257.680759] podman[27000]: health_status\n\
+            [  258.101000] Internal error: Oops - Undefined instruction: 0000000002000000 [#1]  SMP\n\
+            [  258.101100] pc : virtio_transport_get_local_cid+0x0/0x68 [vmw_vsock_virtio_transport]\n\
+            [  265.000000] note: kworker/u32:24[27156] exited with irqs disabled\n";
+        let v = dead_guest_verdict(stale, oops, Some(Duration::from_secs(5)), idle, "/c.log")
+            .expect("pre-fix: an oopsed guest read as connection stale");
+        assert!(
+            v.starts_with("guest-kernel-oops:")
+                && v.contains("Internal error: Oops - Undefined instruction")
+                && v.contains("/c.log")
+                && v.contains("connection stale"),
+            "{v}"
+        );
+        let panic = "[ 300.1] Kernel panic - not syncing: Fatal exception\n";
+        let v = dead_guest_verdict(stale, panic, None, idle, "/c.log").expect("a panic");
+        assert!(v.starts_with("guest-panic:Kernel panic"), "{v}");
+
+        // This run's ACTUAL console: no fault line (no kernel console on that
+        // boot), silent from 11 s after the oops until the timeout.
+        let quiet = "[  268.203131] podman[27300]: container health_status\n\
+                     [  269.388016] aardvark-dns[17036]: dns request got empty response\n";
+        let v = dead_guest_verdict(stale, quiet, Some(Duration::from_secs(420)), idle, "/c.log")
+            .expect("a guest silent on both channels");
+        assert!(
+            v.starts_with("guest-unresponsive:") && v.contains("420s"),
+            "{v}"
+        );
+
+        // NEGATIVE CONTROLS: a console still being written is a live guest, and
+        // an error that is not the idle timeout is left alone.
+        assert_eq!(
+            dead_guest_verdict(stale, quiet, Some(Duration::from_secs(4)), idle, "/c.log"),
+            None
+        );
+        assert_eq!(dead_guest_verdict(stale, quiet, None, idle, "/c.log"), None);
+        assert_eq!(
+            dead_guest_verdict("vsock connect: refused", oops, Some(idle), idle, "/c.log"),
+            None
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn provision_user_data_follows_the_first_boots_kernel_log_to_the_console() {
+        // 1642-cc54: the provisioning boot's cmdline has no console=hvc0, and
+        // journald never forwards kernel messages, so its faults were invisible.
+        let script = provision_user_data("off");
+        let follow = ["dmesg --follow", " >/dev/hvc0"].concat();
+        let at = script.find(&follow).expect("a dmesg follower onto hvc0");
+        let guard = ["grep -qw 'console=hvc0'", " /proc/cmdline"].concat();
+        let g = script.find(&guard).expect("guarded on the cmdline");
+        assert!(g < at, "the guard precedes the follower");
+        assert!(
+            script[g..at].contains("systemd-run"),
+            "a transient unit, so it outlives the script"
+        );
+        let wait = script.find("Waiting for network").expect("network wait");
+        assert!(at < wait, "started before the network wait and the upgrade");
+    }
+
     /// 2029-b87w: kernel fault reports must reach hvc0 without journald.
     #[cfg(target_os = "macos")]
     #[test]
@@ -5488,6 +6413,123 @@ mod tests {
         // 10 GiB: half is 5, the reserve allows 6 — half wins.
         let (_, mem) = guest_sizing(8, 10 * gib);
         assert_eq!(mem, 5 * gib);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn measurement_settings_unset_leave_every_default() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let none = |_: &str| None;
+        let ov = measurement_overrides(&none, 8 * GIB);
+        assert_eq!(
+            ov,
+            MeasurementOverrides {
+                memory_bytes: 8 * GIB,
+                balloon: true,
+                kernel_args: None,
+                skip_kernel_upgrade: false,
+                containers_fs: None,
+            }
+        );
+        let script = provision_user_data("off");
+        assert_eq!(
+            apply_guest_measurement(&script, &ov),
+            script,
+            "unset must not touch the script"
+        );
+    }
+
+    /// 2567-ctfs: only xfs or ext4 move /var/lib/containers; the block runs once,
+    /// after the network wait and before the upgrade and podman, and the
+    /// rendered script still parses.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_containers_fs_override_accepts_only_xfs_or_ext4_and_lands_before_podman() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        for v in ["btrfs", "XFS", "", "ext4;rm", "zfs"] {
+            let v = v.to_string();
+            let get = move |k: &str| (k == MEASURE_CONTAINERS_FS).then(|| v.clone());
+            assert_eq!(measurement_overrides(&get, 8 * GIB).containers_fs, None);
+        }
+        for fs in ["xfs", "ext4"] {
+            let get = move |k: &str| (k == MEASURE_CONTAINERS_FS).then(|| format!(" {fs} "));
+            let ov = measurement_overrides(&get, 8 * GIB);
+            assert_eq!(ov.containers_fs, Some(fs));
+            let script = apply_guest_measurement(&provision_user_data("off"), &ov);
+            let call = "\ntillandsias_measure_containers_fs || ";
+            assert_eq!(script.matches(call).count(), 1, "{fs}: runs once");
+            let at = script.find(call).unwrap();
+            assert!(script.find("Waiting for network").unwrap() < at);
+            assert!(at < script.find(CONTAINERS_FS_ANCHOR).unwrap());
+            assert!(at < script.find("dnf install -y podman").unwrap_or(usize::MAX));
+            assert!(script.contains("mnt=/var/lib/containers"));
+            assert!(script.contains(&format!("LABEL=tillandsias-ctrs $mnt {fs} nofail")));
+            let path = std::env::temp_dir().join(format!("ctfs-{fs}-{}.sh", std::process::id()));
+            std::fs::write(&path, &script).unwrap();
+            let ok = std::process::Command::new("/bin/bash")
+                .arg("-n")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success();
+            let _ = std::fs::remove_file(&path);
+            assert!(ok, "{fs}: the rendered script parses");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn measurement_settings_apply_only_within_their_bounds() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let set = env(&[
+            (MEASURE_MEMORY_GIB, "4"),
+            (MEASURE_BALLOON, "0"),
+            (MEASURE_KERNEL_ARGS, "arm64.nopauth"),
+            (MEASURE_SKIP_UPGRADE, "1"),
+        ]);
+        let ov = measurement_overrides(&set, 8 * GIB);
+        assert_eq!(ov.memory_bytes, 4 * GIB);
+        assert!(!ov.balloon);
+        assert_eq!(ov.kernel_args.as_deref(), Some("arm64.nopauth"));
+        let script = apply_guest_measurement(&provision_user_data("off"), &ov);
+        assert!(
+            !script.contains("if dnf -y upgrade --refresh; then"),
+            "upgrade not skipped"
+        );
+        assert!(script.contains("SKIPPED for measurement (2521-kpan)"));
+        assert!(script.contains("--args=\"console=hvc0 arm64.nopauth\""));
+        assert!(
+            !script.contains("--args=\"console=hvc0\""),
+            "every grubby line carries the args"
+        );
+
+        // Memory can only constrain, never grow; junk is ignored, never honoured.
+        for bad in ["16", "1", "x", ""] {
+            let pairs: &'static [(&'static str, &'static str)] = match bad {
+                "16" => &[(MEASURE_MEMORY_GIB, "16")],
+                "1" => &[(MEASURE_MEMORY_GIB, "1")],
+                "x" => &[(MEASURE_MEMORY_GIB, "x")],
+                _ => &[(MEASURE_MEMORY_GIB, "")],
+            };
+            assert_eq!(
+                measurement_overrides(&env(pairs), 8 * GIB).memory_bytes,
+                8 * GIB,
+                "{bad}"
+            );
+        }
+        // A kernel arg that could break out of the shell line is refused.
+        let inj = env(&[(MEASURE_KERNEL_ARGS, "x\" ; rm -rf / #")]);
+        assert_eq!(measurement_overrides(&inj, 8 * GIB).kernel_args, None);
+        // Balloon stays on for anything but "0".
+        assert!(measurement_overrides(&env(&[(MEASURE_BALLOON, "1")]), 8 * GIB).balloon);
     }
 
     /// The policy must never hand the guest more memory than the host has.

@@ -27,6 +27,12 @@
 --   9 TAKEN      an open origin/work/* ref that deletes the smallest item makes
 --                the guard skip it (`taken-by:work/<ref>` on stderr) and offer
 --                another; two hosts ported the same offered item on 2026-10-10.
+--   9b BLOCKED   (2470-jqnv) scripts/portability/shell-to-lua-blocked.txt names an
+--                item and the order of the row that blocks its port. OPEN row: the
+--                item is skipped (`blocked-by:<order>:<status>`) and another is
+--                offered. CLOSED (implemented): offered again, `blocked-closed:`.
+--                UNKNOWN order: nothing is hidden, `blocked-unknown:`. CONTROL: an
+--                open row with no list line blocks nothing.
 --  10 WRAPPER    a tiny exec shim is never offered as small: onto a population
 --                script it is no item of its own; onto any other script it is
 --                sized as the callee and named `wrapper-of:<callee>`.
@@ -45,6 +51,8 @@
 --  19-21 FORGE-HELPER-SHELL (2049-74tx) the second backlog: its counter
 --                counts helper shell-outs, a port pays it, and an advisory due
 --                change still lands.
+--  RETIRED   (2219-crmv) deleting an uncounted top-level scripts/*.sh pays
+--  RENAMED   (2219-crmv) renaming one pays nothing: silent at landing
 --  17 PAID-BUT-TAKEN (1589-hm2r, measured by yoga) a port duplicating another
 --                open work ref: pre-snapshot prints paid; the fixed guard refuses
 --                refused:carried:paid-but-taken-by:work/<ref>:<item> on every push
@@ -239,6 +247,51 @@ check("TAKEN: the item another open work ref deletes is skipped with taken-by on
         and not e:find("    scripts/check-y.sh (", 1, true),
     "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 G({ "update-ref", "-d", "refs/remotes/origin/work/9999-take" })
+
+-- 9b. BLOCKED (2470-jqnv): an item an OPEN plan row blocks is skipped, and is
+-- offered again once the row closes. The scratch repo carries a one-row plan the
+-- plan binary answers `status` from, and the list names check-y.sh (the smallest,
+-- which order 1000 is offered when nothing skips it).
+local function judge_plan()
+    local e = { TILLANDSIAS_REPO_ROOT = R, TILLANDSIAS_CARRIED_BASE = "base" }
+    e.TILLANDSIAS_PLAN_BIN = PLAN
+    local r = run({ PLAN, "script", "run", GUARD }, { cwd = R, env = e })
+    return (r.status == "exited" and r.code or -1), (r.stdout or ""), (r.stderr or "")
+end
+local function blocked_change(ref, status, list, order)
+    change(ref)
+    fs.mkdir(REL .. "/plan")
+    write("plan/index.yaml", "packets:\n  - packet_id: the-blocking-row\n    order: \"9001-aaaa\"\n    status: " .. status .. "\n    title: \"blocks check-y's port\"\n")
+    if list then write("scripts/portability/shell-to-lua-blocked.txt", "# blocked items\nscripts/check-y.sh " .. (order or "9001-aaaa") .. "\n") end
+    write("scripts/check-x.sh", n_lines("x", 10) .. "echo b\n")
+    G({ "add", "-A" }); G({ "commit", "-qm", "edit while check-y is blocked (" .. status .. ")" })
+end
+blocked_change("work/1000-blk0", "ready", true)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED OPEN: an item an open row blocks is skipped with blocked-by:<order>:<status>, and another is offered",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("blocked-by:9001-aaaa:ready scripts/check-y.sh", 1, true) ~= nil
+        and not e:find("    scripts/check-y.sh (", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk1", "implemented", true)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED CLOSED: once the row is implemented the item is offered again, and the closed block is named",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("blocked-closed:9001-aaaa scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk2", "ready", true, "9002-zzzz")
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED UNKNOWN: a listed order the plan cannot answer hides nothing: the item is offered and blocked-unknown is named",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("blocked-unknown:9002-zzzz scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk3", "ready", false)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED CONTROL: an open row with NO list line blocks nothing: the smallest item is offered first",
+    rc == 0 and offered == "scripts/check-y.sh" and not e:find("  blocked-by:9001", 1, true) and not e:find("  blocked-unknown:", 1, true) and not e:find("  blocked-closed:", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 
 -- 10. WRAPPER: a tiny exec shim is never offered as small. Onto a POPULATION
 -- script (check-big.sh) it is not an item of its own (counted with its callee,
@@ -439,11 +492,21 @@ local rl = run({ PLAN, "script", "run", GUARD, "--", "--landing" }, { cwd = R, e
 check("PAID-BUT-TAKEN at landing: refused, exit 1",
     rl.status == "exited" and rl.code == 1 and text.contains(rl.stdout or "", "paid-but-taken-by:work/9996-dup:scripts/check-w.sh"),
     "rc=" .. tostring(rl.code) .. " out=[" .. (rl.stdout or "") .. "]")
--- The remedy: a conflict: waiver trailer turns the refusal into waived, exit 0.
-G({ "commit", "-q", "--allow-empty", "-m", "duplicate of 9996-dup", "-m", "Carried-Waiver: shell-to-lua conflict:scripts/check-w.sh (#9996)" })
+-- The remedy, COPIED (2152-t5p9): land-queue's eviction hint is the guard's first
+-- column-0 `Carried-Waiver:` line. It must name the BACKLOG, and pasting it
+-- verbatim as a trailer must be admitted. Before 2152-t5p9 there was no such line,
+-- and the queue told people to write `Carried-Waiver: paid-but-taken-by ...`.
+local hint = nil
+for l in (rl.stderr or ""):gmatch("[^\n]+") do
+    if l:match("^Carried%-Waiver: ") then hint = l; break end
+end
+check("PAID-BUT-TAKEN hint: the guard prints a column-0 waiver line keyed by the backlog",
+    hint ~= nil and text.starts_with(hint, "Carried-Waiver: shell-to-lua conflict:scripts/check-w.sh"),
+    "hint=[" .. tostring(hint) .. "] err=[" .. (rl.stderr or "") .. "]")
+G({ "commit", "-q", "--allow-empty", "-m", "duplicate of 9996-dup", "-m", hint or "Carried-Waiver: paid-but-taken-by <reason>" })
 rc, o, e = judge_with(GUARD)
-check("PAID-BUT-TAKEN remedy: a Carried-Waiver conflict: trailer clears the refusal (waived, exit 0)",
-    rc == 0 and has_line(o, "carried:shell-to-lua:waived:conflict:scripts/check-w.sh (#9996)"),
+check("PAID-BUT-TAKEN remedy: the copied hint, pasted verbatim as a trailer, is admitted (waived, exit 0)",
+    rc == 0 and has_line(o, "carried:shell-to-lua:waived:conflict:scripts/check-w.sh (#<pr>)"),
     "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
 
 -- 18. STACKED (2044-kx7e, measured: #1002 evicted 2026-11-08). A change ports
@@ -469,6 +532,69 @@ check("STACKED: a work ref stacked ON the change does not take the change's own 
     rc == 0 and has_line(o, "carried:shell-to-lua:paid:scripts/check-x.sh")
         and not text.contains(o, "paid-but-taken-by:work/1005-stack"),
     "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+
+-- 18b. STACKED AFTER A TRUNK MERGE (2122-hv95, measured: #1149/#1150/#1152
+-- evicted 2026-11-19 by #1156, stacked on #1149). Both the change and the ref
+-- stacked on it later merge a NEWER trunk commit, so merge-base --all(HEAD,
+-- stack) is {our port, the trunk commit}, and git picks the trunk one: the
+-- 2044-kx7e diff from it shows our own inherited deletion as the stacked ref's.
+-- The same payment is one payment when the deleting commit is already in HEAD.
+local base_before = text.trim(G({ "rev-parse", "base" }).stdout or "")
+-- Arm 18's refs also delete check-x.sh, independently of this arm: gone first,
+-- so a refusal here can only name this arm's stacked ref.
+G({ "push", "-q", "origin", "--delete", "work/1004-own", "work/1005-stack" })
+G({ "fetch", "-q", "--prune", "origin" })
+change("work/1006-own")
+G({ "rm", "-q", "scripts/check-x.sh" })
+fs.mkdir(REL .. "/scripts/lua")
+write("scripts/lua/check-x.lua", "verdict.emit('ok:x', 0)\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "our port of check-x (18b)" })
+G({ "push", "-q", "origin", "work/1006-own" })
+G({ "checkout", "-q", "-b", "work/1007-stack" })
+write("crates/s.rs", "fn s() {}\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "work stacked on 1006-own" })
+G({ "checkout", "-q", "base" })
+write("crates/t.rs", "fn t() {}\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "a newer trunk commit" })
+G({ "checkout", "-q", "work/1007-stack" }); G({ "merge", "-q", "--no-edit", "base" })
+G({ "push", "-q", "origin", "work/1007-stack" })
+G({ "checkout", "-q", "work/1006-own" }); G({ "merge", "-q", "--no-edit", "base" })
+local bases = G({ "merge-base", "--all", "HEAD", "work/1007-stack" }).stdout or ""
+check("STACKED-AFTER-MERGE premise: the change and the stacked ref have two merge bases",
+    #text.lines(text.trim(bases)) == 2, "merge-base --all=[" .. bases .. "]")
+rc, o, e = judge_with(GUARD)
+check("STACKED-AFTER-MERGE: a ref stacked on the change, both merged with newer trunk, does not take the change's own paid item",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:scripts/check-x.sh")
+        and not text.contains(o, "paid-but-taken-by:work/1007-stack"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+G({ "push", "-q", "origin", "--delete", "work/1006-own", "work/1007-stack" })
+
+-- 18c. SECOND ITEM TAKEN (2240-bkdb, measured: #1379 deleted three .sh files,
+-- the first free, and printed paid while a later one duplicated #1376). The
+-- guard judged only the FIRST removed item. Another ref deletes test-z.sh; our
+-- change ports check-x.sh (free, first in population order) AND test-z.sh.
+GL({ "checkout", "-q", "base" }); GL({ "checkout", "-q", "-b", "work/9995-scnd" })
+GL({ "rm", "-q", "scripts/test-z.sh" }); GL({ "commit", "-qm", "another host ports test-z" })
+GL({ "push", "-q", "origin", "work/9995-scnd" })
+change("work/1010-two")
+G({ "rm", "-q", "scripts/check-x.sh", "scripts/test-z.sh" })
+fs.mkdir(REL .. "/scripts/lua")
+write("scripts/lua/check-x.lua", "verdict.emit('ok:x', 0)\n")
+write("scripts/lua/test-z.lua", "verdict.emit('ok:z', 0)\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "port check-x and test-z; test-z duplicates 9995-scnd" })
+rc, o, e = judge_with(GUARD)
+local hint2 = nil
+for l in (e or ""):gmatch("[^\n]+") do if l:match("^Carried%-Waiver: ") then hint2 = l; break end end
+check("SECOND-TAKEN: a change whose SECOND removed item another open ref deletes is refused, naming that item",
+    rc == 1 and has_line(o, "refused:carried:paid-but-taken-by:work/9995-scnd:scripts/test-z.sh")
+        and hint2 ~= nil and text.starts_with(hint2, "Carried-Waiver: shell-to-lua conflict:scripts/test-z.sh"),
+    "rc=" .. rc .. " out=[" .. o .. "] hint=[" .. tostring(hint2) .. "]")
+GL({ "push", "-q", "origin", "--delete", "work/9995-scnd" })
+rc, o, e = judge_with(GUARD)
+check("SECOND-TAKEN (control): with neither removed item taken, the same change is paid",
+    rc == 0 and grep(o, [[^carried:shell-to-lua:paid:scripts/(check-x|test-z)\.sh$]]) ~= nil and not text.contains(o, "paid-but-taken-by"),
+    "rc=" .. rc .. " out=[" .. o .. "] err=[" .. e .. "]")
+G({ "checkout", "-q", "base" }); G({ "reset", "-q", "--hard", base_before })
 G({ "checkout", "-q", "base" })
 G({ "remote", "remove", "origin" })
 
@@ -476,6 +602,28 @@ G({ "remote", "remove", "origin" })
 -- second backlog counted by the same guard. Items are the external commands at
 -- command positions in images/default/lib-*.sh; a comment and an `echo grep`
 -- argument are not items.
+-- RETIRED / RENAMED (2219-crmv): deleting a top-level scripts/*.sh OUTSIDE
+-- the population (a wrapper or tombstone) pays; a rename does not.
+G({ "checkout", "-q", "base" }); G({ "checkout", "-q", "-B", "retirebase", "base" })
+write("scripts/tool-old.sh", "#!/usr/bin/env bash\necho retired >&2\nexit 0\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "an uncounted script" })
+G({ "checkout", "-q", "-B", "work/1008-rtrd", "retirebase" })
+G({ "rm", "-q", "scripts/tool-old.sh" })
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo r\n") -- its caller, in the area: the change is due
+G({ "add", "-A" }); G({ "commit", "-qm", "retire an uncounted script" })
+rc, o = judge(true, "retirebase")
+check("RETIRED: deleting an uncounted scripts/*.sh pays at landing with no waiver (2219-crmv)",
+    rc == 0 and has_line(o, "carried:shell-to-lua:paid:retired-uncounted:scripts/tool-old.sh"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+G({ "checkout", "-q", "-B", "work/1009-rnmd", "retirebase" })
+G({ "mv", "scripts/tool-old.sh", "scripts/tool-new.sh" })
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo r\n")
+G({ "add", "-A" }); G({ "commit", "-qm", "rename an uncounted script" })
+rc, o = judge(true, "retirebase")
+check("RENAMED: a rename of an uncounted scripts/*.sh pays nothing and is refused at landing as silent",
+    rc == 1 and has_line(o, "violation:carried:shell-to-lua:silent") and not o:find(":paid:", 1, true),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+
 G({ "checkout", "-q", "base" }); G({ "checkout", "-q", "-B", "helperbase", "base" })
 fs.mkdir(REL .. "/images"); fs.mkdir(REL .. "/images/default")
 write("methodology/convergence.yaml", fs.read(REL .. "/methodology/convergence.yaml") .. table.concat({

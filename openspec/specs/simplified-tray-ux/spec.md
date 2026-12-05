@@ -80,12 +80,14 @@ The version line (e.g., `v0.1.168.224`) and the signature `— by Tlatoāni` app
 
 When authenticated, MUST show all local projects found in `~/.tillandsias/watch/` (or configured watch path), alphabetically sorted. Each project MUST display exactly 7 tools:
 
-> **⚠ Implementation reality (as of 2026-06-18):** the deployed
+> **⚠ Implementation reality (as of 2026-11-29):** the deployed
 > `LeafAction` enum in `crates/tillandsias-headless/src/tray/mod.rs`
-> has **7 variants**: `Claude` (👾) / `Codex` (🏗️) / `OpenCode`
-> (💻) / `OpenCodeWeb` (📐) / `Observatorium` (🔭) / `Maintenance`
-> (🔧) / `NanoClawV2` (🦞). The new `NanoClawV2` leaf landed as part
-> of the orchestration engine work. Reconcile this table with the
+> has **10 variants**, and `LeafAction::ALL` lists them in menu order:
+> `Claude` / `Codex` / `OpenCode` / `Antigravity` / `Copilot` / `Pi` /
+> `Omp` (Oh My Pi) / `OpenCodeWeb` / `Observatorium` / `Maintenance`.
+> Pi and Omp (orders 2454-lhar, 2455-lomp) are local-model lanes on the
+> host's Lemonade Server; their id offsets are 9 and 10, because 8 is the
+> submenu node. Reconcile this table with the
 > deployed set so the tray contract and the implementation stay aligned.
 > The drift is pinned by `litmus:simplified-tray-ux-leaf-action-shape`.
 
@@ -198,6 +200,35 @@ MUST be visible when the user is not authenticated or GitHub is unreachable.
 - Upon successful authentication, the menu transitions from NoAuth to Authed stage
 - After auth completes, the menu shows `[<home> ~/src/ >]` and `[<cloud> Cloud >]` instead of the login item
 - During GitHubunreachable (NetIssue stage), this menu item displays but may use cached authentication state
+
+### Requirement: No Local models submenu without the operator's approval
+<!-- req-id: 02255911 -->
+
+@trace spec:simplified-tray-ux
+
+The tray SHALL NOT show a `Local models` submenu, or any model-download menu item, on any platform. The flag TILLANDSIAS_LEMONADE_RELAY does not change this. The operator did not approve the submenu that shipped behind that flag in v56.11.30.1 (2478-lcal) and ordered it removed on 2026-12-01 (2501-rmlm). As with every tray menu or UX change, adding a model-download item needs the operator's own approval of its label, placement and dialog text first. A peer's or the coordinator's agreement is not that approval. Model downloads stay operator-initiated outside the tray menu until then. The licence and consent rules (ConsentBook, PERMISSIVE_SPDX) remain in force for any future surface.
+
+#### Scenario: the relay flag is on
+- **GIVEN** TILLANDSIAS_LEMONADE_RELAY=1
+- **WHEN** the operator opens the tray menu
+- **THEN** no `Local models` submenu or model-download item is shown
+
+### Requirement: The login item is withheld until the login state is known
+<!-- req-id: 38e238e7 -->
+
+@trace spec:simplified-tray-ux
+
+The tray SHALL NOT show `[<key> GitHub Login]` until the guest has confirmed that no GitHub credential exists. While the state is not yet known, the tray SHALL show one disabled `Checking GitHub sign-in…` item in its place, and neither the login item nor the Cloud menu. This holds while the guest's services are starting or images are being recreated after an upgrade, while the vault is sealed or unreachable, when a probe times out, and when an older guest cannot answer. The guest's login reply SHALL distinguish `signed-out` (the vault answered and holds no token) from `unknown` (it could not tell), and only `signed-out` reveals the login item. A login state confirmed earlier in this tray process SHALL be kept, not downgraded, while a later probe answers `unknown`.
+
+#### Scenario: an upgrade recreates the containers
+- **GIVEN** a user whose GitHub token is in the vault
+- **WHEN** the tray starts after an upgrade and only the vault and proxy are up yet
+- **THEN** the tray shows `Checking GitHub sign-in…`, never `GitHub Login`
+- **AND** the Cloud menu appears once the guest confirms the login
+
+#### Scenario: genuinely signed out
+- **WHEN** the vault answers and holds no GitHub token
+- **THEN** the tray shows `[<key> GitHub Login]`
 
 ### Requirement: Cloudflare Login Menu ([Cloudflare Login])
 <!-- req-id: e0555b06 -->

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cloud-agents-may-call-local-agents-local-agents-never-call-cloud
+    field: status
+    value: in_progress
+    ts: "2026-12-02T05:44:13Z"
+    host: doris-forge
+
+events:
+  - packet_id: cloud-agents-may-call-local-agents-local-agents-never-call-cloud
+    event:
+      type: note
+      ts: "2026-12-02T05:44:13Z"
+      host: doris-forge
+      summary: |-
+        unblocked: operator ruled on FORGE-ROUTER-3 on 2026-12-01 (R4: cloud may call local; local may call sibling local and answer its parent; local never calls cloud; enforce with per-agent task permissions, local nesting capped). Claimed by doris-forge with 2551-rclc on work/2551-rclc

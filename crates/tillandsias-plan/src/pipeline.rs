@@ -868,11 +868,13 @@ pub async fn run_grounded(
         // 864-p2rk: the matching query prefix iff the entry was embedded
         // with a doc prefix. (Divergence-from-history recorded in the
         // change's design.md: the shell harness applied no query prefix.)
-        let input = if entry.prefix.is_some() {
-            format!("search_query: {}", p.prompt)
-        } else {
-            p.prompt.clone()
-        };
+        // 2557-qemb: the prefix follows the index's embedder (Qwen3-Embedding
+        // takes an instruction, nomic takes `search_query: `).
+        let input = format!(
+            "{}{}",
+            crate::spec_index::query_prefix_for(&model, entry.prefix.as_deref()),
+            p.prompt
+        );
         let timeout = cfg.inference.timeout;
         embed_tasks.spawn_blocking(move || (i, embed_query(&base, &model, &input, timeout)));
     }
@@ -1505,8 +1507,8 @@ mod tests {
         let tellme = include_str!("../../../images/default/cli/tellme");
         let sep = crate::context_pack::PACK_SEPARATOR.replace('\n', "\\n");
         assert!(
-            tellme.contains(&format!("printf '{sep}'")),
-            "tellme_context_pack must print the separator {sep:?}"
+            tellme.contains(&format!("local PACK_SEPARATOR = \"{sep}\"")),
+            "tellme_context_pack must append the separator {sep:?}"
         );
     }
 
@@ -1587,7 +1589,7 @@ mod tests {
 
     fn fixture_root(tag: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("tilland-grounded-{tag}-{}", std::process::id()));
+            crate::test_scratch::path(format!("tilland-grounded-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("fixture root");
         dir

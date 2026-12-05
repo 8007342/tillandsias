@@ -11,9 +11,14 @@
 # the only safe way to test "never mutates" is to prove the call cannot be
 # written.
 #
-# STEP_SCRIPT is a LITERAL path (1063-nraf).
+# Ported to Lua by 2470-jqnv (paying its carried shell-to-lua item): STEP_LUA runs
+# through the one runner.
 STEP_DESC="Checking the Silverblue update-skew probe reports skew only when all three conditions hold, and never mutates a deployment (1165-g6wx)"
-STEP_SCRIPT="scripts/test-silverblue-update-skew-probe.sh"
+STEP_LUA="scripts/lua/test-silverblue-update-skew-probe.lua"
 STEP_ERROR="the Silverblue update-skew probe regressed (1165-g6wx) — it may now report skew for any akmods host with a pending update (pending is not blocked), read an unreadable journal as no-skew, or contain a call that can mutate a deployment; see the verdict line above"
 STEP_OK="Silverblue update-skew probe check passed"
 STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:   the probe contains no deployment-mutating rpm-ostree call"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="scripts/probe-silverblue-update-skew.sh scripts/lua/test-silverblue-update-skew-probe.lua"

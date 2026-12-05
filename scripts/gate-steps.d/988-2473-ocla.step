@@ -1,0 +1,13 @@
+# Gate step 2473-ocla — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The OpenCode lane adds the local-model Tab agents
+# local-build and local-plan (provider lemonade) only when the host's Lemonade
+# Server lists a usable model, and leaves config.json byte-identical with one
+# note: line when it is unreachable or empty. Removing lemonade_opencode_config
+# from lib-local-models.sh reds all five arms (measured 2026-11-29 on doris).
+STEP_DESC="Checking OpenCode adds local Lemonade agents only when Lemonade answers (2473-ocla)"
+STEP_LUA="scripts/lua/test-forge-opencode-local-agents.lua"
+STEP_ERROR="the OpenCode lane would show dead local Tab agents or change its config without Lemonade (2473-ocla); see which arm failed above"
+STEP_OK="OpenCode local-build/local-plan appear only with a usable Lemonade model"
+STEP_READS="images/default/lib-local-models.sh images/default/lua/local-models-pi.lua images/default/entrypoint-forge-opencode.sh images/default/config-overlay/opencode/config.json scripts/lua/test-forge-opencode-local-agents.lua"
+STEP_SECOND_REGIME="doris 2026-11-29 msys ok:forge-opencode-local-agents:5 arms"
