@@ -1,0 +1,180 @@
+-- @env PATH
+-- @trace order:2574-lmrc, order:2568-tj5m, spec:inference-policy-router
+--
+-- test-local-models-role-map.lua — the Local Models router (operator direction
+-- 2026-12-04): a per-host role map as DATA, an NPU router on Windows, the big
+-- Qwen models for heavy turns, small delegators, subagents, bounded residency,
+-- busy back-off, and a hook for the tray's load forecast. Live arms run
+-- images/default/opencode-router.mjs under node against a fake Lemonade.
+--   1 DATA       images/default/local-models-roles.json: windows ROUTER starts
+--                with an FLM (NPU) model, no profile's ROUTER is gpt-oss, linux
+--                max_resident <= 3 with CODE unset, preload within max_resident
+--   2 PROFILE    live, windows: the judge is gemma4-it-e4b-FLM and a CODE turn
+--                goes to Qwen3.6-35B-A3B-MTP-GGUF
+--   3 NO-FLM     live, windows, no FLM listed: the judge falls back to
+--                Qwen3-4B-Instruct-2507-GGUF (never gpt-oss)
+--   4 BUSY       live: two 503 busy replies with retry_after, then success: the
+--                router waits and returns the model's answer
+--   5 BUSY-CAP   live: always busy: after 1 + 4 tries the answer says
+--                "resource busy, try again"; no /load; /v1/route stays local
+--   6 RESIDENT   live, linux: 3 models loaded and the CODE override not loaded:
+--                the router picks a loaded model instead of evicting one
+--   7 FORECAST   live: a forecast hook answering admit:false makes the router
+--                answer busy without calling the model (hook for 2568-tj5m)
+--   8 SUBAGENTS  the overlay has lemon-delegate and lemon-coder on role-pinned
+--                router models; lemon-* may task only lemon-*; depth 3
+--   9 WIRED      opencode_router_start passes the host profile; the image
+--                ships the role map beside the router
+-- Red before 2574-lmrc. Live arms are skipped (named) without node.
+--
+-- Usage: tillandsias-plan script run scripts/lua/test-local-models-role-map.lua
+-- Verdict: ok:local-models-role-map:<n> arms | violation:local-models-role-map:<n>-failed
+
+local NAME = "local-models-role-map"
+local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
+local ROOT = text.trim(top.stdout or "")
+if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
+local SH = require("common.fixture").posix_shell()
+local ROUTER = ROOT .. "/images/default/opencode-router.mjs"
+local REL = "target/plan-scratch/local-models-role-map-" .. tostring(time.now_ms())
+local ABS = ROOT .. "/" .. REL
+local passed, failed, skipped = 0, {}, {}
+local function arm(name, cond, got)
+    if cond then passed = passed + 1; out.line("ok:   " .. name)
+    else out.line("FAIL: " .. name .. " — got: " .. tostring(got)); failed[#failed + 1] = name end
+end
+local function rd(rel) local ok, s = pcall(fs.read, rel); return ok and s or "" end
+local function pj(s) local ok, v = pcall(json.parse, s); return (ok and type(v) == "table") and v or {} end
+
+-- 1 data
+local map = pj(rd("images/default/local-models-roles.json"))
+local P = map.profiles or {}
+local win, lin = P.windows or {}, P.linux or {}
+local function list(p, r) return ((p.roles or {})[r]) or {} end
+local bad1 = {}
+if not tostring(list(win, "ROUTER")[1] or ""):match("%-FLM$") then bad1[#bad1 + 1] = "windows ROUTER[1] not FLM" end
+for pname, p in pairs(P) do
+    for _, id in ipairs(list(p, "ROUTER")) do
+        if tostring(id):lower():find("gpt%-oss") then bad1[#bad1 + 1] = pname .. " ROUTER has gpt-oss" end
+    end
+    if #(p.preload or {}) > (tonumber(p.max_resident) or 0) then bad1[#bad1 + 1] = pname .. " preload > max_resident" end
+end
+if not (tonumber(lin.max_resident) and tonumber(lin.max_resident) <= 3) then bad1[#bad1 + 1] = "linux max_resident" end
+if #list(lin, "CODE") ~= 0 then bad1[#bad1 + 1] = "linux CODE set" end
+if list(lin, "ROUTER")[1] ~= "Qwen3-4B-Instruct-2507-GGUF" then bad1[#bad1 + 1] = "linux ROUTER" end
+if list(win, "CODE")[1] ~= "Qwen3.6-35B-A3B-MTP-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
+arm("1 DATA per-host role map: NPU router on windows, no gpt-oss router, linux <= 3 resident", not table.is_empty(P) and #bad1 == 0,
+    table.concat(bad1, ", "))
+
+-- 8 subagents (static)
+local oc = pj(rd("images/default/config-overlay/opencode/config.json"))
+local ag = oc.agent or {}
+local prov = (((oc.provider or {})["lemonade-router"] or {}).models) or {}
+local function only_lemon(a)
+    local t = ((a or {}).permission or {}).task or {}
+    if t["*"] ~= "deny" or t["lemon-*"] ~= "allow" then return false end
+    for k, v in pairs(t) do if k ~= "*" and k ~= "lemon-*" and v == "allow" then return false end end
+    return true
+end
+local d, c, r = ag["lemon-delegate"] or {}, ag["lemon-coder"] or {}, ag["Router LemonadeLocal"] or {}
+arm("8 SUBAGENTS lemon-delegate and lemon-coder on role-pinned models; lemon-* task only lemon-*; depth 3",
+    d.model == "lemonade-router/delegate" and d.mode == "subagent" and only_lemon(d)
+        and c.model == "lemonade-router/code" and c.mode == "subagent" and only_lemon(c)
+        and only_lemon(r) and only_lemon(ag["lemon-router"]) and oc.subagent_depth == 3
+        and prov.delegate ~= nil and prov.code ~= nil,
+    json.encode({ d = d, c = c, r = r.permission, prov = prov }))
+
+-- 9 wired
+local lib = rd("images/default/lib-local-models.sh")
+local cf = rd("images/default/Containerfile")
+arm("9 WIRED the router start passes the host profile; the image ships the role map",
+    lib:find("OPENCODE_ROUTER_HOST_PROFILE", 1, true) ~= nil
+        and cf:find("local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json", 1, true) ~= nil,
+    "lib/Containerfile")
+
+-- live arms
+local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 10000 })
+local src = rd("images/default/opencode-router.mjs")
+if node.code ~= 0 or src == "" then
+    for _, n in ipairs({ "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST" }) do
+        skipped[#skipped + 1] = n; out.line("skip: " .. n .. " — node not on PATH or router absent")
+    end
+else
+    fs.mkdir(REL)
+    fs.write(REL .. "/fake.mjs", table.concat({
+        'import http from "node:http";',
+        'const all = (process.env.FAKE_MODELS || "").split(",").filter(Boolean);',
+        'const loaded = (process.env.FAKE_LOADED || "").split(",").filter(Boolean);',
+        'const busy = process.env.FAKE_BUSY || "0";',
+        'const stats = { chat: 0, load: 0, models: 0, forecast: 0 };',
+        'const m = id => ({ id, downloaded: true, recipe: /FLM$/.test(id) ? "flm" : "llamacpp", size: 4, labels: ["chat", "tool-calling"] });',
+        'http.createServer(async (req, res) => {',
+        '  let raw = ""; for await (const p of req) raw += p;',
+        '  const json = (s, o, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(o)); };',
+        '  if (req.url === "/__stats") return json(200, stats);',
+        '  if (req.url.startsWith("/forecast")) { stats.forecast++; return json(200, { admit: false, reason: "fake forecast says no room" }); }',
+        '  if (req.url.endsWith("/load") || req.url.endsWith("/unload")) { stats.load++; return json(200, {}); }',
+        '  if (req.url.endsWith("/health")) return json(200, { status: "ok", all_models_loaded: loaded.map(model_name => ({ model_name })) });',
+        '  if (req.url.endsWith("/models")) { stats.models++; return json(200, { data: all.map(m) }); }',
+        '  const b = JSON.parse(raw || "{}");',
+        '  if (b.max_tokens === 8) return json(200, { choices: [{ message: { role: "assistant", content: "CODE" } }] });',
+        '  stats.chat++;',
+        '  if (busy === "always" || stats.chat <= Number(busy)) return json(503, { error: { message: "model busy", type: "busy" }, retry_after: 1 }, { "retry-after": "1" });',
+        '  json(200, { choices: [{ message: { role: "assistant", content: "served-by:" + b.model } }] });',
+        '}).listen(Number(process.env.FAKE_PORT), "127.0.0.1");',
+    }, "\n") .. "\n")
+    fs.write(REL .. "/run.sh", table.concat({
+        "#!/usr/bin/env bash",
+        'router="$1"; fake="$2"; fport="$3"; rport="$4"; path="$5"; body="$6"; shift 6',
+        'env "$@" FAKE_PORT="$fport" node "$fake" 2>/dev/null & fpid=$!',
+        'env "$@" OPENCODE_ROUTER_PORT="$rport" TILLANDSIAS_LEMONADE_URL="http://127.0.0.1:$fport/api/v1" OPENCODE_ROUTER_BACKOFF_UNIT_MS=20 node "$router" 2>/dev/null & rpid=$!',
+        'for i in $(seq 1 80); do curl -fsS -m 1 "http://localhost:$rport/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+        'curl -sS -m 30 -D - -H "content-type: application/json" -d "$body" "http://localhost:$rport$path" | tr -d "\\r"',
+        'echo; echo "STATS:$(curl -sS -m 3 "http://127.0.0.1:$fport/__stats")"',
+        'kill "$fpid" "$rpid" 2>/dev/null; wait 2>/dev/null; exit 0',
+    }, "\n") .. "\n")
+    local base = 21000 + (time.now_ms() % 14000)
+    local CODE_TURN = '{"model":"auto","messages":[{"role":"user","content":"write a function"}]}'
+    local function live(n, path, body, envs)
+        local argv = { SH, ABS .. "/run.sh", ROUTER, ABS .. "/fake.mjs", tostring(base + 2 * n + 1), tostring(base + 2 * n + 2), path, body }
+        for _, e in ipairs(envs or {}) do argv[#argv + 1] = e end
+        local res = proc.run({ argv = argv, timeout_ms = 90000 })
+        local o = res.stdout or ""
+        local low = o:lower()
+        return low:match("x%-local%-route%-model: ([^\n]*)") or "", low:match("x%-local%-route%-judge: ([^\n]*)") or "",
+            o, pj(o:match("STATS:([^\n]*)") or "")
+    end
+    local WIN = "gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
+    local m2, j2, o2 = live(1, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN })
+    arm("2 PROFILE windows: NPU judge gemma4-it-e4b-FLM, CODE -> Qwen3.6-35B-A3B-MTP-GGUF",
+        j2 == "gemma4-it-e4b-flm" and m2 == "qwen3.6-35b-a3b-mtp-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
+    local _, j3, o3 = live(2, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows",
+        "FAKE_MODELS=Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF" })
+    arm("3 NO-FLM windows without an FLM model: judge Qwen3-4B-Instruct-2507-GGUF", j3 == "qwen3-4b-instruct-2507-gguf", "j=" .. j3 .. " " .. o3)
+    local m4, _, o4, s4 = live(3, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=2" })
+    arm("4 BUSY two busy replies then success: the router backs off and returns the answer",
+        o4:find("served-by:Qwen3.6-35B-A3B-MTP-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
+    local _, _, o5, s5 = live(4, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
+    local _, _, o5b = live(5, "/v1/route", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
+    arm("5 BUSY-CAP always busy: 1+4 tries, a resource-busy answer, no /load, /v1/route stays local",
+        o5:find("resource busy, try again", 1, true) ~= nil and o5:find("HTTP/1.1 200", 1, true) ~= nil
+            and s5.chat == 5 and s5.load == 0 and o5b:find('"target":"local"', 1, true) ~= nil,
+        "chat=" .. tostring(s5.chat) .. " load=" .. tostring(s5.load) .. " " .. o5 .. " ROUTE " .. o5b)
+    local m6, _, o6 = live(6, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=linux",
+        "OPENCODE_ROUTER_MODEL_CODE=Big-Coder-GGUF",
+        "FAKE_MODELS=Qwen3-4B-Instruct-2507-GGUF,Big-Coder-GGUF,Mid-Coder-GGUF,Qwen3-Embedding-0.6B-GGUF",
+        "FAKE_LOADED=Qwen3-Embedding-0.6B-GGUF,Qwen3-4B-Instruct-2507-GGUF,Mid-Coder-GGUF" })
+    arm("6 RESIDENT linux, 3 loaded, CODE override not loaded: a loaded model serves, none evicted",
+        m6 ~= "" and m6 ~= "big-coder-gguf" and (m6 == "mid-coder-gguf" or m6 == "qwen3-4b-instruct-2507-gguf"), "m=" .. m6 .. " " .. o6)
+    local fport7 = base + 2 * 7 + 1
+    local _, _, o7, s7 = live(7, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN,
+        "OPENCODE_ROUTER_FORECAST_URL=http://127.0.0.1:" .. fport7 .. "/forecast" })
+    arm("7 FORECAST a forecast hook that refuses makes the answer busy, with no model call (2568-tj5m)",
+        o7:find("resource busy, try again", 1, true) ~= nil and s7.chat == 0 and (s7.forecast or 0) >= 1
+            and src:find("2568-tj5m", 1, true) ~= nil,
+        "chat=" .. tostring(s7.chat) .. " forecast=" .. tostring(s7.forecast) .. " " .. o7)
+    proc.run({ argv = { "rm", "-rf", ABS } })
+end
+
+if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
+verdict.emit("ok:" .. NAME .. ":" .. passed .. " arms" .. (#skipped > 0 and (" (skipped: " .. table.concat(skipped, ", ") .. ")") or ""), 0)
