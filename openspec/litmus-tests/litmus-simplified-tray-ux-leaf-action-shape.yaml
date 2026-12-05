@@ -39,13 +39,13 @@ critical_path:
     expected_behavior: "enum LeafAction"
 
   - step: "Req Home Menu: 8 LeafAction variants (Claude/Codex/OpenCode/Antigravity/Copilot/OpenCodeWeb/Observatorium/Maintenance)"
-    # Pin all 7 variant names so a refactor dropping any deployed
+    # Pin all 8 variant names (2572-lmpa removed Pi and Omp) so a refactor dropping any deployed
     # menu leaf surfaces fast.
     command: "for v in Claude Codex OpenCode Antigravity Copilot OpenCodeWeb Observatorium Maintenance; do grep -Eq \"^    $v,\" crates/tillandsias-headless/src/tray/mod.rs || { echo \"FAIL: LeafAction::$v variant missing\"; exit 1; }; done && echo \"ok: 8 LeafAction variants\""
     timeout_ms: 3000
     expected_behavior: "ok:"
 
-  - step: "Req Home Menu: LeafAction::ALL constant lists all 8 variants in canonical offset order"
+  - step: "Req Home Menu: LeafAction::ALL constant lists all 8 variants in canonical menu order"
     # The ALL array is the static-pre-built-menu's iteration order.
     # Pinning by `const ALL: [LeafAction; 8]` literal catches a
     # regression that silently shrinks the array.

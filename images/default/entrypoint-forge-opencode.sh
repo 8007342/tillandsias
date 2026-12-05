@@ -42,6 +42,7 @@ if [ "${TILLANDSIAS_FORGE_MSG_DRY_RUN:-}" = "1" ]; then
 fi
 
 source /usr/local/lib/tillandsias/lib-common.sh
+source /usr/local/lib/tillandsias/lib-local-models.sh
 
 # @trace gap:ON-008
 # Load agent profile configuration from config overlay.
@@ -122,6 +123,21 @@ forge_step_mark
 apply_opencode_config_overlay
 forge_step_done config-overlay
 
+# @trace order:2473-ocla, order:2456-lrly
+# Local-model Tab agents (local-build, local-plan) on the host's Lemonade
+# Server, added only when it answers with a usable model; otherwise nothing
+# is added and one note: line says why. Lemonade is reached directly.
+lemonade_export_no_proxy || true
+forge_step_mark
+lemonade_opencode_config /home/forge/.config/opencode/config.json
+forge_step_done local-agents
+
+# @trace order:2550-lrtr, spec:inference-policy-router
+# The "Router LemonadeLocal" mode is in the overlay unconditionally; its
+# router starts here on localhost:13306 and answers "Lemonade is unreachable"
+# itself when it is, so the mode never vanishes. Never fails the launch.
+opencode_router_start
+
 # @trace spec:default-image, spec:tillandsias-vault
 # Preserve the existing Gemini credential source, but adapt it inside the
 # container to OpenCode's no-file environment contract. Both the actual
@@ -132,6 +148,12 @@ forge_step_done vault-auth
 forge_step_mark
 opencode_actual_auth_ok "$OC_BIN"
 forge_step_done auth-check
+
+# @trace order:2551-rclc, order:2554-acgr, spec:inference-policy-router
+# Cloud subagents for "Router Cloud + LemonadeLocal": Big Pickle always, the
+# latest OpenAI Luna/Terra/Sol/Astra only with an OpenAI login. After the auth
+# check so `opencode auth list` sees the login. Never fails the launch.
+opencode_cloud_agents_config "$OC_BIN" /home/forge/.config/opencode/config.json
 
 trace_lifecycle "entrypoint" "opencode ready"
 

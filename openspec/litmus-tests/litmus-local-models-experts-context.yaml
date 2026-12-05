@@ -1,0 +1,33 @@
+# @trace spec:inference-policy-router
+# @trace order:2575-lmxd, order:920-pxg6
+#
+# Local Experts give the Local Models coding agents targeted, grounded context
+# (operator direction 2026-12-04). Red before 2575-lmxd: arms 1, 3 and 4
+# failed on work/2574-lmrc + linux-next.
+name: litmus:local-models-experts-context
+spec: inference-policy-router
+phase: pre-build
+description: The OpenCode overlay has a lemon-experts subagent on the in-forge grounded experts (tillandsias-experts/*, loopback), read-only and a leaf; Router LemonadeLocal, lemon-router, lemon-delegate and lemon-coder may task it, and the lemon-* prompts tell them to ask it before coding; lemon-coder and lemon-delegate have the forge-plan MCP's spec_answer and methodology_ask tools on.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary; reads the config overlay and the forge-plan MCP script only
+
+critical_path:
+  - step: "lemon-experts subagent, local endpoint, reach, retrieval tools, MCP"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-models-experts-context.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:local-models-experts-context:5 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "five arms: SUBAGENT, LOCAL, REACH, TOOLS, MCP"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "local-models-experts-context"
+
+rollback:
+  on_failure: "read the FAIL lines; the agents are lemon-experts, lemon-delegate, lemon-coder and lemon-router in images/default/config-overlay/opencode/config.json"
+  command: "grep -nE 'lemon-(experts|delegate|coder|router)|forge-plan_(spec_answer|methodology_ask)' images/default/config-overlay/opencode/config.json"

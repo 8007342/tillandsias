@@ -1,0 +1,1131 @@
+//! Tests for the Lemonade relay policy (order 2456-lrly).
+//!
+//! Every test drives [`Relay::serve_connection`] over an in-memory duplex
+//! stream, with a STUB upstream on 127.0.0.1 that counts the connections it
+//! accepts. "Refused" therefore means two things at once: the guest got the
+//! named 403 (or a silent drop, for a bad credential) AND the stub saw zero
+//! connections, so no byte reached Lemonade.
+//!
+//! @trace order:2456-lrly
+
+use super::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const APPROVED: &str = "Qwen3-0.6B-GGUF";
+const APPROVED_ASR: &str = "Whisper-Tiny";
+
+struct Stub {
+    addr: std::net::SocketAddr,
+    accepts: Arc<AtomicUsize>,
+    seen: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+/// A stub Lemonade: counts accepts, records each request (head + declared
+/// body), answers a fixed 200.
+async fn stub_upstream() -> Stub {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (a, s) = (accepts.clone(), seen.clone());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            a.fetch_add(1, Ordering::SeqCst);
+            let s = s.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let n = match tokio::time::timeout(
+                        std::time::Duration::from_millis(500),
+                        sock.read(&mut chunk),
+                    )
+                    .await
+                    {
+                        Ok(Ok(n)) => n,
+                        _ => break,
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = find(&buf, b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                        let cl = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= end + 4 + cl {
+                            break;
+                        }
+                    }
+                }
+                s.lock().unwrap().push(buf);
+                let _ = sock
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                          Content-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+                    )
+                    .await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    Stub {
+        addr,
+        accepts,
+        seen,
+    }
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+struct Fixture {
+    relay: Arc<Relay>,
+    stub: Stub,
+    cred: LaneCredential,
+}
+
+async fn fixture() -> Fixture {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![
+        APPROVED.to_string(),
+        APPROVED_ASR.to_string(),
+    ]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    Fixture { relay, stub, cred }
+}
+
+/// Send `raw` (already carrying any preamble) and read the whole reply.
+async fn exchange(relay: &Arc<Relay>, raw: Vec<u8>) -> Vec<u8> {
+    let (mut client, server) = tokio::io::duplex(64 * 1024 * 1024);
+    let relay = relay.clone();
+    let task = tokio::spawn(async move { relay.serve_connection(server).await });
+    let _ = client.write_all(&raw).await;
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.read_to_end(&mut out),
+    )
+    .await;
+    drop(client);
+    let _ = task.await;
+    out
+}
+
+fn with_preamble(cred: &LaneCredential, http: &[u8]) -> Vec<u8> {
+    let mut raw = cred.preamble().into_bytes();
+    raw.extend_from_slice(http);
+    raw
+}
+
+fn post_json(path: &str, body: &str, extra_headers: &str) -> Vec<u8> {
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: lemonade:13305\r\nContent-Type: application/json\r\n\
+         {extra_headers}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+fn status(reply: &[u8]) -> u16 {
+    std::str::from_utf8(reply)
+        .ok()
+        .and_then(|s| s.split(' ').nth(1))
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0)
+}
+
+fn text(reply: &[u8]) -> String {
+    String::from_utf8_lossy(reply).into_owned()
+}
+
+#[tokio::test]
+async fn every_refused_route_is_a_named_403_and_opens_no_upstream_connection() {
+    let f = fixture().await;
+    let model_body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let cases: Vec<(String, String)> = [
+        "POST /api/v1/pull",
+        "POST /api/v1/load",
+        "POST /api/v1/unload",
+        "POST /api/v1/delete",
+        "POST /api/v1/install",
+        "POST /api/v1/params",
+        "GET /api/v1/system-info",
+        "GET /api/v1/health",
+        "GET /api/v1/stats",
+        "GET /api/v1/logs",
+        "GET /api/v1/downloads",
+        "GET /internal/shutdown",
+        "POST /api/v1/admin/settings",
+        "GET /api/v1/logs/stream",
+        "POST /api/v0/chat/completions",
+        "POST /v1/chat/completions",
+        "GET /",
+        // allowlisted path, wrong method
+        "GET /api/v1/chat/completions",
+        "POST /api/v1/models",
+        "DELETE /api/v1/models",
+        // traversal and encoding tricks that normalise onto a refused route
+        "POST /api/v1/chat/../pull",
+        "POST /api/v1/./pull",
+        "POST /api/v1%2Fpull",
+        "POST /api/v1/chat%2fcompletions",
+        "POST /api/v1/chat/completions/../../pull",
+        "POST /api/v1/%2e%2e/pull",
+        "POST http://127.0.0.1:13306/api/v1/chat/completions",
+    ]
+    .iter()
+    .map(|l| {
+        let (m, p) = l.split_once(' ').unwrap();
+        (m.to_string(), p.to_string())
+    })
+    .collect();
+    for (method, path) in &cases {
+        let http = format!(
+            "{method} {path} HTTP/1.1\r\nHost: lemonade:13305\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{model_body}",
+            model_body.len()
+        );
+        let reply = exchange(&f.relay, with_preamble(&f.cred, http.as_bytes())).await;
+        assert_eq!(
+            status(&reply),
+            403,
+            "{method} {path} must be 403; got {}",
+            text(&reply)
+        );
+        assert!(
+            text(&reply).contains("refused:lemonade-relay:"),
+            "{method} {path}: refusal must be named; got {}",
+            text(&reply)
+        );
+    }
+    // Plain route refusals carry the route-not-allowed name and the path.
+    let reply = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/pull", &model_body, "")),
+    )
+    .await;
+    assert!(
+        text(&reply).contains("refused:lemonade-relay:route-not-allowed:/api/v1/pull"),
+        "got {}",
+        text(&reply)
+    );
+    // A query string on a body route.
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            &post_json("/api/v1/chat/completions?stream=true", &model_body, ""),
+        ),
+    )
+    .await;
+    assert_eq!(
+        status(&reply),
+        403,
+        "query on a body route: {}",
+        text(&reply)
+    );
+    // A websocket upgrade on an allowlisted path.
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            &post_json(
+                "/api/v1/chat/completions",
+                &model_body,
+                "Connection: Upgrade\r\nUpgrade: websocket\r\n",
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 403, "websocket upgrade: {}", text(&reply));
+    assert_eq!(
+        f.stub.accepts.load(Ordering::SeqCst),
+        0,
+        "no refused route may open an upstream connection"
+    );
+}
+
+#[tokio::test]
+async fn an_allowlisted_request_reaches_upstream_with_rebuilt_headers() {
+    let f = fixture().await;
+    let body = format!("{{\"model\":\"{APPROVED}\",\"messages\":[]}}");
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            &post_json(
+                "/api/v1/chat/completions",
+                &body,
+                "Authorization: Bearer guest-secret\r\nCookie: a=b\r\n\
+                 X-Forwarded-For: 10.0.42.9\r\nX-Forwarded-Host: evil\r\n",
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "got {}", text(&reply));
+    assert!(text(&reply).ends_with("{\"ok\":true}"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 1);
+    let seen = f.stub.seen.lock().unwrap();
+    let req = String::from_utf8_lossy(&seen[0]).into_owned();
+    let lower = req.to_ascii_lowercase();
+    assert!(
+        req.starts_with("POST /api/v1/chat/completions HTTP/1.1\r\n"),
+        "{req}"
+    );
+    assert!(lower.contains("\r\nhost: 127.0.0.1:13305\r\n"), "{req}");
+    assert!(
+        !lower.contains("lemonade:13305"),
+        "guest Host must not pass: {req}"
+    );
+    assert!(
+        lower.contains("\r\ncontent-type: application/json\r\n"),
+        "{req}"
+    );
+    assert!(!lower.contains("authorization"), "{req}");
+    assert!(!lower.contains("cookie"), "{req}");
+    assert!(!lower.contains("x-forwarded"), "{req}");
+    assert!(lower.contains("\r\nconnection: close\r\n"), "{req}");
+    assert!(req.ends_with(&body), "{req}");
+}
+
+#[tokio::test]
+async fn an_unapproved_model_is_refused_in_json_and_in_multipart() {
+    let f = fixture().await;
+    for body in [
+        "{\"model\":\"Evil-Model\"}".to_string(),
+        "{\"messages\":[]}".to_string(),
+        // duplicate key: a parser that keeps the first would see the evil one
+        format!("{{\"model\":\"Evil-Model\",\"model\":\"{APPROVED}\"}}"),
+        "[1,2]".to_string(),
+        "not json".to_string(),
+    ] {
+        let reply = exchange(
+            &f.relay,
+            with_preamble(&f.cred, &post_json("/api/v1/chat/completions", &body, "")),
+        )
+        .await;
+        assert!(
+            matches!(status(&reply), 400 | 403),
+            "{body}: must be refused, got {}",
+            text(&reply)
+        );
+        assert!(
+            text(&reply).contains("refused:lemonade-relay:"),
+            "{}",
+            text(&reply)
+        );
+    }
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            &post_json("/api/v1/chat/completions", "{\"model\":\"Evil-Model\"}", ""),
+        ),
+    )
+    .await;
+    assert!(
+        text(&reply).contains("refused:lemonade-relay:model-not-approved:Evil-Model"),
+        "{}",
+        text(&reply)
+    );
+
+    for parts in [
+        vec![("model", "Evil-Model")],
+        vec![("model", APPROVED_ASR), ("model", "Evil-Model")],
+        vec![("language", "en")],
+    ] {
+        let reply = exchange(
+            &f.relay,
+            with_preamble(&f.cred, &multipart("/api/v1/audio/transcriptions", &parts)),
+        )
+        .await;
+        assert_eq!(status(&reply), 403, "{parts:?}: {}", text(&reply));
+        assert!(
+            text(&reply).contains("refused:lemonade-relay:model-"),
+            "{}",
+            text(&reply)
+        );
+    }
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+
+    // The approved multipart model passes.
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            &multipart("/api/v1/audio/transcriptions", &[("model", APPROVED_ASR)]),
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 1);
+}
+
+fn multipart(path: &str, fields: &[(&str, &str)]) -> Vec<u8> {
+    let b = "XbOuNdArYx";
+    let mut body = String::new();
+    for (name, value) in fields {
+        body.push_str(&format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        ));
+    }
+    body.push_str(&format!(
+        "--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\
+         Content-Type: audio/wav\r\n\r\nRIFF....\r\n--{b}--\r\n"
+    ));
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: lemonade\r\nContent-Type: multipart/form-data; boundary={b}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn content_length_with_transfer_encoding_is_refused() {
+    let f = fixture().await;
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            &post_json(
+                "/api/v1/chat/completions",
+                &body,
+                "Transfer-Encoding: chunked\r\n",
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 400, "{}", text(&reply));
+    assert!(
+        text(&reply).contains("refused:lemonade-relay:content-length-with-transfer-encoding"),
+        "{}",
+        text(&reply)
+    );
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_oversized_body_is_refused_before_it_is_read() {
+    let f = fixture().await;
+    for (path, cl) in [
+        ("/api/v1/chat/completions", JSON_BODY_CAP + 1),
+        ("/api/v1/embeddings", JSON_BODY_CAP + 1),
+        ("/api/v1/audio/transcriptions", MEDIA_BODY_CAP + 1),
+        ("/api/v1/images/edits", MEDIA_BODY_CAP + 1),
+    ] {
+        let http = format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+             Content-Length: {cl}\r\n\r\n{{\"model\":\"{APPROVED}\"}}"
+        );
+        let reply = exchange(&f.relay, with_preamble(&f.cred, http.as_bytes())).await;
+        assert_eq!(status(&reply), 413, "{path}: {}", text(&reply));
+        assert!(text(&reply).contains("refused:lemonade-relay:body-too-large"));
+    }
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_bad_credential_is_dropped_silently_with_no_upstream_connection() {
+    let f = fixture().await;
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let http = post_json("/api/v1/chat/completions", &body, "");
+    let forged = LaneCredential::for_test("forge-doris-1", &"00".repeat(32));
+    let unknown = LaneCredential::for_test("forge-nobody", &f.cred.token_hex_for_test());
+    let mut cases: Vec<Vec<u8>> = vec![
+        http.clone(), // no preamble at all
+        with_preamble(&forged, &http),
+        with_preamble(&unknown, &http),
+        b"LRLY1 forge-doris-1\n".to_vec(),
+    ];
+    // A rotated (relaunched) lane: the old token stops working.
+    let old = f.cred.clone();
+    let _new = f.relay.lanes().mint("forge-doris-1");
+    cases.push(with_preamble(&old, &http));
+    for raw in cases {
+        let reply = exchange(&f.relay, raw).await;
+        assert!(
+            reply.is_empty(),
+            "a bad credential must get no bytes; got {}",
+            text(&reply)
+        );
+    }
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn get_models_is_built_from_the_approved_set_without_upstream() {
+    let f = fixture().await;
+    let reply = exchange(
+        &f.relay,
+        with_preamble(
+            &f.cred,
+            b"GET /api/v1/models HTTP/1.1\r\nHost: lemonade:13305\r\n\r\n",
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    let t = text(&reply);
+    let body = &t[t.find("\r\n\r\n").unwrap() + 4..];
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    let ids: Vec<&str> = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![APPROVED, APPROVED_ASR]);
+    assert_eq!(v["object"], "list");
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_lane_at_its_concurrency_cap_is_refused() {
+    let f = fixture().await;
+    let gate = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .expect("minted lane verifies");
+    let _held = gate
+        .clone()
+        .try_acquire_many_owned(PER_LANE_CONCURRENCY)
+        .unwrap();
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let reply = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/chat/completions", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&reply), 429, "{}", text(&reply));
+    assert!(text(&reply).contains("refused:lemonade-relay:lane-concurrency-cap"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn approved_models_is_the_downloaded_set_for_now() {
+    let got = approved_models(&["b".to_string(), "a".to_string(), "a".to_string()]);
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["a", "b"]);
+}
+
+#[test]
+fn withheld_embed_models_leave_the_approved_set() {
+    // 2557-qemb ruling (b): a failed host-side preload withholds the embedding
+    // models, so GET /models omits them and a request naming one is refused
+    // as unapproved (a named 403), never forwarded to an auto-load that 500s.
+    let all = vec!["Chat".to_string(), "Emb".to_string()];
+    let got = approved_models_except(&all, &["Emb".to_string()]);
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["Chat"]);
+}
+
+#[test]
+fn the_tray_default_upstream_is_fixed_loopback_13305() {
+    assert_eq!(
+        RelayConfig::tray_default().upstream,
+        "127.0.0.1:13305".parse::<std::net::SocketAddr>().unwrap()
+    );
+}
+
+#[test]
+fn a_credential_never_prints_its_token() {
+    let f = LaneRegistry::default().mint("lane-x");
+    let shown = format!("{f:?}");
+    assert!(!shown.contains(&f.token_hex_for_test()), "{shown}");
+}
+
+#[test]
+fn downloaded_models_are_read_from_a_lemonade_listing() {
+    let body =
+        r#"{"data":[{"id":"A","downloaded":true},{"id":"B","downloaded":false},{"id":"C"}]}"#;
+    assert_eq!(
+        parse_downloaded_models(body.as_bytes()).unwrap(),
+        vec!["A", "C"]
+    );
+}
+
+// ─── Transport flip: the tray dials, the guest pairs (2456-lrly round 2) ─────
+
+type DialFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = std::io::Result<tokio::io::DuplexStream>> + Send>,
+>;
+
+/// A fake guest relay listener: every dial hands the TEST the guest end.
+fn fake_guest_dial() -> (
+    impl Fn() -> DialFuture + Clone + Send + Sync + 'static,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::io::DuplexStream>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let dial = move || {
+        let tx = tx.clone();
+        Box::pin(async move {
+            let (tray_end, guest_end) = tokio::io::duplex(1 << 20);
+            tx.send(guest_end)
+                .map_err(|_| std::io::Error::other("test gone"))?;
+            Ok(tray_end)
+        }) as DialFuture
+    };
+    (dial, rx)
+}
+
+#[tokio::test]
+async fn a_vm_restart_rearms_the_dialer_and_the_old_workers_exit() {
+    let f = fixture().await;
+    let dialer = Dialer::default();
+    let (dial, mut guests) = fake_guest_dial();
+    let old = dialer
+        .arm("boot-a", f.relay.clone(), 2, dial.clone())
+        .expect("first arm starts workers");
+    // Both old workers dial and PARK (the guest ends stay open).
+    let _parked = (guests.recv().await.unwrap(), guests.recv().await.unwrap());
+    assert!(
+        dialer
+            .arm("boot-a", f.relay.clone(), 2, dial.clone())
+            .is_none(),
+        "same boot: no new workers"
+    );
+    let new = dialer
+        .arm("boot-b", f.relay.clone(), 2, dial.clone())
+        .expect("a new boot id re-arms");
+    for h in old {
+        tokio::time::timeout(std::time::Duration::from_secs(2), h)
+            .await
+            .expect("an old-generation worker must exit after the VM restart, even while parked")
+            .unwrap();
+    }
+    // The new pool is alive and dialing.
+    let _new_parked = (guests.recv().await.unwrap(), guests.recv().await.unwrap());
+    assert!(new.iter().all(|h| !h.is_finished()));
+    for h in new {
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_dialed_connection_parks_past_the_preamble_timeout_then_obeys_every_rule() {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    config.preamble_timeout = std::time::Duration::from_millis(50);
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("tillandsias-p-forge");
+    let relay = Arc::new(Relay::new(
+        config,
+        lanes,
+        Arc::new(StaticCatalog(vec![APPROVED.to_string()])),
+    ));
+    let dialer = Dialer::default();
+    let (dial, mut guests) = fake_guest_dial();
+    let workers = dialer.arm("boot-a", relay, 2, dial).unwrap();
+
+    // A parked connection idles well past the preamble timeout, then the
+    // guest pairs it with a forge request.
+    let mut g = guests.recv().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    g.write_all(&with_preamble(
+        &cred,
+        &post_json("/api/v1/chat/completions", &body, ""),
+    ))
+    .await
+    .unwrap();
+    let mut reply = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), g.read_to_end(&mut reply))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    assert_eq!(stub.accepts.load(Ordering::SeqCst), 1);
+
+    // A refused route over the dialed path: named 403, no upstream connection.
+    let mut g = guests.recv().await.unwrap();
+    g.write_all(&with_preamble(&cred, &post_json("/api/v1/pull", &body, "")))
+        .await
+        .unwrap();
+    let mut reply = Vec::new();
+    g.read_to_end(&mut reply).await.unwrap();
+    assert_eq!(status(&reply), 403, "{}", text(&reply));
+    assert!(text(&reply).contains("refused:lemonade-relay:route-not-allowed:/api/v1/pull"));
+    // A bad credential over the dialed path: silent drop, no upstream.
+    let mut g = guests.recv().await.unwrap();
+    let forged = LaneCredential::for_test("tillandsias-p-forge", &"00".repeat(32));
+    g.write_all(&with_preamble(
+        &forged,
+        &post_json("/api/v1/chat/completions", &body, ""),
+    ))
+    .await
+    .unwrap();
+    let mut reply = Vec::new();
+    g.read_to_end(&mut reply).await.unwrap();
+    assert!(reply.is_empty(), "{}", text(&reply));
+    assert_eq!(stub.accepts.load(Ordering::SeqCst), 1);
+    for w in workers {
+        w.abort();
+    }
+}
+
+struct FakeLanes {
+    lanes: std::sync::Mutex<Vec<(String, [u8; 32])>>,
+    fetches: AtomicUsize,
+}
+
+impl LaneSource for FakeLanes {
+    fn fetch(&self) -> BoxFuture<'_, std::io::Result<LaneSnapshot>> {
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        let lanes = self.lanes.lock().unwrap().clone();
+        Box::pin(async move {
+            Ok(LaneSnapshot {
+                boot_id: "boot-a".into(),
+                lanes,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let source = Arc::new(FakeLanes {
+        lanes: std::sync::Mutex::new(vec![("tillandsias-p-forge".into(), [0x42u8; 32])]),
+        fetches: AtomicUsize::new(0),
+    });
+    // The tray mints nothing: its registry starts EMPTY.
+    let relay = Arc::new(
+        Relay::new(
+            config,
+            Arc::new(LaneRegistry::default()),
+            Arc::new(StaticCatalog(vec![APPROVED.to_string()])),
+        )
+        .with_lane_source(source.clone()),
+    );
+    let cred = LaneCredential::for_test("tillandsias-p-forge", &"42".repeat(32));
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let reply = exchange(
+        &relay,
+        with_preamble(&cred, &post_json("/api/v1/chat/completions", &body, "")),
+    )
+    .await;
+    assert_eq!(
+        status(&reply),
+        200,
+        "learned from the guest: {}",
+        text(&reply)
+    );
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 1);
+    // The forge relaunched: the guest rotated the credential.
+    *source.lanes.lock().unwrap() = vec![("tillandsias-p-forge".into(), [0x43u8; 32])];
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let reply = exchange(
+        &relay,
+        with_preamble(&cred, &post_json("/api/v1/chat/completions", &body, "")),
+    )
+    .await;
+    assert!(
+        reply.is_empty(),
+        "the old credential is dropped: {}",
+        text(&reply)
+    );
+    assert_eq!(
+        stub.accepts.load(Ordering::SeqCst),
+        1,
+        "no upstream connection for the stale credential"
+    );
+}
+
+// ─── Round 3: capped dial backoff ────────────────────────────────────────────
+
+#[test]
+fn dial_backoff_is_1_2_4_then_capped_at_8_and_resets() {
+    let mut b = DialBackoff::default();
+    let secs: Vec<u64> = (0..6).map(|_| b.next_delay().as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 8, 8]);
+    b.reset();
+    assert_eq!(b.next_delay().as_secs(), 1);
+}
+
+/// The worker itself waits 1, 2, 4, 8 s between failed dials, and 1 s again
+/// after a successful one (tokio's paused clock, so no real waiting).
+#[tokio::test(start_paused = true)]
+async fn the_dial_worker_backs_off_and_resets_after_a_successful_dial() {
+    let f = fixture().await;
+    let attempts = Arc::new(std::sync::Mutex::new(Vec::<tokio::time::Instant>::new()));
+    let a = attempts.clone();
+    let dial = move || {
+        let a = a.clone();
+        Box::pin(async move {
+            let n = {
+                let mut v = a.lock().unwrap();
+                v.push(tokio::time::Instant::now());
+                v.len()
+            };
+            if n == 5 {
+                // One success: the guest end closes at once, so the parked
+                // connection ends and the worker dials again.
+                let (tray_end, _guest_end) = tokio::io::duplex(64);
+                Ok(tray_end)
+            } else {
+                Err(std::io::Error::other("guest not up"))
+            }
+        }) as DialFuture
+    };
+    let dialer = Dialer::default();
+    let workers = dialer.arm("boot-a", f.relay.clone(), 1, dial).unwrap();
+    while attempts.lock().unwrap().len() < 7 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    for w in workers {
+        w.abort();
+    }
+    let t = attempts.lock().unwrap().clone();
+    let gaps: Vec<u64> = t.windows(2).map(|w| (w[1] - w[0]).as_secs()).collect();
+    // attempts 1-4 fail (waits 1,2,4,8), 5 succeeds (no wait, reset), 6 fails (wait 1)
+    assert_eq!(gaps, vec![1, 2, 4, 8, 0, 1], "{gaps:?}");
+}
+
+// ─── #1747 lands dark ────────────────────────────────────────────────────────
+
+/// With TILLANDSIAS_LEMONADE_RELAY unset the tray never announces and never
+/// dials: the opt-in gate is the first statement of the only announce path,
+/// and that path is the only place the dialer is armed. Without an
+/// announcement the guest binds nothing (headless'
+/// `the_guest_is_dark_until_the_tray_announces`).
+#[test]
+fn the_tray_is_dark_when_the_flag_is_unset() {
+    for off in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("off"),
+        Some("false"),
+        Some("yes please"),
+    ] {
+        assert!(!opted_in_from(off), "{off:?} must leave the relay dark");
+    }
+    for on in [Some("1"), Some("on"), Some("TRUE"), Some(" true ")] {
+        assert!(opted_in_from(on), "{on:?} opts in");
+    }
+    let src = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("src");
+    let code = |f: &str| -> String {
+        std::fs::read_to_string(src.join(f))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let icon = code("notify_icon.rs");
+    let at = icon
+        .find("async fn announce_lemonade_relay()")
+        .expect("announce path");
+    let body = &icon[at..at + 400];
+    let gate = body.find("relay_opted_in()").expect("the opt-in gate");
+    let announce = body
+        .find("lemonade_relay::hv::announce()")
+        .expect("the announce call");
+    assert!(gate < announce, "the gate precedes the announcement");
+    assert_eq!(icon.matches("lemonade_relay::hv::announce()").count(), 1);
+    let relay = code("lemonade_relay.rs");
+    let arm_calls = relay.matches(".arm(").count();
+    let in_announce = relay[relay.find("pub async fn announce()").unwrap()..]
+        .matches(".arm(")
+        .count();
+    assert_eq!(
+        arm_calls, in_announce,
+        "the dialer is armed only from hv::announce"
+    );
+}
+
+/// 2512-rups: /images/upscale is in the 2490-dalc contract (spec
+/// inference-policy-router), JSON `{model, image: base64}`. The relay must pass
+/// it like the other image routes instead of refusing route-not-allowed.
+#[tokio::test]
+async fn images_upscale_is_relayed_with_a_media_sized_json_body() {
+    let f = fixture().await;
+    let body = format!(
+        "{{\"model\":\"{APPROVED}\",\"image\":\"{}\"}}",
+        "A".repeat(JSON_BODY_CAP + 16)
+    );
+    let reply = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/images/upscale", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 1);
+}
+
+/// 2514-ridl: a warm 512² Klein edit is ~123 s of upstream silence before the
+/// response head. The serialised media routes wait up to Lemonade's own 600 s
+/// cap (2490-dalc); JSON routes keep the 120 s idle cap.
+#[test]
+fn serialised_media_routes_wait_out_lemonades_600_s_cap() {
+    let cfg = RelayConfig::tray_default();
+    for r in ROUTES {
+        let idle = read_idle_for(r, &cfg);
+        if r.serialised {
+            assert!(
+                idle >= std::time::Duration::from_secs(600),
+                "{}: {idle:?}",
+                r.path
+            );
+        } else {
+            assert_eq!(idle, std::time::Duration::from_secs(120), "{}", r.path);
+        }
+    }
+}
+
+// ─── Re-preload after eviction (order 2560-erpl) ─────────────────────────────
+
+const EMBED: &str = "Qwen3-Embedding-0.6B-GGUF";
+
+/// A fake host Lemonade admin: reports `loaded` from /health, records loads.
+struct FakeEmbedAdmin {
+    loaded: std::sync::Mutex<Vec<String>>,
+    load_ok: bool,
+    health_calls: AtomicUsize,
+    loads: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeEmbedAdmin {
+    fn new(loaded: &[&str], load_ok: bool) -> Arc<Self> {
+        Arc::new(Self {
+            loaded: std::sync::Mutex::new(loaded.iter().map(|s| s.to_string()).collect()),
+            load_ok,
+            health_calls: AtomicUsize::new(0),
+            loads: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl crate::lemonade_models::EmbedAdmin for FakeEmbedAdmin {
+    fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
+        Box::pin(async { Err(std::io::Error::other("not used")) })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, std::io::Result<()>> {
+        Box::pin(async move {
+            // A load takes a moment: concurrent embeds must not double-load.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            self.loads.lock().unwrap().push(body);
+            if self.load_ok {
+                self.loaded.lock().unwrap().push(EMBED.to_string());
+                Ok(())
+            } else {
+                Err(std::io::Error::other("load 500"))
+            }
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, std::io::Result<Vec<String>>> {
+        Box::pin(async move {
+            self.health_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.loaded.lock().unwrap().clone())
+        })
+    }
+}
+
+async fn embed_fixture(admin: Arc<FakeEmbedAdmin>) -> Fixture {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string(), EMBED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog).with_embed_guard(admin));
+    Fixture { relay, stub, cred }
+}
+
+fn embed_request(cred: &LaneCredential) -> Vec<u8> {
+    let body = format!("{{\"model\":\"{EMBED}\",\"input\":\"a long chunk\"}}");
+    with_preamble(cred, &post_json("/api/v1/embeddings", &body, ""))
+}
+
+#[tokio::test]
+async fn embed_model_is_repreloaded_after_eviction() {
+    let admin = FakeEmbedAdmin::new(&[APPROVED], true); // evicted: only chat loaded
+    let f = embed_fixture(admin.clone()).await;
+    let (a, b) = tokio::join!(
+        exchange(&f.relay, embed_request(&f.cred)),
+        exchange(&f.relay, embed_request(&f.cred))
+    );
+    assert_eq!(status(&a), 200, "{}", text(&a));
+    assert_eq!(status(&b), 200, "{}", text(&b));
+    let loads = admin.loads.lock().unwrap().clone();
+    assert_eq!(loads.len(), 1, "serialised: one load, not two: {loads:?}");
+    assert!(loads[0].contains(EMBED) && loads[0].contains("--parallel 1 -b 2048 -ub 2048"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 2);
+    // Cached: a third embed inside the window asks /health no more.
+    let before = admin.health_calls.load(Ordering::SeqCst);
+    let c = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&c), 200);
+    assert_eq!(admin.health_calls.load(Ordering::SeqCst), before);
+    assert_eq!(admin.loads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_loaded_embed_model_is_not_reloaded() {
+    let admin = FakeEmbedAdmin::new(&[EMBED], true);
+    let f = embed_fixture(admin.clone()).await;
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_repreload_is_the_named_403_and_nothing_is_forwarded() {
+    let admin = FakeEmbedAdmin::new(&[], false);
+    let f = embed_fixture(admin.clone()).await;
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 403, "{}", text(&r));
+    assert!(text(&r).contains("refused:lemonade-relay:model-not-approved"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn non_embed_routes_skip_the_residency_check() {
+    let admin = FakeEmbedAdmin::new(&[], true);
+    let f = embed_fixture(admin.clone()).await;
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let r = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/chat/completions", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert_eq!(admin.health_calls.load(Ordering::SeqCst), 0);
+}
+
+// ─── GET /models carries upstream metadata (order RMETA) ─────────────────────
+
+/// A stub Lemonade that answers every request with a fixed catalog listing.
+async fn stub_catalog(listing: &'static str) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{listing}",
+                    listing.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    addr
+}
+
+const UPSTREAM_LISTING: &str = r#"{"object":"list","data":[
+ {"id":"Qwen3-4B-GGUF","object":"model","owned_by":"lemonade","downloaded":true,"labels":["chat","tool-calling"],"recipe":"llamacpp","size":2.5,"max_context_length":32768},
+ {"id":"Qwen3-Embedding-4B-GGUF","object":"model","downloaded":true,"labels":["embeddings"],"recipe":"llamacpp","size":2.3},
+ {"id":"Not-Downloaded-GGUF","object":"model","downloaded":false,"labels":["chat"],"recipe":"llamacpp"}
+]}"#;
+
+/// The forge router's filter (images/default/opencode-router.mjs `inventory`).
+fn forge_chat_models(v: &serde_json::Value) -> Vec<String> {
+    v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| {
+            let labels: Vec<&str> = m["labels"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|l| l.as_str()).collect())
+                .unwrap_or_default();
+            let recipe = m["recipe"].as_str();
+            m["downloaded"].as_bool() == Some(true)
+                && labels.contains(&"chat")
+                && !recipe.is_some_and(|r| r.starts_with("collection."))
+                && recipe != Some("cloud")
+                && !labels.contains(&"single-turn")
+        })
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn relay_models_from_upstream_catalog() -> serde_json::Value {
+    let upstream = stub_catalog(UPSTREAM_LISTING).await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = upstream;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-meta");
+    let catalog = Arc::new(UpstreamCatalog {
+        upstream,
+        connect_timeout: std::time::Duration::from_secs(2),
+        read_timeout: std::time::Duration::from_secs(2),
+    });
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    let reply = exchange(
+        &relay,
+        with_preamble(
+            &cred,
+            b"GET /api/v1/models HTTP/1.1\r\nHost: lemonade:13305\r\n\r\n",
+        ),
+    )
+    .await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    let t = text(&reply);
+    serde_json::from_str(&t[t.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+}
+
+#[tokio::test]
+async fn get_models_passes_upstream_metadata_so_the_forge_router_finds_chat_models() {
+    let v = relay_models_from_upstream_catalog().await;
+    assert_eq!(
+        forge_chat_models(&v),
+        vec!["Qwen3-4B-GGUF"],
+        "forge-shaped filter must find the approved chat model: {v}"
+    );
+    let qwen = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "Qwen3-4B-GGUF")
+        .unwrap();
+    assert_eq!(qwen["recipe"], "llamacpp");
+    assert_eq!(qwen["max_context_length"], 32768);
+    assert_eq!(qwen["size"], 2.5);
+}
+
+#[tokio::test]
+async fn get_models_metadata_stays_restricted_to_the_approved_set() {
+    let v = relay_models_from_upstream_catalog().await;
+    let ids: Vec<&str> = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    // Sorted like the approved BTreeSet; the not-downloaded entry is absent.
+    assert_eq!(ids, vec!["Qwen3-4B-GGUF", "Qwen3-Embedding-4B-GGUF"]);
+    let emb = &v["data"][1];
+    assert!(
+        emb["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "embeddings"),
+        "{v}"
+    );
+}

@@ -2811,6 +2811,8 @@ fn apply_github_login(logged_in: bool, handle: Option<String>) {
     if let Some((from, to)) = transition {
         tracing::info!(from, to, "github sign-in state resolved");
     }
+    // ORDER 2505-lrep: a sign-in owes a cloud answer; make sure one is asked.
+    cloud_retry_trigger();
 }
 
 /// Stable one-word label for a [`GithubLoginState`], for lifecycle logging.
@@ -2901,6 +2903,154 @@ fn apply_login_state(menu: &mut MenuState, state: GithubLoginState) {
         menu.cloud_projects = Vec::new();
     }
     menu.login = state;
+}
+
+/// ORDER 2505-lrep: the cloud answer is OWED while the user is signed in and
+/// no confirmed reply has latched the submenu out of "(loading repos…)".
+fn cloud_answer_owed(menu: &MenuState) -> bool {
+    matches!(menu.login, GithubLoginState::LoggedIn { .. }) && !menu.cloud_projects_loaded
+}
+
+/// Backoff between re-asks of an owed cloud answer. Bounded on purpose: once
+/// it is spent, only the next event (login change, guest push frame) re-arms
+/// it — no standing timer poll.
+const CLOUD_RETRY_BACKOFF: [std::time::Duration; 5] = [
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(30),
+    std::time::Duration::from_secs(60),
+];
+
+/// Upper bound on one cloud refresh round trip. `gh repo list` behind a guest
+/// whose services are still starting could otherwise hold the request (and
+/// the shared live client) indefinitely.
+const CLOUD_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// ORDER 2505-lrep: WHY THE MENU STUCK ON "(loading repos…)".
+///
+/// With a healthy push subscription the tray asks for cloud projects exactly
+/// once, right after subscribing; afterwards it waits for change-gated
+/// `CloudProjectsPush` frames. After a restart / re-sign-in that one ask lands
+/// while the guest's gh/vault path is still coming up: the reply is
+/// unconfirmed (or a wire error, or never returns) and is dropped with a log
+/// line, and a later sign-in transition resets the latch. The guest's list
+/// never changes, so no push comes, and nothing re-asks until the tray
+/// restarts.
+///
+/// This schedule is the re-ask: pure, with the clock passed in, so the rule
+/// is unit-testable without a VM.
+#[derive(Debug, Clone, Default)]
+struct CloudRefreshRetry {
+    /// Index into [`CLOUD_RETRY_BACKOFF`] for the next failure.
+    attempt: usize,
+    /// When the next ask is due; `None` = nothing scheduled (idle, or the
+    /// budget is spent and we wait for the next event).
+    next_at: Option<std::time::Instant>,
+}
+
+impl CloudRefreshRetry {
+    const fn new() -> Self {
+        Self {
+            attempt: 0,
+            next_at: None,
+        }
+    }
+
+    /// An event happened (sign-in change, guest push frame, (re)subscribe).
+    /// If an answer is owed and nothing is scheduled, ask now with a fresh
+    /// backoff budget. An already-scheduled retry is left alone.
+    fn on_trigger(&mut self, owed: bool, now: std::time::Instant) {
+        if !owed {
+            *self = Self::new();
+        } else if self.next_at.is_none() {
+            self.attempt = 0;
+            self.next_at = Some(now);
+        }
+    }
+
+    /// A fetch finished. Still owed: schedule the next backoff step, or
+    /// nothing once the budget is spent.
+    fn on_result(&mut self, owed: bool, now: std::time::Instant) {
+        if !owed {
+            *self = Self::new();
+            return;
+        }
+        self.next_at = CLOUD_RETRY_BACKOFF.get(self.attempt).map(|d| now + *d);
+        self.attempt = self.attempt.saturating_add(1);
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        self.next_at
+    }
+
+    fn due(&self, now: std::time::Instant) -> bool {
+        self.next_at.is_some_and(|t| now >= t)
+    }
+}
+
+/// One step of the retry driver with an injected fetcher: if a re-ask is due
+/// at `now`, run `fetch` (which applies its reply to `menu`) and reschedule.
+/// Returns whether a fetch ran.
+#[cfg_attr(not(test), allow(dead_code))]
+fn cloud_retry_step(
+    retry: &mut CloudRefreshRetry,
+    menu: &mut MenuState,
+    now: std::time::Instant,
+    fetch: impl FnOnce(&mut MenuState) -> bool,
+) -> bool {
+    if !retry.due(now) {
+        return false;
+    }
+    let _ = fetch(menu);
+    retry.on_result(cloud_answer_owed(menu), now);
+    true
+}
+
+static CLOUD_RETRY: std::sync::Mutex<CloudRefreshRetry> =
+    std::sync::Mutex::new(CloudRefreshRetry::new());
+static CLOUD_RETRY_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn cloud_owed_now() -> bool {
+    MENU_STATE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(cloud_answer_owed))
+        .unwrap_or(false)
+}
+
+/// Event hook: re-arm the cloud re-ask if an answer is owed.
+fn cloud_retry_trigger() {
+    let owed = cloud_owed_now();
+    if let Ok(mut r) = CLOUD_RETRY.lock() {
+        r.on_trigger(owed, std::time::Instant::now());
+    }
+    CLOUD_RETRY_WAKE.notify_one();
+}
+
+/// Long-lived driver for [`CloudRefreshRetry`]: sleeps until the next
+/// deadline or an event, and never polls when nothing is owed.
+async fn run_cloud_refresh_retry(hwnd: HwndHandle) {
+    loop {
+        let deadline = CLOUD_RETRY.lock().ok().and_then(|r| r.next_deadline());
+        match deadline {
+            Some(at) if std::time::Instant::now() >= at => {
+                tracing::info!("cloud-projects: answer still owed; re-asking (2505-lrep)");
+                refresh_cloud_projects(hwnd).await;
+                let owed = cloud_owed_now();
+                if let Ok(mut r) = CLOUD_RETRY.lock() {
+                    r.on_result(owed, std::time::Instant::now());
+                }
+            }
+            Some(at) => {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(at)) => {}
+                    _ = CLOUD_RETRY_WAKE.notified() => {}
+                }
+            }
+            None => CLOUD_RETRY_WAKE.notified().await,
+        }
+    }
 }
 
 /// Apply a live cloud-projects observation — from a `CloudRefreshReply` poll
@@ -3053,6 +3203,9 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
         refresh_github_login(hwnd).await;
         refresh_cloudflare_login(hwnd).await;
         refresh_cloud_projects(hwnd).await;
+        // ORDER 2456-lrly: (re)announce the Lemonade relay on every
+        // (re)subscribe; the guest's tmpfs target dies with each boot.
+        announce_lemonade_relay().await;
 
         // ORDER 1439-p853: guest progress through the 1420-9vpk renderer. The
         // GUI tray has no console, so its sink is plain lines into tray.log;
@@ -3060,8 +3213,17 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
         let mut guest_progress = crate::provision_console::GuestProgress::to_tray_log();
         let mut was_ready = false;
 
+        // ORDER 2505-lrep: the initial ask may have been unconfirmed.
+        cloud_retry_trigger();
+
         loop {
-            match client.next_envelope().await {
+            let frame = client.next_envelope().await;
+            // ORDER 2505-lrep: every guest frame (guest ready, a push) is an
+            // event that re-asks a still-owed cloud answer.
+            if frame.is_ok() {
+                cloud_retry_trigger();
+            }
+            match frame {
                 Ok(env) => match env.body {
                     ControlMessage::VmStatusPush {
                         phase,
@@ -3270,15 +3432,25 @@ fn cloud_entry_to_menu(entry: &tillandsias_control_wire::CloudProjectEntry) -> P
 async fn refresh_cloud_projects(hwnd: HwndHandle) {
     use tillandsias_control_wire::ControlMessage;
 
-    let reply = match live_client_request(
-        "cloud refresh",
-        |seq| ControlMessage::CloudRefreshRequest { seq },
-        hwnd,
+    let reply = match tokio::time::timeout(
+        CLOUD_REFRESH_TIMEOUT,
+        live_client_request(
+            "cloud refresh",
+            |seq| ControlMessage::CloudRefreshRequest { seq },
+            hwnd,
+        ),
     )
     .await
     {
-        Some(r) => r,
-        None => return,
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(_) => {
+            // ORDER 2505-lrep: a dropped in-flight request leaves the live
+            // client mid-frame; discard it so the next ask reconnects.
+            *live_client_mutex().lock().await = None;
+            tracing::warn!("cloud refresh: no reply within {CLOUD_REFRESH_TIMEOUT:?}");
+            return;
+        }
     };
     match reply.body {
         ControlMessage::CloudRefreshReply {
@@ -3378,6 +3550,23 @@ fn apply_cloudflare_login(observed: CloudflareLoginState) {
             menu.cloudflare_login = next;
         }
     }
+}
+
+/// ORDER 2456-lrly: (re)arm the Lemonade relay dialer. Fetches the guest's
+/// lanes and boot id over the control wire; a new boot id (VM restart) re-arms
+/// the dialer and retires the old pool. Opt-in (`TILLANDSIAS_LEMONADE_RELAY=1`).
+async fn announce_lemonade_relay() {
+    if !crate::lemonade_relay::relay_opted_in() {
+        return;
+    }
+    if let Err(err) = crate::lemonade_relay::hv::announce().await {
+        tracing::warn!(%err, "lemonade relay: guest lanes unavailable; not dialing");
+    }
+    // ORDER 2557-qemb ruling (b): pre-load the embed model host-side with the
+    // pinned llamacpp_args (the relay keeps denying /load). Fail closed.
+    tokio::spawn(async {
+        crate::lemonade_models::tray_preload_embed().await;
+    });
 }
 
 /// Order 1719-83po slice 5: ask the in-VM headless whether a Cloudflare login
@@ -4414,6 +4603,22 @@ fn spawn_provisioning(hwnd: HWND) {
                         // TEARDOWN CONTRACT above — the explicit Quit drain
                         // stops the VM, not task cancellation.
                         tokio::spawn(run_vm_status_push_listener(hwnd));
+                        // ORDER 2505-lrep: bounded re-ask of an owed cloud answer.
+                        tokio::spawn(run_cloud_refresh_retry(hwnd));
+                        // ORDER 2515-wprv: this host's browser reaches a guest
+                        // preview through a loopback listener carried over
+                        // HvSocket. DARK: TILLANDSIAS_WINDOWS_PREVIEW_RELAY=1.
+                        let _preview_relay = crate::preview_relay::start(
+                            crate::preview_relay::opted_in(),
+                            || async {
+                                crate::hvsocket::open_and_wrap_hvsocket_stream(
+                                    crate::preview_relay::PREVIEW_RELAY_VSOCK_PORT,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())
+                            },
+                        )
+                        .await;
                         // SC-16 (slice 4): hold a watch receiver so the tick
                         // wait ends early on a healthy→down transition and
                         // the fallback round runs immediately.
@@ -4749,8 +4954,12 @@ unsafe fn show_context_menu(hwnd: HWND) {
         }
     };
 
+    // 2501-rmlm: no "Local models" submenu. The operator never approved it,
+    // and every tray menu change needs the operator's approval first.
+    let items: Vec<MenuItem> = menu.top_items().to_vec();
+
     let mut table = HashMap::<u16, String>::new();
-    let hmenu = match build_popup_menu(menu.top_items(), MENU_ID_BASE, &mut table) {
+    let hmenu = match build_popup_menu(&items, MENU_ID_BASE, &mut table) {
         Ok(h) => h,
         Err(err) => {
             eprintln!("failed to build popup menu: {err:?}");
@@ -5280,6 +5489,119 @@ fn apply_menu_action_state(state: &mut MenuState, action: &MenuAction) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    // ── ORDER 2505-lrep: the Cloud menu must leave "(loading repos…)" on its
+    // own. Clock and fetcher are injected: `now` is a plain Instant the test
+    // advances, the fetcher is a closure returning the reply's confirmation.
+
+    fn signed_in() -> GithubLoginState {
+        GithubLoginState::LoggedIn {
+            handle: "octocat".into(),
+        }
+    }
+
+    /// RED (exit criterion 1): login change, then an unconfirmed refresh —
+    /// before this packet nothing was scheduled and the menu stayed on
+    /// loading until the tray was restarted.
+    #[test]
+    fn an_unconfirmed_refresh_after_sign_in_schedules_a_retry() {
+        let t0 = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), t0);
+        let mut calls = 0;
+        assert!(cloud_retry_step(&mut retry, &mut menu, t0, |_| {
+            calls += 1;
+            false
+        }));
+        assert!(
+            !menu.cloud_projects_loaded,
+            "still loading after the failure"
+        );
+        let next = retry
+            .next_deadline()
+            .expect("an unconfirmed refresh while signed in must schedule a re-ask");
+        assert!(next > t0, "with backoff, not a hot loop");
+        // Not due before the deadline; due at it.
+        assert!(!cloud_retry_step(
+            &mut retry,
+            &mut menu,
+            t0,
+            |_| unreachable!()
+        ));
+        assert!(cloud_retry_step(&mut retry, &mut menu, next, |m| {
+            calls += 1;
+            apply_cloud_projects_state(m, Vec::new(), true)
+        }));
+        assert_eq!(calls, 2);
+        assert!(
+            menu.cloud_projects_loaded,
+            "the retry reached the repo list"
+        );
+        assert!(
+            retry.next_deadline().is_none(),
+            "answered: nothing more owed"
+        );
+    }
+
+    /// Bounded: the backoff runs out, it does not poll forever.
+    #[test]
+    fn the_retry_is_bounded_and_backs_off() {
+        let mut now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        let mut gaps = Vec::new();
+        let mut fetches = 0;
+        while let Some(at) = retry.next_deadline() {
+            gaps.push(at.saturating_duration_since(now));
+            now = at;
+            assert!(cloud_retry_step(&mut retry, &mut menu, now, |_| {
+                fetches += 1;
+                false
+            }));
+            assert!(fetches < 50, "unbounded retry");
+        }
+        assert_eq!(fetches, CLOUD_RETRY_BACKOFF.len() + 1);
+        assert!(
+            gaps.windows(2).all(|w| w[1] >= w[0]),
+            "non-decreasing backoff"
+        );
+    }
+
+    /// GREEN (exit criterion 2): after the budget is spent, the next event
+    /// (guest ready, a push frame, a login change) re-asks.
+    #[test]
+    fn the_next_event_re_asks_after_the_budget_is_spent() {
+        let mut now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        while let Some(at) = retry.next_deadline() {
+            now = at;
+            cloud_retry_step(&mut retry, &mut menu, now, |_| false);
+        }
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert_eq!(retry.next_deadline(), Some(now), "an event re-asks at once");
+    }
+
+    /// Signed out, or already answered: nothing is owed, nothing is fetched.
+    #[test]
+    fn nothing_is_owed_when_signed_out_or_answered() {
+        let now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, GithubLoginState::LoggedOut);
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert!(retry.next_deadline().is_none());
+        apply_login_state(&mut menu, signed_in());
+        apply_cloud_projects_state(&mut menu, Vec::new(), true);
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert!(retry.next_deadline().is_none());
+    }
     use super::*;
 
     /// ORDER 1437-3iux S1. Credential Manager's answer maps to the three

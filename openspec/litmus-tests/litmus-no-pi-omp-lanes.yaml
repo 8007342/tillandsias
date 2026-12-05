@@ -1,0 +1,33 @@
+# @trace spec:simplified-tray-ux, spec:default-image
+# @trace order:2572-lmpa
+#
+# The Pi and Oh My Pi lanes are removed completely (operator direction
+# 2026-12-04). Red before 2572-lmpa: all four arms failed on linux-next
+# 7160b02db (menu ids, --pi/--omp, entrypoints and installers, the old litmus).
+name: litmus:no-pi-omp-lanes
+spec: default-image
+phase: pre-build
+description: No tray (host-shell, headless, Windows, macOS) names a Pi or Oh My Pi agent, verb, leaf or label; headless has no --pi/--omp flag or agent mode; the forge image has no Pi/omp entrypoint, installer or generator; the Pi/omp litmus, test, gate step and binding are gone.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); reads source only
+
+critical_path:
+  - step: "no Pi or Omp lane, menu entry, launch arm, image file or test"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-no-pi-omp-lanes.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:no-pi-omp-lanes:4 arms"
+
+observability:
+  traces:
+    - "@trace spec:simplified-tray-ux"
+  expected_log: "four arms: MENU, LAUNCH, IMAGE, TESTS"
+  log_fields:
+    spec: "simplified-tray-ux"
+    test: "no-pi-omp-lanes"
+
+rollback:
+  on_failure: "read the FAIL lines; each names the file and the token that brought a Pi or omp lane back"
+  command: "grep -rnE 'AGENT_PI|AGENT_OMP|ForgeAgentMode::(Pi|Omp)|entrypoint-forge-(pi|omp)' crates images"

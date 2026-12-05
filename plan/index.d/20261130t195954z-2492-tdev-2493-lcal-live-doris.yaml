@@ -1,0 +1,51 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows at the coordinator's request after #1789 (2478-lcal) (2026-11-30).
+packets:
+  - packet_id: windows-tray-detects-gpu-npu-and-vram-for-model-recommendations
+    order: 2492-tdev
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    deadline: 2026-12-14
+    capability_tags: [tray, lemonade, devices, npu, gpu]
+    estimated_hours: 4
+    owned_files:
+      - crates/tillandsias-windows-tray/src/lemonade_models.rs
+    related: [2478-lcal, 2457-lcat, 968-mp4e]
+    title: |
+      The Windows tray detects GPU, VRAM and NPU, so the Local models menu recommends NPU rows and large-GPU rows correctly
+    context: |
+      #1789 builds HostDevices from a fixed default, tray_host_devices(): a GPU with 16 GB and no NPU. On doris (Ryzen AI
+      XDNA NPU, Radeon 890M iGPU with shared memory, 62 GB RAM) the NPU-only catalog rows are never recommended,
+      and GPU rows over 16 GB are refused as "no model for role". The detector exists only in the in-VM headless crate.
+    verifiable_closure: |
+      A unit test over a stubbed device enumeration maps an NPU present to npu=true and a reported VRAM budget to
+      vram_gb. Red on the fixed default. Live: on doris, the menu recommends an NPU row for a role that has one.
+    unscoreable: "closure is cargo unit tests in tillandsias-windows-tray plus a live run, not a litmus"
+    next_action: Enumerate adapters via DXGI (or the registry) for VRAM and shared memory, and detect the NPU by its PnP class (ComputeAccelerator / AMD IPU). No admin.
+  - packet_id: local-models-menu-live-dialog-and-pull-check
+    order: 2493-lcal
+    status: ready
+    kind: verification
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    deadline: 2026-12-12
+    capability_tags: [tray, lemonade, consent, live]
+    estimated_hours: 1
+    related: [2478-lcal, 2477-lgrt, 2466-lflg]
+    title: |
+      Live check on the first release carrying #1789: with the flag on, Local models shows the verbatim ask, Yes pulls, No pulls nothing, and a restart re-asks
+    context: |
+      #1789 landed dark under the dark-landing ruling. The dialog, the real pull with progress polling, and 2477-lgrt's
+      re-ask after a tray restart have only been tested against fakes. The operator has TILLANDSIAS_LEMONADE_RELAY=1 set
+      machine-wide on doris.
+    verifiable_closure: |
+      On the release, with the flag on: the Local models submenu lists roles with status; a missing permissive model
+      shows ask_download's exact text; No leaves Lemonade's download list unchanged; Yes downloads and the role turns
+      ready; a gated row is refused by name; after a tray restart the same model asks again. Recorded in a findings file.
+      With the flag off, there is no submenu.
+    unscoreable: "a live operator-driven check on an installed release; no pre-build litmus can drive the Win32 dialog"
+    next_action: Run it with the operator on the first release carrying #1789, choosing a small permissive model.

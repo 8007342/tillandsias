@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (linux-immutable, Silverblue; Radeon 780M iGPU) on 2026-12-01.
+packets:
+  - packet_id: the-comfyui-studio-gets-a-gpu-only-through-nvidia-cdi-so-an-amd-linux-host-renders-on-the-cpu
+    order: 2511-dcx8
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [studio, comfyui, gpu, rocm, vulkan, local-models]
+    estimated_hours: 3
+    owned_files:
+      - crates/tillandsias-headless/src/imagegen_studio.rs
+      - crates/tillandsias-headless/src/studio_key.rs
+    related: [2510-i6mz, 2513-wvlk, 793-zumy, 2491-flet]
+    title: |
+      The ComfyUI studio gets a GPU only through NVIDIA CDI, so on an AMD Linux host it has no /dev/dri and renders on the CPU
+    context: |
+      On memo (v56.11.30.1, Radeon 780M, amdgpu, /dev/kfd and /dev/dri/renderD128 present) the
+      tillandsias-demon_attack-studio container's create command has no --device, and neither /dev/dri nor /dev/kfd
+      exists inside it. The demon_attack forge's gpu.status read 2.49 GB free.
+      imagegen_studio.rs (`if gpu { --device nvidia.com/gpu=all }`) and studio_key.rs:371 know only the NVIDIA CDI path.
+      The inference container on the same host already gets `--device /dev/kfd --device /dev/dri` for tier gpu-rocm (main.rs, order 392).
+      Qwen-Image-Edit-2511 fp8 (about 20 GB, plus a 9 GB text encoder) on the CPU takes minutes per image, so the studio is
+      effectively unusable for hero renders on AMD hosts. The image also needs a ROCm or Vulkan-capable torch for gfx1103
+      (HSA_OVERRIDE_GFX_VERSION=11.0.0) once the device is present.
+    verifiable_closure: |
+      A unit test on the studio launch argv: on a host whose probe reports an AMD GPU with a usable render node, the argv
+      carries --device /dev/dri (and /dev/kfd when present) plus --group-add keep-groups, and on a host with no GPU it
+      carries neither. The AMD arm fails on today's code. Live check on memo: ComfyUI's startup log names the 780M device, not cpu.
+    unscoreable: "unpinnable-until-the-guard-exists: the future unit test studio_argv_delivers_amd_render_node in imagegen_studio.rs, written red first with the fix"
+    next_action: Write the argv test red, deliver the AMD nodes from the accel probe's verdict, then check torch in the studio image sees the device.

@@ -899,6 +899,31 @@ pub async fn run_preview_relay_listener(port: u32, shutdown: Arc<AtomicBool>) ->
     Ok(())
 }
 
+/// ORDER 2456-lrly: the Lemonade relay listener. Same accept loop and same
+/// handshake as the preview relay; the "upstream" is the next forge connection
+/// on a live lane, prefixed with that lane's preamble
+/// (`lemonade_lane::next_forge_connection`). The tray dials in and does all
+/// HTTP parsing and policy on its side.
+///
+/// @trace order:2456-lrly, spec:vsock-transport
+#[cfg(unix)]
+pub async fn run_lemonade_relay_listener(port: u32, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    let transport = Transport::Vsock {
+        cid: vmaddr_cid_any(),
+        port,
+    };
+    let mut listener = bind(&transport).await?;
+    eprintln!("[tillandsias] lemonade relay bound port={port}");
+    serve_preview_relay(
+        &mut listener,
+        shutdown,
+        secure_control_wire_mode(),
+        crate::lemonade_lane::next_forge_connection,
+    )
+    .await;
+    Ok(())
+}
+
 /// The relay's accept loop. The wire mode and the upstream dialer are
 /// parameters (the mode as in [`handle_connection_with_mode`]), so a test can
 /// serve it on a Unix socket against a local upstream.
@@ -1725,6 +1750,29 @@ async fn serve_ready_stream(
                     body: ControlMessage::CloudflareLoginStatusReply {
                         seq_in_reply_to: seq,
                         logged_in,
+                    },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::LemonadeLanesRequest { seq } => {
+                // This request IS the tray's announcement: only a tray whose
+                // host opted in sends it, and only then does the relay bind.
+                #[cfg(unix)]
+                crate::lemonade_lane::start_relay_listener_once();
+                // ORDER 2456-lrly: the live Lemonade lanes and their current
+                // credentials, so the tray can check each relayed preamble.
+                // Only ever answered on this authenticated control wire.
+                let reply = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::LemonadeLanesReply {
+                        seq,
+                        boot_id: std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default(),
+                        lanes: crate::lemonade_lane::snapshot(),
                     },
                 };
                 if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
@@ -2731,7 +2779,8 @@ mod tests {
         F: std::future::Future<Output = io::Result<U>> + Send,
         U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let dir = std::env::temp_dir().join(format!("tl-relay-{tag}-{}", std::process::id()));
+        let dir =
+            tillandsias_core::test_scratch::path(format!("tl-relay-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let transport = Transport::Unix(dir.join("relay.sock"));
@@ -2853,8 +2902,10 @@ mod tests {
     /// @trace order:148, spec:vsock-transport
     #[tokio::test]
     async fn serve_listener_keeps_serving_after_earlier_connections_close() {
-        let dir =
-            std::env::temp_dir().join(format!("tillandsias-keepalive-{}", std::process::id()));
+        let dir = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-keepalive-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let sock = dir.join("control.sock");
@@ -3739,10 +3790,12 @@ mod tests {
 
         // A child that never reads its slave (hermetic HOME as in the
         // pty_handler tests, so `-l` profile sourcing stays silent).
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-wedge-vsock-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-wedge-vsock-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         write_envelope(
             &mut client,
@@ -4307,7 +4360,24 @@ mod tests {
         });
 
         tokio::time::sleep(Duration::from_millis(50)).await;
+        // ORDER 2239-3kh4: flip it the way production does — the store AND the
+        // wake (wait_for_shutdown_signal calls wake_shutdown_waiters on the
+        // edge). A bare store left the watcher parked until SHUTDOWN_BACKSTOP:
+        // this one test was 30.0 s of the 97 s tray,listen-vsock suite. The
+        // wake repeats until the watcher is done because notify_waiters only
+        // wakes a task already parked; the flag stays the source of truth.
         shutdown.store(true, Ordering::SeqCst);
+        let woke = tokio::time::timeout(Duration::from_secs(5), async {
+            while !watcher.is_finished() {
+                wake_shutdown_waiters();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            woke.is_ok(),
+            "the watcher did not react to the shutdown wake within 5 s; it would wait for the {SHUTDOWN_BACKSTOP:?} backstop"
+        );
         watcher.await.expect("watcher join");
         assert_eq!(state.current_phase(), VmPhase::Stopping);
     }

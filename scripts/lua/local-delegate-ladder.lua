@@ -1,8 +1,9 @@
--- @trace order:1834-ujsf, spec:local-coding-delegation
+-- @env TILLANDSIAS_REPO_ROOT
+-- @trace order:1834-ujsf, spec:local-coding-delegation, order:2427-ldrr
 --
 -- local-delegate-ladder.lua — the outcome-token grammar and the rung
--- aggregator behind scripts/local-delegate-ladder.sh and
--- `scripts/delegate-outcome.sh local-record` (openspec change
+-- aggregator, behind `scripts/delegate-outcome.sh local-record` and called
+-- directly for `aggregate` (the shell shim was removed in 2216-27ki; openspec change
 -- local-coding-experts-delegation-ladder, design §3).
 --
 --   tillandsias-plan script run scripts/lua/local-delegate-ladder.lua -- token
@@ -95,9 +96,10 @@ end
 
 local function scan(files)
     local groups, keys = {}, {}
+    local SRC = require("common.listed_read").read_all(PROG, files)
     for _, f in ipairs(files) do
-        local okr, text = pcall(fs.read, f)
-        if okr and type(text) == "string" then
+        local text = SRC[f]
+        if type(text) == "string" then
             for line in (text .. "\n"):gmatch("([^\n]*)\n") do
                 local pos = 1
                 while true do

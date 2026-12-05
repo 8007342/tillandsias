@@ -1,0 +1,104 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, 2026-12-01, at macuahuitl's direction, from the v56.11.28.2 macOS smoke
+# (plan/issues/smoke-e2e-findings-v56.11.28.2-2026-12-01-macos-macbookair.md).
+packets:
+- packet_id: guest-image-build-stalls-are-bounded-and-named
+  order: 2518-ghng
+  status: ready
+  kind: defect
+  priority: p1
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [rust, podman, images, guest]
+  related: [1810-sl5h, 2449-kxrb]
+  title: "a guest image build whose RUN step blocks on DNS hangs forever instead of failing with a named stall"
+  context: |
+    v56.11.28.2 macOS smoke (tlatoanis-macbook-air, boot 441dff92, kernel 7.3.6). vault, proxy and router
+    built by 00:47:37Z. The git image's RUN step started at 00:47:43Z
+    (crun-buildah-buildah3517611702.scope) and its scope never deactivated. From 00:47:53Z to 00:50:06Z
+    systemd-resolved cycled "Using degraded feature set UDP/TCP ... for DNS server 10.0.42.1", and after that
+    the journal holds only timers. image-build-git.log stops after three lines (decided=build, building, the
+    host-ipv6-egress-dead note). The headless printed "image git ensure still running in its detached helper"
+    for about 51 h, and no tillandsias-git image exists. n=1.
+  next_action: >-
+    Give the detached image-build helper a deadline (overall, plus no-output progress) and, on expiry, kill the
+    build and write a failure marker with a named verdict, e.g. fail:image-build-stalled:<image>:<last-step>,
+    that the "still running" reporter and the lane surface instead of waiting.
+  exit_criteria:
+    - "A test that FAILS on today's code: an image ensure whose build command never exits (a fake podman that sleeps) still reports 'still running' after the deadline. With the fix it ends with fail:image-build-stalled:<image> within the deadline and the helper process is gone."
+    - "A build that keeps producing output past the no-output window is not killed (negative control)."
+    - "The lane prints the named stall verdict, not 'still running', once the marker exists."
+  verifiable_closure: "cargo test on the image-ensure crate with a fake hanging podman; confirmed live when a macOS smoke builds tillandsias-git or names its stall."
+  unscoreable: "fixture-scored: cargo tests with a fake podman"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T04:09:17Z", host: tlatoanis-macbook-air, summary: 'filed at macuahuitl''s direction from the v56.11.28.2 macOS smoke (1810-sl5h)'}
+- packet_id: tray-one-shot-exits-after-its-budget-verdict
+  order: 2519-txit
+  status: ready
+  kind: defect
+  priority: p1
+  desired_release: v0.5
+  owner_host: macos
+  pickup_role: macos
+  capability_tags: [rust, macos, tray, lanes]
+  related: [1810-sl5h, 2518-ghng, 2450-gkop]
+  title: "the macOS tray keeps running, with the VM up, after its one-shot lane prints failed:timeout"
+  context: |
+    v56.11.28.2 macOS smoke: `tillandsias-tray --cloud 8007342/tillandsias --opencode --prompt ...` printed
+    "one-shot passed its 90 min budget (TILLANDSIAS_ONE_SHOT_MAX_MINUTES); removing tillandsias-tillandsias-forge"
+    and "failed:timeout", then stayed alive about 49 h more with the VM running until killed by PID
+    (opencode_exit=143). A stack sample is in the run's evidence (04-tray-hang-sample.txt).
+  next_action: >-
+    After the one-shot budget verdict, stop the VM (bounded) and exit non-zero from every one-shot path
+    (--opencode, --exec-guest, --list-cloud-projects), even when guest work is still pending.
+  exit_criteria:
+    - "A test that FAILS on today's code: a one-shot whose guest work never finishes (fake runtime) with a tiny TILLANDSIAS_ONE_SHOT_MAX_MINUTES does not return. With the fix the process returns non-zero within budget plus a bounded stop grace."
+    - "The VM is stopped (or the stop is attempted and its failure named) before exit."
+  verifiable_closure: "cargo test -p tillandsias-macos-tray on a fake runtime; confirmed live on the next macOS smoke that hits the budget."
+  unscoreable: "fixture-scored: cargo tests"
+  notes: |
+    size: S
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T04:09:17Z", host: tlatoanis-macbook-air, summary: 'filed at macuahuitl''s direction from the v56.11.28.2 macOS smoke (1810-sl5h)'}
+- packet_id: guest-vault-never-wiped-without-a-connected-deliverer
+  order: 2520-vwip
+  status: ready
+  kind: defect
+  priority: p0
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [rust, vault, guest, credentials]
+  related: [1658-6ca6, 1437-qza3, 1118-fqfk, 2444-ckrb]
+  title: "a guest boot with no tray (macOS --exec-guest) wipes vault-data after a 90 s wait: a debug path destroys the store"
+  context: |
+    v56.11.28.2 macOS smoke, evidence-gathering boots. Each `tillandsias-tray --exec-guest` boot (no tray
+    process delivering the Keychain share) logged "the Vault store exists but no unseal share is visible yet;
+    waiting up to 90s for the host's credential delivery before deciding (1658-6ca6)" and then
+    "[tillandsias-vault] WIPING /var/lib/tillandsias/identity/vault-data: the unseal share vault-shamir-share-v1
+    is in neither the keyring nor the host's delivery". The code (vault_bootstrap.rs, partial_init_wipe_line /
+    share wait) treats the end of the wait as the decision.
+    AGAINST THE RULING this is ACCIDENTAL, not designed. methodology/philosophy.yaml credentials_at_rest
+    (operator, 2026-10-19): "A store is wiped only on positive evidence: a connected host answered 'no share',
+    or a delivered share failed to unseal. A missing deliverer (no tray, a CLI-mode guest boot, a tray restart)
+    leaves the store sealed and waiting, never wiped." A timeout is the absence of a deliverer, not a "no share"
+    answer. The same boots' warn:ca-key-prior-boot and warn:ca-reminted ARE designed: 2444-ckrb discards a guest
+    CA key stamped in a previous boot and re-mints it (vault material is thrown away, not recovered).
+  next_action: >-
+    Wipe only on an explicit host answer of "no share" over a connected control wire, or a delivered share that
+    fails to unseal. On a wait that ends with no deliverer connected, leave the store sealed, mark Ready held
+    with a named wait (e.g. wait:vault-sealed:no-deliverer), and keep waiting.
+  exit_criteria:
+    - "A test that FAILS on today's code: in-VM, a sealed existing store, no delivery and no connected host for longer than the share wait. Today it wipes; with the fix the store is untouched and the verdict names no-deliverer."
+    - "A connected host that answers no share still wipes (the ruling's positive evidence), and so does a delivered share that fails to unseal."
+    - "A tray-delivered share after the wait unseals the preserved store."
+  verifiable_closure: "cargo test -p tillandsias-headless on the share-wait decision; confirmed live by an --exec-guest boot on macOS leaving vault-data intact."
+  unscoreable: "fixture-scored: cargo tests on the decision function"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-01T04:09:17Z", host: tlatoanis-macbook-air, summary: 'filed at macuahuitl''s direction from the v56.11.28.2 macOS smoke (1810-sl5h); p0 because a debug path destroys state'}

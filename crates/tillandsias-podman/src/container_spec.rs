@@ -236,6 +236,14 @@ impl ContainerSpec {
         self
     }
 
+    /// `env` when `value` is `Some`; otherwise unchanged.
+    pub fn env_opt(self, key: impl Into<String>, value: Option<impl Into<String>>) -> Self {
+        match value {
+            Some(v) => self.env(key, v),
+            None => self,
+        }
+    }
+
     pub fn label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.labels.push((key.into(), value.into()));
         self

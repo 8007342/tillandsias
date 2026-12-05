@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air at macuahuitl's ruling: the 2521-kpan measurement overrides are scaffolding,
+# not product, and are removed by 2027-01-31.
+events:
+  - packet_id: measurement-lanes-stop-at-the-forge-launch-without-a-provider-turn
+    event: {type: note, ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air, summary: 'landed #1841 (22f82f718); REMOVE TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT by 2027-01-31 (coordinator ruling); live check pending on the 12-03 cut'}
+  - packet_id: measurement-only-guest-container-storage-filesystem
+    event: {type: note, ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air, summary: 'landed #1842 (e060cf9e3); REMOVE TILLANDSIAS_VZ_CONTAINERS_FS_FOR_MEASUREMENT by 2027-01-31 (coordinator ruling); the n=15 arm is pending on the 12-03 cut'}
+  - packet_id: macos-vz-guest-kernel-faults-across-kernels-and-subsystems
+    event: {type: note, ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air, summary: 'REMOVE the four #1817 overrides (TILLANDSIAS_VZ_MEMORY_GIB / BALLOON / GUEST_KERNEL_ARGS / SKIP_GUEST_UPGRADE _FOR_MEASUREMENT) by 2027-01-31, with 2566-lstp and 2567-ctfs (coordinator ruling)'}
+fields:
+  - {packet_id: measurement-lanes-stop-at-the-forge-launch-without-a-provider-turn, field: status, value: implemented, ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air}
+  - {packet_id: measurement-only-guest-container-storage-filesystem, field: status, value: implemented, ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air}
+  - {packet_id: measurement-lanes-stop-at-the-forge-launch-without-a-provider-turn, field: removal_deadline, value: "2027-01-31", ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air}
+  - {packet_id: measurement-only-guest-container-storage-filesystem, field: removal_deadline, value: "2027-01-31", ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air}
+  - {packet_id: macos-vz-guest-kernel-faults-across-kernels-and-subsystems, field: removal_deadline, value: "2027-01-31", ts: "2026-12-03T02:36:16Z", host: tlatoanis-macbook-air}
