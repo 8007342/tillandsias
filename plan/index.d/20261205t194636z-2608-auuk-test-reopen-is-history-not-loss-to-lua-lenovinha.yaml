@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05: one .sh-to-Lua migration per pass (coordinator lane).
+packets:
+  - packet_id: test-reopen-is-history-not-loss-moves-onto-the-lua-fixture-kit
+    order: 2608-auuk
+    status: ready
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [lua, shell-to-lua, fixture-hygiene, gate]
+    title: "Port scripts/test-reopen-is-history-not-loss.sh to scripts/lua/test-reopen-is-history-not-loss.lua and rebind gate step 245-1085-g52w"
+    context: |
+      Gate-step fixture (order 1085-g52w) for scripts/lua/check-fragment-status-loss.lua. It has 3 arms,
+      each over a complete scratch ledger with its precondition checked first:
+      - a sanctioned reopen is history, and accepted;
+      - the NEGATIVE CONTROL: an unapplied closure is refused;
+      - a closure racing a reopen is refused.
+      Only caller: scripts/gate-steps.d/245-1085-g52w.step (STEP_SCRIPT -> STEP_LUA), whose
+      STEP_SECOND_REGIME (macneo 2026-09-22 darwin) was taken on the .sh, so the port needs a fresh
+      darwin or msys run before it lands.
+      Not ported on any origin/work/* ref (checked 2026-12-05). Open PR #1197 (2118-jtky, a SIGPIPE
+      here-string batch, last touched 2026-11-21) edits this .sh; the coordinator is told.
+    exit_criteria:
+      - "scripts/lua/test-reopen-is-history-not-loss.lua passes 3/3 with every precondition met, goes red with the guard's timestamp comparison removed, and goes red with the accepted-status set widened."
+      - "Gate step 245 runs the Lua port and carries a darwin or msys STEP_SECOND_REGIME record for it; the .sh and its floor entries are deleted."
+    verifiable_closure: "./build.sh --check runs gate step 245-1085-g52w, which runs scripts/lua/test-reopen-is-history-not-loss.lua (3 arms)"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+      - type: filed
+        ts: "2026-12-05T19:46:36Z"
+        host: lenovinha
+        summary: "filed by lenovinha for the hourly sh-to-Lua pass"
