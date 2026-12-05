@@ -12,3 +12,36 @@
 .readthedocs.io
 .readthedocs.org
 .mozilla.org
+
+# --- Music and audio production reference (order 2524-mrch) ---
+# Approved by the operator 2026-11-30 ("Creative work should have access to
+# this kind of searches"): read-only mix/master/loudness references for
+# creative forges (demon_attack score work). Docs, press and standards only.
+.wikipedia.org
+.soundonsound.com
+.nailthemix.com
+.izotope.com
+.audiokinetic.com
+.itu.int
+.ebu.ch
+.aes.org
+.openair.hosted.york.ac.uk
+.freesound.org
+.oapen.org
+.kerrang.com
+.loudersound.com
+.musicradar.com
+.reverb.com
+.joeysturgistones.com
+.ultimatemetal.com
+.mcdermottlab.mit.edu
+.loudness-war.info
+.masteringthemix.com
+.audiogang.org
+.musicbrainz.org
+# Official band sites cited for album credits (same approval).
+.dragonforce.com
+.sabaton.net
+.sonataarctica.info
+.within-temptation.com
+.disturbed1.com

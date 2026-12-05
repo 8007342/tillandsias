@@ -2513,6 +2513,21 @@ impl LeafAction {
     }
 }
 
+impl From<LeafAction> for LaunchKind {
+    fn from(action: LeafAction) -> Self {
+        match action {
+            LeafAction::Claude => LaunchKind::Claude,
+            LeafAction::OpenCode => LaunchKind::OpenCode,
+            LeafAction::Antigravity => LaunchKind::Antigravity,
+            LeafAction::Copilot => LaunchKind::Copilot,
+            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
+            LeafAction::Observatorium => LaunchKind::Observatorium,
+            LeafAction::Maintenance => LaunchKind::Maintenance,
+            LeafAction::Codex => LaunchKind::Codex,
+        }
+    }
+}
+
 /// Project namespace: which top-level submenu owns a given project base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProjectScope {
@@ -2528,7 +2543,9 @@ const LOADING_CLOUD_ID: i32 = 0x7FFF_FFFE;
 /// `handle_cloud_overflow_click`); a future GtkWindow picker would replace
 /// that fallback in place. @trace spec:tray-ux
 const CLOUD_OVERFLOW_ID: i32 = 0x7FFF_FFFC;
-const PROJECT_LEAF_COUNT: i32 = 8;
+/// One past the submenu node (offset 8), which sits above the highest leaf
+/// offset (7). `project_action_from_id` tests for the submenu id first.
+const PROJECT_LEAF_COUNT: i32 = 9;
 const PROJECT_SUBMENU_OFFSET: i32 = 8;
 
 /// Maximum number of cloud projects rendered as top-level entries inside the
@@ -2609,15 +2626,15 @@ fn project_action_from_id(
 ) -> Option<(String, ProjectScope, Option<LeafAction>)> {
     for project in &state.cloud_projects {
         let base = cloud_project_base(&project.name);
+        if id == base + PROJECT_SUBMENU_OFFSET {
+            return Some((project.name.clone(), ProjectScope::Cloud, None));
+        }
         if id >= base && id < base + PROJECT_LEAF_COUNT {
             return Some((
                 project.name.clone(),
                 ProjectScope::Cloud,
                 LeafAction::from_offset(id - base),
             ));
-        }
-        if id == base + PROJECT_SUBMENU_OFFSET {
-            return Some((project.name.clone(), ProjectScope::Cloud, None));
         }
     }
     None
@@ -3793,16 +3810,7 @@ impl DbusMenuIface {
                     // the existing launch helpers, and cloud-project actions
                     // through an idempotent clone-then-launch path.
                     {
-                        let kind = match action {
-                            LeafAction::Claude => LaunchKind::Claude,
-                            LeafAction::OpenCode => LaunchKind::OpenCode,
-                            LeafAction::Antigravity => LaunchKind::Antigravity,
-                            LeafAction::Copilot => LaunchKind::Copilot,
-                            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
-                            LeafAction::Observatorium => LaunchKind::Observatorium,
-                            LeafAction::Maintenance => LaunchKind::Maintenance,
-                            LeafAction::Codex => LaunchKind::Codex,
-                        };
+                        let kind = LaunchKind::from(action);
                         match scope {
                             ProjectScope::Cloud => {
                                 if let Some(cloud_entry) =
@@ -4072,6 +4080,9 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     // run if it died without its graceful exit — before anything launches.
     let run_id = crate::dead_run::mint_run_id();
     reap_previous_run_if_dead(&run_id);
+    // 1911-3gqy: forwarders and networks whose browser window is gone (a
+    // killed tray never ran their exit watcher). Live windows are spared.
+    crate::browser_open::sweep_orphan_windows(debug);
     ensure_desktop_icon();
     let version = super::VERSION.trim().to_string();
     let root = super::resolve_runtime_asset_root(&version, debug)?;
@@ -4320,6 +4331,8 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
         // @trace spec:graceful-shutdown, spec:app-lifecycle
         // 1988-trkp: a plain exit keeps forges and hands their lanes on;
         // only `tillandsias --stop-all` stops everything.
+        // 1911-3gqy: on Quit, reap leftovers of windows already gone.
+        crate::browser_open::sweep_orphan_windows(debug);
         let plan = crate::shutdown_plan(crate::take_stop_all_request());
         if plan.mark_lanes_for_adoption {
             let lanes = crate::mcp_socket::mark_served_lanes_for_adoption();
@@ -5487,7 +5500,7 @@ mod tests {
     /// whether the host's real ~/src happens to be empty.
     fn with_known_demo_project<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-known-demo-project-{}",
             std::process::id()
         ));
@@ -5516,7 +5529,7 @@ mod tests {
     /// The same fixture with NOTHING known, for the arm that must be denied.
     fn with_no_known_projects<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-no-known-projects-{}",
             std::process::id()
         ));
@@ -5589,7 +5602,14 @@ mod tests {
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::UnixStream;
 
-        struct Slow;
+        // ORDER 2239-3kh4: the slow call is held on a GATE the test opens only
+        // after the fast answer arrived, not on a 3 s sleep (3.2 s of the
+        // tray,listen-vsock suite). Ordering then holds by construction: if the
+        // connection serialised calls, id 2 could not arrive while the gate is
+        // shut, and the bounded wait turns that into a failed ordering
+        // assertion instead of a hang.
+        type Gate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+        struct Slow(Gate);
         impl crate::imagegen_tool::Engine for Slow {
             fn generate(
                 &self,
@@ -5598,7 +5618,11 @@ mod tests {
                 names: &[String],
                 _p: &mut dyn FnMut(crate::imagegen_tool::Progress),
             ) -> Result<crate::imagegen_tool::EngineOut, String> {
-                std::thread::sleep(std::time::Duration::from_secs(3));
+                let (open, cv) = &*self.0;
+                let guard = open.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = cv
+                    .wait_timeout_while(guard, std::time::Duration::from_secs(10), |o| !*o)
+                    .unwrap_or_else(|e| e.into_inner());
                 for n in names {
                     image::RgbImage::new(job.width, job.height)
                         .save(out_dir.join(n))
@@ -5611,17 +5635,20 @@ mod tests {
                 })
             }
         }
+        let gate: Gate =
+            std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let _g = crate::imagegen_tool::SEAM_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let scratch =
             tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap()).unwrap();
         crate::imagegen_tool::install_seam(Some(crate::imagegen_tool::Seam {
-            engine: std::sync::Arc::new(Slow),
+            engine: std::sync::Arc::new(Slow(std::sync::Arc::clone(&gate))),
             scratch_root: scratch.path().to_path_buf(),
             ceiling: "I0".into(),
             present: Some(vec!["I0".into()]),
         }));
+        let release = std::sync::Arc::clone(&gate);
         let order = with_known_demo_project(|| {
             let (server_side, client_side) = UnixStream::pair().expect("pair");
             let identity = LaneIdentity::new("demo", "default");
@@ -5642,6 +5669,11 @@ mod tests {
                     serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
                 if let Some(id) = v.get("id").and_then(|i| i.as_u64()) {
                     order.push((id, t0.elapsed()));
+                    if id == 2 {
+                        // the fast answer is in: release the slow call
+                        *release.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                        release.1.notify_all();
+                    }
                 }
             }
             drop(w);
@@ -7464,13 +7496,17 @@ mod tests {
         );
         let max = LeafAction::ALL.iter().map(|a| a.offset()).max().unwrap();
         assert!(max < PROJECT_LEAF_COUNT);
-        const { assert!(PROJECT_SUBMENU_OFFSET >= PROJECT_LEAF_COUNT && PROJECT_SUBMENU_OFFSET < 16) };
+        const { assert!(PROJECT_SUBMENU_OFFSET < PROJECT_LEAF_COUNT && PROJECT_LEAF_COUNT <= 16) };
+        assert!(
+            LeafAction::ALL
+                .iter()
+                .all(|a| a.offset() != PROJECT_SUBMENU_OFFSET)
+        );
         assert_eq!(
             shared_id_to_int("project.cloud.alpha.copilot"),
             cloud_project_base("alpha") + LeafAction::Copilot.offset()
         );
     }
-
     #[test]
     fn project_leaves_disabled_when_podman_missing() {
         let project = ProjectEntry {

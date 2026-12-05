@@ -1,0 +1,7 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Event on order 2557-qemb: the coordinator's ruling (b), 2026-12-02.
+packets:
+- packet_id: qwen3-embedding-0-6b-is-the-lemonade-embedding-default
+  order: 2557-qemb
+  events:
+  - {type: progress, ts: '2026-12-02T06:36:12Z', host: doris-forge, summary: 'ruling (b), coordinator 2026-12-02 (operator may override): the Windows tray pre-loads the embed model host-side with the pinned llamacpp_args; the relay keeps denying /load; a failed preload withholds embedding models (fail closed); the forge skips /load on the relay. Also: no-jq rewrite, merge of linux-next after #1828.'}

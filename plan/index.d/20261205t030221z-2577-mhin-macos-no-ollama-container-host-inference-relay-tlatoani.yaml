@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air, 2026-12-05, at the operator's ruling relayed by macuahuitl.
+packets:
+- packet_id: macos-forge-uses-host-inference-through-the-relay-and-never-starts-the-ollama-container
+  order: 2577-mhin
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  owner_host: macos
+  pickup_role: macos
+  capability_tags: [rust, macos, vm, relay, inference, local-experts]
+  related: [2562-lxwr, 2576-embr, 2555-xx2m, 2381-iy9u, 2381-t39p]
+  title: "macOS port never starts the ollama inference container; the forge gets host inference through the relay, as on Windows"
+  context: |
+    Operator ruling 2026-12-05, relayed by macuahuitl: the macOS port must not start the ollama inference
+    container in the guest. It follows the Windows pattern: host inference behind the relay (the Local Models
+    launcher). On Windows, 2562-lxwr (#1839) hands the forge TILLANDSIAS_LEMONADE_URL and
+    TILLANDSIAS_LEMONADE_TRANSPORT=relay when the relay is armed, and 2576-embr (#1851) makes the embed-endpoint
+    probe follow it. Today the macOS guest still brings up tillandsias-inference (lane-scoped, seen in the
+    v56.12.3.1 smoke cleanup line), which costs guest memory on a 16 GiB Mac. 2381-778w already ruled that inference
+    runs host-native on macOS; 2381-iy9u and 2381-t39p cover the host service and the vsock allowlist.
+  next_action: >-
+    Agree the relay/env contract with doris (#1851) and memo (#1849): the same TILLANDSIAS_LEMONADE_URL /
+    TRANSPORT=relay pair, with the macOS tray arming the relay over vsock. Then gate the inference container off on
+    the macOS lane, and hand the forge the relay env only when the relay is armed.
+  exit_criteria:
+    - "A macOS forge launch starts no tillandsias-inference container (test on the lane's container plan, and live on a release)."
+    - "The forge gets the relay env only when the macOS relay is armed; when it isn't, Local Experts refuses with a named cause and never probes inference:11434."
+    - "Linux behaviour and env are unchanged (existing lemonade/local-experts litmus arms stay green)."
+  verifiable_closure: "cargo test on the macOS lane plan plus the relay-env arms of test-local-experts-lemonade-backend.lua; a live check on the next cut."
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-05T03:02:21Z", host: tlatoanis-macbook-air, summary: 'filed at the operator ruling relayed by macuahuitl; taken after 2567-ctfs, or earlier for parts that do not touch the VM'}

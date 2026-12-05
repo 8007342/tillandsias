@@ -1,0 +1,36 @@
+# @trace spec:default-image
+# @trace order:2480-pilr, order:2473-ocla, order:2572-lmpa
+#
+# The forge's local OpenCode agents use `local-router` and fail soft when
+# Lemonade is unreachable (default-image requirement req-id 487605c4). Red
+# before 2480-pilr on linux-next 912aff398 (no lemonade_classify, OpenCode's
+# agents named a concrete model). Arm 4b, OpenCode's config byte-identical when
+# Lemonade is unreachable, is the 2473 contract held as a positive control.
+# 2572-lmpa removed the Pi and Oh My Pi lanes and the arms that covered them.
+name: litmus:forge-local-router-failsoft
+spec: default-image
+phase: pre-build
+description: With nothing listening on the relay port, lemonade_probe prints one note:local-models:relay-off line naming TILLANDSIAS_LEMONADE_RELAY and returns 1 without killing its caller; a relay 502 upstream-unreachable classifies as note:local-models:lemonade-not-running. OpenCode's local-build and local-plan use lemonade/local-router, resolved to the best local model (catalog coder row first, else tool-calling, GPU > NPU > CPU, context); with Lemonade unreachable OpenCode's config.json stays byte-identical.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and a POSIX shell; stub /models answers in scratch files; an unreachable Lemonade is 127.0.0.1:1 (no network)
+
+critical_path:
+  - step: "relay-off note; not-running classification; OpenCode defaults to local-router; OpenCode untouched when unreachable"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-local-router-failsoft.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-local-router-failsoft:4 arms"
+
+observability:
+  traces:
+    - "@trace spec:default-image"
+  expected_log: "four arms: RELAY-OFF, NOT-RUNNING, OC-ROUTER, OC-UNTOUCHED"
+  log_fields:
+    spec: "default-image"
+    test: "forge-local-router-failsoft"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is lemonade_probe, lemonade_classify and lemonade_opencode_config in images/default/lib-local-models.sh and choose() in images/default/lua/local-models.lua"
+  command: "grep -nE 'lemonade_classify|lemonade_probe|local-router' images/default/lib-local-models.sh images/default/lua/local-models.lua"

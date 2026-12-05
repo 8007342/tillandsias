@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: pi-omp-fail-soft-and-default-to-the-local-router
+    field: status
+    value: in_progress
+    ts: "2026-12-02T08:07:02Z"
+    host: doris-forge
+
+events:
+  - packet_id: pi-omp-fail-soft-and-default-to-the-local-router
+    event:
+      type: note
+      ts: "2026-12-02T08:07:02Z"
+      host: doris-forge
+      summary: |-
+        claimed for cycle 20261202T080702Z by doris-forge

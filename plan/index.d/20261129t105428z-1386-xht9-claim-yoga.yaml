@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: plan-status-prints-only-id-status-slug-so-a-worker-cannot-read-a-rows-unscoreable-or-closure-without-falling-back-to-the-fragment-file
+    field: status
+    value: in_progress
+    ts: "2026-11-29T10:54:28Z"
+    host: yoga
+events:
+  - packet_id: plan-status-prints-only-id-status-slug-so-a-worker-cannot-read-a-rows-unscoreable-or-closure-without-falling-back-to-the-fragment-file
+    event: {type: claimed, ts: "2026-11-29T10:54:28Z", host: yoga, summary: "claimed by yoga (plan_next Direction: forge local experts; coordinator 2026-11-29). status --field (1601-398e) already exists; this adds the detail form. The litmus will be Lua, not the .sh the row names. Work ref work/1386-xht9."}

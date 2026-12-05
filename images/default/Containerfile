@@ -147,6 +147,13 @@ COPY lib-embed-endpoint.sh /usr/local/lib/tillandsias/lib-embed-endpoint.sh
 COPY lib-experts-probe.sh /usr/local/lib/tillandsias/lib-experts-probe.sh
 COPY lib-ledger-freshness.sh /usr/local/lib/tillandsias/lib-ledger-freshness.sh
 COPY lib-mcp-build-id.sh /usr/local/lib/tillandsias/lib-mcp-build-id.sh
+# 2473-ocla: Lemonade model config for the forge OpenCode lanes.
+COPY lib-local-models.sh /usr/local/lib/tillandsias/lib-local-models.sh
+# 2550-lrtr: the in-forge OpenCode router (mode "Router LemonadeLocal"), run by
+# node from the image; started by opencode_router_start in lib-local-models.sh.
+COPY opencode-router.mjs /usr/local/lib/tillandsias/opencode-router.mjs
+# 2574-lmrc: the per-host role map the router reads beside itself.
+COPY local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json
 
 # ── Entrypoints ────────────────────────────────────────────────
 COPY entrypoint.sh /usr/local/bin/tillandsias-entrypoint.sh
@@ -321,6 +328,16 @@ COPY skills/ /opt/skills/
 # @trace spec:environment-runtime
 RUN mkdir -p /etc/tillandsias/locales
 COPY locales/ /etc/tillandsias/locales/
+
+# ── Forge marker (order 2354-5biy, operator ruling 2026-11-27) ─
+# This file is what makes a container a forge (host_kind=forge) for the
+# command policy, however it was started: the launcher, podman exec or
+# queue.submit. It is owned by root, mode 0444, written before USER 1000, so
+# the unprivileged agent can neither change it nor plant one elsewhere.
+# Neither TILLANDSIAS_HOST_KIND nor /run/.containerenv is evidence on its own.
+# @trace spec:command-policies
+RUN printf 'kind=forge\n' > /etc/tillandsias/forge \
+    && chown 0:0 /etc/tillandsias/forge && chmod 0444 /etc/tillandsias/forge
 
 # ── Fix ownership ──────────────────────────────────────────────
 RUN chown -R 1000:1000 /home/forge /opt

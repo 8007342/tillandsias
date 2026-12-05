@@ -226,7 +226,7 @@ trace_lifecycle() {
     local phase="$1"
     shift
     local line="[lifecycle] $phase | $*"
-    echo "$line" >> /tmp/forge-lifecycle.log 2>/dev/null || true
+    echo "$line" >> "${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true
     # if-form, NOT `[ ... ] && echo`: as the function's LAST statement the
     # &&-chain returns 1 whenever DEBUG is unset, and under this file's own
     # `set -e` that killed EVERY sourcing shell at the first source-time
@@ -1759,6 +1759,19 @@ start_forge_experts_async() {
         # latency. Measured cold-vs-warm on an RTX A5000: 7b 23353ms -> 938ms,
         # 14b 9996ms -> 1474ms; both warm figures fit Quick's 3000ms, both
         # cold ones do not. Fail-soft — a cold model is slow, not broken.
+        # ORDER 2552-lexl: Windows/macOS hosts serve Local Experts from host
+        # Lemonade (relay URL); Linux keeps ollama. Resolved BEFORE the warm,
+        # which is an ollama step and is skipped on the lemonade backend.
+        if declare -F local_experts_backend_env >/dev/null; then
+            local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # ORDER 2557-qemb: pick a downloaded embed model and /load it with the
+        # batch args before anything embeds. Fail-soft; no-op off lemonade.
+        if declare -F lemonade_embed_prepare >/dev/null; then
+            lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # The lemonade-backend skip lives inside warm_tier_model_fail_soft, so
+        # the lane keeps its warm-before-serve order (test-warm-tier-model arm 6).
         warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 920-pxg6: the grounded OpenAI-compatible endpoint the
         # local-experts OpenCode agent talks to. AFTER ensure_forge_experts,
@@ -1909,7 +1922,7 @@ ensure_forge_spec_index() {
 #
 # Pure and argument-fed so the policy is testable without an endpoint, an
 # accelerator, or a forge — the same reason format_seed_staleness exists on the
-# Rust side. scripts/test-warm-tier-model.sh exercises every branch.
+# Rust side. scripts/lua/test-warm-tier-model.lua exercises every branch.
 #
 # THE LADDER IS THE INFERENCE CONTAINER'S, NOT A SECOND ONE. images/inference/
 # entrypoint.sh classifies by VRAM/RAM and pulls T2 (qwen2.5:7b) .. T5; this
@@ -1976,6 +1989,12 @@ _tillandsias_select_warm_model() {
 # no candidate model, a failed request, or a missing curl each write a state
 # and return 0. A cold model is slow, not broken.
 warm_tier_model_fail_soft() {
+    # ORDER 2552-lexl: the warm is an ollama step; Windows/macOS hosts serve
+    # Local Experts from host Lemonade, so there is nothing to warm.
+    if [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ]; then
+        trace_lifecycle "warm" "skipped (lemonade-backend): Local Experts use host Lemonade (2552-lexl)"
+        return 0
+    fi
     local ep model accel_class available started elapsed state_dir
     state_dir="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}"
     mkdir -p "$state_dir" 2>/dev/null || true
@@ -3312,8 +3331,9 @@ harness_pin() {
 #     removed OPENCODE_AUTH_CONTENT, stopped reading config.json, renamed config
 #     keys and moved serve under /api. So a marked release that is not a full
 #     v<major>.y.z (a v2, a prerelease, a draft, another tag family) is REFUSED
-#     BEFORE download until the v2 migration row 2042-44v9 closes. A rollback
-#     would not save a fresh forge, which has no last-good to roll back to;
+#     BEFORE download until the v2 migration row 2042-44v9 closes. The newest
+#     full v<major>.y.z in the release list installs instead (2568-m3ym: a fresh
+#     forge has no last-good to fall back to);
 #   - the downloaded asset must match the release's PUBLISHED sha256 digest. A
 #     missing digest or a mismatch FAILS CLOSED: nothing is installed;
 #   - a fresh version must pass harness_probe (liveness plus our contracts)
@@ -3388,9 +3408,24 @@ _require_release_harness() {
     # Held to the major line BEFORE any download (2042-44v9 owns v2).
     if ! printf '%s' "$json" | jq -e --arg m "$major" '(.draft | not) and (.prerelease | not)
             and (.tag_name | test("^v" + $m + "\\.[0-9]+\\.[0-9]+$"))' >/dev/null 2>&1; then
-        trace_lifecycle "harness" "refused:harness-release:$name:marked-latest-not-v$major:$tag (only full v$major.y.z releases install until 2042-44v9; nothing downloaded)"
-        _rel_fallback "upstream marks $tag latest, which is outside the v$major line"
-        return 0
+        trace_lifecycle "harness" "refused:harness-release:$name:marked-latest-not-v$major:$tag (only full v$major.y.z releases install until 2042-44v9; it is not downloaded)"
+        # 2568-m3ym: upstream marked v2.4.5 latest, and a fresh forge (no
+        # last-good) then had no opencode at all. Take the newest full
+        # v<major>.y.z from the release list instead; the digest checks below
+        # still apply to it.
+        local marked="$tag" list
+        list="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$repo/releases?per_page=100" 2>/dev/null)" || list=""
+        json="$(printf '%s' "$list" | jq -c --arg m "$major" '[.[]
+            | select((.draft | not) and (.prerelease | not)
+                and (.tag_name | test("^v" + $m + "\\.[0-9]+\\.[0-9]+$")))]
+            | sort_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | last // empty' 2>/dev/null)" || json=""
+        tag="$(printf '%s' "$json" | jq -r '.tag_name // empty' 2>/dev/null)" || tag=""
+        if [ -z "$tag" ]; then
+            _rel_fallback "upstream marks $marked latest, outside the v$major line, and the release list names no full v$major release"
+            return 0
+        fi
+        trace_lifecycle "harness" "$name: upstream marks $marked latest; taking the newest v$major release $tag from the release list (2568-m3ym)"
     fi
     ver="${tag#v}"
     want="$(printf '%s' "$json" | jq -r --arg a "$asset" \
@@ -3542,12 +3577,22 @@ _require_harness() {
 # Prints an actionable banner (the exit_pause trap only shows a bare exit
 # code) and exits 1 — callers invoke this INSTEAD of letting set -e fire.
 harness_missing_fatal() {
-    local name="$1"
+    local name="$1" lc="${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" got
     echo "" >&2
     echo "ERROR: the '$name' agent harness is not installed and its launch-time" >&2
-    echo "npm install failed (see the 'harness' lifecycle lines above for the" >&2
-    echo "real npm error — commonly enclave egress/proxy after 'podman system" >&2
-    echo "reset' emptied the persistent npm cache volume)." >&2
+    echo "install failed. The install's own lifecycle lines follow (2568-52k2):" >&2
+    # The lines go to a file in this container and reach stderr only under
+    # TILLANDSIAS_DEBUG, and the container is removed when this exits. So the
+    # banner carries them itself, or the real error is lost with the container
+    # (yolanda, v56.12.3.1 smoke: zero harness lines anywhere).
+    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null | tail -n 12)" || got=""
+    if [ -n "$got" ]; then
+        printf '%s\n' "$got" | sed 's/^/  /' >&2
+    else
+        echo "  (no 'harness' lifecycle line was recorded in $lc)" >&2
+    fi
+    echo "Commonly enclave egress/proxy after a substrate reset emptied the" >&2
+    echo "persistent harness cache volume." >&2
     echo "Recovery: check network/proxy, then relaunch — the install retries" >&2
     echo "at every launch. A maintenance terminal still works for diagnosis." >&2
     exit 1
@@ -4219,7 +4264,7 @@ start_flaky_installs() {
     flaky_install_start dev-tools ensure_forge_dev_tools
     flaky_install_start prebuilt-tools ensure_forge_prebuilt_tools
     # The OpenSpec pin stays in the FOREGROUND for now: openspec_init_if_absent
-    # must run on the pinned CLI (1441-myz3, scripts/test-openspec-pin.sh case
+    # must run on the pinned CLI (1441-myz3, scripts/lua/test-openspec-pin.lua case
     # 10). Moving it here needs the init chained behind it; see the audit.
     trace_lifecycle "tools" "flaky-optional installs started in the background (status: $(flaky_status_dir))"
     return 0

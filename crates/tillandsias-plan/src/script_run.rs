@@ -104,6 +104,36 @@ fn runner_not_found(text: &str) -> bool {
 /// a named `skip:` wins over `could-not-run:` (check-gate-memory-floor prints
 /// both and RAN); the guard's own words win over the runner's rc; rc 124 is a
 /// deadline only when the guard said neither.
+/// Order 2193-vtbl: verdict words outside the house grammar that the remaining
+/// shell deciders print today, each with the ONLY exit codes their .sh pairs it
+/// with (derived 2026-11-22 from every `echo "<word>:` in scripts/check-*,
+/// verify-*, guard-*.sh and the `exit N` that follows it). verdict.emit accepts
+/// a line starting with one of these only with one of its codes, so a port is
+/// byte-identical and classify() books it as it books the .sh. Words seen only
+/// as diagnostics (note:, usage:, summary:) are deliberately absent.
+pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
+    ("unavailable:", &[2]),
+    ("stale:", &[0, 1, 2]),
+    ("due:", &[1]),
+    ("fail:", &[0, 1, 2]),
+    ("red:", &[1]),
+    ("skipped:", &[0]),
+    ("advisory:", &[0]),
+    ("unattributable:", &[2, 3]),
+    ("non-opsx:", &[2, 3]),
+    ("launch-dirt:", &[5]),
+    ("never:", &[1]),
+    ("drift:", &[1]),
+    ("missing:", &[0, 1]),
+    // check-claims-across-branches (1034-whsp, ported in its Lua port): a sibling
+    // holds the packet (exit 1), and no branch or local fold knows it (exit 2).
+    ("claimed-elsewhere:", &[1]),
+    ("unknown-packet:", &[2]),
+    // check-deslop-sweep-health (829-dkuc, ported in 2400-hwnk): a rule that could
+    // not be scored is NOT a pass, and gets its own exit (2), never ok's 0.
+    ("unknown:", &[2]),
+];
+
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {
     // Advisory lines are deliberately verbatim legacy interfaces rather than a
     // new prefix. Only a successful, non-timeout run may report one: otherwise
@@ -175,6 +205,11 @@ pub struct Header {
     pub env_profiles: Vec<String>,
     /// `-- @env-inherit NAME ...`: exact names children inherit (the one-off).
     pub env_inherit: Vec<String>,
+    /// ORDER 2243-wosv: `-- @stdin <max-bytes>`: the script may read its own
+    /// stdin through `stdin.read()`, at most this many bytes. Undeclared, no
+    /// `stdin` table exists, so a decider the preflight door runs never reads
+    /// (and so never blocks on) an inherited stdin unless it opts in.
+    pub stdin_max: Option<usize>,
     /// `note:` lines the header earned (a declared base name is a no-op).
     pub notes: Vec<String>,
 }
@@ -199,6 +234,7 @@ pub const HEADER_DIRECTIVES: &[&str] = &[
     "read-env",
     "env-profile",
     "env-inherit",
+    "stdin",
     "research",
     "cheatsheet",
 ];
@@ -229,6 +265,21 @@ pub fn parse_header(src: &str) -> Result<Header, crate::child_env::EnvRefusal> {
             "env" => h.env.extend(names),
             "env-profile" => h.env_profiles.extend(names),
             "env-inherit" => h.env_inherit.extend(names),
+            "stdin" => {
+                let n = rest.trim();
+                match n.parse::<usize>() {
+                    Ok(v) if v > 0 => h.stdin_max = Some(v),
+                    _ => {
+                        return Err(crate::child_env::EnvRefusal {
+                            token: "refused:script-header:stdin-needs-a-byte-cap".to_string(),
+                            why: format!(
+                                "'@stdin {n}' names no byte cap; a stdin read is bounded so one oversized pipe cannot hold a gate"
+                            ),
+                            remedy: "write the cap: -- @stdin 4194304".to_string(),
+                        });
+                    }
+                }
+            }
             w if HEADER_DIRECTIVES.contains(&w) => {}
             w => {
                 return Err(crate::child_env::EnvRefusal {
@@ -248,8 +299,14 @@ pub fn parse_header(src: &str) -> Result<Header, crate::child_env::EnvRefusal> {
 }
 
 /// The name a verdict-less script is refused under: the file stem.
+///
+/// ORDER 2451-7wm7. On Windows a path may separate with `\` (a native temp dir,
+/// `C:\Users\...\helper.lua`), and splitting on `/` alone named the verdict
+/// `refused:no-verdict:C:\Users\...\helper`. A backslash is a separator there
+/// only: on unix it is a legal filename character, so it is kept.
 pub fn script_name(path: &str) -> String {
-    let base = path.rsplit('/').next().unwrap_or(path);
+    let is_sep = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+    let base = path.rsplit(is_sep).next().unwrap_or(path);
     base.strip_suffix(".lua").unwrap_or(base).to_string()
 }
 
@@ -409,15 +466,35 @@ fn register(
                 // forge image's meta-orchestration skill. classify() keys on the
                 // exit code first, so degraded: with 0 books as Ok and down: with
                 // 1 as Refused, exactly as the .sh did.
+                // todo: (order 2169-tdop): the fleet's todo-shaped deciders
+                // (check-bare-metal-host-initialized, read by check-fleet-membership)
+                // print one `todo:<checker>:<what>:<cmd>` line with rc 1; it books
+                // as Refused through the same exit-code-first classify().
+                // order 2193-vtbl: LEGACY_VERDICT_WORDS — a reviewed table of the
+                // other verdict words the remaining shell deciders print, each with
+                // the exit codes its .sh actually pairs it with. A port stays
+                // byte-identical (same line, same rc), and classify() books it by
+                // that rc exactly as it books the .sh today, so no class changes.
+                // A code outside a word's set is refused: the table is the
+                // interface, not a licence to invent a new pairing.
                 let kind_ok = [
                     "ok:", "skip:", "refused:", "blocked:", "could-not-run:", "violation:",
-                    "degraded:", "down:",
+                    "degraded:", "down:", "todo:",
                 ]
                 .iter()
                 .any(|k| line.starts_with(k));
-                if !kind_ok || !(0..=3).contains(&code) {
+                let legacy = LEGACY_VERDICT_WORDS.iter().find(|(w, _)| line.starts_with(w));
+                let allowed = match legacy {
+                    Some((_, codes)) => codes.contains(&code),
+                    None => kind_ok && (0..=3).contains(&code),
+                };
+                if !allowed {
+                    let why = match legacy {
+                        Some((w, codes)) => format!("'{w}' is a legacy word whose callers pair it only with exit {codes:?}"),
+                        None => "the line must start with ok:/skip:/refused:/blocked:/could-not-run:/violation:/degraded:/down:/todo: (or a word in LEGACY_VERDICT_WORDS) and the code be 0-3".to_string(),
+                    };
                     return Err(LuaError::RuntimeError(format!(
-                        "verdict.emit: '{line}' with code {code} — the line must start with ok:/skip:/refused:/blocked:/could-not-run:/violation:/degraded:/down: and the code be 0-3"
+                        "verdict.emit: '{line}' with code {code} — {why}"
                     )));
                 }
                 slot.lock().unwrap().get_or_insert(Verdict {
@@ -661,8 +738,10 @@ fn register(
                 fs_t.set(
                     "read",
                     lua.create_function(move |_, p: String| {
-                        if std::path::Path::new(&p).is_absolute()
-                            && let Some(c) = within(&p)
+                        // 2453-ap8y: msys /c/... is absolute here too.
+                        let host = crate::lua_predicate::host_path_str(&p).into_owned();
+                        if std::path::Path::new(&host).is_absolute()
+                            && let Some(c) = within(&host)
                         {
                             return std::fs::read_to_string(&c)
                                 .map_err(|e| LuaError::RuntimeError(format!("fs.read: {p}: {e}")));
@@ -675,14 +754,21 @@ fn register(
             fs_t.set(
                 "walk",
                 lua.create_function(move |lua, (dir, opts): (String, Option<LuaTable>)| {
-                    if std::path::Path::new(&dir).is_absolute() {
+                    // 2453-ap8y: msys /c/... is an absolute path on Windows too.
+                    let host = crate::lua_predicate::host_path_str(&dir).into_owned();
+                    if std::path::Path::new(&host).is_absolute() {
                         // An absolute path is walkable when its realpath is inside
                         // the repo (a fixture's target/plan-scratch) or inside a
                         // declared read root; anywhere else is refused.
-                        let in_repo = crate::lua_predicate::find_repo_root()
-                            .ok()
-                            .and_then(|r| std::fs::canonicalize(&dir).ok().filter(|c| c.starts_with(&r)));
-                        let Some(base) = in_repo.or_else(|| within(&dir)) else {
+                        // strip_verbatim (2453-ap8y): Windows canonicalize answers
+                        // \\?\C:\..., which never starts_with the C:\ root.
+                        let in_repo = crate::lua_predicate::find_repo_root().ok().and_then(|r| {
+                            std::fs::canonicalize(&host)
+                                .ok()
+                                .map(crate::lua_predicate::strip_verbatim)
+                                .filter(|c| c.starts_with(&r))
+                        });
+                        let Some(base) = in_repo.or_else(|| within(&host)) else {
                             return Err(LuaError::RuntimeError(format!(
                                 "fs.walk: '{dir}' is outside the repo and every declared read root (-- @read-env)"
                             )));
@@ -769,10 +855,70 @@ fn register(
             })?,
         )?;
         g.set("env", env)?;
+
+        // ORDER 2243-wosv: stdin.read(), ONLY for a script whose header says
+        // `-- @stdin <max-bytes>`. EOF-safe: a terminal stdin is never read
+        // (returns ""), a closed or empty one is EOF (""), and more than the
+        // cap is a named refusal, never a truncation that reads as complete.
+        if let Some(max) = header.stdin_max {
+            let stdin_t = lua.create_table()?;
+            stdin_t.set(
+                "read",
+                lua.create_function(move |lua, ()| {
+                    use std::io::{IsTerminal, Read};
+                    let input = std::io::stdin();
+                    if input.is_terminal() {
+                        return lua.create_string("");
+                    }
+                    let mut buf = Vec::new();
+                    input
+                        .lock()
+                        .take(max as u64 + 1)
+                        .read_to_end(&mut buf)
+                        .map_err(|e| LuaError::RuntimeError(format!("refused:stdin:read-failed: {e}")))?;
+                    if buf.len() > max {
+                        return Err(LuaError::RuntimeError(format!(
+                            "refused:stdin:too-large:{max} — stdin holds more than the header's cap of {max} bytes; raise `-- @stdin` or pass the input as a file"
+                        )));
+                    }
+                    lua.create_string(&buf)
+                })?,
+            )?;
+            g.set("stdin", stdin_t)?;
+        }
     }
     install_require(lua)?;
     crate::scratch_root::install(lua)?;
     Ok(())
+}
+
+/// ORDER 2417-jzhh. A module's source: `<root>/<rel>` first, then the
+/// checkout holding the running script, so a checker that a fixture roots in a
+/// scratch tree (cwd or TILLANDSIAS_REPO_ROOT) still finds the library beside
+/// it. Only `require` looks there; fs.*, proc.run and the root are unchanged.
+/// Neither present: an error naming every path tried.
+fn resolve_module_source(
+    name: &str,
+    rel: &str,
+    root: &std::path::Path,
+    script_root: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let mut tried = vec![root.join(rel)];
+    if let Some(sr) = script_root
+        && sr != root
+    {
+        tried.push(sr.join(rel));
+    }
+    for p in &tried {
+        if let Ok(src) = std::fs::read_to_string(p) {
+            return Ok(src);
+        }
+    }
+    let shown: Vec<String> = tried.iter().map(|p| p.display().to_string()).collect();
+    Err(format!(
+        "require: module '{name}' not found at {rel} (tried {})",
+        shown.join(", ")
+    ))
 }
 
 /// ORDER 2080-zcur. `require "common.fixture"` loads `lib/lua/common/fixture.lua`
@@ -803,9 +949,9 @@ fn install_require(lua: &Lua) -> LuaResult<()> {
         }
         let root = crate::lua_predicate::find_repo_root().map_err(LuaError::RuntimeError)?;
         let rel = format!("lib/lua/{}.lua", name.replace('.', "/"));
-        let src = std::fs::read_to_string(root.join(&rel)).map_err(|e| {
-            LuaError::RuntimeError(format!("require: module '{name}' not found at {rel}: {e}"))
-        })?;
+        let script_root = crate::lua_predicate::script_repo_root();
+        let src = resolve_module_source(&name, &rel, &root, script_root.as_deref())
+            .map_err(LuaError::RuntimeError)?;
         let v: LuaValue = lua
             .load(&src)
             .set_name(format!("@{rel}"))
@@ -1269,6 +1415,27 @@ pub fn cli_run(args: &[String]) -> ! {
             std::process::exit(3);
         }
     };
+    // ORDER 2213-ag5u. Root the script at the repository containing the cwd,
+    // else the one containing the script — never the runner binary's own
+    // checkout. A decider with neither refuses here, before any code runs: a
+    // fixture in an un-`git init`-ed scratch dir used to run against the real
+    // tree and report its green. A --helper (the forge's ported lib-*.sh
+    // bodies, under /usr/local/lib) needs no repository and still runs.
+    crate::lua_predicate::enter_script_mode(std::path::Path::new(&path));
+    if !helper && !crate::lua_predicate::repo_root_resolves() {
+        let cwd = std::env::current_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|_| "?".to_owned());
+        println!("could-not-run:script-run:no-repository-root");
+        eprintln!(
+            "  why: neither the cwd ({cwd}) nor {path} is inside a repository (no .git or plan/index.yaml above it), \
+             so fs.*, proc.run's default cwd and require() have no root; the runner no longer falls back to its own checkout (2213-ag5u)"
+        );
+        eprintln!(
+            "  remedy: run from inside the checkout, `git init` a scratch dir that stands in for one, or set TILLANDSIAS_REPO_ROOT"
+        );
+        std::process::exit(3);
+    }
     let t0 = Instant::now();
     // ORDER 2031-dwwy (design 2029-39bt §4.5): the header is judged BEFORE any
     // script code runs, so a refusal is a refusal of the script with no
@@ -1430,6 +1597,96 @@ pub fn cli_classify(args: &[String]) -> ! {
 
 #[cfg(test)]
 mod tests {
+
+    /// ORDER 2451-7wm7. The verdict name is the file stem on every platform;
+    /// a backslash separates on Windows only.
+    #[test]
+    fn the_script_name_is_the_stem_for_either_separator() {
+        assert_eq!(super::script_name("scripts/lua/test-x.lua"), "test-x");
+        assert_eq!(super::script_name("helper.lua"), "helper");
+        let back = super::script_name(r"C:\Users\u\.tmpA\helper.lua");
+        if cfg!(windows) {
+            assert_eq!(back, "helper");
+        } else {
+            assert_eq!(
+                back, r"C:\Users\u\.tmpA\helper",
+                "a backslash is a filename char on unix"
+            );
+        }
+    }
+
+    // ORDER 2417-jzhh: require's two places, and the error when neither has it.
+    fn module_tree(with: bool) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        if with {
+            std::fs::create_dir_all(d.path().join("lib/lua/common")).unwrap();
+            std::fs::write(
+                d.path().join("lib/lua/common/m.lua"),
+                format!("return '{}'", d.path().display()),
+            )
+            .unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn require_reads_the_module_under_the_root_first() {
+        let (root, script) = (module_tree(true), module_tree(true));
+        let src = super::resolve_module_source(
+            "common.m",
+            "lib/lua/common/m.lua",
+            root.path(),
+            Some(script.path()),
+        )
+        .unwrap();
+        assert!(src.contains(&root.path().display().to_string()), "{src}");
+    }
+
+    #[test]
+    fn require_falls_back_to_the_scripts_checkout() {
+        let (root, script) = (module_tree(false), module_tree(true));
+        let src = super::resolve_module_source(
+            "common.m",
+            "lib/lua/common/m.lua",
+            root.path(),
+            Some(script.path()),
+        )
+        .unwrap();
+        assert!(src.contains(&script.path().display().to_string()), "{src}");
+    }
+
+    #[test]
+    fn require_names_both_paths_when_neither_has_the_module() {
+        let (root, script) = (module_tree(false), module_tree(false));
+        let e = super::resolve_module_source(
+            "common.m",
+            "lib/lua/common/m.lua",
+            root.path(),
+            Some(script.path()),
+        )
+        .unwrap_err();
+        assert!(e.contains("module 'common.m' not found"), "{e}");
+        assert!(
+            e.contains(
+                &root
+                    .path()
+                    .join("lib/lua/common/m.lua")
+                    .display()
+                    .to_string()
+            ),
+            "{e}"
+        );
+        assert!(
+            e.contains(
+                &script
+                    .path()
+                    .join("lib/lua/common/m.lua")
+                    .display()
+                    .to_string()
+            ),
+            "{e}"
+        );
+    }
     use super::*;
 
     #[test]
@@ -1485,6 +1742,25 @@ mod tests {
             classify(1, None, "violation: the key was not found in the file"),
             Kind::Refused
         );
+    }
+
+    // ORDER 2243-wosv: `@stdin` needs a positive byte cap, by name.
+    #[test]
+    fn header_stdin_cap() {
+        assert_eq!(
+            parse_header("-- @stdin 4096\nlocal x = 1\n")
+                .unwrap()
+                .stdin_max,
+            Some(4096)
+        );
+        assert_eq!(parse_header("-- @env HOME\n").unwrap().stdin_max, None);
+        for src in ["-- @stdin", "-- @stdin 0", "-- @stdin big"] {
+            assert_eq!(
+                parse_header(src).unwrap_err().token,
+                "refused:script-header:stdin-needs-a-byte-cap",
+                "{src}"
+            );
+        }
     }
 
     #[test]
