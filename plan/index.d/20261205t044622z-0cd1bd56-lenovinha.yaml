@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cheatsheet-image-copy-drift-prevention
+    field: status
+    value: completed
+    ts: "2026-12-05T04:46:22Z"
+    host: lenovinha
+
+events:
+  - packet_id: cheatsheet-image-copy-drift-prevention
+    event:
+      type: completed
+      ts: "2026-12-05T04:46:22Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 73e416017 (land of PR #1857; GitHub merge 22e631772) + ok:cheatsheet-image-copy:271 files on linux and darwin, two mutants red
+  - packet_id: cheatsheet-image-copy-drift-prevention
+    event:
+      type: note
+      ts: "2026-12-05T04:46:22Z"
+      host: lenovinha
+      summary: |-
+        closed after landing: read-only gate step 167-448 refuses image-copy drift on every land
