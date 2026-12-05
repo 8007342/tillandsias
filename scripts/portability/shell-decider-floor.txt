@@ -45,7 +45,6 @@ scripts/test-awk-float-lc-numeric.sh
 scripts/test-build-image-installed-version-alias.sh
 scripts/test-capture-helper.sh
 scripts/test-change-class.sh
-scripts/test-check-carry-forward.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
 scripts/test-concurrent-forge-shared-stack.sh
