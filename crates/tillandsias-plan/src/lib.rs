@@ -97,6 +97,7 @@ pub mod run_verb;
 pub mod scratch_root;
 pub mod script_run;
 
+pub mod lock_run;
 /// Order 977-56fd — the seven-state obligation lattice, the product order over
 /// spec and project states, and the refinement operator that
 /// `methodology/math-foundations.yaml` describes and nothing implemented.

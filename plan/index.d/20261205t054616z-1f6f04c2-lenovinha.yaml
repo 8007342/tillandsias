@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-check-readme-discipline-sh-to-lua-and-repoint-the-forge-agent-prompts-and-cheatsheets-that-name-it
+    field: status
+    value: ready
+    ts: "2026-12-05T05:46:16Z"
+    host: lenovinha
+
+events:
+  - packet_id: port-check-readme-discipline-sh-to-lua-and-repoint-the-forge-agent-prompts-and-cheatsheets-that-name-it
+    event:
+      type: note
+      ts: "2026-12-05T05:46:16Z"
+      host: lenovinha
+      summary: |-
+        PR #1235 landed as 3b26a6193 (guard against new mentions of the deleted .sh + Lua validator failing-README test); released to ready: the only open exit item is running the validator inside a forge, which waits on the RC install
