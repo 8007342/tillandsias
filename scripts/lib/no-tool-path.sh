@@ -10,7 +10,7 @@
 #   * PATH="$W/emptybin" alone — /usr/bin still carries jq via the caller's
 #     inherited environment in some shells, and the fixture silently measures
 #     the WITH-tool case while reporting the without. The first draft of
-#     test-shipped-diagnostic-tool-dispatch.sh did exactly this and reported a
+#     test-shipped-diagnostic-tool-dispatch (then a .sh) did exactly this and reported a
 #     formatted PASS from a run that was supposed to have no parser.
 #   * a non-executable shadow earlier on PATH — `command -v` SKIPS it.
 #   * deleting the binary — on Silverblue /usr is read-only, and where it is
@@ -19,7 +19,7 @@
 # The only honest construction is a CURATED bin directory: symlink in
 # everything the script under test legitimately needs, and nothing it must not
 # find. Generalized from the proven copy in
-# scripts/test-shipped-diagnostic-tool-dispatch.sh.
+# scripts/lua/test-shipped-diagnostic-tool-dispatch.lua.
 #
 # A NOTE ON WHAT THIS CANNOT DO, because overstating it would defeat the point.
 # PATH governs which BINARIES are found. It does NOT govern shared-library
