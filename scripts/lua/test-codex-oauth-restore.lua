@@ -21,7 +21,9 @@ for _, d in ipairs{ "bin", "home", "project" } do fs.mkdir(W.rel .. "/" .. d) en
 local EXPECTED = '{"access_token":"fixture-access","refresh_token":"fixture-refresh"}\n'
 fs.write(W.rel .. "/expected.json", EXPECTED)
 -- base64 without -w0 (a GNU flag): BSD/macOS base64 has no -w; join the lines here.
-local b64 = T:must{ "base64", W.abs .. "/expected.json" }
+-- 2612-bsdp: and on STDIN, never as a file operand: macOS base64 reads a file only
+-- with -i, and a positional operand is "invalid argument" (setup refused on darwin).
+local b64 = T:must{ "base64", stdin = EXPECTED }
 fs.write(W.rel .. "/vault-value", (b64.stdout:gsub("%s", "")))
 
 fs.write(W.rel .. "/bin/vault-cli.sh", table.concat({
