@@ -547,7 +547,10 @@ mod tests {
     /// -> leave the forge's relay default alone.
     #[test]
     fn forge_lemonade_url_is_the_enclave_name_unless_a_relay_is_live() {
-        assert_eq!(forge_lemonade_url_for(false), Some("http://inference:13305/api/v1"));
+        assert_eq!(
+            forge_lemonade_url_for(false),
+            Some("http://inference:13305/api/v1")
+        );
         assert_eq!(forge_lemonade_url_for(true), None);
         assert!(!ENCLAVE_LEMONADE_URL.contains("127.0.0.1"));
     }

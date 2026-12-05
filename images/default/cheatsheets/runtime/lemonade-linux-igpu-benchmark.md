@@ -86,7 +86,33 @@ forced a load and an eviction every 3–6 s, alternating ROCm and Vulkan on the
 same 780M, and the host hard-froze within a minute. The lane now pins one backend
 per container (`llamacpp.backend`, then `no_fetch_executables=true`, so a request for another backend fails), and keeps three models resident (`max_loaded_models=3`). A fourth concurrent model would still evict; a load-rate floor (lemond has none) is open in 2557-9tjn.
 
-## Pull on demand
+## Pull on Demand
 
-Re-run on a host by benchmarking one backend at a time, in a fresh container
-each, with nothing else on the GPU.
+### Source
+
+Compact anchor sheet. The measurements are project-local; pull the upstream
+references when adding a backend or a model family, not to read the numbers.
+
+- **Upstream URL(s):**
+  - `https://lemonade-server.ai/docs/`
+  - `https://github.com/lemonade-sdk/lemonade`
+- **Archive type:** single-page references
+- **Expected size:** `<1 MB`
+- **Cache target:** `~/.cache/tillandsias/cheatsheets-pulled/$PROJECT/runtime/lemonade-linux-igpu-benchmark`
+- **License:** reference-docs
+- **License URL:** `https://opensource.org/license/mit`
+
+### Materialize recipe (agent runs this)
+
+```bash
+set -euo pipefail
+TARGET="$HOME/.cache/tillandsias/cheatsheets-pulled/$PROJECT/runtime/lemonade-linux-igpu-benchmark"
+mkdir -p "$TARGET"
+cp cheatsheets/runtime/lemonade-linux-igpu-benchmark.md "$TARGET/index.md"
+```
+
+### Generation guidelines (after pull)
+
+1. Re-measure one backend at a time, in a fresh container each, with nothing else on the GPU.
+2. Never alternate models or backends on an iGPU that drives the display (2557-9tjn).
+3. Pass `-b 2048 -ub 2048` to embedding loads, or chunks over 512 tokens fail.

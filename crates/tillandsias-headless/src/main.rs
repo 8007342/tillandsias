@@ -23100,7 +23100,10 @@ fn build_forge_agent_run_args_with_vault(
         // without probing hardware they cannot see.
         .env("TILLANDSIAS_INFERENCE_TIER", effective_inference_tier())
         // Order 2555-xx2m: the enclave Lemonade unless a tray relays the host's.
-        .env_opt("TILLANDSIAS_LEMONADE_URL", lemonade_lane::forge_lemonade_url())
+        .env_opt(
+            "TILLANDSIAS_LEMONADE_URL",
+            lemonade_lane::forge_lemonade_url(),
+        )
         // Order 480 follow-up: the tier string alone cannot express "this node
         // has an NPU but no engine for it" or "this GPU exists but the runtime
         // cannot hand it to you", which is exactly the two-tier distinction
