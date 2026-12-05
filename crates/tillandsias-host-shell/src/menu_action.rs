@@ -92,6 +92,7 @@ pub fn resolve(id: &str) -> MenuAction {
         ids::AGENT_OPENCODE => MenuAction::SelectAgent(SelectedAgent::OpenCode),
         ids::AGENT_ANTIGRAVITY => MenuAction::SelectAgent(SelectedAgent::Antigravity),
         ids::AGENT_COPILOT => MenuAction::SelectAgent(SelectedAgent::Copilot),
+        ids::AGENT_LOCAL_MODELS => MenuAction::SelectAgent(SelectedAgent::LocalModels),
         ids::CLOUD_PROJECTS_OVERFLOW => MenuAction::CloudOverflow,
         "retry" => MenuAction::Retry,
         "open-log" => MenuAction::OpenLog,
@@ -157,6 +158,17 @@ fn resolve_project(id: &str) -> Option<MenuAction> {
             scope,
             name: name.to_string(),
             agent: SelectedAgent::Copilot,
+        });
+    }
+    // @trace order:2573-lmlb
+    if let Some(name) = after_scope.strip_suffix(".local-models") {
+        if name.is_empty() {
+            return None;
+        }
+        return Some(MenuAction::Attach {
+            scope,
+            name: name.to_string(),
+            agent: SelectedAgent::LocalModels,
         });
     }
     if let Some(name) = after_scope.strip_suffix(".opencode-web") {
@@ -251,6 +263,8 @@ mod tests {
             ("antigravity", Antigravity),
             // 2063-nfag
             ("copilot", Copilot),
+            // 2573-lmlb
+            ("local-models", LocalModels),
         ] {
             assert_eq!(
                 resolve(&format!("project.cloud.myapp.{verb}")),

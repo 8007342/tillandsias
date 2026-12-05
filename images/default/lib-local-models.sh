@@ -223,3 +223,71 @@ opencode_cloud_agents_config() {
     esac
     return 0
 }
+
+# ── Local Models lane (order 2573-lmlb) ──────────────────────────────────
+# The tray's "Local Models" launcher runs OpenCode on the host's Lemonade
+# models only. Which Lemonade:
+#   Windows  the tray's relay sets TILLANDSIAS_LEMONADE_URL and
+#            TILLANDSIAS_LEMONADE_TRANSPORT=relay (2562-lxwr); used as is.
+#   Linux    no relay: Lemonade runs in the inference container,
+#            $TILLANDSIAS_LOCAL_MODELS_LINUX_URL (default below).
+# When Lemonade does not answer /models:
+#   Windows  ONE note: line saying Lemonade is not reachable, and why. There
+#            is no CPU fallback on Windows (no ollama container there); the
+#            router then answers each turn with the reason itself.
+#   Linux    the inference container's CPU ollama
+#            (TILLANDSIAS_LOCAL_FALLBACK_URL) when it answers, and the note
+#            says so; otherwise the same one-line reason.
+# Sets LOCAL_MODELS_STATE (ready | fallback | none) and exports
+# TILLANDSIAS_LEMONADE_URL for the router. Always returns 0.
+# LOCAL_MODELS_FALLBACK_ANSWER is a test seam: a file standing for ollama's
+# answer, used instead of probing it.
+LOCAL_MODELS_LINUX_DEFAULT_URL="http://inference:13305/api/v1"
+
+# shellcheck disable=SC2034  # LOCAL_MODELS_STATE is read by the entrypoint
+local_models_lane_prepare() {
+    local answer note fb
+    LOCAL_MODELS_STATE=none
+    if [ -z "${TILLANDSIAS_LEMONADE_URL:-}" ] && [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" != relay ]; then
+        export TILLANDSIAS_LEMONADE_URL="${TILLANDSIAS_LOCAL_MODELS_LINUX_URL:-$LOCAL_MODELS_LINUX_DEFAULT_URL}"
+    fi
+    answer="$(mktemp "${TMPDIR:-/tmp}/lemonade-models.XXXXXX")" || { echo "note:local-models:lemonade-not-reachable (no temp file to probe with)"; return 0; }
+    if note="$(lemonade_probe "$answer" "${TILLANDSIAS_LOCAL_MODELS_PROBE_TIMEOUT:-10}")"; then
+        rm -f "$answer"
+        LOCAL_MODELS_STATE=ready
+        return 0
+    fi
+    rm -f "$answer"
+    if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then
+        echo "note:local-models:lemonade-not-reachable (${note#note:local-models:})"
+        return 0
+    fi
+    if fb="$(local_fallback_url 2>/dev/null)"; then
+        if [ -n "${LOCAL_MODELS_FALLBACK_ANSWER:-}" ] && [ -r "$LOCAL_MODELS_FALLBACK_ANSWER" ] \
+            || curl -fsS --connect-timeout 3 --max-time 5 -o /dev/null "$fb/models" 2>/dev/null; then
+            export TILLANDSIAS_LEMONADE_URL="$fb"
+            LOCAL_MODELS_STATE=fallback
+            echo "note:local-models:cpu-fallback (Lemonade is not reachable: ${note#note:local-models:}; Local Models uses the forge's CPU ollama at $fb, not Lemonade)"
+            return 0
+        fi
+    fi
+    echo "note:local-models:lemonade-not-reachable (${note#note:local-models:})"
+    return 0
+}
+
+# Make the local router the session's default agent: OpenCode's
+# default_agent becomes "Router LemonadeLocal" (the overlay's mode backed by
+# opencode-router.mjs). Fail soft: one note: line, return 0.
+local_models_default_agent() {
+    local cfg="$1" lua plan first
+    [ -f "$cfg" ] || { echo "note:local-models:no-config:$cfg"; return 0; }
+    lua="$(_local_models_lua)" || { echo "note:local-models:helper-missing"; return 0; }
+    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
+    OPENCODE_CONFIG_FILE="$cfg" "$plan" script run --helper "$lua" -- default-agent "Router LemonadeLocal" > "$cfg.tmp" 2>/dev/null || true
+    IFS= read -r first < "$cfg.tmp" || first=""
+    case "$first" in
+        "{"*) mv -f "$cfg.tmp" "$cfg" ;;
+        *) rm -f "$cfg.tmp"; echo "note:local-models:default-agent-not-set (${first:-helper gave no output})" ;;
+    esac
+    return 0
+}

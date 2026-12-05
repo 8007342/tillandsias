@@ -82,9 +82,13 @@ When authenticated, MUST show all local projects found in `~/.tillandsias/watch/
 
 > **⚠ Implementation reality (as of 2026-12-04):** the deployed
 > `LeafAction` enum in `crates/tillandsias-headless/src/tray/mod.rs`
-> has **8 variants**, and `LeafAction::ALL` lists them in menu order:
+> has **9 variants**, and `LeafAction::ALL` lists them in menu order:
 > `Claude` / `Codex` / `OpenCode` / `Antigravity` / `Copilot` /
-> `OpenCodeWeb` / `Observatorium` / `Maintenance`. The Pi and Oh My Pi
+> `LocalModels` / `OpenCodeWeb` / `Observatorium` / `Maintenance`.
+> `LocalModels` (order 2573-lmlb), labelled exactly "Local Models", opens
+> OpenCode with `--auto` on the host's Lemonade models with the local router
+> as default agent; its id offset is 9, because 8 is the submenu node,
+> pinned by `litmus:local-models-launcher`. The Pi and Oh My Pi
 > lanes were removed completely (order 2572-lmpa, operator direction
 > 2026-12-04); no tray, launch flag or image file names them, pinned by
 > `litmus:no-pi-omp-lanes`. Reconcile this table with the

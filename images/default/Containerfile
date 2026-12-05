@@ -161,6 +161,7 @@ COPY entrypoint-forge-claude.sh /usr/local/bin/entrypoint-forge-claude.sh
 COPY entrypoint-forge-codex.sh /usr/local/bin/entrypoint-forge-codex.sh
 COPY entrypoint-forge-antigravity.sh /usr/local/bin/entrypoint-forge-antigravity.sh
 COPY entrypoint-forge-copilot.sh /usr/local/bin/entrypoint-forge-copilot.sh
+COPY entrypoint-forge-local-models.sh /usr/local/bin/entrypoint-forge-local-models.sh
 COPY entrypoint-terminal.sh /usr/local/bin/entrypoint-terminal.sh
 COPY sse-keepalive-proxy.js /usr/local/bin/sse-keepalive-proxy.js
 RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
@@ -170,6 +171,7 @@ RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
              /usr/local/bin/entrypoint-forge-codex.sh \
              /usr/local/bin/entrypoint-forge-antigravity.sh \
              /usr/local/bin/entrypoint-forge-copilot.sh \
+             /usr/local/bin/entrypoint-forge-local-models.sh \
              /usr/local/bin/entrypoint-terminal.sh \
              /usr/local/bin/tillandsias-brew-shim-exec \
              /usr/local/bin/harness-supervisor \
