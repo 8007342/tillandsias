@@ -6466,7 +6466,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # standing record the sweep files to now that its old target is archived;
     # every line must parse and name a ref still on origin or marked deleted.
     _step "Checking the salvage-refs ledger (1148-3439)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-salvage-refs-ledger.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-salvage-refs-ledger.lua" 2>&1; then
         _error "the salvage-refs ledger carries a malformed line or names a ref that is gone without a ' deleted' marker (plan/salvage-refs.d/)"
         exit 1
     fi
