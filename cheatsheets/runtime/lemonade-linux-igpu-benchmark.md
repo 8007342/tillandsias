@@ -95,6 +95,21 @@ So the "resource busy, try again" answer (operator ruling 2026-12-04) must come 
 our routing layer (the tray, 2568-ghcn, and opencode-router.mjs). Lemonade itself queues
 and evicts silently.
 
+## Context size: never leave it on auto (measured 2026-12-05)
+
+With `ctx_size` at its default of -1, lemond sizes a chat model's context to the
+model's maximum. For Qwen3-4B-Instruct-2507 that is 194,438 tokens, and llama-server
+was killed with exit 137 under a 16 GB cap. The KV cache grows about 0.15 GB per 1k tokens:
+
+| ctx_size | resident (CPU) |
+|---|---|
+| 8,192 | 3.1 GB |
+| 32,768 | 6.7 GB |
+| 65,536 | 11.6 GB |
+
+On an iGPU that memory is GTT, the same RAM the display uses. The lane sets
+`ctx_size=32768` (`TILLANDSIAS_LEMONADE_CTX`). A load that needs more context passes `ctx_size` itself.
+
 ## Hazard: never churn models on the iGPU that drives the display
 
 On 2026-12-01, two clients took turns on Lemonade's single embedding slot. That
