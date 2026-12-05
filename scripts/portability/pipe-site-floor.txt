@@ -516,7 +516,7 @@ scripts scripts/test-pre-push-work-ref-lane.sh 12
 scripts scripts/test-pretooluse-command-policy.sh 3
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-running-image-freshness.sh 6
-scripts scripts/test-salvage-net.sh 13
+scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-script-exec-bits.sh 3
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-set-field-refuses-unknown-flags.sh 8
