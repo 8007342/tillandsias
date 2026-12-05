@@ -44,6 +44,10 @@ mod tray_registry;
 // and phase mapping are portable and tested everywhere; only enabling VT on
 // the console is Win32, inside.
 mod provision_console;
+// ORDER 783-eeii: the host tray's start / heartbeat / exit record and the
+// `Tray process:` verdict. Portable and tested everywhere; the IO and the call
+// sites are in notify_icon.rs.
+mod tray_lifecycle;
 // ORDER 1335-jz8c: VmPhase -> tray glyph. Mapping is platform-independent
 // (and unit-tested everywhere); the HICON construction inside is cfg-gated.
 mod tray_phase_icon;
@@ -51,6 +55,27 @@ mod tray_phase_icon;
 // GUI startup. The rules are portable and tested everywhere; only the startup
 // step (path resolution, logging, the shared-VM restart) is Windows-only.
 mod wslconfig_ensure;
+// ORDER 2456-lrly: the host relay from forges to Lemonade on 127.0.0.1:13305.
+// The policy core is portable and tested everywhere; only the hvsocket
+// listener inside is Windows-only.
+mod lemonade_relay;
+// ORDER 2515-wprv: the host browser's loopback listener for guest previews,
+// dark behind the host-only TILLANDSIAS_WINDOWS_PREVIEW_RELAY flag. Portable
+// core, tested everywhere; the HvSocket dial is in notify_icon.rs.
+mod preview_relay;
+// ORDER 2457-lcat: the model catalog per role and the first-use pull behind
+// consent, dark behind the same host-only TILLANDSIAS_LEMONADE_RELAY flag.
+// 2478-lcal: its caller is the tray's operator-initiated "Local models" menu.
+// Off Windows the menu (notify_icon) is a stub, so the caller is absent there.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod lemonade_models;
+// ORDER 2585-lmpl: the tray preloads the Local Models role set host-side,
+// dark behind the host-only TILLANDSIAS_LEMONADE_ROLE_PRELOAD flag.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod role_preload;
+// 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_devices;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
@@ -297,7 +322,16 @@ fn main() {
     // anything of ours is running inside it. Logs to tray.log; never fails.
     wslconfig_ensure::ensure_at_startup();
 
-    notify_icon::run();
+    // 783-eeii: a panic that ENDS the tray records its exit route. Not in the
+    // hook above: a panic inside a tokio task fires the hook too, and tokio
+    // catches it while the tray keeps running, so recording there would mark
+    // a live tray exited. Only a panic that unwinds out of `run` arrives here.
+    // `run` never returns, so `Ok` is uninhabited and the pattern irrefutable.
+    let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        notify_icon::run();
+    }));
+    notify_icon::tray_lifecycle_exit(tray_lifecycle::ExitReason::Panic);
+    std::panic::resume_unwind(payload);
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -317,6 +351,8 @@ fn main() {
 ///   0  the PTY was spawned
 ///   2  usage error (no project, or two agent flags)
 ///   1  the launch itself was refused or failed
+///   3  no tray is running (the singleton is free), so the guest would have
+///      no VM pin — refused, naming the dead tray (783-eeii)
 ///
 /// The agent flag is OPTIONAL and defaults to `--shell`, the maintenance
 /// intent, because that launch needs no agent installed in the guest and is
@@ -389,6 +425,20 @@ fn forge_launch_once() -> i32 {
         }
     }
     let intent = intent.unwrap_or(PtyIntent::Shell);
+
+    // ORDER 783-eeii: fail loud on a DEAD TRAY, naming it. The tray's control
+    // wire is the guest's VM pin: launched without one, the PTY opens and the
+    // guest idles out under it ~20s later, which reads as a generic
+    // guest/enclave failure. Refused only when the singleton is FREE — a held
+    // one (any version) or an unprobeable one proceeds.
+    let tray = notify_icon::tray_process_verdict();
+    if tray.running == Some(false) {
+        eprintln!(
+            "refused:forge-launch:{project}:tray-not-running\n  {}",
+            tray.line
+        );
+        return 3;
+    }
 
     match notify_icon::launch_pty(&intent, Some(project.as_str())) {
         Ok(()) => {
@@ -703,7 +753,7 @@ fn ",
     /// empty window to inspect.
     ///
     /// The independent checks that do NOT come from this file:
-    /// `scripts/check-purge-clears-vault-credentials.sh` refuses a purge path
+    /// `scripts/lua/check-purge-clears-vault-credentials.lua` refuses a purge path
     /// that unregisters the distro without calling the helper (a second reader,
     /// not this one), and the behaviour itself is only observable on a real
     /// Windows host with a real `cmdkey`. Neither is a substitute for the

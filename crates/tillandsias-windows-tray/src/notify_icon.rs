@@ -90,9 +90,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
     TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{PCWSTR, w};
+
+use crate::tray_lifecycle::{ExitReason, format_age, format_unix_utc};
 
 use crate::wsl_lifecycle::WslLifecycle;
 
@@ -827,6 +829,8 @@ pub fn run() -> ! {
     // Route tracing to a file before anything logs — a GUI tray has no console.
     init_tracing();
     tracing::info!(log = %log_file_path().display(), "tillandsias tray starting");
+    // 783-eeii: report how the previous instance ended, then start ours.
+    tray_lifecycle_begin();
 
     // 663-64xi: reconcile this build's NotifyIconSettings entry BEFORE the icon
     // is registered, so the Settings list reflects the running version rather
@@ -850,11 +854,15 @@ pub fn run() -> ! {
             Ok(hwnd) => hwnd,
             Err(err) => {
                 eprintln!("failed to create tray window: {err:?}");
+                tracing::error!(?err, "failed to create tray window");
+                tray_lifecycle_exit(ExitReason::StartupFailure);
                 return 1;
             }
         };
         if let Err(err) = unsafe { add_tray_icon(hwnd) } {
             eprintln!("failed to register notify icon: {err:?}");
+            tracing::error!(?err, "failed to register notify icon");
+            tray_lifecycle_exit(ExitReason::StartupFailure);
             return 1;
         }
         // 1450-23if: Windows has just created (or found) this tray's entry;
@@ -906,12 +914,29 @@ pub fn run() -> ! {
             SetTimer(hwnd, TOKIO_DRAIN_TIMER_ID, 100, None);
         }
 
-        // Pump messages until WM_QUIT.
+        // Pump messages until WM_QUIT. The 100ms drain timer guarantees this
+        // loop turns, so it is also where the 783-eeii heartbeat lives: a
+        // heartbeat that stops while the singleton is held IS a wedged loop.
         let mut msg = MSG::default();
+        let mut last_heartbeat = std::time::Instant::now();
         loop {
             let r = unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) };
-            if r.0 <= 0 {
+            if r.0 == -1 {
+                tracing::error!(
+                    err = ?windows::core::Error::from_win32(),
+                    "GetMessageW failed; the tray message loop cannot continue"
+                );
+                tray_lifecycle_exit(ExitReason::MessageLoopError);
                 break;
+            }
+            if r.0 == 0 {
+                break;
+            }
+            if last_heartbeat.elapsed()
+                >= std::time::Duration::from_secs(crate::tray_lifecycle::HEARTBEAT_INTERVAL_SECS)
+            {
+                tray_lifecycle_heartbeat();
+                last_heartbeat = std::time::Instant::now();
             }
             unsafe {
                 let _ = TranslateMessage(&msg);
@@ -934,6 +959,10 @@ pub fn run() -> ! {
             // Cooperative tokio drain.
             tokio::task::yield_now().await;
         }
+
+        // No-op when Quit / WM_ENDSESSION / the loop error already recorded a
+        // more specific route (first wins).
+        tray_lifecycle_exit(ExitReason::MessageLoopEnded);
 
         unsafe {
             let _ = KillTimer(hwnd, TOKIO_DRAIN_TIMER_ID);
@@ -2372,64 +2401,158 @@ fn guest_health_lines(state_path: &std::path::Path, now_unix: u64) -> String {
     )
 }
 
-/// `secs` as a coarse human age. Coarse deliberately: the question is "minutes
-/// or days", and a precise figure invites reading the number as freshness.
-fn format_age(secs: u64) -> String {
-    match secs {
-        s if s < 90 => format!("{s}s"),
-        s if s < 5400 => format!("{}m", s / 60),
-        s if s < 172_800 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86400),
-    }
-}
-
-/// Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` without adding a date dependency.
-fn format_unix_utc(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let tod = secs % 86_400;
-    let (mut y, mut d) = (1970i64, days);
-    loop {
-        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-        let len = if leap { 366 } else { 365 };
-        if d < len {
-            break;
-        }
-        d -= len;
-        y += 1;
-    }
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let ml = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut m = 0usize;
-    while m < 12 && d >= ml[m] {
-        d -= ml[m];
-        m += 1;
-    }
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        y,
-        m + 1,
-        d + 1,
-        tod / 3600,
-        (tod % 3600) / 60,
-        tod % 60
-    )
-}
-
 fn crashloop_state_path() -> std::path::PathBuf {
     WslLifecycle::install_root().join("crashloop.state")
+}
+
+// ---------------------------------------------------------------------------
+// ORDER 783-eeii: the host tray's lifecycle record. The decisions (parse,
+// render, verdict) are portable and tested in tray_lifecycle.rs; this is the
+// IO and the call sites.
+// ---------------------------------------------------------------------------
+
+/// The record THIS process owns. Only the GUI tray begins one, so `--diagnose`,
+/// `--forge` and every other CLI mode read the file and never write it.
+static TRAY_LIFECYCLE: Mutex<Option<crate::tray_lifecycle::Record>> = Mutex::new(None);
+
+/// A failing write is warned about ONCE: the heartbeat runs every minute and
+/// the Event Log relays every WARN.
+static TRAY_LIFECYCLE_WRITE_WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn write_tray_lifecycle(rec: &crate::tray_lifecycle::Record) {
+    let path = WslLifecycle::tray_lifecycle_record_path();
+    // Write-then-rename, so a reader (or the next start) never sees half a
+    // record; std's rename replaces the target on Windows.
+    let result = (|| -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("state.tmp");
+        std::fs::write(&tmp, rec.render())?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(err) = result
+        && !TRAY_LIFECYCLE_WRITE_WARNED.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        tracing::warn!(path = %path.display(), %err, "tray lifecycle record could not be written");
+    }
+}
+
+fn read_tray_lifecycle() -> Result<Option<crate::tray_lifecycle::Record>, String> {
+    let path = WslLifecycle::tray_lifecycle_record_path();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => crate::tray_lifecycle::Record::parse(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Called once by the GUI tray, AFTER it holds the singleton — so whatever
+/// the file says about the previous instance, that instance is gone. An
+/// instance that never wrote an exit line is reported here, at WARN, which
+/// reaches the Event Log: the successor is the only process that can observe
+/// a death no exit route saw.
+fn tray_lifecycle_begin() {
+    match read_tray_lifecycle() {
+        Ok(Some(prev)) => match crate::tray_lifecycle::previous_instance_finding(&prev) {
+            Some(finding) => tracing::warn!(previous_pid = prev.pid, "{finding}"),
+            None => {
+                if let Some((reason, at)) = prev.exit {
+                    tracing::info!(
+                        previous_pid = prev.pid,
+                        exit = reason.slug(),
+                        at = %format_unix_utc(at),
+                        "previous tray instance exited on a recorded route"
+                    );
+                }
+            }
+        },
+        Ok(None) => tracing::info!("no previous tray lifecycle record"),
+        Err(err) => tracing::warn!(%err, "previous tray lifecycle record unreadable"),
+    }
+    let rec = crate::tray_lifecycle::Record::started(
+        std::process::id(),
+        env!("WORKSPACE_VERSION"),
+        unix_now_secs(),
+    );
+    write_tray_lifecycle(&rec);
+    if let Ok(mut guard) = TRAY_LIFECYCLE.lock() {
+        *guard = Some(rec);
+    }
+}
+
+fn tray_lifecycle_heartbeat() {
+    if let Ok(mut guard) = TRAY_LIFECYCLE.lock()
+        && let Some(rec) = guard.as_mut()
+        && rec.exit.is_none()
+    {
+        rec.heartbeat_unix = unix_now_secs();
+        write_tray_lifecycle(rec);
+    }
+}
+
+/// Record the exit route. FIRST WINS: WM_ENDSESSION followed by the loop
+/// ending stays `session-end`, and Quit followed by WM_QUIT stays `quit-menu`.
+/// `try_lock`, not `lock`: this runs on the panic path, where the holder may be
+/// this very thread mid-heartbeat — skipping the record beats deadlocking the
+/// exit. A poisoned lock still yields its data.
+pub(crate) fn tray_lifecycle_exit(reason: crate::tray_lifecycle::ExitReason) {
+    use crate::tray_lifecycle::ExitReason;
+    let mut guard = match TRAY_LIFECYCLE.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let Some(rec) = guard.as_mut() else { return };
+    if rec.exit.is_some() {
+        return;
+    }
+    let now = unix_now_secs();
+    rec.exit = Some((reason, now));
+    rec.heartbeat_unix = now;
+    write_tray_lifecycle(rec);
+    match reason {
+        ExitReason::QuitMenu | ExitReason::MessageLoopEnded | ExitReason::SessionEnd => {
+            tracing::info!(
+                exit = reason.slug(),
+                pid = rec.pid,
+                "tray exiting: {}",
+                reason.meaning()
+            )
+        }
+        ExitReason::MessageLoopError | ExitReason::Panic | ExitReason::StartupFailure => {
+            tracing::error!(
+                exit = reason.slug(),
+                pid = rec.pid,
+                "tray exiting: {}",
+                reason.meaning()
+            )
+        }
+    }
+}
+
+/// The `Tray process:` verdict for a process that is NOT the tray. The
+/// singleton decides running-or-not, whatever version holds it; the record
+/// explains how the last one ended. `try_acquire` takes the lock only when it
+/// is free and this process drops it at once; a tray starting in that instant
+/// waits up to 5s for it (SingletonGuard::acquire), so the probe cannot refuse
+/// a real start.
+pub(crate) fn tray_process_verdict() -> crate::tray_lifecycle::TrayVerdict {
+    use crate::tray_lifecycle::Holder;
+    let holder = if std::env::var_os("TILLANDSIAS_NO_SINGLETON").is_some() {
+        Holder::Unknown("TILLANDSIAS_NO_SINGLETON is set, so the singleton proves nothing".into())
+    } else {
+        match tillandsias_core::singleton::SingletonGuard::try_acquire("tray-windows") {
+            Ok(Some(guard)) => {
+                drop(guard);
+                Holder::Free
+            }
+            Ok(None) => Holder::Held,
+            Err(e) => Holder::Unknown(e),
+        }
+    };
+    crate::tray_lifecycle::verdict(&holder, &read_tray_lifecycle(), unix_now_secs())
 }
 
 /// Process-global live crash-loop detector, seeded once from the persisted
@@ -2688,6 +2811,8 @@ fn apply_github_login(logged_in: bool, handle: Option<String>) {
     if let Some((from, to)) = transition {
         tracing::info!(from, to, "github sign-in state resolved");
     }
+    // ORDER 2505-lrep: a sign-in owes a cloud answer; make sure one is asked.
+    cloud_retry_trigger();
 }
 
 /// Stable one-word label for a [`GithubLoginState`], for lifecycle logging.
@@ -2778,6 +2903,154 @@ fn apply_login_state(menu: &mut MenuState, state: GithubLoginState) {
         menu.cloud_projects = Vec::new();
     }
     menu.login = state;
+}
+
+/// ORDER 2505-lrep: the cloud answer is OWED while the user is signed in and
+/// no confirmed reply has latched the submenu out of "(loading repos…)".
+fn cloud_answer_owed(menu: &MenuState) -> bool {
+    matches!(menu.login, GithubLoginState::LoggedIn { .. }) && !menu.cloud_projects_loaded
+}
+
+/// Backoff between re-asks of an owed cloud answer. Bounded on purpose: once
+/// it is spent, only the next event (login change, guest push frame) re-arms
+/// it — no standing timer poll.
+const CLOUD_RETRY_BACKOFF: [std::time::Duration; 5] = [
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(30),
+    std::time::Duration::from_secs(60),
+];
+
+/// Upper bound on one cloud refresh round trip. `gh repo list` behind a guest
+/// whose services are still starting could otherwise hold the request (and
+/// the shared live client) indefinitely.
+const CLOUD_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// ORDER 2505-lrep: WHY THE MENU STUCK ON "(loading repos…)".
+///
+/// With a healthy push subscription the tray asks for cloud projects exactly
+/// once, right after subscribing; afterwards it waits for change-gated
+/// `CloudProjectsPush` frames. After a restart / re-sign-in that one ask lands
+/// while the guest's gh/vault path is still coming up: the reply is
+/// unconfirmed (or a wire error, or never returns) and is dropped with a log
+/// line, and a later sign-in transition resets the latch. The guest's list
+/// never changes, so no push comes, and nothing re-asks until the tray
+/// restarts.
+///
+/// This schedule is the re-ask: pure, with the clock passed in, so the rule
+/// is unit-testable without a VM.
+#[derive(Debug, Clone, Default)]
+struct CloudRefreshRetry {
+    /// Index into [`CLOUD_RETRY_BACKOFF`] for the next failure.
+    attempt: usize,
+    /// When the next ask is due; `None` = nothing scheduled (idle, or the
+    /// budget is spent and we wait for the next event).
+    next_at: Option<std::time::Instant>,
+}
+
+impl CloudRefreshRetry {
+    const fn new() -> Self {
+        Self {
+            attempt: 0,
+            next_at: None,
+        }
+    }
+
+    /// An event happened (sign-in change, guest push frame, (re)subscribe).
+    /// If an answer is owed and nothing is scheduled, ask now with a fresh
+    /// backoff budget. An already-scheduled retry is left alone.
+    fn on_trigger(&mut self, owed: bool, now: std::time::Instant) {
+        if !owed {
+            *self = Self::new();
+        } else if self.next_at.is_none() {
+            self.attempt = 0;
+            self.next_at = Some(now);
+        }
+    }
+
+    /// A fetch finished. Still owed: schedule the next backoff step, or
+    /// nothing once the budget is spent.
+    fn on_result(&mut self, owed: bool, now: std::time::Instant) {
+        if !owed {
+            *self = Self::new();
+            return;
+        }
+        self.next_at = CLOUD_RETRY_BACKOFF.get(self.attempt).map(|d| now + *d);
+        self.attempt = self.attempt.saturating_add(1);
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        self.next_at
+    }
+
+    fn due(&self, now: std::time::Instant) -> bool {
+        self.next_at.is_some_and(|t| now >= t)
+    }
+}
+
+/// One step of the retry driver with an injected fetcher: if a re-ask is due
+/// at `now`, run `fetch` (which applies its reply to `menu`) and reschedule.
+/// Returns whether a fetch ran.
+#[cfg_attr(not(test), allow(dead_code))]
+fn cloud_retry_step(
+    retry: &mut CloudRefreshRetry,
+    menu: &mut MenuState,
+    now: std::time::Instant,
+    fetch: impl FnOnce(&mut MenuState) -> bool,
+) -> bool {
+    if !retry.due(now) {
+        return false;
+    }
+    let _ = fetch(menu);
+    retry.on_result(cloud_answer_owed(menu), now);
+    true
+}
+
+static CLOUD_RETRY: std::sync::Mutex<CloudRefreshRetry> =
+    std::sync::Mutex::new(CloudRefreshRetry::new());
+static CLOUD_RETRY_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn cloud_owed_now() -> bool {
+    MENU_STATE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(cloud_answer_owed))
+        .unwrap_or(false)
+}
+
+/// Event hook: re-arm the cloud re-ask if an answer is owed.
+fn cloud_retry_trigger() {
+    let owed = cloud_owed_now();
+    if let Ok(mut r) = CLOUD_RETRY.lock() {
+        r.on_trigger(owed, std::time::Instant::now());
+    }
+    CLOUD_RETRY_WAKE.notify_one();
+}
+
+/// Long-lived driver for [`CloudRefreshRetry`]: sleeps until the next
+/// deadline or an event, and never polls when nothing is owed.
+async fn run_cloud_refresh_retry(hwnd: HwndHandle) {
+    loop {
+        let deadline = CLOUD_RETRY.lock().ok().and_then(|r| r.next_deadline());
+        match deadline {
+            Some(at) if std::time::Instant::now() >= at => {
+                tracing::info!("cloud-projects: answer still owed; re-asking (2505-lrep)");
+                refresh_cloud_projects(hwnd).await;
+                let owed = cloud_owed_now();
+                if let Ok(mut r) = CLOUD_RETRY.lock() {
+                    r.on_result(owed, std::time::Instant::now());
+                }
+            }
+            Some(at) => {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(at)) => {}
+                    _ = CLOUD_RETRY_WAKE.notified() => {}
+                }
+            }
+            None => CLOUD_RETRY_WAKE.notified().await,
+        }
+    }
 }
 
 /// Apply a live cloud-projects observation — from a `CloudRefreshReply` poll
@@ -2930,6 +3203,9 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
         refresh_github_login(hwnd).await;
         refresh_cloudflare_login(hwnd).await;
         refresh_cloud_projects(hwnd).await;
+        // ORDER 2456-lrly: (re)announce the Lemonade relay on every
+        // (re)subscribe; the guest's tmpfs target dies with each boot.
+        announce_lemonade_relay().await;
 
         // ORDER 1439-p853: guest progress through the 1420-9vpk renderer. The
         // GUI tray has no console, so its sink is plain lines into tray.log;
@@ -2937,8 +3213,17 @@ async fn run_vm_status_push_listener(hwnd: HwndHandle) {
         let mut guest_progress = crate::provision_console::GuestProgress::to_tray_log();
         let mut was_ready = false;
 
+        // ORDER 2505-lrep: the initial ask may have been unconfirmed.
+        cloud_retry_trigger();
+
         loop {
-            match client.next_envelope().await {
+            let frame = client.next_envelope().await;
+            // ORDER 2505-lrep: every guest frame (guest ready, a push) is an
+            // event that re-asks a still-owed cloud answer.
+            if frame.is_ok() {
+                cloud_retry_trigger();
+            }
+            match frame {
                 Ok(env) => match env.body {
                     ControlMessage::VmStatusPush {
                         phase,
@@ -3147,15 +3432,25 @@ fn cloud_entry_to_menu(entry: &tillandsias_control_wire::CloudProjectEntry) -> P
 async fn refresh_cloud_projects(hwnd: HwndHandle) {
     use tillandsias_control_wire::ControlMessage;
 
-    let reply = match live_client_request(
-        "cloud refresh",
-        |seq| ControlMessage::CloudRefreshRequest { seq },
-        hwnd,
+    let reply = match tokio::time::timeout(
+        CLOUD_REFRESH_TIMEOUT,
+        live_client_request(
+            "cloud refresh",
+            |seq| ControlMessage::CloudRefreshRequest { seq },
+            hwnd,
+        ),
     )
     .await
     {
-        Some(r) => r,
-        None => return,
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(_) => {
+            // ORDER 2505-lrep: a dropped in-flight request leaves the live
+            // client mid-frame; discard it so the next ask reconnects.
+            *live_client_mutex().lock().await = None;
+            tracing::warn!("cloud refresh: no reply within {CLOUD_REFRESH_TIMEOUT:?}");
+            return;
+        }
     };
     match reply.body {
         ControlMessage::CloudRefreshReply {
@@ -3255,6 +3550,26 @@ fn apply_cloudflare_login(observed: CloudflareLoginState) {
             menu.cloudflare_login = next;
         }
     }
+}
+
+/// ORDER 2456-lrly: (re)arm the Lemonade relay dialer. Fetches the guest's
+/// lanes and boot id over the control wire; a new boot id (VM restart) re-arms
+/// the dialer and retires the old pool. Opt-in (`TILLANDSIAS_LEMONADE_RELAY=1`).
+async fn announce_lemonade_relay() {
+    if !crate::lemonade_relay::relay_opted_in() {
+        return;
+    }
+    if let Err(err) = crate::lemonade_relay::hv::announce().await {
+        tracing::warn!(%err, "lemonade relay: guest lanes unavailable; not dialing");
+    }
+    // ORDER 2557-qemb ruling (b): pre-load the embed model host-side with the
+    // pinned llamacpp_args (the relay keeps denying /load). Fail closed.
+    tokio::spawn(async {
+        crate::lemonade_models::tray_preload_embed().await;
+        // ORDER 2585-lmpl: then the role set, sequentially, never evicting.
+        // Dark: TILLANDSIAS_LEMONADE_ROLE_PRELOAD off sends nothing.
+        crate::role_preload::tray_preload_roles().await;
+    });
 }
 
 /// Order 1719-83po slice 5: ask the in-VM headless whether a Cloudflare login
@@ -3921,6 +4236,10 @@ fn print_human(r: &DiagnoseReport) {
         }
     }
 
+    // 783-eeii: the HOST tray, which the guest depends on for its VM pin.
+    println!("\n--- tray process (host supervision) ---");
+    println!("{}", tray_process_verdict().line);
+
     println!("\n--- guest health (crash-loop detection) ---");
     println!(
         "{}",
@@ -4287,6 +4606,22 @@ fn spawn_provisioning(hwnd: HWND) {
                         // TEARDOWN CONTRACT above — the explicit Quit drain
                         // stops the VM, not task cancellation.
                         tokio::spawn(run_vm_status_push_listener(hwnd));
+                        // ORDER 2505-lrep: bounded re-ask of an owed cloud answer.
+                        tokio::spawn(run_cloud_refresh_retry(hwnd));
+                        // ORDER 2515-wprv: this host's browser reaches a guest
+                        // preview through a loopback listener carried over
+                        // HvSocket. DARK: TILLANDSIAS_WINDOWS_PREVIEW_RELAY=1.
+                        let _preview_relay = crate::preview_relay::start(
+                            crate::preview_relay::opted_in(),
+                            || async {
+                                crate::hvsocket::open_and_wrap_hvsocket_stream(
+                                    crate::preview_relay::PREVIEW_RELAY_VSOCK_PORT,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())
+                            },
+                        )
+                        .await;
                         // SC-16 (slice 4): hold a watch receiver so the tick
                         // wait ends early on a healthy→down transition and
                         // the fallback round runs immediately.
@@ -4581,6 +4916,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 PostQuitMessage(0);
                 LRESULT(0)
             }
+            // 783-eeii: log-off or shutdown. Windows terminates the process
+            // once this returns (wParam TRUE), so the record is written HERE,
+            // synchronously; nothing after the message loop will run.
+            WM_ENDSESSION => {
+                if wparam.0 != 0 {
+                    tray_lifecycle_exit(ExitReason::SessionEnd);
+                }
+                LRESULT(0)
+            }
             m if m == wm_taskbarcreated => {
                 // Explorer restarted; re-add the icon.
                 let _ = add_tray_icon(hwnd);
@@ -4613,8 +4957,12 @@ unsafe fn show_context_menu(hwnd: HWND) {
         }
     };
 
+    // 2501-rmlm: no "Local models" submenu. The operator never approved it,
+    // and every tray menu change needs the operator's approval first.
+    let items: Vec<MenuItem> = menu.top_items().to_vec();
+
     let mut table = HashMap::<u16, String>::new();
-    let hmenu = match build_popup_menu(menu.top_items(), MENU_ID_BASE, &mut table) {
+    let hmenu = match build_popup_menu(&items, MENU_ID_BASE, &mut table) {
         Ok(h) => h,
         Err(err) => {
             eprintln!("failed to build popup menu: {err:?}");
@@ -4742,6 +5090,10 @@ unsafe fn handle_menu_command(hwnd: HWND, cmd_id: u16) {
 fn dispatch_action(hwnd: HWND, action: MenuAction) {
     match &action {
         MenuAction::Quit => unsafe {
+            // 783-eeii: recorded before the drain, because the drain is what
+            // stops the guest and the enclave — the 2026-08-16 "death 2" was
+            // this route, logged as a menu click nobody read as an exit.
+            tray_lifecycle_exit(ExitReason::QuitMenu);
             let _ = PostMessageW(hwnd, WM_DESTROY, WPARAM(0), LPARAM(0));
         },
         // Agent selection is fully wired: update the shared menu state so the
@@ -5140,6 +5492,119 @@ fn apply_menu_action_state(state: &mut MenuState, action: &MenuAction) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    // ── ORDER 2505-lrep: the Cloud menu must leave "(loading repos…)" on its
+    // own. Clock and fetcher are injected: `now` is a plain Instant the test
+    // advances, the fetcher is a closure returning the reply's confirmation.
+
+    fn signed_in() -> GithubLoginState {
+        GithubLoginState::LoggedIn {
+            handle: "octocat".into(),
+        }
+    }
+
+    /// RED (exit criterion 1): login change, then an unconfirmed refresh —
+    /// before this packet nothing was scheduled and the menu stayed on
+    /// loading until the tray was restarted.
+    #[test]
+    fn an_unconfirmed_refresh_after_sign_in_schedules_a_retry() {
+        let t0 = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), t0);
+        let mut calls = 0;
+        assert!(cloud_retry_step(&mut retry, &mut menu, t0, |_| {
+            calls += 1;
+            false
+        }));
+        assert!(
+            !menu.cloud_projects_loaded,
+            "still loading after the failure"
+        );
+        let next = retry
+            .next_deadline()
+            .expect("an unconfirmed refresh while signed in must schedule a re-ask");
+        assert!(next > t0, "with backoff, not a hot loop");
+        // Not due before the deadline; due at it.
+        assert!(!cloud_retry_step(
+            &mut retry,
+            &mut menu,
+            t0,
+            |_| unreachable!()
+        ));
+        assert!(cloud_retry_step(&mut retry, &mut menu, next, |m| {
+            calls += 1;
+            apply_cloud_projects_state(m, Vec::new(), true)
+        }));
+        assert_eq!(calls, 2);
+        assert!(
+            menu.cloud_projects_loaded,
+            "the retry reached the repo list"
+        );
+        assert!(
+            retry.next_deadline().is_none(),
+            "answered: nothing more owed"
+        );
+    }
+
+    /// Bounded: the backoff runs out, it does not poll forever.
+    #[test]
+    fn the_retry_is_bounded_and_backs_off() {
+        let mut now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        let mut gaps = Vec::new();
+        let mut fetches = 0;
+        while let Some(at) = retry.next_deadline() {
+            gaps.push(at.saturating_duration_since(now));
+            now = at;
+            assert!(cloud_retry_step(&mut retry, &mut menu, now, |_| {
+                fetches += 1;
+                false
+            }));
+            assert!(fetches < 50, "unbounded retry");
+        }
+        assert_eq!(fetches, CLOUD_RETRY_BACKOFF.len() + 1);
+        assert!(
+            gaps.windows(2).all(|w| w[1] >= w[0]),
+            "non-decreasing backoff"
+        );
+    }
+
+    /// GREEN (exit criterion 2): after the budget is spent, the next event
+    /// (guest ready, a push frame, a login change) re-asks.
+    #[test]
+    fn the_next_event_re_asks_after_the_budget_is_spent() {
+        let mut now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, signed_in());
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        while let Some(at) = retry.next_deadline() {
+            now = at;
+            cloud_retry_step(&mut retry, &mut menu, now, |_| false);
+        }
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert_eq!(retry.next_deadline(), Some(now), "an event re-asks at once");
+    }
+
+    /// Signed out, or already answered: nothing is owed, nothing is fetched.
+    #[test]
+    fn nothing_is_owed_when_signed_out_or_answered() {
+        let now = std::time::Instant::now();
+        let mut menu = MenuState::initial();
+        let mut retry = CloudRefreshRetry::new();
+        apply_login_state(&mut menu, GithubLoginState::LoggedOut);
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert!(retry.next_deadline().is_none());
+        apply_login_state(&mut menu, signed_in());
+        apply_cloud_projects_state(&mut menu, Vec::new(), true);
+        retry.on_trigger(cloud_answer_owed(&menu), now);
+        assert!(retry.next_deadline().is_none());
+    }
     use super::*;
 
     /// ORDER 1437-3iux S1. Credential Manager's answer maps to the three

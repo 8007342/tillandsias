@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# inputs: build.sh Cargo.toml scripts/build-macos-tray.sh scripts/check-no-competing-gate.sh scripts/check-test-baseline.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/lib-dispatch-reap.sh scripts/lib-env-forward.sh scripts/local-ci.sh scripts/lua/check-cross-target-build.lua scripts/lua/check-portability-idioms.lua scripts/lua/nextest-to-libtest.lua scripts/lua/replay-intake-on-evictions.lua scripts/lua/test-archiver-ruby-could-not-run.lua scripts/lua/test-gate-changed-parallel-fixtures.lua scripts/lua/test-toolbox-refusal-wsl-exception.lua scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/timing-log.sh scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh VERSION lib/lua/common/ crates/tillandsias-plan/
 # @trace order:1141-vf9w, spec:ci-release
 #
 # Fixture for check-no-competing-gate.sh (1141-vf9w).
@@ -99,6 +100,19 @@ mkproc "$r" 100 tok-r "toolbox run --container tillandsias-builder bash -l -c x"
 mkproc "$r" 102 tok-r "bash /repo/./build.sh --check" TILLANDSIAS_WRAPPER_TOKEN
 out="$(run_check "$r")"; rc=$?
 check "a healthy gate carrying only the retired marker name is not a competitor" 0 "ok:no-competing-gate" "$rc" "$out"
+
+# 2c. ORDER 2260-qw67: a measurement harness with no live wrapper, running
+#     gate-changed.sh, is not a gate (a pin: this was already so; the
+#     could-not-run that was read as a match came from an argless call). The
+#     same group WITH a build.sh worker is still reported.
+r="$(newroot harness)"
+mkproc "$r" 102 tok-a "bash /repo/scripts/gate-changed.sh --run --intake"
+mkproc "$r" 103 tok-a "tillandsias-plan script run scripts/lua/replay-intake-on-evictions.lua"
+out="$(run_check "$r")"; rc=$?
+check "a gate-changed measurement harness is not a competing gate" 0 "^ok:no-competing-gate" "$rc" "$out"
+mkproc "$r" 104 tok-a "bash /repo/./build.sh --check"
+out="$(run_check "$r")"; rc=$?
+check "a harness group that holds a build.sh is still reported" 0 "competing-gate: a build.sh" "$rc" "$out"
 
 # 3. THE idle CLASS, and the arm that stops this refusing on an idle host. A
 #    finished exec session leaves a conmon behind carrying the token; seven such

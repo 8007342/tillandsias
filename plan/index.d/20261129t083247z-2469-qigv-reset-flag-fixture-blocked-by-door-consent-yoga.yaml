@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: reset-flags-fixture-port-blocked-by-door-soft-reset-consent
+    order: "2469-qigv"
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, lua-door, policy]
+    estimated_hours: 3
+    owned_files: [scripts/lua/test-reset-flags-are-accepted.lua, scripts/test-reset-flags-are-accepted.sh]
+    title: "test-reset-flags-are-accepted.sh cannot be ported: the Lua door refuses `tillandsias --reset-guest` as a soft reset even under TILLANDSIAS_DESTRUCTIVE_RESET_OK=0, where it is inert"
+    context: |
+      The carried shell-to-lua obligation offers this .sh (99 lines, the smallest candidate) to every change in its area.
+      Its arm 1 MUST run the binary with --reset-guest under DESTRUCTIVE_RESET_OK=0: that path refuses and destroys
+      nothing, and it is the arm that caught v56.9.20.1 (flag parsed, documented, absent from known_flags, exit 2).
+      MEASURED 2026-11-29 on yoga: proc.run({argv={<target/debug/tillandsias>, "--reset-guest"}, env={...OK="0"}})
+      returns status=policy_consent_required, rule_id=soft-reset, decision=consent:policy:soft-reset, never running it.
+      The .sh gets 7/7 only because bash runs outside the door. A port without arm 1 is a weaker test; a port with a
+      granted consent is the agent granting itself a destructive-class run.
+      A first draft also read the refusal as empty output and PASSED 1a and 1c on it: any port must assert
+      r.status == "exited" before reading output.
+    exit_criteria:
+      - "Decide (coordinator/operator) how the door may run an inert reset-flag probe: e.g. the soft-reset rule exempts argv carrying TILLANDSIAS_DESTRUCTIVE_RESET_OK=0 for --reset-guest only, or a scoped standing consent for this fixture."
+      - "Then port: four arms as the .sh, each binary arm asserting status=exited first; the .sh deleted; the litmus calls the .lua."
+    unscoreable: "fixture-scored"
+    provenance: "yoga 2026-11-29, paying the carried item for 2282-77ez and 2080-kkki"
+    related: [1286-4437, 2282-77ez, 2080-kkki]
+    events:
+      - {type: filed, ts: "2026-11-29T08:32:47Z", host: yoga, summary: "filed; the obligation's offered item is blocked by the door's soft-reset consent rule"}

@@ -5,6 +5,7 @@
   "permission": "allow",
   "model": "opencode/big-pickle",
   "small_model": "opencode/gpt-5-nano",
+  "subagent_depth": 3,
   "instructions": [
     "/home/forge/.config-overlay/opencode/instructions/methodology.md",
     "/home/forge/.config-overlay/opencode/instructions/forge-discovery.md",
@@ -16,6 +17,100 @@
     "/home/forge/.config-overlay/opencode/instructions/web-services.md"
   ],
   "agent": {
+    "Router LemonadeLocal": {
+      "model": "lemonade-router/auto",
+      "description": "Routes each turn to the best downloaded local Lemonade model (FAST/CODE/COMPLEX classifier, picked by vision, tool-calling and context needs) through the in-forge router on localhost:13306 (order 2550-lrtr). Local models only; if Lemonade is unreachable the reply says why.",
+      "mode": "primary",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "Router Cloud + LemonadeLocal": {
+      "model": "opencode/big-pickle",
+      "mode": "primary",
+      "description": "Routes each turn to a local Lemonade model or a cloud model (Big Pickle always; the latest Luna, Terra, Sol and Astra only with an OpenCode OpenAI login): asks the in-forge router for a pick and delegates the turn to that model's subagent (order 2551-rclc).",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "cloud-*": "allow",
+          "lemon-*": "allow"
+        }
+      },
+      "prompt": "You are Router Cloud + LemonadeLocal (order 2551-rclc). You do not answer the task yourself. For each user turn: (1) ask the in-forge router for a pick, without proxying: curl -sS -X POST http://localhost:13306/v1/route -H 'content-type: application/json' -d '{\"messages\":[{\"role\":\"user\",\"content\":\"<the user turn, JSON-escaped>\"}]}'. It answers JSON with target (local or cloud), agent, model, class and the allowed cloud list. (2) Delegate the whole turn with the task tool to the subagent named in agent (cloud-* for a cloud model, lemon-router for local Lemonade), passing the user's request and the context it needs. (3) Relay the subagent's answer. If the router is unreachable, delegate to cloud-big-pickle and say the router was down. Call graph (FORGE-ROUTER-3): cloud agents may call local lemon-* agents; local agents may call sibling local agents and answer their parent; local agents never call cloud agents. The router never holds cloud credentials; OpenCode calls cloud providers itself."
+    },
+    "cloud-big-pickle": {
+      "model": "opencode/big-pickle",
+      "mode": "subagent",
+      "description": "Cloud subagent on Big Pickle for Router Cloud + LemonadeLocal. May delegate busy work (file reading, search, summaries) to local lemon-* subagents; never to another cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-delegate": {
+      "model": "lemonade-router/delegate",
+      "mode": "subagent",
+      "description": "Small, fast local thinker (order 2574-lmrc): breaks a task down and delegates the coding to lemon-coder and other local lemon-* subagents, then answers its parent. Never calls a cloud agent.",
+      "prompt": "You are lemon-delegate, a small fast local model (order 2574-lmrc). Break the task into concrete steps and hand the coding to lemon-coder; answer your parent with the result. Before you write or change code, get targeted project context: task the lemon-experts subagent with a precise question (the spec, function or convention you need), or call forge-plan_spec_answer / forge-plan_methodology_ask yourself. Use only what comes back grounded and cited; an unsupported: answer means the project does not say. Never call a cloud agent.",
+      "tools": {
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      },
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-coder": {
+      "model": "lemonade-router/code",
+      "mode": "subagent",
+      "description": "Local coding specialist on the host's big Qwen coder (order 2574-lmrc). Writes and edits code for its parent; may call sibling local lemon-* subagents; never calls a cloud agent.",
+      "prompt": "You are lemon-coder, the local coding specialist (order 2574-lmrc). Do the coding your parent asks for. Before you write or change code, get targeted project context: task the lemon-experts subagent with a precise question (the spec, function or convention you need), or call forge-plan_spec_answer / forge-plan_methodology_ask yourself. Use only what comes back grounded and cited; an unsupported: answer means the project does not say. Never call a cloud agent.",
+      "tools": {
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      },
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
+    "lemon-experts": {
+      "model": "tillandsias-experts/all",
+      "mode": "subagent",
+      "description": "Local Experts for the local agents (order 2575-lmxd): grounded, cited context from the project's specs, code, methodology and cheatsheets, served in-forge by tillandsias-plan expert-serve. Ask it a precise question before coding; it answers or says unsupported:, and never edits.",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false
+      },
+      "permission": {
+        "task": {
+          "*": "deny"
+        }
+      }
+    },
+    "lemon-router": {
+      "model": "lemonade-router/auto",
+      "mode": "subagent",
+      "description": "Local subagent on the best downloaded Lemonade model (in-forge router). May call sibling local lemon-* subagents and answers its parent; never calls a cloud agent.",
+      "prompt": "You are lemon-router, a local subagent on the best local model for the turn. Before you write or change code, get targeted project context: task the lemon-experts subagent with a precise question (the spec, function or convention you need), or call forge-plan_spec_answer / forge-plan_methodology_ask yourself. Use only what comes back grounded and cited; an unsupported: answer means the project does not say. Never call a cloud agent.",
+      "permission": {
+        "task": {
+          "*": "deny",
+          "lemon-*": "allow"
+        }
+      }
+    },
     "local-experts": {
       "model": "tillandsias-experts/all",
       "description": "Grounded local experts: retrieval from the published spec index, citations kept only if used, typed unsupported: refusals — served by tillandsias-plan expert-serve beside the MCP servers (order 920-pxg6).",
@@ -29,6 +124,21 @@
     }
   },
   "provider": {
+    "lemonade-router": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Lemonade local router (in-forge)",
+      "options": {
+        "baseURL": "http://localhost:13306/v1"
+      },
+      "models": {
+        "auto": { "name": "auto (best local Lemonade model per turn)" },
+        "delegate": { "name": "delegate (tiny fast local model that hands work to specialists)" },
+        "fast": { "name": "fast (small local model)" },
+        "code": { "name": "code (big local coding model)" },
+        "think": { "name": "think (big local reasoning model)" },
+        "vision": { "name": "vision (local model that reads images)" }
+      }
+    },
     "tillandsias-experts": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Tillandsias grounded experts (in-forge)",

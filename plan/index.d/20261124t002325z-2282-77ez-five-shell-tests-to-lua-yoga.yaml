@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: five-wired-shell-tests-move-onto-the-lua-kit-cut-from-1153
+    order: "2282-77ez"
+    status: implemented
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, fixture-hygiene]
+    estimated_hours: 2
+    owned_files:
+      - scripts/lua/test-git-credential-helper.lua
+      - scripts/lua/test-github-token-auto-rotation.lua
+      - scripts/lua/test-guest-crashloop-detection.lua
+      - scripts/lua/test-podman-mock-secret-lifecycle.lua
+      - scripts/lua/test-spec-registry-status.lua
+    title: "Five wired shell tests move onto the Lua kit (the content of PR 1153's own commit, on a fresh ref)"
+    context: |
+      PR 1153's branch contains PR 1152's head, so landing it would mark 1152 merged without its content. This carries
+      commit 109fd0dfc alone on trunk. Of its seven deletions only test-secrets.sh is kept: four of the others are run
+      by litmus-unreferenced-lane-fixtures-run on trunk, test-shared-target is already Lua, and the sidecar test is
+      PR 1135's. The kit's plan_bin is trunk's plan_binary.
+    exit_criteria:
+      - "Each of the five ported fixtures is green, and its litmus or build.sh call runs the Lua file."
+    unscoreable: "unpinnable-until-the-guard-exists: the ported fixtures are this row's deliverables"
+    provenance: "coordinator macuahuitl-fedora 2026-11-23: cut 1153 down to its own commit"
+    events:
+      - {type: implemented, ts: "2026-11-24T00:23:25Z", host: yoga, summary: "implemented on work/2282-77ez; five fixtures green on the merged trunk"}

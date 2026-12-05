@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-11-30, at the coordinator's request (macuahuitl-fedora).
+packets:
+- packet_id: the-land-queue-holds-a-windows-tray-change-without-a-windows-native-lint-attest-on-its-subtree
+  order: 2496-wnla
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [land-queue, native-lint, windows, ci-release]
+  size: M
+  implementer_tier: sonnet
+  estimated_hours: 4
+  title: 'Windows-tray changes need refs/attest/native-lint/<subtree-sha> from a Windows clippy plus test run, and the queue holds a windows-tray PR without one, as it does for macos-tray (2112-nlrf)'
+  context: >-
+    MEASURED 2026-11-30 on #1797 (work/2492-tdev). The Linux gate cannot compile the Windows-only modules of crates/tillandsias-windows-tray, such as notify_icon.rs, so it passed two heads that break on Windows.
+    - c8aedb0ea: clippy -D warnings, unused imports in lemonade_models.rs:37 and :63.
+    - cf913bf30: E0432/E0603, notify_icon.rs:4905 imports a catalog that is now cfg(test)-only.
+    Only a manual Windows check caught either. Mirror 2112-nlrf:
+    - attest-native-lint (or its Lua twin, 2113-nlpt) learns the windows-tray package, and the Windows host runs cargo clippy -p tillandsias-windows-tray --all-targets -- -D warnings and cargo test -p tillandsias-windows-tray, then writes the ref.
+    - check-native-lint-attested --hold covers that crate.
+    - land-queue labels needs:native-lint and holds instead of evicting.
+  exit_criteria:
+  - 'RED today: the queue lands #1797 at cf913bf30 (a windows-tray subtree change) with no Windows attest. After the change, the same candidate is HELD with needs:native-lint:tillandsias-windows-tray:<merged-subtree>.'
+  - 'A Windows attest --ref --push --at <merge> of that subtree lets the same candidate pass with no new branch commit.'
+  - 'A forged ref, whose tree is not its name, does not count.'
+  - 'macos-tray behaviour is unchanged: the existing native-lint fixtures still pass.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is test-native-lint-hold extended with a windows-tray arm.'
+  next_action: 'doris-windows: extend the attest and check scripts for the windows-tray package. yoga: the queue side, mirroring 2112-nlrf.'
+  provenance: 'doris-windows 2026-11-30, filed at the request of macuahuitl-fedora after two Windows-only breaks in #1797.'
+  events:
+  - {type: filed, ts: '2026-11-30T23:38:41Z', host: doris-windows, summary: 'filed after #1797 broke twice on Windows only'}

@@ -1589,10 +1589,12 @@ mod tests {
     /// @trace plan/issues/guest-pty-write-wedge-2026-07-27.md
     #[tokio::test]
     async fn full_write_queue_past_deadline_kills_wedged_session() {
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-wedge-pty-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-wedge-pty-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         let (mut store, mut rx) = store();
         store
@@ -1697,10 +1699,12 @@ mod tests {
 
     #[tokio::test]
     async fn quiet_pty_pump_emits_empty_to_host_heartbeat() {
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-quiet-pty-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-quiet-pty-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         let (tx, mut rx) = mpsc::channel(64);
         let mut store = PtySessionStore {
@@ -1786,10 +1790,12 @@ mod tests {
     #[tokio::test]
     async fn guest_pty_clears_echo_family_but_keeps_isig() {
         use nix::sys::termios::{LocalFlags, tcgetattr};
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-echo-pty-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-echo-pty-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         let (mut store, _rx) = store();
         store
@@ -2126,34 +2132,51 @@ mod tests {
         matches!(err, PtyOpenError::EmptyArgv);
     }
 
+    /// ORDER 2234-a964. This test used to open a real interactive `/bin/bash -l`
+    /// on a pty and end right after `shutdown_all()`. An interactive bash ignores
+    /// SIGTERM, and the SIGKILL that `spawn_terminator` sends after its 2 s grace
+    /// never fires because the test's runtime is dropped first. The shell
+    /// outlived the test, reparented to the builder's exec conmon, and pinned
+    /// that `podman exec` session and its kernel session keyring. One leaked
+    /// per headless test run; macuahuitl reached 189 and the uid hit the
+    /// 200-key quota, so crun refused every exec ("join keyctl: Disk quota
+    /// exceeded") and 14 PRs were falsely evicted. The duplicate check needs
+    /// only a live first session, so the child execs a `sleep` (which SIGTERM
+    /// ends; the exec allowlist admits only `bash -l`/`-lc`), and the
+    /// test now asserts that the child is gone before the test returns.
     #[tokio::test]
     async fn duplicate_session_id_returns_error() {
         let (mut store, _rx) = store();
+        let child = || {
+            vec![
+                "/bin/bash".to_string(),
+                "-lc".to_string(),
+                "exec sleep 30".to_string(),
+            ]
+        };
         store
-            .open(
-                42,
-                24,
-                80,
-                vec!["/bin/bash".to_string(), "-l".to_string()],
-                vec![],
-                None,
-            )
+            .open(42, 24, 80, child(), vec![], None)
             .await
             .expect("first open succeeds");
+        let pid = store.sessions.get(&42).expect("session 42").child_pid;
         let err = store
-            .open(
-                42,
-                24,
-                80,
-                vec!["/bin/bash".to_string(), "-l".to_string()],
-                vec![],
-                None,
-            )
+            .open(42, 24, 80, child(), vec![], None)
             .await
             .expect_err("duplicate session id must error");
         matches!(err, PtyOpenError::DuplicateSession(42));
-        // Cleanup: shut down the first child.
         store.shutdown_all().await;
+        let gone = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(s) => s.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')),
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !gone() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            gone(),
+            "child {pid} outlived shutdown_all: it would pin the caller's exec session"
+        );
     }
 
     /// Drains the child via the host-initiated SIGTERM+SIGKILL path and

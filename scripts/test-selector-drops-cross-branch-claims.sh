@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# inputs: images/default/lib-common.sh methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
 # @trace order:1034-whsp
 #
 # Pin: the selector must not OFFER a packet a sibling branch already holds, and
@@ -189,7 +190,7 @@ _DROP='^cross-branch: .* is claimed on a sibling branch'
 _stub clean
 out="$(_run)"
 n="$(printf '%s\n' "$out" | grep -c '^packet' || true)"
-if [ "${n:-0}" -ge 1 ] && ! printf '%s' "$out" | grep -qE "$_DROP"; then
+if [ "${n:-0}" -ge 1 ] && ! grep -qE <<<"$out" "$_DROP"; then
     ok "a clean sibling check leaves the batch alone and says nothing"
 elif [ "${n:-0}" -lt 1 ]; then
     bad "a clean check emptied the batch — it said: $(printf '%s\n' "$out" | grep -m1 -E '^(refused|blocked|cross-branch):' || printf '(nothing typed)')"
@@ -206,7 +207,7 @@ fi
 _stub held
 ctl="$(_run)"
 ctl_n="$(printf '%s\n' "$ctl" | grep -c '^packet' || true)"
-if [ "${ctl_n:-0}" -ge 1 ] && ! printf '%s' "$ctl" | grep -qE "$_DROP"; then
+if [ "${ctl_n:-0}" -ge 1 ] && ! grep -qE <<<"$ctl" "$_DROP"; then
     bad "arm 1's predicate ALSO holds when packets were really dropped — it discriminates nothing"
 else
     ok "CONTROL: arm 1's predicate fails when a drop really happened — it has teeth"
@@ -221,7 +222,7 @@ if [ "${n:-0}" -eq 0 ]; then
 else
     bad "$n held packet(s) were still offered"
 fi
-if printf '%s' "$out" | grep -q '^cross-branch: .* is claimed on a sibling branch'; then
+if grep -q <<<"$out" '^cross-branch: .* is claimed on a sibling branch'; then
     ok "the drop is NAMED, not silent"
 else
     bad "packets were dropped without saying why — a host cannot tell that from an empty queue"
@@ -237,12 +238,12 @@ fi
 _stub blind
 out="$(_run)"
 n="$(printf '%s\n' "$out" | grep -c '^packet' || true)"
-if [ "${n:-0}" -ge 1 ] && ! printf '%s' "$out" | grep -qE "$_DROP"; then
+if [ "${n:-0}" -ge 1 ] && ! grep -qE <<<"$out" "$_DROP"; then
     ok "a checker that cannot look leaves the batch alone"
 else
     bad "an unanswerable check emptied the batch or dropped from it — a blip would stop the host (packets=$n)"
 fi
-if printf '%s' "$out" | grep -q 'says NOTHING about who holds'; then
+if grep -q <<<"$out" 'says NOTHING about who holds'; then
     ok "and it says the check could not run, rather than implying nothing is held"
 else
     bad "the could-not-fold path is silent; that reads as 'nobody holds these'"
