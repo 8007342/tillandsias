@@ -84,16 +84,17 @@ pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// lemond's pool for a model, from its `/models` labels. `max_loaded_models`
-/// applies per pool. A label this does not know falls to `llm`; a pool the
-/// health body gives no limit for is never loaded into.
+/// lemond's pool for a model, from its `/models` labels, spelled as the
+/// `max_models` keys (Lemonade 2026.48.3: classification, embedding, image,
+/// llm, reranking, transcription, tts; no audio pool). A label this does not
+/// know falls to `llm`; a pool `max_models` does not name is never loaded into.
 fn pool_of(labels: &[&str]) -> &'static str {
     for l in labels {
         match *l {
             "embeddings" | "embedding" => return "embedding",
             "reranking" => return "reranking",
             "image" => return "image",
-            "audio" => return "audio",
+            "classification" => return "classification",
             "tts" => return "tts",
             "transcription" => return "transcription",
             _ => {}
@@ -119,14 +120,33 @@ fn parse_pools(body: &[u8]) -> Result<Vec<(String, String)>, String> {
                 .and_then(|l| l.as_array())
                 .map(|l| l.iter().filter_map(|x| x.as_str()).collect())
                 .unwrap_or_default();
-            Some((id, pool_of(&labels).to_string()))
+            // The entry's own type wins when lemond gives one.
+            let pool = m
+                .get("type")
+                .and_then(|t| t.as_str())
+                .map_or_else(|| pool_of(&labels).to_string(), str::to_string);
+            Some((id, pool))
         })
         .collect())
 }
 
-/// From a `/health` body: how many models `pool` holds now, and its limit
-/// (`max_models.<pool>`, 0 when absent).
-fn pool_usage(body: &[u8], pool: &str) -> Result<(usize, usize), String> {
+/// A pool's slots per `/health`: lemond's limit, or unlimited (`-1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PoolLimit {
+    Unlimited,
+    Max(usize),
+}
+
+/// From a `/health` body: how many models `pool` holds now, and its limit.
+/// A loaded entry's `type` names its pool; without one, its pool comes from
+/// `pools` (the `/models` labels). A `max_models` value below zero is
+/// lemond's "unlimited" (the role map's max_resident still applies); an
+/// absent key is `Max(0)`: never loaded into.
+fn pool_usage(
+    body: &[u8],
+    pool: &str,
+    pools: &[(String, String)],
+) -> Result<(usize, PoolLimit), String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
     let loaded = v
@@ -135,15 +155,30 @@ fn pool_usage(body: &[u8], pool: &str) -> Result<(usize, usize), String> {
         .ok_or("no all_models_loaded array in /health")?;
     let used = loaded
         .iter()
-        .filter(|m| m.get("type").and_then(|t| t.as_str()) == Some(pool))
+        .filter(|m| {
+            let typed = m.get("type").and_then(|t| t.as_str()).map(str::to_string);
+            let p = typed.or_else(|| {
+                let name = m.get("model_name").and_then(|n| n.as_str())?;
+                Some(
+                    pools
+                        .iter()
+                        .find(|(id, _)| id == name)
+                        .map_or_else(|| "llm".to_string(), |(_, p)| p.clone()),
+                )
+            });
+            p.as_deref() == Some(pool)
+        })
         .count();
-    let max = v
+    let limit = match v
         .get("max_models")
         .and_then(|m| m.get(pool))
-        .and_then(|n| n.as_u64())
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(0);
-    Ok((used, max))
+        .and_then(|n| n.as_i64())
+    {
+        Some(n) if n < 0 => PoolLimit::Unlimited,
+        Some(n) => PoolLimit::Max(usize::try_from(n).unwrap_or(0)),
+        None => PoolLimit::Max(0),
+    };
+    Ok((used, limit))
 }
 
 /// The `/api/v1/load` body: an embedding model keeps its pinned args.
@@ -255,12 +290,13 @@ pub async fn preload_roles(
             .find(|(m, _)| m == id)
             .map_or("llm", |(_, p)| p.as_str());
         let usage = match admin.health_raw().await {
-            Ok(b) => pool_usage(&b, pool),
+            Ok(b) => pool_usage(&b, pool, &pools),
             Err(e) => Err(e.to_string()),
         };
         match usage {
-            Ok((used, max)) if used < max => {}
-            Ok((used, max)) => {
+            Ok((_, PoolLimit::Unlimited)) => {}
+            Ok((used, PoolLimit::Max(max))) if used < max => {}
+            Ok((used, PoolLimit::Max(max))) => {
                 tracing::warn!(
                     model = %id, %pool, resident = used, max,
                     "lemonade role preload: pool full; load not sent (it would evict); run stopped"
