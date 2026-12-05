@@ -312,6 +312,7 @@ deprecated `--legacy-keyring-secrets` fallback was removed in v0.3.
 - **AND** the token SHALL not appear in process arguments, environment variables, or logs
 
 ### Requirement: Mirror AppRole credential never outlives its container unattended
+<!-- req-id: 47699fdb -->
 The git service container's lifetime is bounded by its forges, not by time,
 while its SecretID expires after a fixed 48h. The host SHALL therefore rotate
 mirror credentials on its own, before they lapse, with no agent or operator
