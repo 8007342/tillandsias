@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: local-experts-feed-targeted-context-to-local-models-agents
+    event:
+      type: progress
+      ts: "2026-12-05T03:49:25Z"
+      agent_id: windows-doris-claude-20261205t025909z
+      host: doris-forge
+      summary: |-
+        PR #1856 (draft, work/2575-lmxd, based on work/2574-lmrc): lemon-experts subagent on in-forge tillandsias-experts (read-only leaf, local); lemon-* prompts ask it or forge-plan spec_answer/methodology_ask before coding. litmus:local-models-experts-context red 3/5, now 5 arms. Gate steps of 2572-2575 moved to 1030-1033; unresolvable memo forecast/limiter order citations dropped from 2574-lmrc.
