@@ -100,7 +100,7 @@ critical_path:
     assert_output_contains: "ok:spec-index-endpoint-classification-fixture:"
     timeout_ms: 120000
   - step: "timing clock has sub-second resolution off GNU date"
-    command: "bash scripts/test-timing-clock-resolution.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-timing-clock-resolution.lua 2>&1"
     expected_behavior: "ok:timing-clock-resolution:"
     assert_exit: 0
     assert_output_contains: "ok:timing-clock-resolution:"
