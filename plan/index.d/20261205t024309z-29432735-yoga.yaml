@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-harness-icap-proxy
+    field: next_action
+    value: BLOCKED on operator ruling (coordinator macuahuitl taking it). ICAP REQMOD needs squid to bump api.anthropic.com, but images/proxy/squid.conf 150-155 splices provider/auth endpoints by design. Ruling options - (a) TLS-intercept provider traffic, or (b) retire 278 as superseded by 1684-tx37 workload-identity-plane plus vault-scoped forge policies (images/vault/policies/claude-forge.hcl). Do not change squid splice rules meanwhile.
+    ts: "2026-12-05T02:43:09Z"
+    host: yoga
+
+events:
+  - packet_id: forge-harness-icap-proxy
+    event:
+      type: note
+      ts: "2026-12-05T02:43:09Z"
+      host: yoga
+      summary: |-
+        yoga pass 2026-12-05 found criterion conflict; no claim taken, no code
