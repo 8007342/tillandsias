@@ -508,7 +508,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    On Linux, confirm this host is not carrying the orphaned enclave proxy
    block (order 923-rmtw):
    ```bash
-   scripts/check-containers-conf-proxy-env.sh   # ok:… | drift:… | unavailable:…
+   tillandsias-plan script run scripts/lua/check-containers-conf-proxy-env.lua   # ok:… | drift:… | unavailable:…
    ```
    `[engine] env` in containers.conf is injected into EVERY container on every
    network, and `proxy` resolves only inside the enclave. Init used to write

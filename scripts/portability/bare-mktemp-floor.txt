@@ -6,7 +6,6 @@ scripts/census-litmus-layer-classification.sh 1
 scripts/census-litmus-step-enforcement.sh 1
 scripts/check-append-vs-origin-fold.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-containers-conf-proxy-env.sh 1
 scripts/check-daily-maintenance.sh 1
 scripts/check-dead-env-branches.sh 1
 scripts/check-enclave-ca-consistency.sh 1
