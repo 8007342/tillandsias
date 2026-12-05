@@ -39,6 +39,25 @@ local UNSET = { "TILLANDSIAS_GATE_DIFF_BASE", "GIT_DIR", "GIT_WORK_TREE", "GIT_I
 local W = T:scratch()
 local wt = { rel = W.rel .. "/wt", abs = W.abs .. "/wt" }
 
+-- A run KILLED mid-arm (the preflight door's deadline sends SIGKILL) cannot
+-- clean up, and leaves its worktree registered and its scratch dir behind. The
+-- next run repairs it (the 677-33be pattern): unregister every worktree of an
+-- earlier run of THIS fixture and drop its scratch dir. Safe because gate step
+-- 225 is STEP_SERIAL, so no second run of this fixture is ever alive beside us.
+local MINE = "scorable-closure-quoting-"
+local porc = proc.run{ argv = { "git", "-C", ROOT, "worktree", "list", "--porcelain" }, env = E, env_unset = UNSET }
+for _, l in ipairs(text.lines(porc.stdout or "")) do
+    local path, leaf = l:match("^worktree (.*/target/plan%-scratch/(" .. MINE:gsub("%-", "%%-") .. "[^/]+)/wt)$")
+    if path and leaf ~= W.leaf then
+        proc.run{ argv = { "git", "-C", ROOT, "worktree", "remove", "--force", path }, env = E, env_unset = UNSET }
+    end
+end
+-- scratch.list, not fs.list: fs honours .gitignore, and target/ is ignored.
+local _, leaves = scratch.list(".")
+for _, leaf in ipairs(leaves or {}) do
+    if leaf:sub(1, #MINE) == MINE and leaf ~= W.leaf then scratch.rm(leaf) end
+end
+
 -- The worktree is registered in the checkout's .git, so every exit (pass, fail
 -- or refusal) must unregister it, not only delete its directory.
 local base_cleanup = T.cleanup
