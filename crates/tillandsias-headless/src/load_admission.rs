@@ -70,7 +70,7 @@ pub struct Slot {
 }
 
 /// Per-device memory of evicting loads, and per-lane back-off.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Admission {
     policy: Policy,
     evicting_loads: VecDeque<Instant>,

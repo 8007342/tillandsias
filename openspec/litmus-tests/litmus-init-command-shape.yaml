@@ -26,9 +26,13 @@ critical_path:
   # order — is what is pinned, not a literal's position. 1625-un54 appended
   # web-wrangler (eleventh, after web). Comment lines are dropped before the
   # whitespace strip so an explanatory comment inside the array cannot break
-  # the pin.
+  # the pin. 2589-tp7a: since #1853 run_init walks the constant through
+  # init_images(INIT_IMAGES, local_inference_disabled()), which drops only
+  # inference when local inference is disabled (unit test
+  # init_images_drop_inference_only_when_disabled_2580); the pin follows the
+  # call, so "run_init builds from INIT_IMAGES" is still what is asserted.
   - step: "verify the eleven images are defined in the canonical order (vault: order 253; forge-base: order 76; web-wrangler last: order 1625-un54)"
-    command: "grep -v '^[[:space:]]*//' crates/tillandsias-headless/src/main.rs | tr -d '[:space:]' | grep -qF 'constINIT_IMAGES:[&str;11]=[\"proxy\",\"git\",\"vault\",\"inference\",\"router\",\"chromium-core\",\"chromium-framework\",\"forge-base\",\"forge\",\"web\",\"web-wrangler\",]' && tr -d '[:space:]' < crates/tillandsias-headless/src/main.rs | grep -qF 'letimages=INIT_IMAGES;' && echo 'ok: images array shape preserved'"
+    command: "grep -v '^[[:space:]]*//' crates/tillandsias-headless/src/main.rs | tr -d '[:space:]' | grep -qF 'constINIT_IMAGES:[&str;11]=[\"proxy\",\"git\",\"vault\",\"inference\",\"router\",\"chromium-core\",\"chromium-framework\",\"forge-base\",\"forge\",\"web\",\"web-wrangler\",]' && tr -d '[:space:]' < crates/tillandsias-headless/src/main.rs | grep -qF 'letimages=init_images(INIT_IMAGES,' && echo 'ok: images array shape preserved'"
     timeout_ms: 5000
 
   # NEGATIVE CONTROL for the source-shape assertions above (634-39ik): prove the

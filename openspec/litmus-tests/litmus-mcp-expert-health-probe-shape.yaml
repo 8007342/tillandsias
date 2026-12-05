@@ -206,8 +206,13 @@ critical_path:
     success_pattern: "ok: unexposed-is-its-own-state|skip:1204-3s2s:"
     expected_behavior: "ok: unexposed-is-its-own-state"
 
+  # 2589-tp7a: the timing log is NAMED here. Defaulted, cycle-metrics.sh's split
+  # guard (1096-p3tn) refuses whenever /tmp/tillandsias-timing.jsonl also exists,
+  # e.g. the one-record file a killed test-metrics-log-path-agreement.lua run
+  # leaves; since bb6692b8f that refusal stops the reporter, no mcp: line prints,
+  # and this step reads red on any host carrying that leftover.
   - step: "a STALE surface attestation cannot label this cycle (an earlier cycle's marker is not evidence)"
-    command: "d=$(mktemp -d); printf '{\"ts\":\"t\",\"server\":\"forge-plan\",\"state\":\"up\",\"host\":\"h\"}\\n' > $d/h.jsonl; printf 'ts=x epoch=1 claim=unexposed tools=none agent=fx\\n' > $d/s; out=$(TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE=1 TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=$d/h.jsonl TILLANDSIAS_MCP_SURFACE_STAMP=$d/s scripts/cycle-metrics.sh --experts-only 2>/dev/null | grep '^mcp:'); rm -rf $d; case \"$out\" in *health=ok\\ *) echo 'ok: stale-claim-does-not-label' ;; *) echo \"observed=$out\"; echo 'fail: a stale surface claim must not label this cycle' ;; esac"
+    command: "d=$(mktemp -d); printf '{\"ts\":\"t\",\"server\":\"forge-plan\",\"state\":\"up\",\"host\":\"h\"}\\n' > $d/h.jsonl; printf 'ts=x epoch=1 claim=unexposed tools=none agent=fx\\n' > $d/s; out=$(TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE=1 TILLANDSIAS_TIMING_LOG=$d/t.jsonl TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=$d/h.jsonl TILLANDSIAS_MCP_SURFACE_STAMP=$d/s scripts/cycle-metrics.sh --experts-only 2>/dev/null | grep '^mcp:'); rm -rf $d; case \"$out\" in *health=ok\\ *) echo 'ok: stale-claim-does-not-label' ;; *) echo \"observed=$out\"; echo 'fail: a stale surface claim must not label this cycle' ;; esac"
     timeout_ms: 20000
     expected_behavior: "ok: stale-claim-does-not-label"
 
