@@ -428,7 +428,7 @@ w_rc=0
 "$PLAN" grade --root "$ROOT" "$wrong/w.yaml" \
     "$ROOT/openspec/litmus-tests/groundtruth/spec-rung1.yaml" >"$wrong/out" 2>/dev/null || w_rc=$?
 w_line="$(grep '^groundtruth-result:' "$wrong/out" | tail -1)"
-if [ "$w_rc" -eq 1 ] && printf '%s' "$w_line" | grep -qv 'fail=0' \
+if [ "$w_rc" -eq 1 ] && [ -n "$w_line" ] && grep -qv 'fail=0' <<<"$w_line" \
    && grep -q '^FAIL  cheatsheet-crdt-primitives' "$wrong/out"; then
     ok "a WRONG answer is still RED even alongside skipped cases (rc=1, $w_line)"
 else

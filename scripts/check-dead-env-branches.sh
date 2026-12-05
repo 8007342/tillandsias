@@ -304,9 +304,9 @@ dead_list=""
 while IFS= read -r var; do
     [ -n "$var" ] || continue
     total=$((total + 1))
-    printf '%s\n' "$assigns" | grep -qxF "$var" && continue
+    grep -qxF "$var" <<<"$assigns" && continue
     unassigned=$((unassigned + 1))
-    printf '%s\n' "$docs" | grep -qxF "$var" && continue
+    grep -qxF "$var" <<<"$docs" && continue
     if ! grep -qxF "$var" <<<"$gating"; then
         tunable=$((tunable + 1))     # every read carries a nonempty default
         continue
