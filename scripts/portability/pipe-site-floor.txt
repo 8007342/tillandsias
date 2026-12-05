@@ -466,7 +466,7 @@ scripts scripts/release-preflight.sh 9
 scripts scripts/report-held-claims.sh 2
 scripts scripts/resolve-smoke-release.sh 4
 scripts scripts/run-forge-project.sh 4
-scripts scripts/run-litmus-test.sh 57
+scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-audit.sh 1
@@ -518,7 +518,6 @@ scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-reopen-is-history-not-loss.sh 4
 scripts scripts/test-running-image-freshness.sh 6
 scripts scripts/test-salvage-net.sh 13
-scripts scripts/test-scorable-closure-quoting.sh 5
 scripts scripts/test-script-exec-bits.sh 3
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-set-field-refuses-unknown-flags.sh 8
