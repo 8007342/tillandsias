@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim acked by lenovinha).
+packets:
+  - packet_id: port-test-fragment-status-loss-row-boundary-sh-to-lua
+    order: 2602-xnf7
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, plan]
+    size: S
+    related: [1331-884p, 1570-mxcg]
+    title: |
+      Port scripts/test-fragment-status-loss-row-boundary.sh to scripts/lua/test-fragment-status-loss-row-boundary.lua
+    exit_criteria:
+      - 'scripts/test-fragment-status-loss-row-boundary.sh is deleted and off the floors; litmus:unreferenced-guard-fixtures-run runs the Lua fixture.'
+      - 'The Lua fixture keeps the arms (the pinned PRE/LAST awk passes from git history, nested/flat/prose shapes, the live-corpus comparison naming the five rows, and the end-to-end refusal/pass); mutants on check-fragment-status-loss.lua (terminal not refused, indent-0 rows skipped, status read at any depth) are each killed.'
+    verifiable_closure: 'litmus:unreferenced-guard-fixtures-run step running scripts/lua/test-fragment-status-loss-row-boundary.lua prints ok:fragment-status-loss-row-boundary:7 arms on the landed sha.'
+    next_action: Land the PR from work/2602-xnf7.
