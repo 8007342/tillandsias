@@ -352,41 +352,220 @@ impl Arbiter {
         let mut holders: Vec<serde_json::Value> = residents
             .iter()
             .flatten()
-            .map(|r| serde_json::json!({ "name": r.name, "kind": "llm", "vram_gb": gb(r.vram_bytes) }))
+            .map(|r| serde_json::json!({ "name": r.name, "kind": "llm", "engine": "ollama", "vram_gb": gb(r.vram_bytes) }))
             .collect();
+        // 2568-w65c: Lemonade's residents sit on the same device.
+        let lemonade = lemonade()
+            .health()
+            .as_deref()
+            .and_then(parse_lemonade_health);
+        holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
         holders.extend(crate::imagegen_warm::holder());
         serde_json::json!({
             "released_image_engine": released,
             "holders": holders,
             "inference_engine_answered": residents.is_some(),
+            "lemonade_answered": lemonade.is_some(),
             "free_vram_gb": self.meter.free_bytes().map(gb),
         })
     }
 
     /// gpu.unload_model: unload one resident model, through the queue so it
-    /// never lands in the middle of another engine's job.
+    /// never lands in the middle of another engine's job. Ollama's residents
+    /// first, then Lemonade's (2568-w65c).
     pub fn unload_model(&self, model: &str) -> Result<serde_json::Value, String> {
-        let residents = self
-            .llm
-            .ps()
-            .as_deref()
-            .and_then(parse_ps)
-            .ok_or("inference_unreachable: the inference engine did not answer /api/ps")?;
-        let r = residents
-            .iter()
-            .find(|r| r.name == model)
-            .ok_or_else(|| format!("not_resident: {model} holds no GPU memory now"))?;
+        let residents = self.llm.ps().as_deref().and_then(parse_ps);
+        if let Some(r) = residents.iter().flatten().find(|r| r.name == model) {
+            let _turn = wait_for_gpu(&mut |_| {});
+            self.llm.unload(model)?;
+            if !self.gone(model, false) {
+                return Err(format!(
+                    "unload_unconfirmed: {model} is still listed by /api/ps"
+                ));
+            }
+            return Ok(
+                serde_json::json!({ "evicted": Evicted { name: r.name.clone(), vram_gb: gb(r.vram_bytes), how: "evicted" }.to_json() }),
+            );
+        }
+        let lem = lemonade();
+        let lres = lem.health().as_deref().and_then(parse_lemonade_health);
+        if residents.is_none() && lres.is_none() {
+            return Err("inference_unreachable: neither ollama (/api/ps) nor Lemonade (/api/v1/health) answered".into());
+        }
+        let Some(r) = lres.iter().flatten().find(|r| r.name == model) else {
+            return Err(format!("not_resident: {model} holds no GPU memory now"));
+        };
         let _turn = wait_for_gpu(&mut |_| {});
-        self.llm.unload(model)?;
-        if !self.gone(model, false) {
-            return Err(format!(
-                "unload_unconfirmed: {model} is still listed by /api/ps"
-            ));
+        lem.unload(model)?;
+        let deadline = Instant::now() + self.settle;
+        loop {
+            let still = lem
+                .health()
+                .as_deref()
+                .and_then(parse_lemonade_health)
+                .is_none_or(|rs| rs.iter().any(|x| x.name == model));
+            if !still {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "unload_unconfirmed: {model} is still listed by Lemonade /api/v1/health"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
         Ok(
-            serde_json::json!({ "evicted": Evicted { name: r.name.clone(), vram_gb: gb(r.vram_bytes), how: "evicted" }.to_json() }),
+            serde_json::json!({ "evicted": { "name": r.name, "engine": "lemonade", "type": r.kind, "how": "evicted" } }),
         )
     }
+}
+
+// ---------------------------------------------------------------------------
+// 2568-w65c: Lemonade beside ollama in the inference container (2555-xx2m).
+// Its /api/v1/health lists every loaded model with its type and slot pool;
+// it reports no per-model VRAM, so a Lemonade holder's vram_gb is null.
+// Lemonade itself never refuses a load (it evicts silently, measured
+// 2026-12-05), so the tray has to see its residents to arbitrate them.
+// ---------------------------------------------------------------------------
+
+/// Lemonade's API, as the arbiter needs it.
+pub trait LemonadeEngine: Send + Sync {
+    /// The `/api/v1/health` body, or `None` when Lemonade could not be asked.
+    fn health(&self) -> Option<String>;
+    /// Unload one model: `POST /api/v1/unload {"model_name"}`.
+    fn unload(&self, model: &str) -> Result<(), String>;
+}
+
+/// A model Lemonade holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LemonadeResident {
+    pub name: String,
+    /// llm, embedding, reranking, image, ...
+    pub kind: String,
+    /// e.g. `standard/embedding`: the pool its slot limit counts in.
+    pub slot_pool: String,
+    pub device: String,
+    pub busy: bool,
+}
+
+impl LemonadeResident {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name, "kind": "llm", "engine": "lemonade", "type": self.kind,
+            "slot_pool": self.slot_pool, "device": self.device, "busy": self.busy, "vram_gb": null,
+        })
+    }
+}
+
+/// The loaded models in a Lemonade `/api/v1/health` body. `None` when the body
+/// is not a health answer (could not ask is not "nothing resident").
+pub fn parse_lemonade_health(body: &str) -> Option<Vec<LemonadeResident>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let s = |m: &serde_json::Value, k: &str| {
+        m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
+    Some(
+        v.get("all_models_loaded")?
+            .as_array()?
+            .iter()
+            .filter(|m| m.get("loaded").and_then(|l| l.as_bool()).unwrap_or(true))
+            .filter_map(|m| {
+                let name = m.get("model_name")?.as_str()?.to_string();
+                Some(LemonadeResident {
+                    name,
+                    kind: s(m, "type"),
+                    slot_pool: s(m, "slot_pool"),
+                    device: s(m, "device"),
+                    busy: m.get("is_busy").and_then(|b| b.as_bool()).unwrap_or(false)
+                        || m.get("is_streaming")
+                            .and_then(|b| b.as_bool())
+                            .unwrap_or(false),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Production: the inference container's Lemonade, asked from inside it over
+/// `podman exec` (a socket channel; the container publishes no port).
+pub struct ContainerLemonade;
+
+impl LemonadeEngine for ContainerLemonade {
+    fn health(&self) -> Option<String> {
+        let c = crate::accel_probe::resolve_inference_container()?;
+        crate::accel_probe::inference_container_exec(
+            &c,
+            &[
+                "curl",
+                "-fsS",
+                "--max-time",
+                "2",
+                "http://localhost:13305/api/v1/health",
+            ],
+        )
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        let c = crate::accel_probe::resolve_inference_container()
+            .ok_or("inference_unreachable: no inference container")?;
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        crate::accel_probe::inference_container_exec(
+            &c,
+            &[
+                "curl",
+                "-fsS",
+                "--max-time",
+                "30",
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                &body,
+                "http://localhost:13305/api/v1/unload",
+            ],
+        )
+        .map(|_| ())
+        .ok_or_else(|| format!("unload_failed: Lemonade refused to unload {model}"))
+    }
+}
+
+fn lemonade_seam() -> &'static Mutex<Option<Arc<dyn LemonadeEngine>>> {
+    static SEAM: OnceLock<Mutex<Option<Arc<dyn LemonadeEngine>>>> = OnceLock::new();
+    SEAM.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+pub fn install_lemonade(e: Option<Arc<dyn LemonadeEngine>>) {
+    *lemonade_seam().lock().unwrap_or_else(|e| e.into_inner()) = e;
+}
+
+/// The host's Lemonade (a fixture's when one is installed).
+pub fn lemonade() -> Arc<dyn LemonadeEngine> {
+    lemonade_seam()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(default_lemonade)
+}
+
+#[cfg(not(test))]
+fn default_lemonade() -> Arc<dyn LemonadeEngine> {
+    Arc::new(ContainerLemonade)
+}
+
+/// Tests never reach a real container: an un-stubbed Lemonade cannot be asked.
+#[cfg(test)]
+fn default_lemonade() -> Arc<dyn LemonadeEngine> {
+    struct Absent;
+    impl LemonadeEngine for Absent {
+        fn health(&self) -> Option<String> {
+            None
+        }
+        fn unload(&self, _: &str) -> Result<(), String> {
+            Err("inference_unreachable".into())
+        }
+    }
+    Arc::new(Absent)
 }
 
 /// Production: the inference container's ollama, asked from inside it (the
@@ -496,12 +675,12 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, vram_gb}] and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
             "name": "gpu.unload_model",
-            "description": "Unload one resident LLM from the GPU now (ollama keep_alive 0), waiting its turn behind any running image job. The inference engine loads it back on its next request.",
+            "description": "Unload one resident model from the GPU now (ollama keep_alive 0, or Lemonade /unload), waiting its turn behind any running image job. The inference engine loads it back on its next request.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "model": { "type": "string", "description": "A holder name from gpu.status, e.g. qwen2.5:14b" } },
@@ -1002,6 +1181,92 @@ mod tests {
     }
 
     /// gpu.status names the holder; gpu.unload_model goes through the arbiter.
+    /// 2568-w65c: a real lemond 2026.48.3 health entry (memo, 2026-12-05), trimmed.
+    const LEMONADE_HEALTH: &str = r#"{"all_models_loaded":[{"model_name":"Qwen3-Embedding-0.6B-GGUF","type":"embedding","slot_pool":"standard/embedding","device":"gpu","loaded":true,"is_busy":false,"is_streaming":false,"backend_url":"http://127.0.0.1:8001/v1"}],"max_models":{"embedding":1,"llm":1},"model_loaded":"Qwen3-Embedding-0.6B-GGUF","status":"ok"}"#;
+
+    struct StubLemonade(Mutex<Vec<String>>);
+    impl LemonadeEngine for StubLemonade {
+        fn health(&self) -> Option<String> {
+            let names = self.0.lock().unwrap();
+            let items: Vec<String> = names
+                .iter()
+                .map(|n| format!(r#"{{"model_name":"{n}","type":"embedding","slot_pool":"standard/embedding","device":"gpu","loaded":true,"is_busy":false}}"#))
+                .collect();
+            Some(format!(
+                r#"{{"all_models_loaded":[{}],"status":"ok"}}"#,
+                items.join(",")
+            ))
+        }
+        fn unload(&self, model: &str) -> Result<(), String> {
+            self.0.lock().unwrap().retain(|n| n != model);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn lemonade_health_parses_type_pool_and_busy_and_hides_its_internal_address() {
+        let r = parse_lemonade_health(LEMONADE_HEALTH).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].name, "Qwen3-Embedding-0.6B-GGUF");
+        assert_eq!(r[0].kind, "embedding");
+        assert_eq!(r[0].slot_pool, "standard/embedding");
+        assert!(!r[0].busy);
+        assert!(!r[0].to_json().to_string().contains("127.0.0.1"));
+        assert_eq!(
+            parse_lemonade_health(r#"{"all_models_loaded":[]}"#),
+            Some(vec![])
+        );
+        assert_eq!(
+            parse_lemonade_health("not json"),
+            None,
+            "could not ask is not 'nothing resident'"
+        );
+    }
+
+    #[test]
+    fn gpu_status_lists_lemonade_beside_ollama_and_unloads_either() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        let lem = Arc::new(StubLemonade(Mutex::new(vec![
+            "Qwen3-Embedding-0.6B-GGUF".into(),
+        ])));
+        install_lemonade(Some(lem.clone()));
+        let a = Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        };
+        let s = a.status();
+        let engines: Vec<&str> = s["holders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["engine"].as_str())
+            .collect();
+        assert_eq!(engines, ["ollama", "lemonade"], "{s}");
+        assert_eq!(s["lemonade_answered"], true);
+        assert_eq!(s["holders"][1]["type"], "embedding");
+        let u = a.unload_model("Qwen3-Embedding-0.6B-GGUF").unwrap();
+        assert_eq!(u["evicted"]["engine"], "lemonade");
+        assert!(lem.0.lock().unwrap().is_empty());
+        assert_eq!(
+            ollama.held(),
+            22 * GIB,
+            "unloading a Lemonade model leaves ollama alone"
+        );
+        assert!(
+            a.unload_model("nope")
+                .unwrap_err()
+                .starts_with("not_resident:")
+        );
+        let u = a.unload_model("qwen2.5:14b").unwrap();
+        assert_eq!(u["evicted"]["name"], "qwen2.5:14b");
+        install_lemonade(None);
+    }
+
     #[test]
     fn gpu_status_names_holders_and_unload_goes_through_the_arbiter() {
         let _l = crate::imagegen_warm::test_seam::LOCK
