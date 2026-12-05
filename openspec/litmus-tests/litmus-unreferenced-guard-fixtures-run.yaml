@@ -64,7 +64,7 @@ critical_path:
     assert_output_contains: "ok:exec-bits-guard-end-to-end:"
     timeout_ms: 120000
   - step: "fragment batch never collapses verdicts"
-    command: "bash scripts/test-fragment-batch-never-collapses-verdicts.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-batch-never-collapses-verdicts.lua 2>&1"
     expected_behavior: "ok:fragment-batch-never-collapses-verdicts:all"
     assert_exit: 0
     assert_output_contains: "ok:fragment-batch-never-collapses-verdicts:all"
@@ -82,7 +82,7 @@ critical_path:
     assert_output_contains: "ok:github-token-rotation-entry-points:9 arms"
     timeout_ms: 120000
   - step: "guest staging refuses a binary without the control wire"
-    command: "bash scripts/test-guest-staging-refuses-a-wireless-binary.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-guest-staging-refuses-a-wireless-binary.lua 2>&1"
     expected_behavior: "ok:guest-staging-refuses-a-wireless-binary:all"
     assert_exit: 0
     assert_output_contains: "ok:guest-staging-refuses-a-wireless-binary:all"

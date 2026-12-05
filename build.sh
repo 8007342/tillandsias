@@ -5338,7 +5338,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # idioms, so if `tee|head` ever stops truncating — or the pipe-status rule
     # changes — this fails and tells us the helper's premise moved.
     _step "Checking the evidence capture helper (899-6pwv)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-capture-helper.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-capture-helper.lua" 2>&1; then
         _error "capture.sh regressed — evidence files can be silently truncated by the excerpt that displays them"
         exit 1
     fi
