@@ -49,13 +49,11 @@ scripts/test-change-class.sh
 scripts/test-check-carry-forward.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
-scripts/test-codex-oauth-restore.sh
 scripts/test-concurrent-forge-shared-stack.sh
 scripts/test-e2e-preflight-live-runtime.sh
 scripts/test-enclave-network-internal-discovery.sh
 scripts/test-exec-bits-guard-end-to-end.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
-scripts/test-forge-findings-persisted.sh
 scripts/test-forge-src-budget-report.sh
 scripts/test-forge-swap-service.sh
 scripts/test-fragment-batch-never-collapses-verdicts.sh
@@ -73,7 +71,6 @@ scripts/test-host-tools.sh
 scripts/test-if-not-pipeline-guard.sh
 scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
-scripts/test-mo-full-attest.sh
 scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
 scripts/test-no-competing-gate.sh
