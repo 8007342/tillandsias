@@ -23,9 +23,9 @@ critical_path:
     timeout_ms: 180000
   - step: "litmus diff-scoped selection runs the full suite on every uncertainty"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-diff-scope.lua 2>&1"
-    expected_behavior: "ok:litmus-diff-scope:20 arms"
+    expected_behavior: "ok:litmus-diff-scope:22 arms"
     assert_exit: 0
-    assert_output_contains: "ok:litmus-diff-scope:20 arms"
+    assert_output_contains: "ok:litmus-diff-scope:22 arms"
     timeout_ms: 120000
   - step: "a fabricated skip after a failure stays red"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-terminal-verdict.lua 2>&1"

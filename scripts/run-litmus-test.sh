@@ -1139,6 +1139,20 @@ litmus_inputs_intersect_diff() {
     return 1
 }
 
+# Order 765-mza8 / 2606-cizd: the diff-scoped SKIP decision, named so a fixture
+# can drive it (test-litmus-diff-scope.lua arms G1/G2). Returns 0 = may skip.
+# All three must hold, each failing closed: the test declares inputs; its OWN
+# file is unchanged (editing a test is the one edit that must always re-run it,
+# its verdict lives in that file); none of its inputs intersect the diff.
+# $1 = the test's inputs, $2 = its path relative to PROJECT_ROOT, $3 = changed paths.
+litmus_diff_scope_skips() {
+    local inputs="$1" rel="$2" changed="$3"
+    [[ -n "$inputs" ]] || return 1
+    grep -qxF "$rel" <<<"$changed" && return 1
+    litmus_inputs_intersect_diff "$inputs" "$changed" && return 1
+    return 0
+}
+
 # Order 765-mza8: resolve --diff-scope into an ACTIVE scope or a loud refusal.
 #
 # POLARITY, and it is the opposite of 634-39ik's: that guard only ADDS
@@ -2595,9 +2609,7 @@ run_tests_for_spec() {
             local test_inputs test_file_rel
             test_inputs="$(get_test_inputs "$test_file")"
             test_file_rel="${test_file#"$PROJECT_ROOT"/}"
-            if [[ -n "$test_inputs" ]] \
-                && ! grep -qxF "$test_file_rel" <<<"$DIFF_SCOPE_CHANGED" \
-                && ! litmus_inputs_intersect_diff "$test_inputs" "$DIFF_SCOPE_CHANGED"; then
+            if litmus_diff_scope_skips "$test_inputs" "$test_file_rel" "$DIFF_SCOPE_CHANGED"; then
                 log_test_result "$spec_id" "$test_name" "SKIP" \
                     "Diff-scoped: declared inputs untouched since ${DIFF_SCOPE_BASE_SHA:0:12}"
                 DIFF_SCOPE_SKIPS=$((DIFF_SCOPE_SKIPS+1))
