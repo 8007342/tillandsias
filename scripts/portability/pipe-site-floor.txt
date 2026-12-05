@@ -374,7 +374,6 @@ scripts scripts/check-test-baseline.sh 8
 scripts scripts/claim-ledger-node.sh 6
 scripts scripts/clamp-ca-material.sh 1
 scripts scripts/claude-delegate.sh 1
-scripts scripts/cleanup-secrets.sh 1
 scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3
 scripts scripts/configure-codex.sh 4
