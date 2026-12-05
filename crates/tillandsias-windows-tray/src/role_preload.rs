@@ -314,15 +314,29 @@ pub async fn preload_roles(
         loop {
             match admin.load(load_body(id)).await {
                 Ok(()) => break,
-                Err(e) => match tries.next() {
-                    Some(d) => sleep(*d).await,
-                    None => {
-                        return RolePreload::LoadFailed {
-                            model: id.clone(),
-                            error: e.to_string(),
-                        };
+                Err(e) => {
+                    // After a failed load lemond can report an EMPTY
+                    // all_models_loaded while models stay resident. Retry
+                    // only while the resident list is still intact; a
+                    // blank or shrunken list is never read as free slots.
+                    let intact = match admin.loaded_models().await {
+                        Ok(now) => resident.iter().all(|m| now.contains(m)),
+                        Err(_) => false,
+                    };
+                    match tries.next() {
+                        Some(d) if intact => sleep(*d).await,
+                        _ => {
+                            tracing::warn!(
+                                model = %id, error = %e, intact,
+                                "lemonade role preload: load failed; run stopped"
+                            );
+                            return RolePreload::LoadFailed {
+                                model: id.clone(),
+                                error: e.to_string(),
+                            };
+                        }
                     }
-                },
+                }
             }
         }
         let now = match admin.loaded_models().await {
