@@ -3575,7 +3575,7 @@ harness_missing_fatal() {
     else
         echo "  (no 'harness' lifecycle line was recorded in $lc)" >&2
     fi
-    echo "Commonly enclave egress/proxy after 'podman system reset' emptied the" >&2
+    echo "Commonly enclave egress/proxy after a substrate reset emptied the" >&2
     echo "persistent harness cache volume." >&2
     echo "Recovery: check network/proxy, then relaunch — the install retries" >&2
     echo "at every launch. A maintenance terminal still works for diagnosis." >&2
