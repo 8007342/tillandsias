@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: stopped-proxy-cannot-restart-after-runtime-secret-loss
+    field: next_action
+    value: |-
+      First measure whether `tillandsias` forge launch recovers the stale proxy on its own; if it does, narrow this row to the --init/next_action premise in 594-b4qq and say so.
+
+      [2026-12-05T18:40:11Z yoga] Premise false for every product path (yoga 2026-12-05, source at linux-next 8677308d5). MEASURED at installed v56.12.5.1: the stale v56.11.30.1 proxy container failed only under a MANUAL 'podman start' (getxattr .../tillandsias-ca-key: no such file); 'tillandsias --ensure-enclave --debug' rc=0 replaced it (podman run --replace) and printed ok:enclave-ensured:proxy=running with the secret re-minted. SOURCE: ensure_proxy_running (crates/tillandsias-headless/src/main.rs:6514) runs 'podman rm --ignore tillandsias-proxy' for a non-running proxy, then ensure_ca_bundle, ensure_proxy_ca_key_secret (:6492, re-mints the secret), then a fresh run. Its callers are --ensure-enclave (:14639), run_provider_login (:16244) and the container_deps Proxy node (container_deps.rs:374), which forge/login launches use. git grep finds no bare 'podman start' of the proxy and no --restart policy. --help describes --init as 'Pre-build container images' and --ensure-enclave as bringing the network, Vault and egress proxy up idempotently ('the restore path'). So the only reachable failure is a hand-typed 'podman start', which is not a product path. Closing obsoleted rather than writing a fixture for a path no code takes.
+    ts: "2026-12-05T18:40:11Z"
+    host: yoga
+
+events:
+  - packet_id: stopped-proxy-cannot-restart-after-runtime-secret-loss
+    event:
+      type: note
+      ts: "2026-12-05T18:40:11Z"
+      host: yoga
+      summary: |-
+        2586-kty9 measured and closed
