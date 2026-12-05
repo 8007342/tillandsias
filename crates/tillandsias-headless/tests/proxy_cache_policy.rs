@@ -1,10 +1,18 @@
-//! Static semantic checks for the Squid 6 selective HTTPS-cache policy.
+//! Static semantic checks for the Squid 6 egress policy: NO cache and NO TLS
+//! interception (order 2609-gt7x, operator ruling 2026-12-05).
+//!
+//! The proxy is the enclave's egress allowlist / tier gate and the
+//! `*.localhost` forwarder. It peeks at the ClientHello, then splices or
+//! terminates; it never bumps, mints no certificates, stores nothing, and
+//! holds no enclave CA material. These tests are the inverse of the selective
+//! HTTPS-cache policy they replace: each one fails if caching or interception
+//! comes back. The file keeps its name because gates and ledgers cite it.
 //!
 //! The forge test host does not carry Squid or Podman, so these tests parse the
-//! shipped configuration directly. Runtime `squid -k parse` and MISS→HIT
-//! evidence remain separate mutable-host gates.
+//! shipped configuration directly. Runtime `squid -k parse` remains a separate
+//! mutable-host gate (`scripts/lua/test-proxy-tier-ports-live.lua`).
 //!
-//! @trace spec:proxy-container, spec:transparent-https-caching, spec:security-privacy-isolation
+//! @trace spec:proxy-container, spec:security-privacy-isolation
 
 use std::fs;
 use std::path::Path;
@@ -28,8 +36,16 @@ fn active_lines(config: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Every config file Squid loads: the main file and the generated include.
+fn all_active_config() -> String {
+    let mut out = active_lines(&repo_file("images/proxy/squid.conf")).join("\n");
+    out.push('\n');
+    out.push_str(&active_lines(&repo_file("images/proxy/tier-ports.conf")).join("\n"));
+    out
+}
+
 #[test]
-fn ssl_bump_is_step_scoped_to_one_exact_release_asset_host() {
+fn nothing_is_bumped_every_connection_is_peeked_then_spliced_or_terminated() {
     let config = repo_file("images/proxy/squid.conf");
     let active = active_lines(&config);
 
@@ -40,74 +56,145 @@ fn ssl_bump_is_step_scoped_to_one_exact_release_asset_host() {
         .collect();
     assert_eq!(
         bump_rules,
-        [
-            "ssl_bump peek ssl_bump_step1",
-            "ssl_bump bump github_release_assets",
-            "ssl_bump splice all",
-        ],
-        "peek must run only at step 1, followed by one narrow bump rule and a splice-all fallback"
+        ["ssl_bump peek ssl_bump_step1", "ssl_bump splice all"],
+        "squid.conf must peek at step 1 and splice everything else: no bump rule"
     );
     assert!(
         active.contains(&"acl ssl_bump_step1 at_step SslBump1"),
         "the peek action must be guarded by Squid's SslBump1 at_step ACL"
     );
 
-    let host_acl = active
-        .iter()
-        .copied()
-        .find(|line| line.starts_with("acl github_release_assets "))
-        .expect("GitHub release-asset ACL");
-    let hosts: Vec<_> = host_acl.split_whitespace().skip(4).collect();
-    assert_eq!(
-        hosts,
-        ["release-assets.githubusercontent.com"],
-        "the bump allowlist must contain exactly GitHub's dedicated release-asset CDN host"
-    );
+    // The tier include sits between the peek and the splice, and may only
+    // terminate.
+    let peek = config
+        .find("\nssl_bump peek ssl_bump_step1")
+        .expect("the step-1 peek");
+    let include = config
+        .find("\ninclude /etc/squid/tier-ports.conf")
+        .expect("the tier-ports include");
+    let splice = config
+        .find("\nssl_bump splice all")
+        .expect("the splice-all rule");
     assert!(
-        host_acl.contains("ssl::server_name --client-requested"),
-        "the step-2 decision must use client SNI without reverse DNS"
+        peek < include && include < splice,
+        "order must be peek, tier include, splice all"
     );
+    let tiers = repo_file("images/proxy/tier-ports.conf");
+    let tier_rules: Vec<_> = active_lines(&tiers)
+        .into_iter()
+        .filter(|line| line.starts_with("ssl_bump "))
+        .collect();
+    assert!(!tier_rules.is_empty(), "the tier ports terminate on SNI");
+    for rule in tier_rules {
+        assert!(
+            rule.starts_with("ssl_bump terminate on_tier_"),
+            "a tier port may only terminate, never bump or stare: {rule}"
+        );
+    }
 
-    for tls_sensitive_host in [
-        "github.com",
-        "api.github.com",
-        "objects.githubusercontent.com",
-        "registry.ollama.ai",
-        "api.openai.com",
-        "api.anthropic.com",
+    // No ACL, in either file, names an intercepted host.
+    let all = all_active_config();
+    for forbidden in [
+        "ssl_bump bump",
+        "ssl_bump stare",
+        "ssl_bump peek all",
+        "ssl_bump server-first",
+        "ssl_bump client-first",
+        "github_release_assets",
+        "release-assets.githubusercontent.com",
     ] {
         assert!(
-            !hosts.contains(&tls_sensitive_host),
-            "{tls_sensitive_host} must fall through to end-to-end splice"
+            !all.contains(forbidden),
+            "TLS interception is retired (2609-gt7x); found active: {forbidden}"
         );
     }
 }
 
 #[test]
-fn bumped_origin_tls_and_signed_url_logs_fail_closed() {
+fn the_proxy_mints_no_certificates_and_holds_no_enclave_ca() {
+    let all = all_active_config();
+
+    for forbidden in [
+        // The certificate generator and its database.
+        "sslcrtd_program",
+        "sslcrtd_children",
+        "security_file_certgen",
+        "ssl_db",
+        "generate-host-certificates=on",
+        "dynamic_cert_mem_cache_size",
+        // The enclave CA, which the proxy used to sign with.
+        "intermediate.crt",
+        "intermediate.key",
+        "/etc/squid/certs",
+        "/run/secrets",
+        // No TLS of its own towards origins, verified or otherwise.
+        "tls_outgoing_options",
+        "DONT_VERIFY_PEER",
+        "DONT_VERIFY_DOMAIN",
+        "sslproxy_cert_error",
+    ] {
+        assert!(
+            !all.contains(forbidden),
+            "the proxy must not mint, verify or hold CA material; found active: {forbidden}"
+        );
+    }
+
+    // Every ssl-bump listener names the throwaway pair and turns minting off.
+    let joined = all.replace("\\\n", " ");
+    let listeners: Vec<_> = joined
+        .lines()
+        .filter(|line| line.starts_with("http_port "))
+        .collect();
+    assert_eq!(listeners.len(), 8, "the two base ports and six tier ports");
+    for listener in listeners {
+        assert!(
+            listener.contains("tls-cert=/var/run/squid/listener.crt")
+                && listener.contains("tls-key=/var/run/squid/listener.key")
+                && listener.contains("generate-host-certificates=off"),
+            "listener must use the throwaway pair with minting off: {listener}"
+        );
+    }
+
+    // The entrypoint makes that pair itself and reads no delivered secret.
+    let entrypoint = repo_file("images/proxy/entrypoint.sh");
+    let entry_active = active_lines(&entrypoint).join("\n");
+    assert!(
+        entry_active.contains("openssl req -x509")
+            && entry_active.contains("umask 077")
+            && entry_active.contains("listener.key"),
+        "the entrypoint must generate the throwaway listener pair, owner-only"
+    );
+    for forbidden in [
+        "/run/secrets",
+        "tillandsias-ca",
+        "intermediate.",
+        "security_file_certgen",
+        "ssl_db",
+        "squid -z",
+    ] {
+        assert!(
+            !entry_active.contains(forbidden),
+            "the entrypoint must not consume CA material or initialise a cache: {forbidden}"
+        );
+    }
+    let generate = entrypoint
+        .find("openssl req -x509")
+        .expect("listener generation");
+    let parse = entrypoint.find("\nsquid -k parse").expect("parser gate");
+    assert!(
+        generate < parse,
+        "the listener pair must exist before squid parses the config that names it"
+    );
+}
+
+#[test]
+fn signed_url_logs_fail_closed_and_squid_is_parsed_before_it_serves() {
     let config = repo_file("images/proxy/squid.conf");
     let active = active_lines(&config).join("\n");
 
     assert!(
-        active.contains("tls_outgoing_options cafile=/etc/ssl/certs/ca-certificates.crt"),
-        "bumped origin TLS must use the Alpine system CA bundle"
-    );
-    for forbidden in [
-        "DONT_VERIFY_PEER",
-        "DONT_VERIFY_DOMAIN",
-        "sslproxy_cert_error allow",
-        "ssl_bump bump all",
-        "ssl_bump peek all",
-        "ssl_bump stare all",
-    ] {
-        assert!(
-            !active.contains(forbidden),
-            "unsafe or overbroad active Squid directive present: {forbidden}"
-        );
-    }
-    assert!(
         active.lines().any(|line| line == "strip_query_terms on"),
-        "signed release-asset query terms must stay out of access logs"
+        "signed query terms must stay out of access logs"
     );
 
     // ORDER 1022-px54. This asserted the literal `exec squid -N` and had been
@@ -154,56 +241,21 @@ fn bumped_origin_tls_and_signed_url_logs_fail_closed() {
 }
 
 #[test]
-fn cache_can_hold_the_observed_asset_without_overriding_origin_policy() {
+fn nothing_is_cached() {
     let config = repo_file("images/proxy/squid.conf");
     let active = active_lines(&config);
 
-    let cache_dir = active
-        .iter()
-        .copied()
-        .find(|line| line.starts_with("cache_dir "))
-        .expect("cache_dir");
-    let cache_tokens: Vec<_> = cache_dir.split_whitespace().collect();
-    let cache_mib: u64 = cache_tokens[3].parse().expect("cache size in MiB");
-
-    let max_object = active
-        .iter()
-        .copied()
-        .find(|line| line.starts_with("maximum_object_size "))
-        .expect("maximum_object_size");
-    let max_object_mib: u64 = max_object
-        .split_whitespace()
-        .nth(1)
-        .expect("maximum object size")
-        .parse()
-        .expect("maximum object size in MiB");
-
     assert!(
-        max_object_mib >= 1536,
-        "the ~1.44GiB observed release asset must fit under the per-object ceiling"
+        active.contains(&"cache deny all"),
+        "the proxy must refuse to store any response"
     );
-    assert!(
-        cache_mib >= max_object_mib * 2,
-        "the disk cache must have bounded room for the large object plus normal traffic"
-    );
-
-    let refresh_rules: Vec<_> = active
-        .iter()
-        .copied()
-        .filter(|line| line.starts_with("refresh_pattern "))
-        .collect();
-    assert_eq!(
-        refresh_rules,
-        [
-            r"refresh_pattern -i ^https://release-assets\.githubusercontent\.com/ 0 20% 4320",
-            r"refresh_pattern -i (/cgi-bin/|\?) 0 0% 0",
-            "refresh_pattern . 0 20% 4320",
-        ],
-        "the exact-host rule must precede conservative defaults"
-    );
-
-    let active_config = active.join("\n");
+    let all = all_active_config();
     for forbidden in [
+        "cache_dir",
+        "maximum_object_size",
+        "refresh_pattern",
+        "cache allow",
+        "/var/spool/squid",
         "override-expire",
         "ignore-no-store",
         "ignore-private",
@@ -212,8 +264,18 @@ fn cache_can_hold_the_observed_asset_without_overriding_origin_policy() {
         "url_rewrite_program",
     ] {
         assert!(
-            !active_config.contains(forbidden),
-            "cache policy must not override origin semantics or normalize signed URLs: {forbidden}"
+            !all.contains(forbidden),
+            "caching is retired (2609-gt7x); found active: {forbidden}"
         );
     }
+
+    // `cache_peer` is Squid's name for an upstream proxy, not a cache: the
+    // *.localhost forwarder to the router stays.
+    assert!(
+        active
+            .iter()
+            .any(|line| line.starts_with("cache_peer router parent 8080 ")),
+        "the *.localhost router forwarder must remain"
+    );
+    assert!(active.contains(&"never_direct allow localhost_subdomain"));
 }

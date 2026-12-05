@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: inference-container-runs-lemonade-on-the-enclave
+    event:
+      type: progress
+      ts: "2026-12-05T21:03:12Z"
+      agent_id: linux-memo-claude-20261205t210306z
+      host: memo
+      summary: |
+        CAUSE of the lemond download failure (curl 60) and its fix. The proxy bumped exactly one host, release-assets.githubusercontent.com, and presented a leaf minted from the enclave CA. lemond's downloader in the inference container did not trust that CA, so the GitHub release download failed certificate verification while every spliced host worked. Fix is order 2609-gt7x (operator ruling 2026-12-05): the bump and the squid cache are removed, every TLS connection is spliced after the SNI peek, and the client sees GitHub's own certificate, so no CA has to be taught to the downloader. The inference image's CA injection is kept as it is, for enclave-local HTTPS. Exit criterion on 2609-gt7x: Lemonade in the inference container downloads and loads a model through the proxy on memo. Change: openspec/changes/retire-proxy-cache.

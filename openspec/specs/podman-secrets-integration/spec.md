@@ -42,8 +42,8 @@ and MUST match across all references (creation, mounting, entrypoint reading).
 | Secret Name | Purpose | Created In | Mounted To | Read At |
 |---|---|---|---|---|
 | `tillandsias-ca-root` | Root CA certificate (for cert chain validation) | `main.rs:ensure_ca_bundle()` | None (archive only) | N/A |
-| `tillandsias-ca-cert` | Intermediate CA certificate (for MITM proxy) | `main.rs:ensure_ca_bundle()` | proxy, forge | `/run/secrets/tillandsias-ca-cert` |
-| `tillandsias-ca-key` | Intermediate CA private key (for MITM proxy) | `main.rs:ensure_ca_bundle()` | proxy, forge | `/run/secrets/tillandsias-ca-key` |
+| `tillandsias-ca-cert` | Intermediate (enclave) CA certificate, issuer of the local chain; not delivered to the proxy since order 2609-gt7x | `main.rs:ensure_ca_bundle()` | forge | `/run/secrets/tillandsias-ca-cert` |
+| `tillandsias-ca-key` | Intermediate (enclave) CA private key; not delivered to the proxy since order 2609-gt7x | `main.rs:ensure_ca_bundle()` | forge | `/run/secrets/tillandsias-ca-key` |
 | `tillandsias-vault-unseal` | Vault auto-unseal HKDF key | `vault_bootstrap.rs:ensure_unseal_key()` | vault container | `/run/secrets/tillandsias-vault-unseal` |
 | `tillandsias-vault-tls-cert` | Vault HTTPS leaf certificate | `vault_bootstrap.rs:ensure_vault_tls_leaf()` | vault container | `/run/secrets/tillandsias-vault-tls-cert` |
 | `tillandsias-vault-tls-key` | Vault HTTPS leaf private key | `vault_bootstrap.rs:ensure_vault_tls_leaf()` | vault container | `/run/secrets/tillandsias-vault-tls-key` |
@@ -114,17 +114,16 @@ MUST_NOT be used.
 
 @trace spec:podman-secrets-integration
 
-#### Scenario: Proxy container receives CA secrets
+#### Scenario: Proxy container receives no CA material
 - **WHEN** the proxy container is launched
-- **THEN** the CA private key MUST reach it as the runtime secret file
-  `tillandsias-ca-key` (`$XDG_RUNTIME_DIR/tillandsias/secrets/tillandsias-ca-key`,
-  tmpfs, inside the 0700 secrets directory) bound read-only at
-  `/run/secrets/tillandsias-ca-key`, never as a podman secret
-- **AND** the container's entrypoint MUST read the key from
-  `/run/secrets/tillandsias-ca-key`
-- **AND** the key MUST NOT be bound from a durable path: no `intermediate.key`
-  bind from the CA directory, the state dir or the cache dir; only the PUBLIC
-  certificate MAY be bound from the CA directory
+- **THEN** the launcher MUST NOT bind the runtime secret file
+  `tillandsias-ca-key`, the CA certificate, or any other CA material into it,
+  and MUST NOT pass a CA `--secret` (order 2609-gt7x: Squid bumps nothing and
+  mints no certificates)
+- **AND** the proxy entrypoint MUST start without `/run/secrets/tillandsias-ca-key`
+- **AND** the CA private key MUST NOT be bound into any container from a
+  durable path: no `intermediate.key` bind from the CA directory, the state dir
+  or the cache dir
 
 #### Scenario: Vault container receives unseal key
 - **WHEN** the vault container is launched
