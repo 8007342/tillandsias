@@ -40,18 +40,29 @@
 --               2026-11-08), even when a higher v1 exists; the list is not read
 --  13 V2      a marked release outside the v1 line (a v2, a prerelease, a
 --               draft, process-daemon-v*) is refused BEFORE download and the v1
---               last-good runs, until the v2 migration row 2042-44v9 closes
--- Verdict: ok:forge-opencode-is-pinned:13 arms | violation:forge-opencode-is-pinned:<n>-failed
+--               newest full v1 in the release list runs (2042-44v9 owns v2)
+--  14 FRESHV2 a fresh forge, upstream marking v2 latest, installs the newest v1 (2568-m3ym)
+--  15 NOLIST  the same with the list unreachable offers no binary
+-- Verdict: ok:forge-opencode-is-pinned:15 arms | violation:forge-opencode-is-pinned:<n>-failed
 
 local NAME = "forge-opencode-is-pinned"
+-- Git bash on native Windows (a bare "bash" there is the WSL launcher).
+local fixture = require "common.fixture"
+local SH = fixture.posix_shell()
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
 if proc.run({ argv = { "jq", "--version" } }).code ~= 0 then verdict.could_not_run(NAME, "jq is not on this host (the forge base has it)") end
+-- The stubbed PATH below keeps only /usr/bin:/bin, so add the directory jq
+-- really lives in (a Windows host keeps it under WinGet; 2568-m3ym).
+-- And the driver sets PATH itself: a POSIX PATH handed from a native Windows
+-- runner to Git bash is re-translated, and the real curl answered instead.
+local JQ_DIR = text.trim(proc.run({ argv = { SH, "-s", "--", fixture.which("jq") or "" }, stdin = 'dirname -- "$(cygpath -u -- "$1" 2>/dev/null || printf "%s" "$1")"\n' }).stdout or "")
 local LIB = ROOT .. "/images/default/lib-common.sh"
 
 local REL = "target/plan-scratch/opencode-latest-" .. tostring(time.now_ms())
 local ABS = ROOT .. "/" .. REL
+fs.mkdir(REL .. "/bin")
 local passed, failed = 0, {}
 local function arm(name, cond, got)
     if cond then passed = passed + 1; out.line("ok:   " .. name)
@@ -68,6 +79,7 @@ fs.write(REL .. "/bin/curl", table.concat({
     'while [ $# -gt 0 ]; do case "$1" in (-o) o="$2"; shift 2 ;; (-H) shift 2 ;; (http*) u="$1"; shift ;; (*) shift ;; esac; done',
     'printf "%s\\n" "$u" >> "$CURL_LOG"',
     'case "$u" in',
+    '    (*api.github.com*releases\\?*) [ -n "${FAKE_LIST:-}" ] || exit 22; cat "$FAKE_LIST" ;;',
     '    (*api.github.com*) [ "${FAKE_API_FAIL:-}" = 1 ] && exit 22; cat "$FAKE_JSON" ;;',
     '    (*) cp "$FAKE_TGZ" "$o" ;;',
     'esac',
@@ -87,6 +99,11 @@ fs.write(REL .. "/bin/npm", table.concat({
 fs.write(REL .. "/drive.sh", table.concat({
     "#!/usr/bin/env bash",
     'lib="$1"; mode="$2"; shift 2',
+    'PATH="$(cd "$(dirname "$0")" && pwd)/bin:/usr/bin:/bin:$JQ_DIR"; export PATH',
+    -- GNU tar on Windows reads "C:/..." as host:path, so the library works in
+    -- the POSIX spelling and the answer goes back out in the native one.
+    'R="$TILLANDSIAS_HARNESS_RELEASE_DIR"; [ -d "$R" ] && TILLANDSIAS_HARNESS_RELEASE_DIR="$(cd "$R" && pwd)"',
+    'native() { if command -v cygpath >/dev/null 2>&1; then while IFS= read -r l; do case "$l" in (/*) cygpath -m -- "$l" ;; (*) printf "%s\\n" "$l" ;; esac; done; else cat; fi; }',
     'trace_lifecycle() { printf "trace:%s:%s\\n" "$1" "$2" >&2; }',
     "_clear_stale_npm_staging() { :; }",
     "harness_record_last_good() { :; }",
@@ -100,7 +117,7 @@ fs.write(REL .. "/drive.sh", table.concat({
     '    (npm) _require_harness "$@" ;;',
     '    (lane) ensure_forge_harnesses "$@" ;;',
     '    (*) _require_release_harness "$@" ;;',
-    'esac',
+    'esac | native',
 }, "\n") .. "\n")
 local chm = { "chmod", "+x", ABS .. "/bin/uname", ABS .. "/bin/curl", ABS .. "/bin/npm", ABS .. "/drive.sh" }
 if not HAVE_SHA then chm[#chm + 1] = ABS .. "/bin/sha256sum" end
@@ -110,7 +127,8 @@ proc.run({ argv = chm })
 fs.mkdir(REL .. "/tgz")
 fs.write(REL .. "/tgz/opencode", "#!/usr/bin/env bash\necho opencode v" .. LATEST .. "\n")
 proc.run({ argv = { "chmod", "+x", ABS .. "/tgz/opencode" } })
-proc.run({ argv = { "tar", "-czf", ABS .. "/fake.tgz", "-C", ABS .. "/tgz", "opencode" } })
+-- Through the shell and a pipe: GNU tar on Windows reads "C:/..." as a remote host.
+proc.run({ argv = { SH, "-s", "--", ABS .. "/fake.tgz", ABS .. "/tgz" }, stdin = 'cd -- "$2" && tar -czf - opencode > "$1"\n' })
 local sumr = proc.run({ argv = HAVE_SHA and { "sha256sum", ABS .. "/fake.tgz" } or { "shasum", "-a", "256", ABS .. "/fake.tgz" } })
 local FAKE = (sumr.stdout or ""):match("^(%x+)") or ""
 -- The releases/latest answer: ONE release object (upstream's own marker).
@@ -148,13 +166,13 @@ local function case_dir(lg, fresh_stamp)
     return ROOT .. "/" .. rel
 end
 local function run(dd, mode, args, extra)
-    local env = { PATH = ABS .. "/bin:/usr/bin:/bin", HOME = dd,
+    local env = { JQ_DIR = JQ_DIR, HOME = dd,
                   TILLANDSIAS_HARNESS_RELEASE_DIR = dd .. "/rel", TILLANDSIAS_CPUINFO = ABS .. "/avx2",
                   CURL_LOG = dd .. "/curl.log", FAKE_TGZ = ABS .. "/fake.tgz", FAKE_JSON = ABS .. "/api-good.json",
                   NPM_LOG = dd .. "/npm.log", NPM_CONFIG_PREFIX = dd .. "/prefix", LANE_LOG = dd .. "/lane.log",
                   TILLANDSIAS_HARNESS_FALLBACK_DIR = dd .. "/fallback" }
     for k, v in pairs(extra or {}) do env[k] = v end
-    local argv = { "bash", ABS .. "/drive.sh", LIB, mode }
+    local argv = { SH, ABS .. "/drive.sh", LIB, mode }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run({ argv = argv, env = env, timeout_ms = 60000 })
     local curl = proc.run({ argv = { "cat", dd .. "/curl.log" } }).stdout or ""
@@ -262,13 +280,15 @@ arm("12 MARKER the release upstream marks latest (v1.9.9) installs; the release 
     "picked=" .. picked .. " lg=" .. lg_of(d) .. " " .. curl)
 
 -- 13 V2: a marked release outside the v1 line is refused BEFORE download, and
--- the v1 last-good keeps running. Cases: a marked v2.2.6, a marked v1
--- prerelease, a marked draft, a marked process-daemon-v1.99.0.
+-- the newest v1 in the release list (here 1.0.0, the last-good) keeps running.
+-- Cases: a marked v2.2.6, a marked v1 prerelease, a marked draft, a marked
+-- process-daemon-v1.99.0.
+fs.write(REL .. "/list-v1.json", "[" .. api(FAKE, FAKE, "v1.0.0") .. "]")
 local v2_ok, v2_got = true, {}
 for i, c in ipairs({ { "v2.2.6" }, { "v1.20.0", true }, { "v1.21.0", false, true }, { "process-daemon-v1.99.0" } }) do
     fs.write(REL .. "/api-out" .. i .. ".json", api(FAKE, FAKE, c[1], c[2], c[3]))
     d = case_dir("1.0.0")
-    r, curl = run(d, "release", OC, { FAKE_JSON = ABS .. "/api-out" .. i .. ".json" })
+    r, curl = run(d, "release", OC, { FAKE_JSON = ABS .. "/api-out" .. i .. ".json", FAKE_LIST = ABS .. "/list-v1.json" })
     path = text.trim(r.stdout or "")
     local ok = downloads(curl) == 0 and ver_of(path) == "opencode v1.0.0" and lg_of(d) == "1.0.0"
         and (r.stderr or ""):find("refused:harness-release:opencode:marked-latest-not-v1:" .. c[1], 1, true) ~= nil
@@ -277,6 +297,33 @@ for i, c in ipairs({ { "v2.2.6" }, { "v1.20.0", true }, { "v1.21.0", false, true
 end
 arm("13 V2 a marked v2, prerelease, draft or other tag family is refused before download; the v1 last-good runs",
     v2_ok, table.concat(v2_got, " "))
+
+-- 14 FRESHV2 (2568-m3ym): upstream marks v2.4.5 latest and the forge is fresh
+-- (no last-good). Before the fix the path was not runnable, so the lane died
+-- in harness_missing_fatal. Now the newest full v1 in the list installs
+-- (v1.19.6: not the v2s, not the v1.20.0 prerelease, not the draft, not
+-- process-daemon-v1.99.0, and 1.19.6 sorts above 1.9.10 numerically).
+-- 15 NOLIST: the same, with the list unreachable: no binary, nothing downloaded.
+fs.write(REL .. "/api-v245.json", api(FAKE, FAKE, "v2.4.5"))
+fs.write(REL .. "/list-mixed.json", "[" .. table.concat({
+    api(FAKE, FAKE, "v2.4.5"), api(FAKE, FAKE, "v1.20.0", true), api(FAKE, FAKE, "v1.21.0", false, true),
+    api(FAKE, FAKE, "process-daemon-v1.99.0"), api(FAKE, FAKE, "v1.19.6"), api(FAKE, FAKE, "v1.9.10"),
+    api(FAKE, FAKE, "v1.19.5") }, ",") .. "]")
+d = case_dir(nil)
+r, curl = run(d, "release", OC, { FAKE_JSON = ABS .. "/api-v245.json", FAKE_LIST = ABS .. "/list-mixed.json" })
+path = text.trim(r.stdout or "")
+picked = curl:match("/releases/download/([^/]+)/") or ""
+arm("14 FRESHV2 a fresh forge whose upstream marks v2 latest installs the newest full v1 from the list",
+    picked == "v1.19.6" and lg_of(d) == "1.19.6" and proc.run({ argv = { "test", "-x", path } }).code == 0
+        and curl:find("releases?per_page=100", 1, true) ~= nil,
+    "picked=" .. picked .. " lg=" .. lg_of(d) .. " path=" .. path .. " " .. curl .. (r.stderr or ""))
+d = case_dir(nil)
+r, curl = run(d, "release", OC, { FAKE_JSON = ABS .. "/api-v245.json" })
+path = text.trim(r.stdout or "")
+arm("15 NOLIST the list is unreachable: nothing downloads and no binary is offered",
+    downloads(curl) == 0 and proc.run({ argv = { "test", "-x", path } }).code ~= 0
+        and (r.stderr or ""):find("names no full v1 release", 1, true) ~= nil,
+    curl .. (r.stderr or ""))
 
 -- 10 UNPINNED
 d = case_dir(nil)
