@@ -363,7 +363,7 @@ specs:
   - litmus:npm-harness-install-idempotent-shape
   - litmus:forge-opencode-is-pinned
   - litmus:forge-copilot-harness
-  - litmus:forge-pi-omp-harness
+  - litmus:no-pi-omp-lanes
   - litmus:forge-opencode-local-agents
   - litmus:forge-local-router-failsoft
   - litmus:harness-crash-supervision-shape
