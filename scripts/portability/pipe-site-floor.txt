@@ -379,7 +379,6 @@ scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3
 scripts scripts/configure-codex.sh 4
 scripts scripts/configure-ollama.sh 4
-scripts scripts/container-teardown-straggler-probe.sh 1
 scripts scripts/cycle-checkout-lock.sh 6
 scripts scripts/cycle-metrics.sh 119
 scripts scripts/cycle-preflight.sh 5

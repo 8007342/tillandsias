@@ -310,7 +310,7 @@ printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES
   | tee "$LOG_DIR/02-empty-store.txt"
 test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
 # Order 386: teardown must leave zero straggling host processes.
-scripts/container-teardown-straggler-probe.sh 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/container-teardown-straggler-probe.lua 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
 test "${PIPESTATUS[0]}" -eq 0
 ```
 

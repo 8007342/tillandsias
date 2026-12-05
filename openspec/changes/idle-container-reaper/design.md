@@ -50,7 +50,7 @@ Each line: mechanism — what it guarantees — the gap against the requirement.
   Kept: a relaunch that needs an image goes through `ensure_image_exists`
   and inherits it.
 - `control-wire` `crashloop` (guest VM only), `scripts/forge-liveness-probe.sh`
-  (classifies, kills nothing), `container-teardown-straggler-probe.sh`
+  (classifies, kills nothing), `scripts/lua/container-teardown-straggler-probe.lua`
   (post-teardown check), 1560-73zh (guest powers off when the tray
   heartbeat stops; ready, unimplemented). None is a per-container idle
   reaper.
