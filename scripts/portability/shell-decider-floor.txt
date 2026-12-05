@@ -6,7 +6,6 @@ scripts/check-arrival-routing.sh
 scripts/check-build-cache-sweep.sh
 scripts/check-capability-row.sh
 scripts/check-carry-forward.sh
-scripts/check-containers-conf-proxy-env.sh
 scripts/check-credential-channel.sh
 scripts/check-daily-maintenance.sh
 scripts/check-dead-env-branches.sh
@@ -44,7 +43,6 @@ scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-awk-float-lc-numeric.sh
 scripts/test-build-image-installed-version-alias.sh
-scripts/test-capture-helper.sh
 scripts/test-change-class.sh
 scripts/test-check-carry-forward.sh
 scripts/test-check-credential-channel.sh
@@ -52,10 +50,8 @@ scripts/test-claims-fleet-visible.sh
 scripts/test-concurrent-forge-shared-stack.sh
 scripts/test-e2e-preflight-live-runtime.sh
 scripts/test-enclave-network-internal-discovery.sh
-scripts/test-exec-bits-guard-end-to-end.sh
 scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-swap-service.sh
-scripts/test-fragment-batch-never-collapses-verdicts.sh
 scripts/test-fragment-status-loss-row-boundary.sh
 scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
@@ -63,8 +59,6 @@ scripts/test-gate-step-skip-exit.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
-scripts/test-guest-staging-refuses-a-wireless-binary.sh
-scripts/test-hook-mover-enumeration-is-batched.sh
 scripts/test-host-slug-resolution.sh
 scripts/test-host-tools.sh
 scripts/test-image-build-convergence.sh
@@ -73,7 +67,6 @@ scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
 scripts/test-no-competing-gate.sh
 scripts/test-opencode-vault-auth-content.sh
-scripts/test-order-citations-resolve.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-binary-copy-refresh.sh
 scripts/test-plan-binary-probe.sh
@@ -90,7 +83,6 @@ scripts/test-pre-push-plan-lane-fails-closed-without-binary.sh
 scripts/test-pre-push-work-ref-lane.sh
 scripts/test-preflight-fixtures-default-target.sh
 scripts/test-pretooluse-command-policy.sh
-scripts/test-provider-device-auth.sh
 scripts/test-refusal-affordance-added.sh
 scripts/test-relay-preflight.sh
 scripts/test-release-asset-integrity.sh

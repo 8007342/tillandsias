@@ -58,13 +58,13 @@ critical_path:
     assert_output_contains: "PASS: enclave network discovery"
     timeout_ms: 120000
   - step: "exec-bits guard end to end"
-    command: "bash scripts/test-exec-bits-guard-end-to-end.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-exec-bits-guard-end-to-end.lua 2>&1"
     expected_behavior: "ok:exec-bits-guard-end-to-end:"
     assert_exit: 0
     assert_output_contains: "ok:exec-bits-guard-end-to-end:"
     timeout_ms: 120000
   - step: "fragment batch never collapses verdicts"
-    command: "bash scripts/test-fragment-batch-never-collapses-verdicts.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-batch-never-collapses-verdicts.lua 2>&1"
     expected_behavior: "ok:fragment-batch-never-collapses-verdicts:all"
     assert_exit: 0
     assert_output_contains: "ok:fragment-batch-never-collapses-verdicts:all"
@@ -82,13 +82,13 @@ critical_path:
     assert_output_contains: "ok:github-token-rotation-entry-points:9 arms"
     timeout_ms: 120000
   - step: "guest staging refuses a binary without the control wire"
-    command: "bash scripts/test-guest-staging-refuses-a-wireless-binary.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-guest-staging-refuses-a-wireless-binary.lua 2>&1"
     expected_behavior: "ok:guest-staging-refuses-a-wireless-binary:all"
     assert_exit: 0
     assert_output_contains: "ok:guest-staging-refuses-a-wireless-binary:all"
     timeout_ms: 120000
   - step: "pre-push mover enumeration is batched"
-    command: "bash scripts/test-hook-mover-enumeration-is-batched.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-hook-mover-enumeration-is-batched.lua 2>&1"
     expected_behavior: "ok:hook-mover-enumeration-is-batched:all"
     assert_exit: 0
     assert_output_contains: "ok:hook-mover-enumeration-is-batched:all"
