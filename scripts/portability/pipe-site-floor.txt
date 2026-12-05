@@ -522,7 +522,6 @@ scripts scripts/test-running-image-freshness.sh 6
 scripts scripts/test-salvage-net.sh 13
 scripts scripts/test-scorable-closure-quoting.sh 5
 scripts scripts/test-script-exec-bits.sh 3
-scripts scripts/test-seam-writers-canonical.sh 7
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-set-field-refuses-unknown-flags.sh 8
 scripts scripts/test-sigpipe-verdict-pipelines.sh 3

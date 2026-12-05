@@ -89,7 +89,6 @@ scripts/test-running-image-freshness.sh
 scripts/test-salvage-net.sh
 scripts/test-scorable-closure-quoting.sh
 scripts/test-script-exec-bits.sh
-scripts/test-seam-writers-canonical.sh
 scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-set-field-refuses-unknown-flags.sh
 scripts/test-sigpipe-verdict-pipelines.sh
