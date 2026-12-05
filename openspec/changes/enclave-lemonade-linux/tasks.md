@@ -6,7 +6,7 @@
 - [x] 1.2 `lemonade-lane.sh` starts lemond on the enclave with its state in the model volume; supervise.sh forwards SIGTERM to it
 - [x] 1.3 Launcher sets `TILLANDSIAS_LEMONADE_URL=http://inference:13305/api/v1` unless the host relay is live
 - [x] 1.4 Build the image and smoke-test it: a forge `curl inference:13305/api/v1/models` answers 200; `podman port` is empty
-- [ ] 1.5 litmus: the image's Lemonade pin and the no-publish rule
+- [x] 1.5 litmus: `scripts/lua/test-inference-lemonade-enclave-only.lua` (12 arms: pin, digests, verify-before-unpack, enclave name, no publish, one backend + fetch lock, opt-out, spec control; mutation-checked)
 
 ## 2. Embedding model [2556-3w7t]
 
