@@ -46,7 +46,6 @@ scripts/test-check-credential-channel.sh 1
 scripts/test-concurrent-forge-shared-stack.sh 1
 scripts/test-e2e-preflight-live-runtime.sh 2
 scripts/test-enclave-network-internal-discovery.sh 2
-scripts/test-fragment-batch-never-collapses-verdicts.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
