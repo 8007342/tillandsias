@@ -663,6 +663,7 @@ specs:
   litmus_tests:
   - litmus:credential-isolation
   - litmus:github-credential-health-shape
+  - litmus:forge-lane-logs-credential-guard-verdict
   coverage_ratio: 67
   last_verified: '2026-05-30'
 - spec_id: guest-crashloop-detection
