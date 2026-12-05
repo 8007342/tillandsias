@@ -29,7 +29,7 @@ A mention can still mislead. The **signal** column shows the exact match, so any
 | **listener** | any host; opens a socket, so check port use | 2 | 1 | 0 | 0 | 1 | 0 | **4** | 2 |
 | **all** | | 221 | 70 | 43 | 9 | 108 | 7 | **458** | 87 |
 
-**The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
+**Not portable by design:** `skills/start-a-new-project/scaffold.sh` (see its row). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
 
 ## Every file
 
@@ -320,7 +320,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/validate-spec-cheatsheet-binding.sh` | tool | 137 | - |  |  |  |
 | pure | `scripts/validate-traces.sh` | tool | 332 | - |  |  |  |
 | pure | `scripts/verify-closure.sh` | tool | 242 | - |  |  |  |
-| pure | `skills/start-a-new-project/scaffold.sh` | tool | 221 | - |  |  |  |
+| pure | `skills/start-a-new-project/scaffold.sh` | tool | 221 | - |  |  | **stays shell, do not port**: the skill runs it in USER projects, which have no tillandsias-plan to run Lua (agreed by macbookair and lenovinha) |
 | podman | `build-forge.sh` | tool | 114 | ` podman ` |  |  |  |
 | podman | `images/default/codex-oauth-session.sh` | image | 116 | ``podman ` |  |  |  |
 | podman | `images/default/config-overlay/mcp/forge-plan.sh` | image | 1816 | ` podman ` | #1170 |  |  |
