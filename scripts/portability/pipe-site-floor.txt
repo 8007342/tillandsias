@@ -410,7 +410,7 @@ scripts scripts/host-capability-probe.sh 3
 scripts scripts/inference-tier-probe.sh 4
 scripts scripts/install-chromium.sh 21
 scripts scripts/install-hooks.sh 7
-scripts scripts/land-on-platform-branch.sh 11
+scripts scripts/land-on-platform-branch.sh 10
 scripts scripts/land-queue.sh 1
 scripts scripts/lib-ca-path.sh 3
 scripts scripts/lib-env-forward.sh 1
