@@ -60,7 +60,7 @@
 # is invisible to every name-based scan, including the bound-or-retired guard
 # (1063-nraf). Keep it a plain string.
 STEP_DESC="Checking set-field refuses an unknown flag instead of absorbing it and writing (1285-vz27)"
-STEP_SCRIPT="scripts/test-set-field-refuses-unknown-flags.sh"
+STEP_SCRIPT="scripts/lua/test-set-field-refuses-unknown-flags.lua"
 STEP_ERROR="tillandsias-plan set-field can again absorb an unknown flag, consume the next option's value as the field value, WRITE it to the ledger and print success (1285-vz27) — read which arm failed above; ARM 1 failing means the ledger-corrupting path is open"
 STEP_OK="set-field refuses unknown flags before writing"
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:set-field-unknown-flags:6/6 (1 skipped) at cdd4bf303"
@@ -70,4 +70,4 @@ STEP_LANES="cargo"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="crates/tillandsias-plan/src/main.rs plan/index.d/** plan/index.yaml scripts/plan-binary-probe.sh scripts/test-set-field-refuses-unknown-flags.sh"
+STEP_READS="crates/tillandsias-plan/src/main.rs plan/index.d/** plan/index.yaml scripts/plan-binary-probe.sh scripts/lua/test-set-field-refuses-unknown-flags.lua lib/lua/common/fixture.lua"
