@@ -27,7 +27,13 @@
 
 set -u
 
-GUARD="$(cd "$(dirname "$0")" && pwd)/check-enclave-network-internal.sh"
+# The guard is a Lua door script since 2622-am64. Both it and its runner are
+# resolved BEFORE any cd into a throwaway repo, as absolute paths.
+_HERE="$(cd "$(dirname "$0")" && pwd)"
+GUARD="$_HERE/lua/check-enclave-network-internal.lua"
+PLAN="$(cd "$_HERE/.." && . scripts/plan-binary-probe.sh && resolve_plan_binary)"
+case "$PLAN" in ./*) PLAN="$_HERE/../${PLAN#./}" ;; esac
+[ -x "$PLAN" ] || { echo "FAIL: no plan binary to run the guard ($PLAN)"; exit 1; }
 [ -r "$GUARD" ] || { echo "FAIL: guard not found at $GUARD"; exit 1; }
 
 pass=0; fail=0
@@ -52,10 +58,10 @@ _mkrepo() {
 
 # Run the guard inside a prepared repo and echo its single verdict line.
 _verdict() {
-    ( cd "$1" && bash "$GUARD" source 2>&1 | tail -1 )
+    ( cd "$1" && "$PLAN" script run "$GUARD" -- source 2>&1 | tail -1 )
 }
 _rc() {
-    ( cd "$1" && bash "$GUARD" source >/dev/null 2>&1; echo $? )
+    ( cd "$1" && "$PLAN" script run "$GUARD" -- source >/dev/null 2>&1; echo $? )
 }
 
 # ── 1. MUST CATCH: a shell launcher that creates the enclave net unisolated ──
@@ -218,8 +224,8 @@ rm -rf "$d"
 # of discovery reads as a clean tree.
 d="$(mktemp -d)"
 git -C "$d" init -q 2>/dev/null
-v="$( cd "$d" && bash "$GUARD" source 2>&1 | tail -1 )"
-rc="$( cd "$d" && bash "$GUARD" source >/dev/null 2>&1; echo $? )"
+v="$( cd "$d" && "$PLAN" script run "$GUARD" -- source 2>&1 | tail -1 )"
+rc="$( cd "$d" && "$PLAN" script run "$GUARD" -- source >/dev/null 2>&1; echo $? )"
 case "$v" in
     unavailable:source-discovery-empty-*) _ok "9 an empty sweep refuses rather than passing" ;;
     *) _bad "9 an empty sweep refuses rather than passing" "unavailable:source-discovery-empty-…" "$v" ;;

@@ -35,6 +35,9 @@ pub struct Row {
 pub struct Gpu {
     pub pci_device: String,
     pub name: String,
+    /// The cheatsheet whose measurement the GPU's rows transcribe.
+    #[serde(default)]
+    pub source: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -85,16 +88,14 @@ pub fn forecast(t: &Table, i: &Inputs) -> serde_json::Value {
     let (confidence, expected, basis) = match row {
         None => ("unknown", serde_json::Value::Null, serde_json::Value::Null),
         Some(r) => {
-            let gpu_name = t
-                .gpu
-                .iter()
-                .find(|g| g.pci_device == r.gpu)
-                .map_or(r.gpu.as_str(), |g| g.name.as_str());
+            let gpu = t.gpu.iter().find(|g| g.pci_device == r.gpu);
+            let gpu_name = gpu.map_or(r.gpu.as_str(), |g| g.name.as_str());
+            let source = gpu.map_or("", |g| g.source.as_str());
             match i.backend.and_then(|b| r.by_backend.get(b).map(|m| (b, m))) {
                 Some((b, m)) => (
                     "measured",
                     serde_json::json!({ "load_s": m.load_s, "tok_s": m.tok_s, "docs_s": m.docs_s }),
-                    serde_json::json!({ "gpu": gpu_name, "backend": b, "source": "cheatsheets/runtime/lemonade-linux-igpu-benchmark.md" }),
+                    serde_json::json!({ "gpu": gpu_name, "backend": b, "source": source }),
                 ),
                 None => {
                     // Backend unknown or unmeasured: the range across measured backends.
@@ -104,7 +105,7 @@ pub fn forecast(t: &Table, i: &Inputs) -> serde_json::Value {
                     (
                         "interpolated",
                         serde_json::json!({ "load_s_range": [lo, hi] }),
-                        serde_json::json!({ "gpu": gpu_name, "backends": r.by_backend.keys().collect::<Vec<_>>(), "source": "cheatsheets/runtime/lemonade-linux-igpu-benchmark.md" }),
+                        serde_json::json!({ "gpu": gpu_name, "backends": r.by_backend.keys().collect::<Vec<_>>(), "source": source }),
                     )
                 }
             }
@@ -182,6 +183,52 @@ mod tests {
         assert_eq!(f["basis"]["backend"], "vulkan");
     }
 
+    /// 2612-t3ph: doris's Radeon 890M (0x150e) rows answer from doris's own
+    /// measurement and cite it; the 780M's numbers are never borrowed.
+    #[test]
+    fn an_890m_forecast_uses_doris_rows_and_cites_its_benchmark() {
+        let ids = vec!["0x150e".to_string()];
+        let advice = Advice::Admit { evicts: None };
+        let f = forecast(
+            &table(),
+            &Inputs {
+                model: "Qwen3-4B-Instruct-2507-GGUF",
+                backend: Some("vulkan"),
+                gpu_ids: &ids,
+                free_bytes: Some(25 * GIB),
+                advice: &advice,
+            },
+        );
+        assert_eq!(f["confidence"], "measured", "{f}");
+        assert_eq!(f["expected"]["load_s"], 5.2);
+        assert_eq!(f["expected"]["tok_s"], 24.5);
+        assert_eq!(
+            f["basis"]["source"],
+            "cheatsheets/runtime/lemonade-role-model-benchmark.md"
+        );
+        let memo = forecast(
+            &table(),
+            &Inputs {
+                model: "gpt-oss-20b-mxfp4-GGUF",
+                backend: Some("vulkan"),
+                gpu_ids: &["0x1900".to_string()],
+                free_bytes: None,
+                advice: &advice,
+            },
+        );
+        assert_eq!(
+            memo["basis"]["source"],
+            "cheatsheets/runtime/lemonade-linux-igpu-benchmark.md"
+        );
+    }
+
+    #[test]
+    fn every_gpu_names_the_benchmark_its_rows_came_from() {
+        for g in &table().gpu {
+            assert!(g.source.starts_with("cheatsheets/"), "{}", g.pci_device);
+        }
+    }
+
     #[test]
     fn unknown_backend_is_interpolated_unknown_host_is_unknown_and_busy_waits() {
         let ids = vec!["0x1900".to_string()];
@@ -206,7 +253,7 @@ mod tests {
         );
         assert_eq!(f["fits"], false, "2.3 GiB does not fit in 1 GiB");
         assert_eq!(f["would_wait_seconds"], 17);
-        let other = vec!["0x150e".to_string()];
+        let other = vec!["0xffff".to_string()];
         let f = forecast(
             &table(),
             &Inputs {
