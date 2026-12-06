@@ -455,7 +455,7 @@ in-place section has the same steps and the same evidence file names:
 | 0 | resolve `SmokeTag` with the §0 step 2 block; refuse an empty or malformed tag | — |
 | 1 | install the release's own installer, pinned with `TILLANDSIAS_VERSION=<tag>` | `01-install.log`, `01-install-exit.txt`, `01-installer.sha256`, `01-artifact.sha256` |
 | 2 | `tray --version`; refuse unless it names the tag (bounded match) | `01-version.txt` |
-| 3 | no reset; wait for Ready, then `--diagnose --json` | `03-status-summary.txt`, `03-diagnose.json` |
+| 3 | no reset; wait for Ready (Windows: `--status-once` phase Ready with podman; macOS: `--provision` exit 0 and `--diagnose` `provisioned: true`), then `--diagnose --json` | `03-status-summary.txt`, `03-diagnose.json` |
 | 4 | the forge lane with the SMOKE-AGENT-OK prompt; sign-in lines are never captured | `04-opencode.log` |
 | 5 | `credential-step.txt`: `carried over` unless a sign-in was observed in this run | `credential-step.txt` |
 | 6 | attest per §5a (`TILLANDSIAS_SMOKE_HOST=<host>` when `hostname -s` is not this host's name) | `05-attest.txt` |
@@ -558,6 +558,90 @@ Step 5 writes `credential-step.txt` as `measured: carried over; the --cloud
 clone succeeded; the sign-in flow was not exercised` when §4 passed and no one
 signed in during the run (coordinator ruling, 2026-12-05). Step 6 is §5a
 with `--regime msys-x64` and the asset `tillandsias-tray-<ver>-windows-x64.zip`.
+
+### In-place (non-destructive): macOS
+
+The darwin lane on tlatoanis-macbook-air ran by hand before this section
+existed. Its 2026-12-05T19:44:55Z run of v56.12.5.1 kept no `01-version.txt`
+and no `sha256: ok` line, so its only version evidence was `--diagnose`
+(2629-ckw5). `install-macos.sh` prints its `sha256: ok (<hex>)` line to the
+CONSOLE, so step 1 tees the console into `01-install.log`. The pin goes on
+`bash`, not on `curl` (install-macos.sh line 24). The installer opens the app.
+That relaunch is part of an in-place install, and no login item is registered
+(no `--login-item`). The macOS tray has no `--status-once`, so Ready is
+`--provision` exiting 0 plus `--diagnose --json` reporting `provisioned: true`,
+this tag's `version`, and `guest_binary_staged_matches_bundle: true`. Run the
+§0 step 2 resolve block first, in the same shell, so `SMOKE_TAG` is set.
+
+```bash
+[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash'; exit 2; }
+set -uo pipefail
+E=target/smoke-e2e
+# -1: archive the previous round, then date this one.
+if [ -d "$E" ] && [ -n "$(find "$E" -maxdepth 1 -type f -print -quit)" ]; then
+    A="$E/_archived-$(date -u +%Y%m%dt%H%M%Sz)"; mkdir -p "$A"
+    find "$E" -maxdepth 1 -type f -exec mv {} "$A"/ \;
+fi
+mkdir -p "$E"
+# 0: the tag must already be resolved and well formed.
+printf '%s\n' "${SMOKE_TAG:-}" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+    || { echo "refused:in-place-macos:smoke-tag-empty-or-malformed ('${SMOKE_TAG:-}') — run the §0 step 2 resolve block"; exit 1; }
+V="${SMOKE_TAG#v}"
+printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
+BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
+curl -fsSL "$BASE/SHA256SUMS-macos" -o "$E/.sums" || { echo "refused:in-place-macos:no-sums"; exit 1; }
+sums_line() { awk -v n="$1" '$2 == n || $2 == "*" n' "$E/.sums" | head -1; }
+
+# 1: the installer, pinned; keep the console and both digests.
+curl -fsSL "$BASE/install-macos.sh" -o "$E/.install-macos.sh" || { echo "refused:in-place-macos:no-installer"; exit 1; }
+got="$(shasum -a 256 "$E/.install-macos.sh" | cut -d' ' -f1)"; pub="$(sums_line install-macos.sh)"
+printf 'computed=%s\npublished=%s\n' "$got" "$pub" > "$E/01-installer.sha256"
+[ -n "$pub" ] && [ "${pub%% *}" = "$got" ] || { echo "refused:in-place-macos:installer-sha256-mismatch"; exit 1; }
+TILLANDSIAS_VERSION="$SMOKE_TAG" bash "$E/.install-macos.sh" > "$E/01-install.log" 2>&1
+RC=$?; printf 'install_exit=%s\n' "$RC" > "$E/01-install-exit.txt"
+rm -f "$E/.install-macos.sh"
+test -n "$RC" && test "$RC" -eq 0 || { echo "refused:in-place-macos:install-exit-$RC"; exit 1; }
+ahex="$(grep -oE 'sha256: ok \([0-9a-f]{64}\)' "$E/01-install.log" | tail -1 | grep -oE '[0-9a-f]{64}')"
+apub="$(sums_line "tillandsias-tray-$V-macos-arm64.tar.gz")"
+printf 'installer_line=%s\npublished=%s\n' "${ahex:-absent (no \"sha256: ok\" line in 01-install.log)}" "$apub" > "$E/01-artifact.sha256"
+[ -n "$ahex" ] && [ -n "$apub" ] && [ "${apub%% *}" = "$ahex" ] || { echo "refused:in-place-macos:artifact-sha256-mismatch"; exit 1; }
+rm -f "$E/.sums"
+
+# 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
+TRAY=/Applications/Tillandsias.app/Contents/MacOS/tillandsias-tray
+[ -x "$TRAY" ] || TRAY="$HOME/Applications/Tillandsias.app/Contents/MacOS/tillandsias-tray"
+"$TRAY" --version > "$E/01-version.txt" 2>&1
+grep -qE "(^|[^0-9.])${V//./\\.}([^0-9.]|\$)" "$E/01-version.txt" || { echo "refused:in-place-macos:version-not-$SMOKE_TAG"; exit 1; }
+
+# 3: no reset. Provision in place, then diagnose.
+"$TRAY" --provision > "$E/03-provision.log" 2>&1; PRC=$?
+"$TRAY" --diagnose --json > "$E/03-diagnose.json" 2>"$E/03-diagnose.stderr"
+prov="$(grep -oE '"provisioned": *(true|false)' "$E/03-diagnose.json" | grep -oE 'true|false')"
+dver="$(grep -oE '"version": *"[^"]*"' "$E/03-diagnose.json" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
+staged="$(grep -oE '"guest_binary_staged_matches_bundle": *(true|false|null)' "$E/03-diagnose.json" | grep -oE 'true|false|null')"
+printf 'provision_exit=%s provisioned=%s version=%s guest_binary_staged_matches_bundle=%s\n' "$PRC" "$prov" "$dver" "$staged" > "$E/03-status-summary.txt"
+[ "$PRC" = 0 ] && [ "$prov" = true ] && [ "$dver" = "$V" ] && [ "$staged" = true ] \
+    || { echo "refused:in-place-macos:not-ready ($(cat "$E/03-status-summary.txt"))"; exit 1; }
+```
+
+Step 4 is one forge lane through the installed tray, with the SMOKE-AGENT-OK
+prompt. The log keeps NO sign-in line:
+
+```bash
+P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
+"$TRAY" --cloud 8007342/tillandsias --opencode --prompt "$P" 2>&1 \
+  | grep -viE 'device|login|code|verif|token|auth' > "$E/04-opencode.log"
+LRC="${PIPESTATUS[0]}"; printf 'rc=%s\n' "$LRC" >> "$E/04-opencode.log"
+[ "$LRC" = 0 ] || { echo "refused:in-place-macos:lane-exit-$LRC"; exit 1; }
+```
+
+Then judge `04-opencode.log` with §4's answer check. This skill keeps exactly one
+answer check (pinned by test-smoke-agent-prompt-is-minimal.lua arm 8), so this
+section does not write a second one.
+
+Step 5 writes `credential-step.txt` with the same wording as Windows. Step 6 is
+§5a with `--regime darwin-arm64` and the asset
+`tillandsias-tray-<ver>-macos-arm64.tar.gz`.
 
 ---
 
