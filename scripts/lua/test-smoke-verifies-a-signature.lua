@@ -1,8 +1,8 @@
 -- @env PATH HOME
--- @trace order:1273-4mak, order:2632-48hp, spec:binary-signing
+-- @trace order:1273-4mak, spec:binary-signing
 --
 -- test-smoke-verifies-a-signature.lua — the curl-install smoke verifies AUTHENTICITY, not only
--- integrity. Ported from scripts/test-smoke-verifies-a-signature.sh (2632-48hp); same arms, same
+-- integrity. Ported from scripts/test-smoke-verifies-a-signature.sh; same arms, same
 -- lines, same verdict line.
 --
 -- THE DEFECT (1273-4mak): the smoke checked an asset's SHA256 against a SHA256SUMS fetched from
