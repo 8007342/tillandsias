@@ -62,13 +62,13 @@ expect_base("images/git/Containerfile", { "docker.io/library/alpine:3.20", "dock
 expect_base("images/web/Containerfile", { "docker.io/library/alpine:3.20" })
 expect_base("images/router/Containerfile", { "docker.io/library/caddy:2-alpine" })
 
--- test-running-image-freshness.sh is excluded: that fixture must name the
+-- test-running-image-freshness.lua is excluded: that fixture must name the
 -- freshest local build. common/gitimage.lua (749-54pv/2fqj/6uby) is excluded for the same reason: it
 -- rebuilds and runs the CURRENT
 -- local git image. Excluded by basename anywhere, as grep --exclude did.
 local EXCLUDE = {
     "check-container-bases.sh", "check-container-bases.lua", "build-image.sh",
-    "test-running-image-freshness.sh", "gitimage.lua",
+    "test-running-image-freshness.lua", "gitimage.lua",
 }
 local argv = { "git", "grep", "--untracked", "-I", "-n", "-E",
     "tillandsias-[a-z0-9_-]+:latest|docker\\.io/library/[a-z0-9_-]+:latest|alpine:latest|nixos/nix:latest",

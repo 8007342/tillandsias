@@ -17,7 +17,6 @@ scripts/check-mo-full-attestations.sh 1
 scripts/check-plan-binary-current.sh 1
 scripts/check-release-asset-integrity.sh 1
 scripts/check-script-exec-bits.sh 1
-scripts/clamp-ca-material.sh 1
 scripts/cycle-preflight.sh 2
 scripts/diagnose-proxy.sh 1
 scripts/e2e-preflight.sh 1
@@ -60,7 +59,6 @@ scripts/test-podman-sync-budgets.sh 1
 scripts/test-pre-push-work-ref-lane.sh 1
 scripts/test-preflight-fixtures-default-target.sh 1
 scripts/test-pretooluse-command-policy.sh 1
-scripts/test-running-image-freshness.sh 1
 scripts/test-salvage-net.sh 1
 scripts/test-set-field-refuses-unknown-flags.sh 1
 scripts/test-sigpipe-verdict-pipelines.sh 1

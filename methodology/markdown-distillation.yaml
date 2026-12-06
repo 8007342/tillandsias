@@ -9,7 +9,7 @@ markdown_distillation:
     - README.md
     # TRACES.md removed 2026-08-09 — the generated trace index no longer exists.
     # Code-to-spec linkage lives in the @trace annotations themselves; the
-    # summary is computed by scripts/trace-coverage.sh. Historical `canonical:`
+    # summary is computed by scripts/lua/trace-coverage.lua. Historical `canonical:`
     # entries below still name it and are left as written: they are an archive
     # record of where content went AT THE TIME, not live pointers.
     - CLAUDE.md

@@ -29,12 +29,12 @@ critical_path:
   # worktree it was about to declare clean. The rendering is gone; coverage is
   # computed on demand and writes nothing.
   - step: "compute trace coverage WITHOUT writing to the worktree"
-    command: "mf_stage prod 0 OUT -- ./scripts/trace-coverage.sh && mf_holds_ere OUT '^trace_coverage: specs=[0-9]+ traced=[0-9]+ ghost=[0-9]+ annotations=[0-9]+ files=[0-9]+$' && echo ok:trace-coverage-computed"
+    command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; mf_stage prod 0 OUT -- \"$MFPLAN\" script run scripts/lua/trace-coverage.lua && mf_holds_ere OUT '^trace_coverage: specs=[0-9]+ traced=[0-9]+ ghost=[0-9]+ annotations=[0-9]+ files=[0-9]+$' && echo ok:trace-coverage-computed"
     success_pattern: "^ok:trace-coverage-computed$"
     timeout_ms: 120000
 
   - step: "NEGATIVE CONTROL: computing coverage leaves the worktree byte-identical"
-    command: "before=\"$(git status --porcelain)\"; ./scripts/trace-coverage.sh >/dev/null; ./scripts/trace-coverage.sh --json >/dev/null; after=\"$(git status --porcelain)\"; if [ \"$before\" != \"$after\" ]; then echo 'fail: trace-coverage.sh mutated the worktree'; exit 1; fi; echo ok:trace-coverage-non-mutating"
+    command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; before=\"$(git status --porcelain)\"; \"$MFPLAN\" script run scripts/lua/trace-coverage.lua >/dev/null; \"$MFPLAN\" script run scripts/lua/trace-coverage.lua -- --json >/dev/null; after=\"$(git status --porcelain)\"; if [ \"$before\" != \"$after\" ]; then echo 'fail: trace-coverage.lua mutated the worktree'; exit 1; fi; echo ok:trace-coverage-non-mutating"
     success_pattern: "^ok:trace-coverage-non-mutating$"
     timeout_ms: 60000
 
@@ -74,5 +74,5 @@ observability:
     test: "local-ci-self-clean-evidence"
 
 rollback:
-  on_failure: "the convergence dashboard is stale relative to the checkout: commit the regenerated evidence or discard local drift; never hand the dirt to the post-build forge gate. (Trace indexes left this check on 2026-08-09 — the rendering they guarded no longer exists; ghost traces are gated by scripts/trace-coverage.sh --gate instead.)"
+  on_failure: "the convergence dashboard is stale relative to the checkout: commit the regenerated evidence or discard local drift; never hand the dirt to the post-build forge gate. (Trace indexes left this check on 2026-08-09 — the rendering they guarded no longer exists; ghost traces are gated by scripts/lua/trace-coverage.lua --gate instead.)"
   command: "git status --porcelain -- docs/convergence"

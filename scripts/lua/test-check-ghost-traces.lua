@@ -35,9 +35,6 @@ local function tree(name, extra)
     local d = ROOT .. "/" .. REL .. "/" .. name
     fs.mkdir(d .. "/scripts")
     fs.mkdir(d .. "/openspec/specs/real-spec")
-    fs.mkdir(d .. "/openspec/specs/ci-release") -- the copied script traces it
-    fs.write(d .. "/openspec/specs/ci-release/spec.md", "# ci\n")
-    fs.write(d .. "/scripts/trace-coverage.sh", fs.read("scripts/trace-coverage.sh"))
     fs.write(d .. "/openspec/specs/real-spec/spec.md", "# real\n")
     fs.write(d .. "/openspec/ghost-trace-baseline.txt", "# empty\n")
     fs.write(d .. "/scripts/a.sh", "# @trace spec:real-spec\n" .. (extra or ""))

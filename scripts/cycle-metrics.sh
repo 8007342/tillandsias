@@ -1619,7 +1619,7 @@ if [ -n "$SINCE_REF" ] && git -C "$REPO_ROOT" rev-parse --verify "$SINCE_REF" >/
     # merged. The merge commit itself still counts: making it was cycle work.
     commits="$(git -C "$REPO_ROOT" rev-list --count --first-parent "${SINCE_REF}..HEAD" 2>/dev/null || echo -)"
 fi
-# traces= is read from `scripts/trace-coverage.sh --gate`, the ghost-trace
+# traces= is read from the trace-coverage gate (`--gate`), the ghost-trace
 # ratchet that REPLACED the rendered trace index (order 625, 2026-08-08).
 #
 # ORDER 1004-j4p4 — THIS BLOCK PROBED A SCRIPT THAT NO LONGER EXISTED. Until
@@ -1639,7 +1639,11 @@ fi
 # The probe's exit code sets the FIELD, never the reporter's: gate exit 0 is
 # current, exit 1 (a new ghost, or a baseline that must be pruned) is stale,
 # any other exit is an unavailable: that carries the code.
-traces_probe="$REPO_ROOT/scripts/trace-coverage.sh"
+# 2624-tclu: the gate is scripts/lua/trace-coverage.lua since the .sh's port, run
+# through PLAN_BIN (resolved above); no runner is named, not "unknown".
+traces_probe="$REPO_ROOT/scripts/lua/trace-coverage.lua"
+_tc_plan="$PLAN_BIN"
+case "$_tc_plan" in ./*) _tc_plan="$REPO_ROOT/${_tc_plan#./}" ;; esac
 if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
     # 2006-wahn: a FIXTURE that asks about other lines opts out of the
     # repository-wide ghost-trace gate, measured at 1.75 s a call on the macOS
@@ -1647,12 +1651,12 @@ if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
     # alone outran its 30 s step budget. Like SKIP_GRADE, the field still prints
     # and says why. Never set by a cycle.
     traces="skipped:source=TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES"
-elif [ ! -e "$traces_probe" ]; then
-    traces="unavailable:probe-missing:scripts/trace-coverage.sh"
-elif [ ! -x "$traces_probe" ]; then
-    traces="unavailable:probe-not-executable:scripts/trace-coverage.sh"
+elif [ ! -f "$traces_probe" ]; then
+    traces="unavailable:probe-missing:scripts/lua/trace-coverage.lua"
+elif [ -z "$_tc_plan" ]; then
+    traces="unavailable:no-plan-binary"
 else
-    out="$("$traces_probe" --gate 2>/dev/null)"; traces_rc=$?
+    out="$("$_tc_plan" script run "$traces_probe" -- --gate --root "$REPO_ROOT" 2>/dev/null)"; traces_rc=$?
     case "$traces_rc" in
         0) case "$out" in
                *ok:ghost-trace-gate*) traces="current" ;;

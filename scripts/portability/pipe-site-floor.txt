@@ -343,7 +343,6 @@ scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-daily-maintenance.sh 2
 scripts scripts/check-dead-env-branches.sh 39
 scripts scripts/check-deslop-due.sh 5
-scripts scripts/check-enclave-network-internal.sh 5
 scripts scripts/check-enclave-service-health.sh 16
 scripts scripts/check-forge-findings-persisted.sh 3
 scripts scripts/check-groundtruth-regime-invariance.sh 3
@@ -362,7 +361,7 @@ scripts scripts/check-pickup-role-grammar.sh 3
 scripts scripts/check-plan-binary-current.sh 5
 scripts scripts/check-plan-binary-probe-usage.sh 8
 scripts scripts/check-refusal-affordance-added.sh 3
-scripts scripts/check-release-asset-integrity.sh 12
+scripts scripts/check-release-asset-integrity.sh 11
 scripts scripts/check-resumable-claim-dirt.sh 1
 scripts scripts/check-running-image-freshness.sh 6
 scripts scripts/check-scorable-obligation-added.sh 21
@@ -372,7 +371,6 @@ scripts scripts/check-skill-canonicalization.sh 4
 scripts scripts/check-stranded-in-progress.sh 5
 scripts scripts/check-test-baseline.sh 8
 scripts scripts/claim-ledger-node.sh 6
-scripts scripts/clamp-ca-material.sh 1
 scripts scripts/claude-delegate.sh 1
 scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3
@@ -445,7 +443,7 @@ scripts scripts/plan-binary-probe.sh 7
 scripts scripts/preflight-fixtures-default-target.sh 3
 scripts scripts/probe-complement-selfcheck.sh 5
 scripts scripts/probe-silverblue-update-skew.sh 4
-scripts scripts/promote-stable.sh 12
+scripts scripts/promote-stable.sh 11
 scripts scripts/push-plan-fragments-to-trunk.sh 19
 scripts scripts/rank-refusal-hits.sh 9
 scripts scripts/reclaim-stranded-claims.sh 6
@@ -482,7 +480,6 @@ scripts scripts/summarize-go-mod.sh 8
 scripts scripts/summarize-package-json.sh 1
 scripts scripts/summarize-pubspec.sh 7
 scripts scripts/summarize-pyproject.sh 3
-scripts scripts/terminology-check-memo.sh 3
 scripts scripts/test-awk-float-lc-numeric.sh 6
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
@@ -512,7 +509,6 @@ scripts scripts/test-pre-push-plan-lane-fails-closed-without-binary.sh 7
 scripts scripts/test-pre-push-work-ref-lane.sh 12
 scripts scripts/test-pretooluse-command-policy.sh 3
 scripts scripts/test-relay-preflight.sh 15
-scripts scripts/test-running-image-freshness.sh 6
 scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-script-exec-bits.sh 3
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
@@ -531,7 +527,6 @@ scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
 scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/tillandsias-host-push-cert.sh 2
 scripts scripts/timing-log.sh 4
-scripts scripts/trace-coverage.sh 5
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
 scripts scripts/update-convergence-dashboard.sh 32
