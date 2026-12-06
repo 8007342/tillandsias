@@ -9,7 +9,7 @@ STEP_DESC="Checking gate counts survive the BSD grep/wc shapes on any host (1454
 STEP_LUA="scripts/lua/test-bsd-count-shapes.lua"
 STEP_ERROR="a gate count no longer survives BSD grep -lc or padded wc -l, so a darwin gate would read it wrong (1454-ssg3) — see the verdict line above"
 STEP_OK="BSD count shapes passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-09-28 darwin ok:bsd-count-shapes:4/4"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:bsd-count-shapes:4/4 at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"

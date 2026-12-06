@@ -30,17 +30,17 @@ size: instant
 preconditions:
   - workspace contains scripts/tray-diagnose.sh
   - workspace contains scripts/diagnose-macos-provision.sh
-  - workspace contains scripts/test-shipped-diagnostic-tool-dispatch.sh
+  - workspace contains scripts/lua/test-shipped-diagnostic-tool-dispatch.lua
   - bash and coreutils are available in PATH
 
 critical_path:
-  - step: "diagnostics and fixture parse, and the fixture is executable"
-    command: "bash -n scripts/tray-diagnose.sh && bash -n scripts/diagnose-macos-provision.sh && bash -n scripts/test-shipped-diagnostic-tool-dispatch.sh && test -x scripts/test-shipped-diagnostic-tool-dispatch.sh && echo 'ok: parses'"
+  - step: "both diagnostics parse, and the Lua fixture is present"
+    command: "bash -n scripts/tray-diagnose.sh && bash -n scripts/diagnose-macos-provision.sh && test -f scripts/lua/test-shipped-diagnostic-tool-dispatch.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
   - step: "all arms pass (degrade preserves data, exit 3 not 1, blame stated correctly, with-parser control, no bare jq, bash 3.2)"
-    command: "bash scripts/test-shipped-diagnostic-tool-dispatch.sh 2>&1 | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-shipped-diagnostic-tool-dispatch.lua 2>&1"
     timeout_ms: 60000
     expected_behavior: "ok:shipped-diagnostic-tool-dispatch:all"
 
@@ -55,7 +55,7 @@ critical_path:
     expected_behavior: "ok:no-end-user-brew-instruction-fixture:4"
 
 evidence:
-  artifact: "scripts/tray-diagnose.sh + scripts/diagnose-macos-provision.sh + scripts/test-shipped-diagnostic-tool-dispatch.sh"
+  artifact: "scripts/tray-diagnose.sh + scripts/diagnose-macos-provision.sh + scripts/lua/test-shipped-diagnostic-tool-dispatch.lua"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-26 — all arms green. The fixture's
     first draft did NOT reproduce its own condition: PATH kept /usr/bin, so jq

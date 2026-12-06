@@ -42,9 +42,17 @@ pub fn role_preload_enabled() -> bool {
 pub struct PreloadSet {
     pub models: Vec<String>,
     pub max_resident: usize,
+    /// Ids in a chat role (ROUTER, DELEGATE, FAST, CODE, THINK, VISION).
+    pub chat: Vec<String>,
+    /// `ctx_size` sent with every chat-model load (order 2611-m2w7).
+    pub chat_ctx_size: u64,
 }
 
-/// A profile's preload list and residency bound. A missing bound is an error.
+/// Roles whose models answer chat turns, so load with the context bound.
+const CHAT_ROLES: [&str; 6] = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
+
+/// A profile's preload list, residency bound and chat context bound. A
+/// missing bound is an error, never read as unbounded.
 pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
@@ -63,9 +71,32 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
         .get("max_resident")
         .and_then(|n| n.as_u64())
         .ok_or_else(|| format!("profile {profile} has no max_resident"))?;
+    let chat_ctx_size = p
+        .get("chat_ctx_size")
+        .and_then(|n| n.as_u64())
+        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("profile {profile} has no chat_ctx_size"))?;
+    let mut chat: Vec<String> = Vec::new();
+    if let Some(roles) = p.get("roles") {
+        for role in CHAT_ROLES {
+            for id in roles
+                .get(role)
+                .and_then(|l| l.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.as_str())
+            {
+                if !chat.iter().any(|c| c == id) {
+                    chat.push(id.to_string());
+                }
+            }
+        }
+    }
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
+        chat,
+        chat_ctx_size,
     })
 }
 
@@ -181,10 +212,14 @@ fn pool_usage(
     Ok((used, limit))
 }
 
-/// The `/api/v1/load` body: an embedding model keeps its pinned args.
-fn load_body(id: &str) -> String {
+/// The `/api/v1/load` body: an embedding model keeps its pinned args; a chat
+/// model carries the profile's `ctx_size`, because lemond's default -1 sizes
+/// it to the model's maximum context (order 2611-m2w7).
+fn load_body(id: &str, set: &PreloadSet) -> String {
     if id == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&id) {
         embed_load_body(id)
+    } else if set.chat.iter().any(|c| c == id) {
+        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size }).to_string()
     } else {
         serde_json::json!({ "model_name": id }).to_string()
     }
@@ -312,7 +347,7 @@ pub async fn preload_roles(
         }
         let mut tries = backoff.retry_delays.iter();
         loop {
-            match admin.load(load_body(id)).await {
+            match admin.load(load_body(id, set)).await {
                 Ok(()) => break,
                 Err(e) => {
                     // After a failed load lemond can report an EMPTY

@@ -30,7 +30,7 @@
 # This step proves only that the blast radius is confined to Darwin. The matcher
 # itself was narrowed from `-f` to `-x` on 2026-09-17 after a Darwin host
 # measured it, and the bystander-safety half is guarded by the sibling step
-# 401-1231-cbie-matcher (scripts/test-uninstall-matcher-spares-bystanders.sh).
+# 401-1231-cbie-matcher (scripts/lua/test-uninstall-matcher-spares-bystanders.lua).
 # Keep the two separate: this one runs anywhere, that one can only run on Darwin
 # and skips when a live tray is present.
 #

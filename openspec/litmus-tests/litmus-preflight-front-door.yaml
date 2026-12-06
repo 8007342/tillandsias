@@ -53,3 +53,14 @@ critical_path:
     expected_behavior: "ok: daily-full runs the front door live"
     assert_exit: 0
     assert_output_contains: "ok: daily-full runs the front door live"
+
+  # ORDER 2604-yg5s. A KILLed guard's Lua fixture-kit scratch, under
+  # target/plan-scratch, is swept by the door, attributed by the guard tag the
+  # launcher exports and the scratch door records. Its git worktrees are
+  # unregistered too, and nothing tagged for another guard is touched.
+  - step: "the door sweeps a killed guard's fixture-kit scratch and worktrees, and only that guard's"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-door-kit-scratch-sweep.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:door-kit-scratch-sweep:7 arms"
+    assert_exit: 0
+    assert_output_contains: "ok:door-kit-scratch-sweep:7 arms"

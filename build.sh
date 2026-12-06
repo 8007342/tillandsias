@@ -593,6 +593,11 @@ _now_ms() {
 _cpu_children_now() {
     local f="${_PHASE_CPU_FILE:-$SCRIPT_DIR/target/.gate-phase-cpu}"
     _CPU_NOW=-1
+    # 2633-t43m: defined before ANY return. With no target/ (a fresh worktree) the
+    # `times` write fails and the early return below used to leave _PSI_NOW unset,
+    # so the phase start died under set -u ("_PSI_NOW: unbound variable") and
+    # ./build.sh --gate-steps . --gate-step N never reached its step.
+    _PSI_NOW=-1
     { times >"$f"; } 2>/dev/null || return 0
     _CPU_NOW="$(awk 'NR == 2 { s = 0
             for (i = 1; i <= 2; i++) { t = $i; m = t; sub(/m.*/, "", m); sec = t; sub(/^[0-9]+m/, "", sec); sub(/s$/, "", sec); s += m * 60000 + sec * 1000 }
@@ -733,6 +738,48 @@ _pf_sweep_fixture_scratch() {  # $1 = guard path, $2 = its pid, $3 = outfile
     else
         echo "swept:fixture-scratch-failed:$_d" >> "$3.swept"
     fi
+}
+# ORDER 2604-yg5s. A KILLed guard's LUA FIXTURE-KIT SCRATCH. The kit's root is
+# target/plan-scratch (lib/lua/common/fixture.lua, 2106-scrt), which none of the
+# sweeps above reach. Measured 2026-12-05: a deadline KILL left a fixture's git
+# worktree REGISTERED in the checkout's .git, and the root held 876 leftover
+# leaves. The scratch door records the guard tag the launcher exports beside each
+# top-level leaf (<root>/.guard-tags/<leaf>), so this sweeps EXACTLY the leaves
+# whose record names the killed guard's tag. That attribution is by name, never
+# by age, so a sibling guard's leaves cannot be touched. It unregisters any
+# worktree under such a leaf first, then removes the leaf and its record.
+# Recorded as swept:kit-worktree:<path> and swept:kit-scratch:<path>.
+_pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
+    local _root _rec _tag _leaf _k _wt
+    _root="$(cd "$SCRIPT_DIR/target/plan-scratch" 2>/dev/null && pwd -P)" || return 0
+    [ -n "$1" ] && [ -d "$_root/.guard-tags" ] || return 0
+    for _rec in "$_root/.guard-tags"/*; do
+        [ -f "$_rec" ] || continue
+        _tag=""; read -r _tag < "$_rec" || true
+        [ "$_tag" = "$1" ] || continue
+        _leaf="$_root/${_rec##*/}"
+        # 1753-p925: listed into a file, never `< <(git …)`
+        git -C "$SCRIPT_DIR" worktree list --porcelain > "$2.kitwt" 2>/dev/null || : > "$2.kitwt"
+        while read -r _k _wt; do
+            [ "$_k" = worktree ] || continue
+            case "$_wt" in
+                "$_leaf"/*|"$_leaf")
+                    # -f -f: a guard KILLed inside `git worktree add` leaves it locked
+                    if git -C "$SCRIPT_DIR" worktree remove -f -f "$_wt" >/dev/null 2>&1; then
+                        echo "swept:kit-worktree:$_wt" >> "$2.swept"
+                    else
+                        echo "swept:kit-worktree-failed:$_wt" >> "$2.swept"
+                    fi ;;
+            esac
+        done < "$2.kitwt"
+        rm -f "$2.kitwt"
+        if [ ! -e "$_leaf" ] || rm -rf "$_leaf"; then
+            echo "swept:kit-scratch:$_leaf" >> "$2.swept"
+            rm -f "$_rec"
+        else
+            echo "swept:kit-scratch-failed:$_leaf" >> "$2.swept"
+        fi
+    done
 }
 # ORDER 1630-dwab. A KILLed guard's DECLARED IN-CHECKOUT ARTIFACTS. A writer
 # that must keep its copies beside the scripts it copies is declared in
@@ -1145,10 +1192,17 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
     # ORDER 1650-fb7z: the guard's start mark, against which a lock it may
     # leave is dated (_pf_sweep_index_lock)
     : > "$_out.start" 2>/dev/null || true
+    # ORDER 2604-yg5s: the guard tag. The Lua scratch door records it beside every
+    # top-level leaf the guard (or a child it spawns) creates, as
+    # <root>/.guard-tags/<leaf>, so _pf_sweep_kit_scratch can sweep a KILLed
+    # guard's leaves by name. <stem>.<pid>, where pid is THIS subshell: it is $!
+    # below and the pid exec keeps. `sh -c 'echo $PPID'` reads it on bash 3.2,
+    # which has no BASHPID.
+    local _gstem="${_p##*/}"; _gstem="${_gstem%.sh}"; _gstem="${_gstem%.lua}"
     if [ -n "$_PF_SETSID" ]; then
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     else
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     fi
     _pid=$!
     _pf_now; _t0=$_PF_NOW
@@ -1178,6 +1232,7 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
         kill -KILL "-$_pid" 2>/dev/null || kill -KILL "$_pid" 2>/dev/null
         wait "$_pid" 2>/dev/null
         _pf_sweep_fixture_scratch "$_p" "$_pid" "$_out"
+        _pf_sweep_kit_scratch "$_gstem.$_pid" "$_out"
         _pf_sweep_declared_artifacts "$_p" "$_out"
         _pf_sweep_index_lock "$_out.start" "$_out"
         rm -f "$_out.start"
@@ -1227,15 +1282,17 @@ _pf_predecide() {  # $1 = roster path, $2 = label
     # in the guard, as STEP_SECOND_REGIME does) and feeds the SAME
     # declared-skip category as the table above, with the same line shape.
     # Three limits, each enforced here: the REASON is required (a bare
-    # declaration runs anyway); only fixtures (scripts/test-*) may declare,
+    # declaration runs anyway); only fixtures (scripts/test-* and, spelled
+    # `-- preflight: gate-only — <reason>`, scripts/lua/test-*: 2607-9ffc, a
+    # port whose `--` copy was dead here and leaked podman state) may declare,
     # because a check-* is a push decider the door exists to run; and the
     # full gate still runs every declared guard.
     # (`gate-only-decider`, 1518-8p5k below, is a different token: excluded here.)
-    _go="$(sed -n '1,40{/^# preflight: gate-only-decider/d;s/^# preflight: gate-only[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1)"
-    if [ -n "$(sed -n '1,40{/^# preflight: gate-only-decider/d;/^# preflight: gate-only/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
+    _go="$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/d;s/^(#|--) preflight: gate-only[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1)"
+    if [ -n "$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/d;/^(#|--) preflight: gate-only/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
         _reason="$(printf '%s' "$_go" | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
         case "$_p" in
-            scripts/test-*)
+            scripts/test-*|scripts/lua/test-*)
                 if [ -n "$_reason" ]; then
                     echo "skip:preflight:$_l:gate-only — $_reason"
                     return 10
@@ -2856,7 +2913,7 @@ _require_host_build_tools() {
 # and the ordering rule below existed entirely to stop that write from landing
 # between a gate that passed clean and the forge's dirty-start guard.
 #
-# The write is gone, so the hazard is gone with it. scripts/trace-coverage.sh
+# The write is gone, so the hazard is gone with it. scripts/lua/trace-coverage.lua
 # only reads: it computes the trace_coverage_summary the evidence bundle has
 # always required and enforces the ghost-trace ratchet. Order 495's constraint is
 # satisfied vacuously now — a function that cannot dirty the worktree cannot hand
@@ -2970,7 +3027,7 @@ _TRACE_INDEXES_REGENERATED=false
 # validate_spec_existence, by litmus-to-spec binding, and by the CentiColon
 # signature. And `trace_coverage_summary` — a REQUIRED evidence-bundle field in
 # methodology/convergence.yaml and verification.yaml — was never produced by
-# anything at all. scripts/trace-coverage.sh now produces it, and enforces the
+# anything at all. scripts/lua/trace-coverage.lua now produces it, and enforces the
 # ghost ratchet, so this change closes an open obligation rather than dropping
 # one. Nothing writes to the worktree here: the summary is computed on demand.
 _check_trace_coverage() {
@@ -2981,8 +3038,14 @@ _check_trace_coverage() {
         return 0
     fi
     _step "Computing trace coverage + ghost-trace ratchet..."
+    # 2624-tclu: scripts/lua/trace-coverage.lua replaced scripts/trace-coverage.sh. The path
+    # is passed through a variable ON PURPOSE: a literal `_run_lua_decider "scripts/lua/…"`
+    # line enrols the script in the preflight door's roster, and the door already asks this
+    # ratchet through check-ghost-traces.lua (1842-2q4g); one door check is enough.
+    local _tc_lua="scripts/lua/trace-coverage.lua"
     local summary
-    summary="$("$SCRIPT_DIR/scripts/trace-coverage.sh" 2>/dev/null)"
+    summary="$(_run_lua_decider "$_tc_lua" 2>/dev/null)"
+    summary="${summary%%$'\n'*}"   # the summary line; the verdict line follows it
     if [[ -n "$summary" ]]; then
         _info "$summary"
     fi
@@ -2991,7 +3054,7 @@ _check_trace_coverage() {
     # that is no longer a ghost and must be pruned. The baseline may only
     # shrink, which is what makes this monotonic instead of a mute button.
     local gate_out
-    if ! gate_out="$("$SCRIPT_DIR/scripts/trace-coverage.sh" --gate 2>&1)"; then
+    if ! gate_out="$(_run_lua_decider "$_tc_lua" --gate 2>&1)"; then
         _error "Ghost-trace ratchet FAILED"
         printf '%s\n' "$gate_out" >&2
         return 1
@@ -3962,7 +4025,8 @@ _write_gate_stamp() {
     # blamed correctly OR exonerated.
     _step "Ratcheting ghost traces for the gate stamp (584-2qq2)..."
     local ghost_status
-    if ! ghost_status="$("$SCRIPT_DIR/scripts/trace-coverage.sh" --gate 2>&1)"; then
+    local _tc_lua="scripts/lua/trace-coverage.lua"   # a variable, not the roster's literal form (see _check_trace_coverage)
+    if ! ghost_status="$(_run_lua_decider "$_tc_lua" --gate 2>&1)"; then
         _error "Ghost-trace ratchet failed — gate stamp NOT recorded"
         printf '%s\n' "$ghost_status" >&2
         return 1
@@ -5338,7 +5402,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # idioms, so if `tee|head` ever stops truncating — or the pipe-status rule
     # changes — this fails and tells us the helper's premise moved.
     _step "Checking the evidence capture helper (899-6pwv)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-capture-helper.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-capture-helper.lua" 2>&1; then
         _error "capture.sh regressed — evidence files can be silently truncated by the excerpt that displays them"
         exit 1
     fi
@@ -5617,7 +5681,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # repaired BY HAND on two hosts. This fixture pins the converger that
     # removes the block and the check that would have caught the drift.
     _step "Checking the containers.conf proxy-env converger (923-rmtw)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-containers-conf-proxy-env.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-containers-conf-proxy-env.lua" 2>&1; then
         _error "the containers.conf proxy-env check broke — a stale enclave proxy can strand fleet hosts again"
         exit 1
     fi
@@ -5633,7 +5697,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # network survives every future launch (the same installed-base gap as the
     # containers.conf block above).
     _step "Checking the enclave network is internal (972-a8vh)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-enclave-network-internal.sh" source 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-enclave-network-internal.lua" source 2>&1; then
         _error "a launcher creates the enclave network without --internal — the proxy would not be the only way out"
         exit 1
     fi
@@ -5657,7 +5721,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # `podman network rm`, not a code change, and failing here would make one
     # host's stale network every host's red build (699-dycj). The launcher
     # refuses to reuse it at the point where reuse would happen.
-    _run bash "$SCRIPT_DIR/scripts/check-enclave-network-internal.sh" check 2>&1 || true
+    _run_lua_decider "scripts/lua/check-enclave-network-internal.lua" check 2>&1 || true
 
     # Order 923-rmtw, shell half. A pasted copy of a Rust constant stops
     # tracking its source: run-forge-project.sh and orchestrate-enclave.sh each
@@ -6996,7 +7060,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
 
     # ORDER 1054-zvq4. The check is pure over the dictionary, the locale files
     # it scans and the checker itself, so its verdict is memoised on a digest of
-    # exactly those inputs (scripts/terminology-check-memo.sh). A hit repeats a
+    # exactly those inputs (scripts/lua/terminology-check-memo.lua). A hit repeats a
     # verdict the same bytes earned; a change to any of them is a miss and runs
     # it. Measured before memoising: 14.3s (yoga), 33.4s (lenovinha), 29.8s
     # (macbookair), 25.4s (pirria), fail_pct=0 on all four — the step topped the
@@ -7008,7 +7072,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # say whether it hit would leave the next reader with the same bound.
     _step "Checking user-visible terminology against the dictionary (629-t6bx)..."
     _term_t0="$(timing_now_ms)"
-    if _term_memo="$(bash "$SCRIPT_DIR/scripts/terminology-check-memo.sh" check 2>/dev/null)"; then
+    if _term_memo="$(_run_lua_decider "scripts/lua/terminology-check-memo.lua" check 2>/dev/null)"; then
         _info "$_term_memo — dictionary, locales and checker unchanged since the last pass; check not re-run"
         timing_emit terminology-check-hit check "$_term_t0" 0 || true
     else
@@ -7027,7 +7091,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         # RECORD ONLY AFTER A PASS, the same rule the gate stamp follows: a red
         # verdict must never be memoised, or the next gate would repeat a
         # failure's exit code as a hit and the check would go permanently green.
-        bash "$SCRIPT_DIR/scripts/terminology-check-memo.sh" record >/dev/null 2>&1 || true
+        _run_lua_decider "scripts/lua/terminology-check-memo.lua" record >/dev/null 2>&1 || true
         timing_emit terminology-check-miss check "$_term_t0" 0 || true
     fi
     _info "Terminology gate passed"
@@ -7239,7 +7303,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # exercises the ledger arms — a fix of "skip always" would pass the first
     # arm and remove the validation the lane depends on.
     _step "Checking an unrunnable plan binary skips with a reason, not a precondition FAIL (1058-fenk)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-runnability-precondition.sh" 2>&1; then
+    # The fixture is Lua. No runnable plan binary is a failed check.
+    _pbrp_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbrp_plan=""
+    case "$_pbrp_plan" in ./*) _pbrp_plan="$SCRIPT_DIR/${_pbrp_plan#./}" ;; esac
+    if [[ -z "$_pbrp_plan" ]]; then
+        _error "could-not-run:plan-binary-runnability:no-plan-binary — scripts/lua/test-plan-binary-runnability-precondition.lua needs tillandsias-plan script run (1058-fenk)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run env TILLANDSIAS_PLAN_BIN="$_pbrp_plan" "$_pbrp_plan" script run scripts/lua/test-plan-binary-runnability-precondition.lua) 2>&1; then
         _error "the issue-capture precondition no longer distinguishes an unrunnable binary from an absent one (1058-fenk) — see the verdict line above"
         exit 1
     fi
@@ -7508,8 +7579,8 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking test-podman-sync-budgets (1063-nraf; 116ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-podman-sync-budgets.sh" 2>&1; then
-        _error "scripts/test-podman-sync-budgets.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    if ! _run_lua_decider "scripts/lua/test-podman-sync-budgets.lua" 2>&1; then
+        _error "scripts/lua/test-podman-sync-budgets.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking test-scorable-obligation-gate (1063-nraf; 580ms)..."

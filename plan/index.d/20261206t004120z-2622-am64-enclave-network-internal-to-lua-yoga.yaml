@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt, podman census pool (coordinator macuahuitl-fedora; claim acked by macbookair).
+packets:
+  - packet_id: port-check-enclave-network-internal-sh-to-lua
+    order: 2622-am64
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [shell-to-lua, scripts, podman, enclave-network]
+    size: S
+    title: |
+      Port scripts/check-enclave-network-internal.sh to scripts/lua/check-enclave-network-internal.lua; build.sh runs it through _run_lua_decider
+    exit_criteria:
+      - 'scripts/check-enclave-network-internal.sh is deleted and off the pipe-site and shell-decider floors; both build.sh call sites (source, gating; check, reported) run the Lua port through _run_lua_decider.'
+      - 'scripts/test-enclave-network-internal-discovery.sh drives the Lua port over throwaway repos, 10/10; dropping the comment-line filter in the port reds case 4 only.'
+    verifiable_closure: 'litmus:unreferenced-guard-fixtures-run passes on the landed sha, its step running scripts/test-enclave-network-internal-discovery.sh 10/10 with the Lua guard as the subject.'
+    next_action: Land the PR from work/2622-am64.

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: tool-materialize-litmus-arm-4-can-never-run-on-glibc-because-its-locale-probe-matches-fr-ch-utf-8-exactly
+    field: status
+    value: completed
+    ts: "2026-12-06T15:33:03Z"
+    host: lenovinha
+
+events:
+  - packet_id: tool-materialize-litmus-arm-4-can-never-run-on-glibc-because-its-locale-probe-matches-fr-ch-utf-8-exactly
+    event:
+      type: completed
+      ts: "2026-12-06T15:33:03Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 564f19b65 (#1970 merged) + test-tool-materialize-litmus-surfaces-arm: arm 4 named skip no-vm.loadavg on glibc, 6/6 with locale-honouring stub sysctl, defect stub red rc1; real darwin run 3/3 with ARM 4 RAN (macbookair, 1e813c666)
+  - packet_id: tool-materialize-litmus-arm-4-can-never-run-on-glibc-because-its-locale-probe-matches-fr-ch-utf-8-exactly
+    event:
+      type: note
+      ts: "2026-12-06T15:33:03Z"
+      host: lenovinha
+      summary: |-
+        closed: arm 4 runs where its BSD subject exists (darwin proven), named skip with the true reason on glibc; build-floor whole-token litmus parse fix shipped in the same PR

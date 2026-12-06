@@ -203,7 +203,8 @@ local sw = T:run{ SH, "-s", "--", g.abs, w.abs .. "/sweep", CHECK, RUNNER, FREE,
 cd "$1" || exit 90
 S="$2"; sleep 120 & live=$!
 mkdir -p "$S/xbranch.999999.dead/plan" "$S/xbranch.OLDLEGACY/plan" "$S/xbranch.NEWLEGACY/plan" "$S/xbranch.$live.live/plan"
-touch -d '2 hours ago' "$S/xbranch.OLDLEGACY"
+# 2614-tchd: GNU touch -d, then BSD touch -t (darwin's touch rejects '2 hours ago').
+touch -d '2 hours ago' "$S/xbranch.OLDLEGACY" 2>/dev/null || touch -t "$(date -v-2H +%Y%m%d%H%M)" "$S/xbranch.OLDLEGACY"
 TMPDIR="$S" TILLANDSIAS_PLAN_BIN="$5" "$4" script run "$3" -- SOME-PKT --no-fetch </dev/null >"$S/out" 2>"$S/err"; echo "rc=$?"
 for n in 999999.dead OLDLEGACY NEWLEGACY "$live.live"; do [ -d "$S/xbranch.$n" ] && echo "kept:${n#$live.}" || echo "gone:${n#$live.}"; done
 grep -o 'swept-stale-extracts:[0-9]*' "$S/err"

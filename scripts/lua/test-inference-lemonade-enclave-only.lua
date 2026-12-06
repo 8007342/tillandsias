@@ -54,6 +54,7 @@ T:arm("5 the launcher names no Lemonade port (nothing to publish)", not text.con
 
 T:arm("6a the lane pins one llama.cpp backend", text.contains(LANE, '"llamacpp.backend=$_tlp_backend"'), "no llamacpp.backend pin")
 T:arm("6b the lane locks fetching another backend", text.contains(LANE, "no_fetch_executables=true"), "no no_fetch_executables=true")
+T:arm("6e the lane bounds the context (auto would reserve ~30 GB)", LANE:find('"ctx_size=${TILLANDSIAS_LEMONADE_CTX:-', 1, true) ~= nil, "no ctx_size bound")
 T:arm("6c the lane keeps several models resident", LANE:find("max_loaded_models=", 1, true) ~= nil, "no max_loaded_models")
 T:arm("6d ROCm is never the automatic choice", not LANE:find("echo rocm", 1, true), "the auto path can pick rocm")
 T:arm("7 TILLANDSIAS_LEMONADE=0 turns the lane off", text.contains(LANE, '"${TILLANDSIAS_LEMONADE:-1}" = "0"'), "no opt-out")

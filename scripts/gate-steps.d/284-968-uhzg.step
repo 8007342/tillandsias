@@ -14,7 +14,7 @@ STEP_DESC="Checking an added exact-version literal is refused unless it says why
 STEP_LUA="scripts/lua/test-exact-version-literal-added.lua"
 STEP_ERROR="the exact-version guard no longer refuses a bare-literal version pin, or the capability probe again rejects a bumped schema (968-uhzg); see which arm failed above"
 STEP_OK="exact-version literals refused unless reasoned; capability probe admits a bumped schema"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-09-28 darwin ok:exact-version-literal-added-fixture:6/6"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:exact-version-literal-added-fixture:6/6 at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="writes fixed-name scratch or mutant files inside the checkout"
 STEP_LANES="checkout"

@@ -118,9 +118,9 @@ in §Follow-up rows; none is filed by this change.
       PATH → `skip:image-usable:no-podman-on-this-host`; (d)
       `TILLANDSIAS_PODMAN_ARGS=--root … --runroot …` hermetic store
       (`scripts/test-image-usability-check.sh`, 7/7); (e) **the 747-knbp
-      fixture** `scripts/test-build-image-installed-version-alias.sh` with
+      fixture** `scripts/lua/test-build-image-installed-version-alias.lua` (ported from the .sh, #1981) with
       its fake podman reading `TILLANDSIAS_FIXTURE_PODMAN_STORE` (two-line
-      change) — all four of its arms green with a RUNNABLE plan binary on the
+      change) — all three of its arms green (the .sh and the port both have three; "four" counted arm 1's 2031-zq68 door-inspect check, which the port keeps inside arm 1) with a RUNNABLE plan binary on the
       fake tree (the pre-fix local run passed only because there was none);
       (f) `CONTAINER_HOST=unix:///nonexistent.sock` → both arms fail with
       podman's remote-connection error and the same rc; (g) `FAKE_PODMAN_STORE`
@@ -128,7 +128,7 @@ in §Follow-up rows; none is filed by this change.
       usage arm stays the one documented difference
       (`refused:image-usable:usage`, exit 2). Retire the
       `blocked-by:2029-39bt` waiver reason. [R5]
-- [ ] 3.2 **Fixture-double rule.** `scripts/test-build-image-installed-version-alias.sh`
+- [ ] 3.2 **Fixture-double rule.** `scripts/lua/test-build-image-installed-version-alias.lua`
       is the first; the other 16 floor fixtures that read `FAKE_*` /
       `*_CALLS` / `*_ARGV_LOG` names are listed on the row and move to a
       file beside the fake or `TILLANDSIAS_FIXTURE_*` as each is ported, not
@@ -161,7 +161,7 @@ in §Follow-up rows; none is filed by this change.
 | R2 | litmus-helper-nix-cache-size.lua stops reading GH_TOKEN through env.get | `env_get_refuses_a_credential_shaped_name` green; the helper's litmus arms byte-identical before and after on a host with and without `GH_TOKEN` set | S / sonnet |
 | R3 | The script-run record and a `script env` dry run name inherited variables, never values | `the_timing_record_names_inherited_variables_and_holds_no_value` and `script_env_dry_run_attributes_every_name_to_one_layer` green; `tillandsias-plan script env scripts/lua/verify-image-usable.lua` prints no `FAKE_PODMAN_STORE` line with it set | M / sonnet |
 | R4 | TILLANDSIAS_ names that are not credentials are not spelled like one (two renames, the credential-name list, the hygiene guard) | `tillandsias-plan script run scripts/lua/test-env-namespace-hygiene.lua` 3/3 incl. the planted-name mutation arm; `bash scripts/test-dispatch-reap.sh` green with a Lua-door child arm; `/usr/bin/grep -rn 'TILLANDSIAS_WRAPPER_TOKEN\|TILLANDSIAS_NOTARY_KEY\b' scripts crates` prints nothing | M / sonnet |
-| R5 | verify-image-usable.sh is ported to Lua with the podman profile and survives the 747-knbp fixture (re-does 2006-me5t) | seven side-by-side arms (3.1 a–g) byte-identical on stdout, stderr and rc on two platforms; `bash scripts/test-build-image-installed-version-alias.sh` green with a runnable plan binary on the fake tree; the `Carried-Waiver … blocked-by:2029-39bt` reason absent from the landing's trailers; floors shrink by two lines | M / opus |
+| R5 | verify-image-usable.sh is ported to Lua with the podman profile and survives the 747-knbp fixture (re-does 2006-me5t) | seven side-by-side arms (3.1 a–g) byte-identical on stdout, stderr and rc on two platforms; `tillandsias-plan script run scripts/lua/test-build-image-installed-version-alias.lua` green with a runnable plan binary on the fake tree; the `Carried-Waiver … blocked-by:2029-39bt` reason absent from the landing's trailers; floors shrink by two lines | M / opus |
 | R6 | Methodology, fixture-double rule and the obligations hint for the environment model | `methodology_ask "lua door environment"` answers with the six steps; `check-carried-obligations.lua` fixture shows `profile-hint:podman` for an offered `.sh` reading `CONTAINER_HOST`; the 16 fixture doubles are listed on the row | S / sonnet |
 | R8 | RESEARCH then DECISION: kernel enforcement of the class-A loader block on Linux (design §4.14): an SELinux domain transition without `noatsecure` for Lua door children, vs running them in `container_t` | on yoga (Silverblue, SELinux enforcing): a probe child started through each candidate prints `AT_SECURE` from `/proc/self/auxv` (or `getauxval`) and runs with `LD_PRELOAD` of a marker `.so`. The candidate passes when AT_SECURE=1 and the marker never loads; control: the same child without the candidate loads it. The install path is recorded without sudo or layering, or as an explicit operator decision. The added latency per call is measured | M / opus |
 | R9 | A hard-block refusal is a recorded, classified violation (spec `7120e541`) | `cargo test -p tillandsias-plan --test lua_proc a_per_call_loader_literal_is_recorded_suspicious a_declared_credential_is_recorded_innocent an_inherited_caller_name_is_not_refused` green; a record never contains the value (a planted unique value is absent from the log file, checked with `/usr/bin/grep -c` = 0); `violation:env-block:suspicious:` reaches the gate summary | M / opus |

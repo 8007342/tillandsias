@@ -1,8 +1,9 @@
--- @trace order:1054-zvq4, order:2301-eny9
+-- @trace order:1054-zvq4, order:2301-eny9, order:2624-8gcd
 --
 -- The terminology-check memo hits only on an unchanged dictionary AND unchanged
 -- scanned locales AND unchanged instrument; a byte in any of them is a miss.
--- Lua port of the .sh.
+-- Lua port of the .sh; the subject itself is Lua since 2624-8gcd, and a miss
+-- prints skip:terminology-check-memo:miss:<reason> (exit 1).
 --
 -- HERMETIC BY CONSTRUCTION, and it has to be: the checker honours
 -- TILLANDSIAS_TERMINOLOGY_DICT and TILLANDSIAS_LOCALE_DIR, so the memo resolves
@@ -22,21 +23,22 @@
 local fixture = require "common.fixture"
 local T = fixture.new("terminology-check-memo")
 local ROOT = fixture.repo_root()
-local MEMO = "scripts/terminology-check-memo.sh"
+local MEMO = "scripts/lua/terminology-check-memo.lua"
+local PLAN = fixture.plan_binary()
 local W = T:scratch()
-local CHANGED = "miss:dictionary-locales-or-instrument-changed"
+local CHANGED = "skip:terminology-check-memo:miss:dictionary-locales-or-instrument-changed"
 
 local function locale(name, body) fs.write(W.rel .. "/locales/" .. name .. ".toml", body) end
 local function dictionary(wrong)
     locale("terminology", '[[term]]\ncanonical = "Podman"\nwrong = [' .. wrong .. ']\n')
 end
 local function run(verb)
-    local r = T:run{ fixture.posix_shell(), MEMO, verb, cwd = ROOT, env = {
+    local r = T:run{ PLAN, "script", "run", MEMO, "--", verb, cwd = ROOT, env = {
         TILLANDSIAS_TERMINOLOGY_DICT = W.abs .. "/locales/terminology.toml",
         TILLANDSIAS_LOCALE_DIR = W.abs .. "/locales",
         TILLANDSIAS_TERMINOLOGY_MEMO = W.abs .. "/memo",
     } }
-    return text.trim(r.stdout or "")
+    return text.trim(((r.stdout or "") .. "\n"):match("^([^\n]*)\n"))
 end
 local function hits(name)
     local got = run("check")
@@ -53,7 +55,7 @@ dictionary('"podman"')
 locale("en", 'greeting = "Hello"\n')
 locale("es", 'greeting = "Hola"\n')
 
-misses("no memo -> miss:no-memo", "miss:no-memo")
+misses("no memo -> miss:no-memo", "skip:terminology-check-memo:miss:no-memo")
 local recorded = run("record")
 T:arm("record writes the memo",
     recorded:find("ok:terminology-check-memo-recorded:", 1, true) == 1, recorded)
@@ -85,6 +87,7 @@ T:arm("digest is a sha256", #digest == 64, digest)
 -- 5. THE INSTRUMENT: a changed checker must miss on byte-identical input.
 --    Verified against the real script path, since that is what the digest names.
 T:arm("the digest names the checker as an input (tool: tag present)",
-    fs.read(MEMO):find("tool:%s", 1, true) ~= nil, "no tool: tag in " .. MEMO)
+    fs.read(MEMO):find("add(\"tool\", ROOT .. \"/\" .. INSTRUMENT)", 1, true) ~= nil
+        and fs.read(MEMO):find("local INSTRUMENT = \"scripts/lua/check-terminology.lua\"", 1, true) ~= nil, "no tool: input naming check-terminology.lua in " .. MEMO)
 
 T:finish()

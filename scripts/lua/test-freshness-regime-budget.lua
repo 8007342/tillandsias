@@ -1,26 +1,28 @@
--- @trace order:1038-d7vw, order:1083-gzqj, order:2373-f26m
+-- @trace order:1038-d7vw, order:1083-gzqj, order:2373-f26m, order:2634-a4sn
 --
 -- test-freshness-regime-budget.lua — the freshness budget is selected by FILESYSTEM REGIME,
 -- and the selection can fail. One global 15000 ms could not serve both: the same script and
 -- tree took 725 ms on ext4 and 13,841 ms through MSYS over drvfs. It pins that the budgets
 -- stay ORDERED and BRACKETED by those measurements, not their literals: raising the remote
--- one past the pre-fix cost would pass a full regression. Ported from the .sh (2373-f26m).
+-- one past the pre-fix cost would pass a full regression. Ported from the .sh (2373-f26m);
+-- the subject became scripts/lua/freshness-regime-budget.lua in 2634-a4sn.
 --
 -- Verdict: ok:test-freshness-regime-budget:<n> | violation:freshness-regime-budget:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("freshness-regime-budget")
-local SH = fixture.posix_shell()
-local BUDGET = "scripts/freshness-regime-budget.sh"
-if not fs.exists(BUDGET) then T:skip("absent") end
-local r = T:run{ SH, BUDGET, cwd = fixture.repo_root(), env_unset = { "TILLANDSIAS_*" } }
-local o = text.trim((r.stdout or "") .. (r.stderr or ""))
-local ms, regime, fstype, source = o:match("^freshness%-budget: ms=(%d+) regime=(%a+) fs=([a-z0-9-]+) source=([a-z-]+)$")
+local BUDGET = "scripts/lua/freshness-regime-budget.lua"
+if not fs.exists(BUDGET) then T:refuse("no-subject", BUDGET .. " is missing") end
+local PB = fixture.plan_binary()
+if PB == "" then verdict.emit("could-not-run:freshness-regime-budget:no-plan-binary", 3) end
+local r = T:run{ PB, "script", "run", BUDGET, cwd = fixture.repo_root(), env_unset = { "TILLANDSIAS_*" } }
+local o = text.trim(r.stdout or "")
+local ms, regime, fstype, source = o:match("^ok:freshness%-budget: ms=(%d+) regime=(%a+) fs=([a-z0-9-]+) source=([a-z-]+)$")
 local SOURCES = { findmnt = true, ["path-inference"] = true, default = true }
-T:arm("the output matches the grammar the litmus step parses", ms and (regime == "native" or regime == "remote") and SOURCES[source], o)
+T:arm("the output matches the grammar the litmus step parses", ms and (regime == "native" or regime == "remote") and SOURCES[source] and r.code == 0, o .. " rc=" .. tostring(r.code))
 
 local src = fs.read(BUDGET)
-local native, remote = tonumber(src:match("\nBUDGET_NATIVE_MS=(%d+)")), tonumber(src:match("\nBUDGET_REMOTE_MS=(%d+)"))
+local native, remote = tonumber(src:match("\nlocal BUDGET_NATIVE_MS = (%d+)")), tonumber(src:match("\nlocal BUDGET_REMOTE_MS = (%d+)"))
 if not (native and remote) then T:refuse("no-subject", "the BUDGET_*_MS constants moved") end
 -- Measured on esme: MSYS over drvfs after the fix, the same before it, and native ext4.
 local REMOTE_WORST, PREFIX_REMOTE, NATIVE_WORST = 13841, 25186, 725
@@ -29,30 +31,22 @@ T:arm("the remote budget still catches the pre-fix quadratic", remote < PREFIX_R
 T:arm("the native budget clears its measured worst", native > NATIVE_WORST, native)
 T:arm("the native budget is tighter than the remote", native < remote, native .. " / " .. remote)
 
--- Every label of the classifier, mapped to the budget its arm assigns: grepping for the
--- name asks whether a filesystem is MENTIONED, not what it MAPS to, and once let a
--- collapsed classifier through.
-local maps, arm_fs = {}, {}
-local body = src:match('\ncase "%$fstype" in\n(.-)\nesac') or ""
-for l in (body .. "\n"):gmatch("([^\n]*)\n") do
-    local labels = l:match("^%s*([%w%*|_%-]+)%)")
-    if labels then
-        arm_fs = {}
-        for f in labels:gmatch("[^|]+") do arm_fs[#arm_fs + 1] = f end
-    end
-    local b = not l:find("^%s*#") and l:match("BUDGET_(%a+)_MS")
-    if b then for _, f in ipairs(arm_fs) do maps[f] = maps[f] or b end end
-end
+-- What each filesystem MAPS to, read from the NATIVE set (anything not in it takes the
+-- remote budget): grepping for a name asks whether it is MENTIONED, not what it maps to,
+-- and once let a collapsed classifier through.
+local set = src:match("\nlocal NATIVE = (%b{})")
+if not set then T:refuse("no-subject", "the NATIVE set moved") end
+local native_fs = {}
+for k in set:gmatch("([%w_]+)%s*=%s*true") do native_fs[k] = true end
+local function maps(f) return native_fs[f] and "NATIVE" or "REMOTE" end
 local bad = {}
-for _, f in ipairs{ "ext4", "btrfs", "apfs" } do if maps[f] ~= "NATIVE" then bad[#bad + 1] = f .. "=" .. tostring(maps[f]) end end
-for _, f in ipairs{ "9p", "drvfs", "cifs", "*" } do if maps[f] ~= "REMOTE" then bad[#bad + 1] = f .. "=" .. tostring(maps[f]) end end
+for _, f in ipairs{ "ext4", "btrfs", "apfs" } do if maps(f) ~= "NATIVE" then bad[#bad + 1] = f .. "=" .. maps(f) end end
+for _, f in ipairs{ "9p", "drvfs", "cifs", "unknown", "msys-inferred" } do if maps(f) ~= "REMOTE" then bad[#bad + 1] = f .. "=" .. maps(f) end end
 T:arm("native filesystems map to the native budget; crossing and unreadable ones to the remote", #bad == 0, table.concat(bad, " "))
-local want = ms and maps[fstype]
-if want then
+if ms then
+    local want = maps(fstype)
     T:arm("the live selection on this host (" .. fstype .. ") is what the classifier maps", (want == "NATIVE" and regime == "native" and tonumber(ms) == native)
         or (want == "REMOTE" and regime == "remote" and tonumber(ms) == remote), o)
-else
-    out.line("note: the live-selection arm was not exercised — unclassified fs '" .. tostring(fstype) .. "' on this host")
 end
 
 -- The step's own ceiling must sit above the largest budget, or the runner kills the step
@@ -62,7 +56,7 @@ local inblk, ceiling, called = false, nil, false
 for l in (fs.read(LIT) .. "\n"):gmatch("([^\n]*)\n") do
     if not l:find("^%s*#") then
         if l:find("^%s*%-%s*step:") then inblk = false end
-        if l:find("freshness-regime-budget.sh", 1, true) then inblk = true; called = true end
+        if l:find("lua/freshness-regime-budget.lua", 1, true) then inblk = true; called = true end
         ceiling = ceiling or (inblk and tonumber(l:match("timeout_ms:%s*(%d+)")))
     end
 end

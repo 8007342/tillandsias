@@ -406,8 +406,10 @@ fi
 # Best-effort by construction: a failure here must never block a cycle (the
 # key being 0644 is bad, but refusing to work is worse), and the script is
 # idempotent, so the common path is two stat calls.
-if [ -x "$ROOT/scripts/clamp-ca-material.sh" ]; then
-    bash "$ROOT/scripts/clamp-ca-material.sh" --fix >/dev/null 2>&1 || true
+# 2623-f35p: a Lua door script now, run by the plan binary this preflight
+# already resolved; absent a binary it is skipped, as a missing .sh was.
+if [ -n "${plan_bin:-}" ] && [ -f "$ROOT/scripts/lua/clamp-ca-material.lua" ]; then
+    ( cd "$ROOT" && "$plan_bin" script run scripts/lua/clamp-ca-material.lua -- --fix ) >/dev/null 2>&1 || true
 fi
 
 # A guard/asset skew advisory used to run here (783-6rik,

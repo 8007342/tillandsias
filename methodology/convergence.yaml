@@ -218,7 +218,8 @@ evidence_bundle:
     - dependency_lock_hash
     - environment_profile
     - litmus_run_ids_and_results
-    # Produced by `scripts/trace-coverage.sh --json` since 2026-08-09.
+    # Produced by `scripts/lua/trace-coverage.lua --json` (scripts/trace-coverage.sh until
+    # 2624-tclu) since 2026-08-09.
     # Grammar: {specs, traced, ghost, annotations, files, ghost_specs[]}.
     #
     # It was a declared-but-unproduced field for its whole life before that.

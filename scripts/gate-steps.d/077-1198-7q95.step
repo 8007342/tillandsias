@@ -16,7 +16,7 @@ STEP_DESC="Checking the claim-expiry sweep ages and attributes from the status w
 STEP_LUA="scripts/lua/test-expire-claims-reads-the-status-write.lua"
 STEP_ERROR="the claim-expiry sweep is reading the event channel again — it would return live claims to ready and name the wrong host (1198-7q95)"
 STEP_OK="claim-expiry sweep reads the status write"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:expire-claims-reads-the-status-write"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:expire-claims-reads-the-status-write:5 at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"

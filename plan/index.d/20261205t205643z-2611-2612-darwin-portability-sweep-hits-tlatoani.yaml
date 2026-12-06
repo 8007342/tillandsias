@@ -1,0 +1,58 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: the scripts/lua BSD portability sweep (macuahuitl's queue item 3), one row per real hit.
+packets:
+- packet_id: provider-device-auth-fixture-reads-mode-with-gnu-stat
+  order: 2611-bsdp
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: macos
+  capability_tags: [lua, fixtures, macos, portability]
+  related: [2594-u35w, 1553-x8js]
+  title: "test-provider-device-auth.lua arm 2.2 is red on darwin: bare `stat -c %a` reads no mode from BSD stat"
+  context: |
+    Sweep of scripts/lua for BSD-only traps, linux-next cdd4bf303, measured on tlatoanis-macbook-air (macOS 27.2.1,
+    /usr/bin/stat is BSD: `stat -c %a` prints "illegal option -- c", rc 1). Failing line, verbatim:
+      FAIL: 2.2 credential file is 0600 — got: mode=
+      violation:provider-device-auth:1-failed
+    scripts/lua/test-provider-device-auth.lua:68 reads the mode with `stat -c %a` and no fallback, so on darwin the
+    mode is empty and the 0600 assertion can never pass, whatever the file's real mode. Its sibling
+    test-command-policy-consent.lua:109-110 already falls back to `stat -f %Lp` and is green here (16 arms).
+  next_action: "Fall back to `stat -f %Lp` when `stat -c` fails, as test-command-policy-consent.lua does."
+  exit_criteria:
+    - "test-provider-device-auth.lua is green on darwin (arm 2.2 reads 600) and unchanged on Linux."
+  verifiable_closure: "litmus:provider-device-auth-shape green on tlatoanis-macbook-air (scripts/lua/test-provider-device-auth.lua, arm 2.2 reads 600)."
+  notes: |
+    size: S
+    implementer_tier: haiku
+  events:
+  - {type: filed, ts: "2026-12-05T20:56:43Z", host: tlatoanis-macbook-air, summary: 'BSD sweep hit 1 of 2: a darwin red from GNU stat -c'}
+- packet_id: codex-oauth-restore-fixture-passes-base64-a-file-operand
+  order: 2612-bsdp
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: macos
+  capability_tags: [lua, fixtures, macos, portability]
+  related: [2080-zcur]
+  title: "test-codex-oauth-restore.lua refuses at setup on darwin: macOS base64 rejects a file operand"
+  context: |
+    Same sweep and host. Failing line, verbatim (path shortened to its scratch leaf):
+      refused: base64 .../target/plan-scratch/codex-oauth-restore-<ms>-1/expected.json: exited base64: invalid argument ...
+      refused:codex-oauth-restore:setup-failed
+    scripts/lua/test-codex-oauth-restore.lua:24 runs `base64 <file>`. Its own comment already avoids GNU `-w0`, but
+    macOS base64 takes the input with `-i FILE` or on stdin, never as a positional operand, so the fixture never
+    reaches an arm on darwin (a refusal, so no green and no red ever recorded here).
+  next_action: "Feed base64 the file on stdin (portable to GNU and BSD), keep joining the lines in Lua."
+  exit_criteria:
+    - "test-codex-oauth-restore.lua runs its arms on darwin and is unchanged on Linux."
+  verifiable_closure: "litmus:codex-device-auth-shape green on tlatoanis-macbook-air (scripts/lua/test-codex-oauth-restore.lua reaches its arms)."
+  notes: |
+    size: S
+    implementer_tier: haiku
+  events:
+  - {type: filed, ts: "2026-12-05T20:56:43Z", host: tlatoanis-macbook-air, summary: 'BSD sweep hit 2 of 2: a darwin setup refusal from a base64 file operand'}

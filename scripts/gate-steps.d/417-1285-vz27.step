@@ -56,18 +56,18 @@
 # its 1263 fragments to a temp dir and runs the built binary six times. No
 # compile in the default path, no container, no network.
 #
-# STEP_SCRIPT is a LITERAL path on purpose: a binding assembled from a variable
+# STEP_LUA is a LITERAL path on purpose: a binding assembled from a variable
 # is invisible to every name-based scan, including the bound-or-retired guard
 # (1063-nraf). Keep it a plain string.
 STEP_DESC="Checking set-field refuses an unknown flag instead of absorbing it and writing (1285-vz27)"
-STEP_SCRIPT="scripts/test-set-field-refuses-unknown-flags.sh"
+STEP_LUA="scripts/lua/test-set-field-refuses-unknown-flags.lua"
 STEP_ERROR="tillandsias-plan set-field can again absorb an unknown flag, consume the next option's value as the field value, WRITE it to the ledger and print success (1285-vz27) — read which arm failed above; ARM 1 failing means the ledger-corrupting path is open"
 STEP_OK="set-field refuses unknown flags before writing"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:set-field-unknown-flags:6/6"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:set-field-unknown-flags:6/6 (1 skipped) at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="crates/tillandsias-plan/src/main.rs plan/index.d/** plan/index.yaml scripts/plan-binary-probe.sh scripts/test-set-field-refuses-unknown-flags.sh"
+STEP_READS="crates/tillandsias-plan/src/main.rs plan/index.d/** plan/index.yaml scripts/plan-binary-probe.sh scripts/lua/test-set-field-refuses-unknown-flags.lua lib/lua/common/fixture.lua"
