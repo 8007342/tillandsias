@@ -9,10 +9,10 @@
 # LIVE check over the real tree is litmus:tray-new-surface-parity-gate
 # (post-build phase). Ruby-free: the check is the Rust policy binary.
 STEP_DESC="Checking the new-surface parity railguard fixture (628-r2vk)"
-STEP_SCRIPT="scripts/test-tray-surface-parity-gate.sh"
+STEP_LUA="scripts/lua/test-tray-surface-parity-gate.lua"
 STEP_ERROR="the new-surface parity railguard broke — surfaces could land rowless again"
 STEP_OK="New-surface parity railguard fixture passed"
 STEP_SERIAL="cargo build --release -p tillandsias-policy on the shared target dir"
 STEP_LANES="cargo"
 STEP_SECOND_REGIME="yolanda 2026-11-23 msys ok:tray-surface-parity-gate:7 at ac15428c5 (fleet-run)"
-STEP_READS="scripts/test-tray-surface-parity-gate.sh"
+STEP_READS="scripts/lua/test-tray-surface-parity-gate.lua lib/lua/common/fixture.lua scripts/plan-binary-probe.sh"

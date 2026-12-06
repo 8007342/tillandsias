@@ -90,7 +90,6 @@ scripts/test-spec-index-endpoint-classification.sh
 scripts/test-token-instrument.sh
 scripts/test-tool-materialize-litmus-surfaces-arm.sh
 scripts/test-tool-materialize.sh
-scripts/test-tray-surface-parity-gate.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-closure.sh
 scripts/verify-version-monotonic.sh
