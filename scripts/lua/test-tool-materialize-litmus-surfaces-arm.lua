@@ -1,6 +1,6 @@
 -- preflight: gate-only — runs scripts/test-tool-materialize.sh several times (nested toolbox arms); 29 s uncapped on yoga 2026-09-29
 -- @env PATH HOME TMPDIR USER LANG XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS TILLANDSIAS_HOST_KIND
--- @trace order:1269-gfdi, spec:ci-release, order:1300-q7eq, order:2178-tmls, order:2626-yzqe
+-- @trace order:1269-gfdi, spec:ci-release, order:1300-q7eq, order:2185-tmls, order:2626-yzqe
 --
 -- test-tool-materialize-litmus-surfaces-arm.lua — PORTED from the .sh of the
 -- same name; same arms (0, 1, 1b, 2, 3, 4), same skips, same verdict grammar.
@@ -113,7 +113,7 @@ if no_toolbox then
     skiparm("ARM 2: needs a toolbox — an injected load cannot reach a margin arm that does not run", why)
 else
     -- ------------------------------------------------------------ ARM 1
-    -- THE STEP'S OWN COMMAND (2178-tmls), read from the YAML, run by bash with
+    -- THE STEP'S OWN COMMAND (2185-tmls), read from the YAML, run by bash with
     -- cwd = the checkout, regime forced QUIET so a genuine red stays a red.
     local arms_cmd
     for _, l in ipairs(lines(fs.read(STEP_FILE) or "")) do
