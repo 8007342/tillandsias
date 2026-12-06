@@ -16,5 +16,7 @@ STEP_DESC="Checking the gate phase report separates CPU time from waiting (839-v
 STEP_LUA="scripts/lua/test-gate-phase-cpu-under-contention.lua"
 STEP_ERROR="the gate's phase report can again present a contended or waiting wall clock as a step's cost (839-veey) — read which arm failed above"
 STEP_OK="The gate phase report separates CPU time from waiting"
-STEP_SECOND_REGIME="lenovinha 2026-12-06 linux ok:gate-phase-cpu-under-contention:12 arms at 0d58a17c2 (taskset + PSI, arm 4 ran; authored on darwin tlatoanis-macbook-air, 9 arms)"
+# Linux run (gate regime, not a second regime): lenovinha 2026-12-06
+# ok:gate-phase-cpu-under-contention:12 arms at 0d58a17c2 (taskset + PSI, arm 4 ran).
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:gate-phase-cpu-under-contention:9 arms rc 0 at d1a5bbb59 (no taskset: arm 4 skipped)"
 STEP_READS="scripts/lua/test-gate-phase-cpu-under-contention.lua build.sh lib/lua/common/fixture.lua"
