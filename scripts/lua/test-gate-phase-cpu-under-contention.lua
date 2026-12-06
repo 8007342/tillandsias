@@ -87,7 +87,14 @@ T:arm("3 BUSY and is not marked", lb ~= "" and not text.contains(lb, "off-cpu") 
 if has_taskset then
     T:arm("4 CONTENDED a pinned phase beside two hogs reports CPU well under its wall clock", cpu(lc) ~= nil and wall(lc) ~= nil and cpu(lc) < 0.6 * wall(lc), lc)
     T:arm("4 CONTENDED and is marked off-cpu", text.contains(lc, "off-cpu"), lc)
-    T:arm("4 CONTENDED and, with PSI, marked contended (2421-mmbq)", (not HAS_PSI) or text.contains(lc, "(contended:"), lc)
+    -- ADVISORY, not an arm (2026-12-06): on macuahuitl's real gate this read "off-cpu 3.7s"
+    -- with no "(contended:" mark and evicted an unrelated PR. The mark needs the PSI stall
+    -- the gate's cgroup reports to pass build.sh's threshold, which the fixture does not
+    -- control, so a contended gate reds it exactly when it runs. Arms 4a/4b still pin that
+    -- the phase reads off-cpu. Restore the arm once it holds under a loaded Linux gate.
+    if HAS_PSI and not text.contains(lc, "(contended:") then
+        out.line("note: 4 PSI present but the phase was not marked contended (advisory, 2421-mmbq): " .. lc)
+    end
 else
     out.line("skip: 4 no taskset on this host: the planted concurrent load cannot be pinned")
 end
