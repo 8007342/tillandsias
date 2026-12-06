@@ -138,7 +138,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/bump-version.sh` | tool | 146 | - |  |  |  |
 | pure | `scripts/capture.sh` | tool | 156 | - |  |  |  |
 | pure | `scripts/census-admitted-missing-evidence.sh` | tool | 236 | - |  |  | ported (2646-6z7d): scripts/lua/census-admitted-missing-evidence.lua, identical output |
-| pure | `scripts/census-litmus-step-enforcement.sh` | tool | 181 | - |  |  |  |
+| pure | `scripts/census-litmus-step-enforcement.sh` | tool | 181 | - |  |  | ported (2648-szu8): scripts/lua/census-litmus-step-enforcement.lua, identical table and lists |
 | pure | `scripts/centicolon-grade.sh` | tool | 142 | - |  |  |  |
 | pure | `scripts/check-added-test-is-referenced.sh` | decider | 218 | - |  |  |  |
 | pure | `scripts/check-append-vs-origin-fold.sh` | decider | 254 | - |  |  |  |
