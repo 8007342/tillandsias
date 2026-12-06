@@ -61,17 +61,9 @@ scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-binary-copy-refresh.sh
 scripts/test-plan-binary-probe.sh
-scripts/test-plan-lane-agreeing-deletion.sh
 scripts/test-plan-only-lane-structural.sh
-scripts/test-plan-orders-fragment-fold.sh
 scripts/test-podman-mock-refusal.sh
-scripts/test-podman-sync-budgets.sh
-scripts/test-portability-idioms.sh
-scripts/test-pre-push-empty-ref-list.sh
-scripts/test-pre-push-plan-lane-fails-closed-without-binary.sh
-scripts/test-pre-push-work-ref-lane.sh
 scripts/test-preflight-fixtures-default-target.sh
-scripts/test-pretooluse-command-policy.sh
 scripts/test-refusal-affordance-added.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh

@@ -493,13 +493,7 @@ scripts scripts/test-opencode-vault-auth-content.sh 3
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
 scripts scripts/test-plan-binary-copy-refresh.sh 1
 scripts scripts/test-plan-only-lane-structural.sh 8
-scripts scripts/test-plan-orders-fragment-fold.sh 7
 scripts scripts/test-podman-mock-refusal.sh 4
-scripts scripts/test-portability-idioms.sh 13
-scripts scripts/test-pre-push-empty-ref-list.sh 6
-scripts scripts/test-pre-push-plan-lane-fails-closed-without-binary.sh 7
-scripts scripts/test-pre-push-work-ref-lane.sh 12
-scripts scripts/test-pretooluse-command-policy.sh 3
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
