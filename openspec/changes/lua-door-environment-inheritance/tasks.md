@@ -85,7 +85,7 @@ in §Follow-up rows; none is filed by this change.
 - [ ] 2.1 **Rename `TILLANDSIAS_WRAPPER_TOKEN` → `TILLANDSIAS_WRAPPER_MARK`**
       in `scripts/with-tillandsias-builder.sh`, `scripts/lib-dispatch-reap.sh`,
       `scripts/check-no-competing-gate.sh`, `scripts/test-dispatch-reap.sh`,
-      `scripts/test-no-competing-gate.sh`,
+      `scripts/lua/test-no-competing-gate.lua`,
       `scripts/test-competing-gate-no-dispatch-cause.sh`. RED: the existing
       `test-dispatch-reap.sh` run with a child started through a Lua door
       under the 1.2 block — the reaper misses the subtree (add that arm
