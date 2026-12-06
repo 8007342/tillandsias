@@ -21,7 +21,7 @@
 # mirror, the forge and inference; this script never checked those.
 #
 # It still answers, with a skip, because cycle-preflight, the service-health
-# self-heal and litmus:ca-ephemeral call it and read its one-line verdict. A
+# self-heal and the ca-ephemeral litmus test call it and read its one-line verdict. A
 # skip is the honest verdict: it never reports a consistency nobody measured.
 #
 # Grammar (one line on stdout, nothing else), unchanged:
