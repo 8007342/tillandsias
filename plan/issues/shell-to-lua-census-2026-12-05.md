@@ -318,7 +318,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/update-convergence-dashboard.sh` | tool | 585 | - |  |  |  |
 | pure | `scripts/validate-spec-cheatsheet-binding-fast.sh` | tool | 11 | - |  |  |  |
 | pure | `scripts/validate-spec-cheatsheet-binding.sh` | tool | 137 | - |  |  |  |
-| pure | `scripts/validate-traces.sh` | tool | 332 | - |  |  |  |
+| pure | `scripts/validate-traces.sh` | tool | 332 | - |  |  | **needs an output-contract decision first**: `--coverage-threshold` prints a JSON object on stdout that `local-ci.sh` (via jq) and `test-trace-coverage.lua` (json.parse, 12 arms) consume, and a Lua port must end stdout on a verdict line; the fixture also mutates the .sh source text by anchor. Claimed by macbookair 2026-12-05, waiting on the coordinator |
 | pure | `scripts/verify-closure.sh` | tool | 242 | - |  |  |  |
 | pure | `skills/start-a-new-project/scaffold.sh` | tool | 221 | - |  |  | **stays shell, do not port**: the skill runs it in USER projects, which have no tillandsias-plan to run Lua (agreed by macbookair and lenovinha) |
 | podman | `build-forge.sh` | tool | 114 | ` podman ` |  |  |  |

@@ -25,7 +25,7 @@ STEP_OK="fleet-heartbeat ledger-blocker classification check passed"
 # says so by name rather than passing.
 STEP_SKIP_EXIT=3
 STEP_SKIP_DESC="scripts/fleet-heartbeat.sh is absent, so the classification could not be exercised"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:fleet-heartbeat-ledger-blocker:11"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:fleet-heartbeat-ledger-blocker:11 at cdd4bf303"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
