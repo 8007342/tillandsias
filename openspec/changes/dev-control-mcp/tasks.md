@@ -1,3 +1,5 @@
+# Refreshed 2026-12-06 (1935-w558, yoga): groups 1-2 done; groups 3-7 are live, each with a ready row (507-510, 512-514); group 8 waits on them. The commit hook ages a change from `created:`, so this refresh does not silence its stale notice; only an archive does, and archiving now would drop the spec target for seven live rows.
+
 # dev-control-mcp — tasks
 
 This change is spec-only (order 506). Sections 2–8 are owned by the named
@@ -32,18 +34,22 @@ packet that lands it.
 
 ## 2. Transport repair (order 505 — `mcp-sock-perlane-attribution`, P0, ships first)
 
-- [ ] 2.1 Bind `<mcp_dir>/<project>-<instance>/mcp.sock` per lane; mount
+> Verified 2026-12-06 (1935-w558, yoga): order 505 is `completed` (plan/archive/packets-2026-08.yaml). Per-lane `$XDG_RUNTIME_DIR/tillandsias/mcp/<project>-<instance>/mcp.sock` via `start_mcp_socket_server_for_lane` (tray/mod.rs:1089, now crate::mcp_socket after 1713-1dnx); `resolve_peer_project` no longer exists; an unattributable peer gets one loud -32000 deny (mcp_socket.rs:1267-1282); labels are equality-validated by local_projects::validate_project_label (mcp_socket.rs:1270, 1307); the forged-env regression is tray/mod.rs:5952 (`TILLANDSIAS_PROJECT=attacker-wins` loses to the listener). Pinned by litmus:host-browser-mcp-lane-socket-shape.
+
+- [x] 2.1 Bind `<mcp_dir>/<project>-<instance>/mcp.sock` per lane; mount
   only that lane's subdirectory into its forge.
-- [ ] 2.2 Derive `(project, instance)` from the accepting listener; delete
+- [x] 2.2 Derive `(project, instance)` from the accepting listener; delete
   environ-based attribution from the dispatch path (`resolve_peer_project`
   survives at most as a diagnostic log field, never as identity).
-- [ ] 2.3 Equality-validate project labels against enumerated local
+- [x] 2.3 Equality-validate project labels against enumerated local
   projects before any name/path construction (incl. the
   `main.rs:12721-12722` join sites).
-- [ ] 2.4 Regression tests: forged `TILLANDSIAS_PROJECT` has no effect;
+- [x] 2.4 Regression tests: forged `TILLANDSIAS_PROJECT` has no effect;
   cross-lane socket invisible; unattributable peer denied once, loudly.
 
 ## 3. Gate + registry (order 507 — `dev-control-gate-and-registry`, P2)
+
+> Open as of 2026-12-06: order(s) 507 `ready` in the plan; this change is their spec target, so it stays unarchived until they land (1935-w558).
 
 - [ ] 3.1 Add the `dev-control` cargo feature (not in `default`); wrap all
   verb code, descriptors, and name strings in it; assert release build
@@ -65,6 +71,8 @@ packet that lands it.
 
 ## 4. Shared components (order 508 — `dev-rebuild-shared-components`, P3)
 
+> Open as of 2026-12-06: order(s) 508 `ready` in the plan; this change is their spec target, so it stays unarchived until they land (1935-w558).
+
 - [ ] 4.1 Force path into `ensure_image_exists` gated by
   `runtime_phase::container_mutations_allowed`; order-494 plain-rm
   recreate protocol; `rebuild-deferred` on live sibling; leaf-digest
@@ -74,6 +82,8 @@ packet that lands it.
 
 ## 5. Relaunch plumbing (order 509 — `resume-relaunch-plumbing`, P4, rescoped)
 
+> Open as of 2026-12-06: order(s) 509 `ready` in the plan; this change is their spec target, so it stays unarchived until they land (1935-w558).
+
 - [ ] 5.1 Relaunch-request token store/consume: 0600, TTL, nonce bound to
   ticket, atomic rename, loud log; equality-validated path components.
 - [ ] 5.2 Seed-prompt env-only threading, 8 KiB cap, `--` separators in
@@ -82,6 +92,8 @@ packet that lands it.
 
 ## 6. Forge self-restart (order 510 — `forge-self-restart-lifecycle`, P5)
 
+> Open as of 2026-12-06: order(s) 510 `ready` in the plan; this change is their spec target, so it stays unarchived until they land (1935-w558).
+
 - [ ] 6.1 Build-before-destroy cycle; `pending_teardown` deadline;
   ownership-proven stop+rm; post-destroy failure path naming the exact
   recreate command; restart tiers `restart|fresh|full`.
@@ -89,6 +101,8 @@ packet that lands it.
   --phase pre-build`.
 
 ## 7. Surface polish (orders 512/513/514)
+
+> Open as of 2026-12-06: order(s) 512, 513 and 514 `ready` in the plan; this change is their spec target, so it stays unarchived until they land (1935-w558).
 
 - [ ] 7.1 Order 512: `agent_init.sh` advertisement via the read-only
   signal; cheatsheet (statuses, never retry-hammer, push-first flow);
