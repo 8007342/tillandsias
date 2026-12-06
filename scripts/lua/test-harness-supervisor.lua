@@ -14,7 +14,7 @@
 --   7 the entrypoints and the image are wired, and the matcher reds on a copy
 --     with the supervisor stripped (634-39ik)
 --
--- Verdict: ok:harness-supervisor:7 arms | violation:harness-supervisor:<n>-failed
+-- Verdict: ok:harness-supervisor:8 arms | violation:harness-supervisor:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("harness-supervisor")
@@ -92,6 +92,18 @@ local function count(s, want)
     return n
 end
 local OC = "exec /usr/local/bin/harness-supervisor opencode"
+-- The interactive lane execs OpenCode DIRECTLY, with or without lane arguments between
+-- the binary and "$@" (2573-lmlb added "${oc_tui_args[@]}" for Local Models). A line
+-- that routes through harness-supervisor is not direct.
+local function direct_execs(s)
+    local n = 0
+    for _, l in ipairs(text.lines(s)) do
+        if l:match('^%s*exec "%$OC_BIN"') and l:find('"$@"', 1, true) and not l:find("harness-supervisor", 1, true) then
+            n = n + 1
+        end
+    end
+    return n
+end
 local oc = fs.read("images/default/entrypoint-forge-opencode.sh")
 local cx = fs.read("images/default/entrypoint-forge-codex.sh")
 local stripped = {}
@@ -100,8 +112,18 @@ for _, l in ipairs(text.lines(oc)) do
 end
 local w = { oc = count(oc, OC), cx = count(cx, "exec /usr/local/bin/harness-supervisor codex"),
     copied = count(fs.read("images/default/Containerfile"), "/usr/local/bin/harness-supervisor"),
-    direct = count(oc, 'exec "$OC_BIN" "$@"'), neg = count(table.concat(stripped, "\n"), OC) }
+    direct = direct_execs(oc), neg = count(table.concat(stripped, "\n"), OC) }
 T:arm("7 wiring: 2 opencode + 1 codex supervised lanes, image COPY+chmod, interactive lane direct; red on a stripped copy",
     w.oc == 2 and w.cx == 1 and w.copied >= 2 and w.direct == 1 and w.neg == 0,
     ("oc=%d cx=%d copied=%d direct=%d neg=%d"):format(w.oc, w.cx, w.copied, w.direct, w.neg))
+-- 7b the direct-exec matcher, over in-memory lines: the bare and the lane-argument forms
+--    count, a supervised interactive exec and a commented one do not.
+local probe = table.concat({
+    '    exec "$OC_BIN" "$@"',
+    '    exec "$OC_BIN" "${oc_tui_args[@]}" "$@"',
+    '    exec /usr/local/bin/harness-supervisor opencode "$OC_BIN" "$@"',
+    '    # exec "$OC_BIN" "$@"',
+}, "\n")
+T:arm("7b the interactive-lane matcher counts direct execs with or without lane args, never a supervised or commented one",
+    direct_execs(probe) == 2, "counted " .. direct_execs(probe) .. " of 4 probe lines (want 2)")
 T:finish()

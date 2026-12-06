@@ -18,8 +18,10 @@
 -- skills against each agent's DOCUMENTED search path, so neither a new lane
 -- nor a wrong directory name can pass by omission.
 --
---   1 every images/default/entrypoint-forge-*.sh calls load_agent_profile and
---     none names /opt/config-overlay
+--   1 every images/default/entrypoint-forge-*.sh calls load_agent_profile, or execs
+--     an entrypoint that does (the Local Models wrapper, 2573-lmlb), and none names
+--     /opt/config-overlay
+--   1b NEGATIVE: the exec rule resolves its target (profile-less, missing, /opt path fail)
 --   2 the image's profile, run against an image-shaped HOME, makes every
 --     generic skill resolvable at every agent's documented global skill dir
 --   3 every generic skill's frontmatter meets OpenCode's discovery rules:
@@ -59,24 +61,67 @@ if ROOT == "" or not fs.exists(PROFILE) then
 end
 
 -- ── ARM 1: every entrypoint, found by listing ──────────────────────────────
-local entrypoints, missing = {}, {}
-for _, f in ipairs(fs.list(ROOT .. "/" .. IMG) or {}) do
-    local base = f:match("([^/]+)$") or f
-    if text.is_match(base, [[^entrypoint-forge-.*\.sh$]]) then
-        entrypoints[#entrypoints + 1] = base
-        local src = fs.read(IMG .. "/" .. base)
-        local loads = false
+-- judge(sources): sources maps an entrypoint file name to its text. An entrypoint
+-- passes when it calls load_agent_profile itself, or when it EXECS another
+-- entrypoint (exec /usr/local/bin/entrypoint-*.sh) that passes in turn — the
+-- exec rule 2573-lmlb added to the flaky-installs litmus (3d99651e8). The exec
+-- TARGET is resolved by name: a missing or profile-less target does not count.
+-- Naming /opt/config-overlay anywhere fails, whatever it execs.
+local function judge(sources)
+    local loads, execs = {}, {}
+    for f, src in pairs(sources) do
         for _, l in ipairs(text.lines(src)) do
-            if text.is_match(l, [=[^load_agent_profile([[:space:]]|$)]=]) then loads = true end
-        end
-        if not loads or text.contains(src, "/opt/config-overlay") then
-            missing[#missing + 1] = base
+            if text.is_match(l, [=[^load_agent_profile([[:space:]]|$)]=]) then loads[f] = true end
+            local t = l:match("^%s*exec%s+/usr/local/bin/(entrypoint%-[%w%-]+%.sh)")
+            if t then execs[f] = t end
         end
     end
+    local function ok(f, seen)
+        if text.contains(sources[f], "/opt/config-overlay") then return false end
+        if loads[f] then return true end
+        local t = execs[f]
+        if not t or seen[t] or sources[t] == nil then return false end
+        seen[t] = true
+        return ok(t, seen)
+    end
+    local names, missing = {}, {}
+    for f in pairs(sources) do names[#names + 1] = f end
+    table.sort(names)
+    local n = 0
+    for _, f in ipairs(names) do
+        if f:match("^entrypoint%-forge%-.+%.sh$") then
+            n = n + 1
+            if not ok(f, { [f] = true }) then missing[#missing + 1] = f end
+        end
+    end
+    return n, missing
 end
-check("1 all " .. #entrypoints .. " forge entrypoints (by listing) call load_agent_profile",
-    #entrypoints >= 5 and #missing == 0,
-    "found " .. #entrypoints .. "; not loading the profile from where the image installs it: " .. table.concat(missing, " "))
+local image = {}
+for _, f in ipairs(fs.list(ROOT .. "/" .. IMG) or {}) do
+    local base = f:match("([^/]+)$") or f
+    if text.is_match(base, [[^entrypoint-.*\.sh$]]) then image[base] = fs.read(IMG .. "/" .. base) or "" end
+end
+local n_ep, missing = judge(image)
+check("1 all " .. n_ep .. " forge entrypoints (by listing) load the profile, directly or through the entrypoint they exec",
+    n_ep >= 5 and #missing == 0,
+    "found " .. n_ep .. "; not loading the profile from where the image installs it: " .. table.concat(missing, " "))
+
+-- ── ARM 1b: the exec rule resolves its target (negative arms, in memory) ──
+local LOADS = "#!/usr/bin/env bash\nload_agent_profile\n"
+local BARE = "#!/usr/bin/env bash\necho no profile here\n"
+local function wrap(t) return "#!/usr/bin/env bash\nexec /usr/local/bin/" .. t .. " \"$@\"\n" end
+local _, m1 = judge({ ["entrypoint-forge-real.sh"] = LOADS, ["entrypoint-forge-bare.sh"] = BARE,
+    ["entrypoint-forge-wrap.sh"] = wrap("entrypoint-forge-bare.sh") })
+local _, m2 = judge({ ["entrypoint-forge-wrap.sh"] = wrap("entrypoint-forge-absent.sh") })
+local _, m3 = judge({ ["entrypoint-forge-real.sh"] = LOADS, ["entrypoint-forge-wrap.sh"] = wrap("entrypoint-forge-real.sh") })
+local _, m4 = judge({ ["entrypoint-forge-real.sh"] = LOADS,
+    ["entrypoint-forge-wrap.sh"] = "#!/usr/bin/env bash\n. /opt/config-overlay/mcp/agent-profile.sh\n" .. wrap("entrypoint-forge-real.sh") })
+local j = function(m) return "{" .. table.concat(m, ",") .. "}" end
+check("1b the exec rule resolves its target: a wrapper exec'ing a profile-less or missing entrypoint fails, one exec'ing a loader passes",
+    #m1 == 2 and m1[1] == "entrypoint-forge-bare.sh" and m1[2] == "entrypoint-forge-wrap.sh"
+        and #m2 == 1 and m2[1] == "entrypoint-forge-wrap.sh" and #m3 == 0
+        and #m4 == 1 and m4[1] == "entrypoint-forge-wrap.sh",
+    "bare-target=" .. j(m1) .. " missing-target=" .. j(m2) .. " loader-target=" .. j(m3) .. " opt-path=" .. j(m4))
 
 -- The generic skill list, from the profile's own default.
 local prof = fs.read(PROFILE)
