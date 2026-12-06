@@ -1504,3 +1504,9 @@ specs:
   - litmus:forge-git-identity-source
   coverage_ratio: 1
   last_verified: '2026-09-28'
+- spec_id: podman-image-eviction
+  status: active
+  litmus_tests:
+  - litmus:manage-cache-evicts-every-old-image
+  coverage_ratio: 1
+  last_verified: '2026-12-05'

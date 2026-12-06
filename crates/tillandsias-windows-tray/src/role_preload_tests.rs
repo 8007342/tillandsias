@@ -131,6 +131,8 @@ fn set(models: &[&str], max_resident: usize) -> PreloadSet {
     PreloadSet {
         models: models.iter().map(|s| s.to_string()).collect(),
         max_resident,
+        chat: Vec::new(),
+        chat_ctx_size: 32768,
     }
 }
 
@@ -175,6 +177,62 @@ fn unknown_profile_or_bad_map_is_an_error() {
         preload_set(r#"{"profiles":{"windows":{"preload":["a"]}}}"#, "windows").is_err(),
         "a map without max_resident is refused, never treated as unbounded"
     );
+    assert!(
+        preload_set(
+            r#"{"profiles":{"windows":{"preload":["a"],"max_resident":3}}}"#,
+            "windows"
+        )
+        .is_err(),
+        "a map without chat_ctx_size is refused: lemond's -1 auto-sizes to the model maximum"
+    );
+}
+
+// ── Context bound (order 2611-m2w7) ─────────────────────────────────────────
+// lemond's default ctx_size -1 sizes a chat model to its maximum context:
+// Qwen3-4B auto-sized to ~194k tokens (~30 GB) and was OOM-killed (memo,
+// 2557-9tjn). Every chat model the tray loads carries the profile's bound.
+
+#[test]
+fn both_profiles_bound_chat_context_to_32k() {
+    for profile in ["windows", "linux"] {
+        let s = preload_set(ROLE_MAP_JSON, profile).unwrap();
+        assert_eq!(s.chat_ctx_size, 32768, "{profile}");
+    }
+}
+
+#[tokio::test]
+async fn a_chat_model_load_body_carries_ctx_size_32768() {
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let chat = "Qwen3-4B-Instruct-2507-GGUF";
+    assert!(s.models.iter().any(|m| m == chat));
+    let f = FakeLemonade::new(models_body(&[chat, EMBED_DEFAULT_MODEL], &[]), &[]);
+    let (_s, sleep) = recorder();
+    let only = PreloadSet {
+        models: vec![chat.into(), EMBED_DEFAULT_MODEL.into()],
+        ..s
+    };
+    preload_roles(true, &f, &only, &fast_backoff(), &sleep).await;
+    let loads = f.loads.lock().unwrap().clone();
+    let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(v["model_name"], chat);
+    assert_eq!(v["ctx_size"], 32768);
+    assert_eq!(
+        loads[1],
+        embed_load_body(EMBED_DEFAULT_MODEL),
+        "the embed model keeps its pinned args, untouched by the chat bound"
+    );
+}
+
+#[test]
+fn every_windows_preload_model_is_either_embed_or_a_bounded_chat_model() {
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    for m in &s.models {
+        let embed = m == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&m.as_str());
+        assert!(
+            embed || s.chat.contains(m),
+            "{m} is preloaded but in no chat role, so it would load unbounded"
+        );
+    }
 }
 
 // ── Load order, skips, residency ────────────────────────────────────────────
