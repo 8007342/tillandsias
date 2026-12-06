@@ -55,7 +55,7 @@
 # This step is the one case where the darwin run is not a courtesy: the defect it
 # guards EXISTS ONLY on a host without setsid, so a Linux-only attestation would
 # be an attestation from the regime that cannot reproduce the bug.
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-09-22 darwin ok:preflight-setsid-probe:4"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:preflight-setsid-probe:5 arms at cdd4bf303"
 
 STEP_DESC="Checking the preflight probes for setsid and names its isolation mode (1352-vmbc)"
 STEP_LUA="scripts/lua/test-preflight-setsid-probe.lua"

@@ -5,7 +5,7 @@ STEP_DESC="Checking sccache survives a deleted long TMPDIR (1812-bztj)"
 STEP_LUA="scripts/lua/test-sccache-long-tmpdir.lua"
 STEP_ERROR="the sccache daemon inherited a deleted TMPDIR and later compiles fail (1812-bztj) — see the FAIL lines above"
 STEP_OK="sccache long-TMPDIR fixture passed"
-STEP_SECOND_REGIME="macbookair 2026-10-23 darwin skip:no-sccache — sccache is not on this regime's build path; scripts/sccache-wrapper.sh execs the bare compiler when sccache is absent, so the defect's subject does not exist here (1812-bztj)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin skip:sccache-long-tmpdir:no-sccache at cdd4bf303"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.

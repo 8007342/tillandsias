@@ -132,6 +132,11 @@ pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
     // check-deslop-sweep-health (829-dkuc, ported in 2400-hwnk): a rule that could
     // not be scored is NOT a pass, and gets its own exit (2), never ok's 0.
     ("unknown:", &[2]),
+    // verify-closure (1443-qwpj, ported in 2619-vcls): a closure whose command ran
+    // and missed is unmet (exit 1); one that cannot be scored as written is
+    // unscoreable (exit 2), a refusal to accept, never ok's 0.
+    ("unmet:", &[1]),
+    ("unscoreable:", &[2]),
 ];
 
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {

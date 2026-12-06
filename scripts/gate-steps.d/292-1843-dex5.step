@@ -11,7 +11,7 @@ STEP_DESC="Checking the builder does not mistake a failed toolbox list for an ab
 STEP_LUA="scripts/lua/test-builder-toolbox-exists.lua"
 STEP_ERROR="with-tillandsias-builder.sh can again read a transient toolbox-list failure as an absent builder and try to recreate it (1843-dex5); see which arm failed above"
 STEP_OK="builder existence check survives a failed toolbox list"
-STEP_SECOND_REGIME="macuahuitl 2026-10-23 darwin skip:linux-only — toolbox and with-tillandsias-builder.sh are the Linux build path; darwin builds natively and never calls _toolbox_exists (1843-dex5)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:builder-toolbox-exists:4 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="drives podman"
 STEP_LANES="podman"

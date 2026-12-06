@@ -20,7 +20,7 @@ STEP_OK="salvage-refs ledger trunk fallback check passed"
 # says so by name rather than passing.
 STEP_SKIP_EXIT=3
 STEP_SKIP_DESC="scripts/lua/check-salvage-refs-ledger.lua is absent, so the fallback could not be exercised"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:salvage-refs-ledger-fixture:7 arms (work/2380-psba @ 9943432f7)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:salvage-refs-ledger-fixture:7 arms at cdd4bf303"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.

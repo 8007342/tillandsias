@@ -106,6 +106,8 @@ const LEGACY: &[(&str, &[i32])] = &[
     ("claimed-elsewhere:", &[1]),
     ("unknown-packet:", &[2]),
     ("unknown:", &[2]),
+    ("unmet:", &[1]),
+    ("unscoreable:", &[2]),
 ];
 
 #[test]

@@ -22,7 +22,7 @@ STEP_OK="Pending capability row check passed"
 # and the retry already absorbs the loaded case. Pinned by
 # scripts/lua/test-capability-row-could-not-run-is-not-a-code-red.lua.
 STEP_HOST_STATE="load"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:   the tree is restored to ok:release-preflight"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:   SIGKILL mid-run (no trap runs): rc 137 and the live plan/ STILL unchanged; the only residue is an ignored scaffold (1 -> 2), swept below at cdd4bf303"
 
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
