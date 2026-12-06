@@ -94,7 +94,7 @@ critical_path:
     assert_output_contains: "ok:smoke-forge-lane-cold-host-outcome:"
     timeout_ms: 120000
   - step: "spec-index endpoint failures are classified"
-    command: "bash scripts/test-spec-index-endpoint-classification.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-spec-index-endpoint-classification.lua 2>&1"
     expected_behavior: "ok:spec-index-endpoint-classification-fixture:"
     assert_exit: 0
     assert_output_contains: "ok:spec-index-endpoint-classification-fixture:"
