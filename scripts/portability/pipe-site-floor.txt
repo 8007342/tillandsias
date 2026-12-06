@@ -459,7 +459,6 @@ scripts scripts/release-freeze.sh 8
 scripts scripts/release-preflight-local.sh 1
 scripts scripts/release-preflight.sh 9
 scripts scripts/report-held-claims.sh 2
-scripts scripts/resolve-smoke-release.sh 4
 scripts scripts/run-forge-project.sh 4
 scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
