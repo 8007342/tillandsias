@@ -6,7 +6,7 @@
 # functions from build.sh and runs them over waiting, busy, detached and (with
 # taskset) contended phases.
 #
-# BOUND 2634-mc7u: the fixture landed with 839-veey/2421-mmbq but nothing ran
+# BOUND 2026-12-06 (coordinator bind-or-retire): the fixture landed with 839-veey/2421-mmbq but nothing ran
 # it (no step, no build.sh reference, no litmus). Bound after a run on trunk
 # c8e6d0273 on darwin. It crashed at that point: a local `out` string shadowed
 # the runtime's out table, so `out.line` failed on every host without taskset.
