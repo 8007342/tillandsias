@@ -27747,7 +27747,10 @@ mod tests {
         );
 
         // Negative: a path that does not exist is not mounted.
-        restore.set("TILLANDSIAS_LEMONADE_STORE", "/nonexistent/tillandsias-lemonade-store");
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
         let args = build_inference_run_args(certs, image, false);
         assert!(
             !args.iter().any(|a| a.ends_with(target)),
