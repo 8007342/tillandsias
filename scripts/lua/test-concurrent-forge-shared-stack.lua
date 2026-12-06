@@ -1,4 +1,4 @@
--- @env PATH HOME TMPDIR TILLANDSIAS_BIN CARGO_TARGET_DIR RUSTUP_HOME CARGO_HOME
+-- @env PATH HOME TMPDIR RUSTUP_HOME CARGO_HOME
 -- @trace spec:podman-orchestration, spec:litmus-framework, order:443, order:666-qbjd
 --
 -- test-concurrent-forge-shared-stack.lua — concurrent forges must be safe
@@ -21,8 +21,8 @@
 --       test shared_stack_ensure_refuses_upgrade_skewed_mirror_under_live_sibling)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-concurrent-forge-shared-stack.lua
--- Env:   TILLANDSIAS_BIN=<path> reuse a prebuilt binary (default
---        target/debug/tillandsias, built with cargo when absent).
+-- Env:   none read from the caller beyond the toolchain homes; the binary is
+--        the checkout's target/debug/tillandsias, rebuilt incrementally on each run.
 -- Verdict: ok:concurrent-forge-shared-stack:<n> arms | violation:...
 
 local fixture = require "common.fixture"
@@ -35,15 +35,19 @@ local TOOLCHAIN = {
     PATH = PATH0, HOME = REAL_HOME,
     RUSTUP_HOME = envs("RUSTUP_HOME") or (REAL_HOME .. "/.rustup"),
     CARGO_HOME = envs("CARGO_HOME") or (REAL_HOME .. "/.cargo"),
-    CARGO_TARGET_DIR = envs("CARGO_TARGET_DIR"),
 }
-local BIN = envs("TILLANDSIAS_BIN") or ((envs("CARGO_TARGET_DIR") or (ROOT .. "/target")) .. "/debug/tillandsias")
-
-if not fs.exists(BIN) then
+-- ORDER 2305-zm8j: a gate exports TILLANDSIAS_* (TILLANDSIAS_BIN included) and an
+-- absolute CARGO_TARGET_DIR, and proc.run hands both to every child. The subject
+-- is THIS checkout's code, so the fixture builds and runs it from the checkout's
+-- own target/ and drops both from every child it starts. `cargo build` always
+-- runs: it is incremental, and it keeps the lane binary in step with the tree.
+local UNSET = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }
+local BIN = ROOT .. "/target/debug/tillandsias"
+do
     local r = proc.run{ argv = { "cargo", "build", "-q", "-p", "tillandsias-headless", "--bin", "tillandsias" },
-        cwd = ROOT, env = TOOLCHAIN, timeout_ms = 1800000 }
-    if r.code ~= 0 or not fs.exists(BIN) then
-        T:refuse("no-binary", "tillandsias not found/built at " .. BIN .. " " .. (r.stderr or ""):sub(1, 300))
+        cwd = ROOT, env = TOOLCHAIN, env_unset = UNSET, timeout_ms = 1800000 }
+    if r.code ~= 0 or proc.run{ argv = { "test", "-x", BIN }, timeout_ms = 5000 }.code ~= 0 then
+        T:refuse("no-binary", "tillandsias not built at " .. BIN .. " " .. (r.stderr or ""):sub(1, 300))
     end
 end
 if proc.run{ argv = { "flock", "--version" }, timeout_ms = 5000 }.code ~= 0 then
@@ -77,7 +81,7 @@ local function case_env(label)
     put(d.abs .. "/podman-calls.log", "")
     d.env = {
         PATH = SHIM .. ":" .. PATH0, HOME = d.abs .. "/home", XDG_RUNTIME_DIR = d.abs .. "/runtime",
-        RUSTUP_HOME = TOOLCHAIN.RUSTUP_HOME, CARGO_HOME = TOOLCHAIN.CARGO_HOME, CARGO_TARGET_DIR = TOOLCHAIN.CARGO_TARGET_DIR,
+        RUSTUP_HOME = TOOLCHAIN.RUSTUP_HOME, CARGO_HOME = TOOLCHAIN.CARGO_HOME,
         LITMUS_PODMAN_MODE = "fake", LITMUS_PODMAN_STATEFUL_CONTAINERS = "1",
         LITMUS_PODMAN_STATE_DIR = d.abs .. "/state", LITMUS_PODMAN_CALLS_FILE = d.abs .. "/podman-calls.log",
         TILLANDSIAS_ROOT = ROOT, TILLANDSIAS_NO_SINGLETON = "1", TILLANDSIAS_DESTRUCTIVE_RESET_OK = "0",
@@ -87,7 +91,7 @@ local function case_env(label)
     return d
 end
 local function run(d, argv, timeout)
-    local r = proc.run{ argv = argv, cwd = ROOT, env = d.env, env_unset = { "TILLANDSIAS_PODMAN_BIN" },
+    local r = proc.run{ argv = argv, cwd = ROOT, env = d.env, env_unset = UNSET,
         timeout_ms = timeout or 300000 }
     local log = (r.stdout or "") .. (r.stderr or "")
     return r.code, log, "rc=" .. tostring(r.code) .. " " .. log:sub(-600)
@@ -106,7 +110,7 @@ T:arm("1 second-forge ensure reuses the running shared containers", rc == 0, why
 
 -- fixture 2a
 d = case_env("case2a")
-T:must{ SHIM .. "/podman", "create", "--name", "tillandsias-projB-forge", "mock-forge-image", env = d.env }
+T:must{ SHIM .. "/podman", "create", "--name", "tillandsias-projB-forge", "mock-forge-image", env = d.env, env_unset = UNSET }
 rc, log, why = run(d, LANE)
 T:arm("2a lane exits 0 with a created sibling", rc == 0, why)
 T:arm("2a cleanup names the created sibling lane",
