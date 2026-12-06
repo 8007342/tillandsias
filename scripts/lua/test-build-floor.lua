@@ -10,9 +10,10 @@
 --   5 a packet naming litmus:<x> that does not exist: violation:floor:litmus-missing:<x>
 --   6 a row that only QUOTES a verdict containing "-litmus:" (ok:x-litmus:y:5/5) names
 --     no litmus; it was read as litmus-missing:y and reddened the floor (2626-yzqe)
+--   7 a litmus whose every step named a skip is NOT-RUN by name, not "ran"; a passing control is ran (2638-u5pu)
 -- Each sabotage asserts it changed what it meant to (a no-op sabotage reads
 -- exactly like a passing check).
--- Verdict: ok:build-floor:6-arms (0) | violation:build-floor:<arm>:<why> (1)
+-- Verdict: ok:build-floor:7-arms (0) | violation:build-floor:<arm>:<why> (1)
 local BIN = env.get("TILLANDSIAS_PLAN_BIN")
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms) return proc.run{ argv = argv, timeout_ms = ms or 60000 } end
@@ -98,6 +99,29 @@ if not (fs.read(S .. "/plan/index.d/c.yaml") or ""):find("-litmus:arm-surfaced",
 g({ "add", "-A" }); g({ "commit", "-q", "-m", "prose row" })
 v, code = floor()
 if v:find("litmus-missing:arm-surfaced", 1, true) or code ~= 0 then fail(6, "quoted-verdict-read-as-a-litmus:" .. v) end
+reset()
+
+-- 7 a test whose every step named a skip asked no question: NOT-RUN by name,
+-- never "ran" (2638-u5pu). A stub runner stands in for run-litmus-test.sh and
+-- prints the runner's own verdict line; the control reports a pass and must
+-- count as ran, so a floor that called everything not-run would go red here.
+fs.mkdir(S .. "/scripts"); fs.mkdir(S .. "/openspec/litmus-tests")
+local function stub(passed, skipped)
+    fs.write(S .. "/scripts/run-litmus-test.sh", "#!/usr/bin/env bash\necho 'skip:display-thing:no-display'\n"
+        .. "echo 'Test Verdicts: passed=" .. passed .. " advisory=0 skipped=" .. skipped .. " not-run=0 failed=0' >&2\nexit 0\n")
+end
+stub(0, 1)
+fs.write(S .. "/openspec/litmus-tests/litmus-display-thing.yaml", "name: litmus:display-thing\nsize: e2e\n")
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "display litmus" })
+local o7
+v, code, o7 = floor()
+if code ~= 0 or not v:find("litmus=0ran/0skipped/1not-run", 1, true)
+    or not o7:find("display-thing(skip:display-thing:no-display)", 1, true) then
+    fail(7, "all-skip-test-not-named-not-run:" .. v)
+end
+stub(1, 0)
+v, code = floor()
+if code ~= 0 or not v:find("litmus=1ran/0skipped/0not-run", 1, true) then fail(7, "control-pass-not-counted-ran:" .. v) end
 
 run({ "rm", "-rf", S })
-verdict.emit("ok:build-floor:6-arms", 0)
+verdict.emit("ok:build-floor:7-arms", 0)
