@@ -26,7 +26,7 @@ STEP_DESC="Checking this host's plan binary refuses to write when asked to read 
 STEP_SCRIPT="scripts/check-plan-binary-current.sh"
 STEP_ERROR="this host's plan binary WRITES on a read-only invocation — see the remedy above (1079-qb8k)"
 STEP_OK="Plan-binary write-is-opt-in check passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:plan-binary-write-is-opt-in+role-satisfies:/Users/tlatoani/claudia/tillandsias/target/debug/tillandsias-plan arms=16/0 copies=0 path=<none-on-PATH> at cdd4bf303"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:plan-binary-write-is-opt-in+role-satisfies:<checkout-debug-plan-binary> arms=16/0 copies=0 path=<none-on-PATH> at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target; drives podman"
 STEP_LANES="cargo podman"
