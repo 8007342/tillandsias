@@ -7,5 +7,5 @@ STEP_DESC="Checking the PreToolUse command hook refuses what it must (2371-knda)
 STEP_LUA="scripts/lua/test-pretooluse-command-policy.lua"
 STEP_ERROR="the command hook agents run under no longer refuses or allows as pinned (1443-we89) — see the FAIL lines above"
 STEP_OK="pretooluse-command-policy fixture passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-26 darwin ok:pretooluse-command-policy:40 arms (work/2400-prg4 @ b2c62d37a)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:pretooluse-command-policy:40 arms rc 0 at 29f981063 (Lua port, revived after the trunk merge)"
 STEP_READS="scripts/hooks/claude-pretooluse-command-policy.sh scripts/lua/check-bash-dialect.lua images/default/lib-common.sh scripts/plan-binary-probe.sh scripts/lua/test-pretooluse-command-policy.lua"

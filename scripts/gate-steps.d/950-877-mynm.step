@@ -11,4 +11,4 @@ STEP_LANES="podman timing"
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
 STEP_READS="scripts/hooks/pre-push-local-gate.sh scripts/lua/test-pre-push-empty-ref-list.lua"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-26 darwin ok:pre-push-empty-ref-list:11 arms (work/2400-prg4 @ b2c62d37a)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:pre-push-empty-ref-list:11 arms rc 0 at 29f981063 (Lua port, revived after the trunk merge)"

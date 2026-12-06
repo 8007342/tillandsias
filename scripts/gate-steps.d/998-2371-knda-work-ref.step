@@ -7,6 +7,6 @@ STEP_DESC="Checking the pre-push work-ref lane warns and the trunk gate stays (2
 STEP_LUA="scripts/lua/test-pre-push-work-ref-lane.lua"
 STEP_ERROR="the work-ref lane or the gate on linux-next no longer holds as pinned (1315-4a7j) — see the FAIL lines above"
 STEP_OK="pre-push-work-ref-lane fixture passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-26 darwin ok:work-ref-lane:8 arms (work/2400-prg4 @ b2c62d37a)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:work-ref-lane:8 arms rc 0 at 29f981063 (Lua port, revived after the trunk merge)"
 STEP_READS="scripts/land-on-platform-branch.sh scripts/lua/check-landing-provenance.lua scripts/hooks/pre-push-local-gate.sh scripts/lua/test-pre-push-work-ref-lane.lua"
 STEP_SERIAL="adds and removes a scratch git worktree of this checkout"
