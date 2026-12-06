@@ -183,6 +183,15 @@ case "$rc_2h:$out_2h" in
     *) bad "GATE an unusable base must be could-not-run rc=3 (2632-iu72) — got rc=$rc_2h [$out_2h]" ;;
 esac
 
+# 2i. ORDER 2632-iu72, the legitimate case: NO base named and NO origin/linux-next
+# in the checkout (a shallow or single-branch clone, a forge mirror without the
+# ref). That must not red a gate, and must not read as ok either: a NAMED skip, rc 0.
+out_2i="$(env -u TILLANDSIAS_SIGPIPE_BASE -u TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_SIGPIPE_ROOT="$repo" bash "$GATE" 2>/dev/null)"; rc_2i=$?
+case "$rc_2i:$out_2i" in
+    0:skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:origin/linux-next) pass "GATE no base named and none in the checkout is a named skip rc 0, not ok and not a fail (2632-iu72)" ;;
+    *) bad "GATE no base named and none in the checkout must be a named skip rc=0 (2632-iu72) — got rc=$rc_2i [$out_2i]" ;;
+esac
+
 # 3. The recommended rewrite of the same check passes.
 printf '#!/usr/bin/env bash\nset -uo pipefail\nout="$(cat /etc/hosts)"\nif grep -q root <<<"$out"; then :; fi\n' > "$repo/scripts/victim.sh"
 run_gate 0 "GATE the here-string rewrite of the same check passes"

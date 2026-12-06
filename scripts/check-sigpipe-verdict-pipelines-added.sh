@@ -62,8 +62,8 @@
 # reason-bearing, so an exemption is a recorded decision, not a silent one.
 #
 # Grammar (one line on stdout, nothing else):
-#   ^(ok:sigpipe-verdict-added:[0-9]+ checked|violation:sigpipe-verdict-added:[0-9]+|could-not-run:sigpipe-verdict-added:base-unavailable:<ref>|blocked:sigpipe-verdict-added:scan-empty)$
-#   rc: 0 ok, 1 violation or blocked, 3 could-not-run (2632-iu72: an unusable base is no longer ok).
+#   ^(ok:sigpipe-verdict-added:[0-9]+ checked|violation:sigpipe-verdict-added:[0-9]+|skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:<ref>|could-not-run:sigpipe-verdict-added:base-unavailable:<ref>|blocked:sigpipe-verdict-added:scan-empty)$
+#   rc: 0 ok or named skip (no base named, none in this checkout), 1 violation or blocked, 3 could-not-run (a named base that does not resolve; 2632-iu72).
 #
 # Pinned by litmus:sigpipe-verdict-pipeline-shape.
 
@@ -111,14 +111,26 @@ fi
 # empty tree to see every line), so peel to a tree: a missing object still fails
 # (2241-f8jg).
 # ORDER 2632-iu72: a guard asserts its population. An unusable base used to
-# answer ok:sigpipe-verdict-added:base-unavailable (rc 0), and a fixture pointed
-# at the wrong root read that as clean. It now says it could not run (rc 3).
-# The base-unavailable marker stays for test-added-deciders-refuse-a-missing-base.
+# answer ok:sigpipe-verdict-added:base-unavailable (rc 0) whatever the cause, and
+# a fixture pointed at the wrong root read that as clean. The two causes now
+# answer differently, and neither answers ok:
+#   - a base the CALLER named (TILLANDSIAS_SIGPIPE_BASE / TILLANDSIAS_GATE_DIFF_BASE)
+#     that does not resolve is a caller error: could-not-run, rc 3;
+#   - no base named and no origin/linux-next in this checkout is legitimate (a
+#     shallow or single-branch clone, a forge mirror without that ref): a NAMED
+#     skip, rc 0, so it never reds a gate (634-39ik: this guard only ever adds).
+# Both keep the base-unavailable marker (test-added-deciders-refuse-a-missing-base).
 if ! git rev-parse --verify --quiet "$base_ref^{tree}" >/dev/null 2>&1; then
-    echo "could-not-run:sigpipe-verdict-added:base-unavailable:$base_ref"
-    echo "  why: base ref '$base_ref' does not resolve in $REPO_ROOT, so no added line could be judged" >&2
-    echo "  remedy: fetch the base (git fetch origin linux-next), or set TILLANDSIAS_SIGPIPE_BASE to a ref this repo has" >&2
-    exit 3
+    if [ -n "${TILLANDSIAS_SIGPIPE_BASE:-}${TILLANDSIAS_GATE_DIFF_BASE:-}" ]; then
+        echo "could-not-run:sigpipe-verdict-added:base-unavailable:$base_ref"
+        echo "  why: the caller named base '$base_ref', and it does not resolve in $REPO_ROOT, so no added line could be judged" >&2
+        echo "  remedy: fetch it, or point TILLANDSIAS_SIGPIPE_ROOT/TILLANDSIAS_SIGPIPE_BASE at a repo and ref that agree" >&2
+        exit 3
+    fi
+    echo "skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:$base_ref"
+    echo "  why: no base was named and this checkout has no $base_ref (a shallow or single-branch clone, or a mirror without it), so there is no diff to judge; this is not a pass" >&2
+    echo "  remedy: git fetch origin linux-next, then re-run to have added lines judged" >&2
+    exit 0
 fi
 
 # Producers whose output is unbounded BY NATURE. Deliberately excludes
