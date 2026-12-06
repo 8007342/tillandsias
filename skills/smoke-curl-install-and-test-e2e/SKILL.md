@@ -441,6 +441,129 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
 
 ---
 
+## IP — In-place (non-destructive) lanes (2629-ckw5)
+
+Operator ruling 2026-12-05: an in-place smoke runs on every cut with no
+per-run ask; the destructive §1–§2 reset runs once a week per host, on
+Mondays. In-place means installing the cut OVER the existing state: no
+distro/VM unregister, no cache purge, no credential delete. Every platform's
+in-place section has the same steps and the same evidence file names:
+
+| step | what | evidence |
+|---|---|---|
+| -1 | `date -u` before anything else; date the run by this, never by an `_archived-<ts>` folder | `00-run-start.txt` (`run_start=`, `lane=in-place`, `subject=<tag>`) |
+| 0 | resolve `SmokeTag` with the §0 step 2 block; refuse an empty or malformed tag | — |
+| 1 | install the release's own installer, pinned with `TILLANDSIAS_VERSION=<tag>` | `01-install.log`, `01-install-exit.txt`, `01-installer.sha256`, `01-artifact.sha256` |
+| 2 | `tray --version`; refuse unless it names the tag (bounded match) | `01-version.txt` |
+| 3 | no reset; wait for Ready, then `--diagnose --json` | `03-status-summary.txt`, `03-diagnose.json` |
+| 4 | the forge lane with the SMOKE-AGENT-OK prompt; sign-in lines are never captured | `04-opencode.log` |
+| 5 | `credential-step.txt`: `carried over` unless a sign-in was observed in this run | `credential-step.txt` |
+| 6 | attest per §5a (`TILLANDSIAS_SMOKE_HOST=<host>` when `hostname -s` is not this host's name) | `05-attest.txt` |
+
+`01-installer.sha256` and `01-artifact.sha256` each hold the computed hex and
+the published `SHA256SUMS-<platform>` line, and the step refuses when they
+differ. If an installer prints no artifact line, the file says so; it is
+never left absent.
+
+### In-place (non-destructive): Windows
+
+Proven on yolanda, v56.12.5.1, 2026-12-05 (§4 SMOKE-AGENT-OK, attest
+`msys/9fc9a960…` pass). `install-windows.ps1` writes its `sha256: ok (<hex>)`
+line to `%TEMP%\tillandsias-install.log`, not to the console, so step 1 copies
+that log in. Run the §0 step 2 PowerShell resolve block first, in the same
+session, so `$SmokeTag` is set.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$E = 'target\smoke-e2e'
+# -1: archive the previous round, then date this one.
+if (Test-Path $E) {
+  $old = Get-ChildItem $E -File
+  if ($old) { $a = Join-Path $E ('_archived-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddtHHmmssz')); New-Item -ItemType Directory $a | Out-Null; $old | Move-Item -Destination $a }
+} else { New-Item -ItemType Directory $E | Out-Null }
+# 0: the tag must already be resolved and well formed.
+if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "SmokeTag is empty or malformed ('$SmokeTag') - run the §0 step 2 resolve block" }
+@("run_start=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))", 'lane=in-place', "subject=$SmokeTag") | Set-Content "$E\00-run-start.txt"
+$Base = "https://github.com/8007342/tillandsias/releases/download/$SmokeTag"
+$Sums = (Invoke-WebRequest "$Base/SHA256SUMS-windows" -UseBasicParsing).Content -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+function Get-SumsLine([string]$name) { $Sums | Where-Object { ($_ -split '\s+')[1] -in @($name, "*$name") } | Select-Object -First 1 }
+
+# 1: the installer, pinned; keep its own log and both digests.
+$Installer = (Invoke-WebRequest "$Base/install-windows.ps1" -UseBasicParsing).Content
+$tmp = Join-Path $E 'install-windows.ps1.tmp'; [IO.File]::WriteAllText($tmp, $Installer)
+$got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower(); Remove-Item $tmp
+$pub = Get-SumsLine 'install-windows.ps1'
+@("computed=$got", "published=$pub") | Set-Content "$E\01-installer.sha256"
+if (-not $pub -or ($pub -split '\s+')[0] -ne $got) { throw 'install-windows.ps1 does not match SHA256SUMS-windows' }
+$ilog = Join-Path $env:TEMP 'tillandsias-install.log'; Remove-Item $ilog -ErrorAction SilentlyContinue
+$env:TILLANDSIAS_VERSION = $SmokeTag; $installExit = 0
+try { Invoke-Expression $Installer *>&1 | Out-Null; if ($LASTEXITCODE) { $installExit = $LASTEXITCODE } } catch { $installExit = 1 }
+Remove-Item Env:TILLANDSIAS_VERSION
+"install_exit=$installExit" | Set-Content "$E\01-install-exit.txt"
+if (Test-Path $ilog) { Copy-Item $ilog "$E\01-install.log" } else { 'install-windows.ps1 wrote no %TEMP% log' | Set-Content "$E\01-install.log" }
+if ($installExit -ne 0) { throw "install failed (exit $installExit)" }
+$line = Select-String -Path "$E\01-install.log" -Pattern 'sha256: ok \(([0-9a-f]{64})\)' | Select-Object -Last 1
+$apub = Get-SumsLine "tillandsias-tray-$($SmokeTag.TrimStart('v'))-windows-x64.zip"
+if ($line) {
+  $ahex = $line.Matches[0].Groups[1].Value
+  @("installer_line=$ahex", "published=$apub") | Set-Content "$E\01-artifact.sha256"
+  if (-not $apub -or ($apub -split '\s+')[0] -ne $ahex) { throw 'the installed artifact does not match SHA256SUMS-windows' }
+} else { @('installer_line=absent (no "sha256: ok" line in 01-install.log)', "published=$apub") | Set-Content "$E\01-artifact.sha256"; throw 'no artifact sha256 line' }
+
+# 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
+$tray = "$env:LOCALAPPDATA\Programs\Tillandsias\tillandsias-tray.exe"
+& $tray --version 2>&1 | Set-Content "$E\01-version.txt"
+if ((Get-Content "$E\01-version.txt" -Raw) -notmatch ('(?<![0-9.])' + [regex]::Escape($SmokeTag.TrimStart('v')) + '(?![0-9.])')) { throw "01-version.txt does not name $SmokeTag" }
+
+# 3: no reset. Ready with podman, then diagnose.
+& $tray --provision-once *>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "provision-once failed (exit $LASTEXITCODE)" }
+$deadline = (Get-Date).AddSeconds(60); $status = $null
+do {
+  $j = & $tray --status-once --json 2>$null
+  if ($LASTEXITCODE -eq 0) { $status = $j | ConvertFrom-Json }
+  if ($status -and $status.phase -eq 'Ready' -and $status.podman_ready) { break }
+  Start-Sleep -Seconds 5
+} while ((Get-Date) -lt $deadline)
+"phase=$($status.phase) podman_ready=$($status.podman_ready)" | Set-Content "$E\03-status-summary.txt"
+if ($status.phase -ne 'Ready' -or -not $status.podman_ready) { throw 'not Ready with podman' }
+& $tray --diagnose --json 2>&1 | Set-Content "$E\03-diagnose.json"
+```
+
+Step 4 runs from Git bash with the tray running (a tray-less guest idles
+out; see the forge-lane note in §4). The lane goes through `systemd-run`, and
+its script goes into the guest on stdin, never as an argument string:
+
+```bash
+cat > target/work/lane-in-place.sh <<'EOF'
+mkdir -p /root/smoke
+cat > /root/smoke/lane.sh <<'IN'
+#!/bin/bash
+P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
+tillandsias-headless --cloud 8007342/tillandsias --opencode --prompt "$P" > /root/smoke/lane.log 2>&1
+echo "rc=$?" >> /root/smoke/lane.log
+IN
+chmod +x /root/smoke/lane.sh; rm -f /root/smoke/lane.log
+systemctl reset-failed smoke-lane 2>/dev/null
+systemd-run --unit=smoke-lane --collect /root/smoke/lane.sh
+EOF
+MSYS_NO_PATHCONV=1 wsl.exe -d tillandsias -u root -- bash -s < target/work/lane-in-place.sh
+# Wait for the rc= line, then keep the log WITHOUT any sign-in line:
+MSYS_NO_PATHCONV=1 wsl.exe -d tillandsias -u root -- cat /root/smoke/lane.log | tr -d '\r' \
+  | grep -viE 'device|login|code|verif|token|auth' > target/smoke-e2e/04-opencode.log
+grep -qx 'rc=0' target/smoke-e2e/04-opencode.log
+```
+
+Then judge `04-opencode.log` with §4's answer check; this lane adds no
+answer check of its own.
+
+Step 5 writes `credential-step.txt` as `measured: carried over; the --cloud
+clone succeeded; the sign-in flow was not exercised` when §4 passed and no one
+signed in during the run (coordinator ruling, 2026-12-05). Step 6 is §5a
+with `--regime msys-x64` and the asset `tillandsias-tray-<ver>-windows-x64.zip`.
+
+---
+
 ## 1 — Curl-install the latest release (DESTRUCTIVE — the installer resets local state)
 
 **Do not start this section unless §0 step 6 passed.** The installer's SOFT
