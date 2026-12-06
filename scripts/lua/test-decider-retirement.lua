@@ -48,10 +48,12 @@ local function retired(x)
     return n
 end
 local BOOT = tree("scripts/install.sh", "scripts/ensure_toolbox.sh", "scripts/hooks/pre-commit-openspec.sh", "build.sh", "launch.sh")
-local CLEAN = { "ok:bash-dialect-clean", "ok:sigpipe-verdict-added:base-unavailable", "ok:jq-callsites:0:floor:0" }
+-- 2632-iu72: with no base named and none in the checkout, the sigpipe decider
+-- answers a NAMED skip (not ok); its population still counts.
+local CLEAN = { "ok:bash-dialect-clean", "skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:", "ok:jq-callsites:0:floor:0" }
 for i, n in ipairs(DECIDERS) do
     local x = decider(n, BOOT)
-    T:arm("1 " .. n .. " answers " .. CLEAN[i] .. " and prints its population", x.out == CLEAN[i] and x.err:find("\npopulation=%d+ bootstrap=%d+\n") ~= nil, x.why)
+    T:arm("1 " .. n .. " answers " .. CLEAN[i] .. " and prints its population", (x.out == CLEAN[i] or (CLEAN[i]:sub(-1) == ":" and x.out:sub(1, #CLEAN[i]) == CLEAN[i])) and x.err:find("\npopulation=%d+ bootstrap=%d+\n") ~= nil, x.why)
 end
 local x = retire(BOOT)
 T:arm("2a a bootstrap-only tree retires all three", x.rc == 0 and retired(x) == 3 and x.last == "ok:decider-retirement:0 live", x.why)

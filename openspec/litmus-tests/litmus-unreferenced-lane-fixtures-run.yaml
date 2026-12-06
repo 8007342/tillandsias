@@ -5,7 +5,7 @@ description: >
   ORDER 2098-i5fr (family A of 2096-pq2g, part 3). Sixteen hermetic shell
   fixtures for the land, push, litmus, smoke and launcher lanes were green and
   meaningful, but nothing that runs on its own ever ran them, so
-  scripts/check-added-test-is-referenced.sh counted them in its standing
+  scripts/lua/check-added-test-is-referenced.lua counted them in its standing
   total. Each pins a regression named in its header. This litmus runs each one
   and requires its own verdict line. Measured green on macuahuitl 2026-11-17,
   one at a time under a 6 GiB cap.
@@ -13,7 +13,7 @@ severity: high
 size: quick
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
 critical_path:
   - step: "a blocked push is refused within a bound, not silence"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-land-push-bounded.lua 2>&1"
@@ -52,7 +52,7 @@ critical_path:
     assert_output_contains: "ok:plan-binary-survives-wrapper:3 arms"
     timeout_ms: 120000
   - step: "a path deleted on both sides is agreement in the plan lane"
-    command: "bash scripts/test-plan-lane-agreeing-deletion.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-lane-agreeing-deletion.lua 2>&1"
     expected_behavior: "ok:plan-lane-agreeing-deletion:"
     assert_exit: 0
     assert_output_contains: "ok:plan-lane-agreeing-deletion:"
@@ -94,7 +94,7 @@ critical_path:
     assert_output_contains: "ok:smoke-forge-lane-cold-host-outcome:"
     timeout_ms: 120000
   - step: "spec-index endpoint failures are classified"
-    command: "bash scripts/test-spec-index-endpoint-classification.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-spec-index-endpoint-classification.lua 2>&1"
     expected_behavior: "ok:spec-index-endpoint-classification-fixture:"
     assert_exit: 0
     assert_output_contains: "ok:spec-index-endpoint-classification-fixture:"

@@ -123,7 +123,7 @@ critical_path:
     # each phase row. Failed on the pre-fix tree (no _gate_run_id_begin).
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-gate-phase-rows-carry-run-id.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:gate-phase-rows-carry-run-id-fixture:5"
+    expected_behavior: "ok:gate-phase-rows-carry-run-id-fixture:6"
 
   - step: "785-ibu9: a phase with no measurable work is labelled build-span and slowest= marks it ~span"
     # The honesty half: when there is no attributable number, the wall-clock

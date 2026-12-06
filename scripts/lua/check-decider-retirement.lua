@@ -164,7 +164,12 @@ for _, d in ipairs({ "check-bash-dialect", "check-sigpipe-verdict-pipelines-adde
         local pn, pb = l:match("^population=(%d+) bootstrap=(%d+)$")
         if pn then n, b = tonumber(pn), tonumber(pb) end
     end
-    if v:find("scan-empty", 1, true) or v:find("empty-population", 1, true) or v:sub(1, 14) == "could-not-run:" then
+    -- 2632-iu72: an unusable BASE now answers could-not-run:...:base-unavailable
+    -- (it used to answer ok). The population is printed BEFORE the base check
+    -- precisely so it still counts here, so that one could-not-run is answered.
+    local base_only = n ~= nil and v:find(":base-unavailable", 1, true) ~= nil
+    if v:find("scan-empty", 1, true) or v:find("empty-population", 1, true)
+        or (v:sub(1, 14) == "could-not-run:" and not base_only) then
         out.line("blocked:decider-retirement:" .. d .. ":" .. v)
         unanswered = unanswered + 1
     elseif not n then

@@ -6,7 +6,7 @@
 # macOS onboarding sweep. Each step is a seeded-defect-equivalent grep:
 # reintroducing the defect class at any pinned site flips exactly that step
 # red. Container/CI-only scripts (materialize-macos-tar-to-img.sh,
-# checksum.sh, build-image.sh's degrades-to-unknown digest, release.yml's
+# build-image.sh's degrades-to-unknown digest, release.yml's
 # ubuntu runner steps) are deliberately NOT pinned — they never run on a
 # macOS host and bare coreutils there is correct.
 name: litmus:macos-portability-residuals

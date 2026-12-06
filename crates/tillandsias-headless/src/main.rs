@@ -772,6 +772,16 @@ fn main() {
             std::env::set_var(key, value);
         }
     }
+    if listen_vsock_port.is_some() {
+        // ORDER 2628-pkhz: lane launches are separate processes that do not
+        // inherit this env; leave the facts on the guest tmpfs. A fresh
+        // service has not been dialed yet, so a stale armed marker goes.
+        let dir = Path::new(lemonade_lane::STATE_DIR);
+        lemonade_lane::clear_marker(dir, lemonade_lane::ARMED_MARKER);
+        if vm_guest_skips_local_inference(true) {
+            lemonade_lane::write_marker(dir, lemonade_lane::VM_GUEST_MARKER);
+        }
+    }
     let debug = user_args.iter().any(|a| a == "--debug");
     let diagnostics = user_args.iter().any(|a| a == "--diagnostics");
     let init = user_args.iter().any(|a| a == "--init");
@@ -4492,13 +4502,24 @@ fn try_overlay_self_heal<H: OverlayHeal>(
     Ok(true)
 }
 
+/// ORDER 2628-pkhz: a VM guest (TILLANDSIAS_NO_LOCAL_INFERENCE) never runs the
+/// ollama container, so no lane launch builds its image either; Linux keeps
+/// the list as given.
+fn lane_images_to_ensure<'a>(images: &[&'a str], no_local_inference: bool) -> Vec<&'a str> {
+    images
+        .iter()
+        .copied()
+        .filter(|i| !(no_local_inference && *i == "inference"))
+        .collect()
+}
+
 fn ensure_versioned_images(
     root: &Path,
     image_names: &[&str],
     version: &str,
     debug: bool,
 ) -> Result<(), String> {
-    for image in image_names {
+    for image in lane_images_to_ensure(image_names, local_inference_disabled()) {
         let tag = versioned_image_tag(image, version);
         ensure_image_exists(root, image, &tag, debug)?;
     }
@@ -7926,6 +7947,9 @@ fn local_inference_disabled() -> bool {
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
             .ok()
             .as_deref(),
+    ) || lemonade_lane::marker_present(
+        Path::new(lemonade_lane::STATE_DIR),
+        lemonade_lane::VM_GUEST_MARKER,
     )
 }
 
@@ -33516,7 +33540,7 @@ mod tests {
     /// launch) re-ran both and minted new IDs, bouncing a live sibling.
     ///
     /// Runs only under the fixture env (fake stateful podman on PATH; see
-    /// scripts/test-concurrent-forge-shared-stack.sh); a bare `cargo test`
+    /// scripts/lua/test-concurrent-forge-shared-stack.lua); a bare `cargo test`
     /// has no podman mock wired and skips loudly, mirroring
     /// source_built_init_and_status_check_smoke_uses_fake_podman.
     #[test]
@@ -33526,7 +33550,7 @@ mod tests {
         {
             eprintln!(
                 "[shared-stack fixture] skipped: needs LITMUS_PODMAN_MODE=fake + \
-                 LITMUS_PODMAN_STATEFUL_CONTAINERS=1 (run via scripts/test-concurrent-forge-shared-stack.sh)"
+                 LITMUS_PODMAN_STATEFUL_CONTAINERS=1 (run via scripts/lua/test-concurrent-forge-shared-stack.lua)"
             );
             return;
         }
@@ -33711,7 +33735,7 @@ mod tests {
     /// make the launch ensure REFUSE loudly — recreating would destroy the
     /// mirror out from under the sibling (order 443) — and issue no run/rm
     /// for the mirror. Runs only under the fixture env (fake stateful podman
-    /// on PATH; see scripts/test-concurrent-forge-shared-stack.sh).
+    /// on PATH; see scripts/lua/test-concurrent-forge-shared-stack.lua).
     #[test]
     fn shared_stack_ensure_refuses_upgrade_skewed_mirror_under_live_sibling() {
         if std::env::var("LITMUS_PODMAN_MODE").as_deref() != Ok("fake")
@@ -33719,7 +33743,7 @@ mod tests {
         {
             eprintln!(
                 "[shared-stack fixture] skipped: needs LITMUS_PODMAN_MODE=fake + \
-                 LITMUS_PODMAN_STATEFUL_CONTAINERS=1 (run via scripts/test-concurrent-forge-shared-stack.sh)"
+                 LITMUS_PODMAN_STATEFUL_CONTAINERS=1 (run via scripts/lua/test-concurrent-forge-shared-stack.lua)"
             );
             return;
         }
@@ -40450,6 +40474,22 @@ esac
             linux,
             INIT_IMAGES.to_vec(),
             "Linux builds the same set as before"
+        );
+    }
+
+    /// 2628-pkhz: a lane launch on a VM guest ensured the ollama image anyway
+    /// (Local Models waited on "image inference ensure still running").
+    #[test]
+    fn lane_image_ensure_drops_inference_only_when_disabled_2628() {
+        let lane = launch_images::launch_images(launch_images::LaunchSite::Opencode);
+        assert!(lane.contains(&"inference"));
+        let guest = lane_images_to_ensure(lane, true);
+        assert!(!guest.contains(&"inference"), "{guest:?}");
+        assert_eq!(guest.len(), lane.len() - 1, "every other image is kept");
+        assert_eq!(
+            lane_images_to_ensure(lane, false),
+            lane.to_vec(),
+            "Linux unchanged"
         );
     }
 

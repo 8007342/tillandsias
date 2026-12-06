@@ -607,7 +607,7 @@ fi
 #       label=<what> [since=<utc>] [transcript=<path>]
 #
 # --from-transcript (order 1437-3pj7) measures the token fields with
-# scripts/session-tokens.sh from the harness transcript instead of taking them
+# `tillandsias-plan session-tokens` from the harness transcript instead of taking them
 # from the caller, and prints the measured line; every record carries `source`.
 #
 # `label` is what makes token_recur: possible: it names the WORK, not the cycle,
@@ -652,7 +652,16 @@ if [ "${1:-}" = "--emit-tokens" ]; then
         et_st_args=()
         [ -n "$et_transcript" ] && et_st_args+=(--transcript "$et_transcript")
         [ -n "$et_since" ] && et_st_args+=(--since "$et_since")
-        et_line="$(bash "$(dirname "$0")/session-tokens.sh" ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
+        # The work is `tillandsias-plan session-tokens`; with no binary the
+        # answer is source=absent (the resolver-only session-tokens.sh shim
+        # was removed, 2627-v848).
+        . "$SCRIPT_DIR/plan-binary-probe.sh"
+        et_plan="$(cd "$REPO_ROOT" && resolve_plan_binary 2>/dev/null)" || et_plan=""
+        case "$et_plan" in ./*) et_plan="$REPO_ROOT/${et_plan#./}" ;; esac
+        et_line=""
+        if [ -n "$et_plan" ]; then
+            et_line="$("$et_plan" session-tokens ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
+        fi
         [ -n "$et_line" ] || et_line="main_ctx=0 main_ctx_cumulative=0 subagent_tokens=0 agents=0 by_model=- source=absent"
         for kv in $et_line; do
             case "$kv" in
@@ -1619,7 +1628,7 @@ if [ -n "$SINCE_REF" ] && git -C "$REPO_ROOT" rev-parse --verify "$SINCE_REF" >/
     # merged. The merge commit itself still counts: making it was cycle work.
     commits="$(git -C "$REPO_ROOT" rev-list --count --first-parent "${SINCE_REF}..HEAD" 2>/dev/null || echo -)"
 fi
-# traces= is read from `scripts/trace-coverage.sh --gate`, the ghost-trace
+# traces= is read from the trace-coverage gate (`--gate`), the ghost-trace
 # ratchet that REPLACED the rendered trace index (order 625, 2026-08-08).
 #
 # ORDER 1004-j4p4 — THIS BLOCK PROBED A SCRIPT THAT NO LONGER EXISTED. Until
@@ -1639,7 +1648,11 @@ fi
 # The probe's exit code sets the FIELD, never the reporter's: gate exit 0 is
 # current, exit 1 (a new ghost, or a baseline that must be pruned) is stale,
 # any other exit is an unavailable: that carries the code.
-traces_probe="$REPO_ROOT/scripts/trace-coverage.sh"
+# 2624-tclu: the gate is scripts/lua/trace-coverage.lua since the .sh's port, run
+# through PLAN_BIN (resolved above); no runner is named, not "unknown".
+traces_probe="$REPO_ROOT/scripts/lua/trace-coverage.lua"
+_tc_plan="$PLAN_BIN"
+case "$_tc_plan" in ./*) _tc_plan="$REPO_ROOT/${_tc_plan#./}" ;; esac
 if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
     # 2006-wahn: a FIXTURE that asks about other lines opts out of the
     # repository-wide ghost-trace gate, measured at 1.75 s a call on the macOS
@@ -1647,12 +1660,12 @@ if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
     # alone outran its 30 s step budget. Like SKIP_GRADE, the field still prints
     # and says why. Never set by a cycle.
     traces="skipped:source=TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES"
-elif [ ! -e "$traces_probe" ]; then
-    traces="unavailable:probe-missing:scripts/trace-coverage.sh"
-elif [ ! -x "$traces_probe" ]; then
-    traces="unavailable:probe-not-executable:scripts/trace-coverage.sh"
+elif [ ! -f "$traces_probe" ]; then
+    traces="unavailable:probe-missing:scripts/lua/trace-coverage.lua"
+elif [ -z "$_tc_plan" ]; then
+    traces="unavailable:no-plan-binary"
 else
-    out="$("$traces_probe" --gate 2>/dev/null)"; traces_rc=$?
+    out="$("$_tc_plan" script run "$traces_probe" -- --gate --root "$REPO_ROOT" 2>/dev/null)"; traces_rc=$?
     case "$traces_rc" in
         0) case "$out" in
                *ok:ghost-trace-gate*) traces="current" ;;
