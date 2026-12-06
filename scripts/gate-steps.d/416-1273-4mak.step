@@ -49,7 +49,7 @@ STEP_DESC="Checking the smoke verifies a signature and never reads could-not-run
 STEP_LUA="scripts/lua/test-smoke-verifies-a-signature.lua"
 STEP_ERROR="the release acceptance smoke can again promote a release without verifying any signature, or a host without cosign can report a verified one (1273-4mak) — read which arm failed above; ARM 0 failing means §1s was removed from the runbook and no lane verifies anything"
 STEP_OK="The smoke verifies a signature; could-not-run is not a pass"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:smoke-verifies-a-signature:5/5 at cdd4bf303"
+STEP_SECOND_REGIME="lenovinha-silverblue 2026-12-06 linux ok:smoke-verifies-a-signature:5/5 at 2ecb21894 (Lua port, sha256sum /usr/bin; authored on darwin tlatoanis-macbook-air)"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
