@@ -593,6 +593,11 @@ _now_ms() {
 _cpu_children_now() {
     local f="${_PHASE_CPU_FILE:-$SCRIPT_DIR/target/.gate-phase-cpu}"
     _CPU_NOW=-1
+    # 2633-t43m: defined before ANY return. With no target/ (a fresh worktree) the
+    # `times` write fails and the early return below used to leave _PSI_NOW unset,
+    # so the phase start died under set -u ("_PSI_NOW: unbound variable") and
+    # ./build.sh --gate-steps . --gate-step N never reached its step.
+    _PSI_NOW=-1
     { times >"$f"; } 2>/dev/null || return 0
     _CPU_NOW="$(awk 'NR == 2 { s = 0
             for (i = 1; i <= 2; i++) { t = $i; m = t; sub(/m.*/, "", m); sec = t; sub(/^[0-9]+m/, "", sec); sub(/s$/, "", sec); s += m * 60000 + sec * 1000 }
