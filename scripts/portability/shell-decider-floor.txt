@@ -48,13 +48,11 @@ scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-groundtruth-corpus-declaration.sh
-scripts/test-guest-binaries-nix-lane.sh
 scripts/test-host-tools.sh
 scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
-scripts/test-no-competing-gate.sh
 scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-binary-copy-refresh.sh
@@ -68,8 +66,6 @@ scripts/test-salvage-net.sh
 scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-sigpipe-verdict-pipelines.sh
 scripts/test-skill-canonicalization-remedy.sh
-scripts/test-token-instrument.sh
-scripts/test-tool-materialize-litmus-surfaces-arm.sh
 scripts/test-tool-materialize.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-closure.sh

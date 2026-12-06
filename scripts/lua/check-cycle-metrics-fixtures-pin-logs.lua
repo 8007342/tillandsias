@@ -63,7 +63,7 @@ for _, f in ipairs(files) do
     ::continue::
 end
 if bad > 0 then
-    out.line("  Pin each to an empty scratch file (see scripts/test-token-instrument.sh, order 2150-vf2v),")
+    out.line("  Pin each to an empty scratch file (see scripts/lua/test-token-instrument.lua, order 2150-vf2v),")
     out.line("  or add the fixture to EXEMPT in this file with the reason it never reports.")
     verdict.emit("violation:" .. NAME .. ":" .. bad .. "-unpinned", 1)
 end
