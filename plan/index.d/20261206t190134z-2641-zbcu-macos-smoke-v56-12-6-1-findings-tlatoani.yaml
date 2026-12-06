@@ -1,0 +1,56 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air from the v56.12.6.1 in-place macOS smoke (run_start 2026-12-06T17:59:24Z), on macuahuitl's direction.
+packets:
+  - packet_id: macos-in-place-smoke-provisions-while-the-relaunched-tray-is-rebuilding
+    order: 2641-zbcu
+    status: ready
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [smoke, macos, skills]
+    size: S
+    implementer_tier: sonnet
+    title: |
+      The in-place macOS smoke runs --provision while the tray that install-macos.sh just reopened is rebuilding in the same image dir; wait for the tray's rebuild first
+    context: |
+      skills/smoke-curl-install-and-test-e2e "In-place (non-destructive): macOS" step 3 runs
+      "$TRAY" --provision right after the installer. install-macos.sh opens the app, and on an unclean previous
+      stop that tray starts its own REBUILD (deletes rootfs.img, fetches the Fedora Cloud image) in
+      ~/Library/Application Support/tillandsias. Measured 2026-12-06 on tlatoanis-macbook-air, v56.12.6.1: the
+      two raced and --provision exited 1 with "expand qcow2 -> raw: open .../rootfs.qcow2: No such file or
+      directory" (evidence target/smoke-e2e/03-provision.log, archived with the run). The verdict was about the
+      runbook, not the release.
+    exit_criteria:
+      - 'The in-place macOS block waits for the running tray to finish its rebuild (tray.log event Routing Proxy after the launch epoch, bounded, with a named timeout) before any --provision or --diagnose, and never starts a second provision while the tray process is provisioning.'
+      - 'A fixture runs the block''s wait against a scripted tray.log: Ready-with-Securing-Vault alone does not end the wait, Routing Proxy does, and silence ends in a named timeout.'
+    unscoreable: 'runbook text plus a fixture that does not exist yet; the fixture is the deliverable'
+    related: [2629-ckw5, 1751-ipuw]
+    next_action: Add the wait to the skill block and its fixture.
+  - packet_id: macos-tray-polls-a-dead-vm-for-an-hour-with-no-failure-and-no-relaunch
+    order: 2641-m7qf
+    status: ready
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [macos, tray, vz, reliability]
+    size: M
+    title: |
+      After the guest VM stops, the macOS tray logs "Invalid virtual machine state. The virtual machine is no longer live" every 30 s indefinitely, prints no failure, and never marks the VM failed or relaunches it
+    context: |
+      v56.12.6.1 on tlatoanis-macbook-air, 2026-12-06: after an unclean-stop REBUILD the tray booted a fresh guest
+      at 18:00:23Z ("Auto-boot: VM is running"). The guest reached its login prompt on hvc0 (no kernel fault on
+      the console) and the VM stopped at ~18:01:53Z. From then to 19:00Z the tray logged 117 vm-status polls of
+      "VZ connect error: Invalid virtual machine state. The virtual machine is no longer live" and nothing else:
+      no failure line, no VM state change, no relaunch. The menu showed nothing actionable, so the host had no
+      working forge for an hour and nothing said so. Why the guest stopped is a separate question; its disk and
+      console are kept APFS-cloned at ~/tillandsias-evidence/v56.12.6.1-vm-stop/ on that host (rootfs.img holds
+      the dead boot's journal), with the tray log since launch.
+    exit_criteria:
+      - 'Within N minutes (N named in code, at most 5) of the VZ VM leaving the running state, the tray prints one named failure line (VM stopped: <VZ state/error>, since <ts>) and the VM is marked failed in the menu and in --diagnose --json.'
+      - 'The failed state offers relaunch (or performs one bounded automatic relaunch, logged); repeated vm-status polls of a dead VM stop flooding the log.'
+      - 'A test drives the VZ-stopped path through a fake runtime and asserts the failure line and the state change within the bound.'
+    verifiable_closure: 'cargo test -p tillandsias-macos-tray names the dead-VM test, and it reds when the detection is removed.'
+    related: [1810-sl5h, 1744-xjfw, 2450-gkop]
+    next_action: Find where vm-status poll errors are swallowed in the macOS tray and route VZ guestDidStop / state changes to a failed state.
