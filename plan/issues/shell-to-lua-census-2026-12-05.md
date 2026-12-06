@@ -29,7 +29,7 @@ A mention can still mislead. The **signal** column shows the exact match, so any
 | **listener** | any host; opens a socket, so check port use | 2 | 1 | 0 | 0 | 1 | 0 | **4** | 2 |
 | **all** | | 221 | 70 | 43 | 9 | 108 | 7 | **458** | 87 |
 
-**Not free to port** (see each row's note): `skills/start-a-new-project/scaffold.sh` and `scripts/test-support/secret-tool-fake.sh` stay shell; `scripts/tillandsias-host-push-cert.sh` mints a credential; `scripts/test-token-instrument.sh` anchors another fixture. **Done from this pool so far:** validate-spec-cheatsheet-binding (#1936), verify-closure (#1937, the .sh kept until the next stable, 2620-vcrt). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
+**Not free to port** (see each row's note): the whole `image` column (108 files under `images/`) stays shell, ruled by the coordinator on 2026-12-06 because a container may ship no plan binary or Lua runner, unless a row says the image ships the runner (2637-e8ww); `skills/start-a-new-project/scaffold.sh` and `scripts/test-support/secret-tool-fake.sh` stay shell; `scripts/tillandsias-host-push-cert.sh` mints a credential; `scripts/test-token-instrument.sh` anchors another fixture. **Done from this pool so far:** validate-spec-cheatsheet-binding (#1936), verify-closure (#1937, the .sh kept until the next stable, 2620-vcrt). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
 
 ## Every file
 
@@ -42,90 +42,90 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `build-inference.sh` | tool | 8 | - |  |  |  |
 | pure | `build-proxy.sh` | tool | 8 | - |  |  |  |
 | pure | `build.sh` | tool | 7842 | `Windows-only` | #1226 #1331 #1334 #1626 #1627 #1629 |  | cross-platform; its 'Windows-only' match is one branch's comment |
-| pure | `images/chromium/browser-audio-start.sh` | image | 50 | - |  |  |  |
-| pure | `images/chromium/chromium-framework-launch.sh` | image | 55 | - |  |  |  |
-| pure | `images/default/brew-shim-exec.sh` | image | 225 | - |  |  |  |
-| pure | `images/default/claude-approvals-vault.sh` | image | 127 | - |  |  |  |
-| pure | `images/default/codex-device-auth.sh` | image | 43 | - |  |  |  |
-| pure | `images/default/codex-oauth-vault.sh` | image | 138 | - |  |  |  |
-| pure | `images/default/codex-safe-state.sh` | image | 350 | - |  |  |  |
-| pure | `images/default/config-overlay/codex/register-experts.sh` | image | 105 | - |  |  |  |
-| pure | `images/default/config-overlay/mcp/agent-profile.sh` | image | 116 | - |  |  |  |
-| pure | `images/default/config-overlay/mcp/git-tools.sh` | image | 195 | - |  |  |  |
-| pure | `images/default/config-overlay/mcp/host-browser.sh` | image | 40 | - |  |  |  |
-| pure | `images/default/config-overlay/mcp/mcp-usage-log.sh` | image | 222 | - |  |  |  |
-| pure | `images/default/config-overlay/mcp/project-info.sh` | image | 1506 | - | #1170 |  |  |
-| pure | `images/default/config-overlay/shell-helpers.sh` | image | 310 | - |  |  |  |
-| pure | `images/default/entrypoint-forge-copilot.sh` | image | 162 | - |  |  |  |
-| pure | `images/default/entrypoint-forge-opencode-web.sh` | image | 179 | - |  |  |  |
-| pure | `images/default/entrypoint.sh` | image | 23 | - |  |  |  |
-| pure | `images/default/forge-welcome.sh` | image | 194 | - |  |  |  |
-| pure | `images/default/help-de.sh` | image | 110 | - |  |  |  |
-| pure | `images/default/help-es.sh` | image | 110 | - |  |  |  |
-| pure | `images/default/help-fr.sh` | image | 110 | - |  |  |  |
-| pure | `images/default/help-ja.sh` | image | 110 | - |  |  |  |
-| pure | `images/default/help.sh` | image | 125 | - |  |  |  |
-| pure | `images/default/lib-embed-endpoint.sh` | image | 294 | - |  |  |  |
-| pure | `images/default/lib-experts-probe.sh` | image | 108 | - |  |  |  |
-| pure | `images/default/lib-flaky-installs.sh` | image | 120 | - |  |  |  |
-| pure | `images/default/lib-inference-state.sh` | image | 131 | - |  |  |  |
-| pure | `images/default/lib-lane.sh` | image | 45 | - |  |  |  |
-| pure | `images/default/lib-ledger-freshness.sh` | image | 65 | - |  |  |  |
-| pure | `images/default/lib-local-models.sh` | image | 232 | - | #1852 |  |  |
-| pure | `images/default/lib-localized-errors.sh` | image | 110 | - |  |  |  |
-| pure | `images/default/lib-mcp-build-id.sh` | image | 63 | - |  |  |  |
-| pure | `images/default/lib-project-engine-capability.sh` | image | 187 | - |  |  |  |
-| pure | `images/default/lib-provider-limit.sh` | image | 146 | - |  |  |  |
-| pure | `images/default/lib-push-capability.sh` | image | 183 | - |  |  |  |
-| pure | `images/default/locales/ar.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/de.sh` | image | 74 | - |  |  |  |
-| pure | `images/default/locales/en.sh` | image | 73 | - |  |  |  |
-| pure | `images/default/locales/es.sh` | image | 74 | - |  |  |  |
-| pure | `images/default/locales/fr.sh` | image | 74 | - |  |  |  |
-| pure | `images/default/locales/hi.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/it.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/ja.sh` | image | 74 | - |  |  |  |
-| pure | `images/default/locales/ko.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/nah.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/pt.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/ro.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/ru.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/ta.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/te.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/zh-Hans.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/locales/zh-Hant.sh` | image | 14 | - |  |  |  |
-| pure | `images/default/opencode-tool-start-follower.sh` | image | 62 | - |  |  |  |
-| pure | `images/default/provider-device-auth.sh` | image | 152 | - |  |  |  |
-| pure | `images/default/provider-oauth-vault.sh` | image | 157 | - |  |  |  |
-| pure | `images/git/ensure-mirror-head.sh` | image | 66 | - |  |  |  |
-| pure | `images/git/git-credential-tillandsias.sh` | image | 101 | - |  |  |  |
-| pure | `images/git/healthcheck.sh` | image | 33 | - |  |  |  |
-| pure | `images/git/post-receive-hook.sh` | image | 114 | - |  |  |  |
-| pure | `images/git/pre-receive-hook.sh` | image | 794 | - |  |  |  |
-| pure | `images/git/probe-upstream-auth.sh` | image | 321 | - |  |  |  |
-| pure | `images/git/publish-discipline.sh` | image | 121 | - |  |  |  |
-| pure | `images/git/publish-relay-state.sh` | image | 127 | - |  |  |  |
-| pure | `images/git/publish-sync-state.sh` | image | 247 | - |  |  |  |
-| pure | `images/git/reconcile-exported-heads.sh` | image | 108 | - |  |  |  |
-| pure | `images/git/relay-refs.sh` | image | 359 | - |  |  |  |
-| pure | `images/git/seed-mirror.sh` | image | 56 | - |  |  |  |
-| pure | `images/git/sshd-identity.sh` | image | 360 | - |  |  |  |
-| pure | `images/git/tillandsias-receive.sh` | image | 89 | - |  |  |  |
-| pure | `images/git/vault-agent-bootstrap.sh` | image | 39 | - |  |  |  |
-| pure | `images/git/vault-cli.sh` | image | 349 | - |  |  |  |
-| pure | `images/inference/decode-floor-pin.sh` | image | 158 | - |  |  |  |
-| pure | `images/inference/engine-integrity.sh` | image | 133 | - |  |  |  |
-| pure | `images/inference/engine-tuning.sh` | image | 205 | - |  |  |  |
-| pure | `images/inference/gpu-stall-watchdog.sh` | image | 147 | - |  |  |  |
-| pure | `images/inference/llama-server-lane.sh` | image | 281 | - |  |  |  |
-| pure | `images/inference/preload-policy.sh` | image | 129 | - |  |  |  |
-| pure | `images/inference/tiers/tiers.sh` | image | 97 | - |  |  |  |
-| pure | `images/router/router-reload.sh` | image | 29 | - |  |  |  |
-| pure | `images/warp/entrypoint.sh` | image | 15 | - |  |  |  |
-| pure | `images/web-wrangler/entrypoint.sh` | image | 7 | - |  |  |  |
-| pure | `images/web/entrypoint.sh` | image | 18 | - |  |  |  |
-| pure | `images/webkit/browser-audio-start.sh` | image | 50 | - |  |  |  |
-| pure | `images/webkit/webkit-launch.sh` | image | 12 | - |  |  |  |
+| pure | `images/chromium/browser-audio-start.sh` | image | 50 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/chromium/chromium-framework-launch.sh` | image | 55 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/brew-shim-exec.sh` | image | 225 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/claude-approvals-vault.sh` | image | 127 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/codex-device-auth.sh` | image | 43 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/codex-oauth-vault.sh` | image | 138 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/codex-safe-state.sh` | image | 350 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/codex/register-experts.sh` | image | 105 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/mcp/agent-profile.sh` | image | 116 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/mcp/git-tools.sh` | image | 195 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/mcp/host-browser.sh` | image | 40 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/mcp/mcp-usage-log.sh` | image | 222 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/mcp/project-info.sh` | image | 1506 | - | #1170 |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/config-overlay/shell-helpers.sh` | image | 310 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/entrypoint-forge-copilot.sh` | image | 162 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/entrypoint-forge-opencode-web.sh` | image | 179 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/entrypoint.sh` | image | 23 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/forge-welcome.sh` | image | 194 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/help-de.sh` | image | 110 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/help-es.sh` | image | 110 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/help-fr.sh` | image | 110 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/help-ja.sh` | image | 110 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/help.sh` | image | 125 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-embed-endpoint.sh` | image | 294 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-experts-probe.sh` | image | 108 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-flaky-installs.sh` | image | 120 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-inference-state.sh` | image | 131 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-lane.sh` | image | 45 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-ledger-freshness.sh` | image | 65 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-local-models.sh` | image | 232 | - | #1852 |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-localized-errors.sh` | image | 110 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-mcp-build-id.sh` | image | 63 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-project-engine-capability.sh` | image | 187 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-provider-limit.sh` | image | 146 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/lib-push-capability.sh` | image | 183 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/ar.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/de.sh` | image | 74 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/en.sh` | image | 73 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/es.sh` | image | 74 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/fr.sh` | image | 74 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/hi.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/it.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/ja.sh` | image | 74 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/ko.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/nah.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/pt.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/ro.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/ru.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/ta.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/te.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/zh-Hans.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/locales/zh-Hant.sh` | image | 14 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/opencode-tool-start-follower.sh` | image | 62 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/provider-device-auth.sh` | image | 152 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/default/provider-oauth-vault.sh` | image | 157 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/ensure-mirror-head.sh` | image | 66 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/git-credential-tillandsias.sh` | image | 101 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/healthcheck.sh` | image | 33 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/post-receive-hook.sh` | image | 114 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/pre-receive-hook.sh` | image | 794 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/probe-upstream-auth.sh` | image | 321 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/publish-discipline.sh` | image | 121 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/publish-relay-state.sh` | image | 127 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/publish-sync-state.sh` | image | 247 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/reconcile-exported-heads.sh` | image | 108 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/relay-refs.sh` | image | 359 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/seed-mirror.sh` | image | 56 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/sshd-identity.sh` | image | 360 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/tillandsias-receive.sh` | image | 89 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/vault-agent-bootstrap.sh` | image | 39 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/git/vault-cli.sh` | image | 349 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/decode-floor-pin.sh` | image | 158 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/engine-integrity.sh` | image | 133 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/engine-tuning.sh` | image | 205 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/gpu-stall-watchdog.sh` | image | 147 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/llama-server-lane.sh` | image | 281 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/preload-policy.sh` | image | 129 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/inference/tiers/tiers.sh` | image | 97 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/router/router-reload.sh` | image | 29 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/warp/entrypoint.sh` | image | 15 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/web-wrangler/entrypoint.sh` | image | 7 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/web/entrypoint.sh` | image | 18 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/webkit/browser-audio-start.sh` | image | 50 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| pure | `images/webkit/webkit-launch.sh` | image | 12 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
 | pure | `observatorium.sh` | tool | 52 | - |  |  | retired (2640-476c): superseded by scripts/run-observatorium.sh and --observatorium; no executable caller |
 | pure | `plan/evidence/1625-grk8-wasm32-2026-10-12/in-forge-check.sh` | evidence | 25 | - |  |  |  |
 | pure | `plan/issues/evidence/1533-ew3n-retroactive-parity/reproduce.sh` | evidence | 14 | - |  |  |  |
@@ -322,23 +322,23 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/verify-closure.sh` | tool | 242 | - |  |  |  |
 | pure | `skills/start-a-new-project/scaffold.sh` | tool | 221 | - |  |  | **stays shell, do not port**: the skill runs it in USER projects, which have no tillandsias-plan to run Lua (agreed by macbookair and lenovinha) |
 | podman | `build-forge.sh` | tool | 114 | ` podman ` |  |  |  |
-| podman | `images/default/codex-oauth-session.sh` | image | 116 | ``podman ` |  |  |  |
-| podman | `images/default/config-overlay/mcp/forge-plan.sh` | image | 1816 | ` podman ` | #1170 |  |  |
-| podman | `images/default/config-overlay/mcp/lib-dev-env.sh` | image | 182 | ` podman ` |  |  |  |
-| podman | `images/default/entrypoint-forge-antigravity.sh` | image | 176 | `(podman ` |  |  |  |
-| podman | `images/default/entrypoint-forge-claude.sh` | image | 232 | `(podman ` |  |  |  |
-| podman | `images/default/entrypoint-forge-codex.sh` | image | 253 | `(podman ` |  |  |  |
-| podman | `images/default/entrypoint-terminal.sh` | image | 172 | `(podman ` |  |  |  |
-| podman | `images/default/harness-supervisor.sh` | image | 130 | ``podman ` |  |  |  |
-| podman | `images/default/lib-expert-capability.sh` | image | 403 | ` podman ` |  |  |  |
-| podman | `images/default/vault-cli.sh` | image | 250 | ` podman ` |  |  |  |
-| podman | `images/git/ssh-lane-sidecar.sh` | image | 290 | ``podman ` |  |  |  |
-| podman | `images/inference/lemonade-lane.sh` | image | 167 | ``podman ` |  |  |  |
-| podman | `images/inference/supervise.sh` | image | 45 | ``podman ` |  |  |  |
-| podman | `images/proxy/entrypoint.sh` | image | 133 | ` podman ` | #1931 |  |  |
-| podman | `images/proxy/squid-supervisor.sh` | image | 237 | ``podman ` |  |  |  |
-| podman | `images/vault/entrypoint.sh` | image | 361 | ` podman ` |  |  |  |
-| podman | `images/vm/bootstrap/30-enclave.sh` | image | 33 | ` podman ` |  |  |  |
+| podman | `images/default/codex-oauth-session.sh` | image | 116 | ``podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/config-overlay/mcp/forge-plan.sh` | image | 1816 | ` podman ` | #1170 |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/config-overlay/mcp/lib-dev-env.sh` | image | 182 | ` podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/entrypoint-forge-antigravity.sh` | image | 176 | `(podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/entrypoint-forge-claude.sh` | image | 232 | `(podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/entrypoint-forge-codex.sh` | image | 253 | `(podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/entrypoint-terminal.sh` | image | 172 | `(podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/harness-supervisor.sh` | image | 130 | ``podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/lib-expert-capability.sh` | image | 403 | ` podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/default/vault-cli.sh` | image | 250 | ` podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/git/ssh-lane-sidecar.sh` | image | 290 | ``podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/inference/lemonade-lane.sh` | image | 167 | ``podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/inference/supervise.sh` | image | 45 | ``podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/proxy/entrypoint.sh` | image | 133 | ` podman ` | #1931 |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/proxy/squid-supervisor.sh` | image | 237 | ``podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/vault/entrypoint.sh` | image | 361 | ` podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| podman | `images/vm/bootstrap/30-enclave.sh` | image | 33 | ` podman ` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
 | podman | `launch.sh` | tool | 75 | ` podman ` |  |  |  |
 | podman | `plan/evidence/1637-5765-flutter-host-measurement-2026-10-14/image-run/measure-image.sh` | evidence | 46 | `(podman ` |  |  |  |
 | podman | `plan/evidence/1637-5765-flutter-host-measurement-2026-10-14/measure.sh` | evidence | 79 | ` podman ` |  |  |  |
@@ -456,12 +456,12 @@ Sorted by class, then path. `lines` is the file's own line count.
 | release-land | `scripts/test-smoke-verifies-a-signature.sh` | fixture | 203 | `cosign` |  |  |  |
 | release-land | `scripts/verify-version-monotonic.sh` | tool | 194 | `git tag` |  |  |  |
 | release-land | `scripts/verify.sh` | tool | 85 | `cosign` |  |  |  |
-| vm-guest | `images/default/entrypoint-forge-opencode.sh` | image | 359 | `vsock` | #1852 |  |  |
-| vm-guest | `images/default/lib-common.sh` | image | 6111 | `VZ guest` |  |  |  |
-| vm-guest | `images/inference/entrypoint.sh` | image | 1028 | `virtiofs` |  |  |  |
-| vm-guest | `images/router/entrypoint.sh` | image | 110 | `VZ guest` |  |  |  |
-| vm-guest | `images/vm/bootstrap/10-systemd.sh` | image | 38 | `vsock` |  |  |  |
-| vm-guest | `images/vm/bootstrap/20-tillandsias.sh` | image | 116 | `vsock` |  |  |  |
+| vm-guest | `images/default/entrypoint-forge-opencode.sh` | image | 359 | `vsock` | #1852 |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| vm-guest | `images/default/lib-common.sh` | image | 6111 | `VZ guest` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| vm-guest | `images/inference/entrypoint.sh` | image | 1028 | `virtiofs` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| vm-guest | `images/router/entrypoint.sh` | image | 110 | `VZ guest` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| vm-guest | `images/vm/bootstrap/10-systemd.sh` | image | 38 | `vsock` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
+| vm-guest | `images/vm/bootstrap/20-tillandsias.sh` | image | 116 | `vsock` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
 | vm-guest | `scripts/build-guest-binaries.sh` | tool | 471 | `vsock` |  |  |  |
 | vm-guest | `scripts/build-macos-tray.sh` | tool | 326 | `vsock` | #1195 |  |  |
 | vm-guest | `scripts/build-sidecar.sh` | tool | 369 | `VZ guest` |  |  |  |
@@ -491,7 +491,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | tray | `scripts/e2e-step2-macos.sh` | tool | 114 | `pkill -KILL -x tillandsias-tray` |  |  |  |
 | tray | `scripts/install-macos.sh` | tool | 450 | `osascript` |  |  |  |
 | tray | `scripts/test-macos-vsock-inference-closure.sh` | fixture | 305 | `pkill -f "Tillandsias.app/Contents/MacOS/tillandsias-tray` |  |  |  |
-| listener | `images/git/entrypoint.sh` | image | 980 | `--listen` |  |  |  |
+| listener | `images/git/entrypoint.sh` | image | 980 | `--listen` |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
 | listener | `scripts/litmus-helper-browser-isolation.sh` | tool | 28 | `nc -l` | #1173 #1183 |  |  |
 | listener | `scripts/orchestrate-enclave.sh` | tool | 490 | `--listen` | #1931 |  |  |
 | listener | `scripts/test-spec-index-endpoint-classification.sh` | fixture | 269 | `nc -l` |  |  |  |
