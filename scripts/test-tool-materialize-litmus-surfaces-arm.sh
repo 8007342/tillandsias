@@ -266,18 +266,43 @@ fi
 # LC_ALL=fr_CH.UTF-8, so it is a property of the LOCALE, not of one host. The
 # subject pins LC_ALL=C at the read; this asserts the pin holds and that the
 # result still matches the shape ARM 0's regex requires.
+#
+# 2626-yzqe: the arm used to gate on `fr_CH.UTF-8` exactly, which can never
+# match on glibc (`locale -a` lists `fr_CH.utf8`), and on glibc fr_CH is
+# dot-decimal anyway, so its "no comma-decimal locale" skip was false there.
+# Now the SUBJECT is probed first: vm.loadavg is a BSD/macOS key; glibc Linux
+# has no such sysctl (it reads /proc/loadavg) and is named as such. Then the
+# locale is CHOSEN, not assumed: each candidate's name is matched regardless of
+# its UTF-8/utf8 spelling and case, and accepted only if `locale decimal_point`
+# answers a comma. de_DE first, because fr_CH is dot-decimal on glibc.
+_a4_pick_locale() {
+    # NOT `locale -a | grep -q` (pipefail + an early-exiting grep reads a match
+    # as a failure, rc=141): capture once, then test the capture.
+    _a4_locales="$(locale -a 2>/dev/null || true)"
+    _a4_loc=""; _a4_tried=""
+    for _a4_c in de_DE fr_FR fr_CH; do
+        _a4_name="$(grep -m1 -iE "^${_a4_c}\.utf-?8\$" <<<"$_a4_locales" || true)"
+        if [ -z "$_a4_name" ]; then
+            _a4_tried="$_a4_tried ${_a4_c}:not-installed"
+            continue
+        fi
+        _a4_dp="$(LC_ALL="$_a4_name" locale decimal_point 2>/dev/null || true)"
+        if [ "$_a4_dp" = "," ]; then
+            _a4_loc="$_a4_name"
+            return 0
+        fi
+        _a4_tried="$_a4_tried ${_a4_name}:decimal_point='${_a4_dp}'"
+    done
+    return 1
+}
 if ! command -v sysctl >/dev/null 2>&1; then
     skiparm "ARM 4: no sysctl on this host, so the BSD load read cannot be exercised" "no sysctl"
-# NOT `locale -a | grep -q`: this script runs under `set -o pipefail`, and
-# `grep -q` EXITS ON THE FIRST MATCH, so `locale -a` dies on SIGPIPE and the
-# pipeline returns 141 — a SUCCESSFUL match reported as a failure. Measured
-# here: rc=141 with pipefail, rc=0 without. Capture first, then test the
-# capture, so no early-exiting reader can fabricate a failure.
-elif _a4_locales="$(locale -a 2>/dev/null || true)"; \
-     ! grep -Fqx "fr_CH.UTF-8" <<<"$_a4_locales"; then
-    skiparm "ARM 4: no comma-decimal locale installed, so the defect cannot be induced here" "no comma-decimal locale"
+elif ! _a4_probe="$(LC_ALL=C sysctl -n vm.loadavg 2>/dev/null)" || [ -z "$_a4_probe" ]; then
+    skiparm "ARM 4: this host has no vm.loadavg sysctl (a BSD/macOS key; glibc Linux reads /proc/loadavg), so the subject's BSD load read does not exist here" "no vm.loadavg (not BSD)"
+elif ! _a4_pick_locale; then
+    skiparm "ARM 4: no installed locale verified comma-decimal; tried:${_a4_tried}" "no verified comma-decimal locale"
 else
-    _a4_raw="$(LC_ALL=fr_CH.UTF-8 sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+    _a4_raw="$(LC_ALL="$_a4_loc" sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
     _a4_pin="$(LC_ALL=C sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
     case "$_a4_raw" in
         *,*)
@@ -293,7 +318,7 @@ else
         *)
             # NEGATIVE CONTROL, inverted: if the comma form cannot even be
             # induced, this arm proves nothing and must say so rather than pass.
-            skiparm "ARM 4: this host does not produce a comma decimal under fr_CH.UTF-8 (got '$_a4_raw'), so the pin cannot be demonstrated here" "comma form not inducible"
+            skiparm "ARM 4: this host does not produce a comma decimal under $_a4_loc (got '$_a4_raw'), so the pin cannot be demonstrated here" "comma form not inducible"
             ;;
     esac
 fi
