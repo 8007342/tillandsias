@@ -52,7 +52,7 @@ critical_path:
     assert_output_contains: "ok:embed-endpoint-derivation:13 arms"
     timeout_ms: 120000
   - step: "enclave network guard discovers its launchers"
-    command: "bash scripts/test-enclave-network-internal-discovery.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-enclave-network-internal-discovery.lua 2>&1"
     expected_behavior: "PASS: enclave network discovery"
     assert_exit: 0
     assert_output_contains: "PASS: enclave network discovery"
