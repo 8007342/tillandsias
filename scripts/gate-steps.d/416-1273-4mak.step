@@ -42,15 +42,17 @@
 # COST, MEASURED HERE 2026-09-20: 0.05 / 0.05 s. No network — the fake release is
 # served over file:// — no container, no compile.
 #
-# STEP_SCRIPT is a LITERAL path on purpose: a binding assembled from a variable
+# STEP_LUA is a LITERAL path on purpose: a binding assembled from a variable
 # is invisible to every name-based scan, including the bound-or-retired guard
 # (1063-nraf). Keep it a plain string.
 STEP_DESC="Checking the smoke verifies a signature and never reads could-not-run as a pass (1273-4mak)"
-STEP_SCRIPT="scripts/test-smoke-verifies-a-signature.sh"
+STEP_LUA="scripts/lua/test-smoke-verifies-a-signature.lua"
 STEP_ERROR="the release acceptance smoke can again promote a release without verifying any signature, or a host without cosign can report a verified one (1273-4mak) — read which arm failed above; ARM 0 failing means §1s was removed from the runbook and no lane verifies anything"
 STEP_OK="The smoke verifies a signature; could-not-run is not a pass"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:smoke-verifies-a-signature:5/5 at cdd4bf303"
+# Linux run of the Lua port (gate regime, not a second regime): lenovinha-silverblue
+# 2026-12-06 ok:smoke-verifies-a-signature:5/5 at 2ecb21894, sha256sum /usr/bin.
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:smoke-verifies-a-signature:5/5 rc 0 at 39fc97bc9 (Lua port, sha256sum /sbin)"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/test-smoke-verifies-a-signature.sh skills/smoke-curl-install-and-test-e2e/SKILL.md"
+STEP_READS="scripts/lua/test-smoke-verifies-a-signature.lua skills/smoke-curl-install-and-test-e2e/SKILL.md"

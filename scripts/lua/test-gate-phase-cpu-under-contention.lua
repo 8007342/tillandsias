@@ -71,15 +71,15 @@ TILLANDSIAS_GATE_PROFILE=1 _phase_report
 TILLANDSIAS_TIMING_LOG="$W/t.jsonl" _phase_emit_timing
 ]==]
 local r = sh(body)
-local out = (r.stdout or "") .. (r.stderr or "")
-local function line(name) return ("\n" .. out):match("\n([^\n]*" .. name:gsub("%-", "%%-") .. "[^\n]*)") or "" end
+local text_out = (r.stdout or "") .. (r.stderr or "")
+local function line(name) return ("\n" .. text_out):match("\n([^\n]*" .. name:gsub("%-", "%%-") .. "[^\n]*)") or "" end
 local function cpu(l) return tonumber(l:match("cpu (%d+%.%d)s")) end
 local function wall(l) return tonumber(l:match("^%s*(%d+%.%d)s")) end
 local lw, lb, lc, ld = line("waiting phase"), line("busy phase"), line("contended phase"), line("detached phase")
 -- 2421-mmbq: CPU work in a process the gate shell never waits for (a container, a daemon)
 T:arm("6 DETACHED work outside the step children reads off-cpu", text.contains(ld, "off-cpu"), ld)
 T:arm("6 DETACHED and is NOT contended: the work ran, the host was not busy", ld ~= "" and not text.contains(ld, "(contended:"), ld)
-T:arm("2 WAITING a phase that sleeps reports ~0 s of CPU", cpu(lw) ~= nil and cpu(lw) < 0.5 and (wall(lw) or 0) >= 2.5, lw ~= "" and lw or out:sub(1, 400))
+T:arm("2 WAITING a phase that sleeps reports ~0 s of CPU", cpu(lw) ~= nil and cpu(lw) < 0.5 and (wall(lw) or 0) >= 2.5, lw ~= "" and lw or text_out:sub(1, 400))
 T:arm("2 WAITING and is marked off-cpu", text.contains(lw, "off-cpu"), lw)
 T:arm("2 WAITING but not contended (sleeping is not the host being busy)", lw ~= "" and not text.contains(lw, "(contended:"), lw)
 T:arm("3 BUSY a CPU-bound phase reports CPU close to its wall clock", cpu(lb) ~= nil and wall(lb) ~= nil and cpu(lb) >= 0.6 * wall(lb), lb)
