@@ -528,7 +528,6 @@ scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
 scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/tillandsias-host-push-cert.sh 2
 scripts scripts/timing-log.sh 4
-scripts scripts/trace-coverage.sh 5
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
 scripts scripts/update-convergence-dashboard.sh 32

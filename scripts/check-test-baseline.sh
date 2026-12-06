@@ -48,7 +48,7 @@
 # defect it excused, and the day that test breaks again nothing says so. The
 # list may therefore only ever SHRINK without a deliberate edit, which is what
 # makes it a ratchet rather than a suppression file. Same polarity as the
-# ghost-trace ratchet in scripts/trace-coverage.sh --gate.
+# ghost-trace ratchet in scripts/lua/trace-coverage.lua --gate.
 #
 # A listed test that is ABSENT from the transcript is NEITHER. Absent means
 # "not exercised", which carries no information — that is what lets `--check`
