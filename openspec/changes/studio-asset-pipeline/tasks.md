@@ -1,4 +1,4 @@
-# Refreshed 2026-12-06 (2651-cbni, yoga): each tick cites code on linux-next. Row 1959-xsy5 (group 4) is `implemented`, not yet accepted. Not archived: 1.4, 3.1 and 3.2 are open.
+# Refreshed 2026-12-06 (2651-cbni, yoga): each tick cites code on linux-next. Row 1959-xsy5 (group 4) is `implemented`, not yet accepted. Not archived: 1.4, 3.1 and 3.2 (2652-8hhh) are open.
 
 ## 1. P0: needed for the next game-forge launches
 
@@ -15,7 +15,7 @@
 ## 3. P2
 
 - [ ] 3.1 Order 1956-m8wx: project LoRA training and storage (D8) — open: `ready`
-- [ ] 3.2 The BPM flipbook review UI, filed after the P0 set lands (D10) — open: no row yet
+- [ ] 3.2 The BPM flipbook review UI, filed after the P0 set lands (D10) — open: order 2652-8hhh `ready`
 
 ## 4. E: img2img, inpaint, layout mask, pixel finish, contact sheet (order 1959-xsy5)
 
