@@ -1,9 +1,11 @@
--- @trace order:831-ezea, order:2595-gnmd
+-- @trace order:831-ezea, order:2595-gnmd, order:2650-jz8m
 -- @env PATH HOME
 --
--- test-check-carry-forward.lua — fixture for scripts/check-carry-forward.sh.
+-- test-check-carry-forward.lua — fixture for the carry-forward decider,
+-- scripts/lua/check-carry-forward.lua since 2650-jz8m (ported from the .sh).
 -- Port of scripts/test-check-carry-forward.sh (shell-to-lua debt); the same
--- nine scenarios, plus a tenth (two gaps in one fragment) the port added.
+-- nine scenarios, plus a tenth (two gaps in one fragment) the port added, and an
+-- eleventh (no checking binary) the Lua port of the decider added (2650-jz8m).
 --
 -- A guard never seen to FAIL is not a guard, and the claim easiest to get
 -- wrong is the EXEMPTION: closures must not be named. So both directions run
@@ -18,15 +20,16 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("carry-forward-fixture")
-local ROOT, SH, PLAN = fixture.repo_root(), fixture.posix_shell(), fixture.plan_binary()
+local ROOT, PLAN = fixture.repo_root(), fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary", "scripts/plan-binary-probe.sh resolved nothing; build tillandsias-plan") end
 local base = T:scratch()
 local n = 0
 
 local function new_root(files)
     n = n + 1
     local rel = base.rel .. "/r" .. n
-    fs.mkdir(rel .. "/scripts"); fs.mkdir(rel .. "/plan/index.d")
-    for _, s in ipairs({ "check-carry-forward.sh", "plan-binary-probe.sh" }) do
+    fs.mkdir(rel .. "/scripts/lua"); fs.mkdir(rel .. "/plan/index.d")
+    for _, s in ipairs({ "lua/check-carry-forward.lua", "plan-binary-probe.sh" }) do
         fs.write(rel .. "/scripts/" .. s, fs.read("scripts/" .. s))
     end
     for name, body in pairs(files or {}) do fs.write(rel .. "/plan/index.d/" .. name, body) end
@@ -35,8 +38,10 @@ end
 local function expect(name, files, want, bin, extra)
     local rel, abs = new_root(files)
     if extra then extra(rel, abs) end
-    local r = T:run{ SH, "scripts/check-carry-forward.sh", cwd = abs, timeout_ms = 60000,
-        env = { TILLANDSIAS_PLAN_BIN = bin and bin(abs) or PLAN } }
+    -- 2650-jz8m: the decider is Lua, run by the real plan binary and rooted at the
+    -- scratch tree; TILLANDSIAS_PLAN_BIN still pins the binary it CHECKS with.
+    local r = T:run{ PLAN, "script", "run", "scripts/lua/check-carry-forward.lua", cwd = abs, timeout_ms = 60000,
+        env = { TILLANDSIAS_PLAN_BIN = bin and bin(abs) or PLAN, TILLANDSIAS_REPO_ROOT = abs } }
     local got = text.trim(r.stdout or "")
     T:arm(name, got == want and r.code == 0, "got '" .. got .. "' rc=" .. tostring(r.code) .. ", want '" .. want .. "' rc=0")
 end
@@ -86,6 +91,12 @@ expect("8 stale-binary-skips-loudly", { ["a.yaml"] = EV:format("left-open", "not
 -- that counted gaps as fragments survived it)
 expect("10 two-gaps-in-one-fragment-count-once", { ["a.yaml"] = EV:format("open-a", "note") .. EV:format("open-b", "note"):gsub("^events:\n", "") },
     "advisory:carry-forward:1 of 1 fragments")
+
+-- no checking binary at all skips by name, never `ok` (added by the Lua port,
+-- 2650-jz8m: a decider that read a missing binary as a clean ledger survived
+-- every arm above). The probe honours a pinned path on existence alone.
+expect("11 no-binary-skips-by-name", { ["a.yaml"] = EV:format("left-open", "note") }, "skipped:carry-forward:no-plan-binary",
+    function(abs) return abs .. "/absent-plan" end)
 
 -- no fragments at all: the compacted checkout costs nothing and says so
 expect("9 empty-corpus-is-ok", nil, "ok:carry-forward:0 of 0 fragments")

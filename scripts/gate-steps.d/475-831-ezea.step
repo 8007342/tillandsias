@@ -24,8 +24,8 @@
 # is wired as a gate whose guard is currently unarmed rather than as a bare
 # invocation nobody would notice breaking.
 STEP_DESC="Checking that open packets carry a next_action (831-ezea, advisory)"
-STEP_SCRIPT="scripts/check-carry-forward.sh"
+STEP_LUA="scripts/lua/check-carry-forward.lua"
 STEP_ERROR="the carry-forward advisory could not run — that is a broken checkout, not a clean ledger"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-24 darwin advisory:carry-forward:4356 of 7351 fragments (rc 0) at e1e44ec8b (direct)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin advisory:carry-forward:4897 of 8422 fragments rc 0 at 7c3654aff (fixture ok:carry-forward-fixture:11 arms; plan binary built from trunk 3cad29656)"
 STEP_OK="Carry-forward advisory reported"
-STEP_READS="scripts/check-carry-forward.sh"
+STEP_READS="scripts/lua/check-carry-forward.lua scripts/plan-binary-probe.sh"

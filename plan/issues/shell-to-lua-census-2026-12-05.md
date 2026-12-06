@@ -145,7 +145,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-archive-answerability.sh` | decider | 440 | - |  |  |  |
 | pure | `scripts/check-arrival-routing.sh` | decider | 251 | - | #1626 |  |  |
 | pure | `scripts/check-build-cache-sweep.sh` | decider | 277 | - |  |  |  |
-| pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  |  |
+| pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  | ported (2650-jz8m): scripts/lua/check-carry-forward.lua, identical stdout and stderr |
 | pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  |  |
 | pure | `scripts/check-dead-env-branches.sh` | decider | 362 | - | #1933 |  |  |
 | pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  |  |
