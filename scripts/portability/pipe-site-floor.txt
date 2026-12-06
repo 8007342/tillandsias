@@ -474,7 +474,6 @@ scripts scripts/session-tokens.sh 1
 scripts scripts/smoke-consecutive-lanes.sh 4
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
-scripts scripts/stamp-requirement-ids.sh 3
 scripts scripts/summarize-cargo.sh 10
 scripts scripts/summarize-go-mod.sh 8
 scripts scripts/summarize-package-json.sh 1
