@@ -7048,7 +7048,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
 
     # ORDER 1054-zvq4. The check is pure over the dictionary, the locale files
     # it scans and the checker itself, so its verdict is memoised on a digest of
-    # exactly those inputs (scripts/terminology-check-memo.sh). A hit repeats a
+    # exactly those inputs (scripts/lua/terminology-check-memo.lua). A hit repeats a
     # verdict the same bytes earned; a change to any of them is a miss and runs
     # it. Measured before memoising: 14.3s (yoga), 33.4s (lenovinha), 29.8s
     # (macbookair), 25.4s (pirria), fail_pct=0 on all four — the step topped the
@@ -7060,7 +7060,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # say whether it hit would leave the next reader with the same bound.
     _step "Checking user-visible terminology against the dictionary (629-t6bx)..."
     _term_t0="$(timing_now_ms)"
-    if _term_memo="$(bash "$SCRIPT_DIR/scripts/terminology-check-memo.sh" check 2>/dev/null)"; then
+    if _term_memo="$(_run_lua_decider "scripts/lua/terminology-check-memo.lua" check 2>/dev/null)"; then
         _info "$_term_memo — dictionary, locales and checker unchanged since the last pass; check not re-run"
         timing_emit terminology-check-hit check "$_term_t0" 0 || true
     else
@@ -7079,7 +7079,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         # RECORD ONLY AFTER A PASS, the same rule the gate stamp follows: a red
         # verdict must never be memoised, or the next gate would repeat a
         # failure's exit code as a hit and the check would go permanently green.
-        bash "$SCRIPT_DIR/scripts/terminology-check-memo.sh" record >/dev/null 2>&1 || true
+        _run_lua_decider "scripts/lua/terminology-check-memo.lua" record >/dev/null 2>&1 || true
         timing_emit terminology-check-miss check "$_term_t0" 0 || true
     fi
     _info "Terminology gate passed"
