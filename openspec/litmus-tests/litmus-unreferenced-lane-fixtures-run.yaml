@@ -93,6 +93,12 @@ critical_path:
     assert_exit: 0
     assert_output_contains: "ok:smoke-forge-lane-cold-host-outcome:"
     timeout_ms: 120000
+  - step: "the in-place macOS smoke waits for the reopened tray's Routing Proxy, not its first Ready (2641-zbcu)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-wait-tray-ready.lua 2>&1"
+    expected_behavior: "ok:wait-tray-ready-fixture:"
+    assert_exit: 0
+    assert_output_contains: "ok:wait-tray-ready-fixture:"
+    timeout_ms: 120000
   - step: "spec-index endpoint failures are classified"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-spec-index-endpoint-classification.lua 2>&1"
     expected_behavior: "ok:spec-index-endpoint-classification-fixture:"
