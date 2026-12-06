@@ -89,7 +89,10 @@ while [ $# -gt 0 ]; do
 done
 
 # A tag is well-formed or it is not; both paths need the same answer.
-_valid_tag() { grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' <<<"${1:-}"; }
+# [[ =~ ]] anchors ^ and $ to the WHOLE string (no REG_NEWLINE), so a tag with
+# an embedded newline is malformed here; grep matched per line and passed it
+# when its first line was a valid tag (coordinator, 2625-uxxf).
+_valid_tag() { [[ ${1:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 # owner/repo for the endpoints `gh release` does not cover. Derived, never
 # hardcoded: this script is read by other forks of the runbook.
