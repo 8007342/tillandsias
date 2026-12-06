@@ -75,7 +75,7 @@ end
 if fixture.which("podman") == nil then T:skip("no-podman (named skip, not a pass)") end
 podman_ok = true
 if pod("image", "exists", LATEST).code ~= 0 then
-    T:skip("no-git-image — ./build-git.sh builds it (named skip, not a pass)")
+    T:skip("no-git-image — scripts/build-image.sh git builds it (named skip, not a pass)")
 end
 -- A leaked container from a previous run must not satisfy the negative control.
 quiet_rm()
@@ -121,7 +121,7 @@ setup(h.code == 0 and expected ~= "", "case 4: cannot hash images/git")
 local tags = " " .. inspect("{{range .RepoTags}}{{.}} {{end}}", LATEST) .. " "
 if not tags:find(" localhost/tillandsias-git:" .. expected .. " ", 1, true) then
     out.line("not-run:running-image-freshness:case4 — :latest is not this checkout's image ("
-        .. expected:sub(1, 12) .. "); ./build-git.sh builds it")
+        .. expected:sub(1, 12) .. "); scripts/build-image.sh git builds it")
 else
     quiet_rm()
     setup(pod("run", "-d", "--name", C_NAME, "--entrypoint", "sleep", LATEST, "300").code == 0,
