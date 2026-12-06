@@ -126,7 +126,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `images/web/entrypoint.sh` | image | 18 | - |  |  |  |
 | pure | `images/webkit/browser-audio-start.sh` | image | 50 | - |  |  |  |
 | pure | `images/webkit/webkit-launch.sh` | image | 12 | - |  |  |  |
-| pure | `observatorium.sh` | tool | 52 | - |  |  |  |
+| pure | `observatorium.sh` | tool | 52 | - |  |  | retired (2640-476c): superseded by scripts/run-observatorium.sh and --observatorium; no executable caller |
 | pure | `plan/evidence/1625-grk8-wasm32-2026-10-12/in-forge-check.sh` | evidence | 25 | - |  |  |  |
 | pure | `plan/issues/evidence/1533-ew3n-retroactive-parity/reproduce.sh` | evidence | 14 | - |  |  |  |
 | pure | `run-safe-browser.sh` | tool | 5 | - |  |  |  |
