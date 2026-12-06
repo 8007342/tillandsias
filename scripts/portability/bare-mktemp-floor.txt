@@ -60,7 +60,6 @@ scripts/test-podman-sync-budgets.sh 1
 scripts/test-pre-push-work-ref-lane.sh 1
 scripts/test-preflight-fixtures-default-target.sh 1
 scripts/test-pretooluse-command-policy.sh 1
-scripts/test-running-image-freshness.sh 1
 scripts/test-salvage-net.sh 1
 scripts/test-set-field-refuses-unknown-flags.sh 1
 scripts/test-sigpipe-verdict-pipelines.sh 1
