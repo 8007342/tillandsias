@@ -29,7 +29,7 @@ inputs:
   - scripts/with-tillandsias-builder.sh
   - scripts/lua/test-ensure-toolbox-properties.lua
   - scripts/check-no-competing-gate.sh
-  - scripts/test-no-competing-gate.sh
+  - scripts/lua/test-no-competing-gate.lua
 
 preconditions:
   - workspace contains scripts/ensure_toolbox.sh
@@ -96,7 +96,7 @@ critical_path:
     # caller-contract verdict. The hermetic fixture asserts the why/remedy lines
     # and then EXECUTES each remedy. It spawns nothing and reads a procfs-shaped
     # tree of plain files, so it is honest on every host.
-    command: "scripts/test-no-competing-gate.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-no-competing-gate.lua"
     timeout_ms: 60000
-    success_pattern: "PASS: competing-gate detector"
+    success_pattern: "ok:no-competing-gate-fixture:"
     failure_pattern: "FAIL:"
