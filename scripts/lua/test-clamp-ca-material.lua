@@ -23,7 +23,14 @@ local function run(dir, mode, extra_env)
     local r = T:run(a)
     return r.code, text.trim(((r.stdout or "") .. "\n"):match("^([^\n]*)\n")), r.stderr or ""
 end
-local function mode_of(p) return text.trim(T:must{ "stat", "-L", "-c", "%a", p }.stdout or "") end
+-- GNU stat first, BSD stat (darwin) second, as the subject and
+-- test-command-policy-consent.lua do (2611-bsdp: a bare `stat -c` is red on darwin).
+local function stat_fmt(gnu, bsd, p)
+    local r = T:run{ "stat", "-L", "-c", gnu, p }
+    if r.code ~= 0 then r = T:run{ "stat", "-L", "-f", bsd, p } end
+    return text.trim(r.stdout or "")
+end
+local function mode_of(p) return stat_fmt("%a", "%Lp", p) end
 local function ca(tag, dirmode, files)
     local d = T:scratch(tag).abs .. "/ca"
     T:must{ "mkdir", "-p", d }
@@ -76,7 +83,7 @@ local bin = BIN.abs
 fs.write(BIN.rel .. "/chmod", "#!/bin/sh\nexit 1\n")
 T:must{ "/bin/chmod", "+x", bin .. "/chmod" }
 local d3 = ca("ca3", "755", { ["intermediate.key"] = "644" })
-local owner = text.trim(T:must{ "stat", "-c", "%U", d3 }.stdout or "")
+local owner = stat_fmt("%U", "%Su", d3)
 c, s, e = run(d3, "--fix", { PATH = bin .. ":" .. (env.get("PATH") or "/usr/bin:/bin") })
 T:arm("7 cannot chmod: a violation naming the path, with the owner and a podman unshare remedy",
     c == 1 and s == "violation:ca-material:cannot chmod " .. d3 and e:find(owner, 1, true)
