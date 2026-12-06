@@ -39,7 +39,6 @@ scripts/preflight-fixtures-default-target.sh 1
 scripts/refusal-calibration/apply-relabelled-561.sh 1
 scripts/scan-litmus-expression-pinning.sh 1
 scripts/select-work-batch.sh 4
-scripts/stamp-requirement-ids.sh 2
 scripts/test-build-image-installed-version-alias.sh 1
 scripts/test-check-credential-channel.sh 1
 scripts/test-concurrent-forge-shared-stack.sh 1

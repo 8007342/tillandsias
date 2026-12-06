@@ -120,7 +120,7 @@ end
 for _, l in ipairs(missing_lines) do log.raw(l) end
 
 if missing > 0 then
-    log.raw("  run scripts/stamp-requirement-ids.sh to stamp what is missing (it never reassigns)")
+    log.raw("  run tillandsias-plan script run scripts/lua/stamp-requirement-ids.lua to stamp what is missing (it never reassigns)")
     verdict.emit("violation:requirement-ids-missing:" .. missing, 1)
 end
 

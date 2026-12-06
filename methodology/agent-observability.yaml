@@ -467,7 +467,7 @@ agent_observability_protocol:
           cache_read_input_tokens, output_tokens) on each assistant record
           with timestamp, sessionId and cwd; sub-agent transcripts sit under
           <session>/subagents/; the session id is CLAUDE_CODE_SESSION_ID.
-          scripts/session-tokens.sh sums them; `cycle-metrics.sh
+          `tillandsias-plan session-tokens` sums them; `cycle-metrics.sh
           --emit-tokens --from-transcript` records them. main_ctx is the
           per-cycle sum of the four fields over the main transcript, a
           BILLED-token figure, and is named so at every surface: it is not

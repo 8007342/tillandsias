@@ -337,7 +337,7 @@ scripts scripts/check-append-vs-origin-fold.sh 15
 scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-arrival-routing.sh 3
 scripts scripts/check-build-cache-sweep.sh 3
-scripts scripts/check-capability-row.sh 17
+scripts scripts/check-capability-row.sh 16
 scripts scripts/check-carry-forward.sh 6
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-daily-maintenance.sh 2
@@ -468,13 +468,11 @@ scripts scripts/salvage-audit.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/scan-litmus-expression-pinning.sh 4
 scripts scripts/scan-litmus-false-pass.sh 30
-scripts scripts/select-work-batch.sh 43
+scripts scripts/select-work-batch.sh 41
 scripts scripts/selective-tillandsias-reset.sh 1
-scripts scripts/session-tokens.sh 1
 scripts scripts/smoke-consecutive-lanes.sh 4
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
-scripts scripts/stamp-requirement-ids.sh 3
 scripts scripts/summarize-cargo.sh 10
 scripts scripts/summarize-go-mod.sh 8
 scripts scripts/summarize-package-json.sh 1
@@ -519,7 +517,7 @@ scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
 scripts scripts/test-support/secret-tool-fake.sh 1
 scripts scripts/test-token-instrument.sh 2
-scripts scripts/test-tool-materialize-litmus-surfaces-arm.sh 3
+scripts scripts/test-tool-materialize-litmus-surfaces-arm.sh 2
 scripts scripts/test-tool-materialize.sh 5
 scripts scripts/test-tray-surface-parity-gate.sh 1
 scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
