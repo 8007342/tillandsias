@@ -9,4 +9,4 @@ STEP_OK="Image-rebuild launch-tag gate passed"
 STEP_READS="scripts/lua/test-build-image-installed-version-alias.lua scripts/build-image.sh scripts/hash-image-sources.sh lib/lua/common/fixture.lua"
 # Regime records for the retired .sh (2026-11-23): tlatoanis-macbook-air darwin at 213905e79,
 # yolanda msys at c9f4464cb. Ported to Lua 2026-12-06; the record below is the Lua port.
-STEP_SECOND_REGIME="pending"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:build-image-installed-version-alias:3 arms rc 0 at 3a43d9702 (Lua port)"
