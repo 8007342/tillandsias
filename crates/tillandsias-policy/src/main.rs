@@ -1239,7 +1239,7 @@ fn is_script_or_harness(root: &Path, path: &Path) -> bool {
         || (rel_str.starts_with("openspec/litmus-tests/") && matches!(ext, "yaml" | "yml"))
         || matches!(
             file_name,
-            "codex" | "claude" | "repeat" | "observatorium.sh" | "build.sh" | "verify.sh"
+            "codex" | "claude" | "repeat" | "build.sh" | "verify.sh"
         )
 }
 
