@@ -131,7 +131,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `plan/issues/evidence/1533-ew3n-retroactive-parity/reproduce.sh` | evidence | 14 | - |  |  |  |
 | pure | `run-safe-browser.sh` | tool | 5 | - |  |  |  |
 | pure | `scripts/agent-identity.sh` | tool | 268 | - |  |  |  |
-| pure | `scripts/archiver-check-memo.sh` | tool | 107 | - |  |  |  |
+| pure | `scripts/archiver-check-memo.sh` | tool | 107 | - |  |  | ported (2644-5mi4): scripts/lua/archiver-check-memo.lua, byte-identical digest |
 | pure | `scripts/bench-accel-lane.sh` | tool | 437 | - |  |  |  |
 | pure | `scripts/bench-inference-floor.sh` | tool | 491 | - |  |  |  |
 | pure | `scripts/build-macos-dmg.sh` | tool | 145 | - |  |  |  |

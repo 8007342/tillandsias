@@ -1,5 +1,5 @@
--- @trace order:2186-niam, order:831-ezea, order:911-m7js, order:923-ws3r, order:965-sxec, order:1074-96z9
--- @env TILLANDSIAS_HOST_KIND TILLANDSIAS_HOST_ID HOSTNAME CARGO_TARGET_DIR
+-- @trace order:2186-niam, order:831-ezea, order:911-m7js, order:923-ws3r, order:965-sxec, order:1074-96z9, order:2644-5mi4
+-- @env TILLANDSIAS_HOST_KIND TILLANDSIAS_HOST_ID HOSTNAME CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
 -- check-archiver-ready-set.lua — the plan archiver's ready-set check as a
 -- STEP_LUA gate step (2186-niam). It was an inline build.sh block, which could
@@ -9,7 +9,7 @@
 --
 --   1. THE MEMO (911-m7js) and its HIT/MISS TIMING (1074-96z9). The check is
 --      ledger-bound (16-105 s), and its inputs are the ledger plus the
---      archiver, so scripts/archiver-check-memo.sh memoises the verdict on a
+--      archiver, so scripts/lua/archiver-check-memo.lua memoises the verdict on a
 --      digest of them. A hit and a miss each emit one timing record
 --      (archiver-check-hit / archiver-check-miss, phase=check) so the hit rate
 --      stays computable. The cost of the work is still measured: the gate's
@@ -74,7 +74,18 @@ end
 
 local t0 = time.now_ms()
 
-local memo = run({ "bash", "scripts/archiver-check-memo.sh", "check" }, 60000)
+-- The memo is a Lua tool (2644-5mi4), run by the runner running this decider:
+-- build.sh exports it as TILLANDSIAS_SCRIPT_RUNNER_BIN (else TILLANDSIAS_PLAN_BIN).
+-- With neither, or a runner too old for the tool's miss: word, the memo reads
+-- as a miss and the real check runs: never a hit nobody earned.
+local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+if RUNNER == "" then RUNNER = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+local function memo_tool(verb)
+    if RUNNER == "" then return { ok = false, status = "exited", code = 1, stdout = "miss:no-plan-binary" } end
+    return run({ RUNNER, "script", "run", "scripts/lua/archiver-check-memo.lua", "--", verb }, 60000)
+end
+
+local memo = memo_tool("check")
 if memo.status == "exited" and memo.ok then
     log.raw(text.trim(memo.stdout) .. " — ledger and archiver unchanged since the last pass; check not re-run")
     emit_timing("archiver-check-hit", t0, 0)
@@ -86,7 +97,7 @@ local out = (res.stdout or "") .. (res.stderr or "")
 if out ~= "" then log.raw((out:gsub("\n$", ""))) end
 local rc = rc_of(res)
 if rc == 0 then
-    run({ "bash", "scripts/archiver-check-memo.sh", "record" }, 60000)
+    memo_tool("record")
 end
 emit_timing("archiver-check-miss", t0, rc)
 
