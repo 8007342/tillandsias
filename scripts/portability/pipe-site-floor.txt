@@ -317,7 +317,6 @@ litmus openspec/litmus-tests/litmus-zen-default-with-ollama-shape.yaml 1
 scripts scripts/agent-identity.sh 5
 scripts scripts/allocate-gate-step-prefix.sh 6
 scripts scripts/archive-plan-packets.sh 13
-scripts scripts/archiver-check-memo.sh 2
 scripts scripts/attest-native-lint.sh 2
 scripts scripts/bench-accel-lane.sh 13
 scripts scripts/bench-inference-floor.sh 21
@@ -327,9 +326,7 @@ scripts scripts/build-macos-tray.sh 2
 scripts scripts/build-sidecar.sh 14
 scripts scripts/bump-version.sh 1
 scripts scripts/capture.sh 3
-scripts scripts/census-admitted-missing-evidence.sh 9
 scripts scripts/census-litmus-layer-classification.sh 5
-scripts scripts/census-litmus-step-enforcement.sh 4
 scripts scripts/centicolon-grade.sh 2
 scripts scripts/change-class.sh 3
 scripts scripts/check-append-vs-origin-fold.sh 15
@@ -482,7 +479,6 @@ scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-groundtruth-corpus-declaration.sh 7
-scripts scripts/test-guest-binaries-nix-lane.sh 9
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-image-build-convergence.sh 2
 scripts scripts/test-nix-cache-service.sh 1
@@ -500,8 +496,6 @@ scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
 scripts scripts/test-support/secret-tool-fake.sh 1
-scripts scripts/test-token-instrument.sh 2
-scripts scripts/test-tool-materialize-litmus-surfaces-arm.sh 2
 scripts scripts/test-tool-materialize.sh 5
 scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
 scripts scripts/tillandsias-cycle-driver.sh 2

@@ -285,14 +285,14 @@ else
     # ITS INPUTS ARE OVERRIDABLE, ITS DECISION IS NOT. The env vars below inject
     # the MEASUREMENTS so a fixture can drive this logic; the branch that reads
     # them is the same branch that runs in production. Stubbing the verdict
-    # instead would test the stub. See test-tool-materialize-litmus-surfaces-arm.sh.
+    # instead would test the stub. See lua/test-tool-materialize-litmus-surfaces-arm.lua.
     _margin_loadavg="${TILLANDSIAS_TOOL_MATERIALIZE_LOADAVG-}"
     if [ -z "$_margin_loadavg" ] && [ -r /proc/loadavg ]; then
         _margin_loadavg="$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || true)"
     fi
     # ORDER 1300-q7eq. BSD ARM. /proc/loadavg does not exist on macOS, so the
     # value above stays EMPTY there, the regime line cannot be printed, and ARM 0
-    # of test-tool-materialize-litmus-surfaces-arm.sh — which requires that line
+    # of lua/test-tool-materialize-litmus-surfaces-arm.lua — which requires that line
     # from the REAL host — red. Both macOS gates red for that reason and for no
     # other. `sysctl -n vm.loadavg` prints `{ 0.52 0.61 0.70 }`, so the first
     # NUMBER is field 2.
@@ -376,7 +376,7 @@ else
     #    a host is slow or the container was cold.
     #
     # ORDER 1437-bigs. TILLANDSIAS_TOOL_MATERIALIZE_STUB_OUTPUT is a fixture-only
-    # seam for the negative control in test-tool-materialize-litmus-surfaces-arm.sh:
+    # seam for the negative control in lua/test-tool-materialize-litmus-surfaces-arm.lua:
     # when set, override the margin arm output with garbage so the wrapper fixture
     # can verify its guards still fire.
     if [ -n "${TILLANDSIAS_TOOL_MATERIALIZE_STUB_OUTPUT-}" ]; then

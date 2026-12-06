@@ -571,7 +571,17 @@ and no `sha256: ok` line, so its only version evidence was `--diagnose`
 CONSOLE, so step 1 tees the console into `01-install.log`. The pin goes on
 `bash`, not on `curl` (install-macos.sh line 24). The installer opens the app.
 That relaunch is part of an in-place install, and no login item is registered
-(no `--login-item`). The macOS tray has no `--status-once`, so Ready is
+(no `--login-item`).
+
+The reopened app runs its OWN bring-up, and on an unclean previous stop that is
+a REBUILD of the guest disk in the same directory. So step 3 first waits for it
+with `scripts/lua/wait-tray-ready.lua`, which ends on the tray log's `event=Routing
+Proxy` after the install and never on the first `phase=Ready` (1751-ipuw).
+MEASURED on v56.12.6.1, 2026-12-06 (2641-zbcu): a `--provision` started beside the
+rebuild raced it and failed with `rootfs.qcow2: No such file or directory`. The
+same run found the two other traps fixed below: the CLI forge lane refuses with
+rc 3 while the menu-bar tray runs, and the tray tarball's digest is only in
+`SHA256SUMS-macos`. The macOS tray has no `--status-once`, so Ready is
 `--provision` exiting 0 plus `--diagnose --json` reporting `provisioned: true`,
 this tag's `version`, and `guest_binary_staged_matches_bundle: true`. Run the
 §0 step 2 resolve block first, in the same shell, so `SMOKE_TAG` is set.
@@ -581,9 +591,11 @@ this tag's `version`, and `guest_binary_staged_matches_bundle: true`. Run the
 set -uo pipefail
 E=target/smoke-e2e
 # -1: archive the previous round, then date this one.
-if [ -d "$E" ] && [ -n "$(find "$E" -maxdepth 1 -type f -print -quit)" ]; then
+# Directories move too: a leftover evidence DIRECTORY (05-kernel-fault-*) once
+# survived a files-only archive into the next round (2641-zbcu).
+if [ -d "$E" ] && [ -n "$(find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -print -quit)" ]; then
     A="$E/_archived-$(date -u +%Y%m%dt%H%M%Sz)"; mkdir -p "$A"
-    find "$E" -maxdepth 1 -type f -exec mv {} "$A"/ \;
+    find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -exec mv {} "$A"/ \;
 fi
 mkdir -p "$E"
 # 0: the tag must already be resolved and well formed.
@@ -600,6 +612,9 @@ curl -fsSL "$BASE/install-macos.sh" -o "$E/.install-macos.sh" || { echo "refused
 got="$(shasum -a 256 "$E/.install-macos.sh" | cut -d' ' -f1)"; pub="$(sums_line install-macos.sh)"
 printf 'computed=%s\npublished=%s\n' "$got" "$pub" > "$E/01-installer.sha256"
 [ -n "$pub" ] && [ "${pub%% *}" = "$got" ] || { echo "refused:in-place-macos:installer-sha256-mismatch"; exit 1; }
+# The tray log mark for step 3's wait: the second BEFORE the installer reopens
+# the app, with NO trailing Z (wait-tray-ready.lua compares it as text).
+TRAY_SINCE="$(date -u +%Y-%m-%dT%H:%M:%S)"
 TILLANDSIAS_VERSION="$SMOKE_TAG" bash "$E/.install-macos.sh" > "$E/01-install.log" 2>&1
 RC=$?; printf 'install_exit=%s\n' "$RC" > "$E/01-install-exit.txt"
 rm -f "$E/.install-macos.sh"
@@ -616,7 +631,12 @@ TRAY=/Applications/Tillandsias.app/Contents/MacOS/tillandsias-tray
 "$TRAY" --version > "$E/01-version.txt" 2>&1
 grep -qE "(^|[^0-9.])${V//./\\.}([^0-9.]|\$)" "$E/01-version.txt" || { echo "refused:in-place-macos:version-not-$SMOKE_TAG"; exit 1; }
 
-# 3: no reset. Provision in place, then diagnose.
+# 3: no reset. FIRST wait for the reopened tray's own bring-up (2641-zbcu), then
+#    provision in place and diagnose.
+./target/release/tillandsias-plan script run scripts/lua/wait-tray-ready.lua -- \
+    --log "$HOME/Library/Logs/tillandsias/tray.log" --since "$TRAY_SINCE" --timeout-s 2400 \
+    > "$E/03-tray-ready.txt" 2>&1 \
+    || { echo "refused:in-place-macos:tray-not-ready ($(tail -1 "$E/03-tray-ready.txt"))"; exit 1; }
 "$TRAY" --provision > "$E/03-provision.log" 2>&1; PRC=$?
 "$TRAY" --diagnose --json > "$E/03-diagnose.json" 2>"$E/03-diagnose.stderr"
 prov="$(grep -oE '"provisioned": *(true|false)' "$E/03-diagnose.json" | grep -oE 'true|false')"
@@ -628,13 +648,20 @@ printf 'provision_exit=%s provisioned=%s version=%s guest_binary_staged_matches_
 ```
 
 Step 4 is one forge lane through the installed tray, with the SMOKE-AGENT-OK
-prompt. The log keeps NO sign-in line:
+prompt. The log keeps NO sign-in line. The CLI lane refuses with rc 3 while the
+menu-bar tray is running ("quit the tray … and re-run"), so the block quits the
+app with an Apple event first (osascript's -128 is normal) and reopens it after.
+A clean quit drains the VM and does NOT trigger a rebuild:
 
 ```bash
+osascript -e 'quit app "Tillandsias"' >/dev/null 2>&1
+for _ in $(seq 1 70); do pgrep -f "Tillandsias.app/Contents/MacOS/tillandsias-tray" >/dev/null || break; sleep 1; done
+pgrep -f "Tillandsias.app/Contents/MacOS/tillandsias-tray" >/dev/null && { echo "refused:in-place-macos:tray-did-not-quit"; exit 1; }
 P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
 "$TRAY" --cloud 8007342/tillandsias --opencode --prompt "$P" 2>&1 \
   | grep -viE 'device|login|code|verif|token|auth' > "$E/04-opencode.log"
 LRC="${PIPESTATUS[0]}"; printf 'rc=%s\n' "$LRC" >> "$E/04-opencode.log"
+open -a Tillandsias
 [ "$LRC" = 0 ] || { echo "refused:in-place-macos:lane-exit-$LRC"; exit 1; }
 ```
 
@@ -644,7 +671,10 @@ section does not write a second one.
 
 Step 5 writes `credential-step.txt` with the same wording as Windows. Step 6 is
 §5a with `--regime darwin-arm64` and the asset
-`tillandsias-tray-<ver>-macos-arm64.tar.gz`.
+`tillandsias-tray-<ver>-macos-arm64.tar.gz`. That asset's digest is listed only in
+`SHA256SUMS-macos`, so on this lane the §5a block's download reads
+`-p SHA256SUMS-macos`, not `-p SHA256SUMS` (whose awk finds nothing and stops
+the attest at "no RC sha or asset sha256").
 
 ---
 
