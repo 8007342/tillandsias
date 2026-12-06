@@ -1228,6 +1228,65 @@ const TILLANDSIAS_GUEST_CID: u32 = 3;
 /// LARGE ORANGE CIRCLE + " Reconnecting to your workspace…").
 const WIRE_UNREACHABLE_CHIP_TEXT: &str = "\u{1F7E0} Reconnecting to your workspace\u{2026}";
 
+/// Order 2641-m7qf: how long the VZ machine may sit Stopped/Error, while the
+/// status poll fails, before the tray declares it failed. v56.12.6.1 polled a
+/// stopped VM for an hour, logging only "no longer live" every 30 s, because a
+/// guest that died BEFORE it first answered never left the cold-boot
+/// "still connecting" path. Bounded well under the row's 5 minutes.
+pub(crate) const DEAD_VM_GRACE: Duration = Duration::from_secs(60);
+
+/// The chip once the VM is declared failed: what happened and what clears it.
+pub(crate) const VM_STOPPED_CHIP_TEXT: &str =
+    "\u{1F534} Workspace VM stopped \u{2014} quit and reopen Tillandsias";
+
+/// A VZ state that cannot come back on its own: Stopped (0) or Error (3).
+/// `None` (no handle: a deliberate stop took it) is not ours to judge.
+pub(crate) fn vz_state_is_dead(state: Option<isize>) -> bool {
+    matches!(state, Some(0) | Some(3))
+}
+
+/// 2641-m7qf: tracks how long the VM has been dead and fires ONCE when it
+/// crosses `DEAD_VM_GRACE`. Any live observation resets it.
+#[derive(Debug, Default)]
+pub(crate) struct DeadVmWatch {
+    since: Option<std::time::Instant>,
+    declared: bool,
+}
+
+impl DeadVmWatch {
+    /// `Some(dead_for)` exactly once: the first dead observation at or past the
+    /// grace. `None` otherwise, including every later observation.
+    pub(crate) fn observe(&mut self, dead: bool, now: std::time::Instant) -> Option<Duration> {
+        if !dead {
+            *self = Self::default();
+            return None;
+        }
+        let since = *self.since.get_or_insert(now);
+        let dead_for = now.saturating_duration_since(since);
+        if !self.declared && dead_for >= DEAD_VM_GRACE {
+            self.declared = true;
+            return Some(dead_for);
+        }
+        None
+    }
+
+    /// Once declared, the per-poll error line is noise: the failure was named.
+    pub(crate) fn declared(&self) -> bool {
+        self.declared
+    }
+}
+
+/// The one failure line, with the VZ state's name and how long it has held.
+pub(crate) fn vm_stopped_line(state: Option<isize>, dead_for: Duration) -> String {
+    let s = state.unwrap_or(-1);
+    format!(
+        "[tillandsias-tray] VM stopped: VZ state {} ({s}) for {}s while the status poll failed; \
+         the VM is marked failed. Quit and reopen Tillandsias to boot it again (2641-m7qf)",
+        tillandsias_vm_layer::vz::vz_state_name(s),
+        dead_for.as_secs()
+    )
+}
+
 /// Curated chip shown after the VM process starts, while the host waits for the
 /// in-VM headless to answer on vsock (spec vm-provisioning-lifecycle
 /// ux.condensed-status "Connecting…"). Distinct from
@@ -4097,6 +4156,8 @@ fn spawn_vm_status_poller(
         // list is a slower-changing input than VmStatus so we don't
         // need every-tick granularity.
         let mut tick: u32 = 0;
+        // 2641-m7qf: how long the VZ machine has been dead while polls fail.
+        let mut dead_vm = DeadVmWatch::default();
         // Cold-boot warmup gate: the host marks the VM "running" the instant the
         // VZ process spawns, but the in-guest vsock agent only binds once the
         // guest OS finishes booting (~10s+ later). The projects/github pollers
@@ -4191,6 +4252,7 @@ fn spawn_vm_status_poller(
 
             match poll_vm_status_once(&vz).await {
                 Ok((phase, podman_ready, last_event)) => {
+                    dead_vm.observe(false, std::time::Instant::now());
                     // A successful VmStatus reply means the in-guest vsock agent
                     // is up; from here on the projects/github poll errors are
                     // real (mid-session) and worth logging — end cold-boot
@@ -4225,14 +4287,47 @@ fn spawn_vm_status_poller(
                     // podman naturally — bounded chip flicker only on
                     // actual error ticks, no flapping when the wire
                     // is steady-state ok or steady-state broken.
-                    eprintln!("[tillandsias-tray] vm-status poll: {e}");
+                    // 2641-m7qf: ask VZ whether the machine itself is still
+                    // live. A guest that died BEFORE it first answered never
+                    // leaves the cold-boot path below, so without this the tray
+                    // polled a stopped VM for an hour and said nothing.
+                    let vz_state = vz.vz_state().unwrap_or(None);
+                    if !dead_vm.declared() {
+                        eprintln!("[tillandsias-tray] vm-status poll: {e}");
+                    }
+                    if let Some(dead_for) =
+                        dead_vm.observe(vz_state_is_dead(vz_state), std::time::Instant::now())
+                    {
+                        eprintln!("{}", vm_stopped_line(vz_state, dead_for));
+                        {
+                            let mut guard = menu_state.lock().unwrap();
+                            guard.podman_ready = false;
+                            guard.login_runtime_ready = false;
+                            guard.status_text = VM_STOPPED_CHIP_TEXT.to_string();
+                        }
+                        rebuild_needed = true;
+                        let text = VM_STOPPED_CHIP_TEXT.to_string();
+                        let chip_status_text = status_text.clone();
+                        let chip_status_item = status_item.clone();
+                        let chip_status_menu_item = status_menu_item.clone();
+                        dispatch_to_main_thread(move || {
+                            *chip_status_text.lock().unwrap() = text.clone();
+                            apply_status_text_main_thread(
+                                &text,
+                                &chip_status_item,
+                                &chip_status_menu_item,
+                            );
+                        });
+                    }
                     // First-boot poll errors mean the guest vsock agent hasn't
                     // bound yet — that is "still Connecting…", NOT a lost
                     // connection. Only show the reconnecting chip once the guest
                     // has answered at least once (vm_ever_ready); before that,
                     // leave the curated Starting/Connecting chip in place so a
                     // slow first boot never looks unhealthy.
-                    if vm_ever_ready.load(std::sync::atomic::Ordering::SeqCst) {
+                    if vm_ever_ready.load(std::sync::atomic::Ordering::SeqCst)
+                        && !dead_vm.declared()
+                    {
                         {
                             let mut guard = menu_state.lock().unwrap();
                             if guard.podman_ready || guard.login_runtime_ready {
@@ -4302,6 +4397,77 @@ fn dispatch_rebuild(
 
 #[cfg(test)]
 mod tests {
+    // ── 2641-m7qf: a dead VM is declared once, after the grace ──────────
+    #[test]
+    fn dead_vm_states_are_stopped_and_error_only() {
+        assert!(vz_state_is_dead(Some(0)), "Stopped");
+        assert!(vz_state_is_dead(Some(3)), "Error");
+        for live in [1, 2, 4, 5, 6, 7, 8, 9] {
+            assert!(!vz_state_is_dead(Some(live)), "state {live} is not dead");
+        }
+        assert!(
+            !vz_state_is_dead(None),
+            "no handle (a deliberate stop) is not ours to judge"
+        );
+    }
+
+    #[test]
+    fn dead_vm_watch_fires_once_after_the_grace() {
+        let t0 = std::time::Instant::now();
+        let mut w = DeadVmWatch::default();
+        assert_eq!(
+            w.observe(true, t0),
+            None,
+            "first dead poll starts the clock"
+        );
+        assert_eq!(
+            w.observe(true, t0 + Duration::from_secs(30)),
+            None,
+            "inside the grace"
+        );
+        assert!(!w.declared());
+        let fired = w.observe(true, t0 + DEAD_VM_GRACE);
+        assert_eq!(fired, Some(DEAD_VM_GRACE), "fires at the grace");
+        assert!(w.declared());
+        assert_eq!(
+            w.observe(true, t0 + Duration::from_secs(3600)),
+            None,
+            "never twice (the hour of v56.12.6.1)"
+        );
+        assert!(
+            DEAD_VM_GRACE <= Duration::from_secs(300),
+            "the row's bound is 5 minutes"
+        );
+    }
+
+    #[test]
+    fn dead_vm_watch_resets_on_a_live_observation() {
+        let t0 = std::time::Instant::now();
+        let mut w = DeadVmWatch::default();
+        w.observe(true, t0);
+        assert_eq!(w.observe(false, t0 + Duration::from_secs(50)), None);
+        // the clock restarts: 50 s after the reset is still inside the grace
+        assert_eq!(w.observe(true, t0 + Duration::from_secs(55)), None);
+        assert_eq!(w.observe(true, t0 + Duration::from_secs(100)), None);
+        assert!(
+            w.observe(true, t0 + Duration::from_secs(55) + DEAD_VM_GRACE)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn vm_stopped_line_names_the_state_and_the_remedy() {
+        let l = vm_stopped_line(Some(0), Duration::from_secs(90));
+        assert!(
+            l.contains("VM stopped: VZ state Stopped (0) for 90s"),
+            "{l}"
+        );
+        assert!(
+            l.contains("quit and reopen") || l.contains("Quit and reopen"),
+            "{l}"
+        );
+        assert!(l.contains("2641-m7qf"), "{l}");
+    }
 
     /// ORDER 1498-fn96. Quit's no-reply timeout must name the stage that
     /// stalled. Pre-fix it printed only "got no reply within 10s". The WORDING
