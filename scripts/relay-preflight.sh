@@ -50,7 +50,7 @@
 #      check-added-test-is-referenced, check-refusal-affordance-added,
 #      check-rust-source-pin-added, check-no-python-scripts,
 #      check-jq-callsite-ratchet, preflight-fixtures-default-target,
-#      check-issue-citation-convention, trace-coverage.sh --gate,
+#      check-issue-citation-convention, trace-coverage.lua --gate,
 #      check-carried-obligations.lua --landing (1577-568c: a change due to a
 #      carried-obligation backlog that neither pays nor waives), plus
 #      `tillandsias-plan check --strict-fragments` and `tillandsias-policy
@@ -421,7 +421,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-jq-callsite-ratchet) _cap bash "$SELF_DIR/check-jq-callsite-ratchet.sh" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
         check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
-        trace-coverage) _cap bash "$SELF_DIR/trace-coverage.sh" --gate ;;
+        trace-coverage)
+            # 2624-tclu: the ghost-trace ratchet is Lua since scripts/trace-coverage.sh's port.
+            _lua_runner "$name" || return 3
+            _cap "$_lb" script run "$SELF_DIR/lua/trace-coverage.lua" -- --gate --root "$ROOT" ;;
         plan-strict-fragments) DEC_OUT="$("$PLAN_BIN" check --strict-fragments 2>&1)"; return $? ;;
         policy-plan-orders) DEC_OUT="$("$POLICY_BIN" plan-orders --index plan/index.yaml 2>&1)"; return $? ;;
         *) DEC_OUT="unknown decider $name"; return 3 ;;

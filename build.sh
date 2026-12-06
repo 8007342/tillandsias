@@ -2908,7 +2908,7 @@ _require_host_build_tools() {
 # and the ordering rule below existed entirely to stop that write from landing
 # between a gate that passed clean and the forge's dirty-start guard.
 #
-# The write is gone, so the hazard is gone with it. scripts/trace-coverage.sh
+# The write is gone, so the hazard is gone with it. scripts/lua/trace-coverage.lua
 # only reads: it computes the trace_coverage_summary the evidence bundle has
 # always required and enforces the ghost-trace ratchet. Order 495's constraint is
 # satisfied vacuously now — a function that cannot dirty the worktree cannot hand
@@ -3022,7 +3022,7 @@ _TRACE_INDEXES_REGENERATED=false
 # validate_spec_existence, by litmus-to-spec binding, and by the CentiColon
 # signature. And `trace_coverage_summary` — a REQUIRED evidence-bundle field in
 # methodology/convergence.yaml and verification.yaml — was never produced by
-# anything at all. scripts/trace-coverage.sh now produces it, and enforces the
+# anything at all. scripts/lua/trace-coverage.lua now produces it, and enforces the
 # ghost ratchet, so this change closes an open obligation rather than dropping
 # one. Nothing writes to the worktree here: the summary is computed on demand.
 _check_trace_coverage() {
@@ -3033,8 +3033,14 @@ _check_trace_coverage() {
         return 0
     fi
     _step "Computing trace coverage + ghost-trace ratchet..."
+    # 2624-tclu: scripts/lua/trace-coverage.lua replaced scripts/trace-coverage.sh. The path
+    # is passed through a variable ON PURPOSE: a literal `_run_lua_decider "scripts/lua/…"`
+    # line enrols the script in the preflight door's roster, and the door already asks this
+    # ratchet through check-ghost-traces.lua (1842-2q4g); one door check is enough.
+    local _tc_lua="scripts/lua/trace-coverage.lua"
     local summary
-    summary="$("$SCRIPT_DIR/scripts/trace-coverage.sh" 2>/dev/null)"
+    summary="$(_run_lua_decider "$_tc_lua" 2>/dev/null)"
+    summary="${summary%%$'\n'*}"   # the summary line; the verdict line follows it
     if [[ -n "$summary" ]]; then
         _info "$summary"
     fi
@@ -3043,7 +3049,7 @@ _check_trace_coverage() {
     # that is no longer a ghost and must be pruned. The baseline may only
     # shrink, which is what makes this monotonic instead of a mute button.
     local gate_out
-    if ! gate_out="$("$SCRIPT_DIR/scripts/trace-coverage.sh" --gate 2>&1)"; then
+    if ! gate_out="$(_run_lua_decider "$_tc_lua" --gate 2>&1)"; then
         _error "Ghost-trace ratchet FAILED"
         printf '%s\n' "$gate_out" >&2
         return 1
@@ -4014,7 +4020,8 @@ _write_gate_stamp() {
     # blamed correctly OR exonerated.
     _step "Ratcheting ghost traces for the gate stamp (584-2qq2)..."
     local ghost_status
-    if ! ghost_status="$("$SCRIPT_DIR/scripts/trace-coverage.sh" --gate 2>&1)"; then
+    local _tc_lua="scripts/lua/trace-coverage.lua"   # a variable, not the roster's literal form (see _check_trace_coverage)
+    if ! ghost_status="$(_run_lua_decider "$_tc_lua" --gate 2>&1)"; then
         _error "Ghost-trace ratchet failed — gate stamp NOT recorded"
         printf '%s\n' "$ghost_status" >&2
         return 1
