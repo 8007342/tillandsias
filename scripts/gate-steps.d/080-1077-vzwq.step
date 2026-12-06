@@ -39,4 +39,4 @@ STEP_SECOND_REGIME="yolanda 2026-11-25 msys ok:trace-coverage:12 arms"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="openspec/specs/** scripts/lib/tool-dispatch.sh scripts/refusal-calibration/** scripts/lua/test-trace-coverage.lua scripts/validate-traces.sh"
+STEP_READS="openspec/specs/** scripts/lib/tool-dispatch.sh scripts/refusal-calibration/** scripts/lua/test-trace-coverage.lua scripts/lua/validate-traces.lua"

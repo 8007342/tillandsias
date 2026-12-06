@@ -1,6 +1,6 @@
 -- @trace gap:OBS-004, spec:spec-trace-coverage-threshold, order:1077-vzwq, order:1069-c9w6, order:2367-d5gx
 --
--- test-trace-coverage.lua — scripts/validate-traces.sh --coverage-threshold. Every arm about the
+-- test-trace-coverage.lua — scripts/lua/validate-traces.lua --coverage-threshold. Every arm about the
 -- VALIDATOR runs on a synthetic root, one spec traced of two (50%), so no arm pins a coverage floor on
 -- this checkout. The one live arm uses threshold 0 and a relation: the denominator is the number of
 -- spec directories. Ported from the .sh of the same name.
@@ -13,7 +13,10 @@
 local fixture = require "common.fixture"
 local T = fixture.new("trace-coverage")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
-local SUBJECT = "scripts/validate-traces.sh"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:skip("no-plan-binary") end
+-- The Lua port (coordinator ruling on #1948); it prints the .sh's JSON, then one verdict line.
+local SUBJECT = "scripts/lua/validate-traces.lua"
 if not fs.exists(SUBJECT) then T:refuse("subject-missing") end
 local src = fs.read(SUBJECT):gsub("\r\n", "\n")
 local MARK = "@" .. "trace " .. "spec" .. ":"
@@ -25,7 +28,7 @@ local function synth(tag, body)
         fs.mkdir(d.rel .. "/" .. p)
     end
     fs.write(d.rel .. "/root.sh", "")
-    fs.write(d.rel .. "/scripts/validate-traces.sh", body)
+    fs.write(d.rel .. "/scripts/validate-traces.lua", body)
     fs.write(d.rel .. "/openspec/specs/covered-spec/spec.md", "# spec\n")
     fs.write(d.rel .. "/openspec/specs/uncovered-spec/spec.md", "# spec\n")
     fs.write(d.rel .. "/scripts/traced.sh", "# " .. MARK .. "covered-spec\n")
@@ -33,10 +36,14 @@ local function synth(tag, body)
 end
 local S = synth("synth", src)
 local function coverage(threshold, root)
-    local argv = { SH, (root or S) .. "/scripts/validate-traces.sh", "--coverage-threshold", threshold }
-    argv.cwd, argv.env_unset, argv.timeout_ms = root or S, { "TILLANDSIAS_*" }, 300000
+    -- A synthetic root runs its own (possibly mutated) copy; the live arm runs the checkout's.
+    local script = (root == ROOT) and (ROOT .. "/" .. SUBJECT) or ((root or S) .. "/scripts/validate-traces.lua")
+    local argv = { PLAN, "script", "run", script, "--", "--coverage-threshold", threshold, "--root", root or S }
+    if threshold == nil then argv = { PLAN, "script", "run", script, "--", "--coverage-threshold", "--root", root or S } end
+    argv.cwd, argv.env_unset, argv.timeout_ms = ROOT, { "TILLANDSIAS_*" }, 300000
     local r = T:run(argv)
-    local ok, j = pcall(json.parse, r.stdout or "")
+    -- The JSON object, without the verdict line that follows it.
+    local ok, j = pcall(json.parse, (r.stdout or ""):match("^(.-}\n)") or "")
     return r.code, (r.stdout or "") .. (r.stderr or ""), ok and type(j) == "table" and j or {}
 end
 
@@ -76,9 +83,9 @@ local function mutant(name, from, to)
     if not a then T:refuse("mutation-anchor-missing", name) end
     return synth(name, src:sub(1, a - 1) .. to .. src:sub(b + 1))
 end
-rc, o = coverage("101", mutant("norange", "|| [[ $COVERAGE_THRESHOLD -lt 0 || $COVERAGE_THRESHOLD -gt 100 ]]", ""))
+rc, o = coverage("101", mutant("norange", "if not n or n < 0 or n > 100 then", "if not n then"))
 T:arm("7 MUTATION without the range check 101 fails as low coverage, unnamed", rc == 1 and not text.contains(o, "Invalid threshold"), o)
-rc, o = coverage("90", mutant("nolist", 'UNCOVERED_SPECS+=("$spec_name")', 'UNCOVERED_SPECS+=("covered-spec")'))
+rc, o = coverage("90", mutant("nolist", "uncovered[#uncovered + 1] = name", 'uncovered[#uncovered + 1] = "covered-spec"'))
 T:arm("7 MUTATION a listing that names the wrong spec fails arm 5", not listing(o), o)
 
 T:finish()
