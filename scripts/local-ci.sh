@@ -1053,8 +1053,8 @@ fi
 
 if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
     log_section "Spec-Cheatsheet Binding (90% threshold)"
-    if [[ -f "scripts/validate-spec-cheatsheet-binding-fast.sh" ]]; then
-        if bash scripts/validate-spec-cheatsheet-binding-fast.sh 2>&1 | tee /tmp/binding-check.log; then
+    if [[ -f "scripts/lua/validate-spec-cheatsheet-binding.lua" ]]; then
+        if "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/validate-spec-cheatsheet-binding.lua 2>&1 | tee /tmp/binding-check.log; then
             log_pass "Spec-cheatsheet binding coverage ≥ 90%"
             archive_check_log "spec-cheatsheet-binding" "pass" /tmp/binding-check.log
         else
@@ -1063,7 +1063,7 @@ if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
             archive_check_log "spec-cheatsheet-binding" "fail" /tmp/binding-check.log
         fi
     else
-        log_fail_missing_guard "spec-cheatsheet-binding" "scripts/validate-spec-cheatsheet-binding-fast.sh"
+        log_fail_missing_guard "spec-cheatsheet-binding" "scripts/lua/validate-spec-cheatsheet-binding.lua"
         archive_check_log "spec-cheatsheet-binding" "skipped"
     fi
 

@@ -41,7 +41,7 @@ test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
 # Order 386: the full stack teardown above must leave zero straggling host
 # processes — no tray-parented zombies, no orphaned terminal launchers. The
 # probe exits nonzero on any straggler and fails the lane loud.
-"$SCRIPT_DIR/container-teardown-straggler-probe.sh" 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
+( cd "$SCRIPT_DIR/.." && "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/container-teardown-straggler-probe.lua ) 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
 test "${PIPESTATUS[0]}" -eq 0
 
 # 1181-bkem: the reset above never touches the model cache — say so
