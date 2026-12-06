@@ -120,7 +120,7 @@ in §Follow-up rows; none is filed by this change.
       (`scripts/test-image-usability-check.sh`, 7/7); (e) **the 747-knbp
       fixture** `scripts/lua/test-build-image-installed-version-alias.lua` (ported from the .sh, #1981) with
       its fake podman reading `TILLANDSIAS_FIXTURE_PODMAN_STORE` (two-line
-      change) — all four of its arms green with a RUNNABLE plan binary on the
+      change) — all three of its arms green (the .sh and the port both have three; "four" counted arm 1's 2031-zq68 door-inspect check, which the port keeps inside arm 1) with a RUNNABLE plan binary on the
       fake tree (the pre-fix local run passed only because there was none);
       (f) `CONTAINER_HOST=unix:///nonexistent.sock` → both arms fail with
       podman's remote-connection error and the same rc; (g) `FAKE_PODMAN_STORE`
