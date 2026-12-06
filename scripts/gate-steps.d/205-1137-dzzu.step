@@ -5,10 +5,10 @@
 # "a cheatsheet reference does not resolve" on a host where rg was merely
 # absent and zero references had been examined.
 #
-# STEP_SCRIPT is a LITERAL path on purpose (1063-nraf): a binding assembled from
+# STEP_LUA is a LITERAL path on purpose (1063-nraf): a binding assembled from
 # a variable is invisible to every name-based scan.
 STEP_DESC="Checking a could-not-run gate step skips instead of asserting a verdict (1137-dzzu)"
-STEP_SCRIPT="scripts/lua/test-gate-step-skip-exit.lua"
+STEP_LUA="scripts/lua/test-gate-step-skip-exit.lua"
 STEP_ERROR="the could-not-run/content-failure distinction has regressed: a tooling gap may now read as a content verdict, or a real failure as a skip (1137-dzzu) — see the verdict line above"
 STEP_OK="Gate-step skip-exit contract passed"
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok   the refusal branch survives and still prints STEP_ERROR for every non-nominated non-zero exit at cdd4bf303"
