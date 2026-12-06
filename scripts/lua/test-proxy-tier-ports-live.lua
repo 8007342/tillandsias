@@ -25,8 +25,9 @@
 -- RESOLVES to the CONNECT address is 2041-8azp, not this test.
 --
 -- Network: it connects only to allowlisted hosts (fonts.googleapis.com,
--- pypi.org) and the deliberate refusals above. It uses no credentials: the CA
--- is generated for this run and deleted after it. Operator consent (standing,
+-- pypi.org) and the deliberate refusals above. It uses no credentials and no
+-- CA: the proxy generates its own throwaway listener certificate at start
+-- (order 2609-gt7x) and receives no mount. Operator consent (standing,
 -- 2026-11-08, via coordinator macuahuitl-fedora): throwaway proxy test
 -- containers on lenovinha for the per-tier tests.
 -- Cleanup removes ONLY the container this run started (by ID) and the image
@@ -48,8 +49,6 @@ end
 
 local STAMP = tostring(time.now_ms())
 local TAG = "localhost/tillandsias-proxy:tier-ports-test-" .. STAMP
-local REL = "target/plan-scratch/proxy-tier-ports-" .. STAMP
-local ABS = ROOT .. "/" .. REL
 local passed, failed = 0, {}
 local cid = ""
 local function arm(name, cond, got)
@@ -59,39 +58,16 @@ end
 local function cleanup()
     if cid ~= "" then proc.run({ argv = { "podman", "rm", "-f", "-t", "2", cid }, timeout_ms = 60000 }) end
     proc.run({ argv = { "podman", "rmi", TAG }, timeout_ms = 60000 })
-    proc.run({ argv = { "rm", "-rf", ABS } })
 end
 local function bail(why) cleanup(); verdict.could_not_run(NAME, why) end
-
--- a throwaway CA for this run only
-fs.mkdir(REL)
-local ca = proc.run({ argv = { "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-    "-subj", "/CN=tillandsias-tier-ports-test-ca", "-addext", "basicConstraints=critical,CA:TRUE",
-    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
-    "-keyout", ABS .. "/ca.key", "-out", ABS .. "/ca.crt" }, timeout_ms = 60000 })
-if ca.code ~= 0 then bail("openssl could not make a throwaway CA: " .. (ca.stderr or "")) end
-proc.run({ argv = { "chmod", "0644", ABS .. "/ca.key", ABS .. "/ca.crt" } })
 
 -- build
 local b = proc.run({ argv = { "podman", "build", "-q", "-t", TAG, "-f", ROOT .. "/images/proxy/Containerfile",
     ROOT .. "/images/proxy" }, timeout_ms = 900000 })
 if b.code ~= 0 then bail("podman build failed: " .. (b.stderr or ""):sub(-400)) end
 
--- 0 PARSE (standalone, before the run: the generated include must load)
-local parse = proc.run({ argv = { "podman", "run", "--rm", "--entrypoint", "sh",
-    "-v", ABS .. "/ca.crt:/etc/squid/certs/intermediate.crt:ro,Z",
-    "-v", ABS .. "/ca.key:/etc/squid/certs/intermediate.key:ro,Z",
-    TAG, "-c", "squid -k parse 2>&1; echo rc=$?" }, timeout_ms = 120000 })
-local ptxt = (parse.stdout or "") .. (parse.stderr or "")
-arm("0 PARSE squid -k parse accepts squid.conf with the generated tier-ports include",
-    ptxt:find("rc=0", 1, true) ~= nil and ptxt:find("FATAL", 1, true) == nil
-        and ptxt:find("tier-ports.conf", 1, true) ~= nil,
-    ptxt:sub(-600))
-
--- run (ports on 127.0.0.1 only)
-local runv = { "podman", "run", "-d", "--rm",
-    "-v", ABS .. "/ca.crt:/run/secrets/tillandsias-ca-cert:ro,Z",
-    "-v", ABS .. "/ca.key:/run/secrets/tillandsias-ca-key:ro,Z" }
+-- run (ports on 127.0.0.1 only). No mounts: the proxy holds no CA material.
+local runv = { "podman", "run", "-d", "--rm" }
 local PORTS = { 3128, 3130, 3131 }
 local HOSTPORT = {}
 for i, p in ipairs(PORTS) do
@@ -104,12 +80,14 @@ local r = proc.run({ argv = runv, timeout_ms = 120000 })
 cid = text.trim(r.stdout or "")
 if r.code ~= 0 or cid == "" then bail("podman run failed: " .. (r.stderr or "")) end
 -- wait for squid on the tier port
-local up = false
+local up, startlog = false, ""
 for _ = 1, 60 do
     local lg = proc.run({ argv = { "podman", "logs", cid }, timeout_ms = 10000 })
     local all = (lg.stdout or "") .. (lg.stderr or "")
     if all:find("Accepting SSL bumped HTTP Socket connections at conn%d+ local=%[::%]:3131")
-        or all:find("Accepting SSL bumped HTTP Socket connections at.-3131") then up = true; break end
+        or all:find("Accepting SSL bumped HTTP Socket connections at.-3131") then
+        startlog = all; up = true; break
+    end
     if all:find("FATAL", 1, true) then bail("squid FATAL at start: " .. all:sub(-600)) end
     proc.run({ argv = { "sleep", "1" } })
 end
@@ -118,9 +96,21 @@ if not up then
     bail("squid never listened on 3131: " .. ((lg.stdout or "") .. (lg.stderr or "")):sub(-600))
 end
 
+-- 0 PARSE. The entrypoint runs `squid -k parse` itself, after it generates the
+-- listener pair the config names and before squid serves; squid listening on
+-- a tier port proves that parse passed with the generated include. The arm
+-- also runs the parse again in the live container and reads its exit code.
+local parse = proc.run({ argv = { "podman", "exec", cid, "squid", "-k", "parse" }, timeout_ms = 120000 })
+local ptxt = (parse.stdout or "") .. (parse.stderr or "")
+arm("0 PARSE squid -k parse accepts squid.conf with the generated tier-ports include",
+    parse.code == 0 and ptxt:find("FATAL", 1, true) == nil and ptxt:find("tier-ports.conf", 1, true) ~= nil
+        and startlog:find("Validating Squid configuration", 1, true) ~= nil,
+    "rc=" .. tostring(parse.code) .. " " .. ptxt:sub(-600))
+
 -- one handshake through the proxy. It counts as OK only when a certificate
--- came back that the PROXY did not mint: a refusal must never look like a
--- handshake, and a bumped error page is signed by the run's own test CA.
+-- came back that the PROXY did not present: a refusal must never look like a
+-- handshake, and a bumped error page would carry the proxy's own throwaway
+-- listener certificate (CN tillandsias-proxy-listener).
 local function hs(port, target, sni)
     local argv = { "openssl", "s_client", "-proxy", "127.0.0.1:" .. HOSTPORT[port],
         "-connect", target .. ":443", "-brief" }
@@ -128,7 +118,7 @@ local function hs(port, target, sni)
     local s = proc.run({ argv = argv, stdin = "", timeout_ms = 30000 })
     local txt = (s.stdout or "") .. (s.stderr or "")
     local ok = (txt:find("Peer certificate:", 1, true) ~= nil or txt:find("CONNECTION ESTABLISHED", 1, true) ~= nil)
-        and txt:find("tillandsias-tier-ports-test-ca", 1, true) == nil
+        and txt:find("tillandsias-proxy-listener", 1, true) == nil
     return ok, txt:gsub("\n", " | "):sub(1, 300)
 end
 
