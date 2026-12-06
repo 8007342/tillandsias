@@ -31,3 +31,20 @@
 
 - [ ] 6.1 Static and fixture arms listed in design.md "Tests and litmus"
 - [ ] 6.2 Live: two forges, two models at once; a third past the floor is Busy then admitted
+
+## 7. The router in the Lemonade container owns the model lifecycle (operator, 2026-12-05)
+
+- [ ] 7.1 Agree with doris-windows how the router moves into the Lemonade container (reuse `opencode-router.mjs` beside lemond, or rewrite)
+- [ ] 7.2 lemond binds only the container loopback; the router is the only enclave and relay face and the only client allowed `/load`, `/pull`, `/unload` and `/delete`
+- [ ] 7.3 Warm tiny model: measure the candidates per host class; pin one resident; it serves both routing decisions and Local Experts
+- [ ] 7.4 Router manifest (role to model, digest, host class), versioned with the router
+- [ ] 7.5 Background auto-download and auto-update against the manifest, checked by digest, never blocking a prompt
+- [ ] 7.6 Disk eviction policy within a per-host budget (unnamed, then superseded, then LRU non-role); never the warm model or current roles
+- [ ] 7.7 Persistence test: the model store survives a forge restart, a tray restart and a Tillandsias upgrade
+
+## 8. Warm model selection and re-measurement (operator, 2026-12-05)
+
+- [ ] 8.1 Fixed scorecard: routing accuracy on a labelled prompt set, spec-rung1 and recall@5, first-token latency, tok/s, resident memory, watts; per device in the order NPU, iGPU, GPU, CPU; the NPU bar is set against the iGPU on the same host
+- [ ] 8.2 Measure Lemonade's NPU backends on Linux (memo XDNA, macuahuitl); record whether they work
+- [ ] 8.3 Weekly re-measurement job per host class (new revisions only, bench rules); it files a table and a manifest-proposal PR; monthly after 4 stable weeks; a new upstream release resets it to weekly
+- [ ] 8.4 Router context: L1 Tillandsias and Forge corpus, live resources and model inventory (sizes, downloaded or not, usage), and the checked-out project's markers and index; route on prompt, project and resources

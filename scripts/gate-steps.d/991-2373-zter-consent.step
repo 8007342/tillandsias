@@ -8,5 +8,5 @@ STEP_DESC="Checking a command-policy consent is granted and spent as ruled (2373
 STEP_LUA="scripts/lua/test-command-policy-consent.lua"
 STEP_ERROR="a command-policy consent can be minted, reused or granted where it must not be (1443-9f5w) — see the FAIL lines above"
 STEP_OK="command-policy consent fixture passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:command-policy-consent:16 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:command-policy-consent:16 arms at cdd4bf303"
 STEP_READS="scripts/lua/test-command-policy-consent.lua"

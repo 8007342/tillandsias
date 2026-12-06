@@ -13,7 +13,7 @@ STEP_DESC="Checking a .lua guard can declare itself serial at the door (1630-dwa
 STEP_LUA="scripts/lua/test-door-serial-lua-declaration.lua"
 STEP_ERROR="the preflight door no longer honours a .lua guard's -- preflight: serial, or a timed guard runs beside others (1630-dwab) — see the FAIL lines above"
 STEP_OK="Door .lua serial declaration fixture passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-10-12 darwin ok:door-serial-lua-declaration:8 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:door-serial-lua-declaration:8 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="writes fixed-name scratch or mutant files inside the checkout"
 STEP_LANES="checkout"

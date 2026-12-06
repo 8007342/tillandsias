@@ -25,7 +25,7 @@ STEP_OK="Cheatsheet references passed"
 # The second-regime record below was taken on the .sh; the port has not yet
 # been run on darwin or msys (pure fs reads, no spawn: an argument, not a
 # measurement).
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:rc0-no-verdict-line"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:cheatsheet-refs:579 at cdd4bf303"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.

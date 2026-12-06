@@ -1,4 +1,4 @@
--- @trace order:2473-ocla, order:2480-pilr, order:2572-lmpa, spec:default-image
+-- @trace order:2473-ocla, order:2480-pilr, order:2572-lmpa, order:2573-lmlb, spec:default-image
 -- @class observing
 -- @env LEMONADE_MODELS_ANSWER OPENCODE_CONFIG_FILE LEMONADE_CATALOG_FILE LOCAL_MODELS_SOURCE
 -- @read-env LEMONADE_MODELS_ANSWER OPENCODE_CONFIG_FILE LEMONADE_CATALOG_FILE LOCAL_MODELS_SOURCE
@@ -15,6 +15,8 @@
 --             (order 2473-ocla). Choice rule: a tool-calling model first,
 --             then the largest context_length, then the smallest id.
 --   best      print the local-router model id alone
+--   default-agent <name>  print $OPENCODE_CONFIG_FILE with default_agent = <name>
+--             (the Local Models lane, order 2573-lmlb)
 --
 -- `local-router` (order 2480-pilr) is the name the local agents use. The
 -- server resolves no model alias, so it is a generated entry whose request
@@ -131,6 +133,21 @@ end
 
 local function main()
 local mode = arg[1]
+-- default-agent <name> (order 2573-lmlb): print $OPENCODE_CONFIG_FILE with
+-- default_agent set to <name>. Needs no Lemonade answer.
+if mode == "default-agent" then
+    local name, cpath = arg[2], env.get("OPENCODE_CONFIG_FILE") or ""
+    if not name or name == "" or cpath == "" then
+        die(2, "refused:local-models:usage (OPENCODE_CONFIG_FILE=<config.json> local-models.lua default-agent <name>)")
+    end
+    local rok, craw = pcall(fs.read, cpath)
+    if not rok or not craw then die(2, "refused:local-models:opencode-config-unreadable:" .. cpath) end
+    local jok, cfg = pcall(json.parse, craw)
+    if not jok or type(cfg) ~= "table" then die(2, "refused:local-models:opencode-config-not-json") end
+    cfg.default_agent = name
+    print(json.encode(cfg))
+    return
+end
 local answer_path = env.get("LEMONADE_MODELS_ANSWER") or ""
 if mode ~= "opencode" and mode ~= "best" then
     die(2, "refused:local-models:usage (local-models.lua opencode <base-url> | best)")
