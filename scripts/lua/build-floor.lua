@@ -99,7 +99,12 @@ local function want(n) if n ~= "" and not named[n] then named[n] = true; names[#
 if order ~= "" and fs.exists(at("plan/index.d")) then
     local hits = run(git({ "grep", "-l", "order: " .. order, "--", "plan/index.d" }), 30000)
     for _, f in ipairs(text.lines(out(hits))) do
-        for n in (fs.read(at(f)) or ""):gmatch("litmus:([%w%-_]+)") do want(n) end
+        -- A WHOLE `litmus:<name>` token only (2626-yzqe): the frontier refuses a
+        -- match preceded by a word character or `-`, so a row that QUOTES a
+        -- verdict such as ok:tool-materialize-litmus:arm-surfaced:5/5 names no
+        -- litmus "arm-surfaced". Without it that prose reddened the floor as
+        -- litmus-missing:arm-surfaced.
+        for n in (fs.read(at(f)) or ""):gmatch("%f[%w%-]litmus:([%w%-_]+)") do want(n) end
     end
 end
 for _, p in ipairs(changed) do
