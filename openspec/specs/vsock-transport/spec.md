@@ -298,6 +298,7 @@ confirm the derived GUID resolves against a live WSL utility VM, and a macOS
 lane that the `Virtualization.framework` connector is the only host-side path.
 
 ### Requirement: PTY attachment rides the control connection (`pty.attach@v1`)
+<!-- req-id: 8b48a270 -->
 
 Synced 2026-12-06 from the archived change control-wire-pty-attach (1935-dape), corrected to what shipped.
 
@@ -324,6 +325,7 @@ Both peers SHALL advertise `pty.attach@v1` in the handshake's capabilities: the 
 - **THEN** the guest SHALL send `SIGTERM` to the child and escalate to `SIGKILL` after a 2-second grace
 
 ### Requirement: PTY session ids are host-allocated and connection-scoped
+<!-- req-id: 7c43b117 -->
 
 `session_id: u32` SHALL come from a per-connection monotonic counter on the host starting at 1 (`SessionIdAllocator`); id 0 is reserved. The guest SHALL echo the id verbatim, and keeps its sessions in a per-connection store, so a dropped connection ends every session on it.
 
@@ -334,6 +336,7 @@ Both peers SHALL advertise `pty.attach@v1` in the handshake's capabilities: the 
 - **THEN** their ids SHALL be 1 and 2, and the guest SHALL keep two independent PTY pairs
 
 ### Requirement: `MAX_PTY_FRAME_BYTES` bounds a single `PtyData` payload
+<!-- req-id: 75a8e5c7 -->
 
 `tillandsias-control-wire` SHALL export `MAX_PTY_FRAME_BYTES` = 64,000 bytes, at most `MAX_MESSAGE_BYTES` (a compile-time assertion). Senders SHALL chunk larger streams into several `PtyData` envelopes. The host's PTY router SHALL refuse an inbound `PtyData` larger than the cap, and the framing layer SHALL refuse any frame larger than `MAX_MESSAGE_BYTES`.
 
@@ -344,6 +347,7 @@ Both peers SHALL advertise `pty.attach@v1` in the handshake's capabilities: the 
 - **THEN** the host's PTY router SHALL return an error for it instead of delivering it to the session
 
 ### Requirement: The PTY environment is pinned, not forwarded
+<!-- req-id: d9a58efd -->
 
 `PtyOpen.env` for tray-spawned PTYs SHALL be pinned constants, never copied from the tray's own environment: `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8`. `LC_ALL` SHALL NOT be set. The guest SHALL NOT pass any other host variable to the child; `PATH`, `HOME` and `USER` come from the guest's own defaults.
 
