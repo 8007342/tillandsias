@@ -41,4 +41,4 @@ critical_path:
   - step: "hermetic fixture suite passes (crash verdict + evidence + exactly-once, ordered-shutdown silence, external-kill loudness, usage refusal, and the wiring scenario with its stripped-copy negative control)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-harness-supervisor.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:harness-supervisor:7 arms"
+    expected_behavior: "ok:harness-supervisor:8 arms"
