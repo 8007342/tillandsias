@@ -196,7 +196,46 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
      (what `/releases/latest` and the README serve). Run this ONCE right
      after `scripts/promote-stable.sh` promotes a release, to prove the
      promoted artifact installs; then routine runs go back to `daily`.
+
+   **Resolve `SMOKE_TAG` and `SMOKE_BASE` here: every later step reads them**
+   (order 2629-ckw5). 66d615e3f (order 380) deleted the resolve line from this
+   step, and for three months nothing set either variable. An empty tag made
+   the §1 version check `grep -qE "(^|[^0-9.])([^0-9.]|$)"`, which passes for
+   ANY installed version, and the install fetched `'/install.sh'`. The block
+   refuses an empty or malformed tag rather than carrying one forward.
    ```bash
+   SMOKE_CHANNEL="${SMOKE_CHANNEL:-daily}"
+   case "$SMOKE_CHANNEL" in
+       # daily: the numerically highest well-formed tag of ANY release (prereleases
+       # included), robust to API order and to stray malformed tags.
+       daily)  SMOKE_TAG="$(gh api --paginate repos/8007342/tillandsias/releases --jq '.[].tag_name' \
+                   | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)" ;;
+       # stable: the newest non-prerelease, what /releases/latest serves.
+       stable) SMOKE_TAG="$(gh api repos/8007342/tillandsias/releases/latest --jq .tag_name)" ;;
+       *)      echo "FAIL: SMOKE_CHANNEL must be daily or stable, not '$SMOKE_CHANNEL'"; exit 2 ;;
+   esac
+   printf '%s\n' "$SMOKE_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' \
+       || { echo "FAIL: no well-formed $SMOKE_CHANNEL release resolved (got '$SMOKE_TAG') — do not smoke"; exit 2; }
+   SMOKE_BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
+   export SMOKE_CHANNEL SMOKE_TAG SMOKE_BASE
+   printf 'channel=%s tag=%s base=%s\n' "$SMOKE_CHANNEL" "$SMOKE_TAG" "$SMOKE_BASE"
+   ```
+   ```powershell
+   if (-not $SmokeChannel) { $SmokeChannel = 'daily' }
+   switch ($SmokeChannel) {
+     'daily'  { $SmokeTag = gh api --paginate repos/8007342/tillandsias/releases --jq '.[].tag_name' |
+                  Where-Object { $_ -match '^v\d+\.\d+\.\d+\.\d+$' } |
+                  Sort-Object { [version]$_.TrimStart('v') } | Select-Object -Last 1 }
+     'stable' { $SmokeTag = gh api repos/8007342/tillandsias/releases/latest --jq .tag_name }
+     default  { throw "SmokeChannel must be daily or stable, not '$SmokeChannel'" }
+   }
+   if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "no well-formed $SmokeChannel release resolved (got '$SmokeTag') - do not smoke" }
+   $env:SMOKE_BASE = "https://github.com/8007342/tillandsias/releases/download/$SmokeTag"
+   "channel=$SmokeChannel tag=$SmokeTag base=$env:SMOKE_BASE"
+   ```
+   Then read this release's README ledger row:
+   ```bash
+   test -n "${SMOKE_TAG:-}" || { echo 'FAIL: SMOKE_TAG is empty — run the resolve block above'; exit 2; }
    awk -v tag="${SMOKE_TAG}" '
        # 1. An exact row for this tag.
        $0 ~ "^\\| " tag "( |\\()" { print; found=1; next }
@@ -461,6 +500,7 @@ _rc=${PIPESTATUS[0]}; test -n "$_rc" && test "$_rc" -eq 0
 # BOUNDED (amendment to 1133-kktm): the version scheme is a monotonic
 # counter, so an unbounded substring test would accept 56.9.12.20 as a match
 # for 56.9.12.2. (drill: plan/issues/fleet-restart-2026-09-12.md, The promotion proven on the default Windows path)
+test -n "${SMOKE_TAG#v}" || { echo 'FAIL: SMOKE_TAG is empty, so the check below would match ANY version — run step 2'; exit 2; }
 grep -qE "(^|[^0-9.])${SMOKE_TAG#v}([^0-9.]|\$)" target/smoke-e2e/01-version.txt
 ```
 
@@ -523,6 +563,7 @@ _rc=${PIPESTATUS[0]}; test -n "$_rc" && test "$_rc" -eq 0
 # EXACT, not `>=` and not "contains 0.4". Assertable at all only since
 # 635-bhkb: every macOS build answered `0.1.0` before it, so this lane could
 # not confirm which release it was testing even in principle.
+test -n "${SMOKE_TAG#v}" || { echo 'FAIL: SMOKE_TAG is empty — run step 2'; exit 2; }
 grep -qF "tillandsias-tray ${SMOKE_TAG#v} " target/smoke-e2e/01-version.txt
 ```
 
@@ -552,6 +593,7 @@ $ErrorActionPreference = 'Stop'
 # Pre-flight step 4 must have run: without 00-run-start.txt the directory may
 # still hold the previous round's files (1044-na6u).
 if (-not (Test-Path target\smoke-e2e\00-run-start.txt)) { throw 'run pre-flight step 4 first: no 00-run-start.txt' }
+if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "SmokeTag is empty or malformed ('$SmokeTag') - run step 2" }
 $env:TILLANDSIAS_VERSION = $SmokeTag
 $installExit = 0
 try {

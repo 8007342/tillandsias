@@ -9,12 +9,21 @@ size: instant
 preconditions:
   - workspace contains scripts/install.sh
   - workspace contains scripts/install-macos.sh
+  - workspace contains scripts/lua/test-smoke-release-resolved.lua
 
 critical_path:
   # 2628-5u4f DELETED scripts/resolve-smoke-release.sh and the three steps
   # that grepped its source: nothing had called it since 66d615e3f (order 380,
   # 2026-09-03) removed its one call from skills/smoke-curl-install-and-test-e2e.
   # The installer-channel steps below are the live surface and stay.
+
+  # 2629-ckw5: with that line gone, nothing set SMOKE_TAG, and an empty tag made
+  # the §1 version check pass for ANY installed version. Step 2 now resolves the
+  # tag in the runbook itself; this fixture runs the runbook's OWN blocks.
+  - step: "smoke step 2 resolves SMOKE_TAG/SMOKE_BASE and the version check refuses an empty tag"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-smoke-release-resolved.lua 2>&1 | tail -1"
+    timeout_ms: 30000
+    expected_behavior: "ok:smoke-release-resolved:8 arms"
 
   # Order 621-2re2 replaced a literal-string grep for the old one-line default
   # with a BEHAVIORAL assertion. The grep pinned an expression, not a property,
