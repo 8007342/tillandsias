@@ -8,9 +8,11 @@
 --   3 a changed .rs that is not rustfmt-clean: violation:floor:fmt
 --   4 a changed litmus of size:long is SKIPPED BY NAME, not silently
 --   5 a packet naming litmus:<x> that does not exist: violation:floor:litmus-missing:<x>
+--   6 a row that only QUOTES a verdict containing "-litmus:" (ok:x-litmus:y:5/5) names
+--     no litmus; it was read as litmus-missing:y and reddened the floor (2626-yzqe)
 -- Each sabotage asserts it changed what it meant to (a no-op sabotage reads
 -- exactly like a passing check).
--- Verdict: ok:build-floor:5-arms (0) | violation:build-floor:<arm>:<why> (1)
+-- Verdict: ok:build-floor:6-arms (0) | violation:build-floor:<arm>:<why> (1)
 local BIN = env.get("TILLANDSIAS_PLAN_BIN")
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms) return proc.run{ argv = argv, timeout_ms = ms or 60000 } end
@@ -88,6 +90,14 @@ fs.write(S .. "/plan/index.d/b.yaml", "packets:\n  - order: 9999-test\n    verif
 g({ "add", "-A" }); g({ "commit", "-q", "-m", "row" })
 v, code = floor()
 if code ~= 1 or not v:find("litmus-missing:ghost-test", 1, true) then fail(5, "missing-litmus-not-red:" .. v) end
+reset()
+
+-- 6 a row that QUOTES a verdict containing "-litmus:" names no litmus (2626-yzqe)
+fs.write(S .. "/plan/index.d/c.yaml", "packets:\n  - order: 9999-test\n    notes: \"reports ok:tool-materialize-litmus:arm-surfaced:5/5\"\n")
+if not (fs.read(S .. "/plan/index.d/c.yaml") or ""):find("-litmus:arm-surfaced", 1, true) then fail(6, "sabotage-changed-nothing") end
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "prose row" })
+v, code = floor()
+if v:find("litmus-missing:arm-surfaced", 1, true) or code ~= 0 then fail(6, "quoted-verdict-read-as-a-litmus:" .. v) end
 
 run({ "rm", "-rf", S })
-verdict.emit("ok:build-floor:5-arms", 0)
+verdict.emit("ok:build-floor:6-arms", 0)
