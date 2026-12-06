@@ -4,7 +4,7 @@ spec: ci-release
 description: >
   ORDER 2097-kdur (family A of 2096-pq2g). Fourteen hermetic shell fixtures
   were green and meaningful, but nothing that runs on its own ever ran them:
-  scripts/check-added-test-is-referenced.sh counted them in standing=43. Each
+  scripts/lua/check-added-test-is-referenced.lua counted them in standing=43. Each
   one pins a guard, a hook or a launcher against a regression it names in its
   header, so a fixture that cannot fail a gate is a guard nobody is told has
   broken. This litmus runs each one and requires its own verdict line.
@@ -13,7 +13,7 @@ severity: high
 size: quick
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
 critical_path:
   - step: "bash composition-hazard lint names the pre-fix pipeline and not the comment"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-bash-composition-hazards.lua 2>&1"
