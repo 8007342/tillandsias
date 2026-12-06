@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: openspec-change-dev-control-mcp-is-stale-over-90-days-triage-partly-live
+    field: status
+    value: completed
+    ts: "2026-12-06T19:39:39Z"
+    host: yoga
+
+events:
+  - packet_id: openspec-change-dev-control-mcp-is-stale-over-90-days-triage-partly-live
+    event:
+      type: completed
+      ts: "2026-12-06T19:39:39Z"
+      host: yoga
+      summary: |-
+        status 'completed' with evidence_refs: 52f2a6b22
+  - packet_id: openspec-change-dev-control-mcp-is-stale-over-90-days-triage-partly-live
+    event:
+      type: note
+      ts: "2026-12-06T19:39:39Z"
+      host: yoga
+      summary: |-
+        landed #2000: kept open and refreshed (row option 2); 505 ticked, 507-514 live; stale notice defect filed as 2639-ztq3

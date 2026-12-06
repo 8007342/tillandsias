@@ -126,7 +126,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `images/web/entrypoint.sh` | image | 18 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
 | pure | `images/webkit/browser-audio-start.sh` | image | 50 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
 | pure | `images/webkit/webkit-launch.sh` | image | 12 | - |  |  | stays-shell (in-image): coordinator 2026-12-06, no plan binary or Lua runner in the image (2637-e8ww) |
-| pure | `observatorium.sh` | tool | 52 | - |  |  |  |
+| pure | `observatorium.sh` | tool | 52 | - |  |  | retired (2640-476c): superseded by scripts/run-observatorium.sh and --observatorium; no executable caller |
 | pure | `plan/evidence/1625-grk8-wasm32-2026-10-12/in-forge-check.sh` | evidence | 25 | - |  |  |  |
 | pure | `plan/issues/evidence/1533-ew3n-retroactive-parity/reproduce.sh` | evidence | 14 | - |  |  |  |
 | pure | `run-safe-browser.sh` | tool | 5 | - |  |  |  |
