@@ -483,7 +483,6 @@ scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-groundtruth-corpus-declaration.sh 7
-scripts scripts/test-guest-binaries-nix-lane.sh 9
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-image-build-convergence.sh 2
 scripts scripts/test-nix-cache-service.sh 1
