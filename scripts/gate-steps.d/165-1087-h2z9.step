@@ -20,7 +20,7 @@ STEP_OK="Cheatsheet references passed"
 # is no could-not-run condition left to nominate; its only exit 2 is a missing
 # cheatsheets/ directory, which is a broken checkout and must refuse, not skip.
 # The STEP_SKIP_EXIT mechanism itself stays pinned by
-# scripts/test-gate-step-skip-exit.sh against a stub subject.
+# scripts/lua/test-gate-step-skip-exit.lua against a stub subject.
 #
 # The second-regime record below was taken on the .sh; the port has not yet
 # been run on darwin or msys (pure fs reads, no spawn: an argument, not a

@@ -337,7 +337,7 @@ scripts scripts/check-append-vs-origin-fold.sh 15
 scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-arrival-routing.sh 3
 scripts scripts/check-build-cache-sweep.sh 3
-scripts scripts/check-capability-row.sh 17
+scripts scripts/check-capability-row.sh 16
 scripts scripts/check-carry-forward.sh 6
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-daily-maintenance.sh 2
@@ -410,7 +410,7 @@ scripts scripts/host-capability-probe.sh 3
 scripts scripts/inference-tier-probe.sh 4
 scripts scripts/install-chromium.sh 21
 scripts scripts/install-hooks.sh 7
-scripts scripts/land-on-platform-branch.sh 11
+scripts scripts/land-on-platform-branch.sh 10
 scripts scripts/land-queue.sh 1
 scripts scripts/lib-ca-path.sh 3
 scripts scripts/lib-env-forward.sh 1
@@ -459,7 +459,6 @@ scripts scripts/release-freeze.sh 8
 scripts scripts/release-preflight-local.sh 1
 scripts scripts/release-preflight.sh 9
 scripts scripts/report-held-claims.sh 2
-scripts scripts/resolve-smoke-release.sh 4
 scripts scripts/run-forge-project.sh 4
 scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
@@ -470,7 +469,6 @@ scripts scripts/scan-litmus-expression-pinning.sh 4
 scripts scripts/scan-litmus-false-pass.sh 30
 scripts scripts/select-work-batch.sh 41
 scripts scripts/selective-tillandsias-reset.sh 1
-scripts scripts/session-tokens.sh 1
 scripts scripts/smoke-consecutive-lanes.sh 4
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
@@ -486,7 +484,6 @@ scripts scripts/test-enclave-network-internal-discovery.sh 1
 scripts scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh 13
 scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
-scripts scripts/test-gate-step-skip-exit.sh 3
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-groundtruth-corpus-declaration.sh 7
 scripts scripts/test-guest-binaries-nix-lane.sh 9
@@ -521,7 +518,6 @@ scripts scripts/test-support/secret-tool-fake.sh 1
 scripts scripts/test-token-instrument.sh 2
 scripts scripts/test-tool-materialize-litmus-surfaces-arm.sh 2
 scripts scripts/test-tool-materialize.sh 5
-scripts scripts/test-tray-surface-parity-gate.sh 1
 scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
 scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/tillandsias-host-push-cert.sh 2

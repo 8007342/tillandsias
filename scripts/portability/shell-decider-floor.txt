@@ -51,7 +51,6 @@ scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh
 scripts/test-forge-swap-service.sh
 scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
-scripts/test-gate-step-skip-exit.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-guest-binaries-nix-lane.sh
@@ -90,7 +89,6 @@ scripts/test-spec-index-endpoint-classification.sh
 scripts/test-token-instrument.sh
 scripts/test-tool-materialize-litmus-surfaces-arm.sh
 scripts/test-tool-materialize.sh
-scripts/test-tray-surface-parity-gate.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-closure.sh
 scripts/verify-version-monotonic.sh
