@@ -34,7 +34,7 @@ critical_path:
     # the here-string rewrite is immune under identical conditions.
     command: "bash scripts/test-sigpipe-verdict-pipelines.sh 2>&1 | tail -1"
     timeout_ms: 120000
-    expected_behavior: "ok:sigpipe-verdict-pipelines-fixture:13"
+    expected_behavior: "ok:sigpipe-verdict-pipelines-fixture:21"
 
   # `-eq`, NOT `=` — BSD wc PADS ITS COUNT AND THIS FAILED ON EVERY macOS HOST.
   # `echo "$out" | wc -l` prints "       1" on BSD/macOS and "1" on GNU, so the
@@ -45,7 +45,7 @@ critical_path:
   # Never string-compare a count; the padding is invisible in a diff and the
   # failure accuses the thing being measured (order 1130-i6xj, eighth idiom).
   - step: "the enforcer is clean on this tree and emits exactly one verdict line"
-    command: "out=$(bash scripts/check-sigpipe-verdict-pipelines-added.sh 2>/dev/null); echo \"$out\" | grep -qE '^ok:sigpipe-verdict-added:([0-9]+ checked|base-unavailable)$' && [ \"$(echo \"$out\" | wc -l)\" -eq 1 ] && echo 'ok: one-line-verdict'"
+    command: "out=$(bash scripts/check-sigpipe-verdict-pipelines-added.sh 2>/dev/null); echo \"$out\" | grep -qE '^ok:sigpipe-verdict-added:[0-9]+ checked$' && [ \"$(echo \"$out\" | wc -l)\" -eq 1 ] && echo 'ok: one-line-verdict'"
     timeout_ms: 60000
     expected_behavior: "ok: one-line-verdict"
 

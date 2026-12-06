@@ -19,7 +19,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GATE="$ROOT/scripts/check-sigpipe-verdict-pipelines-added.sh"
 fail=0
 
-pass() { echo "ok: $1"; }
+npass=0
+pass() { npass=$((npass + 1)); echo "ok: $1"; }
 bad()  { echo "FAIL: $1" >&2; fail=1; }
 
 # ── MECHANISM ───────────────────────────────────────────────────────────────
@@ -131,6 +132,57 @@ run_gate 1 "GATE MUTATION added recursive-grep verdict pipeline is refused (1070
 printf '#!/usr/bin/env bash\nset -uo pipefail\nhits="$(grep -rl needle .)"\ncase "$hits" in *needle*) :;; esac\n' > "$repo/scripts/victim.sh"
 run_gate 0 "GATE recursive grep captured into a variable stays clean (1070-a4gc)"
 
+# 2d. ORDER 2141-2m3f: a WRITER piped into a READER THAT MAY NOT READ. #1187 was
+# evicted by test-git-credential-helper.sh:53 at exactly these bytes: the
+# helper's erase exits without reading stdin, printf takes EPIPE, and pipefail
+# fails the line though the helper did what it should. No early-exit consumer
+# is involved, so the class above could not see it.
+# MEASURED PRE-FIX: rc=0 (unseen). Post-fix: refused.
+# The pipe is spliced in from a variable so THIS file never carries the shape
+# itself (the decider reads a heredoc body as code, and refused this fixture);
+# the victim still receives the exact #1187 bytes.
+_pipe='|'
+{ printf '#!/usr/bin/env bash\nset -uo pipefail\n'
+  printf "printf 'protocol=https\\\\n\\\\n' %s \"\$HELPER\" erase >/dev/null 2>&1 || fail \"case3: erase must be a no-op\"\n" "$_pipe"
+} > "$repo/scripts/victim.sh"
+grep -qF "printf 'protocol=https\\n\\n' | \"\$HELPER\" erase" "$repo/scripts/victim.sh" || bad "2d sabotage-changed-nothing: victim lacks the #1187 bytes"
+run_gate 1 "GATE MUTATION writer into a reader that may not read is refused (2141-2m3f)"
+
+# 2e. NEGATIVE CONTROL for 2d: the same bytes as a here-string cannot SIGPIPE.
+cat > "$repo/scripts/victim.sh" <<'VICTIM'
+#!/usr/bin/env bash
+set -uo pipefail
+"$HELPER" erase >/dev/null 2>&1 <<<$'protocol=https\n' || fail "case3: erase must be a no-op"
+VICTIM
+run_gate 0 "GATE the here-string into the helper stays clean (2141-2m3f)"
+
+# 2f. NEGATIVE CONTROL: a writer into a FULL reader (sort reads all of stdin)
+# is not the class, or the rule would refuse half the corpus.
+cat > "$repo/scripts/victim.sh" <<'VICTIM'
+#!/usr/bin/env bash
+set -uo pipefail
+printf 'b\na\n' | sort >/dev/null || fail "sort failed"
+VICTIM
+run_gate 0 "GATE a writer into a full reader stays clean (2141-2m3f)"
+
+# 2g. NEGATIVE CONTROL: the same writer into the helper, with NO verdict on its
+# status, decides nothing, so it is not the class either.
+cat > "$repo/scripts/victim.sh" <<'VICTIM'
+#!/usr/bin/env bash
+set -uo pipefail
+printf 'protocol=https\n\n' | "$HELPER" store >/dev/null 2>&1
+VICTIM
+run_gate 0 "GATE an undecided writer into the helper stays clean (2141-2m3f)"
+
+# 2h. ORDER 2632-iu72: the guard ASSERTS ITS POPULATION. Handed a base its root's
+# git cannot resolve, it must not answer ok. It used to print
+# ok:sigpipe-verdict-added:base-unavailable (rc 0), a silent pass.
+out_2h="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=0000000000000000000000000000000000000bad bash "$GATE" 2>/dev/null)"; rc_2h=$?
+case "$rc_2h:$out_2h" in
+    3:could-not-run:sigpipe-verdict-added:base-unavailable:*) pass "GATE an unusable base is could-not-run, not ok (2632-iu72) [$out_2h]" ;;
+    *) bad "GATE an unusable base must be could-not-run rc=3 (2632-iu72) — got rc=$rc_2h [$out_2h]" ;;
+esac
+
 # 3. The recommended rewrite of the same check passes.
 printf '#!/usr/bin/env bash\nset -uo pipefail\nout="$(cat /etc/hosts)"\nif grep -q root <<<"$out"; then :; fi\n' > "$repo/scripts/victim.sh"
 run_gate 0 "GATE the here-string rewrite of the same check passes"
@@ -175,14 +227,16 @@ run_gate 0 "GATE the same bounded line clears with one sigpipe-ok — the breadt
 printf '#!/usr/bin/env bash\nset -u\nif cat /etc/hosts | grep -q root; then :; fi\n' > "$repo/scripts/victim.sh"
 run_gate 0 "GATE NEGATIVE no pipefail means no defect, not refused"
 
-# 7. Unavailable base ref SKIPS rather than refuses (634-39ik polarity: this
-#    guard only ever ADDS enforcement).
+# 7. An unavailable base ref is neither a VIOLATION nor a PASS. It still never
+#    refuses the change as SIGPIPE-unsafe (634-39ik: this guard only ever ADDS
+#    enforcement), but since 2632-iu72 it no longer answers ok either: it says
+#    it could not run (rc 3), because a guard must assert its population.
 printf '#!/usr/bin/env bash\nset -uo pipefail\nif cat /etc/hosts | grep -q root; then :; fi\n' > "$repo/scripts/victim.sh"
-out7="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=no-such-ref bash "$GATE" 2>/dev/null)"
-if [ "$out7" = "ok:sigpipe-verdict-added:base-unavailable" ]; then
-    pass "GATE unavailable base ref skips (enforcement only ever adds)"
+out7="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=no-such-ref bash "$GATE" 2>/dev/null)"; rc7=$?
+if [ "$rc7" -eq 3 ] && [ "$out7" = "could-not-run:sigpipe-verdict-added:base-unavailable:no-such-ref" ]; then
+    pass "GATE unavailable base ref is could-not-run, not violation and not ok (634-39ik, 2632-iu72)"
 else
-    bad "GATE unavailable base ref did not skip [$out7]"
+    bad "GATE unavailable base ref must be could-not-run rc=3 [rc=$rc7 $out7]"
 fi
 
 # ── ORDER 1391-8ikx: UNTRACKED FILES ARE IN SCOPE, AND THE COUNT IS HONEST ──
@@ -214,7 +268,7 @@ esac
 rm -f "$repo/scripts/brand-new.sh"
 
 if [ "$fail" -eq 0 ]; then
-    echo "ok:sigpipe-verdict-pipelines-fixture:13"
+    echo "ok:sigpipe-verdict-pipelines-fixture:$npass"
     exit 0
 fi
 echo "fail:sigpipe-verdict-pipelines-fixture"
