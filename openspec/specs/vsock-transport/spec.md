@@ -297,6 +297,63 @@ and macOS rows are read from source, not exercised. A Windows lane should
 confirm the derived GUID resolves against a live WSL utility VM, and a macOS
 lane that the `Virtualization.framework` connector is the only host-side path.
 
+### Requirement: PTY attachment rides the control connection (`pty.attach@v1`)
+
+Synced 2026-12-06 from the archived change control-wire-pty-attach (1935-dape), corrected to what shipped.
+
+Both peers SHALL advertise `pty.attach@v1` in the handshake's capabilities: the host in `Hello` (`STANDARD_HOST_CAPABILITIES`), the guest in `HelloAck`. `ControlMessage` SHALL carry the PTY variants `PtyOpen { session_id, rows, cols, argv, env, cwd }`, `PtyData { session_id, direction: ToGuest | ToHost, bytes }`, `PtyResize { session_id, rows, cols }` and `PtyClose { session_id, exit: PtyExit { code, signal } }`, in additive postcard positions. They SHALL travel on the same control connection as every other variant.
+
+@trace spec:vsock-transport
+
+#### Scenario: Both peers advertise the capability
+- **WHEN** the host and the guest complete the handshake
+- **THEN** `Hello.capabilities` and `HelloAck` server capabilities SHALL both contain `"pty.attach@v1"`
+
+#### Scenario: PtyOpen launches a subprocess on a fresh PTY
+- **WHEN** the host sends `PtyOpen { session_id: 1, rows: 24, cols: 80, argv: ["/bin/bash"], env, cwd: None }`
+- **THEN** the guest SHALL allocate a PTY pair and fork `argv` with that PTY as its controlling tty, with its environment scrubbed and set from `PtyOpen.env`
+- **AND** SHALL emit the child's output as `PtyData { session_id: 1, direction: ToHost }`
+
+#### Scenario: Input, resize and exit
+- **WHEN** the host sends `PtyData { direction: ToGuest }` or `PtyResize`
+- **THEN** the guest SHALL write the bytes to the PTY master, or apply `TIOCSWINSZ` so the child receives `SIGWINCH`
+- **AND** when the child exits the guest SHALL emit `PtyClose` with its `code`/`signal` and stop forwarding for that session
+
+#### Scenario: Host-initiated close terminates the subprocess
+- **WHEN** the host sends `PtyClose` for a live session
+- **THEN** the guest SHALL send `SIGTERM` to the child and escalate to `SIGKILL` after a 2-second grace
+
+### Requirement: PTY session ids are host-allocated and connection-scoped
+
+`session_id: u32` SHALL come from a per-connection monotonic counter on the host starting at 1 (`SessionIdAllocator`); id 0 is reserved. The guest SHALL echo the id verbatim, and keeps its sessions in a per-connection store, so a dropped connection ends every session on it.
+
+@trace spec:vsock-transport
+
+#### Scenario: Concurrent sessions get distinct ids
+- **WHEN** the host opens two PTYs on one connection
+- **THEN** their ids SHALL be 1 and 2, and the guest SHALL keep two independent PTY pairs
+
+### Requirement: `MAX_PTY_FRAME_BYTES` bounds a single `PtyData` payload
+
+`tillandsias-control-wire` SHALL export `MAX_PTY_FRAME_BYTES` = 64,000 bytes, at most `MAX_MESSAGE_BYTES` (a compile-time assertion). Senders SHALL chunk larger streams into several `PtyData` envelopes. The host's PTY router SHALL refuse an inbound `PtyData` larger than the cap, and the framing layer SHALL refuse any frame larger than `MAX_MESSAGE_BYTES`.
+
+@trace spec:vsock-transport
+
+#### Scenario: An oversized PtyData is refused
+- **WHEN** a peer sends `PtyData` with `MAX_PTY_FRAME_BYTES + 1` bytes
+- **THEN** the host's PTY router SHALL return an error for it instead of delivering it to the session
+
+### Requirement: The PTY environment is pinned, not forwarded
+
+`PtyOpen.env` for tray-spawned PTYs SHALL be pinned constants, never copied from the tray's own environment: `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8`. `LC_ALL` SHALL NOT be set. The guest SHALL NOT pass any other host variable to the child; `PATH`, `HOME` and `USER` come from the guest's own defaults.
+
+@trace spec:vsock-transport, spec:tillandsias-vault
+
+#### Scenario: Token-bearing host variables never reach the child
+- **WHEN** the host process has `GH_TOKEN` set
+- **AND** the tray opens a PTY session
+- **THEN** `PtyOpen.env` SHALL NOT contain `GH_TOKEN`, and the in-VM child SHALL NOT see it
+
 ## Invariants
 
 ### Invariant: Host CID is 2
@@ -343,6 +400,21 @@ lane that the `Virtualization.framework` connector is the only host-side path.
 ### Invariant: Errors are traced
 - **ID**: vsock-transport.invariant.errors-traced
 - **Expression**: `TransportError emission EMITS log_event WITH spec="vsock-transport"`
+- **Measurable**: true
+
+### Invariant: PTY variants share the control connection
+- **ID**: vsock-transport.invariant.pty-shares-control-connection
+- **Expression**: `connection.port == CONTROL_WIRE_VSOCK_PORT for all PtyOpen/PtyData/PtyResize/PtyClose`
+- **Measurable**: true
+
+### Invariant: PTY frame size respects `MAX_PTY_FRAME_BYTES`
+- **ID**: vsock-transport.invariant.pty-frame-size-bounded
+- **Expression**: `pty_data.bytes.len() <= MAX_PTY_FRAME_BYTES for all PtyData frames on the wire`
+- **Measurable**: true
+
+### Invariant: PTY session id is connection-scoped
+- **ID**: vsock-transport.invariant.pty-session-id-connection-scoped
+- **Expression**: `forall session_id S: lifetime(S) is_subset_of lifetime(vsock_connection)`
 - **Measurable**: true
 
 ## Litmus Tests
