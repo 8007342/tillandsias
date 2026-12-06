@@ -43,6 +43,12 @@ local function memo(verb)
 end
 
 local out, r = memo("check")
+-- A plan binary built before 2644-5mi4 refuses the tool's miss: word, so every miss
+-- arm would crash as a script error (measured on darwin by macbookair). Say that once.
+if (out .. (r.stderr or "")):find("LEGACY_VERDICT_WORDS", 1, true) then
+    T:refuse("plan-binary-predates-2644-5mi4",
+        "this tillandsias-plan does not accept the miss: verdict; rebuild it (cargo build --release -p tillandsias-plan)")
+end
 T:arm("no memo -> miss:no-memo", r.code ~= 0 and out == "miss:no-memo", out)
 out = memo("record")
 T:arm("record writes the memo", text.starts_with(out, "ok:archiver-check-memo-recorded:"), out)
