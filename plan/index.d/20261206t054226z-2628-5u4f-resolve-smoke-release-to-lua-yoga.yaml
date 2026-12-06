@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt (coordinator macuahuitl-fedora; claim acked by lenovinha).
+packets:
+  - packet_id: port-resolve-smoke-release-sh-to-lua
+    order: 2628-5u4f
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, ci-release]
+    size: S
+    title: |
+      Port scripts/resolve-smoke-release.sh to Lua and replace the litmus's source-string greps with a stub-gh fixture
+    exit_criteria:
+      - 'scripts/resolve-smoke-release.sh is deleted and off the pipe-site floor; scripts/lua/resolve-smoke-release.lua answers the same tag and base as the .sh did on the live repo for daily and stable.'
+      - 'litmus:smoke-release-channel-shape runs scripts/lua/test-resolve-smoke-release.lua (8 arms) instead of grepping source; a string version compare reds arm 2 and ignoring the gh exit code reds arm 8.'
+    verifiable_closure: litmus:smoke-release-channel-shape
+    next_action: Land the PR from work/2628-5u4f.
