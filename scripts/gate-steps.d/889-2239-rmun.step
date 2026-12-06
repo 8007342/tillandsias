@@ -10,4 +10,4 @@ STEP_ERROR="the remote-unreachable probe misnamed a cause, retried, overran its 
 STEP_OK="Remote-unreachable probe stops a host that cannot push"
 STEP_READS="scripts/lua/test-probe-remote-reachable.lua scripts/lua/probe-remote-reachable.lua scripts/remote-probe-judge.sh"
 # msys record: yolanda 2026-11-23 msys ok:probe-remote-reachable:13 at 1b1974ad8
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-22 darwin ok:probe-remote-reachable:13"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:probe-remote-reachable:19 at cdd4bf303"

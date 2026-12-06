@@ -9,7 +9,7 @@ STEP_DESC="Checking session-tokens measures main_ctx from the transcript (1437-3
 STEP_LUA="scripts/lua/test-session-tokens.lua"
 STEP_ERROR="session-tokens stopped measuring main_ctx from the transcript, double-counted repeated message lines, or reported a guess where it should say absent (1437-3pj7) — see the verdict line above"
 STEP_OK="Session-tokens instrument passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:session-tokens:5 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:session-tokens:5 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"

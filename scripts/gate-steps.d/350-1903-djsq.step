@@ -24,7 +24,7 @@ STEP_SERIAL="reads host keyring state; owns a sentinel dbus-daemon"
 STEP_LANES="host"
 # Measured on darwin for the merged step (2118-9kqp): 8/8 credential verdicts
 # ok; the bus arm is a named skip there (no dbus-daemon on macOS).
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-21 darwin skip:keyring-fixtures-use-a-private-bus:bus-arm:no-dbus-daemon(8/8-verdicts-ok)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin skip:keyring-fixtures-use-a-private-bus:bus-arm:no-dbus-daemon at cdd4bf303"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY (never
 # consulted by the class-selector skip; that is STEP_INPUTS, 2118-tnut).
 STEP_READS="scripts/lua/test-keyring-fixtures-use-a-private-bus.lua crates/tillandsias-headless/src/remote_projects.rs scripts/test-support/private-session-bus.sh crates/tillandsias-headless/src/vault_bootstrap.rs scripts/check-credential-channel.sh scripts/check-refusal-affordance-added.sh scripts/clear-vault-host-credentials.sh scripts/lua/probe-credential-cold-state.lua scripts/test-check-credential-channel.sh scripts/lua/test-credential-verdict-script.lua scripts/lua/test-clear-vault-credentials-partial-is-nonzero.lua scripts/lua/test-clear-vault-host-credentials.lua scripts/lua/test-credential-channel-affordances.lua scripts/lua/test-credential-channel-names-a-locked-keyring.lua scripts/lua/test-credential-channel-survives-a-killed-probe.lua lib/lua/common/privatebus.lua"

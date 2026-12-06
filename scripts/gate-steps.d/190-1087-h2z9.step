@@ -17,7 +17,7 @@ STEP_OK="Guard activation audit passed"
 # has not yet been run on darwin or msys; it is pure fs reads with no spawn,
 # no symlink-following and no grep, which removes the regime differences the
 # .sh had (1087-h2z9), but that is an argument, not a measurement.
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:rc0-no-verdict-line"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:guard-activation:population=219 total=219 active=219 orphan=0 verdict=ok at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="runs the litmus runner (it wipes its runtime dirs)"
 STEP_LANES="litmus"

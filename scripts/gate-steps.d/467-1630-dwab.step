@@ -12,7 +12,7 @@ STEP_DESC="Checking the door sweeps a killed writer's declared in-checkout artif
 STEP_LUA="scripts/lua/test-door-declared-artifact-sweep.lua"
 STEP_ERROR="the preflight door no longer removes a killed checkout writer's declared artifacts, or removed a tracked or undeclared file (1630-dwab) — see the FAIL lines above"
 STEP_OK="Door declared-artifact sweep fixture passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-10-12 darwin ok:door-declared-artifact-sweep:6 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:door-declared-artifact-sweep:6 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="writes fixed-name scratch or mutant files inside the checkout"
 STEP_LANES="checkout"
