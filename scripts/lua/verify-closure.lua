@@ -8,7 +8,7 @@
 -- orchestrator runs instead of reading a delegate's "met" (operator ruling 2,
 -- 2026-09-27). A delegate's report is NEVER an input: `--claim <anything>` is
 -- accepted and ignored, so no caller can pass a verdict in.
--- Lua port of scripts/verify-closure.sh: same grammar, same verdict lines, same exits.
+-- The Lua verifier (2619-vcls). Its shell original is retired (2620-vcrt): same grammar, same verdict lines, same exits.
 --
 -- WHY: on 2026-09-27 a Haiku implementer reported 1437-gbwi "met" while its
 -- own measurement read 76 s, then 70 s, against an "under 20 s" criterion, and

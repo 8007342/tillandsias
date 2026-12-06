@@ -168,7 +168,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   (1437-m5yx); the host session keeps verify and commit. A host may also
   run an all-day Haiku ORCHESTRATOR (`/haiku-orchestrate`, 1443-hbgt) that
   delegates by tier and accepts only a closure it measured with
-  `scripts/verify-closure.sh` (1443-qwpj) — never a delegate's "met".
+  `scripts/lua/verify-closure.lua` (1443-qwpj) — never a delegate's "met".
   Canonical: `methodology/distributed-work.yaml` →
   `cycle_batch_triage.model_tier_routing`.
 - **Messages to peers: budget ON HOLD** (operator question pending,
