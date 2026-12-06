@@ -518,7 +518,6 @@ scripts scripts/test-support/secret-tool-fake.sh 1
 scripts scripts/test-token-instrument.sh 2
 scripts scripts/test-tool-materialize-litmus-surfaces-arm.sh 2
 scripts scripts/test-tool-materialize.sh 5
-scripts scripts/test-tray-surface-parity-gate.sh 1
 scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
 scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/tillandsias-host-push-cert.sh 2
