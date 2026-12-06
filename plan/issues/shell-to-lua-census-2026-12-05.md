@@ -311,9 +311,9 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/test-support/secret-tool-fake.sh` | fixture | 64 | - |  |  | **stays shell, do not port**: a fake `secret-tool` EXECUTABLE that tests put on PATH, so it must be a program, not a Lua script |
 | pure | `scripts/test-token-instrument.sh` | fixture | 231 | - |  |  | **port only with its anchor**: test-gate-changed-intake.lua arm 2 uses this .sh as the live example of a `preflight: gate-only` fixture; re-anchor that arm first |
 | pure | `scripts/test-tray-surface-parity-gate.sh` | fixture | 146 | - | #1202 |  |  |
-| pure | `scripts/tillandsias-cycle-driver.sh` | tool | 200 | - |  |  |  |
+| pure | `scripts/tillandsias-cycle-driver.sh` | tool | 200 | - |  |  | **not a free port**: the ExecStart of the installed scheduler (tillandsias-cycle.service.in, install-cycle-task.ps1); a port changes installed units, and verifying it means firing a real unattended agent cycle; an operator-attended row |
 | pure | `scripts/tillandsias-host-push-cert.sh` | tool | 151 | - |  |  | **not a free port**: it mints this host's ssh push certificate from a Vault AppRole, so verifying a port means minting a credential; an operator-attended row, not pool work |
-| pure | `scripts/timing-log.sh` | tool | 304 | - |  |  |  |
+| pure | `scripts/timing-log.sh` | tool | 304 | - |  |  | **stays shell, do not port**: a sourced LIBRARY (timing_emit/timing_begin/timing_reap…) that 29 files `.` into their own shell; a Lua script cannot define functions in its caller's shell |
 | pure | `scripts/trace-coverage.sh` | tool | 333 | - |  |  |  |
 | pure | `scripts/update-convergence-dashboard.sh` | tool | 585 | - |  |  |  |
 | pure | `scripts/validate-spec-cheatsheet-binding-fast.sh` | tool | 11 | - |  |  |  |
