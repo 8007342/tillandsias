@@ -352,41 +352,247 @@ impl Arbiter {
         let mut holders: Vec<serde_json::Value> = residents
             .iter()
             .flatten()
-            .map(|r| serde_json::json!({ "name": r.name, "kind": "llm", "vram_gb": gb(r.vram_bytes) }))
+            .map(|r| serde_json::json!({ "name": r.name, "kind": "llm", "engine": "ollama", "vram_gb": gb(r.vram_bytes) }))
             .collect();
+        // 2568-w65c: Lemonade's residents sit on the same device.
+        let lemonade = lemonade()
+            .health()
+            .as_deref()
+            .and_then(parse_lemonade_health);
+        holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
         holders.extend(crate::imagegen_warm::holder());
         serde_json::json!({
             "released_image_engine": released,
             "holders": holders,
             "inference_engine_answered": residents.is_some(),
+            "lemonade_answered": lemonade.is_some(),
             "free_vram_gb": self.meter.free_bytes().map(gb),
         })
     }
 
     /// gpu.unload_model: unload one resident model, through the queue so it
-    /// never lands in the middle of another engine's job.
+    /// never lands in the middle of another engine's job. Ollama's residents
+    /// first, then Lemonade's (2568-w65c).
     pub fn unload_model(&self, model: &str) -> Result<serde_json::Value, String> {
-        let residents = self
-            .llm
-            .ps()
-            .as_deref()
-            .and_then(parse_ps)
-            .ok_or("inference_unreachable: the inference engine did not answer /api/ps")?;
-        let r = residents
-            .iter()
-            .find(|r| r.name == model)
-            .ok_or_else(|| format!("not_resident: {model} holds no GPU memory now"))?;
-        let _turn = wait_for_gpu(&mut |_| {});
-        self.llm.unload(model)?;
-        if !self.gone(model, false) {
+        self.unload_model_as(model, Caller::Host)
+    }
+
+    /// [`Arbiter::unload_model`] on behalf of `caller`. A forge may unload an
+    /// ollama resident (1957-emar) but never a Lemonade one: Lemonade's load
+    /// and unload stay out of the forges' reach (relay ruling (b); 2568-w65c).
+    pub fn unload_model_as(
+        &self,
+        model: &str,
+        caller: Caller,
+    ) -> Result<serde_json::Value, String> {
+        let residents = self.llm.ps().as_deref().and_then(parse_ps);
+        if let Some(r) = residents.iter().flatten().find(|r| r.name == model) {
+            let _turn = wait_for_gpu(&mut |_| {});
+            self.llm.unload(model)?;
+            if !self.gone(model, false) {
+                return Err(format!(
+                    "unload_unconfirmed: {model} is still listed by /api/ps"
+                ));
+            }
+            return Ok(
+                serde_json::json!({ "evicted": Evicted { name: r.name.clone(), vram_gb: gb(r.vram_bytes), how: "evicted" }.to_json() }),
+            );
+        }
+        let lem = lemonade();
+        let lres = lem.health().as_deref().and_then(parse_lemonade_health);
+        if residents.is_none() && lres.is_none() {
+            return Err("inference_unreachable: neither ollama (/api/ps) nor Lemonade (/api/v1/health) answered".into());
+        }
+        let Some(r) = lres.iter().flatten().find(|r| r.name == model) else {
+            return Err(format!("not_resident: {model} holds no GPU memory now"));
+        };
+        if caller == Caller::Forge {
             return Err(format!(
-                "unload_unconfirmed: {model} is still listed by /api/ps"
+                "host_only: {model} is a Lemonade model; only the tray or the operator unloads Lemonade models. \
+                 Waiting does not change this. The tray frees the slot itself when a request needs it."
             ));
         }
+        let _turn = wait_for_gpu(&mut |_| {});
+        lem.unload(model)?;
+        let deadline = Instant::now() + self.settle;
+        loop {
+            let still = lem
+                .health()
+                .as_deref()
+                .and_then(parse_lemonade_health)
+                .is_none_or(|rs| rs.iter().any(|x| x.name == model));
+            if !still {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "unload_unconfirmed: {model} is still listed by Lemonade /api/v1/health"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
         Ok(
-            serde_json::json!({ "evicted": Evicted { name: r.name.clone(), vram_gb: gb(r.vram_bytes), how: "evicted" }.to_json() }),
+            serde_json::json!({ "evicted": { "name": r.name, "engine": "lemonade", "type": r.kind, "how": "evicted" } }),
         )
     }
+}
+
+// ---------------------------------------------------------------------------
+// 2568-w65c: Lemonade beside ollama in the inference container (2555-xx2m).
+// Its /api/v1/health lists every loaded model with its type and slot pool;
+// it reports no per-model VRAM, so a Lemonade holder's vram_gb is null.
+// Lemonade itself never refuses a load (it evicts silently, measured
+// 2026-12-05), so the tray has to see its residents to arbitrate them.
+// ---------------------------------------------------------------------------
+
+/// Who asks the arbiter to unload. Every call through `call_tool` comes from a
+/// forge's MCP lane socket (mcp_socket.rs), so it is [`Caller::Forge`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    Forge,
+    Host,
+}
+
+/// Lemonade's API, as the arbiter needs it.
+pub trait LemonadeEngine: Send + Sync {
+    /// The `/api/v1/health` body, or `None` when Lemonade could not be asked.
+    fn health(&self) -> Option<String>;
+    /// Unload one model: `POST /api/v1/unload {"model_name"}`.
+    fn unload(&self, model: &str) -> Result<(), String>;
+}
+
+/// A model Lemonade holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LemonadeResident {
+    pub name: String,
+    /// llm, embedding, reranking, image, ...
+    pub kind: String,
+    /// e.g. `standard/embedding`: the pool its slot limit counts in.
+    pub slot_pool: String,
+    pub device: String,
+    pub busy: bool,
+}
+
+impl LemonadeResident {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name, "kind": "llm", "engine": "lemonade", "type": self.kind,
+            "slot_pool": self.slot_pool, "device": self.device, "busy": self.busy, "vram_gb": null,
+        })
+    }
+}
+
+/// The loaded models in a Lemonade `/api/v1/health` body. `None` when the body
+/// is not a health answer (could not ask is not "nothing resident").
+pub fn parse_lemonade_health(body: &str) -> Option<Vec<LemonadeResident>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let s = |m: &serde_json::Value, k: &str| {
+        m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
+    Some(
+        v.get("all_models_loaded")?
+            .as_array()?
+            .iter()
+            .filter(|m| m.get("loaded").and_then(|l| l.as_bool()).unwrap_or(true))
+            .filter_map(|m| {
+                let name = m.get("model_name")?.as_str()?.to_string();
+                Some(LemonadeResident {
+                    name,
+                    kind: s(m, "type"),
+                    slot_pool: s(m, "slot_pool"),
+                    device: s(m, "device"),
+                    busy: m.get("is_busy").and_then(|b| b.as_bool()).unwrap_or(false)
+                        || m.get("is_streaming")
+                            .and_then(|b| b.as_bool())
+                            .unwrap_or(false),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Production: the inference container's Lemonade, asked from inside it over
+/// `podman exec` (a socket channel; the container publishes no port).
+// Tests use a stub (default_lemonade), so only a non-test build constructs it.
+#[cfg_attr(test, allow(dead_code))]
+pub struct ContainerLemonade;
+
+impl LemonadeEngine for ContainerLemonade {
+    fn health(&self) -> Option<String> {
+        let c = crate::accel_probe::resolve_inference_container()?;
+        crate::accel_probe::inference_container_exec(
+            &c,
+            &[
+                "curl",
+                "-fsS",
+                "--max-time",
+                "2",
+                "http://localhost:13305/api/v1/health",
+            ],
+        )
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        let c = crate::accel_probe::resolve_inference_container()
+            .ok_or("inference_unreachable: no inference container")?;
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        crate::accel_probe::inference_container_exec(
+            &c,
+            &[
+                "curl",
+                "-fsS",
+                "--max-time",
+                "30",
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                &body,
+                "http://localhost:13305/api/v1/unload",
+            ],
+        )
+        .map(|_| ())
+        .ok_or_else(|| format!("unload_failed: Lemonade refused to unload {model}"))
+    }
+}
+
+fn lemonade_seam() -> &'static Mutex<Option<Arc<dyn LemonadeEngine>>> {
+    static SEAM: OnceLock<Mutex<Option<Arc<dyn LemonadeEngine>>>> = OnceLock::new();
+    SEAM.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+pub fn install_lemonade(e: Option<Arc<dyn LemonadeEngine>>) {
+    *lemonade_seam().lock().unwrap_or_else(|e| e.into_inner()) = e;
+}
+
+/// The host's Lemonade (a fixture's when one is installed).
+pub fn lemonade() -> Arc<dyn LemonadeEngine> {
+    lemonade_seam()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(default_lemonade)
+}
+
+#[cfg(not(test))]
+fn default_lemonade() -> Arc<dyn LemonadeEngine> {
+    Arc::new(ContainerLemonade)
+}
+
+/// Tests never reach a real container: an un-stubbed Lemonade cannot be asked.
+#[cfg(test)]
+fn default_lemonade() -> Arc<dyn LemonadeEngine> {
+    struct Absent;
+    impl LemonadeEngine for Absent {
+        fn health(&self) -> Option<String> {
+            None
+        }
+        fn unload(&self, _: &str) -> Result<(), String> {
+            Err("inference_unreachable".into())
+        }
+    }
+    Arc::new(Absent)
 }
 
 /// Production: the inference container's ollama, asked from inside it (the
@@ -446,20 +652,68 @@ impl VramMeter for HostVram {
         {
             return Some(mib * 1024 * 1024);
         }
-        let read = |p: &std::path::Path| -> Option<u64> {
-            std::fs::read_to_string(p).ok()?.trim().parse().ok()
-        };
-        std::fs::read_dir("/sys/class/drm")
-            .ok()?
-            .flatten()
-            .find_map(|card| {
-                let dev = card.path().join("device");
-                Some(
-                    read(&dev.join("mem_info_vram_total"))?
-                        .saturating_sub(read(&dev.join("mem_info_vram_used"))?),
-                )
-            })
+        let mem_available = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|m| mem_available_bytes(&m));
+        free_bytes_at(std::path::Path::new("/sys"), mem_available)
     }
+}
+
+// ---------------------------------------------------------------------------
+// 2568-rnzy: free GPU memory on an integrated GPU. Its models live in GTT,
+// which is system RAM, so dedicated-VRAM free memory alone says nothing (the
+// 780M reports a 3 GiB carveout and a 30 GiB GTT). The usable figure is the
+// carveout left plus the GTT left, never more than the RAM actually free, less
+// a reserve for the display the same GPU drives. A discrete card keeps
+// VRAM total - used.
+// ---------------------------------------------------------------------------
+
+/// The display reserve on an integrated GPU: the larger of this floor and
+/// [`DISPLAY_RESERVE_PERCENT`] of its carveout + GTT. PROVISIONAL figures
+/// (2568-tj5m question Q2, awaiting the operator's ruling).
+pub const DISPLAY_RESERVE_MIN: u64 = 2 << 30;
+pub const DISPLAY_RESERVE_PERCENT: u64 = 10;
+
+/// `MemAvailable` from a /proc/meminfo body, in bytes.
+pub fn mem_available_bytes(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// Free device memory from a sysfs root ("/sys", or a fixture tree), the
+/// largest across amdgpu cards. `mem_available` caps an integrated GPU's GTT
+/// share; unknown RAM leaves it uncapped.
+pub fn free_bytes_at(sys: &std::path::Path, mem_available: Option<u64>) -> Option<u64> {
+    let read = |p: &std::path::Path| -> Option<u64> {
+        std::fs::read_to_string(p).ok()?.trim().parse().ok()
+    };
+    std::fs::read_dir(sys.join("class/drm"))
+        .ok()?
+        .flatten()
+        .filter(|c| {
+            let n = c.file_name().to_string_lossy().into_owned();
+            n.starts_with("card") && !n.contains('-')
+        })
+        .filter_map(|card| {
+            let dev = card.path().join("device");
+            let vram = read(&dev.join("mem_info_vram_total"))?;
+            let vram_free = vram.saturating_sub(read(&dev.join("mem_info_vram_used"))?);
+            let ev = crate::accel_probe::GpuMemoryEvidence {
+                vram_total: Some(vram),
+                vis_vram_total: read(&dev.join("mem_info_vis_vram_total")),
+                largest_prefetchable_bar: None,
+            };
+            if crate::accel_probe::memory_model_from_evidence(&ev) == Some("discrete") {
+                return Some(vram_free);
+            }
+            let gtt = read(&dev.join("mem_info_gtt_total")).unwrap_or(0);
+            let gtt_free = gtt.saturating_sub(read(&dev.join("mem_info_gtt_used")).unwrap_or(0));
+            let gtt_free = mem_available.map_or(gtt_free, |m| gtt_free.min(m));
+            let reserve = DISPLAY_RESERVE_MIN.max((vram + gtt) / 100 * DISPLAY_RESERVE_PERCENT);
+            Some((vram_free + gtt_free).saturating_sub(reserve))
+        })
+        .max()
 }
 
 fn arbiter_seam() -> &'static Mutex<Option<Arc<Arbiter>>> {
@@ -495,13 +749,37 @@ pub fn arbiter() -> Arc<Arbiter> {
 pub fn tool_descriptors() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
+            "name": "gpu.forecast",
+            "description": "An educated guess, before you start, of how this host will respond to loading a Lemonade model: fits (true/false against free GPU memory, null when unknown), would_evict (the model it would push out, or null), would_wait_seconds (0, or how long gpu.load_advice would hold it), expected {load_s, tok_s, docs_s} and confidence: measured (a row measured on this GPU and backend), interpolated (this GPU, backend unknown: a load_s_range) or unknown (never measured here; no numbers are invented). basis names the GPU, backend and source. Read-only and a dry run: it changes nothing and does not count as a load. Call it before a heavy model job; then call gpu.load_advice right before the load.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The Lemonade model name, e.g. gpt-oss-20b-mxfp4-GGUF" },
+                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" }
+                },
+                "required": ["model"]
+            }
+        }),
+        serde_json::json!({
+            "name": "gpu.load_advice",
+            "description": "Ask BEFORE sending a request that names a Lemonade model which may not be loaded. Lemonade never refuses: a request for an unloaded model silently pushes another model out of its pool, and swapping models on a shared GPU can freeze the host. Answers {admit: true, evicts} (evicts names the model that will be pushed out, or null) or {admit: false, busy: true, reason, retry_after_seconds}. On busy, wait retry_after_seconds, then ask again; each repeated busy doubles your wait (2 s up to 120 s). Never fall back to a cloud model because of busy. A model already loaded, or a free slot, is always admitted. Read-only: it loads nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The Lemonade model name, e.g. Qwen3-4B-Instruct-2507-GGUF" },
+                    "type": { "type": "string", "description": "Its pool type: llm (default), embedding, reranking, image, transcription, tts" }
+                },
+                "required": ["model"]
+            }
+        }),
+        serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, vram_gb}] and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
             "name": "gpu.unload_model",
-            "description": "Unload one resident LLM from the GPU now (ollama keep_alive 0), waiting its turn behind any running image job. The inference engine loads it back on its next request.",
+            "description": "Unload one resident model from the GPU now (ollama keep_alive 0). A Lemonade model (engine lemonade in gpu.status) is refused host_only: only the tray or the operator unloads those. waiting its turn behind any running image job. The inference engine loads it back on its next request.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "model": { "type": "string", "description": "A holder name from gpu.status, e.g. qwen2.5:14b" } },
@@ -509,6 +787,87 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
             }
         }),
     ]
+}
+
+/// 2568-ghcn: `gpu.load_advice` for `lane` (the caller's project lane). Reads
+/// Lemonade's residents now (no poll) and asks [`crate::load_admission`].
+pub fn load_advice(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    lemonade_decision(lane, args, true).map(|(advice, _, _)| advice.to_json())
+}
+
+/// The admission decision for `args` on `lane`, from Lemonade's residents now.
+/// `record` false is a dry run: the host state is not changed (gpu.forecast).
+/// Also returns the backend Lemonade is using (if any model is loaded) and the
+/// model name.
+fn lemonade_decision(
+    lane: &str,
+    args: &serde_json::Value,
+    record: bool,
+) -> Result<(crate::load_admission::Advice, Option<String>, String), String> {
+    let model = args
+        .get("model")
+        .and_then(|m| m.as_str())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .ok_or("bad_request: needs model (the Lemonade model name you are about to use)")?;
+    let kind = args.get("type").and_then(|t| t.as_str()).unwrap_or("llm");
+    let health = lemonade()
+        .health()
+        .ok_or("inference_unreachable: Lemonade did not answer /api/v1/health")?;
+    let resident = parse_lemonade_health(&health)
+        .ok_or("inference_unreachable: Lemonade's /api/v1/health was not a health answer")?;
+    let pool = resident
+        .iter()
+        .find(|r| r.kind == kind)
+        .map(|r| r.slot_pool.clone())
+        .unwrap_or_else(|| format!("standard/{kind}"));
+    let max = crate::load_admission::pool_max(&health, kind).unwrap_or(1);
+    let slots: Vec<crate::load_admission::Slot> = resident
+        .iter()
+        .map(|r| crate::load_admission::Slot {
+            name: r.name.clone(),
+            pool: r.slot_pool.clone(),
+            busy: r.busy,
+        })
+        .collect();
+    let backend = serde_json::from_str::<serde_json::Value>(&health)
+        .ok()
+        .and_then(|v| {
+            v.get("all_models_loaded")?
+                .as_array()?
+                .iter()
+                .find_map(|m| {
+                    m.pointer("/recipe_options/llamacpp_backend")?
+                        .as_str()
+                        .map(str::to_string)
+                })
+        });
+    let mut host = crate::load_admission::host()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let advice = if record {
+        host.advise(lane, model, &pool, max, &slots, Instant::now())
+    } else {
+        host.clone()
+            .advise(lane, model, &pool, max, &slots, Instant::now())
+    };
+    Ok((advice, backend, model.to_string()))
+}
+
+/// 2568-tyqn: gpu.forecast. A dry run of gpu.load_advice plus the measured table.
+pub fn forecast(lane: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let (advice, backend, model) = lemonade_decision(lane, args, false)?;
+    let ids = crate::forecast::gpu_ids_at(std::path::Path::new("/sys"));
+    Ok(crate::forecast::forecast(
+        &crate::forecast::table(),
+        &crate::forecast::Inputs {
+            model: &model,
+            backend: backend.as_deref(),
+            gpu_ids: &ids,
+            free_bytes: arbiter().meter.free_bytes(),
+            advice: &advice,
+        },
+    ))
 }
 
 /// Dispatch one GPU tool; `None` when `name` is not one.
@@ -519,7 +878,8 @@ pub fn call_tool(
     match name {
         "gpu.status" => Some(Ok(arbiter().status())),
         "gpu.unload_model" => Some(match args.get("model").and_then(|m| m.as_str()) {
-            Some(m) if !m.trim().is_empty() => arbiter().unload_model(m.trim()),
+            // The forge lane: a Lemonade resident is refused host_only.
+            Some(m) if !m.trim().is_empty() => arbiter().unload_model_as(m.trim(), Caller::Forge),
             _ => Err(
                 "bad_request: gpu.unload_model needs model (a holder name from gpu.status)".into(),
             ),
@@ -1002,6 +1362,180 @@ mod tests {
     }
 
     /// gpu.status names the holder; gpu.unload_model goes through the arbiter.
+    /// 2568-w65c: a real lemond 2026.48.3 health entry (memo, 2026-12-05), trimmed.
+    const LEMONADE_HEALTH: &str = r#"{"all_models_loaded":[{"model_name":"Qwen3-Embedding-0.6B-GGUF","type":"embedding","slot_pool":"standard/embedding","device":"gpu","loaded":true,"is_busy":false,"is_streaming":false,"backend_url":"http://127.0.0.1:8001/v1"}],"max_models":{"embedding":1,"llm":1},"model_loaded":"Qwen3-Embedding-0.6B-GGUF","status":"ok"}"#;
+
+    struct StubLemonade(Mutex<Vec<String>>);
+    impl LemonadeEngine for StubLemonade {
+        fn health(&self) -> Option<String> {
+            let names = self.0.lock().unwrap();
+            let items: Vec<String> = names
+                .iter()
+                .map(|n| format!(r#"{{"model_name":"{n}","type":"embedding","slot_pool":"standard/embedding","device":"gpu","loaded":true,"is_busy":false}}"#))
+                .collect();
+            Some(format!(
+                r#"{{"all_models_loaded":[{}],"status":"ok"}}"#,
+                items.join(",")
+            ))
+        }
+        fn unload(&self, model: &str) -> Result<(), String> {
+            self.0.lock().unwrap().retain(|n| n != model);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn lemonade_health_parses_type_pool_and_busy_and_hides_its_internal_address() {
+        let r = parse_lemonade_health(LEMONADE_HEALTH).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].name, "Qwen3-Embedding-0.6B-GGUF");
+        assert_eq!(r[0].kind, "embedding");
+        assert_eq!(r[0].slot_pool, "standard/embedding");
+        assert!(!r[0].busy);
+        assert!(!r[0].to_json().to_string().contains("127.0.0.1"));
+        assert_eq!(
+            parse_lemonade_health(r#"{"all_models_loaded":[]}"#),
+            Some(vec![])
+        );
+        assert_eq!(
+            parse_lemonade_health("not json"),
+            None,
+            "could not ask is not 'nothing resident'"
+        );
+    }
+
+    #[test]
+    fn load_advice_admits_one_swap_then_answers_busy_with_retry_after() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lem = Arc::new(StubLemonade(Mutex::new(vec![
+            "Qwen3-Embedding-0.6B-GGUF".into(),
+        ])));
+        install_lemonade(Some(lem));
+        let ask = |lane: &str, m: &str| {
+            load_advice(lane, &serde_json::json!({"model": m, "type": "embedding"})).unwrap()
+        };
+        // Resident: admitted, nothing evicted. Unique lane names keep the shared host state clean.
+        assert_eq!(ask("la-test-a", "Qwen3-Embedding-0.6B-GGUF")["admit"], true);
+        let first = ask("la-test-a", "nomic-embed-text-v1-GGUF");
+        let second = ask("la-test-b", "nomic-embed-text-v2-moe-GGUF");
+        // The host state may already hold a swap from another test; at least one of
+        // these two must be busy, and a busy answer carries reason and retry_after.
+        let busy = [&first, &second]
+            .into_iter()
+            .find(|a| a["busy"] == true)
+            .expect("a second swap within the floor is busy");
+        assert!(
+            busy["retry_after_seconds"].as_u64().is_some_and(|s| s >= 1),
+            "{busy}"
+        );
+        assert!(busy["reason"].as_str().is_some());
+        assert!(
+            load_advice("x", &serde_json::json!({}))
+                .unwrap_err()
+                .starts_with("bad_request:")
+        );
+        install_lemonade(None);
+    }
+
+    #[test]
+    fn a_forge_cannot_unload_a_lemonade_model_through_the_tool() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // The arbiter seam is shared with an_image_job_evicts_a_resident_llm_and_runs.
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        let lem = Arc::new(StubLemonade(Mutex::new(vec![
+            "Qwen3-Embedding-0.6B-GGUF".into(),
+        ])));
+        install_lemonade(Some(lem.clone()));
+        install_arbiter(Some(Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        }));
+        // The forge lane (mcp_socket.rs dispatches here): refused, nothing unloaded.
+        let e = call_tool(
+            "gpu.unload_model",
+            &serde_json::json!({"model": "Qwen3-Embedding-0.6B-GGUF"}),
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(e.starts_with("host_only:"), "{e}");
+        assert_eq!(
+            *lem.0.lock().unwrap(),
+            vec!["Qwen3-Embedding-0.6B-GGUF".to_string()]
+        );
+        // gpu.status stays readable from the forge lane.
+        assert!(
+            call_tool("gpu.status", &serde_json::json!({}))
+                .unwrap()
+                .is_ok()
+        );
+        // An ollama resident is still the forge's to unload (1957-emar, unchanged).
+        let a = arbiter();
+        let r = a.unload_model_as("qwen2.5:14b", Caller::Forge);
+        assert!(r.is_ok(), "{r:?}");
+        // The tray (host) may unload the Lemonade model.
+        assert!(
+            arbiter()
+                .unload_model_as("Qwen3-Embedding-0.6B-GGUF", Caller::Host)
+                .is_ok()
+        );
+        assert!(lem.0.lock().unwrap().is_empty());
+        install_arbiter(None);
+        install_lemonade(None);
+    }
+
+    #[test]
+    fn gpu_status_lists_lemonade_beside_ollama_and_unloads_either() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        let lem = Arc::new(StubLemonade(Mutex::new(vec![
+            "Qwen3-Embedding-0.6B-GGUF".into(),
+        ])));
+        install_lemonade(Some(lem.clone()));
+        let a = Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        };
+        let s = a.status();
+        let engines: Vec<&str> = s["holders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["engine"].as_str())
+            .collect();
+        assert_eq!(engines, ["ollama", "lemonade"], "{s}");
+        assert_eq!(s["lemonade_answered"], true);
+        assert_eq!(s["holders"][1]["type"], "embedding");
+        let u = a.unload_model("Qwen3-Embedding-0.6B-GGUF").unwrap();
+        assert_eq!(u["evicted"]["engine"], "lemonade");
+        assert!(lem.0.lock().unwrap().is_empty());
+        assert_eq!(
+            ollama.held(),
+            22 * GIB,
+            "unloading a Lemonade model leaves ollama alone"
+        );
+        assert!(
+            a.unload_model("nope")
+                .unwrap_err()
+                .starts_with("not_resident:")
+        );
+        let u = a.unload_model("qwen2.5:14b").unwrap();
+        assert_eq!(u["evicted"]["name"], "qwen2.5:14b");
+        install_lemonade(None);
+    }
+
     #[test]
     fn gpu_status_names_holders_and_unload_goes_through_the_arbiter() {
         let _l = crate::imagegen_warm::test_seam::LOCK
@@ -1056,6 +1590,79 @@ mod tests {
             Some(1200.0)
         );
     }
+    fn fake_card(root: &std::path::Path, card: &str, files: &[(&str, u64)]) {
+        let dev = root.join("class/drm").join(card).join("device");
+        std::fs::create_dir_all(&dev).unwrap();
+        for (f, v) in files {
+            std::fs::write(dev.join(f), v.to_string()).unwrap();
+        }
+    }
+
+    /// 2568-rnzy: memo's Radeon 780M, read 2026-12-05 (3 GiB carveout, ~29.8 GiB GTT).
+    #[test]
+    fn an_igpu_counts_gtt_capped_by_free_ram_less_the_display_reserve() {
+        let d = tempfile::tempdir().unwrap();
+        fake_card(
+            d.path(),
+            "card1",
+            &[
+                ("mem_info_vram_total", 3_221_225_472),
+                ("mem_info_vis_vram_total", 3_221_225_472),
+                ("mem_info_vram_used", 626_278_400),
+                ("mem_info_gtt_total", 32_014_094_336),
+                ("mem_info_gtt_used", 52_830_208),
+            ],
+        );
+        fake_card(d.path(), "card1-eDP-1", &[]); // a connector, not a card
+        let reserve = (3_221_225_472u64 + 32_014_094_336) / 100 * 10; // 10% > 2 GiB
+        let carve_free = 3_221_225_472u64 - 626_278_400;
+        // Plenty of RAM: carveout left + GTT left - reserve.
+        let gtt_free = 32_014_094_336u64 - 52_830_208;
+        assert_eq!(
+            free_bytes_at(d.path(), Some(50 * GIB)),
+            Some(carve_free + gtt_free - reserve)
+        );
+        // GTT is system RAM: 8 GiB free RAM caps it.
+        assert_eq!(
+            free_bytes_at(d.path(), Some(8 * GIB)),
+            Some((carve_free + 8 * GIB).saturating_sub(reserve))
+        );
+        // Far more than the dedicated-VRAM-only reading this replaced (2.4 GiB).
+        assert!(free_bytes_at(d.path(), Some(50 * GIB)).unwrap() > 20 * GIB);
+        // Almost no RAM: the reserve wins, never an underflow.
+        assert_eq!(free_bytes_at(d.path(), Some(0)), Some(0));
+    }
+
+    #[test]
+    fn a_discrete_card_keeps_vram_left_and_the_larger_card_wins() {
+        let d = tempfile::tempdir().unwrap();
+        fake_card(
+            d.path(),
+            "card0",
+            &[
+                ("mem_info_vram_total", 24 * GIB),
+                ("mem_info_vis_vram_total", 256 << 20),
+                ("mem_info_vram_used", 4 * GIB),
+                ("mem_info_gtt_total", 30 * GIB),
+                ("mem_info_gtt_used", 0),
+            ],
+        );
+        assert_eq!(
+            free_bytes_at(d.path(), Some(GIB)),
+            Some(20 * GIB),
+            "GTT and RAM do not count for a discrete card"
+        );
+        assert_eq!(
+            free_bytes_at(&d.path().join("nope"), None),
+            None,
+            "no sysfs: cannot say"
+        );
+        assert_eq!(
+            mem_available_bytes("MemTotal: 10 kB\nMemAvailable:   2048 kB\n"),
+            Some(2 << 20)
+        );
+    }
+
     #[test]
     fn tickets_are_served_in_order_and_a_waiter_learns_its_position() {
         // 1969-scp2: a private queue. On the process-wide one an image or

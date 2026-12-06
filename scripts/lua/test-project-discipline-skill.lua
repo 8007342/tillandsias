@@ -6,7 +6,7 @@
 -- arms and their assertions are unchanged.
 --
 --   1. the skill exists, is registered in methodology.yaml shared_skills, and
---      scripts/check-skills-single-source.sh stays green;
+--      scripts/lua/check-skills-single-source.lua stays green;
 --   2. its FIRST command block runs `tillandsias-plan discipline show` and
 --      `discipline derive`, and its ladder names the operator's three rungs;
 --   3. every hook-template refusal family of 1446-xqi6 has a section whose
@@ -51,7 +51,7 @@ for _, l in ipairs(text.lines(fs.read("methodology.yaml"))) do
     if s and l == "      project-discipline:" then f = true end
     if f and l:find("path: skills/project-discipline/SKILL.md", 1, true) then reg = true; break end
 end
-local sr = proc.run{ argv = { BASH, root .. "/scripts/check-skills-single-source.sh" }, cwd = root, timeout_ms = 120000 }
+local sr = proc.run{ argv = { (require "common.fixture").plan_binary(), "script", "run", root .. "/scripts/lua/check-skills-single-source.lua" }, cwd = root, timeout_ms = 120000 }
 local single = text.trim(sr.stdout or "")
 local single_rc = sr.status == "exited" and sr.code or -1
 if fs.exists(SKILL) and reg and single_rc == 0 and text.starts_with(single, "ok:skills-single-source") then

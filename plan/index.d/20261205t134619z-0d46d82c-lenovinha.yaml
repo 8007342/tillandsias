@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: six-more-wired-shell-tests-move-onto-the-lua-fixture-kit
+    field: status
+    value: completed
+    ts: "2026-12-05T13:46:19Z"
+    host: lenovinha
+
+events:
+  - packet_id: six-more-wired-shell-tests-move-onto-the-lua-fixture-kit
+    event:
+      type: completed
+      ts: "2026-12-05T13:46:19Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: e06d85ffe land(1154) on linux-next; landing-queue gate green; litmus forge-hot-cold-split-tmpfs-shape and spawn-failure-names-program PASS
+  - packet_id: six-more-wired-shell-tests-move-onto-the-lua-fixture-kit
+    event:
+      type: note
+      ts: "2026-12-05T13:46:19Z"
+      host: lenovinha
+      summary: |-
+        landed: forge-src-budget-report and spawn-failure-names-program ported to Lua; the rest of batch 5 reached trunk in other forms

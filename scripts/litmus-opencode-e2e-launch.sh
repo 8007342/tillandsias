@@ -9,7 +9,7 @@
 #
 #   FULL  — allowed by scripts/forge-e2e-rate-limit.sh check full-meta.
 #           Prompt: "Use the /meta-orchestration skill". 600s soft budget
-#           extended by scripts/forge-liveness-probe.sh (order 265), 1500s
+#           extended by scripts/lua/forge-liveness-probe.lua (order 265), 1500s
 #           hard cap. Steps 4-6 of the litmus then assert commit+push deltas.
 #   SMOKE — rate-limited path. Prompt invokes the skill's Smoke Mode
 #           (skills/meta-orchestration/SKILL.md): verify-only, no plan
@@ -43,6 +43,11 @@ PRINT_MODE=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib-e2e-mode.sh"
 e2e_resolve_mode
 
+# The liveness probe is a Lua door script (2621-4ktd); resolve its runner once.
+# An unresolvable runner makes the probe answer probe_error, which ends a full
+# run past its soft budget exactly as a dead forge does.
+PLAN_BIN="$( . "$(dirname "${BASH_SOURCE[0]}")/plan-binary-probe.sh" 2>/dev/null && resolve_plan_binary 2>/dev/null || true)"
+
 if [ "$PRINT_MODE" = 1 ]; then
     echo "mode=$MODE"
     exit 0
@@ -72,7 +77,7 @@ while kill -0 "$RPID" 2>/dev/null; do
         exit 1
     fi
     if [ "$MODE" = full ] && [ "$E" -ge "$SOFT" ]; then
-        st="$(scripts/forge-liveness-probe.sh status --start-time "$S" --budget "$HARD" --before-head "$BH" 2>/dev/null || echo probe_error)"
+        st="$("$PLAN_BIN" script run scripts/lua/forge-liveness-probe.lua -- status --start-time "$S" --budget "$HARD" --before-head "$BH" 2>/dev/null || echo probe_error)"
         case "$st" in
             alive_*) ;;
             *)

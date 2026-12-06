@@ -50,14 +50,14 @@ description: >
 
 preconditions:
   - workspace contains crates/tillandsias-core/src/reset_state.rs
-  - workspace contains scripts/test-reset-state-contract.sh
+  - workspace contains scripts/lua/test-reset-state-contract.lua
   - workspace contains scripts/lua/test-install-macos-setup-is-quiet.lua
 
 critical_path:
   - step: "the --reset-state contract holds across every platform arm that exists (1286-4437)"
-    command: "bash scripts/test-reset-state-contract.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-reset-state-contract.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "PASS"
+    expected_behavior: "ok:reset-state-contract:18 arms"
 
   # Kept SEPARATE from the script above. The guard that stops a destructive
   # reset running against a live tray (order 277) is a Rust-side property and
@@ -114,4 +114,4 @@ rollback:
     is what a named skip is for. Re-run the fixture, whose ARM 2b positive
     control and ARM 6 negative control together prove the probes still
     discriminate in both directions.
-  command: "bash scripts/test-reset-state-contract.sh"
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-reset-state-contract.lua 2>&1"

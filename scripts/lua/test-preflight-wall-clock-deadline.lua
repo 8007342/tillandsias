@@ -65,7 +65,7 @@ end
 -- The sweeps are 1600-nn5b's, 1618-baia's and 1630-dwab's and have their own fixtures;
 -- no-ops keep them out of this one's timing. Every helper the killed path
 -- calls needs one, or it prints "command not found" there.
-local stubs = "_pf_sweep_guard_tmp() { :; }\n_pf_sweep_fixture_scratch() { :; }\n_pf_sweep_declared_artifacts() { :; }\n"
+local stubs = "_pf_sweep_guard_tmp() { :; }\n_pf_sweep_fixture_scratch() { :; }\n_pf_sweep_kit_scratch() { :; }\n_pf_sweep_declared_artifacts() { :; }\n"
 fs.write(REL .. "/door-post.sh", stubs .. now_fn .. "\n" .. guard_fn .. "\n")
 fs.write(REL .. "/door-pre.sh", stubs .. guard_fn .. "\n" ..
     "_pf_now() { _PF_N=$(( ${_PF_N:-0} + 100000 )); _PF_NOW=$_PF_N; _PF_CLOCK=ticks; }\n")

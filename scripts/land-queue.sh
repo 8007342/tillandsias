@@ -57,7 +57,7 @@
 # at which point git stops catching it and this does.
 #
 # It is invisible to any fixture whose scaffold target never moves, which is why
-# scripts/test-land-queue.sh moves it from inside the stub gate rather than
+# the land-queue fixtures (scripts/lua/test-land-queue-*.lua) move it from inside the stub gate rather than
 # before the run.
 #
 # ═══ WHAT COUNTS AS EVIDENCE THAT SOMETHING LANDED ═══
@@ -228,6 +228,32 @@ say() { printf '%s\n' "$*"; }
 # nothing said where the other ~17 went. A stage a candidate never reaches
 # prints nothing, so the last line names where it stopped.
 _lq_mark() { say "timing:land-queue:#$1:$2=$((SECONDS - ${_LQ_T:-$SECONDS}))s"; _LQ_T=$SECONDS; }
+
+# ORDER 2416-57a6: A NEW GATE STEP WHOSE PREFIX IS TAKEN MOVES INSIDE ITS OWN
+# LANDING. allocate-gate-step-prefix.sh (1162-qbrx) renames the added step to a
+# free slot; its only caller was land-on-platform-branch.sh, so two refs adding
+# one prefix both landed through this queue (960 collided 2026-11-26). Called on
+# the merge commit just made: <base> is the trunk it merged onto, <exclude> the
+# tree before this member (a train's earlier members keep their slots). The
+# renames are folded into that merge commit, so a train stays one merge per
+# member. rc 1 = the allocator refused; the tree is as the merge left it.
+_lq_alloc_steps() { # <num> <base> [<exclude>]
+    [ -f "$_SELF_DIR/allocate-gate-step-prefix.sh" ] || return 0
+    local _a=(--base "$2") _o _rc=0
+    [ -z "${3:-}" ] || _a+=(--exclude "$3")
+    _o="$(bash "$_SELF_DIR/allocate-gate-step-prefix.sh" "${_a[@]}" 2>&1)" || _rc=$?
+    _lq_alloc_verdict="${_o##*$'\n'}"
+    case "$_lq_alloc_verdict" in
+        ok:gate-step-prefix:reallocated:*)
+            git -c user.name=land-queue -c user.email=land-queue@localhost commit -q --amend --no-edit >/dev/null 2>&1 || {
+                git reset -q --hard HEAD 2>/dev/null; _lq_alloc_verdict="refused:gate-step-prefix:amend-failed"; return 1; }
+            printf '%s\n' "$_o" | sed -n "s/^gate-step-prefix: /gate-step-prefix:#$1: /p"
+            return 0 ;;
+        ok:*) return 0 ;;
+    esac
+    [ "$_rc" -ne 0 ] || _lq_alloc_verdict="refused:gate-step-prefix:no-verdict"
+    return 1
+}
 
 # ORDER 1375-2x4e: the queue JSON is read with `tillandsias-plan json get`, the jq
 # subset on the binary every gate host already has, not with jq. Resolved from
@@ -564,7 +590,7 @@ GH_LIST_LIMIT="${TILLANDSIAS_LAND_QUEUE_GH_LIST_LIMIT:-500}"
 #   - every skipped step is named on the land's not-run: line.
 # ORDER 2174-dail (coordinator 2026-11-22): A GATE NEVER SEES THE QUEUE'S KNOBS. The
 # host's TILLANDSIAS_LAND_QUEUE_* settings (BATCH_K=4 on macuahuitl) reached the
-# gate, then test-land-queue.sh, then its inner queues, and redded run 26's train;
+# gate, then the land-queue fixture, then its inner queues, and redded run 26's train;
 # ARM 22's stamp leak was the same class. Called first in every gate subshell, so
 # the queue keeps its settings and the gate (and its fixtures) inherits none.
 # 2215-trad: nor GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE — a caller inside a git hook exports them, and a
@@ -601,21 +627,54 @@ daily_proof() { # <base sha> -> sets _daily_proof="<epoch> <sha>", or rc 1 with 
 # gate_env_for <base sha> — exports what the gate's class selector reads, and
 # sets _daily_note. With no proof the marker points at a file that does not
 # exist, so the selector reads "never" and skips nothing (fail closed).
+# _ungated_paths <proof sha> <base sha> — the paths changed by trunk commits since the
+# proof that ran NO gate: the single-parent first-parent ones (the plan-only lane). A land
+# is a merge the queue made after gating its own diff, so its paths need no re-judging.
+_ungated_paths() {
+    local _c
+    for _c in $(git rev-list --first-parent --no-merges "$1..$2" 2>/dev/null); do
+        git diff-tree --no-commit-id --name-only -r "$_c" 2>/dev/null
+    done | LC_ALL=C sort -u
+}
 gate_env_for() {
     local _p
     if daily_proof "$1"; then
         _p="$_daily_proof"
         printf '%s\n' "${_p%% *}" > "$_RUNDIR/daily-full-marker"
-        export TILLANDSIAS_CLASS_BASE="${_p#* }" TILLANDSIAS_FULL_GATE_MARKER="$_RUNDIR/daily-full-marker"
-        _daily_note="against daily proof ${_p#* }"
+        # ORDER 2429-u3rp: the changed set is the CANDIDATE's diff against the trunk it is
+        # gated on, plus what reached trunk ungated since the proof. Diffing against the
+        # proof itself counted every land of the day (436 paths, every class, measured
+        # 2026-11-27), so the scoped tier never skipped a step.
+        _ungated_paths "${_p#* }" "$1" > "$_RUNDIR/ungated-paths"
+        export TILLANDSIAS_CLASS_BASE="$1" TILLANDSIAS_CLASS_UNGATED_PATHS="$_RUNDIR/ungated-paths" TILLANDSIAS_FULL_GATE_MARKER="$_RUNDIR/daily-full-marker"
+        _daily_note="against $TRUNK ${1:0:9} + $(grep -c . "$_RUNDIR/ungated-paths") ungated path(s) since daily proof ${_p#* }"
     else
         rm -f "$_RUNDIR/no-daily-proof"
-        unset TILLANDSIAS_CLASS_BASE
+        unset TILLANDSIAS_CLASS_BASE TILLANDSIAS_CLASS_UNGATED_PATHS
         export TILLANDSIAS_FULL_GATE_MARKER="$_RUNDIR/no-daily-proof"
         _daily_note="full: $_daily_why"
     fi
 }
 # not_run_line <gate log> — the land's not-run: line, naming every skipped step.
+# _land_trailers <pr> <lane> — ORDER 2431-2yic: the land commit names its lane, so an
+# audit needs no host's run logs (a week of plan-only lands read as gated, 2026-11-27).
+# Message only: the gate stamp is a digest of the tree, and the tree is unchanged.
+# Idempotent (replace), so a push retry that re-adopts and comes back here is safe.
+_land_trailers() {
+    local _msg _sk=0 _gb
+    _msg="$(git log -1 --format=%B HEAD 2>/dev/null)" || return 0
+    local -a _t=(--trailer "Lane: $2")
+    if [ "$2" = full ]; then
+        [ -f "$_RUNDIR/pr-$1-skips" ] && _sk="$(grep -c . "$_RUNDIR/pr-$1-skips" 2>/dev/null)" || true
+        case "$_daily_note" in "full:"*|"") _gb=full ;; *) _gb=daily-proof ;; esac
+        _t+=(--trailer "Gate-Skipped: ${_sk:-0}" --trailer "Gate-Base: $_gb")
+    fi
+    _msg="$(printf '%s\n' "$_msg" | git interpret-trailers --if-exists replace "${_t[@]}")" || return 0
+    git -c user.name=land-queue -c user.email=land-queue@localhost commit -q --amend -m "$_msg" >/dev/null 2>&1 \
+        || say "advisory:land-queue:$1:lane-trailer-not-written — the landing proceeds without it"
+    # The landing is PROVED by merge_sha reaching the remote, so it must name the amended commit.
+    merge_sha="$(git rev-parse HEAD)"
+}
 not_run_line() {
     local _sk
     _sk="$(grep -o 'skip:class-selector:[^ ]*' "$1" 2>/dev/null | sed 's/^skip:class-selector://' | LC_ALL=C sort -u | tr '\n' ' ')"
@@ -625,11 +684,13 @@ not_run_line() {
         printf '  not-run: nothing — tier=full runs the whole gate (%s)\n' "${_daily_note:-full}"
     fi
 }
-# --daily-full: gate the trunk tip with the selector OFF and publish the result.
-if [ "$DAILY_FULL" -eq 1 ]; then
-    git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; exit 3; }
+# daily_full_run — gate the trunk tip with the selector OFF and publish the result.
+# Returns 0 (green proof published), 1 (red published), 3 (could not run). Used by
+# --daily-full and, since 2432-ik2d, by an idle run whose newest proof is stale.
+daily_full_run() {
+    git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; return 3; }
     _dsha="$(git rev-parse "$REMOTE/$TRUNK")"
-    git checkout -q --detach "$_dsha" || { say "could-not-run:host:daily-full:checkout-failed"; exit 3; }
+    git checkout -q --detach "$_dsha" || { say "could-not-run:host:daily-full:checkout-failed"; return 3; }
     rm -f "$_RUNDIR/no-daily-proof"
     ( _gate_clean_env; export TILLANDSIAS_CLASS_SELECTOR=off TILLANDSIAS_FULL_GATE_MARKER="$_RUNDIR/no-daily-proof"
       # 2270-7gp6: the salvage-audit fixture's live 334-ref audit runs here, once a day.
@@ -643,15 +704,35 @@ if [ "$DAILY_FULL" -eq 1 ]; then
         say "dry-run: would publish $_dref -> ${_dsha:0:9} (gate rc=$_drc)"
     elif ! git push -q "$REMOTE" "$_dsha:$_dref" 2>/dev/null; then
         say "could-not-run:host:daily-full:push-failed:$_dref (gate rc=$_drc; log $_RUNDIR/daily-full-gate.log)"
-        exit 3
+        return 3
     fi
     if [ "$_drc" -eq 0 ]; then
         say "ok:land-queue:daily-full:${_dsha:0:9}:$_dref — land gates may skip unchanged steps against it for ${DAILY_MAX_AGE_S}s"
-        exit 0
+        return 0
     fi
     say "red:land-queue:daily-full:${_dsha:0:9}:rc=$_drc:$_dref — scoped lands freeze back to full until a green daily run (log $_RUNDIR/daily-full-gate.log)"
-    exit 1
+    return 1
+}
+if [ "$DAILY_FULL" -eq 1 ]; then
+    daily_full_run; exit $?
 fi
+# ORDER 2432-ik2d: AN IDLE QUEUE CUTS A STALE PROOF. Only a manual --daily-full did,
+# and a day without one froze every scoped land (2429-u3rp) without a word. Crons are
+# operator-only, so the queue does it on an EMPTY run, never with work waiting, never
+# in a dry run, never when a red daily run is newer (that needs a person, not a retry),
+# and never on main/release (daily_proof refuses those first). 0 turns it off.
+DAILY_AUTO="${TILLANDSIAS_LAND_QUEUE_DAILY_AUTO:-1}"
+daily_auto_cut() {
+    [ "$DAILY_AUTO" = 1 ] && [ "$DRY_RUN" -ne 1 ] || return 0
+    git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 0
+    if daily_proof "$(git rev-parse "$REMOTE/$TRUNK")"; then return 0; fi
+    case "$_daily_why" in
+        no-daily-run|daily-run-stale:*|daily-run-not-on-*) ;;
+        *) say "daily-full:auto:not-cut:$_daily_why"; return 0 ;;
+    esac
+    say "daily-full:auto:cutting:$_daily_why — the queue is idle, so it proves trunk now (scoped lands are FULL until a fresh green proof exists)"
+    daily_full_run
+}
 
 read_queue() { # <first>
     local _qjson _qrc _qlen _all _prio _hold _drafts n h
@@ -710,10 +791,22 @@ read_queue 1 || exit 1
 
 if [ -z "$_cands" ]; then
     say "ok:land-queue:0 landed=0 evicted=0 requeued=0 skipped=0 — the queue is empty"
+    daily_auto_cut || true   # 2432-ik2d: its own verdict line says what it did
     exit 0
 fi
 
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
+# ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
+# check-native-lint-attested.sh's ref_host reads refs/attest/native-lint/<tree>
+# from THIS clone only, and nothing fetched that namespace: #1740 and #1741 were
+# evicted three times on attestations already on origin (2026-11-29). The smoke
+# namespace (refs/attest/smoke/*, read by the promote gate) is fetched with it.
+# A failed fetch is said by name; the candidates are then judged on what this
+# clone holds, which is never more than the remote, so it can only refuse.
+if ! git fetch -q "$REMOTE" "+refs/attest/native-lint/*:refs/attest/native-lint/*" \
+        "+refs/attest/smoke/*:refs/attest/smoke/*" 2>/dev/null; then
+    say "note:land-queue:attest-fetch-failed — native-lint and smoke attestations are judged from this clone's refs"
+fi
 
 _n=0
 _deferred=""
@@ -1016,6 +1109,11 @@ try_batch() {
         pre="$(git rev-parse HEAD)"
         if git -c user.name=land-queue -c user.email=land-queue@localhost \
                 merge --no-ff -q --no-edit -m "train: #$n $h" "$hs" >/dev/null 2>&1; then
+            if ! _lq_alloc_steps "$n" "$base" "$pre"; then
+                say "train:skip:#$n $_lq_alloc_verdict — goes one at a time"
+                git reset -q --hard "$pre"
+                continue
+            fi
             tier="$(heavy_probe "$pre")"
             if [ "$tier" != light ]; then
                 if [ "$heavy_cap" -ge "$HEAVY_MAX" ]; then
@@ -1118,7 +1216,8 @@ try_batch() {
     now="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)"
     parents=(-p "$base")
     for hs in "${heads[@]}"; do parents+=(-p "$hs"); done
-    c="$(printf 'land-train(%s): %d members into %s, one gate on the union\n\n%s\n' "$ids" "${#nums[@]}" "$TRUNK" "$carried" \
+    # 2431-2yic: the lane, in the trailer block (with Carried: when there is one).
+    c="$(printf 'land-train(%s): %d members into %s, one gate on the union\n\n%s%sLane: train\n' "$ids" "${#nums[@]}" "$TRUNK" "$carried" "${carried:+$'\n'}" \
         | GIT_AUTHOR_NAME=land-queue GIT_AUTHOR_EMAIL=land-queue@localhost \
           GIT_COMMITTER_NAME=land-queue GIT_COMMITTER_EMAIL=land-queue@localhost \
           git commit-tree "$union^{tree}" "${parents[@]}")" || { abandon commit-tree-failed; return 0; }
@@ -1289,6 +1388,14 @@ This is the second identical conflict at this unchanged head (\`${head_sha:0:9}\
         continue
     fi
     rm -f "$_mlog"
+    if ! _lq_alloc_steps "$num" "$base_sha"; then
+        say "evict:land-queue:$num:$_lq_alloc_verdict"
+        pr_comment "$num" "Evicted from the landing queue: a gate step this PR adds shares a numeric prefix with one on \`$TRUNK\` at \`${base_sha:0:9}\`, and the queue could not move it to a free slot (\`$_lq_alloc_verdict\`).
+
+Renumber the step in \`scripts/gate-steps.d/\` to a free prefix and push; the queue will pick it up again.$(evict_marker "$num" "$head_sha" "$base_sha" "gate-step-prefix")"
+        evicted=$((evicted + 1))
+        continue
+    fi
     merge_sha="$(git rev-parse HEAD)"
 
     # ── A FROZEN TARGET HOLDS CODE (1255-s4im) ───────────────────────────────
@@ -1734,6 +1841,7 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
     # re-fetched, re-adopted and retried (bounded) instead of re-gated.
     _pushtry=1; _pushmax=3; _landed_ok=0; _pout=""
     while :; do
+        _land_trailers "$num" "$_lane"
         _pout="$(git push "$REMOTE" "HEAD:refs/heads/$TRUNK" 2>&1)"
         _prc=$?
         git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true

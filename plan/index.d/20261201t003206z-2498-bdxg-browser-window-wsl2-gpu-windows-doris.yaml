@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, at the operator's request through demon_attack-forge-doris.
+packets:
+- packet_id: a-browser-window-on-a-wsl2-host-gets-the-dxg-gpu-and-renders-webgl-in-hardware
+  order: 2498-bdxg
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [browser, gpu, wsl2, windows]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 3
+  title: 'A WSL2-host browser window gets /dev/dxg, the /usr/lib/wsl tree and LD_LIBRARY_PATH (wsl2_dxg_container_args), so WebGL is not null and Flutter CanvasKit does not fall back to CPU raster'
+  context: >-
+    MEASURED 2026-12-01 on v56.11.29.1, Windows host, demon_attack dev window win-f9a0fa47:
+    - getContext('webgl2') and getContext('webgl') are both null, and navigator.gpu.requestAdapter() is null.
+    - The game runs on CPU raster, and the first window lost its page under load.
+    - podman inspect of tillandsias-browser-demon_attack-f9a0fa471fa7 shows devices=[/dev/dri/renderD128] only. There is no /dev/dxg, no /usr/lib/wsl bind and no LD_LIBRARY_PATH.
+    - The host distro HAS /dev/dxg and /usr/lib/wsl/lib (libd3d12, libd3d12core, libdxcore), and the chromium-framework image already ships d3d12_dri.so.
+    - Cause: browser_window_spec (main.rs, 2001-bwgl) adds only accel_probe::browser_gpu_devices(), which lists /dev/dri render nodes. On WSL2 that node has no usable driver.
+    - The inference lane already solves this with wsl2_dxg_container_args (793-zumy). The browser lane never got it.
+    Fix: on a Window surface, also extend the spec with wsl2_dxg_container_args(dxg present, tree present), plus GALLIUM_DRIVER=d3d12 if mesa does not pick it itself. Keep it all-or-nothing, as that function's contract says. Headless windows still carry no device.
+  exit_criteria:
+  - 'RED today: a unit test of browser_window_spec with dxg and the tree present finds no /dev/dxg in the argv.'
+  - 'GREEN: the argv has --device /dev/dxg, the ro bind of /usr/lib/wsl and LD_LIBRARY_PATH=/usr/lib/wsl/lib. With only one half present, it adds nothing. A headless window adds nothing.'
+  - 'Live, on Windows: getContext(webgl2) is non-null in a fresh dev window, and chrome://gpu shows a hardware (D3D12 via mesa) renderer, not SwiftShader.'
+  - 'Linux behaviour is unchanged when /dev/dxg is absent.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the browser_window_spec WSL2-dxg unit test named above.'
+  next_action: 'doris-windows: implement red-first in crates/tillandsias-headless/src/main.rs browser_window_spec, then live-check with demon_attack.'
+  provenance: 'doris-windows 2026-12-01, measured live; reported by demon_attack-forge-doris for the operator.'
+  events:
+  - {type: filed, ts: '2026-12-01T00:32:06Z', host: doris-windows, summary: 'filed after measuring the browser container args on Windows'}

@@ -335,6 +335,35 @@ while read -r _l _ls _remote_ref _rs; do
                 _all_salvage=0; _all_marker=0; _all_work=0
             fi
             ;;
+        refs/attest/smoke/*)
+            # SMOKE ATTESTATION REFS (order 2443-r9sm). Written by
+            # scripts/lua/attest-smoke.lua --push after a published-release smoke:
+            # a commit whose tree is DIGESTS ONLY (2299-atdg), read back from
+            # origin by smoke-record.lua for check-promote-gate.lua. It moves no
+            # branch, so the tree stamp measures the wrong subject, and until this
+            # arm the hook refused every one: origin held zero on 2026-11-28 and no
+            # tag could pass the promote gate. Exempt ONLY the proven shape:
+            #   name   refs/attest/smoke/<darwin|msys|linux>/<40 hex>
+            #   tree   exactly SHA256SUMS, regime.txt, verdict.txt, all blobs
+            #   update a creation, or a fast-forward of what origin holds
+            # Anything else under this name (a fourth file, a subtree, a deletion,
+            # a rewrite) takes the gate like any branch.
+            _sm_ok=1
+            [[ "$_remote_ref" =~ ^refs/attest/smoke/(darwin|msys|linux)/[0-9a-f]{40}$ ]] || _sm_ok=0
+            [[ "$_ls" =~ ^0+$ ]] && _sm_ok=0
+            if [[ "$_sm_ok" -eq 1 ]]; then
+                _sm_tree="$(git ls-tree "$_ls" 2>/dev/null | awk '{ print $2 " " $4 }' | LC_ALL=C sort | tr '\n' ';')"
+                [[ "$_sm_tree" == "blob SHA256SUMS;blob regime.txt;blob verdict.txt;" ]] || _sm_ok=0
+            fi
+            if [[ "$_sm_ok" -eq 1 && ! "$_rs" =~ ^0+$ ]]; then
+                git merge-base --is-ancestor "$_rs" "$_ls" 2>/dev/null || _sm_ok=0
+            fi
+            if [[ "$_sm_ok" -eq 1 ]]; then
+                _all_salvage=0; _all_work=0
+            else
+                _all_salvage=0; _all_marker=0; _all_work=0
+            fi
+            ;;
         refs/heads/salvage/*)
             _all_marker=0; _all_work=0   # a salvage ref is not the work lane (1315-4a7j regression caught by litmus:salvage-net-roundtrip, 2026-09-21)
             # DELETION PROTECTION (874-w2gc). The exemption used to wave
@@ -366,7 +395,7 @@ if [[ "$_any_ref" -eq 1 && "$_all_work" -eq 1 ]]; then
     WORK_REF_LANE=1
 fi
 if [[ "$_any_ref" -eq 1 && "$_all_marker" -eq 1 ]]; then
-    echo "${GRN}✓ local gate: coordination marker ref (refs/tillandsias/*, refs/attest/daily-*/<epoch>; 1176-9vqn, 2209-dfix) or self-verifying native-lint attestation (refs/attest/native-lint/, 2112-nlrf) — exempt by design; it is not a branch and moves none${RST}" >&2
+    echo "${GRN}✓ local gate: coordination marker ref (refs/tillandsias/*, refs/attest/daily-*/<epoch>; 1176-9vqn, 2209-dfix) or self-verifying attestation (refs/attest/native-lint/, 2112-nlrf; refs/attest/smoke/, 2443-r9sm) — exempt by design; it is not a branch and moves none${RST}" >&2
     exit 0
 fi
 if [[ "$_any_ref" -eq 1 && "$_all_salvage" -eq 1 ]]; then
@@ -1598,7 +1627,7 @@ attempt_plan_only_lane() {
         # implement would REMOVE this gate on exactly the hosts it was written
         # for. A current binary can never reach this line with a skipped
         # fragment, so this only ever catches an old one.
-        if printf '%s' "$out" | grep -q 'does not parse and was SKIPPED'; then
+        if grep -q 'does not parse and was SKIPPED' <<<"$out"; then
             echo "plan-only lane: validation FAILED — tillandsias-plan check could not PARSE a pushed fragment and skipped it, and this binary predates --strict-fragments (full gate required):" >&2
             printf '%s' "$out" | grep 'does not parse and was SKIPPED' | head -6 | sed 's/^/  /' >&2
             return 1
@@ -2346,21 +2375,39 @@ fi
 # warning rendered as a pass, in the hook half of the guard whose whole subject
 # is a thing that cannot fail reading exactly like a thing that guards.
 # A verdict channel is only a channel if nothing else is mixed into it.
-if [[ -f scripts/check-added-test-is-referenced.sh ]]; then
-    _addedtest_err="$(mktemp)"
-    _addedtest_out="$(bash scripts/check-added-test-is-referenced.sh 2>"$_addedtest_err")"
-    _addedtest_rc=$?
-    _addedtest_detail="$(cat "$_addedtest_err" 2>/dev/null)"
-    rm -f "$_addedtest_err"
+# ORDER 2632-fmvu: the guard is Lua since its port, run by the plan binary
+# this host resolves. It uses only runner APIs v56.11.30.1 stable carries
+# (fs.read/list/exists, proc.run, env.get, log.raw, verdict.emit), so the
+# stable binary runs it unchanged — test-added-test-is-referenced.lua's ten
+# arms pass with TILLANDSIAS_ADDED_TEST_RUNNER pointed at it. A host with NO
+# binary that knows `script run` gets a could-not-run NOTE, never a green
+# check: the guard is advisory in its migration phase, so the note costs one
+# advisory, and it names itself instead of passing silently.
+if [[ -f scripts/lua/check-added-test-is-referenced.lua ]]; then
+    _addedtest_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _addedtest_plan=""
+    if [[ -n "$_addedtest_plan" ]] && grep -qx script <<<"$("$_addedtest_plan" capabilities 2>/dev/null)"; then
+        _addedtest_err="$(mktemp)"
+        _addedtest_out="$(TILLANDSIAS_REPO_ROOT="$REPO_ROOT" "$_addedtest_plan" script run scripts/lua/check-added-test-is-referenced.lua 2>"$_addedtest_err")"
+        _addedtest_rc=$?
+        _addedtest_detail="$(cat "$_addedtest_err" 2>/dev/null)"
+        rm -f "$_addedtest_err"
+    else
+        _addedtest_out="could-not-run:added-test-referenced:no-plan-binary-with-script-run"
+        _addedtest_rc=3
+        _addedtest_detail=""
+    fi
     case "$_addedtest_rc:$_addedtest_out" in
         0:ok:added-test-referenced:*)
             echo "${GRN}✓ ${_addedtest_out}${RST}" >&2
             ;;
-        0:warn:added-test-unreferenced:*)
+        0:advisory:added-test-unreferenced:*)
             echo "${YLW}⚠ this push adds a test nothing can fail because of (1325-ygq5)${RST}" >&2
             echo "${YLW}  ${_addedtest_out}${RST}" >&2
             printf '%s\n' "$_addedtest_detail" | head -8 | sed 's/^/  /' >&2
             echo "  Run it by hand and it will pass. That pass means nothing." >&2
+            ;;
+        3:could-not-run:*)
+            echo "${YLW}note: ${_addedtest_out} — added-test reference check not asked (rebuild: cargo build --release -p tillandsias-plan)${RST}" >&2
             ;;
         *)
             TILLANDSIAS_HOOK_DECIDER="added-test-is-referenced" \
@@ -2370,7 +2417,7 @@ if [[ -f scripts/check-added-test-is-referenced.sh ]]; then
             ;;
     esac
 else
-    echo "${YLW}note: scripts/check-added-test-is-referenced.sh absent — added-test reference check skipped${RST}" >&2
+    echo "${YLW}note: scripts/lua/check-added-test-is-referenced.lua absent — added-test reference check skipped${RST}" >&2
 fi
 
 # ORDER 1434-vm7g. Native clippy -D warnings on the Windows tray. It lives HERE

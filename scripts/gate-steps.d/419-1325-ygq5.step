@@ -69,4 +69,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-24 darwin ok:added-test-is-ref
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="openspec/litmus-bindings.yaml openspec/litmus-tests/** openspec/litmus-tests/unbound-grandfathered.txt scripts/check-added-test-is-referenced.sh scripts/check-litmus-pin-claims.sh scripts/gate-steps.d/** scripts/hooks/** scripts/local-ci.sh scripts/lua/test-added-test-is-referenced.lua scripts/test-reference-surfaces.manifest scripts/unreferenced-grandfathered.txt"
+STEP_READS="openspec/litmus-bindings.yaml openspec/litmus-tests/** openspec/litmus-tests/unbound-grandfathered.txt scripts/lua/check-added-test-is-referenced.lua scripts/check-litmus-pin-claims.sh scripts/gate-steps.d/** scripts/hooks/** scripts/local-ci.sh scripts/lua/test-added-test-is-referenced.lua scripts/test-reference-surfaces.manifest scripts/unreferenced-grandfathered.txt"

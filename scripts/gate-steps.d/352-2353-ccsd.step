@@ -10,5 +10,5 @@ STEP_DESC="Checking the credential cold-state probe never reads could-not-run as
 STEP_LUA="scripts/lua/test-credential-cold-state-probe.lua"
 STEP_ERROR="the credential cold-state probe reported an unaskable question as cold, lost its fallback-share check, or asked the Keychain for a password (2353-ccsd) — see the failed arm above"
 STEP_OK="Credential cold-state probe holds on Linux and darwin paths"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:credential-cold-state-probe:10 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:credential-cold-state-probe:10 arms at cdd4bf303"
 STEP_READS="scripts/lua/test-credential-cold-state-probe.lua scripts/lua/probe-credential-cold-state.lua crates/tillandsias-headless/src/vault_bootstrap.rs"

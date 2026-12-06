@@ -15,5 +15,5 @@ STEP_ERROR="excluding build output changed the referenced-spec set (734-sjb3) â€
 STEP_OK="Zero-trace scan scope pin passed"
 # msys too: yolanda 2026-11-22 (Git Bash, target/ not cleared, work/2185-inst @
 # fcc5fc2b0 + linux-next) rc=0 "precommit-zero-trace-scan-scope: 4 passed, 0 failed".
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:precommit-zero-trace-scan-scope:4 arms (work/2375-psb9 @ 0784e88b8)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:precommit-zero-trace-scan-scope:8 arms at cdd4bf303"
 STEP_READS="scripts/hooks/pre-commit-openspec.sh scripts/lua/test-precommit-zero-trace-scan-scope.lua"

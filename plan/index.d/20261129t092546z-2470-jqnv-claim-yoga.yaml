@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: carried-obligations-skips-a-candidate-blocked-by-an-open-row
+    field: status
+    value: in_progress
+    ts: "2026-11-29T09:25:46Z"
+    host: yoga
+events:
+  - packet_id: carried-obligations-skips-a-candidate-blocked-by-an-open-row
+    event: {type: claimed, ts: "2026-11-29T09:25:46Z", host: yoga, summary: "claimed by yoga (coordinator 2026-11-29: before 2468-h333). Work ref work/2470-jqnv."}

@@ -1,7 +1,7 @@
--- @trace spec:spec-traceability, spec:methodology-accountability, order:976-suab, order:2380-psba
+-- @trace spec:spec-traceability, spec:methodology-accountability, order:976-suab, order:2380-psba, order:2625-cec7
 -- @env PATH HOME
 --
--- test-requirement-ids.lua — the requirement-id stamper (scripts/stamp-requirement-ids.sh)
+-- test-requirement-ids.lua — the requirement-id stamper (scripts/lua/stamp-requirement-ids.lua, ported 2625-cec7)
 -- and validator (scripts/lua/check-requirement-ids.lua). Ported from test-requirement-ids.sh
 -- (2380-psba); the .sh's eight cases, one arm each.
 --
@@ -33,7 +33,7 @@ local caps = PLAN ~= "" and (T:run{ PLAN, "capabilities", cwd = ROOT, timeout_ms
 if not ("\n" .. caps .. "\n"):find("\nscript\n", 1, true) then
     T:skip("no-script-runner")
 end
-local STAMP = ROOT .. "/scripts/stamp-requirement-ids.sh"
+local STAMP = ROOT .. "/scripts/lua/stamp-requirement-ids.lua"
 local CHECK_LUA = ROOT .. "/scripts/lua/check-requirement-ids.lua"
 local W = T:scratch()
 local A, B, G = W.rel .. "/openspec/specs/alpha/spec.md", W.rel .. "/openspec/specs/beta/spec.md",
@@ -66,7 +66,7 @@ The system MUST do the second thing.
 end
 local ENV, UNSET = { TILLANDSIAS_SPEC_ROOT = W.abs }, { "TILLANDSIAS_*" }
 local function stamp()
-    local r = T:run{ SH, STAMP, cwd = ROOT, env = ENV, env_unset = UNSET, timeout_ms = 60000 }
+    local r = T:run{ PLAN, "script", "run", STAMP, cwd = ROOT, env = ENV, env_unset = UNSET, timeout_ms = 60000 }
     return (r.stdout or "") .. (r.stderr or "")
 end
 local function check()

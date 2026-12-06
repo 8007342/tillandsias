@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by memo (linux-immutable, Silverblue; Radeon 780M iGPU) on 2026-12-01, paired with doris-windows.
+packets:
+  - packet_id: gpu-rocm-tier-on-an-integrated-gpu-runs-inference-on-the-cpu-because-ollama-drops-the-igpu
+    order: 2510-i6mz
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [inference, gpu, vulkan, local-models]
+    estimated_hours: 2
+    owned_files:
+      - crates/tillandsias-headless/src/engine_slots.rs
+      - crates/tillandsias-headless/src/main.rs
+    related: [793-a8e7, 392, 2471-5awp, 2490-dalc]
+    title: |
+      On a bare-metal Linux iGPU host the gpu-rocm tier delivers /dev/dri, but ollama drops the integrated GPU and runs on the CPU
+    context: |
+      Measured on memo with v56.11.30.1 on 2026-12-01. tillandsias-inference was created with
+      `--device /dev/kfd --device /dev/dri`, TILLANDSIAS_INFERENCE_TIER=gpu-rocm, OLLAMA_VULKAN=1 and
+      OLLAMA_LLM_LIBRARY=vulkan. The image has the RADV ICD, and renderD128 is visible inside the container.
+      ollama found the GPU and then dropped it: "dropping integrated GPU; to enable, set OLLAMA_IGPU_ENABLE=1 ...
+      description="AMD Radeon 780M Graphics (RADV PHOENIX)"". It then logged `inference compute id=cpu`, total_vram=0 B.
+      pin_backend_environment (engine_slots.rs) sets OLLAMA_IGPU_ENABLE only for gpu-vulkan, the WSL2 opt-in
+      tier (793-a8e7), and test_backend_env_pinning pins gpu-rocm WITHOUT it.
+      scripts/dev-inference-ensure.sh:324 already sets it for gpu-rocm.
+      The forge's accel envelope reports accel_mem_model=unified for this GPU, which is the evidence the launcher needs.
+      (podman inspect's HostConfig.Devices is empty for a directory --device, so read CreateCommand, not Devices.)
+    verifiable_closure: |
+      The gpu-rocm launch on a host whose GPU memory model is unified passes OLLAMA_IGPU_ENABLE=1, and a
+      discrete-only gpu-rocm host does not. Pin both in a unit test on the launch args: the unified arm fails on
+      today's code. Live check on memo: the inference log shows `inference compute ... library=Vulkan type=iGPU`, not id=cpu.
+    unscoreable: "unpinnable-until-the-guard-exists: the future unit test test_gpu_rocm_unified_memory_enables_igpu in engine_slots.rs, written red first with the fix"
+    next_action: Thread the memory model (accel_probe memory_model_from_evidence) into pin_backend_environment for gpu-rocm, red test first.

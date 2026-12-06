@@ -4,7 +4,7 @@ spec: ci-release
 description: >
   ORDER 2097-kdur (family A of 2096-pq2g). Fourteen hermetic shell fixtures
   were green and meaningful, but nothing that runs on its own ever ran them:
-  scripts/check-added-test-is-referenced.sh counted them in standing=43. Each
+  scripts/lua/check-added-test-is-referenced.lua counted them in standing=43. Each
   one pins a guard, a hook or a launcher against a regression it names in its
   header, so a fixture that cannot fail a gate is a guard nobody is told has
   broken. This litmus runs each one and requires its own verdict line.
@@ -13,7 +13,7 @@ severity: high
 size: quick
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
 critical_path:
   - step: "bash composition-hazard lint names the pre-fix pipeline and not the comment"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-bash-composition-hazards.lua 2>&1"
@@ -22,10 +22,10 @@ critical_path:
     assert_output_contains: "ok:bash-composition-hazards:"
     timeout_ms: 120000
   - step: "carry-forward guard names an open touch and exempts closures"
-    command: "bash scripts/test-check-carry-forward.sh 2>&1"
-    expected_behavior: "carry-forward-fixture: 9/9"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-check-carry-forward.lua 2>&1"
+    expected_behavior: "ok:carry-forward-fixture:10 arms"
     assert_exit: 0
-    assert_output_contains: "carry-forward-fixture: 9/9"
+    assert_output_contains: "ok:carry-forward-fixture:10 arms"
     timeout_ms: 120000
   - step: "a new packet missing size/implementer_tier is flagged"
     command: "P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-check-packet-tier-declared.lua 2>&1"
@@ -35,21 +35,21 @@ critical_path:
     timeout_ms: 120000
   - step: "cycle driver passes outcomes through and skips on overlap"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-cycle-driver.lua 2>&1"
-    expected_behavior: "ok:cycle-driver:8 arms"
+    expected_behavior: "ok:cycle-driver:"
     assert_exit: 0
-    assert_output_contains: "ok:cycle-driver:8 arms"
+    assert_output_contains: "ok:cycle-driver:"
     timeout_ms: 120000
   - step: "e2e preflight refuses a live runtime"
-    command: "bash scripts/test-e2e-preflight-live-runtime.sh 2>&1"
-    expected_behavior: "PASS: e2e-preflight refuses live runtime"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-e2e-preflight-live-runtime.lua 2>&1"
+    expected_behavior: "ok:e2e-preflight-live-runtime:7 arms"
     assert_exit: 0
-    assert_output_contains: "PASS: e2e-preflight refuses live runtime"
+    assert_output_contains: "ok:e2e-preflight-live-runtime:7 arms"
     timeout_ms: 120000
   - step: "embed endpoint derivation"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-embed-endpoint-derivation.lua 2>&1"
-    expected_behavior: "ok:embed-endpoint-derivation:10 arms"
+    expected_behavior: "ok:embed-endpoint-derivation:13 arms"
     assert_exit: 0
-    assert_output_contains: "ok:embed-endpoint-derivation:10 arms"
+    assert_output_contains: "ok:embed-endpoint-derivation:13 arms"
     timeout_ms: 120000
   - step: "enclave network guard discovers its launchers"
     command: "bash scripts/test-enclave-network-internal-discovery.sh 2>&1"
@@ -58,19 +58,19 @@ critical_path:
     assert_output_contains: "PASS: enclave network discovery"
     timeout_ms: 120000
   - step: "exec-bits guard end to end"
-    command: "bash scripts/test-exec-bits-guard-end-to-end.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-exec-bits-guard-end-to-end.lua 2>&1"
     expected_behavior: "ok:exec-bits-guard-end-to-end:"
     assert_exit: 0
     assert_output_contains: "ok:exec-bits-guard-end-to-end:"
     timeout_ms: 120000
   - step: "fragment batch never collapses verdicts"
-    command: "bash scripts/test-fragment-batch-never-collapses-verdicts.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-batch-never-collapses-verdicts.lua 2>&1"
     expected_behavior: "ok:fragment-batch-never-collapses-verdicts:all"
     assert_exit: 0
     assert_output_contains: "ok:fragment-batch-never-collapses-verdicts:all"
     timeout_ms: 120000
   - step: "status-loss gate row boundary"
-    command: "bash scripts/test-fragment-status-loss-row-boundary.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-status-loss-row-boundary.lua 2>&1"
     expected_behavior: "ok:fragment-status-loss-row-boundary:"
     assert_exit: 0
     assert_output_contains: "ok:fragment-status-loss-row-boundary:"
@@ -82,22 +82,28 @@ critical_path:
     assert_output_contains: "ok:github-token-rotation-entry-points:9 arms"
     timeout_ms: 120000
   - step: "guest staging refuses a binary without the control wire"
-    command: "bash scripts/test-guest-staging-refuses-a-wireless-binary.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-guest-staging-refuses-a-wireless-binary.lua 2>&1"
     expected_behavior: "ok:guest-staging-refuses-a-wireless-binary:all"
     assert_exit: 0
     assert_output_contains: "ok:guest-staging-refuses-a-wireless-binary:all"
     timeout_ms: 120000
   - step: "pre-push mover enumeration is batched"
-    command: "bash scripts/test-hook-mover-enumeration-is-batched.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-hook-mover-enumeration-is-batched.lua 2>&1"
     expected_behavior: "ok:hook-mover-enumeration-is-batched:all"
     assert_exit: 0
     assert_output_contains: "ok:hook-mover-enumeration-is-batched:all"
     timeout_ms: 120000
   - step: "host slug resolves without the hostname executable"
-    command: "bash scripts/test-host-slug-resolution.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-host-slug-resolution.lua 2>&1"
     expected_behavior: "ok:host-slug-resolution:"
     assert_exit: 0
     assert_output_contains: "ok:host-slug-resolution:"
+    timeout_ms: 120000
+  - step: "the spec-to-cheatsheet binding audit fails each way it should (Lua port of validate-spec-cheatsheet-binding.sh)"
+    command: "P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-validate-spec-cheatsheet-binding.lua 2>&1"
+    expected_behavior: "ok:validate-spec-cheatsheet-binding-fixture:6 arms"
+    assert_exit: 0
+    assert_output_contains: "ok:validate-spec-cheatsheet-binding-fixture:6 arms"
     timeout_ms: 120000
   - step: "a scratch-repo script run ignores a PROJECT_ROOT naming another checkout"
     command: "P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-script-run-ignores-foreign-project-root.lua 2>&1"

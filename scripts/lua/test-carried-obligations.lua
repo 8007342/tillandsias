@@ -27,6 +27,12 @@
 --   9 TAKEN      an open origin/work/* ref that deletes the smallest item makes
 --                the guard skip it (`taken-by:work/<ref>` on stderr) and offer
 --                another; two hosts ported the same offered item on 2026-10-10.
+--   9b BLOCKED   (2470-jqnv) scripts/portability/shell-to-lua-blocked.txt names an
+--                item and the order of the row that blocks its port. OPEN row: the
+--                item is skipped (`blocked-by:<order>:<status>`) and another is
+--                offered. CLOSED (implemented): offered again, `blocked-closed:`.
+--                UNKNOWN order: nothing is hidden, `blocked-unknown:`. CONTROL: an
+--                open row with no list line blocks nothing.
 --  10 WRAPPER    a tiny exec shim is never offered as small: onto a population
 --                script it is no item of its own; onto any other script it is
 --                sized as the callee and named `wrapper-of:<callee>`.
@@ -241,6 +247,51 @@ check("TAKEN: the item another open work ref deletes is skipped with taken-by on
         and not e:find("    scripts/check-y.sh (", 1, true),
     "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 G({ "update-ref", "-d", "refs/remotes/origin/work/9999-take" })
+
+-- 9b. BLOCKED (2470-jqnv): an item an OPEN plan row blocks is skipped, and is
+-- offered again once the row closes. The scratch repo carries a one-row plan the
+-- plan binary answers `status` from, and the list names check-y.sh (the smallest,
+-- which order 1000 is offered when nothing skips it).
+local function judge_plan()
+    local e = { TILLANDSIAS_REPO_ROOT = R, TILLANDSIAS_CARRIED_BASE = "base" }
+    e.TILLANDSIAS_PLAN_BIN = PLAN
+    local r = run({ PLAN, "script", "run", GUARD }, { cwd = R, env = e })
+    return (r.status == "exited" and r.code or -1), (r.stdout or ""), (r.stderr or "")
+end
+local function blocked_change(ref, status, list, order)
+    change(ref)
+    fs.mkdir(REL .. "/plan")
+    write("plan/index.yaml", "packets:\n  - packet_id: the-blocking-row\n    order: \"9001-aaaa\"\n    status: " .. status .. "\n    title: \"blocks check-y's port\"\n")
+    if list then write("scripts/portability/shell-to-lua-blocked.txt", "# blocked items\nscripts/check-y.sh " .. (order or "9001-aaaa") .. "\n") end
+    write("scripts/check-x.sh", n_lines("x", 10) .. "echo b\n")
+    G({ "add", "-A" }); G({ "commit", "-qm", "edit while check-y is blocked (" .. status .. ")" })
+end
+blocked_change("work/1000-blk0", "ready", true)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED OPEN: an item an open row blocks is skipped with blocked-by:<order>:<status>, and another is offered",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("blocked-by:9001-aaaa:ready scripts/check-y.sh", 1, true) ~= nil
+        and not e:find("    scripts/check-y.sh (", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk1", "implemented", true)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED CLOSED: once the row is implemented the item is offered again, and the closed block is named",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("blocked-closed:9001-aaaa scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk2", "ready", true, "9002-zzzz")
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED UNKNOWN: a listed order the plan cannot answer hides nothing: the item is offered and blocked-unknown is named",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("blocked-unknown:9002-zzzz scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+blocked_change("work/1000-blk3", "ready", false)
+rc, o, e = judge_plan()
+offered = o:match("due:(%S+)")
+check("BLOCKED CONTROL: an open row with NO list line blocks nothing: the smallest item is offered first",
+    rc == 0 and offered == "scripts/check-y.sh" and not e:find("  blocked-by:9001", 1, true) and not e:find("  blocked-unknown:", 1, true) and not e:find("  blocked-closed:", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 
 -- 10. WRAPPER: a tiny exec shim is never offered as small. Onto a POPULATION
 -- script (check-big.sh) it is not an item of its own (counted with its callee,

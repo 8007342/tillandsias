@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05: one .sh-to-Lua migration per pass (coordinator lane).
+packets:
+  - packet_id: test-release-asset-integrity-moves-onto-the-lua-fixture-kit
+    order: 2601-a9wr
+    status: ready
+    kind: chore
+    priority: p2
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [lua, shell-to-lua, fixture-hygiene, release]
+    title: "Port scripts/test-release-asset-integrity.sh to scripts/lua/test-release-asset-integrity.lua and repoint litmus:release-artifact-integrity"
+    context: |
+      Fixture for scripts/check-release-asset-integrity.sh (orders 756-rfdr, 1407-6jr8, 1425-8wir):
+      14 arms over hermetic release trees. Arms cover: the bare-installer defect; signed-and-manifested;
+      transitive coverage (the negative control); manifest-of-signed; unsigned manifest; new asset caught;
+      truncated bytes with the re-stage (not signing) remedy; stubbed cosign rejection and the named skip;
+      cosign's own reason carried (and not misreported as changed bytes); the v2 retry reason.
+      Callers: litmus-release-artifact-integrity (pins ok:release-asset-integrity-fixture:14), and
+      litmus-macos-portability-residuals, which lists the .sh among files scanned for a bare
+      sha256sum (the port computes digests with hash.sha256, so the entry is removed).
+      Not ported on any origin/work/* ref (checked 2026-12-05); not yoga's (2590-2600).
+    exit_criteria:
+      - "scripts/lua/test-release-asset-integrity.lua prints ok:release-asset-integrity-fixture:14 on trunk and goes red with the checker's transitive-coverage rule or byte check broken."
+      - "Both litmus files are updated; the .sh and its floor entries are deleted."
+    verifiable_closure: "scripts/run-litmus-test.sh <spec> --test litmus:release-artifact-integrity"
+    notes: |
+      size: M
+      implementer_tier: sonnet
+    events:
+      - type: filed
+        ts: "2026-12-05T16:46:36Z"
+        host: lenovinha
+        summary: "filed by lenovinha for the hourly sh-to-Lua pass"

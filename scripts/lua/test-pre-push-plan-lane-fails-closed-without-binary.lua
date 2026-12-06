@@ -63,6 +63,12 @@ end
 if fs.exists("scripts/lua/check-fragment-status-loss.lua") then
     T:must{ "cp", ROOT .. "/scripts/lua/check-fragment-status-loss.lua", WC .. "/scripts/lua/" }
 end
+-- 2417-jzhh: a checkout carries the library its checkers require; this copy of the checker
+-- resolves common.listed_read from this scratch, not from ROOT.
+if fs.exists("lib/lua/common/listed_read.lua") then
+    fs.mkdir(WCR .. "/lib/lua/common")
+    T:must{ "cp", ROOT .. "/lib/lua/common/listed_read.lua", WC .. "/lib/lua/common/" }
+end
 T:must{ "chmod", "+x", WC .. "/" .. GUARD_REL }
 fs.write(WCR .. "/plan/index.yaml", "packets: []\n")
 -- The Lua status-loss guard's command-policy audit lands in .cache/ (gitignored for real).

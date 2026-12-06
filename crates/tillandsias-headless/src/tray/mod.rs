@@ -331,6 +331,8 @@ enum LaunchKind {
     Antigravity,
     /// GitHub Copilot CLI lane (2063-nfag).
     Copilot,
+    /// OpenCode on local Lemonade models, router default (@trace order:2573-lmlb).
+    LocalModels,
     Maintenance,
 }
 
@@ -2251,6 +2253,7 @@ fn handle_launch_cloud_project(service: Arc<TrayService>, cloud: ProjectEntry, k
                 LaunchKind::OpenCode => "--opencode",
                 LaunchKind::Antigravity => "--antigravity",
                 LaunchKind::Copilot => "--copilot",
+                LaunchKind::LocalModels => "--local-models",
                 LaunchKind::Maintenance => "--bash",
                 LaunchKind::OpenCodeWeb => "--opencode-web",
                 LaunchKind::Observatorium => "--observatorium",
@@ -2452,6 +2455,7 @@ fn build_separator_item(id: i32) -> MenuNode {
 // | +6     | Maintenance     | 🔧      |
 // | +7     | Copilot         | 🛩️      |
 // | +8     | (submenu node)  | —       |
+// | +9     | Local Models    | —       |
 //
 // Display order is `LeafAction::ALL` (Copilot after Antigravity); offsets
 // are ids only, so adding Copilot at +7 left every older id unchanged.
@@ -2465,18 +2469,20 @@ enum LeafAction {
     OpenCode,
     Antigravity,
     Copilot,
+    LocalModels,
     OpenCodeWeb,
     Observatorium,
     Maintenance,
 }
 
 impl LeafAction {
-    const ALL: [LeafAction; 8] = [
+    const ALL: [LeafAction; 9] = [
         LeafAction::Claude,
         LeafAction::Codex,
         LeafAction::OpenCode,
         LeafAction::Antigravity,
         LeafAction::Copilot,
+        LeafAction::LocalModels,
         LeafAction::OpenCodeWeb,
         LeafAction::Observatorium,
         LeafAction::Maintenance,
@@ -2492,6 +2498,9 @@ impl LeafAction {
             LeafAction::Observatorium => 5,
             LeafAction::Maintenance => 6,
             LeafAction::Copilot => 7,
+            // 2573-lmlb: 8 is the submenu node, so Local Models takes 9 and no
+            // older id moves.
+            LeafAction::LocalModels => 9,
         }
     }
 
@@ -2502,6 +2511,7 @@ impl LeafAction {
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
             LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
+            LeafAction::LocalModels => "Local Models",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -2510,6 +2520,22 @@ impl LeafAction {
 
     fn from_offset(offset: i32) -> Option<LeafAction> {
         Self::ALL.iter().copied().find(|a| a.offset() == offset)
+    }
+}
+
+impl From<LeafAction> for LaunchKind {
+    fn from(action: LeafAction) -> Self {
+        match action {
+            LeafAction::Claude => LaunchKind::Claude,
+            LeafAction::OpenCode => LaunchKind::OpenCode,
+            LeafAction::Antigravity => LaunchKind::Antigravity,
+            LeafAction::Copilot => LaunchKind::Copilot,
+            LeafAction::LocalModels => LaunchKind::LocalModels,
+            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
+            LeafAction::Observatorium => LaunchKind::Observatorium,
+            LeafAction::Maintenance => LaunchKind::Maintenance,
+            LeafAction::Codex => LaunchKind::Codex,
+        }
     }
 }
 
@@ -2528,7 +2554,10 @@ const LOADING_CLOUD_ID: i32 = 0x7FFF_FFFE;
 /// `handle_cloud_overflow_click`); a future GtkWindow picker would replace
 /// that fallback in place. @trace spec:tray-ux
 const CLOUD_OVERFLOW_ID: i32 = 0x7FFF_FFFC;
-const PROJECT_LEAF_COUNT: i32 = 8;
+/// One past the highest leaf offset. The submenu node (offset 8) sits inside
+/// this range since 2573-lmlb added Local Models at offset 9, so
+/// `project_action_from_id` tests for the submenu id first.
+const PROJECT_LEAF_COUNT: i32 = 10;
 const PROJECT_SUBMENU_OFFSET: i32 = 8;
 
 /// Maximum number of cloud projects rendered as top-level entries inside the
@@ -2609,15 +2638,15 @@ fn project_action_from_id(
 ) -> Option<(String, ProjectScope, Option<LeafAction>)> {
     for project in &state.cloud_projects {
         let base = cloud_project_base(&project.name);
+        if id == base + PROJECT_SUBMENU_OFFSET {
+            return Some((project.name.clone(), ProjectScope::Cloud, None));
+        }
         if id >= base && id < base + PROJECT_LEAF_COUNT {
             return Some((
                 project.name.clone(),
                 ProjectScope::Cloud,
                 LeafAction::from_offset(id - base),
             ));
-        }
-        if id == base + PROJECT_SUBMENU_OFFSET {
-            return Some((project.name.clone(), ProjectScope::Cloud, None));
         }
     }
     None
@@ -3049,6 +3078,7 @@ fn shared_id_to_int(id: &str) -> i32 {
                     "observatorium" => 5,
                     "maintenance" => 6,
                     "copilot" => 7,
+                    "local-models" => 9,
                     "" => PROJECT_SUBMENU_OFFSET,
                     _ => return fallback_menu_id(other),
                 };
@@ -3793,16 +3823,7 @@ impl DbusMenuIface {
                     // the existing launch helpers, and cloud-project actions
                     // through an idempotent clone-then-launch path.
                     {
-                        let kind = match action {
-                            LeafAction::Claude => LaunchKind::Claude,
-                            LeafAction::OpenCode => LaunchKind::OpenCode,
-                            LeafAction::Antigravity => LaunchKind::Antigravity,
-                            LeafAction::Copilot => LaunchKind::Copilot,
-                            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
-                            LeafAction::Observatorium => LaunchKind::Observatorium,
-                            LeafAction::Maintenance => LaunchKind::Maintenance,
-                            LeafAction::Codex => LaunchKind::Codex,
-                        };
+                        let kind = LaunchKind::from(action);
                         match scope {
                             ProjectScope::Cloud => {
                                 if let Some(cloud_entry) =
@@ -5067,7 +5088,12 @@ mod tests {
             assert!(tools.contains(&studio), "{studio} (1860-auhm): {tools:?}");
         }
         // 1957-emar: the GPU arbiter's two tools.
-        for gpu in ["gpu.status", "gpu.unload_model"] {
+        for gpu in [
+            "gpu.status",
+            "gpu.unload_model",
+            "gpu.load_advice",
+            "gpu.forecast",
+        ] {
             assert!(tools.contains(&gpu), "{gpu} (1957-emar): {tools:?}");
         }
         // 2055-grzz: the audio studio appliance's two tools.
@@ -5080,8 +5106,8 @@ mod tests {
             // 2003-stbf: + tillandsias.lane_version; 2002-stjb: + queue_workflow, job_status;
             // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
             // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-            if cfg!(feature = "vault") { 57 } else { 56 },
-            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt), nothing else"
+            if cfg!(feature = "vault") { 59 } else { 58 },
+            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + gpu.load_advice (2568-ghcn) + gpu.forecast (2568-tyqn) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt), nothing else"
         );
 
         let note = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
@@ -5156,7 +5182,7 @@ mod tests {
                 // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-                if cfg!(feature = "vault") { 57 } else { 56 },
+                if cfg!(feature = "vault") { 59 } else { 58 },
                 "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), the 10 deprecated flat aliases (1969-7qm7), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), got {tools:?}"
             );
             assert!(tools.contains(&"browser.open") && tools.contains(&"publish_local"));
@@ -5492,7 +5518,7 @@ mod tests {
     /// whether the host's real ~/src happens to be empty.
     fn with_known_demo_project<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-known-demo-project-{}",
             std::process::id()
         ));
@@ -5521,7 +5547,7 @@ mod tests {
     /// The same fixture with NOTHING known, for the arm that must be denied.
     fn with_no_known_projects<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-no-known-projects-{}",
             std::process::id()
         ));
@@ -5751,7 +5777,7 @@ mod tests {
                 // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-                if cfg!(feature = "vault") { 57 } else { 56 },
+                if cfg!(feature = "vault") { 59 } else { 58 },
                 "1969-7qm7: + webstudio.* canonical names, tillandsias.index, 10 deprecated aliases; 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
             );
 
@@ -7449,9 +7475,9 @@ mod tests {
     }
 
     #[test]
-    fn project_submenu_has_eight_leaves_in_order() {
-        // Per-project submenus are 8-leaf flat menus: Claude, Codex,
-        // OpenCode, Antigravity, Copilot (2063-nfag), OpenCode Web,
+    fn project_submenu_has_nine_leaves_in_order() {
+        // Per-project submenus are 9-leaf flat menus: Claude, Codex,
+        // OpenCode, Antigravity, Copilot (2063-nfag), Local Models (2573-lmlb), OpenCode Web,
         // Observatorium, Maintenance. Order is locked by `LeafAction::ALL`.
         let project = ProjectEntry {
             name: "alpha".to_string(),
@@ -7465,7 +7491,7 @@ mod tests {
             .build();
         let submenu = build_project_submenu(&state, &project, ProjectScope::Cloud);
 
-        assert_eq!(submenu.2.len(), 8);
+        assert_eq!(submenu.2.len(), 9);
         let leaf_labels = labels(&submenu);
         assert_eq!(leaf_labels[0], "alpha");
         assert!(leaf_labels[1].contains("Claude"));
@@ -7473,9 +7499,27 @@ mod tests {
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
         assert!(leaf_labels[5].contains("Copilot"));
-        assert!(leaf_labels[6].contains("OpenCode Web"));
-        assert!(leaf_labels[7].contains("Observatorium"));
-        assert!(leaf_labels[8].contains("Maintenance"));
+        // 2573-lmlb: labelled exactly "Local Models".
+        assert_eq!(leaf_labels[6], "Local Models");
+        assert!(leaf_labels[7].contains("OpenCode Web"));
+        assert!(leaf_labels[8].contains("Observatorium"));
+        assert!(leaf_labels[9].contains("Maintenance"));
+    }
+
+    /// @trace order:2573-lmlb. Local Models takes offset 9 (8 stays the submenu
+    /// node), so every older id is unchanged and it stays inside the stride.
+    #[test]
+    fn local_models_leaf_id_round_trips_and_stays_inside_its_project() {
+        let a = LeafAction::LocalModels;
+        assert_eq!(LeafAction::from_offset(a.offset()), Some(a));
+        assert_ne!(a.offset(), PROJECT_SUBMENU_OFFSET);
+        assert!(a.offset() < PROJECT_LEAF_COUNT);
+        assert_eq!(
+            shared_id_to_int("project.cloud.alpha.local-models"),
+            cloud_project_base("alpha") + a.offset()
+        );
+        assert_eq!(LaunchKind::from(a), LaunchKind::LocalModels);
+        assert_eq!(LeafAction::Copilot.offset(), 7);
     }
 
     #[test]
@@ -7488,13 +7532,17 @@ mod tests {
         );
         let max = LeafAction::ALL.iter().map(|a| a.offset()).max().unwrap();
         assert!(max < PROJECT_LEAF_COUNT);
-        const { assert!(PROJECT_SUBMENU_OFFSET >= PROJECT_LEAF_COUNT && PROJECT_SUBMENU_OFFSET < 16) };
+        const { assert!(PROJECT_SUBMENU_OFFSET < PROJECT_LEAF_COUNT && PROJECT_LEAF_COUNT <= 16) };
+        assert!(
+            LeafAction::ALL
+                .iter()
+                .all(|a| a.offset() != PROJECT_SUBMENU_OFFSET)
+        );
         assert_eq!(
             shared_id_to_int("project.cloud.alpha.copilot"),
             cloud_project_base("alpha") + LeafAction::Copilot.offset()
         );
     }
-
     #[test]
     fn project_leaves_disabled_when_podman_missing() {
         let project = ProjectEntry {

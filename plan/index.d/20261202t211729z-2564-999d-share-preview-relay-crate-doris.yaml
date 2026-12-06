@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: follow-up from 2515-wprv (#1838).
+packets:
+  - packet_id: share-preview-relay-between-macos-and-windows-trays
+    order: 2564-999d
+    status: ready
+    kind: refactor
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [preview, tray, refactor]
+    size: S
+    estimated_hours: 2
+    related: [2515-wprv, 1794-rf3a]
+    title: |
+      The macOS and Windows trays share one preview_relay core (listen_addr, serve) from a common crate instead of two copies
+    context: |
+      2515-wprv ported crates/tillandsias-macos-tray/src/preview_relay.rs into
+      crates/tillandsias-windows-tray/src/preview_relay.rs rather than moving it, to keep macOS untouched.
+      The loopback bind and copy_bidirectional serve loop are the same in both.
+    exit_criteria:
+      - 'One shared module holds listen_addr and serve; both trays call it, and the Windows host-only flag stays in the Windows tray.'
+      - 'Both trays'' preview_relay tests pass unchanged, including the loopback-only and flag-off pins.'
+    verifiable_closure: 'cargo test for both tray crates green, and only one definition of the serve loop remains in the workspace.'
+    next_action: Pick the common crate (tillandsias-control-wire or tillandsias-host-shell) and move the core.

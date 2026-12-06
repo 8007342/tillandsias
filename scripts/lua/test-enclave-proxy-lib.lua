@@ -60,7 +60,7 @@ T:arm("git-service is absent, as in the Rust list", not text.contains(list, ",gi
 local g = T:run{ "grep", "-rlF", "no_proxy=localhost", ROOT .. "/scripts", "--include=*.sh" }
 local copies = {}
 for f in (g.stdout or ""):gmatch("[^\n]+") do
-    if not f:find("scripts/lib/enclave-proxy.sh", 1, true) and not f:find("scripts/check-containers-conf-proxy-env.sh", 1, true) then
+    if not f:find("scripts/lib/enclave-proxy.sh", 1, true) then
         copies[#copies + 1] = f
     end
 end

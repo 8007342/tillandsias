@@ -49,7 +49,7 @@ case "$_pb" in ./*) _pb="$ROOT/${_pb#./}" ;; esac
 # The deciders relay-preflight.sh shells out to, by their OWN relative
 # location — copied into every scratch repo's scripts/ dir so they judge the
 # SCRATCH tree, never this checkout's.
-DECIDER_FILES="timing-log.sh plan-binary-probe.sh check-sigpipe-verdict-pipelines-added.sh check-plan-binary-probe-usage.sh check-litmus-pin-claims.sh check-script-exec-bits.sh check-scorable-obligation-added.sh check-added-test-is-referenced.sh check-refusal-affordance-added.sh check-jq-callsite-ratchet.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh trace-coverage.sh litmus-covering-specs.sh"
+DECIDER_FILES="timing-log.sh plan-binary-probe.sh check-sigpipe-verdict-pipelines-added.sh check-plan-binary-probe-usage.sh check-litmus-pin-claims.sh check-script-exec-bits.sh check-scorable-obligation-added.sh check-refusal-affordance-added.sh check-jq-callsite-ratchet.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh litmus-covering-specs.sh"
 
 # _seed <dir>: a fresh repo at <dir> with relay-preflight.sh and every decider
 # it calls, one base commit, branch "linux-next".
@@ -70,7 +70,7 @@ _seed() {
         [ -f "$ROOT/scripts/$f" ] && cp "$ROOT/scripts/$f" "$d/scripts/$f"
     done
     # check-script-exec-bits.sh's own filtering lives in a sibling awk file;
-    # check-added-test-is-referenced.sh declares its reference surfaces in a
+    # check-added-test-is-referenced.lua declares its reference surfaces in a
     # sibling manifest. Both are data these deciders read, not code this
     # script calls, so DECIDER_FILES (a list of .sh basenames) never covers
     # them.
@@ -86,6 +86,13 @@ _seed() {
     cp "$ROOT/scripts/lua/check-added-fragments-parse.lua" "$d/scripts/lua/"
     # 2242-rspn: check-rust-source-pin-added is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-rust-source-pin-added.lua" "$d/scripts/lua/"
+    # 2632-fmvu: check-added-test-is-referenced is a Lua decider since its port.
+    cp "$ROOT/scripts/lua/check-added-test-is-referenced.lua" "$d/scripts/lua/"
+    # 2624-tclu: the ghost-trace ratchet is Lua since trace-coverage.sh's port,
+    # and its scan is a module the runner loads from the tree's lib/lua/.
+    cp "$ROOT/scripts/lua/trace-coverage.lua" "$d/scripts/lua/"
+    mkdir -p "$d/lib/lua/common"
+    cp "$ROOT/lib/lua/common/trace_coverage.lua" "$d/lib/lua/common/"
     mkdir -p "$d/methodology"
     cp "$ROOT/methodology/convergence.yaml" "$d/methodology/"
     # The runner's command-policy audit writes .cache/metrics/ under the repo
@@ -95,7 +102,7 @@ _seed() {
     [ -f "$ROOT/scripts/lib/exec-bits-filter.awk" ] && cp "$ROOT/scripts/lib/exec-bits-filter.awk" "$d/scripts/lib/"
     [ -f "$ROOT/scripts/test-reference-surfaces.manifest" ] && cp "$ROOT/scripts/test-reference-surfaces.manifest" "$d/scripts/"
     chmod +x "$d"/scripts/*.sh
-    # trace-coverage.sh --gate (whole-tree: every @trace spec: token in the
+    # trace-coverage.lua --gate (whole-tree: every @trace spec: token in the
     # copied deciders' own headers) needs openspec/specs/<name>/spec.md to
     # exist or it reads every one of those tokens as a brand-new ghost trace
     # against an empty baseline. The copied deciders carry exactly these

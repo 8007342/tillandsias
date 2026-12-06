@@ -188,8 +188,13 @@ if want sweep; then
         TILLANDSIAS_CYCLE_STATE_DIR="$D/state" \
             bash "$SWEEP" "$@"
     }
+    # The checker is Lua now (shell-to-lua debt); it runs on the plan binary's
+    # script runner, resolved the sanctioned way.
+    PLAN_BIN="$(cd "$REAL_ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary)" || PLAN_BIN=""
+    case "$PLAN_BIN" in ./*) PLAN_BIN="$REAL_ROOT/${PLAN_BIN#./}" ;; esac
     env_checker() {
-        TILLANDSIAS_SALVAGE_ROOT="$D/root" bash "$REAL_ROOT/scripts/check-salvage-refs-ledger.sh"
+        [ -n "$PLAN_BIN" ] || { echo "could-not-run:no-plan-binary"; return 3; }
+        TILLANDSIAS_SALVAGE_ROOT="$D/root" "$PLAN_BIN" script run "$REAL_ROOT/scripts/lua/check-salvage-refs-ledger.lua"
     }
 
     out="$(env_sweep | tail -1)"
@@ -242,7 +247,7 @@ if want sweep; then
     good_out="$(env_checker)"; good_rc=$?
     case "$good_out" in
         ok:salvage-refs-ledger:*)
-            [ "$good_rc" -eq 0 ] && ok "check-salvage-refs-ledger.sh passes on the produced file" \
+            [ "$good_rc" -eq 0 ] && ok "check-salvage-refs-ledger.lua passes on the produced file" \
                                   || bad "checker exited $good_rc on a good file: $good_out" ;;
         *) bad "checker verdict on a good file: $good_out" ;;
     esac
@@ -253,7 +258,7 @@ if want sweep; then
     bad_out="$(env_checker)"; bad_rc=$?
     case "$bad_out" in
         violation:salvage-refs-ledger:*)
-            [ "$bad_rc" -ne 0 ] && ok "check-salvage-refs-ledger.sh refuses a four-field line" \
+            [ "$bad_rc" -ne 0 ] && ok "check-salvage-refs-ledger.lua refuses a four-field line" \
                                  || bad "checker did not exit non-zero on a four-field line" ;;
         *) bad "checker did not name a violation on a four-field line: $bad_out" ;;
     esac
@@ -303,7 +308,8 @@ if want unreachable-origin; then
     # THE CONTENT IS THE POINT, not the ref. Without this the arm passes on a
     # ref pointing at an empty tree.
     ref6="${out6#ok:salvaged-local:}"; ref6="${ref6%:*}"
-    if git -C "$D/work" ls-tree -r --name-only "$ref6" 2>/dev/null | grep -qx untracked.txt; then
+    tree6="$(git -C "$D/work" ls-tree -r --name-only "$ref6" 2>/dev/null)"
+    if grep -qx untracked.txt <<<"$tree6"; then
         ok "the untracked file is inside the local salvage commit"
     else
         bad "the local salvage ref does not contain the untracked file"
@@ -492,7 +498,7 @@ if want symlink && [ -n "${D:-}" ]; then
         ok:salvaged:refs/heads/salvage/*/*-symlink-slug:*) ok "salvage still lands with one path skipped" ;;
         *) bad "symlink verdict: $verdict" ;;
     esac
-    printf '%s\n' "$out" | grep -qx "skip:salvage:unstageable:dangling" \
+    grep -qx "skip:salvage:unstageable:dangling" <<<"$out" \
         && ok "the unstageable path is named on stdout" \
         || bad "no skip:salvage:unstageable:dangling line in: $out"
     sha="${verdict##*:}"
@@ -500,7 +506,8 @@ if want symlink && [ -n "${D:-}" ]; then
     [ "$got_tracked" = edited ] \
         && ok "the ordinary modified file IS on the salvage ref despite the skip" \
         || bad "modified file missing from salvage commit: got=$got_tracked"
-    if git -C "$D/work" ls-tree -r --name-only "$sha" 2>/dev/null | grep -qx dangling; then
+    tree_names="$(git -C "$D/work" ls-tree -r --name-only "$sha" 2>/dev/null)"
+    if grep -qx dangling <<<"$tree_names"; then
         bad "the skipped path was staged into the salvage tree anyway"
     else
         ok "the skipped path is absent from the salvage tree"
@@ -515,8 +522,8 @@ if want symlink && [ -n "${D:-}" ]; then
     dirt="$(git -C "$D/work" status --porcelain=v1 --untracked-files=all)"
     n_dirt="$(printf '%s\n' "$dirt" | grep -c .)"
     if [ "$n_dirt" = 2 ] \
-        && printf '%s\n' "$dirt" | grep -qx ' M tracked.txt' \
-        && printf '%s\n' "$dirt" | grep -qx '?? dangling'; then
+        && grep -qx ' M tracked.txt' <<<"$dirt" \
+        && grep -qx '?? dangling' <<<"$dirt"; then
         ok "the skip path left the worktree and real index untouched"
     else
         bad "worktree state changed under a skip: $dirt"

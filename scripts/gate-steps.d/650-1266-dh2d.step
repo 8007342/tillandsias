@@ -16,7 +16,7 @@ STEP_DESC="Checking the plan-only lane never drops a claim's status fragment (12
 STEP_LUA="scripts/lua/test-plan-fragments-lane-carries-status.lua"
 STEP_ERROR="the plan-only lane can again push a claim's events without its status fragment, so trunk keeps offering a claimed row (1266-dh2d); see which arm failed above"
 STEP_OK="the plan-only lane carries or refuses a claim's status fragment, never drops it"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:plan-fragments-lane-carries-status:4 arms (work/2375-psb9 @ 0784e88b8)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:plan-fragments-lane-carries-status:4 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"

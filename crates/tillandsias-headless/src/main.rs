@@ -69,14 +69,14 @@ use tracing::{debug, error, info, warn};
 
 use serde::{Deserialize, Serialize};
 
+mod bringup_progress;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
-mod bringup_progress;
-mod egress;
-mod fs_stall;
 // 1991-dovl: dev-build overlay over the compiled-in studio tables.
 mod dev_overlay;
+mod egress;
+mod fs_stall;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -103,6 +103,12 @@ mod imagegen_warm;
 // 1956-x7xp: the shared GPU queue, provenance v1 and studio.run_workflow.
 #[cfg(feature = "host-services")]
 mod gpu_queue;
+// 2568-ghcn: model-load admission (floor, churn breaker, per-lane back-off).
+#[cfg(feature = "host-services")]
+mod load_admission;
+// 2568-tyqn: the measured forecast behind gpu.forecast.
+#[cfg(feature = "host-services")]
+mod forecast;
 #[cfg(feature = "host-services")]
 mod provenance;
 #[cfg(feature = "host-services")]
@@ -222,6 +228,7 @@ mod catalog;
 mod runtime_phase;
 // @trace spec:accel-capability-probe: Structured hardware capability probe (CPU/GPU/NPU/bandwidth).
 pub mod accel_probe;
+pub mod host_devices;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
 // @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
@@ -758,6 +765,23 @@ fn main() {
         },
         None => None,
     };
+    if let Some((key, value)) = vm_guest_inference_env(listen_vsock_port.is_some()) {
+        // SAFETY: single-threaded argument parsing, before any subsystem runs.
+        // Exported (not a static) so every lane this guest spawns inherits it.
+        unsafe {
+            std::env::set_var(key, value);
+        }
+    }
+    if listen_vsock_port.is_some() {
+        // ORDER 2628-pkhz: lane launches are separate processes that do not
+        // inherit this env; leave the facts on the guest tmpfs. A fresh
+        // service has not been dialed yet, so a stale armed marker goes.
+        let dir = Path::new(lemonade_lane::STATE_DIR);
+        lemonade_lane::clear_marker(dir, lemonade_lane::ARMED_MARKER);
+        if vm_guest_skips_local_inference(true) {
+            lemonade_lane::write_marker(dir, lemonade_lane::VM_GUEST_MARKER);
+        }
+    }
     let debug = user_args.iter().any(|a| a == "--debug");
     let diagnostics = user_args.iter().any(|a| a == "--diagnostics");
     let init = user_args.iter().any(|a| a == "--init");
@@ -872,6 +896,8 @@ fn main() {
     let bash = user_args.iter().any(|a| a == "--bash");
     let antigravity = user_args.iter().any(|a| a == "--antigravity");
     let copilot = user_args.iter().any(|a| a == "--copilot");
+    // @trace order:2573-lmlb: OpenCode on local Lemonade models, router default.
+    let local_models = user_args.iter().any(|a| a == "--local-models");
     let opencode_web = user_args.iter().any(|a| a == "--opencode-web");
     // 1860-auhm: `--studio <id>` opens the project in a registered web studio.
     let studio_id: Option<String> = match user_args.iter().position(|a| a == "--studio") {
@@ -1108,7 +1134,7 @@ fn main() {
         // help line and THIS ENTRY are five sites, and the first four all
         // produce a binary that mentions the flag everywhere a reader or a
         // source scan would look while refusing it at runtime.
-        // scripts/test-reset-flags-are-accepted.sh runs the binary rather than
+        // scripts/lua/test-reset-flags-are-accepted.lua runs the binary rather than
         // reading it, which is the only check that could have caught this.
         "--reset-guest",
         "--reset-state",
@@ -1179,6 +1205,7 @@ fn main() {
         "--bash",
         "--antigravity",
         "--copilot",
+        "--local-models",
         "--opencode-web",
         "--studio",
         "--observatorium",
@@ -1237,6 +1264,7 @@ fn main() {
         || bash
         || antigravity
         || copilot
+        || local_models
         || opencode_web
         // 1953-stsk: --studio was missing, so a studio launch SIGTERMed the
         // running tray (lenovinha 2026-11-01).
@@ -1695,6 +1723,7 @@ fn main() {
             (claude, "--claude"),
             (antigravity, "--antigravity"),
             (copilot, "--copilot"),
+            (local_models, "--local-models"),
             (bash, "--bash"),
         ]
         .into_iter()
@@ -2167,6 +2196,7 @@ fn print_usage(version: &str) {
     println!("       tillandsias --claude <project> [--no-remote-control] [--debug|--diagnostics]");
     println!("       tillandsias --bash <project> [--debug|--diagnostics]");
     println!("       tillandsias --copilot <project> [--debug|--diagnostics]");
+    println!("       tillandsias --local-models <project> [--debug|--diagnostics]");
     println!(
         "       tillandsias --opencode-web <project> [--prompt <text>] [--debug|--diagnostics]"
     );
@@ -2181,6 +2211,9 @@ fn print_usage(version: &str) {
     println!("  --claude       Launch Claude Code inside the forge for a project");
     println!("  --antigravity  Launch Antigravity inside the forge for a project");
     println!("  --copilot      Launch the GitHub Copilot CLI inside the forge for a project");
+    println!(
+        "  --local-models Launch OpenCode on local Lemonade models only, with the local router as default"
+    );
     println!("  --bash         Launch the forge welcome shell for a project");
     println!("  --opencode-web Launch OpenCode Web plus isolated browser");
     println!("  --observatorium Launch the project Observatorium viewer");
@@ -3290,6 +3323,86 @@ fn forge_image_tag(version: &str) -> String {
     versioned_image_tag("forge", version)
 }
 
+/// Where the launch record appears inside a forge (order 2354-5biy slice A,
+/// operator ruling 2026-11-27: "A carries the details"). The command policy
+/// reads it as `command_policy::FORGE_RECORD_PATH`; it never makes a forge on
+/// its own (the image's root-owned /etc/tillandsias/forge marker does).
+const FORGE_LAUNCH_RECORD_DST: &str = "/run/tillandsias/forge-launch";
+
+/// The record's text: `key=value` lines the policy compares with the marker
+/// and with `/run/.containerenv`.
+fn forge_launch_record_body(image: &str, version: &str, project: &str, launch_id: &str) -> String {
+    format!(
+        "kind=forge\nimage={image}\nversion={version}\nproject={project}\nlaunch_id={launch_id}\n"
+    )
+}
+
+/// Host-side source of one container's record, on the session tmpfs.
+fn forge_launch_record_source(container: &str) -> PathBuf {
+    vault_bootstrap::runtime_dir_tillandsias()
+        .join("forge-launch")
+        .join(format!("{container}.record"))
+}
+
+/// Write the record for `container` and return its host path, to be bind
+/// mounted read-only at [`FORGE_LAUNCH_RECORD_DST`]. `None` when it could not
+/// be written: the forge still is one (the marker decides), it just carries
+/// no details, and the launcher says so.
+fn write_forge_launch_record(container: &str, project: &str, version: &str) -> Option<PathBuf> {
+    let path = forge_launch_record_source(container);
+    let launch_id = format!(
+        "{container}-{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
+        std::process::id()
+    );
+    let body = forge_launch_record_body(&forge_image_tag(version), version, project, &launch_id);
+    if cfg!(test) {
+        // Tests build argv; they never launch, and must not write the
+        // operator's runtime dir.
+        return Some(path);
+    }
+    let write = || -> std::io::Result<()> {
+        let dir = path.parent().expect("the record has a parent dir");
+        fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!(".{container}.record.{}", std::process::id()));
+        fs::write(&tmp, body.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444))?;
+        }
+        fs::rename(&tmp, &path)
+    };
+    match write() {
+        Ok(()) => Some(path),
+        Err(e) => {
+            eprintln!(
+                "[tillandsias] forge launch record not written ({}): {e}; the forge marker still \
+                 decides host_kind",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// `--mount` argv for the record, empty when it could not be written.
+fn forge_launch_record_args(container: &str, project: &str, version: &str) -> Vec<String> {
+    match write_forge_launch_record(container, project, version) {
+        Some(src) => vec![
+            "--mount".into(),
+            format!(
+                "type=bind,source={},target={FORGE_LAUNCH_RECORD_DST},relabel=shared,readonly=true",
+                src.display()
+            ),
+        ],
+        None => Vec::new(),
+    }
+}
+
 /// Check if Containerfile has been modified since last successful build.
 /// @trace spec:containerfile-staleness
 #[allow(dead_code)]
@@ -4389,13 +4502,24 @@ fn try_overlay_self_heal<H: OverlayHeal>(
     Ok(true)
 }
 
+/// ORDER 2628-pkhz: a VM guest (TILLANDSIAS_NO_LOCAL_INFERENCE) never runs the
+/// ollama container, so no lane launch builds its image either; Linux keeps
+/// the list as given.
+fn lane_images_to_ensure<'a>(images: &[&'a str], no_local_inference: bool) -> Vec<&'a str> {
+    images
+        .iter()
+        .copied()
+        .filter(|i| !(no_local_inference && *i == "inference"))
+        .collect()
+}
+
 fn ensure_versioned_images(
     root: &Path,
     image_names: &[&str],
     version: &str,
     debug: bool,
 ) -> Result<(), String> {
-    for image in image_names {
+    for image in lane_images_to_ensure(image_names, local_inference_disabled()) {
         let tag = versioned_image_tag(image, version);
         ensure_image_exists(root, image, &tag, debug)?;
     }
@@ -7931,11 +8055,36 @@ fn inference_disable_flag(value: Option<&str>) -> bool {
 /// expert-system feature nothing consumes yet, and every consumer (tellme
 /// howto, forge startup context, opencode entrypoints) already degrades
 /// cleanly when the endpoint is absent.
+/// ORDER 2580-wnol: the images `--init` builds. With local inference off the
+/// `inference` (ollama) image is dropped; every other image keeps its order.
+fn init_images(all: [&'static str; 11], no_local_inference: bool) -> Vec<&'static str> {
+    all.into_iter()
+        .filter(|i| !(no_local_inference && *i == "inference"))
+        .collect()
+}
+
+/// ORDER 2580-wnol (operator, 2026-12-05): the Windows (WSL2) and macOS VM
+/// guests use the host's Lemonade server and never run the ollama container.
+/// A headless that serves the control wire on vsock is exactly such a guest:
+/// Linux runs the headless natively and never passes `--listen-vsock`. Pure,
+/// so the three-host truth table is unit-tested.
+fn vm_guest_skips_local_inference(listen_vsock: bool) -> bool {
+    listen_vsock
+}
+
+/// The env a VM guest exports for itself and its lanes (2580-wnol).
+fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static str)> {
+    vm_guest_skips_local_inference(listen_vsock).then_some(("TILLANDSIAS_NO_LOCAL_INFERENCE", "1"))
+}
+
 fn local_inference_disabled() -> bool {
     inference_disable_flag(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
             .ok()
             .as_deref(),
+    ) || lemonade_lane::marker_present(
+        Path::new(lemonade_lane::STATE_DIR),
+        lemonade_lane::VM_GUEST_MARKER,
     )
 }
 
@@ -8453,7 +8602,7 @@ pub(crate) fn vsock_forward_dir() -> PathBuf {
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .collect::<String>();
-        std::env::temp_dir().join(format!(
+        tillandsias_core::test_scratch::path(format!(
             "tillandsias-vsock-forward-test-{}-{thread}",
             std::process::id()
         ))
@@ -9274,6 +9423,13 @@ fn build_router_run_args(certs_dir: &Path, image: &str, host_port: u16) -> Vec<S
         "--security-opt=label=disable".into(),
         "--userns=keep-id".into(),
         "--pids-limit=64".into(),
+        // Order 2486-rpid: Go and tokio size their pools by host cores; on a
+        // 24-core host Caddy + sidecar held 56 of 64 pids and `caddy reload`
+        // died with EAGAIN. Capped pools keep the bound on any host.
+        "--env".into(),
+        "GOMAXPROCS=2".into(),
+        "--env".into(),
+        "TOKIO_WORKER_THREADS=2".into(),
         "--read-only".into(),
         "--tmpfs".into(),
         "/tmp:size=64m".into(),
@@ -11276,6 +11432,12 @@ fn build_status_check_forge_args(
     version: &str,
 ) -> Vec<String> {
     let mut args = build_forge_common_args(project_path, project_name, certs_dir);
+    // 2354-5biy slice A: every forge launch carries its record.
+    args.extend(forge_launch_record_args(
+        &forge_container_name(project_name),
+        project_name,
+        version,
+    ));
 
     args.extend([
         "--rm".into(),
@@ -11758,6 +11920,16 @@ fn build_opencode_forge_args(
             ca_trust_dir_for(certs_dir).display()
         ),
     ]);
+    // Order 2555-xx2m: the enclave Lemonade unless a tray relays the host's.
+    if let Some(url) = lemonade_lane::forge_lemonade_url() {
+        args.extend(["--env".into(), format!("TILLANDSIAS_LEMONADE_URL={url}")]);
+    }
+    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
+    for (name, value) in
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+    {
+        args.extend(["--env".into(), format!("{name}={value}")]);
+    }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
@@ -12056,6 +12228,16 @@ fn build_opencode_forge_args(
         // images/default/entrypoint-forge-opencode-web.sh.
         ForgeMode::Web => ("/usr/local/bin/entrypoint-forge-opencode-web.sh", ""),
     };
+    // 2354-5biy slice A: every forge launch carries its record, named for the
+    // container this argv starts.
+    if let Some(name) = args
+        .iter()
+        .position(|a| a == "--name")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+    {
+        args.extend(forge_launch_record_args(&name, project_name, version));
+    }
     args.push("--entrypoint".into());
     args.push(entrypoint.into());
     args.push(forge_image_tag(version));
@@ -12876,7 +13058,9 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
     // hit its first vault build mid-login and every login re-invoked podman
     // build. Login stays a pure runtime operation when init has run;
     // build_vault_image keeps a fail-soft on-demand fallback.
-    let images = INIT_IMAGES;
+    // ORDER 2580-wnol: a host with local inference off (every Windows and
+    // macOS VM guest) never builds the ollama image either.
+    let images = init_images(INIT_IMAGES, local_inference_disabled());
 
     // @trace spec:forge-staleness, spec:forge-cache-dual
     // VERSION changes only move aliases. Content identity comes from the exact
@@ -18771,6 +18955,65 @@ async fn run_agent_container_attached(
     }
 }
 
+/// 2521-kpan. MEASUREMENT ONLY, never a user-facing surface: when set to "1",
+/// the OpenCode lane brings the whole enclave up (every image build, vault,
+/// mirror, router) and stops before the agent container, so a VM measurement
+/// arm exercises the guest workload without spending a provider turn.
+/// MEASURED 2026-12-02: 45 arm lanes hit the opencode usage limit and blocked
+/// every lane for about 24 h. Any other value, or unset, leaves the lane as is.
+pub(crate) const LANE_STOP_AT_FORGE_LAUNCH: &str =
+    "TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT";
+pub(crate) const LANE_STOPPED_AT_FORGE_LAUNCH_VERDICT: &str =
+    "ok:lane:stopped-at-forge-launch:no-provider-turn";
+
+fn lane_stops_at_forge_launch(get: &dyn Fn(&str) -> Option<String>) -> bool {
+    get(LANE_STOP_AT_FORGE_LAUNCH).as_deref() == Some("1")
+}
+
+#[cfg(test)]
+mod lane_stop_at_forge_launch_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_value_1_stops_the_lane() {
+        assert!(!lane_stops_at_forge_launch(&|_| None));
+        for v in ["0", "", "true", "yes", " 1", "1 "] {
+            let v = v.to_string();
+            assert!(!lane_stops_at_forge_launch(&|_| Some(v.clone())), "{v:?}");
+        }
+        assert!(lane_stops_at_forge_launch(&|k| {
+            (k == LANE_STOP_AT_FORGE_LAUNCH).then(|| "1".to_string())
+        }));
+    }
+
+    #[test]
+    fn the_stop_skips_only_the_agent_container_and_still_cleans_up() {
+        let src = include_str!("main.rs");
+        let body = src
+            .split(&["fn run_opencode_mode", "("].concat())
+            .nth(1)
+            .expect("run_opencode_mode");
+        let body = &body[..body.find("\n}\n").expect("end of fn")];
+        let gate = body
+            .find(&["if lane_stops_at_forge_launch", "("].concat())
+            .expect("the gate");
+        let images = body.find("ensure_versioned_images(").expect("images");
+        let agent = gate
+            + body[gate..]
+                .find(&["run_agent_container_attached", "("].concat())
+                .expect("the agent run after the gate");
+        assert!(images < gate, "every image is ensured before the stop");
+        assert!(
+            body[gate..agent].contains(&["} else", " {"].concat()),
+            "the agent run is the else branch"
+        );
+        assert!(
+            body[agent..].contains("cleanup_shared_stack_if_no_running_forge("),
+            "cleanup runs after both branches"
+        );
+    }
+}
+
 /// Run in OpenCode mode — launch the full enclave stack and OpenCode TUI.
 ///
 /// @trace spec:cli-mode
@@ -19168,15 +19411,22 @@ fn run_opencode_mode(
             debug,
         );
         let run_container_name = forge_container_name(project_name);
-        let result = run_agent_container_attached(
-            &client,
-            "opencode",
-            &run_container_name,
-            &opencode_args,
-            debug,
-            delegated.as_ref(),
-        )
-        .await;
+        let result = if lane_stops_at_forge_launch(&|k| std::env::var(k).ok()) {
+            // 2521-kpan: every image, the vault, mirror and router are up;
+            // the agent container (the only provider turn) is not started.
+            println!("{LANE_STOPPED_AT_FORGE_LAUNCH_VERDICT}");
+            Ok(())
+        } else {
+            run_agent_container_attached(
+                &client,
+                "opencode",
+                &run_container_name,
+                &opencode_args,
+                debug,
+                delegated.as_ref(),
+            )
+            .await
+        };
         // 1957-msjs: share any provider usage limit this forge recorded.
         provider_limit_relay::relay_on_exit(&forge_tool_cache_volume(project_name));
         cleanup_forge_ram_workspace(project_name, debug)?;
@@ -21250,6 +21500,9 @@ pub(crate) enum ForgeAgentMode {
     Antigravity,
     /// ORDER 2063-nfag: GitHub's official copilot CLI.
     Copilot,
+    /// ORDER 2573-lmlb: OpenCode on local Lemonade models only, with the
+    /// local router as its default agent ("Local Models" in the tray).
+    LocalModels,
     Maintenance,
 }
 
@@ -21261,6 +21514,7 @@ impl ForgeAgentMode {
             ForgeAgentMode::OpenCode => "/usr/local/bin/entrypoint-forge-opencode.sh",
             ForgeAgentMode::Antigravity => "/usr/local/bin/entrypoint-forge-antigravity.sh",
             ForgeAgentMode::Copilot => "/usr/local/bin/entrypoint-forge-copilot.sh",
+            ForgeAgentMode::LocalModels => "/usr/local/bin/entrypoint-forge-local-models.sh",
             ForgeAgentMode::Maintenance => "/usr/local/bin/entrypoint-terminal.sh",
         }
     }
@@ -21272,6 +21526,7 @@ impl ForgeAgentMode {
             ForgeAgentMode::OpenCode => "opencode",
             ForgeAgentMode::Antigravity => "antigravity",
             ForgeAgentMode::Copilot => "copilot",
+            ForgeAgentMode::LocalModels => "local-models",
             ForgeAgentMode::Maintenance => "maintenance",
         }
     }
@@ -21290,6 +21545,9 @@ impl ForgeAgentMode {
                 ("Antigravity session open", "Antigravity session ended")
             }
             ForgeAgentMode::Copilot => ("Copilot session open", "Copilot session ended"),
+            ForgeAgentMode::LocalModels => {
+                ("Local Models session open", "Local Models session ended")
+            }
             ForgeAgentMode::Maintenance => ("Terminal open", "Terminal closed"),
         }
     }
@@ -21304,6 +21562,7 @@ impl ForgeAgentMode {
             ForgeAgentMode::OpenCode => "opencode",
             ForgeAgentMode::Antigravity => "antigravity",
             ForgeAgentMode::Copilot => "copilot",
+            ForgeAgentMode::LocalModels => "local-models",
             ForgeAgentMode::Maintenance => "terminal",
         }
     }
@@ -21319,6 +21578,7 @@ fn forge_agent_lane(args: &[String]) -> Option<(ForgeAgentMode, &'static str)> {
         ("--claude", ForgeAgentMode::Claude),
         ("--antigravity", ForgeAgentMode::Antigravity),
         ("--copilot", ForgeAgentMode::Copilot),
+        ("--local-models", ForgeAgentMode::LocalModels),
         ("--bash", ForgeAgentMode::Maintenance),
     ]
     .into_iter()
@@ -22776,8 +23036,9 @@ fn build_forge_agent_run_args_with_vault(
     // A prompt-driven CLAUDE run is the opposite: the prompt is the initial
     // message of an INTERACTIVE session, so it keeps its TTY.
     let non_interactive_prompt = prompt.is_some() && matches!(mode, ForgeAgentMode::Codex);
+    let agent_container = forge_container_name_for_mode(project_name, mode);
     let mut spec = ContainerSpec::new(image)
-        .name(forge_container_name_for_mode(project_name, mode))
+        .name(agent_container.clone())
         .hostname(forge_hostname(project_name))
         .network(ENCLAVE_NET)
         // 4096, not 512 (667-se87 / 959-fpc5): 512 was reachable in NORMAL
@@ -22792,6 +23053,10 @@ fn build_forge_agent_run_args_with_vault(
         .memory_budget(tillandsias_core::forge_budget::ForgeBudget::for_this_host())
         // 1913-ebv8: in tillandsias.slice, where oomd ranks this forge last.
         .cgroup_parent(oom_slice());
+    // 2354-5biy slice A: every forge launch carries its record.
+    if let Some(src) = write_forge_launch_record(&agent_container, project_name, version) {
+        spec = spec.bind_mount(src.display().to_string(), FORGE_LAUNCH_RECORD_DST, true);
+    }
     if !non_interactive_prompt {
         spec = spec.interactive().tty();
         // D3 of order 702-6jza. With --tty, podman injects its DEFAULT
@@ -22887,6 +23152,11 @@ fn build_forge_agent_run_args_with_vault(
         // EFFECTIVE inference tier (hardware truth AND podman deliverability)
         // without probing hardware they cannot see.
         .env("TILLANDSIAS_INFERENCE_TIER", effective_inference_tier())
+        // Order 2555-xx2m: the enclave Lemonade unless a tray relays the host's.
+        .env_opt(
+            "TILLANDSIAS_LEMONADE_URL",
+            lemonade_lane::forge_lemonade_url(),
+        )
         // Order 480 follow-up: the tier string alone cannot express "this node
         // has an NPU but no engine for it" or "this GPU exists but the runtime
         // cannot hand it to you", which is exactly the two-tier distinction
@@ -22914,6 +23184,12 @@ fn build_forge_agent_run_args_with_vault(
         .tmpfs(FORGE_GH_QUARANTINE_TMPFS)
         .env("TILLANDSIAS_CHEATSHEETS", "/opt/cheatsheets")
         .entrypoint(mode.entrypoint());
+    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
+    for (name, value) in
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+    {
+        spec = spec.env(name, value);
+    }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path
     // sets HOST_MOUNT instead so clone_project_from_mirror uses the bind-mounted
@@ -23170,14 +23446,7 @@ fn build_forge_agent_run_args_with_vault(
     // Inject provider API keys from Vault as env vars so forge agents can call
     // LLM APIs without interactive auth inside the container.
     // @trace plan/issues/forge-harness-auth-vault-proxy-2026-06-27.md
-    let provider_api = match mode {
-        ForgeAgentMode::Claude => Some(crate::vault_bootstrap::ProviderId::Anthropic),
-        ForgeAgentMode::Codex => Some(crate::vault_bootstrap::ProviderId::Openai),
-        ForgeAgentMode::Antigravity => Some(crate::vault_bootstrap::ProviderId::Gemini),
-        // 2063-nfag: copilot has no API-key provider; its token is restored
-        // inside its own forge from secret/copilot/oauth.
-        ForgeAgentMode::OpenCode | ForgeAgentMode::Copilot | ForgeAgentMode::Maintenance => None,
-    };
+    let provider_api = lane_api_provider(mode);
     if let Some(p) = provider_api
         && let Ok(key) = crate::vault_bootstrap::read_provider_api_key(p, debug)
         && !key.is_empty()
@@ -23336,6 +23605,22 @@ pub(crate) fn build_forge_agent_run_argv(
     argv
 }
 
+/// The API-key provider whose Vault key is injected into a lane's forge.
+fn lane_api_provider(mode: ForgeAgentMode) -> Option<crate::vault_bootstrap::ProviderId> {
+    match mode {
+        ForgeAgentMode::Claude => Some(crate::vault_bootstrap::ProviderId::Anthropic),
+        ForgeAgentMode::Codex => Some(crate::vault_bootstrap::ProviderId::Openai),
+        ForgeAgentMode::Antigravity => Some(crate::vault_bootstrap::ProviderId::Gemini),
+        // 2063-nfag: copilot has no API-key provider; its token is restored
+        // inside its own forge from secret/copilot/oauth.
+        // 2573-lmlb: Local Models uses local Lemonade models only.
+        ForgeAgentMode::OpenCode
+        | ForgeAgentMode::Copilot
+        | ForgeAgentMode::LocalModels
+        | ForgeAgentMode::Maintenance => None,
+    }
+}
+
 /// Map an agent mode to its (OAuth provider, API-key provider) pair.
 /// OpenCode has a separate Gemini-to-auth-content adapter; Maintenance needs
 /// no provider credential.
@@ -23357,7 +23642,9 @@ fn mode_provider_pair(
         )),
         // 2063-nfag: copilot signs in by device code only (no API key).
         ForgeAgentMode::Copilot => Some((ProviderId::Copilot, None)),
-        ForgeAgentMode::OpenCode | ForgeAgentMode::Maintenance => None,
+        ForgeAgentMode::OpenCode | ForgeAgentMode::LocalModels | ForgeAgentMode::Maintenance => {
+            None
+        }
     }
 }
 
@@ -23699,6 +23986,9 @@ mod pty_handler;
 pub mod pty_input_probe;
 #[cfg(feature = "listen-vsock")]
 mod vsock_server;
+// ORDER 2456-lrly: guest half of the forge -> host Lemonade relay. The pure
+// lane rules are testable everywhere; the IO half is listen-vsock + unix.
+mod lemonade_lane;
 
 /// Classify `vsock_loopback` availability from the two places the kernel
 /// reports a module (order 620-duta). Pure so the states can be tested
@@ -24160,10 +24450,12 @@ fn maybe_spawn_vsock_listener(
                                 Ok(p) => p,
                                 _ => continue,
                             };
-                            let action = match parsed.get("Action").and_then(|v| v.as_str()) {
-                                Some(a) => a,
-                                _ => continue,
-                            };
+                            // Order 2482-pevt: podman's shape (Status, Name), not Docker's.
+                            let (action, name) =
+                                match crate::lemonade_lane::event_action_and_name(&parsed) {
+                                    Some(an) => an,
+                                    _ => continue,
+                                };
                             // Order 690-xeda: container-down events nudge
                             // the liveness probe so re-ensure runs when
                             // something actually died instead of on a 30s
@@ -24173,15 +24465,15 @@ fn maybe_spawn_vsock_listener(
                             if matches!(action, "died" | "die" | "stop" | "remove" | "cleanup") {
                                 events_liveness_nudge.notify_one();
                             }
-                            let name = match parsed
-                                .get("Actor")
-                                .and_then(|a| a.get("Attributes"))
-                                .and_then(|a| a.get("name"))
-                                .and_then(|v| v.as_str())
+                            // ORDER 2456-lrly: forge start/stop drives its Lemonade lane
+                            // (a no-op until a tray has dialed the relay).
+                            #[cfg(unix)]
                             {
-                                Some(n) => n,
-                                _ => continue,
-                            };
+                                let (a, n) = (action.to_string(), name.to_string());
+                                tokio::spawn(async move {
+                                    crate::lemonade_lane::on_container_event(&a, &n).await;
+                                });
+                            }
                             let display = match action {
                                 "create" | "start" | "init" => {
                                     if name.contains("forge") {
@@ -24244,6 +24536,13 @@ fn maybe_spawn_vsock_listener(
                 eprintln!("[tillandsias] preview relay on port {relay_port} failed: {err}");
             }
         });
+
+        // ORDER 2456-lrly: the Lemonade relay is DARK here. Nothing binds at
+        // service start; the listener starts only when a tray announces it
+        // (`LemonadeLanesRequest`, sent only by a tray whose host opted in).
+        // This only hands the relay the shutdown flag it will need then.
+        #[cfg(unix)]
+        crate::lemonade_lane::set_shutdown(shutdown.clone());
 
         match vsock_server::run_vsock_listener(port, shutdown, state).await {
             Ok(()) => {}
@@ -24430,9 +24729,7 @@ async fn run_headless_async(
     tokio::task::spawn_blocking(run_disk_usage_check);
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
-    // Wave 21b Gap ON-010: Check for missing project dependencies before forge launch
-    // @trace gap:ON-010, spec:forge-environment-discoverability
-    // run_dependency_check();
+    // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.
 
     let metrics_handle = spawn_metrics_sampler();
 
@@ -24920,88 +25217,6 @@ fn run_disk_usage_check() {
                 gap = "TR-006",
                 error = %e,
                 "failed to invoke disk usage check (non-blocking)"
-            );
-        }
-    }
-}
-
-/// Check for missing project dependencies before forge launch.
-///
-/// This implements gap:ON-010. Scans the current project for dependency files
-/// (Cargo.toml, package.json, requirements.txt, etc.) and checks if required
-/// tools (rustc, cargo, node, npm, python3, etc.) are available in PATH.
-///
-/// Output: Displays missing dependencies as a formatted list to stderr.
-/// Non-blocking: If dependency check fails, startup continues.
-///
-/// @trace gap:ON-010, spec:forge-environment-discoverability
-#[allow(dead_code)]
-fn run_dependency_check() {
-    use std::process::Command;
-
-    let project_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-
-    // Call the dependency-resolver.sh script to scan for missing dependencies
-    let resolver_script = "/opt/cheatsheets/dependency-resolver.sh";
-
-    // Check if the script exists; if not, skip silently (may be running in environment without it)
-    if !Path::new(resolver_script).exists() {
-        debug!(
-            gap = "ON-010",
-            "dependency-resolver.sh not found; skipping dependency check"
-        );
-        return;
-    }
-
-    match Command::new("bash")
-        .arg(resolver_script)
-        .arg(&project_dir)
-        .output()
-    {
-        Ok(output) => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-
-            // Parse JSON output
-            if let Ok(missing_deps) = serde_json::from_str::<Vec<serde_json::Value>>(&stdout) {
-                if !missing_deps.is_empty() {
-                    // Display missing dependencies to user
-                    eprintln!("\n[dependency resolver] Missing project dependencies:");
-                    for dep in &missing_deps {
-                        if let (Some(tool), Some(install_hint)) =
-                            (dep.get("tool"), dep.get("install"))
-                        {
-                            eprintln!(
-                                "  - {} (install: {})",
-                                tool.as_str().unwrap_or("unknown"),
-                                install_hint.as_str().unwrap_or("see docs")
-                            );
-                        }
-                    }
-                    eprintln!("  → You can continue, but some tools may not work as expected.\n");
-
-                    // Log structured event for observability
-                    tracing::info!(
-                        gap = "ON-010",
-                        spec = "forge-environment-discoverability",
-                        missing_count = missing_deps.len(),
-                        "project dependencies check completed"
-                    );
-                } else {
-                    debug!(gap = "ON-010", "all project dependencies available");
-                }
-            } else {
-                debug!(
-                    gap = "ON-010",
-                    "failed to parse dependency resolver output; skipping"
-                );
-            }
-        }
-        Err(e) => {
-            // Non-critical error; don't fail startup
-            tracing::warn!(
-                gap = "ON-010",
-                error = %e,
-                "dependency check failed (non-blocking)"
             );
         }
     }
@@ -25543,7 +25758,7 @@ pub(crate) async fn service_stop(
 fn test_cache_root() -> std::path::PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = tillandsias_core::test_scratch::path(format!(
         "tillandsias-test-cache-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
@@ -25706,7 +25921,8 @@ mod tests {
         }
         use std::process::Command;
 
-        let root = std::env::temp_dir().join(format!("tz-checkout-{}", std::process::id()));
+        let root =
+            tillandsias_core::test_scratch::path(format!("tz-checkout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("temp root");
 
@@ -29166,6 +29382,7 @@ mod tests {
             "bash",
             "antigravity",
             "copilot",
+            "local_models",
             "opencode_web",
             "observatorium",
             "inference_tier",
@@ -36149,6 +36366,27 @@ esac
     /// ORDER 2063-nfag. `--copilot` selects the copilot lane, alone and with
     /// --cloud; the existing lanes keep their flags and precedence. Pre-fix:
     /// FAILS, --copilot selected nothing.
+    /// ORDER 2573-lmlb. `--local-models` selects the Local Models lane: its own
+    /// entrypoint and identity, and NO cloud provider credential.
+    #[test]
+    fn the_local_models_flag_selects_a_lane_without_providers() {
+        let v: Vec<String> = ["--local-models", "/p"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            forge_agent_lane(&v),
+            Some((ForgeAgentMode::LocalModels, "--local-models"))
+        );
+        assert_eq!(
+            ForgeAgentMode::LocalModels.entrypoint(),
+            "/usr/local/bin/entrypoint-forge-local-models.sh"
+        );
+        assert_eq!(ForgeAgentMode::LocalModels.agent_identity(), "local-models");
+        assert!(mode_provider_pair(ForgeAgentMode::LocalModels).is_none());
+        assert!(lane_api_provider(ForgeAgentMode::LocalModels).is_none());
+    }
+
     #[test]
     fn the_copilot_flag_selects_the_copilot_lane() {
         let sel = |a: &[&str]| {
@@ -39663,6 +39901,27 @@ esac
         );
     }
 
+    /// 2486-rpid: Go and tokio size their thread pools by the host's cores.
+    /// On a 24-core host, Caddy plus the sidecar held 56 of the router's 64
+    /// pids, and a `caddy reload` could not start its threads (EAGAIN), so a
+    /// forge launch failed with router_not_ready. The pools are capped so the
+    /// pids bound holds on any host.
+    #[test]
+    fn router_thread_pools_are_capped_under_its_pids_limit() {
+        let args = build_router_run_args(&PathBuf::from("/tmp/ca"), "r:v1", 8080);
+        let env = |k: &str| {
+            args.windows(2)
+                .find(|w| w[0] == "--env" && w[1].starts_with(&format!("{k}=")))
+                .map(|w| w[1].clone())
+        };
+        assert_eq!(env("GOMAXPROCS").as_deref(), Some("GOMAXPROCS=2"));
+        assert_eq!(
+            env("TOKIO_WORKER_THREADS").as_deref(),
+            Some("TOKIO_WORKER_THREADS=2")
+        );
+        assert!(has_arg(&args, "--pids-limit=64"));
+    }
+
     // @trace spec:subdomain-routing-via-reverse-proxy
     #[test]
     fn router_run_args_encode_expected_container_shape() {
@@ -40344,8 +40603,52 @@ esac
             window.contains("&INIT_IMAGES"),
             "cleanup_init_logs must walk INIT_IMAGES"
         );
-        let init = source_window(source, "let images = INIT_IMAGES;");
+        let init = source_window(source, "let images = init_images(INIT_IMAGES,");
         assert!(!init.is_empty(), "the init build loop must use INIT_IMAGES");
+    }
+
+    /// ORDER 2580-wnol: Windows and macOS VM guests (`--listen-vsock`) skip
+    /// the inference container and its image; Linux keeps both.
+    #[test]
+    fn vm_guest_skips_local_inference_2580() {
+        // Windows (WSL2) and macOS guests serve the wire on vsock: they export
+        // the switch, so every lane they spawn inherits it.
+        assert_eq!(
+            vm_guest_inference_env(true),
+            Some(("TILLANDSIAS_NO_LOCAL_INFERENCE", "1"))
+        );
+        assert!(inference_disable_flag(Some("1")));
+        // Linux runs natively: no vsock, nothing exported, inference stays.
+        assert_eq!(vm_guest_inference_env(false), None);
+    }
+
+    #[test]
+    fn init_images_drop_inference_only_when_disabled_2580() {
+        let guest = init_images(INIT_IMAGES, true);
+        assert!(!guest.contains(&"inference"), "{guest:?}");
+        assert_eq!(guest.len(), INIT_IMAGES.len() - 1);
+        let linux = init_images(INIT_IMAGES, false);
+        assert_eq!(
+            linux,
+            INIT_IMAGES.to_vec(),
+            "Linux builds the same set as before"
+        );
+    }
+
+    /// 2628-pkhz: a lane launch on a VM guest ensured the ollama image anyway
+    /// (Local Models waited on "image inference ensure still running").
+    #[test]
+    fn lane_image_ensure_drops_inference_only_when_disabled_2628() {
+        let lane = launch_images::launch_images(launch_images::LaunchSite::Opencode);
+        assert!(lane.contains(&"inference"));
+        let guest = lane_images_to_ensure(lane, true);
+        assert!(!guest.contains(&"inference"), "{guest:?}");
+        assert_eq!(guest.len(), lane.len() - 1, "every other image is kept");
+        assert_eq!(
+            lane_images_to_ensure(lane, false),
+            lane.to_vec(),
+            "Linux unchanged"
+        );
     }
 
     #[test]
@@ -41501,6 +41804,13 @@ mod forge_budget_argv_tests {
     /// the budget itself, so a tier change cannot desynchronise the test; the
     /// named-flag checks keep the list from being vacuously empty.
     fn assert_budget(what: &str, args: &[String]) {
+        // 2354-5biy slice A: the same builders mount the launch record.
+        assert!(
+            args.iter().any(|a| a.starts_with("type=bind,")
+                && a.contains(&format!("target={FORGE_LAUNCH_RECORD_DST},"))
+                && a.ends_with(",readonly=true")),
+            "{what}: no read-only launch record mount at {FORGE_LAUNCH_RECORD_DST}: {args:?}"
+        );
         let budget = ForgeBudget::for_this_host().podman_args();
         assert!(
             budget.iter().any(|a| a == "--cgroup-conf=memory.high=max")
@@ -41616,6 +41926,7 @@ mod forge_budget_argv_tests {
             .collect();
         let mut launchers = Vec::new();
         let mut missing = Vec::new();
+        let mut missing_record = Vec::new();
         for (k, &s) in starts.iter().enumerate() {
             let e = starts.get(k + 1).copied().unwrap_or(lines.len());
             let body = lines[s..e].join("\n");
@@ -41627,8 +41938,11 @@ mod forge_budget_argv_tests {
                 .to_string();
             // apply_web_lane (1860-auhm) builds nothing: it rewrites the argv
             // build_opencode_forge_args already budgeted, finding the tag by name.
+            // write_forge_launch_record (2354-5biy) names the tag inside the
+            // record it writes; it launches nothing.
             if name == "forge_image_tag"
                 || name == "apply_web_lane"
+                || name == "write_forge_launch_record"
                 || !body.contains("forge_image_tag(")
             {
                 continue;
@@ -41638,7 +41952,11 @@ mod forge_budget_argv_tests {
                 || body.contains("build_forge_common_args(")
                 || body.contains("build_stack_common_args(");
             if !budgeted {
-                missing.push(name);
+                missing.push(name.clone());
+            }
+            // 2354-5biy slice A: and every one mounts the launch record.
+            if !body.contains("forge_launch_record") {
+                missing_record.push(name);
             }
         }
         // Vacuity floor: the builders this order was filed about must be found.
@@ -41655,6 +41973,44 @@ mod forge_budget_argv_tests {
         assert!(
             missing.is_empty(),
             "forge launch builder(s) naming the forge image without the ForgeBudget flags: {missing:?}"
+        );
+        assert!(
+            missing_record.is_empty(),
+            "forge launch builder(s) without the 2354-5biy launch record mount: {missing_record:?}"
+        );
+    }
+
+    #[test]
+    fn the_launch_record_says_forge_and_names_its_launch() {
+        let body = forge_launch_record_body(
+            "localhost/tillandsias-forge:v1.2.3",
+            "1.2.3",
+            "proj",
+            "forge-proj-1",
+        );
+        for want in [
+            "kind=forge\n",
+            "image=localhost/tillandsias-forge:v1.2.3\n",
+            "version=1.2.3\n",
+            "project=proj\n",
+            "launch_id=forge-proj-1\n",
+        ] {
+            assert!(body.contains(want), "{want:?} missing from {body:?}");
+        }
+        let args = forge_launch_record_args("tillandsias-x-forge", "x", "1.2.3");
+        assert_eq!(args.len(), 2, "{args:?}");
+        assert_eq!(args[0], "--mount");
+        assert!(
+            args[1].ends_with(&format!(
+                "target={FORGE_LAUNCH_RECORD_DST},relabel=shared,readonly=true"
+            )),
+            "{}",
+            args[1]
+        );
+        assert!(
+            args[1].contains("forge-launch/tillandsias-x-forge.record"),
+            "{}",
+            args[1]
         );
     }
 }

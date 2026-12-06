@@ -1,8 +1,9 @@
 -- @trace order:1173-a5ng, order:1148-3439, order:2380-psba
 -- @env PATH HOME
 --
--- test-salvage-refs-ledger.lua — check-salvage-refs-ledger.sh's trunk fallback.
--- Ported from test-salvage-refs-ledger.sh (2380-psba); same seven arms.
+-- test-salvage-refs-ledger.lua — check-salvage-refs-ledger.lua's trunk fallback.
+-- Ported from test-salvage-refs-ledger.sh (2380-psba); same seven arms. The
+-- checker itself was ported from .sh too; this fixture now drives the Lua one.
 --
 -- REGIME: hermetic. Each case is its own scratch repo with a REAL, REACHABLE, EMPTY bare
 -- origin (an unreachable one makes ls-remote fail, the checker takes its
@@ -26,9 +27,9 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("salvage-refs-ledger-fixture")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
-local CHECK = ROOT .. "/scripts/check-salvage-refs-ledger.sh"
-if T:run{ "test", "-x", CHECK }.code ~= 0 then T:refuse("missing-checker", CHECK) end
+local ROOT, PLAN = fixture.repo_root(), fixture.plan_binary()
+local CHECK = ROOT .. "/scripts/lua/check-salvage-refs-ledger.lua"
+if not fs.exists("scripts/lua/check-salvage-refs-ledger.lua") then T:refuse("missing-checker", CHECK) end
 
 local REF = "salvage/yolanda/20260913-1172-dyvd"
 local function line(marked)
@@ -56,7 +57,7 @@ local function repo(local_marked, trunk_marked)
     return d
 end
 local function check(d, trunk)
-    local r = T:run{ SH, CHECK, cwd = d.abs, env_unset = { "TILLANDSIAS_*" },
+    local r = T:run{ PLAN, "script", "run", CHECK, cwd = d.abs, env_unset = { "TILLANDSIAS_*" },
         env = { TILLANDSIAS_SALVAGE_ROOT = d.abs, TILLANDSIAS_SALVAGE_TRUNK_REF = trunk or "trunk-stand-in" },
         timeout_ms = 60000 }
     return r.stdout or "", r.code, r.stderr or ""

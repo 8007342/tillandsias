@@ -1,0 +1,49 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha 2026-12-05 at macuahuitl-fedora's request (found while porting 2603-4pve).
+packets:
+  - packet_id: the-preflight-door-does-not-sweep-the-lua-fixture-kit-scratch-root-so-a-killed-guard-leaks-registered-worktrees-and-scratch-there
+    order: 2604-yg5s
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [preflight, gate, lua, fixture-hygiene]
+    title: "The preflight door's KILL-sweeps miss target/plan-scratch, the Lua fixture kit's scratch root; a killed guard leaks registered git worktrees and scratch leaves there"
+    context: |
+      The door already sweeps what a KILLed guard leaves in three places:
+      - worktrees registered under the guard's own TMPDIR (1600-nn5b, _pf_sweep_guard_tmp);
+      - .tillandsias/fixture-scratch/<guard>.<pid> (1618-baia, _pf_sweep_fixture_scratch);
+      - declared in-checkout artifacts (1630-dwab).
+      It does NOT sweep target/plan-scratch. That is the root the Lua fixture kit declares
+      (lib/lua/common/fixture.lua, SCRATCH = "target/plan-scratch", 2106-scrt), where every
+      T:scratch() leaf is created. A guard the door KILLs at its deadline runs no cleanup, so
+      whatever it made there stays.
+
+      MEASURED on lenovinha 2026-12-05, two symptoms of the one gap:
+      1. A worktree stays REGISTERED in the checkout's .git. During ./build.sh --preflight,
+         gate step 225's Lua fixture (test-scorable-closure-quoting, 2603-4pve) was killed
+         mid-arm (skipped-by-deadline=2). It left target/plan-scratch/scorable-closure-quoting-<ts>-1/wt
+         listed by `git worktree list`. Reproduced on demand with `timeout -s KILL 3` on the fixture.
+      2. Scratch leaves ACCUMULATE: target/plan-scratch held 876 kit dirs, 874 after one
+         fixture's own sweep, from many fixtures.
+
+      2603-4pve works around (1) for its own fixture: it sweeps its earlier runs at startup,
+      which is safe only because step 225 is STEP_SERIAL. That is a per-fixture repair. Per the
+      coordinator's ruling, the fix belongs in the door, not in each fixture.
+    exit_criteria:
+      - "After the door KILLs a Lua guard, no worktree under target/plan-scratch created by that guard remains registered, and that guard's kit scratch leaves are removed. Each is recorded as swept:<kind>:<path> in <outfile>.swept, like the existing sweeps."
+      - "The sweep removes ONLY the killed guard's own leaves, never a concurrently running guard's. Attribution is by a name or record the kit writes per guard, for example a leaf prefix carrying the guard stem and pid, or a per-guard manifest. It is never an age heuristic over the whole root."
+      - "A fixture proves both: a guard that registers a worktree and a scratch leaf under the kit root and is then KILLed leaves neither after the door returns, and a sibling guard's leaf survives."
+    unscoreable: "unpinnable-until-the-guard-exists: the fixture proving the door-level kit-scratch sweep is this row's deliverable and lands in the same commit (1136-n8sh)"
+    notes: |
+      size: M
+      implementer_tier: opus
+      Once this lands, 2603-4pve's per-fixture startup sweep in
+      scripts/lua/test-scorable-closure-quoting.lua can be deleted.
+    events:
+      - type: filed
+        ts: "2026-12-05T17:56:03Z"
+        host: lenovinha
+        summary: "filed by lenovinha at the coordinator's request, from the 2603-4pve port"

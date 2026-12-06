@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: sigpipe-decider-misses-a-writer-piped-into-a-consumer-that-may-not-read-stdin
+    event:
+      type: list-replace
+      ts: "2026-12-06T08:48:23Z"
+      agent_id: linux-lenovinha-claude-20261206t084823z
+      host: linux
+      field: exit_criteria
+      items:
+        - "The decider refuses arm W, a writer (printf/echo) piped into a consumer that is not a known full reader, where the line's exit status decides something (if/while/until/elif, !, or && / || after the consumer), in a pipefail file. It still passes arm N (a full reader such as sort, cat or awk) and the here-string rewrite of W."
+        - "C, the existing early-exit class, is still refused."
+        - "Its fixture carries W, N, the here-string rewrite and C, and W goes red against the pre-fix decider (a mutant control)."
+        - "#1225 is closed with a tombstone pointing at this row's PR. Its census numbers (21 new-class sites) are re-measured on trunk, not copied."
+        - "The decider asserts its population (coordinator 2026-12-06). Pointed at a root or base it cannot use (a TILLANDSIAS_SIGPIPE_BASE unknown to that root's git, or a root that is not a git repo), it answers could-not-run or refused, naming which input was unusable. It never prints ok:sigpipe-verdict-added:0 checked as a pass. A fixture arm proves this: a bogus base gives a non-ok verdict. The case that motivated it: a scratch fixture without TILLANDSIAS_SIGPIPE_ROOT silently measured the real checkout and said \"0 checked\"."
+      summary: |-
+        coordinator 2026-12-06: a guard must assert its population; added a 5th criterion (no silent 0 checked)

@@ -247,6 +247,7 @@ pub fn policy_gate(
         regime,
         caller: caller.to_string(),
         env: env.to_vec(),
+        script: script_rel(&root),
     };
     let d = cp::decide_execution(
         &req,
@@ -654,7 +655,7 @@ pub(crate) fn proc_result_to_lua(
 /// on native Windows while porting the archiver, order 1380-u7sq). Strip the
 /// prefix for drive-letter paths only; UNC and device paths are left as they
 /// are. A no-op everywhere else.
-fn strip_verbatim(p: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(s) = p.to_str()
@@ -665,6 +666,30 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
         }
     }
     p
+}
+
+/// ORDER 2453-ap8y (census item cens-a). A path a script received from Git bash on Windows is in
+/// msys form, `/c/Users/...`. Natively that has a root but no drive prefix, so
+/// `is_absolute()` is false and `root.join` turned it into `C:\c\Users\...`,
+/// which every fs verb then refused as "outside the repository root" even for
+/// a scratch dir under <repo>/target (doris's msys census, 2026-11-27: about 9
+/// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
+/// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
+/// ordinary absolute path and is returned unchanged.
+pub(crate) fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        let b = s.as_bytes();
+        if b.len() >= 2
+            && b[0] == b'/'
+            && b[1].is_ascii_alphabetic()
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            let drive = (b[1] as char).to_ascii_uppercase();
+            let rest = if b.len() == 2 { "/" } else { &s[2..] };
+            return std::borrow::Cow::Owned(format!("{drive}:{rest}"));
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
 }
 
 /// The path the CONTAINMENT test compares against the (canonical) root: the
@@ -716,7 +741,8 @@ fn resolve_write_path(root: &Path, path_str: &str, verb: &str) -> Result<PathBuf
     if path_str.is_empty() {
         return Err(format!("{verb}: refused — empty path"));
     }
-    let path = Path::new(path_str);
+    let host = host_path_str(path_str);
+    let path = Path::new(host.as_ref());
     let normalized = if path.is_absolute() {
         normalize_path(path)
     } else {
@@ -768,6 +794,7 @@ fn fixture_write_guard(root: &Path, target: &Path, verb: &str) -> Result<(), mlu
         regime: "fixture".into(),
         caller: verb.to_string(),
         env: Vec::new(),
+        script: None,
     };
     cp::audit_decision(&req, &d, None);
     Err(mlua::Error::RuntimeError(format!(
@@ -1098,6 +1125,16 @@ fn validate_repo_root(root: PathBuf) -> Result<PathBuf, String> {
 /// probe all resolved there (27/27 where a dead ELF should have skipped).
 static SCRIPT_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// The running script's path relative to `root`, both canonicalised; `None`
+/// outside script mode or when the script is not under `root`. It comes from
+/// the runner's argv, so a script cannot name itself as another (2469-qigv).
+fn script_rel(root: &Path) -> Option<String> {
+    let script = SCRIPT_PATH.get()?.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    let rel = script.strip_prefix(&root).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
 /// Enter script mode for this process (see [`SCRIPT_PATH`]). Idempotent.
 pub(crate) fn enter_script_mode(script: &Path) {
     let abs = if script.is_absolute() {
@@ -1128,6 +1165,16 @@ fn project_root_is_the_cwds_repo(root: &Path, cwd: Option<&Path>) -> bool {
 }
 
 /// The first ancestor of `start` (inclusive) that holds plan/index.yaml or .git.
+/// ORDER 2417-jzhh. The repository containing the running script, for
+/// `require` only: a library module travels with the script that requires it.
+/// A fixture that roots a checker in a scratch tree (cwd or
+/// TILLANDSIAS_REPO_ROOT) keeps fs.* and proc.run there, but the checker's
+/// `require "common.x"` still finds the module beside the checker.
+pub(crate) fn script_repo_root() -> Option<PathBuf> {
+    let script = SCRIPT_PATH.get()?;
+    walk_up_to_repo(script.parent()?.to_path_buf())
+}
+
 fn walk_up_to_repo(mut dir: PathBuf) -> Option<PathBuf> {
     loop {
         if dir.join("plan/index.yaml").is_file() || dir.join(".git").exists() {
@@ -1483,7 +1530,8 @@ pub fn build_environment_logged(class: PredicateClass, reads: ReadLog) -> Result
                         "fs.read: refused — empty path".to_string(),
                     ));
                 }
-                let path = Path::new(&path_str);
+                let host = host_path_str(&path_str);
+                let path = Path::new(host.as_ref());
                 let normalized = if path.is_absolute() {
                     normalize_path(path)
                 } else {
@@ -1902,6 +1950,26 @@ impl PredicateRegistry {
 mod tests {
     use super::*;
 
+    /// ORDER 2453-ap8y (census item cens-a). On Windows an msys path gains its drive; elsewhere
+    /// `/c/x` is an ordinary absolute path and is left exactly as written.
+    /// Strings that only look similar (`/cx`, `//c/x`, a relative `c/x`) never
+    /// translate.
+    #[test]
+    fn an_msys_path_gains_its_drive_on_windows_only() {
+        let cases = [("/c/Users/x", "C:/Users/x"), ("/d", "D:/"), ("/c/", "C:/")];
+        for (input, windows) in cases {
+            let want = if cfg!(windows) { windows } else { input };
+            assert_eq!(host_path_str(input), want, "{input}");
+        }
+        for unchanged in ["/cx/y", "//c/x", "c/x", "C:/Users/x", "", "/", "/1/x"] {
+            assert_eq!(
+                host_path_str(unchanged),
+                unchanged,
+                "{unchanged:?} must not translate"
+            );
+        }
+    }
+
     /// Order 1470-dbuw: replacing source must never replay the old verdict.
     #[test]
     fn re_registering_a_predicate_invalidates_its_memo() {
@@ -2043,7 +2111,7 @@ mod tests {
     /// inside a repository roots at that repository even from a foreign cwd.
     #[test]
     fn script_mode_never_falls_back_to_the_runners_checkout() {
-        let base = std::env::temp_dir().join(format!("ag5u-{}", std::process::id()));
+        let base = crate::test_scratch::path(format!("ag5u-{}", std::process::id()));
         let scratch = base.join("scratch");
         let repo = base.join("repo");
         let runner_checkout = base.join("runner");

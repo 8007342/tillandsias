@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: check-all-fragments-intact-outlives-the-5s-door-deadline-in-a-forge
+    event: {type: note, ts: "2026-11-29T09:47:17Z", host: yoga, summary: "Not forge-only: on the yoga HOST (load average 7.0, a forge and an escriba enclave running), check-all-fragments-intact.lua via `tillandsias-plan script run` took 3791/4910/5846 ms on work/2470-jqnv and 4813/4038/5004 ms on trunk (3 runs each, one tree at a time). litmus:deciders-within-door-deadline then flips: pass/fail/pass across three runs. It reds relay-preflight for unrelated changes (work/2470-jqnv, 2026-11-29). The decider sits at the deadline, not over it by a margin."}

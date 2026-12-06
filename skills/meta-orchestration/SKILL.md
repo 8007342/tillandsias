@@ -304,7 +304,7 @@ its own marker in the one command that prints it.
 
 Any full-mode run that exits without a valid, converging `MO-FULL:` marker
 has not completed its exit contract — regardless of the process exit code.
-`scripts/mo-full-attest.sh fixture` / `scripts/test-mo-full-attest.sh`
+`scripts/mo-full-attest.sh fixture`
 reproduce the breach shapes hermetically (missing marker, malformed, unpushed
 local commit, branch mismatch, remote-head mismatch, a well-formed but
 fabricated SHA that matches nothing on the remote, clean pass — 7/7).
@@ -445,6 +445,19 @@ scripts/check-daily-maintenance.sh check     # exit 0 = today's gate ran; skip t
 Read the push guards too, every time, even when the day's gate is current
 (see "Push Guards Armed" below): `tillandsias-plan script run scripts/lua/check-hooks-armed.lua`.
 
+**On `due:*`, take the cycle's startup boundary BEFORE running the body** (order
+888-3d6x). The body is not inert: it runs the gates it maintains, and one of
+them can fail and need a fix. Anything the body changes before Start Of Cycle
+step 3 exists predates the boundary, so the cycle cannot attest it and loses its
+`MO-FULL:` marker (measured on tlatoanis-macbook-air 2026-08-25: a dead size
+trigger the body found, fixed in three files, cost that cycle its marker). Take
+it in the checkout you will work in, exactly as step 3 does, and reuse it there:
+
+```bash
+boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
+scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+```
+
 It prints exactly one line matching
 `^(ok:daily-maintenance-(current|stamped):[0-9]{4}-[0-9]{2}-[0-9]{2}|skip:forge-exempt|due:(no-marker|unreadable-marker|stale:[0-9]{4}-[0-9]{2}-[0-9]{2}))$`
 and exits 0 only when today's gate is recorded. **`due:*` means run the body**;
@@ -495,7 +508,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    On Linux, confirm this host is not carrying the orphaned enclave proxy
    block (order 923-rmtw):
    ```bash
-   scripts/check-containers-conf-proxy-env.sh   # ok:… | drift:… | unavailable:…
+   tillandsias-plan script run scripts/lua/check-containers-conf-proxy-env.lua   # ok:… | drift:… | unavailable:…
    ```
    `[engine] env` in containers.conf is injected into EVERY container on every
    network, and `proxy` resolves only inside the enclave. Init used to write
@@ -952,6 +965,11 @@ filing — not the prompt.
    boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
    scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
    ```
+   **Already taken at Start Of Day? Reuse it; do not snapshot again** (order
+   888-3d6x). When the daily check answered `due:*`, the boundary was taken
+   before the maintenance body ran (see "Start Of Day"), and a second snapshot
+   now would absorb anything the body changed into the baseline it is judged
+   against.
    The guard records `git status --porcelain=v1 -z --untracked-files=all`
    plus content hashes for every status-visible dirty path. If the worktree is
    dirty, treat every recorded path as immutable sibling/operator work unless
@@ -1918,7 +1936,7 @@ ROUTES a row to another host — ask whether a sibling branch already holds it
 (order 1513-pppk):
 
 ```bash
-scripts/check-claims-across-branches.sh --batch <order>...
+tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <order>...
 # -> claimed-elsewhere:<order>:<branch> per held row, then ok:cross-branch-claims:<n>
 #    blocked:* means the fold could not be read: do not treat it as "free"
 ```

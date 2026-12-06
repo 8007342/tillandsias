@@ -72,10 +72,45 @@ record() { # rc skipped
 # elects exactly one winner. The trap approximates flock's auto-release; a
 # SIGKILLed cycle is covered by the liveness check on the next fire.
 exec 9>"$LOCK" || { echo "fail:cycle-driver:rc=3"; exit 3; }
+# ORDER 2471-kdkr: WHO HOLDS IT. A held flock used to say only
+# `skip:overlap-lock-held`, which is also exactly what a LEAKED holder produced
+# (a child that inherited fd 9 and outlived its cycle), so a dead cadence and a
+# busy one read the same. Name every process with the lock file open, from
+# /proc (Linux); elsewhere say holders=unknown rather than guess. Same grammar
+# as cycle-checkout-lock.sh: skip:overlap-lock-held:<holder-description>.
+_flock_holders() {
+    local _p _fd _out="" _abs
+    # $LOCK is built from `git rev-parse --git-dir`, which is RELATIVE (.git) in a
+    # plain checkout; /proc fd links are absolute, so compare the resolved path.
+    _abs="$(cd "$(dirname "$LOCK")" 2>/dev/null && pwd -P)/$(basename "$LOCK")"
+    [ -d /proc/self/fd ] || { printf 'unknown'; return; }
+    for _p in /proc/[0-9]*; do
+        [ "${_p#/proc/}" = "$$" ] && continue
+        for _fd in "$_p"/fd/*; do
+            if [ "$(readlink "$_fd" 2>/dev/null)" = "$_abs" ]; then
+                _out="${_out:+$_out,}${_p#/proc/}/$(cat "$_p/comm" 2>/dev/null)"
+                break
+            fi
+        done
+    done
+    printf '%s' "${_out:-unknown}"
+}
+# ORDER 2603-cdfl: the lock-DIRECTORY holder is named too, in the same grammar
+# (holders=<pid>/<comm>). The dir records its holder's pid, so naming it needs
+# no /proc; `ps -o comm=` answers on Linux and macOS alike. Before this, every
+# darwin skip (no flock(1), so always the dir) said a bare
+# `skip:overlap-lock-held`: the 2471-kdkr ambiguity, left open on the one
+# platform that only has the dir.
+_dir_holder() {
+    local _c
+    _c="$(ps -o comm= -p "$1" 2>/dev/null)"
+    _c="${_c##*/}"
+    printf '%s/%s' "$1" "${_c:-unknown}"
+}
 if command -v flock >/dev/null 2>&1; then
     if ! flock -n 9; then
         record 0 true
-        echo "skip:overlap-lock-held"
+        echo "skip:overlap-lock-held:holders=$(_flock_holders)"
         exit 0
     fi
     # ORDER 873-zcim — CROSS-ARM CHECK. Prompt-launched cycles (an operator
@@ -95,7 +130,7 @@ if command -v flock >/dev/null 2>&1; then
         _xa_age=$(( $(date +%s) - _xa_born ))
         if [ -n "$_xa_pid" ] && kill -0 "$_xa_pid" 2>/dev/null && [ "$_xa_age" -le 10800 ]; then
             record 0 true
-            echo "skip:overlap-lock-held"
+            echo "skip:overlap-lock-held:holders=$(_dir_holder "$_xa_pid")"
             exit 0
         fi
         # Stale prompt-lane lock (dead holder / beyond bound): reclaim it so a
@@ -111,13 +146,13 @@ else
         _age=$(( $(date +%s) - _born ))
         if [ -n "$_holder" ] && kill -0 "$_holder" 2>/dev/null && [ "$_age" -le 10800 ]; then
             record 0 true
-            echo "skip:overlap-lock-held"
+            echo "skip:overlap-lock-held:holders=$(_dir_holder "$_holder")"
             exit 0
         fi
         rm -rf "$LOCKD" 2>/dev/null || true
         if ! mkdir "$LOCKD" 2>/dev/null; then
             record 0 true
-            echo "skip:overlap-lock-held"
+            echo "skip:overlap-lock-held:holders=unknown"
             exit 0
         fi
     fi
@@ -147,7 +182,14 @@ else
         --prompt "${TILLANDSIAS_CYCLE_PROMPT:-Use the ./skills/meta-orchestration skill.}"
 fi
 
-"$@"
+# ORDER 2471-kdkr: THE CYCLE RUNS WITHOUT THE LOCK FD. fd 9 holds the flock for
+# this whole process; a child that inherits it holds the lock too, and a child
+# that outlives the cycle (toolbox's p11-kit-server, started during a gate) kept
+# every later fire skipping. `9>&-` closes fd 9 for the command only: bash keeps
+# its own close-on-exec copy, so this driver still holds the lock and no child
+# can (measured 2026-11-29: the child sees 0 lock fds, the lock stays held, and
+# frees when the driver exits).
+"$@" 9>&-
 RC=$?
 record "$RC" false
 if [ "$RC" -eq 0 ]; then

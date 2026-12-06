@@ -2,7 +2,7 @@
 -- @trace order:2243-urcy
 --
 -- test-ghost-trace-yaml-anchoring.lua — the ghost-trace gate
--- (scripts/trace-coverage.sh --gate) catches an ANCHORED trace annotation that
+-- (scripts/lua/trace-coverage.lua --gate) catches an ANCHORED trace annotation that
 -- names a spec which does not exist, and ignores the same words in prose.
 -- Ported from scripts/test-ghost-trace-yaml-anchoring.sh (order 2243-urcy pays
 -- the carried shell-to-lua item); same five scenarios and verdict line.
@@ -19,10 +19,15 @@ local FIX = "openspec/litmus-tests/zz-ghost-anchor-fixture-" .. tostring(time.no
 local root = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }).stdout or "")
 local pass, fail = 0, 0
 
+-- The gate's own module, in-process (2624-tclu: it replaced scripts/trace-coverage.sh --gate).
+-- Exit codes are the CLI's: 0 green, 1 drift, 3 the scan did not finish.
+local TC = require "common.trace_coverage"
 local function gate()
-    local r = proc.run({ argv = { "bash", root .. "/scripts/trace-coverage.sh", "--gate" }, timeout_ms = 300000,
-        env = { PATH = env.get("PATH"), HOME = env.get("HOME") } })
-    return r.code
+    local s = TC.scan(root)
+    if not s then return 3 end
+    local g = TC.gate(root, s.ghosts)
+    if not g then return 3 end
+    return g.ok and 0 or 1
 end
 local function cleanup() proc.run({ argv = { "rm", "-f", root .. "/" .. FIX }, timeout_ms = 10000 }) end
 local function result(name, want, got)

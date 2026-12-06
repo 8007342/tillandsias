@@ -28,7 +28,6 @@
 9 scripts/bench-inference-floor.sh
 1 scripts/build-image.sh
 18 scripts/check-mcp-expert-health.sh
-2 scripts/check-must-ship-rows.sh
 2 scripts/check-nix-deps-stability.sh
 1 scripts/check-stranded-in-progress.sh
 1 scripts/check-yaml-reader-availability.sh
@@ -50,7 +49,6 @@
 1 scripts/probe-nix-capability.sh
 1 scripts/record-ci-phase-result.sh
 3 scripts/record-expert-accuracy.sh
-1 scripts/record-nix-cache-metrics.sh
 10 scripts/refusal-calibration/inject-negatives.sh
 9 scripts/refusal-calibration/measure-bands.sh
 12 scripts/refusal-calibration/measure-recall-at-k.sh
@@ -59,4 +57,3 @@
 1 scripts/test-opencode-vault-auth-content.sh
 6 scripts/tillandsias-host-push-cert.sh
 10 scripts/update-convergence-dashboard.sh
-3 scripts/windows-host-capability-probe.sh

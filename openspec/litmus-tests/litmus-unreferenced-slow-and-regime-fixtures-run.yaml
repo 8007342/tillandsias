@@ -15,7 +15,7 @@ severity: high
 size: long
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
 critical_path:
   - step: "the sigpipe census empty-tree mode discriminates"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-census-sigpipe-verdict-pipelines.lua 2>&1"
@@ -37,9 +37,9 @@ critical_path:
     timeout_ms: 600000
   - step: "field-get ternary and CWD ledger resolution"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-field-get.lua 2>&1"
-    expected_behavior: "ok:plan-field-get:[0-9]+|skip:plan-field-get:"
+    expected_behavior: "ok:plan-field-get:[0-9]+|skip:field-get:"
     assert_exit: 0
-    assert_output_matches: "ok:plan-field-get:[0-9]+|skip:plan-field-get:"
+    assert_output_matches: "ok:plan-field-get:[0-9]+|skip:field-get:"
     timeout_ms: 120000
   - step: "the macOS model share is writable two levels deep"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-macos-model-share-writable.lua 2>&1"

@@ -19,7 +19,16 @@ LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 # DISTRO: microdnf (Fedora Minimal), NOT apk (Alpine) or dnf (standard Fedora)
 # DISTRO: wget intentionally omitted — curl is the HTTP tool here.
 #         Rust health checks (handlers.rs) MUST use curl, not wget.
+# Order 2413-jprz: lua + lua-filesystem + lua-lpeg are the image's Lua runtime
+# (operator ruling 2026-11-26: Lua, then Rust, then Go in every container). The
+# distro Lua, as chosen for images/git (2413-thcz), and the same packages as the
+# forge base (images/default/Containerfile.base), not the 10.9 MB static
+# tillandsias-plan. They go in THIS install, not a layer of their own: a separate
+# microdnf layer re-copies the whole rpm database (measured 7.4 MB for the layer,
+# about 1 MB of it Lua). Runtime only: porting this image's 9 scripts is later
+# work (2374-wy4f lists which are portable).
 RUN microdnf install -y bash curl ca-certificates zstd tar gzip pciutils \
+        lua lua-filesystem lua-lpeg \
     && microdnf clean all
 
 # -- Vulkan userspace for the AMD GPU lane --
@@ -56,6 +65,24 @@ RUN microdnf install -y vulkan-loader mesa-vulkan-drivers vulkan-tools \
 # /api/version readiness probe only while llama-server is healthy (SLOT-2).
 # Fedora's package, like the enclave router's Caddy; idle under the ollama engine.
 RUN microdnf install -y caddy \
+    && microdnf clean all
+
+# -- Lemonade Server, the multi-backend router beside ollama --
+# @trace order:2555-xx2m, spec:inference-container
+# Lemonade (lemonade-sdk/lemonade, Apache-2.0) serves the OpenAI-compatible API the
+# forge routers and Local Experts already speak on Windows and macOS. Here it runs
+# INSIDE this container on the enclave only, reached as http://inference:13305/api/v1
+# (no host port is ever published; the tray reaches it with `podman exec`, the same
+# socket channel it uses for ollama). The "embeddable" build is used, not the fc44
+# RPM: the RPM pulls systemd and its scriptlets fail in a container (measured
+# 2026-12-01).
+# Backends (llama.cpp cpu/vulkan/rocm) are NOT baked: lemond installs them on
+# demand into the model volume and verifies each against the sha256 table in its
+# own resources/backend_versions.json.
+# The engine itself is fetched, verified against its pinned SHA-256 and
+# unpacked at FIRST RUN into the model volume (lemonade-lane.sh, order
+# 2589-lmfr): image creation stays microdnf-only. These are its runtime libs.
+RUN microdnf install -y openssl-libs libcurl libgomp zlib \
     && microdnf clean all
 
 # -- Create non-root user --
@@ -126,6 +153,8 @@ COPY tiers/ /usr/local/share/tillandsias/tiers/
 # when sourced, runnable standalone for litmus.
 COPY llama-server-lane.sh /usr/local/bin/tillandsias-llama-server-lane.sh
 COPY llama-server.Caddyfile /usr/local/share/tillandsias/llama-server.Caddyfile
+# @trace order:2555-xx2m — Lemonade Server lane
+COPY lemonade-lane.sh /usr/local/bin/tillandsias-lemonade-lane.sh
 # @trace spec:external-logs-layer
 # Manifest of curated external log files published by this image.
 # The tray-side auditor reads this at /etc/tillandsias/external-logs.yaml
@@ -136,11 +165,12 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
     /usr/local/bin/tillandsias-preload-policy.sh \
     /usr/local/bin/tillandsias-engine-tuning.sh \
     /usr/local/bin/tillandsias-engine-integrity.sh \
-    /usr/local/bin/tillandsias-llama-server-lane.sh
+    /usr/local/bin/tillandsias-llama-server-lane.sh \
+    /usr/local/bin/tillandsias-lemonade-lane.sh
 
 USER 1000:1000
 
-EXPOSE 11434
+EXPOSE 11434 13305
 
 # @trace spec:inference-container, spec:socket-container-orchestration
 # @trace spec:inference-container — order 406 truthful readiness

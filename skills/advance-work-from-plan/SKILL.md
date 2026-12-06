@@ -381,7 +381,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 1.  **Claim by flipping status, and push it BEFORE the work.**
 
     ```bash
-    scripts/check-claims-across-branches.sh <packet-id>   # FIRST. see below
+    tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- <packet-id>   # FIRST. see below
     tillandsias-plan set-field <packet-id> status in_progress \
         --host "$(hostname -s)" --reason "claimed for cycle <UTC ts> by $agent_id"
     git add plan/index.d/
@@ -435,7 +435,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     reading a state that can be hours stale, and 814-iyu7 (two hosts, 1009-gccx,
     claims 5m14s apart) is what that costs.
 
-    So `check-claims-across-branches.sh` folds every sibling branch's ledger and
+    So `check-claims-across-branches.lua` folds every sibling branch's ledger and
     exits 1 with `claimed-elsewhere:<packet>:<branch>`. **One fetch, ~1s.** It is
     NOT a lock: two hosts claiming inside the same fetch still collide, and the
     timestamp rule below still arbitrates. It turns an hours-wide race into a
@@ -773,7 +773,7 @@ Hard rules:
 - **Develop THROUGH the idiomatic layers — no ssh/root/side channels into the guest.** The control wire / `--diagnose` / ExecOneShot / PTY-attach (+`TILLANDSIAS_PTY_DEBUG` tee) surfaces are the ONLY sanctioned guest access, for forensics and debugging exactly as for runtime. A task the layer cannot do is a product gap: file a packet extending the layer instead of side-stepping. Root exec anywhere in guest/forge is a finding, not a tool. Canonical: `methodology/multi-host-development.yaml` `idiomatic_layers_for_agents` (The Tlatoāni, 2026-07-10, order 271).
 - **Container security flags are non-negotiable**: `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--userns=keep-id`, `--rm`.
 - **Pre-commit hooks and release signing** are not optional.
-- **Acquire the smoke lock for source-mutating migrations**: Destructive, file-moving, or source-mutating directory migrations (e.g., file-restructuring tasks) MUST run under the shared smoke lock `build-install-smoke-e2e` (using `scripts/with-smoke-lock.sh`) or a corresponding lease, so that concurrent E2E gates do not read or execute from a half-migrated or half-restructured tree.
+- **Acquire the smoke lock for source-mutating migrations**: Destructive, file-moving, or source-mutating directory migrations (e.g., file-restructuring tasks) MUST run under the shared smoke lock `build-install-smoke-e2e` (using `tillandsias-plan lock run`, order 2115-jkdv) or a corresponding lease, so that concurrent E2E gates do not read or execute from a half-migrated or half-restructured tree.
 
 - **Check and test with the gate's feature set, and quote the set beside the
   count.** `cargo check -p tillandsias-headless --features tray` does NOT

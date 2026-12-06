@@ -2,7 +2,7 @@
 -- @trace order:1247-amcu, order:631-wpkd, spec:methodology-accountability
 --
 -- test-skills-single-source-affordances.lua — every refusal of
--- scripts/check-skills-single-source.sh says WHY it refused and WHAT would
+-- scripts/lua/check-skills-single-source.lua says WHY it refused and WHAT would
 -- make it not a refusal (1247-amcu): labelled "  why:" / "  remedy:" lines on
 -- stderr, beside its unchanged one-line stdout verdict.
 --
@@ -11,13 +11,16 @@
 --   1 second-source  a real directory where a link belongs
 --   2 absolute-link  a runtime link with an absolute target
 --   3 dangling-link  a runtime link to an untracked path
---   4 STATIC every verdict site carries an _afford call on its line or the
---     line above, or an `affordance-ok:` marker on the line above.
+--   4 STATIC every "violation:" literal in the checker is the first argument
+--     of a refuse(verdict, why, remedy) call, and refuse() writes both labelled
+--     lines before it emits (2590-bauf: the checker was .sh,
+--     whose sites were matched by `echo "violation:` and an _afford beside it).
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-skills-single-source-affordances.lua
 -- Verdict: ok:skills-single-source-affordances:<n> arms | violation:skills-single-source-affordances:<arm>
 
-local SUBJECT = "scripts/check-skills-single-source.sh"
+local SUBJECT = "scripts/lua/check-skills-single-source.lua"
+local PLAN = (require "common.fixture").plan_binary()
 local arms, failed = 0, {}
 
 local function arm(name, cond, detail)
@@ -52,7 +55,7 @@ local function repo(name, setup)
 end
 
 local function check(dir)
-    local r = proc.run{ argv = { "bash", SUBJECT }, timeout_ms = 30000,
+    local r = proc.run{ argv = { PLAN, "script", "run", root .. "/" .. SUBJECT }, timeout_ms = 30000,
         env = { SKILLS_CHECK_ROOT = dir, SKILLS_CHECK_RUNTIMES = ".rt" } }
     return r.code, text.trim(r.stdout or ""), r.stderr or ""
 end
@@ -78,19 +81,25 @@ arm("3 dangling-link refuses with why and remedy",
 
 -- 4 static
 local src = fs.read(SUBJECT) or ""
-local prev, bare, n = "", {}, 0
+local bare, n, sites, body, in_refuse = {}, 0, 0, "", false
 for line in (src .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
-    local emits = (line:find('echo "violation:', 1, true) or line:find('echo "refused:', 1, true))
-        and not line:match("^%s*#")
-    if emits and not line:find("_afford ", 1, true) and not prev:find("_afford ", 1, true)
-        and not prev:find("affordance-ok:", 1, true) then
-        bare[#bare + 1] = tostring(n)
+    if line:match("^local function refuse%(") then in_refuse = true end
+    if in_refuse then
+        body = body .. line .. "\n"
+        if line:match("^end") then in_refuse = false end
     end
-    prev = line
+    local emits = (line:find('"violation:', 1, true) or line:find('"refused:', 1, true))
+        and not line:match("^%s*%-%-")
+    if emits then
+        sites = sites + 1
+        if not line:match("^%s*refuse%(") then bare[#bare + 1] = tostring(n) end
+    end
 end
-arm("4 every verdict site carries _afford or an affordance-ok reason",
-    #src > 0 and #bare == 0, "bare verdict lines: " .. table.concat(bare, ","))
+local wi, ri, ei = body:find('"  why: "', 1, true), body:find('"  remedy: "', 1, true), body:find("verdict.emit(v, 1)", 1, true)
+arm("4 every verdict site is a refuse(verdict, why, remedy) call, and refuse prints why and remedy before emitting",
+    sites > 0 and #bare == 0 and wi and ri and ei and wi < ei and ri < ei,
+    "sites=" .. sites .. " bare verdict lines: " .. table.concat(bare, ",") .. " refuse-body-ok=" .. tostring(wi and ri and ei and true))
 
 proc.run{ argv = { "rm", "-rf", root .. "/" .. REL } }
 if #failed > 0 then
