@@ -1826,7 +1826,7 @@ So a validation packet this loop writes should say, explicitly:
 ## Stranded-claim sweep (coordinator, every cycle)
 
 ```bash
-scripts/check-stranded-in-progress.sh
+tillandsias-plan script run scripts/lua/check-stranded-in-progress.lua
 tillandsias-plan script run scripts/lua/check-landed-but-open.lua
 scripts/archive-plan-packets.sh
 ```

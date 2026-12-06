@@ -1,6 +1,6 @@
 -- @env PATH HOME
 -- @trace order:662-s9z5, order:943-unii, order:2027-e2cf, spec:ci-release
--- inputs: images/default/lib-common.sh plan/index.yaml scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/check-stranded-in-progress.sh scripts/cycle-preflight.sh scripts/lib/tool-dispatch.sh scripts/lua/check-fragment-status-loss.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/reclaim-stranded-claims.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
+-- inputs: images/default/lib-common.sh plan/index.yaml scripts/check-plan-binary-current.sh scripts/check-resumable-claim-dirt.sh scripts/lua/check-stranded-in-progress.lua scripts/cycle-preflight.sh scripts/lib/tool-dispatch.sh scripts/lua/check-fragment-status-loss.lua scripts/lua/test-plan-binary-probe-release-over-debug.lua scripts/plan-binary-probe.sh scripts/reclaim-stranded-claims.sh scripts/regenerate-cheatsheet-index.sh scripts/select-work-batch.sh scripts/with-wsl2-builder.sh scripts/wsl-plan-expert-ensure.sh VERSION lib/lua/common/ crates/tillandsias-plan/
 --
 -- test-reclaim-stranded-claims.lua — scripts/reclaim-stranded-claims.sh after its 662-s9z5
 -- rewrite (delegate to expire-claims; typed refusals; an apply that reclaims nothing exits
@@ -35,10 +35,11 @@ local NOW = "1787443200" -- 2026-08-23T00:00:00Z
 
 local function scaffold(claim_ts)
     local d = T:scratch()
-    fs.mkdir(d.rel .. "/scripts"); fs.mkdir(d.rel .. "/plan/index.d")
-    for _, f in ipairs({ "reclaim-stranded-claims.sh", "check-stranded-in-progress.sh", "plan-binary-probe.sh" }) do
+    fs.mkdir(d.rel .. "/scripts/lua"); fs.mkdir(d.rel .. "/plan/index.d")
+    for _, f in ipairs({ "reclaim-stranded-claims.sh", "lua/check-stranded-in-progress.lua", "plan-binary-probe.sh" }) do
         fs.write(d.rel .. "/scripts/" .. f, fs.read("scripts/" .. f))
-        -- the subject runs ./scripts/check-stranded-in-progress.sh by path: fs.write drops the
+        -- the subject runs its scripts by path (the stranded sweep through the plan binary
+        -- since 2653-5uka): fs.write drops the
         -- exec bit that cp kept, and its "Permission denied" goes to 2>/dev/null as zero candidates
         T:must{ "chmod", "+x", d.abs .. "/scripts/" .. f }
     end
