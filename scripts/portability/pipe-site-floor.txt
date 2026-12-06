@@ -317,7 +317,6 @@ litmus openspec/litmus-tests/litmus-zen-default-with-ollama-shape.yaml 1
 scripts scripts/agent-identity.sh 5
 scripts scripts/allocate-gate-step-prefix.sh 6
 scripts scripts/archive-plan-packets.sh 13
-scripts scripts/archiver-check-memo.sh 2
 scripts scripts/attest-native-lint.sh 2
 scripts scripts/bench-accel-lane.sh 13
 scripts scripts/bench-inference-floor.sh 21
