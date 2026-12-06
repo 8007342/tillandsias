@@ -371,7 +371,6 @@ scripts scripts/check-skill-canonicalization.sh 4
 scripts scripts/check-stranded-in-progress.sh 5
 scripts scripts/check-test-baseline.sh 8
 scripts scripts/claim-ledger-node.sh 6
-scripts scripts/clamp-ca-material.sh 1
 scripts scripts/claude-delegate.sh 1
 scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3
