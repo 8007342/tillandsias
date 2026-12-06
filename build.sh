@@ -5683,7 +5683,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # network survives every future launch (the same installed-base gap as the
     # containers.conf block above).
     _step "Checking the enclave network is internal (972-a8vh)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-enclave-network-internal.sh" source 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-enclave-network-internal.lua" source 2>&1; then
         _error "a launcher creates the enclave network without --internal — the proxy would not be the only way out"
         exit 1
     fi
@@ -5707,7 +5707,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # `podman network rm`, not a code change, and failing here would make one
     # host's stale network every host's red build (699-dycj). The launcher
     # refuses to reuse it at the point where reuse would happen.
-    _run bash "$SCRIPT_DIR/scripts/check-enclave-network-internal.sh" check 2>&1 || true
+    _run_lua_decider "scripts/lua/check-enclave-network-internal.lua" check 2>&1 || true
 
     # Order 923-rmtw, shell half. A pasted copy of a Rust constant stops
     # tracking its source: run-forge-project.sh and orchestrate-enclave.sh each
