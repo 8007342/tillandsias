@@ -410,7 +410,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-gate-step-regimes)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-gate-step-regimes.lua" ;;
-        check-added-test-is-referenced) DEC_OUT="$(TILLANDSIAS_ADDED_TEST_BASE="$BASE" bash "$SELF_DIR/check-added-test-is-referenced.sh" 2>&1)"; return $? ;;
+        check-added-test-is-referenced)
+            # 2632-fmvu: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_ADDED_TEST_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-added-test-is-referenced.lua" ;;
         check-refusal-affordance-added) DEC_OUT="$(TILLANDSIAS_AFFORDANCE_BASE="$BASE" bash "$SELF_DIR/check-refusal-affordance-added.sh" 2>&1)"; return $? ;;
         check-rust-source-pin-added)
             _lua_runner "$name" || return 3

@@ -15,7 +15,7 @@ severity: high
 size: long
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
 critical_path:
   - step: "the sigpipe census empty-tree mode discriminates"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-census-sigpipe-verdict-pipelines.lua 2>&1"

@@ -1,5 +1,4 @@
 # The .sh deciders allowed to exist (1384-bxhk). May only SHRINK.
-scripts/check-added-test-is-referenced.sh
 scripts/check-append-vs-origin-fold.sh
 scripts/check-archive-answerability.sh
 scripts/check-arrival-routing.sh
@@ -80,7 +79,6 @@ scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
 scripts/test-script-exec-bits.sh
 scripts/test-selector-drops-cross-branch-claims.sh
-scripts/test-set-field-refuses-unknown-flags.sh
 scripts/test-sigpipe-verdict-pipelines.sh
 scripts/test-skill-canonicalization-remedy.sh
 scripts/test-spec-index-endpoint-classification.sh

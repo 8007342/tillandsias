@@ -5,7 +5,7 @@ description: >
   ORDER 2098-i5fr (family A of 2096-pq2g, part 3). Sixteen hermetic shell
   fixtures for the land, push, litmus, smoke and launcher lanes were green and
   meaningful, but nothing that runs on its own ever ran them, so
-  scripts/check-added-test-is-referenced.sh counted them in its standing
+  scripts/lua/check-added-test-is-referenced.lua counted them in its standing
   total. Each pins a regression named in its header. This litmus runs each one
   and requires its own verdict line. Measured green on macuahuitl 2026-11-17,
   one at a time under a 6 GiB cap.
@@ -13,7 +13,7 @@ severity: high
 size: quick
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
 critical_path:
   - step: "a blocked push is refused within a bound, not silence"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-land-push-bounded.lua 2>&1"
