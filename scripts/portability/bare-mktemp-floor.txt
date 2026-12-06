@@ -40,7 +40,6 @@ scripts/refusal-calibration/apply-relabelled-561.sh 1
 scripts/scan-litmus-expression-pinning.sh 1
 scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
-scripts/test-concurrent-forge-shared-stack.sh 1
 scripts/test-enclave-network-internal-discovery.sh 2
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1

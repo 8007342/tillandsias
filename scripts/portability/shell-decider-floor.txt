@@ -43,7 +43,6 @@ scripts/test-awk-float-lc-numeric.sh
 scripts/test-change-class.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
-scripts/test-concurrent-forge-shared-stack.sh
 scripts/test-enclave-network-internal-discovery.sh
 scripts/test-forge-swap-service.sh
 scripts/test-fragment-status-loss.sh
