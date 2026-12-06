@@ -36,6 +36,7 @@
 #![cfg_attr(not(all(feature = "listen-vsock", unix)), allow(dead_code))]
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -54,12 +55,42 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 
 /// True once a tray has dialed the relay listener.
 pub(crate) fn armed() -> bool {
-    ARMED.load(Ordering::SeqCst)
+    ARMED.load(Ordering::SeqCst) || marker_present(Path::new(STATE_DIR), ARMED_MARKER)
 }
 
 /// Mark armed; true when this call made the transition.
 pub(crate) fn arm() -> bool {
-    !ARMED.swap(true, Ordering::SeqCst)
+    let made = !ARMED.swap(true, Ordering::SeqCst);
+    if made {
+        write_marker(Path::new(STATE_DIR), ARMED_MARKER);
+    }
+    made
+}
+
+/// ORDER 2628-pkhz: a lane launch runs in its OWN process (the tray spawns
+/// `tillandsias-headless --local-models …` over wsl.exe), which inherits
+/// neither this service's statics nor its env. Measured on doris: the
+/// Local Models forge got `inference:13305` and the linux router profile while
+/// the service had armed the relay 20 minutes earlier. The service records both
+/// facts on the guest's tmpfs; a launch reads them.
+pub(crate) const STATE_DIR: &str = "/run/tillandsias";
+/// Present while a tray has armed the Lemonade relay this boot.
+pub(crate) const ARMED_MARKER: &str = "lemonade-relay-armed";
+/// Present on a VM guest (Windows/macOS), which never runs local inference.
+pub(crate) const VM_GUEST_MARKER: &str = "vm-guest-no-local-inference";
+
+/// Best effort: a guest that cannot write its tmpfs keeps the old behaviour.
+pub(crate) fn write_marker(dir: &Path, name: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(name), b"1\n");
+}
+
+pub(crate) fn clear_marker(dir: &Path, name: &str) {
+    let _ = std::fs::remove_file(dir.join(name));
+}
+
+pub(crate) fn marker_present(dir: &Path, name: &str) -> bool {
+    dir.join(name).is_file()
 }
 
 /// The enclave Lemonade the inference container serves (order 2555-xx2m).
@@ -844,6 +875,20 @@ mod tests {
     #[test]
     fn relay_forge_env_is_empty_unless_armed_2562() {
         assert!(lemonade_relay_forge_env(false).is_empty());
+        // 2628-pkhz: a separate launch process sees what the service wrote.
+        let dir = std::env::temp_dir().join(format!("lemonade-marker-{}", std::process::id()));
+        assert!(!marker_present(&dir, ARMED_MARKER), "absent until written");
+        write_marker(&dir, ARMED_MARKER);
+        assert!(
+            marker_present(&dir, ARMED_MARKER),
+            "a launch reads the service's marker"
+        );
+        clear_marker(&dir, ARMED_MARKER);
+        assert!(
+            !marker_present(&dir, ARMED_MARKER),
+            "a fresh service clears it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
         let env = lemonade_relay_forge_env(true);
         assert!(env.contains(&(
             "TILLANDSIAS_LEMONADE_URL",
