@@ -137,7 +137,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/build-macos-dmg.sh` | tool | 145 | - |  |  |  |
 | pure | `scripts/bump-version.sh` | tool | 146 | - |  |  |  |
 | pure | `scripts/capture.sh` | tool | 156 | - |  |  |  |
-| pure | `scripts/census-admitted-missing-evidence.sh` | tool | 236 | - |  |  |  |
+| pure | `scripts/census-admitted-missing-evidence.sh` | tool | 236 | - |  |  | ported (2646-6z7d): scripts/lua/census-admitted-missing-evidence.lua, identical output |
 | pure | `scripts/census-litmus-step-enforcement.sh` | tool | 181 | - |  |  |  |
 | pure | `scripts/centicolon-grade.sh` | tool | 142 | - |  |  |  |
 | pure | `scripts/check-added-test-is-referenced.sh` | decider | 218 | - |  |  |  |

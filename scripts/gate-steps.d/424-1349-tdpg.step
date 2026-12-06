@@ -42,4 +42,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-24 darwin ok:census-admitted-m
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/census-admitted-missing-evidence.sh scripts/lua/test-census-admitted-missing-evidence.lua"
+STEP_READS="scripts/lua/census-admitted-missing-evidence.lua scripts/lua/test-census-admitted-missing-evidence.lua"
