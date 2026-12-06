@@ -481,7 +481,6 @@ scripts scripts/test-awk-float-lc-numeric.sh 6
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
 scripts scripts/test-enclave-network-internal-discovery.sh 1
-scripts scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh 13
 scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
