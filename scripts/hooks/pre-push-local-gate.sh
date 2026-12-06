@@ -2375,21 +2375,39 @@ fi
 # warning rendered as a pass, in the hook half of the guard whose whole subject
 # is a thing that cannot fail reading exactly like a thing that guards.
 # A verdict channel is only a channel if nothing else is mixed into it.
-if [[ -f scripts/check-added-test-is-referenced.sh ]]; then
-    _addedtest_err="$(mktemp)"
-    _addedtest_out="$(bash scripts/check-added-test-is-referenced.sh 2>"$_addedtest_err")"
-    _addedtest_rc=$?
-    _addedtest_detail="$(cat "$_addedtest_err" 2>/dev/null)"
-    rm -f "$_addedtest_err"
+# ORDER 2632-fmvu: the guard is Lua since its port, run by the plan binary
+# this host resolves. It uses only runner APIs v56.11.30.1 stable carries
+# (fs.read/list/exists, proc.run, env.get, log.raw, verdict.emit), so the
+# stable binary runs it unchanged — test-added-test-is-referenced.lua's ten
+# arms pass with TILLANDSIAS_ADDED_TEST_RUNNER pointed at it. A host with NO
+# binary that knows `script run` gets a could-not-run NOTE, never a green
+# check: the guard is advisory in its migration phase, so the note costs one
+# advisory, and it names itself instead of passing silently.
+if [[ -f scripts/lua/check-added-test-is-referenced.lua ]]; then
+    _addedtest_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _addedtest_plan=""
+    if [[ -n "$_addedtest_plan" ]] && grep -qx script <<<"$("$_addedtest_plan" capabilities 2>/dev/null)"; then
+        _addedtest_err="$(mktemp)"
+        _addedtest_out="$(TILLANDSIAS_REPO_ROOT="$REPO_ROOT" "$_addedtest_plan" script run scripts/lua/check-added-test-is-referenced.lua 2>"$_addedtest_err")"
+        _addedtest_rc=$?
+        _addedtest_detail="$(cat "$_addedtest_err" 2>/dev/null)"
+        rm -f "$_addedtest_err"
+    else
+        _addedtest_out="could-not-run:added-test-referenced:no-plan-binary-with-script-run"
+        _addedtest_rc=3
+        _addedtest_detail=""
+    fi
     case "$_addedtest_rc:$_addedtest_out" in
         0:ok:added-test-referenced:*)
             echo "${GRN}✓ ${_addedtest_out}${RST}" >&2
             ;;
-        0:warn:added-test-unreferenced:*)
+        0:advisory:added-test-unreferenced:*)
             echo "${YLW}⚠ this push adds a test nothing can fail because of (1325-ygq5)${RST}" >&2
             echo "${YLW}  ${_addedtest_out}${RST}" >&2
             printf '%s\n' "$_addedtest_detail" | head -8 | sed 's/^/  /' >&2
             echo "  Run it by hand and it will pass. That pass means nothing." >&2
+            ;;
+        3:could-not-run:*)
+            echo "${YLW}note: ${_addedtest_out} — added-test reference check not asked (rebuild: cargo build --release -p tillandsias-plan)${RST}" >&2
             ;;
         *)
             TILLANDSIAS_HOOK_DECIDER="added-test-is-referenced" \
@@ -2399,7 +2417,7 @@ if [[ -f scripts/check-added-test-is-referenced.sh ]]; then
             ;;
     esac
 else
-    echo "${YLW}note: scripts/check-added-test-is-referenced.sh absent — added-test reference check skipped${RST}" >&2
+    echo "${YLW}note: scripts/lua/check-added-test-is-referenced.lua absent — added-test reference check skipped${RST}" >&2
 fi
 
 # ORDER 1434-vm7g. Native clippy -D warnings on the Windows tray. It lives HERE
