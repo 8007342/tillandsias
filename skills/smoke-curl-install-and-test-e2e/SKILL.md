@@ -551,8 +551,11 @@ MSYS_NO_PATHCONV=1 wsl.exe -d tillandsias -u root -- bash -s < target/work/lane-
 # Wait for the rc= line, then keep the log WITHOUT any sign-in line:
 MSYS_NO_PATHCONV=1 wsl.exe -d tillandsias -u root -- cat /root/smoke/lane.log | tr -d '\r' \
   | grep -viE 'device|login|code|verif|token|auth' > target/smoke-e2e/04-opencode.log
-grep -qx 'SMOKE-AGENT-OK' target/smoke-e2e/04-opencode.log && grep -qx 'rc=0' target/smoke-e2e/04-opencode.log
+grep -qx 'rc=0' target/smoke-e2e/04-opencode.log
 ```
+
+Then judge `04-opencode.log` with §4's answer check; this lane adds no
+answer check of its own.
 
 Step 5 writes `credential-step.txt` as `measured: carried over; the --cloud
 clone succeeded; the sign-in flow was not exercised` when §4 passed and no one
