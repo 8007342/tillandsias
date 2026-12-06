@@ -470,7 +470,6 @@ scripts scripts/scan-litmus-expression-pinning.sh 4
 scripts scripts/scan-litmus-false-pass.sh 30
 scripts scripts/select-work-batch.sh 43
 scripts scripts/selective-tillandsias-reset.sh 1
-scripts scripts/session-tokens.sh 1
 scripts scripts/smoke-consecutive-lanes.sh 4
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5

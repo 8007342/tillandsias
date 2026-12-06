@@ -607,7 +607,7 @@ fi
 #       label=<what> [since=<utc>] [transcript=<path>]
 #
 # --from-transcript (order 1437-3pj7) measures the token fields with
-# scripts/session-tokens.sh from the harness transcript instead of taking them
+# `tillandsias-plan session-tokens` from the harness transcript instead of taking them
 # from the caller, and prints the measured line; every record carries `source`.
 #
 # `label` is what makes token_recur: possible: it names the WORK, not the cycle,
@@ -652,7 +652,16 @@ if [ "${1:-}" = "--emit-tokens" ]; then
         et_st_args=()
         [ -n "$et_transcript" ] && et_st_args+=(--transcript "$et_transcript")
         [ -n "$et_since" ] && et_st_args+=(--since "$et_since")
-        et_line="$(bash "$(dirname "$0")/session-tokens.sh" ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
+        # The work is `tillandsias-plan session-tokens`; with no binary the
+        # answer is source=absent (the resolver-only session-tokens.sh shim
+        # was removed, 2627-v848).
+        . "$SCRIPT_DIR/plan-binary-probe.sh"
+        et_plan="$(cd "$REPO_ROOT" && resolve_plan_binary 2>/dev/null)" || et_plan=""
+        case "$et_plan" in ./*) et_plan="$REPO_ROOT/${et_plan#./}" ;; esac
+        et_line=""
+        if [ -n "$et_plan" ]; then
+            et_line="$("$et_plan" session-tokens ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
+        fi
         [ -n "$et_line" ] || et_line="main_ctx=0 main_ctx_cumulative=0 subagent_tokens=0 agents=0 by_model=- source=absent"
         for kv in $et_line; do
             case "$kv" in
