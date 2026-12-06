@@ -39,6 +39,6 @@ observability:
 rollback:
   on_failure: >
     Pin the named variables to empty scratch files in the fixture (see
-    scripts/test-token-instrument.sh), or exempt it in the checker with the
+    scripts/lua/test-token-instrument.lua), or exempt it in the checker with the
     reason it never reports.
   command: "tillandsias-plan script run scripts/lua/check-cycle-metrics-fixtures-pin-logs.lua"
