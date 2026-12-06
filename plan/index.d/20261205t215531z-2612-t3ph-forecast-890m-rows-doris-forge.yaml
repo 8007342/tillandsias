@@ -9,7 +9,7 @@ packets:
     desired_release: v0.6
     pickup_role: any
     capability_tags: [forecast, local-models, lemonade, gpu]
-    size: XS
+    size: S
     estimated_hours: 1
     related: [2568-tyqn, 2553-lxbn]
     title: |
