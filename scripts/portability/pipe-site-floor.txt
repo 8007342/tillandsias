@@ -341,7 +341,7 @@ scripts scripts/check-capability-row.sh 17
 scripts scripts/check-carry-forward.sh 6
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-daily-maintenance.sh 2
-scripts scripts/check-dead-env-branches.sh 41
+scripts scripts/check-dead-env-branches.sh 39
 scripts scripts/check-deslop-due.sh 5
 scripts scripts/check-enclave-network-internal.sh 5
 scripts scripts/check-enclave-service-health.sh 16
@@ -374,12 +374,10 @@ scripts scripts/check-test-baseline.sh 8
 scripts scripts/claim-ledger-node.sh 6
 scripts scripts/clamp-ca-material.sh 1
 scripts scripts/claude-delegate.sh 1
-scripts scripts/cleanup-secrets.sh 1
 scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3
 scripts scripts/configure-codex.sh 4
 scripts scripts/configure-ollama.sh 4
-scripts scripts/container-teardown-straggler-probe.sh 1
 scripts scripts/cycle-checkout-lock.sh 6
 scripts scripts/cycle-metrics.sh 119
 scripts scripts/cycle-preflight.sh 5
@@ -401,9 +399,8 @@ scripts scripts/fleet-activity.sh 5
 scripts scripts/fleet-heartbeat.sh 9
 scripts scripts/forge-diagnostics-annex.sh 3
 scripts scripts/forge-e2e-rate-limit.sh 3
-scripts scripts/forge-liveness-probe.sh 2
 scripts scripts/forge-validate.sh 1
-scripts scripts/freshness-inventory.sh 17
+scripts scripts/freshness-inventory.sh 16
 scripts scripts/freshness-regime-budget.sh 18
 scripts scripts/gate-stamp.sh 34
 scripts scripts/generate-dashboard.sh 40
@@ -495,7 +492,7 @@ scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-gate-step-skip-exit.sh 3
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
-scripts scripts/test-groundtruth-corpus-declaration.sh 8
+scripts scripts/test-groundtruth-corpus-declaration.sh 7
 scripts scripts/test-guest-binaries-nix-lane.sh 9
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-image-build-convergence.sh 2
@@ -516,7 +513,7 @@ scripts scripts/test-pre-push-work-ref-lane.sh 12
 scripts scripts/test-pretooluse-command-policy.sh 3
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-running-image-freshness.sh 6
-scripts scripts/test-salvage-net.sh 13
+scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-script-exec-bits.sh 3
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-set-field-refuses-unknown-flags.sh 8
@@ -538,7 +535,6 @@ scripts scripts/trace-coverage.sh 5
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
 scripts scripts/update-convergence-dashboard.sh 32
-scripts scripts/validate-spec-cheatsheet-binding.sh 3
 scripts scripts/validate-traces.sh 17
 scripts scripts/verify-closure.sh 37
 scripts scripts/verify-version-monotonic.sh 2
