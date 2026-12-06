@@ -61,7 +61,6 @@ scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-binary-copy-refresh.sh
 scripts/test-plan-binary-probe.sh
-scripts/test-plan-field-get.sh
 scripts/test-plan-lane-agreeing-deletion.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-plan-orders-fragment-fold.sh
