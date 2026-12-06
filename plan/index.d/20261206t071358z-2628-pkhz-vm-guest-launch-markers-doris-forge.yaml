@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed and claimed by doris-forge (Windows), found in the operator's local Local Models smoke.
+packets:
+  - packet_id: a-vm-guest-lane-launch-sees-the-armed-relay-and-never-builds-the-ollama-image
+    order: 2628-pkhz
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, windows, vm-guest]
+    size: S
+    related: [2573-lmlb, 2562-lxwr, 2580-wnol]
+    title: |
+      A VM-guest lane launch sees the armed Lemonade relay and never builds or starts the ollama inference image
+    context: |
+      A lane launch runs in its own process (the tray spawns tillandsias-headless --local-models over
+      wsl.exe), which inherits neither the service's ARMED static nor its TILLANDSIAS_NO_LOCAL_INFERENCE
+      env. Measured on doris 2026-12-06T07:13:58Z: the Local Models forge got TILLANDSIAS_LEMONADE_URL=inference:13305 and
+      OPENCODE_ROUTER_HOST_PROFILE=linux with the relay armed 20 min earlier. The router answered "lists no
+      downloaded local chat model", and the launch waited on "image inference ensure". Fix: the service
+      writes /run/tillandsias/{lemonade-relay-armed,vm-guest-no-local-inference} (clearing the armed marker
+      on start), launches read them, and ensure_versioned_images drops "inference" when local inference is off.
+    exit_criteria:
+      - 'on a Windows guest a Local Models forge gets TILLANDSIAS_LEMONADE_TRANSPORT=relay and the router lists the host chat models'
+      - 'no lane launch on a VM guest builds or starts tillandsias-inference; Linux is unchanged'
+    verifiable_closure: 'cargo test -p tillandsias-headless --bin tillandsias -- lemonade lane_image_ensure green; operator smoke on doris 2026-12-06: OpenCode used the local models.'
+    next_action: Land; then re-run the Windows smoke on the next cut.
+events:
+  - packet_id: a-vm-guest-lane-launch-sees-the-armed-relay-and-never-builds-the-ollama-image
+    event:
+      type: note
+      ts: "2026-12-06T07:13:58Z"
+      host: doris-forge
+      summary: |-
+        claimed at filing by doris-forge; the operator confirmed OpenCode used the local models with this build installed by hand.
