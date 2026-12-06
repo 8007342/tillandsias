@@ -25,3 +25,20 @@ packets:
       - 'the test passes under concurrent gate load (for example cargo test -p tillandsias-plan with the archiver check running alongside), or its timing dependence is removed'
     verifiable_closure: 'cargo test -p tillandsias-plan lock_run:: green 20 times in a row under load on a Linux host.'
     next_action: Reproduce on Linux under load and record the failing assertion line.
+events:
+  - packet_id: lock-run-second-holder-timeout-test-fails-under-gate-load
+    event:
+      type: note
+      ts: "2026-12-06T00:49:15Z"
+      host: doris-forge
+      summary: |-
+        run231 gate log (relayed by the coordinator, verbatim):
+          2026-12-06T00:44:14Z smoke_lock[t] waiting path=/tmp/lockrun-test-1310165/t.lock timeout=0s
+          2026-12-06T00:44:14Z smoke_lock[t] timeout path=/tmp/lockrun-test-1310165/t.lock
+          2026-12-06T00:44:14Z smoke_lock[t] waiting path=/tmp/lockrun-test-1310165/t.lock timeout=0s
+          2026-12-06T00:44:14Z smoke_lock[t] timeout path=/tmp/lockrun-test-1310165/t.lock
+          panicked at crates/tillandsias-plan/src/lock_run.rs:340:9: assertion left == right failed  left: 75  right: 0
+        So :340 (after drop(held), expects acquire) got 75. Two timeout pairs for one test, and the
+        scratch dir is keyed by pid (1310165), not per test: suspect a shared lock path or a holder
+        that was not released before the second execute(), rather than plain load. A fix candidate
+        is a per-test unique dir (pid + test name + counter) and asserting the flock is released.
