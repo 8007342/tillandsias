@@ -1883,7 +1883,7 @@ distributed_work:
         claims, delegates each packet to ONE sub-agent at the packet's
         implementer_tier (sonnet or opus; an untagged row gets opus), and
         ACCEPTS ONLY A MEASURED CLOSURE: it runs
-        `scripts/verify-closure.sh <order>` (1443-qwpj), which executes the
+        `tillandsias-plan script run scripts/lua/verify-closure.lua -- <order>` (1443-qwpj), which executes the
         packet's own verifiable_closure command and compares the printed
         output to the criterion, and branches on that one line — ok:
         completion with the verify line as evidence; unmet: one
