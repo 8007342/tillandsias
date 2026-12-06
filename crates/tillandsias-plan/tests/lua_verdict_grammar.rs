@@ -108,7 +108,6 @@ const LEGACY: &[(&str, &[i32])] = &[
     ("unknown:", &[2]),
     ("unmet:", &[1]),
     ("unscoreable:", &[2]),
-    ("miss:", &[1]),
 ];
 
 #[test]

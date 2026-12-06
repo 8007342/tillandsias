@@ -35,7 +35,12 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/archiver-check-memo.lua -- digest|check|record
 --   digest  -> ok:archiver-check-memo-digest:<sha256> (0)
---   check   -> ok:archiver-check-memoized:<d8> (0) | miss:<reason> (1)
+--   check   -> ok:archiver-check-memoized:<d8> (0)
+--            | refused:archiver-check-memo:miss:<reason> (1)
+--   A miss is a house-grammar refusal, not the shell's bare miss:<reason>: an
+--   INSTALLED plan binary (a forge, a fresh worktree whose probe finds no
+--   target/release build) refuses a verdict word it does not know, and this
+--   tool must run under every runner the fleet has (2620-vcrt).
 --   record  -> ok:archiver-check-memo-recorded:<d8> (0)
 --   TILLANDSIAS_ARCHIVER_MEMO=<path> overrides the memo file (fixtures).
 
@@ -56,10 +61,10 @@ end
 
 local top = git({ "rev-parse", "--show-toplevel" })
 local ROOT = text.trim(top.stdout or "")
-if not top.ok or ROOT == "" then say("miss:not-a-git-repo", 1) end
+if not top.ok or ROOT == "" then say("refused:archiver-check-memo:miss:not-a-git-repo", 1) end
 local cd = git({ "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir" })
 local GIT_COMMON = text.trim(cd.stdout or "")
-if not cd.ok or GIT_COMMON == "" then say("miss:no-git-dir", 1) end
+if not cd.ok or GIT_COMMON == "" then say("refused:archiver-check-memo:miss:no-git-dir", 1) end
 local MEMO = env.get("TILLANDSIAS_ARCHIVER_MEMO")
 if MEMO == nil or MEMO == "" then MEMO = GIT_COMMON .. "/tillandsias-archiver-check.memo" end
 
@@ -136,7 +141,7 @@ local function digest()
             parts[#parts + 1] = ls.stdout or ""
         else
             local h = sh('if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi', { bin })
-            if not h.ok then say("miss:plan-binary-unhashable", 1) end
+            if not h.ok then say("refused:archiver-check-memo:miss:plan-binary-unhashable", 1) end
             parts[#parts + 1] = "plan-binary:" .. (h.stdout or "")
         end
     else
@@ -159,7 +164,7 @@ if verb == "check" then
     for _, l in ipairs(held) do
         if l == d then say("ok:archiver-check-memoized:" .. d:sub(1, 8), 0) end
     end
-    say(readable and "miss:ledger-or-instrument-changed" or "miss:no-memo", 1)
+    say(readable and "refused:archiver-check-memo:miss:ledger-or-instrument-changed" or "refused:archiver-check-memo:miss:no-memo", 1)
 end
 
 -- record: drop d where it stood, append it, keep the newest MEMO_KEEP; write
@@ -171,5 +176,5 @@ local first = math.max(1, #keep - MEMO_KEEP + 1)
 local body = {}
 for i = first, #keep do body[#body + 1] = keep[i] .. "\n" end
 local w = sh('tmp="$1.tmp.$$"\nprintf "%s" "$2" > "$tmp" && mv -f "$tmp" "$1"', { MEMO, table.concat(body) })
-if not w.ok then say("miss:memo-unwritable", 1) end
+if not w.ok then say("refused:archiver-check-memo:miss:memo-unwritable", 1) end
 say("ok:archiver-check-memo-recorded:" .. d:sub(1, 8), 0)

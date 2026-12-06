@@ -43,20 +43,14 @@ local function memo(verb)
 end
 
 local out, r = memo("check")
--- A plan binary built before 2644-5mi4 refuses the tool's miss: word, so every miss
--- arm would crash as a script error (measured on darwin by macbookair). Say that once.
-if (out .. (r.stderr or "")):find("LEGACY_VERDICT_WORDS", 1, true) then
-    T:refuse("plan-binary-predates-2644-5mi4",
-        "this tillandsias-plan does not accept the miss: verdict; rebuild it (cargo build --release -p tillandsias-plan)")
-end
-T:arm("no memo -> miss:no-memo", r.code ~= 0 and out == "miss:no-memo", out)
+T:arm("no memo -> miss:no-memo (as a refusal)", r.code ~= 0 and out == "refused:archiver-check-memo:miss:no-memo", out)
 out = memo("record")
 T:arm("record writes the memo", text.starts_with(out, "ok:archiver-check-memo-recorded:"), out)
 out = memo("check")
 T:arm("unchanged ledger -> hit", text.starts_with(out, "ok:archiver-check-memoized:"), out)
 fs.write(SC.rel .. "/plan/index.d/zz-archiver-memo-probe.yaml", "# probe\nevents: []\n")
 out = memo("check")
-T:arm("a new fragment -> miss", out == "miss:ledger-or-instrument-changed", out)
+T:arm("a new fragment -> miss", out == "refused:archiver-check-memo:miss:ledger-or-instrument-changed", out)
 T:must{ "rm", "-f", SC.abs .. "/plan/index.d/zz-archiver-memo-probe.yaml" }
 out = memo("check")
 T:arm("fragment removed -> hit again (digest is content, not time)",
@@ -115,14 +109,14 @@ T:arm("a second worktree with identical bytes (binary at another path) hits",
 fs.write(W.rel .. "/wt2/plan/index.d/20260102t000000z-other.yaml", "events: []\n")
 out = shared(WT, "check", wt_bin)
 T:arm("the second worktree with a different ledger misses (no vouching across trees)",
-    out == "miss:ledger-or-instrument-changed", out)
+    out == "refused:archiver-check-memo:miss:ledger-or-instrument-changed", out)
 out = shared(W.abs, "check")
 T:arm("the first worktree still hits: the set keeps every verified digest",
     text.starts_with(out, "ok:archiver-check-memoized:"), out)
 fs.write(W.rel .. "/bin/plan", "fake plan binary v2\n")
 out = shared(W.abs, "check")
 T:arm("a rebuilt plan binary at the same path misses (content, not path)",
-    out == "miss:ledger-or-instrument-changed", out)
+    out == "refused:archiver-check-memo:miss:ledger-or-instrument-changed", out)
 -- 2429-amem: a REAL tillandsias-plan embeds the checkout it was built from (surface_root's
 -- env!("CARGO_MANIFEST_DIR")), so two gate worktrees' builds of identical sources differ in bytes
 -- and a byte-keyed memo missed on every fresh worktree. The identity is the binary's build-id
@@ -143,7 +137,7 @@ T:arm("2429 a build of the same sources in another worktree (different bytes, sa
 stub(WT .. "/bin/plan", "bbbb", WT)
 out = shared(WT, "check", wt_bin)
 T:arm("2429 CONTROL a binary built from different sources (other build-id) misses",
-    out == "miss:ledger-or-instrument-changed", out)
+    out == "refused:archiver-check-memo:miss:ledger-or-instrument-changed", out)
 T:must{ "git", "-C", W.abs, "worktree", "remove", "--force", WT }
 
 T:finish()

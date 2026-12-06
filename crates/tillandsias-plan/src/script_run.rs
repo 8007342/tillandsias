@@ -137,9 +137,6 @@ pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
     // unscoreable (exit 2), a refusal to accept, never ok's 0.
     ("unmet:", &[1]),
     ("unscoreable:", &[2]),
-    // archiver-check-memo (911-m7js, ported in 2644-5mi4): the memo does not hold
-    // this ledger+instrument digest (exit 1), so the caller runs the real check.
-    ("miss:", &[1]),
 ];
 
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {
