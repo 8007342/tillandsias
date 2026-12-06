@@ -1,4 +1,4 @@
--- @env PATH HOME TILLANDSIAS_SET_FIELD_MUTANT
+-- @env PATH HOME
 -- @trace order:1285-vz27, spec:spec-traceability
 --
 -- test-set-field-refuses-unknown-flags.lua — set-field refuses an unknown flag BY NAME before any
@@ -8,9 +8,6 @@
 --
 -- EVERY ARM WRITES TO A COPY. The ledger is copied into a scratch dir and passed with --index: a
 -- test for a tool whose defect is an unwanted write must not be able to produce one.
---
--- ARM 5 (MUTANT) is opt-in, TILLANDSIAS_SET_FIELD_MUTANT=1: it restores the permissive parse in
--- crates/tillandsias-plan/src/main.rs, rebuilds, proves the write lands, then restores and rebuilds.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-set-field-refuses-unknown-flags.lua
 -- Verdict: ok:set-field-unknown-flags:<p>/<n>[ (<k> skipped)] | blocked:set-field-unknown-flags:<f>-failed-of-<n>
@@ -104,29 +101,11 @@ o = setf("yoga", "--host", "yoga", "--ts", TS)
 T:arm("ARM 4: a value byte-identical to another flag's argument is refused — the misparse's fingerprint",
     frags() == b and has(o, "byte-identical"), head1(o))
 
--- ARM 5 (MUTANT), opt-in.
-if env.get("TILLANDSIAS_SET_FIELD_MUTANT") ~= "1" then
-    skiparm("ARM 5 (MUTANT): opt-in — set TILLANDSIAS_SET_FIELD_MUTANT=1 to rebuild with the permissive parse; the pre-fix measurement is recorded on 1285-vz27")
-elseif fixture.which("cargo") == nil or fixture.which("cargo") == "" then
-    skiparm("ARM 5 (MUTANT): cargo is not on PATH here, so the permissive parse cannot be rebuilt")
-else
-    local MAIN = "crates/tillandsias-plan/src/main.rs"
-    local orig = fs.read(MAIN)
-    local mutated, n = orig:gsub("if VALUE_FLAGS%.contains%(&a%) {\n%s*i %+= 2;\n%s*} else if BOOL_FLAGS%.contains%(&a%) {\n%s*i %+= 1;\n%s*} else {",
-        "if true { i += 2; } else if false {", 1)
-    if n ~= 1 then
-        skiparm("ARM 5 (MUTANT): the patch did not apply — the parse has been restructured and this arm needs updating")
-    else
-        fs.write(MAIN, mutated)
-        T:run{ "cargo", "build", "--release", "-p", "tillandsias-plan", cwd = ROOT, timeout_ms = 900000 }
-        b = frags()
-        setf("mutant", "--append", "--host", "yoga", "--ts", TS, "--dry-run")
-        T:arm("ARM 5 (MUTANT): with the permissive parse restored, the unknown flag is absorbed and the write LANDS — the fixture observes the defect",
-            frags() > b, "the permissive parse did not reproduce the write, so ARMs 1-4 are not exercising what they claim")
-        fs.write(MAIN, orig)
-        T:run{ "cargo", "build", "--release", "-p", "tillandsias-plan", cwd = ROOT, timeout_ms = 900000 }
-    end
-end
+-- ARM 5 (MUTANT) is not run by this fixture. The .sh rebuilt the plan binary from a rewritten
+-- crates/tillandsias-plan/src/main.rs, which is a write into the tracked tree that a preflight
+-- KILL would leave behind (1611-imnj checkout-writers, #1959 eviction). The pre-fix measurement
+-- stands on 1285-vz27: the ARM 1 command line printed success and fragments went 1266 -> 1267.
+skiparm("ARM 5 (MUTANT): not run in-fixture (it would rewrite the checkout); the pre-fix measurement is recorded on 1285-vz27")
 
 out.line("")
 T:finish{
