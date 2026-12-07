@@ -29,7 +29,7 @@ A mention can still mislead. The **signal** column shows the exact match, so any
 | **listener** | any host; opens a socket, so check port use | 2 | 1 | 0 | 0 | 1 | 0 | **4** | 2 |
 | **all** | | 221 | 70 | 43 | 9 | 108 | 7 | **458** | 87 |
 
-**Not free to port** (see each row's note): the whole `image` column (108 files under `images/`) stays shell, ruled by the coordinator on 2026-12-06 because a container may ship no plan binary or Lua runner, unless a row says the image ships the runner (2637-e8ww); `skills/start-a-new-project/scaffold.sh` and `scripts/test-support/secret-tool-fake.sh` stay shell; `scripts/tillandsias-host-push-cert.sh` mints a credential; `scripts/test-token-instrument.sh` anchors another fixture. **Done from this pool so far:** validate-spec-cheatsheet-binding (#1936), verify-closure (#1937, the .sh kept until the next stable, 2620-vcrt). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
+**Not free to port** (see each row's note): the whole `image` column (108 files under `images/`) stays shell, ruled by the coordinator on 2026-12-06 because a container may ship no plan binary or Lua runner, unless a row says the image ships the runner (2637-e8ww); `skills/start-a-new-project/scaffold.sh` and `scripts/test-support/secret-tool-fake.sh` stay shell; `scripts/tillandsias-host-push-cert.sh` mints a credential; `scripts/test-git-mirror-vault-agent-auto-auth.sh` stays shell behind the credential door (GIT_CREDENTIAL_HELPER, coordinator 2026-12-06); `scripts/test-token-instrument.sh` anchors another fixture. **Done from this pool so far:** validate-spec-cheatsheet-binding (#1936), verify-closure (#1937, the .sh kept until the next stable, 2620-vcrt). **The free pure pool** (pure, no open PR, fixture/decider/tool): **144** files. 2 of them already have a Lua twin.
 
 ## Every file
 
@@ -145,7 +145,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-archive-answerability.sh` | decider | 440 | - |  |  |  |
 | pure | `scripts/check-arrival-routing.sh` | decider | 251 | - | #1626 |  |  |
 | pure | `scripts/check-build-cache-sweep.sh` | decider | 277 | - |  |  |  |
-| pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  |  |
+| pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  | ported (2650-jz8m): scripts/lua/check-carry-forward.lua, identical stdout and stderr |
 | pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  |  |
 | pure | `scripts/check-dead-env-branches.sh` | decider | 362 | - | #1933 |  |  |
 | pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  |  |
@@ -288,7 +288,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/test-forge-swap-service.sh` | fixture | 238 | - | #1180 |  |  |
 | pure | `scripts/test-fragment-status-loss.sh` | fixture | 656 | - |  |  |  |
 | pure | `scripts/test-gate-step-skip-exit.sh` | fixture | 169 | - |  |  |  |
-| pure | `scripts/test-git-mirror-vault-agent-auto-auth.sh` | fixture | 348 | - |  |  |  |
+| pure | `scripts/test-git-mirror-vault-agent-auto-auth.sh` | fixture | 348 | - |  |  | stays-shell (credential-door: GIT_CREDENTIAL_HELPER): coordinator 2026-12-06. The Lua runner refuses that name to every child (class A credential-shape, 2029-39bt §4.6), and the fixture must point the real relay at the real helper through it. No new locator and no door exemption, because a credential gate is not weakened for a test |
 | pure | `scripts/test-groundtruth-corpus-declaration.sh` | fixture | 444 | - | #1933 |  |  |
 | pure | `scripts/test-opencode-vault-auth-content.sh` | fixture | 203 | - | #1202 |  |  |
 | pure | `scripts/test-plan-binary-probe.sh` | fixture | 177 | - |  |  |  |

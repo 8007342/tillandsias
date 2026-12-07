@@ -83,15 +83,18 @@ gating_points:
   # regenerated at 06:37 while the `tillandsias-ca-key` secret is 21 hours old,
   # so the proxy's cert and key do not match. That is the guard being RIGHT —
   # squid would start and die with X509_check_private_key() naming neither
-  # file, which is the misreading this guard exists to prevent. It is host
-  # state, cleared by the launch path's ensure_proxy_ca_key_secret --replace,
-  # not a trunk defect; filed separately so a red here is diagnosed rather than
-  # absorbed.
+  # file, which is the misreading this guard exists to prevent. It was host
+  # state, not a trunk defect.
+  #
+  # ORDER 2609-gt7x: the proxy holds no CA material any more, so there is no
+  # certificate/key pair to disagree and the script now always answers
+  # `skip:proxy-holds-no-enclave-ca`. The step stays so a script that starts
+  # reporting a desync again is seen.
   - step: "the proxy's key secret matches the CA bundle it is bound to (998-3z6g)"
     command: "bash scripts/check-enclave-ca-consistency.sh"
     timeout_ms: 60000
     assert_output_matches: "(ok:enclave-ca-consistent|skip:)"
-    expected_behavior: "ok:enclave-ca-consistent, or an explicit skip: when the secret or cert is absent"
+    expected_behavior: "skip:proxy-holds-no-enclave-ca (the proxy no longer holds CA material, 2609-gt7x)"
 
 observability:
   traces:

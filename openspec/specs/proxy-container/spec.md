@@ -1,69 +1,135 @@
 <!-- @trace spec:proxy-container -->
 # proxy-container Specification
 
+<!-- freshness: auditor=linux-memo-fable5 date=2026-12-05 verdict=updated scope=order 2609-gt7x (operator ruling 2026-12-05) — the cache store and the single TLS bump are retired; the proxy holds no enclave CA material; requirements ea5f7215, 264e3f3a, cf4a2b9c and 7fdd474c are tombstoned at the end of Requirements and replaced by 4d94694b, 0513fef4 and bcc07437. Delta: openspec/changes/retire-proxy-cache/ -->
+
 ## Status
 
 active
 
 ## Purpose
 
-Caching HTTP/HTTPS forward proxy with a domain allowlist that mediates external
-traffic from forge containers. It is Alpine-based with Squid and a bounded 4GiB
-disk cache. HTTPS interception is deliberately exceptional: the proxy bumps
-only the exact GitHub release-asset CDN hostname and splices all other TLS
-traffic end to end.
+Allowlisting HTTP/HTTPS forward proxy that mediates external traffic from forge
+containers. It is Alpine-based with Squid. It is a policy gate and a forwarder:
+it enforces the domain allowlist and the egress tiers, and forwards `*.localhost`
+to the router. It stores nothing and decrypts nothing. After a step-1 peek at
+the TLS ClientHello it splices every connection end to end, or terminates it
+when a tier port sees an SNI outside its tier. It holds no enclave CA material.
 
 ## Requirements
-### Requirement: Caching HTTP/HTTPS proxy with ssl-bump MITM architecture
-<!-- req-id: ea5f7215 -->
-The system SHALL build and run a `tillandsias-proxy` container that provides a
-caching HTTP/HTTPS proxy service. The proxy SHALL use Squid configured with
-ssl-bump on both ports, using an ephemeral intermediate CA certificate for
-dynamic server certificate generation. The ssl-bump policy SHALL peek only at
-`SslBump1`, make its terminal decision at `SslBump2`, bump only
-`release-assets.githubusercontent.com`, and splice every other destination.
-The proxy cache SHALL be a bounded 4GiB disk cache stored in a persistent
-volume, with a 2GiB per-object ceiling so the observed ~1.44GiB Ollama release
-asset is eligible for storage.
+### Requirement: The proxy forwards and stores nothing
+<!-- req-id: 4d94694b -->
+The system SHALL build and run a `tillandsias-proxy` container that provides an
+allowlisting HTTP/HTTPS forward proxy for the enclave. The proxy SHALL be Squid.
+It MUST NOT keep a cache store of any kind: the configuration MUST contain
+`cache deny all`, and MUST NOT contain `cache_dir`, `refresh_pattern`, a
+StoreID or URL-rewriting program, or a cache initialisation step (`squid -z`)
+in the entrypoint. No volume SHALL be mounted for proxy cache data.
 
-@trace spec:proxy-container
+`cache_peer` is not a cache. It is Squid's directive for an upstream proxy, and
+it stays, because it is how `*.localhost` requests reach the router.
 
-#### Scenario: HTTP request to allowlisted domain
+@trace spec:proxy-container, order:2609-gt7x
+
+#### Scenario: HTTP request to an allowlisted domain
 - **WHEN** a container sends an HTTP request to `registry.npmjs.org` through port 3128
-- **THEN** the proxy SHALL forward the request and cache the response
-- **AND** log the request via `--log-proxy` with domain, size, and cache status
+- **THEN** the proxy SHALL forward the request to the origin
+- **AND** it SHALL NOT store the response
 
-#### Scenario: HTTPS request to the exact release-asset CDN
-- **WHEN** a container follows a GitHub release redirect to
-  `release-assets.githubusercontent.com`
-- **THEN** Squid SHALL peek only at `SslBump1` to obtain ClientHello/SNI
-- **AND** bump the connection at `SslBump2`
-- **AND** validate the origin certificate and hostname against the system CA
-- **AND** cache the response only when standard HTTP response semantics permit
+#### Scenario: The same resource requested twice
+- **WHEN** two containers request the same URL one after the other
+- **THEN** the proxy SHALL contact the origin both times
+- **AND** the access log SHALL contain no `TCP_HIT`, `TCP_MEM_HIT` or `TCP_REFRESH_*` result
 
-#### Scenario: HTTPS request to any other allowlisted domain
-- **WHEN** a container sends an HTTPS request to `crates.io` through port 3128
-- **THEN** the proxy SHALL peek at the TLS ClientHello to read the SNI
-- **AND** splice (tunnel) the connection to the origin without decryption
-- **AND** log the domain via `--log-proxy`
-- **AND** the HTTPS response SHALL NOT be cached (tunneled traffic is opaque to squid)
+#### Scenario: The config carries no cache store
+- **WHEN** `images/proxy/squid.conf` and the generated tier-port include are read
+- **THEN** `cache deny all` is present
+- **AND** no `cache_dir`, `refresh_pattern`, `store_id_program` or `sslcrtd_program` line is present
 
 #### Scenario: Request to non-allowlisted domain blocked (port 3128)
 - **WHEN** a container sends a request to `evil.example.com` through port 3128
-- **THEN** the proxy SHALL deny the request with HTTP 403
+- **THEN** the proxy SHALL deny the request
 - **AND** log the denied domain prominently via `--log-proxy`
 
-#### Scenario: Cache hit under an identical cache key
-- **WHEN** a container requests a cacheable HTTP resource or an identical
-  release-asset HTTPS URL previously downloaded by another container
-- **THEN** the proxy SHALL serve the cached copy without contacting the origin
-- **AND** log the cache hit via `--log-proxy`
-- **AND** a changed signed query string SHALL remain a distinct cache key unless
-  a separately verified StoreID policy is introduced
+### Requirement: TLS is peeked, then spliced or terminated, never bumped
+<!-- req-id: 0513fef4 -->
+The ssl-bump policy SHALL use an `at_step SslBump1` ACL so `peek` runs only
+once and exposes the ClientHello SNI. At `SslBump2` the only terminal actions
+SHALL be `terminate`, used by a tier port for an SNI outside its tier, and
+`splice`. The last rule SHALL be `ssl_bump splice all`. The configuration MUST
+NOT contain an `ssl_bump bump` or `ssl_bump stare` rule for any host, and the
+listeners MUST set `generate-host-certificates=off`.
+
+The proxy originates no TLS of its own, so it has no `tls_outgoing_options`.
+Origin certificate and hostname verification is the client's, end to end.
+`DONT_VERIFY_PEER` and `DONT_VERIFY_DOMAIN` MUST NOT appear in the
+configuration.
+
+@trace spec:proxy-container, spec:security-privacy-isolation, order:2609-gt7x
+
+This order is semantic, not cosmetic: Squid 6 evaluates every rule at every
+SSL-bump step and applies the first possible match. `ssl_bump peek all` would
+match at `SslBump2` as well.
+
+#### Scenario: HTTPS request to an allowlisted domain
+- **WHEN** a container sends an HTTPS request to `crates.io` through port 3128
+- **THEN** the proxy SHALL peek at the TLS ClientHello to read the SNI
+- **AND** splice (tunnel) the connection to the origin without decryption
+- **AND** log it as `TCP_TUNNEL`
+
+#### Scenario: The former bump target is spliced like every other host
+- **WHEN** a container follows a GitHub release redirect to
+  `release-assets.githubusercontent.com`
+- **THEN** the proxy SHALL splice the connection
+- **AND** the client SHALL see GitHub's own certificate and verify it against
+  its vendor roots, with no enclave CA in the path
+
+#### Scenario: A tier port terminates an SNI outside its tier
+- **WHEN** a client connects through a tier port and the SNI is not in that tier
+- **THEN** the proxy SHALL terminate the connection at `SslBump2`
+- **AND** no bytes SHALL reach the origin
+
+#### Scenario: A bump rule is refused
+- **WHEN** a change adds `ssl_bump bump` or `ssl_bump stare` to the proxy configuration
+- **THEN** the proxy shape litmus SHALL fail
+
+### Requirement: The proxy holds no enclave CA material
+<!-- req-id: bcc07437 -->
+The proxy container MUST NOT receive the enclave CA certificate or its private
+key: no bind mount, no runtime secret file and no podman secret SHALL deliver
+`intermediate.crt`, `intermediate.key` or `tillandsias-ca-key` to it. The proxy
+MUST NOT run a certificate generator helper or keep a certificate database.
+
+Squid will not parse an `ssl-bump` listener without a certificate, and those
+listeners are what make the SNI peek and the tier `terminate` possible. The
+proxy entrypoint SHALL therefore generate a throwaway self-signed key pair
+inside the container at every start, before the first squid invocation, in the
+container's runtime directory with the key mode `0600`. That pair is signed by
+nothing, trusted by nothing, never leaves the container, and is never presented
+on a spliced connection.
+
+@trace spec:proxy-container, order:2609-gt7x
+
+#### Scenario: Proxy starts with no CA mounted
+- **WHEN** the proxy container is launched with no CA certificate, no CA key and no CA secret
+- **THEN** the entrypoint generates the listener pair and squid parses its configuration
+- **AND** the proxy listens on its ports
+
+#### Scenario: Loss of the CA key does not stop the proxy
+- **WHEN** the enclave CA key or its runtime secret file is absent or unreadable on the host
+- **THEN** a proxy start or restart SHALL still succeed
+- **AND** the failure SHALL surface only in the components that issue from the CA
+
+#### Scenario: The listener pair is not the enclave CA
+- **WHEN** the certificate at the listener path is inspected
+- **THEN** it is self-signed, with an issuer that is not the enclave CA
+- **AND** it differs after every container start
 
 ### Requirement: Ephemeral CA chain (per-launch generation)
 <!-- req-id: 14883356 -->
 The system SHALL generate a fresh two-level CA chain on every proxy launch. The chain SHALL consist of a self-signed Root CA and an Intermediate CA signed by the root, both using EC P-256 keys. All key material SHALL be stored on tmpfs (`$XDG_RUNTIME_DIR/tillandsias/proxy-certs/`) and SHALL be destroyed when the session ends (logout/reboot). No CA keys SHALL persist to disk.
+
+The chain is the enclave's local certificate chain. Since order 2609-gt7x the proxy is not one of its consumers: generation and rotation are unchanged, and only the delivery to Squid is removed.
 
 @trace spec:proxy-container
 
@@ -71,14 +137,14 @@ The system SHALL generate a fresh two-level CA chain on every proxy launch. The 
 | File | Purpose | Lifetime |
 |------|---------|----------|
 | `root.crt` | Root CA certificate, injected into forge containers for trust | Session (tmpfs) |
-| `intermediate.crt` | Intermediate CA cert, used by squid for ssl-bump | Session (tmpfs) |
-| `intermediate.key` | Intermediate CA private key, mode 0600 | Session (tmpfs) |
+| `intermediate.crt` | Intermediate (enclave) CA cert, issuer of the local chain's leaves | Session (tmpfs) |
+| `intermediate.key` | Intermediate CA private key, mode 0600, never delivered to the proxy | Session (tmpfs) |
 | `ca-chain.crt` | Concatenated chain (intermediate + root), for client trust | Session (tmpfs) |
 
 #### Scenario: Cert generation on proxy launch
 - **WHEN** `ensure_proxy_running` is called
 - **THEN** `generate_ephemeral_certs()` SHALL create root + intermediate CA certs on tmpfs
-- **AND** the intermediate cert/key SHALL be bind-mounted into the proxy container at `/etc/squid/certs/`
+- **AND** the intermediate cert/key SHALL NOT be mounted into the proxy container
 - **AND** the operation SHALL complete in under 10ms (EC P-256 key generation)
 
 #### Scenario: Cert rotation on restart
@@ -94,19 +160,19 @@ The system SHALL generate a fresh two-level CA chain on every proxy launch. The 
 
 ### Requirement: Dual-port architecture
 <!-- req-id: 25da0ed6 -->
-The proxy SHALL listen on two ports with different access policies. Both ports SHALL have ssl-bump configured (same intermediate CA cert/key). The port determines which ACL rules apply.
+The proxy SHALL listen on two ports with different access policies. Both ports SHALL be `ssl-bump` listeners using the same throwaway listener pair, for the SNI peek only. The port determines which ACL rules apply.
 
 @trace spec:proxy-container
 
-| Port | Name | Domain policy | SSL bump | Use case |
-|------|------|---------------|----------|----------|
-| 3128 | Strict | Allowlisted domains only | Exact release-asset host only; splice otherwise | Runtime forge containers |
-| 3129 | Permissive | All domains allowed | Exact release-asset host only; splice otherwise | Reserved for future use |
+| Port | Name | Domain policy | TLS handling | Use case |
+|------|------|---------------|--------------|----------|
+| 3128 | Strict | Allowlisted domains only | Peek, then splice | Runtime forge containers |
+| 3129 | Permissive | All domains allowed | Peek, then splice | Reserved for future use |
 
 #### Scenario: Port 3128 strict filtering
 - **WHEN** a forge container sends a request through port 3128
 - **THEN** only domains matching `allowlist.txt` SHALL be permitted
-- **AND** all other domains SHALL be denied with HTTP 403
+- **AND** all other domains SHALL be denied, answered with a TCP reset (`deny_info TCP_RESET`) rather than an HTTP error page
 
 #### Scenario: Port 3129 permissive access
 - **WHEN** a request is sent through port 3129
@@ -116,10 +182,10 @@ The proxy SHALL listen on two ports with different access policies. Both ports S
 ### Requirement: Image builds bypass the proxy
 <!-- req-id: e830edd8 -->
 Container image builds (via `build-image.sh`) SHALL NOT route through the proxy.
-Build containers run outside the enclave network and do not have the ephemeral
-CA chain installed. Because ssl-bump is active for the exact release-asset CDN,
-build containers would reject that proxy-issued certificate. Only runtime
-containers (forge, terminal) have the CA chain injected.
+Build containers run outside the enclave network, which is where the proxy
+lives, and they fetch packages directly. Since order 2609-gt7x this is no
+longer a certificate question: the proxy presents no certificate of its own to
+any client.
 
 @trace spec:proxy-container
 
@@ -135,7 +201,7 @@ containers (forge, terminal) have the CA chain injected.
 
 ### Requirement: CA chain injection into forge containers
 <!-- req-id: db8f87ba -->
-Runtime containers (forge, terminal) SHALL have the ephemeral CA chain bind-mounted once. The shared rootless initializer SHALL incorporate it into the image's system-default bundle before clients start. This enables these containers to trust the proxy's dynamically generated server certificates without per-client CA path overrides.
+Runtime containers (forge, terminal) SHALL have the ephemeral CA chain bind-mounted once. The shared rootless initializer SHALL incorporate it into the image's system-default bundle before clients start. This enables these containers to verify enclave-local HTTPS services whose leaves the enclave CA signs, without per-client CA path overrides. The injection is unchanged by order 2609-gt7x; the proxy no longer presents certificates signed by this chain.
 
 @trace spec:proxy-container
 
@@ -146,7 +212,7 @@ Runtime containers (forge, terminal) SHALL have the ephemeral CA chain bind-moun
 | Immutable image path | `/usr/local/share/tillandsias/vendor-ca-bundle.crt` | Shared initializer |
 | Fedora system-default bundle | `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` -> `/run/tillandsias/ca-bundle.crt` | Git, curl, Node system-CA mode, Python/Requests |
 
-#### Scenario: Forge container trusts proxy CA
+#### Scenario: Forge container trusts the enclave CA
 - **WHEN** a forge container is launched
 - **THEN** the launcher SHALL add only the CA chain bind-mount
 - **AND** `lib-common.sh` SHALL initialize the system-default bundle atomically
@@ -187,75 +253,6 @@ One domain per line, prefixed with `.` to match the domain and all subdomains. S
 - **WHEN** a request to an unlisted domain is denied on port 3128
 - **THEN** the proxy response SHALL include the blocked domain name for debugging
 
-### Requirement: SSL bump policy is step-aware and narrowly selective
-<!-- req-id: 264e3f3a -->
-The ssl-bump policy SHALL use an `at_step SslBump1` ACL so `peek` runs only
-once. At `SslBump2`, Squid SHALL use the client-requested
-`ssl::server_name` and bump only the exact hostname
-`release-assets.githubusercontent.com`. The terminal fallback SHALL be
-`ssl_bump splice all`. Broad suffixes such as `.githubusercontent.com`,
-package registries, provider endpoints, and authentication domains MUST NOT
-enter the bump ACL.
-
-@trace spec:proxy-container, spec:transparent-https-caching,
-spec:security-privacy-isolation
-
-This order is semantic, not cosmetic: Squid 6 evaluates every rule at every
-SSL-bump step and applies the first possible match. `ssl_bump peek all` would
-match at `SslBump2` as well and usually preclude bumping later.
-
-#### Scenario: Exact release-asset host is bumped
-
-- **WHEN** ClientHello SNI is exactly
-  `release-assets.githubusercontent.com`
-- **THEN** the `SslBump1` peek SHALL expose SNI
-- **AND** the exact-host bump rule SHALL terminate the decision at `SslBump2`
-- **AND** Squid SHALL generate a leaf certificate from the ephemeral
-  intermediate CA
-- **AND** Squid SHALL verify origin TLS before forwarding plaintext HTTP
-
-#### Scenario: TLS-sensitive and non-allowlisted hosts remain end-to-end
-
-- **WHEN** ClientHello SNI is `github.com`, `api.github.com`,
-  `objects.githubusercontent.com`, a package registry, or a provider/auth host
-- **THEN** the exact release-asset ACL SHALL NOT match
-- **AND** `ssl_bump splice all` SHALL preserve client-to-origin TLS and pinning
-
-### Requirement: Release-asset caching preserves origin semantics
-<!-- req-id: cf4a2b9c -->
-The release-asset refresh rule SHALL be scoped to the exact HTTPS hostname and
-checked before Squid's conservative defaults. It MAY provide bounded heuristic
-freshness when the origin omits an explicit lifetime, but MUST NOT use
-`override-expire`, `ignore-no-store`, `ignore-private`, or `ignore-reload`.
-Signed query terms SHALL remain out of logs. They SHALL remain part of the
-cache key: `strip_query_terms` is log privacy only, and no StoreID or URL
-rewriter may normalize them without separate fixture and live proof that two
-keys are content-identical.
-
-#### Scenario: Origin marks an asset private or no-store
-- **WHEN** the release-asset response contains `Cache-Control: private` or
-  `Cache-Control: no-store`
-- **THEN** Squid SHALL honor that directive
-- **AND** the refresh pattern SHALL NOT force the response into shared cache
-
-#### Scenario: A later redirect yields a different signed URL
-- **WHEN** the release redirect produces a different query string
-- **THEN** Squid SHALL treat it as a different cache key
-- **AND** the system SHALL NOT claim a HIT until a real Squid fixture or live
-  trace demonstrates stable keys and a repeated `TCP_HIT`
-
-### Requirement: Upstream TLS verification
-<!-- req-id: 7fdd474c -->
-The proxy SHALL verify upstream (origin) server certificates against the system CA store when connecting to origin servers. TLS options SHALL enforce minimum TLS 1.2 with strong ciphers.
-
-@trace spec:proxy-container
-
-#### Scenario: Upstream TLS connection
-- **WHEN** the proxy connects to an origin HTTPS server
-- **THEN** it SHALL use TLS 1.2+ with `HIGH:!aNULL:!MD5` ciphers
-- **AND** it SHALL verify against `/etc/ssl/certs/ca-certificates.crt`
-- **AND** neither `DONT_VERIFY_PEER` nor `DONT_VERIFY_DOMAIN` SHALL be active
-
 ### Requirement: Proxy container image versioned and built via pipeline
 <!-- req-id: 8f9e2bff -->
 The proxy container image SHALL be tagged as `tillandsias-proxy:v{FULL_VERSION}` and built via the existing `build-image.sh` pipeline. The image SHALL be Alpine-based with squid + SSL support installed. The Containerfile and configuration SHALL be stored in `images/proxy/`.
@@ -281,8 +278,8 @@ The proxy container SHALL be started automatically as part of infrastructure set
 #### Scenario: Proxy auto-start on infrastructure setup
 - **WHEN** `ensure_infrastructure_ready` is called and the proxy is not running
 - **THEN** the system SHALL build the proxy image if absent
-- **AND** generate an ephemeral CA chain
-- **AND** start the proxy container with CA cert/key bind-mounted
+- **AND** start the proxy container with no CA certificate, key or secret mounted
+- **AND** the proxy entrypoint SHALL generate its throwaway listener pair before squid starts
 - **AND** connect it to both the enclave network (alias `proxy`) and the default podman network
 
 #### Scenario: Proxy version check on startup
@@ -296,13 +293,13 @@ The proxy container SHALL be started automatically as part of infrastructure set
 
 ### Requirement: Proxy request telemetry
 <!-- req-id: 253d862e -->
-All proxy requests SHALL be logged to the `--log-proxy` accountability window. Logs SHALL include domain, request size, allow/deny status, and cache hit/miss. No request content or credentials SHALL appear in logs. Squid access logs go to stdout, cache logs to stderr, for container log capture.
+All proxy requests SHALL be logged to the `--log-proxy` accountability window. Logs SHALL include domain, request size, and allow/deny status. No request content or credentials SHALL appear in logs; `strip_query_terms on` SHALL keep query strings of plain-HTTP requests out of the access log. Squid access logs go to stdout, cache logs to stderr, for container log capture. There is no cache hit/miss field, because there is no cache.
 
 @trace spec:proxy-container
 
 #### Scenario: Allowed request logged
 - **WHEN** a request to an allowlisted domain is proxied
-- **THEN** the system SHALL log `[proxy] ALLOW <domain> (<size>) [cache: HIT|MISS]` with `@trace spec:proxy-container`
+- **THEN** the system SHALL log `[proxy] ALLOW <domain> (<size>)` with `@trace spec:proxy-container`
 
 #### Scenario: Denied request logged prominently
 - **WHEN** a request to a non-allowlisted domain is denied
@@ -393,7 +390,6 @@ both an `acl localhost_subdomain dstdomain .localhost` and a
   external DNS resolution
 - **AND** no `*.localhost` lookup SHALL ever leave the host
 
-
 ### Requirement: NO_PROXY exemptions and the Node egress contract
 <!-- req-id: bbe2e7c6 -->
 
@@ -441,39 +437,58 @@ which builder launched it.
   `--internal` enclave cannot resolve — the "times out then dies" failure
   observed while curl worked
 
+## Retired Requirements
+
+Retired by order 2609-gt7x on 2026-12-05 (operator ruling; delta in
+`openspec/changes/retire-proxy-cache/`). The identifiers are not reused.
+
+<!-- @tombstone obsolete:proxy-container/ea5f7215 "Caching HTTP/HTTPS proxy with ssl-bump MITM architecture" order:2609-gt7x 2026-12-05 replaced-by:4d94694b,0513fef4 -->
+<!-- @tombstone obsolete:proxy-container/264e3f3a "SSL bump policy is step-aware and narrowly selective" order:2609-gt7x 2026-12-05 replaced-by:0513fef4 -->
+<!-- @tombstone obsolete:proxy-container/cf4a2b9c "Release-asset caching preserves origin semantics" order:2609-gt7x 2026-12-05 replaced-by:none -->
+<!-- @tombstone obsolete:proxy-container/7fdd474c "Upstream TLS verification" order:2609-gt7x 2026-12-05 replaced-by:0513fef4 -->
+
+| retired id | requirement | why | replaced by |
+|---|---|---|---|
+| ea5f7215 | Caching HTTP/HTTPS proxy with ssl-bump MITM architecture | 0 hits in about 62 minutes on memo; the store had no persistent mount | 4d94694b, 0513fef4 |
+| 264e3f3a | SSL bump policy is step-aware and narrowly selective | no bump rule is left to scope | 0513fef4 |
+| cf4a2b9c | Release-asset caching preserves origin semantics | no cache; signed URLs rotate about every 120 s | none |
+| 7fdd474c | Upstream TLS verification | the proxy originates no TLS | 0513fef4 |
+
 ## Security implications and trust model
 
 ### What the proxy CAN do (architecturally)
 - Read SNI from HTTPS ClientHello messages after the step-1 peek
-- Block connections to non-allowlisted domains (port 3128)
-- Decrypt, cache when HTTP permits, and re-encrypt traffic only for the exact
-  `release-assets.githubusercontent.com` host
-- Generate dynamic server certificates trusted by forge containers (via injected CA chain)
+- Block connections to non-allowlisted domains (port 3128) and terminate a
+  tier-port connection whose SNI is outside the tier
+- See the full URL and body of plain-HTTP requests it forwards
 
 ### What the proxy DOES NOT do (current policy)
-- Decrypt GitHub/API/provider/auth/package-registry traffic outside the exact
-  release-asset CDN host
-- Override `private`/`no-store`/origin expiry directives
-- Normalize signed query strings or assume different redirect URLs share content
+- Decrypt any TLS connection, for any host
+- Mint certificates, or hold the enclave CA certificate or key
+- Store any response, on disk or in memory
 - Store or exfiltrate credentials
 
 ### Trust boundaries
-1. **Forge containers trust the proxy CA**: the CA chain is bind-mounted and
-   incorporated into the system-default bundle. Therefore the proxy MUST verify
-   the real release-asset origin; `DONT_VERIFY_*` is forbidden.
-2. **Proxy has no credentials**: it cannot authenticate to any service on behalf of forge containers.
-3. **Key material is ephemeral**: all CA keys live on tmpfs and die with the session. There is no persistent CA that could be compromised across reboots.
+1. **Public origins are verified by the client**: a spliced connection shows
+   the client the origin's own certificate, checked against the vendor roots.
+   The proxy is not a party to that trust decision.
+2. **Forge containers trust the enclave CA for the local chain only**: the CA
+   chain is bind-mounted and incorporated into the system-default bundle so
+   enclave-local HTTPS services verify. The proxy presents nothing signed by it.
+3. **Proxy has no credentials and no CA key**: it cannot authenticate to any
+   service on behalf of forge containers, and it cannot mint a certificate any
+   client trusts. Its listener pair is throwaway and self-signed.
 4. **Image builds are outside the trust boundary**: they fetch packages directly, never through the proxy.
 
 ## Sources of Truth
 
 - `cheatsheets/runtime/networking.md` — Networking reference and patterns
+- `cheatsheets/runtime/enclave-proxy-patterns.md` — egress patterns; the retired cache and bump are recorded there
 - `cheatsheets/web/http.md` — Http reference and patterns
 - https://www.squid-cache.org/Doc/config/ssl_bump/ — Squid 6 rule evaluation and actions
 - https://www.squid-cache.org/Doc/config/acl/ — `at_step` and `ssl::server_name`
-- https://www.squid-cache.org/Doc/config/refresh_pattern/ — first-match freshness semantics and unsafe overrides
+- https://www.squid-cache.org/Doc/config/cache/ — `cache deny all`
 - https://www.squid-cache.org/Doc/config/strip_query_terms/ — log-only query privacy
-- https://docs.github.com/en/rest/releases/assets — release asset identity and replacement API
 
 ## Litmus Tests
 

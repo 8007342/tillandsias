@@ -18,6 +18,14 @@
 #     $LEMONADE_ROOT/config  lemond's config.json
 #     $LEMONADE_ROOT/hf      Hugging Face weights (HF_HOME)
 #
+# OPERATOR STORE (TILLANDSIAS_LEMONADE_STORE on the host): the launcher may
+# bind-mount an existing Lemonade store over $LEMONADE_ROOT. Its layout is the
+# one a bare-metal `lemond <store>/cache` uses: cache/ is lemond's positional
+# cache_dir (user_models.json, bin/<backend>/), hf/hub is the HF cache. lemond's
+# config_dir is the second positional; the bare-metal one lives outside the
+# store, so here config/ is created fresh inside it. Weights are reused in
+# place, never copied.
+#
 # OPT-OUT: TILLANDSIAS_LEMONADE=0 leaves the lane off; ollama is unaffected.
 #
 # FAILURE never takes ollama down: a lane that cannot start logs one line and
@@ -29,10 +37,10 @@
 # tarball is fetched here, checked against its pinned SHA-256 BEFORE it is
 # unpacked, and kept in the model volume so later starts skip the download.
 # TO BUMP: change LEMONADE_VERSION and both digests together.
-LEMONADE_VERSION="2026.48.3"
+LEMONADE_VERSION="2026.50.5"
 case "$(uname -m)" in
-    x86_64 | amd64)  LEMONADE_ARCH="x64";   LEMONADE_SHA256="9552749597fc6bae03f37794bd157d2388cbd488f7ad9bab6098d8918e57470d" ;;
-    aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="c30ddbdf031d7899d619cf1a3cf96e51d55c381879cb2635d48b02a77310acaf" ;;
+    x86_64 | amd64)  LEMONADE_ARCH="x64";   LEMONADE_SHA256="eea91c704f1aa83e88f1497a95f3cb4c394d480e1f67fa6dec436a3f3a499a7b" ;;
+    aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="9cf51f6ac84ef3c4616fa5ebf5a11744e0d670fb127fbab4501f4c8498e87dcf" ;;
     *)               LEMONADE_ARCH="";      LEMONADE_SHA256="" ;;
 esac
 LEMONADE_TOOLS="${LEMONADE_TOOLS:-${OLLAMA_MODELS:-/home/ollama/.ollama/models/}.tools/lemonade/$LEMONADE_VERSION}"
@@ -103,8 +111,15 @@ tillandsias_lemonade_lane() {
 # faster than Vulkan and its backend is 1.5 GB against 96 MB.
 tillandsias_lemonade_backend() {
     case "${TILLANDSIAS_LEMONADE_BACKEND:-auto}" in
-        cpu | vulkan | rocm) echo "$TILLANDSIAS_LEMONADE_BACKEND"; return 0 ;;
+        cpu | vulkan | rocm | cuda) echo "$TILLANDSIAS_LEMONADE_BACKEND"; return 0 ;;
     esac
+    # gpu-cuda tier (CDI nvidia.com/gpu=all): the NVIDIA card is the one GPU
+    # this container sees, so its one backend is llamacpp:cuda. On a host whose
+    # Lemonade store is mounted (TILLANDSIAS_LEMONADE_STORE) the cuda backend is
+    # usually already under cache/bin/llamacpp/cuda and is reused, not fetched.
+    if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] || [ -e /dev/nvidia0 ]; then
+        echo cuda; return 0
+    fi
     for _tlb_node in /dev/dri/renderD*; do
         if [ -r "$_tlb_node" ] && [ -w "$_tlb_node" ]; then echo vulkan; return 0; fi
     done
@@ -157,7 +172,13 @@ tillandsias_lemonade_provision() {
     fi
     # Qwen3-Embedding-0.6B: best recall per second on the spec corpus
     # (order 2556-3w7t; cheatsheets/runtime/lemonade-role-model-benchmark.md).
-    for _tlp_model in ${TILLANDSIAS_LEMONADE_PRELOAD-Qwen3-Embedding-0.6B-GGUF}; do
+    # gpu-cuda: the linux-cuda role map's embedder and router instead
+    # (images/default/local-models-roles.json); on a mounted operator store
+    # both are usually present already and the pull is a no-op.
+    _tlp_preload_default="Qwen3-Embedding-0.6B-GGUF"
+    [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] \
+        && _tlp_preload_default="Qwen3-Embedding-4B-GGUF Qwen3-4B-Instruct-2507-GGUF"
+    for _tlp_model in ${TILLANDSIAS_LEMONADE_PRELOAD-$_tlp_preload_default}; do
         if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" pull "$_tlp_model" >/dev/null 2>&1; then
             echo "[inference] lemonade: model $_tlp_model ready" >&2
         else

@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: every-restriction-of-the-queue-and-watch-tools-is-in-their-descriptions-schemas-and-responses-and-a-job-declares-whether-it-is-idempotent
+    field: next_action
+    value: |-
+      Nothing is built. Left: with or directly after 2094-ay52's tools, write the descriptions and schemas from design section 11, the refusal shape, the idempotent field and run-once rule, the affordance test, the two guidance edits, and run the bundle-splitting arm three times.
+
+      [2026-12-07T00:46:18Z yoga] yoga 2026-12-06 — code landed in a055604f3. Arms 1-4 and 6 hold: mcp_socket.rs every_restriction_is_stated_in_the_affordances and every_refusal_has_one_shape_and_creates_no_ticket; job_queue.rs at_critical_the_idempotent_job_is_stopped_first and a_non_idempotent_job_is_never_rerun; the guidance and the forge-quick-intro skill each name queue.submit, idempotent and watch.wait. NOT closed, because arm 5 needs a recorded real-agent transcript (model, harness, three runs, bundling a six-hour suite) and none exists. That run is the only work left.
+    ts: "2026-12-07T00:46:18Z"
+    host: yoga
+
+events:
+  - packet_id: every-restriction-of-the-queue-and-watch-tools-is-in-their-descriptions-schemas-and-responses-and-a-job-declares-whether-it-is-idempotent
+    event:
+      type: progress
+      ts: "2026-12-07T00:46:18Z"
+      host: yoga
+      summary: |-
+        status 'Nothing is built. Left: with or directly after 2094-ay52's tools, write the descriptions and schemas from design section 11, the refusal shape, the idempotent field and run-once rule, the affordance test, the two guidance edits, and run the bundle-splitting arm three times.
+        
+        [2026-12-07T00:46:18Z yoga] yoga 2026-12-06 — code landed in a055604f3. Arms 1-4 and 6 hold: mcp_socket.rs every_restriction_is_stated_in_the_affordances and every_refusal_has_one_shape_and_creates_no_ticket; job_queue.rs at_critical_the_idempotent_job_is_stopped_first and a_non_idempotent_job_is_never_rerun; the guidance and the forge-quick-intro skill each name queue.submit, idempotent and watch.wait. NOT closed, because arm 5 needs a recorded real-agent transcript (model, harness, three runs, bundling a six-hour suite) and none exists. That run is the only work left.' (not terminal) with evidence_refs: a055604f3
+  - packet_id: every-restriction-of-the-queue-and-watch-tools-is-in-their-descriptions-schemas-and-responses-and-a-job-declares-whether-it-is-idempotent
+    event:
+      type: note
+      ts: "2026-12-07T00:46:18Z"
+      host: yoga
+      summary: |-
+        criteria audit at the coordinator's direction

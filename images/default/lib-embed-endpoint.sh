@@ -185,7 +185,16 @@ local_experts_backend_env() {
     [ -n "${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-}" ] || export TILLANDSIAS_SPEC_EXPERT_ENDPOINT="$_leb_url"
     case "${TILLANDSIAS_EMBED_MODEL:-}" in
         # lib-common's ollama default is not a Lemonade model name.
-        "" | nomic-embed-text) export TILLANDSIAS_EMBED_MODEL="$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ;;
+        # linux-cuda (a dGPU on the gpu-cuda tier): the role map's EMBED model,
+        # Qwen3-Embedding-4B-GGUF, the benchmark's quality override, which a
+        # 24 GB card affords (images/default/local-models-roles.json).
+        "" | nomic-embed-text)
+            if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then
+                export TILLANDSIAS_EMBED_MODEL="Qwen3-Embedding-4B-GGUF"
+            else
+                export TILLANDSIAS_EMBED_MODEL="$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT"
+            fi
+            ;;
     esac
     [ -n "${TILLANDSIAS_INFERENCE_MODEL:-}" ] || export TILLANDSIAS_INFERENCE_MODEL="$LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT"
     printf 'ok:local-experts-backend:lemonade:%s\n' "$_leb_url"

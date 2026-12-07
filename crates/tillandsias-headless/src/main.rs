@@ -5802,9 +5802,9 @@ mod ca_refresh_margin_tests {
 /// Clamp the CA private key to owner-only access (0600) — 755-qcxh.
 ///
 /// The key never needs to be readable by anyone but the owning uid: host-side
-/// readers (`ensure_vault_tls_leaf`) run as the owner, and the proxy container
-/// receives the key as a podman secret (`ensure_proxy_ca_key_secret`), not
-/// through this file's mode. Anything wider lets any local uid mint
+/// readers (`ensure_vault_tls_leaf`) run as the owner, and no container is
+/// given this key at all (the proxy stopped receiving it in order 2609-gt7x).
+/// Anything wider lets any local uid mint
 /// certificates the enclave trusts.
 #[cfg(unix)]
 fn enforce_ca_key_mode(key: &Path) -> std::io::Result<()> {
@@ -6169,9 +6169,9 @@ fn ensure_ca_bundle(debug: bool) -> Result<PathBuf, String> {
     // 2007-uvtl: forges read the certificate from the cert-only directory.
     publish_ca_trust(&certs_dir)?;
 
-    // 755-qcxh: the proxy no longer reads this file through a bind mount —
-    // it receives the key as a podman secret — so nothing legitimate needs it
-    // wider than owner-only. Heal DOWN to 0600 every call so keys generated
+    // 755-qcxh, 2609-gt7x: no container reads this file — the proxy, once its
+    // only container consumer, no longer receives the key at all — so nothing
+    // legitimate needs it wider than owner-only. Heal DOWN to 0600 every call so keys generated
     // before this fix (deliberately world-readable 0644) are repaired without
     // requiring a CA rotation.
     #[cfg(unix)]
@@ -6352,24 +6352,6 @@ fn build_catalog_service_run_args(
     ])
 }
 
-/// Name of the podman secret carrying the proxy CA private key.
-///
-/// Spec `podman-secrets-integration` has always mandated secret delivery for
-/// this material (`--secret=tillandsias-ca-key`); the launcher had drifted to
-/// a world-readable host bind mount, filed as security packet 755-qcxh. The
-/// name doubles as the in-container mount path
-/// `/run/secrets/tillandsias-ca-key`, which `images/proxy/entrypoint.sh`
-/// consumes.
-pub(crate) const PROXY_CA_KEY_SECRET: &str = "tillandsias-ca-key";
-
-/// Podman `--secret` mount options for the proxy CA key. Mirrors
-/// `GIT_VAULT_TOKEN_SECRET_OPTS`: the proxy image runs as the unprivileged
-/// `proxy` user (uid/gid 1000, `images/proxy/Containerfile`) under
-/// `--userns=keep-id`, and podman defaults a secret mount to `root:root` —
-/// unreadable to that entrypoint. uid/gid 1000 + `mode=0400` keeps the key
-/// least-privilege while readable by exactly its consumer.
-pub(crate) const PROXY_CA_KEY_SECRET_OPTS: &str = "uid=1000,gid=1000,mode=0400";
-
 /// Credential-quarantine tmpfs overlays (orders 170/224) for the forge's
 /// `~/.ssh` and `~/.config/gh`. The trailing `U` is REQUIRED, not cosmetic:
 /// podman mounts a tmpfs `root:root` unless told otherwise, and the forge runs
@@ -6388,8 +6370,13 @@ pub(crate) const FORGE_GH_QUARANTINE_TMPFS: &str = "/home/forge/.config/gh:size=
 #[cfg(test)]
 mod enclave_healthcheck_tests;
 
-fn build_proxy_run_args(certs_dir: &Path, image: &str) -> Vec<String> {
-    let mut args: Vec<String> = vec![
+/// Order 2609-gt7x (operator ruling 2026-12-05): the proxy receives NO
+/// certificate material. It no longer caches or intercepts TLS, so it does not
+/// hold the enclave CA or its key; its listeners use a throwaway pair that
+/// `images/proxy/entrypoint.sh` generates inside the container. The enclave CA
+/// and every other consumer of it are unchanged.
+fn build_proxy_run_args(image: &str) -> Vec<String> {
+    vec![
         "--detach".into(),
         // 1922-rann: the proxy announces readiness (READY=1 once squid listens).
         tillandsias_podman::readiness::SDNOTIFY_FLAG.into(),
@@ -6410,33 +6397,9 @@ fn build_proxy_run_args(certs_dir: &Path, image: &str) -> Vec<String> {
         "--pids-limit=32".into(),
         "--env".into(),
         "DEBUG_PROXY=1".into(),
-        "-v".into(),
-        format!(
-            "{}:/etc/squid/certs/intermediate.crt:ro",
-            certs_dir.join("intermediate.crt").display()
-        ),
-        // 755-qcxh, 1118-fqfk: the CA PRIVATE key travels as a runtime secret
-        // file on tmpfs (0700 dir), never a bind from the durable CA dir and
-        // never a podman secret (plaintext on disk). The public cert above
-        // stays a bind mount on purpose.
-        "--volume".into(),
-        crate::vault_bootstrap::runtime_secret_volume(
-            PROXY_CA_KEY_SECRET,
-            PROXY_CA_KEY_SECRET_OPTS,
-        ),
-    ];
-    // Order 472: record WHICH CA this proxy was started with, so a running
-    // proxy can be compared against the certificate on disk after a rotation.
-    if let Some(generation) = ca_generation(certs_dir) {
-        args.push("--label".into());
-        args.push(format!("{PROXY_CA_GENERATION_LABEL}={generation}"));
-    }
-    args.push(image.into());
-    args
+        image.into(),
+    ]
 }
-
-/// Label on the proxy container naming the CA generation it signs with (order 472).
-const PROXY_CA_GENERATION_LABEL: &str = "tillandsias.ca-generation";
 
 /// The CA generation: the first 16 hex digits of the SHA-256 of the published
 /// `intermediate.crt`. A rotation publishes a new certificate by rename, so the
@@ -6447,84 +6410,6 @@ fn ca_generation(certs_dir: &Path) -> Option<String> {
     let bytes = std::fs::read(certs_dir.join("intermediate.crt")).ok()?;
     let hex = format!("{:x}", Sha256::digest(&bytes));
     Some(hex[..16].to_string())
-}
-
-/// Whether a RUNNING proxy still signs with the CA consumers are given.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ProxyCaCheck {
-    /// The running proxy's generation matches the certificate on disk.
-    Current,
-    /// It does not, or the proxy predates the label: it must be replaced
-    /// before any consumer that mounts the on-disk certificate starts.
-    Stale {
-        running: Option<String>,
-        on_disk: String,
-    },
-    /// Nothing to compare against (the certificate or the container could not
-    /// be read). Keep the serving proxy rather than restart on a guess.
-    Unknown,
-}
-
-/// The pure decision behind [`ensure_proxy_running`]'s early return (order 472).
-///
-/// THE DEFECT IT CLOSES. A forge launch first satisfies CaBundle, which
-/// rotates the CA after 25 days and publishes a new certificate, and then
-/// satisfies Proxy, which used to return early whenever the proxy was
-/// running. The new forge mounted and trusted ONLY the rotated certificate,
-/// while the running proxy kept signing bumped leaves with the key it was
-/// started with (the key reaches it as a podman secret at launch), so every
-/// bumped TLS connection from the fresh forge failed verification.
-///
-/// A proxy with NO label predates this check. It is treated as stale: its
-/// generation is unknowable, and a single replacement on upgrade is cheaper
-/// than a split-trust window nobody can see.
-fn proxy_ca_check(
-    running_label: Result<Option<String>, ()>,
-    on_disk: Option<String>,
-) -> ProxyCaCheck {
-    match (running_label, on_disk) {
-        (_, None) | (Err(()), _) => ProxyCaCheck::Unknown,
-        (Ok(Some(r)), Some(d)) if r == d => ProxyCaCheck::Current,
-        (Ok(running), Some(on_disk)) => ProxyCaCheck::Stale { running, on_disk },
-    }
-}
-
-/// The running proxy's generation label: `Ok(None)` when it has none, `Err`
-/// when the container could not be inspected.
-fn running_proxy_ca_generation() -> Result<Option<String>, ()> {
-    let out = podman_cmd_sync()
-        .args([
-            "container",
-            "inspect",
-            "--format",
-            &format!("{{{{index .Config.Labels \"{PROXY_CA_GENERATION_LABEL}\"}}}}"),
-            "tillandsias-proxy",
-        ])
-        .output_bounded(tillandsias_podman::OperationKind::Container.default_budget())
-        .map_err(|_| ())?;
-    if !out.status.success() {
-        return Err(());
-    }
-    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Ok(match value.as_str() {
-        "" | "<no value>" => None,
-        _ => Some(value),
-    })
-}
-
-/// Refresh the `tillandsias-ca-key` podman secret from the CA bundle.
-///
-/// Called immediately before every proxy launch. `--replace` underneath makes
-/// it rotation-safe: the 30-day CA refresh in `ensure_ca_bundle` reaches the
-/// proxy at its next start — the same visibility the old bind mount had, since
-/// the bundle publishes keys by inode rename, which a live bind mount never
-/// observed either.
-fn ensure_proxy_ca_key_secret(certs_dir: &Path, debug: bool) -> Result<(), String> {
-    crate::vault_bootstrap::create_file_runtime_secret(
-        PROXY_CA_KEY_SECRET,
-        &certs_dir.join("intermediate.key"),
-        debug,
-    )
 }
 
 /// Ensure the enclave egress proxy (squid) container is running.
@@ -6555,8 +6440,8 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
     if crate::vault_bootstrap::container_running("tillandsias-proxy") {
         // Heal the CA private key BEFORE returning (772-shi9 / 795-zshi).
         //
-        // `ensure_ca_bundle` below also clamps the mode, but this early
-        // return skips it — so on the commonest path of all (the proxy is
+        // `ensure_ca_bundle` also clamps the mode, but nothing on this path
+        // calls it (2609-gt7x: the proxy no longer needs the bundle) — so on the commonest path of all (the proxy is
         // already up) a key left group- or world-readable stayed that way
         // for the VM's lifetime. That gap is precisely why the macOS host
         // preambles carry their own `chmod`, and why those preambles need a
@@ -6566,32 +6451,14 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
         // Best-effort: an unreadable or absent key is not a reason to refuse
         // a proxy that is already serving.
         let _ = enforce_ca_key_mode(&PathBuf::from(ca_dir()).join("intermediate.key"));
-        // Order 472: "running" is not "current". A proxy started before the
-        // last CA rotation signs with a key no new consumer trusts.
-        match proxy_ca_check(
-            running_proxy_ca_generation(),
-            ca_generation(&PathBuf::from(ca_dir())),
-        ) {
-            ProxyCaCheck::Stale { running, on_disk } => {
-                // LOUD, on both streams (767-nkkq: launchers capture different
-                // ones): a proxy restart interrupts in-flight downloads.
-                let line = format!(
-                    "[tillandsias] proxy CA is stale (running {}, on disk {on_disk}); replacing the proxy",
-                    running.as_deref().unwrap_or("unlabelled")
-                );
-                println!("{line}");
-                eprintln!("{line}");
-                // Fall through: the launch below uses --replace.
-            }
-            ProxyCaCheck::Current | ProxyCaCheck::Unknown => {
-                if debug {
-                    eprintln!("[tillandsias] enclave proxy already running");
-                }
-                // 1922-gate: reused, so no new ready event will come.
-                tillandsias_podman::readiness::mark_reused("tillandsias-proxy");
-                return Ok(());
-            }
+        // Order 2609-gt7x: the proxy holds no CA material, so a CA rotation
+        // cannot make a running proxy stale. Running is current.
+        if debug {
+            eprintln!("[tillandsias] enclave proxy already running");
         }
+        // 1922-gate: reused, so no new ready event will come.
+        tillandsias_podman::readiness::mark_reused("tillandsias-proxy");
+        return Ok(());
     }
     // Remove any stopped/exited container from a prior run so that `podman run
     // --name tillandsias-proxy` does not fail with "name already in use".
@@ -6603,8 +6470,6 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
     ensure_enclave_network(debug)?;
     ensure_versioned_images(&root, &["proxy"], version, debug)?;
     let proxy_image = versioned_image_tag("proxy", version);
-    let certs_dir = ensure_ca_bundle(debug)?;
-    ensure_proxy_ca_key_secret(&certs_dir, debug)?;
     let rt = podman_runtime()?;
     let client = PodmanClient::new();
     rt.block_on(async {
@@ -6612,7 +6477,7 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
             .run_container_observed(
                 "ensure-proxy",
                 "tillandsias-proxy",
-                &build_proxy_run_args(&certs_dir, &proxy_image),
+                &build_proxy_run_args(&proxy_image),
                 debug,
             )
             .await
@@ -9133,6 +8998,18 @@ fn build_inference_run_args(
             "{}:/home/ollama/.ollama/models:rw",
             model_cache_dir.display()
         ),
+    ]);
+    // Opt-in operator Lemonade store (TILLANDSIAS_LEMONADE_STORE): an existing
+    // bare-metal store (cache/ = lemond cache_dir with user_models.json and
+    // bin/<backend>/, hf/hub = HF cache) is mounted IN PLACE over the lane's
+    // root, after the model-cache mount so it overlays the .lemonade subdir.
+    // Weights are hundreds of GB on a host whose store disk has little free
+    // space: never copied, and never chowned here (the operator owns that).
+    // Unset, empty or missing = no mount, today's behaviour exactly.
+    if let Some(store) = lemonade_store_mount_arg() {
+        args.extend(["-v".into(), store]);
+    }
+    args.extend([
         "--mount".into(),
         format!(
             "type=bind,source={},target=/etc/tillandsias/ca.crt,readonly=true",
@@ -9149,6 +9026,24 @@ fn build_inference_run_args(
     ]);
 
     args
+}
+
+/// Host env naming an existing Lemonade store to mount at the lane's root.
+const LEMONADE_STORE_ENV: &str = "TILLANDSIAS_LEMONADE_STORE";
+/// Where lemonade-lane.sh keeps LEMONADE_ROOT inside the inference container.
+const LEMONADE_ROOT_IN_CONTAINER: &str = "/home/ollama/.ollama/models/.lemonade";
+
+/// The `-v` value for the operator's Lemonade store, when
+/// TILLANDSIAS_LEMONADE_STORE names an existing directory.
+///
+/// @trace spec:inference-container
+fn lemonade_store_mount_arg() -> Option<String> {
+    let store = std::env::var(LEMONADE_STORE_ENV).ok()?;
+    let store = store.trim();
+    if store.is_empty() || !Path::new(store).is_dir() {
+        return None;
+    }
+    Some(format!("{store}:{LEMONADE_ROOT_IN_CONTAINER}:rw"))
 }
 
 /// Path on host to the dynamic Caddyfile written by the headless runtime,
@@ -15053,12 +14948,11 @@ fn run_status_check(debug: bool) -> Result<(), String> {
         )
         .await;
 
-        ensure_proxy_ca_key_secret(&certs_dir, debug)?;
         client
             .run_container_observed(
                 "status-proxy",
                 "tillandsias-proxy",
-                &build_proxy_run_args(&certs_dir, &proxy_image),
+                &build_proxy_run_args(&proxy_image),
                 debug,
             )
             .await
@@ -16645,10 +16539,9 @@ fn run_list_cloud_projects(debug: bool) -> Result<(), String> {
         use crate::container_deps::ensure_git_login;
         let _witness = ensure_git_login(debug)?;
     }
-    // Squid's sslcrtd cert-generator child takes a few seconds to initialize
-    // after the container starts listening on :3128.  Without this check the
-    // containerized `gh` HTTPS handshake can race sslcrtd and hang for the
-    // full GH_INVOCATION_TIMEOUT (25s).
+    // Confirm the proxy is serving before the containerized `gh` runs, so a
+    // proxy that is not up yet fails here instead of hanging the handshake for
+    // the full GH_INVOCATION_TIMEOUT (25s).
     check_auth_required_services(&["tillandsias-proxy"], debug)?;
 
     let start = std::time::Instant::now();
@@ -19239,12 +19132,11 @@ fn run_opencode_mode(
             let _ = podman_cmd_sync()
                 .args(["rm", "--ignore", "tillandsias-proxy"])
                 .output_bounded(tillandsias_podman::OperationKind::Container.default_budget());
-            ensure_proxy_ca_key_secret(&certs_dir, debug)?;
             client
                 .run_container_observed(
                     "opencode-proxy",
                     "tillandsias-proxy",
-                    &build_proxy_run_args(&certs_dir, &versioned_image_tag("proxy", version)),
+                    &build_proxy_run_args(&versioned_image_tag("proxy", version)),
                     debug,
                 )
                 .await
@@ -21196,12 +21088,11 @@ pub(crate) fn run_opencode_web_mode(
             let _ = podman_cmd_sync()
                 .args(["rm", "--ignore", "tillandsias-proxy"])
                 .output_bounded(tillandsias_podman::OperationKind::Container.default_budget());
-            ensure_proxy_ca_key_secret(&certs_dir, debug)?;
             client
                 .run_container_observed(
                     "opencode-web-proxy",
                     "tillandsias-proxy",
-                    &build_proxy_run_args(&certs_dir, &versioned_image_tag("proxy", version)),
+                    &build_proxy_run_args(&versioned_image_tag("proxy", version)),
                     debug,
                 )
                 .await
@@ -26098,7 +25989,7 @@ mod tests {
         let captured = control_socket_host_dir().to_string_lossy().into_owned();
         let certs = PathBuf::from("/tmp/ca");
         let sites: Vec<(&str, Vec<String>)> = vec![
-            ("proxy", build_proxy_run_args(&certs, "p:v1")),
+            ("proxy", build_proxy_run_args("p:v1")),
             (
                 "git",
                 build_git_run_args("alpha", None, &certs, "g:v1", None, None, None, None),
@@ -26245,7 +26136,7 @@ mod tests {
         // before the fix (it misread `--network-alias <v>` as the image).
         let certs = PathBuf::from("/tmp/ca");
         let sites: Vec<(&str, Vec<String>)> = vec![
-            ("proxy", build_proxy_run_args(&certs, "p:v1")),
+            ("proxy", build_proxy_run_args("p:v1")),
             (
                 "git",
                 build_git_run_args("alpha", None, &certs, "g:v1", None, None, None, None),
@@ -27697,6 +27588,54 @@ mod tests {
             !args.iter().any(|a| a.starts_with("OLLAMA_KEEP_ALIVE=")),
             "the launcher must not translate the override into an ollama literal; args: {args:?}"
         );
+        drop(restore);
+    }
+
+    #[test]
+    fn inference_run_args_mount_the_lemonade_store_only_when_set() {
+        let _guard = env_lock();
+        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE"]);
+        let certs = Path::new("/tmp/tilland-test-certs");
+        let image = "localhost/tillandsias-inference:test";
+        let target = ":/home/ollama/.ollama/models/.lemonade:rw";
+
+        // Negative: unset/empty means no store mount at all.
+        restore.set("TILLANDSIAS_LEMONADE_STORE", "");
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "no store mount without the setting; args: {args:?}"
+        );
+
+        // Negative: a path that does not exist is not mounted.
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "a missing store dir must not be mounted; args: {args:?}"
+        );
+
+        // Positive: an existing dir is mounted after the model cache, before the image.
+        let store = std::env::temp_dir().join(format!("tl-lemonade-store-{}", std::process::id()));
+        std::fs::create_dir_all(&store).expect("store dir");
+        restore.set("TILLANDSIAS_LEMONADE_STORE", store.to_str().unwrap());
+        let args = build_inference_run_args(certs, image, false);
+        let want = format!("{}{target}", store.display());
+        let at = args
+            .iter()
+            .position(|a| *a == want)
+            .unwrap_or_else(|| panic!("store mount missing; args: {args:?}"));
+        assert_eq!(args.get(at - 1).map(String::as_str), Some("-v"));
+        let cache_at = args
+            .iter()
+            .position(|a| a.ends_with(":/home/ollama/.ollama/models:rw"))
+            .expect("model cache mount");
+        assert!(cache_at < at, "store must overlay the model cache mount");
+        assert!(at < args.iter().position(|a| a == image).unwrap());
+        let _ = std::fs::remove_dir(&store);
         drop(restore);
     }
 
@@ -31158,82 +31097,55 @@ mod tests {
         assert_eq!(next_shutdown_poll_delay_ms(u64::MAX), SHUTDOWN_POLL_CAP_MS);
     }
 
-    // ---- order 472: the CaBundle -> Proxy generation edge -------------------
+    // ---- order 2609-gt7x: the proxy holds no CA material --------------------
 
     #[test]
-    fn proxy_args_label_the_ca_generation_and_keep_the_image_last() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("intermediate.crt"), "CERT-A").unwrap();
-        let args = build_proxy_run_args(dir.path(), "tillandsias-proxy:v1");
-        let gen_a = ca_generation(dir.path()).unwrap();
-        assert_eq!(gen_a.len(), 16);
-        assert!(has_arg(
-            &args,
-            &format!("{PROXY_CA_GENERATION_LABEL}={gen_a}")
-        ));
+    fn proxy_args_keep_the_image_last() {
+        let args = build_proxy_run_args("tillandsias-proxy:v1");
         assert_eq!(
             args.last().map(String::as_str),
             Some("tillandsias-proxy:v1")
         );
-        // A rotation publishes different bytes, so the generation moves.
+    }
+
+    /// The enclave CA's generation still moves with a rotation (its other
+    /// consumers and the flow event depend on it); only the proxy stopped
+    /// carrying it.
+    #[test]
+    fn ca_generation_moves_with_the_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("intermediate.crt"), "CERT-A").unwrap();
+        let gen_a = ca_generation(dir.path()).unwrap();
+        assert_eq!(gen_a.len(), 16);
         std::fs::write(dir.path().join("intermediate.crt"), "CERT-B").unwrap();
         assert_ne!(ca_generation(dir.path()).unwrap(), gen_a);
     }
 
+    /// A running proxy is reused without consulting the CA: it has no CA
+    /// material to go stale. Pins that the generation check does not come
+    /// back and restart a serving proxy on every CA rotation.
     #[test]
-    fn a_proxy_started_before_a_rotation_is_stale() {
-        assert_eq!(
-            proxy_ca_check(Ok(Some("aaaa".into())), Some("bbbb".into())),
-            ProxyCaCheck::Stale {
-                running: Some("aaaa".into()),
-                on_disk: "bbbb".into()
-            }
-        );
-        assert_eq!(
-            proxy_ca_check(Ok(Some("aaaa".into())), Some("aaaa".into())),
-            ProxyCaCheck::Current
-        );
-    }
-
-    #[test]
-    fn an_unlabelled_proxy_is_stale_and_an_unreadable_one_is_kept() {
-        assert!(matches!(
-            proxy_ca_check(Ok(None), Some("bbbb".into())),
-            ProxyCaCheck::Stale { running: None, .. }
-        ));
-        assert_eq!(
-            proxy_ca_check(Err(()), Some("bbbb".into())),
-            ProxyCaCheck::Unknown
-        );
-        assert_eq!(
-            proxy_ca_check(Ok(Some("aaaa".into())), None),
-            ProxyCaCheck::Unknown
-        );
-    }
-
-    /// The pre-fix defect was an unconditional early return for a running
-    /// proxy. This pins that the check sits between the running test and the
-    /// return, so deleting it fails here rather than in a user's forge.
-    #[test]
-    fn ensure_proxy_running_checks_the_ca_generation_before_returning_early() {
+    fn ensure_proxy_running_reuses_a_running_proxy_without_a_ca_check() {
         let body = source_window(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs")),
             "fn ensure_proxy_running(",
         );
-        let running = body
-            .find("container_running(\"tillandsias-proxy\")")
-            .expect("the running test");
-        let check = body.find("proxy_ca_check(").expect("the generation check");
-        let early = body.find("return Ok(());").expect("the early return");
-        assert!(
-            running < check && check < early,
-            "check must gate the early return"
-        );
+        assert!(body.contains("container_running(\"tillandsias-proxy\")"));
+        for gone in [
+            concat!("proxy_ca", "_check("),
+            concat!("ensure_proxy_ca", "_key_secret("),
+            concat!("ensure_ca", "_bundle("),
+        ] {
+            assert!(
+                !body.contains(gone),
+                "{gone} is back in ensure_proxy_running"
+            );
+        }
     }
 
     #[test]
     fn proxy_args_encode_the_expected_container_shape() {
-        let args = build_proxy_run_args(&PathBuf::from("/tmp/ca"), "tillandsias-proxy:v1");
+        let args = build_proxy_run_args("tillandsias-proxy:v1");
 
         assert!(has_arg(&args, "--detach"));
         assert!(has_arg(&args, "tillandsias-proxy"));
@@ -31242,20 +31154,28 @@ mod tests {
         assert!(!has_arg(&args, "10.0.42.2"));
         assert!(has_arg(&args, "DEBUG_PROXY=1"));
         assert!(has_arg(&args, "tillandsias-proxy:v1"));
-        // 755-qcxh: the CA private key never travels as a bind mount of the
-        // host key file. 1118-fqfk 2a: it is a tmpfs runtime secret mounted at
-        // /run/secrets/tillandsias-ca-key, not a podman file-driver secret.
+        // 2609-gt7x: the proxy is given NO certificate material — no CA cert,
+        // no CA key, by bind mount, runtime secret file or podman secret —
+        // and no cache volume.
         assert!(!has_arg(&args, "--secret"));
-        assert!(has_arg(
-            &args,
-            &crate::vault_bootstrap::runtime_secret_volume(
-                "tillandsias-ca-key",
-                "uid=1000,gid=1000,mode=0400"
-            )
-        ));
+        for forbidden in [
+            "intermediate.key",
+            "intermediate.crt",
+            "tillandsias-ca-key",
+            "tillandsias-ca-cert",
+            "/run/secrets",
+            "/etc/squid/certs",
+            "/var/spool/squid",
+            "ca-generation",
+        ] {
+            assert!(
+                !args.iter().any(|a| a.contains(forbidden)),
+                "the proxy must not receive {forbidden}: {args:?}"
+            );
+        }
         assert!(
-            !args.iter().any(|a| a.contains("intermediate.key")),
-            "CA private key must not be bind-mounted: {args:?}"
+            !has_arg(&args, "-v") && !has_arg(&args, "--volume"),
+            "the proxy takes no mounts at all: {args:?}"
         );
     }
 
@@ -31510,7 +31430,7 @@ mod tests {
     #[test]
     fn enclave_egress_dual_home_targets_managed_egress_network() {
         let certs = PathBuf::from("/tmp/ca");
-        let proxy = build_proxy_run_args(&certs, "tillandsias-proxy:v1");
+        let proxy = build_proxy_run_args("tillandsias-proxy:v1");
         let git = build_git_run_args(
             "alpha",
             None,
@@ -34093,7 +34013,7 @@ mod tests {
     fn stack_run_args_use_replace_for_idempotency() {
         let certs = PathBuf::from("/tmp/ca");
 
-        let proxy = build_proxy_run_args(&certs, "tillandsias-proxy:v1");
+        let proxy = build_proxy_run_args("tillandsias-proxy:v1");
         assert!(
             has_arg(&proxy, "--replace"),
             "proxy args must include --replace (order 387): {proxy:?}"
@@ -34143,7 +34063,7 @@ mod tests {
     #[test]
     fn stack_service_args_do_not_pin_static_ips() {
         let certs = PathBuf::from("/tmp/ca");
-        let proxy = build_proxy_run_args(&certs, "tillandsias-proxy:v1");
+        let proxy = build_proxy_run_args("tillandsias-proxy:v1");
         let git = build_git_run_args(
             "alpha",
             None,

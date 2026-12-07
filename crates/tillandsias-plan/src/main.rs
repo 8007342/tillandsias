@@ -260,7 +260,7 @@ const USAGE: &str = concat!(
     "                                     letter no selector reads again. Same YAML parse and the\n",
     "                                     same exit 3 on an unparseable fragment as its three\n",
     "                                     fragment-* siblings. ADVISORY today (adoption 4.6%),\n",
-    "                                     see scripts/check-carry-forward.sh for the promotion bar.\n",
+    "                                     see scripts/lua/check-carry-forward.lua for the promotion bar.\n",
     "           arrival-routing-check <fragment.yaml>...\n",
     "                                     ORDER 831-ezea, the ARRIVAL half of carry-forward.\n",
     "                                     Print `population|<n>` (rows the named fragments NEWLY\n",
@@ -2141,7 +2141,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
         // would report "no rows are marked" — the answer that looks like
         // success.
         "must_ship",
-        // ORDER 1443-qwpj. scripts/verify-closure.sh (and its Lua port) runs a packet's OWN
+        // ORDER 1443-qwpj. scripts/lua/verify-closure.lua runs a packet's OWN
         // closure command and compares the printed output — the acceptance
         // an orchestrator runs instead of reading a delegate's "met". It
         // needs the FOLDED closure (a set-field correction wins), and this
@@ -4460,7 +4460,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
         }
         "carry-forward-check-batch" => {
             // ORDER 1500-gu5r. The per-file arm below, over many fragments in ONE
-            // process. scripts/check-carry-forward.sh used to spawn this binary
+            // process. scripts/check-carry-forward.sh (Lua since 2650-jz8m) used to spawn this binary
             // once per fragment (3,300+): 13 s on yoga, over the preflight door's
             // 5 s deadline. Same parse, same carry_forward_gaps, same verdict per
             // file; the caller reconstructs its counts and messages from these
@@ -4495,7 +4495,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
             // adoption would reject essentially every fragment the fleet writes
             // tonight, and a gate that blocks everyone on its first night is
             // switched off within a day. The caller
-            // (scripts/check-carry-forward.sh) prints the advisory and exits 0;
+            // (scripts/lua/check-carry-forward.lua) prints the advisory and exits 0;
             // the promotion threshold is recorded there.
             //
             // Exit 3 on an unparseable fragment, identically to its three

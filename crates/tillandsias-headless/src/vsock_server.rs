@@ -156,8 +156,9 @@ async fn maybe_secure_stream(
 /// Hot paths sampled for per-mount I/O on every `MetricsSnapshotRequest`
 /// (order 333, deliverable
 /// `plan/issues/guest-container-metrics-over-control-wire-2026-07-13.md`):
-/// the forge worktree, the pull cache, the cheatsheet overlay, the git-mirror
-/// store, and the proxy cache. A path whose backing device is not visible in
+/// the forge worktree, the pull cache, the cheatsheet overlay, and the
+/// git-mirror store (the proxy cache left with order 2609-gt7x: the proxy
+/// stores nothing). A path whose backing device is not visible in
 /// `/proc/diskstats` (tmpfs, virtiofs, overlay) reports `error: unavailable:
 /// <fstype>` rather than a fabricated zero — that is the point of naming them
 /// explicitly instead of sampling whatever happens to be mounted.
@@ -166,7 +167,6 @@ const METRICS_MOUNT_PATHS: &[&str] = &[
     "/var/cache/tillandsias",
     "/opt/cheatsheets",
     "/srv/git",
-    "/var/spool/squid",
 ];
 
 /// Convert sampler types into their wire counterparts (order 333). The wire
