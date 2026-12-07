@@ -1,0 +1,66 @@
+# @trace spec:inference-policy-router, order:2686-wvip
+#
+# Shape gate for the capability record (CAP), row A1 of the change
+# context-metered-local-experts-router. The fixtures under
+# crates/tillandsias-headless/src/testdata/capability/ are the builder's own
+# output: capability::tests::litmus_fixtures_match_the_builder fails when they
+# drift, so this test checks the record the tray actually writes.
+#
+# shape.jq is the single check; the negative controls feed it broken records
+# so a gate that accepts everything cannot pass.
+name: litmus:capability-record-shape
+spec: inference-policy-router
+phase: pre-build
+description: >
+  CAP is JSON data with the required static fields, no field holding code,
+  an epoch that increases on change, an unknown profile on a guest, and no
+  live residency field.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/testdata/capability/
+  - jq is available in PATH
+
+critical_path:
+  - step: "Required fields present, no code, no residency (host and guest)"
+    command: "D=crates/tillandsias-headless/src/testdata/capability; for f in host host-changed guest; do r=$(jq -r -f $D/shape.jq $D/$f.json) || exit 1; [ \"$r\" = ok ] || { echo \"FAIL $f: $r\"; exit 1; }; done; echo 'ok: cap shape'"
+    timeout_ms: 5000
+    expected_behavior: "ok: cap shape"
+
+  - step: "Epoch increases on change"
+    command: "D=crates/tillandsias-headless/src/testdata/capability; a=$(jq .epoch $D/host.json); b=$(jq .epoch $D/host-changed.json); [ \"$b\" -gt \"$a\" ] && ! jq -e -n --slurpfile x $D/host.json --slurpfile y $D/host-changed.json '($x[0]|del(.epoch,.observed_at)) == ($y[0]|del(.epoch,.observed_at))' >/dev/null && echo 'ok: epoch bumped on change'"
+    timeout_ms: 5000
+    expected_behavior: "ok: epoch bumped on change"
+
+  - step: "Guest profile is unknown, never windows, local lanes off"
+    command: "jq -e '.scope == \"guest\" and .profile == \"unknown\" and (.roles == {}) and ([.capabilities | del(.cloud)[]] | any | not) and (tostring | test(\"windows\") | not)' crates/tillandsias-headless/src/testdata/capability/guest.json >/dev/null && echo 'ok: guest unknown'"
+    timeout_ms: 5000
+    expected_behavior: "ok: guest unknown"
+
+  - step: "NEGATIVE CONTROL: a residency field is refused"
+    command: "D=crates/tillandsias-headless/src/testdata/capability; r=$(jq '.models[\"Qwen3-4B-Instruct-2507-GGUF\"].resident = true' $D/host.json | jq -r -f $D/shape.jq); case \"$r\" in bad:*) echo 'ok: residency refused' ;; *) echo \"FAIL: $r\" ;; esac"
+    timeout_ms: 5000
+    expected_behavior: "ok: residency refused"
+
+  - step: "NEGATIVE CONTROL: code in a field, a missing field, and an extra field are refused"
+    command: "D=crates/tillandsias-headless/src/testdata/capability; n=0; for f in '.accel.envelope = \"os.execute(1)\"' '.profile = \"function() return 1 end\"' 'del(.max_age_secs)' '. + {render: \"x\"}' '.capabilities.cloud = \"yes\"'; do r=$(jq \"$f\" $D/host.json | jq -r -f $D/shape.jq); case \"$r\" in bad:*) n=$((n+1)) ;; esac; done; [ $n -eq 5 ] && echo 'ok: 5 of 5 broken records refused'"
+    timeout_ms: 5000
+    expected_behavior: "ok: 5 of 5 broken records refused"
+
+observability:
+  signals:
+    - "@trace spec:inference-policy-router"
+  expected_log: "capability record shape pinned"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "capability-record-shape"
+    artifact: "crates/tillandsias-headless/src/testdata/capability/host.json"
+
+rollback:
+  on_failure: >
+    The capability record lost a required field, gained a residency field or
+    a code-bearing value, stopped bumping its epoch, or a guest claimed a
+    profile. Fix capability.rs, regenerate the fixtures with
+    TILLANDSIAS_REGEN_CAP_FIXTURES=1, and rerun.
+  command: "cat crates/tillandsias-headless/src/testdata/capability/host.json"
