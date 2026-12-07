@@ -331,9 +331,7 @@ scripts scripts/check-arrival-routing.sh 3
 scripts scripts/check-build-cache-sweep.sh 3
 scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
-scripts scripts/check-daily-maintenance.sh 2
 scripts scripts/check-dead-env-branches.sh 39
-scripts scripts/check-deslop-due.sh 5
 scripts scripts/check-enclave-service-health.sh 16
 scripts scripts/check-forge-findings-persisted.sh 3
 scripts scripts/check-groundtruth-regime-invariance.sh 3
@@ -384,7 +382,6 @@ scripts scripts/fixtures/codex-mcp-stub.sh 2
 scripts scripts/fleet-activity.sh 5
 scripts scripts/fleet-heartbeat.sh 9
 scripts scripts/forge-diagnostics-annex.sh 3
-scripts scripts/forge-e2e-rate-limit.sh 3
 scripts scripts/forge-validate.sh 1
 scripts scripts/freshness-inventory.sh 16
 scripts scripts/gate-stamp.sh 34
