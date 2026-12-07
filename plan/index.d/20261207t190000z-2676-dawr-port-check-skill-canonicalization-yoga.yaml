@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-check-skill-canonicalization-sh-to-lua
+    order: 2676-dawr
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/check-skill-canonicalization.sh (631-wpkd, 1055-6yp8) to scripts/lua
+    context: |
+      Run by litmus-skills-canonical-and-mcp-first-shape (one positive, two negative steps) and by
+      test-skill-canonicalization-remedy.lua (2665-gavh), which runs it in a fake repo whose index holds a
+      symlink the worktree holds as a regular file.
+    exit_criteria:
+      - 'The Lua check reads the INDEX first (ls-files -s plus one cat-file --batch), exempts openspec-* only with generatedBy:, prints the same offender lines and remedy, and answers as the .sh did on yoga (126 entries; the two litmus negative probes red).'
+      - 'The remedy fixture runs it in its fake repos 13/13, and a check that ignores the index fails arm 1.'
+      - 'The litmus steps and gate step 010 name the Lua file; the .sh is deleted and leaves its floors.'
+    unscoreable: 'a port; its fixture is the proof'
+    related: [631-wpkd, 1055-6yp8, 2665-gavh]
+    next_action: Land the work ref.

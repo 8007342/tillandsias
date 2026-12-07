@@ -45,7 +45,7 @@ critical_path:
     expected_behavior: "ok: shared budget"
 
   - step: "--print-mode consumes NO budget on either lane"
-    command: "export TILLANDSIAS_E2E_RATE_DIR=$(mktemp -d); scripts/litmus-codex-e2e-launch.sh --print-mode >/dev/null; scripts/litmus-opencode-e2e-launch.sh --print-mode >/dev/null; after=$(scripts/forge-e2e-rate-limit.sh check full-meta); rm -rf \"$TILLANDSIAS_E2E_RATE_DIR\"; [ \"$after\" = allow:full-meta ] && echo 'ok: probe is free' || { echo \"FAIL: after=$after\"; exit 1; }"
+    command: ". scripts/lib-e2e-mode.sh; export TILLANDSIAS_E2E_RATE_DIR=$(mktemp -d); scripts/litmus-codex-e2e-launch.sh --print-mode >/dev/null; scripts/litmus-opencode-e2e-launch.sh --print-mode >/dev/null; after=$(e2e_rate_limit check full-meta); rm -rf \"$TILLANDSIAS_E2E_RATE_DIR\"; [ \"$after\" = ok:forge-e2e-rate-limit:allow:full-meta ] && echo 'ok: probe is free' || { echo \"FAIL: after=$after\"; exit 1; }"
     timeout_ms: 30000
     expected_behavior: "ok: probe is free"
 

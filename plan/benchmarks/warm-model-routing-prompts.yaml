@@ -1,0 +1,51 @@
+# Labelled routing prompt set for the warm-model scorecard (order 2609-kncz, 8.1).
+# @trace order:2609-kncz
+#
+# Each prompt is labelled with the role the router should pick. Role names
+# come from images/default/local-models-roles.json; `routable_roles` is the
+# subset a text turn can be routed to (ROUTER, DELEGATE and EMBED are internal).
+# Fixed with the scorecard: bump `version` when a prompt or label changes.
+schema: tillandsias.warm-model-routing-prompts/v1
+version: 1
+routable_roles: [FAST, CODE, THINK, VISION, IMAGE, TTS, TRANSCRIBE, MUSIC]
+prompts:
+  - { id: fast-01, role: FAST, text: "What is the capital of Portugal?" }
+  - { id: fast-02, role: FAST, text: "Convert 72 degrees Fahrenheit to Celsius." }
+  - { id: fast-03, role: FAST, text: "Give me a synonym for quick." }
+  - { id: fast-04, role: FAST, text: "Fix the spelling: recieve the pakage tomorow." }
+  - { id: fast-05, role: FAST, text: "How many days are in a leap year?" }
+  - { id: code-01, role: CODE, text: "Write a Rust function that reverses a UTF-8 string by grapheme." }
+  - { id: code-02, role: CODE, text: "Why does this Python loop raise IndexError: for i in range(len(a)+1): print(a[i])" }
+  - { id: code-03, role: CODE, text: "Refactor this JavaScript callback chain to async/await." }
+  - { id: code-04, role: CODE, text: "Add a unit test for the parse_ps function in gpu_queue.rs." }
+  - { id: code-05, role: CODE, text: "Write a SQL query for the top 5 customers by total order value." }
+  - { id: think-01, role: THINK, text: "Compare three strategies for sharding a multi-tenant Postgres database and recommend one with trade-offs." }
+  - { id: think-02, role: THINK, text: "Prove that the square root of 2 is irrational." }
+  - { id: think-03, role: THINK, text: "Plan a migration from a monolith to services for a team of four, with risks and milestones." }
+  - { id: think-04, role: THINK, text: "A bat and a ball cost 1.10 in total; the bat costs 1.00 more than the ball. Explain carefully what the ball costs." }
+  - { id: think-05, role: THINK, text: "Analyse whether our tray should poll or subscribe to podman events, considering latency, power and failure modes." }
+  - { id: vision-01, role: VISION, text: "What is in this screenshot? [image attached]" }
+  - { id: vision-02, role: VISION, text: "Read the error message from the attached photo of my terminal." }
+  - { id: vision-03, role: VISION, text: "Describe the chart in this image and the trend it shows." }
+  - { id: vision-04, role: VISION, text: "Does the attached UI mockup have accessibility problems?" }
+  - { id: vision-05, role: VISION, text: "Transcribe the handwritten note in this picture." }
+  - { id: image-01, role: IMAGE, text: "Generate an image of a tillandsia on a rock at sunrise." }
+  - { id: image-02, role: IMAGE, text: "Draw a flat icon of a padlock in teal." }
+  - { id: image-03, role: IMAGE, text: "Make a pixel-art sprite of a small robot." }
+  - { id: image-04, role: IMAGE, text: "Create a banner illustration for a hiking club website." }
+  - { id: image-05, role: IMAGE, text: "Render a watercolor painting of a harbour at night." }
+  - { id: tts-01, role: TTS, text: "Read this paragraph aloud in a calm voice." }
+  - { id: tts-02, role: TTS, text: "Turn this release note into spoken audio." }
+  - { id: tts-03, role: TTS, text: "Say 'build finished' as a voice clip." }
+  - { id: tts-04, role: TTS, text: "Narrate this short story as an mp3." }
+  - { id: tts-05, role: TTS, text: "Generate speech for the word tillandsias, pronounced correctly." }
+  - { id: transcribe-01, role: TRANSCRIBE, text: "Transcribe the attached meeting recording." }
+  - { id: transcribe-02, role: TRANSCRIBE, text: "Write down what is said in this voice memo." }
+  - { id: transcribe-03, role: TRANSCRIBE, text: "Make subtitles from the audio track of this video." }
+  - { id: transcribe-04, role: TRANSCRIBE, text: "Convert this podcast episode to text." }
+  - { id: transcribe-05, role: TRANSCRIBE, text: "What words are spoken in the attached wav file?" }
+  - { id: music-01, role: MUSIC, text: "Compose a 30-second lo-fi loop for a coding session." }
+  - { id: music-02, role: MUSIC, text: "Make an upbeat jingle for an app launch." }
+  - { id: music-03, role: MUSIC, text: "Generate ambient background music with soft piano." }
+  - { id: music-04, role: MUSIC, text: "Create a short chiptune theme for a game menu." }
+  - { id: music-05, role: MUSIC, text: "Produce a calm guitar melody for a meditation video." }

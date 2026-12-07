@@ -1,0 +1,21 @@
+packets:
+  - packet_id: reland-the-1802-9xix-images-parts-sse-keepalive-proxy-and-chromium-launch
+    order: 2678-ap5v
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [images, podman, opencode-web]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Re-land the images/ half of work/1802-9xix (never landed, PR #601 closed) onto today's trunk, verified in a container on a podman host: the sse-keepalive proxy changes and their node tests, and the chromium framework-launch change
+    unscoreable: "unpinnable-until-the-guard-exists: the litmus arm for the proxy's node tests (and the / landing) lives in work/1802-9xix commit 57b51105a and is re-derived with this row; it is pinned when it lands"
+    context: |
+      Coordinator ruling 2026-12-07 (option c): the OpenCode Web re-land (1802-axsp, lenovinha) narrows to scripts/lua/check-opencode-web-window.lua, its litmus and the browser_open.rs/main.rs window fix; the images/ parts go here, under the skip-images/* track. Source is the pushed ref origin/work/1802-9xix @57b51105a (merge-base with trunk c20997022, 2026-10-24); a squash patch of the whole branch also sits on lenovinha at target/plan-scratch/reland-1802/9xix-squash-from-c20997022.patch.
+      Which commit each piece came from:
+        - images/default/sse-keepalive-proxy.js (+65/-x): 1043aba82 "fix(1802-9xix): OpenCode Web opens on the forge's checkout"
+        - images/chromium/chromium-framework-launch.sh (+5): 1043aba82 (same commit)
+        - images/default/sse-keepalive-proxy.test.js (new, 82 lines): 57b51105a "litmus(1802-9xix): gate the sse-keepalive proxy's node tests and the / landing"
+      The same 57b51105a also wires the node tests into scripts/local-ci.sh; that wiring belongs with this row. Dropped by the ruling, not to be re-landed: the wip commit 2549d910e's edits to crates/tillandsias-otp/src/lib.rs and crates/tillandsias-router-sidecar/src/http.rs, and 1043aba82's crates/tillandsias-headless/src/host_audio.rs.

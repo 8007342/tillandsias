@@ -1312,11 +1312,13 @@ _pf_predecide() {  # $1 = roster path, $2 = label
     # decider to the rendering flips it exists for. Distinct from `gate-only`
     # above, which a check-* may not use: this token is honoured only for a
     # check-* that NO pre-push hook runs (the push lane keeps every decider it
-    # has), only with a reason, and the full gate still runs it.
-    if [ -n "$(sed -n '1,40{/^# preflight: gate-only-decider/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
-        _reason="$(sed -n '1,40{s/^# preflight: gate-only-decider[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1 | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
+    # has), only with a reason, and the full gate still runs it. ORDER 2672-nn9p
+    # (coordinator ruling 2026-12-07): a PORTED decider, scripts/lua/check-*,
+    # declares it under `--`; the same hook and reason rules apply.
+    if [ -n "$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
+        _reason="$(sed -En '1,40{s/^(#|--) preflight: gate-only-decider[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1 | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
         case "$_p" in
-            scripts/check-*)
+            scripts/check-*|scripts/lua/check-*)
                 if grep -qF "${_p##*/}" "$SCRIPT_DIR"/scripts/hooks/* 2>/dev/null; then
                     echo "note:preflight:$_l:gate-only-decider-ignored — a pre-push hook runs it, so the door must too; running it (1518-8p5k)"
                 elif [ -n "$_reason" ]; then
@@ -4522,18 +4524,22 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _CHECK_T0="$(timing_now_ms)"
     # 1915-gtph: a FAILED gate flushes its phase rows too — the gate that died
     # at minute 20 is the one whose minutes most need attributing.
-    trap '_gate_rc=$?; _phase_emit_timing; timing_emit build-check check "$_CHECK_T0" "$_gate_rc"; bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" psi gate-end 2>/dev/null || true' EXIT
+    trap '_gate_rc=$?; _phase_emit_timing; timing_emit build-check check "$_CHECK_T0" "$_gate_rc"; _run_lua_decider scripts/lua/gate-tree-hygiene.lua psi gate-end 2>/dev/null || true' EXIT
     # ORDER 2150-qd38 (priority:build-speed): host pressure at both ends of the gate
     # and the checkout's untracked scratch, so a slow gate can say whether the
     # HOST or the TREE was the cause. ~0.1 s; a warning never blocks, and only
     # TILLANDSIAS_GATE_SCRATCH_REFUSE=1 turns >1 GB of scratch into a refusal.
-    bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" psi gate-start 2>/dev/null || true
-    if ! _hygiene_out="$(bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" scratch 2>&1)"; then
-        printf '%s\n' "$_hygiene_out"
+    # Ported to scripts/lua/gate-tree-hygiene.lua: ONLY its exit 1 (the opt-in
+    # refusal) stops the gate. A missing script runner answers could-not-run
+    # with 3 and, like a warning, never blocks a land on its own.
+    _run_lua_decider scripts/lua/gate-tree-hygiene.lua psi gate-start 2>/dev/null || true
+    _hygiene_rc=0
+    _hygiene_out="$(_run_lua_decider scripts/lua/gate-tree-hygiene.lua scratch 2>&1)" || _hygiene_rc=$?
+    printf '%s\n' "$_hygiene_out"
+    if [ "$_hygiene_rc" -eq 1 ]; then
         _error "the checkout carries more untracked scratch than TILLANDSIAS_GATE_SCRATCH_REFUSE allows (2150-qd38) — see the line above"
         exit 1
     fi
-    printf '%s\n' "$_hygiene_out"
     # 1826-gi8e: hold the coordinator lane marker while the gate runs, so the
     # `coord heartbeat` stands down. The reader checks the pid, so an aborted
     # gate leaves a marker that no longer holds anything, and the EXIT trap
@@ -7409,7 +7415,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # checker that cannot fold the siblings must leave the batch ALONE and say
     # so, or a network blip stops every host.
     _step "Checking the selector drops packets held on a sibling branch (1034-whsp)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-selector-drops-cross-branch-claims.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-selector-drops-cross-branch-claims.lua" 2>&1; then
         _error "the selector's cross-branch claim filter changed (1034-whsp) — see the verdict line above"
         exit 1
     fi
