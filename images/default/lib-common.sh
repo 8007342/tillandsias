@@ -1733,19 +1733,22 @@ discover_generic_project() {
 # is a background build, never a stale binary served as current.
 FORGE_IMAGE_PLAN_COMMIT_FILE="${FORGE_IMAGE_PLAN_COMMIT_FILE:-/usr/local/lib/tillandsias/policy-bin/source-commit}"
 
-# _forge_experts_checkout_newer_than_image <project_dir> <image_commit>
-# rc 0 = newer (build), rc 1 = not newer (use the image binary).
+# _forge_experts_checkout_newer_than_image <project_dir> <image_bin>
+# rc 0 = newer (build), rc 1 = not newer (use the image binary). The rule is
+# lua/plan-image-bin.lua, run on the image binary itself; scripts/
+# spec-index-ensure.sh calls the same module. Sets FORGE_EXPERTS_IMAGE_VERDICT.
 _forge_experts_checkout_newer_than_image() {
-    local project_dir="$1" image_commit="$2" dirty crate_commit
-    [ -n "$image_commit" ] || return 0
-    command -v git >/dev/null 2>&1 || return 0
-    dirty="$(git -C "$project_dir" status --porcelain -- crates/tillandsias-plan 2>/dev/null)" || return 0
-    [ -z "$dirty" ] || return 0
-    crate_commit="$(git -C "$project_dir" log -1 --format=%H -- crates/tillandsias-plan 2>/dev/null)" || return 0
-    [ -n "$crate_commit" ] || return 0
-    if git -C "$project_dir" merge-base --is-ancestor "$crate_commit" "$image_commit" 2>/dev/null; then
-        return 1
-    fi
+    local project_dir="$1" img="$2" lua="" c
+    FORGE_EXPERTS_IMAGE_VERDICT="newer no-helper"
+    for c in "${FORGE_PLAN_IMAGE_BIN_LUA:-}" "${BASH_SOURCE:+${BASH_SOURCE%/*}/lua/plan-image-bin.lua}" /usr/local/lib/tillandsias/lua/plan-image-bin.lua; do
+        if [ -n "$c" ] && [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    [ -n "$lua" ] || return 0
+    FORGE_EXPERTS_IMAGE_VERDICT="$("$img" script run --helper "$lua" -- "$FORGE_IMAGE_PLAN_COMMIT_FILE" "$project_dir" 2>/dev/null)" \
+        || FORGE_EXPERTS_IMAGE_VERDICT="newer helper-failed"
+    case "$FORGE_EXPERTS_IMAGE_VERDICT" in
+        "image "*) return 1 ;;
+    esac
     return 0
 }
 
@@ -1755,7 +1758,7 @@ _forge_experts_checkout_newer_than_image() {
 #       ensure_forge_experts restores it in O(cp); run it in the lane.
 # rc 1: anything else; ensure_forge_experts runs in the background.
 forge_experts_use_image_binary() {
-    local project_dir crate_dir img commit src_hash cache_stamp
+    local project_dir crate_dir img src_hash cache_stamp
     project_dir=""
     [ -n "${TILLANDSIAS_PROJECT:-}" ] && project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
     [ -n "$project_dir" ] || project_dir="$PWD"
@@ -1763,15 +1766,14 @@ forge_experts_use_image_binary() {
     [ -f "$crate_dir/Cargo.toml" ] || return 1
     img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
     [ -x "$img" ] || return 1
-    commit="$(tr -d '[:space:]' < "$FORGE_IMAGE_PLAN_COMMIT_FILE" 2>/dev/null)" || commit=""
-    if _forge_experts_checkout_newer_than_image "$project_dir" "$commit"; then
+    if _forge_experts_checkout_newer_than_image "$project_dir" "$img"; then
         cache_stamp="${FORGE_EXPERTS_CACHE_DIR:-${TILLANDSIAS_PROJECT_CACHE:-/home/forge/.cache/tillandsias-project}/cargo/prebuilt-plan}/source-hash"
         src_hash="$(_forge_experts_source_hash "$crate_dir" "$project_dir")"
         if [ "$src_hash" != "unknown" ] && [ "$(cat "$cache_stamp" 2>/dev/null || true)" = "$src_hash" ]; then
-            trace_lifecycle "experts" "checkout crate newer than image (${commit:-unrecorded}); cache volume holds its build — restoring before expert-serve"
+            trace_lifecycle "experts" "checkout crate newer than image (${FORGE_EXPERTS_IMAGE_VERDICT}); cache volume holds its build — restoring before expert-serve"
             return 2
         fi
-        trace_lifecycle "experts" "checkout crate newer than image (${commit:-unrecorded}); building in the background — expert-serve starts on ${img}"
+        trace_lifecycle "experts" "checkout crate newer than image (${FORGE_EXPERTS_IMAGE_VERDICT}); building in the background — expert-serve starts on ${img}"
         return 1
     fi
     if ! _forge_experts_probe_answer_surface "$img"; then
@@ -1783,7 +1785,7 @@ forge_experts_use_image_binary() {
         trace_lifecycle "experts" "could not install ${img} -> ${FORGE_EXPERTS_BIN_DIR}; building in the background"
         return 1
     fi
-    trace_lifecycle "experts" "ready (image): crates/tillandsias-plan unchanged since ${commit} — ${img} installed, no cargo"
+    trace_lifecycle "experts" "ready (image): crates/tillandsias-plan ${FORGE_EXPERTS_IMAGE_VERDICT} — ${img} installed, no cargo"
     _forge_experts_set_state ready
     return 0
 }

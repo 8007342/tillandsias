@@ -195,7 +195,8 @@ an ancestor of that commit, when the crate has uncommitted changes, or when no
 commit is recorded. A newer checkout SHALL build in the background and SHALL
 NOT delay expert-serve, which starts on the image binary; the build installs
 into `FORGE_EXPERTS_BIN_DIR` and the cache volume, and the next launch restores
-it before serving.
+it before serving. `scripts/spec-index-ensure.sh` SHALL choose its binary by the same
+rule, through the one module `images/default/lua/plan-image-bin.lua`.
 
 #### Scenario: an unchanged checkout
 - **WHEN** a forge starts on a checkout whose plan crate is unchanged since the image's commit
