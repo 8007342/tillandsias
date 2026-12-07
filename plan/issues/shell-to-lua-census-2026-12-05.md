@@ -167,7 +167,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-script-exec-bits.sh` | decider | 176 | - |  |  |  |
 | pure | `scripts/check-sigpipe-verdict-pipelines-added.sh` | decider | 356 | - | #1225 |  |  |
 | pure | `scripts/check-skill-canonicalization.sh` | decider | 260 | - | #1192 |  |  |
-| pure | `scripts/check-stranded-in-progress.sh` | decider | 290 | - |  |  |  |
+| pure | `scripts/check-stranded-in-progress.sh` | decider | 290 | - |  |  | ported (2653-5uka): scripts/lua/check-stranded-in-progress.lua, json not jq, identical report |
 | pure | `scripts/check-test-baseline.sh` | decider | 275 | - |  |  |  |
 | pure | `scripts/check-yaml-reader-availability.sh` | decider | 79 | - |  |  |  |
 | pure | `scripts/checksum.sh` | tool | 45 | - |  |  |  |

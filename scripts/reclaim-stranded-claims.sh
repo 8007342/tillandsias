@@ -133,7 +133,7 @@ PLAN="$(resolve_plan_binary || true)"
 # Candidate set FIRST — an apply run mutates the ledger, and a snapshot taken
 # after it would count the packets just reclaimed as never-candidates (the
 # fixture's case 1 caught exactly that ordering on this rewrite's first draft).
-stranded="$(./scripts/check-stranded-in-progress.sh 2>/dev/null \
+stranded="$("$PLAN" script run scripts/lua/check-stranded-in-progress.lua 2>/dev/null \
     | awk -F'\t' '$1=="stranded"{print $2 "\t" $4}')"
 
 expire_args=(expire-claims --ttl-hours "$TTL_HOURS")

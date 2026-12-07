@@ -1621,7 +1621,7 @@ distributed_work:
     detectors: >
       scripts/lua/check-fragment-status-loss.lua (gates: a declared terminal status the
       fold discards, and a `completed` event with no transition);
-      scripts/check-stranded-in-progress.sh (advisory: claims that never produced
+      scripts/lua/check-stranded-in-progress.lua (advisory: claims that never produced
       an event); scripts/reclaim-stranded-claims.sh (returns claims older than the
       TTL to `ready`).
 
