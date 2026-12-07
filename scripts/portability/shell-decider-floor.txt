@@ -5,7 +5,6 @@ scripts/check-arrival-routing.sh
 scripts/check-build-cache-sweep.sh
 scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
-scripts/check-daily-maintenance.sh
 scripts/check-dead-env-branches.sh
 scripts/check-deslop-due.sh
 scripts/check-enclave-service-health.sh

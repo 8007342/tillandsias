@@ -5,7 +5,6 @@ scripts/build-macos-tray.sh 1
 scripts/census-litmus-layer-classification.sh 1
 scripts/check-append-vs-origin-fold.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-daily-maintenance.sh 1
 scripts/check-dead-env-branches.sh 1
 scripts/check-forge-findings-persisted.sh 1
 scripts/check-mcp-expert-health.sh 1

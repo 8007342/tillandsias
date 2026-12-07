@@ -439,7 +439,7 @@ It is idempotent and cheap when already done today, and the marker that makes it
 so is now REAL and CHECKABLE (order 801-qasc) — run the check, do not eyeball it:
 
 ```bash
-scripts/check-daily-maintenance.sh check     # exit 0 = today's gate ran; skip the body
+tillandsias-plan script run scripts/lua/check-daily-maintenance.lua     # exit 0 = today's gate ran; skip the body
 ```
 
 Read the push guards too, every time, even when the day's gate is current
@@ -550,13 +550,13 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    recording what restores the same unfalsifiability one level up:
 
    ```bash
-   scripts/check-daily-maintenance.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- stamp --host <host> \
      --steps 'delegate-sweep:<result>,podman-prune:<result>,nix-gc:<result>,cargo-gc:<result>'
    ```
 
    Record `skipped-absent` / `deferred-<reason>` honestly for steps this host
    cannot or did not run; a partial pass that says so is worth more than a
-   green that says nothing. `scripts/check-daily-maintenance.sh show` prints the
+   green that says nothing. `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- show` prints the
    last claim. Ephemeral forges skip this whole gate (they discard their
    substrate on teardown) and read `skip:forge-exempt`.
 
@@ -2670,7 +2670,7 @@ Before exit:
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
-   `--action` is REQUIRED, for the same reason `check-daily-maintenance.sh`
+   `--action` is REQUIRED, for the same reason `check-daily-maintenance.lua`
    requires `--steps`: a stamp recording that "something happened" without
    recording what moves the unfalsifiability up a level instead of removing it.
    Record `skipped-absent` / `deferred-<reason>` honestly.
