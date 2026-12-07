@@ -44,7 +44,7 @@
 
 ## 8. Warm model selection and re-measurement (operator, 2026-12-05)
 
-- [ ] 8.1 Fixed scorecard: routing accuracy on a labelled prompt set, spec-rung1 and recall@5, first-token latency, tok/s, resident memory, watts; per device in the order NPU, iGPU, GPU, CPU; the NPU bar is set against the iGPU on the same host
+- [x] 8.1 Fixed scorecard: routing accuracy on a labelled prompt set, spec-rung1 and recall@5, first-token latency, tok/s, resident memory, watts; per device in the order NPU, iGPU, GPU, CPU; the NPU bar is set against the iGPU on the same host
 - [ ] 8.2 Measure Lemonade's NPU backends on Linux (memo XDNA, macuahuitl); record whether they work
 - [ ] 8.3 Weekly re-measurement job per host class (new revisions only, bench rules); it files a table and a manifest-proposal PR; monthly after 4 stable weeks; a new upstream release resets it to weekly
 - [ ] 8.4 Router context: L1 Tillandsias and Forge corpus, live resources and model inventory (sizes, downloaded or not, usage), and the checked-out project's markers and index; route on prompt, project and resources
