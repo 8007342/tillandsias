@@ -232,7 +232,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/litmus-stdlib.sh` | tool | 341 | - | #1630 |  |  |
 | pure | `scripts/local-delegate-replay/verify-set.sh` | tool | 124 | - |  |  |  |
 | pure | `scripts/local-delegate.sh` | tool | 71 | - |  | yes |  |
-| pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  |  |
+| pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  | PORTED: scripts/lua/loop-status-metrics-audit.lua (verdict ok:/violation:/blocked:loop-status-metrics-audit:, exit codes kept) |
 | pure | `scripts/loop-success-probe.sh` | tool | 183 | - |  |  |  |
 | pure | `scripts/materialize-macos-tar-to-img.sh` | tool | 150 | - |  |  |  |
 | pure | `scripts/merge-floor-driver.sh` | tool | 24 | - |  |  |  |
