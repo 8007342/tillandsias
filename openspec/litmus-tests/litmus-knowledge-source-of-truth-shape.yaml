@@ -13,8 +13,9 @@ preconditions:
 
 critical_path:
   - step: "verify the debug-source fetch script is manifest-driven"
-    command: "grep -F '/scripts/debug-sources.toml' scripts/lua/fetch-debug-source.lua && grep -F '/vendor/debug' scripts/lua/fetch-debug-source.lua"
-    timeout_ms: 3000
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/fetch-debug-source.lua); case \"$out\" in *'scripts/debug-sources.toml):'*) ;; *) echo \"FAIL: listing does not name the manifest: $out\"; exit 1 ;; esac; for n in $(sed -n 's/^\\[\\(.*\\)\\]$/\\1/p' scripts/debug-sources.toml); do case \"$out\" in *\"  $n \"*) ;; *) echo \"FAIL: manifest entry $n not listed\"; exit 1 ;; esac; done; echo 'ok: the listing is the manifest'"
+    expected_behavior: "ok: the listing is the manifest"
+    timeout_ms: 30000
 
   - step: "verify vendor/debug stays ignored"
     command: "grep -F 'vendor/debug/' .gitignore"
