@@ -378,6 +378,16 @@ arm("ARM 32f: a red-twice red the trunk shares holds the queue and evicts nobody
 o, g = rt("arm32g", "1327-aaaa", 27, "if [ -e rt.txt ]; then " .. RT .. "; echo 'FAIL scripts/test-other.sh: x'; exit 1; fi")
 arm("ARM 32g (control): a red-twice beside another untouched red still re-runs once (3 gates)",
     g == 3 and has(o, "re-running the gate once"), "gates=" .. g .. " " .. o)
+-- ARM 32h (2682-dpf7): the gate's red-script: line names the red step; a FAIL
+-- line that QUOTES another script (test-shell-ratchet's FLOORS arm names
+-- scripts/agent-identity.sh) must not become the culprit. #2061 was reported
+-- under agent-identity.sh that way. Mutant: drop the red-script read and the
+-- sorted grep's first path (scripts/agent-identity.sh) is named again.
+o, g = rt("arm32h", "1328-aaaa", 28, "if [ -e rt.txt ]; then "
+    .. "echo 'FAIL: FLOORS: raising scripts/agent-identity.sh floor is refused'; "
+    .. "echo 'red-script:scripts/test-hs.sh'; exit 1; fi")
+arm("ARM 32h: a red-script: line names the red step, not a script quoted inside a FAIL line (3 gates)",
+    g == 3 and line(o, "^evicted:scripts/test%-hs%.sh ") and not has(o, "agent-identity"), "gates=" .. g .. " " .. o)
 
 -- ──────────────────────────────────────────────────────────── ARM 33
 -- Operator ruling 2026-11-20: A PLAN-LEDGER-ONLY PR LANDS ON THE PLAN-LANE

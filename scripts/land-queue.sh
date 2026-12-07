@@ -1665,6 +1665,14 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
     # 2026-11-20).
     _flaky_test=""
     if [ "$_grc" -eq 1 ] && [ "$_lane" = full ] && ! grep -q '^flaky:' "$_glog" 2>/dev/null; then
+        # ORDER 2682-dpf7: the gate's own red-script:<path> (build.sh _error) names
+        # the red step; take the LAST one, as gate_named_steps does. A FAIL line's
+        # text can quote any script (test-shell-ratchet's FLOORS arm names
+        # scripts/agent-identity.sh), so the grep below is only the fallback:
+        # #2061 was re-gated and reported under agent-identity.sh that way.
+        _ftests="$(sed -n "s/^red-script:\(scripts\/[A-Za-z0-9_.\/-]*\)$/\1/p" "$_glog" 2>/dev/null)"
+        _ftests="${_ftests##*$'\n'}"
+        [ -n "$_ftests" ] || \
         _ftests="$(grep -E '^[[:space:]]*(FAIL|\[FAIL\]|refused:|violation:|blocked:)' "$_glog" 2>/dev/null \
                    | grep -oE 'scripts/[A-Za-z0-9_./-]+\.(sh|lua)|litmus:[A-Za-z0-9_-]+' | sort -u)"
         # ORDER 2277-7trt: red-twice:<test file>:... is the step runner saying it ran
