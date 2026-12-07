@@ -163,7 +163,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   red tree land. An UNTAGGED row is opus (operator 2026-09-27: "No size
   tags get Opus") and the tier is a floor. A session states its tier to the
   selector (`scripts/select-work-batch.sh <role> --tier <t>`, 1437-vdz5)
-  and runs a cheaper packet through `scripts/claude-delegate.sh implement
+  and runs a cheaper packet through `scripts/lua/claude-delegate.lua implement
   <order>` (1437-yjf6) or a dedicated `./repeat --model haiku` session
   (1437-m5yx); the host session keeps verify and commit. A host may also
   run an all-day Haiku ORCHESTRATOR (`/haiku-orchestrate`, 1443-hbgt) that

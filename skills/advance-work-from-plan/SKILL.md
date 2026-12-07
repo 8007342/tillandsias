@@ -314,7 +314,7 @@ caller takes opus and untagged rows first, then sonnet, then haiku.
 Until 1437-khnx projects the field, the tier is two lines inside the packet's
 `notes:` (`size: S|M|L`, `implementer_tier: …`) and the selector cannot see
 it — read them by eye. A cheaper packet runs in-session through
-`scripts/claude-delegate.sh implement <order>` (1437-yjf6, edits bounded to
+`scripts/lua/claude-delegate.lua implement <order>` (1437-yjf6, edits bounded to
 `owned_files`, no commit) with this session verifying and committing, or in
 a dedicated `./repeat --model haiku` session (1437-m5yx). Canonical:
 `methodology/distributed-work.yaml` → `cycle_batch_triage.model_tier_routing`.
