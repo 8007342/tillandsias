@@ -2,8 +2,8 @@
 
 ## 1. Shared relay core
 
-- [ ] 1.1 Move the platform-neutral half of `tillandsias-windows-tray/src/lemonade_relay.rs` (routes, policy, approved models, header rebuild, caps, lane registry) and its tests into a shared crate; the Windows tray keeps `hv` and calls the core (coordinate with doris-windows; cross-check with `--target x86_64-pc-windows-gnu`)
-- [ ] 1.2 Make the upstream a constructor argument; Linux passes `localhost:13305` and refuses a non-loopback resolution
+- [x] 1.1 Move the platform-neutral half of `tillandsias-windows-tray/src/lemonade_relay.rs` (routes, policy, approved models, header rebuild, caps, lane registry) and its tests into a shared crate; the Windows tray keeps `hv` and calls the core (coordinate with doris-windows; cross-check with `--target x86_64-pc-windows-gnu`)
+- [x] 1.2 Make the upstream a constructor argument; Linux passes `localhost:13305` and refuses a non-loopback resolution
 
 ## 2. Linux host end
 

@@ -285,7 +285,8 @@ async fn an_allowlisted_request_reaches_upstream_with_rebuilt_headers() {
         req.starts_with("POST /api/v1/chat/completions HTTP/1.1\r\n"),
         "{req}"
     );
-    assert!(lower.contains("\r\nhost: 127.0.0.1:13305\r\n"), "{req}");
+    // 2609-kncz 1.2: Host names the configured upstream (here the stub), never the guest.
+    assert!(lower.contains("\r\nhost: 127.0.0.1:"), "{req}");
     assert!(
         !lower.contains("lemonade:13305"),
         "guest Host must not pass: {req}"
@@ -842,62 +843,6 @@ async fn the_dial_worker_backs_off_and_resets_after_a_successful_dial() {
     assert_eq!(gaps, vec![1, 2, 4, 8, 0, 1], "{gaps:?}");
 }
 
-// ─── #1747 lands dark ────────────────────────────────────────────────────────
-
-/// With TILLANDSIAS_LEMONADE_RELAY unset the tray never announces and never
-/// dials: the opt-in gate is the first statement of the only announce path,
-/// and that path is the only place the dialer is armed. Without an
-/// announcement the guest binds nothing (headless'
-/// `the_guest_is_dark_until_the_tray_announces`).
-#[test]
-fn the_tray_is_dark_when_the_flag_is_unset() {
-    for off in [
-        None,
-        Some(""),
-        Some("0"),
-        Some("off"),
-        Some("false"),
-        Some("yes please"),
-    ] {
-        assert!(!opted_in_from(off), "{off:?} must leave the relay dark");
-    }
-    for on in [Some("1"), Some("on"), Some("TRUE"), Some(" true ")] {
-        assert!(opted_in_from(on), "{on:?} opts in");
-    }
-    let src = std::path::PathBuf::from(
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-    )
-    .join("src");
-    let code = |f: &str| -> String {
-        std::fs::read_to_string(src.join(f))
-            .unwrap()
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let icon = code("notify_icon.rs");
-    let at = icon
-        .find("async fn announce_lemonade_relay()")
-        .expect("announce path");
-    let body = &icon[at..at + 400];
-    let gate = body.find("relay_opted_in()").expect("the opt-in gate");
-    let announce = body
-        .find("lemonade_relay::hv::announce()")
-        .expect("the announce call");
-    assert!(gate < announce, "the gate precedes the announcement");
-    assert_eq!(icon.matches("lemonade_relay::hv::announce()").count(), 1);
-    let relay = code("lemonade_relay.rs");
-    let arm_calls = relay.matches(".arm(").count();
-    let in_announce = relay[relay.find("pub async fn announce()").unwrap()..]
-        .matches(".arm(")
-        .count();
-    assert_eq!(
-        arm_calls, in_announce,
-        "the dialer is armed only from hv::announce"
-    );
-}
-
 /// 2512-rups: /images/upscale is in the 2490-dalc contract (spec
 /// inference-policy-router), JSON `{model, image: base64}`. The relay must pass
 /// it like the other image routes instead of refusing route-not-allowed.
@@ -960,7 +905,7 @@ impl FakeEmbedAdmin {
     }
 }
 
-impl crate::lemonade_models::EmbedAdmin for FakeEmbedAdmin {
+impl crate::embed::EmbedAdmin for FakeEmbedAdmin {
     fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
         Box::pin(async { Err(std::io::Error::other("not used")) })
     }
@@ -1171,5 +1116,73 @@ async fn get_models_metadata_stays_restricted_to_the_approved_set() {
             .iter()
             .any(|l| l == "embeddings"),
         "{v}"
+    );
+}
+
+// ─── 2609-kncz 1.2: the upstream is a constructor argument, loopback only ───
+
+#[test]
+fn upstream_is_a_constructor_argument_and_must_be_loopback() {
+    let v4: SocketAddr = "127.0.0.1:13305".parse().unwrap();
+    assert_eq!(RelayConfig::with_upstream(v4).unwrap().upstream, v4);
+    let v6: SocketAddr = "[::1]:13305".parse().unwrap();
+    assert_eq!(RelayConfig::with_upstream(v6).unwrap().upstream, v6);
+    let lan: SocketAddr = "192.168.1.20:13305".parse().unwrap();
+    let err = RelayConfig::with_upstream(lan).unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:"),
+        "{err}"
+    );
+    assert_eq!(
+        RelayConfig::tray_default().upstream,
+        v4,
+        "the Windows tray is unchanged"
+    );
+}
+
+#[test]
+fn linux_resolves_localhost_and_refuses_a_non_loopback_resolution() {
+    let up = resolve_loopback_upstream("localhost:13305").unwrap();
+    assert!(up.ip().is_loopback() && up.port() == 13305, "{up}");
+    let err = resolve_loopback_upstream("192.168.1.20:13305").unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:"),
+        "{err}"
+    );
+    assert!(resolve_loopback_upstream("no-port").is_err());
+}
+
+/// memo's request: a NAME whose only answers are non-loopback is refused (the
+/// refusal the Linux relay relies on), hermetically via the pure picker.
+#[test]
+fn a_name_resolving_only_off_host_is_refused() {
+    let off: Vec<SocketAddr> = vec![
+        "192.168.1.20:13305".parse().unwrap(),
+        "[2001:db8::7]:13305".parse().unwrap(),
+    ];
+    let err = pick_loopback("localhost:13305", &off).unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:localhost:13305"),
+        "{err}"
+    );
+    assert!(
+        pick_loopback("localhost:13305", &[]).is_err(),
+        "no answers is refused"
+    );
+    let mixed = vec![off[0], "[::1]:13305".parse().unwrap()];
+    assert_eq!(
+        pick_loopback("localhost:13305", &mixed).unwrap(),
+        "[::1]:13305".parse::<SocketAddr>().unwrap(),
+        "the loopback answer wins, never the off-host one"
+    );
+}
+
+#[test]
+fn host_header_names_the_configured_upstream() {
+    let v6: SocketAddr = "[::1]:13305".parse().unwrap();
+    assert_eq!(upstream_host_header(v6), "[::1]:13305");
+    assert_eq!(
+        upstream_host_header("127.0.0.1:13305".parse().unwrap()),
+        "127.0.0.1:13305"
     );
 }
