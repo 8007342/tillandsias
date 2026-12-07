@@ -400,8 +400,8 @@ _lock_holder() { local _h; _h="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"; [ -n 
 # --dry-run turns it off.
 _LQ_LOGROOT0="${TILLANDSIAS_LAND_QUEUE_LOGDIR:-$ROOT/target/land-queue-logs}"
 _lq_idle_line() {
-    local _l _now
-    _l="$(git log -1 --format='%H %ct' --grep='^land(' "$REMOTE/$TRUNK" 2>/dev/null)"
+    local _l _now  # 2684-gycw: a train lands as land-train(...), and trains are now most landings
+    _l="$(git log -1 --format='%H %ct' --grep='^land(' --grep='^land-train(' "$REMOTE/$TRUNK" 2>/dev/null)"
     _now="$(date +%s)"
     if [ -n "$_l" ]; then printf 'queue:idle last-land=%s %ss\n' "${_l%% *}" "$((_now - ${_l#* }))"
     else printf 'queue:idle last-land=none\n'; fi
@@ -967,6 +967,10 @@ train_log() { # <members> <base> <union> <result> <gate_s>
 TRAIN_DIAGNOSE="${TILLANDSIAS_LAND_QUEUE_TRAIN_DIAGNOSE:-1}"
 TRAIN_STEP_S="${TILLANDSIAS_LAND_QUEUE_TRAIN_STEP_S:-900}"
 _train_try=1; _train_drop=" "; _train_again=0
+# 2684-gycw: _train_tried = every PR that rode a train this run (it had a partner);
+# _train_base = the trunk the last try_batch round read, so a round re-forms only
+# on a trunk it has not tried.
+_train_tried=" "; _train_base=""
 
 # trunk_red <base> <checkout back to> <test> <gate cmd> <log>: rc 0 when the BARE trunk's
 # whole gate names the same test red. One gate per base, remembered (2118-tpmy).
@@ -1094,11 +1098,13 @@ try_batch() {
     local -a nums=() heads=() parents=()
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 0
     base="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)" || return 0
+    _train_base="$base"
     git checkout -q --detach "$base" 2>/dev/null || return 0
     while IFS=$'\t' read -r n h; do
         [ -n "$n" ] || continue
         [ "${#nums[@]}" -lt "$BATCH_K" ] || break
         case "$_train_drop" in *" $n "*) continue ;; esac
+        case "$_seen" in *" $n "*) continue ;; esac  # 2684-gycw: landed or already judged this run
         [[ "$h" =~ $WORK_RE ]] || continue
         git fetch -q "$REMOTE" "$h" 2>/dev/null || continue
         hs="$(git rev-parse FETCH_HEAD)"
@@ -1137,10 +1143,11 @@ try_batch() {
     done <<< "$_cands"
     ids="${ids%,}"
     if [ "${#nums[@]}" -lt 2 ]; then git checkout -q --detach "$base" 2>/dev/null; return 0; fi
+    for n in "${nums[@]}"; do _train_tried="$_train_tried$n "; done
     union="$(git rev-parse HEAD)"
     say "train: ${#nums[@]} members $ids base=${base:0:9} union=${union:0:9}"
     _lq_phase "${nums[0]}" train train-checks "$ids"
-    abandon() { say "train:abandoned:$1 — members $ids go one at a time"; train_log "$ids" "$base" "$union" "abandoned:$1" -; git checkout -q --detach "$base" 2>/dev/null; }
+    abandon() { say "train:abandoned:$1 — members $ids go one at a time"; train_log "$ids" "$base" "$union" "abandoned:$1" -; git checkout -q --detach "$base" 2>/dev/null; for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done; }  # 2684-gycw: not re-trained this run
     # freeze
     if [ -n "$(freeze_held_paths "$base" "$union" | head -n 1)" ]; then
         out="$(freeze_markers "$REMOTE" "$TRUNK")" || { abandon freeze-unknown; return 0; }
@@ -1205,7 +1212,8 @@ try_batch() {
                 say "train:red:$_td — it leaves the train and its own gate judges it; the rest ride one more train"
                 _train_drop="$_train_drop$_td_drop"; _train_again=1 ;;
             *)
-                say "train:red:rc=$rc${_td:+:$_td} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-gate.log)" ;;
+                say "train:red:rc=$rc${_td:+:$_td} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-gate.log)"
+                for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done ;;  # 2684-gycw: an unjudged red is not re-trained this run
         esac
         train_log "$ids" "$base" "$union" "red:rc=$rc${_td:+:$_td}" "$gs"
         git checkout -q --detach "$base" 2>/dev/null
@@ -1263,8 +1271,37 @@ try_batch() {
     git checkout -q --detach "$c" 2>/dev/null
     return 0
 }
-try_batch
-if [ "$_train_again" -eq 1 ] && [ "$_held" -eq 0 ]; then _train_try=2; try_batch; fi
+# ── ORDER 2684-gycw: TRAINS RE-FORM ON EVERY TRUNK THEY HAVE NOT TRIED ────────
+# Operator ruling 2026-12-07: PRs should be greedier, and the gate is the cost.
+# try_batch used to run ONCE, before the loop, so after the first train every
+# candidate gated alone: run265 had 38 candidates and formed 1 train, and the
+# queue measured ~4.5 landings/h, mostly solo gates. A round is two tries (the
+# second only when the first learned something: a flake, or a culprit that
+# left). The loop asks for a new round before each candidate, and one runs when
+# the trunk moved since the last round read it AND at least two candidates this
+# run has not landed, judged or dropped from a train remain. An unmoved trunk is
+# not re-tried: the same members over the same base would be the same answer.
+run_trains() {
+    _train_try=1; _train_again=0
+    try_batch
+    if [ "$_train_again" -eq 1 ] && [ "$_held" -eq 0 ]; then _train_try=2; try_batch; fi
+}
+trains_due() { # rc 0 when a new round is worth a gate
+    local n h c=0 now
+    [ "$BATCH_K" -ge 2 ] 2>/dev/null || return 1
+    [ "$DRY_RUN" -eq 1 ] && return 1
+    [ "$_held" -eq 0 ] || return 1
+    git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 1
+    now="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)" || return 1
+    [ "$now" != "$_train_base" ] || return 1
+    while IFS=$'\t' read -r n h; do
+        [ -n "$n" ] || continue
+        case "$_seen$_train_drop" in *" $n "*) continue ;; esac
+        c=$((c + 1)); [ "$c" -lt 2 ] || return 0
+    done <<< "$_cands"
+    return 1
+}
+run_trains
 
 for _pass in 1 2; do
 [ "$_held" -eq 0 ] || break  # a train found the trunk red
@@ -1272,7 +1309,9 @@ if [ "$_pass" -eq 2 ]; then
     [ -n "$_deferred" ] || break
     _p2="$_deferred"; _deferred=""
 fi
-while next_candidate; do
+# 2684-gycw: before each pick, a new train round when one is due (trains_due).
+while { [ "$_pass" -ne 1 ] || ! trains_due || run_trains; :; } && next_candidate; do
+    [ "$_held" -eq 0 ] || break  # a re-formed train found the trunk red
     [ -n "$num" ] || continue
     if [ "$_pass" -eq 1 ]; then
         if [ "$LIMIT" -gt 0 ] && [ "$_n" -ge "$LIMIT" ]; then break; fi

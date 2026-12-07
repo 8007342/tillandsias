@@ -266,8 +266,11 @@ arm("ARM 55: a train whose trunk moved by plan fragments only is adopted onto th
     line(o55, "^train:adopt:plan%-only%-move:") and landed(o55, "^land:6[12] .*train=") == 2 and gates(S55) == 1 and anc == 0
     and landed(L:sh("git -C " .. q(S55.REMOTE) .. " ls-tree --name-only " .. h55), "^[ab]55%.txt$") == 2, "gates=" .. gates(S55) .. " " .. o55)
 local S55b, o55b = arm55("arm55b", "src55.rs")
-arm("ARM 55b: a code move mid-gate is not adopted; the train pushes nothing and its members go one at a time",
-    line(o55b, "^train:target%-moved:") and not line(o55b, "^train:adopt") and landed(o55b, "^land:.*train=") == 0, o55b)
+-- 2684-gycw: target-moved is not a verdict on the members, and the trunk did
+-- move, so they re-form ONE new train on the new tip (two gates, no solo).
+arm("ARM 55b: a code move mid-gate is not adopted; that train pushes nothing and its members re-form a train on the moved trunk",
+    line(o55b, "^train:target%-moved:") and not line(o55b, "^train:adopt") and landed(o55b, "^train: 2 members #61,#62") == 2
+    and landed(o55b, "^land:6[12] .*train=") == 2 and gates(S55b) == 2, "gates=" .. gates(S55b) .. " " .. o55b)
 
 -- ARM 56 (2248-jihs): `--status` answers without the lock. (a) no holder: the
 -- idle line naming the newest land; (b) a live holder: the running phase from
@@ -631,5 +634,41 @@ arm("ARM 64b: the same two refs as one train land on distinct prefixes, the firs
 o64, r64, n64, d64, s64 = arm64("arm64c", "4", { "500-1061-st61.step", "510-1062-st62.step" })
 arm("ARM 64c (control): distinct prefixes land untouched",
     r64 == 0 and has(s64, "500-1061-st61.step") and has(s64, "510-1062-st62.step") and n64 == 2, "steps=" .. s64 .. " " .. o64)
+
+-- ──────────────────────────────────────────────────────────── ARM 65
+-- ORDER 2684-gycw (operator 2026-12-07, "PRs should be greedier"): TRAINS RE-FORM
+-- ON EVERY NEW TRUNK. try_batch ran once before the loop, so after the first
+-- train every PR gated alone (run265: 38 candidates, 1 train). Six light
+-- candidates at BATCH_K=3 land as TWO trains, two gates. Mutant (one round only):
+-- one train and three solo gates, four gates.
+local function cands(S0, orders)
+    local list = {}
+    for i, o in ipairs(orders) do
+        L:candidate(S0, o[1], o[2], o[3] or o[1])
+        list[#list + 1] = { o[4] or (60 + i), "work/" .. o[1] }
+    end
+    return list
+end
+S = L:scaffold("arm65")
+prs_n(S, cands(S, { { "1651-aaaa", "a65.txt" }, { "1652-bbbb", "b65.txt" }, { "1653-cccc", "c65.txt" },
+    { "1654-dddd", "d65.txt" }, { "1655-eeee", "e65.txt" }, { "1656-ffff", "f65.txt" } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 65: six light candidates at BATCH_K=3 land as two trains on two gates, not one train and three solo gates (2684-gycw)",
+    landed(out, "^train: 3 members") == 2 and landed(out, "^land:6%d .*train=") == 6 and gates(S) == 2,
+    "gates=" .. gates(S) .. " " .. out)
+-- ARM 65b, CONTROL: an unjudged red train is not re-formed on the next trunk.
+-- #61+#62 ride a red train (x65.txt reds every gate it is in) and go one at a
+-- time; #61 is evicted, #62 lands, the trunk moves, and the NEW round takes
+-- #63+#64 only, never #62 or #61 again.
+S = L:scaffold("arm65b")
+prs_n(S, cands(S, { { "1661-aaaa", "x65.txt" }, { "1662-bbbb", "b65.txt" }, { "1663-cccc", "c65.txt" },
+    { "1664-dddd", "d65.txt" } }))
+L:gate(S, "echo gated >> @GATE_LOG@\nif [ -e x65.txt ]; then echo 'FAIL: x65 present'; exit 1; fi\nexit 0\n")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", extra = { TILLANDSIAS_LAND_QUEUE_TRAIN_DIAGNOSE = "0" } })
+arm("ARM 65b (control): a red train's members go one at a time and are not re-trained; the next round takes the two untried candidates",
+    landed(out, "^train: 2 members #61,#62") == 1 and landed(out, "^train: 2 members #63,#64") == 1
+    and landed(out, "^train: ") == 2 and line(out, "^land:62 ") and not line(out, "^land:61 ")
+    and landed(out, "^land:6[34] .*train=") == 2, "gates=" .. gates(S) .. " " .. out)
 
 T:finish()
