@@ -146,7 +146,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-arrival-routing.sh` | decider | 251 | - | #1626 |  |  |
 | pure | `scripts/check-build-cache-sweep.sh` | decider | 277 | - |  |  |  |
 | pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  | ported (2650-jz8m): scripts/lua/check-carry-forward.lua, identical stdout and stderr |
-| pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  |  |
+| pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  | ported (2674-49rr): scripts/lua/check-daily-maintenance.lua, same verdicts, exit codes and marker; its fixture arms joined litmus:daily-maintenance-day-boundary |
 | pure | `scripts/check-dead-env-branches.sh` | decider | 362 | - | #1933 |  |  |
 | pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  | ported (2664-fm7u): scripts/lua/check-deslop-due.lua, same verdicts and exit polarity; fixture scripts/lua/test-check-deslop-due.lua bound in litmus:deslop-due-clock-shape |
 | pure | `scripts/check-forge-findings-persisted.sh` | decider | 303 | - |  |  |  |
@@ -203,7 +203,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/freshness-regime-budget.sh` | tool | 110 | - |  |  |  |
 | pure | `scripts/gate-stamp.sh` | tool | 1133 | - |  |  |  |
 | pure | `scripts/gate-step-metrics-attribution.sh` | tool | 84 | - |  |  |  |
-| pure | `scripts/gate-tree-hygiene.sh` | tool | 94 | - |  |  |  |
+| pure | `scripts/gate-tree-hygiene.sh` | tool | 94 | - | PORTED: scripts/lua/gate-tree-hygiene.lua (grammar change, coordinator ruling 2026-12-07) |  |  |
 | pure | `scripts/generate-dashboard.sh` | tool | 118 | - |  |  |  |
 | pure | `scripts/generate-evidence-bundle.sh` | tool | 361 | - |  |  |  |
 | pure | `scripts/generate-repo-key.sh` | tool | 286 | - |  |  |  |
@@ -393,7 +393,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/nix-toolbox.sh` | tool | 666 | ``podman ` |  |  |  |
 | podman | `scripts/podman-neutralize-proxy.sh` | tool | 42 | ` podman ` |  |  |  |
 | podman | `scripts/probe-complement-selfcheck.sh` | tool | 82 | ` podman ` |  |  | RETIRED: caller-less one-off measurement |
-| podman | `scripts/probe-nix-capability.sh` | tool | 176 | ` podman ` |  |  |  |
+| podman | `scripts/probe-nix-capability.sh` | tool | 176 | ` podman ` |  |  | PORTED: scripts/lua/probe-nix-capability.lua (JSON record then ok:/could-not-run:probe-nix-capability:<verdict>) |
 | podman | `scripts/provider-limit-relay.sh` | tool | 216 | ` podman ` |  |  |  |
 | podman | `scripts/refusal-calibration/inject-negatives.sh` | tool | 116 | ` podman ` |  |  |  |
 | podman | `scripts/research-warp-sidecar-rootless.sh` | tool | 313 | ` podman ` |  |  |  |
