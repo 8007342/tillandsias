@@ -1,0 +1,22 @@
+## qwen3-embed-floor-results-nomic.tsv  in n=10 min=0.6738  out n=10 max=0.7220  margin(min_in-max_out)=-0.0482
+  floor 0.450: false-refuse 0/10  false-accept 10/10
+  floor 0.500: false-refuse 0/10  false-accept 10/10
+  floor 0.550: false-refuse 0/10  false-accept 10/10
+  floor 0.580: false-refuse 0/10  false-accept 10/10
+  floor 0.600: false-refuse 0/10  false-accept 10/10
+  floor 0.620: false-refuse 0/10  false-accept 9/10
+  floor 0.625: false-refuse 0/10  false-accept 9/10
+  floor 0.650: false-refuse 0/10  false-accept 6/10
+  floor 0.700: false-refuse 1/10  false-accept 2/10
+  floor 0.750: false-refuse 4/10  false-accept 0/10
+## qwen3-embed-floor-results-qwen3-4b.tsv  in n=10 min=0.5931  out n=10 max=0.6900  margin(min_in-max_out)=-0.0969
+  floor 0.450: false-refuse 0/10  false-accept 10/10
+  floor 0.500: false-refuse 0/10  false-accept 8/10
+  floor 0.550: false-refuse 0/10  false-accept 3/10
+  floor 0.580: false-refuse 0/10  false-accept 2/10
+  floor 0.600: false-refuse 1/10  false-accept 2/10
+  floor 0.620: false-refuse 1/10  false-accept 1/10
+  floor 0.625: false-refuse 1/10  false-accept 1/10
+  floor 0.650: false-refuse 3/10  false-accept 1/10
+  floor 0.700: false-refuse 4/10  false-accept 0/10
+  floor 0.750: false-refuse 6/10  false-accept 0/10

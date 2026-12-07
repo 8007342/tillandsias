@@ -1,0 +1,54 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed from memo (linux) for the Local Experts linux-cuda direction (coordinator macuahuitl-fedora).
+packets:
+  - packet_id: qwen3-embedding-4b-refusal-floor
+    order: 2677-2pps
+    status: proposed
+    kind: measurement
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-experts, retrieval, refusal-floor]
+    size: S
+    title: |
+      Local Experts refusal floor for Qwen3-Embedding-4B: keep 0.62 (measured), not inherited from nomic
+    context: |
+      The coverage floor refusal_floor() = 0.62 (crates/tillandsias-plan/src/spec.rs) was calibrated
+      on nomic-embed-text. Local Experts on linux-cuda embeds with Qwen3-Embedding-4B, whose query
+      carries QWEN3_EMBED_QUERY_PREFIX. Measured on memo, CPU only (podman --memory 12g, no GPU,
+      no Lemonade), Qwen3-Embedding-4B-Q8_0 GGUF via llama-server, pooling last, through
+      `tillandsias-plan spec-refusal-calibrate` (k=8, the production prefix), 20 tellme questions
+      (plan/benchmarks/qwen3-embed-floor-questions.yaml: 10 in-corpus, 10 grep-verified absent
+      near misses). Top-1 cosine = the score the floor reads.
+
+        floor  | qwen3-4b false-refuse / false-accept | nomic (search_query:) FR / FA
+        0.550  | 0/10 / 3/10                          | 0/10 / 10/10
+        0.580  | 0/10 / 2/10                          | 0/10 / 10/10
+        0.600  | 1/10 / 2/10                          | 0/10 / 10/10
+        0.620  | 1/10 / 1/10                          | 0/10 /  9/10
+        0.650  | 3/10 / 1/10                          | 0/10 /  6/10
+        0.700  | 4/10 / 0/10                          | 1/10 /  2/10
+
+      qwen3-4b: in min 0.5931, near max 0.6900, margin -0.097 (no clean separation). Excluding the
+      two outliers the bands split at 0.6166 (highest other near miss) / 0.6307 (lowest other in).
+      The 0.5931 false refusal is a measurement artefact: its answer lives in spec.rs, and code
+      chunks were NOT embedded (CPU budget: 10,618 spec/methodology/cheatsheet chunks of 31,582,
+      ~2.5 h at 0.8-1.2 chunks/s). The one false accept (LaunchDarkly, 0.690) matches feature-flag
+      prose. Omitting code lowers out-of-corpus best scores, so the real false-accept rate is
+      likely somewhat higher than measured.
+      Cross-check: scripts/refusal-calibration/results-relabelled-561-qwen3-4b.tsv (n=561, no
+      instruct prefix, older index) at 0.62 gives 22/458 FR, 39/103 FA vs nomic 12/458, 40/103.
+      nomic at 0.62 on this set accepts 9/10 near misses, so qwen3-4b + prefix separates better at
+      the same floor.
+    proposal: |
+      Keep 0.62 as the Qwen3-Embedding-4B refusal floor (best measured operating point: 1 FR,
+      1 FA; 0.625 is identical). Make the floor per-embedder (keyed like query_prefix_for) so a
+      future nomic recalibration does not move it. Before landing a default change, re-measure on
+      the full 31.6k-chunk index (code included) on linux-cuda with the 561 relabelled set plus
+      these 20.
+    exit_criteria:
+      - 'Full-corpus (code included) Qwen3-Embedding-4B + prefix run of spec-refusal-calibrate over relabelled-561 + plan/benchmarks/qwen3-embed-floor-questions.jsonl, reduced by plan/benchmarks/qwen3-embed-floor-analyze.py, confirms or moves 0.62.'
+      - 'refusal_floor() resolves a per-embedder default (Qwen3-Embedding -> measured value) with TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR still overriding.'
+    evidence: [plan/benchmarks/qwen3-embed-floor-results-qwen3-4b.tsv, plan/benchmarks/qwen3-embed-floor-results-nomic.tsv, plan/benchmarks/qwen3-embed-floor-summary.txt]
+    related: [1820-m2kq, 2557-qemb, 824-6qxh]
+    next_action: Run the full-corpus measurement on linux-cuda, then make the floor per-embedder.
