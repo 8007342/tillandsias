@@ -234,7 +234,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/local-delegate.sh` | tool | 71 | - |  | yes |  |
 | pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  |  |
 | pure | `scripts/loop-success-probe.sh` | tool | 183 | - |  |  |  |
-| pure | `scripts/materialize-macos-tar-to-img.sh` | tool | 150 | - |  |  |  |
+| pure | `scripts/materialize-macos-tar-to-img.sh` | tool | 150 | - | RETIRED: caller-less (coordinator ruling 2026-12-07), with materialize/macos.rs |  |  |
 | pure | `scripts/merge-floor-driver.sh` | tool | 24 | - |  |  |  |
 | pure | `scripts/meta-orchestration-worktree-guard.sh` | tool | 337 | - |  |  |  |
 | pure | `scripts/metrics-log-path.sh` | tool | 217 | `Windows-only` |  |  | cross-platform; 'Windows-only' names one branch |
@@ -400,12 +400,12 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/run-forge-project.sh` | tool | 183 | ` podman ` |  |  |  |
 | podman | `scripts/run-observatorium.sh` | tool | 312 | `_podman` |  |  |  |
 | podman | `scripts/run-safe-browser.sh` | tool | 48 | ` podman ` |  |  |  |
-| podman | `scripts/scan-litmus-false-pass.sh` | tool | 114 | ` podman ` |  |  |  |
+| podman | `scripts/scan-litmus-false-pass.sh` | tool | 114 | ` podman ` |  |  | PORTED: scripts/lua/scan-litmus-false-pass.lua (podman is only a deny-list word) |
 | podman | `scripts/select-work-batch.sh` | tool | 1380 | ``podman ` | #1202 |  |  |
 | podman | `scripts/selective-tillandsias-reset.sh` | tool | 162 | ``podman ` |  |  |  |
 | podman | `scripts/setup-podman-registries.sh` | tool | 78 | ` podman ` |  |  |  |
 | podman | `scripts/smoke-agent-watch.sh` | tool | 159 | ``podman ` |  |  |  |
-| podman | `scripts/smoke-consecutive-lanes.sh` | tool | 90 | ` podman ` |  |  |  |
+| podman | `scripts/smoke-consecutive-lanes.sh` | tool | 90 | ` podman ` | PORTED: scripts/lua/smoke-consecutive-lanes.lua |  |  |
 | podman | `scripts/stage-image-cheatsheets.sh` | tool | 234 | ` podman ` |  |  |  |
 | podman | `scripts/test-build-image-installed-version-alias.sh` | fixture | 162 | ` podman` |  |  |  |
 | podman | `scripts/test-concurrent-forge-shared-stack.sh` | fixture | 222 | ` podman ` |  |  |  |
