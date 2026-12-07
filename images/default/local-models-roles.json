@@ -59,5 +59,38 @@
       },
       "preload": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-Embedding-4B-GGUF", "Qwen4-35B-A3B-GGUF"]
     }
+  },
+  "small_model_capability": {
+    "_doc": "Order 2685-3eji: what each SMALL local model may be trusted with, as MEASURED by scripts/lua/bench-small-models.lua and recorded in cheatsheets/runtime/local-small-models-capability.md (one row per host x engine x model). roles = the router roles the measurement supports; realistic = the one line the CAP renderer puts into AGENTS.md and tellme. A model absent here has no measured capability and gets no claim. This block does not choose models for any profile; profiles.*.roles still do.",
+    "Ternary-Bonsai-8B-PQ2_0": {
+      "engine": "llama.cpp PrismML fork (PQ2_0)",
+      "roles": ["FAST", "DELEGATE", "CODE"],
+      "realistic": "Small, single-function code edits, unit tests, valid tool calls and cited answers from retrieved excerpts (5/5 on yoga, iGPU ~24 tok/s); not multi-file work.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Bonsai-8B-Q1_0": {
+      "engine": "llama.cpp upstream b13056+ or PrismML fork",
+      "roles": ["FAST", "DELEGATE"],
+      "realistic": "Valid tool calls, unit tests and cited answers from retrieved excerpts; got the one bug fix measured wrong, so do not hand it code edits (4/5 on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-4B-Q4_K_M": {
+      "engine": "llama.cpp upstream",
+      "roles": ["FAST", "DELEGATE"],
+      "realistic": "Valid tool calls and cited answers; tests are unreliable and the bug fix failed (thinking ran out of budget) (4/5 iGPU, 3/5 CPU on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-1.7B-Q8_0": {
+      "engine": "llama.cpp upstream",
+      "roles": ["ROUTER", "FAST"],
+      "realistic": "Fast tool-call routing and cited answers from excerpts; no code edits (4/5 iGPU at 36 tok/s, 3/5 CPU on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-0.6B-Q8_0": {
+      "engine": "llama.cpp upstream",
+      "roles": [],
+      "realistic": "Can restate a retrieved excerpt with its citation; cannot make a valid tool call or write working code (2/5 on yoga). Hold no role.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    }
   }
 }
