@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: litmus-cheatsheet-tier-discipline-cargo-builds-the-policy-binary-inside-its-5s-budget-in-a-forge
+    order: "2454-3u6e"
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge, litmus, policy-binary]
+    estimated_hours: 2
+    title: "litmus:cheatsheet-tier-discipline times out (rc=124, 5s budget) in a Linux forge on clean linux-next 9a858c6c3: no tillandsias-policy binary exists there, so the checker cargo-builds it inside the step"
+    context: |
+      Measured 2026-11-28 in the yoga-silverblue podman forge (session a3c84d), HEAD 9a858c6c3,
+      `scripts/run-litmus-test.sh --size instant --phase pre-build --compact`:
+        [STEP 1/1] run the tier validator in strict mode (timeout: 5s) -> flaky re-run -> [TIMEOUT]
+        [FAIL] spec=cheatsheets-license-tiered test=litmus:cheatsheet-tier-discipline (stderr empty)
+      cpu.pressure excluded CPU starvation. Run ALONE three times
+      (`tillandsias-plan script run scripts/lua/check-cheatsheet-tiers.lua -- --strict`) it still
+      hits a 60s timeout every time, so this is not suite interference.
+      Cause: neither $CARGO_TARGET_DIR/{debug,release}/tillandsias-policy nor target/debug/tillandsias-policy
+      exists in the forge; the script header says it "cargo-builds the tillandsias-policy binary", and the
+      scripts/tillandsias-policy facade falls back to `cargo run -p tillandsias-policy`. A 5s step
+      cannot contain a cold debug build. Bare-metal hosts that ran ./build.sh have the binary, so the
+      red is forge-regime. Not among the five WSL2-forge reds in 2445-epv5 (those are preflight guards).
+    exit_criteria:
+      - "In a forge with no prebuilt tillandsias-policy, litmus:cheatsheet-tier-discipline either passes or emits a named skip (e.g. skip:policy-binary-absent), never a bare 5s timeout."
+      - "Or: the forge image / forge bootstrap ships or pre-builds tillandsias-policy, and the litmus names that precondition."
+    unscoreable: "fixture-scored"
+    provenance: "yoga-silverblue forge a3c84d instant pre-build litmus on 9a858c6c3, 2026-11-28, for coordinator macuahuitl-fedora"
+    related: [2445-epv5, 2454-miwk, 2454-dzc3, 1005-m6rz, 1142-wn2k]

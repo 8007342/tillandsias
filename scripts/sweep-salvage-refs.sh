@@ -35,7 +35,7 @@
 #      `none`), and the changed-file count of the salvage commit against its
 #      parent (`-` when the parent is unavailable). Without --apply it only
 #      reports (report mode never writes anything).
-#      scripts/check-salvage-refs-ledger.sh is the gate that keeps this
+#      scripts/lua/check-salvage-refs-ledger.lua is the gate that keeps this
 #      ledger's grammar and reachability honest.
 #
 #   DELETION RULE (order 1173-a5ng) — DELETE NO SOONER THAN THE PASS AFTER THE
@@ -76,7 +76,7 @@
 #   fail:salvage-sweep:<reason>
 #
 # Seams (fixture use): TILLANDSIAS_SALVAGE_ROOT (repo root — also honored by
-# scripts/check-salvage-refs-ledger.sh, so a fixture can point both scripts at
+# scripts/lua/check-salvage-refs-ledger.lua, so a fixture can point both scripts at
 # the same throwaway ledger), TILLANDSIAS_SALVAGE_REMOTE (default origin),
 # TILLANDSIAS_CYCLE_STATE_DIR (shared with cycle-checkout-lock.sh).
 set -uo pipefail
@@ -135,7 +135,7 @@ if [ "$apply" -eq 1 ] && [ "$new" -gt 0 ]; then
             printf '# A ref confirmed merged or consciously abandoned gets a trailing " deleted"\n'
             printf '# marker appended BY HAND; a line is otherwise immutable, never removed or\n'
             printf '# rewritten.\n'
-            printf '# Gate: scripts/check-salvage-refs-ledger.sh (not yet wired into\n'
+            printf '# Gate: scripts/lua/check-salvage-refs-ledger.lua (not yet wired into\n'
             printf '# ./build.sh --check — see that script'"'"'s header for where it belongs).\n'
         } >"$ledger_file" || { echo "fail:salvage-sweep:file-create:$ledger_file"; exit 1; }
     fi

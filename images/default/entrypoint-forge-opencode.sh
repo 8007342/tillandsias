@@ -42,6 +42,7 @@ if [ "${TILLANDSIAS_FORGE_MSG_DRY_RUN:-}" = "1" ]; then
 fi
 
 source /usr/local/lib/tillandsias/lib-common.sh
+source /usr/local/lib/tillandsias/lib-local-models.sh
 
 # @trace gap:ON-008
 # Load agent profile configuration from config overlay.
@@ -122,6 +123,37 @@ forge_step_mark
 apply_opencode_config_overlay
 forge_step_done config-overlay
 
+# @trace order:2573-lmlb
+# The Local Models lane: pick the Lemonade URL (relay on Windows,
+# inference:13305 on Linux) and say in ONE note: line when it is not
+# reachable (Linux falls back to the inference container's CPU ollama).
+# Before the config steps, which read TILLANDSIAS_LEMONADE_URL.
+if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+    forge_step_mark
+    local_models_lane_prepare
+    forge_step_done local-models-lane
+fi
+
+# @trace order:2473-ocla, order:2456-lrly
+# Local-model Tab agents (local-build, local-plan) on the host's Lemonade
+# Server, added only when it answers with a usable model; otherwise nothing
+# is added and one note: line says why. Lemonade is reached directly.
+lemonade_export_no_proxy || true
+forge_step_mark
+lemonade_opencode_config /home/forge/.config/opencode/config.json
+forge_step_done local-agents
+
+# @trace order:2550-lrtr, spec:inference-policy-router
+# The "Router LemonadeLocal" mode is in the overlay unconditionally; its
+# router starts here on localhost:13306 and answers "Lemonade is unreachable"
+# itself when it is, so the mode never vanishes. Never fails the launch.
+opencode_router_start
+
+# @trace order:2573-lmlb: the Local Models lane opens on the local router.
+if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+    local_models_default_agent /home/forge/.config/opencode/config.json
+fi
+
 # @trace spec:default-image, spec:tillandsias-vault
 # Preserve the existing Gemini credential source, but adapt it inside the
 # container to OpenCode's no-file environment contract. Both the actual
@@ -132,6 +164,12 @@ forge_step_done vault-auth
 forge_step_mark
 opencode_actual_auth_ok "$OC_BIN"
 forge_step_done auth-check
+
+# @trace order:2551-rclc, order:2554-acgr, spec:inference-policy-router
+# Cloud subagents for "Router Cloud + LemonadeLocal": Big Pickle always, the
+# latest OpenAI Luna/Terra/Sol/Astra only with an OpenAI login. After the auth
+# check so `opencode auth list` sees the login. Never fails the launch.
+opencode_cloud_agents_config "$OC_BIN" /home/forge/.config/opencode/config.json
 
 trace_lifecycle "entrypoint" "opencode ready"
 
@@ -281,6 +319,10 @@ done
 # real flag is `--auto` ("auto-approve permissions that are not explicitly
 # denied"), so pass that and make the intent actual rather than accidental.
 oc_auto_args=(--auto)
+# 2573-lmlb: the Local Models lane auto-approves in the TUI too, as the other
+# harnesses do (opencode ignores flags it does not know, so this is safe).
+oc_tui_args=()
+if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then oc_tui_args=(--auto); fi
 
 # Structured output (order 429), opt-in. Delegated runs need a machine-readable
 # transcript so the dispatcher can tell success from failure from timeout;
@@ -311,6 +353,8 @@ if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ] \
     exit 75
 fi
 if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
+    # 2609-pqts: the guard's verdict on the lane log, measured, not inferred.
+    forge_print_credential_guard_verdict "${PROJECT_DIR:-$PWD}"
     trace_lifecycle "exec" "launching prompted opencode run (supervised, 767-nkkq)"
     # 1385-h6uz: `opencode run` prints a tool call only when it FINISHES, so a
     # long call (a build) was silent for hours. Announce each call as it
@@ -331,5 +375,5 @@ elif [ "$IS_DIAGNOSTICS" = "true" ]; then
         "$OC_BIN" run "${oc_auto_args[@]}" "${oc_format_args[@]}" "run /startup"
 else
     trace_lifecycle "exec" "launching opencode ($OC_BIN)"
-    exec "$OC_BIN" "$@"
+    exec "$OC_BIN" "${oc_tui_args[@]}" "$@"
 fi

@@ -1621,7 +1621,7 @@ distributed_work:
     detectors: >
       scripts/lua/check-fragment-status-loss.lua (gates: a declared terminal status the
       fold discards, and a `completed` event with no transition);
-      scripts/check-stranded-in-progress.sh (advisory: claims that never produced
+      scripts/lua/check-stranded-in-progress.lua (advisory: claims that never produced
       an event); scripts/reclaim-stranded-claims.sh (returns claims older than the
       TTL to `ready`).
 
@@ -1641,6 +1641,7 @@ distributed_work:
     fleet_hosts:
       - calmecacpilli
       - calmecacpilli-silverblue
+      - doris-forge
       - esme
       - esmeraldinha
       - lenovinha
@@ -1882,7 +1883,7 @@ distributed_work:
         claims, delegates each packet to ONE sub-agent at the packet's
         implementer_tier (sonnet or opus; an untagged row gets opus), and
         ACCEPTS ONLY A MEASURED CLOSURE: it runs
-        `scripts/verify-closure.sh <order>` (1443-qwpj), which executes the
+        `tillandsias-plan script run scripts/lua/verify-closure.lua -- <order>` (1443-qwpj), which executes the
         packet's own verifiable_closure command and compares the printed
         output to the criterion, and branches on that one line — ok:
         completion with the verify line as evidence; unmet: one
@@ -2005,7 +2006,7 @@ distributed_work:
         host leaves the batch untouched — never idle. Bare-metal hosts never
         enter the branch: a host that runs many harnesses proves nothing
         about any one of them.
-      pinned_by: "litmus:harness-affinity-selection-shape (fixture-proven; scripts/test-harness-affinity-selection.sh)"
+      pinned_by: "litmus:harness-affinity-selection-shape (fixture-proven; scripts/lua/test-harness-affinity-selection.lua)"
       live_signal_gap: >
         Order 570: the tray launch spec does not yet export TILLANDSIAS_AGENT
         into live forges, so until it lands the affinity branch fires only in
@@ -2244,7 +2245,7 @@ distributed_work:
       ^refused:agent-identity:empty-(explicit-id|platform|workstation|backend|timestamp)$
       and a non-zero exit — BEFORE any append-event. A refused identity is a
       blocked claim, never an improvised one.
-    fixture: scripts/test-agent-identity.sh
+    fixture: scripts/lua/test-agent-identity.lua
     pinned_by: litmus:agent-identity-canonical-source-shape
     consumers:
       - "skills/advance-work-from-plan/SKILL.md §1.4 (Create Agent ID) and §3 (claim events)"

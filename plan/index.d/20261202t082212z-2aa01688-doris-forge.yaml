@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: local-experts-use-host-lemonade-on-windows-and-macos
+    event:
+      type: progress
+      ts: "2026-12-02T08:22:12Z"
+      agent_id: windows-doris-claude-20261202t082203z
+      host: doris-forge
+      summary: |
+        Landed on linux-next in #1823 (merge 688fd8b02). Live check owed: a Local Experts call served by host Lemonade with no ollama in the forge, on Windows and macOS. Not closed.

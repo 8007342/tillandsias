@@ -144,7 +144,7 @@ pub fn resolve_dir() -> Option<String> {
 /// scripts/spec-index-ensure.sh and the consumer is this ladder; if they name
 /// different directories the index is written where nothing reads it, which is
 /// 890-t9pu's writer/reader defect. The shell side is pinned across its three
-/// carriers by scripts/check-spec-index-resolution-agreement.sh, and that guard
+/// carriers by scripts/lua/check-spec-index-resolution-agreement.lua, and that guard
 /// cannot see this file — so changing one without the other is a silent split.
 ///
 /// Discovery mirrors the shell block in scripts/spec-index-ensure.sh and its
@@ -198,6 +198,26 @@ fn is_read_only(path: &std::path::Path) -> bool {
     std::fs::metadata(path)
         .map(|m| m.permissions().readonly())
         .unwrap_or(true)
+}
+
+/// ORDER 2557-qemb. The instruction Qwen3-Embedding queries carry; documents
+/// carry no prefix. Measured on two hosts (cheatsheets/runtime/
+/// lemonade-role-model-benchmark.md).
+pub const QWEN3_EMBED_QUERY_PREFIX: &str = "Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage
+Query: ";
+
+/// The prefix a query against an index embedded by `model` must carry.
+/// Qwen3-Embedding always takes its instruction (its documents are bare);
+/// nomic-style entries embedded with a document prefix take `search_query: `;
+/// anything else is embedded bare.
+pub fn query_prefix_for(model: &str, doc_prefix: Option<&str>) -> &'static str {
+    if model.to_ascii_lowercase().contains("qwen3-embedding") {
+        QWEN3_EMBED_QUERY_PREFIX
+    } else if doc_prefix.is_some_and(|p| !p.is_empty()) {
+        "search_query: "
+    } else {
+        ""
+    }
 }
 
 /// One published, content-addressed index entry, loaded whole.
@@ -328,6 +348,28 @@ impl SpecIndexEntry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn query_prefix_follows_the_index_model() {
+        // 2557-qemb: Qwen3-Embedding gets its instruction, nomic keeps search_query:.
+        assert_eq!(
+            super::query_prefix_for("Qwen3-Embedding-0.6B-GGUF", None),
+            super::QWEN3_EMBED_QUERY_PREFIX
+        );
+        assert_eq!(
+            super::query_prefix_for("qwen3-embedding:4b", Some("search_document:")),
+            super::QWEN3_EMBED_QUERY_PREFIX
+        );
+        assert!(super::QWEN3_EMBED_QUERY_PREFIX.ends_with(
+            "
+Query: "
+        ));
+        assert_eq!(
+            super::query_prefix_for("nomic-embed-text-v1-GGUF", Some("search_document:")),
+            "search_query: "
+        );
+        assert_eq!(super::query_prefix_for("nomic-embed-text", None), "");
+    }
+
     use super::*;
 
     /// Rung 4 (931-p26p) must anchor to the checkout, NOT to $HOME.
@@ -418,7 +460,7 @@ mod tests {
     }
 
     fn fixture_entry(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tilland-sie-{tag}-{}", std::process::id()));
+        let dir = crate::test_scratch::path(format!("tilland-sie-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("fixture dir");
         dir

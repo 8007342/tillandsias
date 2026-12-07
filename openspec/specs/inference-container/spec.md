@@ -44,6 +44,18 @@ The distinction is the entire answer to whether `podman system reset` destroys t
 - **AND** `tillandsias --uninstall` SHALL remove the model directory and SHALL say so before doing it
 - Pre-fix result: FAILS on macOS `--reset-state` (removed unless `TILLANDSIAS_RESET_KEEP_MODELS=1`) and on Windows (models live inside the distro VHDX, 1182-2vaz); passes on Linux (positive control, pinned by `reset_guest_wipe_paths_exclude_model_cache`).
 
+### Requirement: An operator's existing Lemonade store mounts in place
+<!-- req-id: 7c2e9a41 -->
+When the host sets `TILLANDSIAS_LEMONADE_STORE` to an existing directory, the launcher SHALL bind-mount that directory read-write at `/home/ollama/.ollama/models/.lemonade` (the lemonade lane's `LEMONADE_ROOT`), AFTER the shared model-cache mount so it overlays that subdirectory. The store keeps a bare-metal lemond's layout: `cache/` is lemond's positional cache_dir (`user_models.json`, `bin/<backend>/`), `hf/hub` the Hugging Face cache (`HF_HOME=$LEMONADE_ROOT/hf`); lemond's config_dir is created fresh as `config/` inside it. The weights SHALL be used in place: the launcher SHALL NOT copy them and SHALL NOT chown the store (the operator owns its ownership). On the gpu-cuda tier the lane's single llama.cpp backend is `cuda`, reused from the store's `cache/bin/llamacpp/cuda` when present. Order 2649-fanc.
+
+@trace spec:inference-container
+
+#### Scenario: The store is mounted only when set and present
+- **WHEN** `TILLANDSIAS_LEMONADE_STORE` names an existing directory
+- **THEN** the inference run args SHALL carry `-v <store>:/home/ollama/.ollama/models/.lemonade:rw` after the model-cache `-v` and before the image
+- **AND** when the variable is unset, empty, or names a missing path, no such mount SHALL appear and the args SHALL be exactly today's
+- Pinned by `inference_run_args_mount_the_lemonade_store_only_when_set` (crates/tillandsias-headless).
+
 ### Requirement: Inference container lifecycle
 <!-- req-id: d4afa160 -->
 The inference container SHALL be started on-demand and shared across all projects. It SHALL be stopped on app exit.

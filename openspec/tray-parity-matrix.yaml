@@ -221,6 +221,29 @@ features:
     macos: "unknown"
     windows: "unknown"
     parity: "platform-specific"
+  # Order 2630-swkn. #1852 (2573-lmlb) added both Local Models ids without rows, which
+  # turned litmus:tray-new-surface-parity-gate red on trunk. All three trays WIRE the
+  # per-project verb: Linux LeafAction::LocalModels, offset 9, in headless tray/mod.rs;
+  # Windows notify_icon.rs maps "local-models" to SelectedAgent::LocalModels; macOS goes
+  # through host-shell menu_state/menu_action. The only evidence is unit tests of the
+  # ids and labels. No Local Models launch has been shown working on any platform, so
+  # every column is "unknown", never "done" (coordinator 2026-12-06).
+  - capability: "Per-project Local Models launch leaf (OpenCode --auto on the local router; 2573-lmlb; Linux LeafAction::LocalModels, offset 9)"
+    class: "menu"
+    surfaces: ["menu.local-models"]
+    linux: "unknown"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
+  # agent.local-models has the same shape as agent.copilot above: a global-picker id
+  # that only host-shell menu_action.rs resolves. The Linux tray never references it.
+  - capability: "Global-picker Local Models id (resolver-only; the lane ships as the per-project verb, 2573-lmlb)"
+    class: "menu"
+    surfaces: ["menu.agent.local-models"]
+    linux: "n/a"
+    macos: "unknown"
+    windows: "unknown"
+    parity: "platform-specific"
 
 # ── Grandfathered menu-surface baseline (order 628-r2vk) ─────────────────────
 # The shared menu-id universe (host-shell `pub mod ids`) as of the gate's

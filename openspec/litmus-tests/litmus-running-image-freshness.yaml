@@ -20,14 +20,14 @@ description: >
 
 preconditions:
   - workspace contains scripts/check-running-image-freshness.sh
-  - workspace contains scripts/test-running-image-freshness.sh
+  - workspace contains scripts/lua/test-running-image-freshness.lua
   - podman available (fixture SKIPs cleanly otherwise)
 
 critical_path:
   - step: "gate detects a stale running image, skips when none runs, and passes on the current image"
-    command: "scripts/test-running-image-freshness.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-running-image-freshness.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "PASS: running-image freshness gate fixture (order 422)"
+    expected_behavior: "ok:running-image-freshness:"
 
   - step: "the gate is content-hash based, not timestamp or heuristic based"
     command: "grep -Fq 'hash-image-sources.sh' scripts/check-running-image-freshness.sh && ! grep -Eq 'date \\+%s|stat -c %Y' scripts/check-running-image-freshness.sh && echo 'ok: content-hash comparison'"

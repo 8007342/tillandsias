@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: openspec-change-control-wire-pty-attach-is-stale-over-90-days-triage-likely-implemented-unticked
+    field: pickup_role
+    value: macos
+    ts: "2026-12-06T16:47:15Z"
+    host: yoga
+
+events:
+  - packet_id: openspec-change-control-wire-pty-attach-is-stale-over-90-days-triage-likely-implemented-unticked
+    event:
+      type: progress
+      ts: "2026-12-06T16:47:15Z"
+      host: yoga
+      summary: |-
+        status 'macos' (not terminal) with evidence_refs: 7c9ba9577
+  - packet_id: openspec-change-control-wire-pty-attach-is-stale-over-90-days-triage-likely-implemented-unticked
+    event:
+      type: note
+      ts: "2026-12-06T16:47:15Z"
+      host: yoga
+      summary: |-
+        coordinator macuahuitl-fedora 2026-12-06: needs a macOS host to verify the trays; handed to macbookair

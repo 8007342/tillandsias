@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: openspec-stale-notice-ages-from-created-so-updating-never-clears-it
+    field: status
+    value: in_progress
+    ts: "2026-12-07T01:40:05Z"
+    host: yoga
+
+events:
+  - packet_id: openspec-stale-notice-ages-from-created-so-updating-never-clears-it
+    event:
+      type: progress
+      ts: "2026-12-07T01:40:05Z"
+      host: yoga
+      summary: |-
+        status 'in_progress' (not terminal) with evidence_refs: cb2ae36ef
+  - packet_id: openspec-stale-notice-ages-from-created-so-updating-never-clears-it
+    event:
+      type: note
+      ts: "2026-12-07T01:40:05Z"
+      host: yoga
+      summary: |-
+        yoga: porting the hook's staleness_check to Lua with both fixes in one PR; claim acked by lenovinha

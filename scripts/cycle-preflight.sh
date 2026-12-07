@@ -266,9 +266,14 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
     expert_bin="${HOME}/.local/bin/tillandsias-plan"
     # ORDER 1060-wxdh: the decision lives in the probe, which runs the binary
     # before installing it. See refresh_plan_binary_copy for what this cost.
-    expert_report="$(refresh_plan_binary_copy "$plan_bin" "$expert_bin")"
+    # ORDER 2217-ab8h: and only a build of TRUNK, so a work-branch build never
+    # becomes the host's PATH copy that other fixtures fall through to.
+    expert_report="$(refresh_plan_binary_copy "$plan_bin" "$expert_bin" "$ROOT")"
     if [ "$expert_report" = "refresh-refused-not-runnable" ]; then
         echo "warn:preflight:plan:expert-refresh-refused: $plan_bin does not run here, so it was NOT installed over $expert_bin (1060-wxdh)"
+    fi
+    if [ "$expert_report" = "refresh-skipped-off-trunk" ]; then
+        echo "warn:preflight:plan:expert-refresh-skipped-off-trunk: $(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD) is not contained in ${TILLANDSIAS_PLAN_COPY_TRUNK_REF:-${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}}, so its build was NOT installed over $expert_bin (2217-ab8h)"
     fi
     plan_verdict="${plan_verdict}+expert-${expert_report}"
 
@@ -278,7 +283,8 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
     # colon-free so the pinned line arity is preserved.
     case "$(uname -s 2>/dev/null)" in
         MINGW* | MSYS* | CYGWIN*)
-            wsl_verdict="$(bash "$ROOT/scripts/wsl-plan-expert-ensure.sh" 2>/dev/null | tail -1)"
+            # 2421-7wvs: the outer lane is Lua; it re-execs the .sh's inner lane in the guest.
+            wsl_verdict="$(cd "$ROOT" && "$plan_bin" script run scripts/lua/wsl-plan-expert-ensure.lua 2>/dev/null | tail -1)"
             case "$wsl_verdict" in
                 ok:wsl-plan-expert:*) wsl_report="wsl-ok" ;;
                 skip:* | degraded:*) wsl_report="wsl-$(printf '%s' "$wsl_verdict" | tr ':' '-' | cut -c1-60)" ;;
@@ -400,8 +406,10 @@ fi
 # Best-effort by construction: a failure here must never block a cycle (the
 # key being 0644 is bad, but refusing to work is worse), and the script is
 # idempotent, so the common path is two stat calls.
-if [ -x "$ROOT/scripts/clamp-ca-material.sh" ]; then
-    bash "$ROOT/scripts/clamp-ca-material.sh" --fix >/dev/null 2>&1 || true
+# 2623-f35p: a Lua door script now, run by the plan binary this preflight
+# already resolved; absent a binary it is skipped, as a missing .sh was.
+if [ -n "${plan_bin:-}" ] && [ -f "$ROOT/scripts/lua/clamp-ca-material.lua" ]; then
+    ( cd "$ROOT" && "$plan_bin" script run scripts/lua/clamp-ca-material.lua -- --fix ) >/dev/null 2>&1 || true
 fi
 
 # A guard/asset skew advisory used to run here (783-6rik,

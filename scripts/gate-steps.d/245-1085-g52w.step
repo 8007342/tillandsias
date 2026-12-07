@@ -5,9 +5,15 @@
 # closure racing a reopen must not. The reopen path is walked rarely, which is
 # exactly why it broke unnoticed for the fleet once and would again.
 #
-# STEP_SCRIPT is a LITERAL path on purpose (1063-nraf).
+# STEP_LUA is a LITERAL path on purpose (1063-nraf). Ported from
+# scripts/test-reopen-is-history-not-loss.sh by 2608-auuk.
 STEP_DESC="Checking a sanctioned reopen is history, not status loss (1085-g52w)"
-STEP_SCRIPT="scripts/test-reopen-is-history-not-loss.sh"
+STEP_LUA="scripts/lua/test-reopen-is-history-not-loss.lua"
 STEP_ERROR="a reopen is refused as status loss (no host can land a correction), or an unapplied closure is now accepted (the guard lost its subject) (1085-g52w) — see the verdict line above"
 STEP_OK="Reopen-is-history check passed"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:   ARM 3: a terminal event NEWER than the transition is refused (a race, not history)"
+# Second-regime record for the Lua port (2608-auuk), replacing macneo's .sh-era one.
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:reopen-is-history-not-loss:3 arms at 7801146f7"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="plan/index.d/** plan/index.yaml scripts/lib/** scripts/lib/tool-dispatch.sh scripts/lua/check-fragment-status-loss.lua scripts/plan-binary-probe.sh scripts/lua/test-reopen-is-history-not-loss.lua"

@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge: operator direction 2026-12-04 (local lane launchers).
+packets:
+  - packet_id: local-models-launcher-opencode-yolo-router-default
+    order: 2573-lmlb
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [tray, forge, local-models, opencode, lemonade, windows]
+    size: M
+    estimated_hours: 5
+    related: [2572-lmpa, 2574-lmrc, 2562-lxwr]
+    title: |
+      The tray has a "Local Models" launcher that opens OpenCode --yolo with the local router as its default agent
+    context: |
+      Operator direction 2026-12-04. Label exactly "Local Models". Reaches host Lemonade through the relay on
+      Windows; inference:13305 on Linux (memo-silverblue owns the Linux lane and live checks). No credentials in forges.
+    exit_criteria:
+      - 'Windows tray menu has a "Local Models" entry; headless has a local-models launch arm running OpenCode with --yolo.'
+      - 'OpenCode config in that lane names the router as default agent and the Lemonade base URL (relay on Windows, inference:13305 on Linux).'
+      - 'Red-first litmus pins the label, the --yolo flag and the default agent.'
+    verifiable_closure: 'litmus:local-models-launcher green (scripts/lua/test-local-models-launcher.lua) and cargo test for host-shell and headless green.'
+    next_action: After 2572-lmpa, write the red litmus and add the menu entry and launch arm.

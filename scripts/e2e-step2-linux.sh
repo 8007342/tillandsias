@@ -2,8 +2,10 @@
 set -e
 LOG_DIR="$1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ORDER 2115-jkdv: the smoke lock is `tillandsias-plan lock run` (was with-smoke-lock.sh).
+PLAN_BIN="$(. "$SCRIPT_DIR/plan-binary-probe.sh" && resolve_plan_binary)"
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  "$SCRIPT_DIR/with-smoke-lock.sh" --name build-install-smoke-e2e -- \
+  "$PLAN_BIN" lock run --name build-install-smoke-e2e -- \
   podman system reset --force 2>&1 | tee "$LOG_DIR/02-reset.log"
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee "$LOG_DIR/02-reset-exit.txt"
 test "$RESET_RC" -eq 0
@@ -35,11 +37,11 @@ test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
 
 # Record the resulting credential state in the findings, the way the Windows leg
 # records its hashes (900-z3kv criterion 2). Metadata only — never the secret.
-"$SCRIPT_DIR/probe-credential-cold-state.sh" 2>&1 | tee "$LOG_DIR/02-credential-state.txt" || true
+( cd "$SCRIPT_DIR/.." && "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/probe-credential-cold-state.lua ) 2>&1 | tee "$LOG_DIR/02-credential-state.txt" || true
 # Order 386: the full stack teardown above must leave zero straggling host
 # processes — no tray-parented zombies, no orphaned terminal launchers. The
 # probe exits nonzero on any straggler and fails the lane loud.
-"$SCRIPT_DIR/container-teardown-straggler-probe.sh" 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
+( cd "$SCRIPT_DIR/.." && "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/container-teardown-straggler-probe.lua ) 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
 test "${PIPESTATUS[0]}" -eq 0
 
 # 1181-bkem: the reset above never touches the model cache — say so

@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: found while live-testing the Lemonade relay with the flag on (2026-11-30).
+packets:
+  - packet_id: podman-event-shape-arms-lemonade-lanes
+    order: 2482-pevt
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [headless, podman, lemonade, liveness]
+    estimated_hours: 1
+    owned_files:
+      - crates/tillandsias-headless/src/lemonade_lane.rs
+      - crates/tillandsias-headless/src/main.rs
+    related: [2456-lrly, 2466-lflg, 690-xeda, 2480-pilr]
+    title: |
+      The headless events loop reads podman's event shape, so a forge started after the relay arms gets its Lemonade lane
+    context: |
+      The operator set TILLANDSIAS_LEMONADE_RELAY=1 machine-wide on doris. The tray dialed the guest and the guest bound
+      port 42431 at 20:26:56, then armed the forges already running, which was none. The Pi forge started at 20:29 and
+      never got a lane, with no "armed for" and no "NOT armed" line. The cause: the headless events loop read
+      the Docker shape (Action, Actor.Attributes.name). podman v5 on the guest writes Status and a top-level Name,
+      so every event line was skipped. That also kept 690-xeda's liveness nudge and the event-driven tray step names
+      from ever firing.
+    verifiable_closure: |
+      lemonade_lane::tests::a_podman_shaped_event_yields_its_action_and_name reads a guest-captured podman line as
+      ("start", name). It was red on the old parse (left None). The Docker shape still parses. The full headless bin
+      suite is green (1109 passed). Live: with the flag on, a forge launched after the tray logs "lemonade lane armed for <forge>".
+    unscoreable: "closure is cargo unit tests in tillandsias-headless plus a live run, not a litmus"
+    next_action: Land, then run live on the next release with the flag on.

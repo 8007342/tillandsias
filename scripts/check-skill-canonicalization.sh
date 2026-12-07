@@ -30,7 +30,7 @@
 # different generator versions (1.3.1 / 1.7.0 / 1.8.0).
 #
 # Canonicalizing them would fight the generator, which simply rewrites them on
-# next launch — the churn already tracked by scripts/check-opsx-generated-dirt.sh.
+# next launch — the churn already tracked by scripts/lua/check-opsx-generated-dirt.lua.
 # So they are EXEMPT BY NAME, and the exemption is narrow: it covers only
 # directories matching the generated prefix. A hand-written skill can never
 # qualify, because the test below also requires the generated marker.
@@ -169,7 +169,7 @@ for h in "${HARNESSES[@]}"; do
     # files they are canonical copies of.
     #
     # THE TWO-CHECK RULE, and it is why this widening exists at all. The sibling
-    # guard check-skills-single-source.sh was widened for this shape and is the
+    # guard check-skills-single-source.lua was widened for this shape and is the
     # one ./build.sh --check runs; THIS check is reached only through
     # litmus:skills-canonical-and-mcp-first-shape, which --check does not
     # execute (measured: a --check gate log has 63 litmus mentions and 0

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt. Taken from macbookair's #1627 (2400-prg4) with
+# its author's and the coordinator's agreement; the revival drops this port.
+packets:
+  - packet_id: port-test-plan-field-get-sh-to-lua
+    order: 2635-8in4
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts]
+    size: S
+    title: |
+      Port scripts/test-plan-field-get.sh to scripts/lua/test-plan-field-get.lua with the same four arms and verdict, and repoint litmus:unreferenced-slow-and-regime-fixtures-run
+    exit_criteria:
+      - 'scripts/test-plan-field-get.sh is deleted and off the bare-mktemp, pipe-site and shell-decider floors; the litmus step runs the Lua fixture through the resolved plan binary.'
+      - 'The Lua fixture passes on trunk, and breaking the origin-tree extraction turns ARM 4 red.'
+    verifiable_closure: 'litmus:unreferenced-slow-and-regime-fixtures-run (its field-get step runs scripts/lua/test-plan-field-get.lua)'
+    related: [1261-bn7v, 2400-prg4]
+    next_action: Land the PR from work/2635-8in4.

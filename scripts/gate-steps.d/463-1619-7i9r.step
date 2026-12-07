@@ -8,4 +8,8 @@ STEP_DESC="Checking the bare-mktemp counter and a converted site (1619-7i9r)"
 STEP_LUA="scripts/lua/test-bare-mktemp.lua"
 STEP_ERROR="the bare-mktemp counter or the converted site no longer does what its fixture constructs (1619-7i9r) — see the FAIL lines above"
 STEP_OK="Bare-mktemp counter and conversion fixture passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-10-11 darwin ok:bare-mktemp-fixture:7 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:bare-mktemp-fixture:7 arms at cdd4bf303"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="scripts/lua/check-bare-mktemp.lua scripts/lua/test-bare-mktemp.lua"

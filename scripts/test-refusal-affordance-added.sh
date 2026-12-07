@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# inputs: methodology/convergence.yaml methodology/multi-host-development.yaml scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/check-native-lint-attested.sh scripts/check-plan-binary-current.sh scripts/check-refusal-affordance-added.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh scripts/test-support/scratch-git.sh lib/lua/common/ crates/tillandsias-plan/
 # @trace order:1470-v67y, spec:methodology-accountability
 #
 # Fixture for scripts/check-refusal-affordance-added.sh (1470-v67y, the guard
@@ -22,6 +23,7 @@
 # PRE-FIX RESULT: FAILS — no guard existed, and 289 of 339 verdicts reached
 # trunk with no affordance (1247-amcu, measured per file, so a floor).
 set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-support/scratch-git.sh"  # 2245-scgt: scratch_git, scratch_trap
 # 1592-idmu: this fixture builds its own repo, so the gate's frozen base (a SHA of
 # the gated checkout) is not its base; its scratch origin/linux-next is.
 unset TILLANDSIAS_GATE_DIFF_BASE
@@ -36,7 +38,7 @@ command -v git >/dev/null 2>&1 || { echo "skip:refusal-affordance-added-fixture:
 
 _tmpbase="$ROOT/target/plan-scratch"; mkdir -p "$_tmpbase" 2>/dev/null || _tmpbase="${TMPDIR:-/tmp}"
 W="$(mktemp -d "$_tmpbase/refusal-affordance.XXXXXX")"
-trap 'rm -rf "$W"' EXIT INT TERM
+scratch_trap 'rm -rf "$W"'
 GC=(-c user.email=f@x -c user.name=f)
 
 repo() { # repo <name> [base content of scripts/x.sh]
@@ -44,8 +46,8 @@ repo() { # repo <name> [base content of scripts/x.sh]
     mkdir -p "$r/scripts"
     cp "$GUARD" "$r/scripts/"
     printf '%s\n' "${2:-#!/bin/bash}" > "$r/scripts/x.sh"
-    git -C "$r" init -q && git -C "$r" "${GC[@]}" add -A && git -C "$r" "${GC[@]}" commit -qm base
-    git -C "$r" update-ref refs/remotes/origin/linux-next HEAD
+    scratch_git "$r" init -q && scratch_git "$r" "${GC[@]}" add -A && scratch_git "$r" "${GC[@]}" commit -qm base
+    scratch_git "$r" update-ref refs/remotes/origin/linux-next HEAD
     echo "$r"
 }
 run() { OUT="$(cd "$1" && bash scripts/check-refusal-affordance-added.sh "${@:2}" 2>&1)"; RC=$?; }
@@ -152,7 +154,7 @@ echo "unrelated line eight"
 echo "unrelated line nine"
 echo "unrelated line ten"
 echo "violation:c:bare"'
-git -C "$R" "${GC[@]}" commit -qam audit
+scratch_git "$R" "${GC[@]}" commit -qam audit
 run "$R" --audit
 # Count only this file's sites: the scratch repo also holds the guard itself.
 xc="$(grep -c '^covered scripts/x.sh:' <<<"$OUT")"; xb="$(grep -c '^bare scripts/x.sh:' <<<"$OUT")"

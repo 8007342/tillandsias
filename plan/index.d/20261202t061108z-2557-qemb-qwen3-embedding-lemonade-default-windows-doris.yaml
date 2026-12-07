@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-02, from two-host embedding retrieval measurements.
+packets:
+- packet_id: qwen3-embedding-0-6b-is-the-lemonade-embedding-default
+  order: 2557-qemb
+  status: in_progress
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [inference, embeddings, lemonade]
+  size: M
+  implementer_tier: opus
+  title: 'Qwen3-Embedding-0.6B-GGUF is the Local Experts embedding default on Lemonade; 4B is the quality override'
+  context: >-
+    doris (890M) and memo (780M) agree: Qwen3-Embedding-0.6B R@5 .90 vs nomic v1 .85 at 13-18 docs/s; 4B adds little at 5-6x cost; a reranker did not help.
+    Queries take the Qwen instruction prefix, documents none; the index is keyed by model. Linux on ollama is unchanged; Linux with TILLANDSIAS_LEMONADE_URL (2555-xx2m) takes the default.
+  exit_criteria:
+  - 'scripts/lua/test-local-experts-lemonade-backend.lua passes (Lemonade default, Linux-with-URL, fingerprint keyed by model, sheet rows).'
+  - 'spec_index::query_prefix_for unit test passes.'
+  unscoreable: 'fixture-scored: scripts/lua/test-local-experts-lemonade-backend.lua and the spec_index query_prefix_for unit test'
+  next_action: 'Land the PR; live-check a rebuilt index on a Lemonade host.'
+  provenance: 'doris-windows 2026-12-02, measurements from doris and memo-silverblue.'
+  events:
+  - {type: claimed, ts: '2026-12-02T06:11:08Z', host: doris-forge, summary: 'claimed and implemented on work/2557-qemb'}

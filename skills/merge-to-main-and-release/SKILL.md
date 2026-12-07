@@ -167,7 +167,8 @@ field is ≥56 and ≤65535.
 GitHub has at most one open PR `linux-next → main` at a time. Reuse it if present; open a new one otherwise.
 
 ```bash
-if pr="$(scripts/resolve-open-pr.sh main linux-next)"; then
+plan_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" || { echo "refused:no-plan-binary"; exit 1; }
+if pr="$("$plan_bin" script run scripts/lua/resolve-open-pr.lua -- main linux-next)"; then
     existing_pr="${pr#ok:open-pr:}"
 else
     case "$pr" in
@@ -176,7 +177,7 @@ else
     gh pr create --base main --head linux-next \
         --title "release: ${new_tag} — daily linux-next promotion" \
         --body "Automated daily promotion of linux-next → main by the \`merge-to-main-and-release\` skill. The follow-on tag + workflow_dispatch trigger publishes ${new_tag} for Linux Silverblue smoke-test."
-    pr="$(scripts/resolve-open-pr.sh main linux-next)" || { echo "$pr"; exit 1; }
+    pr="$("$plan_bin" script run scripts/lua/resolve-open-pr.lua -- main linux-next)" || { echo "$pr"; exit 1; }
     existing_pr="${pr#ok:open-pr:}"
 fi
 echo "PR #${existing_pr}"
@@ -196,7 +197,7 @@ echo "PR #${existing_pr}"
 > pull request that does not exist. The re-query after creation had the same
 > shape, so a creation that silently failed produced `PR #null` too.
 >
-> `scripts/resolve-open-pr.sh` asserts a positive fact and, like its sibling
+> `scripts/lua/resolve-open-pr.lua` asserts a positive fact and, like its sibling
 > `resolve-release-run.sh`, keeps "gh failed" distinct from "gh has nothing to
 > say" — here that distinction decides between retrying and creating a PR.
 
@@ -629,7 +630,7 @@ platform asset.
 >
 > `scripts/resolve-release-run.sh` asserts a positive fact and separates "gh
 > failed" from "gh had nothing to say" — they are different faults.
-> Pinned by `scripts/test-resolve-release-run.sh` (6/6, fake `gh`, no network).
+> Pinned by `scripts/lua/test-resolve-release-run.lua` (6 arms, fake `gh`, no network).
 > Found by the 601-462g audit, in this runbook.
 
 The Linux Silverblue smoke-test artifact is the `tillandsias-linux-x86_64` musl binary. Surface its URL to the user.

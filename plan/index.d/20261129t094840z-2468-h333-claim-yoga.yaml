@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: pre-commit-openspec-counts-lua-trace-annotations
+    field: status
+    value: in_progress
+    ts: "2026-11-29T09:48:40Z"
+    host: yoga
+events:
+  - packet_id: pre-commit-openspec-counts-lua-trace-annotations
+    event: {type: claimed, ts: "2026-11-29T09:48:40Z", host: yoga, summary: "claimed by yoga (coordinator 2026-11-29). Work ref work/2468-h333."}

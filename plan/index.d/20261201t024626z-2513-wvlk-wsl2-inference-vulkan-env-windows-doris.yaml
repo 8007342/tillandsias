@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01, paired with memo-silverblue (Linux twin: 2510-i6mz).
+packets:
+- packet_id: a-wsl2-inference-container-given-dxg-runs-ollama-on-vulkan-not-cpu
+  order: 2513-wvlk
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [inference, gpu, wsl2, vulkan, windows]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 3
+  title: 'When the WSL2 inference container is given /dev/dxg (793-zumy), it also gets the Vulkan backend env (OLLAMA_VULKAN, OLLAMA_LLM_LIBRARY=vulkan, OLLAMA_IGPU_ENABLE), so ollama runs on the iGPU through dozen instead of the CPU'
+  context: >-
+    MEASURED 2026-12-01 on v56.11.30.1, Windows:
+    - tillandsias-inference has --device /dev/dxg, the /usr/lib/wsl ro bind and LD_LIBRARY_PATH.
+    - Its create command has TILLANDSIAS_INFERENCE_TIER=cpu and no OLLAMA_VULKAN.
+    - ollama logs "inference compute id=cpu library=cpu" and "GPU: CPU only".
+    - The image already ships dzn_icd.x86_64.json.
+    Cause (memo-silverblue's pointer):
+    - detect_inference_tier() classes a WSL2 host as cpu.
+    - The dxg delivery is decided apart from the tier (main.rs, wsl2_dxg_container_args).
+    - pin_backend_environment (engine_slots.rs) sets the Vulkan env only for the vulkan, gpu-vulkan and gpu-rocm tiers.
+    - So the GPU is delivered and then never tried.
+    Fix: when wsl2_dxg_container_args delivers, pin the Vulkan backend env as well, with iGPU enabled. The all-or-nothing rule holds: no dxg, no env. Linux is unchanged. The Linux iGPU twin is 2510-i6mz.
+  exit_criteria:
+  - 'RED: a unit test of the inference run args with dxg and the WSL tree present finds no OLLAMA_VULKAN.'
+  - 'GREEN: with both present, the args carry OLLAMA_VULKAN=1, OLLAMA_LLM_LIBRARY=vulkan and OLLAMA_IGPU_ENABLE=1. With either missing, none of them. Linux host args are unchanged.'
+  - 'Live, on Windows: ollama logs library=Vulkan with the dozen device, and a qwen2.5:0.5b chat runs faster than the CPU baseline. Record both tok/s.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the dxg Vulkan-env unit test named above.'
+  next_action: 'doris-windows, red-first, in main.rs beside wsl2_dxg_container_args.'
+  provenance: 'doris-windows 2026-12-01, measured live. Cause found with memo-silverblue.'
+  events:
+  - {type: filed, ts: '2026-12-01T02:46:27Z', host: doris-windows, summary: 'filed after measuring the inference container on Windows'}

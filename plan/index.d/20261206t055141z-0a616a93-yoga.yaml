@@ -1,0 +1,69 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: smoke-curl-install-step2-smoke-tag-never-set
+    field: notes
+    value: |-
+      66d615e3f (order 380, 2026-09-03) replaced step 2's resolve block, which included
+      `read -r RES < <(scripts/resolve-smoke-release.sh "$CHANNEL")`, with the README
+      ledger-row awk. Since then nothing in skills/smoke-curl-install-and-test-e2e sets
+      SMOKE_TAG or SMOKE_BASE.
+      RED-FIRST, measured on yoga 2026-12-06 by running step 2's own block from SKILL.md
+      with SMOKE_TAG unset: it prints `NO LEDGER ROW for ` (empty tag) and exits 0. Worse,
+      the step-3 version check (SKILL.md:464, `grep -qE "(^|[^0-9.])${SMOKE_TAG#v}([^0-9.]|$)"`)
+      gives rc=0 against `tillandsias 0.4.260101.1` with SMOKE_TAG unset (rc=1 with a
+      mismatching tag set). So an unset tag makes the check pass for ANY installed version,
+      and the Linux install line runs `curl -fsSL '/install.sh'`.
+      The resolver was deleted as uncalled in 2628-5u4f (#1963). Resolving the tag is now
+      this row's design choice: a `gh api` line in the step, or a Lua resolver run by a
+      checkout-built plan binary (resolve_plan_binary). Either way, step 2 must refuse when
+      the tag is empty.
+
+
+      [2026-12-06T05:51:41Z yoga] ATTEST AUDIT (coordinator ask, yoga 2026-12-06). Scope: all 14 refs/attest/smoke/* on origin. All 14 date from 2026-11-28 to 2026-12-05, after 66d615e3f.
+      What an attest can prove: attest-smoke.lua refuses without --tag. Each attest commit names its tag, and every attested sha is exactly that tag's commit (git tag --points-at, all 14 match). The tree carries only SHA256SUMS digests of the evidence files, not their contents, so whether the INSTALLED build matched the tag is checkable only on the host that kept 01-version.txt.
+      CHECKED, 3 of 14 (yoga's own; content hash of the archived target/smoke-e2e/_archived-*/01-version.txt against the attest's digest): linux/6a242328 v56.11.28.1 OK, linux/61f9ca51 v56.11.28.2 OK, linux/2553e85c v56.11.29.1 OK. Each file reads exactly the attested tag.
+      NOT CHECKABLE FROM HERE, 8 (01-version.txt digested, contents on the owner host): darwin x4 (macbook-air: v56.11.28.1, v56.11.28.2, v56.11.30.1, v56.12.2.1), linux/19e52560 (memo, v56.11.30.1 PASS), msys/11903adc and msys/11ddd2d7 (doris, v56.12.2.1 and v56.12.3.1), msys/9fc9a960 (yolanda, v56.12.5.1 PASS, the first to check). Owner check: sha256 of the kept 01-version.txt equals the attest's SHA256SUMS entry, and the file names the attested tag.
+      NO VERSION EVIDENCE AT ALL, 3 (no 01-version.txt in SHA256SUMS): msys/19e52560 v56.11.30.1 PASS, msys/2553e85c v56.11.29.1 PASS, msys/61f9ca51 v56.11.28.2 FAIL, all doris. Two are PASSes that do not show which build ran.
+    ts: "2026-12-06T05:51:41Z"
+    host: yoga
+
+events:
+  - packet_id: smoke-curl-install-step2-smoke-tag-never-set
+    event:
+      type: progress
+      ts: "2026-12-06T05:51:41Z"
+      host: yoga
+      summary: |-
+        status '66d615e3f (order 380, 2026-09-03) replaced step 2's resolve block, which included
+        `read -r RES < <(scripts/resolve-smoke-release.sh "$CHANNEL")`, with the README
+        ledger-row awk. Since then nothing in skills/smoke-curl-install-and-test-e2e sets
+        SMOKE_TAG or SMOKE_BASE.
+        RED-FIRST, measured on yoga 2026-12-06 by running step 2's own block from SKILL.md
+        with SMOKE_TAG unset: it prints `NO LEDGER ROW for ` (empty tag) and exits 0. Worse,
+        the step-3 version check (SKILL.md:464, `grep -qE "(^|[^0-9.])${SMOKE_TAG#v}([^0-9.]|$)"`)
+        gives rc=0 against `tillandsias 0.4.260101.1` with SMOKE_TAG unset (rc=1 with a
+        mismatching tag set). So an unset tag makes the check pass for ANY installed version,
+        and the Linux install line runs `curl -fsSL '/install.sh'`.
+        The resolver was deleted as uncalled in 2628-5u4f (#1963). Resolving the tag is now
+        this row's design choice: a `gh api` line in the step, or a Lua resolver run by a
+        checkout-built plan binary (resolve_plan_binary). Either way, step 2 must refuse when
+        the tag is empty.
+        
+        
+        [2026-12-06T05:51:41Z yoga] ATTEST AUDIT (coordinator ask, yoga 2026-12-06). Scope: all 14 refs/attest/smoke/* on origin. All 14 date from 2026-11-28 to 2026-12-05, after 66d615e3f.
+        What an attest can prove: attest-smoke.lua refuses without --tag. Each attest commit names its tag, and every attested sha is exactly that tag's commit (git tag --points-at, all 14 match). The tree carries only SHA256SUMS digests of the evidence files, not their contents, so whether the INSTALLED build matched the tag is checkable only on the host that kept 01-version.txt.
+        CHECKED, 3 of 14 (yoga's own; content hash of the archived target/smoke-e2e/_archived-*/01-version.txt against the attest's digest): linux/6a242328 v56.11.28.1 OK, linux/61f9ca51 v56.11.28.2 OK, linux/2553e85c v56.11.29.1 OK. Each file reads exactly the attested tag.
+        NOT CHECKABLE FROM HERE, 8 (01-version.txt digested, contents on the owner host): darwin x4 (macbook-air: v56.11.28.1, v56.11.28.2, v56.11.30.1, v56.12.2.1), linux/19e52560 (memo, v56.11.30.1 PASS), msys/11903adc and msys/11ddd2d7 (doris, v56.12.2.1 and v56.12.3.1), msys/9fc9a960 (yolanda, v56.12.5.1 PASS, the first to check). Owner check: sha256 of the kept 01-version.txt equals the attest's SHA256SUMS entry, and the file names the attested tag.
+        NO VERSION EVIDENCE AT ALL, 3 (no 01-version.txt in SHA256SUMS): msys/19e52560 v56.11.30.1 PASS, msys/2553e85c v56.11.29.1 PASS, msys/61f9ca51 v56.11.28.2 FAIL, all doris. Two are PASSes that do not show which build ran.' (not terminal) with evidence_refs: git for-each-ref refs/attest/smoke + archived 01-version.txt hashes on yoga
+  - packet_id: smoke-curl-install-step2-smoke-tag-never-set
+    event:
+      type: note
+      ts: "2026-12-06T05:51:41Z"
+      host: yoga
+      summary: |-
+        audit

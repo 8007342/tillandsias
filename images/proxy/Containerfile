@@ -1,5 +1,7 @@
 # @trace spec:proxy-container, spec:reverse-proxy-internal
-# MITM caching HTTP/HTTPS forward proxy for Tillandsias enclave network.
+# HTTP/HTTPS forward proxy for the Tillandsias enclave network: the egress
+# allowlist / tier gate and the *.localhost forwarder. It caches nothing and
+# intercepts no TLS (order 2609-gt7x).
 # Built on Alpine + squid — minimal footprint (~15-20MB).
 # DISTRO: Alpine 3.22 — busybox sh default, bash installed explicitly.
 #         Health checks use wget (busybox built-in, NOT curl).
@@ -39,18 +41,23 @@ FROM docker.io/library/alpine:3.22
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 # @trace spec:proxy-container, spec:reverse-proxy-internal
-# Squid + SSL for MITM proxy; squid + openssl for SSL bump support
-# ca-certificates for upstream TLS verification
+# squid (built with SSL support, needed to PEEK at the ClientHello and then
+# splice or terminate) and openssl (entrypoint.sh generates the throwaway
+# listener certificate with it). Nothing is bumped and nothing is cached.
 # bash: entrypoint.sh uses #!/bin/bash (busybox sh would also work but bash is explicit)
 # Alpine's squid package includes SSL support (--enable-ssl-crtd) by default.
 # No separate squid-openssl package exists on Alpine 3.20.
 # DISTRO: apk add --no-cache (Alpine), NOT microdnf/dnf (Fedora)
 # DISTRO: adduser -D (Alpine), NOT useradd (Fedora)
-RUN apk add --no-cache squid openssl bash ca-certificates socat \
+# Order 2413-2wnc: lua5.4 + lua5.4-filesystem + lua5.4-lpeg are this image's Lua
+# runtime (operator ruling 2026-11-26: Lua, then Rust, then Go in every container),
+# and /usr/bin/lua names it as in the forge. This is the distro Lua chosen for
+# images/git (2413-thcz), not the static tillandsias-plan. Runtime only.
+RUN apk add --no-cache squid openssl bash ca-certificates socat lua5.4 lua5.4-filesystem lua5.4-lpeg \
+    && ln -sf lua5.4 /usr/bin/lua \
     && adduser -D -u 1000 -s /sbin/nologin proxy \
-    && mkdir -p /var/spool/squid /var/log/squid /var/run/squid \
-    && mkdir -p /var/lib/squid /etc/squid/certs \
-    && chown -R proxy:proxy /var/spool/squid /var/log/squid /var/run/squid /var/lib/squid /etc/squid/certs
+    && mkdir -p /var/log/squid /var/run/squid \
+    && chown -R proxy:proxy /var/log/squid /var/run/squid
 
 COPY squid.conf /etc/squid/squid.conf
 COPY allowlist.txt /etc/squid/allowlist.txt
@@ -64,7 +71,7 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 # child; a real crash is counted + named + restarted under a flap cap, and the
 # benign exit-time Store::Controller segfault that fires on EVERY ordered
 # shutdown is named separately and normalised to 0 so Exited(139) means
-# something again. Fixture: scripts/test-squid-supervisor.sh.
+# something again. Fixture: scripts/lua/test-squid-supervisor.lua.
 COPY squid-supervisor.sh /usr/local/bin/squid-supervisor
 # @trace spec:external-logs-layer
 # Manifest of curated external log files published by this image.

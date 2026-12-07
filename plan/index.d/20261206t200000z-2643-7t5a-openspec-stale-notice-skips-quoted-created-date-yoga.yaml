@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga 2026-12-06, found while working 2642-hcq9.
+packets:
+  - packet_id: openspec-stale-notice-silently-skips-changes-with-a-quoted-created-date
+    order: 2643-7t5a
+    status: ready
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec, hooks]
+    size: S
+    title: |
+      The OpenSpec stale notice silently skips every change whose .openspec.yaml quotes its created: date (7 changes today), because the quote reaches date -d and the parse failure lands on || continue
+    context: |
+      scripts/hooks/pre-commit-openspec.sh (around line 301) strips only whitespace from the created: value.
+      Measured on yoga 2026-12-06: `date -d "'2026-10-18'" +%s` -> "date: invalid date", rc=1, and the
+      `|| continue` skips the change with no output. Seven changes carry a quoted date:
+      audio-studio-node-graph, enforce-runtime-security-evidence (49 days old, 0 of 21 tasks done, never
+      listed), job-admission-and-host-watch, local-image-generation, local-job-watchdog,
+      macos-host-native-inference, studio-asset-pipeline. This is the same failure shape as 784-dwkh: a
+      warning that cannot fire looks exactly like "nothing is stale".
+    exit_criteria:
+      - 'A change created more than 7 days ago with a single-quoted, a double-quoted and a bare created: date each prints the stale notice; shown by a fixture with three scratch changes.'
+      - 'A created: value that still does not parse prints a visible notice naming the change, instead of being skipped silently.'
+    unscoreable: 'a hook parsing fix; the fixture that proves it is part of the work'
+    related: [2639-ztq3, 784-dwkh]
+    next_action: Strip surrounding quotes before the date parse, make an unparseable date loud, and add the three-change fixture. Can share a PR with 2639-ztq3.
