@@ -1312,11 +1312,13 @@ _pf_predecide() {  # $1 = roster path, $2 = label
     # decider to the rendering flips it exists for. Distinct from `gate-only`
     # above, which a check-* may not use: this token is honoured only for a
     # check-* that NO pre-push hook runs (the push lane keeps every decider it
-    # has), only with a reason, and the full gate still runs it.
-    if [ -n "$(sed -n '1,40{/^# preflight: gate-only-decider/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
-        _reason="$(sed -n '1,40{s/^# preflight: gate-only-decider[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1 | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
+    # has), only with a reason, and the full gate still runs it. ORDER 2672-nn9p
+    # (coordinator ruling 2026-12-07): a PORTED decider, scripts/lua/check-*,
+    # declares it under `--`; the same hook and reason rules apply.
+    if [ -n "$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
+        _reason="$(sed -En '1,40{s/^(#|--) preflight: gate-only-decider[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1 | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
         case "$_p" in
-            scripts/check-*)
+            scripts/check-*|scripts/lua/check-*)
                 if grep -qF "${_p##*/}" "$SCRIPT_DIR"/scripts/hooks/* 2>/dev/null; then
                     echo "note:preflight:$_l:gate-only-decider-ignored — a pre-push hook runs it, so the door must too; running it (1518-8p5k)"
                 elif [ -n "$_reason" ]; then
