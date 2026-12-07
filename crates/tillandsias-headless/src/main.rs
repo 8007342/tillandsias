@@ -7963,6 +7963,29 @@ fn local_inference_disabled() -> bool {
     )
 }
 
+/// Why the inference container is skipped, for the log lines: Linux host
+/// mode names itself; every other case is the env switch or VM guest marker.
+fn inference_skip_reason() -> &'static str {
+    inference_skip_reason_for(
+        inference_disable_flag(
+            std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
+                .ok()
+                .as_deref(),
+        ) || lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+    )
+}
+
+fn inference_skip_reason_for(disabled_by_env_or_guest: bool) -> &'static str {
+    if disabled_by_env_or_guest {
+        "TILLANDSIAS_NO_LOCAL_INFERENCE"
+    } else {
+        "Lemonade host mode: forges use the host's Lemonade through the relay"
+    }
+}
+
 /// ORDER 2609-kncz (task 2.4): in Linux host mode forges reach the host's
 /// Lemonade through the relay, so the inference container leaves the launch
 /// plan (not built by a lane launch, not started, no readiness wait).
@@ -7976,7 +7999,8 @@ async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<
         if debug {
             eprintln!(
                 "[tillandsias] [forge-launch] local inference disabled \
-                 (TILLANDSIAS_NO_LOCAL_INFERENCE); skipping readiness wait"
+                 ({}); skipping readiness wait",
+                inference_skip_reason()
             );
         }
         return Ok(());
@@ -15047,8 +15071,9 @@ fn run_status_check(debug: bool) -> Result<(), String> {
 
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 status-check runs without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 status-check runs without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -19250,8 +19275,9 @@ fn run_opencode_mode(
         }
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -21197,8 +21223,9 @@ pub(crate) fn run_opencode_web_mode(
         )?;
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode Web lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode Web lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -22186,8 +22213,9 @@ async fn ensure_inference_for_launch(
     if local_inference_disabled() {
         if debug {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 not starting tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 not starting tillandsias-inference",
+                inference_skip_reason()
             );
         }
     } else if crate::vault_bootstrap::container_running("tillandsias-inference") {

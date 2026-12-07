@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tillandsias_lemonade_relay::{
-    LaneRegistry, Relay, RelayConfig, UpstreamCatalog, resolve_loopback_upstream,
+    LaneRegistry, Relay, RelayConfig, UpstreamCatalog, embed, resolve_loopback_upstream,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -54,14 +54,17 @@ pub(crate) fn host_relay_config() -> Result<RelayConfig, String> {
     config_for(UPSTREAM_SPEC)
 }
 
-/// The shared core over `lanes`, with Lemonade's own model list as catalog.
-pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Relay {
+/// The shared core over `lanes`, with Lemonade's own model list as catalog
+/// and the embed guard (2560-erpl) on the same resolved loopback upstream.
+pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Result<Relay, String> {
+    let up = config.upstream;
+    let embed = Arc::new(embed::HttpEmbedAdmin::at(up)?);
     let catalog = Arc::new(UpstreamCatalog {
-        upstream: config.upstream,
+        upstream: up,
         connect_timeout: config.connect_timeout,
         read_timeout: Duration::from_secs(30),
     });
-    Relay::new(config, lanes, catalog)
+    Ok(Relay::new(config, lanes, catalog).with_embed_guard(embed))
 }
 
 /// Lane credentials minted and kept in this process. The core's registry is
@@ -192,8 +195,15 @@ mod runtime {
             return;
         };
         let lanes = Arc::new(HostLanes::default());
+        let relay = match build_relay(config, lanes.registry()) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("[tillandsias] lemonade host relay NOT started: {e}");
+                return;
+            }
+        };
         let host = Arc::new(HostRelay {
-            relay: Arc::new(build_relay(config, lanes.registry())),
+            relay: Arc::new(relay),
             lanes,
             root,
             tasks: Mutex::new(HashMap::new()),

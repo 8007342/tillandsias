@@ -15,6 +15,8 @@ struct FakeUpstream {
     addr: std::net::SocketAddr,
     hits: Arc<AtomicUsize>,
     last: Arc<Mutex<String>>,
+    /// Every request line, in order.
+    seen: Arc<Mutex<Vec<String>>>,
 }
 
 async fn fake_upstream() -> FakeUpstream {
@@ -22,14 +24,24 @@ async fn fake_upstream() -> FakeUpstream {
     let addr = listener.local_addr().unwrap();
     let hits = Arc::new(AtomicUsize::new(0));
     let last = Arc::new(Mutex::new(String::new()));
-    let (h, l) = (hits.clone(), last.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (h, l, sn) = (hits.clone(), last.clone(), seen.clone());
     tokio::spawn(async move {
         while let Ok((mut s, _)) = listener.accept().await {
             h.fetch_add(1, Ordering::SeqCst);
             let mut buf = vec![0u8; 16 * 1024];
             let n = s.read(&mut buf).await.unwrap_or(0);
-            *l.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
-            let body = r#"{"status":"ok","version":"9.9.9","max_models":{"llm":4},"all_models_loaded":[]}"#;
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let line = head.lines().next().unwrap_or("").to_string();
+            sn.lock().unwrap().push(line.clone());
+            *l.lock().unwrap() = head;
+            let body = if line.starts_with("GET /api/v1/models") {
+                r#"{"data":[{"id":"emb-test","downloaded":true}]}"#
+            } else if line.starts_with("POST /api/v1/embeddings") {
+                r#"{"data":[]}"#
+            } else {
+                r#"{"status":"ok","version":"9.9.9","max_models":{"llm":4},"all_models_loaded":[]}"#
+            };
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
                  Connection: close\r\n\r\n{body}",
@@ -39,7 +51,12 @@ async fn fake_upstream() -> FakeUpstream {
             let _ = s.shutdown().await;
         }
     });
-    FakeUpstream { addr, hits, last }
+    FakeUpstream {
+        addr,
+        hits,
+        last,
+        seen,
+    }
 }
 
 const LANE: &str = "tillandsias-demo-forge";
@@ -47,7 +64,10 @@ const LANE: &str = "tillandsias-demo-forge";
 fn host_relay(up: &FakeUpstream) -> (Arc<Relay>, Arc<HostLanes>) {
     let lanes = Arc::new(HostLanes::default());
     let config = RelayConfig::with_upstream(up.addr).expect("fake upstream is loopback");
-    (Arc::new(build_relay(config, lanes.registry())), lanes)
+    (
+        Arc::new(build_relay(config, lanes.registry()).expect("loopback")),
+        lanes,
+    )
 }
 
 /// One forge request over a fake lane socket (an in-memory duplex): the relay
@@ -107,7 +127,10 @@ fn host_mode_needs_the_opt_in_and_a_loopback_health_answer() {
 fn a_non_loopback_upstream_is_refused() {
     let off_host: std::net::SocketAddr = (std::net::Ipv4Addr::new(192, 0, 2, 1), 13305).into();
     let err = RelayConfig::with_upstream(off_host).unwrap_err();
-    assert!(err.contains("refused:lemonade-relay:non-loopback-upstream"), "{err}");
+    assert!(
+        err.contains("refused:lemonade-relay:non-loopback-upstream"),
+        "{err}"
+    );
 }
 
 // ── in host mode the inference container is not in the launch plan ──────────
@@ -146,7 +169,10 @@ fn host_mode_forges_get_the_relay_pair_and_no_host_address() {
     assert_eq!(forge_lemonade_url_for(true, false), None);
     let env = lemonade_relay_forge_env(true);
     let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
-    assert_eq!(get("TILLANDSIAS_LEMONADE_TRANSPORT").as_deref(), Some("relay"));
+    assert_eq!(
+        get("TILLANDSIAS_LEMONADE_TRANSPORT").as_deref(),
+        Some("relay")
+    );
     let url = get("TILLANDSIAS_LEMONADE_URL").expect("relay url");
     for (_, v) in &env {
         assert!(!v.contains("localhost"), "the host's name leaked: {v}");
@@ -220,7 +246,10 @@ async fn an_allowed_route_reaches_the_loopback_upstream_with_a_rebuilt_host() {
     let host = tillandsias_lemonade_relay::upstream_host_header(up.addr);
     assert!(head.contains(&format!("Host: {host}")), "{head}");
     assert!(!head.contains("evil.example"), "{head}");
-    assert!(!head.contains("LRLY1"), "the credential never goes upstream: {head}");
+    assert!(
+        !head.contains("LRLY1"),
+        "the credential never goes upstream: {head}"
+    );
     assert!(!head.contains("Authorization"), "{head}");
 }
 
@@ -248,7 +277,10 @@ async fn the_lane_socket_serves_the_core_with_the_in_process_credential() {
     let listener = tokio::net::UnixListener::bind(&sock).unwrap();
     let task = tokio::spawn(accept_lane(relay, lanes, LANE.into(), listener));
     let mut forge = tokio::net::UnixStream::connect(&sock).await.unwrap();
-    forge.write_all(post("/api/v1/load").as_bytes()).await.unwrap();
+    forge
+        .write_all(post("/api/v1/load").as_bytes())
+        .await
+        .unwrap();
     let mut reply = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(10), forge.read_to_end(&mut reply)).await;
     let reply = String::from_utf8_lossy(&reply);
@@ -266,4 +298,59 @@ fn host_lane_sockets_live_under_the_user_runtime_dir() {
     );
     assert_eq!(host_lane_root(None), None);
     assert_eq!(host_lane_root(Some(String::new())), None);
+}
+
+// ── the embed guard is attached, on the loopback upstream only ──────────────
+
+#[tokio::test]
+async fn the_embed_guard_is_attached_and_preloads_before_an_embedding() {
+    let up = fake_upstream().await;
+    let (relay, lanes) = host_relay(&up);
+    lanes.arm(LANE);
+    let body = r#"{"model":"emb-test","input":"hi"}"#;
+    let http = format!(
+        "POST /api/v1/embeddings HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = forge_request(&relay, &lanes, http).await;
+    let seen = up.seen.lock().unwrap().clone();
+    let load = seen.iter().position(|l| l.starts_with("POST /api/v1/load"));
+    let emb = seen
+        .iter()
+        .position(|l| l.starts_with("POST /api/v1/embeddings"));
+    assert!(
+        load.is_some(),
+        "the guard re-preloads the unresident embed model: {seen:?}"
+    );
+    assert!(
+        load < emb || emb.is_none(),
+        "preload before the embedding: {seen:?}"
+    );
+}
+
+#[test]
+fn the_embed_guard_refuses_an_off_host_upstream() {
+    let off_host: std::net::SocketAddr = (std::net::Ipv4Addr::new(192, 0, 2, 1), 13305).into();
+    assert!(tillandsias_lemonade_relay::embed::HttpEmbedAdmin::at(off_host).is_err());
+    // build_relay never gets that far either: the config refuses first, and
+    // build_relay checks the guard's upstream itself.
+    let mut cfg = RelayConfig::with_upstream(config_for(UPSTREAM_SPEC).expect("loopback").upstream)
+        .expect("loopback");
+    cfg.upstream = off_host;
+    let err = build_relay(cfg, Arc::new(LaneRegistry::default()))
+        .err()
+        .expect("off-host refused");
+    assert!(err.contains("non-loopback"), "{err}");
+}
+
+#[test]
+fn host_mode_logs_its_own_reason_for_skipping_inference() {
+    assert!(crate::inference_skip_reason_for(false).contains("host mode"));
+    assert_eq!(
+        crate::inference_skip_reason_for(true),
+        "TILLANDSIAS_NO_LOCAL_INFERENCE"
+    );
+    let main = include_str!("main.rs");
+    assert!(!main.contains("local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE)"));
 }
