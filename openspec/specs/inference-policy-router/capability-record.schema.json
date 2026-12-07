@@ -24,10 +24,10 @@
     "models": {
       "type": "object",
       "additionalProperties": {
-        "type": "object", "additionalProperties": false, "required": ["ctx", "refusal_floor", "fat"],
+        "type": "object", "additionalProperties": false, "required": ["ctx", "synth_refusal_floor", "fat"],
         "properties": {
           "ctx": {"type": "integer", "minimum": 0, "description": "Per-model ctx_size from the role map, else the profile chat_ctx_size."},
-          "refusal_floor": {"type": "number", "minimum": 0, "maximum": 1, "description": "Per-model refusal_floor from the role map, else 0.62."},
+          "synth_refusal_floor": {"type": "number", "minimum": 0, "maximum": 1, "description": "The synthesis refusal floor only (retrieve returns scores plus above_floor and never applies it). Per-model synth_refusal_floor from the role map, else 0.62."},
           "fat": {"type": "boolean", "description": "In the profile fat list (one request in flight)."}
         }
       }

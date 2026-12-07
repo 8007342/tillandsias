@@ -10,5 +10,5 @@ elif (.capabilities | keys | sort) != (caps | sort) then "bad:capability-set"
 elif ([.capabilities[] | type] | unique) != ["boolean"] then "bad:capability-not-boolean"
 elif (.epoch | type) != "number" or .epoch < 1 then "bad:epoch"
 elif (.max_age_secs | type) != "number" or .max_age_secs < 1 then "bad:max-age"
-elif ([.models[] | (.ctx|type), (.refusal_floor|type), (.fat|type)] | unique - ["number","boolean"]) != [] then "bad:model-field"
+elif ([.models[] | (.ctx|type), (.synth_refusal_floor|type), (.fat|type)] | unique - ["number","boolean"]) != [] then "bad:model-field"
 else "ok" end

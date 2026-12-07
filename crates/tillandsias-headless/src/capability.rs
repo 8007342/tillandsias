@@ -63,7 +63,10 @@ pub(crate) struct Accel {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ModelCap {
     pub ctx: u64,
-    pub refusal_floor: f64,
+    /// The SYNTHESIS refusal floor only: a local synthesis answer scoring
+    /// below it is refused. Retrieve returns scores plus `above_floor` and
+    /// never applies this floor. Role-map `synth_refusal_floor`, else 0.62.
+    pub synth_refusal_floor: f64,
     pub fat: bool,
 }
 
@@ -142,7 +145,7 @@ pub(crate) fn build(i: &Inputs) -> CapabilityRecord {
     if let Some(p) = profile_v {
         let ctx = p.get("chat_ctx_size").and_then(|c| c.as_u64()).unwrap_or(0);
         let fat = strings(p.get("fat"));
-        let floors = p.get("refusal_floor");
+        let floors = p.get("synth_refusal_floor");
         let floor_for = |m: &str| -> f64 {
             floors
                 .and_then(|f| f.get(m))
@@ -167,7 +170,7 @@ pub(crate) fn build(i: &Inputs) -> CapabilityRecord {
         for m in all {
             models.entry(m.clone()).or_insert_with(|| ModelCap {
                 ctx: ctx_for(&m),
-                refusal_floor: floor_for(&m),
+                synth_refusal_floor: floor_for(&m),
                 fat: fat.contains(&m),
             });
         }
@@ -355,7 +358,7 @@ mod tests {
         assert_eq!(r.max_loaded.get("lemonade"), Some(&3));
         let m = &r.models["Qwen3-4B-Instruct-2507-GGUF"];
         assert_eq!(m.ctx, 32768);
-        assert_eq!(m.refusal_floor, DEFAULT_REFUSAL_FLOOR);
+        assert_eq!(m.synth_refusal_floor, DEFAULT_REFUSAL_FLOOR);
         assert!(!m.fat);
         assert!(r.capabilities.local_chat && r.capabilities.local_experts && r.capabilities.embed);
         assert!(!r.capabilities.image && !r.capabilities.music);
@@ -375,7 +378,7 @@ mod tests {
     #[test]
     fn per_model_floor_and_ctx_override_the_defaults() {
         let map = r#"{"profiles":{"p":{"max_resident":2,"chat_ctx_size":100,
-            "ctx_size":{"a":50},"refusal_floor":{"a":0.8},"fat":["a"],
+            "ctx_size":{"a":50},"synth_refusal_floor":{"a":0.8},"fat":["a"],
             "roles":{"CODE":["a","b"]},"preload":[]}}}"#;
         let r = build(&Inputs {
             profile: Some("p"),
@@ -390,7 +393,7 @@ mod tests {
             r.models["a"],
             ModelCap {
                 ctx: 50,
-                refusal_floor: 0.8,
+                synth_refusal_floor: 0.8,
                 fat: true
             }
         );
@@ -398,7 +401,7 @@ mod tests {
             r.models["b"],
             ModelCap {
                 ctx: 100,
-                refusal_floor: 0.62,
+                synth_refusal_floor: 0.62,
                 fat: false
             }
         );
