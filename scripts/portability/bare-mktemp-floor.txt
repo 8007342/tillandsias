@@ -40,7 +40,6 @@ scripts/test-check-credential-channel.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
-scripts/test-groundtruth-corpus-declaration.sh 3
 scripts/test-image-build-convergence.sh 1
 scripts/test-opencode-vault-auth-content.sh 1
 scripts/test-plan-binary-probe.sh 1
