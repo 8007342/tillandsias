@@ -945,14 +945,81 @@ _fp_experts_advice() {
     return 0
 }
 
+# ORDER 2681-apqb (hybrid lane Y1, MCP half). The embedding endpoint is
+# derived PER CALL, not only at launch. lib-dev-env.sh runs the one derivation
+# (lib-embed-endpoint.sh resolve_embed_endpoint, 967-xq5e) when this server
+# starts; a server that a bare-host Claude session started before the inference
+# container answered stayed without semantic retrieval for the whole session.
+# This wrapper adds only what a long-lived server needs on top of it:
+#   - an endpoint already set (explicit, or derived at launch) is used as is;
+#   - a success is cached for the life of this server;
+#   - a failure is re-derived at most every FP_EMBED_REPROBE_SECS (30).
+# The cache is a file keyed on this server's pid, because each tool call runs
+# in a $(...) subshell and a shell variable would die with it. Call it
+# DIRECTLY (not in a substitution): like resolve_embed_endpoint, it exports.
+FP_EMBED_CACHE="${FP_EMBED_CACHE:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/tillandsias-mcp-embed.$$}"
+mcp_embed_endpoint() {
+    [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && return 0
+    local now kind ts ep lib
+    now="$(date +%s)"
+    if [ -r "$FP_EMBED_CACHE" ] && IFS=' ' read -r kind ts ep < "$FP_EMBED_CACHE"; then
+        case "$kind:$ts" in
+            ok:*) export TILLANDSIAS_EMBED_ENDPOINT="$ep"; return 0 ;;
+            fail:*[!0-9]*|fail:) ;;
+            fail:*) [ $((now - ts)) -lt "${FP_EMBED_REPROBE_SECS:-30}" ] && return 1 ;;
+        esac
+    fi
+    if ! command -v resolve_embed_endpoint >/dev/null 2>&1; then
+        for lib in "${BASH_SOURCE[0]%/*}/../../lib-embed-endpoint.sh" \
+                   "/usr/local/lib/tillandsias/lib-embed-endpoint.sh"; do
+            # shellcheck source=/dev/null
+            [ -r "$lib" ] && { . "$lib"; break; }
+        done
+    fi
+    if command -v resolve_embed_endpoint >/dev/null 2>&1 \
+        && resolve_embed_endpoint >/dev/null 2>&1 \
+        && [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
+        printf 'ok %s %s\n' "$now" "$TILLANDSIAS_EMBED_ENDPOINT" > "$FP_EMBED_CACHE" 2>/dev/null || true
+        return 0
+    fi
+    printf 'fail %s -\n' "$now" > "$FP_EMBED_CACHE" 2>/dev/null || true
+    return 1
+}
+
+# ORDER 2681-apqb. The query must be embedded by the model that BUILT the
+# index; another model's vectors live in a different space, and the answer
+# degrades without any error. So the index's own .model wins whenever there is
+# one. TILLANDSIAS_EMBED_MODEL cannot be trusted to name it: lib-dev-env.sh and
+# lib-common.sh fill it with a default at launch. With no index, that value (or
+# the historical default) is used.
+resolve_embed_model() {
+    local dir="${1:-}" cur m=""
+    if [ -n "$dir" ] && [ -r "$dir/.model" ]; then
+        # SPEC_INDEX_DIR is normally the resolved entry itself.
+        IFS= read -r m < "$dir/.model" || true
+    elif [ -n "$dir" ] && [ -r "$dir/current" ]; then
+        IFS= read -r cur < "$dir/current" || true
+        case "$cur" in
+            /*) [ -r "$cur/.model" ] && IFS= read -r m < "$cur/.model" ;;
+            ?*) [ -r "$dir/$cur/.model" ] && IFS= read -r m < "$dir/$cur/.model" ;;
+        esac
+    fi
+    printf '%s\n' "${m:-${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}}"  # ollama name; the -v1-GGUF LM-Studio name 404s on the enclave (919-vvyv D1)
+}
+
 spec_answer_envelope() {
     SPEC_INDEX_ROOT="$(_tillandsias_spec_index_paths | sed -n 1p)"
     SPEC_INDEX_DIR="$(_tillandsias_spec_index_paths | sed -n 2p)"
     local question="$1"
     [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)"
-    local embed_ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
+    local embed_ep
+    mcp_embed_endpoint || true
+    embed_ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
     local synth_ep="${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-$embed_ep}"
-    local embed_model="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"  # ollama name; the -v1-GGUF LM-Studio name 404s on the enclave (919-vvyv D1)
+    local embed_model
+    embed_model="$(resolve_embed_model "$SPEC_INDEX_DIR")"
+    # The binary below reads the model from its environment: hand it the index's.
+    export TILLANDSIAS_EMBED_MODEL="$embed_model"
     local synth_model="${TILLANDSIAS_SPEC_EXPERT_MODEL:-}"
     if [ -z "$question" ]; then
         unsupported_envelope "no question was supplied"
