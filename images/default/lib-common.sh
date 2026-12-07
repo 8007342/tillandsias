@@ -1858,19 +1858,24 @@ _forge_spec_index_root_for_session() {
 # ~0 is a distribution design question (where does a trusted prebuilt index
 # come from, keyed how), recorded on the packet as the open half.
 ensure_forge_spec_index() {
-    local project_dir ensure ep model deadline models rc verdict
+    local project_dir ensure generic ep model deadline models rc verdict
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
         project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
     fi
     [ -n "$project_dir" ] || project_dir="$PWD"
     ensure="$project_dir/scripts/spec-index-ensure.sh"
+    generic=""
     if [ ! -r "$ensure" ]; then
-        # Most projects have no spec corpus — a named skip, same rule as
-        # degraded(no-plan-crate): never leave an agent guessing whether a
-        # build failed or was never applicable.
-        echo "[spec-index] skipped (no-ensure-script): ${ensure} absent — this project has no spec index producer"
-        return 0
+        # A project without its own producer gets the image's generic one
+        # (forge-expert-corpus.sh): its checkout + the forge cheatsheet bundle.
+        generic="${FORGE_EXPERT_CORPUS_SH:-/usr/local/lib/tillandsias/forge-expert-corpus.sh}"
+        if [ ! -r "$generic" ]; then
+            # A named skip, same rule as degraded(no-plan-crate): never leave
+            # an agent guessing whether a build failed or was never applicable.
+            echo "[spec-index] skipped (no-ensure-script): ${ensure} absent and no ${generic} — this project has no spec index producer"
+            return 0
+        fi
     fi
     # ORDER 1747-e9d6: the source-time probe races a cold inference service
     # (3 s ceiling, once). Re-probe here, bounded, before giving up: measured
@@ -1911,7 +1916,11 @@ ensure_forge_spec_index() {
         sleep 20
     done
     rc=0
-    verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
+    if [ -n "$generic" ]; then
+        verdict="$(bash "$generic" build "$project_dir" 2>>/tmp/forge-lifecycle.log)" || rc=$?
+    else
+        verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
+    fi
     echo "[spec-index] ${verdict:-no-verdict} (rc=${rc}, root=${FORGE_SPEC_INDEX_ROOT:-unset})"
     return 0
 }
@@ -2083,9 +2092,23 @@ start_expert_serve_fail_soft() {
     fi
     [ -n "$project_dir" ] || project_dir="$PWD"
 
+    # A project with no crates/tillandsias-plan builds no binary of its own;
+    # the image's copy (/usr/local/bin, 1788-qlwq) carries expert-serve too.
+    [ -x "$bin" ] || bin="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
     if [ ! -x "$bin" ]; then
-        trace_lifecycle "expert-serve" "skipped (no-binary): ${bin} is not installed"
+        trace_lifecycle "expert-serve" "skipped (no-binary): ${FORGE_EXPERTS_BIN_DIR}/tillandsias-plan is not installed and the image ships none"
         return 0
+    fi
+    # Without its own spec-index producer the project is served from the
+    # generic corpus root (checkout links + the forge cheatsheet bundle), the
+    # root forge-expert-corpus.sh chunks, so citations validate against it.
+    if [ ! -r "$project_dir/scripts/spec-index-ensure.sh" ]; then
+        local corpus_sh corpus_root
+        corpus_sh="${FORGE_EXPERT_CORPUS_SH:-/usr/local/lib/tillandsias/forge-expert-corpus.sh}"
+        if [ -r "$corpus_sh" ]; then
+            corpus_root="$(bash "$corpus_sh" root "$project_dir" 2>/dev/null | tail -n 1)"
+            [ -d "$corpus_root" ] && project_dir="$corpus_root"
+        fi
     fi
     # Capability probe, not a version guess: a binary without the token
     # predates the subcommand and would die on an unknown arm (order 569's

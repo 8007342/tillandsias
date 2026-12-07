@@ -308,7 +308,10 @@ elseif cmd == "howto" then
         err("tellme howto: query missing\n", "usage: tellme howto \"<query>\"\n")
         os.exit(2)
     end
-    howto(argv[2])
+    -- An unquoted question (`tellme howto run the tests`) arrives as several
+    -- argv words; argv[2] alone asked expert-serve "run" (measured
+    -- 2026-12-06: best score 0.45 for every question).
+    howto(table.concat(argv, " ", 2))
 elseif cmd == "about" then
     if (argv[2] or "") == "" then
         err("tellme about: topic or flag missing\n", "usage: tellme about <topic> [--full] or tellme about --list\n")
