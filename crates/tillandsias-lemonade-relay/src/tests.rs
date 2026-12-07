@@ -1233,3 +1233,23 @@ async fn http_embed_admin_speaks_to_the_upstream() {
         vec!["Qwen3-Embedding-0.6B-GGUF"]
     );
 }
+
+/// 2609-kncz 3.1/3.2: the busy shape opencode-router.mjs retries on.
+#[test]
+fn busy_response_is_a_503_whose_retry_after_header_equals_the_field() {
+    let r = String::from_utf8(busy_response(&LoadBusy {
+        reason: "pool_busy:llm".into(),
+        retry_after_secs: 0,
+    }))
+    .unwrap();
+    assert!(r.starts_with("HTTP/1.1 503 "), "{r}");
+    assert!(
+        r.contains("\r\nRetry-After: 1\r\n"),
+        "secs is at least 1: {r}"
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["error"], "busy");
+    assert_eq!(body["reason"], "pool_busy:llm");
+    assert_eq!(body["retry_after_seconds"], 1);
+}
