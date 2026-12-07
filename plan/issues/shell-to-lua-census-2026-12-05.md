@@ -241,7 +241,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/mo-full-attest.sh` | tool | 745 | - |  |  |  |
 | pure | `scripts/nix-build-container.sh` | tool | 108 | - |  |  |  |
 | pure | `scripts/nix-deps-drv-paths.sh` | tool | 82 | - | #1179 |  |  |
-| pure | `scripts/nix-push-cache.sh` | tool | 138 | - |  |  |  |
+| pure | `scripts/nix-push-cache.sh` | tool | 138 | - |  |  | RETIRED: no caller (coordinator 2026-12-07); removed with its floor rows |
 | pure | `scripts/nvidia-cdi-ensure.sh` | tool | 136 | - |  |  |  |
 | pure | `scripts/openspec-pin.sh` | tool | 261 | - |  |  |  |
 | pure | `scripts/plan-binary-probe.sh` | tool | 513 | - |  |  |  |
