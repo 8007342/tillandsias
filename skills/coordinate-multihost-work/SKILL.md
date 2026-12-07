@@ -114,7 +114,7 @@ coordinator's control, because a host can still claim without the helper.
 ## Is Any Host's Work Stranded — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/salvage-audit.sh                    # or --branch <ref> --pattern refs/heads/work/*
+tillandsias-plan script run scripts/lua/salvage-audit.lua   # or -- --branch <ref> --pattern refs/heads/work/*
 ```
 
 Order 1226-jb8y. Reports each salvage/work ref that holds content not on the
