@@ -405,7 +405,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/selective-tillandsias-reset.sh` | tool | 162 | ``podman ` |  |  |  |
 | podman | `scripts/setup-podman-registries.sh` | tool | 78 | ` podman ` |  |  |  |
 | podman | `scripts/smoke-agent-watch.sh` | tool | 159 | ``podman ` |  |  |  |
-| podman | `scripts/smoke-consecutive-lanes.sh` | tool | 90 | ` podman ` |  |  |  |
+| podman | `scripts/smoke-consecutive-lanes.sh` | tool | 90 | ` podman ` | PORTED: scripts/lua/smoke-consecutive-lanes.lua |  |  |
 | podman | `scripts/stage-image-cheatsheets.sh` | tool | 234 | ` podman ` |  |  |  |
 | podman | `scripts/test-build-image-installed-version-alias.sh` | fixture | 162 | ` podman` |  |  |  |
 | podman | `scripts/test-concurrent-forge-shared-stack.sh` | fixture | 222 | ` podman ` |  |  |  |
