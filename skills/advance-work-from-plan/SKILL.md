@@ -625,7 +625,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 5.  **The reaper is a backstop for a dead host, not your return path.**
 
     A claim with no event by cycle end is *reclaimable* after **24h** by
-    `scripts/reclaim-stranded-claims.sh` — read the verb: reclaim**able**, not
+    `scripts/lua/reclaim-stranded-claims.lua` — read the verb: reclaim**able**, not
     reclaimed. The TTL is 24h (`TTL_HOURS=24`, "the fleet claim TTL";
     `expire-claims` reports `ttl_hours=24`). **No automation runs either tool:**
     the reaper has no caller outside its own source and fixture, and `build.sh`
