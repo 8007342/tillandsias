@@ -1186,3 +1186,50 @@ fn host_header_names_the_configured_upstream() {
         "127.0.0.1:13305"
     );
 }
+
+// ─── 2677-abfu: a generic HTTP EmbedAdmin for the Linux relay (memo's ask) ───
+
+#[test]
+fn http_embed_admin_takes_a_loopback_upstream_only() {
+    let up: SocketAddr = "127.0.0.1:13305".parse().unwrap();
+    assert_eq!(embed::HttpEmbedAdmin::at(up).unwrap().upstream, up);
+    let err = embed::HttpEmbedAdmin::at("10.0.0.5:13305".parse().unwrap())
+        .err()
+        .expect("off-host refused");
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:"),
+        "{err}"
+    );
+}
+
+#[test]
+fn parse_loaded_models_reads_all_models_loaded() {
+    let body = br#"{"all_models_loaded":[{"model_name":"A"},{"model_name":"B"}]}"#;
+    assert_eq!(embed::parse_loaded_models(body).unwrap(), vec!["A", "B"]);
+    assert!(embed::parse_loaded_models(b"{}").is_err());
+}
+
+#[tokio::test]
+async fn http_embed_admin_speaks_to_the_upstream() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut b = [0u8; 4096];
+        let n = s.read(&mut b).await.unwrap();
+        assert!(String::from_utf8_lossy(&b[..n]).starts_with("GET /api/v1/health HTTP/1.1\r\n"));
+        let body = r#"{"all_models_loaded":[{"model_name":"Qwen3-Embedding-0.6B-GGUF"}]}"#;
+        let r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(r.as_bytes()).await.unwrap();
+    });
+    let admin = embed::HttpEmbedAdmin::at(up).unwrap();
+    use embed::EmbedAdmin;
+    assert_eq!(
+        admin.loaded_models().await.unwrap(),
+        vec!["Qwen3-Embedding-0.6B-GGUF"]
+    );
+}
