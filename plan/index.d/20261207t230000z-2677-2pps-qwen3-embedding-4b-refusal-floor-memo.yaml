@@ -47,9 +47,9 @@ packets:
       the full 31.6k-chunk index (code included) on linux-cuda with the 561 relabelled set plus
       these 20.
     exit_criteria:
-      - 'Full-corpus (code included) Qwen3-Embedding-4B + prefix run of spec-refusal-calibrate over relabelled-561 + plan/benchmarks/qwen3-embed-floor-questions.jsonl, reduced by plan/benchmarks/qwen3-embed-floor-analyze.py, confirms or moves 0.62.'
+      - 'Full-corpus (code included) Qwen3-Embedding-4B + prefix run of spec-refusal-calibrate over relabelled-561 + plan/benchmarks/qwen3-embed-floor-questions.jsonl, reduced to a floor table (method in plan/benchmarks/qwen3-embed-floor-summary.txt; port the reducer to Lua under tillandsias-plan script if it is rerun), confirms or moves 0.62.'
       - 'refusal_floor() resolves a per-embedder default (Qwen3-Embedding -> measured value) with TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR still overriding.'
-    unscoreable: 'a calibration measurement; its evidence is the committed TSVs and analyze.py reduction, not a litmus'
+    unscoreable: 'a calibration measurement; its evidence is the committed TSVs and the method in the summary, not a litmus'
     evidence: [plan/benchmarks/qwen3-embed-floor-results-qwen3-4b.tsv, plan/benchmarks/qwen3-embed-floor-results-nomic.tsv, plan/benchmarks/qwen3-embed-floor-summary.txt]
     related: [1820-m2kq, 2557-qemb, 824-6qxh]
     next_action: Run the full-corpus measurement on linux-cuda, then make the floor per-embedder.

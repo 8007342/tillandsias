@@ -20,3 +20,12 @@
   floor 0.650: false-refuse 3/10  false-accept 1/10
   floor 0.700: false-refuse 4/10  false-accept 0/10
   floor 0.750: false-refuse 6/10  false-accept 0/10
+
+Method (the one-off Python helpers were kept out of the tree; new tools go to Lua):
+- Embed: each chunk of the spec, methodology and cheatsheet corpus (10,618 chunks) via the
+  llama-server /v1/embeddings endpoint started by qwen3-embed-floor-server.sh (CPU, --memory 12g, flock).
+  Documents get no prefix; queries get the instruct prefix from spec_index.rs (nomic: "search_query:").
+- Score: the top-1 cosine over all chunks for each question in qwen3-embed-floor-questions.jsonl,
+  which is the score refusal_floor() reads. The per-question scores are in the results TSVs.
+- Reduce: for each floor F, false refusal = answerable with top-1 < F; false accept = absent with top-1 >= F.
+  Margin = lowest answerable top-1 minus highest absent top-1.
