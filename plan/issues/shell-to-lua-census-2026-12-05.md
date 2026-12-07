@@ -258,7 +258,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/refusal-calibration/measure-recall-at-k.sh` | tool | 141 | - |  |  |  |
 | pure | `scripts/regenerate-cheatsheet-index.sh` | tool | 28 | - |  |  |  |
 | pure | `scripts/regenerate-readme.sh` | tool | 163 | - |  |  |  |
-| pure | `scripts/release-website-marker.sh` | tool | 38 | - |  |  |  |
+| pure | `scripts/release-website-marker.sh` | tool | 38 | - |  |  | **ported** 2026-12-06 to scripts/lua/release-website-marker.lua (the .sh deleted; promote-stable.sh runs it on the real plan binary in the caller's cwd) |
 | pure | `scripts/remote-probe-judge.sh` | tool | 31 | - |  |  |  |
 | pure | `scripts/report-held-claims.sh` | tool | 79 | - |  |  |  |
 | pure | `scripts/resolve-open-pr.sh` | tool | 66 | - |  |  |  |
