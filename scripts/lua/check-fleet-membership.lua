@@ -183,8 +183,9 @@ elseif fs.exists(ROOT .. "/scripts/check-credential-channel.sh") then
 else skip("credential-channel:no-guard") end
 
 -- ---- 7. daily maintenance (bare metal; forges exempt by the gate itself) ---
-if fs.exists(ROOT .. "/scripts/check-daily-maintenance.sh") then
-    local last = last_line((guard('bash scripts/check-daily-maintenance.sh check')))
+if PB == "" then skip("daily-maintenance:no-binary")
+elseif fs.exists(ROOT .. "/scripts/lua/check-daily-maintenance.lua") then
+    local last = last_line((sh('cd "$1" || exit 90\n"$2" script run scripts/lua/check-daily-maintenance.lua 2>&1\n', ROOT, PB)))
     if last == "skip:forge-exempt" then skip("daily-maintenance:forge-exempt")
     elseif last:sub(1, 3) == "ok:" then ok("daily-maintenance:" .. last)
     else todo("daily-maintenance:" .. last .. ":run the Start Of Day gate (skills/meta-orchestration)") end

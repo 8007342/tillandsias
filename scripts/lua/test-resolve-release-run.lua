@@ -1,7 +1,7 @@
 -- @trace order:601-462g, order:2312-psb3, spec:ci-release
 --
 -- test-resolve-release-run.lua — the release-run resolver
--- (scripts/resolve-release-run.sh) with a stub gh injected through $GH. A
+-- (scripts/lua/resolve-release-run.lua, ported from the .sh) with a stub gh injected through $GH. A
 -- workflow that never started makes `gh run list` print nothing and exit 0;
 -- the runbook once walked into `gh run watch ""`. Hermetic: nothing touches
 -- GitHub. Ported from test-resolve-release-run.sh (2312-psb3).
@@ -18,16 +18,22 @@
 local fixture = require "common.fixture"
 local T = fixture.new("release-run-resolver")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local PLAN = fixture.plan_binary()
 local W = T:scratch()
 local TAG = "v0.4.260813.1"
-fs.write(W.rel .. "/gh", "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > \"$STUB_ARGV\"\ncat \"$STUB_OUT\"\nexit \"$STUB_RC\"\n")
+-- The stub's paths are baked in, not passed as STUB_* env: the Lua runner hands the
+-- resolver's children only the variables it declares, so an env-driven stub would
+-- never see them (and the refusal arms would pass by accident on a stub that cannot run).
+fs.write(W.rel .. "/gh", "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > '" .. W.abs .. "/argv'\ncat '"
+    .. W.abs .. "/out'\nexit \"$(cat '" .. W.abs .. "/rc')\"\n")
 T:must{ "chmod", "+x", W.abs .. "/gh" }
 
 local function resolve(out, rc, ...)
     fs.write(W.rel .. "/out", out)
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/resolve-release-run.sh", ... }, timeout_ms = 30000,
-        env = { GH = W.abs .. "/gh", STUB_OUT = W.abs .. "/out", STUB_RC = tostring(rc), STUB_ARGV = W.abs .. "/argv" } }
+    fs.write(W.rel .. "/rc", tostring(rc))
+    local argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/resolve-release-run.lua", "--" }
+    for _, a in ipairs{ ... } do argv[#argv + 1] = a end
+    local r = proc.run{ argv = argv, timeout_ms = 30000, env = { GH = W.abs .. "/gh" } }
     return (r.status == "exited") and r.code or -1, text.trim((r.stdout or "") .. (r.stderr or ""))
 end
 local function case(name, out, rc, want_rc, want)

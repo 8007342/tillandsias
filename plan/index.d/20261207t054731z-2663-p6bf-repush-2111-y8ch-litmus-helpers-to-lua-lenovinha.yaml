@@ -1,0 +1,18 @@
+packets:
+  - packet_id: re-push-the-2111-y8ch-litmus-helper-lua-ports-as-one-commit-on-trunk
+    order: 2663-p6bf
+    status: ready
+    kind: debt
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, port, litmus]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Re-push 2111-y8ch (PR #1173, stuck since 2026-11-21) as one squash on trunk: the four litmus-helper-*.sh ports to Lua and the litmus-git-delta-wait.sh delete, carrying the trunk changes made to them since (054c005a8, ca1fe5c97, 9b8a99855)
+    unscoreable: "pinned by four bound litmus files run by spec (tray-network-bootstrap, browser-isolation-e2e, podman-idiomatic-event-driven, podman-idiomatic-storage-isolation-runtime), not one litmus name"
+    verifiable_closure: |
+      The four litmus files pass by their specs against the Lua helpers on current trunk; git grep finds no executing reference to the deleted .sh helpers or litmus-git-delta-wait.sh; 2111-y8ch closes with the merge sha; #1173 is closed pointing at the new PR.
+    context: |
+      Same shape as 2658-azdi (coordinator ruling 2026-12-07 for #1179): never --no-verify, re-push fresh under a new ref. #1183 (2112-3bub, stacked on #1173) is superseded: trunk 054c005a8 (2309-fa7q, #1509) made the same enclave-network credit fix in the shell helper.

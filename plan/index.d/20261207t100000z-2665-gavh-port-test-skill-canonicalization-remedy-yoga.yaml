@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-test-skill-canonicalization-remedy-sh-to-lua
+    order: 2665-gavh
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/test-skill-canonicalization-remedy.sh (1055-6yp8, 1238-u84w) to scripts/lua and repoint gate step 010
+    context: |
+      A shell-to-lua item with one caller (gate step 010-1055-6yp8). The check it drives,
+      check-skill-canonicalization.sh, stays shell. test-wsl-builder-kill-reaches-guest.sh, the
+      other one-caller item, was passed over because it needs wsl.exe and cannot run on yoga.
+    exit_criteria:
+      - 'The Lua fixture has the .sh assertions 1:1 (13), passes on yoga, and fails arm 5 when the whole-tree link exemption is disabled and arm 3b when the remedy loses its precondition.'
+      - 'The .sh is deleted, step 010 runs the Lua fixture via STEP_LUA, and the .sh leaves shell-decider-floor and bare-mktemp-floor.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [1055-6yp8, 1238-u84w, 2664-nr2u]
+    next_action: Land the work ref.

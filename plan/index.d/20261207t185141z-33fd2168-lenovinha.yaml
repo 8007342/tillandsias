@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: reland-the-1802-9xix-images-parts-sse-keepalive-proxy-and-chromium-launch
+    event:
+      type: progress
+      ts: "2026-12-07T18:51:41Z"
+      agent_id: linux-lenovinha-claude-20261207t185141z
+      host: lenovinha
+      summary: |
+        Correction to this row's context: images/default/sse-keepalive-proxy.test.js (new, 82 lines) came from 1043aba82 (fix(1802-9xix): OpenCode Web opens on the forge's checkout), together with the proxy and chromium-launch changes; it did not come from 57b51105a. Commit 57b51105a carries no images/ file; it wires the proxy's node tests (and the / landing check) into scripts/local-ci.sh. Checked with git show --stat on each commit.

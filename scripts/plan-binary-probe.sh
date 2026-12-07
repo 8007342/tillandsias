@@ -446,7 +446,7 @@ ensure_fresh_plan_binary() {
 # the identical bug on a shared Windows/WSL checkout: a WSL build leaves a
 # Linux ELF at exactly that extensionless path beside the runnable `.exe`, the
 # exact-name match wins over the shell's `.exe` fallback, and the script dies
-# with "Exec format error" (~30s lost per run of regenerate-cheatsheet-index.sh
+# with "Exec format error" (~30s lost per run of the former regenerate-cheatsheet-index.sh
 # on the windows host — see
 # plan/issues/windows-host-tooling-hits-linux-elves-in-target-2026-08-16.md).
 #
