@@ -97,7 +97,7 @@ Both URL AND local path visible. Maintainers can `cat cheatsheet-sources/...` to
 
 ## 4. Fetcher tool
 
-`scripts/fetch-cheatsheet-source.sh <URL> [--cite cheatsheets/<path>]`
+`tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- <URL> [--cite cheatsheets/<path>]`
 
 **Algorithm**:
 1. Validate URL: scheme `https://` only, host on the allowlist (`license-allowlist.toml`). Refuse otherwise unless `--manual-review`.
@@ -239,7 +239,7 @@ Effort: ~2 hours of supervised fetcher runs (~1 minute per URL, mostly automatab
 ## 10. Five-chunk implementation plan
 
 ### Chunk 1 — tooling
-- `scripts/fetch-cheatsheet-source.sh`
+- `scripts/lua/fetch-cheatsheet-source.lua`
 - `scripts/regenerate-source-index.sh` + `--check` mode
 - `scripts/lua/check-cheatsheet-sources.lua`
 - `scripts/refresh-cheatsheet-sources.sh [--max-age-days N]`

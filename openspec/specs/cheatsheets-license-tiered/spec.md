@@ -94,7 +94,7 @@ Every cheatsheet's YAML frontmatter MUST carry the v2 schema fields below. Field
 1. Read every cheatsheet's frontmatter under `cheatsheets/**/*.md` and filter to `tier: bundled`.
 2. For each, derive the URL → `/opt/cheatsheet-sources/<host>/<path>` mapping (mirroring URL host structure).
 3. Compute a cache key as `SHA-256( sorted(union(URLs)) || --max-age-days flag )`.
-4. Look up the cache key in `$CACHE_DIR/cheatsheet-source-bake/<key>/`. On miss, invoke `scripts/fetch-cheatsheet-source.sh --tier=bundled` to populate that path.
+4. Look up the cache key in `$CACHE_DIR/cheatsheet-source-bake/<key>/`. On miss, invoke `tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled` to populate that path.
 5. Stage `<key>/` as the build context's `cheatsheet-sources/` subtree.
 6. The forge image SHALL `COPY cheatsheet-sources/ /opt/cheatsheet-sources/` (image lower layer, RO at runtime, NOT a tmpfs view).
 7. Inject `image_baked_sha256` and `structural_drift_fingerprint` into a side-channel `.cheatsheets-meta/<category>/<name>.frontmatter.json` so `populate_hot_paths()` can reflect the SHA in `INDEX.md` without rewriting the cheatsheet inside the image.
@@ -104,7 +104,7 @@ A `--refresh-sources` flag on `build-image.sh` SHALL force re-fetch regardless o
 #### Scenario: First-build cache miss triggers fetch
 
 - **WHEN** `scripts/build-image.sh forge` runs and the computed cache key is absent from `$CACHE_DIR/cheatsheet-source-bake/`
-- **THEN** `scripts/fetch-cheatsheet-source.sh --tier=bundled` SHALL run for every bundled cheatsheet's URLs
+- **THEN** `tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled` SHALL run for every bundled cheatsheet's URLs
 - **AND** the resulting `<key>/` directory SHALL be staged as the build context's `cheatsheet-sources/`
 - **AND** the resulting forge image SHALL contain `/opt/cheatsheet-sources/<host>/<path>` for every fetched URL
 
@@ -117,7 +117,7 @@ A `--refresh-sources` flag on `build-image.sh` SHALL force re-fetch regardless o
 
 #### Scenario: Network failure preserves last-known-good and does not fail build
 
-- **WHEN** `scripts/fetch-cheatsheet-source.sh --tier=bundled` is invoked and the network is unreachable
+- **WHEN** `tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled` is invoked and the network is unreachable
 - **AND** a previous cache key directory exists under `$CACHE_DIR/cheatsheet-source-bake/`
 - **THEN** the fetch step SHALL emit `WARN: network unreachable, reusing cache key <prev>`
 - **AND** the build SHALL succeed using the previous cache

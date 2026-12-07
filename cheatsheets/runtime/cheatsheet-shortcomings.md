@@ -70,7 +70,7 @@ I wrote `**Last updated:** 2026-04-25` in 10 files. Tomorrow they're "current". 
 line that the corpus abandoned for `last_verified:` frontmatter, so it reported
 217/217 stale then self-attested clean against the 2-file image dir. Deleted
 per the operator's 2026-08-01 "fix or delete" direction. Staleness now belongs
-to the source-layer frontmatter tooling (`fetch-cheatsheet-source.sh
+to the source-layer frontmatter tooling (`fetch-cheatsheet-source.lua
 --max-age-days`, policy-crate `check-cheatsheet-sources`); the signed-manifest
 verification that finally drives `last_verified` is packet
 `cheatsheet-provenance-make-the-validator-honest-then-sign-a-manifest`

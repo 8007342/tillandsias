@@ -1418,7 +1418,7 @@ fn check_cheatsheet_sources(args: &[String]) {
             "warning: {} does not exist — no sources fetched yet; nothing to validate",
             index_file.display()
         );
-        println!("  Run: scripts/fetch-cheatsheet-source.sh <URL> --cite cheatsheets/<path>");
+        println!("  Run: tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- <URL> --cite cheatsheets/<path>");
         return;
     }
 
@@ -3264,10 +3264,10 @@ fn fetch_cheatsheet_source(args: &[String]) {
 
     if url.is_empty() {
         eprintln!(
-            "usage: fetch-cheatsheet-source.sh <URL> [--cite cheatsheets/<path>] [--manual-review] [--force]"
+            "usage: tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- <URL> [--cite cheatsheets/<path>] [--manual-review] [--force]"
         );
         eprintln!(
-            "   or: fetch-cheatsheet-source.sh --tier=bundled [--max-age-days N] [--dry-run]"
+            "   or: tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled [--max-age-days N] [--dry-run]"
         );
         process::exit(2);
     }
