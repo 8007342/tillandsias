@@ -47,7 +47,7 @@ async fn fake_upstream_with(health: &'static str) -> FakeUpstream {
                     tokio::time::sleep(Duration::from_millis(1500)).await;
                 }
                 let body = if line.starts_with("GET /api/v1/models") {
-                    r#"{"data":[{"id":"emb-test"},{"id":"model-a"},{"id":"model-b"},{"id":"Qwen3.6-35B-A3B-GGUF"}]}"#
+                    r#"{"data":[{"id":"emb-test"},{"id":"model-a"},{"id":"model-b"},{"id":"model-x"},{"id":"Qwen3.6-35B-A3B-GGUF"},{"id":"Qwen3-4B-Instruct-2507-GGUF"}]}"#
                 } else if line.starts_with("POST /api/v1/embeddings") {
                     r#"{"data":[]}"#
                 } else {
@@ -97,11 +97,25 @@ async fn read_request(s: &mut tokio::net::TcpStream) -> String {
 
 const LANE: &str = "tillandsias-demo-forge";
 
+/// The fixture chat policy: model-a, model-b and the fat 35B are roles.
+fn fixture_policy() -> ChatPolicy {
+    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+    ChatPolicy::from_profile(
+        set(&["model-a", "model-b", "Qwen3.6-35B-A3B-GGUF"]),
+        Some(32768),
+        set(&["Qwen3.6-35B-A3B-GGUF"]),
+    )
+}
+
 fn host_relay(up: &FakeUpstream) -> (Arc<Relay>, Arc<HostLanes>) {
+    host_relay_with(up, fixture_policy())
+}
+
+fn host_relay_with(up: &FakeUpstream, policy: ChatPolicy) -> (Arc<Relay>, Arc<HostLanes>) {
     let lanes = Arc::new(HostLanes::default());
     let config = RelayConfig::with_upstream(up.addr).expect("fake upstream is loopback");
     (
-        Arc::new(build_relay(config, lanes.registry()).expect("loopback")),
+        Arc::new(build_relay_with(config, lanes.registry(), policy).expect("loopback")),
         lanes,
     )
 }
@@ -374,7 +388,7 @@ fn the_embed_guard_refuses_an_off_host_upstream() {
     let mut cfg = RelayConfig::with_upstream(config_for(UPSTREAM_SPEC).expect("loopback").upstream)
         .expect("loopback");
     cfg.upstream = off_host;
-    let err = build_relay(cfg, Arc::new(LaneRegistry::default()))
+    let err = build_relay_with(cfg, Arc::new(LaneRegistry::default()), fixture_policy())
         .err()
         .expect("off-host refused");
     assert!(err.contains("non-loopback"), "{err}");
@@ -422,7 +436,7 @@ async fn an_unresident_model_under_churn_is_busy_503_and_never_loaded() {
         std::time::Instant::now(),
     );
     let relay = Arc::new(
-        build_relay(config, lanes.registry())
+        build_relay_with(config, lanes.registry(), fixture_policy())
             .unwrap()
             .with_load_admission(Arc::new(admission::HostAdmission {
                 admin: Arc::new(embed::HttpEmbedAdmin::at(up.addr).unwrap()),
@@ -498,19 +512,93 @@ fn chat(model: &str, slow: bool) -> String {
 }
 
 #[test]
-fn the_chat_policy_comes_from_the_linux_role_map() {
-    let (p, _) = chat_policy_from(ROLE_MAP_JSON, "linux");
-    assert_eq!(p.ctx_size, 32768);
-    let d = tillandsias_lemonade_relay::ChatPolicy::host_default();
-    assert_eq!(
-        p.fat, d.fat,
-        "no fat field in the role map yet: host_default's set"
+fn the_chat_policy_is_the_profiles_roles_ctx_and_fat() {
+    let (p, _) = chat_policy_from(ROLE_MAP_JSON, "linux-cuda");
+    assert_eq!(p.ctx_size, Some(65536));
+    assert!(p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"), "preload");
+    assert!(
+        p.roles.contains("Qwen3.6-35B-A3B-MTP-GGUF"),
+        "a CODE role fallback"
     );
+    assert!(p.fat.is_empty(), "linux-cuda has no fat list");
+    let (p, _) = chat_policy_from(ROLE_MAP_JSON, "windows");
+    assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"));
+    let (p, _) = chat_policy_from(r#"{"profiles":{"x":{"preload":["m"]}}}"#, "x");
+    assert_eq!(p.ctx_size, None);
+    assert!(p.roles.contains("m"));
     let (p, why) = chat_policy_from("not json", "linux");
-    assert_eq!(p.ctx_size, d.ctx_size);
-    assert!(why.contains("host_default"), "{why}");
-    let (p, _) = chat_policy_from(r#"{"profiles":{"linux":{"chat_ctx_size":8192}}}"#, "linux");
-    assert_eq!(p.ctx_size, 8192);
+    assert!(p.roles.is_empty() && p.ctx_size.is_none(), "{why}");
+    let src = include_str!("linux_relay.rs");
+    assert!(!src.contains("TODO(2683-g4e6)"));
+}
+
+/// Send one chat request on a fresh relay; return the reply and what the
+/// fake upstream saw.
+async fn one_chat(health: &'static str, policy: ChatPolicy, model: &str) -> (String, Vec<String>) {
+    let up = fake_upstream_with(health).await;
+    let (relay, lanes) = host_relay_with(&up, policy);
+    lanes.arm(LANE);
+    let reply = forge_request(&relay, &lanes, chat(model, false)).await;
+    let seen = up.seen.lock().unwrap().clone();
+    (reply, seen)
+}
+
+fn load_of<'a>(seen: &'a [String], model: &str) -> &'a String {
+    seen.iter()
+        .find(|r| r.starts_with("POST /api/v1/load") && r.contains(model))
+        .unwrap_or_else(|| panic!("a host-side load of {model}: {seen:?}"))
+}
+
+// (a)
+#[tokio::test]
+async fn a_downloaded_non_role_model_is_not_a_role_and_never_loaded() {
+    let (reply, seen) = one_chat(HEALTH, fixture_policy(), "model-x").await;
+    assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+    assert!(reply.contains("not-a-role"), "{reply}");
+    assert!(
+        !seen.iter().any(|r| r.starts_with("POST /api/v1/load")),
+        "{seen:?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|r| r.starts_with("POST /api/v1/chat/completions")),
+        "{seen:?}"
+    );
+}
+
+// (b)
+#[tokio::test]
+async fn a_resident_non_role_model_is_served() {
+    const X_RESIDENT: &str = r#"{"status":"ok","max_models":{"llm":4},"all_models_loaded":[{"model_name":"model-x","type":"llm","slot_pool":"standard/llm"}]}"#;
+    let (reply, seen) = one_chat(X_RESIDENT, fixture_policy(), "model-x").await;
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(
+        !seen.iter().any(|r| r.starts_with("POST /api/v1/load")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|r| r.starts_with("POST /api/v1/chat/completions"))
+    );
+}
+
+// (c)
+#[tokio::test]
+async fn linux_cuda_from_the_real_role_map_loads_with_ctx_65536() {
+    let (policy, _) = chat_policy_from(ROLE_MAP_JSON, "linux-cuda");
+    let (_, seen) = one_chat(HEALTH, policy, "Qwen3-4B-Instruct-2507-GGUF").await;
+    let load = load_of(&seen, "Qwen3-4B-Instruct-2507-GGUF");
+    assert!(load.contains("\"ctx_size\":65536"), "{load}");
+}
+
+// (d)
+#[tokio::test]
+async fn a_profile_with_no_ctx_loads_without_ctx_size() {
+    let (policy, _) = chat_policy_from(r#"{"profiles":{"bare":{"preload":["model-b"]}}}"#, "bare");
+    let (_, seen) = one_chat(HEALTH, policy, "model-b").await;
+    let load = load_of(&seen, "model-b");
+    assert!(!load.contains("ctx_size"), "{load}");
 }
 
 #[tokio::test]
