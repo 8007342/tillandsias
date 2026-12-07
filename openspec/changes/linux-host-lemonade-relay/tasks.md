@@ -8,9 +8,9 @@
 ## 2. Linux host end
 
 - [x] 2.1 Host-mode decision: opt-in `TILLANDSIAS_LEMONADE_HOST=1` plus a loopback `/api/v1/health` answer; reported in `--status-check`
-- [ ] 2.2 `linux_relay`: accept on each forge's lane socket (from `lemonade_lane.rs`), attach the lane credential in-process, serve the shared core
-- [ ] 2.3 Forge env in host mode: the existing relay pair (`TILLANDSIAS_LEMONADE_URL` on the forge loopback, `TILLANDSIAS_LEMONADE_TRANSPORT=relay`); `forge_lemonade_url_for` returns None
-- [ ] 2.4 Host mode skips the inference container in the launch plan
+- [x] 2.2 `linux_relay`: accept on each forge's lane socket (from `lemonade_lane.rs`), attach the lane credential in-process, serve the shared core
+- [x] 2.3 Forge env in host mode: the existing relay pair (`TILLANDSIAS_LEMONADE_URL` on the forge loopback, `TILLANDSIAS_LEMONADE_TRANSPORT=relay`); `forge_lemonade_url_for` returns None
+- [x] 2.4 Host mode skips the inference container in the launch plan
 
 ## 3. Busy, try again
 

@@ -1,0 +1,316 @@
+//! Linux host end of the forge -> host Lemonade relay (order 2609-kncz,
+//! `linux-host-lemonade-relay` task 2.2).
+//!
+//! The Windows lane with the hop across the VM removed. In host mode (the
+//! opt-in plus a loopback `/health` answer, [`crate::lemonade_host`]) the
+//! long-lived headless service:
+//!
+//! 1. resolves the upstream ONCE as `localhost:13305`, keeping only a loopback
+//!    answer ([`host_relay_config`]);
+//! 2. on every forge `start` event mints a lane credential IN THIS PROCESS
+//!    (memory only, never written, never sent) and binds that forge's unix
+//!    socket under `$XDG_RUNTIME_DIR/tillandsias/lemonade/<forge>/` (0700);
+//! 3. starts the same socat forwarder the VM guest uses
+//!    ([`crate::lemonade_lane::build_forwarder_args`]) in the forge's own netns;
+//! 4. on each accepted connection writes the `LRLY1 <lane> <hex>` preamble
+//!    in-process and hands the stream to the shared core
+//!    ([`tillandsias_lemonade_relay::Relay`]), which checks it in constant time
+//!    and applies every route, model, header and cap rule (ruling (b) routes
+//!    are a named 403 before any upstream byte).
+//!
+//! @trace order:2609-kncz, order:2456-lrly
+
+// The pure half is exercised by tests on every build; only the Linux
+// host-services runtime calls it in production.
+#![cfg_attr(
+    not(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    )),
+    allow(dead_code)
+)]
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tillandsias_lemonade_relay::{
+    LaneRegistry, Relay, RelayConfig, UpstreamCatalog, resolve_loopback_upstream,
+};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+/// The host Lemonade, by name. Never a numeric address (pretty-addresses rule).
+pub(crate) const UPSTREAM_SPEC: &str = "localhost:13305";
+
+/// The relay config for `spec`: the first loopback answer, or a refusal.
+pub(crate) fn config_for(spec: &str) -> Result<RelayConfig, String> {
+    RelayConfig::with_upstream(resolve_loopback_upstream(spec)?)
+}
+
+/// The Linux host relay config: `localhost:13305`, loopback-only.
+pub(crate) fn host_relay_config() -> Result<RelayConfig, String> {
+    config_for(UPSTREAM_SPEC)
+}
+
+/// The shared core over `lanes`, with Lemonade's own model list as catalog.
+pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Relay {
+    let catalog = Arc::new(UpstreamCatalog {
+        upstream: config.upstream,
+        connect_timeout: config.connect_timeout,
+        read_timeout: Duration::from_secs(30),
+    });
+    Relay::new(config, lanes, catalog)
+}
+
+/// Lane credentials minted and kept in this process. The core's registry is
+/// refreshed from this table on every change; nothing here is ever written
+/// to disk or sent anywhere.
+#[derive(Default)]
+pub(crate) struct HostLanes {
+    registry: Arc<LaneRegistry>,
+    tokens: Mutex<HashMap<String, [u8; 32]>>,
+}
+
+impl HostLanes {
+    pub(crate) fn registry(&self) -> Arc<LaneRegistry> {
+        self.registry.clone()
+    }
+
+    /// Mint (or rotate, on a relaunch) the forge's credential.
+    pub(crate) fn arm(&self, lane: &str) -> [u8; 32] {
+        let mut token = [0u8; 32];
+        getrandom::fill(&mut token).expect("lemonade lane: the OS random source is available");
+        let mut tokens = self.tokens.lock().unwrap_or_else(|p| p.into_inner());
+        tokens.insert(lane.to_string(), token);
+        self.registry
+            .replace_all(tokens.iter().map(|(l, t)| (l.clone(), *t)).collect());
+        token
+    }
+
+    /// Forget a lane (forge stopped): it stops verifying at once.
+    pub(crate) fn disarm(&self, lane: &str) {
+        let mut tokens = self.tokens.lock().unwrap_or_else(|p| p.into_inner());
+        tokens.remove(lane);
+        self.registry
+            .replace_all(tokens.iter().map(|(l, t)| (l.clone(), *t)).collect());
+    }
+
+    pub(crate) fn token(&self, lane: &str) -> Option<[u8; 32]> {
+        self.tokens
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(lane)
+            .copied()
+    }
+}
+
+/// Serve one forge connection: attach the lane's CURRENT credential in-process,
+/// then the core does the rest. A revoked lane's connection is dropped unread.
+pub(crate) async fn serve_forge_stream<S>(relay: &Relay, lanes: &HostLanes, lane: &str, stream: S)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let Some(token) = lanes.token(lane) else {
+        return;
+    };
+    let preamble = crate::lemonade_lane::preamble(lane, &token);
+    relay
+        .serve_connection(crate::lemonade_lane::with_preamble(preamble, stream))
+        .await;
+}
+
+/// Accept on one forge's lane socket until the listener is dropped or aborted.
+#[cfg(unix)]
+pub(crate) async fn accept_lane(
+    relay: Arc<Relay>,
+    lanes: Arc<HostLanes>,
+    lane: String,
+    listener: tokio::net::UnixListener,
+) {
+    while let Ok((stream, _)) = listener.accept().await {
+        let (relay, lanes, lane) = (relay.clone(), lanes.clone(), lane.clone());
+        tokio::spawn(async move {
+            serve_forge_stream(&relay, &lanes, &lane, stream).await;
+        });
+    }
+}
+
+/// Where host lane sockets live: the user's runtime dir, never a system path
+/// the tray cannot write. `None` without a runtime dir (refused, logged).
+pub(crate) fn host_lane_root(xdg_runtime_dir: Option<String>) -> Option<PathBuf> {
+    crate::nonempty_runtime_dir(xdg_runtime_dir).map(|d| d.join("tillandsias/lemonade"))
+}
+
+#[cfg(all(
+    target_os = "linux",
+    feature = "host-services",
+    not(feature = "listen-vsock")
+))]
+pub(crate) use runtime::run_if_host_mode;
+
+#[cfg(all(
+    target_os = "linux",
+    feature = "host-services",
+    not(feature = "listen-vsock")
+))]
+mod runtime {
+    use super::*;
+    use crate::lemonade_lane::{
+        LaneEvent, build_forwarder_args, classify_event, event_action_and_name, forwarder_name,
+    };
+    use tokio::io::AsyncBufReadExt;
+
+    struct HostRelay {
+        relay: Arc<Relay>,
+        lanes: Arc<HostLanes>,
+        root: PathBuf,
+        tasks: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    }
+
+    /// Run the host relay for this service's life, when host mode is on.
+    pub(crate) async fn run_if_host_mode() {
+        let mode = tokio::task::spawn_blocking(crate::lemonade_host::current_host_mode)
+            .await
+            .unwrap_or_else(|e| crate::lemonade_host::HostMode::Off(e.to_string()));
+        if let crate::lemonade_host::HostMode::Off(why) = mode {
+            tracing::debug!(%why, "lemonade host relay: not in host mode");
+            return;
+        }
+        let config = match host_relay_config() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[tillandsias] lemonade host relay NOT started: {e}");
+                return;
+            }
+        };
+        let Some(root) = host_lane_root(std::env::var("XDG_RUNTIME_DIR").ok()) else {
+            eprintln!(
+                "[tillandsias] lemonade host relay NOT started: refused:lemonade-relay:no-runtime-dir"
+            );
+            return;
+        };
+        let lanes = Arc::new(HostLanes::default());
+        let host = Arc::new(HostRelay {
+            relay: Arc::new(build_relay(config, lanes.registry())),
+            lanes,
+            root,
+            tasks: Mutex::new(HashMap::new()),
+        });
+        eprintln!("[tillandsias] lemonade host relay armed: upstream {UPSTREAM_SPEC}");
+        let mut ps = tillandsias_podman::podman_cmd();
+        ps.args(["ps", "--format", "{{.Names}}"]);
+        if let Ok(out) = ps.output().await {
+            for name in String::from_utf8_lossy(&out.stdout).lines() {
+                host.on_event("start", name.trim()).await;
+            }
+        }
+        let mut ev = tillandsias_podman::podman_cmd();
+        ev.args(["events", "--format", "json", "--filter", "type=container"]);
+        ev.stdout(std::process::Stdio::piped());
+        let Ok(mut child) = ev.spawn() else {
+            eprintln!("[tillandsias] lemonade host relay: podman events unavailable");
+            return;
+        };
+        let Some(stdout) = child.stdout.take() else {
+            return;
+        };
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if let Some((action, name)) = event_action_and_name(&v) {
+                host.on_event(action, name).await;
+            }
+        }
+    }
+
+    impl HostRelay {
+        async fn on_event(&self, action: &str, name: &str) {
+            match classify_event(action, name, true) {
+                LaneEvent::Arm => self.arm(name).await,
+                LaneEvent::Disarm => self.disarm(name).await,
+                LaneEvent::Ignore => {}
+                LaneEvent::Refuse(why) => {
+                    eprintln!("[tillandsias] lemonade lane NOT armed for forge {name}: {why}")
+                }
+            }
+        }
+
+        async fn arm(&self, forge: &str) {
+            use std::os::unix::fs::PermissionsExt;
+            self.lanes.arm(forge);
+            if let Some(old) = self
+                .tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(forge)
+            {
+                old.abort();
+            }
+            let dir = self.root.join(forge);
+            let sock = dir.join("relay.sock");
+            let bound = std::fs::create_dir_all(&dir)
+                .and_then(|()| {
+                    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+                })
+                .and_then(|()| {
+                    let _ = std::fs::remove_file(&sock);
+                    tokio::net::UnixListener::bind(&sock)
+                });
+            let listener = match bound {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("[tillandsias] lemonade lane {forge}: cannot bind its socket: {e}");
+                    self.lanes.disarm(forge);
+                    return;
+                }
+            };
+            let task = tokio::spawn(accept_lane(
+                self.relay.clone(),
+                self.lanes.clone(),
+                forge.to_string(),
+                listener,
+            ));
+            self.tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(forge.to_string(), task);
+            // launch-images-ok: a lane arms only for a forge already running, and the forge image is built FROM this forge-base, so it is present
+            let image = crate::versioned_image_tag("forge-base", crate::VERSION.trim());
+            let args = build_forwarder_args(&image, forge, &dir);
+            match tillandsias_podman::PodmanClient::new()
+                .run_container_observed("lemonade-forwarder", &forwarder_name(forge), &args, false)
+                .await
+            {
+                Ok(_) => eprintln!(
+                    "[tillandsias] lemonade host lane armed for {forge}: its own loopback, \
+                     credential minted in-process"
+                ),
+                Err(e) => eprintln!("[tillandsias] lemonade forwarder for {forge} failed: {e}"),
+            }
+        }
+
+        async fn disarm(&self, forge: &str) {
+            self.lanes.disarm(forge);
+            if let Some(t) = self
+                .tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(forge)
+            {
+                t.abort();
+            }
+            let _ = std::fs::remove_dir_all(self.root.join(forge));
+            let _ = tillandsias_podman::PodmanClient::new()
+                .remove_container(&forwarder_name(forge))
+                .await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "linux_relay_tests.rs"]
+mod tests;

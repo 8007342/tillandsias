@@ -79,6 +79,7 @@ mod egress;
 mod fs_stall;
 #[cfg(target_os = "linux")]
 mod lemonade_host;
+mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
@@ -7948,14 +7949,25 @@ fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static 
 }
 
 fn local_inference_disabled() -> bool {
-    inference_disable_flag(
-        std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
-            .ok()
-            .as_deref(),
-    ) || lemonade_lane::marker_present(
-        Path::new(lemonade_lane::STATE_DIR),
-        lemonade_lane::VM_GUEST_MARKER,
+    inference_container_skipped(
+        inference_disable_flag(
+            std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
+                .ok()
+                .as_deref(),
+        ) || lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+        // Evaluated only when nothing above disabled it: host mode may probe.
+        lemonade_lane::host_relay_live,
     )
+}
+
+/// ORDER 2609-kncz (task 2.4): in Linux host mode forges reach the host's
+/// Lemonade through the relay, so the inference container leaves the launch
+/// plan (not built by a lane launch, not started, no readiness wait).
+fn inference_container_skipped(disabled: bool, host_mode: impl FnOnce() -> bool) -> bool {
+    disabled || host_mode()
 }
 
 async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<(), String> {
@@ -11826,7 +11838,7 @@ fn build_opencode_forge_args(
     }
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
@@ -23088,7 +23100,7 @@ fn build_forge_agent_run_args_with_vault(
         .entrypoint(mode.entrypoint());
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         spec = spec.env(name, value);
     }
@@ -24635,6 +24647,15 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
+    // unless host mode is on (opt-in plus a loopback /health answer).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::spawn(linux_relay::run_if_host_mode());
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
     // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.
