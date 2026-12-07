@@ -3,7 +3,7 @@ name: litmus:smoke-consecutive-lanes-shape
 spec: ci-release
 phase: pre-build
 description: >
-  Order 767-qrbv. scripts/smoke-consecutive-lanes.sh is the OPT-IN smoke
+  Order 767-qrbv. scripts/lua/smoke-consecutive-lanes.lua is the OPT-IN smoke
   variant that runs two consecutive forge lanes (both forced to the smoke
   prompt) against the same stack and asserts the SECOND lane's health: both
   opencode segfaults on record (604-vmcg) hit a non-first lane. This pins its
@@ -18,10 +18,10 @@ preconditions:
   - workspace contains scripts/lua/test-smoke-consecutive-lanes.lua
 
 critical_path:
-  - step: "the subject parses and is executable"
-    command: "bash -n scripts/smoke-consecutive-lanes.sh && test -x scripts/smoke-consecutive-lanes.sh && echo 'ok: parse'"
+  - step: "the subject exists"
+    command: "test -f scripts/lua/smoke-consecutive-lanes.lua && echo 'ok: present'"
     timeout_ms: 2000
-    expected_behavior: "ok: parse"
+    expected_behavior: "ok: present"
 
   - step: "every consecutive-lane verdict is produced by name"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-smoke-consecutive-lanes.lua 2>&1"
@@ -35,7 +35,7 @@ observability:
   log_fields:
     spec: "ci-release"
     test: "smoke-consecutive-lanes-shape"
-    artifact: "scripts/smoke-consecutive-lanes.sh"
+    artifact: "scripts/lua/smoke-consecutive-lanes.lua"
 
 rollback:
   on_failure: >
