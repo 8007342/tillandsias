@@ -9769,6 +9769,14 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             } {
                 println!("evicted:{}", p.display());
             }
+            // ORDER 2675-4mm8: a worktree holding another was kept; name both.
+            if let dp::Outcome::Ok { kept_nested, .. } | dp::Outcome::DiskLow { kept_nested, .. } =
+                &out
+            {
+                for (parent, child) in kept_nested {
+                    println!("kept:nested:{}:holds:{}", parent.display(), child.display());
+                }
+            }
             println!("{}", dp::verdict(&target, &out));
             std::process::exit(if matches!(out, dp::Outcome::Ok { .. }) {
                 0
