@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed from work/2609-kncz (linux host Lemonade relay), coordinator choice (A) 2026-12-07.
+packets:
+  - packet_id: remove-shell-role-profile-fallback
+    order: 2685-jycj
+    status: pending
+    kind: cleanup
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-models, router]
+    size: S
+    title: |
+      Remove the shell role-map profile fallback in lib-local-models.sh once every launcher exports OPENCODE_ROUTER_HOST_PROFILE
+    context: |
+      2609-kncz made host_profile.rs (tillandsias-headless) the one selector: explicit
+      OPENCODE_ROUTER_HOST_PROFILE, else windows -> windows, linux + gpu-cuda -> linux-cuda,
+      other linux (including relay transport) -> linux. The launcher exports it to forges.
+      A VM guest (Windows/macOS headless) does not know its host OS and exports nothing, so
+      opencode_router_start in images/default/lib-local-models.sh keeps its own if-chain
+      (relay -> windows) as the fallback. Two derivations of one fact.
+    exit_criteria:
+      - 'Every launcher (Linux host, Windows guest, macOS guest) exports OPENCODE_ROUTER_HOST_PROFILE; the guest learns its host OS from the tray.'
+      - 'The if-chain in opencode_router_start is gone; an unset variable means the router built-in defaults, named in its log.'
+    unscoreable: 'cleanup; the deletion and the guest export are the proof'
+    related: [2609-kncz, 2574-lmrc]
+    next_action: Have the Windows and macOS trays tell the guest the host OS (or the profile) over the control wire.

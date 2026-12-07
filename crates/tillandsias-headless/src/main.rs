@@ -78,6 +78,7 @@ mod dev_overlay;
 mod egress;
 mod fs_stall;
 #[cfg(target_os = "linux")]
+mod host_profile;
 mod lemonade_host;
 mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
@@ -11878,6 +11879,13 @@ fn build_opencode_forge_args(
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        args.extend([
+            "--env".into(),
+            format!("{}={profile}", host_profile::PROFILE_ENV),
+        ]);
+    }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
@@ -23143,6 +23151,10 @@ fn build_forge_agent_run_args_with_vault(
         crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         spec = spec.env(name, value);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        spec = spec.env(host_profile::PROFILE_ENV, profile);
     }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path

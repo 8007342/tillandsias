@@ -65,7 +65,7 @@ pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Resu
         connect_timeout: config.connect_timeout,
         read_timeout: Duration::from_secs(30),
     });
-    let (policy, why) = chat_policy_from(ROLE_MAP_JSON, ROLE_PROFILE);
+    let (policy, why) = chat_policy_from(ROLE_MAP_JSON, &crate::host_profile::host_side_profile());
     tracing::info!(ctx = policy.ctx_size, fat = ?policy.fat, %why, "lemonade host relay: chat policy");
     let chat = Arc::new(ChatGuard::new(
         Arc::new(embed::HttpEmbedAdmin::at(up)?),
@@ -82,8 +82,6 @@ pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Resu
     Ok(relay)
 }
 
-/// The role map profile this host's chat policy comes from.
-pub(crate) const ROLE_PROFILE: &str = "linux";
 /// The role map, embedded as data (the same file the role preload reads).
 pub(crate) const ROLE_MAP_JSON: &str =
     include_str!("../../../images/default/local-models-roles.json");
