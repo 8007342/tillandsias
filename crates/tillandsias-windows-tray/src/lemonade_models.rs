@@ -211,13 +211,7 @@ impl LemonadeAdmin for HttpAdmin {
 pub const EMBED_DEFAULT_MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
 /// Fallback order after the default; then any other embeddings model.
 pub const EMBED_FALLBACK_ORDER: &[&str] = &["Qwen3-Embedding-4B-GGUF", "nomic-embed-text-v1-GGUF"];
-/// PINNED: Lemonade's default n_ubatch 512 answers HTTP 500 on long chunks.
-pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";
-
-/// The `/api/v1/load` body for an embedding model.
-pub fn embed_load_body(id: &str) -> String {
-    serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS }).to_string()
-}
+pub use tillandsias_lemonade_relay::embed::{EMBED_LLAMACPP_ARGS, EmbedAdmin, embed_load_body};
 
 /// Ids Lemonade reports `downloaded: true` AND labels `embeddings`.
 pub fn parse_downloaded_embedding_models(body: &[u8]) -> Result<Vec<String>, String> {
@@ -246,22 +240,6 @@ pub fn pick_embed_model(embedding: &[String]) -> Option<String> {
         .find(|want| embedding.iter().any(|h| h == want))
         .map(str::to_string)
         .or_else(|| embedding.first().cloned())
-}
-
-/// What the preload needs from Lemonade: the raw model list and a load. No pull.
-pub trait EmbedAdmin: Send + Sync {
-    fn models_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>>;
-    fn load(&self, body: String) -> BoxFuture<'_, io::Result<()>>;
-    /// Model ids Lemonade has resident now (`GET /api/v1/health`,
-    /// `all_models_loaded[].model_name`). Order 2560-erpl.
-    fn loaded_models(&self) -> BoxFuture<'_, io::Result<Vec<String>>> {
-        Box::pin(async { Err(io::Error::other("loaded_models unsupported")) })
-    }
-    /// The raw `GET /api/v1/health` body (`all_models_loaded[].type`,
-    /// `max_models` per pool). Order 2585-lmpl.
-    fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
-        Box::pin(async { Err(io::Error::other("health unsupported")) })
-    }
 }
 
 /// `all_models_loaded[].model_name` from a Lemonade `/health` body.
