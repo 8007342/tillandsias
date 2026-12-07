@@ -1253,3 +1253,136 @@ fn busy_response_is_a_503_whose_retry_after_header_equals_the_field() {
     assert_eq!(body["reason"], "pool_busy:llm");
     assert_eq!(body["retry_after_seconds"], 1);
 }
+
+// ─── 2683-g4e6: chat models are preloaded bounded, fat models one at a time ──
+
+struct FakeChatAdmin {
+    loaded: std::sync::Mutex<Vec<String>>,
+    loads: std::sync::Mutex<Vec<String>>,
+    health_ok: bool,
+}
+
+impl FakeChatAdmin {
+    fn new(loaded: &[&str], health_ok: bool) -> Arc<Self> {
+        Arc::new(Self {
+            loaded: std::sync::Mutex::new(loaded.iter().map(|s| s.to_string()).collect()),
+            loads: std::sync::Mutex::new(Vec::new()),
+            health_ok,
+        })
+    }
+}
+
+impl crate::embed::EmbedAdmin for FakeChatAdmin {
+    fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
+        Box::pin(async { Err(std::io::Error::other("not used")) })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, std::io::Result<()>> {
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            self.loaded
+                .lock()
+                .unwrap()
+                .push(v["model_name"].as_str().unwrap().to_string());
+            self.loads.lock().unwrap().push(body);
+            Ok(())
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, std::io::Result<Vec<String>>> {
+        Box::pin(async move {
+            if self.health_ok {
+                Ok(self.loaded.lock().unwrap().clone())
+            } else {
+                Err(std::io::Error::other("health down"))
+            }
+        })
+    }
+}
+
+fn chat_policy() -> ChatPolicy {
+    ChatPolicy {
+        ctx_size: 32768,
+        fat: ["Qwen3.6-35B-A3B-MTP-GGUF".to_string()]
+            .into_iter()
+            .collect(),
+        retry_after_secs: 5,
+        load_wait: std::time::Duration::from_secs(5),
+    }
+}
+
+#[tokio::test]
+async fn an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let permit = guard.admit("Qwen3-4B-Instruct-2507-GGUF").await;
+    assert!(permit.is_ok(), "{:?}", permit.err());
+    let loads = admin.loads.lock().unwrap().clone();
+    assert_eq!(loads.len(), 1, "{loads:?}");
+    let body: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(body["model_name"], "Qwen3-4B-Instruct-2507-GGUF");
+    assert_eq!(
+        body["ctx_size"], 32768,
+        "never Lemonade's unbounded default"
+    );
+}
+
+#[tokio::test]
+async fn a_resident_chat_model_is_not_reloaded() {
+    let admin = FakeChatAdmin::new(&["Qwen3-4B-Instruct-2507-GGUF"], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn concurrent_first_requests_load_the_model_once() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = Arc::new(ChatGuard::new(admin.clone(), chat_policy()));
+    let (a, b) = tokio::join!(
+        guard.admit("Qwen3-4B-Instruct-2507-GGUF"),
+        guard.admit("Qwen3-4B-Instruct-2507-GGUF")
+    );
+    assert!(a.is_ok() && b.is_ok());
+    assert_eq!(
+        admin.loads.lock().unwrap().len(),
+        1,
+        "one load, the second waited for it"
+    );
+}
+
+#[tokio::test]
+async fn a_second_in_flight_request_to_a_fat_model_is_busy_until_the_first_ends() {
+    let fat = "Qwen3.6-35B-A3B-MTP-GGUF";
+    let admin = FakeChatAdmin::new(&[fat], true);
+    let guard = ChatGuard::new(admin, chat_policy());
+    let first = guard.admit(fat).await.expect("first is admitted");
+    let busy = guard.admit(fat).await.err().expect("second is busy");
+    assert!(busy.reason.starts_with("pool_busy:"), "{}", busy.reason);
+    assert_eq!(busy.retry_after_secs, 5);
+    drop(first);
+    assert!(
+        guard.admit(fat).await.is_ok(),
+        "the cap frees when the first ends"
+    );
+}
+
+#[tokio::test]
+async fn a_small_model_takes_concurrent_requests() {
+    let admin = FakeChatAdmin::new(&["Qwen3-4B-Instruct-2507-GGUF"], true);
+    let guard = ChatGuard::new(admin, chat_policy());
+    let _a = guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.unwrap();
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+}
+
+#[tokio::test]
+async fn unknown_residency_is_busy_never_an_unbounded_auto_load() {
+    let admin = FakeChatAdmin::new(&[], false);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let busy = guard
+        .admit("Qwen3-4B-Instruct-2507-GGUF")
+        .await
+        .err()
+        .expect("busy");
+    assert!(busy.reason.starts_with("load_floor:"), "{}", busy.reason);
+    assert!(admin.loads.lock().unwrap().is_empty());
+}

@@ -75,10 +75,18 @@ pub mod hv {
                 });
                 let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
                 admin.timeout = Duration::from_secs(180);
+                let mut chat_admin = crate::lemonade_models::HttpAdmin::tray_default();
+                // A 35B load takes about a minute; the guard bounds the wait itself.
+                chat_admin.timeout = Duration::from_secs(180);
                 Arc::new(
                     Relay::new(config, Arc::new(LaneRegistry::default()), catalog)
                         .with_lane_source(Arc::new(ControlWireLanes))
-                        .with_embed_guard(Arc::new(admin)),
+                        .with_embed_guard(Arc::new(admin))
+                        // 2683-g4e6: bounded host-side chat loads, fat models one at a time.
+                        .with_chat_guard(Arc::new(ChatGuard::new(
+                            Arc::new(chat_admin),
+                            ChatPolicy::host_default(),
+                        ))),
                 )
             })
             .clone()
