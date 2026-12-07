@@ -11,8 +11,8 @@
 //! recipe are <1 s.
 //!
 //! The driver itself is platform-agnostic and runs on Linux CI hosts. Per-OS
-//! converters (`§3.7.1 macos::tar_to_vfr_img`, `§3.7.2 wsl::tar_to_wsl_import`)
-//! are sibling claims; this module exposes the rootfs `.tar` and trait
+//! converter (`§3.7.2 wsl::tar_to_wsl_import`) is a sibling
+//! claim; the §3.7.1 macOS `.img` converter was retired, never called; this module exposes the rootfs `.tar` and trait
 //! extension points but does not implement the conversions itself.
 //!
 //! @trace spec:vm-provisioning-lifecycle, plan/issues/multi-host-integration-loop-2026-05-24.md (l7)
@@ -30,16 +30,10 @@ pub mod layer_key;
 pub mod oci;
 pub mod trace;
 /// §3.7.2 — Windows converter: `MaterializedRootfs::Tar` → `wsl --import`.
-/// windows-next sibling claim; the macOS `.img` converter is `macos` (m-owned).
+/// windows-next sibling claim. The macOS `.img` converter (§3.7.1) was retired
+/// with no caller; see the openspec change's task 2b.2.
 pub mod wsl;
 
-/// macOS-specific output converter (§3.7.1). Takes a rootfs `.tar` produced
-/// by `Materializer::run` and emits a raw `.img` with GPT + EFI System
-/// Partition + ext4 root, bootable by Virtualization.framework. Runs on
-/// Linux (shells out to `mkfs.ext4`/`parted`/`losetup`) per D6, so the
-/// recipe-publish CI job can produce both `.tar` and `.img` artifacts in
-/// one job.
-pub mod macos;
 
 pub use cache::{Cache, CacheError, GcReport};
 pub use exec::{BuildahExec, ExecContext, ExecError, LayerExecutor, NoopExec};
