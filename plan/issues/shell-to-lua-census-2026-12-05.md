@@ -163,7 +163,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-plan-binary-current.sh` | decider | 294 | - | #1629 |  |  |
 | pure | `scripts/check-plan-binary-probe-usage.sh` | decider | 337 | - |  |  |  |
 | pure | `scripts/check-refusal-affordance-added.sh` | decider | 162 | - | #1334 |  |  |
-| pure | `scripts/check-resumable-claim-dirt.sh` | decider | 184 | - |  |  |  |
+| pure | `scripts/check-resumable-claim-dirt.sh` | decider | 184 | - |  |  | PORTED: scripts/lua/check-resumable-claim-dirt.lua (exit 4 retired: ok:...:clean-tree 0, ok:...:resumable 0, refused:...:unattributable 3; readers dispatch on the token) |
 | pure | `scripts/check-script-exec-bits.sh` | decider | 176 | - |  |  |  |
 | pure | `scripts/check-sigpipe-verdict-pipelines-added.sh` | decider | 356 | - | #1225 |  |  |
 | pure | `scripts/check-skill-canonicalization.sh` | decider | 260 | - | #1192 |  |  |
