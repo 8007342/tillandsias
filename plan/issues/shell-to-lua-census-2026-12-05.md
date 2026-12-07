@@ -260,7 +260,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/regenerate-readme.sh` | tool | 163 | - |  |  |  |
 | pure | `scripts/release-website-marker.sh` | tool | 38 | - |  |  | **ported** 2026-12-06 to scripts/lua/release-website-marker.lua (the .sh deleted; promote-stable.sh runs it on the real plan binary in the caller's cwd) |
 | pure | `scripts/remote-probe-judge.sh` | tool | 31 | - |  |  |  |
-| pure | `scripts/report-held-claims.sh` | tool | 79 | - |  |  |  |
+| pure | `scripts/report-held-claims.sh` | tool | 79 | - |  |  | ported: scripts/lua/report-held-claims.lua (held verdict word warn: became advisory:) |
 | pure | `scripts/resolve-open-pr.sh` | tool | 66 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-open-pr.lua (the .sh deleted; the release skill and test-resolve-open-pr.lua repointed) |
 | pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-release-run.lua (the .sh deleted; the release skill step 7 and test-resolve-release-run.lua repointed) |
 | pure | `scripts/resolve-smoke-release.sh` | tool | 70 | - | #1206 |  |  |
