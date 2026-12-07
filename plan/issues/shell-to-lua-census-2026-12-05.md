@@ -232,7 +232,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/litmus-stdlib.sh` | tool | 341 | - | #1630 |  |  |
 | pure | `scripts/local-delegate-replay/verify-set.sh` | tool | 124 | - |  |  |  |
 | pure | `scripts/local-delegate.sh` | tool | 71 | - |  | yes |  |
-| pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  |  |
+| pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  | PORTED: scripts/lua/loop-status-metrics-audit.lua (verdict ok:/violation:/blocked:loop-status-metrics-audit:, exit codes kept) |
 | pure | `scripts/loop-success-probe.sh` | tool | 183 | - |  |  |  |
 | pure | `scripts/materialize-macos-tar-to-img.sh` | tool | 150 | - | RETIRED: caller-less (coordinator ruling 2026-12-07), with materialize/macos.rs |  |  |
 | pure | `scripts/merge-floor-driver.sh` | tool | 24 | - |  |  |  |
@@ -265,7 +265,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-release-run.lua (the .sh deleted; the release skill step 7 and test-resolve-release-run.lua repointed) |
 | pure | `scripts/resolve-smoke-release.sh` | tool | 70 | - | #1206 |  |  |
 | pure | `scripts/run-litmus-test.sh` | tool | 3565 | `wsl.exe -d` | #1212 |  | cross-platform runner; wsl.exe is its Windows branch |
-| pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  |  |
+| pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  | PORTED: scripts/lua/salvage-audit.lua (skipped:/fail: now skip:/refused:/could-not-run:salvage-audit:, exit 0 kept) |
 | pure | `scripts/salvage-dirty-worktree.sh` | tool | 409 | - |  |  |  |
 | pure | `scripts/scan-litmus-expression-pinning.sh` | tool | 141 | - |  |  | retired (2657-t7fb): no caller; the rule it ranked is enforced on added steps by scripts/lua/check-litmus-expression-pinning-added.lua (gate step 832) |
 | pure | `scripts/sccache-wrapper.sh` | tool | 52 | - |  |  |  |

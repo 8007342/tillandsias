@@ -405,7 +405,6 @@ scripts scripts/lib/tool-materialize.sh 4
 scripts scripts/litmus-covering-specs.sh 9
 scripts scripts/litmus-stdlib.sh 10
 scripts scripts/local-ci.sh 49
-scripts scripts/loop-status-metrics-audit.sh 3
 scripts scripts/loop-success-probe.sh 1
 scripts scripts/manage-cache.sh 12
 scripts scripts/meta-orchestration-worktree-guard.sh 1
@@ -438,7 +437,6 @@ scripts scripts/run-forge-project.sh 4
 scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
-scripts scripts/salvage-audit.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/select-work-batch.sh 41
 scripts scripts/selective-tillandsias-reset.sh 1
