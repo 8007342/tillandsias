@@ -179,7 +179,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/delegate-outcome.sh` | tool | 367 | - | #1195 |  |  |
 | pure | `scripts/derive-host-identity.sh` | tool | 196 | - |  |  |  |
 | pure | `scripts/dev-host-experts.sh` | tool | 128 | - |  |  |  |
-| pure | `scripts/distill-forge-diagnostics.sh` | tool | 39 | - |  |  |  |
+| pure | `scripts/distill-forge-diagnostics.sh` | tool | 39 | - |  |  | ported: scripts/lua/distill-forge-diagnostics.lua, byte-identical summary |
 | pure | `scripts/drain-queue.sh` | tool | 221 | - |  |  |  |
 | pure | `scripts/ensure-hooks.sh` | tool | 159 | - | #1223 |  |  |
 | pure | `scripts/fetch-cheatsheet-source.sh` | tool | 28 | - |  |  |  |
