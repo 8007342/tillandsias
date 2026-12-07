@@ -823,6 +823,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:join-the-fleet-idempotent
+  - litmus:deslop-due-clock-shape
   - litmus:claims-fleet-visible
   - litmus:gate-pins-surface-root
   - litmus:release-freeze-holds-code

@@ -162,7 +162,7 @@ MAX_AGE="${TILLANDSIAS_CAPABILITY_ROW_MAX_AGE:-604800}"
 # ISO-UTC to epoch WITHOUT `date -d` (GNU) or `date -j -f` (BSD). This script
 # runs on macOS too, and BSD `date -d` succeeds with garbage rather than
 # failing, so an exit-code guard cannot catch it (761-g36m). Days-from-civil is
-# the same arithmetic scripts/check-deslop-due.sh already uses for this.
+# the same arithmetic scripts/check-deslop-due.lua already uses for this.
 iso_to_epoch() {
     awk -v s="$1" '
         function dfc(y, m, d,   era, yoe, doy, doe) {
