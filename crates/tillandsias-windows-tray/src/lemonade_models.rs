@@ -213,7 +213,7 @@ pub const EMBED_DEFAULT_MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
 pub const EMBED_FALLBACK_ORDER: &[&str] = &["Qwen3-Embedding-4B-GGUF", "nomic-embed-text-v1-GGUF"];
 #[cfg(test)]
 use tillandsias_lemonade_relay::embed::EMBED_LLAMACPP_ARGS;
-pub use tillandsias_lemonade_relay::embed::{EmbedAdmin, embed_load_body};
+pub use tillandsias_lemonade_relay::embed::{EmbedAdmin, embed_load_body, parse_loaded_models};
 
 /// Ids Lemonade reports `downloaded: true` AND labels `embeddings`.
 pub fn parse_downloaded_embedding_models(body: &[u8]) -> Result<Vec<String>, String> {
@@ -242,24 +242,6 @@ pub fn pick_embed_model(embedding: &[String]) -> Option<String> {
         .find(|want| embedding.iter().any(|h| h == want))
         .map(str::to_string)
         .or_else(|| embedding.first().cloned())
-}
-
-/// `all_models_loaded[].model_name` from a Lemonade `/health` body.
-pub fn parse_loaded_models(body: &[u8]) -> Result<Vec<String>, String> {
-    let v: serde_json::Value =
-        serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
-    let all = v
-        .get("all_models_loaded")
-        .and_then(|d| d.as_array())
-        .ok_or("no all_models_loaded array in /health")?;
-    Ok(all
-        .iter()
-        .filter_map(|m| {
-            m.get("model_name")
-                .and_then(|i| i.as_str())
-                .map(str::to_string)
-        })
-        .collect())
 }
 
 impl EmbedAdmin for HttpAdmin {
