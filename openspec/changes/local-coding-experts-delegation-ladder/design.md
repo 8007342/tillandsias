@@ -18,7 +18,7 @@ select-work-batch.sh
 
 ## 2. The delegate
 
-`scripts/local-delegate.sh implement <order>` uses the same argument shape and verdict style as `scripts/claude-delegate.sh`.
+`scripts/local-delegate.sh implement <order>` uses the same argument shape and verdict style as `scripts/lua/claude-delegate.lua`.
 
 ### Inputs
 

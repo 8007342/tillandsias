@@ -20,7 +20,6 @@
 1 openspec/litmus-tests/litmus-no-unprotected-plan-ledger-readers.yaml
 2 openspec/litmus-tests/litmus-observability-convergence-shape.yaml
 13 openspec/litmus-tests/litmus-plan-answer-envelope-citability.yaml
-1 openspec/litmus-tests/litmus-podman-idiomatic-storage-isolation-runtime.yaml
 9 openspec/litmus-tests/litmus-project-answer-synthesis-refusal-typed.yaml
 1 openspec/litmus-tests/litmus-runtime-logging-schema-stability.yaml
 6 openspec/litmus-tests/litmus-terminal-status-vocabulary-shape.yaml
@@ -43,8 +42,6 @@
 1 scripts/nix-build-container.sh
 2 scripts/nix-push-cache.sh
 2 scripts/nix-toolbox.sh
-2 scripts/probe-complement-selfcheck.sh
-1 scripts/probe-nix-capability.sh
 1 scripts/record-ci-phase-result.sh
 3 scripts/record-expert-accuracy.sh
 10 scripts/refusal-calibration/inject-negatives.sh
