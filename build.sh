@@ -7409,7 +7409,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # checker that cannot fold the siblings must leave the batch ALONE and say
     # so, or a network blip stops every host.
     _step "Checking the selector drops packets held on a sibling branch (1034-whsp)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-selector-drops-cross-branch-claims.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-selector-drops-cross-branch-claims.lua" 2>&1; then
         _error "the selector's cross-branch claim filter changed (1034-whsp) — see the verdict line above"
         exit 1
     fi

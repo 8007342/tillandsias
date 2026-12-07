@@ -57,7 +57,6 @@ scripts/test-podman-mock-refusal.sh
 scripts/test-preflight-fixtures-default-target.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
-scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-sigpipe-verdict-pipelines.sh
 scripts/test-tool-materialize.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
