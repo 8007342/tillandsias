@@ -37,7 +37,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tillandsias_lemonade_relay::{
-    LaneRegistry, Relay, RelayConfig, UpstreamCatalog, embed, resolve_loopback_upstream,
+    ChatGuard, ChatPolicy, LaneRegistry, Relay, RelayConfig, UpstreamCatalog, embed,
+    resolve_loopback_upstream,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -64,13 +65,54 @@ pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Resu
         connect_timeout: config.connect_timeout,
         read_timeout: Duration::from_secs(30),
     });
-    let relay = Relay::new(config, lanes, catalog).with_embed_guard(embed.clone());
+    let (policy, why) = chat_policy_from(ROLE_MAP_JSON, ROLE_PROFILE);
+    tracing::info!(ctx = policy.ctx_size, fat = ?policy.fat, %why, "lemonade host relay: chat policy");
+    let chat = Arc::new(ChatGuard::new(
+        Arc::new(embed::HttpEmbedAdmin::at(up)?),
+        policy,
+    ));
+    let relay = Relay::new(config, lanes, catalog)
+        .with_embed_guard(embed.clone())
+        .with_chat_guard(chat);
     #[cfg(feature = "host-services")]
     let relay = relay.with_load_admission(Arc::new(admission::HostAdmission {
         admin: embed,
         state: crate::load_admission::host(),
     }));
     Ok(relay)
+}
+
+/// The role map profile this host's chat policy comes from.
+pub(crate) const ROLE_PROFILE: &str = "linux";
+/// The role map, embedded as data (the same file the role preload reads).
+pub(crate) const ROLE_MAP_JSON: &str =
+    include_str!("../../../images/default/local-models-roles.json");
+
+/// The chat guard's policy (order 2683-g4e6): `ctx_size` from the profile's
+/// `chat_ctx_size`; the fat set from [`ChatPolicy::host_default`]. Returns the
+/// policy and where each part came from. An unreadable role map is
+/// `host_default()` in full.
+// TODO(2683-g4e6): read the per-profile `fat` list once doris adds it next to
+// `preload` and `chat_ctx_size` in the role map; until then host_default's set.
+pub(crate) fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
+    let mut policy = ChatPolicy::host_default();
+    let ctx = serde_json::from_str::<serde_json::Value>(role_map)
+        .ok()
+        .and_then(|v| {
+            v.pointer(&format!("/profiles/{profile}/chat_ctx_size"))?
+                .as_u64()
+        })
+        .and_then(|n| u32::try_from(n).ok());
+    let why = match ctx {
+        Some(n) => {
+            policy.ctx_size = n;
+            format!(
+                "ctx from role map profile {profile}; fat set from host_default (no fat field yet)"
+            )
+        }
+        None => format!("role map profile {profile} has no readable chat_ctx_size; host_default"),
+    };
+    (policy, why)
 }
 
 /// Task 3.1: "busy, try again" for an unresident model, from

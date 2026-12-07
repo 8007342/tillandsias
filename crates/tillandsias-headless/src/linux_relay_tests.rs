@@ -35,27 +35,32 @@ async fn fake_upstream_with(health: &'static str) -> FakeUpstream {
     let (h, l, sn) = (hits.clone(), last.clone(), seen.clone());
     tokio::spawn(async move {
         while let Ok((mut s, _)) = listener.accept().await {
-            h.fetch_add(1, Ordering::SeqCst);
-            let mut buf = vec![0u8; 16 * 1024];
-            let n = s.read(&mut buf).await.unwrap_or(0);
-            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-            let line = head.lines().next().unwrap_or("").to_string();
-            sn.lock().unwrap().push(line.clone());
-            *l.lock().unwrap() = head;
-            let body = if line.starts_with("GET /api/v1/models") {
-                r#"{"data":[{"id":"emb-test"},{"id":"model-a"},{"id":"model-b"}]}"#
-            } else if line.starts_with("POST /api/v1/embeddings") {
-                r#"{"data":[]}"#
-            } else {
-                health
-            };
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(reply.as_bytes()).await;
-            let _ = s.shutdown().await;
+            let (h, l, sn) = (h.clone(), l.clone(), sn.clone());
+            tokio::spawn(async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                let req = read_request(&mut s).await;
+                let line = req.lines().next().unwrap_or("").to_string();
+                sn.lock().unwrap().push(req.clone());
+                *l.lock().unwrap() = req.clone();
+                // A request body carrying "slow" stays in flight for a while.
+                if req.contains("\"slow\"") {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                let body = if line.starts_with("GET /api/v1/models") {
+                    r#"{"data":[{"id":"emb-test"},{"id":"model-a"},{"id":"model-b"},{"id":"Qwen3.6-35B-A3B-GGUF"}]}"#
+                } else if line.starts_with("POST /api/v1/embeddings") {
+                    r#"{"data":[]}"#
+                } else {
+                    health
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+                let _ = s.shutdown().await;
+            });
         }
     });
     FakeUpstream {
@@ -64,6 +69,30 @@ async fn fake_upstream_with(health: &'static str) -> FakeUpstream {
         last,
         seen,
     }
+}
+
+/// Head plus a Content-Length body, however the peer split its writes.
+async fn read_request(s: &mut tokio::net::TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+            let len = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if buf.len() >= end + 4 + len {
+                break;
+            }
+        }
+        match tokio::time::timeout(Duration::from_secs(5), s.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 const LANE: &str = "tillandsias-demo-forge";
@@ -455,4 +484,97 @@ fn a_resident_model_is_always_forwarded() {
         None
     );
     assert_eq!(admission::kind_for("/api/v1/audio/speech"), None);
+}
+
+// ── 2683-g4e6: the chat guard (bounded host-side load, fat in-flight cap) ───
+
+fn chat(model: &str, slow: bool) -> String {
+    let body = format!(r#"{{"model":"{model}","messages":[],"slow":{slow}}}"#);
+    format!(
+        "POST /api/v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[test]
+fn the_chat_policy_comes_from_the_linux_role_map() {
+    let (p, _) = chat_policy_from(ROLE_MAP_JSON, "linux");
+    assert_eq!(p.ctx_size, 32768);
+    let d = tillandsias_lemonade_relay::ChatPolicy::host_default();
+    assert_eq!(
+        p.fat, d.fat,
+        "no fat field in the role map yet: host_default's set"
+    );
+    let (p, why) = chat_policy_from("not json", "linux");
+    assert_eq!(p.ctx_size, d.ctx_size);
+    assert!(why.contains("host_default"), "{why}");
+    let (p, _) = chat_policy_from(r#"{"profiles":{"linux":{"chat_ctx_size":8192}}}"#, "linux");
+    assert_eq!(p.ctx_size, 8192);
+}
+
+#[tokio::test]
+async fn an_unresident_chat_model_is_loaded_bounded_before_it_is_forwarded() {
+    let up = fake_upstream().await;
+    let (relay, lanes) = host_relay(&up);
+    lanes.arm(LANE);
+    let _ = forge_request(&relay, &lanes, chat("model-b", false)).await;
+    let seen = up.seen.lock().unwrap().clone();
+    let load = seen
+        .iter()
+        .position(|r| r.starts_with("POST /api/v1/load"))
+        .unwrap_or_else(|| panic!("a host-side load: {seen:?}"));
+    assert!(seen[load].contains("\"ctx_size\":32768"), "{}", seen[load]);
+    assert!(seen[load].contains("model-b"), "{}", seen[load]);
+    let fwd = seen
+        .iter()
+        .position(|r| r.starts_with("POST /api/v1/chat/completions"));
+    assert!(
+        fwd.is_none_or(|f| f > load),
+        "never forwarded before the bounded load: {seen:?}"
+    );
+}
+
+/// Two requests on one lane, the second sent once the first is in flight.
+async fn two_in_flight(model: &str) -> (String, String) {
+    const RESIDENT: &str = r#"{"status":"ok","max_models":{"llm":4},"all_models_loaded":[{"model_name":"Qwen3.6-35B-A3B-GGUF","type":"llm","slot_pool":"standard/llm"},{"model_name":"model-a","type":"llm","slot_pool":"standard/llm"}]}"#;
+    let up = fake_upstream_with(RESIDENT).await;
+    let (relay, lanes) = host_relay(&up);
+    lanes.arm(LANE);
+    let (r1, l1) = (relay.clone(), lanes.clone());
+    let m = model.to_string();
+    let first = tokio::spawn(async move { forge_request(&r1, &l1, chat(&m, true)).await });
+    for _ in 0..100 {
+        if up
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.starts_with("POST /api/v1/chat/completions"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let second = forge_request(&relay, &lanes, chat(model, false)).await;
+    (first.await.unwrap(), second)
+}
+
+#[tokio::test]
+async fn a_second_in_flight_request_to_a_fat_model_is_busy() {
+    let (first, second) = two_in_flight("Qwen3.6-35B-A3B-GGUF").await;
+    assert!(first.starts_with("HTTP/1.1 200"), "{first}");
+    assert!(second.starts_with("HTTP/1.1 503"), "{second}");
+    assert!(second.contains("Retry-After: "), "{second}");
+    assert!(
+        second.contains("pool_busy:inflight:Qwen3.6-35B-A3B-GGUF"),
+        "{second}"
+    );
+}
+
+#[tokio::test]
+async fn a_non_fat_model_is_not_capped() {
+    let (first, second) = two_in_flight("model-a").await;
+    assert!(first.starts_with("HTTP/1.1 200"), "{first}");
+    assert!(second.starts_with("HTTP/1.1 200"), "{second}");
 }
