@@ -34,7 +34,6 @@ pub mod trace;
 /// with no caller; see the openspec change's task 2b.2.
 pub mod wsl;
 
-
 pub use cache::{Cache, CacheError, GcReport};
 pub use exec::{BuildahExec, ExecContext, ExecError, LayerExecutor, NoopExec};
 pub use layer_key::{LayerKey, layer_key};
