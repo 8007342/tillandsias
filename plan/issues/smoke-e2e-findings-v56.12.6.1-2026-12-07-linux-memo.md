@@ -84,6 +84,7 @@ No README row exists for v56.12.6.1, so there are no claims to account for.
 - discovered_by: `/smoke-curl-install-and-test-e2e` on release `v56.12.6.1`
 - evidence:
   - `target/smoke-e2e/04-opencode.log:28` — `note:cloud-agents:not-added (refused:cloud-agents:error:runtime error: fs.write: refused — path '/home/forge/.cache/tillandsias-project/tmp/opencode-router-cloud.txt' is outside the repository root (or is the root itself))`
+  - second regime, macuahuitl-fedora forge (same release, relayed by the coordinator 2026-12-07): `refused:cloud-agents:error:runtime error: fs.write: refused — path '/home/forge/.cache/tillandsias-project/tmp/opencode-router-cloud.txt' is outside the repository root`
 - repro: `tillandsias --cloud 8007342/tillandsias --opencode` on a fresh Linux enclave; read the forge banner notes.
 - next_action: >
     The cloud-agents step writes its scratch file through the repo-rooted Lua fs.write
@@ -95,3 +96,23 @@ No README row exists for v56.12.6.1, so there are no claims to account for.
     ts: `2026-12-07T18:55:00Z`
     agent_id: `claude-opus-5.5`
     host: linux
+
+### Work Packet: smoke-finding/destructive-smoke-wipes-host-dev-toolbox
+
+- id: `2679-v7nr`
+- priority: p1
+- owner_host: linux
+- capability_tags: [smoke, podman, skills]
+- status: ready
+- discovered_by: `/smoke-curl-install-and-test-e2e` on release `v56.12.6.1`
+- evidence:
+  - `target/smoke-e2e/00-podman-ps-pre.txt` lists `tillandsias-builder` (the host's cargo toolbox, up 5 days) before §2; after §2 it is gone and `toolbox run -c tillandsias-builder` has no container.
+  - §2 runs `podman system reset --force`, which wipes the user's whole rootless store: every container and image, the toolboxes included, not only Tillandsias' substrate.
+- repro: on a Silverblue host with any toolbox, run §2 of the skill; `toolbox list` is empty afterwards.
+- next_action: >
+    The destructive smoke must wipe Tillandsias' substrate, not the host's dev environment.
+    Scope §2 to Tillandsias' own podman store (per the operator ruling): remove only
+    containers, images, volumes, networks and secrets that Tillandsias owns (by its label or
+    name prefix, or a dedicated store root), and leave toolbox containers (label
+    com.github.containers.toolbox) untouched. Add a litmus that a labelled toolbox survives §2.
+- events:
