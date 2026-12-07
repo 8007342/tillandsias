@@ -35,6 +35,7 @@
 -- launcher; TILLANDSIAS_CONSECUTIVE_LANE_LOG is the log that launcher writes;
 -- TILLANDSIAS_CONSECUTIVE_OUT (repo-relative) moves the log directory.
 
+local SH = require("common.fixture").posix_shell()
 local GAP = "60"
 local i = 1
 while arg[i] do
@@ -64,7 +65,8 @@ local function stack_ids()
 end
 
 local function run_lane(n) -- runs one smoke lane, keeps its output and log, returns rc as text
-    local r = proc.run{ argv = { "bash", LAUNCHER }, env = { TILLANDSIAS_E2E_FORCE_MODE = "smoke" }, timeout_ms = 4 * 3600 * 1000 }
+    -- posix_shell(): bare "bash" resolves to WSL's bash.exe on native Windows (2246-fkea)
+    local r = proc.run{ argv = { SH, LAUNCHER }, env = { TILLANDSIAS_E2E_FORCE_MODE = "smoke" }, timeout_ms = 4 * 3600 * 1000 }
     fs.write(OUT .. "/lane" .. n .. ".launcher.out", (r.stdout or "") .. (r.stderr or ""))
     local log = proc.run{ argv = { "cat", LANE_LOG }, timeout_ms = 30000 }
     fs.write(OUT .. "/lane" .. n .. ".log", log.code == 0 and (log.stdout or "") or "")
