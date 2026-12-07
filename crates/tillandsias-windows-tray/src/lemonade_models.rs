@@ -211,7 +211,9 @@ impl LemonadeAdmin for HttpAdmin {
 pub const EMBED_DEFAULT_MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
 /// Fallback order after the default; then any other embeddings model.
 pub const EMBED_FALLBACK_ORDER: &[&str] = &["Qwen3-Embedding-4B-GGUF", "nomic-embed-text-v1-GGUF"];
-pub use tillandsias_lemonade_relay::embed::{EMBED_LLAMACPP_ARGS, EmbedAdmin, embed_load_body};
+#[cfg(test)]
+use tillandsias_lemonade_relay::embed::EMBED_LLAMACPP_ARGS;
+pub use tillandsias_lemonade_relay::embed::{EmbedAdmin, embed_load_body};
 
 /// Ids Lemonade reports `downloaded: true` AND labels `embeddings`.
 pub fn parse_downloaded_embedding_models(body: &[u8]) -> Result<Vec<String>, String> {
