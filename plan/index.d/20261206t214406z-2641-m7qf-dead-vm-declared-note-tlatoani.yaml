@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the first slice of 2641-m7qf.
+events:
+  - packet_id: macos-tray-polls-a-dead-vm-for-an-hour-with-no-failure-and-no-relaunch
+    event:
+      type: note
+      ts: "2026-12-06T21:44:06Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        first slice: on each failed status poll the tray reads the VZ state on the VM's queue (new VzRuntime::vz_state); when it has been Stopped/Error for DEAD_VM_GRACE (60 s) it prints ONE named line ("VM stopped: VZ state Stopped (0) for Ns …") and marks the VM failed in the menu chip, and the per-poll error line stops. Pinned by unit tests of the pure watcher (red under a mutant without the grace). NOT yet done, so the row stays open: the failed state in --diagnose --json, a relaunch offer, and a test that drives the poll loop through a fake runtime.
