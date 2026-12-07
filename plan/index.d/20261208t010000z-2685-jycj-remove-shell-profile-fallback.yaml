@@ -11,7 +11,7 @@ packets:
     capability_tags: [local-models, router]
     size: S
     title: |
-      Remove the shell role-map profile fallback in lib-local-models.sh once every launcher exports OPENCODE_ROUTER_HOST_PROFILE
+      Guests learn their host OS from the tray, and the shell role-map profile fallback is removed in lib-local-models.sh once every launcher exports OPENCODE_ROUTER_HOST_PROFILE
     context: |
       2609-kncz made host_profile.rs (tillandsias-headless) the one selector: explicit
       OPENCODE_ROUTER_HOST_PROFILE, else windows -> windows, linux + gpu-cuda -> linux-cuda,
@@ -22,6 +22,8 @@ packets:
     exit_criteria:
       - 'Every launcher (Linux host, Windows guest, macOS guest) exports OPENCODE_ROUTER_HOST_PROFILE; the guest learns its host OS from the tray.'
       - 'The if-chain in opencode_router_start is gone; an unset variable means the router built-in defaults, named in its log.'
+      - 'The tray passes host_os to the guest at boot, over the same channel that carries the guest''s other boot facts; the guest''s host_profile selector uses it.'
+      - 'A macOS-guest arm picks macos, not windows (a future macos profile); until that profile exists the selector fails loudly with a named refusal and never silently picks windows.'
     unscoreable: 'cleanup; the deletion and the guest export are the proof'
     related: [2609-kncz, 2574-lmrc]
     next_action: Have the Windows and macOS trays tell the guest the host OS (or the profile) over the control wire.
