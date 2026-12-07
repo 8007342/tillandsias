@@ -326,7 +326,6 @@ scripts scripts/build-macos-tray.sh 2
 scripts scripts/build-sidecar.sh 14
 scripts scripts/bump-version.sh 1
 scripts scripts/capture.sh 3
-scripts scripts/census-litmus-layer-classification.sh 5
 scripts scripts/centicolon-grade.sh 2
 scripts scripts/change-class.sh 3
 scripts scripts/check-append-vs-origin-fold.sh 15
