@@ -488,7 +488,6 @@ scripts scripts/test-plan-only-lane-structural.sh 8
 scripts scripts/test-podman-mock-refusal.sh 4
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-salvage-net.sh 8
-scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-sigpipe-verdict-pipelines.sh 3
 scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1
