@@ -46,3 +46,8 @@ Server launch (was qwen3-embed-floor-server.sh; kept out of the tree per the she
       --entrypoint /llama/llama-server localhost/tillandsias-inference:latest \
       -m /model.gguf --embedding --pooling "${POOLING:-last}" -c "${CTX:-8192}" -b "${CTX:-8192}" -ub "${CTX:-8192}" \
       -np 1 -t 14 --host 0.0.0.0 --port 8080
+
+Live datapoint (doris-windows, 2026-12-07; Qwen3-Embedding-0.6B, the full tillandsias corpus of 31,744 chunks
+with code): "What is this project tech stack?" scored a best top-1 of 0.53 and was refused at 0.62, though the
+corpus answers it (Cargo.toml, crates/). Broad "overview" questions score low on the 0.6B model, so its own floor
+is likely below 0.62. It goes into the per-model calibration as a 0.6B answerable sample.
