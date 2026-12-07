@@ -203,7 +203,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/freshness-regime-budget.sh` | tool | 110 | - |  |  |  |
 | pure | `scripts/gate-stamp.sh` | tool | 1133 | - |  |  |  |
 | pure | `scripts/gate-step-metrics-attribution.sh` | tool | 84 | - |  |  |  |
-| pure | `scripts/gate-tree-hygiene.sh` | tool | 94 | - |  |  |  |
+| pure | `scripts/gate-tree-hygiene.sh` | tool | 94 | - | PORTED: scripts/lua/gate-tree-hygiene.lua (grammar change, coordinator ruling 2026-12-07) |  |  |
 | pure | `scripts/generate-dashboard.sh` | tool | 118 | - |  |  |  |
 | pure | `scripts/generate-evidence-bundle.sh` | tool | 361 | - |  |  |  |
 | pure | `scripts/generate-repo-key.sh` | tool | 286 | - |  |  |  |
