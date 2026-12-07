@@ -5,13 +5,13 @@
 # [A-Za-z0-9-]{1,64}, the polkit rule grants only start/stop of that template,
 # gc stops exactly the instances whose tray lease is gone, and the size table.
 #
-# STEP_SCRIPT is a LITERAL path on purpose (1063-nraf).
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
 STEP_DESC="Checking the per-launch forge swap service: units, helper refusals, polkit rule, gc, sizing (1376-8zdz)"
-STEP_SCRIPT="scripts/test-forge-swap-service.sh"
+STEP_LUA="scripts/lua/test-forge-swap-service.lua"
 STEP_ERROR="per-launch forge swap service root side broken — see the FAIL arm (1376-8zdz)"
 STEP_OK="Per-launch forge swap service root side holds"
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:forge-swap-service:26 arms (skipped=3: the swap arms are Linux-only) at ba24313ec"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/forge-swap/** scripts/install-forge-swap-service.sh scripts/plan-binary-probe.sh scripts/test-forge-swap-service.sh"
+STEP_READS="scripts/forge-swap/** scripts/install-forge-swap-service.sh scripts/plan-binary-probe.sh scripts/lua/test-forge-swap-service.lua"
