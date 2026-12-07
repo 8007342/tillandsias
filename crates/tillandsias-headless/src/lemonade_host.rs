@@ -13,8 +13,8 @@ use std::time::Duration;
 
 pub(crate) const LEMONADE_HOST_ENV: &str = "TILLANDSIAS_LEMONADE_HOST";
 pub(crate) const LEMONADE_HOST_HEALTH_URL: &str = "http://localhost:13305/api/v1/health";
-const PROBE_HOST: &str = "localhost";
-const PROBE_PORT: u16 = 13305;
+pub(crate) const PROBE_HOST: &str = "localhost";
+pub(crate) const PROBE_PORT: u16 = 13305;
 const PROBE_PATH: &str = "/api/v1/health";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RESPONSE: u64 = 64 * 1024;
@@ -73,17 +73,46 @@ pub(crate) fn judge_health(code: u16, body: &str) -> Result<String, String> {
 
 /// Real loopback probe: HTTP/1.0 GET via `localhost`; returns (status, body).
 pub(crate) fn probe_health() -> Result<(u16, String), String> {
-    let addrs = (PROBE_HOST, PROBE_PORT)
+    http_call(
+        PROBE_HOST,
+        PROBE_PORT,
+        "GET",
+        PROBE_PATH,
+        None,
+        PROBE_TIMEOUT,
+    )
+}
+
+/// One HTTP/1.0 request to `host:port`, connecting only to a loopback
+/// resolution of `host` (a name, e.g. `localhost`). `body` is JSON when set.
+/// Returns (status, body). Used by the probe and by `gpu_queue::HostLemonade`
+/// (order 2609-kncz, task 4.1).
+pub(crate) fn http_call(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, String), String> {
+    let addrs = (host, port)
         .to_socket_addrs()
-        .map_err(|e| format!("resolve {PROBE_HOST}: {e}"))?;
-    let mut last = String::from("no loopback address for localhost");
+        .map_err(|e| format!("resolve {host}: {e}"))?;
+    let mut last = format!("no loopback address for {host}");
     for addr in addrs.filter(|a| a.ip().is_loopback()) {
-        match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
+        match TcpStream::connect_timeout(&addr, timeout) {
             Ok(mut s) => {
-                s.set_read_timeout(Some(PROBE_TIMEOUT)).ok();
-                s.set_write_timeout(Some(PROBE_TIMEOUT)).ok();
-                let req =
-                    format!("GET {PROBE_PATH} HTTP/1.0\r\nHost: {PROBE_HOST}:{PROBE_PORT}\r\n\r\n");
+                s.set_read_timeout(Some(timeout)).ok();
+                s.set_write_timeout(Some(timeout)).ok();
+                let mut req = format!("{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\n");
+                if let Some(b) = body {
+                    req.push_str(&format!(
+                        "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                        b.len()
+                    ));
+                }
+                req.push_str("\r\n");
+                req.push_str(body.unwrap_or(""));
                 s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
                 let mut raw = Vec::new();
                 (&mut s)

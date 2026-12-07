@@ -556,6 +556,76 @@ impl LemonadeEngine for ContainerLemonade {
     }
 }
 
+/// Order 2609-kncz (task 4.1): the HOST's bare-metal lemond, used when
+/// `lemonade_host` host mode is on. Talks HTTP to it by NAME
+/// (`localhost:13305`), connecting only to a loopback resolution. Unload
+/// stays host-only: this engine sits behind [`Arbiter::unload_model_as`],
+/// which refuses [`Caller::Forge`] for every Lemonade resident, so a forge
+/// lane never reaches `/api/v1/unload`.
+///
+/// @trace order:2609-kncz
+#[cfg(target_os = "linux")]
+pub struct HostLemonade {
+    host: String,
+    port: u16,
+}
+
+#[cfg(target_os = "linux")]
+impl HostLemonade {
+    /// The host lemond: `localhost:13305`.
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn host_default() -> Self {
+        Self::at(
+            crate::lemonade_host::PROBE_HOST,
+            crate::lemonade_host::PROBE_PORT,
+        )
+    }
+
+    pub fn at(host: &str, port: u16) -> Self {
+        Self {
+            host: host.to_string(),
+            port,
+        }
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+        secs: u64,
+    ) -> Result<(u16, String), String> {
+        crate::lemonade_host::http_call(
+            &self.host,
+            self.port,
+            method,
+            path,
+            body,
+            Duration::from_secs(secs),
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl LemonadeEngine for HostLemonade {
+    fn health(&self) -> Option<String> {
+        match self.call("GET", "/api/v1/health", None, 2) {
+            Ok((200, body)) => Some(body),
+            _ => None,
+        }
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        match self.call("POST", "/api/v1/unload", Some(&body), 30) {
+            Ok((200, _)) => Ok(()),
+            Ok((code, _)) => Err(format!(
+                "unload_failed: host Lemonade answered HTTP {code} unloading {model}"
+            )),
+            Err(e) => Err(format!("inference_unreachable: host Lemonade: {e}")),
+        }
+    }
+}
+
 fn lemonade_seam() -> &'static Mutex<Option<Arc<dyn LemonadeEngine>>> {
     static SEAM: OnceLock<Mutex<Option<Arc<dyn LemonadeEngine>>>> = OnceLock::new();
     SEAM.get_or_init(|| Mutex::new(None))
@@ -575,8 +645,16 @@ pub fn lemonade() -> Arc<dyn LemonadeEngine> {
         .unwrap_or_else(default_lemonade)
 }
 
+/// `HostLemonade` in host mode (2609-kncz), `ContainerLemonade` otherwise.
 #[cfg(not(test))]
 fn default_lemonade() -> Arc<dyn LemonadeEngine> {
+    #[cfg(target_os = "linux")]
+    if matches!(
+        crate::lemonade_host::current_host_mode(),
+        crate::lemonade_host::HostMode::On(_)
+    ) {
+        return Arc::new(HostLemonade::host_default());
+    }
     Arc::new(ContainerLemonade)
 }
 
@@ -1436,6 +1514,165 @@ mod tests {
                 .unwrap_err()
                 .starts_with("bad_request:")
         );
+        install_lemonade(None);
+    }
+
+    /// 2609-kncz: a fake host lemond on a temp port, bound and reached by the
+    /// name `localhost`. Serves /api/v1/health and /api/v1/unload; records calls.
+    struct FakeLemond {
+        port: u16,
+        models: Arc<Mutex<Vec<String>>>,
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeLemond {
+        fn start(models: &[&str]) -> Self {
+            use std::io::{Read, Write};
+            let listener = TcpListener::bind("localhost:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let models = Arc::new(Mutex::new(
+                models.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+            ));
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let (m, c) = (models.clone(), calls.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut s) = stream else { continue };
+                    let mut buf = vec![0u8; 8192];
+                    let mut got = Vec::new();
+                    // Read the head, then the body by Content-Length.
+                    loop {
+                        let n = s.read(&mut buf).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        got.extend_from_slice(&buf[..n]);
+                        let t = String::from_utf8_lossy(&got).to_string();
+                        if let Some((head, body)) = t.split_once("\r\n\r\n") {
+                            let want = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("Content-Length: "))
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if body.len() >= want {
+                                break;
+                            }
+                        }
+                    }
+                    let t = String::from_utf8_lossy(&got).to_string();
+                    let line = t.lines().next().unwrap_or("").to_string();
+                    c.lock().unwrap().push(line.clone());
+                    let (code, body) = if line.starts_with("GET /api/v1/health") {
+                        let items: Vec<String> = m.lock().unwrap().iter().map(|n| format!(
+                            r#"{{"model_name":"{n}","type":"embedding","slot_pool":"standard/embedding","device":"npu","loaded":true,"is_busy":false}}"#
+                        )).collect();
+                        (
+                            200,
+                            format!(
+                                r#"{{"all_models_loaded":[{}],"max_models":{{"embedding":1}},"status":"ok","version":"9.9.9"}}"#,
+                                items.join(",")
+                            ),
+                        )
+                    } else if line.starts_with("POST /api/v1/unload") {
+                        let body = t.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+                        let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                        let name = v["model_name"].as_str().unwrap_or("").to_string();
+                        m.lock().unwrap().retain(|n| *n != name);
+                        (200, r#"{"status":"success"}"#.to_string())
+                    } else {
+                        (404, "{}".to_string())
+                    };
+                    let _ = write!(
+                        s,
+                        "HTTP/1.0 {code} X\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+            Self {
+                port,
+                models,
+                calls,
+            }
+        }
+
+        fn engine(&self) -> Arc<HostLemonade> {
+            Arc::new(HostLemonade::at("localhost", self.port))
+        }
+    }
+
+    #[test]
+    fn host_lemonade_engine_talks_to_lemond_by_name() {
+        let fake = FakeLemond::start(&["Qwen3-Embedding-0.6B-GGUF"]);
+        let e = fake.engine();
+        let h = e.health().expect("health answered");
+        let r = parse_lemonade_health(&h).unwrap();
+        assert_eq!(r[0].name, "Qwen3-Embedding-0.6B-GGUF");
+        assert_eq!(r[0].device, "npu");
+        e.unload("Qwen3-Embedding-0.6B-GGUF").unwrap();
+        assert!(fake.models.lock().unwrap().is_empty());
+        // Unreachable: health is None (could not ask), unload is a named error.
+        let dead = HostLemonade::at("localhost", 1);
+        assert!(dead.health().is_none());
+        assert!(
+            dead.unload("x")
+                .unwrap_err()
+                .starts_with("inference_unreachable:")
+        );
+    }
+
+    #[test]
+    fn host_lemonade_serves_each_gpu_tool_and_keeps_unload_host_only() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _g = crate::imagegen_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fake = FakeLemond::start(&["Qwen3-Embedding-0.6B-GGUF"]);
+        let ollama = StubOllama::start("qwen2.5:14b", 22 * GIB);
+        install_lemonade(Some(fake.engine()));
+        install_arbiter(Some(Arbiter {
+            llm: Arc::new(HttpOllama(ollama.addr.clone())),
+            meter: Arc::new(Device(ollama.resident.clone())),
+            policy: Policy::Evict,
+            settle: Duration::from_secs(2),
+        }));
+        // gpu.status lists the host lemond's resident.
+        let st = call_tool("gpu.status", &serde_json::json!({}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(st["lemonade_answered"], true, "{st}");
+        assert!(st.to_string().contains("Qwen3-Embedding-0.6B-GGUF"), "{st}");
+        // gpu.load_advice and gpu.forecast decide from the host lemond's health.
+        let args = serde_json::json!({"model": "Qwen3-Embedding-0.6B-GGUF", "type": "embedding"});
+        assert_eq!(load_advice("hl-test-a", &args).unwrap()["admit"], true);
+        assert!(forecast("hl-test-a", &args).is_ok());
+        // gpu.unload_model from a forge lane: host_only, and lemond never sees /unload.
+        let e = call_tool(
+            "gpu.unload_model",
+            &serde_json::json!({"model": "Qwen3-Embedding-0.6B-GGUF"}),
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(e.starts_with("host_only:"), "{e}");
+        assert!(
+            !fake
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.contains("/unload")),
+            "a forge lane must never reach the host lemond's /unload"
+        );
+        assert_eq!(fake.models.lock().unwrap().len(), 1);
+        // The tray (host) may unload it.
+        let ok = arbiter()
+            .unload_model_as("Qwen3-Embedding-0.6B-GGUF", Caller::Host)
+            .unwrap();
+        assert_eq!(ok["evicted"]["engine"], "lemonade");
+        assert!(fake.models.lock().unwrap().is_empty());
+        install_arbiter(None);
         install_lemonade(None);
     }
 
