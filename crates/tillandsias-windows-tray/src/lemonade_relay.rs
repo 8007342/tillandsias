@@ -75,6 +75,16 @@ pub mod hv {
                 });
                 let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
                 admin.timeout = Duration::from_secs(180);
+                // The windows profile of the embedded role map. Unreadable: no
+                // role may be loaded (empty set), so nothing is forge-loaded.
+                let chat_policy = crate::role_preload::chat_policy(
+                    crate::role_preload::ROLE_MAP_JSON,
+                    "windows",
+                )
+                .unwrap_or_else(|e| {
+                    tracing::warn!(%e, "lemonade relay: role map unreadable; chat guard loads nothing");
+                    ChatPolicy::from_profile(Default::default(), None, Default::default())
+                });
                 let mut chat_admin = crate::lemonade_models::HttpAdmin::tray_default();
                 // A 35B load takes about a minute; the guard bounds the wait itself.
                 chat_admin.timeout = Duration::from_secs(180);
@@ -85,7 +95,7 @@ pub mod hv {
                         // 2683-g4e6: bounded host-side chat loads, fat models one at a time.
                         .with_chat_guard(Arc::new(ChatGuard::new(
                             Arc::new(chat_admin),
-                            ChatPolicy::host_default(),
+                            chat_policy,
                         ))),
                 )
             })

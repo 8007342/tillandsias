@@ -1300,13 +1300,24 @@ impl crate::embed::EmbedAdmin for FakeChatAdmin {
 }
 
 fn chat_policy() -> ChatPolicy {
-    ChatPolicy {
-        ctx_size: 32768,
-        fat: ["Qwen3.6-35B-A3B-MTP-GGUF".to_string()]
+    let mut p = ChatPolicy::from_profile(
+        ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        Some(32768),
+        ["Qwen3.6-35B-A3B-MTP-GGUF".to_string()]
             .into_iter()
             .collect(),
-        retry_after_secs: 5,
-        load_wait: std::time::Duration::from_secs(5),
+    );
+    p.load_wait = std::time::Duration::from_secs(5);
+    p
+}
+
+fn busy_of(e: AdmitError) -> LoadBusy {
+    match e {
+        AdmitError::Busy(b) => b,
+        other => panic!("expected busy, got {other:?}"),
     }
 }
 
@@ -1356,7 +1367,7 @@ async fn a_second_in_flight_request_to_a_fat_model_is_busy_until_the_first_ends(
     let admin = FakeChatAdmin::new(&[fat], true);
     let guard = ChatGuard::new(admin, chat_policy());
     let first = guard.admit(fat).await.expect("first is admitted");
-    let busy = guard.admit(fat).await.err().expect("second is busy");
+    let busy = busy_of(guard.admit(fat).await.err().expect("second is busy"));
     assert!(busy.reason.starts_with("pool_busy:"), "{}", busy.reason);
     assert_eq!(busy.retry_after_secs, 5);
     drop(first);
@@ -1378,11 +1389,55 @@ async fn a_small_model_takes_concurrent_requests() {
 async fn unknown_residency_is_busy_never_an_unbounded_auto_load() {
     let admin = FakeChatAdmin::new(&[], false);
     let guard = ChatGuard::new(admin.clone(), chat_policy());
-    let busy = guard
-        .admit("Qwen3-4B-Instruct-2507-GGUF")
-        .await
-        .err()
-        .expect("busy");
+    let busy = busy_of(
+        guard
+            .admit("Qwen3-4B-Instruct-2507-GGUF")
+            .await
+            .err()
+            .expect("busy"),
+    );
     assert!(busy.reason.starts_with("load_floor:"), "{}", busy.reason);
     assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_unresident_model_outside_the_role_set_is_refused_and_never_loaded() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let err = guard
+        .admit("Qwen3.8-27B-ThinkingCoder")
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(
+        err,
+        AdmitError::Refused {
+            name: "not-a-role",
+            model: "Qwen3.8-27B-ThinkingCoder".into()
+        }
+    );
+    assert!(
+        admin.loads.lock().unwrap().is_empty(),
+        "ruling (b): no forge-triggered load"
+    );
+}
+
+#[tokio::test]
+async fn a_resident_model_outside_the_role_set_is_still_served() {
+    let admin = FakeChatAdmin::new(&["Qwen3.8-27B-ThinkingCoder"], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    assert!(guard.admit("Qwen3.8-27B-ThinkingCoder").await.is_ok());
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[test]
+fn without_a_profile_ctx_the_load_names_the_model_only() {
+    let v: serde_json::Value = serde_json::from_str(&chat_load_body("Qwen4", None)).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"model_name": "Qwen4"}),
+        "Lemonade's saved options apply"
+    );
+    let v: serde_json::Value = serde_json::from_str(&chat_load_body("Qwen4", Some(65536))).unwrap();
+    assert_eq!(v["ctx_size"], 65536);
 }

@@ -66,6 +66,10 @@ local PINNED_TESTS = {
     "withheld_embed_models_leave_the_approved_set",
     -- 2587-rbsy: /health is forwarded read-only; /load, /unload, /pull, /delete stay 403
     "get_health_is_forwarded_read_only",
+    -- 2683-g4e6 ruling (b): the chat guard loads only role models, bounded
+    "an_unresident_model_outside_the_role_set_is_refused_and_never_loaded",
+    "an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding",
+    "a_second_in_flight_request_to_a_fat_model_is_busy_until_the_first_ends",
 }
 
 -- 2557-qemb ruling (b): the tray pre-loads the embed model host-side (the relay

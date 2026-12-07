@@ -7,8 +7,9 @@
 //! llama-server aborted twice (0xc0000409) while four OpenCode sub-agents hit
 //! the 35B coder at once. The relay now owns both decisions, host-side, so
 //! "forges never load" still holds:
-//!   1. an unresident chat model is loaded HERE with the role map's ctx
-//!      (32768) before the request is forwarded, once, with concurrent first
+//!   1. an unresident ROLE chat model is loaded HERE with the profile's ctx
+//!      (none: Lemonade's saved per-model options) before forwarding; any
+//!      other unresident model is refused (ruling (b)), never loaded; once, with concurrent first
 //!      requests waiting on that one load; residency that cannot be read is a
 //!      busy answer, never an unbounded auto-load;
 //!   2. a model flagged fat takes one request in flight; a second one is a
@@ -21,12 +22,17 @@ use std::time::Duration;
 use crate::LoadBusy;
 use crate::embed::EmbedAdmin;
 
-/// What the host decided for chat models (from the role map).
+/// What the host decided for chat models, from its role-map profile.
 #[derive(Debug, Clone)]
 pub struct ChatPolicy {
-    /// The ctx_size every host-side chat load carries (role map `chat_ctx_size`).
-    pub ctx_size: u32,
-    /// Models that take one in-flight request.
+    /// The active profile's chat-role models: the ONLY models this guard may
+    /// load. Ruling (b): the tray loads its role set; any other unresident
+    /// model is a forge-triggered load, so it is refused, never loaded.
+    pub roles: BTreeSet<String>,
+    /// The profile's `chat_ctx_size`. `None` sends no ctx_size, so Lemonade's
+    /// saved per-model options (recipe_options.json) apply untouched.
+    pub ctx_size: Option<u32>,
+    /// Models that take one in-flight request (the profile's `fat` list).
     pub fat: BTreeSet<String>,
     /// Retry-After for a busy answer.
     pub retry_after_secs: u64,
@@ -35,27 +41,42 @@ pub struct ChatPolicy {
 }
 
 impl ChatPolicy {
-    /// doris-class defaults: ctx 32768, the 35B coder is fat.
-    pub fn host_default() -> Self {
+    /// A profile's policy with the default pacing (Retry-After 5 s, 110 s
+    /// load wait). Nothing is hard-coded: roles, ctx and fat come from the
+    /// caller's role-map profile.
+    pub fn from_profile(
+        roles: BTreeSet<String>,
+        ctx_size: Option<u32>,
+        fat: BTreeSet<String>,
+    ) -> Self {
         Self {
-            ctx_size: 32768,
-            fat: [
-                "Qwen3.6-35B-A3B-MTP-GGUF",
-                "Qwen3.6-35B-A3B-GGUF",
-                "Qwen3.8-27B-GGUF",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+            roles,
+            ctx_size,
+            fat,
             retry_after_secs: 5,
             load_wait: Duration::from_secs(110),
         }
     }
 }
 
-/// The `/api/v1/load` body for a chat model.
-pub fn chat_load_body(model: &str, ctx_size: u32) -> String {
-    serde_json::json!({ "model_name": model, "ctx_size": ctx_size }).to_string()
+/// The `/api/v1/load` body for a chat model. Without a profile ctx the body
+/// names the model only, so Lemonade's saved per-model options win.
+pub fn chat_load_body(model: &str, ctx_size: Option<u32>) -> String {
+    match ctx_size {
+        Some(ctx) => serde_json::json!({ "model_name": model, "ctx_size": ctx }),
+        None => serde_json::json!({ "model_name": model }),
+    }
+    .to_string()
+}
+
+/// Why a chat request was not admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmitError {
+    /// Try again: a 503 with Retry-After.
+    Busy(LoadBusy),
+    /// Retrying will not help (an unresident non-role model): a named 403,
+    /// `refused:lemonade-relay:<reason>`, and no load.
+    Refused { name: &'static str, model: String },
 }
 
 pub struct ChatGuard {
@@ -99,12 +120,14 @@ impl ChatGuard {
 
     /// Admit one request for `model`: the in-flight cap first (cheap, no I/O),
     /// then residency, loading bounded when absent.
-    pub async fn admit(&self, model: &str) -> Result<ChatPermit, LoadBusy> {
+    pub async fn admit(&self, model: &str) -> Result<ChatPermit, AdmitError> {
         let permit = {
             let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
             let n = m.entry(model.to_string()).or_insert(0);
             if self.policy.fat.contains(model) && *n >= 1 {
-                return Err(self.busy(format!("pool_busy:inflight:{model}")));
+                return Err(AdmitError::Busy(
+                    self.busy(format!("pool_busy:inflight:{model}")),
+                ));
             }
             *n += 1;
             ChatPermit {
@@ -116,9 +139,15 @@ impl ChatGuard {
         Ok(permit)
     }
 
-    async fn ensure_resident(&self, model: &str) -> Result<(), LoadBusy> {
-        if self.resident(model).await? {
+    async fn ensure_resident(&self, model: &str) -> Result<(), AdmitError> {
+        if self.resident(model).await.map_err(AdmitError::Busy)? {
             return Ok(());
+        }
+        if !self.policy.roles.contains(model) {
+            return Err(AdmitError::Refused {
+                name: "not-a-role",
+                model: model.to_string(),
+            });
         }
         let lock = {
             let mut l = self.loading.lock().unwrap_or_else(|e| e.into_inner());
@@ -131,7 +160,7 @@ impl ChatGuard {
             if self.resident(model).await? {
                 return Ok(());
             }
-            tracing::info!(%model, ctx = self.policy.ctx_size, "lemonade relay: preloading chat model bounded");
+            tracing::info!(%model, ctx = ?self.policy.ctx_size, "lemonade relay: preloading a role chat model");
             self.admin
                 .load(chat_load_body(model, self.policy.ctx_size))
                 .await
@@ -139,8 +168,10 @@ impl ChatGuard {
         })
         .await;
         match r {
-            Ok(r) => r,
-            Err(_) => Err(self.busy(format!("load_floor:preloading:{model}"))),
+            Ok(r) => r.map_err(AdmitError::Busy),
+            Err(_) => Err(AdmitError::Busy(
+                self.busy(format!("load_floor:preloading:{model}")),
+            )),
         }
     }
 

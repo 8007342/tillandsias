@@ -100,6 +100,30 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
     })
 }
 
+/// ORDER 2683-g4e6: the relay's chat-guard policy from the same profile. The
+/// guard may load only the profile's chat-role models, with the profile's
+/// ctx; `fat` (optional, default none) takes one request in flight.
+pub fn chat_policy(
+    json: &str,
+    profile: &str,
+) -> Result<tillandsias_lemonade_relay::ChatPolicy, String> {
+    let set = preload_set(json, profile)?;
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
+    let fat = v["profiles"][profile]["fat"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect();
+    let ctx = u32::try_from(set.chat_ctx_size).map_err(|e| e.to_string())?;
+    Ok(tillandsias_lemonade_relay::ChatPolicy::from_profile(
+        set.chat.into_iter().collect(),
+        Some(ctx),
+        fat,
+    ))
+}
+
 /// Every id Lemonade reports `downloaded: true`.
 pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
     let v: serde_json::Value =
