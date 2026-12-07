@@ -646,11 +646,12 @@ pub fn lemonade() -> Arc<dyn LemonadeEngine> {
 }
 
 /// `HostLemonade` in host mode (2609-kncz), `ContainerLemonade` otherwise.
+/// The decision is cached (on 30 s, off 10 s) so gpu.* calls do not each probe.
 #[cfg(not(test))]
 fn default_lemonade() -> Arc<dyn LemonadeEngine> {
     #[cfg(target_os = "linux")]
     if matches!(
-        crate::lemonade_host::current_host_mode(),
+        crate::lemonade_host::cached_host_mode(),
         crate::lemonade_host::HostMode::On(_)
     ) {
         return Arc::new(HostLemonade::host_default());
