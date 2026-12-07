@@ -485,7 +485,6 @@ scripts scripts/test-opencode-vault-auth-content.sh 3
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
 scripts scripts/test-plan-binary-copy-refresh.sh 1
 scripts scripts/test-plan-only-lane-structural.sh 8
-scripts scripts/test-podman-mock-refusal.sh 4
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-selector-drops-cross-branch-claims.sh 6
