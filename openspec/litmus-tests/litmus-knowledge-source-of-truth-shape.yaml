@@ -13,7 +13,7 @@ preconditions:
 
 critical_path:
   - step: "verify the debug-source fetch script is manifest-driven"
-    command: "grep -F 'MANIFEST=\"$SCRIPT_DIR/debug-sources.toml\"' scripts/fetch-debug-source.sh && grep -F 'VENDOR_DIR=\"$PROJECT_ROOT/vendor/debug\"' scripts/fetch-debug-source.sh"
+    command: "grep -F '/scripts/debug-sources.toml' scripts/lua/fetch-debug-source.lua && grep -F '/vendor/debug' scripts/lua/fetch-debug-source.lua"
     timeout_ms: 3000
 
   - step: "verify vendor/debug stays ignored"
@@ -21,7 +21,8 @@ critical_path:
     timeout_ms: 3000
 
   - step: "verify the script advertises local source listing without fetching"
-    command: "bash scripts/fetch-debug-source.sh | grep -F 'Available debug sources' && bash scripts/fetch-debug-source.sh | grep -F 'Usage:'"
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/fetch-debug-source.lua); case \"$out\" in *'Available debug sources'*'Usage:'*ok:debug-source:listed) echo 'ok: lists sources without fetching' ;; *) echo \"FAIL: $out\"; exit 1 ;; esac"
+    expected_behavior: "ok: lists sources without fetching"
     timeout_ms: 5000
 
   - step: "verify the authority hierarchy clause is present in the spec body"
@@ -57,5 +58,5 @@ observability:
     test: "knowledge-source-of-truth-shape"
 
 rollback:
-  on_failure: "inspect scripts/fetch-debug-source.sh, .gitignore, and openspec/specs/knowledge-source-of-truth/spec.md for drift"
+  on_failure: "inspect scripts/lua/fetch-debug-source.lua, .gitignore, and openspec/specs/knowledge-source-of-truth/spec.md for drift"
   command: "sed -n '1,260p' openspec/specs/knowledge-source-of-truth/spec.md && printf '\\n---\\n' && grep -n 'vendor/debug/' .gitignore"

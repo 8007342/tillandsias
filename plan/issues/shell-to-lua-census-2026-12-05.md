@@ -183,7 +183,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/drain-queue.sh` | tool | 221 | - |  |  |  |
 | pure | `scripts/ensure-hooks.sh` | tool | 159 | - | #1223 |  |  |
 | pure | `scripts/fetch-cheatsheet-source.sh` | tool | 28 | - |  |  |  |
-| pure | `scripts/fetch-debug-source.sh` | tool | 74 | - |  |  |  |
+| pure | `scripts/fetch-debug-source.sh` | tool | 74 | - |  |  | ported: scripts/lua/fetch-debug-source.lua |
 | pure | `scripts/finalize-cycle.sh` | tool | 216 | - | #1195 |  |  |
 | pure | `scripts/fixtures/codex-mcp-stub.sh` | fixture | 140 | - |  |  |  |
 | pure | `scripts/fixtures/ignore-term-and-sleep.sh` | fixture | 6 | - |  |  |  |
