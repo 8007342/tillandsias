@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge (Windows) at the coordinator's request, 2026-12-07.
+packets:
+  - packet_id: build-preflight-runs-from-a-git-worktree-on-windows-wsl2
+    order: 2682-nwpz
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    pickup_role: windows
+    capability_tags: [build, wsl2, windows, worktree, preflight]
+    size: S
+    related: [667-kfyn, 2677-abfu]
+    title: |
+      ./build.sh --preflight runs from a git worktree on Windows (the WSL2 source mirror clones a worktree's gitfile)
+    context: |
+      Measured on doris 2026-12-07T20:48:48Z in C:/Users/bullo/wt-relay (a worktree of the main checkout):
+        [wsl2-builder] Re-execing inside 'tillandsias-build' WSL2 distro...
+        [wsl2-src-mirror] first run: cloning /mnt/c/Users/bullo/wt-relay into /srv/tillandsias-wsl2-src/wt-relay (one-time pack copy)
+        fatal: gitfile does not point to a valid repository: /mnt/c/Users/bullo/wt-relay/.git
+      A worktree's .git is a gitfile naming a Windows path (C:/Users/.../.git/worktrees/<name>), which the distro
+      cannot resolve. Every Windows peer working in a worktree loses the ~1-minute preflight that saves ~17-minute
+      land-queue evictions (#2065 was evicted in run265 for a STEP_READS path that preflight would have caught).
+    exit_criteria:
+      - 'from a git worktree on a Windows host, ./build.sh --preflight re-execs into tillandsias-build and runs to a verdict'
+      - 'a litmus arm creates a worktree and runs the preflight mirror step: red on today''s code (gitfile not valid), green after'
+    verifiable_closure: 'litmus arm scripts/lua/test-wsl2-preflight-from-worktree.lua green on doris from a worktree; red at the filing commit.'
+    unscoreable: |
+      unpinnable-until-the-guard-exists: the arm ships as scripts/lua/test-wsl2-preflight-from-worktree.lua in the same commit as the mirror fix (1136-n8sh).
+    next_action: Resolve the gitfile's commondir to its /mnt/c path (or clone from the main repo plus the worktree's HEAD) in the wsl2 source-mirror step.
