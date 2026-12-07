@@ -22,7 +22,9 @@
 --   violation:lemonade-relay-policy:tests-failed:<name>          exit 1
 -- Test seam: LEMONADE_RELAY_FIXTURE_FILE names a recorded cargo transcript.
 
-local SOURCE = "crates/tillandsias-windows-tray/src/lemonade_relay.rs"
+-- 2677-abfu: the policy core moved to the shared crate; the tray keeps only hv
+-- and the dark-flag test, so both crates' tests run below.
+local SOURCE = "crates/tillandsias-lemonade-relay/src/lib.rs"
 
 local APPROVED_ROUTES = {
     "GET /api/v1/models",
@@ -68,7 +70,7 @@ local PINNED_TESTS = {
 
 -- 2557-qemb ruling (b): the tray pre-loads the embed model host-side (the relay
 -- keeps denying /load); its llamacpp_args are policy, pinned here.
-local MODELS_SOURCE = "crates/tillandsias-windows-tray/src/lemonade_models.rs"
+local MODELS_SOURCE = "crates/tillandsias-lemonade-relay/src/embed.rs"
 local EMBED_ARGS_PIN = 'pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";'
 
 
@@ -101,9 +103,11 @@ if fixture ~= nil and fixture ~= "" then
 else
     local cargo = require("common.fixture").which("cargo") or require("common.fixture").which("cargo.exe")
     if not cargo then verdict.emit("skip:lemonade-relay-policy-unverifiable:no-cargo", 0) end
-    local r = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray",
+    local core = proc.run({ argv = { cargo, "test", "-p", "tillandsias-lemonade-relay" }, timeout_ms = 170000 })
+    local tray = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray",
         "--bin", "tillandsias-windows-tray", "lemonade_relay" }, timeout_ms = 170000 })
-    output = (r.stdout or "") .. "\n" .. (r.stderr or "")
+    output = (core.stdout or "") .. "\n" .. (core.stderr or "") .. "\n"
+        .. (tray.stdout or "") .. "\n" .. (tray.stderr or "")
 end
 
 if text.contains(output, "Application Control policy has blocked") then
