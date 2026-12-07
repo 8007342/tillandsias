@@ -908,7 +908,7 @@ attempt_plan_only_lane() {
                     # ORDER 1141-f5nk (filed by pirria). THE SAME DEFECT AS THE
                     # plan/issues ARM BELOW, one directory over, and with the
                     # same perverse incentive. 829-dkuc makes recording a
-                    # de-slop sweep a REQUIRED step — `check-deslop-due.sh
+                    # de-slop sweep a REQUIRED step — `check-deslop-due.lua
                     # record` refuses without its counts, and the sweep's kill
                     # rule counts only sweeps that examined new rows — but this
                     # lane never listed plan/deslop-sweeps.d/, so the mandatory

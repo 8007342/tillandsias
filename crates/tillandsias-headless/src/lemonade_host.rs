@@ -13,8 +13,8 @@ use std::time::Duration;
 
 pub(crate) const LEMONADE_HOST_ENV: &str = "TILLANDSIAS_LEMONADE_HOST";
 pub(crate) const LEMONADE_HOST_HEALTH_URL: &str = "http://localhost:13305/api/v1/health";
-const PROBE_HOST: &str = "localhost";
-const PROBE_PORT: u16 = 13305;
+pub(crate) const PROBE_HOST: &str = "localhost";
+pub(crate) const PROBE_PORT: u16 = 13305;
 const PROBE_PATH: &str = "/api/v1/health";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RESPONSE: u64 = 64 * 1024;
@@ -73,17 +73,46 @@ pub(crate) fn judge_health(code: u16, body: &str) -> Result<String, String> {
 
 /// Real loopback probe: HTTP/1.0 GET via `localhost`; returns (status, body).
 pub(crate) fn probe_health() -> Result<(u16, String), String> {
-    let addrs = (PROBE_HOST, PROBE_PORT)
+    http_call(
+        PROBE_HOST,
+        PROBE_PORT,
+        "GET",
+        PROBE_PATH,
+        None,
+        PROBE_TIMEOUT,
+    )
+}
+
+/// One HTTP/1.0 request to `host:port`, connecting only to a loopback
+/// resolution of `host` (a name, e.g. `localhost`). `body` is JSON when set.
+/// Returns (status, body). Used by the probe and by `gpu_queue::HostLemonade`
+/// (order 2609-kncz, task 4.1).
+pub(crate) fn http_call(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, String), String> {
+    let addrs = (host, port)
         .to_socket_addrs()
-        .map_err(|e| format!("resolve {PROBE_HOST}: {e}"))?;
-    let mut last = String::from("no loopback address for localhost");
+        .map_err(|e| format!("resolve {host}: {e}"))?;
+    let mut last = format!("no loopback address for {host}");
     for addr in addrs.filter(|a| a.ip().is_loopback()) {
-        match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
+        match TcpStream::connect_timeout(&addr, timeout) {
             Ok(mut s) => {
-                s.set_read_timeout(Some(PROBE_TIMEOUT)).ok();
-                s.set_write_timeout(Some(PROBE_TIMEOUT)).ok();
-                let req =
-                    format!("GET {PROBE_PATH} HTTP/1.0\r\nHost: {PROBE_HOST}:{PROBE_PORT}\r\n\r\n");
+                s.set_read_timeout(Some(timeout)).ok();
+                s.set_write_timeout(Some(timeout)).ok();
+                let mut req = format!("{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\n");
+                if let Some(b) = body {
+                    req.push_str(&format!(
+                        "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                        b.len()
+                    ));
+                }
+                req.push_str("\r\n");
+                req.push_str(body.unwrap_or(""));
                 s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
                 let mut raw = Vec::new();
                 (&mut s)
@@ -114,6 +143,62 @@ pub(crate) fn current_host_mode() -> HostMode {
     decide_host_mode(env.as_deref(), probe_health)
 }
 
+/// How long a cached "on" is trusted (2609-kncz): a lemond stop is noticed
+/// within this.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) const CACHE_ON_TTL: Duration = Duration::from_secs(30);
+/// How long a cached "off" (opt-in set, probe failed) is trusted: a lemond
+/// start is noticed within this.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) const CACHE_OFF_TTL: Duration = Duration::from_secs(10);
+
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) type HostModeCache = std::sync::Mutex<Option<(std::time::Instant, HostMode)>>;
+
+/// Cached decision for the hot gpu.* path. The env check is never cached: an
+/// opt-in other than "1" is off at once, with no probe and no cache write.
+/// With the opt-in, a cached answer is reused until its TTL (on 30 s, off
+/// 10 s) runs out; then `probe` runs once and the answer is stored.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) fn decide_host_mode_cached(
+    cache: &HostModeCache,
+    env: Option<&str>,
+    now: std::time::Instant,
+    probe: impl FnOnce() -> Result<(u16, String), String>,
+) -> HostMode {
+    if env != Some("1") {
+        return decide_host_mode(env, probe);
+    }
+    let mut slot = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, mode)) = slot.as_ref() {
+        let ttl = match mode {
+            HostMode::On(_) => CACHE_ON_TTL,
+            HostMode::Off(_) => CACHE_OFF_TTL,
+        };
+        if now.saturating_duration_since(*at) < ttl {
+            return mode.clone();
+        }
+    }
+    let mode = decide_host_mode(env, probe);
+    *slot = Some((now, mode.clone()));
+    mode
+}
+
+/// The cached decision with the real env, clock and probe. Used by
+/// `gpu_queue::default_lemonade`; `--status-check` uses the uncached
+/// [`current_host_mode`].
+#[cfg_attr(any(test, not(feature = "host-services")), allow(dead_code))]
+pub(crate) fn cached_host_mode() -> HostMode {
+    static CACHE: HostModeCache = std::sync::Mutex::new(None);
+    let env = std::env::var(LEMONADE_HOST_ENV).ok();
+    decide_host_mode_cached(
+        &CACHE,
+        env.as_deref(),
+        std::time::Instant::now(),
+        probe_health,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +207,59 @@ mod tests {
     fn ok(body: &str) -> impl FnOnce() -> Result<(u16, String), String> {
         let b = body.to_string();
         move || Ok((200, b))
+    }
+
+    #[test]
+    fn cache_hits_within_ttl_and_reprobes_after_expiry() {
+        let cache: HostModeCache = std::sync::Mutex::new(None);
+        let t0 = std::time::Instant::now();
+        let probes = Cell::new(0);
+        let healthy = || {
+            probes.set(probes.get() + 1);
+            Ok((200, r#"{"status":"ok","version":"1"}"#.to_string()))
+        };
+        let m = decide_host_mode_cached(&cache, Some("1"), t0, healthy);
+        assert_eq!(m, HostMode::On("1".into()));
+        // Hit: 29 s later, no probe.
+        let m = decide_host_mode_cached(&cache, Some("1"), t0 + Duration::from_secs(29), healthy);
+        assert_eq!((m, probes.get()), (HostMode::On("1".into()), 1));
+        // On expires at 30 s: re-probed, now down -> off, cached 10 s.
+        let down = || {
+            probes.set(probes.get() + 1);
+            Err("connect: refused".to_string())
+        };
+        let t1 = t0 + Duration::from_secs(30);
+        assert!(matches!(
+            decide_host_mode_cached(&cache, Some("1"), t1, down),
+            HostMode::Off(_)
+        ));
+        assert_eq!(probes.get(), 2);
+        let m = decide_host_mode_cached(&cache, Some("1"), t1 + Duration::from_secs(9), healthy);
+        assert!(matches!(m, HostMode::Off(_)), "off cached for 10 s");
+        assert_eq!(probes.get(), 2);
+        // Off expires at 10 s: a restarted lemond is noticed.
+        let m = decide_host_mode_cached(&cache, Some("1"), t1 + Duration::from_secs(10), healthy);
+        assert_eq!((m, probes.get()), (HostMode::On("1".into()), 3));
+    }
+
+    #[test]
+    fn cache_env_off_bypasses_probe_and_cache() {
+        let t0 = std::time::Instant::now();
+        let cache: HostModeCache = std::sync::Mutex::new(Some((t0, HostMode::On("1".into()))));
+        let probed = Cell::new(false);
+        for env in [None, Some("0")] {
+            let m = decide_host_mode_cached(&cache, env, t0, || {
+                probed.set(true);
+                Ok((200, r#"{"status":"ok"}"#.into()))
+            });
+            assert!(
+                matches!(m, HostMode::Off(_)),
+                "a cached on never outlives the opt-in"
+            );
+        }
+        assert!(!probed.get());
+        // The cache was neither read nor written.
+        assert_eq!(*cache.lock().unwrap(), Some((t0, HostMode::On("1".into()))));
     }
 
     #[test]

@@ -19,13 +19,13 @@ budget, and every rule below was applied there before it was written here.
 
 `methodology.yaml` is the source of truth. The sweep is a scheduled
 meta-orchestration step, never a build gate. Its clock, record grammar and
-kill rule live in `scripts/check-deslop-due.sh` and
+kill rule live in `scripts/lua/check-deslop-due.lua` and
 `scripts/lua/check-deslop-sweep-health.lua`; this file does not redefine them.
 
 ## 0 — Is it due, and is it budgeted?
 
 ```bash
-scripts/check-deslop-due.sh check     # exit 0 = NOT due; prints ok:deslop-not-due:… or deslop-due:…
+tillandsias-plan script run scripts/lua/check-deslop-due.lua     # exit 0 = NOT due; prints ok:deslop-not-due:… or deslop-due:…
 tillandsias-plan script run scripts/lua/check-deslop-sweep-health.lua  # the ritual detector; a red here retires the sweep, not the queue
 ```
 
@@ -121,7 +121,7 @@ The coordinator applies the confirmed diffs from the workers' returned text
 allowed, then records:
 
 ```bash
-scripts/check-deslop-due.sh record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
+tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
 scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> main_ctx=<n> subagent_tokens=<n> agents=<n> by_model=<sonnet:11,opus:1> label=deslop-sweep
 ```
 
