@@ -27,5 +27,7 @@ packets:
       - 'openspec/specs/inference-policy-router/capability-record.schema.json documents every field and the stale rule.'
       - 'litmus:capability-record-shape passes, with negative controls for residency, code, missing and extra fields.'
       - 'The Linux host tray writes the record at start behind host-services; a guest record is profile unknown.'
+    verifiable_closure: |
+      litmus:capability-record-shape passes (required fields, no code, epoch bump, guest unknown, no residency, negative controls), and capability::tests pass in tillandsias-headless.
     related: [2609-kncz, 2685-jycj]
     next_action: Land after #2067; then A2 serves it as forge-plan://capability.
