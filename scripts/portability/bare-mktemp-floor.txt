@@ -2,7 +2,6 @@
 # they ignore TMPDIR, so the preflight door's per-guard TMPDIR sweep never sees them.
 # May only DESCEND: give the site a "${TMPDIR:-/tmp}/<name>.XXXXXX" template and lower its line.
 scripts/build-macos-tray.sh 1
-scripts/census-litmus-layer-classification.sh 1
 scripts/check-append-vs-origin-fold.sh 1
 scripts/check-capability-row.sh 2
 scripts/check-daily-maintenance.sh 1
@@ -15,7 +14,7 @@ scripts/check-mo-full-attestations.sh 1
 scripts/check-plan-binary-current.sh 1
 scripts/check-release-asset-integrity.sh 1
 scripts/check-script-exec-bits.sh 1
-scripts/cycle-preflight.sh 2
+scripts/cycle-preflight.sh 1
 scripts/e2e-preflight.sh 1
 scripts/fleet-activity.sh 1
 scripts/forge-validate.sh 1
@@ -34,20 +33,17 @@ scripts/materialize-macos-tar-to-img.sh 1
 scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
 scripts/refusal-calibration/apply-relabelled-561.sh 1
-scripts/scan-litmus-expression-pinning.sh 1
 scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
-scripts/test-groundtruth-corpus-declaration.sh 3
 scripts/test-image-build-convergence.sh 1
 scripts/test-opencode-vault-auth-content.sh 1
 scripts/test-plan-binary-probe.sh 1
 scripts/test-preflight-fixtures-default-target.sh 1
 scripts/test-salvage-net.sh 1
 scripts/test-sigpipe-verdict-pipelines.sh 1
-scripts/test-skill-canonicalization-remedy.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
 scripts/update-convergence-dashboard.sh 2

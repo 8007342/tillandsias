@@ -1,0 +1,16 @@
+packets:
+  - packet_id: disk-preflight-refuses-to-evict-a-worktree-containing-another
+    order: 2675-4mm8
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [disk, worktree, plan-binary]
+    estimated_hours: 3
+    observed_by: lenovinha
+    title: |
+      tillandsias-plan disk-preflight evicts a worktree that contains another registered worktree, deleting the nested one without checking it; it must refuse and name the nested worktree (dirty or clean) unless the child is evicted first
+    unscoreable: "unpinnable-until-the-guard-exists: the deliverable is litmus:disk-preflight-refuses-nested-worktree (openspec/litmus-tests/litmus-disk-preflight-refuses-nested-worktree.yaml), written in the same commit as the fix; its arms build a parent worktree holding a nested dirty worktree and one holding a nested clean worktree, assert both evictions are refused naming the child, and fail on the tool as of 2026-12-07"
+    context: |
+      Measured on lenovinha 2026-12-07: a forced run (--floor-gib 2000, to clear a 565 GB target/) evicted 99 clean, pushed worktrees under target/work. Two worktrees it was not asked to judge lived inside evicted parents (target/work/<parent>/target/work/<child>): wt-27uv (clean; its commits survived on the branch ref) and wt-2240-bkdb (detached, one uncommitted path, now unrecoverable). The dry-run's would-evict list did not name either. The clean+pushed check covers only the worktree being evicted. Gate worktrees carry their own target/work, so nesting is normal here. Until this lands, coordinator ruling: no disk-preflight runs over target/work.

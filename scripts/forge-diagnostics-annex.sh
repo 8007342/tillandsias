@@ -46,7 +46,7 @@ DIAG_DIR="target/forge-diagnostics"
 PROMPT_FILE="plan/diagnostics/forge-diagnostics-prompt.txt"
 MARKER="${DIAG_DIR}/current-prompt.sha256"
 SKIP_LOG="${DIAG_DIR}/cycle-skips.log"
-DISTILL="${SCRIPT_DIR}/distill-forge-diagnostics.sh"
+DISTILL="scripts/lua/distill-forge-diagnostics.lua"
 
 log() { echo "[forge-annex] $*"; }
 
@@ -133,8 +133,10 @@ if TILLANDSIAS_NO_TRAY=1 tillandsias . --opencode --diagnostics --port 19080 \
       log "FINDING: stderr capture is empty — no container_launch event stream observed; recorded, non-blocking"
     fi
     # Distill into a durable plan/diagnostics summary (also non-blocking).
-    if [[ -x "$DISTILL" ]]; then
-      "$DISTILL" --latest "$RAW_LOG" || log "FINDING: distillation reported an issue (non-blocking)"
+    if [[ -f "$DISTILL" ]] && plan_bin="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)"; then
+      "$plan_bin" script run "$DISTILL" -- --latest "$RAW_LOG" || log "FINDING: distillation reported an issue (non-blocking)"
+    else
+      log "FINDING: no runnable tillandsias-plan to distill with (non-blocking)"
     fi
   else
     log "FINDING: diagnostics capture produced empty output — recorded, non-blocking"

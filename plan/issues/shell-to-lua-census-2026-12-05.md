@@ -172,14 +172,14 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-yaml-reader-availability.sh` | decider | 79 | - |  |  |  |
 | pure | `scripts/checksum.sh` | tool | 45 | - |  |  |  |
 | pure | `scripts/claim-ledger-node.sh` | tool | 277 | - |  |  |  |
-| pure | `scripts/claude-delegate.sh` | tool | 70 | - |  |  |  |
+| pure | `scripts/claude-delegate.sh` | tool | 70 | - |  |  | PORTED: scripts/lua/claude-delegate.lua |
 | pure | `scripts/convergence-log-path.sh` | tool | 77 | - |  |  |  |
 | pure | `scripts/cycle-checkout-lock.sh` | tool | 525 | - |  |  |  |
 | pure | `scripts/cycle-metrics.sh` | tool | 1707 | - | #1213 |  |  |
 | pure | `scripts/delegate-outcome.sh` | tool | 367 | - | #1195 |  |  |
 | pure | `scripts/derive-host-identity.sh` | tool | 196 | - |  |  |  |
 | pure | `scripts/dev-host-experts.sh` | tool | 128 | - |  |  |  |
-| pure | `scripts/distill-forge-diagnostics.sh` | tool | 39 | - |  |  |  |
+| pure | `scripts/distill-forge-diagnostics.sh` | tool | 39 | - |  |  | ported: scripts/lua/distill-forge-diagnostics.lua, byte-identical summary |
 | pure | `scripts/drain-queue.sh` | tool | 221 | - |  |  |  |
 | pure | `scripts/ensure-hooks.sh` | tool | 159 | - | #1223 |  |  |
 | pure | `scripts/fetch-cheatsheet-source.sh` | tool | 28 | - |  |  |  |
@@ -246,7 +246,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/openspec-pin.sh` | tool | 261 | - |  |  |  |
 | pure | `scripts/plan-binary-probe.sh` | tool | 513 | - |  |  |  |
 | pure | `scripts/preflight-fixtures-default-target.sh` | tool | 269 | - | #1629 |  |  |
-| pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  |  |
+| pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  | PORTED: scripts/lua/probe-silverblue-update-skew.lua (skew: is now degraded:silverblue-update-skew:) |
 | pure | `scripts/rank-refusal-hits.sh` | tool | 99 | - | #1334 |  |  |
 | pure | `scripts/reclaim-stranded-claims.sh` | tool | 190 | - |  |  |  |
 | pure | `scripts/record-ci-phase-result.sh` | tool | 108 | - |  |  |  |
@@ -260,14 +260,14 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/regenerate-readme.sh` | tool | 163 | - |  |  |  |
 | pure | `scripts/release-website-marker.sh` | tool | 38 | - |  |  | **ported** 2026-12-06 to scripts/lua/release-website-marker.lua (the .sh deleted; promote-stable.sh runs it on the real plan binary in the caller's cwd) |
 | pure | `scripts/remote-probe-judge.sh` | tool | 31 | - |  |  |  |
-| pure | `scripts/report-held-claims.sh` | tool | 79 | - |  |  |  |
+| pure | `scripts/report-held-claims.sh` | tool | 79 | - |  |  | ported: scripts/lua/report-held-claims.lua (held verdict word warn: became advisory:) |
 | pure | `scripts/resolve-open-pr.sh` | tool | 66 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-open-pr.lua (the .sh deleted; the release skill and test-resolve-open-pr.lua repointed) |
-| pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  |  |
+| pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-release-run.lua (the .sh deleted; the release skill step 7 and test-resolve-release-run.lua repointed) |
 | pure | `scripts/resolve-smoke-release.sh` | tool | 70 | - | #1206 |  |  |
 | pure | `scripts/run-litmus-test.sh` | tool | 3565 | `wsl.exe -d` | #1212 |  | cross-platform runner; wsl.exe is its Windows branch |
 | pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  |  |
 | pure | `scripts/salvage-dirty-worktree.sh` | tool | 409 | - |  |  |  |
-| pure | `scripts/scan-litmus-expression-pinning.sh` | tool | 141 | - |  |  |  |
+| pure | `scripts/scan-litmus-expression-pinning.sh` | tool | 141 | - |  |  | retired (2657-t7fb): no caller; the rule it ranked is enforced on added steps by scripts/lua/check-litmus-expression-pinning-added.lua (gate step 832) |
 | pure | `scripts/sccache-wrapper.sh` | tool | 52 | - |  |  |  |
 | pure | `scripts/session-tokens.sh` | tool | 41 | - |  |  |  |
 | pure | `scripts/shared-target.sh` | tool | 121 | - | #1231 |  |  |
@@ -392,7 +392,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/nix-cache-service.sh` | tool | 551 | ` podman ` |  |  |  |
 | podman | `scripts/nix-toolbox.sh` | tool | 666 | ``podman ` |  |  |  |
 | podman | `scripts/podman-neutralize-proxy.sh` | tool | 42 | ` podman ` |  |  |  |
-| podman | `scripts/probe-complement-selfcheck.sh` | tool | 82 | ` podman ` |  |  |  |
+| podman | `scripts/probe-complement-selfcheck.sh` | tool | 82 | ` podman ` |  |  | RETIRED: caller-less one-off measurement |
 | podman | `scripts/probe-nix-capability.sh` | tool | 176 | ` podman ` |  |  |  |
 | podman | `scripts/provider-limit-relay.sh` | tool | 216 | ` podman ` |  |  |  |
 | podman | `scripts/refusal-calibration/inject-negatives.sh` | tool | 116 | ` podman ` |  |  |  |
