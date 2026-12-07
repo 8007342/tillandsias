@@ -267,7 +267,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/run-litmus-test.sh` | tool | 3565 | `wsl.exe -d` | #1212 |  | cross-platform runner; wsl.exe is its Windows branch |
 | pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  |  |
 | pure | `scripts/salvage-dirty-worktree.sh` | tool | 409 | - |  |  |  |
-| pure | `scripts/scan-litmus-expression-pinning.sh` | tool | 141 | - |  |  |  |
+| pure | `scripts/scan-litmus-expression-pinning.sh` | tool | 141 | - |  |  | ported (2657-t7fb): scripts/lua/scan-litmus-expression-pinning.lua, same rows (byte-identical to the shell under LC_ALL=C), new fixture |
 | pure | `scripts/sccache-wrapper.sh` | tool | 52 | - |  |  |  |
 | pure | `scripts/session-tokens.sh` | tool | 41 | - |  |  |  |
 | pure | `scripts/shared-target.sh` | tool | 121 | - | #1231 |  |  |
