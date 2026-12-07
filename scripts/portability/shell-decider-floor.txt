@@ -30,7 +30,6 @@ scripts/check-plan-binary-probe-usage.sh
 scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-resumable-claim-dirt.sh
-scripts/check-running-image-freshness.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-sigpipe-verdict-pipelines-added.sh
