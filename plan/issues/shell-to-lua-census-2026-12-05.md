@@ -392,7 +392,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/nix-cache-service.sh` | tool | 551 | ` podman ` |  |  |  |
 | podman | `scripts/nix-toolbox.sh` | tool | 666 | ``podman ` |  |  |  |
 | podman | `scripts/podman-neutralize-proxy.sh` | tool | 42 | ` podman ` |  |  |  |
-| podman | `scripts/probe-complement-selfcheck.sh` | tool | 82 | ` podman ` |  |  |  |
+| podman | `scripts/probe-complement-selfcheck.sh` | tool | 82 | ` podman ` |  |  | RETIRED: caller-less one-off measurement |
 | podman | `scripts/probe-nix-capability.sh` | tool | 176 | ` podman ` |  |  |  |
 | podman | `scripts/provider-limit-relay.sh` | tool | 216 | ` podman ` |  |  |  |
 | podman | `scripts/refusal-calibration/inject-negatives.sh` | tool | 116 | ` podman ` |  |  |  |

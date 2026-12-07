@@ -123,7 +123,6 @@ litmus openspec/litmus-tests/litmus-gate-stamp-portable-digest.yaml 2
 litmus openspec/litmus-tests/litmus-gate-step-prefix-allocation.yaml 2
 litmus openspec/litmus-tests/litmus-generic-index-deterministic-subset.yaml 8
 litmus openspec/litmus-tests/litmus-gh-auth-script-shape.yaml 1
-litmus openspec/litmus-tests/litmus-git-delta-wait-shape.yaml 6
 litmus openspec/litmus-tests/litmus-git-mirror-dns-identity.yaml 1
 litmus openspec/litmus-tests/litmus-git-mirror-no-anonymous-daemon-write.yaml 1
 litmus openspec/litmus-tests/litmus-git-mirror-seed-failure-surfaced-shape.yaml 1
@@ -240,10 +239,8 @@ litmus openspec/litmus-tests/litmus-podman-container-spec-source-shape.yaml 4
 litmus openspec/litmus-tests/litmus-podman-idiomatic-enclave-network.yaml 3
 litmus openspec/litmus-tests/litmus-podman-idiomatic-error-classification.yaml 4
 litmus openspec/litmus-tests/litmus-podman-idiomatic-error-discrimination.yaml 1
-litmus openspec/litmus-tests/litmus-podman-idiomatic-event-driven.yaml 1
 litmus openspec/litmus-tests/litmus-podman-idiomatic-events-no-polling.yaml 2
 litmus openspec/litmus-tests/litmus-podman-idiomatic-security-flags.yaml 4
-litmus openspec/litmus-tests/litmus-podman-idiomatic-storage-isolation-runtime.yaml 1
 litmus openspec/litmus-tests/litmus-podman-idiomatic-storage-isolation.yaml 1
 litmus openspec/litmus-tests/litmus-podman-mock-refuses-unknown-invocations.yaml 4
 litmus openspec/litmus-tests/litmus-podman-secrets-integration-shape.yaml 4
@@ -411,11 +408,6 @@ scripts scripts/lib-wsl-exec.sh 2
 scripts scripts/lib/no-tool-path.sh 1
 scripts scripts/lib/tool-materialize.sh 4
 scripts scripts/litmus-covering-specs.sh 9
-scripts scripts/litmus-git-delta-wait.sh 4
-scripts scripts/litmus-helper-browser-isolation.sh 3
-scripts scripts/litmus-helper-event-driven.sh 6
-scripts scripts/litmus-helper-storage-isolation.sh 13
-scripts scripts/litmus-helper-tray-network-bootstrap.sh 3
 scripts scripts/litmus-stdlib.sh 10
 scripts scripts/local-ci.sh 49
 scripts scripts/loop-status-metrics-audit.sh 3
@@ -432,7 +424,6 @@ scripts scripts/openspec-pin.sh 4
 scripts scripts/orchestrate-enclave.sh 16
 scripts scripts/plan-binary-probe.sh 7
 scripts scripts/preflight-fixtures-default-target.sh 3
-scripts scripts/probe-complement-selfcheck.sh 5
 scripts scripts/probe-silverblue-update-skew.sh 4
 scripts scripts/promote-stable.sh 11
 scripts scripts/push-plan-fragments-to-trunk.sh 19
