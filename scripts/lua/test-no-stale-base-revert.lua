@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace spec:meta-orchestration, order:1000-rqmx, order:2328-r8qf
+-- @trace spec:meta-orchestration, order:1000-rqmx, order:2328-r8qf, order:2659-93p6
 --
 -- test-no-stale-base-revert.lua — a forced push from a stale base is refused before it reverts
 -- other hosts' files, and the same commit rebased is accepted. Ported from the .sh of the same
@@ -12,6 +12,11 @@
 --     remote has not moved since your fetch, so a careful loop refreshes it and reverts
 --   4 the SAME commit rebased is accepted     5 a deletion the commit made is accepted
 --   6 a new remote ref (the salvage path, 872-c9nd) is never blocked
+--   7 a work ref that MERGED trunk, where trunk renamed-and-edited a file away (an openspec
+--     archive, R050), is accepted: 2659-93p6, measured on #1179
+--   8 CONTROL a stale base that would undo that archive is still refused
+--   9 CONTROL a stale base that would undo a PURE rename is refused (the diff side needs
+--     --no-renames as much as the log side)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-no-stale-base-revert.lua
 -- Verdict: ok:no-stale-base-revert:<n> arms | violation:...
@@ -53,6 +58,33 @@ git rm -q trunk_a && git commit -qm "delete a file on purpose"
 try deletion git push origin main
 git checkout -q -b salvage/test; echo salvaged >salvaged.txt; git add -A; git commit -qm "salvage copy"
 try salvage git push origin salvage/test
+# 2659-93p6, measured on #1179: trunk ARCHIVED a change (git mv + edits, recorded as R050), then
+# edited the archived copy again. git log with rename detection names only the NEW path for that
+# commit, while the end-to-end diff pairs nothing and shows the old path as D. A work ref that
+# merged trunk was then refused as if IT had deleted the old path.
+git checkout -q main && git pull -q --ff-only origin main 2>/dev/null || true
+mkdir -p changes/w17 && seq 1 10 | sed "s/^/task line /" >changes/w17/tasks.md
+git add -A && git commit -qm "add a change" && git push -q origin main 2>/dev/null || exit 93
+pre="$(git rev-parse HEAD)"
+git checkout -q -b work/1-aaaa && echo w >w.txt && git add -A && git commit -qm "work" && git push -q origin work/1-aaaa 2>/dev/null || exit 94
+git checkout -q main && mkdir -p changes/archive && git mv changes/w17 changes/archive/w17
+sed -i "1,4s/task/done/" changes/archive/w17/tasks.md && git commit -qam "archive the change (rename + edits)"
+seq 1 10 | sed "s/^/rewritten /" >changes/archive/w17/tasks.md && git commit -qam "sync the archived copy"
+git -c core.hooksPath=/dev/null push -q origin main 2>/dev/null || exit 95   # setup: trunk lands through the queue, not this hook
+git checkout -q work/1-aaaa && git merge -q --no-edit main >/dev/null 2>&1 || exit 96
+git diff --name-status origin/work/1-aaaa..work/1-aaaa -- changes/w17/tasks.md >"$W/repro-diff"
+try mergedrename git push origin work/1-aaaa
+# CONTROL: a stale ref (still holding the old path, no archive) forced over a remote that has the
+# archive would revert the archive; that must stay refused.
+git checkout -q -b work/2-bbbb "$pre" && echo s >s.txt && git add -A && git commit -qm "stale work"
+git -c core.hooksPath=/dev/null push -q origin main:refs/heads/work/2-bbbb 2>/dev/null || exit 97
+try stalerename git push --force origin work/2-bbbb
+# CONTROL 2: a PURE rename (git mv, no edit) that a stale base would undo. With rename detection the
+# diff pairs it as R, not D, and the revert would pass unseen.
+git checkout -q main && pre2="$(git rev-parse HEAD)" && mkdir -p moved && git mv trunk_b moved/trunk_b && git commit -qm "move trunk_b"
+git -c core.hooksPath=/dev/null push -q origin main main:refs/heads/work/3-cccc 2>/dev/null || exit 98
+git checkout -q -b work/3-cccc "$pre2" && echo t >t.txt && git add -A && git commit -qm "stale work 3"
+try stalemove git push --force origin work/3-cccc
 exit 0
 ]==]
 local r = T:run{ SH, "-s", "--", ROOT .. "/scripts/hooks/pre-push-no-stale-base-revert.sh", cwd = d.abs, stdin = SCRIPT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
@@ -72,4 +104,13 @@ for _, x in ipairs{ { "4 the SAME commit rebased is accepted", "rebased" }, { "5
     local rc, _, w = got(x[2])
     T:arm(x[1], rc == "0" and text.contains(read("hook-ran"), "ran"), w)
 end
+local mrc, _, mwhy = got("mergedrename")
+T:arm("7 a work ref that merged trunk, where trunk renamed-and-edited a file away, is accepted (2659-93p6)",
+    mrc == "0" and text.contains(read("repro-diff"), "D\tchanges/w17/tasks.md"), "diff:" .. read("repro-diff") .. " " .. mwhy)
+local _, sout, swhy = got("stalerename")
+T:arm("8 CONTROL a stale base reverting that archive is still refused, naming the archived path",
+    refused("stalerename") and text.contains(sout, "changes/archive/w17/tasks.md"), swhy)
+local _, vout, vwhy = got("stalemove")
+T:arm("9 CONTROL a stale base undoing a PURE rename is refused too (the diff must not pair it as R)",
+    refused("stalemove") and text.contains(vout, "moved/trunk_b"), vwhy)
 T:finish()

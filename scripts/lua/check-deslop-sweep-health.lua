@@ -8,7 +8,7 @@
 -- Packet 829-dkuc names four rules whose purpose is to stop the de-slop sweep becoming the thing it
 -- hunts ("these are not optional, each is computable from the stamp record"; "the step is subject to
 -- its own ritual detector, no exemption"). This reads plan/deslop-sweeps.d/*.md (the records
--- scripts/check-deslop-due.sh writes) and computes:
+-- scripts/check-deslop-due.lua writes) and computes:
 --   KILL RULE        two consecutive sweeps that EXAMINED rows and confirmed nothing =>
 --                    red:two-sweeps-zero-confirmed. Sweeps that examined nothing are skipped, not
 --                    counted as zero (2026-08-20 sizing note), or a quiet tree retires the reconciler.
@@ -24,7 +24,7 @@
 --
 -- ONE RULE HALF IS UNREACHABLE, AND IT IS NAMED RATHER THAN QUIETLY KEPT. red:refutation-rate-
 -- degenerate:100 cannot fire in production: four examined sweeps that confirmed nothing trip the KILL
--- RULE at sweep two, and check-deslop-due.sh refuses a record without --examined. Pinned by the
+-- RULE at sweep two, and check-deslop-due.lua refuses a record without --examined. Pinned by the
 -- fixture's precedence arm and reported upward: dropping it or giving it a reachable meaning is an
 -- operator call, alongside the still-open D4.
 --
@@ -43,7 +43,7 @@ local DIR = env.get("TILLANDSIAS_DESLOP_LEDGER_DIR")
 if not DIR or DIR == "" then DIR = ROOT .. "/plan/deslop-sweeps.d" end
 
 -- One record per well-formed DESLOP-SWEEP line under a well-formed "## <ts> <host>" header, with nil
--- for an absent field. Fields are space-split and anchored as check-deslop-due.sh reads them
+-- for an absent field. Fields are space-split and anchored as check-deslop-due.lua reads them
 -- (803-bqte), so a record may grow new fields in any order.
 local recs, found = {}, false
 local okl, names = pcall(fs.list, DIR)

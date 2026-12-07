@@ -79,6 +79,9 @@ mod egress;
 mod fs_stall;
 #[cfg(target_os = "linux")]
 mod lemonade_host;
+// 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod lemonade_role_preload;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -24626,6 +24629,12 @@ async fn run_headless_async(
     // that was queued ahead of the vsock bind. Wrapping a sync fn in an async
     // block does not make it async; it just hides a blocking call on a worker.
     tokio::task::spawn_blocking(run_disk_usage_check);
+
+    // 2609-kncz (task 4.2): host-mode preload of the `linux` role set through
+    // the host Lemonade (localhost:13305). Dark behind
+    // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
     // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.

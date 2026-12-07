@@ -5,10 +5,7 @@ scripts/check-arrival-routing.sh
 scripts/check-build-cache-sweep.sh
 scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
-scripts/check-daily-maintenance.sh
 scripts/check-dead-env-branches.sh
-scripts/check-deslop-due.sh
-scripts/check-enclave-ca-consistency.sh
 scripts/check-enclave-service-health.sh
 scripts/check-forge-findings-persisted.sh
 scripts/check-groundtruth-regime-invariance.sh
@@ -30,7 +27,6 @@ scripts/check-plan-binary-probe-usage.sh
 scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-resumable-claim-dirt.sh
-scripts/check-running-image-freshness.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-sigpipe-verdict-pipelines-added.sh
@@ -44,7 +40,6 @@ scripts/test-claims-fleet-visible.sh
 scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
-scripts/test-groundtruth-corpus-declaration.sh
 scripts/test-host-tools.sh
 scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
@@ -57,12 +52,9 @@ scripts/test-plan-binary-probe.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-podman-mock-refusal.sh
 scripts/test-preflight-fixtures-default-target.sh
-scripts/test-refusal-affordance-added.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
-scripts/test-selector-drops-cross-branch-claims.sh
 scripts/test-sigpipe-verdict-pipelines.sh
-scripts/test-skill-canonicalization-remedy.sh
 scripts/test-tool-materialize.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-version-monotonic.sh

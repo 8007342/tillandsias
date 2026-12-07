@@ -117,7 +117,9 @@ scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
 # finishing an exit. A check that only runs on the happy path cannot see the
 # case it exists for.
 _step "report claims this host still holds"
-scripts/report-held-claims.sh || true
+{ _rhc_plan="$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" \
+    && "$_rhc_plan" script run scripts/lua/report-held-claims.lua; } \
+    || echo "skip:cycle-claims:could-not-run — no runnable tillandsias-plan, or the report itself failed"
 
 # ORDER MATTERS AND I GOT IT WRONG THE FIRST TIME. `record` attests the WORK
 # head and REFUSES unless that head is already durably on the remote — so the
