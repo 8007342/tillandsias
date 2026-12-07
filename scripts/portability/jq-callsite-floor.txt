@@ -42,7 +42,6 @@
 1 scripts/nix-build-container.sh
 2 scripts/nix-push-cache.sh
 2 scripts/nix-toolbox.sh
-1 scripts/probe-nix-capability.sh
 1 scripts/record-ci-phase-result.sh
 3 scripts/record-expert-accuracy.sh
 10 scripts/refusal-calibration/inject-negatives.sh
