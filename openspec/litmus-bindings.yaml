@@ -712,6 +712,7 @@ specs:
   - litmus:inference-container-implementation-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-tier-probe-shape
+  - litmus:npu-vendor-tier-line
   - litmus:inference-gpu-device-args
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-model-preload-policy
