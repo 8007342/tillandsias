@@ -331,9 +331,7 @@ scripts scripts/check-arrival-routing.sh 3
 scripts scripts/check-build-cache-sweep.sh 3
 scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
-scripts scripts/check-daily-maintenance.sh 2
 scripts scripts/check-dead-env-branches.sh 39
-scripts scripts/check-deslop-due.sh 5
 scripts scripts/check-enclave-service-health.sh 16
 scripts scripts/check-forge-findings-persisted.sh 3
 scripts scripts/check-groundtruth-regime-invariance.sh 3
@@ -354,7 +352,6 @@ scripts scripts/check-plan-binary-probe-usage.sh 8
 scripts scripts/check-refusal-affordance-added.sh 3
 scripts scripts/check-release-asset-integrity.sh 11
 scripts scripts/check-resumable-claim-dirt.sh 1
-scripts scripts/check-running-image-freshness.sh 6
 scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/check-script-exec-bits.sh 6
 scripts scripts/check-sigpipe-verdict-pipelines-added.sh 15
@@ -385,7 +382,6 @@ scripts scripts/fixtures/codex-mcp-stub.sh 2
 scripts scripts/fleet-activity.sh 5
 scripts scripts/fleet-heartbeat.sh 9
 scripts scripts/forge-diagnostics-annex.sh 3
-scripts scripts/forge-e2e-rate-limit.sh 3
 scripts scripts/forge-validate.sh 1
 scripts scripts/freshness-inventory.sh 16
 scripts scripts/gate-stamp.sh 34
@@ -461,7 +457,6 @@ scripts scripts/test-claims-fleet-visible.sh 13
 scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
-scripts scripts/test-groundtruth-corpus-declaration.sh 7
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-image-build-convergence.sh 2
 scripts scripts/test-nix-cache-service.sh 1
@@ -473,7 +468,6 @@ scripts scripts/test-plan-only-lane-structural.sh 8
 scripts scripts/test-podman-mock-refusal.sh 4
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-salvage-net.sh 8
-scripts scripts/test-selector-drops-cross-branch-claims.sh 6
 scripts scripts/test-sigpipe-verdict-pipelines.sh 3
 scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1

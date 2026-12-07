@@ -69,7 +69,7 @@ Purpose: give fast, cheap feedback that the forge lane and the work under
 test are healthy — WITHOUT advancing the plan or consuming a full-cycle
 token budget. Hosted e2e gates (`litmus:opencode-prompt-e2e-shape`) invoke
 this mode whenever the full cycle is rate-limited
-(`scripts/forge-e2e-rate-limit.sh`, one full cycle per 4h per host).
+(`scripts/lua/forge-e2e-rate-limit.lua`, one full cycle per 4h per host).
 
 Hard rules:
 
@@ -439,7 +439,7 @@ It is idempotent and cheap when already done today, and the marker that makes it
 so is now REAL and CHECKABLE (order 801-qasc) — run the check, do not eyeball it:
 
 ```bash
-scripts/check-daily-maintenance.sh check     # exit 0 = today's gate ran; skip the body
+tillandsias-plan script run scripts/lua/check-daily-maintenance.lua     # exit 0 = today's gate ran; skip the body
 ```
 
 Read the push guards too, every time, even when the day's gate is current
@@ -550,13 +550,13 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    recording what restores the same unfalsifiability one level up:
 
    ```bash
-   scripts/check-daily-maintenance.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- stamp --host <host> \
      --steps 'delegate-sweep:<result>,podman-prune:<result>,nix-gc:<result>,cargo-gc:<result>'
    ```
 
    Record `skipped-absent` / `deferred-<reason>` honestly for steps this host
    cannot or did not run; a partial pass that says so is worth more than a
-   green that says nothing. `scripts/check-daily-maintenance.sh show` prints the
+   green that says nothing. `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- show` prints the
    last claim. Ephemeral forges skip this whole gate (they discard their
    substrate on teardown) and read `skip:forge-exempt`.
 
@@ -1569,14 +1569,14 @@ contents are absent from every answer. Treat that as a finding, not noise.
 ### De-slop sweep clock (consult each cycle; act only when due)
 
 ```bash
-scripts/check-deslop-due.sh check    # exit 0 = NOT due; exit 1 = due; exit 2 = cannot compute
+tillandsias-plan script run scripts/lua/check-deslop-due.lua    # exit 0 = NOT due; exit 1 = due; exit 2 = cannot compute
 ```
 
 **Read the exit polarity before wiring anything to it.** The file is named
-`check-deslop-due.sh` and exits **0 when the sweep is NOT due** — same
+`check-deslop-due.lua` and exits **0 when the sweep is NOT due** — same
 convention as `check-daily-maintenance.sh`, where the actionable state is the
 non-zero one and the healthy steady state stays at 0 for callers under `set -e`.
-The idiom is `if ! scripts/check-deslop-due.sh; then run_the_sweep; fi`, or
+The idiom is `if ! tillandsias-plan script run scripts/lua/check-deslop-due.lua; then run_the_sweep; fi`, or
 branch on the verdict token (`deslop-due` / `deslop-not-due`), which cannot be
 inverted by a copy-paste.
 
@@ -1595,7 +1595,7 @@ After running a sweep, record it — the marker is committed, not host-local, so
 the whole fleet shares one clock:
 
 ```bash
-scripts/check-deslop-due.sh record --examined <rows-looked-at> --confirmed <n> \
+tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <rows-looked-at> --confirmed <n> \
   [--retracted <n>] [--filed <n>] [--net-lines <±n>]
 ```
 
@@ -2653,7 +2653,7 @@ Before exit:
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
-   the sweep is NOT due**, the same convention as `check-deslop-due.sh` and
+   the sweep is NOT due**, the same convention as `check-deslop-due.lua` and
    `check-daily-maintenance.sh`: the actionable state is the non-zero one, so a
    healthy steady state stays quiet under `set -e`. Branch on the verdict token
    (`build-cache-sweep-not-due` / `build-cache-sweep`), which a copy-paste
@@ -2670,7 +2670,7 @@ Before exit:
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
-   `--action` is REQUIRED, for the same reason `check-daily-maintenance.sh`
+   `--action` is REQUIRED, for the same reason `check-daily-maintenance.lua`
    requires `--steps`: a stamp recording that "something happened" without
    recording what moves the unfalsifiability up a level instead of removing it.
    Record `skipped-absent` / `deferred-<reason>` honestly.
