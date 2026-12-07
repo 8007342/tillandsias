@@ -1,6 +1,6 @@
 -- @trace order:601-462g, order:2312-psb3, spec:ci-release
 --
--- test-resolve-open-pr.lua — the open-PR resolver (scripts/resolve-open-pr.sh)
+-- test-resolve-open-pr.lua — the open-PR resolver (scripts/lua/resolve-open-pr.lua, ported from the .sh)
 -- with a stub gh injected through $GH. With NO open PR, `gh pr list --jq
 -- '.[0].number'` prints the literal `null` and exits 0; the runbook once read
 -- that as a PR number and announced `PR #null`. Hermetic: nothing touches
@@ -17,15 +17,20 @@
 local fixture = require "common.fixture"
 local T = fixture.new("open-pr-resolver")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local PLAN = fixture.plan_binary()
 local W = T:scratch()
-fs.write(W.rel .. "/gh", "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > \"$STUB_ARGV\"\ncat \"$STUB_OUT\"\nexit \"$STUB_RC\"\n")
+-- The stub's paths are baked in, not passed as STUB_* env: the Lua runner hands the
+-- resolver's children only the variables it declares, so an env-driven stub would
+-- never see them (and arms 1-3 would pass by accident on a stub that cannot run).
+fs.write(W.rel .. "/gh", "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > '" .. W.abs .. "/argv'\ncat '"
+    .. W.abs .. "/out'\nexit \"$(cat '" .. W.abs .. "/rc')\"\n")
 T:must{ "chmod", "+x", W.abs .. "/gh" }
 
 local function case(name, out, rc, want_rc, want)
     fs.write(W.rel .. "/out", out)
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/resolve-open-pr.sh", "main", "linux-next" }, timeout_ms = 30000,
-        env = { GH = W.abs .. "/gh", STUB_OUT = W.abs .. "/out", STUB_RC = tostring(rc), STUB_ARGV = W.abs .. "/argv" } }
+    fs.write(W.rel .. "/rc", tostring(rc))
+    local r = proc.run{ argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/resolve-open-pr.lua", "--", "main", "linux-next" }, timeout_ms = 30000,
+        env = { GH = W.abs .. "/gh" } }
     local got = text.trim((r.stdout or "") .. (r.stderr or ""))
     local code = (r.status == "exited") and r.code or -1
     T:arm(name, code == want_rc and got == want, "exit=" .. code .. " expected=" .. want_rc .. " out='" .. got .. "'")
