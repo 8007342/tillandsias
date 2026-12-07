@@ -278,7 +278,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/summarize-package-json.sh` | tool | 69 | - | #1175 |  |  |
 | pure | `scripts/summarize-pubspec.sh` | tool | 124 | - | #1175 |  |  |
 | pure | `scripts/summarize-pyproject.sh` | tool | 64 | - | #1175 |  |  |
-| pure | `scripts/sweep-salvage-refs.sh` | tool | 198 | - |  |  |  |
+| pure | `scripts/sweep-salvage-refs.sh` | tool | 198 | - |  |  | PORTED: scripts/lua/sweep-salvage-refs.lua (verdict grammar unchanged) |
 | pure | `scripts/sync-image-cheatsheets-for-commit.sh` | tool | 85 | - |  |  |  |
 | pure | `scripts/terminology-check-memo.sh` | tool | 88 | - |  |  |  |
 | pure | `scripts/test-awk-float-lc-numeric.sh` | fixture | 200 | - |  |  |  |
