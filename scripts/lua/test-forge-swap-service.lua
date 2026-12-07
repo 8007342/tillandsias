@@ -1,4 +1,4 @@
--- @env PATH HOME TILLANDSIAS_BIN CARGO_TARGET_DIR
+-- @env PATH HOME
 -- @trace order:1376-8zdz, order:1448-kmyn
 --
 -- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
@@ -41,6 +41,10 @@ local function run(argv, e, extra)
     local spec = {}
     for i, a in ipairs(argv) do spec[i] = a end
     spec.env = e or { PATH = PATH }
+    -- 2305-zm8j: a gate exports TILLANDSIAS_* and CARGO_TARGET_DIR (forge host
+    -- kind, seed branch, embed endpoint...), and the runtime passes them on to
+    -- this subject. Every call here judges the script's own defaults: drop them.
+    spec.env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }
     spec.cwd = ROOT
     if extra then for k, v in pairs(extra) do spec[k] = v end end
     local r = T:run(spec)
@@ -189,15 +193,15 @@ for _, pair in ipairs({ "250:24", "210:24", "150:16", "105:16", "60:8", "30:8", 
 end
 
 -- ── 8-12: the binary's own `--swap` (order 1448-kmyn) ─────────────────────
--- Resolved through the shared probe (721-nyev); TILLANDSIAS_BIN overrides.
+-- Resolved through the shared probe (721-nyev) from THIS checkout's default
+-- target. 2305-zm8j: neither TILLANDSIAS_BIN nor CARGO_TARGET_DIR is read here
+-- any more; a gate exports both for its own product binary, and honouring them
+-- judged whatever binary the gate had built (refused:fixture-default-target:
+-- gate-env, five arms red under the gate's variables). run() strips them too.
 -- --swap is Linux-only by design (swap_cmd.rs is cfg(linux)); on Windows
 -- target/debug/tillandsias.exe is the tray (1462-trch). Name the skip there.
-local BIN = env.get("TILLANDSIAS_BIN")
-if BIN == nil or BIN == "" then
-    local e = { PATH = PATH, CARGO_TARGET_DIR = env.get("CARGO_TARGET_DIR") }
-    BIN = sh('. scripts/plan-binary-probe.sh && resolve_target_binary tillandsias debug "$PWD"\n', {}, e)
-    if BIN == "" then BIN = ROOT .. "/target/debug/tillandsias" end
-end
+local BIN = sh('. scripts/plan-binary-probe.sh && resolve_target_binary tillandsias debug "$PWD"\n', {})
+if BIN == "" then BIN = ROOT .. "/target/debug/tillandsias" end
 local os_name = run({ "uname", "-s" })
 if os_name ~= "Linux" then
     skp("swap-is-linux-only: --swap arms not run on " .. os_name)
