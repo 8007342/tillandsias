@@ -246,7 +246,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/openspec-pin.sh` | tool | 261 | - |  |  |  |
 | pure | `scripts/plan-binary-probe.sh` | tool | 513 | - |  |  |  |
 | pure | `scripts/preflight-fixtures-default-target.sh` | tool | 269 | - | #1629 |  |  |
-| pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  |  |
+| pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  | PORTED: scripts/lua/probe-silverblue-update-skew.lua (skew: is now degraded:silverblue-update-skew:) |
 | pure | `scripts/rank-refusal-hits.sh` | tool | 99 | - | #1334 |  |  |
 | pure | `scripts/reclaim-stranded-claims.sh` | tool | 190 | - |  |  |  |
 | pure | `scripts/record-ci-phase-result.sh` | tool | 108 | - |  |  |  |

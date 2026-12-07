@@ -682,11 +682,11 @@ after each.
 verdict into the handoff** (order 1165-g6wx):
 
 ```bash
-scripts/probe-silverblue-update-skew.sh   # -> skew: | ok:no-skew | could-not-run:
+tillandsias-plan script run scripts/lua/probe-silverblue-update-skew.lua   # -> degraded:silverblue-update-skew: | ok:no-skew | skip: | could-not-run:
 ```
 
 Read-only: it runs no `rpm-ostree` command that can mutate a deployment, and it
-exists so a cycle SAYS "skew" instead of a host guessing. A `skew:` verdict means
+exists so a cycle SAYS "skew" instead of a host guessing. A `degraded:silverblue-update-skew:` verdict means
 this host cannot apply the offered update at all — `akmods` is layered, the base
 kernel has outrun the repo's `kernel-devel-matched`, depsolve fails and nothing
 stages, while `--check` and GNOME Software keep reporting "ready, requires
