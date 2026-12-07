@@ -77,6 +77,8 @@ mod bringup_progress;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
+#[cfg(target_os = "linux")]
+mod lemonade_host;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -14909,6 +14911,12 @@ fn run_status_check(debug: bool) -> Result<(), String> {
     ) {
         eprintln!("[tillandsias] {line}");
     }
+    // @trace order:2609-kncz: lemonade host-mode decision (report only).
+    #[cfg(target_os = "linux")]
+    eprintln!(
+        "[tillandsias] {}",
+        crate::lemonade_host::current_host_mode().status_line()
+    );
 
     let rt = podman_runtime()?;
     let client = PodmanClient::new();
