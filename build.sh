@@ -7323,7 +7323,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 30ms, and it pins both the refusal and that preflight still routes through
     # the guarded function rather than installing directly.
     _step "Checking an unrunnable binary is never installed over the canonical copy (1060-wxdh)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-copy-refresh.sh" 2>&1; then
+    # 2662-qd4b: the fixture is Lua. No runnable plan binary is a failed check.
+    _pbcr_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbcr_plan=""
+    case "$_pbcr_plan" in ./*) _pbcr_plan="$SCRIPT_DIR/${_pbcr_plan#./}" ;; esac
+    if [[ -z "$_pbcr_plan" ]]; then
+        _error "could-not-run:plan-binary-copy-refresh:no-plan-binary — scripts/lua/test-plan-binary-copy-refresh.lua needs tillandsias-plan script run (1060-wxdh)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run "$_pbcr_plan" script run scripts/lua/test-plan-binary-copy-refresh.lua) 2>&1; then
         _error "the expert-refresh no longer refuses an unrunnable binary (1060-wxdh) — see the verdict line above"
         exit 1
     fi
