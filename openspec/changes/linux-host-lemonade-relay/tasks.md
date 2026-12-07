@@ -20,7 +20,7 @@
 ## 4. Tray tools and preload
 
 - [x] 4.1 `HostLemonade` engine for `gpu.status`, `gpu.unload_model`, `gpu.load_advice`, `gpu.forecast`; unload stays host-only
-- [ ] 4.2 Host-side preload of the `linux` role set within `max_loaded_models` (Linux twin of 2585-lmpl)
+- [x] 4.2 Host-side preload of the `linux` role set within `max_loaded_models` (Linux twin of 2585-lmpl)
 
 ## 5. macuahuitl measurements (on macuahuitl, one model at a time)
 
