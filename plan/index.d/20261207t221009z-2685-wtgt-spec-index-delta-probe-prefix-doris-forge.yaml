@@ -22,6 +22,7 @@ packets:
       - 'a prefixed delta reuses and reports identity-verified'
       - 'a reused vector that is not its chunk embedding is still refused'
     verifiable_closure: 'tillandsias-plan script run scripts/lua/test-spec-index-delta-identity-uses-doc-prefix.lua prints ok:spec-index-delta-identity-uses-doc-prefix:3 arms (red on the parent: arms 2 and 3 fail).'
+    unscoreable: 'pinned by gate step 845-spec-index-delta-identity-prefix (a Lua fixture, not a litmus)'
     next_action: Land; then chunk-level reuse in forge-expert-corpus.sh (A5 step 2).
 events:
   - packet_id: the-spec-index-delta-identity-sample-embeds-with-the-document-prefix
