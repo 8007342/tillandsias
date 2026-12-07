@@ -425,7 +425,6 @@ scripts scripts/openspec-pin.sh 4
 scripts scripts/orchestrate-enclave.sh 16
 scripts scripts/plan-binary-probe.sh 7
 scripts scripts/preflight-fixtures-default-target.sh 3
-scripts scripts/probe-complement-selfcheck.sh 5
 scripts scripts/probe-silverblue-update-skew.sh 4
 scripts scripts/promote-stable.sh 11
 scripts scripts/push-plan-fragments-to-trunk.sh 19
