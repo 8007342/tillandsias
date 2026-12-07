@@ -246,6 +246,12 @@ pub fn resolve_loopback_upstream(spec: &str) -> Result<SocketAddr, String> {
         .to_socket_addrs()
         .map_err(|e| format!("refused:lemonade-relay:upstream-unresolved:{spec}: {e}"))?
         .collect();
+    pick_loopback(spec, &addrs)
+}
+
+/// The pure half of [`resolve_loopback_upstream`]: the first loopback answer,
+/// or a refusal naming `spec` and every answer when none is loopback.
+pub fn pick_loopback(spec: &str, addrs: &[SocketAddr]) -> Result<SocketAddr, String> {
     addrs
         .iter()
         .copied()

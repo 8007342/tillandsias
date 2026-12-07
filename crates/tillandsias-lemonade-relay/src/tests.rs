@@ -1152,6 +1152,31 @@ fn linux_resolves_localhost_and_refuses_a_non_loopback_resolution() {
     assert!(resolve_loopback_upstream("no-port").is_err());
 }
 
+/// memo's request: a NAME whose only answers are non-loopback is refused (the
+/// refusal the Linux relay relies on), hermetically via the pure picker.
+#[test]
+fn a_name_resolving_only_off_host_is_refused() {
+    let off: Vec<SocketAddr> = vec![
+        "192.168.1.20:13305".parse().unwrap(),
+        "[2001:db8::7]:13305".parse().unwrap(),
+    ];
+    let err = pick_loopback("localhost:13305", &off).unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:localhost:13305"),
+        "{err}"
+    );
+    assert!(
+        pick_loopback("localhost:13305", &[]).is_err(),
+        "no answers is refused"
+    );
+    let mixed = vec![off[0], "[::1]:13305".parse().unwrap()];
+    assert_eq!(
+        pick_loopback("localhost:13305", &mixed).unwrap(),
+        "[::1]:13305".parse::<SocketAddr>().unwrap(),
+        "the loopback answer wins, never the off-host one"
+    );
+}
+
 #[test]
 fn host_header_names_the_configured_upstream() {
     let v6: SocketAddr = "[::1]:13305".parse().unwrap();
