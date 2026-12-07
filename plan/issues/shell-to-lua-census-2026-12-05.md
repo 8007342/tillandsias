@@ -400,7 +400,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/run-forge-project.sh` | tool | 183 | ` podman ` |  |  |  |
 | podman | `scripts/run-observatorium.sh` | tool | 312 | `_podman` |  |  |  |
 | podman | `scripts/run-safe-browser.sh` | tool | 48 | ` podman ` |  |  |  |
-| podman | `scripts/scan-litmus-false-pass.sh` | tool | 114 | ` podman ` |  |  |  |
+| podman | `scripts/scan-litmus-false-pass.sh` | tool | 114 | ` podman ` |  |  | PORTED: scripts/lua/scan-litmus-false-pass.lua (podman is only a deny-list word) |
 | podman | `scripts/select-work-batch.sh` | tool | 1380 | ``podman ` | #1202 |  |  |
 | podman | `scripts/selective-tillandsias-reset.sh` | tool | 162 | ``podman ` |  |  |  |
 | podman | `scripts/setup-podman-registries.sh` | tool | 78 | ` podman ` |  |  |  |

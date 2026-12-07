@@ -459,7 +459,6 @@ scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-audit.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/scan-litmus-expression-pinning.sh 4
-scripts scripts/scan-litmus-false-pass.sh 30
 scripts scripts/select-work-batch.sh 41
 scripts scripts/selective-tillandsias-reset.sh 1
 scripts scripts/smoke-consecutive-lanes.sh 4
