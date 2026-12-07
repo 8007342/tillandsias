@@ -950,6 +950,7 @@ pub struct Relay {
     last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
     embed_guard: Option<EmbedGuard>,
     admission: Option<Arc<dyn LoadAdmission>>,
+    chat_guard: Option<Arc<ChatGuard>>,
 }
 
 /// How long a "the embed model is resident" answer is trusted (2560-erpl).
@@ -1013,11 +1014,19 @@ impl Relay {
             last_refresh: tokio::sync::Mutex::new(None),
             embed_guard: None,
             admission: None,
+            chat_guard: None,
         }
     }
 
     /// Ask `admission` before forwarding a request that names a model
     /// (order 2609-kncz 3.1); a busy answer is a 503 with `Retry-After`.
+    /// Host-side bounded preload and the fat-model in-flight cap for chat
+    /// routes (order 2683-g4e6).
+    pub fn with_chat_guard(mut self, guard: Arc<ChatGuard>) -> Self {
+        self.chat_guard = Some(guard);
+        self
+    }
+
     pub fn with_load_admission(mut self, admission: Arc<dyn LoadAdmission>) -> Self {
         self.admission = Some(admission);
         self
@@ -1196,6 +1205,25 @@ impl Relay {
             let _ = guest.shutdown().await;
             return;
         }
+        // 4c. Chat guard (2683-g4e6): the in-flight cap for fat models, and a
+        // bounded host-side load for an unresident chat model, so Lemonade
+        // never auto-loads it at its full context. Held until the reply ends.
+        let _chat = match (&self.chat_guard, &checked.model) {
+            (Some(guard), Some(model))
+                if route == "/api/v1/chat/completions" || route == "/api/v1/completions" =>
+            {
+                match guard.admit(model).await {
+                    Ok(p) => Some(p),
+                    Err(busy) => {
+                        tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
+                        let _ = guest.write_all(&busy_response(&busy)).await;
+                        let _ = guest.shutdown().await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
         // 5. Global serialisation for media generation.
         let _media = if checked.route.serialised {
             match self.media_gate.clone().acquire_owned().await {
@@ -1762,7 +1790,9 @@ async fn dial_worker<D, F, S>(
 
 // ─── hvsocket dial + control-wire lanes (Windows only) ───────────────────────
 
+pub mod chat;
 pub mod embed;
+pub use chat::{ChatGuard, ChatPermit, ChatPolicy, chat_load_body};
 
 #[cfg(test)]
 #[path = "tests.rs"]

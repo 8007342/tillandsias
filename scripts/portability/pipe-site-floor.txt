@@ -440,10 +440,8 @@ scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-audit.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
-scripts scripts/scan-litmus-false-pass.sh 30
 scripts scripts/select-work-batch.sh 41
 scripts scripts/selective-tillandsias-reset.sh 1
-scripts scripts/smoke-consecutive-lanes.sh 4
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/summarize-cargo.sh 10
@@ -454,7 +452,6 @@ scripts scripts/summarize-pyproject.sh 3
 scripts scripts/test-awk-float-lc-numeric.sh 6
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
-scripts scripts/test-forge-swap-service.sh 6
 scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-host-tools.sh 30
