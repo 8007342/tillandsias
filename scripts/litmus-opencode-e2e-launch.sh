@@ -7,7 +7,7 @@
 # downgrades to the cheap verify-only smoke prompt so provider tokens are
 # not burned on repeated full cycles that then get killed at budget).
 #
-#   FULL  — allowed by scripts/forge-e2e-rate-limit.sh check full-meta.
+#   FULL  — allowed by e2e_rate_limit check full-meta (scripts/lua/forge-e2e-rate-limit.lua).
 #           Prompt: "Use the /meta-orchestration skill". 600s soft budget
 #           extended by scripts/lua/forge-liveness-probe.lua (order 265), 1500s
 #           hard cap. Steps 4-6 of the litmus then assert commit+push deltas.
@@ -56,7 +56,7 @@ fi
 echo "$MODE" > "$MODE_FILE"
 
 if [ "$MODE" = full ]; then
-    scripts/forge-e2e-rate-limit.sh record full-meta >/dev/null
+    e2e_rate_limit record full-meta >/dev/null
     PROMPT="Use the /meta-orchestration skill"
     SOFT=600
     HARD=1500

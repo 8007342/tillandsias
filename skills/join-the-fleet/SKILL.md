@@ -183,7 +183,7 @@ there.
   host arms its OWN slot; floor forges and the operator's own forge have no
   slot and are driven one-off by the coordinator. The full e2e lane is rate
   limited to one full cycle per 4 hours per host
-  (`scripts/forge-e2e-rate-limit.sh`).
+  (`scripts/lua/forge-e2e-rate-limit.lua`).
 - **A worker's slot** is two commands, in this order:
   `scripts/lua/check-fleet-membership.lua` (the daily-maintenance and credential
   checks come out as `todo:` lines; on `due:*` run the Start Of Day gate in

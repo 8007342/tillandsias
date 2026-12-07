@@ -69,7 +69,7 @@ Purpose: give fast, cheap feedback that the forge lane and the work under
 test are healthy — WITHOUT advancing the plan or consuming a full-cycle
 token budget. Hosted e2e gates (`litmus:opencode-prompt-e2e-shape`) invoke
 this mode whenever the full cycle is rate-limited
-(`scripts/forge-e2e-rate-limit.sh`, one full cycle per 4h per host).
+(`scripts/lua/forge-e2e-rate-limit.lua`, one full cycle per 4h per host).
 
 Hard rules:
 
