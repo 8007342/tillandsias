@@ -127,7 +127,7 @@ Bare metal (all three OSes):
    (1025-a896: a re-auth on one host evicts the operator's token on every
    other host); the operator provides tokens (`tillandsias --github-login
    --with-token`, stdin), never an agent.
-6. **Start-of-day maintenance**: `scripts/check-daily-maintenance.sh check`;
+6. **Start-of-day maintenance**: `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua`;
    on `due:*` run the Start Of Day gate in skills/meta-orchestration once.
 7. **Experts answer**: `scripts/check-mcp-expert-health.sh`; if not,
    `scripts/dev-host-experts.sh`. Reads go through the experts first
