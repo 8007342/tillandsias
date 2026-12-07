@@ -20,6 +20,7 @@ packets:
   - {type: completed, ts: "2026-12-07T21:00:00Z", host: linux, summary: 'scoped substrate wipe 57f1b2136; litmus:smoke-reset-spares-toolbox 6/6 (PR #2075)'}
 - packet_id: smoke-finding/no-ledger-row-v56.12.6.1
   order: 2679-pt2a
+  unscoreable: "unpinnable-until-the-guard-exists: future litmus litmus-readme-ledger-row-per-promoted-release.yaml — every promoted, non-prerelease tag has a README ledger row; NEGATIVE CONTROL: a tag with no row is refused"
   status: ready
   kind: bug
   priority: p2
@@ -33,6 +34,7 @@ packets:
   - {type: filed, ts: "2026-12-07T18:38:00Z", host: linux, summary: 'smoke v56.12.6.1: NO LEDGER ROW'}
 - packet_id: smoke-finding/smoke-skill-calls-removed-with-smoke-lock
   order: 2679-x7hi
+  unscoreable: "unpinnable-until-the-guard-exists: future litmus litmus-smoke-skill-names-no-missing-script.yaml (per the memo) — every scripts/ path the smoke skill names exists; NEGATIVE CONTROL: a skill naming scripts/with-smoke-lock.sh is refused"
   status: ready
   kind: bug
   priority: p2
@@ -47,6 +49,7 @@ packets:
   - {type: filed, ts: "2026-12-07T18:38:00Z", host: linux, summary: 'smoke v56.12.6.1: install_exit=127 from the removed wrapper'}
 - packet_id: smoke-finding/forge-cloud-agents-tmp-write-refused
   order: 2679-ksdq
+  unscoreable: "unpinnable-until-the-guard-exists: future forge test (per the memo) that the cloud-agents banner note reads added; NEGATIVE CONTROL: a scratch path outside the allowed roots still reads not-added"
   status: ready
   kind: bug
   priority: p2
