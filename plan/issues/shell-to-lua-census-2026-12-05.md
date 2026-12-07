@@ -262,7 +262,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/remote-probe-judge.sh` | tool | 31 | - |  |  |  |
 | pure | `scripts/report-held-claims.sh` | tool | 79 | - |  |  |  |
 | pure | `scripts/resolve-open-pr.sh` | tool | 66 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-open-pr.lua (the .sh deleted; the release skill and test-resolve-open-pr.lua repointed) |
-| pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  |  |
+| pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-release-run.lua (the .sh deleted; the release skill step 7 and test-resolve-release-run.lua repointed) |
 | pure | `scripts/resolve-smoke-release.sh` | tool | 70 | - | #1206 |  |  |
 | pure | `scripts/run-litmus-test.sh` | tool | 3565 | `wsl.exe -d` | #1212 |  | cross-platform runner; wsl.exe is its Windows branch |
 | pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  |  |
