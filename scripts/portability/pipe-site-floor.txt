@@ -358,7 +358,6 @@ scripts scripts/check-running-image-freshness.sh 6
 scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/check-script-exec-bits.sh 6
 scripts scripts/check-sigpipe-verdict-pipelines-added.sh 15
-scripts scripts/check-skill-canonicalization.sh 4
 scripts scripts/check-test-baseline.sh 8
 scripts scripts/claim-ledger-node.sh 6
 scripts scripts/clear-vault-host-credentials.sh 1
