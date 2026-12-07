@@ -137,6 +137,9 @@ pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
     // unscoreable (exit 2), a refusal to accept, never ok's 0.
     ("unmet:", &[1]),
     ("unscoreable:", &[2]),
+    // inference-tier-probe (order 392 grammar, ported in 2681-apqb): the tier
+    // line IS the answer, always with exit 0; 2681-apqb appends npu=<vendor>:<engine>.
+    ("tier:", &[0]),
 ];
 
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {
