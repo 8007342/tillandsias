@@ -559,10 +559,16 @@ const EMBEDDED_LUA: &[(&str, &str)] = &[
 /// Write [`EMBEDDED_LUA`] to a content-addressed directory under the temp dir
 /// (idempotent: same bytes, same directory) and return it.
 pub fn materialize_embedded_lua() -> Result<PathBuf, LuaError> {
+    materialize_embedded_lua_in(&std::env::temp_dir())
+}
+
+/// [`materialize_embedded_lua`] under an explicit base directory (tests pass
+/// a scratch dir so the gate's temp dir stays clean, 2408-rkvd).
+pub fn materialize_embedded_lua_in(base: &Path) -> Result<PathBuf, LuaError> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     EMBEDDED_LUA.hash(&mut h);
-    let dir = std::env::temp_dir().join(format!("tillandsias-plan-lua-{:016x}", h.finish()));
+    let dir = base.join(format!("tillandsias-plan-lua-{:016x}", h.finish()));
     std::fs::create_dir_all(&dir)
         .map_err(|e| LuaError::LoadError(format!("embedded lua: create {}: {e}", dir.display())))?;
     for (name, body) in EMBEDDED_LUA {
@@ -580,12 +586,20 @@ pub fn materialize_embedded_lua() -> Result<PathBuf, LuaError> {
 ///
 /// Lua scripts are expected at `<repo_root>/crates/tillandsias-plan/lua/`.
 pub fn create_shared_runtime(repo_root: &Path) -> Result<SharedLuaRuntime, LuaError> {
+    create_shared_runtime_in(repo_root, &std::env::temp_dir())
+}
+
+/// [`create_shared_runtime`] with the embedded scripts materialized under `embed_base`.
+pub fn create_shared_runtime_in(
+    repo_root: &Path,
+    embed_base: &Path,
+) -> Result<SharedLuaRuntime, LuaError> {
     let mut lua_dir = repo_root
         .join("crates")
         .join("tillandsias-plan")
         .join("lua");
     if !lua_dir.is_dir() {
-        lua_dir = materialize_embedded_lua()?;
+        lua_dir = materialize_embedded_lua_in(embed_base)?;
     }
     let runtime = LuaRuntime::new(&lua_dir, repo_root)?;
     Ok(Arc::new(tokio::sync::Mutex::new(runtime)))
@@ -737,6 +751,6 @@ mod tests {
         // A root with no crates/tillandsias-plan/lua (any non-tillandsias
         // project) still gets a runtime: the pre-fix code refused here.
         let root = fixture_lua_dir("no-checkout-lua");
-        assert!(create_shared_runtime(&root).is_ok());
+        assert!(create_shared_runtime_in(&root, &root).is_ok());
     }
 }
