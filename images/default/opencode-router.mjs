@@ -389,7 +389,13 @@ async function routeTurn(res, payload, controller) {
   const pinned = PINNED[String(payload.model || "").replace(/^lemonade-router\//, "")] ?? null;
   const task = pinned ?? await classify(models, contentText(text?.content), controller.signal);
   let selected = pick(models, task, images, tools, chars, pinned);
-  if (!selected) return explain(res, payload, "Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs.");
+  if (!selected) {
+    // Loud and specific: name the measured need and the largest loaded context,
+    // so a ctx_size shortfall is not mistaken for a missing capability.
+    const need = Math.ceil(chars / 3) + 2048;
+    const widest = Math.max(0, ...models.map(m => Number(m.context_length) || 0));
+    return explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
+  }
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
   await admitted(selected.id, controller.signal);
   const body = { ...payload, model: selected.id };

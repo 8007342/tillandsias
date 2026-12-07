@@ -9043,7 +9043,19 @@ const LEMONADE_ROOT_IN_CONTAINER: &str = "/home/ollama/.ollama/models/.lemonade"
 ///
 /// @trace spec:inference-container
 fn lemonade_store_mount_arg() -> Option<String> {
-    let store = std::env::var(LEMONADE_STORE_ENV).ok()?;
+    // The env wins; otherwise the host config file
+    // $XDG_CONFIG_HOME/tillandsias/lemonade-store (one line, a path). A lane's
+    // terminal window does not inherit the tray's environment, so an env-only
+    // setting silently vanished for every tray-launched forge (2026-12-07).
+    let store = std::env::var(LEMONADE_STORE_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            std::fs::read_to_string(base.join("tillandsias").join("lemonade-store")).ok()
+        })?;
     let store = store.trim();
     if store.is_empty() || !Path::new(store).is_dir() {
         return None;
@@ -11777,7 +11789,7 @@ fn build_opencode_forge_args(
         "--tmpfs".into(),
         "/run/user/1000:size=64m,mode=0700".into(),
         "--tmpfs".into(),
-        "/opt/cheatsheets:size=8m,mode=0755".into(),
+        "/opt/cheatsheets:size=8m,mode=0755,U".into(),
         // Credential quarantine (order 224): empty tmpfs overlays prevent host
         // ~/.ssh and ~/.config/gh credentials from leaking into the forge even
         // when the host checkout IS the source mount. Unlike
@@ -23072,7 +23084,7 @@ fn build_forge_agent_run_args_with_vault(
         )
         .tmpfs("/tmp:size=256m,mode=1777")
         .tmpfs("/run/user/1000:size=64m,mode=0700")
-        .tmpfs("/opt/cheatsheets:size=8m,mode=0755")
+        .tmpfs("/opt/cheatsheets:size=8m,mode=0755,U")
         // Credential quarantine (order 170): empty tmpfs overlays at
         // credential-surface paths prevent host ~/.ssh and ~/.config/gh
         // from leaking into the forge even when the
@@ -27611,10 +27623,17 @@ mod tests {
     #[test]
     fn inference_run_args_mount_the_lemonade_store_only_when_set() {
         let _guard = env_lock();
-        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE"]);
+        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE", "XDG_CONFIG_HOME"]);
         let certs = Path::new("/tmp/tilland-test-certs");
         let image = "localhost/tillandsias-inference:test";
         let target = ":/home/ollama/.ollama/models/.lemonade:rw";
+        // Hermetic: the config-file fallback reads
+        // $XDG_CONFIG_HOME/tillandsias/lemonade-store, so the host's real
+        // ~/.config must not decide the negative arms.
+        let xdg = std::env::temp_dir().join(format!("tl-lemonade-xdg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&xdg);
+        std::fs::create_dir_all(xdg.join("tillandsias")).expect("xdg dir");
+        restore.set("XDG_CONFIG_HOME", xdg.to_str().unwrap());
 
         // Negative: unset/empty means no store mount at all.
         restore.set("TILLANDSIAS_LEMONADE_STORE", "");
@@ -27652,7 +27671,33 @@ mod tests {
             .expect("model cache mount");
         assert!(cache_at < at, "store must overlay the model cache mount");
         assert!(at < args.iter().position(|a| a == image).unwrap());
+
+        // Config-file fallback: env unset, the path in
+        // $XDG_CONFIG_HOME/tillandsias/lemonade-store is mounted (a
+        // tray-launched lane does not inherit the tray's environment).
+        restore.set("TILLANDSIAS_LEMONADE_STORE", "");
+        std::fs::write(
+            xdg.join("tillandsias").join("lemonade-store"),
+            format!("{}\n", store.display()),
+        )
+        .expect("config file");
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            args.contains(&want),
+            "the config-file store must be mounted when the env is unset; args: {args:?}"
+        );
+        // The env still wins over the file.
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "a set env must win over the config file; args: {args:?}"
+        );
         let _ = std::fs::remove_dir(&store);
+        let _ = std::fs::remove_dir_all(&xdg);
         drop(restore);
     }
 
