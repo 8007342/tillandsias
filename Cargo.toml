@@ -3,6 +3,7 @@ members = [
     "crates/tillandsias-browser-mcp",
     "crates/tillandsias-control-wire",
     "crates/tillandsias-core",
+    "crates/tillandsias-lemonade-relay",
     "crates/tillandsias-embed",
     "crates/tillandsias-enclave-fetch",
     "crates/tillandsias-headless",
