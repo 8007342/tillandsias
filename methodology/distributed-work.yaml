@@ -1622,7 +1622,7 @@ distributed_work:
       scripts/lua/check-fragment-status-loss.lua (gates: a declared terminal status the
       fold discards, and a `completed` event with no transition);
       scripts/lua/check-stranded-in-progress.lua (advisory: claims that never produced
-      an event); scripts/reclaim-stranded-claims.sh (returns claims older than the
+      an event); scripts/lua/reclaim-stranded-claims.lua (returns claims older than the
       TTL to `ready`).
 
   packet_discipline:
