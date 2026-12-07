@@ -19,6 +19,10 @@
 --                the cloud pick
 --   6 NOLEMONADE an experts turn never touches Lemonade (a Lemonade stub that
 --                counts requests sees zero)
+--   7 REFUSAL    expert-serve's coverage refusal (HTTP 200, content "unsupported: ...",
+--                tillandsias_envelope.confidence "unsupported") comes back byte for
+--                byte; the shape is doris's live answer of 2026-12-07, so a harness
+--                reads the refusal itself, never a router rewrite of it
 -- Live arms need node on PATH; without it they are skipped and named.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-experts-passthrough.lua
@@ -47,11 +51,14 @@ local REL = "target/plan-scratch/router-experts-" .. tostring(time.now_ms())
 local ABS = ROOT .. "/" .. REL
 fs.mkdir(REL)
 
+local REFUSAL = '{"id":"chatcmpl-0","object":"chat.completion","model":"methodology","choices":[{"index":0,"message":{"role":"assistant","content":"unsupported: nothing in the full corpus is similar enough to this question (best score 0.53 < refusal floor 0.62) — likely out of coverage; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR (coverage) and TILLANDSIAS_RETRIEVE_MIN_SCORE (per-chunk) tune the floors"},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0},"rag_source_commit":"ba1a4b89b03ac6df0de5becdc3edf34320938e6d","tillandsias_envelope":{"answer":"unsupported: nothing in the full corpus is similar enough to this question (best score 0.53 < refusal floor 0.62)","citations":[],"freshness":{"source_commit":"ba1a4b89b03ac6df0de5becdc3edf34320938e6d","indexed_at":"2026-12-06T08:16:00Z"},"confidence":"unsupported"}}'
+
 -- A stub expert-serve and a stub Lemonade. Each records what it received.
 fs.write(REL .. "/stub.mjs", table.concat({
     'import http from "node:http";',
     'import { appendFileSync } from "node:fs";',
     'const [kind, port, log] = process.argv.slice(2);',
+    'const REFUSAL = ' .. json.encode(REFUSAL) .. ';',
     'http.createServer((req, res) => {',
     '  let raw = "";',
     '  req.on("data", c => raw += c);',
@@ -59,6 +66,7 @@ fs.write(REL .. "/stub.mjs", table.concat({
     '    appendFileSync(log, JSON.stringify({ method: req.method, url: req.url, body: raw }) + "\\n");',
     '    if (kind === "lemonade") { res.writeHead(500); return res.end("lemonade-touched"); }',
     '    let p = {}; try { p = JSON.parse(raw); } catch {}',
+    '    if (p.model === "methodology") { res.writeHead(200, { "content-type": "application/json" }); return res.end(REFUSAL); }',
     '    if (p.model === "nope") { res.writeHead(404, { "content-type": "application/json" }); return res.end(\'{"error":{"message":"STUB-UNKNOWN-MODEL"}}\'); }',
     '    if (p.stream) { res.writeHead(200, { "content-type": "text/event-stream" });',
     '      return res.end(\'data: {"marker":"STUB-SSE-1"}\\n\\ndata: {"marker":"STUB-SSE-2"}\\n\\ndata: [DONE]\\n\\n\'); }',
@@ -84,7 +92,7 @@ fs.write(REL .. "/drive.sh", table.concat({
     'post() { "$curl" -sS -m 15 -D "$dir/$1.hdr" -o "$dir/$1.body" -H "content-type: application/json" --data-binary "@$dir/$1.req" "http://localhost:$pr/v1/chat/completions"; }',
     'run_router "$pe"',
     '"$curl" -sS -m 10 -o "$dir/models.body" "http://localhost:$pr/v1/models"',
-    'post fwd; post sse; post nope',
+    'post fwd; post sse; post nope; post refusal',
     'stop_router',
     'run_router "$pd"',
     'post down',
@@ -95,6 +103,7 @@ local FWD = '{"model":"tillandsias-experts/spec","messages":[{"role":"user","con
 fs.write(REL .. "/fwd.req", FWD)
 fs.write(REL .. "/sse.req", '{"model":"tillandsias-experts/code","stream":true,"messages":[{"role":"user","content":"q"}]}')
 fs.write(REL .. "/nope.req", '{"model":"tillandsias-experts/nope","messages":[{"role":"user","content":"q"}]}')
+fs.write(REL .. "/refusal.req", '{"model":"tillandsias-experts/methodology","messages":[{"role":"user","content":"What is this project tech stack?"}]}')
 fs.write(REL .. "/down.req", '{"model":"tillandsias-experts/all","messages":[{"role":"user","content":"q"}]}')
 fs.write(REL .. "/experts.log", ""); fs.write(REL .. "/lemonade.log", "")
 
@@ -160,6 +169,15 @@ arm("5 DOWN expert-serve unreachable -> 502 naming expert-serve and its port; no
 local lem = rd("lemonade.log")
 arm("6 NOLEMONADE experts turns never touch Lemonade",
     #got >= 1 and lem == "", "experts_seen=" .. #got .. " lemonade_log=" .. lem)
+
+-- 7 refusal
+local rb = rd("refusal.body")
+local okb, rj = pcall(json.parse, rb)
+arm("7 REFUSAL a coverage refusal (200, content unsupported:, confidence unsupported) comes back byte for byte",
+    rd("refusal.hdr"):match("^HTTP/[%d.]+ 200") ~= nil and rb == REFUSAL and okb and type(rj) == "table"
+        and (rj.tillandsias_envelope or {}).confidence == "unsupported"
+        and ((((rj.choices or {})[1] or {}).message or {}).content or ""):sub(1, 12) == "unsupported:",
+    "hdr=" .. rd("refusal.hdr") .. " body=" .. rb)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

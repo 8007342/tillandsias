@@ -20,12 +20,12 @@ critical_path:
   - step: "models listed; forward, stream and status passthrough; down is a 502; Lemonade untouched"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-experts-passthrough.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:router-experts-passthrough:6 arms"
+    expected_behavior: "ok:router-experts-passthrough:7 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "six arms: MODELS, FORWARD, STREAM, STATUS, DOWN, NOLEMONADE"
+  expected_log: "seven arms: MODELS, FORWARD, STREAM, STATUS, DOWN, NOLEMONADE, REFUSAL"
   log_fields:
     spec: "inference-policy-router"
     test: "router-experts-passthrough"
