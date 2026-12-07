@@ -57,7 +57,6 @@ scripts/test-plan-binary-probe.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-podman-mock-refusal.sh
 scripts/test-preflight-fixtures-default-target.sh
-scripts/test-refusal-affordance-added.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
 scripts/test-selector-drops-cross-branch-claims.sh
