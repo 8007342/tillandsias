@@ -7,7 +7,6 @@ scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
 scripts/check-daily-maintenance.sh
 scripts/check-dead-env-branches.sh
-scripts/check-deslop-due.sh
 scripts/check-enclave-service-health.sh
 scripts/check-forge-findings-persisted.sh
 scripts/check-groundtruth-regime-invariance.sh

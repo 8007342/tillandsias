@@ -148,7 +148,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  | ported (2650-jz8m): scripts/lua/check-carry-forward.lua, identical stdout and stderr |
 | pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  |  |
 | pure | `scripts/check-dead-env-branches.sh` | decider | 362 | - | #1933 |  |  |
-| pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  |  |
+| pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  | ported (2664-fm7u): scripts/lua/check-deslop-due.lua, same verdicts and exit polarity; fixture scripts/lua/test-check-deslop-due.lua bound in litmus:deslop-due-clock-shape |
 | pure | `scripts/check-forge-findings-persisted.sh` | decider | 303 | - |  |  |  |
 | pure | `scripts/check-gate-memory-floor.sh` | decider | 72 | - |  | yes |  |
 | pure | `scripts/check-groundtruth-regime-invariance.sh` | decider | 159 | - | #1331 |  |  |
