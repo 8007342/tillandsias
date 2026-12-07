@@ -1,5 +1,5 @@
--- @trace order:1500-gu5r, order:2205-cepb, spec:ci-release
--- @env TILLANDSIAS_TEST_CHECK
+-- @trace order:1500-gu5r, order:2205-cepb, spec:ci-release, order:2673-9z7b
+-- @env TILLANDSIAS_TEST_CHECK PATH HOME
 -- @env FORGE_SPEC_INDEX_DIR
 -- @env FORGE_SPEC_INDEX_ROOT
 -- @env PROJECT_ROOT
@@ -26,7 +26,7 @@
 -- or `FAIL: ...` then violation:groundtruth-regime-fails-closed:<n>.
 
 local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
-local CHECK = env.get("TILLANDSIAS_TEST_CHECK") or (root .. "/scripts/check-groundtruth-regime-invariance.sh")
+local CHECK = env.get("TILLANDSIAS_TEST_CHECK") or (root .. "/scripts/lua/check-groundtruth-regime-invariance.lua")
 local rel = "target/plan-scratch/gt-fails-closed-" .. tostring(time.now_ms())
 local W = root .. "/" .. rel
 proc.run{ argv = { "mkdir", "-p", W } }
@@ -50,6 +50,9 @@ local function bad(m) log.raw("FAIL: " .. m); fail = fail + 1 end
 -- The fake: GT_MODE=kill|failcase, GT_SET=<basename>, GT_REGIME=live|dead.
 -- The dead regime is recognised by EXACTLY the check's closed-port endpoint.
 fs.write(rel .. "/plan", ([[#!/usr/bin/env bash
+# 2673-9z7b: the arm is a FILE beside the fake, not GT_* env: the Lua check forwards
+# only the names grade reads, so an env-borne mode never reaches the fake.
+[ -f "$(dirname "$0")/mode" ] && . "$(dirname "$0")/mode"
 if [ "${1:-}" = grade ] && [ -n "${GT_MODE:-}" ] && [ "$(basename "${2:-}")" = "${GT_SET:-}" ]; then
     regime=live
     [ "${TILLANDSIAS_INFERENCE_ENDPOINT:-}" = "http://127.0.0.1:1" ] && regime=dead
@@ -83,13 +86,16 @@ local function run(extra)
     -- variables are TILLANDSIAS_* and pass through the runner; the other
     -- names grade reads (spec index, cache) are scrubbed, so forward them,
     -- or live would grade from a different index than the caller's (2168-634p).
-    local e = { TILLANDSIAS_PLAN_BIN = W .. "/plan" }
+    local e = { TILLANDSIAS_PLAN_BIN = W .. "/plan", PATH = env.get("PATH"), HOME = env.get("HOME") }
     for _, k in ipairs({ "FORGE_SPEC_INDEX_DIR", "FORGE_SPEC_INDEX_ROOT", "PROJECT_ROOT", "XDG_CACHE_HOME" }) do
         local v = env.get(k)
         if v then e[k] = v end
     end
-    for k, v in pairs(extra) do e[k] = v end
-    local p = proc.run{ argv = { "bash", CHECK, "--strict" }, env = e, timeout_ms = 600000 }
+    local m = ""
+    for k, v in pairs(extra) do m = m .. k .. "=" .. v .. "\n" end
+    fs.write(rel .. "/mode", m)
+    -- 2673-9z7b: the check is a .lua on the one runner; the REAL binary runs it, the fake grades.
+    local p = proc.run{ argv = { REAL, "script", "run", CHECK, "--", "--strict" }, cwd = root, env = e, timeout_ms = 600000 }
     return text.trim(p.stdout or ""), p.code
 end
 
