@@ -671,4 +671,78 @@ arm("ARM 65b (control): a red train's members go one at a time and are not re-tr
     and landed(out, "^train: ") == 2 and line(out, "^land:62 ") and not line(out, "^land:61 ")
     and landed(out, "^land:6[34] .*train=") == 2, "gates=" .. gates(S) .. " " .. out)
 
+-- ──────────────────────────────────────────────────────────── ARM 66
+-- ORDER 2684-gycw: A TINY PR LANDS BY TRAIN ONLY (operator 2026-12-07). TINY_LINES
+-- is on (150) only in these arms; every scaffold candidate is a one-line diff.
+local TINY = { BATCH_K = "3", HEAVY_MAX = "6", TINY_LINES = "150" }
+-- (a) a tiny PR alone is deferred with the named verdict and never gated.
+S = L:scaffold("arm66a")
+L:candidate(S, "1671-aaaa", "a66.txt", "A")
+L:prs(S, { { 71, "work/1671-aaaa", false, "port(1671-aaaa): small thing" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66a: a tiny PR with no partner is deferred:tiny-awaiting-train, names its size, and is never gated (2684-gycw)",
+    line(out, "^deferred:tiny%-awaiting%-train:#71 lines=1 threshold=150 ") and not line(out, "^land:71 ") and gates(S) == 0,
+    "gates=" .. gates(S) .. " " .. out)
+-- (b) two tiny PRs form a train and land on one gate.
+S = L:scaffold("arm66b")
+L:candidate(S, "1672-aaaa", "a66.txt", "A")
+L:candidate(S, "1673-bbbb", "b66.txt", "B")
+L:prs(S, { { 72, "work/1672-aaaa", false, "fix(1672-aaaa): one" }, { 73, "work/1673-bbbb", false, "fix(1673-bbbb): two" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66b: two tiny PRs form a train and land on one gate",
+    landed(out, "^train: 2 members #72,#73") == 1 and landed(out, "^land:7[23] .*train=") == 2 and gates(S) == 1
+    and not line(out, "^deferred:"), "gates=" .. gates(S) .. " " .. out)
+-- (c) a tiny PR whose title says p1 gates solo.
+S = L:scaffold("arm66c")
+L:candidate(S, "1674-aaaa", "a66.txt", "A")
+L:prs(S, { { 74, "work/1674-aaaa", false, "fix(1674-aaaa, P1): urgent" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66c: a tiny PR with p1 in its title gates solo and lands",
+    line(out, "^land:74 ") and not line(out, "^deferred:") and gates(S) == 1, "gates=" .. gates(S) .. " " .. out)
+-- (d) a single-script port is tiny at any size: scripts/x66.sh deleted beside
+-- scripts/lua/x66.lua added, with the line rule set out of reach (TINY_LINES=1).
+S = L:scaffold("arm66d")
+L:must("set -e\nW=" .. q(S.WORK) .. "\nmkdir -p \"$W/scripts/lua\"; printf 'echo x\\n' > \"$W/scripts/x66.sh\"\n"
+    .. "git -C \"$W\" add -A; git -C \"$W\" commit -q -m sh; git -C \"$W\" push -q origin linux-next\n"
+    .. "git -C \"$W\" checkout -q -B work/1675-aaaa origin/linux-next\ngit -C \"$W\" rm -q scripts/x66.sh\n"
+    .. "printf 'print(1)\\nprint(2)\\nprint(3)\\n' > \"$W/scripts/lua/x66.lua\"\n"
+    .. "git -C \"$W\" add -A; git -C \"$W\" commit -q -m port; git -C \"$W\" push -q origin work/1675-aaaa\ngit -C \"$W\" checkout -q linux-next")
+L:prs(S, { { 75, "work/1675-aaaa", false, "port(1675-aaaa): x66 to Lua" } })
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6", TINY_LINES = "1" })
+arm("ARM 66d: a single-script port is tiny whatever its size, and waits for a train",
+    line(out, "^deferred:tiny%-awaiting%-train:#75 port=x66 ") and gates(S) == 0, "gates=" .. gates(S) .. " " .. out)
+-- (e) CONTROL: with trains off (BATCH_K=1) nothing is tiny; the same PR as (a) lands solo.
+S = L:scaffold("arm66e")
+L:candidate(S, "1676-aaaa", "a66.txt", "A")
+L:prs(S, { { 76, "work/1676-aaaa", false, "fix(1676-aaaa): small" } })
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "1", TINY_LINES = "150" })
+arm("ARM 66e (control): with trains off a tiny PR still lands solo",
+    line(out, "^land:76 ") and not line(out, "^deferred:") and gates(S) == 1, "gates=" .. gates(S) .. " " .. out)
+-- (f) a DEFERRED tiny PR rides a later round. The fake gh lists only #78 (tiny)
+-- at first, so it is deferred; its next listing adds #79 (big, 200 lines) and
+-- #80 (tiny). #79 lands solo, the trunk moves, and #78+#80 form a train on it.
+S = L:scaffold("arm66f")
+L:candidate(S, "1678-bbbb", "b66.txt", "B")
+L:candidate(S, "1679-cccc", "big66.txt", string.rep("x\n", 199) .. "x")
+L:candidate(S, "1680-dddd", "d66.txt", "D")
+L:prs(S, { { 78, "work/1678-bbbb", false, "fix: b" } })
+local FULL66 = S.dir .. "/prs-full.json"
+L:write(FULL66, '[{"number":78,"headRefName":"work/1678-bbbb","isDraft":false,"title":"fix: b"},\n'
+    .. ' {"number":79,"headRefName":"work/1679-cccc","isDraft":false,"title":"feat: big"},\n'
+    .. ' {"number":80,"headRefName":"work/1680-dddd","isDraft":false,"title":"fix: d"}]\n')
+local N66 = S.dir .. "/lists"
+L:fake_gh(S, 'if [ "$1 $2" = "pr list" ]; then echo x >> ' .. q(N66) .. '; [ "$(grep -c . ' .. q(N66) .. ')" -ne 2 ] || cp '
+    .. q(FULL66) .. " " .. q(S.GH_PRS) .. "; fi\n")
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "6", TINY_LINES = "150" })
+arm("ARM 66f: a deferred tiny PR rides the next round with a later tiny one, after a big one lands solo",
+    line(out, "^deferred:tiny%-awaiting%-train:#78 ") and line(out, "^land:79 ") and not line(out, "^land:79 .*train=")
+    and landed(out, "^train: 2 members #78,#80") == 1 and landed(out, "^land:(%d+) .*train=") == 2 and gates(S) == 2,
+    "gates=" .. gates(S) .. " " .. out)
+
 T:finish()
