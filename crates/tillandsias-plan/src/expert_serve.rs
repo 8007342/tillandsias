@@ -725,6 +725,31 @@ pub fn run_blocking(cfg: ServeConfig) -> i32 {
     }
 }
 
+/// ORDER 2683-4at8 (hybrid lane Y5): the user-service entry point. A service
+/// manager (systemd --user, a background `&`) gives the process no stdin to
+/// hold open, so the stdin-EOF lifetime above would exit at once. This one
+/// serves until a signal stops it: SIGTERM/SIGINT end the process by their
+/// default action, which is the shutdown a service manager sends.
+pub fn run_service(cfg: ServeConfig) -> i32 {
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("expert-serve: tokio runtime init failed: {e}");
+            return 1;
+        }
+    };
+    // The sender is held for the life of the process, so the shutdown
+    // receiver never fires: only a signal ends a service.
+    let (_shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    match rt.block_on(serve(cfg, None, shutdown_rx)) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("expert-serve: {e}");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

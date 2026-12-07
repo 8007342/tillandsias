@@ -1,0 +1,42 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2683-4at8
+name: litmus:tellme-lanes
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2683-4at8, hybrid lane Y1 (tellme half) and Y5's shim. `tellme howto`
+  answers through the first lane that answers: expert-serve (grounded
+  synthesis; a typed non-answer such as a synthesis timeout falls through),
+  then `tillandsias-plan experts-retrieve` (cited excerpts, no chat model),
+  then an INDEX.md keyword match labelled UNGROUNDED, which prints its context
+  with no LLM when no model answers. A failing /api/tags never exits. When no
+  lane answers, the error names each lane with its reason. tellme runs through
+  `tillandsias-plan lua-host`, the entry its shebang falls back to on a host
+  with no `lua` (Silverblue).
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains images/default/cli/tellme
+  - workspace contains scripts/lua/test-tellme-lanes.lua
+
+critical_path:
+  - step: "shebang fallback, typed non-answer falls through, retrieve lane, keyword lane with no model, every lane named"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-tellme-lanes.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:tellme-lanes:"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:tellme-lanes:5 arms"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "tellme-lanes"
+    artifact: "images/default/cli/tellme"
+
+rollback:
+  on_failure: >
+    Arm 2 failing means a typed expert-serve non-answer is printed as the
+    answer again; arm 4 means the keyword lane lost its sheet-path resolution
+    or exits on /api/tags. Mutants for both watched red on yoga 2026-12-07.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-tellme-lanes.lua 2>&1"

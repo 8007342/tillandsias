@@ -112,6 +112,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "loop-status-fragments",
     "loop-status-verify",
     "lua",
+    "lua-host",
     "methodology",
     "methodology-ask",
     "metrics-log-path",
@@ -6302,6 +6303,25 @@ fn main() {
         return;
     }
 
+    // ORDER 2683-4at8 (hybrid lane Y5) — `lua-host <script> [args...]`: run a
+    // host CLI written in stock Lua 5.4 (io, os, io.popen) on a host that has
+    // no `lua` interpreter (Silverblue: no layering). This is the entry for
+    // user-facing tools like `tellme`, whose shebang falls back to it. It is a
+    // SEPARATE verb on purpose: `script run` stays the sandboxed decider door,
+    // `lua` stays sandboxed by default, and the `lua --unsandboxed` opt-in
+    // keeps its zero-callers pin (tests/lua_std.rs, 1380-u7sq). Deciders never
+    // run here; a verdict needs the door's env scrub and repo confinement.
+    if args[0] == "lua-host" {
+        let mut v = vec!["--unsandboxed".to_string()];
+        v.extend(args[1..].iter().cloned());
+        if v.len() == 1 {
+            eprintln!("usage: tillandsias-plan lua-host <script.lua> [args...]");
+            std::process::exit(2);
+        }
+        run_lua_cli(&v);
+        return;
+    }
+
     // ORDER 1384-bqhy — `script run <file.lua>`, the ONE runner for a Lua
     // decider, and `script classify`, the ONE classifier the gate loop and the
     // preflight door both call. Early: neither reads the ledger.
@@ -6594,6 +6614,9 @@ fn main() {
 
     if args[0] == "expert-serve" {
         let mut port: u16 = tillandsias_plan::expert_serve::DEFAULT_PORT;
+        // 2683-4at8 (Y5): --service serves without stdin (a user service has
+        // none to hold open) and stops on SIGTERM.
+        let mut service = false;
         let mut root = root_for(&index);
         let mut i = 1;
         while i < args.len() {
@@ -6615,9 +6638,10 @@ fn main() {
                         root = PathBuf::from(r);
                     }
                 }
+                "--service" => service = true,
                 other => {
                     eprintln!(
-                        "error: unknown option {other:?} for `expert-serve` (known: --port <n>, --root <dir>)"
+                        "error: unknown option {other:?} for `expert-serve` (known: --port <n>, --root <dir>, --service)"
                     );
                     std::process::exit(2);
                 }
@@ -6630,7 +6654,11 @@ fn main() {
             grounded: tillandsias_plan::pipeline::GroundedConfig::from_env(root),
             index_dir: None,
         };
-        std::process::exit(tillandsias_plan::expert_serve::run_blocking(cfg));
+        std::process::exit(if service {
+            tillandsias_plan::expert_serve::run_service(cfg)
+        } else {
+            tillandsias_plan::expert_serve::run_blocking(cfg)
+        });
     }
 
     if args[0] == "score-checks" {
