@@ -1,0 +1,35 @@
+# @trace spec:inference-policy-router
+# @trace order:2679-ssp7
+#
+# Lane W2 of openspec/changes/hybrid-cloud-frontier-local-experts: the forge
+# router lists the Local Experts as models and hands their turns to
+# expert-serve (localhost:11436) untouched. Red on linux-next b4662475e
+# (6 of 6 arms: /v1/models had no tillandsias-experts/* id and every experts
+# turn went to Lemonade).
+name: litmus:router-experts-passthrough
+spec: inference-policy-router
+phase: pre-build
+description: opencode-router.mjs lists tillandsias-experts/{all,spec,code,methodology,cheatsheet,retrieve} in /v1/models and forwards their chat completions to expert-serve with only the model renamed to the bare domain; status, content type and body (streamed or not) come back byte for byte; an unreachable expert-serve is a 502 naming it, never a Lemonade or cloud answer, and an experts turn never touches Lemonade.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and a POSIX shell; stub expert-serve and Lemonade on loopback ports, no network
+
+critical_path:
+  - step: "models listed; forward, stream and status passthrough; down is a 502; Lemonade untouched"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-experts-passthrough.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:router-experts-passthrough:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "six arms: MODELS, FORWARD, STREAM, STATUS, DOWN, NOLEMONADE"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-experts-passthrough"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is experts() and EXPERT_DOMAINS in images/default/opencode-router.mjs"
+  command: "grep -nE 'EXPERTS_PREFIX|EXPERT_DOMAINS|function experts' images/default/opencode-router.mjs"
