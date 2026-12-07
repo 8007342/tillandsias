@@ -2103,7 +2103,7 @@ Rules:
   is no build.sh install path to look for.
 - Published-release e2e uses `/smoke-curl-install-and-test-e2e`.
 - Destructive substrate reset is expected setup on Tillandsias smoke hosts.
-  `podman system reset --force` is a precondition for Linux idempotence tests,
+  The scoped substrate wipe (`scripts/lua/tillandsias-substrate-reset.lua`, 2679-v7nr) is a precondition for Linux idempotence tests,
   not a blocker. Do not pause, ask for confirmation, or skip the e2e gate for
   fear of wiping Podman when `TILLANDSIAS_DESTRUCTIVE_RESET_OK` is unset or `1`.
   Only treat reset as blocked when the environment explicitly sets
