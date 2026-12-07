@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_GATE_DIFF_BASE
 -- @trace spec:ci-release, order:1226-jb8y, order:1227-fegu
 --
 -- salvage-audit.lua — which salvage/work refs on origin hold content that is
@@ -42,7 +42,13 @@
 -- `ref-may-be-AHEAD (predates no branch edit)`.
 
 local P = "salvage-audit"
-local BRANCH, REMOTE = "origin/linux-next", "origin"
+-- The default target is the base the gate froze at its start (1592-idmu), when
+-- there is one: a fetch mid-gate moves origin/linux-next under every worktree,
+-- and an audit against the moved ref answers about a tree nobody is gating.
+-- Outside a gate it is the live trunk. Its label stays `linux-next` either way.
+local FROZEN = env.get("TILLANDSIAS_GATE_DIFF_BASE") or ""
+local BRANCH, REMOTE = (FROZEN ~= "" and FROZEN or "origin/linux-next"), "origin"
+local LABEL = FROZEN ~= "" and "linux-next" or nil
 local PATTERNS = "refs/heads/salvage/* refs/heads/work/*"
 
 local i = 1
@@ -112,7 +118,7 @@ do
     end
 end
 
-local branch_short = BRANCH:match("([^/]+)$") or BRANCH
+local branch_short = (BRANCH == FROZEN and LABEL) or BRANCH:match("([^/]+)$") or BRANCH
 print("salvage-audit: branch=" .. BRANCH .. " patterns=" .. PATTERNS)
 print("  ANCESTRY IS NOT USED as the integration test: a ref relayed by cherry-pick")
 print("  is never an ancestor, yet its work is fully present. Content decides.")
