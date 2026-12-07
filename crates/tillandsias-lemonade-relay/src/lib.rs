@@ -900,6 +900,43 @@ pub fn lane_token(token_hex: &str) -> Option<[u8; 32]> {
     unhex32(token_hex)
 }
 
+/// A "busy, try again" answer from a [`LoadAdmission`] hook (order 2609-kncz 3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadBusy {
+    pub reason: String,
+    pub retry_after_secs: u64,
+}
+
+/// Asked before a request that names an approved model is forwarded. Lemonade
+/// auto-loads (and evicts) on any request for an unresident model, so the
+/// host decides here whether that load may happen now. `None` forwards.
+pub trait LoadAdmission: Send + Sync {
+    fn check<'a>(
+        &'a self,
+        lane: &'a str,
+        route: &'a str,
+        model: &'a str,
+    ) -> BoxFuture<'a, Option<LoadBusy>>;
+}
+
+/// The 503 for a busy answer: `Retry-After: <s>` and
+/// `{"error":"busy","reason":..,"retry_after_seconds":..}` (design.md).
+pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
+    let secs = busy.retry_after_secs.max(1);
+    let body = serde_json::json!({
+        "error": "busy",
+        "reason": busy.reason,
+        "retry_after_seconds": secs,
+    })
+    .to_string();
+    format!(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n\
+         Retry-After: {secs}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
 /// How often an unknown preamble may trigger a lane refresh.
 const LANE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -912,6 +949,7 @@ pub struct Relay {
     lane_source: Option<Arc<dyn LaneSource>>,
     last_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
     embed_guard: Option<EmbedGuard>,
+    admission: Option<Arc<dyn LoadAdmission>>,
 }
 
 /// How long a "the embed model is resident" answer is trusted (2560-erpl).
@@ -974,7 +1012,15 @@ impl Relay {
             lane_source: None,
             last_refresh: tokio::sync::Mutex::new(None),
             embed_guard: None,
+            admission: None,
         }
+    }
+
+    /// Ask `admission` before forwarding a request that names a model
+    /// (order 2609-kncz 3.1); a busy answer is a 503 with `Retry-After`.
+    pub fn with_load_admission(mut self, admission: Arc<dyn LoadAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     /// Re-preload an evicted embed model before relaying `/embeddings`
@@ -1138,6 +1184,16 @@ impl Relay {
                     .await;
                 }
             }
+            return;
+        }
+        // 4b. Load admission (2609-kncz 3.1): before any byte reaches Lemonade,
+        // and before the embed guard could load.
+        if let (Some(admission), Some(model)) = (&self.admission, &checked.model)
+            && let Some(busy) = admission.check(&lane, route, model).await
+        {
+            tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
+            let _ = guest.write_all(&busy_response(&busy)).await;
+            let _ = guest.shutdown().await;
             return;
         }
         // 5. Global serialisation for media generation.

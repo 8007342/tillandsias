@@ -19,7 +19,14 @@ struct FakeUpstream {
     seen: Arc<Mutex<Vec<String>>>,
 }
 
+const HEALTH: &str =
+    r#"{"status":"ok","version":"9.9.9","max_models":{"llm":4},"all_models_loaded":[]}"#;
+
 async fn fake_upstream() -> FakeUpstream {
+    fake_upstream_with(HEALTH).await
+}
+
+async fn fake_upstream_with(health: &'static str) -> FakeUpstream {
     let listener = tokio::net::TcpListener::bind("localhost:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let hits = Arc::new(AtomicUsize::new(0));
@@ -36,11 +43,11 @@ async fn fake_upstream() -> FakeUpstream {
             sn.lock().unwrap().push(line.clone());
             *l.lock().unwrap() = head;
             let body = if line.starts_with("GET /api/v1/models") {
-                r#"{"data":[{"id":"emb-test","downloaded":true}]}"#
+                r#"{"data":[{"id":"emb-test"},{"id":"model-a"},{"id":"model-b"}]}"#
             } else if line.starts_with("POST /api/v1/embeddings") {
                 r#"{"data":[]}"#
             } else {
-                r#"{"status":"ok","version":"9.9.9","max_models":{"llm":4},"all_models_loaded":[]}"#
+                health
             };
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
@@ -353,4 +360,99 @@ fn host_mode_logs_its_own_reason_for_skipping_inference() {
     );
     let main = include_str!("main.rs");
     assert!(!main.contains("local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE)"));
+}
+
+// ── task 3.1: an unresident model under churn gets 503 + Retry-After ────────
+
+#[cfg(feature = "host-services")]
+#[tokio::test]
+async fn an_unresident_model_under_churn_is_busy_503_and_never_loaded() {
+    use crate::load_admission::{Admission, Policy, Slot};
+    const ONE_RESIDENT: &str = r#"{"status":"ok","max_models":{"llm":1},"all_models_loaded":[{"model_name":"model-a","type":"llm","slot_pool":"standard/llm"}]}"#;
+    let up = fake_upstream_with(ONE_RESIDENT).await;
+    let lanes = Arc::new(HostLanes::default());
+    let config = RelayConfig::with_upstream(up.addr).unwrap();
+    // A fresh admission state, already at the churn limit: one evicting
+    // load just admitted with churn_evictions = 1.
+    let state: &'static Mutex<Admission> =
+        Box::leak(Box::new(Mutex::new(Admission::new(Policy {
+            churn_evictions: 1,
+            ..Policy::default()
+        }))));
+    let resident = [Slot {
+        name: "model-a".into(),
+        pool: "standard/llm".into(),
+        busy: false,
+    }];
+    let _ = state.lock().unwrap().advise(
+        "other-lane",
+        "model-c",
+        "standard/llm",
+        1,
+        &resident,
+        std::time::Instant::now(),
+    );
+    let relay = Arc::new(
+        build_relay(config, lanes.registry())
+            .unwrap()
+            .with_load_admission(Arc::new(admission::HostAdmission {
+                admin: Arc::new(embed::HttpEmbedAdmin::at(up.addr).unwrap()),
+                state,
+            })),
+    );
+    lanes.arm(LANE);
+    let body = r#"{"model":"model-b","messages":[]}"#;
+    let http = format!(
+        "POST /api/v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let reply = forge_request(&relay, &lanes, http).await;
+    assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+    let retry = reply
+        .lines()
+        .find_map(|l| l.strip_prefix("Retry-After: "))
+        .expect("Retry-After header");
+    let secs: u64 = retry.trim().parse().unwrap();
+    assert!(secs >= 1);
+    let json: serde_json::Value =
+        serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(json["error"], "busy");
+    assert!(
+        json["reason"].as_str().unwrap().starts_with("churn"),
+        "{json}"
+    );
+    assert_eq!(json["retry_after_seconds"], secs);
+    let seen = up.seen.lock().unwrap().clone();
+    assert!(
+        !seen.iter().any(|l| l.contains("/load")),
+        "no /load: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|l| l.contains("/chat/completions")),
+        "nothing forwarded: {seen:?}"
+    );
+}
+
+#[cfg(feature = "host-services")]
+#[test]
+fn a_resident_model_is_always_forwarded() {
+    use crate::load_admission::{Admission, Policy};
+    let mut state = Admission::new(Policy {
+        churn_evictions: 0,
+        ..Policy::default()
+    });
+    let health = r#"{"max_models":{"llm":1},"all_models_loaded":[{"model_name":"model-a","type":"llm","slot_pool":"standard/llm"}]}"#;
+    assert_eq!(
+        admission::advise_from_health(
+            &mut state,
+            "l",
+            "model-a",
+            "llm",
+            health,
+            std::time::Instant::now()
+        ),
+        None
+    );
+    assert_eq!(admission::kind_for("/api/v1/audio/speech"), None);
 }

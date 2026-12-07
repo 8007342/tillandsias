@@ -64,7 +64,108 @@ pub(crate) fn build_relay(config: RelayConfig, lanes: Arc<LaneRegistry>) -> Resu
         connect_timeout: config.connect_timeout,
         read_timeout: Duration::from_secs(30),
     });
-    Ok(Relay::new(config, lanes, catalog).with_embed_guard(embed))
+    let relay = Relay::new(config, lanes, catalog).with_embed_guard(embed.clone());
+    #[cfg(feature = "host-services")]
+    let relay = relay.with_load_admission(Arc::new(admission::HostAdmission {
+        admin: embed,
+        state: crate::load_admission::host(),
+    }));
+    Ok(relay)
+}
+
+/// Task 3.1: "busy, try again" for an unresident model, from
+/// [`crate::load_admission`] and Lemonade's residents read now (no poll).
+#[cfg(feature = "host-services")]
+pub(crate) mod admission {
+    use super::*;
+    use crate::load_admission::{Admission, Advice, Slot};
+    use tillandsias_lemonade_relay::embed::EmbedAdmin;
+    use tillandsias_lemonade_relay::{BoxFuture, LoadAdmission, LoadBusy};
+
+    pub(crate) struct HostAdmission {
+        pub(crate) admin: Arc<embed::HttpEmbedAdmin>,
+        pub(crate) state: &'static Mutex<Admission>,
+    }
+
+    /// The Lemonade pool type a route loads into; `None` is not admitted here.
+    pub(crate) fn kind_for(route: &str) -> Option<&'static str> {
+        match route {
+            "/api/v1/chat/completions" | "/api/v1/completions" => Some("llm"),
+            "/api/v1/embeddings" => Some("embedding"),
+            "/api/v1/reranking" => Some("reranking"),
+            _ => None,
+        }
+    }
+
+    /// Pure: the admission answer for `model` given a `/health` body.
+    pub(crate) fn advise_from_health(
+        state: &mut Admission,
+        lane: &str,
+        model: &str,
+        kind: &str,
+        health: &str,
+        now: std::time::Instant,
+    ) -> Option<LoadBusy> {
+        let resident = crate::gpu_queue::parse_lemonade_health(health)?;
+        if resident.iter().any(|r| r.name == model) {
+            return None;
+        }
+        let pool = resident
+            .iter()
+            .find(|r| r.kind == kind)
+            .map(|r| r.slot_pool.clone())
+            .unwrap_or_else(|| format!("standard/{kind}"));
+        let max = crate::load_admission::pool_max(health, kind).unwrap_or(1);
+        let slots: Vec<Slot> = resident
+            .iter()
+            .map(|r| Slot {
+                name: r.name.clone(),
+                pool: r.slot_pool.clone(),
+                busy: r.busy,
+            })
+            .collect();
+        match state.advise(lane, model, &pool, max, &slots, now) {
+            Advice::Admit { .. } => None,
+            Advice::Busy {
+                reason,
+                retry_after,
+            } => Some(LoadBusy {
+                reason: reason.to_string(),
+                retry_after_secs: retry_after.as_secs().max(1),
+            }),
+        }
+    }
+
+    impl LoadAdmission for HostAdmission {
+        fn check<'a>(
+            &'a self,
+            lane: &'a str,
+            route: &'a str,
+            model: &'a str,
+        ) -> BoxFuture<'a, Option<LoadBusy>> {
+            Box::pin(async move {
+                let kind = kind_for(route)?;
+                // Could not ask is not busy: forward, and Lemonade answers.
+                let health = match self.admin.health_raw().await {
+                    Ok(h) => h,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "lemonade relay: /health unavailable; admitting");
+                        return None;
+                    }
+                };
+                let health = String::from_utf8_lossy(&health);
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                advise_from_health(
+                    &mut state,
+                    lane,
+                    model,
+                    kind,
+                    &health,
+                    std::time::Instant::now(),
+                )
+            })
+        }
+    }
 }
 
 /// Lane credentials minted and kept in this process. The core's registry is

@@ -14,7 +14,7 @@
 
 ## 3. Busy, try again
 
-- [ ] 3.1 Before forwarding a request for an unresident model, ask `load_admission`; Busy → 503, `Retry-After`, a JSON reason
+- [x] 3.1 Before forwarding a request for an unresident model, ask `load_admission`; Busy → 503, `Retry-After`, a JSON reason
 - [ ] 3.2 Tell doris-windows the 503 shape for `opencode-router.mjs` (it is already retryable)
 
 ## 4. Tray tools and preload
