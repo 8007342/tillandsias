@@ -181,6 +181,40 @@ pub static IN_VM_CREDENTIALS: OnceLock<Mutex<Option<InVmCredentials>>> = OnceLoc
 #[allow(dead_code)]
 pub static PENDING_HANDOVER: OnceLock<Mutex<Option<PendingHandover>>> = OnceLock::new();
 
+/// Order 156 (SC-01). Woken each time a handover is staged in memory, so a
+/// first-boot connection waiting for one parks instead of polling. Before this
+/// the vsock ready-stream handler slept 1 s up to eight times on the first
+/// connection of a process, inside the handler that owns the socket.
+static HANDOVER_STAGED: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+pub(crate) fn handover_staged() -> &'static tokio::sync::Notify {
+    HANDOVER_STAGED.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Order 156 (SC-01). The pending handover, waiting up to `budget` for one to
+/// be staged. Returns at once when one is already held, and wakes on the
+/// stage itself rather than on a timer. The `Notified` future is enabled
+/// BEFORE the re-check, so a stage landing between the check and the wait is
+/// not missed.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+pub(crate) async fn wait_for_pending_handover(
+    budget: Duration,
+) -> (Option<String>, Option<String>) {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let staged = handover_staged().notified();
+        tokio::pin!(staged);
+        staged.as_mut().enable();
+        let result = get_pending_handover();
+        if result.0.is_some() {
+            return result;
+        }
+        if tokio::time::timeout_at(deadline, staged).await.is_err() {
+            return get_pending_handover();
+        }
+    }
+}
+
 /// ORDER 1200-ih38. What can be known about a delivered share WITHOUT a live
 /// vault, decided before anything is stored or persisted.
 #[derive(Debug, PartialEq, Eq)]
@@ -404,6 +438,7 @@ fn store_handover_in_memory(share_b64: &str, token: &str) {
             });
         }
     }
+    handover_staged().notify_waiters();
 }
 
 /// A guest handover from THIS process: held in memory and, in a lane process,
@@ -12122,5 +12157,29 @@ mod cloudflare_token_rotation_tests {
             Ok(())
         );
         assert!(!started);
+    }
+}
+
+/// Order 156 (SC-01): a waiter wakes on the stage itself, not on a timer.
+#[cfg(all(test, feature = "vault"))]
+mod handover_wait_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_staged_handover_wakes_the_waiter_before_its_budget() {
+        clear_pending_handover(false);
+        let stager = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            store_handover_in_memory("c2hhcmU=", "tok-156");
+        });
+        let t0 = std::time::Instant::now();
+        let (share, _) = wait_for_pending_handover(Duration::from_secs(5)).await;
+        let waited = t0.elapsed();
+        stager.await.unwrap();
+        assert!(share.is_some(), "the staged handover was not returned");
+        assert!(
+            waited < Duration::from_secs(2),
+            "waited {waited:?}: the waiter slept toward its 5 s budget instead of waking on the stage"
+        );
     }
 }
