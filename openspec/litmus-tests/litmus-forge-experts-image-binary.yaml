@@ -1,0 +1,38 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2683-3q5h
+#
+# A forge launched on the tillandsias project compiled tillandsias-plan from
+# source (~224 s) before Local Experts started. The image already ships that
+# binary (/usr/local/bin/tillandsias-plan, 1788-qlwq) and now records the
+# commit it was built from (policy-bin/source-commit). The checkout is newer
+# only when its last commit under crates/tillandsias-plan is not an ancestor of
+# that commit, or the crate has uncommitted changes; then the build runs in the
+# background and expert-serve starts on the image binary meanwhile.
+# Fixture-only: a git checkout in scratch, a stub image binary, a stub cargo.
+name: litmus:forge-experts-image-binary
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: On an unchanged checkout the forge lane installs the image's tillandsias-plan and starts expert-serve with no cargo invocation; an unrelated commit is unchanged; a newer crate commit, a dirty crate or an unrecorded image commit builds in the background without blocking expert-serve; a cached build of a newer crate is restored before serve. Two negative controls (the pre-2683 synchronous lane, and an ancestor test that always says newer) must invoke cargo.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), git and a POSIX shell; no forge, no model, no real cargo (cargo is a stub that records its argv)
+
+critical_path:
+  - step: "unchanged, unrelated commit, newer commit, dirty, unrecorded, cache restore, and two negative controls"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-experts-image-binary.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-experts-image-binary:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "eight arms; arm 1 is the litmus: rc=0 cargo=0, expert-serve started"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "forge-experts-image-binary"
+
+rollback:
+  on_failure: "read the FAIL lines; the rule is forge_experts_use_image_binary and _forge_experts_checkout_newer_than_image in images/default/lib-common.sh, the lane in start_forge_experts_async, and the source-commit record in scripts/build-forge-plan-bin.sh and flake.nix stagePlanBin"
+  command: "grep -nE 'forge_experts_use_image_binary|_forge_experts_checkout_newer_than_image|source-commit' images/default/lib-common.sh scripts/build-forge-plan-bin.sh flake.nix"
