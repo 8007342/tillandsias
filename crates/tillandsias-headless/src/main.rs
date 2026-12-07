@@ -8998,6 +8998,18 @@ fn build_inference_run_args(
             "{}:/home/ollama/.ollama/models:rw",
             model_cache_dir.display()
         ),
+    ]);
+    // Opt-in operator Lemonade store (TILLANDSIAS_LEMONADE_STORE): an existing
+    // bare-metal store (cache/ = lemond cache_dir with user_models.json and
+    // bin/<backend>/, hf/hub = HF cache) is mounted IN PLACE over the lane's
+    // root, after the model-cache mount so it overlays the .lemonade subdir.
+    // Weights are hundreds of GB on a host whose store disk has little free
+    // space: never copied, and never chowned here (the operator owns that).
+    // Unset, empty or missing = no mount, today's behaviour exactly.
+    if let Some(store) = lemonade_store_mount_arg() {
+        args.extend(["-v".into(), store]);
+    }
+    args.extend([
         "--mount".into(),
         format!(
             "type=bind,source={},target=/etc/tillandsias/ca.crt,readonly=true",
@@ -9014,6 +9026,24 @@ fn build_inference_run_args(
     ]);
 
     args
+}
+
+/// Host env naming an existing Lemonade store to mount at the lane's root.
+const LEMONADE_STORE_ENV: &str = "TILLANDSIAS_LEMONADE_STORE";
+/// Where lemonade-lane.sh keeps LEMONADE_ROOT inside the inference container.
+const LEMONADE_ROOT_IN_CONTAINER: &str = "/home/ollama/.ollama/models/.lemonade";
+
+/// The `-v` value for the operator's Lemonade store, when
+/// TILLANDSIAS_LEMONADE_STORE names an existing directory.
+///
+/// @trace spec:inference-container
+fn lemonade_store_mount_arg() -> Option<String> {
+    let store = std::env::var(LEMONADE_STORE_ENV).ok()?;
+    let store = store.trim();
+    if store.is_empty() || !Path::new(store).is_dir() {
+        return None;
+    }
+    Some(format!("{store}:{LEMONADE_ROOT_IN_CONTAINER}:rw"))
 }
 
 /// Path on host to the dynamic Caddyfile written by the headless runtime,
@@ -27558,6 +27588,54 @@ mod tests {
             !args.iter().any(|a| a.starts_with("OLLAMA_KEEP_ALIVE=")),
             "the launcher must not translate the override into an ollama literal; args: {args:?}"
         );
+        drop(restore);
+    }
+
+    #[test]
+    fn inference_run_args_mount_the_lemonade_store_only_when_set() {
+        let _guard = env_lock();
+        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE"]);
+        let certs = Path::new("/tmp/tilland-test-certs");
+        let image = "localhost/tillandsias-inference:test";
+        let target = ":/home/ollama/.ollama/models/.lemonade:rw";
+
+        // Negative: unset/empty means no store mount at all.
+        restore.set("TILLANDSIAS_LEMONADE_STORE", "");
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "no store mount without the setting; args: {args:?}"
+        );
+
+        // Negative: a path that does not exist is not mounted.
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "a missing store dir must not be mounted; args: {args:?}"
+        );
+
+        // Positive: an existing dir is mounted after the model cache, before the image.
+        let store = std::env::temp_dir().join(format!("tl-lemonade-store-{}", std::process::id()));
+        std::fs::create_dir_all(&store).expect("store dir");
+        restore.set("TILLANDSIAS_LEMONADE_STORE", store.to_str().unwrap());
+        let args = build_inference_run_args(certs, image, false);
+        let want = format!("{}{target}", store.display());
+        let at = args
+            .iter()
+            .position(|a| *a == want)
+            .unwrap_or_else(|| panic!("store mount missing; args: {args:?}"));
+        assert_eq!(args.get(at - 1).map(String::as_str), Some("-v"));
+        let cache_at = args
+            .iter()
+            .position(|a| a.ends_with(":/home/ollama/.ollama/models:rw"))
+            .expect("model cache mount");
+        assert!(cache_at < at, "store must overlay the model cache mount");
+        assert!(at < args.iter().position(|a| a == image).unwrap());
+        let _ = std::fs::remove_dir(&store);
         drop(restore);
     }
 

@@ -190,11 +190,14 @@ opencode_router_start() {
     case ",${NO_PROXY:-}," in *",localhost,"*) ;; *) export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost" ;; esac
     case ",${no_proxy:-}," in *",localhost,"*) ;; *) export no_proxy="${no_proxy:+$no_proxy,}localhost" ;; esac
     # 2574-lmrc: the role-map profile (local-models-roles.json): windows when
-    # Lemonade comes through the tray relay (2562-lxwr), else linux. A host may
-    # set OPENCODE_ROUTER_HOST_PROFILE itself.
+    # Lemonade comes through the tray relay (2562-lxwr), linux-cuda when the
+    # enclave's inference tier is gpu-cuda (a discrete NVIDIA card delivered by
+    # CDI), else linux. A host may set OPENCODE_ROUTER_HOST_PROFILE itself.
     local profile="${OPENCODE_ROUTER_HOST_PROFILE:-}"
     if [ -z "$profile" ]; then
-        if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then profile=windows; else profile=linux; fi
+        if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then profile=windows
+        elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
+        else profile=linux; fi
     fi
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
