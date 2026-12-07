@@ -421,7 +421,6 @@ scripts scripts/preflight-fixtures-default-target.sh 3
 scripts scripts/promote-stable.sh 11
 scripts scripts/push-plan-fragments-to-trunk.sh 19
 scripts scripts/rank-refusal-hits.sh 9
-scripts scripts/reclaim-stranded-claims.sh 6
 scripts scripts/record-ci-phase-result.sh 10
 scripts scripts/record-expert-accuracy.sh 4
 scripts scripts/refusal-calibration/apply-relabelled-561.sh 2

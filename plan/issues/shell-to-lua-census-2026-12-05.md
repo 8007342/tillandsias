@@ -248,7 +248,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/preflight-fixtures-default-target.sh` | tool | 269 | - | #1629 |  |  |
 | pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  | PORTED: scripts/lua/probe-silverblue-update-skew.lua (skew: is now degraded:silverblue-update-skew:) |
 | pure | `scripts/rank-refusal-hits.sh` | tool | 99 | - | #1334 |  |  |
-| pure | `scripts/reclaim-stranded-claims.sh` | tool | 190 | - |  |  |  |
+| pure | `scripts/reclaim-stranded-claims.sh` | tool | 190 | - |  |  | PORTED: scripts/lua/reclaim-stranded-claims.lua (rows and summary kept; verdict line added, exit codes kept) |
 | pure | `scripts/record-ci-phase-result.sh` | tool | 108 | - |  |  |  |
 | pure | `scripts/record-expert-accuracy.sh` | tool | 297 | - |  |  |  |
 | pure | `scripts/refusal-calibration/analyze-bands.sh` | tool | 76 | - |  |  |  |
@@ -278,7 +278,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/summarize-package-json.sh` | tool | 69 | - | #1175 |  |  |
 | pure | `scripts/summarize-pubspec.sh` | tool | 124 | - | #1175 |  |  |
 | pure | `scripts/summarize-pyproject.sh` | tool | 64 | - | #1175 |  |  |
-| pure | `scripts/sweep-salvage-refs.sh` | tool | 198 | - |  |  |  |
+| pure | `scripts/sweep-salvage-refs.sh` | tool | 198 | - |  |  | PORTED: scripts/lua/sweep-salvage-refs.lua (verdict grammar unchanged) |
 | pure | `scripts/sync-image-cheatsheets-for-commit.sh` | tool | 85 | - |  |  |  |
 | pure | `scripts/terminology-check-memo.sh` | tool | 88 | - |  |  |  |
 | pure | `scripts/test-awk-float-lc-numeric.sh` | fixture | 200 | - |  |  |  |
