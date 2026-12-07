@@ -82,4 +82,38 @@ T:run{ "git", "-C", R.abs, "worktree", "prune" }
 v = door()
 T:arm("after git worktree prune the door answers ok again", text.starts_with(v, "ok:host-door:"), v)
 
+-- ORDER 2687-rpr2: under the floor the door prunes cargo's incremental cache and
+-- measures again. A fake df on PATH answers 30G while <target>/debug/incremental
+-- holds anything and 41G once it is empty (the 2026-12-07 macuahuitl shape: a
+-- 40G floor and a multi-GB incremental dir that queue gates never read).
+local B = T:scratch("fakedf")
+local TG = T:scratch("target")
+fs.write(B.rel .. "/df", "#!/usr/bin/env bash\n"
+    .. "inc=" .. TG.abs .. "/debug/incremental\n"
+    .. 'if [ -n "$(ls -A "$inc" 2>/dev/null)" ]; then a=$((30*1048576)); else a=$((41*1048576)); fi\n'
+    .. 'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "fake 999999999 1 $a 1% /"\n')
+T:must{ "chmod", "+x", B.abs .. "/df" }
+local function fill()
+    fs.mkdir(TG.rel .. "/debug/incremental/tillandsias-abc")
+    fs.write(TG.rel .. "/debug/incremental/tillandsias-abc/dep-graph.bin", "x\n")
+    fs.mkdir(TG.rel .. "/debug/deps")
+    fs.write(TG.rel .. "/debug/deps/keep.rlib", "keep\n")
+end
+local DF = { PATH = B.abs .. ":" .. env.get("PATH"), TILLANDSIAS_HOST_DOOR_TARGET_DIR = TG.abs }
+fill()
+v, c = door{ PATH = DF.PATH, TILLANDSIAS_HOST_DOOR_TARGET_DIR = TG.abs, TILLANDSIAS_HOST_DOOR_DISK_GB = "40" }
+T:arm("under the floor with a large incremental dir, the door prunes it, passes, and names the prune (2687-rpr2)",
+    text.starts_with(v, "ok:host-door:disk=41G") and v:find("pruned=debug/incremental", 1, true) ~= nil and c == 0
+    and not fs.exists(TG.rel .. "/debug/incremental/tillandsias-abc") and fs.exists(TG.rel .. "/debug/deps/keep.rlib"),
+    v .. " rc=" .. tostring(c))
+fill()
+v, c = door{ PATH = DF.PATH, TILLANDSIAS_HOST_DOOR_TARGET_DIR = TG.abs, TILLANDSIAS_HOST_DOOR_DISK_GB = "20" }
+T:arm("above the floor the incremental dir is left alone and nothing is named (control)",
+    text.starts_with(v, "ok:host-door:disk=30G") and not v:find("pruned", 1, true) and c == 0
+    and fs.exists(TG.rel .. "/debug/incremental/tillandsias-abc/dep-graph.bin"), v .. " rc=" .. tostring(c))
+v, c = door{ PATH = DF.PATH, TILLANDSIAS_HOST_DOOR_TARGET_DIR = TG.abs, TILLANDSIAS_HOST_DOOR_DISK_GB = "50" }
+T:arm("a prune that does not free enough still refuses disk-low and names the prune",
+    text.starts_with(v, "could-not-run:host:disk-low:41.0G free") and v:find("after pruning debug/incremental", 1, true) ~= nil and c == 3,
+    v .. " rc=" .. tostring(c))
+
 T:finish()
