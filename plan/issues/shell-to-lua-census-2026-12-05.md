@@ -373,7 +373,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/e2e-step2-linux.sh` | tool | 54 | ` podman ` |  |  |  |
 | podman | `scripts/ensure-nvidia-cdi.sh` | tool | 147 | `toolbox run` |  |  |  |
 | podman | `scripts/ensure_toolbox.sh` | tool | 49 | `toolbox run` |  |  |  |
-| podman | `scripts/forge-e2e-rate-limit.sh` | tool | 80 | ``podman ` |  |  |  |
+| podman | `scripts/forge-e2e-rate-limit.sh` | tool | 80 | ``podman ` | PORTED: scripts/lua/forge-e2e-rate-limit.lua (grammar change, coordinator ruling 2026-12-07) |  |  |
 | podman | `scripts/forge-liveness-probe.sh` | tool | 205 | ` podman ` |  |  |  |
 | podman | `scripts/hooks/post-commit-expert-refresh.sh` | hook | 203 | ` podman ` | #1202 |  |  |
 | podman | `scripts/hooks/pre-push-main-branch-affordance.sh` | hook | 14 | `toolbox run` |  | yes |  |
