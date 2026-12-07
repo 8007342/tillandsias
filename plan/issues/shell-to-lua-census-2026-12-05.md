@@ -172,7 +172,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-yaml-reader-availability.sh` | decider | 79 | - |  |  |  |
 | pure | `scripts/checksum.sh` | tool | 45 | - |  |  |  |
 | pure | `scripts/claim-ledger-node.sh` | tool | 277 | - |  |  |  |
-| pure | `scripts/claude-delegate.sh` | tool | 70 | - |  |  |  |
+| pure | `scripts/claude-delegate.sh` | tool | 70 | - |  |  | PORTED: scripts/lua/claude-delegate.lua |
 | pure | `scripts/convergence-log-path.sh` | tool | 77 | - |  |  |  |
 | pure | `scripts/cycle-checkout-lock.sh` | tool | 525 | - |  |  |  |
 | pure | `scripts/cycle-metrics.sh` | tool | 1707 | - | #1213 |  |  |
