@@ -37,6 +37,7 @@
 -- Verdict: ok:litmus-false-pass:0 mis-pass of <ran> run
 --        | advisory:litmus-false-pass:<n> mis-pass of <ran> run — see <report>
 
+local SH = require("common.fixture").posix_shell()
 local top = proc.run{ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then
@@ -86,7 +87,8 @@ for _, name in ipairs(names) do
                     -- A file, not `bash -s`: a step whose command reads stdin
                     -- would otherwise eat its own script.
                     fs.write(CMD_FILE, cmd .. "\n")
-                    local r = proc.run{ argv = { "bash", CMD_FILE }, cwd = ROOT, stdin = "", timeout_ms = 10000 }
+                    -- posix_shell(): bare "bash" resolves to WSL's bash.exe on native Windows (2246-fkea)
+                    local r = proc.run{ argv = { SH, CMD_FILE }, cwd = ROOT, stdin = "", timeout_ms = 10000 }
                     local rc = (r.status == "timed_out") and 124 or (r.code or 127)
                     if rc == 0 then
                         pass = pass + 1
