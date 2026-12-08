@@ -203,10 +203,23 @@ fn host_mode_drops_the_inference_container_from_the_launch_plan() {
 
 #[test]
 fn every_inference_start_is_behind_the_host_mode_aware_switch() {
-    let main = include_str!("main.rs");
-    let at = main.find("fn local_inference_disabled()").unwrap();
-    let body = &main[at..at + 800];
-    assert!(body.contains("lemonade_lane::host_relay_live"), "{body}");
+    // Host mode alone disables local inference (the gate every start asks).
+    assert!(crate::local_inference_disabled_for(None, false, || true));
+    assert!(!crate::local_inference_disabled_for(None, false, || false));
+    assert!(!crate::local_inference_disabled_for(
+        Some("0"),
+        false,
+        || false
+    ));
+    // The env switch or the VM guest marker disable it without probing.
+    assert!(crate::local_inference_disabled_for(
+        Some("1"),
+        false,
+        || panic!("probed")
+    ));
+    assert!(crate::local_inference_disabled_for(None, true, || panic!(
+        "probed"
+    )));
 }
 
 // ── forges get the relay env, never localhost:13305 or a host address ───────
@@ -244,9 +257,13 @@ fn host_mode_forges_get_the_relay_pair_and_no_host_address() {
 
 #[test]
 fn linux_relay_names_no_numeric_address() {
-    let src = include_str!("linux_relay.rs");
-    assert!(!src.contains(concat!("127", ".0.0.1")));
-    assert!(src.contains("\"localhost:13305\""));
+    // The upstream is a NAME: it does not parse as a socket address.
+    assert_eq!(UPSTREAM_SPEC, "localhost:13305");
+    assert!(UPSTREAM_SPEC.parse::<std::net::SocketAddr>().is_err());
+    // and it resolves to a loopback address on Lemonade's port.
+    let up = host_relay_config().expect("localhost resolves").upstream;
+    assert!(up.ip().is_loopback(), "{up}");
+    assert_eq!(up.port(), 13305);
 }
 
 // ── linux_relay refuses the ruling-(b) routes ────────────────────────────────

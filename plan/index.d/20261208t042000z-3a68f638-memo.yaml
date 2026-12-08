@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: forge-meter-dump-host-passthrough
+    event:
+      type: note
+      ts: "2026-12-08T04:20:00Z"
+      agent_id: linux-memo-claude-20261208t041018z
+      host: memo
+      summary: |-
+        memo: headless forge launch (both builders: build_opencode_forge_args and the ContainerSpec path), opt-in on host OPENCODE_ROUTER_METER_DUMP. An absolute existing dir is bind-mounted rw at /run/host/tillandsias-meter and the forge gets OPENCODE_ROUTER_METER_DUMP=/run/host/tillandsias-meter; relative or missing is refused:meter-dump:<reason> with no mount; the host path never enters the forge env. Arms are unit tests in tillandsias-headless (meter_dump_*).
