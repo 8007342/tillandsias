@@ -178,6 +178,7 @@ specs:
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
   - litmus:land-queue-host-door-names-its-cause
+  - litmus:land-queue-removes-candidate-strays
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
   - litmus:release-is-one-cloud-build
