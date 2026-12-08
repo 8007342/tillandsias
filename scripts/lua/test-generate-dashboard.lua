@@ -1,6 +1,6 @@
 -- @trace order:766-7zqf, order:2708-itkj
 -- @env PATH HOME
--- inputs: scripts/lua/generate-dashboard.lua lib/lua/common/
+-- inputs: scripts/lua/generate-dashboard.lua scripts/build-image.sh scripts/plan-binary-probe.sh lib/lua/common/
 --
 -- test-generate-dashboard.lua — fixture for scripts/lua/generate-dashboard.lua
 -- (the .sh until 2708-itkj). Each arm writes a scratch metrics JSONL.
