@@ -75,7 +75,7 @@ fs.write(S.rel .. "/bindings.yaml", bind .. "  coverage_ratio: 100\n")
 local SEAMS = { TILLANDSIAS_LITMUS_BINDINGS = S.abs .. "/bindings.yaml", TILLANDSIAS_LITMUS_TESTS_DIR = S.abs .. "/lt",
     TILLANDSIAS_LITMUS_RUNTIME_DIR = S.abs .. "/rt", PATH = env.get("PATH"), HOME = env.get("HOME") }
 local function litmus(name)
-    local r = T:run{ "bash", ROOT .. "/scripts/run-litmus-test.sh", "--test", LIT .. ":" .. name, cwd = ROOT, env = SEAMS, timeout_ms = 300000 }
+    local r = T:run{ fixture.posix_shell(), ROOT .. "/scripts/run-litmus-test.sh", "--test", LIT .. ":" .. name, cwd = ROOT, env = SEAMS, timeout_ms = 300000 }
     return (r.stdout or "") .. (r.stderr or "")
 end
 local function has(s, w) return s:find(w, 1, true) ~= nil end
