@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: windows-think-role-admits-the-27b-thinkingcoder-as-a-fat-swap-in
+    order: 2708-uk9j
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, windows]
+    size: S
+    related: [2683-g4e6, 2690-asxv]
+    title: |
+      The windows THINK role admits Qwen3.8-27B-ThinkingCoder as a fat swap-in
+    context: |
+      Live on doris 2026-12-08 OpenCode got "Forbidden: refused:lemonade-relay:not-a-role:Qwen3.8-27B-ThinkingCoder":
+      the model is downloaded but in no windows role, so ChatGuard refused its load. Operator ruling 2026-12-08:
+      add the role, remove the hand pins (done live) and let the large models swap through Lemonade auto_evict.
+      THINK becomes [35B, 27B, FLM 35B]; fat gains the 27B (one in-flight request).
+    exit_criteria:
+      - 'a windows chat policy without the 27B in roles and fat is red (the_windows_chat_policy_admits_the_27b_thinker_as_a_fat_swap_in)'
+    verifiable_closure: 'cargo test -p tillandsias-windows-tray --bin tillandsias-windows-tray role_preload passes.'
+    unscoreable: 'pinned by a windows-tray Rust unit test, not a litmus'
+    next_action: Land, rebuild the tray on doris, re-run the OpenCode turn that was refused.
+events:
+  - packet_id: windows-think-role-admits-the-27b-thinkingcoder-as-a-fat-swap-in
+    event: {type: note, ts: "2026-12-08T19:19:54Z", host: doris-forge, summary: "claimed at filing by doris-forge"}
