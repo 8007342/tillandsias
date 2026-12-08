@@ -26749,7 +26749,7 @@ mod tests {
     ///
     /// LOCK ORDER: seam-users take this guard FIRST, before env_lock,
     /// consistently — a consistent order cannot deadlock.
-    fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn podman_seam_lock() -> crate::runtime_assets::PodmanSeamLock {
         crate::runtime_assets::podman_seam_lock()
     }
 
@@ -26767,7 +26767,7 @@ mod tests {
         }
     }
     struct PodmanFalseSeam {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }
