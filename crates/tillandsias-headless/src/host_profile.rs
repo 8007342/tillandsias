@@ -9,22 +9,33 @@
 //! first, then the tier: windows -> `windows`; linux + gpu-cuda ->
 //! `linux-cuda`; any other linux -> `linux`, INCLUDING relay transport (the
 //! Linux host-mode relay is still a Linux host; the shell chain picked
-//! `windows` for any relay).
+//! `windows` for any relay). On darwin (order 2709-rphq) the profile is keyed
+//! on unified memory: `macos-large` at [`MACOS_LARGE_MIN_GB`] or more (the
+//! 64 GB class, treated like doris/memo), else `macos` (sized for 16 GB,
+//! Bonsai-led), including when the size is unknown: the small profile is the
+//! one that cannot over-commit memory.
 //!
 //! A VM guest (the Windows or macOS headless) does not know its host's OS, so
 //! it exports nothing and the forge keeps the shell fallback (relay ->
 //! `windows`), unchanged.
 //!
-//! @trace order:2609-kncz, order:2574-lmrc
+//! @trace order:2609-kncz, order:2574-lmrc, order:2709-rphq
 
 pub(crate) const PROFILE_ENV: &str = "OPENCODE_ROUTER_HOST_PROFILE";
 
+/// Unified memory (GiB) from which a Mac takes the `macos-large` profile.
+/// Between the 16 GB class the small profile is sized for and the 64 GB class
+/// the large one is: a 32 GB Mac stays small, a 48 GB or larger one is large.
+pub(crate) const MACOS_LARGE_MIN_GB: f64 = 48.0;
+
 /// Pure selector. `None` only for a VM guest with no explicit profile.
+/// `ram_gb` is read only on darwin.
 pub(crate) fn host_profile_for(
     explicit: Option<&str>,
     os: &str,
     tier: &str,
     vm_guest: bool,
+    ram_gb: Option<f64>,
 ) -> Option<String> {
     if let Some(p) = explicit.map(str::trim).filter(|p| !p.is_empty()) {
         return Some(p.to_string());
@@ -36,10 +47,37 @@ pub(crate) fn host_profile_for(
         match (os, tier) {
             ("windows", _) => "windows",
             ("linux", "gpu-cuda") => "linux-cuda",
+            ("macos", _) if ram_gb.is_some_and(|g| g >= MACOS_LARGE_MIN_GB) => "macos-large",
+            ("macos", _) => "macos",
             _ => "linux",
         }
         .to_string(),
     )
+}
+
+/// This host's unified memory in GiB on darwin (`sysctl -n hw.memsize`, the
+/// read accel_probe makes); `None` elsewhere or when the read fails.
+fn host_ram_gb() -> Option<f64> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        return String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|b| *b > 0)
+            .map(|b| b as f64 / (1024.0 * 1024.0 * 1024.0));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
 fn vm_guest() -> bool {
@@ -56,6 +94,7 @@ pub(crate) fn host_profile() -> Option<String> {
         std::env::consts::OS,
         crate::effective_inference_tier(),
         vm_guest(),
+        host_ram_gb(),
     )
 }
 
@@ -68,6 +107,7 @@ pub(crate) fn host_side_profile() -> String {
         std::env::consts::OS,
         crate::effective_inference_tier(),
         false,
+        host_ram_gb(),
     )
     .expect("a non-guest always has a profile")
 }
@@ -79,7 +119,7 @@ mod tests {
     #[test]
     fn linux_with_gpu_cuda_is_linux_cuda() {
         assert_eq!(
-            host_profile_for(None, "linux", "gpu-cuda", false).as_deref(),
+            host_profile_for(None, "linux", "gpu-cuda", false, None).as_deref(),
             Some("linux-cuda")
         );
     }
@@ -90,7 +130,7 @@ mod tests {
         // forge (TILLANDSIAS_LEMONADE_TRANSPORT=relay) is still linux.
         for tier in ["cpu", "gpu-rocm", "gpu-vulkan", "npu"] {
             assert_eq!(
-                host_profile_for(None, "linux", tier, false).as_deref(),
+                host_profile_for(None, "linux", tier, false, None).as_deref(),
                 Some("linux"),
                 "{tier}"
             );
@@ -100,7 +140,7 @@ mod tests {
     #[test]
     fn windows_is_windows() {
         assert_eq!(
-            host_profile_for(None, "windows", "gpu-cuda", false).as_deref(),
+            host_profile_for(None, "windows", "gpu-cuda", false, None).as_deref(),
             Some("windows")
         );
     }
@@ -108,22 +148,22 @@ mod tests {
     #[test]
     fn an_explicit_profile_wins() {
         assert_eq!(
-            host_profile_for(Some("linux-cuda"), "linux", "cpu", false).as_deref(),
+            host_profile_for(Some("linux-cuda"), "linux", "cpu", false, None).as_deref(),
             Some("linux-cuda")
         );
         assert_eq!(
-            host_profile_for(Some("windows"), "linux", "gpu-cuda", true).as_deref(),
+            host_profile_for(Some("windows"), "linux", "gpu-cuda", true, None).as_deref(),
             Some("windows")
         );
         assert_eq!(
-            host_profile_for(Some("  "), "linux", "cpu", false).as_deref(),
+            host_profile_for(Some("  "), "linux", "cpu", false, None).as_deref(),
             Some("linux")
         );
     }
 
     #[test]
     fn a_vm_guest_exports_nothing_so_the_shell_fallback_holds() {
-        assert_eq!(host_profile_for(None, "linux", "cpu", true), None);
+        assert_eq!(host_profile_for(None, "linux", "cpu", true, None), None);
     }
 
     #[test]
@@ -132,9 +172,99 @@ mod tests {
             "../../../images/default/local-models-roles.json"
         ))
         .unwrap();
-        for (os, tier) in [("linux", "cpu"), ("linux", "gpu-cuda"), ("windows", "cpu")] {
-            let p = host_profile_for(None, os, tier, false).unwrap();
+        for (os, tier, ram) in [
+            ("linux", "cpu", None),
+            ("linux", "gpu-cuda", None),
+            ("windows", "cpu", None),
+            ("macos", "cpu", Some(16.0)),
+            ("macos", "cpu", Some(64.0)),
+        ] {
+            let p = host_profile_for(None, os, tier, false, ram).unwrap();
             assert!(map["profiles"][&p].is_object(), "{p}");
+        }
+    }
+
+    /// 2709-rphq: darwin is keyed on unified memory, 16 GB -> the Bonsai-led
+    /// small profile, 64 GB -> the doris/memo-like large one.
+    #[test]
+    fn a_16_gb_mac_is_macos_and_a_64_gb_mac_is_macos_large() {
+        assert_eq!(
+            host_profile_for(None, "macos", "cpu", false, Some(16.0)).as_deref(),
+            Some("macos")
+        );
+        assert_eq!(
+            host_profile_for(None, "macos", "cpu", false, Some(64.0)).as_deref(),
+            Some("macos-large")
+        );
+    }
+
+    #[test]
+    fn the_mac_boundary_is_48_gb_and_unknown_memory_is_the_small_profile() {
+        assert_eq!(
+            host_profile_for(None, "macos", "cpu", false, Some(32.0)).as_deref(),
+            Some("macos")
+        );
+        assert_eq!(
+            host_profile_for(None, "macos", "cpu", false, Some(47.9)).as_deref(),
+            Some("macos")
+        );
+        assert_eq!(
+            host_profile_for(None, "macos", "cpu", false, Some(48.0)).as_deref(),
+            Some("macos-large")
+        );
+        // Unknown memory must not over-commit: the small profile.
+        assert_eq!(
+            host_profile_for(None, "macos", "cpu", false, None).as_deref(),
+            Some("macos")
+        );
+        // RAM never moves a non-darwin host.
+        assert_eq!(
+            host_profile_for(None, "linux", "cpu", false, Some(128.0)).as_deref(),
+            Some("linux")
+        );
+        // An explicit profile still wins on a Mac.
+        assert_eq!(
+            host_profile_for(Some("linux"), "macos", "cpu", false, Some(64.0)).as_deref(),
+            Some("linux")
+        );
+    }
+
+    /// 2709-rphq: the CAP record reports each Mac tier from the shipped map:
+    /// local chat with a live Lemonade, its roles, and its residency bound.
+    /// capability.rs is a Linux-host module, so this arm runs in the Linux gate.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cap_reports_both_mac_tiers() {
+        let map = include_str!("../../../images/default/local-models-roles.json");
+        let rec = |p: &str| {
+            crate::capability::build(&crate::capability::Inputs {
+                profile: Some(p),
+                role_map_json: map,
+                accel_tier: "cpu",
+                accel_envelope: "accel_class=apple-silicon",
+                lemonade_version: Some("9.9.9"),
+                backend_version: None,
+                observed_at: "2026-12-08T00:00:00Z",
+            })
+        };
+        let small = rec("macos");
+        assert_eq!(small.profile, "macos");
+        assert!(small.capabilities.local_chat);
+        assert_eq!(small.roles["FAST"], vec!["Bonsai-8B-Q1_0".to_string()]);
+        assert_eq!(
+            small.roles["CODE"],
+            vec!["Ternary-Bonsai-8B-PQ2_0".to_string()]
+        );
+        assert_eq!(small.max_loaded["lemonade"], 2);
+        let large = rec("macos-large");
+        assert_eq!(large.profile, "macos-large");
+        assert!(large.capabilities.local_chat);
+        assert_eq!(large.roles["CODE"][0], "Qwen3.6-35B-A3B-MTP-GGUF");
+        assert_eq!(large.max_loaded["lemonade"], 4);
+        // Both tiers are accepted by the relay's chat policy reader too.
+        for p in ["macos", "macos-large"] {
+            let (policy, why) = crate::linux_relay::chat_policy_from(map, p);
+            assert!(!policy.roles.is_empty(), "{p}: {why}");
         }
     }
 

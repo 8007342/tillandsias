@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2709-rphq
+#
+# The macOS local-chat profiles: the one host-profile selector keys darwin on
+# unified memory (16 GB -> `macos`, Bonsai-led; 64 GB -> `macos-large`,
+# doris/memo-like; unknown -> the small one), and every profile it can answer
+# exists in the shipped role map. The CAP arm (cap_reports_both_mac_tiers)
+# compiles only on Linux, where capability.rs lives, and runs in that gate.
+name: litmus:macos-local-chat-profile
+spec: inference-policy-router
+phase: pre-build
+description: host_profile.rs selects `macos` for a 16 GB Mac and `macos-large` for a 64 GB one (48 GB boundary; unknown memory stays small; RAM never moves a non-darwin host; an explicit profile still wins), and every selectable profile exists in local-models-roles.json.
+severity: medium
+size: medium
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+  - cargo
+
+critical_path:
+  - step: "the selector's darwin arms and the role-map existence check pass"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-headless --require-ok host_profile::tests::a_16_gb_mac_is_macos_and_a_64_gb_mac_is_macos_large --require-ok host_profile::tests::the_mac_boundary_is_48_gb_and_unknown_memory_is_the_small_profile --require-ok host_profile::tests::every_selected_profile_exists_in_the_role_map"
+    timeout_ms: 1800000
+    expected_behavior: "ok:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "a Mac selects its local-chat profile by unified memory"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "macos-local-chat-profile"
+
+rollback:
+  on_failure: "read crates/tillandsias-headless/src/host_profile.rs (MACOS_LARGE_MIN_GB and the darwin arms) and the macos / macos-large profiles in images/default/local-models-roles.json"
+  command: "cargo test -p tillandsias-headless --bin tillandsias host_profile"
