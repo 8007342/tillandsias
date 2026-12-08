@@ -1476,6 +1476,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:expert-serve-refusal-not-fallback
+  - litmus:apply-relabelled-561
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
