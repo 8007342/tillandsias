@@ -46,6 +46,28 @@ import { readFileSync } from "node:fs";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
+// Local Experts (2679-ssp7, lane W2 of hybrid-cloud-frontier-local-experts):
+// tillandsias-experts/<domain> is served by expert-serve, the grounded
+// loopback endpoint the forge starts beside its MCP servers. The router lists
+// the ids and hands the turn over with only the model renamed to the bare
+// domain; expert-serve's status, content type and body come back untouched.
+// No Lemonade, no cloud pick, no fallback: an unreachable expert-serve is a 502.
+const EXPERTS_PREFIX = "tillandsias-experts/";
+const EXPERT_DOMAINS = ["all", "spec", "code", "methodology", "cheatsheet", "retrieve"];
+const expertsPort = Number(process.env.TILLANDSIAS_EXPERT_SERVE_PORT || 11436);
+async function experts(res, payload, controller) {
+  const url = `http://localhost:${expertsPort}/v1/chat/completions`;
+  const body = JSON.stringify({ ...payload, model: String(payload.model).slice(EXPERTS_PREFIX.length) });
+  let r;
+  try {
+    r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: controller.signal });
+  } catch (e) {
+    return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${e.cause?.code || e.message}). It starts with the forge's MCP servers; check the forge lane log for "expert-serve".`);
+  }
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/octet-stream", "cache-control": "no-store" });
+  if (r.body) for await (const chunk of r.body) res.write(chunk);
+  res.end();
+}
 const jsonHeaders = { "content-type": "application/json" };
 const ROLE_DEFAULTS = {
   ROUTER: "Qwen3-4B-Instruct-2507-GGUF", // the only fast non-reasoning model measured (0.07 s TTFT)
@@ -510,7 +532,8 @@ async function handle(req, res) {
   if (req.method === "GET" && req.url === "/v1/models") {
     res.writeHead(200, jsonHeaders);
     return res.end(JSON.stringify({ object: "list",
-      data: ["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })) }));
+      data: [...["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
+        ...EXPERT_DOMAINS.map(d => ({ id: EXPERTS_PREFIX + d, object: "model", owned_by: "tillandsias-experts" }))] }));
   }
   // 2574-lmrc: the effective role map, for the tray, a human or a test.
   if (req.method === "GET" && req.url === "/v1/roles") {
@@ -548,6 +571,7 @@ async function handle(req, res) {
       if (raw.length > 16 * 1024 * 1024) return fail(res, 413, "Request is too large.");
     }
     const payload = JSON.parse(raw);
+    if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
     await serial(() => isRoute ? routeOnly(res, payload, controller) : route(req, res, payload, controller));
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
