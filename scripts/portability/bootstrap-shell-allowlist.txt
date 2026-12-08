@@ -82,3 +82,9 @@ scripts/ensure_toolbox.sh
 # ruling 2026-12-07; the same class as bump-version.sh, which build.sh runs before
 # the first compile).
 scripts/verify-version-monotonic.sh
+# ...nor the judge of the plan-binary regime itself: preflight-fixtures-default-target.sh
+# re-runs added fixtures with tillandsias-plan stripped from PATH and
+# CARGO_TARGET_DIR/TILLANDSIAS_PLAN_BIN unset, and its own fixture (gate step 540,
+# arms 1-7) runs the CHECKER in that regime against a STUB plan binary that cannot
+# run Lua. A Lua port could not start there (coordinator ruling 2026-12-08, 2706-pxc6).
+scripts/preflight-fixtures-default-target.sh

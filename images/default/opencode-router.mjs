@@ -637,6 +637,82 @@ async function routeOnly(res, payload, controller) {
   if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
   return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
 }
+// /v1/delegate (2700-jake, B-W2 of context-metered-local-experts-router).
+// The caller names a ROLE, never a model: {role: "CODE"|"THINK", task,
+// excerpt_ids: ["x1:..."], max_output_tokens}. The role resolves from the
+// active profile's role map (the same source as CAP), with no built-in default.
+// Every excerpt id is expanded by expert-serve's /v1/expand. One stale id
+// refuses the whole call: no partial context. The call is resident-only: the
+// router reads /health first, and marks the request so the relay refuses an
+// unresident model too (no load on demand) and holds the host-wide cap of
+// 1 per fat model. Refusals are typed envelopes:
+//   unsupported: no-role:<role> | stale:<id> | not-resident:<role>:<model> | busy:<model>
+// No task or excerpt text is ever logged.
+const DELEGATE_ROLES = ["CODE", "THINK"];
+const DELEGATE_HEADER = "x-tillandsias-delegate";
+// The role's ordered candidates: an env override first, then the profile's list.
+function delegateModels(role) {
+  const env = (process.env[`OPENCODE_ROUTER_MODEL_${role}`] || "").trim();
+  const listed = Array.isArray(PROFILE.roles[role]) ? PROFILE.roles[role].filter(Boolean) : [];
+  return [...new Set([env, ...listed].filter(Boolean))];
+}
+function refuseDelegate(res, status, kind, detail, extra = {}) {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(status, { ...jsonHeaders, "cache-control": "no-store", ...extra });
+  res.end(JSON.stringify({ answer: `unsupported: ${kind}:${detail}`, confidence: "unsupported", refusal: kind }));
+}
+async function expandExcerpt(id, signal) {
+  const r = await fetch(`http://localhost:${expertsPort}/v1/expand`, {
+    method: "POST", headers: jsonHeaders, body: JSON.stringify({ id }), signal });
+  let v = null;
+  try { v = await r.json(); } catch {}
+  return { status: r.status, v };
+}
+async function delegate(res, payload, controller) {
+  const role = String(payload?.role ?? "");
+  const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
+  if (!candidates.length) return refuseDelegate(res, 422, "no-role", role || "-");
+  const task = typeof payload?.task === "string" ? payload.task : "";
+  if (!task) return fail(res, 400, "delegate needs a non-empty task string.");
+  const ids = Array.isArray(payload?.excerpt_ids) ? payload.excerpt_ids.map(String) : [];
+  const excerpts = [];
+  for (const id of ids) {
+    let e;
+    try { e = await expandExcerpt(id, controller.signal); }
+    catch (err) {
+      if (controller.signal.aborted) throw err;
+      return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${err.cause?.code || err.message}).`);
+    }
+    if (e.status === 409 || e.v?.stale === true) return refuseDelegate(res, 409, "stale", id);
+    if (e.status !== 200 || typeof e.v?.text !== "string") return refuseDelegate(res, 422, "excerpt", id);
+    excerpts.push(`[${id}]\n${e.v.text}`);
+  }
+  // Resident-only, read here first; the relay enforces it again under the marker.
+  const h = await residency(controller.signal);
+  // The first candidate that is resident and serving; none: the first is named.
+  if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
+  const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
+  if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
+  const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
+  const body = { model, messages, stream: false };
+  const max = Number(payload?.max_output_tokens);
+  if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
+  const metered = meter(body, model);
+  let r;
+  try {
+    r = await fetch(`${upstream}/chat/completions`, {
+      method: "POST", headers: { ...jsonHeaders, [DELEGATE_HEADER]: role }, body: JSON.stringify(body), signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) throw err;
+    return fail(res, 502, unreachable(err.cause?.code || err.message));
+  }
+  const text = await r.text();
+  if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
+  if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",
+    "x-local-route-model": model, "x-local-route-class": `delegate:${role}`, "x-local-route-profile": PROFILE.name, ...metered.headers });
+  res.end(text);
+}
 async function handle(req, res) {
   if (req.headers.origin || req.headers["sec-fetch-site"]) return fail(res, 403, "Browser requests are not allowed.");
   if (req.method === "GET" && req.url === "/health") {
@@ -668,6 +744,22 @@ async function handle(req, res) {
     return serial(() => media(req, res, Buffer.concat(parts), controller)).catch(e => {
       if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
     });
+  }
+  if (req.method === "POST" && req.url === "/v1/delegate") {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      let raw = "";
+      for await (const part of req) {
+        raw += part;
+        if (raw.length > 1024 * 1024) return fail(res, 413, "Request is too large.");
+      }
+      // Never serialised: concurrent delegations meet the relay's per-model cap.
+      return await delegate(res, JSON.parse(raw), controller);
+    } catch (e) {
+      if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
+      return;
+    }
   }
   const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
   if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");

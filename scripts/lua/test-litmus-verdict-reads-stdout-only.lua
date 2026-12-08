@@ -28,7 +28,9 @@
 --                       exits 1 FAILS, and is told how to declare the exit
 --   7 EXIT CONTROL      a text match that exits 0, and one that declares
 --                       assert_exit 1, pass and are not in the census
---   8 CENSUS            a success_pattern match that exits 1 passes and is named
+--   8 EXIT (2706-9ahi) a success_pattern match that exits 1 FAILS naming
+--                       assert_exit; at exit 0 it passes; a declared exit passes;
+--                       and without the rule (mutant runner) it passes again
 --   9 MUTATION          arm 6's step passes in a runner without the exit rule
 --  10 LOOSE             "1" is not "10"; `test result: ok` with 0 tests FAILS; the
 --                       right number and a run that passed a test PASS
@@ -73,6 +75,9 @@ write_case("fx87-named", "printf 'not the token\\\\n'; printf 'the-reason-is-her
 
 write_case("fa7q-nonzero", "printf 'ok: token\\\\n'; exit 1", "    expected_behavior: \"ok: token\"\n")
 write_case("fa7q-pattern", "printf 'ok: token\\n'; exit 1", "    success_pattern: \"^ok: token$\"\n")
+write_case("9ahi-pattern-ok", "printf 'ok: token\\n'", "    success_pattern: \"^ok: token$\"\n")
+write_case("9ahi-declared", "printf 'ok: token\\n'; exit 1",
+    "    assert_exit: 1\n    assert_output_matches: \"^ok: token$\"\n")
 write_case("fa7q-declared", "printf 'ok: token\\\\n'; exit 1",
     "    assert_exit: 1\n    assert_output_contains: \"ok: token\"\n")
 
@@ -90,7 +95,7 @@ for _, j in ipairs(JUDGED) do write_case(j[1], j[2], "    expected_behavior: \""
 local bind = "version: '1.0'\ndescription: throwaway bindings for the 1268-fx87 fixture\nspecs:\n"
     .. "- spec_id: fx87-probe\n  status: active\n  litmus_tests:\n"
 for _, nm in ipairs({ "fx87-contam", "fx87-stderr-only", "fx87-explicit", "fx87-named",
-    "fa7q-nonzero", "fa7q-declared", "fa7q-pattern" }) do
+    "fa7q-nonzero", "fa7q-declared", "fa7q-pattern", "9ahi-pattern-ok", "9ahi-declared" }) do
     bind = bind .. "  - " .. LIT .. ":" .. nm .. "\n"
 end
 for _, j in ipairs(JUDGED) do bind = bind .. "  - " .. LIT .. ":" .. j[1] .. "\n" end
@@ -174,9 +179,29 @@ for _, name in ipairs({ "fx87-explicit", "fa7q-declared" }) do
         rc == 0 and text.contains(o, "[OK]") and not text.contains(o, CENSUS), "rc=" .. rc .. " " .. short(o))
 end
 
+-- 8 (2706-9ahi, was CENSUS): a success_pattern match at a nonzero exit FAILS and
+-- names assert_exit; the same match at exit 0 passes; a declared exit is honoured.
 rc, o = litmus(RUNNER, "fa7q-pattern")
-check("8 a nonzero success_pattern match passes and is in the census",
-    rc == 0 and text.contains(o, CENSUS .. LIT .. ":fa7q-pattern#1 rc=1 success_pattern"), "rc=" .. rc .. " " .. short(o))
+check("8 a success_pattern match at a nonzero exit fails, and names assert_exit",
+    rc == 1 and text.contains(o, "[FAIL]") and text.contains(o, "declare assert_exit: 1 and assert_output_matches")
+    and not text.contains(o, CENSUS), "rc=" .. rc .. " " .. short(o))
+rc, o = litmus(RUNNER, "9ahi-pattern-ok")
+check("8 the same success_pattern match at exit 0 passes", rc == 0 and text.contains(o, "[OK]"), "rc=" .. rc .. " " .. short(o))
+rc, o = litmus(RUNNER, "9ahi-declared")
+check("8 a declared assert_exit: 1 with assert_output_matches passes", rc == 0 and text.contains(o, "[OK]"), "rc=" .. rc .. " " .. short(o))
+-- 8 MUTATION: without the 2706-9ahi exit rule, fa7q-pattern passes again
+local RULE8 = '            if [[ "$exit_code" -ne 0 ]]; then\n                printf \' %b[FAIL]%b rc=%s\\n\' "${RED}" "${NC}" "$exit_code" >&2\n                printf \'%s\\n\' "         the success_pattern matched'
+local r8s, r8e = src:find(RULE8, 1, true)
+if r8s == nil then
+    check("8 MUTATION the success_pattern exit rule is there", false, "rule block moved")
+else
+    local body8, pinned8 = (src:sub(1, r8s - 1) .. '            if false; then\n                printf \' %b[FAIL]%b rc=%s\\n\' "${RED}" "${NC}" "$exit_code" >&2\n                printf \'%s\\n\' "         the success_pattern matched' .. src:sub(r8e + 1))
+        :gsub("\nreadonly PROJECT_ROOT=[^\n]*", function() return "\nreadonly PROJECT_ROOT=\"" .. ROOT .. "\"" end, 1)
+    fs.write(REL .. "/9ahi-mutant-runner.sh", body8)
+    rc, o = litmus(W .. "/9ahi-mutant-runner.sh", "fa7q-pattern")
+    check("8 MUTATION without the exit rule a nonzero success_pattern match passes", pinned8 == 1 and rc == 0 and text.contains(o, "[OK]"),
+        "pinned=" .. pinned8 .. " rc=" .. rc .. " " .. short(o))
+end
 local RULE = 'elif [[ -n "$step_expected" && "$exit_code" -ne 0 ]]; then'
 local rs, re = src:find(RULE, 1, true)
 if rs == nil or src:find(RULE, re + 1, true) then

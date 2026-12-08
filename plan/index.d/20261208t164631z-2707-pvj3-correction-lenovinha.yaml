@@ -1,0 +1,8 @@
+events:
+  - packet_id: three-success-pattern-litmus-tests-assert-nothing-on-a-plain-run
+    event:
+      type: note
+      ts: "2026-12-08T16:46:31Z"
+      host: lenovinha
+      summary: |-
+        Correction by the filer. litmus:build-trace-index-dispatch-coverage (@tombstone held:observatorium) and litmus:nix-cache-size-signal (@tombstone retired:nix-cache-warm-workflow-purged-2026-08-03) are phase: retired, status: retired by the tombstone convention: 21 retired litmus files on trunk are kept and excluded from runs on purpose, so these two are not guards that assert nothing and must not be deleted under this row. The row's remaining work is litmus:approval-broker-signs-an-action-bound-record alone: run against a tray build, or answer could-not-run naming the missing tray build instead of FAIL refused:approval:not-compiled.
