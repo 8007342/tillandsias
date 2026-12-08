@@ -110,7 +110,7 @@ Each line is a JSON object:
 - Observations help the agent understand previous runs and improve quality
 
 **Regen-trigger rules**:
-- A `severity: regen-trigger` line signals the next `/startup` to call `regenerate-readme.sh` even if the README currently passes validation
+- A `severity: regen-trigger` line signals the next `/startup` to run `/bootstrap-readme` even if the README currently passes validation
 - Use case: manifest changed in a way the validator doesn't detect (e.g., new optional dependency, architecture refactored but no file structure changed)
 
 ## Summarizer Interface
@@ -178,22 +178,15 @@ WARN: README timestamp older than 7 days (generated 2026-04-20)
 OK: Structure valid
 ```
 
-## Dispatcher (`regenerate-readme.sh`)
+## Regeneration (`/bootstrap-readme`)
 
-```bash
-regenerate-readme.sh [path-to-project]
-```
+No dispatcher script ships: `scripts/regenerate-readme.sh` was in no image and on no PATH, and was retired under order 2114-sdj6. The `/bootstrap-readme` agent does the work itself:
 
-**Algorithm**:
 1. Walk to project root (stop at `.git/`, `.tillandsias/`)
 2. Load previous `readme.traces` tail (if present)
-3. For each summarizer (system + project-local), run and collect output
-4. Load previous README.md; extract agent-curated `## Security`, `## Architecture`, `## Privacy` sections
-5. Render FOR HUMANS (timestamp, banner, etc.)
-6. Render FOR ROBOTS (Tech Stack, Dependencies, Security/Architecture/Privacy TODOs if missing, Recent Changes, OpenSpec, requires_cheatsheets)
-7. Append entry to `readme.traces` (e.g., "Regenerated: 3 summarizers ran, 1 skipped")
-8. Write README.md atomically
-9. Exit 0
+3. Read the project's manifests
+4. Load previous README.md; keep agent-curated `## Security`, `## Architecture`, `## Privacy` sections
+5. Write FOR HUMANS and FOR ROBOTS, append a `readme.traces` entry, validate with `check-readme-discipline.lua`
 
 ## requires_cheatsheets YAML Block
 
@@ -221,17 +214,14 @@ requires_cheatsheets:
 
 A README is regenerated under any of these conditions, in priority order:
 
-1. **Pre-push hook fires**: `scripts/install-readme-pre-push-hook.sh` placed a
-   hook that runs `regenerate-readme.sh` before each `git push`. This is the
-   common, automatic case.
-2. **`/bootstrap-readme` skill is invoked**: human or agent runs the slash
+1. **`/bootstrap-readme` skill is invoked**: human or agent runs the slash
    command. Used for first-time setup, repair flow, or when an agent has
    reason to re-derive the README without a push.
-3. **A `severity: regen-trigger` line lands in `readme.traces`**: the next
+2. **A `severity: regen-trigger` line lands in `readme.traces`**: the next
    `/startup` invocation will regenerate even when the current README passes
    validation. Used by summarizers that detect "drift that wouldn't fail the
    validator" (e.g., new optional dependency, refactored architecture).
-4. **Validator emits a non-zero exit code**: structural problems (missing H1,
+3. **Validator emits a non-zero exit code**: structural problems (missing H1,
    malformed YAML, etc.) require regeneration. The validator's WARN-level
    staleness signal does not block, but should still be acted on.
 

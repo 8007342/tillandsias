@@ -114,7 +114,7 @@ What would you like to build?
 
 **Algorithm**:
 1. If README missing: print "README.md not found"
-2. Run `regenerate-readme.sh` to auto-derive from manifests
+2. Read the project's manifests and write README.md from them (no dispatcher script ships)
 3. Run `tillandsias-plan script run scripts/lua/check-readme-discipline.lua` on the newly generated README
 4. If validation passes: print "README regenerated and validated ✓"
 5. If validation fails: print each failure line, offer to run regen again

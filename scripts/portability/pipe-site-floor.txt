@@ -424,7 +424,6 @@ scripts scripts/refusal-calibration/apply-relabelled-561.sh 2
 scripts scripts/refusal-calibration/inject-negatives.sh 2
 scripts scripts/refusal-calibration/measure-bands.sh 1
 scripts scripts/refusal-calibration/measure-recall-at-k.sh 5
-scripts scripts/regenerate-readme.sh 8
 scripts scripts/relay-preflight.sh 13
 scripts scripts/release-freeze.sh 8
 scripts scripts/release-preflight-local.sh 1
