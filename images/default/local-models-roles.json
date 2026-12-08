@@ -5,7 +5,7 @@
     "windows": {
       "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder.",
       "max_resident": 5,
-      "chat_ctx_size": 32768,
+      "chat_ctx_size": 65536,
       "fat": ["Qwen3.6-35B-A3B-MTP-GGUF"],
       "roles": {
         "ROUTER": ["gemma4-it-e4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],

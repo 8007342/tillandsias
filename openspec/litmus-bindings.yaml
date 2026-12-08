@@ -403,6 +403,12 @@ specs:
   coverage_ratio: 0
   last_verified: '2026-05-07'
   tombstone: superseded:podman-orchestration
+- spec_id: disk-usage-detection
+  status: active
+  litmus_tests:
+  - litmus:disk-preflight-refuses-nested-worktree
+  coverage_ratio: 20
+  last_verified: '2026-12-07'
 - spec_id: download-telemetry
   status: deprecated
   litmus_tests: []
