@@ -49,7 +49,9 @@ disk-preflight
 # expert-context-pack: order 1815-tei4 — writes .forge-expert-context.md at forge launch.
 expert-context-pack
 expert-serve
+experts-expand
 experts-probe
+experts-retrieve
 expire-claims
 # does not remove the capability — it makes the expert UNDER-report itself, and
 # file are checked against each other BEHAVIOURALLY by

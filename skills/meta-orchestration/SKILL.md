@@ -69,7 +69,7 @@ Purpose: give fast, cheap feedback that the forge lane and the work under
 test are healthy — WITHOUT advancing the plan or consuming a full-cycle
 token budget. Hosted e2e gates (`litmus:opencode-prompt-e2e-shape`) invoke
 this mode whenever the full cycle is rate-limited
-(`scripts/forge-e2e-rate-limit.sh`, one full cycle per 4h per host).
+(`scripts/lua/forge-e2e-rate-limit.lua`, one full cycle per 4h per host).
 
 Hard rules:
 
@@ -163,7 +163,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   red tree land. An UNTAGGED row is opus (operator 2026-09-27: "No size
   tags get Opus") and the tier is a floor. A session states its tier to the
   selector (`scripts/select-work-batch.sh <role> --tier <t>`, 1437-vdz5)
-  and runs a cheaper packet through `scripts/claude-delegate.sh implement
+  and runs a cheaper packet through `scripts/lua/claude-delegate.lua implement
   <order>` (1437-yjf6) or a dedicated `./repeat --model haiku` session
   (1437-m5yx); the host session keeps verify and commit. A host may also
   run an all-day Haiku ORCHESTRATOR (`/haiku-orchestrate`, 1443-hbgt) that
@@ -439,7 +439,7 @@ It is idempotent and cheap when already done today, and the marker that makes it
 so is now REAL and CHECKABLE (order 801-qasc) — run the check, do not eyeball it:
 
 ```bash
-scripts/check-daily-maintenance.sh check     # exit 0 = today's gate ran; skip the body
+tillandsias-plan script run scripts/lua/check-daily-maintenance.lua     # exit 0 = today's gate ran; skip the body
 ```
 
 Read the push guards too, every time, even when the day's gate is current
@@ -550,13 +550,13 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    recording what restores the same unfalsifiability one level up:
 
    ```bash
-   scripts/check-daily-maintenance.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- stamp --host <host> \
      --steps 'delegate-sweep:<result>,podman-prune:<result>,nix-gc:<result>,cargo-gc:<result>'
    ```
 
    Record `skipped-absent` / `deferred-<reason>` honestly for steps this host
    cannot or did not run; a partial pass that says so is worth more than a
-   green that says nothing. `scripts/check-daily-maintenance.sh show` prints the
+   green that says nothing. `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- show` prints the
    last claim. Ephemeral forges skip this whole gate (they discard their
    substrate on teardown) and read `skip:forge-exempt`.
 
@@ -682,11 +682,11 @@ after each.
 verdict into the handoff** (order 1165-g6wx):
 
 ```bash
-scripts/probe-silverblue-update-skew.sh   # -> skew: | ok:no-skew | could-not-run:
+tillandsias-plan script run scripts/lua/probe-silverblue-update-skew.lua   # -> degraded:silverblue-update-skew: | ok:no-skew | skip: | could-not-run:
 ```
 
 Read-only: it runs no `rpm-ostree` command that can mutate a deployment, and it
-exists so a cycle SAYS "skew" instead of a host guessing. A `skew:` verdict means
+exists so a cycle SAYS "skew" instead of a host guessing. A `degraded:silverblue-update-skew:` verdict means
 this host cannot apply the offered update at all — `akmods` is layered, the base
 kernel has outrun the repo's `kernel-devel-matched`, depsolve fails and nothing
 stages, while `--check` and GNOME Software keep reporting "ready, requires
@@ -1010,11 +1010,16 @@ filing — not the prompt.
 4b. **Resumable claim dirt (deterministic, order 833-fpe7)**: when the dirt is
    `non-opsx:`, run the second detector before refusing:
    ```bash
-   scripts/check-resumable-claim-dirt.sh
+   tillandsias-plan script run scripts/lua/check-resumable-claim-dirt.lua
    ```
-   It prints exactly one line matching
-   `^(resumable:<order>(,<order>)*|ok:clean-tree|unattributable:.*)$` and exits
-   `0` only when EVERY dirty path is tracked, the folded ledger names a live
+   It prints exactly one verdict line. **Dispatch on the TOKEN, never the exit
+   code** — clean and resumable both exit 0 since its Lua port (coordinator
+   ruling 2026-12-07; the .sh used exit 4 for clean):
+   `ok:resumable-claim-dirt:clean-tree` (nothing to attribute),
+   `ok:resumable-claim-dirt:resumable:<order>(,<order>)*` (the only licence below),
+   `refused:resumable-claim-dirt:unattributable:<why>` (exit 3) or
+   `could-not-run:resumable-claim-dirt:<why>` (exit 2). It answers
+   `resumable` only when EVERY dirty path is tracked, the folded ledger names a live
    claim OWNED BY THIS HOST (`tillandsias-plan expire-claims --list-live`:
    claim-convention event host, both claim and activity inside the TTL), and
    every dirty path's mtime postdates the oldest such claim. That is the
@@ -1028,8 +1033,8 @@ filing — not the prompt.
    own commit(s) citing the orders, then re-anchor with the guard's
    `re-snapshot` (scripts/meta-orchestration-worktree-guard.sh). Whether an edit
    IMPLEMENTS the packet beside it is the agent's judgment; the detector only
-   removes the deadlock. Any `unattributable:` verdict falls through to the
-   dirty-start refusal exactly as written. Pinned by
+   removes the deadlock. Any `refused:` or `could-not-run:` verdict falls
+   through to the dirty-start refusal exactly as written. Pinned by
    `litmus:resumable-claim-dirt-shape`.
 5. Update the active local branch from remote with fast-forward or an explicit
    merge from `origin/linux-next` into the platform branch when appropriate.
@@ -1569,14 +1574,14 @@ contents are absent from every answer. Treat that as a finding, not noise.
 ### De-slop sweep clock (consult each cycle; act only when due)
 
 ```bash
-scripts/check-deslop-due.sh check    # exit 0 = NOT due; exit 1 = due; exit 2 = cannot compute
+tillandsias-plan script run scripts/lua/check-deslop-due.lua    # exit 0 = NOT due; exit 1 = due; exit 2 = cannot compute
 ```
 
 **Read the exit polarity before wiring anything to it.** The file is named
-`check-deslop-due.sh` and exits **0 when the sweep is NOT due** — same
+`check-deslop-due.lua` and exits **0 when the sweep is NOT due** — same
 convention as `check-daily-maintenance.sh`, where the actionable state is the
 non-zero one and the healthy steady state stays at 0 for callers under `set -e`.
-The idiom is `if ! scripts/check-deslop-due.sh; then run_the_sweep; fi`, or
+The idiom is `if ! tillandsias-plan script run scripts/lua/check-deslop-due.lua; then run_the_sweep; fi`, or
 branch on the verdict token (`deslop-due` / `deslop-not-due`), which cannot be
 inverted by a copy-paste.
 
@@ -1595,7 +1600,7 @@ After running a sweep, record it — the marker is committed, not host-local, so
 the whole fleet shares one clock:
 
 ```bash
-scripts/check-deslop-due.sh record --examined <rows-looked-at> --confirmed <n> \
+tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <rows-looked-at> --confirmed <n> \
   [--retracted <n>] [--filed <n>] [--net-lines <±n>]
 ```
 
@@ -2103,7 +2108,7 @@ Rules:
   is no build.sh install path to look for.
 - Published-release e2e uses `/smoke-curl-install-and-test-e2e`.
 - Destructive substrate reset is expected setup on Tillandsias smoke hosts.
-  `podman system reset --force` is a precondition for Linux idempotence tests,
+  The scoped substrate wipe (`scripts/lua/tillandsias-substrate-reset.lua`, 2679-v7nr) is a precondition for Linux idempotence tests,
   not a blocker. Do not pause, ask for confirmation, or skip the e2e gate for
   fear of wiping Podman when `TILLANDSIAS_DESTRUCTIVE_RESET_OK` is unset or `1`.
   Only treat reset as blocked when the environment explicitly sets
@@ -2653,7 +2658,7 @@ Before exit:
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
-   the sweep is NOT due**, the same convention as `check-deslop-due.sh` and
+   the sweep is NOT due**, the same convention as `check-deslop-due.lua` and
    `check-daily-maintenance.sh`: the actionable state is the non-zero one, so a
    healthy steady state stays quiet under `set -e`. Branch on the verdict token
    (`build-cache-sweep-not-due` / `build-cache-sweep`), which a copy-paste
@@ -2670,7 +2675,7 @@ Before exit:
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
-   `--action` is REQUIRED, for the same reason `check-daily-maintenance.sh`
+   `--action` is REQUIRED, for the same reason `check-daily-maintenance.lua`
    requires `--steps`: a stamp recording that "something happened" without
    recording what moves the unfalsifiability up a level instead of removing it.
    Record `skipped-absent` / `deferred-<reason>` honestly.

@@ -1,0 +1,46 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2685-jvp6
+name: litmus:experts-excerpt-ids-bound-to-commit
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2685-jvp6, B3 ids half of the context-metered router lane. Every
+  experts-retrieve result carries an id, x1:<commit>:<start>-<end>:<path>, bound
+  to the index's rag_source_commit. Expanding an id (`tillandsias-plan
+  experts-expand`, pipeline::expand_excerpt) returns the chunk text only at that
+  commit. An id from another commit is a typed `unsupported: stale:` refusal and
+  never the text that now sits at those shifted lines; a frameless index refuses
+  `unbound:`; malformed or missing ids are typed refusals. Red on the parent
+  commit: the unit pins do not compile there.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-plan/src/pipeline.rs
+
+critical_path:
+  - step: "ids encode the commit and expand at it; another commit's id is refused stale without leaking the shifted lines; unbound, malformed and missing ids are typed"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::retrieve_ids_encode_the_commit_and_expand_at_it --require-ok pipeline::tests::an_id_from_another_commit_is_refused_stale_never_other_lines --require-ok pipeline::tests::unbound_malformed_and_missing_ids_are_typed_refusals"
+    timeout_ms: 600000
+    expected_behavior: "ok:"
+
+  - step: "the binary advertises experts-expand"
+    command: "grep -qx 'experts-expand' crates/tillandsias-plan/capabilities.txt && echo 'ok: expand-advertised'"
+    timeout_ms: 5000
+    expected_behavior: "ok: expand-advertised"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-excerpt-ids-bound-to-commit"
+    artifact: "crates/tillandsias-plan/src/pipeline.rs (excerpt_id, expand_excerpt) + src/main.rs (experts-expand)"
+
+rollback:
+  on_failure: >
+    A failing pin names the broken property. If the stale arm fails by
+    RETURNING text, expansion matched path and lines without checking the
+    commit: that is the defect the ids exist to prevent, so restore the commit
+    check rather than relaxing the test.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::an_id_from_another_commit_is_refused_stale_never_other_lines"

@@ -314,7 +314,7 @@ caller takes opus and untagged rows first, then sonnet, then haiku.
 Until 1437-khnx projects the field, the tier is two lines inside the packet's
 `notes:` (`size: S|M|L`, `implementer_tier: …`) and the selector cannot see
 it — read them by eye. A cheaper packet runs in-session through
-`scripts/claude-delegate.sh implement <order>` (1437-yjf6, edits bounded to
+`scripts/lua/claude-delegate.lua implement <order>` (1437-yjf6, edits bounded to
 `owned_files`, no commit) with this session verifying and committing, or in
 a dedicated `./repeat --model haiku` session (1437-m5yx). Canonical:
 `methodology/distributed-work.yaml` → `cycle_batch_triage.model_tier_routing`.
@@ -340,7 +340,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     -   **Release-targeted packets FIRST**: packets carrying `release_target: <milestone-packet-id>` outrank the general backlog (canonical: `methodology/distributed-work.yaml` → `release_aware_packets`). A host with no eligible targeted work falls back to the priorities below — targeting concentrates effort, it never idles a host. Never claim a `kind: milestone` packet for implementation — milestones hold criteria; claim their children (`ambitious_milestone_reduction.milestone_packet_semantics`).
     -   **Active Release Packets (`desired_release: v0.5`)**: Prioritize open work targeting the active release minor (`v0.5`) over future releases (`v0.6+`) to concentrate effort on shipping current milestones (e.g. `harness-mcp-expert-validation` order 554, `forge-local-experts-milestone` order 391).
     -   **If running on `forge` host**: Prioritize forge diagnostics, toolchain improvements, and onboarding tasks (e.g. `forge-improvements/proposals/` and `smoke-finding/forge-*` packets) to unblock other builders.
-    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/forge-diagnostics-annex.sh`, `scripts/distill-forge-diagnostics.sh`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
+    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/forge-diagnostics-annex.sh`, `scripts/lua/distill-forge-diagnostics.lua`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
     -   **Spec gap fills**: `openspec/specs/<spec>/spec.md` requirements without implementation coverage. Focus on `headless-mode`, `podman-idiomatic-patterns`, `runtime-diagnostics-stream`, `logging-accountability`, `observability-metrics`.
     -   **Drift-protection litmus**: instant-phase tests pinning surfaces that recent work added (formatter literals, env-var contracts, public API names, unit-test names).
     -   **Clippy / idiomatic-podman hardening**.
@@ -625,7 +625,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 5.  **The reaper is a backstop for a dead host, not your return path.**
 
     A claim with no event by cycle end is *reclaimable* after **24h** by
-    `scripts/reclaim-stranded-claims.sh` — read the verb: reclaim**able**, not
+    `scripts/lua/reclaim-stranded-claims.lua` — read the verb: reclaim**able**, not
     reclaimed. The TTL is 24h (`TTL_HOURS=24`, "the fleet claim TTL";
     `expire-claims` reports `ttl_hours=24`). **No automation runs either tool:**
     the reaper has no caller outside its own source and fixture, and `build.sh`
@@ -674,7 +674,7 @@ Each host has a primary write scope. You can READ everything; you should normall
 | Host    | Primary write scope |
 |---------|---------------------|
 | Linux   | `crates/tillandsias-{headless,podman,control-wire,core,metrics,logging,vault-client}/`, `scripts/forge-diagnostics-*`, `scripts/distill-*`, `images/`, `openspec/litmus-tests/`, most `plan/issues/` |
-| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos,materialize/macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
+| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
 | Windows | `crates/tillandsias-windows-tray/`, `crates/tillandsias-vm-layer/src/{wsl,materialize/windows}.rs`, `scripts/install-windows*`, `scripts/tray-diagnose.ps1`, host-shell pty windows files |
 
 Cross-host shared scope (any host may write, but COORDINATE via the ledger first): `crates/tillandsias-control-wire/` (wire format — WIRE_VERSION must not break), `crates/tillandsias-host-shell/`, `methodology/`, `openspec/specs/`, top-level docs.

@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed and claimed by doris-forge (Windows), agreed with memo 2026-12-07.
+packets:
+  - packet_id: the-relay-preloads-chat-models-bounded-and-caps-fat-models-at-one-request-in-flight
+    order: 2683-g4e6
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, relay, windows, linux]
+    size: M
+    related: [2677-abfu, 2609-kncz, 2611-m2w7]
+    title: |
+      The Lemonade relay preloads an unresident chat model with ctx 32768 host-side, and a fat model takes one request in flight
+    context: |
+      Measured on doris 2026-12-07: a forge chat request for an unresident model made Lemonade auto-load it at its
+      default context (live llama-server argv: Qwen3.8-27B-UD-Q4_K_XL.gguf --ctx-size 0 ... --parallel 1). That load
+      evicted the bounded role set, and llama-server aborted twice (0xc0000409 in ucrtbase, 20:14Z and 20:26Z) while
+      four OpenCode sub-agents ran against the 35B. Fix in crates/tillandsias-lemonade-relay (chat.rs): ChatGuard
+      loads an unresident chat model with ctx_size 32768 before forwarding, once (concurrent first requests wait on
+      it); unreadable residency is 503 load_floor:, never an unbounded auto-load; a fat model's second in-flight
+      request is 503 pool_busy: with Retry-After. The Windows tray wires it; memo wires Linux in #2067.
+    exit_criteria:
+      - 'no forge chat request makes Lemonade load a model at its default (unbounded) ctx'
+      - 'a second in-flight request to a fat model gets 503 with Retry-After; a small model takes concurrent requests'
+    verifiable_closure: 'cargo test -p tillandsias-lemonade-relay an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding green on Linux.'
+    next_action: Land; live check on doris (Local Models forge, sub-agents, no ctx-size 0 llama-server).
+events:
+  - packet_id: the-relay-preloads-chat-models-bounded-and-caps-fat-models-at-one-request-in-flight
+    event:
+      type: note
+      ts: "2026-12-07T21:44:00Z"
+      host: doris-forge
+      summary: |-
+        claimed at filing by doris-forge (windows-doris-claude worker)

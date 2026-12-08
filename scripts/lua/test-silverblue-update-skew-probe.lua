@@ -1,8 +1,9 @@
 -- @env PATH HOME
 -- @trace order:1165-g6wx, order:2470-jqnv, spec:ci-release
--- inputs: scripts/probe-silverblue-update-skew.sh
+-- inputs: scripts/lua/probe-silverblue-update-skew.lua
 --
--- test-silverblue-update-skew-probe.lua — fixture for probe-silverblue-update-skew.sh.
+-- test-silverblue-update-skew-probe.lua — fixture for scripts/lua/probe-silverblue-update-skew.lua
+-- (ported from the .sh; the skew line is now degraded:silverblue-update-skew:...).
 -- Ported from scripts/test-silverblue-update-skew-probe.sh (2470-jqnv paid this carried
 -- shell-to-lua item); the six arms are the same.
 --
@@ -16,7 +17,8 @@
 -- this. The stub journal text is lenovinha's, read-only, 2026-09-13; no absolute moment is
 -- encoded in an assertion (1130-i6xj).
 --
---   1 SKEW      akmods layered, an update offered, a depsolve failure in the journal: rc 1, skew
+--   1 SKEW      akmods layered, an update offered, a depsolve failure in the journal: rc 1,
+--               degraded:silverblue-update-skew:
 --   2 CONTROL A no akmods layered (yoga's real shape): rc 0, ok:no-skew:no-akmods-layered
 --   3 CONTROL B akmods layered but nothing offered: rc 0, ok:no-skew:no-update-offered
 --   4 CONTROL C layered and offered, a quiet journal: rc 0, no-depsolve-failure (pending is not
@@ -30,9 +32,9 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("silverblue-update-skew-probe")
-local SH = fixture.posix_shell()
+local PLAN = fixture.plan_binary()
 local ROOT = fixture.repo_root()
-local PROBE_REL = "scripts/probe-silverblue-update-skew.sh"
+local PROBE_REL = "scripts/lua/probe-silverblue-update-skew.lua"
 local W = T:scratch()
 
 local STUBS = {
@@ -55,7 +57,7 @@ local STUBS = {
 for name, body in pairs(STUBS) do fs.write(W.rel .. "/" .. name, body) end
 
 local function probe(status, check, journal)
-    local r = proc.run({ argv = { SH, ROOT .. "/" .. PROBE_REL,
+    local r = proc.run({ argv = { PLAN, "script", "run", PROBE_REL, "--",
             "--status-from", W.abs .. "/" .. status, "--check-from", W.abs .. "/" .. check,
             "--journal-from", W.abs .. "/" .. journal },
         cwd = ROOT, env = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs }, timeout_ms = 60000 })
@@ -66,7 +68,7 @@ end
 
 local rc, o = probe("status-akmods", "check-offered", "journal-depsolve")
 T:arm("1 SKEW the three conditions together report skew, with the offered version named",
-    rc == 1 and text.contains(o, "skew:akmods-kernel-devel-matched:"), "rc=" .. rc .. " " .. o:sub(1, 300))
+    rc == 1 and text.contains(o, "degraded:silverblue-update-skew:akmods-kernel-devel-matched:"), "rc=" .. rc .. " " .. o:sub(1, 300))
 rc, o = probe("status-rocm", "check-offered", "journal-depsolve")
 T:arm("2 CONTROL A no akmods layered reports no-skew even with a depsolve failure in the journal",
     rc == 0 and text.contains(o, "ok:no-skew:no-akmods-layered"), "rc=" .. rc .. " " .. o:sub(1, 300))
@@ -80,17 +82,18 @@ rc, o = probe("status-akmods", "check-offered", "nonexistent")
 T:arm("5 UNREADABLE an unreadable journal is could-not-run, not a clean verdict",
     rc == 3 and text.contains(o, "could-not-run"), "rc=" .. rc .. " " .. o:sub(1, 300))
 
--- 6. SOURCE: the same matcher as the .sh, line by line. A mutating call is an `rpm-ostree` word
--- followed by one of these verbs; `upgrade --check` (read-only) and comment lines are exempt.
+-- 6. SOURCE, line by line. A mutating call is an `rpm-ostree` word followed by one of these verbs,
+-- written either as shell (`rpm-ostree upgrade`) or as a Lua argv (`"rpm-ostree", "upgrade"`);
+-- a line that also says `--check` (read-only) and comment lines (`#` or `--`) are exempt.
 local src = fs.read(PROBE_REL) or ""
 local VERBS = { "upgrade", "deploy", "rebase", "pin", "cleanup", "install", "uninstall", "override", "apply%-live" }
 local bad = {}
 local n = 0
 for line in (src .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
-    if not line:match("^%s*#") and not line:match("upgrade%s+%-%-check") then
+    if not line:match("^%s*#") and not line:match("^%s*%-%-") and not line:find("--check", 1, true) then
         for _, v in ipairs(VERBS) do
-            if line:match("rpm%-ostree%s+" .. v) then bad[#bad + 1] = n .. ":" .. line; break end
+            if line:match("rpm%-ostree[\"']?%s*,?%s*[\"']?" .. v) then bad[#bad + 1] = n .. ":" .. line; break end
         end
     end
 end

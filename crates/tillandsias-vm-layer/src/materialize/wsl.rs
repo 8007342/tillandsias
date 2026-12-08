@@ -2,9 +2,7 @@
 //!
 //! The recipe materializer ([`super::Materializer`]) produces a universal
 //! [`MaterializedRootfs::Tar`]. On Windows the install path is `wsl --import`,
-//! which ingests a rootfs tar directly — no `.img` wrapping (contrast the
-//! macOS `materialize::macos::tar_to_vfr_img` converter, which builds an
-//! EFI+ext4 image for Virtualization.framework). This is the Windows sibling
+//! which ingests a rootfs tar directly — no `.img` wrapping. This is the Windows sibling
 //! slice claimed by windows-next; the driver itself is Linux-owned (lease
 //! `linux-l-mat-2026-05-25T15Z`).
 //!

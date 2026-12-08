@@ -144,6 +144,10 @@ COPY lib-project-engine-capability.sh /usr/local/lib/tillandsias/lib-project-eng
 # tree and were never copied, so a built forge silently took every fallback.
 # scripts/lua/check-forge-lib-copies.lua refuses a sourced lib with no COPY.
 COPY lib-embed-endpoint.sh /usr/local/lib/tillandsias/lib-embed-endpoint.sh
+# Generic Local Experts corpus (checkout + cheatsheet bundle) for projects with
+# no scripts/spec-index-ensure.sh; run by lib-common.sh (ensure_forge_spec_index,
+# start_expert_serve_fail_soft).
+COPY forge-expert-corpus.sh /usr/local/lib/tillandsias/forge-expert-corpus.sh
 COPY lib-experts-probe.sh /usr/local/lib/tillandsias/lib-experts-probe.sh
 COPY lib-ledger-freshness.sh /usr/local/lib/tillandsias/lib-ledger-freshness.sh
 COPY lib-mcp-build-id.sh /usr/local/lib/tillandsias/lib-mcp-build-id.sh

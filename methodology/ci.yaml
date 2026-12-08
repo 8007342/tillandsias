@@ -378,9 +378,9 @@ integration_layers:
     prints the set for a layer, one line per item, deterministic (two runs
     on one diff are byte-identical); scripts/run-litmus-test.sh --layer <l>
     runs exactly that set and prints "Layer-scoped: deferred to cut" for the
-    rest. scripts/census-litmus-layer-classification.sh (1443-2ef7) names
-    specs whose declared size or phase disagrees with what their commands
-    run, because this table routes on those two fields.
+    rest. This table routes on each spec's declared size and phase. The
+    census that named specs whose commands disagreed with them (1443-2ef7)
+    reported zero and was retired by 2666-a6ku: nothing ran it.
   revisit: >
     The table is the operator's to revise. A row proposing a cell change
     cites the measurement (the recur: line for the layer's cost, the cut's

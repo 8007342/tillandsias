@@ -185,4 +185,47 @@ tillandsias_lemonade_provision() {
             echo "[inference] lemonade: model $_tlp_model pull failed" >&2
         fi
     done
+    [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] && tillandsias_lemonade_cuda_residency
+    return 0
+}
+
+# Per-model load options for the gpu-cuda tier (order 2657-2i7f, spec:inference-
+# policy-router): the linux-cuda profile of images/default/local-models-roles.json
+# keeps router + embedder + coder resident on one 24 GB card. Saved with
+# POST /api/v1/models/<id>/options (lemond 2026.50.5 writes them to
+# config/recipe_options.json, merged flag-by-flag over the server-wide args),
+# then loaded once: ruling (b), the HOST side preloads, the forge never /loads.
+# Measured on macuahuitl (RTX A5000, 2026-12-06, nvidia-smi deltas):
+#   Qwen3-Embedding-4B  ctx 8192, -ub 2048          5.8 GB
+#   Qwen3-4B-Instruct   ctx 65536, -ub 512, q8 KV   7.9 GB  (OpenCode's first
+#       turn is ~121k chars = ~42k tokens by the router's chars/3 rule; 32k
+#       fitted nothing)
+#   Qwen4-35B-A3B       ctx 65536, --n-cpu-moe 99   5.6 GB VRAM, experts in RAM,
+#       32.5 tok/s decode with draft-mtp
+#   total 20.6 GB of 24.5 GB with the desktop's 1.4 GB.
+# Each line: <model>|<ctx_size>|<llamacpp_args>. TILLANDSIAS_LEMONADE_CUDA_RESIDENT
+# replaces the list ("" = save and load nothing). Fail-soft per model.
+TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 1
+Qwen3-4B-Instruct-2507-GGUF|65536|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1
+Qwen4-35B-A3B-GGUF|65536|-b 2048 -ub 512 --n-cpu-moe 99 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 1'
+tillandsias_lemonade_cuda_residency() {
+    _tlr_base="http://127.0.0.1:$LEMONADE_PORT/api/v1"
+    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
+        while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
+            [ -n "$_tlr_model" ] || continue
+            _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_args\"}"
+            if curl -fsS -m 30 -X POST "$_tlr_base/models/$_tlr_model/options" \
+                -H 'content-type: application/json' -d "$_tlr_body" </dev/null >/dev/null 2>&1; then
+                echo "[inference] lemonade: options saved for $_tlr_model (ctx $_tlr_ctx)" >&2
+            else
+                echo "[inference] lemonade: options for $_tlr_model not saved (not downloaded?)" >&2
+                continue
+            fi
+            if curl -fsS -m 600 -X POST "$_tlr_base/load" -H 'content-type: application/json' \
+                -d "{\"model_name\":\"$_tlr_model\"}" </dev/null >/dev/null 2>&1; then
+                echo "[inference] lemonade: $_tlr_model resident" >&2
+            else
+                echo "[inference] lemonade: $_tlr_model preload failed" >&2
+            fi
+        done
 }

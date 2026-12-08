@@ -20,7 +20,7 @@ gate in order and **stop at the first failure**.
 
 | Host    | Branch         | Build               | Runtime substrate destroyed (DESTRUCTIVE)                                  | Cold re-provision        | Forge lane |
 | ------- | -------------- | ------------------- | -------------------------------------------------------------------------- | ------------------------ | ---------- |
-| Linux   | `linux-next`   | `./build.sh --ci-full --install` | `podman system reset --force`                                 | `tillandsias --init`     | yes        |
+| Linux   | `linux-next`   | `./build.sh --ci-full --install` | scoped substrate wipe (`scripts/lua/tillandsias-substrate-reset.lua`)| `tillandsias --init`     | yes        |
 | macOS   | `osx-next`     | `scripts/build-macos-tray.sh`    | `rm -rf ~/Library/Application Support/tillandsias` + `~/Library/Caches/tillandsias` | `…tillandsias-tray --provision` | no (N/A)   |
 | Windows | `windows-next` | `scripts/build-windows-tray.ps1` | `wsl --unregister tillandsias` (+ cached rootfs + `vault-shamir-share-v1` / `vault-root-token-v1` from Credential Manager, keeping `tillandsias-vm-uuid`) | tray cold launch / `--provision` | no (N/A)   |
 
@@ -53,9 +53,12 @@ run the reset. Do not stop,
 skip, or file a blocker because Podman will be wiped. Only refuse the reset when
 the environment explicitly sets `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0`.
 
-- **Linux** — `podman system reset --force` deletes ALL Podman containers,
-  images, volumes, networks, and secrets for the current user (including the
-  Vault sealed store and every project mirror volume).
+- **Linux** — `scripts/lua/tillandsias-substrate-reset.lua --apply` deletes every
+  container, image, volume, network and secret Tillandsias OWNS (name prefix
+  `tillandsias-`, label `tillandsias.*`, image `localhost/tillandsias-*`),
+  including the Vault sealed store and every project mirror volume. It never
+  touches a container labelled `com.github.containers.toolbox` (2679-v7nr: the
+  old `podman system reset --force` took the host's `tillandsias-builder`).
 - **macOS** — deleting `~/Library/Application Support/tillandsias/` removes the
   VM disk (`rootfs.img`, `rootfs.qcow2`), `nvram.bin`, and `cidata.iso`; the
   next `--provision` re-downloads the Fedora cloud rootfs (multi-GB) and
@@ -291,7 +294,7 @@ the clearer only after `test "${ps[0]}" -eq 0`; any intervening command,
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name build-install-smoke-e2e -- \
-  podman system reset --force 2>&1 | tee "$LOG_DIR/02-reset.log"
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --apply 2>&1 | tee "$LOG_DIR/02-reset.log"
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee "$LOG_DIR/02-reset-exit.txt"
 test "$RESET_RC" -eq 0
   # ORDER 900-z3kv: the store is not the whole room. The reset reaches neither
@@ -305,10 +308,9 @@ test "$RESET_RC" -eq 0
   # fallback_vault-shamir-share-v1 had survived every reset since 2026-09-01 —
   # the resync path was never exercised. Metadata only — never the secret.
   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/probe-credential-cold-state.lua 2>&1 | tee "$LOG_DIR/02-credential-state.txt" || true
-CONTAINERS="$(podman ps -aq)"; VOLUMES="$(podman volume ls -q)"; IMAGES="$(podman images -q)"
-printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES" "$IMAGES" \
-  | tee "$LOG_DIR/02-empty-store.txt"
-test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
+# 2679-v7nr: no Tillandsias-owned object remains; toolboxes are kept by design.
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --verify 2>&1 | tee "$LOG_DIR/02-empty-store.txt"
+test "${PIPESTATUS[0]}" -eq 0
 # Order 386: teardown must leave zero straggling host processes.
 "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/container-teardown-straggler-probe.lua 2>&1 | tee "$LOG_DIR/02-straggler-probe.log"
 test "${PIPESTATUS[0]}" -eq 0
@@ -331,6 +333,10 @@ child of the spawning process and is reaped by the order-385
 OPERATOR opened by hand are operator-owned and only flagged if they orphan.
 
 #### Opt-in fast-iteration mode (Linux only): selective reset
+
+**Superseded by 2679-v7nr.** The default §2 wipe is now scoped to what Tillandsias
+owns, so it already keeps the upstream base images; `scripts/selective-tillandsias-reset.sh`
+now delegates to `scripts/lua/tillandsias-substrate-reset.lua`. The text below is history.
 
 `podman system reset --force` also wipes the upstream base images pulled from
 public registries (`registry.fedoraproject.org/fedora-minimal:44`,

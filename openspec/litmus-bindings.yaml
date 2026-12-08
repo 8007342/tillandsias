@@ -206,6 +206,7 @@ specs:
   - litmus:unreferenced-guard-fixtures-run
   - litmus:verify-closure-shape
   - litmus:reset-flags-accepted
+  - litmus:smoke-reset-spares-toolbox
   - litmus:tool-materialization
   - litmus:metrics-log-fallback-is-loud
   - litmus:gnuism-advisory-names-the-known-instances
@@ -712,6 +713,7 @@ specs:
   - litmus:inference-container-implementation-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-tier-probe-shape
+  - litmus:npu-vendor-tier-line
   - litmus:inference-gpu-device-args
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-model-preload-policy
@@ -741,7 +743,11 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:router-experts-passthrough
+  - litmus:router-context-meter
+  - litmus:context-budget
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -823,6 +829,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:join-the-fleet-idempotent
+  - litmus:deslop-due-clock-shape
   - litmus:claims-fleet-visible
   - litmus:gate-pins-surface-root
   - litmus:release-freeze-holds-code
@@ -877,7 +884,6 @@ specs:
   - litmus:credential-channel-check-shape
   - litmus:committable-branch-guard-shape
   - litmus:ledger-node-claim-shape
-  - litmus:git-delta-wait-shape
   - litmus:opencode-prompt-e2e-shape
   - litmus:smoke-agent-prompt-is-minimal
   - litmus:smoke-gate-precedes-destruction
@@ -1472,6 +1478,10 @@ specs:
   - litmus:expert-serve-refusal-not-fallback
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
+  - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:experts-retrieve-only-envelope
+  - litmus:experts-excerpt-ids-bound-to-commit
+  - litmus:experts-project-docs-rank-first
   - litmus:spec-index-step-reprobes-embed-endpoint
   coverage_ratio: 100
   last_verified: '2026-08-28'

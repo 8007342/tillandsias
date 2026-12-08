@@ -18,7 +18,7 @@
 # indistinguishable from one that never runs.
 #
 # EXIT POLARITY, and read it before wiring anything to this: `check` exits 0
-# when the sweep is NOT due, matching check-deslop-due.sh and
+# when the sweep is NOT due, matching check-deslop-due.lua and
 # check-daily-maintenance.sh. The actionable state is the non-zero one, so a
 # healthy steady state stays quiet under `set -e`. Branch on the verdict TOKEN
 # (`sweep-due` / `sweep-not-due`), which cannot be inverted by a copy-paste.
@@ -51,7 +51,7 @@ fi
 
 
 # A plain YYYY-MM-DD to epoch-days, WITHOUT `date -d` (GNU) or `date -j -f`
-# (BSD). Lifted from check-deslop-due.sh's `_iso_to_epoch`, and for the same
+# (BSD). Lifted from check-deslop-due.lua's `_iso_to_epoch`, and for the same
 # reason it exists there: BSD `date` SUCCEEDS on `-d` with garbage output, so an
 # exit-code guard cannot catch the difference and the failure is silent on
 # macOS only. This family has already cost the project one cross-platform

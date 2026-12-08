@@ -402,7 +402,7 @@ if [[ "$_any_ref" -eq 1 && "$_all_salvage" -eq 1 ]]; then
     if [[ -n "$_salvage_delete" && "${TILLANDSIAS_SALVAGE_DELETE_OK:-0}" != "1" ]]; then
         refuse "deleting salvage ref $_salvage_delete — a salvage ref may be the ONLY copy of rescued work (874-w2gc)" \
                "Confirm the rescued content is merged or consciously abandoned (check the" \
-               "ledger event scripts/sweep-salvage-refs.sh filed for it), then re-run with:" \
+               "ledger line scripts/lua/sweep-salvage-refs.lua filed for it), then re-run with:" \
                "  TILLANDSIAS_SALVAGE_DELETE_OK=1 git push ..." \
                "Mixed pushes: delete salvage refs in their own push, separate from rescues."
     fi
@@ -908,7 +908,7 @@ attempt_plan_only_lane() {
                     # ORDER 1141-f5nk (filed by pirria). THE SAME DEFECT AS THE
                     # plan/issues ARM BELOW, one directory over, and with the
                     # same perverse incentive. 829-dkuc makes recording a
-                    # de-slop sweep a REQUIRED step — `check-deslop-due.sh
+                    # de-slop sweep a REQUIRED step — `check-deslop-due.lua
                     # record` refuses without its counts, and the sweep's kill
                     # rule counts only sweeps that examined new rows — but this
                     # lane never listed plan/deslop-sweeps.d/, so the mandatory
