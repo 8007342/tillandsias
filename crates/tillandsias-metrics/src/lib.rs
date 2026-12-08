@@ -36,6 +36,7 @@
 #![deny(missing_debug_implementations)]
 
 mod container;
+pub mod curated;
 mod dashboard;
 mod error;
 pub mod memory_stall;
