@@ -340,11 +340,6 @@ mkdir -p "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 LITMUS_YQ_DEGRADED_LOG="$LITMUS_RUNTIME_DIR/yq-degraded-steps"
 LITMUS_YQ_DEGRADED=0
 : >"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
-# ORDER 2309-fa7q, CENSUS ONLY: no verdict reads this. One entry per step whose
-# success_pattern matched while its command exited nonzero. (An expected_behavior
-# step like that FAILS.) In memory, because a nested runner in the same runtime
-# dir would truncate a file.
-NONZERO_TEXT_MATCHES=()
 if ! command -v yq &>/dev/null && [[ ! -x "$LITMUS_RUNTIME_DIR/bin/yq" ]]; then
     LITMUS_YQ_DEGRADED=1
     printf 'warn:litmus-degraded-no-yq — yq is not on PATH and could not be provisioned from the tillandsias-builder toolbox. Steps whose commands call yq will fail or return empty. (The runner'\''s OWN metadata reads use the compiled tillandsias-plan reader when one resolves — order 746-htj9 — and fall back to grep only without it.) Install yq on the host, or create the toolbox (see scripts/with-tillandsias-builder.sh), before trusting a verdict from this run.\n' >&2
@@ -2386,6 +2381,19 @@ run_litmus_test_file() {
                 _lt_print_output
                 return 1
             fi
+            # ORDER 2706-9ahi. The pattern matched and the command FAILED. Until
+            # here this passed and was only logged (2309-fa7q's census), so every
+            # success_pattern step could be false-green: a cargo test that printed
+            # its ok line and then exited 101, a check whose FAIL came after its
+            # ok. Measured before the flip: 90 success_pattern tests executed on
+            # lenovinha, 0 matched over a nonzero exit. A step that means to exit
+            # nonzero declares it: assert_exit and assert_output_matches.
+            if [[ "$exit_code" -ne 0 ]]; then
+                printf ' %b[FAIL]%b rc=%s\n' "${RED}" "${NC}" "$exit_code" >&2
+                printf '%s\n' "         the success_pattern matched but the command exited ${exit_code}; if that is meant, declare assert_exit: ${exit_code} and assert_output_matches (2706-9ahi)" >&2
+                _lt_print_output
+                return 1
+            fi
         elif ! behavior_matches_output "$step_output" "$step_expected" "$exit_code"; then
             # ORDER 1018-5f5a: same reason as the success_pattern arm above.
             # behavior_matches_output already CONSUMES $exit_code to decide, so
@@ -2425,10 +2433,6 @@ run_litmus_test_file() {
         # Step matched expected behavior — surface success only after validation.
         _t_pass=$((_t_pass+1))
         printf ' %b[OK]%b\n' "${GREEN}" "${NC}" >&2
-        # 2309-fa7q: a success_pattern is logged, never judged by its exit.
-        if [[ -z "$step_structured" && "$exit_code" -ne 0 && -n "$step_success_pattern" ]]; then
-            NONZERO_TEXT_MATCHES+=("$test_name#$step_index rc=$exit_code success_pattern")
-        fi
     done
 
     for failure in "${failure_criteria[@]}"; do
@@ -2785,13 +2789,6 @@ print_summary() {
     # So: `skipped=` is VERDICT skips only, and `not-run=` is what was never
     # attempted. Neither is in the rate's denominator, and neither ever was.
     # 2309-fa7q: the census, printed on every run that has a member.
-    if [[ ${#NONZERO_TEXT_MATCHES[@]} -gt 0 ]]; then
-        printf 'Nonzero text matches (2309-fa7q, log only): %d\n' "${#NONZERO_TEXT_MATCHES[@]}" >&2
-        local _nz
-        for _nz in ${NONZERO_TEXT_MATCHES[@]+"${NONZERO_TEXT_MATCHES[@]}"}; do
-            printf 'census:nonzero-text-match %s\n' "$_nz" >&2
-        done
-    fi
     # 2093-gfak: a quarantine is a known, cited, UNPROVEN property. Name each
     # one so a green summary cannot hide it.
     if [[ ${#QUARANTINED[@]} -gt 0 ]]; then
