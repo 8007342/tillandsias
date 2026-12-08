@@ -12,7 +12,8 @@
 name: litmus:forge-experts-image-binary
 spec: expert-serve-grounded-pipeline
 phase: pre-build
-description: On an unchanged checkout the forge lane installs the image's tillandsias-plan and starts expert-serve with no cargo invocation; an unrelated commit is unchanged; a newer crate commit, a dirty crate or an unrecorded image commit builds in the background without blocking expert-serve; a cached build of a newer crate is restored before serve. scripts/spec-index-ensure.sh picks the image binary on an unchanged checkout through the same lua/plan-image-bin.lua rule. Negative controls: the pre-2683 synchronous lane and a verdict that always says newer invoke cargo; spec-index-ensure without the rule picks the checkout build.
+description: >-
+  On an unchanged checkout the forge lane installs the image's tillandsias-plan and starts expert-serve with no cargo invocation; an unrelated commit is unchanged; a newer crate commit, a dirty crate or an unrecorded image commit builds in the background without blocking expert-serve; a cached build of a newer crate is restored before serve. scripts/spec-index-ensure.sh picks the image binary on an unchanged checkout through the same lua/plan-image-bin.lua rule. Negative controls: the pre-2683 synchronous lane and a verdict that always says newer invoke cargo; spec-index-ensure without the rule picks the checkout build.
 severity: high
 size: instant
 
