@@ -265,6 +265,7 @@ specs:
   - litmus:fragment-status-loss-attribution-shape
   - litmus:added-fragment-parse-gate-shape
   - litmus:check-litmus-pin-claims
+  - litmus:generate-dashboard
   - litmus:fold-incompleteness-typed-shape
   - litmus:release-runbook-external-preconditions-shape
   - litmus:script-exec-bit-shape
