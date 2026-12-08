@@ -1,5 +1,5 @@
 -- @trace order:2118-tpmy, spec:ci-release
--- @env PATH HOME TILLANDSIAS_PLAN_BIN
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-land-queue-host-door.lua — litmus:land-queue-host-door-names-its-cause.
 -- Operator 2026-11-20 (P11): the landing queue asks scripts/lua/land-queue-host-door.lua
@@ -14,7 +14,11 @@
 local fixture = require "common.fixture"
 local T = fixture.new("land-queue-host-door")
 local ROOT = fixture.repo_root()
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+-- 1401-x76w: never lean on the caller's plan-binary regime; the runner executing
+-- this fixture is a plan binary, so spawn the door with it when nothing else is set.
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+if PLAN == nil or PLAN == "" then PLAN = fixture.plan_binary() end
+if PLAN == "" then PLAN = nil end
 
 -- A scratch checkout with a staged sidecar, so only the forced cause fails.
 local R = T:git_repo("checkout")
