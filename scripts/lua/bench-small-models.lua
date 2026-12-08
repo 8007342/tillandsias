@@ -1,5 +1,5 @@
 -- @trace order:2685-3eji
--- @env BENCH_URL BENCH_MODEL BENCH_HOST BENCH_ENGINE BENCH_RUNS BENCH_SERVER_PID BENCH_PROVENANCE TILLANDSIAS_PLAN_BIN
+-- @env BENCH_MAX_TOKENS BENCH_URL BENCH_MODEL BENCH_HOST BENCH_ENGINE BENCH_RUNS BENCH_SERVER_PID BENCH_PROVENANCE TILLANDSIAS_PLAN_BIN
 --
 -- bench-small-models.lua — the SHARED small-coding task set for local small
 -- models (order 2685-3eji, operator direction 2026-12-07). yoga, yolanda and
@@ -32,7 +32,10 @@
 -- passes/runs, median prefill and decode.
 --
 -- Output: one `row:` line per task, then the verdict
---   ok:bench-small-models:<model>:<passed>/<scored>   (exit 0; a measurement, not a gate)
+--   ok:bench-small-models:<model>:<passed>/<scored>[:capped=<n>]   (exit 0; a measurement, not a gate)
+-- Each row: result=pass|fail|capped, capped=<runs that hit BENCH_MAX_TOKENS with
+-- no final answer>, max_tokens, thinking=on|off, think_tokens (median). A capped
+-- row is left out of <scored>: the cap, not the model, decided it.
 
 local URL = (env.get("BENCH_URL") or "http://127.0.0.1:8080"):gsub("/$", "")
 local MODEL = env.get("BENCH_MODEL") or ""
@@ -54,15 +57,40 @@ local function curl(path, body)
     return v
 end
 
+-- BENCH_MAX_TOKENS (coordinator 2026-12-07): default 768, the cap every row
+-- before it ran at; recorded on each row. A thinking model's reasoning is
+-- measured, and a run that hit the cap with no final answer is CAPPED, never
+-- a fail: it says nothing about whether the model could answer.
+local MAXTOK = tonumber(env.get("BENCH_MAX_TOKENS") or "") or 768
+
+local function count_tokens(s)
+    if s == "" then return 0 end
+    local k = curl("/tokenize", json.encode({ content = s }))
+    return k and type(k.tokens) == "table" and #k.tokens or nil
+end
+
 local function chat(messages, extra)
-    local req = { model = MODEL, messages = messages, temperature = 0, seed = 42, max_tokens = 768, stream = false }
+    local req = { model = MODEL, messages = messages, temperature = 0, seed = 42, max_tokens = MAXTOK, stream = false }
     for k, v in pairs(extra or {}) do req[k] = v end
     local r, e = curl("/v1/chat/completions", json.encode(req))
     if not r then return nil, e end
     if r.error then return nil, "server error: " .. tostring(r.error.message or r.error) end
-    local m = (((r.choices or {})[1]) or {}).message or {}
+    local c = ((r.choices or {})[1]) or {}
+    local m = c.message or {}
     local t = r.timings or {}
-    return { content = m.content or "", tool_calls = m.tool_calls, prefill_ms = t.prompt_ms, decode_tps = t.predicted_per_second }
+    local content = m.content or ""
+    -- Reasoning arrives either split out (reasoning_content) or inline as a
+    -- <think> block; an unclosed <think> is reasoning the cap cut off.
+    local thought = type(m.reasoning_content) == "string" and m.reasoning_content or ""
+    local inline = content:match("^%s*<think>(.-)</think>") or content:match("^%s*<think>(.*)$")
+    if inline then
+        thought = thought .. inline
+        content = content:gsub("^%s*<think>.-</think>%s*", ""):gsub("^%s*<think>.*$", "")
+    end
+    local answered = content:match("%S") ~= nil or (type(m.tool_calls) == "table" and #m.tool_calls > 0)
+    return { content = content, tool_calls = m.tool_calls, prefill_ms = t.prompt_ms, decode_tps = t.predicted_per_second,
+        thinking = thought:match("%S") ~= nil, think_tokens = thought:match("%S") and count_tokens(thought) or 0,
+        capped = c.finish_reason == "length" and not answered }
 end
 
 local function code_block(s)
@@ -157,22 +185,29 @@ local function median(t)
 end
 local function fmt(v, f) return v and string.format(f, v) or "n/a" end
 
-local passed, scored = 0, 0
+local passed, scored, capped_rows = 0, 0, 0
 for _, task in ipairs(TASKS) do
-    local wins, pre, dec, why = 0, {}, {}, ""
+    local wins, fails, capped, pre, dec, think, thinking, why = 0, 0, 0, {}, {}, {}, false, ""
     for _ = 1, RUNS do
         local ok, r = task.run()
-        if ok then wins = wins + 1 end
         if type(r) == "table" then
             if r.prefill_ms then pre[#pre + 1] = r.prefill_ms end
             if r.decode_tps then dec[#dec + 1] = r.decode_tps end
+            if r.thinking then thinking = true end
+            if r.think_tokens then think[#think + 1] = r.think_tokens end
         elseif type(r) == "string" then why = r end
+        if ok then wins = wins + 1
+        elseif type(r) == "table" and r.capped then capped = capped + 1
+        else fails = fails + 1 end
     end
-    local pass = wins * 2 > RUNS
-    scored = scored + 1
-    if pass then passed = passed + 1 end
-    out.line(string.format("row: host=%s engine=%s model=%s task=%s pass=%d/%d%s prefill_ms=%s decode_tps=%s n_ctx=%s rss=%s%s",
-        HOST, ENGINE, MODEL, task.name, wins, RUNS, task.keyword and " scoring=keyword" or "",
+    -- pass and fail each need a majority of ALL runs; a capped run is neither,
+    -- so a row the cap decided reads capped, never fail.
+    local result = (wins * 2 > RUNS) and "pass" or ((fails * 2 > RUNS) and "fail" or "capped")
+    if result == "capped" then capped_rows = capped_rows + 1 else scored = scored + 1 end
+    if result == "pass" then passed = passed + 1 end
+    out.line(string.format("row: host=%s engine=%s model=%s task=%s result=%s pass=%d/%d capped=%d max_tokens=%d thinking=%s think_tokens=%s%s prefill_ms=%s decode_tps=%s n_ctx=%s rss=%s%s",
+        HOST, ENGINE, MODEL, task.name, result, wins, RUNS, capped, MAXTOK, thinking and "on" or "off",
+        fmt(median(think), "%.0f"), task.keyword and " scoring=keyword" or "",
         fmt(median(pre), "%.0f"), fmt(median(dec), "%.1f"), tostring(n_ctx), rss, why ~= "" and (" error=" .. why) or ""))
 end
-verdict.emit("ok:bench-small-models:" .. MODEL .. ":" .. passed .. "/" .. scored, 0)
+verdict.emit("ok:bench-small-models:" .. MODEL .. ":" .. passed .. "/" .. scored .. (capped_rows > 0 and (":capped=" .. capped_rows) or ""), 0)
