@@ -1,4 +1,4 @@
--- @trace order:891-5shq, order:2312-d2gf
+-- @trace order:891-5shq, order:2312-d2gf, order:2704-4iuv
 --
 -- test-env-forward-shared.lua — the TILLANDSIAS_* namespace forward has ONE
 -- implementation (scripts/lib-env-forward.sh), does not manufacture values, and
@@ -16,8 +16,10 @@
 --     evaluated by a remote shell)
 --   4 both dispatches reach the shared helper and neither rolls its own loop
 --   5 arm 4's detector reds on a re-introduced copy
+--   6 the toolbox dispatch carries LITMUS_* too, and the namespace forward
+--     manufactures nothing (2704-4iuv)
 --
--- Verdict: ok:env-forward-shared:10 arm(s) | violation:env-forward-shared:<n> arm(s) failed
+-- Verdict: ok:env-forward-shared:12 arm(s) | violation:env-forward-shared:<n> arm(s) failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("env-forward-shared")
@@ -53,6 +55,20 @@ for _, d in ipairs({ "with-wsl2-builder.sh", "with-tillandsias-builder.sh" }) do
 end
 T:arm("5 CONTROL the detector catches a re-introduced copy", rolls_own(wsl
     .. '\n_MINE=""\nwhile IFS= read -r v; do _MINE="${_MINE}export $v=${!v}; "; done < <(compgen -v | grep \'^TILLANDSIAS_\')\n'), "not caught")
+
+-- 6 (2704-4iuv): the toolbox dispatch carries LITMUS_* as well. yoga's
+-- LITMUS_DECIDE_NO_CACHE=1 died at this boundary and litmus-decide replayed a
+-- cache hit. The helper forwards a named namespace and manufactures nothing
+-- in it; the toolbox wrapper asks for LITMUS_.
+fs.write(W.rel .. "/near6.sh", '. "$1"\nexport LITMUS_FIXTURE_SET=1\ntillandsias_env_forward_prefix LITMUS_\n')
+local n6 = T:run{ SH, W.abs .. "/near6.sh", ROOT .. "/scripts/lib-env-forward.sh", cwd = W.abs,
+    env_unset = { "LITMUS_*" }, timeout_ms = 20000 }
+local f6 = n6.stdout or ""
+T:arm("6 the LITMUS_ namespace is carried, and nothing outside it", n6.code == 0 and has(f6, "LITMUS_FIXTURE_SET=1")
+    and not has(f6, "TILLANDSIAS_") and not has(f6, "LITMUS_FIXTURE_NEVER_SET"), f6)
+local okb, tb = pcall(fs.read, "scripts/with-tillandsias-builder.sh")
+T:arm("6 the toolbox dispatch forwards LITMUS_* (with-tillandsias-builder.sh)",
+    okb and tb and tb:find("tillandsias_env_forward_prefix LITMUS_", 1, true) ~= nil, "no LITMUS_ forward in the toolbox wrapper")
 
 T:finish({ ok = function(n) return "ok:env-forward-shared:" .. n .. " arm(s)" end,
     fail = function(n) return "violation:env-forward-shared:" .. n .. " arm(s) failed" end })

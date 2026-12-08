@@ -70,11 +70,28 @@ input_digest() {
     } | LC_ALL=C sort | _sha256
 }
 
+# ORDER 2683-3q5h: the commit the staged binary was built from, read by the
+# forge (lib-common.sh forge_experts_use_image_binary) to decide whether the
+# checkout's crates/tillandsias-plan is newer than the image's binary. The
+# last commit under the crate, not HEAD, so an unrelated commit leaves this
+# file (and the embedded image) unchanged. A dirty crate records nothing: the
+# forge then treats the checkout as newer and builds in the background.
+SOURCE_COMMIT="$ROOT/images/default/policy-bin/source-commit"
+record_source_commit() {
+    local c=""
+    if [ -z "$(git -C "$ROOT" status --porcelain -- crates/tillandsias-plan 2>/dev/null)" ]; then
+        c="$(git -C "$ROOT" log -1 --format=%H -- crates/tillandsias-plan 2>/dev/null || true)"
+    fi
+    [ "$(cat "$SOURCE_COMMIT" 2>/dev/null || true)" = "$c" ] && return 0
+    printf '%s\n' "$c" >"$SOURCE_COMMIT"
+}
+
 if [ -f "$DEST" ] && [ -f "$STAMP" ] && [ "${TILLANDSIAS_SIDECAR_FORCE_REBUILD:-0}" != 1 ]; then
     want_in="$(sed -n 's/^inputs=//p' "$STAMP")"
     want_out="$(sed -n 's/^output=//p' "$STAMP")"
     if [ -n "$want_in" ] && [ "$(_sha256 <"$DEST")" = "$want_out" ] && [ "$(input_digest)" = "$want_in" ]; then
         echo "[build-forge-plan-bin] up-to-date: ${DEST}"
+        record_source_commit
         exit 0
     fi
 fi
@@ -188,3 +205,4 @@ tmp="$(mktemp "${STAMP}.XXXXXX")"
 printf '# forge tillandsias-plan evaluation stamp (1750-a4re). Gitignored; delete to rebuild.\ninputs=%s\noutput=%s\n' \
     "$(input_digest)" "$(_sha256 <"$DEST")" >"$tmp"
 mv -f "$tmp" "$STAMP"
+record_source_commit
