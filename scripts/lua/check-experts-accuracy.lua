@@ -1,5 +1,5 @@
 -- @trace order:2692-afz3
--- @env TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_PLAN_BIN EXPERTS_ACCURACY_BIN EXPERTS_ACCURACY_CORPUS
+-- @env TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_PLAN_BIN EXPERTS_ACCURACY_BIN EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK
 --
 -- check-experts-accuracy.lua — the first, one-corpus cut of C2's Local
 -- Experts accuracy grader (shape agreed with macbookair 2026-12-08; C2 will
@@ -32,6 +32,12 @@ local GT = "openspec/groundtruth/local-experts"
 local CDIR = GT .. "/corpora/" .. CORPUS
 
 if BASE == "" or MODEL == "" then
+    -- A litmus step on a host with no embedder opts into a named skip (exit
+    -- 0); run directly, the grader says it could not run.
+    if env.get("EXPERTS_ACCURACY_SKIP_OK") == "1" then
+        verdict.emit("skip:experts-accuracy:no-embed-endpoint", 0,
+            "  why: no TILLANDSIAS_EMBED_ENDPOINT/MODEL on this host; nothing was measured")
+    end
     verdict.emit("could-not-run:experts-accuracy:no-embed-endpoint", 3,
         "  why: ranking is a property of the embedder; with none there is nothing to measure\n"
         .. "  remedy: set TILLANDSIAS_EMBED_ENDPOINT (a /v1 base) and TILLANDSIAS_EMBED_MODEL")

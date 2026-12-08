@@ -916,7 +916,7 @@ pub async fn run_grounded(
         let (top, _coverage_by_domain) = tiered_top_k(
             &p.prompt,
             qv,
-            &entry,
+            entry,
             &selected,
             RETRIEVE_K,
             &thresholds,
