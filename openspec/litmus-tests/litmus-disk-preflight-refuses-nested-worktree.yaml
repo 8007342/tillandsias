@@ -29,9 +29,10 @@ preconditions:
 
 critical_path:
   - step: "the three nested-worktree arms pass (dirty child kept and named; unevictable clean child kept; evictable clean child evicted first, then its parent)"
-    command: "cargo test -p tillandsias-plan --lib disk_preflight::tests::a_parent_holding_ 2>&1 | grep -q 'test result: ok. 3 passed' && echo 'ok: nested-worktree arms'"
+    command: "cargo test -p tillandsias-plan --lib disk_preflight::tests::a_parent_holding_ 2>&1"
     timeout_ms: 600000
-    expected_behavior: "ok: nested-worktree arms"
+    success_pattern: "^test result: ok\\. 3 passed; 0 failed"
+    expected_behavior: "test result: ok. 3 passed; 0 failed"
 
 evidence:
   artifact: "crates/tillandsias-plan/src/disk_preflight.rs (run_to, kept_nested) + its three a_parent_holding_* tests"
