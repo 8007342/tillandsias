@@ -24,6 +24,7 @@ packets:
       - 'resources/list, resources/read and resources/subscribe for forge-plan://capability go over a fake lane socket and come back verbatim.'
       - 'An updated notification for the URI is relayed; one for another URI is not.'
       - 'fs.connect_unix refuses a socket outside a declared @read-env root.'
+      - 'forge-plan stdout has one writer at a time: a notification fired during a ~16 KB response never interleaves (flock around each frame).'
     verifiable_closure: litmus:capability-relay-and-refresh passes; also tillandsias-plan tests/forge_plan_resources_relay.rs passes.
     related: [2693-zfgk, 2686-wvip]
     next_action: Land after #2106.
@@ -51,6 +52,31 @@ packets:
       - 'An unchanged health tick bumps nothing; a role-map change bumps the epoch.'
     verifiable_closure: litmus:capability-relay-and-refresh passes; also capability::tests in tillandsias-headless (host-services) pass.
     related: [2693-zfgk, 2686-wvip]
-    next_action: Land after #2106. The relay disarming has no signal yet (it never disarms once armed); add one when it does.
+    next_action: Land after #2106. The relay-disarm signal is the packet below.
     events:
       - event: {type: note, ts: "2026-12-08T06:00:00Z", host: memo, summary: "CAP rewrites driven by host-mode state changes and relay arming, 5-min safety tick."}
+  - packet_id: lemonade-relay-disarm-event-requests-a-capability-rewrite
+    order: 2694-wkz5
+    status: ready
+    kind: feature
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-models, router]
+    size: S
+    title: |
+      the Lemonade host relay disarms when host mode goes off, and the disarm requests a CAP rewrite
+    context: |
+      linux_relay::run_if_host_mode arms once and never disarms, so there is no disarm event for
+      capability::request_refresh to follow. Today a Lemonade outage still reaches CAP through the
+      host-mode state change in lemonade_host::decide_host_mode_cached. When the relay gains a
+      disarm (host mode off, relay task ended), call request_refresh there too.
+    exit_criteria:
+      - 'The relay disarms when host mode turns off, and that disarm calls capability::request_refresh.'
+      - 'A fixture shows a disarm bumps the CAP epoch exactly once.'
+    verifiable_closure: The disarm fixture passes and the epoch bumps exactly once on disarm.
+    unscoreable: 'unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-capability-relay-disarm.yaml lands with the fix (1136-n8sh).'
+    related: [2694-wkz5]
+    next_action: Add a disarm path to linux_relay::run_if_host_mode, then hook request_refresh.
+    events:
+      - event: {type: note, ts: "2026-12-08T07:00:00Z", host: memo, summary: "Filed from 2694-wkz5: relay never disarms, so CAP has no disarm event to follow."}

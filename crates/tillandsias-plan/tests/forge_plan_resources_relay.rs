@@ -74,7 +74,7 @@ fn fake_lane(
         for line in replies {
             w.write_all(format!("{line}\n").as_bytes()).unwrap();
         }
-        serde_json::from_str(req.trim()).unwrap()
+        serde_json::from_str(req.trim()).unwrap_or(serde_json::Value::Null)
     });
     (path, h)
 }
@@ -181,4 +181,105 @@ fn connect_outside_a_declared_root_is_refused() {
     );
     // Unblock the fake lane's accept.
     let _ = std::os::unix::net::UnixStream::connect(&sock);
+}
+
+// ---- 2694-wkz5: forge-plan's stdout has ONE writer at a time.
+//
+// forge-plan.sh's emit_frame is extracted verbatim and run under bash: a
+// background subscriber fires notifications while the main path writes
+// ~16 KB responses (over PIPE_BUF, so not one atomic write) to one pipe.
+
+fn forge_plan_sh() -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../images/default/config-overlay/mcp/forge-plan.sh"),
+    )
+    .unwrap()
+}
+
+/// The lock variable and emit_frame, exactly as shipped.
+fn shipped_emit_frame() -> String {
+    let src = forge_plan_sh();
+    let start = src
+        .find("FORGE_PLAN_STDOUT_LOCK=")
+        .expect("forge-plan.sh defines the stdout lock");
+    let body = &src[start..];
+    let end = body.find("\n}\n").expect("emit_frame ends") + 3;
+    let block = body[..end].to_string();
+    assert!(block.contains("emit_frame() {"), "{block}");
+    block
+}
+
+/// Every line a complete JSON-RPC message, or the first bad line.
+fn first_corrupt_line(out: &str) -> Option<String> {
+    out.lines()
+        .find(|l| {
+            serde_json::from_str::<serde_json::Value>(l)
+                .map(|v| v["jsonrpc"] != "2.0")
+                .unwrap_or(true)
+        })
+        .map(|l| l.chars().take(120).collect())
+}
+
+fn race(emit_frame: &str) -> String {
+    let d = root();
+    let script = d.path().join("race.bash");
+    std::fs::write(
+        &script,
+        format!(
+            r#"TMPDIR={tmp}
+{emit_frame}
+pad=$(head -c 16384 /dev/zero | tr '\0' x)
+big="{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"contents\":[{{\"uri\":\"forge-plan://capability\",\"text\":\"$pad\"}}]}}}}"
+( i=0; while [ $i -lt 400 ]; do emit_frame '{{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{{"uri":"forge-plan://capability"}}}}'; i=$((i+1)); done ) &
+i=0; while [ $i -lt 80 ]; do emit_frame "$big"; i=$((i+1)); done
+wait
+"#,
+            tmp = d.path().display()
+        ),
+    )
+    .unwrap();
+    let o = Command::new("bash").arg(&script).output().unwrap();
+    assert!(o.status.success(), "{o:?}");
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn locked_stdout_never_interleaves_a_notification_into_a_large_frame() {
+    let out = race(&shipped_emit_frame());
+    assert_eq!(first_corrupt_line(&out), None);
+    let n = out.lines().count();
+    assert_eq!(
+        n, 480,
+        "every frame arrives whole: 80 responses + 400 notifications"
+    );
+    assert_eq!(out.lines().filter(|l| l.len() > 16384).count(), 80);
+}
+
+/// NEGATIVE CONTROL: the detector catches an interleaved stream. A
+/// notification landing inside a large frame (what an unsynchronised writer
+/// produces once a frame exceeds PIPE_BUF) is reported, deterministically.
+#[test]
+fn the_detector_catches_a_notification_spliced_into_a_frame() {
+    let note = r#"{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"forge-plan://capability"}}"#;
+    let big = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"result":{{"text":"{}"}}}}"#,
+        "x".repeat(16384)
+    );
+    let (head, tail) = big.split_at(4096);
+    let spliced = format!("{head}{note}\n{tail}\n");
+    assert!(first_corrupt_line(&spliced).is_some());
+    assert_eq!(first_corrupt_line(&format!("{big}\n{note}\n")), None);
+}
+
+/// The OLD unsynchronised emit_frame under the same race, for the record: it
+/// is reported, not asserted, because whether a given run splits depends on
+/// scheduling. The detector above is what makes a split visible.
+#[test]
+fn the_unsynchronised_path_is_exercised_and_judged_by_the_same_detector() {
+    let out = race("emit_frame() {\n    printf '%s\\n' \"$1\"\n}\n");
+    match first_corrupt_line(&out) {
+        Some(l) => eprintln!("unsynchronised path corrupted the stream (expected): {l}"),
+        None => eprintln!("unsynchronised path happened not to split this run"),
+    }
 }

@@ -31,6 +31,11 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: hand-off"
 
+  - step: "forge-plan stdout has one writer: every frame is written under the lock, the relay through emit_frame"
+    command: "F=images/default/config-overlay/mcp/forge-plan.sh; grep -q '{ flock 9; printf' $F && grep -q 'while IFS= read -r _fpr; do emit_frame \"$_fpr\"; done' $F && echo 'ok: single writer'"
+    timeout_ms: 5000
+    expected_behavior: "ok: single writer"
+
   - step: "The relay uses a declared unix socket only and relays cap_changed"
     command: "L=images/default/config-overlay/mcp/forge-plan-resources.lua; grep -q '^-- @read-env TILLANDSIAS_CONTROL_SOCKET' $L && grep -q 'fs.connect_unix' $L && grep -q 'notifications/resources/updated' $L && ! grep -nE '127\\.0\\.0\\.1|tcp' $L && echo 'ok: unix relay'"
     timeout_ms: 5000
