@@ -26,7 +26,6 @@ scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
-scripts/test-awk-float-lc-numeric.sh
 scripts/test-change-class.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh

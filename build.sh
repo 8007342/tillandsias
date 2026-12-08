@@ -787,7 +787,7 @@ _pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
 # name what it leaves: `<writer> artifacts=<basename-glob> <reason>`. Its traps
 # remove them, and a KILL runs no trap. The guard the door killed is that
 # writer, or names the writer's path in its own source (the lc-numeric signal
-# .lua runs scripts/test-awk-float-lc-numeric.sh). Only UNTRACKED files whose
+# .lua runs scripts/lua/test-awk-float-lc-numeric.lua). Only UNTRACKED files whose
 # basename matches are removed, each by its literal path, never a glob rm, so
 # a tracked file can never go. Recorded as `swept:declared-artifact:<path>`.
 _pf_sweep_declared_artifacts() {  # $1 = guard path (roster-relative), $2 = outfile
