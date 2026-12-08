@@ -182,8 +182,10 @@ specs:
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
   - litmus:stack-ledger-scoped-ratchet
+  - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
   - litmus:gate-step-private-metrics-fallback
   - litmus:prebuilt-resolver-refuses-stale
@@ -262,6 +264,7 @@ specs:
   - litmus:fragment-closure-evidence-gate-shape
   - litmus:fragment-status-loss-attribution-shape
   - litmus:added-fragment-parse-gate-shape
+  - litmus:check-litmus-pin-claims
   - litmus:fold-incompleteness-typed-shape
   - litmus:release-runbook-external-preconditions-shape
   - litmus:script-exec-bit-shape
@@ -755,6 +758,7 @@ specs:
   - litmus:local-models-role-map
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:router-experts-passthrough
   - litmus:router-context-meter

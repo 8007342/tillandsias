@@ -4980,7 +4980,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # missing must not be hoisted above the build. Speed is not the only axis —
     # a faster check that cannot fail is worse than a slow one that can.
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-litmus-pin-claims.sh" 2>&1; then
+    # 2706-pxc6: Lua since its port. _run_lua_decider refuses (never skips) with
+    # no plan binary, so this stays a fast guard that can fail.
+    if ! _run_lua_decider "scripts/lua/check-litmus-pin-claims.lua" 2>&1; then
         _error "a litmus pin claim does not resolve or execute (721-77yu) — see the verdict line above"
         exit 1
     fi
