@@ -58,7 +58,7 @@ while arg[i] do
         verdict.emit("could-not-run:jq-ratchet:unknown-argument:" .. a, 3)
     end
 end
-if ROOT:sub(1, 1) ~= "/" then
+if not (ROOT:sub(1, 1) == "/" or ROOT:find("^%a:[/\\]")) then
     local here = text.trim(proc.run{ argv = { "pwd" }, timeout_ms = 5000 }.stdout or "")
     ROOT = (ROOT == ".") and here or (here .. "/" .. ROOT)
 end
@@ -182,9 +182,11 @@ end
 -- The filter of a matching line: the first single-quoted string after the jq
 -- token, else a bare dot-path argument. sed -E, as the .sh ran it.
 local function filter_of(line)
+    -- native-argv: the .sh's exact sed -E extraction, kept so the classified filter is unchanged by the port
     local a = run({ "sed", "-nE", [=[s/.*(]=] .. Q .. [=[|JQ\}?"?)[[:space:]][^']*'([^']*)'.*/\2/p]=] }, { stdin = line .. "\n" })
     a = lines(a)[1]
     if a and a ~= "" then return a end
+    -- native-argv: the .sh's exact sed -E extraction, kept so the classified filter is unchanged by the port
     local b = run({ "sed", "-nE", [=[s/.*(]=] .. Q .. [=[|JQ\}?"?)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(\.[^[:space:]|;)]*).*/\3/p]=] },
         { stdin = line .. "\n" })
     return lines(b)[1] or ""
