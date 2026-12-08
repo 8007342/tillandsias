@@ -25,19 +25,17 @@ critical_path:
   # repairs. The fixture carries a shipped-file case so the trap cannot quietly
   # revert to EXIT-only, and a sweep case so a NEW unguarded mutator fails here.
   - step: "a killed convergence run cannot leave the tracked VERSION poisoned"
-    command: "bash scripts/test-litmus-tracked-file-kill-safety.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-tracked-file-kill-safety.lua"
     timeout_ms: 120000
-    expected_behavior: "PASS: litmus tracked-file kill safety (4/4)"
+    expected_behavior: "ok:litmus-tracked-file-kill-safety:4 arms"
 
   - step: "top-level wrappers do not invoke Toolbox or placeholder branches"
     command: "! grep -RInE 'toolbox|ImageBuilder trait not yet integrated' build-*.sh crates/tillandsias-core/src/bin/build-image.rs && echo 'ok: no placeholder wrapper path'"
     timeout_ms: 3000
     expected_behavior: "ok:"
-
-  - step: "all-image wrapper contains full dependency-ordered matrix"
-    command: "grep -F 'chromium-core' build-all-images.sh && grep -F 'chromium-framework' build-all-images.sh && grep -F 'scripts/build-image.sh' build-all-images.sh && echo 'ok: full matrix wrapper'"
-    timeout_ms: 3000
-    expected_behavior: "ok:"
+  # The "all-image wrapper contains full dependency-ordered matrix" step is gone
+  # with build-all-images.sh itself (2534-dlsh): no script, skill or doc called
+  # the wrapper; the per-image build-<name>.sh wrappers above remain pinned.
 
 observability:
   traces:

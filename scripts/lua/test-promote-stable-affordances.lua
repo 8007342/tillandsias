@@ -57,6 +57,8 @@ end
 local cases = {
     { "an unknown flag", { "v1.0.261102.1", "--bogus" }, "refused:bad-tag:--bogus" },
     { "a malformed tag", { "not-a-tag" }, "refused:bad-tag:" },
+    -- 2625-uxxf: a valid first line must not carry a second one past _valid_tag.
+    { "a tag with an embedded newline", { "v1.0.261102.1\nx" }, "refused:bad-tag:" },
     { "demote without --to", { "demote", "v1.0.261102.1" }, "refused:missing-target:" },
 }
 for _, c in ipairs(cases) do

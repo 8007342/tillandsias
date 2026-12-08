@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01.
+packets:
+- packet_id: the-git-mirror-exports-a-branch-created-upstream-without-a-forge-push
+  order: 2517-mnbr
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [git-mirror-service, forge, fleet]
+  size: M
+  implementer_tier: sonnet
+  estimated_hours: 4
+  title: 'A branch pushed straight to upstream (by a host session or another fleet host) becomes visible in every project mirror within the reconcile window, not only branches the mirror already exports'
+  context: >-
+    MEASURED 2026-12-01. doris-windows pushed demon_attack work/boss-live-1-cands (8ed81cb) to GitHub from the host. `gh api` and `git ls-remote` on the host both show it.
+    - The demon_attack forge on doris's host does not see it: tillandsias-git-demon_attack has neither refs/heads nor refs/remotes/origin for it.
+    - The forge on memo-silverblue's host does not see it either.
+    - The reconcile loop (git-service entrypoint, order 449, every 120 s) fast-forwards only heads the mirror already exports.
+    - Branches that first arrived through a forge push were visible; a branch created upstream is not.
+    - This breaks the fleet hand-off the operator wants, where a host or another fleet member produces artefacts for a forge to consume.
+    Also noted: inside a forge, `git ls-remote https://github.com/...` did not list the branch. The forge's view of upstream appears to be the mirror's, which should be confirmed while fixing this.
+  exit_criteria:
+  - 'RED: a git-mirror-service fixture creates a new branch upstream after the mirror starts, and after one reconcile tick the mirror does not export it.'
+  - 'GREEN: it is exported after one tick, subject to the same name rules the push path applies (TILLANDSIAS_DEFAULT_BRANCH_CREATION_REGEX or a documented import allowlist). Diverged heads are still never clobbered.'
+  - 'Live: a branch pushed from the host appears in a running forge''s `git ls-remote origin` within 120 s.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the git-mirror-service new-upstream-branch fixture named above.'
+  next_action: 'Decide the name rule for imported branches (the operator or coordinator), then extend reconcile-exported-heads, red-first.'
+  provenance: 'doris-windows 2026-12-01, from the demon_attack bench-2 hand-off.'
+  events:
+  - {type: filed, ts: '2026-12-01T03:40:45Z', host: doris-windows, summary: 'filed after a host-pushed branch never reached either demon_attack forge'}

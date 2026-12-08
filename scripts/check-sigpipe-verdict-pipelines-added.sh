@@ -62,7 +62,8 @@
 # reason-bearing, so an exemption is a recorded decision, not a silent one.
 #
 # Grammar (one line on stdout, nothing else):
-#   ^(ok:sigpipe-verdict-added:[0-9]+ checked|ok:sigpipe-verdict-added:base-unavailable|violation:sigpipe-verdict-added:[0-9]+)$
+#   ^(ok:sigpipe-verdict-added:[0-9]+ checked|violation:sigpipe-verdict-added:[0-9]+|skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:<ref>|could-not-run:sigpipe-verdict-added:base-unavailable:<ref>|blocked:sigpipe-verdict-added:scan-empty)$
+#   rc: 0 ok or named skip (no base named, none in this checkout), 1 violation or blocked, 3 could-not-run (a named base that does not resolve; 2632-iu72).
 #
 # Pinned by litmus:sigpipe-verdict-pipeline-shape.
 
@@ -81,7 +82,7 @@ base_ref="${TILLANDSIAS_SIGPIPE_BASE:-${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux
 # change could hand it: tracked or untracked *.sh (and build.sh) that set
 # pipefail, the same filter as the loop below. That population, and how much
 # of it is on the bootstrap-shell allowlist (design §6.5), goes to STDERR; the
-# stdout verdict is an interface. scripts/check-decider-retirement.sh reads it.
+# stdout verdict is an interface. scripts/lua/check-decider-retirement.lua reads it.
 # Printed BEFORE the base-ref check so an unavailable base still reports it.
 _sp_allowlist="${TILLANDSIAS_BOOTSTRAP_ALLOWLIST:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/portability/bootstrap-shell-allowlist.txt}"
 [ -f "$_sp_allowlist" ] || _sp_allowlist=/dev/null
@@ -106,9 +107,29 @@ if [ -z "$(git ls-files -- '*.sh' build.sh 2>/dev/null)$(git ls-files --others -
     exit 1
 fi
 
-if ! git rev-parse --verify --quiet "$base_ref" >/dev/null 2>&1; then
-    echo "ok:sigpipe-verdict-added:base-unavailable"
-    echo "  note: base ref '$base_ref' unavailable — added-line enforcement skipped" >&2
+# A tree is a valid base here (only `git diff` reads it; the census passes the
+# empty tree to see every line), so peel to a tree: a missing object still fails
+# (2241-f8jg).
+# ORDER 2632-iu72: a guard asserts its population. An unusable base used to
+# answer ok:sigpipe-verdict-added:base-unavailable (rc 0) whatever the cause, and
+# a fixture pointed at the wrong root read that as clean. The two causes now
+# answer differently, and neither answers ok:
+#   - a base the CALLER named (TILLANDSIAS_SIGPIPE_BASE / TILLANDSIAS_GATE_DIFF_BASE)
+#     that does not resolve is a caller error: could-not-run, rc 3;
+#   - no base named and no origin/linux-next in this checkout is legitimate (a
+#     shallow or single-branch clone, a forge mirror without that ref): a NAMED
+#     skip, rc 0, so it never reds a gate (634-39ik: this guard only ever adds).
+# Both keep the base-unavailable marker (test-added-deciders-refuse-a-missing-base).
+if ! git rev-parse --verify --quiet "$base_ref^{tree}" >/dev/null 2>&1; then
+    if [ -n "${TILLANDSIAS_SIGPIPE_BASE:-}${TILLANDSIAS_GATE_DIFF_BASE:-}" ]; then
+        echo "could-not-run:sigpipe-verdict-added:base-unavailable:$base_ref"
+        echo "  why: the caller named base '$base_ref', and it does not resolve in $REPO_ROOT, so no added line could be judged" >&2
+        echo "  remedy: fetch it, or point TILLANDSIAS_SIGPIPE_ROOT/TILLANDSIAS_SIGPIPE_BASE at a repo and ref that agree" >&2
+        exit 3
+    fi
+    echo "skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:$base_ref"
+    echo "  why: no base was named and this checkout has no $base_ref (a shallow or single-branch clone, or a mirror without it), so there is no diff to judge; this is not a pass" >&2
+    echo "  remedy: git fetch origin linux-next, then re-run to have added lines judged" >&2
     exit 0
 fi
 
@@ -164,7 +185,7 @@ UNBOUNDED_PRODUCER_RE='(^|[;&|(]|[[:space:]])(/[^[:space:]|;&()]*/)?(cat|find|jo
 #
 # THE DISPROOF IS 1306-ifhv, measured on yoga 2026-09-20. The flaking line was
 # `printf '%s' "$out" | grep -qi 'ANCESTRY IS NOT USED' && ok … || bad …` in
-# scripts/test-salvage-audit.sh. `$out` was a captured audit transcript of
+# scripts/test-salvage-audit.sh (now scripts/lua/test-salvage-audit.lua). `$out` was a captured audit transcript of
 # 15,569 BYTES. Under a default 64 KB pipe it fits one write and never flakes,
 # which is why forty replays were clean; under the 8,192-byte pipes a loaded
 # host hands out once its open pipes pass /proc/sys/fs/pipe-user-pages-soft it
@@ -220,6 +241,65 @@ _is_verdict_context() {
     after="$(printf '%s' "$line" | sed -E "s/.*${EARLY_EXIT_CONSUMER_RE}//")"  # sigpipe-ok: sed consumes its whole input; no early exit, no SIGPIPE
     [ "$after" = "$line" ] && return 1
     case "$after" in *'&&'*|*'||'*) return 0 ;; esac
+    return 1
+}
+
+# ORDER 2141-2m3f. THE MIRROR SHAPE: a WRITER piped into a READER THAT MAY NOT
+# READ. No early-exit consumer is involved, so the class above cannot see it:
+# #1187 was evicted by test-git-credential-helper.sh:53,
+#   printf 'protocol=https\n\n' | "$HELPER" erase >/dev/null 2>&1 || fail ...
+# where the helper's erase exits WITHOUT reading stdin, printf takes EPIPE, and
+# pipefail fails a line whose helper did exactly what it should. Even a 16-byte
+# literal producer lost, so producer SIZE is no discriminator here: the reader
+# is. A consumer is presumed to read all of stdin only when its first word is a
+# known full reader; anything else (a variable command, a credential helper, a
+# script) may exit first. Early-exit readers (grep, head, sed) stay with the
+# class above. The status must still DECIDE something: a leading
+# if/while/until/elif, a `!`, or `&&`/`||` after the consumer.
+SIGPIPE_FULL_READERS=' cat tail awk gawk mawk sort uniq wc tee tr cut base64 md5sum sha1sum sha256sum jq yq xargs od hexdump cmp diff column paste fold fmt rev tac nl comm join split read while '
+# _mask_quoted <line> — the line with every `|` inside '...' or "..." replaced by
+# \x02, so a regex alternation in a quoted pattern is never read as a pipe.
+_mask_quoted() {
+    local l="$1" out="" c q="" i
+    for (( i = 0; i < ${#l}; i++ )); do
+        c="${l:i:1}"
+        if [ -z "$q" ]; then
+            case "$c" in "'"|'"') q="$c" ;; esac
+        elif [ "$c" = "$q" ]; then
+            q=""
+        elif [ "$c" = '|' ]; then
+            c=$'\x02'
+        fi
+        out="$out$c"
+    done
+    printf '%s' "$out"
+}
+_writer_into_nonreader() {
+    local l s prod rest cons w after
+    case "$1" in *printf*'|'*|*echo*'|'*) ;; *) return 1 ;; esac
+    case "${1#"${1%%[![:space:]]*}"}" in '#'*) return 1 ;; esac   # a comment decides nothing
+    l="$(_mask_quoted "$1")"
+    s="${l//||/$'\x01'}"                      # mask `||` so `|` means a pipe
+    [[ "$s" == *'|'* ]] || return 1
+    prod="${s%%|*}"; rest="${s#*|}"
+    [[ "$prod" =~ (^|[[:space:]\(!\;\&])(printf|echo)([[:space:]]|$) ]] || return 1
+    cons="${rest%%[|;&$'\x01']*}"
+    cons="${cons#"${cons%%[![:space:]]*}"}"
+    w="${cons%%[[:space:]]*}"; w="${w//\"/}"; w="${w//\'/}"; w="${w##*/}"
+    [ -n "$w" ] || return 1
+    # Not a command this rule can judge: a subshell, a keyword, an assignment.
+    case "$w" in '('*|if|then|do|else|'{'*|*=*) return 1 ;; esac
+    case "$w" in grep|egrep|fgrep|head|sed) return 1 ;; esac
+    # A reader behind a variable is still that reader ("$JQ", "${JQ_CMD[@]}").
+    case "$w" in *JQ*|*jq*) return 1 ;; esac
+    case "$SIGPIPE_FULL_READERS" in *" $w "*) return 1 ;; esac
+    case "$l" in
+        [[:space:]]*if\ *|if\ *|[[:space:]]*elif\ *|elif\ *|\
+        [[:space:]]*while\ *|while\ *|[[:space:]]*until\ *|until\ *) return 0 ;;
+    esac
+    [[ "$prod" =~ (^|[[:space:]])\![[:space:]] ]] && return 0
+    after="${rest#*"$cons"}"
+    [[ "$after" == *'&&'* || "$after" == *$'\x01'* ]] && return 0
     return 1
 }
 
@@ -315,6 +395,16 @@ while IFS= read -r f; do
         # exemption would have been honest and cheaper; the rewrite is better
         # because a here-string cannot SIGPIPE AT ALL, so the question stops
         # being asked instead of being answered every time someone reads it.
+        if _writer_into_nonreader "$added"; then
+            violations=$((violations + 1))
+            echo "REFUSED: $f — this change ADDS a writer piped into a reader that may not read (2141-2m3f):" >&2
+            echo "         $(sed 's/^[[:space:]]*//' <<<"$added" | cut -c1-100)" >&2
+            echo "         If the reader exits without consuming stdin, the writer takes EPIPE and" >&2
+            echo "         pipefail fails a line whose command succeeded. Feed it a here-string:" >&2
+            echo "         cmd <<<\"\$var\"   (or cmd <<<\$'literal')" >&2
+            echo "         Reviewed and the reader always consumes stdin? append: # sigpipe-ok: <reason>" >&2
+            continue
+        fi
         _is_verdict_context "$added" || continue
         grep -qE "$EARLY_EXIT_CONSUMER_RE" <<<"$added" || continue
         producer="${added%%|*}"

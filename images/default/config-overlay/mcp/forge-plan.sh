@@ -784,7 +784,7 @@ methodology_envelope() {
 #     is silently ABSENT rather than loudly missing, which is how the embedding
 #     step stayed unwritten on every host for weeks. Agreement is proven
 #     BEHAVIOURALLY — the block is extracted from each file and executed under
-#     one env — by scripts/check-spec-index-resolution-agreement.sh. Edit all
+#     one env — by scripts/lua/check-spec-index-resolution-agreement.lua. Edit all
 #     three together or that guard goes red.
 #
 #     Precedence, highest first:
@@ -945,14 +945,81 @@ _fp_experts_advice() {
     return 0
 }
 
+# ORDER 2681-apqb (hybrid lane Y1, MCP half). The embedding endpoint is
+# derived PER CALL, not only at launch. lib-dev-env.sh runs the one derivation
+# (lib-embed-endpoint.sh resolve_embed_endpoint, 967-xq5e) when this server
+# starts; a server that a bare-host Claude session started before the inference
+# container answered stayed without semantic retrieval for the whole session.
+# This wrapper adds only what a long-lived server needs on top of it:
+#   - an endpoint already set (explicit, or derived at launch) is used as is;
+#   - a success is cached for the life of this server;
+#   - a failure is re-derived at most every FP_EMBED_REPROBE_SECS (30).
+# The cache is a file keyed on this server's pid, because each tool call runs
+# in a $(...) subshell and a shell variable would die with it. Call it
+# DIRECTLY (not in a substitution): like resolve_embed_endpoint, it exports.
+FP_EMBED_CACHE="${FP_EMBED_CACHE:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/tillandsias-mcp-embed.$$}"
+mcp_embed_endpoint() {
+    [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && return 0
+    local now kind ts ep lib
+    now="$(date +%s)"
+    if [ -r "$FP_EMBED_CACHE" ] && IFS=' ' read -r kind ts ep < "$FP_EMBED_CACHE"; then
+        case "$kind:$ts" in
+            ok:*) export TILLANDSIAS_EMBED_ENDPOINT="$ep"; return 0 ;;
+            fail:*[!0-9]*|fail:) ;;
+            fail:*) [ $((now - ts)) -lt "${FP_EMBED_REPROBE_SECS:-30}" ] && return 1 ;;
+        esac
+    fi
+    if ! command -v resolve_embed_endpoint >/dev/null 2>&1; then
+        for lib in "${BASH_SOURCE[0]%/*}/../../lib-embed-endpoint.sh" \
+                   "/usr/local/lib/tillandsias/lib-embed-endpoint.sh"; do
+            # shellcheck source=/dev/null
+            [ -r "$lib" ] && { . "$lib"; break; }
+        done
+    fi
+    if command -v resolve_embed_endpoint >/dev/null 2>&1 \
+        && resolve_embed_endpoint >/dev/null 2>&1 \
+        && [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
+        printf 'ok %s %s\n' "$now" "$TILLANDSIAS_EMBED_ENDPOINT" > "$FP_EMBED_CACHE" 2>/dev/null || true
+        return 0
+    fi
+    printf 'fail %s -\n' "$now" > "$FP_EMBED_CACHE" 2>/dev/null || true
+    return 1
+}
+
+# ORDER 2681-apqb. The query must be embedded by the model that BUILT the
+# index; another model's vectors live in a different space, and the answer
+# degrades without any error. So the index's own .model wins whenever there is
+# one. TILLANDSIAS_EMBED_MODEL cannot be trusted to name it: lib-dev-env.sh and
+# lib-common.sh fill it with a default at launch. With no index, that value (or
+# the historical default) is used.
+resolve_embed_model() {
+    local dir="${1:-}" cur m=""
+    if [ -n "$dir" ] && [ -r "$dir/.model" ]; then
+        # SPEC_INDEX_DIR is normally the resolved entry itself.
+        IFS= read -r m < "$dir/.model" || true
+    elif [ -n "$dir" ] && [ -r "$dir/current" ]; then
+        IFS= read -r cur < "$dir/current" || true
+        case "$cur" in
+            /*) [ -r "$cur/.model" ] && IFS= read -r m < "$cur/.model" ;;
+            ?*) [ -r "$dir/$cur/.model" ] && IFS= read -r m < "$dir/$cur/.model" ;;
+        esac
+    fi
+    printf '%s\n' "${m:-${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}}"  # ollama name; the -v1-GGUF LM-Studio name 404s on the enclave (919-vvyv D1)
+}
+
 spec_answer_envelope() {
     SPEC_INDEX_ROOT="$(_tillandsias_spec_index_paths | sed -n 1p)"
     SPEC_INDEX_DIR="$(_tillandsias_spec_index_paths | sed -n 2p)"
     local question="$1"
     [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)"
-    local embed_ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
+    local embed_ep
+    mcp_embed_endpoint || true
+    embed_ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
     local synth_ep="${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-$embed_ep}"
-    local embed_model="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"  # ollama name; the -v1-GGUF LM-Studio name 404s on the enclave (919-vvyv D1)
+    local embed_model
+    embed_model="$(resolve_embed_model "$SPEC_INDEX_DIR")"
+    # The binary below reads the model from its environment: hand it the index's.
+    export TILLANDSIAS_EMBED_MODEL="$embed_model"
     local synth_model="${TILLANDSIAS_SPEC_EXPERT_MODEL:-}"
     if [ -z "$question" ]; then
         unsupported_envelope "no question was supplied"
@@ -1377,7 +1444,7 @@ while IFS= read -r line; do
             emit_frame "$(jq -c --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{tools:.}}' <<'TOOLS_JSON'
 [
                 {"name":"plan_check","description":"Run integrity + schema validation on the plan ledger (shell: tillandsias-plan check)","inputSchema":{"type":"object","properties":{}}},
-                {"name":"plan_status","description":"Get the status line of a packet by id or order number","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
+                {"name":"plan_status","description":"Get the status line of a packet by id or order number; detail=true adds the claim-relevant fields (title, owned_files, unscoreable, verifiable_closure, exit_criteria, the effective next_action and the newest events), each capped (order 1386-xht9)","inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"detail":{"type":"boolean"}},"required":["reference"]}},
                 {"name":"discipline_show","description":"BRANCH DISCIPLINE (order 1443-w79y). The project's branch-discipline seed (.tillandsias/branch-discipline.yaml) as JSON: level (0 bare, 1 integration branch + PRs, 2 work refs), per-rule enforcement (advised|warn|enforced), default_branch, integration branch per platform, work_ref and salvage grammar, and the seed's sha256 digest. source=default level=0 means the project has no seed and nothing is refused.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_ready","description":"List ready packets, optionally filtered by pickup role","inputSchema":{"type":"object","properties":{"role":{"type":"string"}}}},
                 {"name":"plan_blocked_by","description":"List packets directly blocked by a given packet","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
@@ -1390,6 +1457,7 @@ while IFS= read -r line; do
                 {"name":"methodology_path","description":"METHODOLOGY EXPERT (L0). Look up a YAML path in methodology.yaml and methodology/**/*.yaml and return the matched block plus a resolvable file:line, in the same CITED envelope as plan_answer. Query by full dotted path (methodology.runtime_language_policy.tlatoani_hard_no_python.rule), by path suffix (forge_cycle_budget.rule), or with * wildcards. An unknown path returns confidence=unsupported with zero citations — never the nearest key, never a guess.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"e.g. \"forge_cycle_budget.rule\", \"bar_raise_governance.authority\", \"multi_host_development.pull_merge_cadence.pre_push_gate.rule\""}},"required":["path"]}},
                 {"name":"methodology_ask","description":"METHODOLOGY EXPERT (L0). Route a canonical discipline question to its YAML path and answer it in the CITED envelope. Deterministic routing only: a question matching no route, or two routes, is refused as confidence=unsupported and the refusal lists the routed forms so you can re-ask methodology_path directly.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"may a forge cycle drain two packets?\", \"may I embed a script in base64?\", \"who may raise the scan bar?\", \"what happens to a dead mechanism with a live intent?\", \"which branch does macOS checkpoint to?\""}},"required":["question"]}},
                 {"name":"spec_answer","description":"FAT SPEC EXPERT (L1 RAG, orders 547/548). Answer a cross-cutting question about the whole spec corpus (openspec/specs + cheatsheets + methodology, ~950k tokens — too big for any context) as the same CITED envelope {answer, citations[], freshness, confidence=retrieved}. Retrieves the top spec sections (cosine over a local embedding index), synthesizes prose grounded ONLY in them, and keeps ONLY citations the answer actually used — verify with `tillandsias-plan verify-answer`. Use for JOIN-across-specs questions the deterministic plan/methodology experts refuse; those single-node lookups still go to plan_answer/methodology_ask. Fail-soft: returns confidence=unsupported (never a guess) when the index or an inference endpoint is unavailable, or when nothing retrieved scores above the coverage floor (out-of-corpus refusal, orders 821-73es/920-pxg6; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR / TILLANDSIAS_RETRIEVE_MIN_SCORE tune it).","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"how does the forge stay isolated from the host and control outbound network access?\", \"which specs govern async inference launch?\", \"how do the browser isolation specs interact with the enclave CA?\""}},"required":["question"]}},
+                {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane, order 2677-iicq). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. confidence=unsupported means nothing cleared the refusal floor, and the scores are listed anyway: the floor is weak for some embedders, so judge relevance from the scores yourself. Use this first to gain context instead of grepping; read the cited span before acting on it.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"where does expert-serve decide when to shut down?\", \"how does the selector drop packets held on a sibling branch?\""}},"required":["question"]}},
                 {"name":"plan_decompose","description":"ADVERSARIAL DECOMPOSITION (order 920-pxg6). Decompose a natural-language query into adversarial prompt variants for concurrent hallucination-reducing dispatch. Returns a JSON array of {prompt, kind} pairs. Consumer is unaware this happens — transparent black box.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"The natural-language query to decompose, e.g. \"how does the plan expert work\""}},"required":["query"]}},
                 {"name":"plan_collect","description":"COLLECTION DEDUP (order 920-pxg6). Collect and deduplicate validated adversarial inference responses (first-wins seen-set dedup). Reads a JSON array of response objects from stdin, returns the collected envelope. All validated responses survive — no confidence threshold, no merging.","inputSchema":{"type":"object","properties":{"responses":{"type":"array","description":"Array of validated response objects with answer, citations, confidence, query_kind, source_prompt, why, affordances, why_not fields"}},"required":["responses"]}},
                 {"name":"expert_capability","description":"ORDER 569. Answer three questions about this session's expert WITHOUT reading source: what can I use RIGHT NOW, what would be available if this forge were RELAUNCHED (i.e. what the mounted checkout's sources provide), and is my current work therefore BLOCKED pending a relaunch. Returns the pinned machine line `expert_capability: now=<csv|none|stale-binary> after_relaunch=<csv|none> skew=<none|pending-build|relaunch-required|relaunch-regresses> blocked_capabilities=<csv|-> lost_on_relaunch=<csv|->` plus the one-sentence action. Read `skew` first: `pending-build` means WAIT AND RETRY (the async launch build will deliver it in this session); `relaunch-required` means retrying is FUTILE and you must relaunch the forge or rebuild by hand. Call this whenever an expert tool returns confidence=unsupported — it distinguishes 'the plan has no answer' from 'this binary cannot answer'.","inputSchema":{"type":"object","properties":{}}},
@@ -1417,8 +1485,13 @@ TOOLS_JSON
                     result=$(plan_query "check")
                     ;;
                 "plan_status")
-                    ref=$(echo "$args" | jq -r '.reference')
-                    result=$(plan_query "status" "$ref")
+                    # 1386-xht9: one jq read for both arguments (no new call site).
+                    IFS=$'\t' read -r ref detail < <(echo "$args" | jq -r '"\(.reference)\t\(.detail // false)"')
+                    if [ "$detail" = "true" ]; then
+                        result=$(plan_query "status" "$ref" "--detail")
+                    else
+                        result=$(plan_query "status" "$ref")
+                    fi
                     ;;
                 "discipline_show")
                     # Order 1443-w79y. Same JSON as `discipline show --json`;
@@ -1602,6 +1675,8 @@ TOOLS_JSON
                         invalid_params=1
                         invalid_message="Invalid plan_next arguments: use only string pickup_role, string desired_release, and integer limit in 1..=5 — plan_next is capped at five on purpose"
                     else
+                        # 2371-u43z: an empty array is "unbound" under set -u before bash 4.4 (macOS
+                        # has 3.2), so every list below that can be empty is expanded guarded.
                         _pn_args=()
                         _pn_role=$(echo "$args" | jq -r '.pickup_role // empty')
                         _pn_release=$(echo "$args" | jq -r '.desired_release // empty')
@@ -1609,7 +1684,7 @@ TOOLS_JSON
                         [ -n "$_pn_role" ] && _pn_args+=("$_pn_role")
                         [ -n "$_pn_release" ] && _pn_args+=(--release "$_pn_release")
                         [ -n "$_pn_limit" ] && _pn_args+=(--limit "$_pn_limit")
-                        result=$(plan_next_envelope "${_pn_args[@]}")
+                        result=$(plan_next_envelope ${_pn_args[@]+"${_pn_args[@]}"})
                     fi
                     ;;
                 "methodology_path")
@@ -1626,6 +1701,19 @@ TOOLS_JSON
                     # path (fail-soft to unsupported), same contract as plan_answer.
                     question=$(echo "$args" | jq -r '.question // ""')
                     result=$(spec_answer_envelope "$question")
+                    ;;
+                "experts_retrieve")
+                    # Order 2677-iicq (hybrid lane Y2). Scored excerpts, zero chat
+                    # calls; the binary prints one JSON object on every path.
+                    question=$(printf '%s' "$args" | "$PLAN_BIN" json get -r '.question // ""')
+                    if [ -z "$question" ]; then
+                        result=$(unsupported_envelope "no question was supplied")
+                    elif [ -n "$(capability_gap "experts-retrieve")" ]; then
+                        result=$(unsupported_envelope "this tillandsias-plan predates experts-retrieve (2677-iicq) — experts state: $(experts_state_line)")
+                    else
+                        result=$("$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null) \
+                            || result=$(unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — experts state: $(experts_state_line)")
+                    fi
                     ;;
                 "expert_capability")
                     # Order 569. Takes no arguments on purpose: the answer is a
@@ -1674,7 +1762,7 @@ TOOLS_JSON
                         # The body itself is the ONE value here that must never
                         # touch argv; msg_send_tool pipes it to the CLI's stdin.
                         _ms_body=$(printf '%s' "$args" | jq -r '.body')
-                        result=$(msg_send_tool "$_ms_body" "${_ms_args[@]}")
+                        result=$(msg_send_tool "$_ms_body" ${_ms_args[@]+"${_ms_args[@]}"})
                     fi
                     ;;
                 "msg_recv")
@@ -1694,7 +1782,7 @@ TOOLS_JSON
                         [ "$_mr_keep" = "true" ] && _mr_args+=(--keep)
                         _mr_wait=$(printf '%s' "$args" | jq -r '.wait // empty')
                         [ -n "$_mr_wait" ] && _mr_args+=(--wait "$_mr_wait")
-                        result=$(msg_query recv "${_mr_args[@]}")
+                        result=$(msg_query recv ${_mr_args[@]+"${_mr_args[@]}"})
                     fi
                     ;;
                 "msg_list")

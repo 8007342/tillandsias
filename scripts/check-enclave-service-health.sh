@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# ORDER 998-qrwu: the CA directory comes from the ONE declaration
-# (images/default/ca-path.txt), never a literal — see scripts/lib-ca-path.sh.
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-ca-path.sh"
 # @trace spec:runtime-diagnostics
 #
 # check-enclave-service-health.sh — ONE place that reports the health of the
@@ -384,48 +381,6 @@ if [ "$ACT" -eq 1 ] && [ -n "${down_list:-}" ]; then
             details="${details}fail:enclave-service-flapping:service=${name}:restarts=${_ccount}:window_s=${ACT_WINDOW_S}:action=operator
 "
             continue
-        fi
-        # ORDER 975-rsgm. RESTORE THE PRECONDITION BEFORE STARTING THE PROXY,
-        # because `podman start` alone is what CREATES the second failure.
-        #
-        # The proxy is served its certificate from a bind mount and its private
-        # key from the podman secret `tillandsias-ca-key`.
-        # `ensure_proxy_ca_key_secret` refreshes that secret with `--replace`
-        # immediately before every launch — on the LAUNCH path only. This
-        # self-heal, and the REMEDY line this script prints, both use plain
-        # `podman start`, which bypasses it. So after any CA regeneration the
-        # heal "succeeds", squid comes up, and dies:
-        #
-        #   WARNING: '/etc/squid/certs/intermediate.key' X509_check_private_key() failed
-        #   FATAL: No valid signing certificate configured for HTTP_port [::]:3128
-        #
-        # MEASURED on yoga over five cycles: the restart reported
-        # `fix:enclave-service-restarted:...:action=started` and the container
-        # was dead seconds later, with a message naming neither file. The heal
-        # was reporting success for an action that could not work.
-        #
-        # Refreshing the secret from the current bundle is exactly what the
-        # launch path does, so this is not a new policy — it is the same
-        # precondition, applied on the path that was missing it. It runs ONLY
-        # for the proxy and ONLY when the pair actually disagrees, so a healthy
-        # host pays one modulus comparison and nothing is rotated needlessly.
-        _ca_check="${TILLANDSIAS_CA_CONSISTENCY_CHECK:-$_HEALTH_DIR/check-enclave-ca-consistency.sh}"
-        if [ "$name" = "tillandsias-proxy" ] && [ -x "$_ca_check" ]; then
-            if ! bash "$_ca_check" >/dev/null 2>&1; then
-                _cadir="${TILLANDSIAS_CA_DIR}"
-                if [ -r "$_cadir/intermediate.key" ] \
-                   && _run podman secret create --replace tillandsias-ca-key "$_cadir/intermediate.key" >/dev/null 2>&1; then
-                    details="${details}fix:enclave-ca-key-rotated:service=${name}:action=secret-replaced
-"
-                else
-                    # Say so rather than starting into a certain death. A start
-                    # that reports `started` and dies is worse than a refusal
-                    # that names the reason.
-                    details="${details}fail:enclave-ca-desync-unrepaired:service=${name}:action=operator
-"
-                    continue
-                fi
-            fi
         fi
         if _run podman start "$name" >/dev/null 2>&1; then
             [ "$_cepoch" -eq 0 ] && _cepoch="$now"

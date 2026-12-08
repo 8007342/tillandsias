@@ -1,0 +1,33 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:1386-xht9
+#
+# `tillandsias-plan status <ref> --detail` and MCP plan_status{detail:true} print the
+# claim-relevant fields of one row (capped); the bare status line stays three fields.
+# Red on the pre-fix binary and MCP script (arms 1 and 3).
+name: litmus:plan-status-detail
+spec: forge-environment-discoverability
+phase: pre-build
+description: status --detail and plan_status detail=true print title, owned_files, unscoreable, verifiable_closure, exit_criteria, the effective next_action and the newest events; the bare line is unchanged
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); bash; jq; the live plan ledger (row 1254-fdsu, completed); no network, no podman
+
+critical_path:
+  - step: "detail sections with the row's real unscoreable; bare line three fields; MCP detail equals the CLI; an unknown reference exits 1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-status-detail.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:plan-status-detail:4 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "four arms"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "plan-status-detail"
+
+rollback:
+  on_failure: "read the FAIL lines; the CLI is the 1386-xht9 --detail arm of `status` in crates/tillandsias-plan/src/main.rs, the MCP side the plan_status case in images/default/config-overlay/mcp/forge-plan.sh"
+  command: "grep -n '1386-xht9' crates/tillandsias-plan/src/main.rs images/default/config-overlay/mcp/forge-plan.sh"

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: delete-dead-shell-scripts-2026-12
+    field: status
+    value: obsoleted
+    ts: "2026-12-05T14:55:55Z"
+    host: lenovinha
+
+events:
+  - packet_id: delete-dead-shell-scripts-2026-12
+    event:
+      type: note
+      ts: "2026-12-05T14:55:55Z"
+      host: lenovinha
+      summary: |-
+        remaining scope obsoleted (coordinator ruling 2026-12-05): every file the row named is gone from trunk except run_smoke.sh, which is live. scripts/lua/test-smoke-agent-prompt-is-minimal.lua reads it as a subject, and the open openspec change hot-upgrade-live-stack task 2.3 edits run_smoke.sh:16. Deletions landed in #1863 (8fc733d33) and #1155 (22de30888).

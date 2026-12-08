@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: smoke-record.lua, from refs/attest/smoke/linux/6a242328cd60d32750c92b90da7987790b3e83c6 d2c009ab14fff4d6e56275bb888aa3f3ef84dce2
+events:
+  - packet_id: smoke-v56-11-28-1
+    event:
+      type: smoke-record
+      ts: "2026-11-28T07:36:59Z"
+      host: yoga
+      summary: "smoke linux v56.11.28.1 partial:credential-unmeasured regime=linux:linux-x86_64"
+  - packet_id: smoke-v56-11-28-1
+    event:
+      type: note
+      ts: "2026-11-28T07:36:59Z"
+      host: yoga
+      summary: "evidence for linux v56.11.28.1 is refs/attest/smoke/linux/6a242328cd60d32750c92b90da7987790b3e83c6 at d2c009ab14fff4d6e56275bb888aa3f3ef84dce2"

@@ -1,0 +1,21 @@
+packets:
+  - packet_id: litmus-browser-ephemeral-goes-red-under-a-cleared-env-instead-of-a-named-no-display-skip
+    order: 2638-u5pu
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, browser, floor]
+    estimated_hours: 1
+    observed_by: lenovinha
+    title: |
+      litmus:browser-ephemeral step 3 (verify launch contract flags) fails rc 1 under a cleared env (no WAYLAND_DISPLAY / XDG_RUNTIME_DIR), so ./build.sh --floor reports violation:floor:litmus:browser-ephemeral on any change that selects it
+    verifiable_closure: |
+      litmus:browser-ephemeral: under env -i HOME PATH, step 3 prints a named skip (skip:browser-ephemeral:no-display) and the floor reads it as not-run, neither red nor silently green; with the display env present the step still runs and passes; pre-fix result: FAILS rc 1 (measured 2026-12-06T16:51:04Z on lenovinha, trunk and #1998 alike).
+    context: |
+      Found by #1998 (2637-e8ww). build-floor.lua runs run-litmus-test.sh through proc.run, which clears the env. Restoring
+      only WAYLAND_DISPLAY and XDG_RUNTIME_DIR makes it pass. Coordinator ruling 2026-12-06T16:51:04Z: a litmus needing a live Wayland
+      session says skip: no display under a cleared env.
+    exit_criteria:
+      - 'env -i: step 3 named skip, floor not-run; display present: passes; pre-fix result: FAILS'

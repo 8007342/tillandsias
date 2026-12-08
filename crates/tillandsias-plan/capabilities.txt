@@ -49,7 +49,9 @@ disk-preflight
 # expert-context-pack: order 1815-tei4 — writes .forge-expert-context.md at forge launch.
 expert-context-pack
 expert-serve
+experts-expand
 experts-probe
+experts-retrieve
 expire-claims
 # does not remove the capability — it makes the expert UNDER-report itself, and
 # file are checked against each other BEHAVIOURALLY by
@@ -68,6 +70,8 @@ json
 # litmus:expert-capability-skew-honesty, which runs every token declared here
 # list-replace: order 1601-398e — replace a list field of a trunk packet (LWW by ts, host).
 list-replace
+# lock: order 2115-jkdv — `lock run`, the host-wide smoke/e2e flock (was scripts/with-smoke-lock.sh).
+lock
 loop-status
 loop-status-append
 loop-status-compact

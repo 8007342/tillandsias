@@ -1,0 +1,15 @@
+# Gate step 2272-cuxh — scripts/lua/check-running-image-freshness.lua detects a stale running
+# image and never claims staleness without proof (order 422). No LAND gate ran
+# its fixture (its litmus is --ci-full only), so it sat red unseen on a host
+# whose :latest lacked the label case 3 inherited, and evicted #1358.
+# Skips by name without podman or a built git image.
+#
+# STEP_LUA is a LITERAL path on purpose (1063-nraf). Ported from the .sh (2607-9ffc, shell-to-lua debt).
+STEP_DESC="Checking the running-image freshness gate detects a stale image (422, 2272-cuxh)..."
+STEP_LUA="scripts/lua/test-running-image-freshness.lua"
+STEP_ERROR="the running-image freshness gate no longer detects a stale image, or claims one without proof — see the FAIL line above"
+STEP_OK="running-image freshness fixture passed, or named its skip"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin skip:running-image-freshness:no-git-image at 33551c741 (Lua port; named skip: Homebrew podman has no git image; nothing judged)"
+STEP_SERIAL="builds two images and runs a container under a fixed name"
+STEP_LANES="podman"
+STEP_READS="images/git/** scripts/lua/check-running-image-freshness.lua scripts/hash-image-sources.sh scripts/lua/test-running-image-freshness.lua"

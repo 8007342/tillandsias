@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: retire-census-litmus-layer-classification-sh
+    order: 2666-a6ku
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Retire scripts/census-litmus-layer-classification.sh (1443-2ef7): an advisory census that nothing runs, delete rather than port
+    context: |
+      A shell-to-lua population item (census-*). No gate step, litmus, hook, build.sh line or script calls it;
+      its one mention is prose in methodology/ci.yaml. It never refuses, and at HEAD it reports
+      census:litmus-layer:specs=661 misclassified=0. Standing rule: delete dead code rather than port it.
+    exit_criteria:
+      - 'The script is gone, its pipe-site-floor and bare-mktemp-floor rows are dropped, and methodology/ci.yaml no longer names it as a live tool.'
+      - 'The shell-to-lua counter at the work ref is one below trunk.'
+    unscoreable: 'a deletion; the counter is the measure'
+    related: [1443-2ef7, 1443-gk4t, 1443-b85g]
+    next_action: Land the work ref.

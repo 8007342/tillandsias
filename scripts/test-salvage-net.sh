@@ -21,7 +21,7 @@ set -uo pipefail
 
 REAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SALVAGE="$REAL_ROOT/scripts/salvage-dirty-worktree.sh"
-SWEEP="$REAL_ROOT/scripts/sweep-salvage-refs.sh"
+SWEEP="$REAL_ROOT/scripts/lua/sweep-salvage-refs.lua"
 HOOK="$REAL_ROOT/scripts/hooks/pre-push-local-gate.sh"
 ONLY="${1:-all}"
 fail=0
@@ -183,13 +183,20 @@ if want sweep; then
     ( cd "$D/root" && git fetch -q origin >/dev/null 2>&1 )
     mkdir -p "$D/state"
     printf '{"r":1}\n{"r":2}\n{"r":3}\n' > "$D/state/overlap-refusals.jsonl"
+    # The sweep is Lua too (2679 bundle); same runner as the checker below.
     env_sweep() {
+        [ -n "$PLAN_BIN" ] || { echo "could-not-run:no-plan-binary"; return 3; }
         TILLANDSIAS_SALVAGE_ROOT="$D/root" \
         TILLANDSIAS_CYCLE_STATE_DIR="$D/state" \
-            bash "$SWEEP" "$@"
+            "$PLAN_BIN" script run "$SWEEP" -- "$@"
     }
+    # The checker is Lua now (shell-to-lua debt); it runs on the plan binary's
+    # script runner, resolved the sanctioned way.
+    PLAN_BIN="$(cd "$REAL_ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary)" || PLAN_BIN=""
+    case "$PLAN_BIN" in ./*) PLAN_BIN="$REAL_ROOT/${PLAN_BIN#./}" ;; esac
     env_checker() {
-        TILLANDSIAS_SALVAGE_ROOT="$D/root" bash "$REAL_ROOT/scripts/check-salvage-refs-ledger.sh"
+        [ -n "$PLAN_BIN" ] || { echo "could-not-run:no-plan-binary"; return 3; }
+        TILLANDSIAS_SALVAGE_ROOT="$D/root" "$PLAN_BIN" script run "$REAL_ROOT/scripts/lua/check-salvage-refs-ledger.lua"
     }
 
     out="$(env_sweep | tail -1)"
@@ -223,13 +230,13 @@ if want sweep; then
 
     line_merged="$(grep -F "$ref_merged" "$ledger_file" 2>/dev/null)"
     line_orphan="$(grep -F "$ref_orphan" "$ledger_file" 2>/dev/null)"
-    printf '%s\n' "$line_merged" | grep -qF '| on:linux-next |' \
+    grep -qF <<<"$line_merged" '| on:linux-next |' \
         && ok "the ref merged into linux-next gets ancestry verdict on:linux-next" \
         || bad "merged ref ancestry line wrong: $line_merged"
-    printf '%s\n' "$line_orphan" | grep -qF '| none |' \
+    grep -qF <<<"$line_orphan" '| none |' \
         && ok "the ref on no branch gets ancestry verdict none" \
         || bad "orphan ref ancestry line wrong: $line_orphan"
-    printf '%s\n' "$line_merged" | grep -qE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \| [^|]+ \| [0-9a-f]{40} \| on:linux-next \| [0-9-]+ \|$' \
+    grep -qE <<<"$line_merged" '^\| [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \| [^|]+ \| [0-9a-f]{40} \| on:linux-next \| [0-9-]+ \|$' \
         && ok "the ledger line matches the five-field grammar" \
         || bad "ledger line does not match the documented grammar: $line_merged"
 
@@ -239,10 +246,25 @@ if want sweep; then
         *) bad "idempotence verdict: $out" ;;
     esac
 
+    # MUTANT: a sweep that never consults the ledger (every ref "unseen") must
+    # fail the idempotence check above, or that check has no teeth.
+    _mut_src="$(cat "$SWEEP")"
+    _mut_needle='if not ok(run{ "grep", "-rqF", "--", ref, LEDGER_DIR }) then'
+    printf '%s\n' "${_mut_src/"$_mut_needle"/if true then}" > "$D/sweep-mutant.lua"
+    if [ "$(cat "$D/sweep-mutant.lua")" = "$_mut_src" ]; then
+        bad "mutant did not apply: the seen-check line moved; update the needle"
+    else
+        out="$(SWEEP="$D/sweep-mutant.lua" env_sweep | tail -1)"
+        case "$out" in
+            ok:salvage-sweep:refs=2:new=0:*) bad "MUTANT: a sweep ignoring the ledger still passed the idempotence check: $out" ;;
+            *) ok "MUTANT: a sweep ignoring the ledger fails the idempotence check ($out)" ;;
+        esac
+    fi
+
     good_out="$(env_checker)"; good_rc=$?
     case "$good_out" in
         ok:salvage-refs-ledger:*)
-            [ "$good_rc" -eq 0 ] && ok "check-salvage-refs-ledger.sh passes on the produced file" \
+            [ "$good_rc" -eq 0 ] && ok "check-salvage-refs-ledger.lua passes on the produced file" \
                                   || bad "checker exited $good_rc on a good file: $good_out" ;;
         *) bad "checker verdict on a good file: $good_out" ;;
     esac
@@ -253,7 +275,7 @@ if want sweep; then
     bad_out="$(env_checker)"; bad_rc=$?
     case "$bad_out" in
         violation:salvage-refs-ledger:*)
-            [ "$bad_rc" -ne 0 ] && ok "check-salvage-refs-ledger.sh refuses a four-field line" \
+            [ "$bad_rc" -ne 0 ] && ok "check-salvage-refs-ledger.lua refuses a four-field line" \
                                  || bad "checker did not exit non-zero on a four-field line" ;;
         *) bad "checker did not name a violation on a four-field line: $bad_out" ;;
     esac
@@ -303,7 +325,8 @@ if want unreachable-origin; then
     # THE CONTENT IS THE POINT, not the ref. Without this the arm passes on a
     # ref pointing at an empty tree.
     ref6="${out6#ok:salvaged-local:}"; ref6="${ref6%:*}"
-    if git -C "$D/work" ls-tree -r --name-only "$ref6" 2>/dev/null | grep -qx untracked.txt; then
+    tree6="$(git -C "$D/work" ls-tree -r --name-only "$ref6" 2>/dev/null)"
+    if grep -qx untracked.txt <<<"$tree6"; then
         ok "the untracked file is inside the local salvage commit"
     else
         bad "the local salvage ref does not contain the untracked file"
@@ -492,7 +515,7 @@ if want symlink && [ -n "${D:-}" ]; then
         ok:salvaged:refs/heads/salvage/*/*-symlink-slug:*) ok "salvage still lands with one path skipped" ;;
         *) bad "symlink verdict: $verdict" ;;
     esac
-    printf '%s\n' "$out" | grep -qx "skip:salvage:unstageable:dangling" \
+    grep -qx "skip:salvage:unstageable:dangling" <<<"$out" \
         && ok "the unstageable path is named on stdout" \
         || bad "no skip:salvage:unstageable:dangling line in: $out"
     sha="${verdict##*:}"
@@ -500,7 +523,8 @@ if want symlink && [ -n "${D:-}" ]; then
     [ "$got_tracked" = edited ] \
         && ok "the ordinary modified file IS on the salvage ref despite the skip" \
         || bad "modified file missing from salvage commit: got=$got_tracked"
-    if git -C "$D/work" ls-tree -r --name-only "$sha" 2>/dev/null | grep -qx dangling; then
+    tree_names="$(git -C "$D/work" ls-tree -r --name-only "$sha" 2>/dev/null)"
+    if grep -qx dangling <<<"$tree_names"; then
         bad "the skipped path was staged into the salvage tree anyway"
     else
         ok "the skipped path is absent from the salvage tree"
@@ -515,8 +539,8 @@ if want symlink && [ -n "${D:-}" ]; then
     dirt="$(git -C "$D/work" status --porcelain=v1 --untracked-files=all)"
     n_dirt="$(printf '%s\n' "$dirt" | grep -c .)"
     if [ "$n_dirt" = 2 ] \
-        && printf '%s\n' "$dirt" | grep -qx ' M tracked.txt' \
-        && printf '%s\n' "$dirt" | grep -qx '?? dangling'; then
+        && grep -qx ' M tracked.txt' <<<"$dirt" \
+        && grep -qx '?? dangling' <<<"$dirt"; then
         ok "the skip path left the worktree and real index untouched"
     else
         bad "worktree state changed under a skip: $dirt"

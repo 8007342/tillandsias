@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: opencode-web-launched-from-the-tray-loads-in-the-confined-app-window-on-every-platform
+    field: status
+    value: ready
+    ts: "2026-12-07T18:51:03Z"
+    host: lenovinha
+
+events:
+  - packet_id: opencode-web-launched-from-the-tray-loads-in-the-confined-app-window-on-every-platform
+    event:
+      type: note
+      ts: "2026-12-07T18:51:03Z"
+      host: lenovinha
+      summary: |-
+        released per coordinator ruling 2026-12-07 (option c): the narrowed window re-land continues under 1802-axsp; images/ parts filed as 2678-ap5v

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: test-release-asset-integrity-moves-onto-the-lua-fixture-kit
+    field: status
+    value: completed
+    ts: "2026-12-05T17:46:16Z"
+    host: lenovinha
+
+events:
+  - packet_id: test-release-asset-integrity-moves-onto-the-lua-fixture-kit
+    event:
+      type: completed
+      ts: "2026-12-05T17:46:16Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 1753624d3 land(1908) on linux-next; landing-queue gate green; litmus release-artifact-integrity 6/6 PASS
+  - packet_id: test-release-asset-integrity-moves-onto-the-lua-fixture-kit
+    event:
+      type: note
+      ts: "2026-12-05T17:46:16Z"
+      host: lenovinha
+      summary: |-
+        landed: test-release-asset-integrity ported to Lua, 14 arms, both checker mutants caught

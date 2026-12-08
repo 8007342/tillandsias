@@ -1,0 +1,7 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: 2490-dalc has landed, so the FLEET milestone can name its dependency (2026-11-30).
+packets:
+  - packet_id: fleet-shared-resource-pool-behind-the-forge-local-inference-url
+    order: 2491-flet
+    depends_on: [forge-local-inference-contract-on-host-lemonade]
+    next_action: Decompose after 2490-dalc closes. First questions are fleet transport, auth between hosts, and router policy inputs.

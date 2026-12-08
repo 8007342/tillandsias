@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: nineteen-unreferenced-bash-operator-tools-are-deleted-with-their-restore-shas-recorded
+    field: next_action
+    value: |-
+      Land the PR for work/2110-h2pn after work/2109-r8wd.
+
+      [2026-12-05T11:50:38Z linux] SCOPE NARROWED (coordinator macuahuitl-fedora, 2026-12-05): 2110-h2pn no longer deletes scripts/refusal-calibration/{apply-relabelled-561,inject-negatives,measure-recall-at-k}.sh. They are the calibration harness of the open openspec change local-experts-grounded-tellme-and-context-pack (Local Models work, owned by memo and doris). Do not delete them under this row. The remaining deletions (bench-hot-path-placement, macos-tray-ax-smoke, measure-forge-memory-budget, measure-forge-spill, record-nix-cache-metrics) are in PR #1155, held until #1154 lands.
+    ts: "2026-12-05T11:50:38Z"
+    host: linux

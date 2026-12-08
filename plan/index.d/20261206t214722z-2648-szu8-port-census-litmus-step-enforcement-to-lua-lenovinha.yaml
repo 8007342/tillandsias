@@ -1,0 +1,22 @@
+packets:
+  - packet_id: port-scripts-census-litmus-step-enforcement-sh-to-lua-with-identical-output
+    order: 2648-szu8
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, port]
+    estimated_hours: 2
+    observed_by: lenovinha
+    title: |
+      Port scripts/census-litmus-step-enforcement.sh (181 lines, the enforced/reachable litmus-step census) to scripts/lua/census-litmus-step-enforcement.lua
+    verifiable_closure: |
+      litmus:census-enforced-reachability-split passes with its steps calling the Lua tool (fixture 7 arms); the Lua tool's table and its three --list-* outputs equal the retired shell tool's on this checkout; no verdict word an installed plan binary lacks.
+    context: |
+      Census-top free pure pool (plan/issues/shell-to-lua-census-2026-12-05.md), after census-admitted-missing-evidence (2646-6z7d). Callers:
+      scripts/lua/test-census-enforced-reachability-split.lua (copies the tool into scratch trees) and two steps of
+      openspec/litmus-tests/litmus-census-enforced-reachability-split.yaml.
+    exit_criteria:
+      - 'scripts/lua/census-litmus-step-enforcement.lua prints the same table and lists'
+      - 'fixture and litmus switched; scripts/census-litmus-step-enforcement.sh deleted; census row and pipe-site floor updated'

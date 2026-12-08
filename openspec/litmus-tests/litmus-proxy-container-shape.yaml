@@ -3,29 +3,28 @@
 # Drift-protection for the proxy container implementation across
 # images/proxy/{Containerfile, squid.conf, allowlist.txt,
 # entrypoint.sh}. spec:proxy-container has 12 requirements covering
-# image build, ssl-bump policy, dual-port architecture, allowlist,
-# CA chain injection, *.localhost enclave routing, privacy header
-# stripping, and lifecycle. The single existing binding
+# image build, peek/splice policy, dual-port architecture, allowlist,
+# *.localhost enclave routing, privacy header stripping, and lifecycle. The single existing binding
 # `litmus:enclave-isolation` (e2e, last_verified 2026-05-03) covered
 # the generic network-isolation invariant but no source-level pin.
 #
-# windows-260723-4 reconciles the former spec/config drift with a
-# step-aware selective policy: peek only at SslBump1, bump the exact
-# GitHub release-asset CDN host, and splice every other destination.
-# Origin certificate verification and HTTP cache-control remain
-# authoritative.
+# Order 2609-gt7x (operator ruling 2026-12-05) retired squid's cache and
+# the TLS interception that existed for it: peek only at SslBump1, then
+# splice every destination (the tier ports may terminate). Nothing is
+# bumped, nothing is stored, and the proxy holds no enclave CA material;
+# its listeners use a throwaway pair generated in the container. The
+# enclave CA and its other consumers are not this file's subject.
 name: litmus:proxy-container-shape
 spec: proxy-container
 phase: pre-build
 description: >
   Pin the proxy container source surfaces: Containerfile (Alpine +
-  squid + UID 1000), squid.conf (dual-port, step-aware selective bump,
-  exact GitHub release-asset host, verified origin TLS, bounded large-object
-  cache policy,
+  squid + UID 1000), squid.conf (dual-port, step-1 peek then splice all,
+  no bump rule, no certificate generator, no cache,
   *.localhost cache_peer router, allowlist dstdomain,
   forwarded_for delete + via off), allowlist.txt (key OpenCode
   egress domains + leading-dot Squid 6.x rule), entrypoint.sh
-  (cert init + podman-secret CA delivery + runtime parser gate).
+  (throwaway listener pair, no CA material, runtime parser gate).
 severity: medium
 size: instant
 
@@ -65,32 +64,43 @@ critical_path:
     # Spec § "Dual-port architecture" mandates 3128 (strict
     # allowlist) + 3129 (permissive) both with ssl-bump configured.
     # A regression to single-port or non-ssl-bump would silently
-    # break the spec's port-determines-policy contract.
-    command: "grep -F 'http_port 3128 ssl-bump' images/proxy/squid.conf && grep -F 'http_port 3129 ssl-bump' images/proxy/squid.conf"
+    # break the spec's port-determines-policy contract. (`ssl-bump` on
+    # a listener is what lets Squid PEEK at the ClientHello; no rule
+    # bumps — see the next step.)
+    command: "grep -E '^http_port 3128 ssl-bump' images/proxy/squid.conf && grep -E '^http_port 127[.]0[.]0[.]1:3129 ssl-bump' images/proxy/squid.conf"
     timeout_ms: 3000
-    expected_behavior: "ssl-bump"
+    assert_exit: 0
+    assert_output_contains: "http_port 127.0.0.1:3129 ssl-bump"
+    expected_behavior: "both listeners carry ssl-bump, 3129 on loopback only"
 
-  - step: "squid.conf: peek only at SslBump1, bump one exact release host, splice everything else"
+  - step: "squid.conf: peek only at SslBump1, then splice everything — no bump rule, no intercepted host"
     # Squid 6 re-evaluates every ssl_bump rule at every step; a bare
-    # `peek all` consumes step 2 and usually makes a later bump
-    # impossible. The exact three-rule order is the trust boundary.
-    command: "grep -Fx 'acl ssl_bump_step1 at_step SslBump1' images/proxy/squid.conf && grep -Fx 'acl github_release_assets ssl::server_name --client-requested release-assets.githubusercontent.com' images/proxy/squid.conf && test \"$(grep -c '^ssl_bump ' images/proxy/squid.conf)\" -eq 3 && peek=$(grep -nFx 'ssl_bump peek ssl_bump_step1' images/proxy/squid.conf | cut -d: -f1) && bump=$(grep -nFx 'ssl_bump bump github_release_assets' images/proxy/squid.conf | cut -d: -f1) && splice=$(grep -nFx 'ssl_bump splice all' images/proxy/squid.conf | cut -d: -f1) && test \"$peek\" -lt \"$bump\" && test \"$bump\" -lt \"$splice\" && ! grep -Eq '^ssl_bump (peek all|stare all|bump all)$' images/proxy/squid.conf && echo 'ok: exact allowlist then splice-all'"
+    # `peek all` consumes step 2. The exact two-rule order is the trust
+    # boundary: nothing is decrypted (order 2609-gt7x). The tier include
+    # between them may only terminate.
+    command: "grep -Fx 'acl ssl_bump_step1 at_step SslBump1' images/proxy/squid.conf && test \"$(grep -c '^ssl_bump ' images/proxy/squid.conf)\" -eq 2 && peek=$(grep -nFx 'ssl_bump peek ssl_bump_step1' images/proxy/squid.conf | cut -d: -f1) && splice=$(grep -nFx 'ssl_bump splice all' images/proxy/squid.conf | cut -d: -f1) && test \"$peek\" -lt \"$splice\" && ! grep -Eq '^ssl_bump (peek all|stare|bump|server-first|client-first)' images/proxy/squid.conf images/proxy/tier-ports.conf && ! grep -Eq '^[^#]*(github_release_assets|release-assets[.]githubusercontent[.]com)' images/proxy/squid.conf images/proxy/tier-ports.conf && ! grep -E '^ssl_bump ' images/proxy/tier-ports.conf | grep -vq '^ssl_bump terminate on_tier_' && echo 'ok: peek then splice-all, nothing bumped'"
     timeout_ms: 3000
-    expected_behavior: "exact allowlist then splice-all"
+    expected_behavior: "ok: peek then splice-all, nothing bumped"
+    assert_output_contains: "ok: peek then splice-all, nothing bumped"
 
-  - step: "squid.conf: bumped TLS verifies origin and cache policy respects origin directives"
-    # Bumped clients trust the proxy-issued leaf, so Squid must verify
-    # the real origin. Cache freshness must not ignore no-store/private
-    # or normalize signed URLs under an unsafe StoreID.
-    command: "grep -F 'tls_outgoing_options cafile=/etc/ssl/certs/ca-certificates.crt' images/proxy/squid.conf && ! grep -Eq '^[[:space:]]*(flags=.*DONT_VERIFY|sslproxy_cert_error allow)' images/proxy/squid.conf && grep -Fx 'refresh_pattern -i ^https://release-assets\\.githubusercontent\\.com/ 0 20% 4320' images/proxy/squid.conf && ! grep -Eq '^[[:space:]]*(refresh_pattern .*override-expire|refresh_pattern .*ignore-(no-store|private|reload)|store_id_program|url_rewrite_program)' images/proxy/squid.conf && grep -Fx 'strip_query_terms on' images/proxy/squid.conf && echo 'ok: verified origin TLS and standards-respecting cache policy'"
+  - step: "squid.conf: no certificate generator, no enclave CA, throwaway listener pair with minting off"
+    # The proxy mints nothing and originates no TLS of its own, so it
+    # carries no sslcrtd helper, no tls_outgoing_options, and no path to
+    # the enclave CA. Every ssl-bump listener (2 here, 6 generated) names
+    # the throwaway pair and turns host-certificate generation off.
+    command: "! grep -Eq '^[^#]*(sslcrtd_program|sslcrtd_children|security_file_certgen|ssl_db|tls_outgoing_options|DONT_VERIFY|sslproxy_cert_error|intermediate[.](crt|key)|/etc/squid/certs|/run/secrets|generate-host-certificates=on|dynamic_cert_mem_cache_size)' images/proxy/squid.conf images/proxy/tier-ports.conf && test \"$(cat images/proxy/squid.conf images/proxy/tier-ports.conf | grep -c '^    tls-cert=/var/run/squid/listener[.]crt')\" -eq 8 && test \"$(cat images/proxy/squid.conf images/proxy/tier-ports.conf | grep -c '^    tls-key=/var/run/squid/listener[.]key')\" -eq 8 && test \"$(cat images/proxy/squid.conf images/proxy/tier-ports.conf | grep -c '^    generate-host-certificates=off')\" -eq 8 && grep -Fx 'strip_query_terms on' images/proxy/squid.conf && echo 'ok: no certgen, no enclave CA, 8 throwaway listeners'"
     timeout_ms: 3000
-    expected_behavior: "ok: verified origin TLS and standards-respecting cache policy"
-    assert_output_contains: "ok: verified origin TLS and standards-respecting cache policy"
+    expected_behavior: "ok: no certgen, no enclave CA, 8 throwaway listeners"
+    assert_output_contains: "ok: no certgen, no enclave CA, 8 throwaway listeners"
 
-  - step: "squid.conf: disk and per-object bounds can retain the observed 1.44GiB asset"
-    command: "grep -Fx 'cache_dir ufs /var/spool/squid 4096 16 256' images/proxy/squid.conf && grep -Fx 'maximum_object_size 2048 MB' images/proxy/squid.conf && echo 'ok: 4096 MiB cache / 2048 MiB object ceiling'"
+  - step: "squid.conf: nothing is cached"
+    # Measured 2026-12-05: 0 hits in ~62 minutes; signed release-asset
+    # URLs rotate faster than any object could be reused. `cache_peer`
+    # is the router forwarder, not a cache, and is pinned below.
+    command: "grep -Fx 'cache deny all' images/proxy/squid.conf && ! grep -Eq '^[^#]*(cache_dir|maximum_object_size|refresh_pattern|store_id_program|url_rewrite_program|/var/spool/squid)' images/proxy/squid.conf images/proxy/tier-ports.conf && echo 'ok: cache deny all, no cache_dir, no refresh_pattern'"
     timeout_ms: 3000
-    expected_behavior: "4096 MiB cache / 2048 MiB object ceiling"
+    expected_behavior: "ok: cache deny all, no cache_dir, no refresh_pattern"
+    assert_output_contains: "ok: cache deny all, no cache_dir, no refresh_pattern"
 
   - step: "squid.conf: allowlist sourced from /etc/squid/allowlist.txt"
     # Spec § "Generous developer-focused domain allowlist" mandates
@@ -131,30 +141,28 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok:"
 
-  - step: "entrypoint.sh: cache/cert init + CA secret + runtime squid parser gate"
-    # Spec § "Ephemeral CA chain (per-launch generation)" Scenario
-    # "Cert generation on proxy launch" — the cert generator
-    # binary `security_file_certgen` initialises the ssl_db; the
-    # CA cert is delivered via the podman secret. Pin the 3
-    # surfaces: cache init, certgen tooling, podman-secret read.
+  - step: "entrypoint.sh: throwaway listener pair, no CA material, no cache init, runtime squid parser gate"
+    # Order 2609-gt7x: the entrypoint generates the listener pair itself
+    # (owner-only, in the container's runtime dir) and reads no delivered
+    # secret; there is no cache or certificate database to initialise.
     #
     # 767-es4w: the launch matcher is `exec .*squid -N`, not the literal
     # `exec squid -N`, because squid is no longer PID 1 — squid-supervisor is,
     # and squid is its child (`exec /usr/local/bin/squid-supervisor squid
-    # squid -N`). The PROPERTY this step owns is unchanged and is the only
-    # thing it should pin: the config parse gate runs BEFORE the launch exec.
+    # squid -N`). The PROPERTY this step owns is: the listener pair exists
+    # BEFORE the config parse gate, which runs BEFORE the launch exec.
     # Which process wraps the launch belongs to
     # litmus:proxy-crash-supervision-shape, whose wiring scenario carries a
     # stripped-copy negative control for exactly that.
-    command: "grep -F 'squid -z' images/proxy/entrypoint.sh && grep -F 'security_file_certgen' images/proxy/entrypoint.sh && grep -F '/run/secrets/tillandsias-ca-cert' images/proxy/entrypoint.sh && parse=$(grep -nF 'squid -k parse' images/proxy/entrypoint.sh | cut -d: -f1) && launch=$(grep -nE '^exec .*squid -N' images/proxy/entrypoint.sh | cut -d: -f1) && test -n \"$parse\" && test -n \"$launch\" && test \"$parse\" -lt \"$launch\" && echo 'ok: security_file_certgen and pre-launch parser gate'"
+    command: "! grep -Eq '^[^#]*(/run/secrets|tillandsias-ca-|intermediate[.](crt|key)|security_file_certgen|ssl_db|squid -z)' images/proxy/entrypoint.sh && grep -Fq 'umask 077' images/proxy/entrypoint.sh && gen=$(grep -nF 'openssl req -x509' images/proxy/entrypoint.sh | cut -d: -f1) && parse=$(grep -nFx 'squid -k parse' images/proxy/entrypoint.sh | cut -d: -f1) && launch=$(grep -nE '^exec .*squid -N' images/proxy/entrypoint.sh | cut -d: -f1) && test -n \"$gen\" && test -n \"$parse\" && test -n \"$launch\" && test \"$gen\" -lt \"$parse\" && test \"$parse\" -lt \"$launch\" && echo 'ok: throwaway listener pair and pre-launch parser gate'"
     timeout_ms: 3000
-    expected_behavior: "ok: security_file_certgen and pre-launch parser gate"
+    expected_behavior: "ok: throwaway listener pair and pre-launch parser gate"
+    assert_output_contains: "ok: throwaway listener pair and pre-launch parser gate"
 
 observability:
   traces:
     - "@trace spec:proxy-container"
     - "@trace spec:reverse-proxy-internal"
-    - "@trace spec:podman-secrets-integration"
   expected_log: "proxy Containerfile + squid.conf + allowlist + entrypoint surfaces pinned"
   log_fields:
     spec: "proxy-container"
@@ -168,18 +176,19 @@ rollback:
     install of squid/openssl/bash + UID-1000 proxy user;
     `http_port 3128 ssl-bump` + `http_port 3129 ssl-bump`; the exact
     `acl ssl_bump_step1 at_step SslBump1` → `ssl_bump peek
-    ssl_bump_step1` → `ssl_bump bump github_release_assets` →
-    `ssl_bump splice all` policy with only
-    `release-assets.githubusercontent.com` in that interception ACL;
-    verified outgoing TLS without DONT_VERIFY flags; the 4096 MiB
-    cache / 2048 MiB object bounds; origin-respecting refresh patterns
-    and `strip_query_terms on`; `acl allowlist dstdomain
+    ssl_bump_step1` → `ssl_bump splice all` policy with NO bump rule
+    and no intercepted host; no sslcrtd/certgen, no
+    tls_outgoing_options, no enclave CA path; the eight listeners on
+    the throwaway `/var/run/squid/listener.{crt,key}` pair with
+    `generate-host-certificates=off`; `cache deny all` with no
+    cache_dir or refresh_pattern (order 2609-gt7x);
+    `strip_query_terms on`; `acl allowlist dstdomain
     "/etc/squid/allowlist.txt"`;
     `acl localhost_subdomain dstdomain .localhost` +
     `cache_peer router parent` + `never_direct allow localhost_
     subdomain`; `forwarded_for delete` + `via off`; the 4 OpenCode
     egress allowlist entries (`.models.dev`, `.openrouter.ai`,
-    `.helicone.ai`, `.anthropic.com`); `squid -z` cache init +
-    `security_file_certgen` + `/run/secrets/tillandsias-ca-cert` +
-    pre-launch `squid -k parse` in entrypoint.sh.
-  command: "grep -nE '@trace|FROM|squid|http_port|ssl_bump|allowlist|localhost_subdomain|forwarded_for|via off|tillandsias-ca-cert|security_file_certgen' images/proxy/Containerfile images/proxy/squid.conf images/proxy/entrypoint.sh | head -30"
+    `.helicone.ai`, `.anthropic.com`); the throwaway listener pair
+    generated before the pre-launch `squid -k parse` in entrypoint.sh,
+    with no CA secret read, no `squid -z` and no certgen.
+  command: "grep -nE '@trace|FROM|squid|http_port|ssl_bump|allowlist|localhost_subdomain|forwarded_for|via off|listener|cache deny' images/proxy/Containerfile images/proxy/squid.conf images/proxy/entrypoint.sh | head -30"

@@ -4,7 +4,7 @@
 --
 -- check-ghost-traces.lua — the ghost-trace ratchet at the preflight door.
 --
--- WHY. scripts/trace-coverage.sh --gate used to run only at the END of the full
+-- WHY. The ghost-trace gate (trace-coverage --gate) used to run only at the END of the full
 -- gate, so a one-line trace naming an absent spec cost an hour-long eviction
 -- (#607, 2026-10-23, spec:forge-container). The same check takes well under a
 -- second (measured 0.4 s), far inside the door's per-guard deadline, so it is
@@ -25,19 +25,18 @@ end
 if root == "" then
     verdict.could_not_run("ghost-traces", "no tree root: git rev-parse --show-toplevel did not answer")
 end
-local script = root .. "/scripts/trace-coverage.sh"
-if not fs.exists(script) then
-    verdict.could_not_run("ghost-traces", script .. " is absent, so nothing was learned about the tree")
+-- The ratchet is lib/lua/common/trace_coverage.lua, the same module scripts/lua/trace-coverage.lua
+-- runs (2624-tclu: it replaced scripts/trace-coverage.sh), asked in-process.
+local TC = require "common.trace_coverage"
+local s, why = TC.scan(root)
+if not s then verdict.could_not_run("ghost-traces", "the trace scan did not finish: " .. why) end
+local g
+g, why = TC.gate(root, s.ghosts)
+if not g then verdict.could_not_run("ghost-traces", "the ratchet did not finish: " .. why) end
+if g.ok then
+    verdict.emit("ok:ghost-traces:" .. g.lines[#g.lines], 0)
 end
-
-local r = proc.run({ argv = { "bash", script, "--gate" }, cwd = root, timeout_ms = 60000 })
-local body = (r.stdout or "") .. (r.stderr or "")
-if r.status == "exited" and r.code == 0 then
-    verdict.emit("ok:ghost-traces:" .. text.trim(r.stdout or ""), 0)
-end
-if r.status ~= "exited" or (r.code ~= 1) then
-    verdict.could_not_run("ghost-traces", "trace-coverage.sh --gate did not decide: " .. tostring(r.status) .. " " .. tostring(r.code))
-end
+local body = table.concat(g.lines, "\n")
 local n = 0
 for _, l in ipairs(text.lines(body)) do
     if l ~= "" then

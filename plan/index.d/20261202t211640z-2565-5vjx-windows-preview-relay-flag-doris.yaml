@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: the dark-landing flag row for 2515-wprv (#1838), per the operator-approved
+# rolling pattern (2026-11-28): land dark behind a host-only flag, test live on regular releases.
+packets:
+  - packet_id: windows-preview-relay-flag-decision
+    order: 2565-5vjx
+    status: pending
+    kind: decision
+    priority: p1
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [tray, preview, windows, feature-flag]
+    size: S
+    estimated_hours: 1
+    owned_files: []
+    related: [2515-wprv]
+    deadline: 2026-12-16
+    title: |
+      TILLANDSIAS_WINDOWS_PREVIEW_RELAY: turn the Windows preview relay on by default, or remove it, by 2026-12-16
+    context: |
+      2515-wprv (#1838) lands dark. The flag is read by the Windows tray on the host only. Unset, the tray binds
+      nothing on 127.0.0.1:18443 and never dials the guest preview relay over HvSocket; pinned by
+      preview_relay::tests::with_the_flag_off_nothing_binds_and_nothing_dials.
+      ONLY THE OPERATOR FLIPS THE FLAG. No agent sets it, on any host.
+    verifiable_closure: |
+      Off-state test preview_relay::tests::with_the_flag_off_nothing_binds_and_nothing_dials stays green until the
+      call. Then either the flag is removed and the listener is on by default after the operator's desktop browser
+      opened https://www.<project>.localhost:18443 on a release, or the listener and the flag are removed; in both
+      cases no reference to TILLANDSIAS_WINDOWS_PREVIEW_RELAY remains.
+    unscoreable: "decision-row: closed by the operator's on-or-remove call after a live run on a release"
+    next_action: Operator sets TILLANDSIAS_WINDOWS_PREVIEW_RELAY=1 on doris after a release carries #1838 and opens a serving preview in the desktop browser.

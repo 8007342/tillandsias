@@ -247,9 +247,19 @@ else
     # Materialization disabled by pointing the cache somewhere unwritable, so
     # fast_tool falls through to the 799-tb7q per-call prefix. This is the
     # counterfactual the packet assumed everyone would have to live with.
-    _run percall PATH="$W/bin" TILLANDSIAS_TOOL_CACHE=/proc/nonexistent-914ahsy \
-        XDG_RUNTIME_DIR="$_RT" HOME="${HOME:-/tmp}"
-    _pc_out="$_OUT"; _pc_ms="$_MS"
+    if [ -n "${TILLANDSIAS_TOOL_MATERIALIZE_FORCE_MARGIN_FAIL-}" ]; then
+        # ORDER 2159-n9sa (priority:build-speed): a FORCED margin failure judges
+        # only how the red and the regime skip are REPORTED (the surfaces-arm
+        # fixture), never the measurement, so the slow per-call run (one
+        # `toolbox run` per jq call, most of this fixture's ~24 s) is not paid.
+        # It carries the host verdict and a ratio under 4x. The unforced run,
+        # ARM 0 of that fixture and every plain run, still measures it.
+        _pc_out="$_host_out"; _pc_ms=$(( _mat_ms * 2 + 1 ))
+    else
+        _run percall PATH="$W/bin" TILLANDSIAS_TOOL_CACHE=/proc/nonexistent-914ahsy \
+            XDG_RUNTIME_DIR="$_RT" HOME="${HOME:-/tmp}"
+        _pc_out="$_OUT"; _pc_ms="$_MS"
+    fi
 
     case "$_host_out" in
         *'"status":"ok"'*) : ;;
@@ -275,14 +285,14 @@ else
     # ITS INPUTS ARE OVERRIDABLE, ITS DECISION IS NOT. The env vars below inject
     # the MEASUREMENTS so a fixture can drive this logic; the branch that reads
     # them is the same branch that runs in production. Stubbing the verdict
-    # instead would test the stub. See test-tool-materialize-litmus-surfaces-arm.sh.
+    # instead would test the stub. See lua/test-tool-materialize-litmus-surfaces-arm.lua.
     _margin_loadavg="${TILLANDSIAS_TOOL_MATERIALIZE_LOADAVG-}"
     if [ -z "$_margin_loadavg" ] && [ -r /proc/loadavg ]; then
         _margin_loadavg="$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || true)"
     fi
     # ORDER 1300-q7eq. BSD ARM. /proc/loadavg does not exist on macOS, so the
     # value above stays EMPTY there, the regime line cannot be printed, and ARM 0
-    # of test-tool-materialize-litmus-surfaces-arm.sh — which requires that line
+    # of lua/test-tool-materialize-litmus-surfaces-arm.lua — which requires that line
     # from the REAL host — red. Both macOS gates red for that reason and for no
     # other. `sysctl -n vm.loadavg` prints `{ 0.52 0.61 0.70 }`, so the first
     # NUMBER is field 2.
@@ -366,7 +376,7 @@ else
     #    a host is slow or the container was cold.
     #
     # ORDER 1437-bigs. TILLANDSIAS_TOOL_MATERIALIZE_STUB_OUTPUT is a fixture-only
-    # seam for the negative control in test-tool-materialize-litmus-surfaces-arm.sh:
+    # seam for the negative control in lua/test-tool-materialize-litmus-surfaces-arm.lua:
     # when set, override the margin arm output with garbage so the wrapper fixture
     # can verify its guards still fire.
     if [ -n "${TILLANDSIAS_TOOL_MATERIALIZE_STUB_OUTPUT-}" ]; then

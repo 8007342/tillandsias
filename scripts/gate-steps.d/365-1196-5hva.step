@@ -16,13 +16,17 @@
 # cannot fold the ledger, or takes another host's block for this one's, says
 # "blocked" about everything — worse than the silence it replaced.
 #
-# STEP_SCRIPT is a LITERAL path (1063-nraf).
+# STEP_LUA is a LITERAL path (1063-nraf).
 STEP_DESC="Checking a blocker filed in the ledger is named BLOCKED, not WEDGED (1196-5hva)"
-STEP_SCRIPT="scripts/test-fleet-heartbeat-sees-a-ledger-filed-blocker.sh"
+STEP_LUA="scripts/lua/test-fleet-heartbeat-sees-a-ledger-filed-blocker.lua"
 STEP_ERROR="the fleet heartbeat's blocked detection regressed (1196-5hva) — either a host that filed its blocker reads WEDGED again (whose prescribed response, adjudicate the worktree, points away from a cause the host already named), or the detector has widened and is calling unexplained silence 'blocked'; see the failing arm above"
 STEP_OK="fleet-heartbeat ledger-blocker classification check passed"
 # Exit 3 means the classifier is absent — nothing was examined, and the fixture
 # says so by name rather than passing.
 STEP_SKIP_EXIT=3
 STEP_SKIP_DESC="scripts/fleet-heartbeat.sh is absent, so the classification could not be exercised"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:fleet-heartbeat-ledger-blocker:11"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:fleet-heartbeat-ledger-blocker:11 at cdd4bf303"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="plan/index.d/** plan/issues/** plan/mo-full-attestations.d/** scripts/fleet-heartbeat.sh scripts/plan-binary-probe.sh scripts/lua/test-fleet-heartbeat-sees-a-ledger-filed-blocker.lua lib/lua/common/fixture.lua"

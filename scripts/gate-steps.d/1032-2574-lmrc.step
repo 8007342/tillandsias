@@ -1,0 +1,12 @@
+# Gate step 2574-lmrc — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. FORGE-ROUTER-6: the per-host role map, the NPU router on
+# Windows, busy back-off without eviction or cloud fallback, Linux residency
+# <= 3, the forecast hook and the local subagents. Red before 2574-lmrc: 7 of
+# 9 arms (doris 2026-12-05).
+STEP_DESC="Checking the Local Models role map and busy back-off (2574-lmrc)"
+STEP_LUA="scripts/lua/test-local-models-role-map.lua"
+STEP_ERROR="the Local Models router lost its role map, NPU router, busy back-off, residency bound, forecast hook or subagents (2574-lmrc); see which arm failed above"
+STEP_OK="the Local Models router follows the per-host role map and waits out busy"
+STEP_READS="images/default/opencode-router.mjs images/default/local-models-roles.json images/default/config-overlay/opencode/config.json images/default/lib-local-models.sh images/default/Containerfile scripts/lua/test-local-models-role-map.lua"
+STEP_SECOND_REGIME="doris 2026-12-05 msys ok:local-models-role-map:9 arms"

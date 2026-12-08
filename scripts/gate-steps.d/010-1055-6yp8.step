@@ -1,10 +1,17 @@
 # Gate step 1055-6yp8 — data, not code (order 1072-b7eq).
 #
-# STEP_SCRIPT is a LITERAL path on purpose: a binding assembled from a
+# STEP_LUA is a LITERAL path on purpose: a binding assembled from a
 # variable is invisible to every name-based scan, including the
 # bound-or-retired guard (1063-nraf). Keep it a plain string.
 STEP_DESC="Checking skill canonicalization reads the index and its remedy is safe (1055-6yp8)"
-STEP_SCRIPT="scripts/test-skill-canonicalization-remedy.sh"
+STEP_LUA="scripts/lua/test-skill-canonicalization-remedy.lua"
 STEP_ERROR="the skill-canonicalization check misreads a committed symlink or prints a destructive remedy (1055-6yp8) — see the verdict line above"
 STEP_OK="Skill canonicalization remedy check passed"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:skill-canonicalization-remedy:13"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:skill-canonicalization-remedy:13 arm(s) at cdd4bf303"
+# ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
+STEP_SERIAL="watches the shared timing or metrics log, or runs a nested gate"
+STEP_LANES="timing"
+# ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
+# consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
+# cut: the step's own script plus every repo path it names literally.
+STEP_READS="scripts/check-skill-canonicalization.sh scripts/lua/test-skill-canonicalization-remedy.lua skills/hello-world/** skills/hello-world/SKILL.md"

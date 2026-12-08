@@ -226,7 +226,7 @@ trace_lifecycle() {
     local phase="$1"
     shift
     local line="[lifecycle] $phase | $*"
-    echo "$line" >> /tmp/forge-lifecycle.log 2>/dev/null || true
+    echo "$line" >> "${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true
     # if-form, NOT `[ ... ] && echo`: as the function's LAST statement the
     # &&-chain returns 1 whenever DEBUG is unset, and under this file's own
     # `set -e` that killed EVERY sourcing shell at the first source-time
@@ -1759,6 +1759,19 @@ start_forge_experts_async() {
         # latency. Measured cold-vs-warm on an RTX A5000: 7b 23353ms -> 938ms,
         # 14b 9996ms -> 1474ms; both warm figures fit Quick's 3000ms, both
         # cold ones do not. Fail-soft — a cold model is slow, not broken.
+        # ORDER 2552-lexl: Windows/macOS hosts serve Local Experts from host
+        # Lemonade (relay URL); Linux keeps ollama. Resolved BEFORE the warm,
+        # which is an ollama step and is skipped on the lemonade backend.
+        if declare -F local_experts_backend_env >/dev/null; then
+            local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # ORDER 2557-qemb: pick a downloaded embed model and /load it with the
+        # batch args before anything embeds. Fail-soft; no-op off lemonade.
+        if declare -F lemonade_embed_prepare >/dev/null; then
+            lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # The lemonade-backend skip lives inside warm_tier_model_fail_soft, so
+        # the lane keeps its warm-before-serve order (test-warm-tier-model arm 6).
         warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 920-pxg6: the grounded OpenAI-compatible endpoint the
         # local-experts OpenCode agent talks to. AFTER ensure_forge_experts,
@@ -1845,19 +1858,24 @@ _forge_spec_index_root_for_session() {
 # ~0 is a distribution design question (where does a trusted prebuilt index
 # come from, keyed how), recorded on the packet as the open half.
 ensure_forge_spec_index() {
-    local project_dir ensure ep model deadline models rc verdict
+    local project_dir ensure generic ep model deadline models rc verdict
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
         project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
     fi
     [ -n "$project_dir" ] || project_dir="$PWD"
     ensure="$project_dir/scripts/spec-index-ensure.sh"
+    generic=""
     if [ ! -r "$ensure" ]; then
-        # Most projects have no spec corpus — a named skip, same rule as
-        # degraded(no-plan-crate): never leave an agent guessing whether a
-        # build failed or was never applicable.
-        echo "[spec-index] skipped (no-ensure-script): ${ensure} absent — this project has no spec index producer"
-        return 0
+        # A project without its own producer gets the image's generic one
+        # (forge-expert-corpus.sh): its checkout + the forge cheatsheet bundle.
+        generic="${FORGE_EXPERT_CORPUS_SH:-/usr/local/lib/tillandsias/forge-expert-corpus.sh}"
+        if [ ! -r "$generic" ]; then
+            # A named skip, same rule as degraded(no-plan-crate): never leave
+            # an agent guessing whether a build failed or was never applicable.
+            echo "[spec-index] skipped (no-ensure-script): ${ensure} absent and no ${generic} — this project has no spec index producer"
+            return 0
+        fi
     fi
     # ORDER 1747-e9d6: the source-time probe races a cold inference service
     # (3 s ceiling, once). Re-probe here, bounded, before giving up: measured
@@ -1874,6 +1892,25 @@ ensure_forge_spec_index() {
         done
         echo "[spec-index] embed endpoint re-probed: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
     fi
+    # ORDER 2691-th2s: never skipped for the forge's life. The Windows relay
+    # forwarder can answer after the window above (doris 2026-12-08), so keep
+    # re-probing in this background lane with capped backoff
+    # (FORGE_EMBED_RETRY_INITIAL s doubling to FORGE_EMBED_RETRY_CAP s).
+    # FORGE_EMBED_RETRY_MAX bounds the attempts for fixtures; unset is forever.
+    if [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && declare -F resolve_embed_endpoint >/dev/null; then
+        local retry_n=0 retry_wait="${FORGE_EMBED_RETRY_INITIAL:-30}"
+        echo "[spec-index] waiting (no-embed-endpoint): ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-no verdict}; retrying with backoff"
+        while [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; do
+            if [ -n "${FORGE_EMBED_RETRY_MAX:-}" ] && [ "$retry_n" -ge "$FORGE_EMBED_RETRY_MAX" ]; then break; fi
+            retry_n=$((retry_n + 1))
+            sleep "$retry_wait"
+            resolve_embed_endpoint >/dev/null 2>&1 && break
+            retry_wait=$((retry_wait * 2))
+            [ "$retry_wait" -le "${FORGE_EMBED_RETRY_CAP:-300}" ] || retry_wait="${FORGE_EMBED_RETRY_CAP:-300}"
+            [ "$retry_wait" -gt 0 ] || retry_wait=1
+        done
+        [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && echo "[spec-index] embed endpoint resolved after ${retry_n} retr(ies): ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}"
+    fi
     ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
     if [ -z "$ep" ]; then
         echo "[spec-index] skipped (no-embed-endpoint): TILLANDSIAS_EMBED_ENDPOINT is unset (${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-no verdict}) — spec_answer keeps its typed refusal (712-r5x8)"
@@ -1884,12 +1921,14 @@ ensure_forge_spec_index() {
     # window instead of failing the first launch's build on a 404. Bounded,
     # not forever: on timeout the ensure still runs so the failure is typed
     # by the producer, never silent here.
-    model="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+    # 2691-th2s: no hard default; an unset model is the producer's typed refusal.
+    model="${TILLANDSIAS_EMBED_MODEL:-}"
     deadline=$(( $(date +%s 2>/dev/null || echo 0) + ${FORGE_SPEC_INDEX_MODEL_WAIT:-600} ))
+    [ -n "$model" ] || deadline=0
     while :; do
         models="$(curl -fsS -m 3 "${ep%/}/models" 2>/dev/null)" || models=""
         case "$models" in
-            *"$model"*) break ;;
+            *"$model"*) [ -n "$model" ] && break ;;
         esac
         if [ "$(date +%s 2>/dev/null || echo 0)" -ge "$deadline" ]; then
             echo "[spec-index] embed model ${model} not served at ${ep} after ${FORGE_SPEC_INDEX_MODEL_WAIT:-600}s — running the ensure anyway so the refusal is typed, not silent"
@@ -1898,7 +1937,11 @@ ensure_forge_spec_index() {
         sleep 20
     done
     rc=0
-    verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
+    if [ -n "$generic" ]; then
+        verdict="$(bash "$generic" build "$project_dir" 2>>/tmp/forge-lifecycle.log)" || rc=$?
+    else
+        verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
+    fi
     echo "[spec-index] ${verdict:-no-verdict} (rc=${rc}, root=${FORGE_SPEC_INDEX_ROOT:-unset})"
     return 0
 }
@@ -1909,7 +1952,7 @@ ensure_forge_spec_index() {
 #
 # Pure and argument-fed so the policy is testable without an endpoint, an
 # accelerator, or a forge — the same reason format_seed_staleness exists on the
-# Rust side. scripts/test-warm-tier-model.sh exercises every branch.
+# Rust side. scripts/lua/test-warm-tier-model.lua exercises every branch.
 #
 # THE LADDER IS THE INFERENCE CONTAINER'S, NOT A SECOND ONE. images/inference/
 # entrypoint.sh classifies by VRAM/RAM and pulls T2 (qwen2.5:7b) .. T5; this
@@ -1976,6 +2019,12 @@ _tillandsias_select_warm_model() {
 # no candidate model, a failed request, or a missing curl each write a state
 # and return 0. A cold model is slow, not broken.
 warm_tier_model_fail_soft() {
+    # ORDER 2552-lexl: the warm is an ollama step; Windows/macOS hosts serve
+    # Local Experts from host Lemonade, so there is nothing to warm.
+    if [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ]; then
+        trace_lifecycle "warm" "skipped (lemonade-backend): Local Experts use host Lemonade (2552-lexl)"
+        return 0
+    fi
     local ep model accel_class available started elapsed state_dir
     state_dir="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}"
     mkdir -p "$state_dir" 2>/dev/null || true
@@ -2064,9 +2113,23 @@ start_expert_serve_fail_soft() {
     fi
     [ -n "$project_dir" ] || project_dir="$PWD"
 
+    # A project with no crates/tillandsias-plan builds no binary of its own;
+    # the image's copy (/usr/local/bin, 1788-qlwq) carries expert-serve too.
+    [ -x "$bin" ] || bin="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
     if [ ! -x "$bin" ]; then
-        trace_lifecycle "expert-serve" "skipped (no-binary): ${bin} is not installed"
+        trace_lifecycle "expert-serve" "skipped (no-binary): ${FORGE_EXPERTS_BIN_DIR}/tillandsias-plan is not installed and the image ships none"
         return 0
+    fi
+    # Without its own spec-index producer the project is served from the
+    # generic corpus root (checkout links + the forge cheatsheet bundle), the
+    # root forge-expert-corpus.sh chunks, so citations validate against it.
+    if [ ! -r "$project_dir/scripts/spec-index-ensure.sh" ]; then
+        local corpus_sh corpus_root
+        corpus_sh="${FORGE_EXPERT_CORPUS_SH:-/usr/local/lib/tillandsias/forge-expert-corpus.sh}"
+        if [ -r "$corpus_sh" ]; then
+            corpus_root="$(bash "$corpus_sh" root "$project_dir" 2>/dev/null | tail -n 1)"
+            [ -d "$corpus_root" ] && project_dir="$corpus_root"
+        fi
     fi
     # Capability probe, not a version guess: a binary without the token
     # predates the subcommand and would die on an unknown arm (order 569's
@@ -3312,8 +3375,9 @@ harness_pin() {
 #     removed OPENCODE_AUTH_CONTENT, stopped reading config.json, renamed config
 #     keys and moved serve under /api. So a marked release that is not a full
 #     v<major>.y.z (a v2, a prerelease, a draft, another tag family) is REFUSED
-#     BEFORE download until the v2 migration row 2042-44v9 closes. A rollback
-#     would not save a fresh forge, which has no last-good to roll back to;
+#     BEFORE download until the v2 migration row 2042-44v9 closes. The newest
+#     full v<major>.y.z in the release list installs instead (2568-m3ym: a fresh
+#     forge has no last-good to fall back to);
 #   - the downloaded asset must match the release's PUBLISHED sha256 digest. A
 #     missing digest or a mismatch FAILS CLOSED: nothing is installed;
 #   - a fresh version must pass harness_probe (liveness plus our contracts)
@@ -3388,9 +3452,24 @@ _require_release_harness() {
     # Held to the major line BEFORE any download (2042-44v9 owns v2).
     if ! printf '%s' "$json" | jq -e --arg m "$major" '(.draft | not) and (.prerelease | not)
             and (.tag_name | test("^v" + $m + "\\.[0-9]+\\.[0-9]+$"))' >/dev/null 2>&1; then
-        trace_lifecycle "harness" "refused:harness-release:$name:marked-latest-not-v$major:$tag (only full v$major.y.z releases install until 2042-44v9; nothing downloaded)"
-        _rel_fallback "upstream marks $tag latest, which is outside the v$major line"
-        return 0
+        trace_lifecycle "harness" "refused:harness-release:$name:marked-latest-not-v$major:$tag (only full v$major.y.z releases install until 2042-44v9; it is not downloaded)"
+        # 2568-m3ym: upstream marked v2.4.5 latest, and a fresh forge (no
+        # last-good) then had no opencode at all. Take the newest full
+        # v<major>.y.z from the release list instead; the digest checks below
+        # still apply to it.
+        local marked="$tag" list
+        list="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$repo/releases?per_page=100" 2>/dev/null)" || list=""
+        json="$(printf '%s' "$list" | jq -c --arg m "$major" '[.[]
+            | select((.draft | not) and (.prerelease | not)
+                and (.tag_name | test("^v" + $m + "\\.[0-9]+\\.[0-9]+$")))]
+            | sort_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | last // empty' 2>/dev/null)" || json=""
+        tag="$(printf '%s' "$json" | jq -r '.tag_name // empty' 2>/dev/null)" || tag=""
+        if [ -z "$tag" ]; then
+            _rel_fallback "upstream marks $marked latest, outside the v$major line, and the release list names no full v$major release"
+            return 0
+        fi
+        trace_lifecycle "harness" "$name: upstream marks $marked latest; taking the newest v$major release $tag from the release list (2568-m3ym)"
     fi
     ver="${tag#v}"
     want="$(printf '%s' "$json" | jq -r --arg a "$asset" \
@@ -3542,12 +3621,22 @@ _require_harness() {
 # Prints an actionable banner (the exit_pause trap only shows a bare exit
 # code) and exits 1 — callers invoke this INSTEAD of letting set -e fire.
 harness_missing_fatal() {
-    local name="$1"
+    local name="$1" lc="${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" got
     echo "" >&2
     echo "ERROR: the '$name' agent harness is not installed and its launch-time" >&2
-    echo "npm install failed (see the 'harness' lifecycle lines above for the" >&2
-    echo "real npm error — commonly enclave egress/proxy after 'podman system" >&2
-    echo "reset' emptied the persistent npm cache volume)." >&2
+    echo "install failed. The install's own lifecycle lines follow (2568-52k2):" >&2
+    # The lines go to a file in this container and reach stderr only under
+    # TILLANDSIAS_DEBUG, and the container is removed when this exits. So the
+    # banner carries them itself, or the real error is lost with the container
+    # (yolanda, v56.12.3.1 smoke: zero harness lines anywhere).
+    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null | tail -n 12)" || got=""
+    if [ -n "$got" ]; then
+        printf '%s\n' "$got" | sed 's/^/  /' >&2
+    else
+        echo "  (no 'harness' lifecycle line was recorded in $lc)" >&2
+    fi
+    echo "Commonly enclave egress/proxy after a substrate reset emptied the" >&2
+    echo "persistent harness cache volume." >&2
     echo "Recovery: check network/proxy, then relaunch — the install retries" >&2
     echo "at every launch. A maintenance terminal still works for diagnosis." >&2
     exit 1
@@ -4219,7 +4308,7 @@ start_flaky_installs() {
     flaky_install_start dev-tools ensure_forge_dev_tools
     flaky_install_start prebuilt-tools ensure_forge_prebuilt_tools
     # The OpenSpec pin stays in the FOREGROUND for now: openspec_init_if_absent
-    # must run on the pinned CLI (1441-myz3, scripts/test-openspec-pin.sh case
+    # must run on the pinned CLI (1441-myz3, scripts/lua/test-openspec-pin.lua case
     # 10). Moving it here needs the init chained behind it; see the audit.
     trace_lifecycle "tools" "flaky-optional installs started in the background (status: $(flaky_status_dir))"
     return 0
@@ -6028,5 +6117,39 @@ load_agent_profile() {
     echo "[forge] WARNING: agent profile not found at $p — AGENT_PROFILE is unset and generic skills such as /project-discipline are not linked" >&2
     echo "[forge]   why: the image installs config-overlay/mcp/ at /home/forge/.config-overlay/mcp/, and a drifted path was skipped silently for months (1517-p83m)" >&2
     echo "[forge]   remedy: rebuild the forge image; if this persists, report 1517-p83m with the output of: ls -la ~/.config-overlay/mcp/" >&2
+    return 0
+}
+
+# ORDER 2609-pqts. The prompted forge lane prints the Credential Channel
+# Guard's verdict ITSELF, once, on the lane's stdout, before the agent runs.
+# Until now the verdict reached the lane log only if the agent chose to echo
+# it. yolanda's v56.12.5.1 Windows §4 log was 35 lines with zero guard lines,
+# so the attest's credential step could only be INFERRED from the clone
+# succeeding.
+#
+# NO SECRET CAN BE PRINTED: only the guard's LAST stdout line is used, its
+# stderr is discarded, and the line is printed only when it is made of the
+# verdict alphabet ([A-Za-z0-9:._/=,@+-], no spaces) and carries no
+# token-shaped prefix. Anything else prints as `unparseable`.
+# Bounded at 60 s with timeout(1) when present. The guard never blocks the
+# lane: this reports, the agent still decides.
+forge_print_credential_guard_verdict() {
+    local _dir="${1:-$PWD}" _guard _out _rc _v
+    _guard="$_dir/scripts/check-credential-channel.sh"
+    if [ ! -f "$_guard" ]; then
+        echo "credential-guard: absent (this project has no scripts/check-credential-channel.sh)"
+        return 0
+    fi
+    if command -v timeout >/dev/null 2>&1; then
+        _out="$(cd "$_dir" && timeout 60 bash "$_guard" 2>/dev/null </dev/null)"; _rc=$?
+    else
+        _out="$(cd "$_dir" && bash "$_guard" 2>/dev/null </dev/null)"; _rc=$?
+    fi
+    _v="${_out##*$'\n'}"
+    case "$_v" in
+        ""|*[!A-Za-z0-9:._/=,@+-]*) _v="unparseable" ;;
+        *ghp_*|*gho_*|*ghu_*|*ghs_*|*ghr_*|*github_pat_*|*glpat-*|*xox[abp]-*) _v="unparseable" ;;
+    esac
+    echo "credential-guard: $_v rc=$_rc"
     return 0
 }

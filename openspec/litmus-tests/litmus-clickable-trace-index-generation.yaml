@@ -4,7 +4,7 @@
 # over were removed the same day. Held rather than deleted: if the Observatorium
 # resumes, this test is the record of what the trace index was contracted to do.
 # Ghost-trace detection — the one property here that was load-bearing — moved to
-# scripts/trace-coverage.sh --gate and is enforced on every build.
+# scripts/lua/trace-coverage.lua --gate and is enforced on every build.
 # @trace spec:clickable-trace-index
 name: litmus:clickable-trace-index-generation
 spec: clickable-trace-index

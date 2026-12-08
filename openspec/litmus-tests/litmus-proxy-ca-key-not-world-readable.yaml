@@ -1,14 +1,21 @@
 name: litmus:proxy-ca-key-not-world-readable
 spec: podman-secrets-integration
 description: >
-  Pin the CA-private-key privacy contract (security packet 755-qcxh). The
-  launcher deliberately left /tmp/tillandsias-ca/intermediate.key world-readable
+  Pin the CA-private-key privacy contract (security packet 755-qcxh, reshaped
+  by order 2609-gt7x). The launcher once left the enclave CA key world-readable
   (0644) so squid could read it through a bind mount — meaning any local uid
-  could mint certificates the enclave trusts. The fix restores what the
-  podman-secrets-integration spec always mandated: the key travels as the
-  `tillandsias-ca-key` podman secret (uid=1000,gid=1000,mode=0400), the host
-  file is clamped to 0600, and ensure_ca_bundle heals pre-fix 0644 keys DOWN
-  instead of up.
+  could mint certificates the enclave trusts. 755-qcxh moved the key to secret
+  delivery and clamped the host file to 0600.
+
+  Order 2609-gt7x (operator ruling 2026-12-05) removed squid's cache and the
+  TLS interception that existed for it, so the proxy now receives NO enclave CA
+  material at all: no key, no certificate, by any delivery. The guard is
+  therefore stronger, not gone: the proxy arg builder and the launcher scripts
+  must deliver nothing, the entrypoint must read nothing, and the listener key
+  the proxy makes for itself must be owner-only and stay in the container. The
+  enclave CA is unchanged and still signs the local HTTPS chain, so its host
+  key file must still be 0600 and ensure_ca_bundle must still heal a 0644 key
+  DOWN.
 
   This is a BEHAVIOUR pin, not a string pin (753-ii5f discipline): the mode
   check runs against the live key file when one exists, and the source pins
@@ -24,27 +31,27 @@ preconditions:
   - workspace contains images/proxy/entrypoint.sh
 
 critical_path:
-  - step: "Req: the proxy arg builder delivers the key as a tmpfs runtime secret file, never from durable disk"
-    # 1118-fqfk slice 2a: the key is a 0444 file in the 0700 tmpfs dir
-    # $XDG_RUNTIME_DIR/tillandsias/secrets (no other host user can traverse
-    # it), bound read-only at /run/secrets/tillandsias-ca-key. A bind of
-    # intermediate.key from the CA dir, or a podman --secret (plaintext under
-    # the containers storage dir), fails.
+  - step: "Req: the proxy arg builder delivers NO enclave CA material (no key, no cert, no secret, no bind)"
+    # 2609-gt7x: the proxy holds no CA. A runtime secret file, a bind of
+    # intermediate.key or intermediate.crt, a podman --secret, or any
+    # /run/secrets or /etc/squid/certs mount in build_proxy_run_args fails.
+    # scripts/lua/test-runtime-secret-mounts.lua plants both regressions.
     command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; \"$P\" script run scripts/lua/check-runtime-secret-mounts.lua -- proxy 2>&1"
     timeout_ms: 10000
-    expected_behavior: "ok: tmpfs-file delivery from the 0700 secrets dir, no durable key bind"
+    expected_behavior: "ok: the proxy receives no certificate material"
+    assert_output_contains: "ok:runtime-secret-mounts:proxy"
 
-  - step: "Req: secret mount options keep the key least-privilege for the proxy uid"
-    command: "grep -q 'PROXY_CA_KEY_SECRET_OPTS: &str = \"uid=1000,gid=1000,mode=0400\"' crates/tillandsias-headless/src/main.rs && echo 'ok: uid/gid 1000 mode 0400'"
+  - step: "Req: the CA-key secret constants and the proxy key-secret writer are gone from the launcher"
+    command: "! grep -Eq 'PROXY_CA_KEY_SECRET|fn ensure_proxy_ca_key_secret|ProxyCaCheck' crates/tillandsias-headless/src/main.rs && ! grep -Eq '^[^#]*(tillandsias-ca-key|squid/certs/intermediate)' scripts/orchestrate-enclave.sh scripts/diagnose-proxy.sh && echo 'ok: no launcher hands the proxy a CA key or cert'"
     timeout_ms: 10000
-    expected_behavior: "ok: uid/gid 1000 mode 0400"
+    expected_behavior: "ok: no launcher hands the proxy a CA key or cert"
 
-  - step: "Req: the entrypoint has exactly one KEY path (secret) — the key bind-mount fallback is gone"
-    # The CERT branch keeps its bind-mount fallback on purpose (public
-    # material); only the private-key fallback may never return.
-    command: "grep -q 'cp /run/secrets/tillandsias-ca-key' images/proxy/entrypoint.sh && ! grep -q 'CA key already present' images/proxy/entrypoint.sh && echo 'ok: secret-only key path'"
+  - step: "Req: the entrypoint reads no delivered key and makes its own listener key owner-only, in the container"
+    # The listener pair is generated under `umask 077` into the container's
+    # runtime dir and chmod 600; nothing copies it anywhere else.
+    command: "! grep -Eq '^[^#]*(/run/secrets|tillandsias-ca-|intermediate[.](crt|key)|CA key already present)' images/proxy/entrypoint.sh && grep -Fq 'umask 077' images/proxy/entrypoint.sh && grep -Fq 'LISTENER_DIR=/var/run/squid' images/proxy/entrypoint.sh && grep -Fq 'chmod 600 \"$LISTENER_DIR/listener.key\"' images/proxy/entrypoint.sh && ! grep -Eq '^[^#]*(cp|mv|cat|tee) [^#]*listener[.]key' images/proxy/entrypoint.sh && echo 'ok: no delivered key; listener key owner-only and container-local'"
     timeout_ms: 10000
-    expected_behavior: "ok: secret-only key path"
+    expected_behavior: "ok: no delivered key; listener key owner-only and container-local"
 
   - step: "Req: ensure_ca_bundle clamps DOWN to 0600 — the old 0644 modes are gone from the key path"
     # ORDER 925-erjs. Was `grep -A3 … | grep -q 'from_mode(0o600)'` — three
@@ -65,24 +72,24 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "ok: live 0600, 0644 detected as violation"
 
-  - step: "clamp-ca-material's selftest passes: it clamps, stays idempotent, and each violation says why and what clears it (1247-cam7)"
-    # The script's --selftest was run by nothing until this step. It holds the
+  - step: "clamp-ca-material's fixture passes: it clamps, stays idempotent, reads key modes through symlinks, and each violation says why and what clears it (1247-cam7, 2623-f35p)"
+    # The .sh's --selftest, ported to a Lua fixture in 2623-f35p. It holds the
     # executed-remedy cases for its refusals (1247-amcu criterion 5).
-    command: "out=$(bash scripts/clamp-ca-material.sh --selftest 2>&1); case \"$out\" in *'selftest:clamp-ca-material:'*' cases PASS'*) echo 'ok: clamp-ca-material selftest passes' ;; *) echo \"FAIL: $out\"; exit 1 ;; esac"
-    timeout_ms: 10000
-    expected_behavior: "ok: clamp-ca-material selftest passes"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-clamp-ca-material.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:clamp-ca-material:12 arms"
 
 observability:
   traces:
     - "@trace spec:podman-secrets-integration"
     - "@trace spec:proxy-container"
     - "@trace spec:secret-rotation"
-  expected_log: "CA private key delivered as podman secret; host file owner-only; world-readable key rejected"
+  expected_log: "proxy receives no CA material; host CA key file owner-only; world-readable key rejected"
   log_fields:
     spec: "podman-secrets-integration"
     test: "proxy-ca-key-not-world-readable"
     artifact: "crates/tillandsias-headless/src/main.rs"
 
 rollback:
-  on_failure: "run stat -c %a /tmp/tillandsias-ca/intermediate.key — anything but 600 means ensure_ca_bundle's clamp regressed; check build_proxy_run_args for a reintroduced intermediate.key bind mount"
+  on_failure: "run stat -c %a /tmp/tillandsias-ca/intermediate.key — anything but 600 means ensure_ca_bundle's clamp regressed; check build_proxy_run_args for any reintroduced CA key or cert delivery (the proxy must hold none, 2609-gt7x)"
   command: "stat -c %a /tmp/tillandsias-ca/intermediate.key 2>/dev/null || echo 'no live CA'"

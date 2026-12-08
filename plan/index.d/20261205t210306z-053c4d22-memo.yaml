@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: proxy-cache-never-hits
+    event:
+      type: progress
+      ts: "2026-12-05T21:03:06Z"
+      agent_id: linux-memo-claude-20261205t210306z
+      host: memo
+      summary: |
+        SUPERSEDED by operator ruling 2026-12-05 (order 2609-gt7x), after this row closed on standard caching. Ruling, verbatim: "We do want our local certificate chain for the local web servers to use HTTPS, and every local connection to our sockets should be secured, so only remove the squid and its cache certificates, and leave the rest of the certificate chain untouched." The cache this row made reachable is being removed, not tuned: a 62-minute audit of the live proxy on memo the same day counted 1346 TCP_TUNNEL, 9 TCP_MISS and 0 hits, the store had no persistent mount, and the bump broke lemond's downloader in the inference container (curl 60, 2555-xx2m). yoga's MISS then MEM_HIT on one identical URL stays true as a measurement of v56.12.5.1; it stops describing the system once 2609-gt7x lands. Status not changed by this note. Change: openspec/changes/retire-proxy-cache.

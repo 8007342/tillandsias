@@ -73,10 +73,10 @@ Knowledge cheatsheets MUST NOT contain references to Tillandsias, its codebase, 
 
 ### Requirement: External debug source fetching
 <!-- req-id: f5b3139a -->
-The project MUST provide `scripts/fetch-debug-source.sh` for on-demand fetching of external dependency source code into a gitignored `vendor/debug/` directory.
+The project MUST provide `scripts/lua/fetch-debug-source.lua` for on-demand fetching of external dependency source code into a gitignored `vendor/debug/` directory.
 
 #### Scenario: Fetch external source
-- **WHEN** a developer runs `scripts/fetch-debug-source.sh crun v1.19`
+- **WHEN** a developer runs `tillandsias-plan script run scripts/lua/fetch-debug-source.lua -- crun v1.19`
 - **THEN** the script MUST clone or download the specified version to `vendor/debug/crun/`
 - **AND** the directory MUST be gitignored
 

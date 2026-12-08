@@ -101,7 +101,7 @@
 # For that rule to hold, a step name that itself contains `:runs=` is
 # rewritten to `_runs=` in the reported key (no emitter names steps that way;
 # the rewrite keeps the rule true rather than documented). Pinned by a
-# colon-bearing step name in scripts/test-cycle-metrics-recurrence.sh.
+# colon-bearing step name in scripts/test-cycle-metrics-recurrence.lua.
 #
 # STEP NAMES ARE SANITISED BEFORE THEY REACH A LINE. The grammar is
 # whitespace- and comma-delimited, and the three lines are read back ONE PER
@@ -298,10 +298,20 @@ if ! command -v metrics_default_log >/dev/null 2>&1; then
     }
 fi
 _metrics_default_log() { metrics_default_log "$1" "$REPO_ROOT"; }
+# ORDER (packet: metrics-default-log-refusal-leaves-only-the-subshell). The
+# resolver runs inside $(...), so the stub's `exit 2` above ended only that
+# subshell: the refusal printed and the reporter carried on with an EMPTY path,
+# for minutes. Resolve each default here, at top level, and exit when it fails.
+# printf -v assigns without another subshell.
+_default_log_into() {
+    local _p
+    _p="$(_metrics_default_log "$2")" || exit 2
+    printf -v "$1" '%s' "$_p"
+}
 
-USAGE_LOG="${TILLANDSIAS_EXPERT_USAGE_LOG:-$(_metrics_default_log forge-expert-usage.jsonl)}"
-FLOW_LOG="${TILLANDSIAS_CYCLE_FLOW_LOG:-$(_metrics_default_log tillandsias-cycle-flow.jsonl)}"
-TIMING_LOG="${TILLANDSIAS_TIMING_LOG:-$(_metrics_default_log tillandsias-timing.jsonl)}"
+USAGE_LOG="${TILLANDSIAS_EXPERT_USAGE_LOG:-}"; [ -n "$USAGE_LOG" ] || _default_log_into USAGE_LOG forge-expert-usage.jsonl
+FLOW_LOG="${TILLANDSIAS_CYCLE_FLOW_LOG:-}"; [ -n "$FLOW_LOG" ] || _default_log_into FLOW_LOG tillandsias-cycle-flow.jsonl
+TIMING_LOG="${TILLANDSIAS_TIMING_LOG:-}"; [ -n "$TIMING_LOG" ] || _default_log_into TIMING_LOG tillandsias-timing.jsonl
 # ORDER 1915-gtph. ONE GATE RUN, ONE ID. build.sh --check exports
 # TILLANDSIAS_TIMING_RUN_ID for its whole run, so its build-check total row,
 # every phase row and every row its children write can be grouped without
@@ -323,7 +333,7 @@ esac
 # agent states the number and the script folds it — the check-mcp-surface shape.
 # What this buys over prose in a handoff is that the attestation becomes
 # structured, logged, and comparable across cycles.
-TOKENS_LOG="${TILLANDSIAS_TOKENS_LOG:-$(_metrics_default_log tillandsias-tokens.jsonl)}"
+TOKENS_LOG="${TILLANDSIAS_TOKENS_LOG:-}"; [ -n "$TOKENS_LOG" ] || _default_log_into TOKENS_LOG tillandsias-tokens.jsonl
 
 # ── ORDER 1096-p3tn: a SECOND live timing log makes every count a partition ──
 # The refusal above closes the path that CREATES a second log. This closes the
@@ -356,7 +366,7 @@ TOKENS_LOG="${TILLANDSIAS_TOKENS_LOG:-$(_metrics_default_log tillandsias-tokens.
 # take down the step they are measuring; and an --emit-flow caller is not even
 # reading the timing log. Refusing there couples an unrelated writer to a
 # timing-log split — measured: with /tmp debris present,
-# test-cycle-flow-emit-idempotency.sh failed 12 scenarios because a FLOW emit
+# test-cycle-flow-emit-idempotency.lua failed 12 scenarios because a FLOW emit
 # was refused over a TIMING log. The split matters when numbers are PUBLISHED,
 # which is this script's reporting path, so the guard lives there.
 case "${1:-}" in
@@ -597,7 +607,7 @@ fi
 #       label=<what> [since=<utc>] [transcript=<path>]
 #
 # --from-transcript (order 1437-3pj7) measures the token fields with
-# scripts/session-tokens.sh from the harness transcript instead of taking them
+# `tillandsias-plan session-tokens` from the harness transcript instead of taking them
 # from the caller, and prints the measured line; every record carries `source`.
 #
 # `label` is what makes token_recur: possible: it names the WORK, not the cycle,
@@ -642,7 +652,16 @@ if [ "${1:-}" = "--emit-tokens" ]; then
         et_st_args=()
         [ -n "$et_transcript" ] && et_st_args+=(--transcript "$et_transcript")
         [ -n "$et_since" ] && et_st_args+=(--since "$et_since")
-        et_line="$(bash "$(dirname "$0")/session-tokens.sh" ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
+        # The work is `tillandsias-plan session-tokens`; with no binary the
+        # answer is source=absent (the resolver-only session-tokens.sh shim
+        # was removed, 2627-v848).
+        . "$SCRIPT_DIR/plan-binary-probe.sh"
+        et_plan="$(cd "$REPO_ROOT" && resolve_plan_binary 2>/dev/null)" || et_plan=""
+        case "$et_plan" in ./*) et_plan="$REPO_ROOT/${et_plan#./}" ;; esac
+        et_line=""
+        if [ -n "$et_plan" ]; then
+            et_line="$("$et_plan" session-tokens ${et_st_args[@]+"${et_st_args[@]}"} 2>/dev/null)" || et_line=""
+        fi
         [ -n "$et_line" ] || et_line="main_ctx=0 main_ctx_cumulative=0 subagent_tokens=0 agents=0 by_model=- source=absent"
         for kv in $et_line; do
             case "$kv" in
@@ -738,7 +757,7 @@ if [ "${1:-}" = "--emit-flow" ]; then
     # the omission stops being able to produce a poisoned row at all.
     #
     # `-` is now unreachable by construction, which is the pinned property
-    # (test-cycle-flow-emit-idempotency.sh scenarios 5 and 8): a sentinel that
+    # (test-cycle-flow-emit-idempotency.lua scenarios 5 and 8): a sentinel that
     # cannot be written cannot be mistaken for a cycle id, and the replace-key
     # (host+cycle) can no longer collapse every unlabelled cycle onto one row.
     #
@@ -962,7 +981,7 @@ printf 'experts_substitution: unknown (needs the agent harness tool log; not der
 # is retro-labelled by a fact nobody recorded. An `ok-unexposed` cycle also
 # fires the mcp_outage: line, because a read path that silently degraded for a
 # whole cycle IS the outage 737-zcj5 was built to stop losing.
-HEALTH_LOG="${TILLANDSIAS_EXPERT_HEALTH_LOG:-$(_metrics_default_log forge-expert-health.jsonl)}"
+HEALTH_LOG="${TILLANDSIAS_EXPERT_HEALTH_LOG:-}"; [ -n "$HEALTH_LOG" ] || _default_log_into HEALTH_LOG forge-expert-health.jsonl
 mcp_health="unprobed"
 mcp_outages=0
 if [ -s "$HEALTH_LOG" ]; then
@@ -1609,7 +1628,7 @@ if [ -n "$SINCE_REF" ] && git -C "$REPO_ROOT" rev-parse --verify "$SINCE_REF" >/
     # merged. The merge commit itself still counts: making it was cycle work.
     commits="$(git -C "$REPO_ROOT" rev-list --count --first-parent "${SINCE_REF}..HEAD" 2>/dev/null || echo -)"
 fi
-# traces= is read from `scripts/trace-coverage.sh --gate`, the ghost-trace
+# traces= is read from the trace-coverage gate (`--gate`), the ghost-trace
 # ratchet that REPLACED the rendered trace index (order 625, 2026-08-08).
 #
 # ORDER 1004-j4p4 — THIS BLOCK PROBED A SCRIPT THAT NO LONGER EXISTED. Until
@@ -1629,7 +1648,11 @@ fi
 # The probe's exit code sets the FIELD, never the reporter's: gate exit 0 is
 # current, exit 1 (a new ghost, or a baseline that must be pruned) is stale,
 # any other exit is an unavailable: that carries the code.
-traces_probe="$REPO_ROOT/scripts/trace-coverage.sh"
+# 2624-tclu: the gate is scripts/lua/trace-coverage.lua since the .sh's port, run
+# through PLAN_BIN (resolved above); no runner is named, not "unknown".
+traces_probe="$REPO_ROOT/scripts/lua/trace-coverage.lua"
+_tc_plan="$PLAN_BIN"
+case "$_tc_plan" in ./*) _tc_plan="$REPO_ROOT/${_tc_plan#./}" ;; esac
 if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
     # 2006-wahn: a FIXTURE that asks about other lines opts out of the
     # repository-wide ghost-trace gate, measured at 1.75 s a call on the macOS
@@ -1637,12 +1660,12 @@ if [ "${TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES:-0}" = 1 ]; then
     # alone outran its 30 s step budget. Like SKIP_GRADE, the field still prints
     # and says why. Never set by a cycle.
     traces="skipped:source=TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES"
-elif [ ! -e "$traces_probe" ]; then
-    traces="unavailable:probe-missing:scripts/trace-coverage.sh"
-elif [ ! -x "$traces_probe" ]; then
-    traces="unavailable:probe-not-executable:scripts/trace-coverage.sh"
+elif [ ! -f "$traces_probe" ]; then
+    traces="unavailable:probe-missing:scripts/lua/trace-coverage.lua"
+elif [ -z "$_tc_plan" ]; then
+    traces="unavailable:no-plan-binary"
 else
-    out="$("$traces_probe" --gate 2>/dev/null)"; traces_rc=$?
+    out="$("$_tc_plan" script run "$traces_probe" -- --gate --root "$REPO_ROOT" 2>/dev/null)"; traces_rc=$?
     case "$traces_rc" in
         0) case "$out" in
                *ok:ghost-trace-gate*) traces="current" ;;

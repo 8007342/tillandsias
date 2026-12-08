@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-lemonade-relay-waits-out-lemonades-600-s-cap-on-media-routes
+    field: status
+    value: completed
+    ts: "2026-12-02T08:21:36Z"
+    host: doris-forge
+
+events:
+  - packet_id: the-lemonade-relay-waits-out-lemonades-600-s-cap-on-media-routes
+    event:
+      type: completed
+      ts: "2026-12-02T08:21:36Z"
+      host: doris-forge
+      summary: |-
+        status 'completed' with evidence_refs: 6a161b77d (#1808 merged to linux-next) + v56.12.2.1 smoke on doris (attest a17b976e6): 8-step Flux edit 200 in 271.8 s
+  - packet_id: the-lemonade-relay-waits-out-lemonades-600-s-cap-on-media-routes
+    event:
+      type: note
+      ts: "2026-12-02T08:21:36Z"
+      host: doris-forge
+      summary: |-
+        closed: landed in #1808; live 8-step edit returned 200 on v56.12.2.1

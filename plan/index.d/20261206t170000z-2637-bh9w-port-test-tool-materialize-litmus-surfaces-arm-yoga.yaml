@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt. Claimed with lenovinha (2626-yzqe closed, #1970) and macbookair.
+packets:
+  - packet_id: port-test-tool-materialize-litmus-surfaces-arm-sh-to-lua
+    order: 2637-bh9w
+    status: in_progress
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts]
+    size: S
+    title: |
+      Port scripts/test-tool-materialize-litmus-surfaces-arm.sh to scripts/lua/test-tool-materialize-litmus-surfaces-arm.lua with the same arms, skips and verdict, and rebind gate step 414
+    exit_criteria:
+      - 'scripts/test-tool-materialize-litmus-surfaces-arm.sh is deleted and off the portability floors; gate step 414 binds STEP_LUA.'
+      - 'The Lua fixture gives the same verdict as the .sh on yoga; with a stub sysctl on PATH arm 4 passes, and a stub that ignores LC_ALL=C turns arm 4 red.'
+      - 'A darwin STEP_SECOND_REGIME of the Lua fixture is recorded on step 414.'
+    unscoreable: 'gate step 414 runs the fixture; there is no litmus test that names it'
+    related: [1269-gfdi, 1300-q7eq, 2626-yzqe, 2400-prg4]
+    next_action: Land the PR from work/2637-bh9w after the darwin regime and the thaw.

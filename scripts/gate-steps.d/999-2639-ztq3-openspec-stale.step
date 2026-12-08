@@ -1,0 +1,12 @@
+# Gate step 2639-ztq3 — data, not code (order 1072-b7eq).
+#
+# The OpenSpec stale-change notice ages a change from its last commit and reads
+# quoted created: dates (2639-ztq3, 2643-7t5a). Hermetic: a scratch git repo
+# under target/plan-scratch with fixed commit times and a fixed clock.
+# STEP_LUA is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the OpenSpec stale-change notice ages from the last touch and reads quoted dates (2639-ztq3, 2643-7t5a)"
+STEP_LUA="scripts/lua/test-check-openspec-stale-changes.lua"
+STEP_ERROR="the stale-change notice regressed: it ages from created:, skips a quoted date, or skips an unparseable one in silence — see the FAIL lines above"
+STEP_OK="check-openspec-stale-changes fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:check-openspec-stale-changes:11 arms at 5172c58b0 (Darwin arm64, rc 0)"
+STEP_READS="scripts/lua/check-openspec-stale-changes.lua scripts/lua/test-check-openspec-stale-changes.lua scripts/hooks/pre-commit-openspec.sh"
