@@ -897,7 +897,9 @@ pub async fn run_grounded(
     //    REAL: tokio::time::timeout around each synthesis dispatch) ─────────
     let mut synth_tasks = tokio::task::JoinSet::new();
     let mut retrieved: Vec<Option<Vec<ScoredChunk>>> = (0..trimmed.len()).map(|_| None).collect();
-    let thresholds = spec::RefusalThresholds::from_env();
+    // 2685-ggf3: synthesis gates on the floor measured for THIS index's
+    // embedder (spec::EMBEDDER_FLOORS); retrieve never gates (run_retrieve).
+    let (thresholds, _floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
     let mut best_floored: f32 = 0.0;
     let mut floored_rule = spec::RefusalRule::BelowFloor;
     // ORDER 1815-tei4: the forge's context pack, read once per request (the
@@ -909,13 +911,16 @@ pub async fn run_grounded(
         // ORDER 1822-dmwz: dense cosine fused with BM25 over the variant's
         // own words by RRF; the carried score is still the cosine, so the
         // floors below keep their calibrated meaning. RETRIEVE_K unchanged.
-        let top = spec::hybrid_top_k(
+        // 2692-afz3: project chunks first; cheatsheets only when the
+        // project tier is under its floor.
+        let (top, _coverage_by_domain) = tiered_top_k(
             &p.prompt,
             qv,
-            &entry.vectors,
-            entry.lexical(),
+            entry,
             &selected,
             RETRIEVE_K,
+            &thresholds,
+            domain.is_some(),
         );
         // Coverage is decided by the BEST score; citation-worthiness per
         // chunk. A variant whose best hit is under the refusal floor is
@@ -1261,6 +1266,81 @@ fn excerpt_of(text: &str, max_chars: usize) -> String {
     s
 }
 
+/// @trace order:2692-afz3. Project-first retrieval. With no domain filter,
+/// the project's own chunks (every kind except the bundled `cheatsheet`) are
+/// ranked first. When their best hit clears the refusal rule, the answer is
+/// project-only and the cheatsheets are not consulted. When it does not, the
+/// top k/2 project hits come first, then the top cheatsheet hits fill the
+/// rest, so the bundle can still answer a tool question without drowning the
+/// project. A domain filter keeps the old single ranking.
+///
+/// Why tiers and not a score boost: doris 2026-12-08 (tlatoani.net,
+/// Qwen3-Embedding-0.6B) measured the best project chunk at .516, 7th behind
+/// cheatsheet chunks at .530-.550. A boost would need a measured margin per
+/// embedder; the tier needs none.
+///
+/// Returns the ordered hits and the per-domain coverage the answer reports.
+pub fn tiered_top_k(
+    query: &str,
+    qv: &[f32],
+    entry: &SpecIndexEntry,
+    selected: &[usize],
+    k: usize,
+    thresholds: &spec::RefusalThresholds,
+    domain_filtered: bool,
+) -> (Vec<(usize, f32)>, serde_json::Value) {
+    let rank = |idx: &[usize], k: usize| {
+        spec::hybrid_top_k(query, qv, &entry.vectors, entry.lexical(), idx, k)
+    };
+    let best_of = |hits: &[(usize, f32)]| hits.iter().map(|(_, s)| *s).fold(0.0f32, f32::max);
+    let clears = |hits: &[(usize, f32)]| {
+        let scored: Vec<ScoredChunk> = hits
+            .iter()
+            .map(|(i, s)| ScoredChunk {
+                chunk: entry.chunks[*i].clone(),
+                score: *s,
+            })
+            .collect();
+        matches!(
+            spec::apply_refusal_rule(scored, Some(query), thresholds),
+            spec::FloorDecision::Keep(_)
+        )
+    };
+    let (project, bundle): (Vec<usize>, Vec<usize>) = selected
+        .iter()
+        .partition(|&&i| entry.chunks[i].kind != "cheatsheet");
+    if domain_filtered || project.is_empty() || bundle.is_empty() {
+        let hits = rank(selected, k);
+        let cov = serde_json::json!({
+            "tiered": false,
+            "project": {"chunks": project.len()},
+            "cheatsheet": {"chunks": bundle.len()},
+        });
+        return (hits, cov);
+    }
+    let p_hits = rank(&project, k);
+    let p_ok = clears(&p_hits);
+    if p_ok {
+        let cov = serde_json::json!({
+            "tiered": true,
+            "project": {"chunks": project.len(), "best": best_of(&p_hits), "above_refusal_floor": true},
+            "cheatsheet": {"chunks": bundle.len(), "consulted": false},
+        });
+        return (p_hits, cov);
+    }
+    let c_hits = rank(&bundle, k);
+    let c_ok = clears(&c_hits);
+    let keep_p = (k / 2).min(p_hits.len());
+    let mut hits: Vec<(usize, f32)> = p_hits[..keep_p].to_vec();
+    hits.extend(c_hits.iter().take(k - keep_p).copied());
+    let cov = serde_json::json!({
+        "tiered": true,
+        "project": {"chunks": project.len(), "best": best_of(&p_hits), "above_refusal_floor": false},
+        "cheatsheet": {"chunks": bundle.len(), "consulted": true, "best": best_of(&c_hits), "above_refusal_floor": c_ok},
+    });
+    (hits, cov)
+}
+
 /// Retrieve-only answer for `query` over `entry`: the top hits with path,
 /// lines, key, kind, score, whether each clears the per-chunk floor, and an
 /// excerpt, inside [`RETRIEVE_EXCERPT_BUDGET`]. Never calls a chat endpoint.
@@ -1326,15 +1406,16 @@ pub fn run_retrieve(
             Vec::new(),
         );
     };
-    let top = spec::hybrid_top_k(
+    let (thresholds, floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
+    let (top, coverage_by_domain) = tiered_top_k(
         query,
         &qv,
-        &entry.vectors,
-        entry.lexical(),
+        entry,
         &selected,
         RETRIEVE_K,
+        &thresholds,
+        domain.is_some(),
     );
-    let thresholds = spec::RefusalThresholds::from_env();
     let mut left = RETRIEVE_EXCERPT_BUDGET;
     let results: Vec<serde_json::Value> = top
         .iter()
@@ -1346,6 +1427,7 @@ pub fn run_retrieve(
                 "path": c.path,
                 "line_start": c.line_start,
                 "line_end": c.line_end,
+                "id": excerpt_id(freshness.source_commit(), c),
                 "key": c.key,
                 "kind": c.kind,
                 "score": score,
@@ -1361,20 +1443,130 @@ pub fn run_retrieve(
             score: *score,
         })
         .collect();
-    match spec::apply_refusal_rule(scored, Some(query), &thresholds) {
+    // 2685-ggf3: retrieve NEVER refuses on the floor. The floor is weak for
+    // some embedders (nomic at 0.62 still answered 11/70 far questions), and
+    // a cloud caller judging excerpts itself is better served by every
+    // scored excerpt than by a refusal. The floor's verdict is reported as
+    // `coverage`, with which floor was applied and where it came from;
+    // only synthesis (run_grounded) is gated by it.
+    let best = top.iter().map(|(_, s)| *s).fold(f32::MIN, f32::max);
+    let coverage = match spec::apply_refusal_rule(scored, Some(query), &thresholds) {
         spec::FloorDecision::Keep(_) => serde_json::json!({
-            "confidence": "retrieved",
-            "query": query,
-            "results": results,
-            "freshness": fresh,
-            "rag_source_commit": freshness.source_commit(),
+            "above_refusal_floor": true,
+            "rule": serde_json::Value::Null,
+            "best": best,
+            "refusal_floor": thresholds.refusal,
+            "floor_source": floor_source.label(),
         }),
-        spec::FloorDecision::OutOfCoverage { best, rule } => unsupported(
+        spec::FloorDecision::OutOfCoverage { best, rule } => serde_json::json!({
+            "above_refusal_floor": false,
+            "rule": rule.as_str(),
+            "best": best,
+            "refusal_floor": thresholds.refusal,
+            "floor_source": floor_source.label(),
+        }),
+    };
+    serde_json::json!({
+        "confidence": "retrieved",
+        "query": query,
+        "results": results,
+        "coverage": coverage,
+        "coverage_by_domain": coverage_by_domain,
+        "freshness": fresh,
+        "rag_source_commit": freshness.source_commit(),
+    })
+}
+// ── ORDER 2685-jvp6 (B3, ids half): excerpt ids bound to the source commit ──
+//
+// A retrieve result's lines are true only at the commit the index was built
+// from. An id that a caller holds and expands later must therefore carry
+// that commit, and expansion must REFUSE when the index has moved on rather
+// than hand back whatever now sits at those line numbers (shifted lines are
+// a well-formed wrong answer). Shape: `x1:<commit>:<start>-<end>:<path>`,
+// the path last so a ':' inside it cannot break parsing.
+
+/// The id of `chunk` as served from an index at `commit`.
+pub fn excerpt_id(commit: &str, chunk: &crate::spec::Chunk) -> String {
+    format!(
+        "x1:{commit}:{}-{}:{}",
+        chunk.line_start, chunk.line_end, chunk.path
+    )
+}
+
+/// A parsed excerpt id: (commit, line_start, line_end, path).
+pub fn parse_excerpt_id(id: &str) -> Option<(String, usize, usize, String)> {
+    let rest = id.strip_prefix("x1:")?;
+    let (commit, rest) = rest.split_once(':')?;
+    let (range, path) = rest.split_once(':')?;
+    let (a, b) = range.split_once('-')?;
+    let (a, b) = (a.parse().ok()?, b.parse().ok()?);
+    if commit.is_empty() || path.is_empty() || a == 0 || b < a {
+        return None;
+    }
+    Some((commit.to_string(), a, b, path.to_string()))
+}
+
+/// Expand an excerpt id to its full chunk text, from `entry` only.
+/// Typed answers, never other lines:
+///   `retrieved`              the chunk, with its full text
+///   `unsupported: stale: …`  the id names another commit than the index's
+///   `unsupported: unbound: …` the index records no commit, so no id can be
+///                            proved current
+///   `unsupported: …`         malformed id, or no chunk at those lines
+pub fn expand_excerpt(entry: &SpecIndexEntry, id: &str) -> serde_json::Value {
+    let freshness = entry.freshness();
+    let now = freshness.source_commit().to_string();
+    let refuse = |answer: String, stale: bool| {
+        serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: {answer}"),
+            "id": id,
+            "stale": stale,
+            "rag_source_commit": now,
+        })
+    };
+    let Some((commit, a, b, path)) = parse_excerpt_id(id) else {
+        return refuse(
+            "malformed excerpt id — expected x1:<commit>:<start>-<end>:<path>".to_string(),
+            false,
+        );
+    };
+    if now == "unknown" {
+        return refuse(
             format!(
-                "nothing in the corpus clears the refusal floor for this question (rule {}, best score {best:.3}); the scores below are returned so the caller can judge",
-                rule.as_str()
+                "unbound: the index at {} records no source commit, so no excerpt id can be proved current — rebuild the index",
+                entry.dir.display()
             ),
-            results,
+            false,
+        );
+    }
+    if commit != now {
+        return refuse(
+            format!(
+                "stale: this id is bound to {commit} but the index now serves {now}; lines may have shifted, so it is not expanded — retrieve again for a current id"
+            ),
+            true,
+        );
+    }
+    match entry
+        .chunks
+        .iter()
+        .find(|c| c.path == path && c.line_start == a && c.line_end == b)
+    {
+        Some(c) => serde_json::json!({
+            "confidence": "retrieved",
+            "id": id,
+            "path": c.path,
+            "line_start": c.line_start,
+            "line_end": c.line_end,
+            "key": c.key,
+            "kind": c.kind,
+            "text": c.text,
+            "rag_source_commit": now,
+        }),
+        None => refuse(
+            format!("no chunk at {path}:{a}-{b} in the index at {now}"),
+            false,
         ),
     }
 }
@@ -1902,12 +2094,195 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Under the refusal floor the answer is a TYPED `unsupported:` — and the
-    /// scores are still listed, because the floor is weak for some embedders
-    /// (2677-2pps: nomic at 0.62 accepts 9 of 10 out-of-corpus questions) and
-    /// the caller must be able to judge for itself.
+    // ── ORDER 2692-afz3: project-first retrieval ─────────────────────────
+
+    /// An index whose chunk i carries vectors[i], so a test can make the
+    /// bundled cheatsheet the closer match on purpose.
+    fn entry_with_vectors(dir: &Path, chunks: Vec<Chunk>, vectors: &[&str]) -> SpecIndexEntry {
+        let _ = entry_with(dir, chunks, Some("c0ffee1"));
+        std::fs::write(dir.join("vectors.jsonl"), vectors.join("\n") + "\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("fixture entry reloads")
+    }
+
+    /// doris's case, red before this order: the cheatsheet is the closer
+    /// cosine (1.0 vs 0.30, both chunks name the words), and the project's
+    /// README must still come first. The project tier is under the floor, so
+    /// the cheatsheet is consulted and follows it.
     #[test]
-    fn retrieve_under_the_floor_is_typed_unsupported_and_keeps_the_scores() {
+    fn project_ranks_before_a_closer_cheatsheet_and_coverage_is_per_domain() {
+        let root = fixture_root("tier-under");
+        let mut readme = chunk(0, "qr dialog", "project", "README.md");
+        readme.text = "the qr dialog encodes the page url".to_string();
+        let mut sheet = chunk(1, "jq", "cheatsheet", "cheatsheets/utils/jq.md");
+        sheet.text = "jq encodes json; the qr dialog is not here".to_string();
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![readme, sheet],
+            &["[0.3,0.954]", "[1.0,0.0]"],
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "what does the qr dialog encode");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r[0]["path"], "README.md", "project first: {v}");
+        assert_eq!(r[1]["path"], "cheatsheets/utils/jq.md", "{v}");
+        assert!(
+            r[1]["score"].as_f64() > r[0]["score"].as_f64(),
+            "the cheatsheet IS closer: {v}"
+        );
+        let cov = &v["coverage_by_domain"];
+        assert_eq!(cov["tiered"], true, "{v}");
+        assert_eq!(cov["project"]["above_refusal_floor"], false, "{v}");
+        assert_eq!(cov["cheatsheet"]["consulted"], true, "{v}");
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project tier that clears the floor answers alone: the cheatsheets
+    /// are not consulted, however close they are.
+    #[test]
+    fn a_covered_project_answers_alone() {
+        let root = fixture_root("tier-covered");
+        let mut readme = chunk(0, "qr dialog", "project", "README.md");
+        readme.text = "the qr dialog encodes the page url".to_string();
+        let mut sheet = chunk(1, "jq", "cheatsheet", "cheatsheets/utils/jq.md");
+        sheet.text = "the qr dialog encodes the page url".to_string();
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![readme, sheet],
+            &["[0.95,0.312]", "[1.0,0.0]"],
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "the qr dialog encodes the page url");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r.len(), 1, "project only: {v}");
+        assert_eq!(r[0]["path"], "README.md", "{v}");
+        assert_eq!(
+            v["coverage_by_domain"]["project"]["above_refusal_floor"], true,
+            "{v}"
+        );
+        assert_eq!(
+            v["coverage_by_domain"]["cheatsheet"]["consulted"], false,
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2685-jvp6: excerpt ids bound to the source commit ──────────
+
+    /// Every retrieve result carries an id that encodes the index's commit,
+    /// and that id expands back to the same chunk at that commit.
+    #[test]
+    fn retrieve_ids_encode_the_commit_and_expand_at_it() {
+        let root = fixture_root("ids-bound");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            Some("c0ffee1"),
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "alpha");
+        let id = v["results"][0]["id"]
+            .as_str()
+            .expect("result id")
+            .to_string();
+        assert_eq!(id, "x1:c0ffee1:1-2:openspec/specs/a/spec.md", "{v}");
+        let e = expand_excerpt(&entry, &id);
+        assert_eq!(e["confidence"], "retrieved", "{e}");
+        assert_eq!(e["text"], "alpha body", "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The case the ids exist for: the index moved to a new commit, and the
+    /// SAME path and lines now hold different text. Expanding the old id is
+    /// a typed stale refusal; the new text is never returned under it.
+    #[test]
+    fn an_id_from_another_commit_is_refused_stale_never_other_lines() {
+        let root = fixture_root("ids-stale");
+        let mut moved = chunk(0, "alpha", "spec", "openspec/specs/a/spec.md");
+        moved.text = "SHIFTED text now at these lines".to_string();
+        let entry = entry_with(&root.join("entry"), vec![moved], Some("beef002"));
+        let e = expand_excerpt(&entry, "x1:c0ffee1:1-2:openspec/specs/a/spec.md");
+        assert_eq!(e["confidence"], "unsupported", "{e}");
+        assert_eq!(e["stale"], true, "{e}");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: stale: "),
+            "{e}"
+        );
+        assert!(
+            !e.to_string().contains("SHIFTED"),
+            "stale must not leak the new lines: {e}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A frameless index (no .commit) cannot prove any id current; malformed
+    /// ids and ids naming no chunk are typed refusals too.
+    #[test]
+    fn unbound_malformed_and_missing_ids_are_typed_refusals() {
+        let root = fixture_root("ids-unbound");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            None,
+        );
+        let e = expand_excerpt(&entry, "x1:unknown:1-2:openspec/specs/a/spec.md");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: unbound: "),
+            "{e}"
+        );
+        let bound = entry_with(
+            &root.join("bound"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            Some("c0ffee1"),
+        );
+        for bad in [
+            "",
+            "x1:c0ffee1",
+            "x1:c0ffee1:2-1:p",
+            "x2:c0ffee1:1-2:p",
+            "x1:c0ffee1:0-2:p",
+        ] {
+            let e = expand_excerpt(&bound, bad);
+            assert!(
+                e["answer"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("unsupported: malformed"),
+                "{bad}: {e}"
+            );
+        }
+        let e = expand_excerpt(&bound, "x1:c0ffee1:5-9:openspec/specs/a/spec.md");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: no chunk"),
+            "{e}"
+        );
+        assert_eq!(e["stale"], false, "{e}");
+        // a ':' inside the path survives the round trip
+        assert_eq!(
+            parse_excerpt_id("x1:abc:3-4:dir/a:b.md"),
+            Some(("abc".to_string(), 3, 4, "dir/a:b.md".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 2685-ggf3: retrieve NEVER refuses on the floor. Under it the answer is
+    /// still `retrieved` with every scored excerpt, and the floor's verdict is
+    /// reported in `coverage` (which floor, from where), because the floor is
+    /// weak for some embedders and a caller reading excerpts can judge.
+    #[test]
+    fn retrieve_under_the_floor_still_retrieves_and_reports_coverage() {
         let root = fixture_root("retrieve-floor");
         let entry = entry_with(
             &root.join("entry"),
@@ -1917,20 +2292,17 @@ mod tests {
         let (synth, chat_calls) = counting_listener();
         let cfg = cfg_with(Some(embedding_stub("[0.1,0.995]")), synth, root.clone());
         let v = run_retrieve(&entry, &cfg, "how do I bake a sourdough loaf");
-        assert_eq!(v["confidence"], "unsupported", "{v}");
-        assert!(
-            v["answer"]
-                .as_str()
-                .unwrap_or("")
-                .starts_with("unsupported: "),
-            "{v}"
-        );
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        assert!(v["answer"].is_null(), "no refusal text on a retrieve: {v}");
         let results = v["results"].as_array().expect("results array");
-        assert!(
-            !results.is_empty(),
-            "the scores must be listed even when refused: {v}"
-        );
+        assert!(!results.is_empty(), "every scored excerpt is returned: {v}");
         assert!(results[0]["score"].as_f64().unwrap_or(1.0) < 0.5, "{v}");
+        assert_eq!(results[0]["above_floor"], false, "{v}");
+        let cov = &v["coverage"];
+        assert_eq!(cov["above_refusal_floor"], false, "{v}");
+        assert!(cov["rule"].is_string(), "{v}");
+        assert!(cov["refusal_floor"].as_f64().is_some(), "{v}");
+        assert!(cov["floor_source"].is_string(), "{v}");
         assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -1,0 +1,14 @@
+# Gate step 2685-8mn5 — the context meter (B0 of the context-metered router
+# lane) counts a chat body's chars exactly as opencode-router.mjs does
+# (JSON.stringify length, UTF-16 units), reports the router's ceil(chars/3)
+# estimate, and never passes an estimate off as a measurement: with no
+# llama-server it answers partial:…:est-only, and an unreachable one refuses.
+# Hermetic; the exact-token arm needs a live server and is recorded in the PR.
+#
+# STEP_SCRIPT is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the context meter counts chars as the router does (2685-8mn5)"
+STEP_LUA="scripts/lua/test-context-meter.lua"
+STEP_ERROR="scripts/lua/context-meter.lua no longer counts chars as the router does, or passes an estimate as a measurement (2685-8mn5) — see the FAIL lines above"
+STEP_OK="context meter fixture passed"
+STEP_SECOND_REGIME="yolanda-windows 2026-12-08 msys ok:context-meter-fixture:9"
+STEP_READS="scripts/lua/test-context-meter.lua scripts/lua/context-meter.lua"
