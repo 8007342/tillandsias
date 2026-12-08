@@ -50,6 +50,11 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: PSI threshold marked unmeasured"
 
+  - step: "pins go out as the /load pinned field behind a version check, and save_options is never sent"
+    command: "p=crates/tillandsias-headless/src/lemonade_role_preload.rs; w=crates/tillandsias-headless/src/warmth.rs; grep -q 'fn supports_pin' $p && grep -q 'PIN_MIN_VERSION' $p && grep -q 'set_pinned(model, false)' $w && ! grep -q '\"save_options\"' $p $w && echo 'ok: pins versioned, no save_options'"
+    timeout_ms: 3000
+    expected_behavior: "ok: pins versioned, no save_options"
+
   - step: "the linux and linux-cuda profiles carry pin and evict_order"
     command: "f=images/default/local-models-roles.json; [ \"$(grep -c '\"pin\": \\[' $f)\" -ge 2 ] && [ \"$(grep -c '\"evict_order\": \\[\"MUSIC\", \"IMAGE\", \"TTS\", \"VISION\", \"CODE\", \"ROUTER\"\\]' $f)\" -ge 2 ] && echo 'ok: per-profile pins and order'"
     timeout_ms: 3000

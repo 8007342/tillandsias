@@ -45,6 +45,10 @@ pub(crate) struct PreloadSet {
     pub max_resident: usize,
     pub chat: Vec<String>,
     pub chat_ctx_size: u64,
+    /// The profile's pinned models (`pin`, else its EMBED models): loaded
+    /// with `"pinned": true` when the host Lemonade supports it and
+    /// `max_resident >= 2` (order 2689-b2tf).
+    pub pin: Vec<String>,
 }
 
 /// A profile's preload list and bounds. A missing bound is an error.
@@ -87,18 +91,21 @@ pub(crate) fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, Strin
             }
         }
     }
+    let pin = warmth_policy(json, profile)?.pin;
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
+        pin,
     })
 }
 
 /// The design's defaults for a profile with no `pin`/`evict_order`
 /// (context-metered-local-experts-router, row A3): the profile's EMBED
 /// models are pinned, and this order.
-pub(crate) const DEFAULT_EVICT_ORDER: [&str; 6] = ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"];
+pub(crate) const DEFAULT_EVICT_ORDER: [&str; 6] =
+    ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"];
 
 /// Warmth's per-profile policy (order 2689-b2tf), read from the same profile
 /// as [`PreloadSet`]: `pin`, `evict_order`, and every role's model ids.
@@ -184,6 +191,11 @@ pub(crate) trait PreloadAdmin {
     /// never calls it. A fake that does not override it refuses.
     fn unload(&self, _body: &str) -> Result<(), String> {
         Err("unload not supported by this admin".into())
+    }
+    /// Pin or unpin a LOADED model: re-POST `/load` with only `pinned`
+    /// (upstream: a loaded model keeps its options; `pinned` alone flips it).
+    fn set_pinned(&self, model: &str, pinned: bool) -> Result<(), String> {
+        self.load(&serde_json::json!({ "model_name": model, "pinned": pinned }).to_string())
     }
     fn loaded_models(&self) -> Result<Vec<String>, String> {
         parse_loaded_models(&self.health_raw()?)
@@ -303,14 +315,50 @@ fn pool_usage(
     Ok((used, limit))
 }
 
-pub(crate) fn load_body(id: &str, set: &PreloadSet) -> String {
-    if EMBED_MODELS.contains(&id) {
-        serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS }).to_string()
+/// The `/load` body, with `"pinned"` when `pinned` is `Some`. Never carries
+/// `save_options`: pins are runtime state warmth owns, never saved options.
+pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -> String {
+    let mut v = if EMBED_MODELS.contains(&id) {
+        serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size }).to_string()
+        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size })
     } else {
-        serde_json::json!({ "model_name": id }).to_string()
+        serde_json::json!({ "model_name": id })
+    };
+    if let Some(p) = pinned {
+        v["pinned"] = serde_json::Value::Bool(p);
     }
+    v.to_string()
+}
+
+/// The first Lemonade release whose `/load` takes `pinned` and whose eviction
+/// engine (downsize after 60 s idle, evict after 300 s) skips pinned models:
+/// both are in upstream v2026.48.3 (docs/api/lemonade.md `pinned`,
+/// src/cpp/server/eviction_engine.cpp `if (server->is_pinned()) continue;`).
+pub(crate) const PIN_MIN_VERSION: (u32, u32, u32) = (2026, 48, 3);
+
+/// Whether a `/health` `version` takes the `pinned` load field. An unknown or
+/// unparsable version is not trusted with it.
+pub(crate) fn supports_pin(version: Option<&str>) -> bool {
+    let Some(v) = version else { return false };
+    let mut it = v
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|n| n.parse::<u32>());
+    match (it.next(), it.next(), it.next()) {
+        (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => (a, b, c) >= PIN_MIN_VERSION,
+        _ => false,
+    }
+}
+
+/// `version` from a `/health` body.
+pub(crate) fn health_version(body: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .get("version")?
+        .as_str()
+        .map(str::to_string)
 }
 
 #[derive(Debug, Clone)]
@@ -372,6 +420,15 @@ pub(crate) fn preload_roles(
         Ok(r) => r,
         Err(e) => return RolePreload::Unavailable(e),
     };
+    // 2689-b2tf: pin the profile's pinned roles on load, when lemond can.
+    let pin_ok = set.max_resident >= 2
+        && supports_pin(
+            admin
+                .health_raw()
+                .ok()
+                .and_then(|h| health_version(&h))
+                .as_deref(),
+        );
     let (mut loaded, mut missing, mut already, mut capped) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for id in &set.models {
@@ -414,7 +471,8 @@ pub(crate) fn preload_roles(
         }
         let mut tries = backoff.retry_delays.iter();
         loop {
-            match admin.load(&load_body(id, set)) {
+            let pinned = (pin_ok && set.pin.contains(id)).then_some(true);
+            match admin.load(&load_body_with(id, set, pinned)) {
                 Ok(()) => break,
                 Err(e) => {
                     // A blank or shrunken resident list after a failed load is
@@ -508,7 +566,10 @@ impl PreloadAdmin for HostAdmin {
             Duration::from_secs(180),
         )? {
             (200, _) => Ok(()),
-            (c, _) => Err(format!("host Lemonade answered HTTP {c} on /api/v1/load")),
+            // The body names the error type (409 slots_pinned_error).
+            (c, b) => Err(format!(
+                "host Lemonade answered HTTP {c} on /api/v1/load: {b}"
+            )),
         }
     }
     fn unload(&self, body: &str) -> Result<(), String> {

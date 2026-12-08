@@ -27,7 +27,7 @@
 //! @trace order:2689-b2tf, order:2686-wvip, order:2609-kncz, order:2568-ghcn
 
 use crate::lemonade_role_preload::{
-    PreloadAdmin, PreloadSet, WarmthPolicy, load_body, parse_models,
+    PreloadAdmin, PreloadSet, WarmthPolicy, load_body_with, parse_models,
 };
 use crate::load_admission::{Admission, Advice, Slot};
 use std::collections::HashMap;
@@ -135,6 +135,8 @@ pub(crate) struct Warmth {
     policy: WarmthPolicy,
     /// lemond's slot budget warmth keeps to (the profile's `max_resident`).
     max_loaded: usize,
+    /// The host Lemonade takes `pinned` (version check) and `max_loaded >= 2`.
+    pin_ok: bool,
     last_active: HashMap<String, Instant>,
     pressured: bool,
     on_battery: bool,
@@ -147,16 +149,28 @@ struct Resident {
     kind: String,
     pool: String,
     busy: bool,
+    pinned: bool,
 }
 
+/// Residents from `/health`. `downsizing` and `downsized` (Lemonade's
+/// eviction engine shrinking an idle unpinned model) still count as resident;
+/// `evicting` and `unloaded` do not.
 fn residents(health: &str) -> Result<Vec<Resident>, String> {
     let v: serde_json::Value =
         serde_json::from_str(health).map_err(|e| format!("bad /health json: {e}"))?;
-    let s = |m: &serde_json::Value, k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let s = |m: &serde_json::Value, k: &str| {
+        m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
     Ok(v.get("all_models_loaded")
         .and_then(|d| d.as_array())
         .ok_or("no all_models_loaded array in /health")?
         .iter()
+        .filter(|m| {
+            !matches!(
+                m.get("status").and_then(|x| x.as_str()),
+                Some("evicting" | "unloaded")
+            )
+        })
         .filter_map(|m| {
             let name = m.get("model_name")?.as_str()?.to_string();
             let kind = s(m, "type");
@@ -170,6 +184,7 @@ fn residents(health: &str) -> Result<Vec<Resident>, String> {
                 kind,
                 pool,
                 busy: flag("is_busy") || flag("is_streaming"),
+                pinned: flag("pinned"),
             })
         })
         .collect())
@@ -182,6 +197,7 @@ impl Warmth {
             set,
             policy,
             max_loaded,
+            pin_ok: false,
             last_active: HashMap::new(),
             pressured: false,
             on_battery: false,
@@ -280,7 +296,8 @@ impl Warmth {
                 self.last_active.insert(r.name.clone(), now);
             }
         }
-        self.last_active.retain(|m, _| res.iter().any(|r| &r.name == m));
+        self.last_active
+            .retain(|m, _| res.iter().any(|r| &r.name == m));
     }
 
     fn evict(
@@ -291,6 +308,12 @@ impl Warmth {
         reason: &'static str,
         out: &mut Outcome,
     ) -> bool {
+        // Unpin right before our own unload (pinned:false via /load).
+        if self.pin_ok
+            && let Err(e) = admin.set_pinned(model, false)
+        {
+            tracing::debug!(target: "warmth", %model, %e, "warmth: unpin before unload failed");
+        }
         let body = serde_json::json!({ "model_name": model }).to_string();
         match admin.unload(&body) {
             Ok(()) => {
@@ -350,7 +373,10 @@ impl Warmth {
             Trigger::Power { on_battery } => *on_battery,
             _ => signals.on_battery(),
         };
-        let health = match admin.health_raw().and_then(|h| residents(&h).map(|r| (h, r))) {
+        let health = match admin
+            .health_raw()
+            .and_then(|h| residents(&h).map(|r| (h, r)))
+        {
             Ok(h) => h,
             Err(e) => {
                 if !matches!(trigger, Trigger::Reconcile) {
@@ -360,6 +386,10 @@ impl Warmth {
             }
         };
         let (health_body, mut res) = health;
+        self.pin_ok = self.max_loaded >= 2
+            && crate::lemonade_role_preload::supports_pin(
+                crate::lemonade_role_preload::health_version(&health_body).as_deref(),
+            );
         self.touch(&res, now);
 
         match &trigger {
@@ -385,6 +415,31 @@ impl Warmth {
         if self.pressured || self.on_battery {
             // Held: nothing loads while the host is short of memory or power.
             return out;
+        }
+        // A resident pinned role that Lemonade reports unpinned is pinned
+        // now (pinned:true on /load of a loaded model; nothing new loads).
+        if self.pin_ok {
+            let unpinned: Vec<String> = res
+                .iter()
+                .filter(|r| !r.pinned && self.pins().contains(&r.name))
+                .map(|r| r.name.clone())
+                .collect();
+            for m in unpinned {
+                out.logged = true;
+                match admin.set_pinned(&m, true) {
+                    Ok(()) => {
+                        tracing::info!(target: "warmth", model = %m, "warmth: pinned a resident role")
+                    }
+                    Err(e) => emit(
+                        sink,
+                        &mut out,
+                        WarmthEvent::Refused {
+                            model: m,
+                            reason: format!("pin_failed: {e}"),
+                        },
+                    ),
+                }
+            }
         }
 
         let (downloaded, pools) = match admin.models_raw().and_then(|b| parse_models(&b)) {
@@ -473,7 +528,11 @@ impl Warmth {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .advise(LANE, &id, &pool, pool_max, &slots, now);
-            if let Advice::Busy { reason, retry_after } = advice {
+            if let Advice::Busy {
+                reason,
+                retry_after,
+            } = advice
+            {
                 emit(
                     sink,
                     &mut out,
@@ -495,7 +554,8 @@ impl Warmth {
                 // the last guard before a /load.
                 break;
             }
-            match admin.load(&load_body(&id, &self.set)) {
+            let pinned = (self.pin_ok && self.pins().contains(&id)).then_some(true);
+            match admin.load(&load_body_with(&id, &self.set, pinned)) {
                 Ok(()) => {
                     out.loaded.push(id.clone());
                     self.last_active.insert(id.clone(), now);
@@ -504,6 +564,7 @@ impl Warmth {
                         kind: kind.clone(),
                         pool,
                         busy: false,
+                        pinned: pinned.is_some(),
                     });
                     emit(
                         sink,
@@ -520,7 +581,13 @@ impl Warmth {
                         &mut out,
                         WarmthEvent::Refused {
                             model: id,
-                            reason: format!("load_failed: {e}"),
+                            reason: if e.contains("slots_pinned_error") {
+                                // 409: every loaded model of this type is
+                                // pinned. Busy, not a crash.
+                                "busy: slots_pinned_error".to_string()
+                            } else {
+                                format!("load_failed: {e}")
+                            },
                         },
                     );
                     break;
@@ -571,7 +638,12 @@ impl HostSignals for SysSignals {
             .flatten()
             .map(|e| {
                 let p = e.path();
-                let r = |f: &str| std::fs::read_to_string(p.join(f)).unwrap_or_default().trim().to_string();
+                let r = |f: &str| {
+                    std::fs::read_to_string(p.join(f))
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string()
+                };
                 (r("type"), r("online"))
             })
             .collect();
@@ -579,7 +651,8 @@ impl HostSignals for SysSignals {
     }
 }
 
-static TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Trigger>>> = std::sync::OnceLock::new();
+static TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Trigger>>> =
+    std::sync::OnceLock::new();
 
 /// Tell warmth a forge opened for `project`. A no-op unless warmth runs.
 #[cfg_attr(test, allow(dead_code))]
@@ -620,7 +693,9 @@ pub(crate) fn run_host() {
         return;
     }
     let (etx, _erx) = std::sync::mpsc::channel::<WarmthEvent>();
-    let sink = LogSink { tx: Mutex::new(etx) };
+    let sink = LogSink {
+        tx: Mutex::new(etx),
+    };
     spawn_psi_watch(tx.clone());
     spawn_power_watch(tx);
     let admin = rp::HostAdmin::host_default();
@@ -631,7 +706,14 @@ pub(crate) fn run_host() {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Trigger::Reconcile,
             Err(_) => return,
         };
-        w.handle(t, &admin, crate::load_admission::host(), &SysSignals, &sink, Instant::now());
+        w.handle(
+            t,
+            &admin,
+            crate::load_admission::host(),
+            &SysSignals,
+            &sink,
+            Instant::now(),
+        );
     }
 }
 
