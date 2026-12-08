@@ -748,6 +748,7 @@ specs:
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
   - litmus:router-meter-dump
+  - litmus:router-curated-emit
   - litmus:context-budget
   coverage_ratio: 100
   last_verified: '2026-07-28'

@@ -1,0 +1,33 @@
+# @trace spec:inference-policy-router
+# @trace order:2699-thhe
+#
+# A4 step 4: the router pushes ctx.first_turn to the tray's curated metrics
+# socket. Falsified: dropping the once-per-process latch turns ONCE, FIELDS
+# and NOTEXT red; adding one extra field turns FIELDS red.
+name: litmus:router-curated-emit
+spec: inference-policy-router
+phase: pre-build
+description: With OPENCODE_ROUTER_METRICS_SOCKET=<path> the router pushes exactly one ctx.first_turn event per process (an experts turn first and three local turns give one), whose keys are exactly the tray's ctx.first_turn allowlist and whose tokens and chars equal the first local turn's x-context-tokens and x-context-chars; the event holds no prompt text and every string is a token; unset sends nothing; a socket nobody listens on never fails the turn.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and a POSIX shell; a stub Lemonade on a loopback port and a stub tray on a unix socket, no network
+
+critical_path:
+  - step: "one ctx.first_turn event per process, allowlisted keys, no text; nothing when unset; an absent socket never fails a turn"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-curated-emit.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-curated-emit:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms ONCE, FIELDS, NOTEXT, UNSET, ABSENT"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-curated-emit"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is emitFirstTurn() in images/default/opencode-router.mjs, and the keys must match CTX_FIRST_TURN in crates/tillandsias-metrics/src/curated.rs"
+  command: "grep -nE 'emitFirstTurn|OPENCODE_ROUTER_METRICS_SOCKET' images/default/opencode-router.mjs"
