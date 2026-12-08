@@ -1478,6 +1478,7 @@ specs:
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
+  - litmus:experts-project-docs-rank-first
   - litmus:spec-index-step-reprobes-embed-endpoint
   coverage_ratio: 100
   last_verified: '2026-08-28'
