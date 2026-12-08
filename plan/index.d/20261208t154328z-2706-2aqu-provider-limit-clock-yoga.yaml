@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: provider-limit-clock-off-date-onto-the-helper-runner
+    order: "2706-2aqu"
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge, lua, debt]
+    estimated_hours: 2
+    title: "Debt: lib-provider-limit.sh's six date forks become lua/provider-limit.lua on the helper runner (forge-helper-shell)"
+    context: |
+      Fleet-pass debt slot, yoga 2026-12-08. The shell-to-lua pool offers no item at or under 150 lines (MIGRATE-NOW
+      survivors are 297+ lines, the smallest claimed by macbookair); the forge-helper-shell pool offered
+      lib-provider-limit.sh:date:1..4. Same shape as lib-lane.sh's port (2703-fjbp, #2126) and push-capability.lua:
+      the shell keeps the record file, the wording and the verdicts; the Lua module is the clock.
+    exit_criteria:
+      - "lib-provider-limit.sh calls no external date; check-carried-obligations reports the forge-helper-shell items paid and the counter falls by the removed sites."
+      - "The Lua epoch-to-UTC conversion agrees with the system clock (GNU or BSD date) on epoch 0, two leap days, today and 2100, in test-provider-usage-limit.lua."
+      - "With no helper runner nothing is guessed: no record is written (verdict retry_after=unknown) and an existing record is not judged active."
+      - "Every pre-existing arm of test-provider-usage-limit.lua still passes."
+    unscoreable: "pinned-elsewhere: test-provider-usage-limit.lua arms written in the same PR."
+    next_action: "Implemented on work/2706-2aqu; land."
+    provenance: "yoga 2026-12-08, fleet-pass debt slot."
+    events:
+      - type: filed
+        ts: "2026-12-08T15:43:28Z"
+        host: yoga
+        summary: "filed in_progress with its implementation"
