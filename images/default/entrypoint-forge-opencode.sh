@@ -152,6 +152,8 @@ opencode_router_start
 # @trace order:2573-lmlb: the Local Models lane opens on the local router.
 if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
     local_models_default_agent /home/forge/.config/opencode/config.json
+    # 2690-asxv: offline defaults (model, small_model, default agent) via node.
+    local_models_offline_defaults /home/forge/.config/opencode/config.json
 fi
 
 # @trace spec:default-image, spec:tillandsias-vault

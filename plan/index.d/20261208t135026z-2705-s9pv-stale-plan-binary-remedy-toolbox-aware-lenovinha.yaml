@@ -1,0 +1,20 @@
+packets:
+  - packet_id: stale-plan-binary-refusal-names-the-rebuild-this-host-can-run
+    order: 2705-s9pv
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, plan-lane]
+    estimated_hours: 2
+    observed_by: lenovinha
+    verifiable_closure: "litmus:stale-plan-binary-remedy-names-the-host-rebuild"
+    owned_files: [scripts/hooks/pre-push-local-gate.sh, scripts/lua/plan-rebuild-remedy.lua, scripts/lua/test-plan-rebuild-remedy.lua, openspec/litmus-tests/litmus-stale-plan-binary-remedy-names-the-host-rebuild.yaml]
+    title: |
+      After a plan-crate change lands, every host's plan-only push is refused "the resolved plan binary is STALE", and the no-fresher-build REMEDY is a bare cargo build, which a Silverblue host without a linker (yoga) cannot run; the refusal names the rebuild THIS host can run (the builder toolbox when the host cannot link, the WSL builder under WSL, plain cargo otherwise) and the binary to push with afterwards
+    context: |
+      Coordinator request 2026-12-08 (macuahuitl-fedora) after #2061's plan-crate change refused lenovinha's close push. Chosen form: print the exact toolbox-aware rebuild line (the coordinator offered this or an auto-rebuild; a hook that compiles on a refused push is a larger change and stays out of scope).
+    exit_criteria:
+      - with no host linker and a tillandsias-builder toolbox, the REMEDY is the with-tillandsias-builder.sh cargo build; with cargo and cc and no toolbox it is plain cargo; under WSL it is the WSL builder
+      - the real hook, given a stale binary, prints that REMEDY line and the TILLANDSIAS_PLAN_BIN path to push with

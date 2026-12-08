@@ -18,8 +18,8 @@ preconditions:
   - workspace contains crates/tillandsias-plan/src/pipeline.rs
 
 critical_path:
-  - step: "ids encode the commit and expand at it; another commit's id is refused stale without leaking the shifted lines; unbound, malformed and missing ids are typed"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::retrieve_ids_encode_the_commit_and_expand_at_it --require-ok pipeline::tests::an_id_from_another_commit_is_refused_stale_never_other_lines --require-ok pipeline::tests::unbound_malformed_and_missing_ids_are_typed_refusals"
+  - step: "ids encode the commit and expand at it, over the CLI and over expert-serve POST /v1/expand (409 stale); another commit's id is refused stale without leaking the shifted lines; unbound, malformed and missing ids are typed"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::retrieve_ids_encode_the_commit_and_expand_at_it --require-ok expert_serve::tests::expand_route_returns_current_and_refuses_stale_ids --require-ok pipeline::tests::an_id_from_another_commit_is_refused_stale_never_other_lines --require-ok pipeline::tests::unbound_malformed_and_missing_ids_are_typed_refusals"
     timeout_ms: 600000
     expected_behavior: "ok:"
 

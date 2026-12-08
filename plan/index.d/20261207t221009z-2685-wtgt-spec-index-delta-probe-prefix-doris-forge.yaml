@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed and claimed by doris-forge (Windows); lane A5 step 1 of context-metered-local-experts-router.
+packets:
+  - packet_id: the-spec-index-delta-identity-sample-embeds-with-the-document-prefix
+    order: 2685-wtgt
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-experts, spec-index, embeddings]
+    size: S
+    related: [2657-393q]
+    title: |
+      The spec-index delta identity sample embeds a reused chunk with the build's document prefix, so a prefixed delta is accepted
+    context: |
+      Measured on doris 2026-12-07: every forge's second spec-index build refused with
+      blocked:spec-index:delta-identity-mismatch-at-chunk-5 although 31,540 of 31,581 chunks were reusable. The build
+      embeds TILLANDSIAS_EMBED_DOC_PREFIX + text; the identity probe sent the bare text, so with a prefix set it could
+      never match. The probe now sends the prefix too. A tampered cached vector is still refused.
+    exit_criteria:
+      - 'a prefixed delta reuses and reports identity-verified'
+      - 'a reused vector that is not its chunk embedding is still refused'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/test-spec-index-delta-identity-uses-doc-prefix.lua prints ok:spec-index-delta-identity-uses-doc-prefix:3 arms (red on the parent: arms 2 and 3 fail).'
+    unscoreable: 'pinned by gate step 845-spec-index-delta-identity-prefix (a Lua fixture, not a litmus)'
+    next_action: Land; then chunk-level reuse in forge-expert-corpus.sh (A5 step 2).
+events:
+  - packet_id: the-spec-index-delta-identity-sample-embeds-with-the-document-prefix
+    event:
+      type: note
+      ts: "2026-12-07T22:10:09Z"
+      host: doris-forge
+      summary: |-
+        claimed at filing by doris-forge (windows-doris-claude worker)

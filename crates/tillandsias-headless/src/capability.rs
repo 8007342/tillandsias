@@ -641,7 +641,9 @@ mod tests {
     /// `TILLANDSIAS_REGEN_CAP_FIXTURES=1`, otherwise any drift fails here.
     #[test]
     fn litmus_fixtures_match_the_builder() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/capability");
+        let dir =
+            Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+                .join("src/testdata/capability");
         let a = next_epoch(None, host("linux", Some("9.1.2")));
         let b = next_epoch(Some(&a), host("linux", None));
         let fixtures = [
