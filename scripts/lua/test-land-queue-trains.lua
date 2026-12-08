@@ -550,11 +550,16 @@ local function arm62(name, body, files, o62)
     local o0, rc0 = L:run_queue(S0, { BATCH_K = "4", HEAVY_MAX = "4", TRAIN_LOG = S0.dir .. "/trains.log", extra = o62.extra })
     return o0, rc0, L:read(S0.dir .. "/bundles.log"), gates(S0), S0
 end
+-- 2682-dpf7: the stub gate prints red-script:scripts/test-s62.sh, which the queue now
+-- reads to name the red step; #92 does not touch that script, so its own gate is
+-- re-run once on the identical tree (2143-z5uj) and the bare trunk is gated (2118-tpmy)
+-- before the eviction: two more gates in a-culprit (3 -> 5) and g-off (4 -> 6). Before, the step went unnamed and the
+-- re-run never happened.
 local G62 = '[ ! -e bad.txt ] || { echo "red-script:scripts/test-s62.sh"; exit 1; }'
 local b62, all62 = {}, ""
 local function chk(tag, cond, o0, l0) all62 = all62 .. "\n== " .. tag .. "\n" .. l0 .. "\n" .. o0; if not cond then b62[#b62 + 1] = tag end end
 local o2, r2, l2, g2, S2x = arm62("arm62a", G62, { "ok1.txt", "bad.txt", "ok3.txt" })
-chk("a-culprit", line(o2, "^train:red:culprit=#92 ") and landed(o2, "^land:9[13] .*train=") == 2 and g2 == 3 and line(o2, "^evict:land%-queue:92:")
+chk("a-culprit", line(o2, "^train:red:culprit=#92 ") and landed(o2, "^land:9[13] .*train=") == 2 and g2 == 5 and line(o2, "^evict:land%-queue:92:")
     and line(l2, "^bundle:red:.* cause=red:rc=1:culprit=#92 "), o2, l2)
 o2, r2, l2, g2 = arm62("arm62b", 'if [ "$n" -eq 1 ]; then echo "red-script:scripts/test-s62.sh"; exit 1; fi', { "ok1.txt", "ok2.txt" })
 chk("b-flaky", line(o2, "^train:red:flaky ") and landed(o2, "^land:9[12] .*train=") == 2 and g2 == 2 and has(l2, "cause=red:rc=1:flaky "), o2, l2)
@@ -569,7 +574,7 @@ chk("e-not-confirmed", line(o2, "^train:red:rc=1:unjudged:scripts/test%-s62%.sh:
 o2, r2, l2, g2 = arm62("arm62f", '[ ! -e scripts/test-new62.sh ] || { echo "red-script:scripts/test-new62.sh"; exit 1; }', { "ok1.txt", "addstep", "ok3.txt" })
 chk("f-adds-step", line(o2, "^train:red:culprit=#92 ") and landed(o2, "^land:9[13] .*train=") == 2, o2, l2)
 o2, r2, l2, g2, S2x = arm62("arm62g", G62, { "ok1.txt", "bad.txt", "ok3.txt" }, { extra = { TILLANDSIAS_LAND_QUEUE_TRAIN_DIAGNOSE = "0" } })
-chk("g-off", line(o2, "^train:red:rc=1 — ") and not has(o2, "culprit") and L:sh("[ -e " .. q(S2x.dir .. "/step-runs") .. " ] || echo none") ~= "" and g2 == 4, o2, l2)
+chk("g-off", line(o2, "^train:red:rc=1 — ") and not has(o2, "culprit") and L:sh("[ -e " .. q(S2x.dir .. "/step-runs") .. " ] || echo none") ~= "" and g2 == 6, o2, l2)
 o2, r2, l2, g2 = arm62("arm62h", G62 .. '; [ ! -e worse.txt ] || { echo "FAIL: something unnamed"; exit 1; }', { "bad.txt", "worse.txt", "ok3.txt" })
 chk("h-second-red", landed(o2, "^train: ") == 2 and line(o2, "^train:red:culprit=#91 ") and line(o2, "^train:red:rc=1 — ") and line(o2, "^land:93 ")
     and landed(o2, "^evict:land%-queue:9[12]:") == 2, o2, l2)
