@@ -1751,6 +1751,20 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
     _lq_mark "$num" gate
     _lq_phase "$num" "$head" post-gate+push
     grep -o 'skip:class-selector:[^ ]*' "$_glog" > "$_RUNDIR/pr-$num-skips" 2>/dev/null || : > "$_RUNDIR/pr-$num-skips"  # 2174-dail: the gate log is removed on a green land
+    # ORDER 2704-s7k5: the candidate cites an order that another OPEN PR files
+    # (check-order-citations-resolve.lua answered blocked:citation-pending:
+    # <order>:<ref>). That is an ordering problem between two PRs, not a defect
+    # in this one: #2090 and #2100 were each evicted for a citation that resolved
+    # once the filing PR landed. Judged HERE, before the untouched-red re-run and
+    # the trunk check, which would spend two more gates on the same answer. No
+    # comment, no eviction marker; a later run gates it again.
+    if [ "$_grc" -ne 0 ]; then
+        _cpend="$(grep -m 1 '^blocked:citation-pending:' "$_glog" 2>/dev/null)"
+        if [ -n "$_cpend" ]; then
+            say "deferred:citation-pending:#$num ${_cpend#blocked:citation-pending:} — waits for the filing PR to land; not evicted (log: $_glog)"
+            continue
+        fi
+    fi
     # ── ORDER 2143-z5uj: A RED IN A TEST THE CANDIDATE DID NOT TOUCH IS RE-RUN
     # ONCE, ON THE IDENTICAL TREE, BEFORE IT EVICTS ANYONE. Measured 2026-11-20:
     # eight evictions in one day were one SIGPIPE flake class in fixtures the

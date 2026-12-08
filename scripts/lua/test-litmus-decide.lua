@@ -1,4 +1,4 @@
--- @trace order:1800-nvsc, order:1799-5kvy
+-- @trace order:1800-nvsc, order:1799-5kvy, order:2704-4iuv
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-litmus-decide.lua — scripts/lua/litmus-decide.lua's contract, arm by
@@ -24,6 +24,9 @@
 --   8 GREP        file-grep: present ok, absent-but-found names file:line,
 --                 an empty population is could-not-run, count min/max
 --   9 FAMILY      an unknown family is could-not-run, exit 3, naming the known
+--                 ones
+--  10 ENV         a missing linker (2704-4iuv) is could-not-run:…:environment,
+--                 uncached, and the same tree is judged fresh once fixed
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-litmus-decide.lua [-- --plan <bin>]
 
@@ -67,6 +70,7 @@ fs.write(REL .. "/bin/cargo", table.concat({
     "  green) cat \"$d/green.out\"; exit 0;;",
     "  failed) cat \"$d/failed.out\"; exit 101;;",
     "  empty) printf 'running 0 tests\\n\\ntest result: ok. 0 passed; 0 failed; 0 ignored\\n'; exit 0;;",
+    "  linker) cat \"$d/linker.out\"; exit 101;;",
     "  lock) if [ \"$n\" -eq 1 ]; then echo 'Blocking waiting for file lock on build directory'; exit 101; fi; cat \"$d/green.out\"; exit 0;;",
     "esac",
     "echo 'fake cargo: unknown mode' >&2; exit 2",
@@ -91,6 +95,16 @@ fs.write(REL .. "/bin/failed.out", table.concat({
     "assertion failed: span.contains(id)",
     "",
     "test result: FAILED. 2 passed; 1 failed; 0 ignored",
+    "",
+}, "\n"))
+-- 2704-4iuv: what yoga's host printed (no cc); the same tree passes in the toolbox
+fs.write(REL .. "/bin/linker.out", table.concat({
+    "   Compiling tillandsias-plan v0.1.0",
+    "error: linker `cc` not found",
+    "  |",
+    "  = note: No such file or directory (os error 2)",
+    "",
+    "error: could not compile `tillandsias-plan` (lib test) due to 1 previous error",
     "",
 }, "\n"))
 local function mode(m) fs.write(REL .. "/bin/mode", m .. "\n"); fs.write(REL .. "/bin/calls", "0\n") end
@@ -204,6 +218,21 @@ rc, so, se = decide("no-such-family")
 arm(9, "FAMILY: an unknown family is could-not-run naming the known ones",
     rc == 3 and text.starts_with(first_line(so), "could-not-run:litmus-decide:unknown-family:no-such-family") and text.contains(se, "cargo-test, file-grep"),
     "rc=" .. rc .. " stdout=" .. first_line(so))
+
+-- 10 ENV (2704-4iuv): a missing linker is could-not-run:…:environment, never a
+-- compile-error refusal, and it is NOT cached: the same call runs the producer
+-- again, and once the toolchain is there the same tree is judged fresh (miss).
+mode("linker")
+rc, so, se = decide("cargo-test", "--package", "arm10", "--name", "pins")
+local rc2, so2 = decide("cargo-test", "--package", "arm10", "--name", "pins")
+local env_calls = calls()
+fs.write(REL .. "/bin/mode", "green\n")
+local rc3, so3 = decide("cargo-test", "--package", "arm10", "--name", "pins")
+arm(10, "ENV: a missing linker is could-not-run:environment (exit 3), uncached; the toolchain fixed, the same tree is a fresh ok",
+    rc == 3 and text.starts_with(first_line(so), "could-not-run:pins:environment:linker-missing:cc")
+        and rc2 == 3 and env_calls == 2
+        and rc3 == 0 and text.contains(first_line(so3), "cache=miss"),
+    "rc=" .. rc .. " " .. first_line(so) .. " | rc2=" .. rc2 .. " calls=" .. tostring(env_calls) .. " | rc3=" .. rc3 .. " " .. first_line(so3))
 
 must(run({ "rm", "-rf", W }), "cleanup")
 if fail > 0 then
