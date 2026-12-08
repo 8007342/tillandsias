@@ -13,7 +13,7 @@
 name: litmus:router-delegate
 spec: inference-policy-router
 phase: pre-build
-description: POST /v1/delegate refuses with typed envelopes (unsupported: not-resident:<role>:<model> with no load, busy:<model> for a second concurrent fat call, stale:<id> for the whole call, no-role:<role>), serves a resident role model with the model id and x-context-* headers, and writes no task or excerpt text to its log.
+description: "POST /v1/delegate refuses with typed envelopes (unsupported: not-resident:<role>:<model> with no load, busy:<model> for a second concurrent fat call, stale:<id> for the whole call, no-role:<role>), serves a resident role model with the model id and x-context-* headers, and writes no task or excerpt text to its log."
 severity: high
 size: instant
 
