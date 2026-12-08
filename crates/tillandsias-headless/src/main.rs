@@ -21627,6 +21627,33 @@ pub(crate) enum ForgeAgentMode {
 }
 
 impl ForgeAgentMode {
+    /// Every mode, once. `all_is_exhaustive` fails to compile-match when a
+    /// variant is added without joining this list (2708-939w).
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+    pub(crate) const ALL: [ForgeAgentMode; 7] = [
+        ForgeAgentMode::Claude,
+        ForgeAgentMode::Codex,
+        ForgeAgentMode::OpenCode,
+        ForgeAgentMode::Antigravity,
+        ForgeAgentMode::Copilot,
+        ForgeAgentMode::LocalModels,
+        ForgeAgentMode::Maintenance,
+    ];
+
+    #[cfg(test)]
+    fn all_is_exhaustive(self) -> usize {
+        // A new variant is a compile error here until it is placed in ALL.
+        match self {
+            ForgeAgentMode::Claude => 0,
+            ForgeAgentMode::Codex => 1,
+            ForgeAgentMode::OpenCode => 2,
+            ForgeAgentMode::Antigravity => 3,
+            ForgeAgentMode::Copilot => 4,
+            ForgeAgentMode::LocalModels => 5,
+            ForgeAgentMode::Maintenance => 6,
+        }
+    }
+
     fn entrypoint(self) -> &'static str {
         match self {
             ForgeAgentMode::Claude => "/usr/local/bin/entrypoint-forge-claude.sh",
@@ -26559,6 +26586,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn forge_agent_mode_all_lists_every_variant_once() {
+        for (i, m) in ForgeAgentMode::ALL.into_iter().enumerate() {
+            assert_eq!(m.all_is_exhaustive(), i, "{m:?}");
+        }
+    }
     use std::path::PathBuf;
     use tillandsias_podman::{CommandFailure, CommandOutput, FakeBackend, RetryClass};
 
