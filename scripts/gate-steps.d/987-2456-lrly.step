@@ -14,5 +14,5 @@ STEP_DESC="Checking the Lemonade relay keeps its route, model and credential pol
 STEP_LUA="scripts/lua/check-lemonade-relay-policy.lua"
 STEP_ERROR="the Lemonade relay policy drifted: a route left or joined the allowlist, or a policy test failed (2456-lrly); see the violation line above"
 STEP_OK="lemonade relay policy verified"
-STEP_READS="crates/tillandsias-windows-tray/src/lemonade_relay.rs crates/tillandsias-windows-tray/src/lemonade_relay_tests.rs crates/tillandsias-windows-tray/Cargo.toml scripts/lua/check-lemonade-relay-policy.lua"
+STEP_READS="crates/tillandsias-lemonade-relay/src/lib.rs crates/tillandsias-lemonade-relay/src/tests.rs crates/tillandsias-lemonade-relay/src/embed.rs crates/tillandsias-lemonade-relay/Cargo.toml crates/tillandsias-windows-tray/src/lemonade_relay.rs crates/tillandsias-windows-tray/Cargo.toml scripts/lua/check-lemonade-relay-policy.lua"
 STEP_SECOND_REGIME="doris 2026-11-28 msys ok:lemonade-relay-policy-verified:15 (Windows cargo, Git Bash)"
