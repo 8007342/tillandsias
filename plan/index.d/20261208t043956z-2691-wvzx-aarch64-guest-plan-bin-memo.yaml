@@ -24,4 +24,4 @@ packets:
     next_action: macbookair verifies once an aarch64 guest bundle exists; do not pick up on an x86_64-only host.
 events:
   - packet_id: aarch64-macos-guest-embed-stages-an-aarch64-tillandsias-plan
-    event: {type: note, ts: "2026-12-08T06:00:00Z", host: memo, summary: "filed from the 2690-3msj review; pickup macos-or-cross-aarch64 per the coordinator"}
+    event: {type: note, ts: "2026-12-08T04:39:56Z", host: memo, summary: "filed from the 2690-3msj review; pickup macos-or-cross-aarch64 per the coordinator"}
