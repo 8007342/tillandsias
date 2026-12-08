@@ -84,7 +84,73 @@ pub fn refusal_floor() -> f32 {
     std::env::var("TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0.62)
+        .unwrap_or(DEFAULT_REFUSAL_FLOOR)
+}
+
+/// The refusal floor when no table row and no override applies.
+pub const DEFAULT_REFUSAL_FLOOR: f32 = 0.62;
+
+/// @trace order:2685-ggf3. One row of the per-embedder refusal-floor table.
+/// A cosine floor is a property of the EMBEDDER (each model spreads scores
+/// differently), so synthesis uses the floor measured for the index's own
+/// embedder. Every row cites its measurement; an embedder with no row gets
+/// [`DEFAULT_REFUSAL_FLOOR`] and is reported as unmeasured, never as calibrated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmbedderFloor {
+    /// Matched case-insensitively as a substring of the index's model id, so
+    /// `nomic-embed-text`, `nomic-embed-text:v1.5` and a GGUF file name match.
+    pub model: &'static str,
+    pub refusal: f32,
+    pub measured: &'static str,
+}
+
+pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[EmbedderFloor {
+    model: "nomic-embed-text",
+    refusal: 0.62,
+    measured: "darwin 2026-08-29 n=30: covered best 0.65-0.87, off-topic 0.48-0.60; \
+               macuahuitl 2026-10-23 relabelled-561 (scripts/refusal-calibration): \
+               in answered 450/458, near refused 4/33, far refused 59/70",
+}];
+
+/// Where a refusal floor came from: an override, a measured table row, or
+/// the unmeasured default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FloorSource {
+    Env,
+    Table(&'static EmbedderFloor),
+    Unmeasured,
+}
+
+impl FloorSource {
+    pub fn label(&self) -> String {
+        match self {
+            FloorSource::Env => "env:TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR".to_string(),
+            FloorSource::Table(row) => format!("table:{}", row.model),
+            FloorSource::Unmeasured => "default-unmeasured".to_string(),
+        }
+    }
+}
+
+/// The refusal floor for an index built with `embed_model`: an explicit
+/// TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR wins, then the measured table row, then
+/// the default (labelled unmeasured).
+pub fn refusal_floor_for(embed_model: &str) -> (f32, FloorSource) {
+    if let Some(v) = std::env::var("TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        return (v, FloorSource::Env);
+    }
+    floor_from_table(embed_model)
+}
+
+/// The table half of [`refusal_floor_for`], without the env override.
+pub fn floor_from_table(embed_model: &str) -> (f32, FloorSource) {
+    let m = embed_model.to_ascii_lowercase();
+    match EMBEDDER_FLOORS.iter().find(|r| m.contains(r.model)) {
+        Some(row) => (row.refusal, FloorSource::Table(row)),
+        None => (DEFAULT_REFUSAL_FLOOR, FloorSource::Unmeasured),
+    }
 }
 
 // ── ORDER 1820-m2kq: margin + lexical-overlap refusal, calibrated ───────────
@@ -188,6 +254,19 @@ impl RefusalThresholds {
             lexical: retrieve_lexical_floor(),
             lexical_margin: retrieve_lexical_margin(),
         }
+    }
+
+    /// [`Self::from_env`] with the refusal floor of the index's embedder
+    /// (2685-ggf3), and where that floor came from.
+    pub fn for_embedder(embed_model: &str) -> (Self, FloorSource) {
+        let (refusal, source) = refusal_floor_for(embed_model);
+        (
+            RefusalThresholds {
+                refusal,
+                ..Self::from_env()
+            },
+            source,
+        )
     }
 
     /// The two absolute floors with the calibrated margin/lexical defaults.
@@ -745,7 +824,56 @@ pub fn chunk_corpus(root: &Path) -> Vec<Chunk> {
             }
         }
     }
+    for file in project_doc_files(root) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = to_repo_relative(root, &file);
+        if is_pruned(&rel) {
+            continue;
+        }
+        for mut c in chunk_markdown(&rel, PROJECT_KIND, &text) {
+            c.id = next_id;
+            next_id += 1;
+            chunks.push(c);
+        }
+    }
     chunks
+}
+
+/// @trace order:2692-afz3. The kind of the project's OWN prose: the root's
+/// top-level `*.md` (README.md first among them) and `docs/**/*.md`. Without
+/// it a small project's index was its bundled cheatsheets plus a few specs.
+/// Measured on doris 2026-12-08 (tlatoani.net): 6 project chunks against 3,183
+/// cheatsheet chunks, and README.md, which held the answer, was never
+/// chunked at all.
+pub const PROJECT_KIND: &str = "project";
+
+/// The project's own markdown, outside every CORPUS_ROOTS root: top-level
+/// `*.md` (not recursive, so a vendored tree is never swept in) and
+/// `docs/**/*.md` except `docs/cheatsheets`, which is already the cheatsheet
+/// root (indexing it twice would seat duplicate chunks at every rank).
+/// Sorted, so chunk ids stay stable for a given tree.
+pub fn project_doc_files(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().is_some_and(|x| x == "md") {
+                out.push(p);
+            }
+        }
+    }
+    let docs = root.join("docs");
+    if docs.is_dir() {
+        for p in walk_files(&docs, &["md"], &[]) {
+            if !p.starts_with(root.join("docs").join("cheatsheets")) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Walk the corpus under `root` and return only chunks whose domain matches
@@ -757,9 +885,11 @@ pub fn chunk_corpus_filtered(root: &Path, domain: Option<&str>) -> Vec<Chunk> {
         Some(d) => all
             .into_iter()
             .filter(|c| {
-                CORPUS_DOMAINS
-                    .iter()
-                    .any(|(r, dom)| *dom == d && c.path.starts_with(r))
+                // project chunks live under no root, so they match by kind
+                (d == PROJECT_KIND && c.kind == PROJECT_KIND)
+                    || CORPUS_DOMAINS
+                        .iter()
+                        .any(|(r, dom)| *dom == d && c.path.starts_with(r))
             })
             .collect(),
     }
@@ -2559,6 +2689,99 @@ mod tests {
             FloorDecision::OutOfCoverage { best, .. } => {
                 panic!("a 0.80 best is covered, got OutOfCoverage {{ best: {best} }}")
             }
+        }
+    }
+
+    /// 2692-afz3: a small project's own prose is in the corpus. README.md and
+    /// other top-level *.md, and docs/**/*.md, are chunked as `project`; a
+    /// nested tree outside docs/ is not swept in, and docs/cheatsheets stays
+    /// the cheatsheet root only (never indexed twice).
+    #[test]
+    fn chunk_corpus_indexes_the_projects_own_docs_as_project() {
+        let root = std::env::temp_dir().join(format!("tp-project-docs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let w = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        w(
+            "README.md",
+            "# QR dialog\n\nThe QR dialog encodes the page URL.\n",
+        );
+        w("NOTES.md", "# Notes\n\nproject notes\n");
+        w("docs/guide.md", "# Guide\n\nhow to use it\n");
+        w("docs/cheatsheets/jq.md", "# jq\n\njq filters\n");
+        w("public/vendor/lib.md", "# vendored\n\nnot ours\n");
+        w("cheatsheets/utils/yq.md", "# yq\n\nyq filters\n");
+        let chunks = chunk_corpus(&root);
+        let kind_of = |p: &str| -> Vec<String> {
+            chunks
+                .iter()
+                .filter(|c| c.path == p)
+                .map(|c| c.kind.clone())
+                .collect()
+        };
+        assert!(
+            kind_of("README.md").iter().all(|k| k == PROJECT_KIND)
+                && !kind_of("README.md").is_empty()
+        );
+        assert!(!kind_of("NOTES.md").is_empty());
+        assert!(!kind_of("docs/guide.md").is_empty());
+        assert_eq!(
+            kind_of("docs/cheatsheets/jq.md"),
+            vec!["cheatsheet".to_string()],
+            "indexed once, as cheatsheet"
+        );
+        assert!(
+            kind_of("public/vendor/lib.md").is_empty(),
+            "nested trees are not swept in"
+        );
+        assert_eq!(
+            kind_of("cheatsheets/utils/yq.md"),
+            vec!["cheatsheet".to_string()]
+        );
+        let filtered = chunk_corpus_filtered(&root, Some(PROJECT_KIND));
+        assert!(
+            filtered.iter().any(|c| c.path == "README.md"),
+            "the project domain filter finds it"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── 2685-ggf3: the per-embedder refusal-floor table ──────────────────
+
+    /// A measured embedder gets its table row whatever the id's spelling;
+    /// anything else gets the default, labelled unmeasured, never calibrated.
+    #[test]
+    fn embedder_floor_table_matches_its_row_and_labels_the_unmeasured() {
+        for id in [
+            "nomic-embed-text",
+            "nomic-embed-text:v1.5",
+            "Nomic-Embed-Text-v1.5.Q8_0.gguf",
+        ] {
+            let (floor, src) = floor_from_table(id);
+            assert_eq!(floor, 0.62, "{id}");
+            assert_eq!(src.label(), "table:nomic-embed-text", "{id}");
+        }
+        let (floor, src) = floor_from_table("Qwen3-Embedding-0.6B");
+        assert_eq!(floor, DEFAULT_REFUSAL_FLOOR);
+        assert_eq!(src, FloorSource::Unmeasured);
+        assert_eq!(src.label(), "default-unmeasured");
+    }
+
+    /// Every row cites a measurement; a floor with no measurement is the
+    /// default's job, not the table's.
+    #[test]
+    fn every_embedder_floor_row_cites_its_measurement() {
+        for row in EMBEDDER_FLOORS {
+            assert!(row.measured.len() > 20, "{} has no measurement", row.model);
+            assert!(row.refusal > 0.0 && row.refusal < 1.0, "{}", row.model);
+            assert_eq!(
+                row.model,
+                row.model.to_ascii_lowercase(),
+                "rows match lowercased ids"
+            );
         }
     }
 

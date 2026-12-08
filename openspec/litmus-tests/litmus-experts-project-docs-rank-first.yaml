@@ -1,0 +1,49 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2692-afz3
+name: litmus:experts-project-docs-rank-first
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2692-afz3, from doris's live run (2026-12-08, tlatoani.net forge,
+  Qwen3-Embedding-0.6B): in a small project the bundled cheatsheets took 7 of
+  the top 8 retrieve slots and README.md, which held the answer, never
+  surfaced, because the chunker indexed no project prose at all. Now the
+  root's top-level *.md and docs/**/*.md are chunked as kind `project`, and
+  with no domain filter the project tier ranks first; cheatsheets are consulted
+  only when it is under the floor, and the answer reports coverage_by_domain.
+  Red on the parent commit: the unit pins do not compile there, and the live
+  grader finds README.md absent (measured on yoga with nomic-embed-text).
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-plan/src/pipeline.rs
+  - workspace contains openspec/groundtruth/local-experts/items-qr-project.jsonl
+
+critical_path:
+  - step: "project docs are chunked as project; a project hit ranks before a CLOSER cheatsheet; a covered project answers alone"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok spec::tests::chunk_corpus_indexes_the_projects_own_docs_as_project --require-ok pipeline::tests::project_ranks_before_a_closer_cheatsheet_and_coverage_is_per_domain --require-ok pipeline::tests::a_covered_project_answers_alone"
+    timeout_ms: 600000
+    expected_behavior: "ok:"
+
+  - step: "LIVE: the qr-project groundtruth item puts README.md at rank 1 on this host's embedder (a named skip with no endpoint)"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-project-rank.lua 2>&1"
+    timeout_ms: 600000
+    expected_behavior: ":experts-accuracy:"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:experts-accuracy:qr-project:recall@k=1.00"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-project-docs-rank-first"
+    artifact: "crates/tillandsias-plan/src/spec.rs (project_doc_files, chunk_corpus) + src/pipeline.rs (tiered_top_k) + scripts/lua/check-experts-project-rank.lua + openspec/groundtruth/local-experts/"
+
+rollback:
+  on_failure: >
+    If the live item fails with README.md absent, the chunker stopped indexing
+    project prose (look at project_doc_files). If README is present but
+    outranked by a cheatsheet, tiering is off or the domain filter is set.
+    Do not raise a score boost to pass it: the tier exists because a boost
+    needs a margin measured per embedder.
+  command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-project-rank.lua 2>&1"
