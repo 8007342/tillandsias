@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: stale-plan-binary-refusal-names-the-rebuild-this-host-can-run
+    field: status
+    value: completed
+    ts: "2026-12-08T17:46:19Z"
+    host: lenovinha
+
+events:
+  - packet_id: stale-plan-binary-refusal-names-the-rebuild-this-host-can-run
+    event:
+      type: completed
+      ts: "2026-12-08T17:46:19Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: PR #2127 merged 9cd437839; litmus:stale-plan-binary-remedy-names-the-host-rebuild 5 arms
+  - packet_id: stale-plan-binary-refusal-names-the-rebuild-this-host-can-run
+    event:
+      type: note
+      ts: "2026-12-08T17:46:19Z"
+      host: lenovinha
+      summary: |-
+        closed after merge 9cd437839 (#2127)
