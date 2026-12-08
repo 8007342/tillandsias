@@ -1,0 +1,12 @@
+# Gate step 2685-8mn5 (C1) — the context-budget ratchet: tool-schema chars in
+# every groundtruth dump stay at or under the floor in
+# openspec/groundtruth/context/budget.json, each dump names its provenance, and
+# a real dump's count is recounted the way the router counts. Hermetic.
+#
+# STEP_SCRIPT is a LITERAL path on purpose (1063-nraf).
+STEP_DESC="Checking the context-budget ratchet (2685-8mn5 C1)"
+STEP_LUA="scripts/lua/test-context-budget.lua"
+STEP_ERROR="scripts/lua/check-context-budget.lua no longer refuses schema growth or unprovenanced dumps (2685-8mn5) — see the FAIL lines above"
+STEP_OK="context budget fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air darwin 2026-12-08 ok:context-budget-fixture:7"
+STEP_READS="scripts/lua/test-context-budget.lua scripts/lua/check-context-budget.lua openspec/groundtruth/context/budget.json"
