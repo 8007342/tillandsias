@@ -18,7 +18,7 @@ critical_path:
   - step: "hit, rank miss, not_above miss, false-accept, baseline tolerance, typed refusals, mutant caught"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-accuracy.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:experts-accuracy-fixture:7 arms"
+    expected_behavior: "ok:experts-accuracy-fixture:11 arms"
 
 observability:
   traces:
