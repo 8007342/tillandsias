@@ -29,7 +29,7 @@ packets:
     related: [2693-zfgk, 2686-wvip]
     next_action: Land after #2106.
     events:
-      - event: {type: note, ts: "2026-12-08T06:00:00Z", host: memo, summary: "Lua relay for forge-plan://capability in forge-plan; branch work/2694-wkz5 on origin/work/2693-zfgk."}
+      - event: {type: note, ts: "2026-12-08T04:40:27Z", host: memo, summary: "Lua relay for forge-plan://capability in forge-plan; branch work/2694-wkz5 on origin/work/2693-zfgk."}
   - packet_id: tray-rewrites-the-capability-record-only-on-real-changes
     order: 2694-wkz5
     status: in_progress
@@ -54,7 +54,7 @@ packets:
     related: [2693-zfgk, 2686-wvip]
     next_action: Land after #2106. The relay-disarm signal is the packet below.
     events:
-      - event: {type: note, ts: "2026-12-08T06:00:00Z", host: memo, summary: "CAP rewrites driven by host-mode state changes and relay arming, 5-min safety tick."}
+      - event: {type: note, ts: "2026-12-08T04:40:27Z", host: memo, summary: "CAP rewrites driven by host-mode state changes and relay arming, 5-min safety tick."}
   - packet_id: lemonade-relay-disarm-event-requests-a-capability-rewrite
     order: 2694-wkz5
     status: ready
