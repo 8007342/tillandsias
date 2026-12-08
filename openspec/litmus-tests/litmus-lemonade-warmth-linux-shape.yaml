@@ -45,10 +45,10 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: no CAP write, localhost only"
 
-  - step: "the PSI threshold is marked unmeasured (2690-7wh8), so it cannot read as calibrated"
-    command: "s=$(grep -B6 'pub(crate) const PSI_THRESHOLD' crates/tillandsias-headless/src/warmth.rs); grep -q 'unmeasured:' <<<\"$s\" && echo 'ok: PSI threshold marked unmeasured'"
-    timeout_ms: 3000
-    expected_behavior: "ok: PSI threshold marked unmeasured"
+  - step: "the PSI threshold is marked unmeasured (2690-7wh8), so it cannot read as calibrated; rc and verdict both judged, with negative controls"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-warmth-psi-unmeasured.lua 2>&1"
+    timeout_ms: 10000
+    expected_behavior: "ok:warmth-psi-unmeasured:6 arms"
 
   - step: "pins go out as the /load pinned field behind a version check, and save_options is never sent"
     command: "p=crates/tillandsias-headless/src/lemonade_role_preload.rs; w=crates/tillandsias-headless/src/warmth.rs; grep -q 'fn supports_pin' $p && grep -q 'PIN_MIN_VERSION' $p && grep -q 'set_pinned(model, false)' $w && ! grep -q '\"save_options\"' $p $w && echo 'ok: pins versioned, no save_options'"
