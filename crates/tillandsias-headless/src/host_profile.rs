@@ -56,28 +56,28 @@ pub(crate) fn host_profile_for(
 }
 
 /// This host's unified memory in GiB on darwin (`sysctl -n hw.memsize`, the
-/// read accel_probe makes); `None` elsewhere or when the read fails.
+/// read accel_probe makes); `None` when the read fails.
+#[cfg(target_os = "macos")]
 fn host_ram_gb() -> Option<f64> {
-    #[cfg(target_os = "macos")]
-    {
-        let out = std::process::Command::new("sysctl")
-            .args(["-n", "hw.memsize"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        return String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|b| *b > 0)
-            .map(|b| b as f64 / (1024.0 * 1024.0 * 1024.0));
+    let out = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|b| *b > 0)
+        .map(|b| b as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+/// Off darwin the profile is not keyed on memory.
+#[cfg(not(target_os = "macos"))]
+fn host_ram_gb() -> Option<f64> {
+    None
 }
 
 fn vm_guest() -> bool {

@@ -6,6 +6,9 @@
 # doris/memo-like; unknown -> the small one), and every profile it can answer
 # exists in the shipped role map. The CAP arm (cap_reports_both_mac_tiers)
 # compiles only on Linux, where capability.rs lives, and runs in that gate.
+# The run is filtered to host_profile::tests: the whole-crate suite carries an
+# unrelated HOME-sensitive test (launch_forge_agent_does_not_mount_user_home)
+# that fails under the litmus runner's HOME and would decide this step.
 name: litmus:macos-local-chat-profile
 spec: inference-policy-router
 phase: pre-build
@@ -19,7 +22,7 @@ preconditions:
 
 critical_path:
   - step: "the selector's darwin arms and the role-map existence check pass"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-headless --require-ok host_profile::tests::a_16_gb_mac_is_macos_and_a_64_gb_mac_is_macos_large --require-ok host_profile::tests::the_mac_boundary_is_48_gb_and_unknown_memory_is_the_small_profile --require-ok host_profile::tests::every_selected_profile_exists_in_the_role_map"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-headless --filter host_profile::tests --require-ok host_profile::tests::a_16_gb_mac_is_macos_and_a_64_gb_mac_is_macos_large --require-ok host_profile::tests::the_mac_boundary_is_48_gb_and_unknown_memory_is_the_small_profile --require-ok host_profile::tests::every_selected_profile_exists_in_the_role_map"
     timeout_ms: 1800000
     expected_behavior: "ok:"
 
