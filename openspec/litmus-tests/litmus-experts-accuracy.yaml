@@ -1,0 +1,33 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2685-8mn5
+#
+# C2 of context-metered-local-experts-router: the Local Experts accuracy
+# grader. Hermetic, graded from recorded experts-retrieve objects; live runs
+# against an embed endpoint are recorded per host and embedder.
+name: litmus:experts-accuracy
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: check-experts-accuracy.lua reds a present item whose file misses top_k or ranks below a not_above path, reds an absent item above the refusal floor (false-accept), holds recall@k and false-accept to per-corpus baselines naming the embedder, and answers could-not-run rather than a number when nothing was embedded; a mutant ignoring not_above is caught.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "hit, rank miss, not_above miss, false-accept, baseline tolerance, typed refusals, mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-accuracy.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-accuracy-fixture:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "experts accuracy grader reds misses and false-accepts and names its embedder"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-accuracy"
+
+rollback:
+  on_failure: "read the FAIL arm: the grader stopped reddening a miss, a not_above inversion or a false-accept"
+  command: "sed -n '1,45p' scripts/lua/check-experts-accuracy.lua"
