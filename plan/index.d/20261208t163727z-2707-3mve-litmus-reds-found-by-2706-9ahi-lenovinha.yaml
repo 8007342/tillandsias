@@ -1,0 +1,53 @@
+packets:
+  - packet_id: litmus-audio-studio-separates-stems-is-red-without-registered-weights
+    order: 2707-3mve
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, audio-studio]
+    estimated_hours: 1
+    observed_by: lenovinha
+    unscoreable: "a red litmus row; the closure is that litmus green (or honestly could-not-run) on a host, recorded on the row"
+    title: |
+      litmus:audio-studio-separates-stems-from-safetensors-only (local-web-preview) is red on lenovinha at trunk 2026-12-08: the fixture prints its first ok arm and then could-not-run:audio-studio-separate:no-registered-weights (rc=2), which the step's failure_pattern (violation:|FAIL:|could-not-run:) turns into a FAIL
+    context: |
+      Found while measuring 2706-9ahi (#2132), and independent of that change. A host without the registered model weights is an environment fact, not a regression in the separator: decide whether the step should answer skip:<order>:no-registered-weights (declared, not counted green), or the weights become a precondition the runner checks before the step. Kept stderr: target/litmus-runtime/failed-stderr/litmus-audio-studio-separates-stems-from-safetensors-only-step1.stderr.
+    exit_criteria:
+      - on a host without the registered weights the litmus answers a declared skip or could-not-run that the runner does not count as a FAIL, and on a host with them it is green (9 arms)
+  - packet_id: litmus-router-key-home-absent-is-red-without-a-control-socket
+    order: 2707-whr2
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, router]
+    estimated_hours: 1
+    observed_by: lenovinha
+    unscoreable: "a red litmus row; the closure is that litmus green (or honestly could-not-run) on a host, recorded on the row"
+    title: |
+      litmus:router-key-home-absent (reverse-proxy-internal) is red on lenovinha at trunk 2026-12-08: arm 1 MOUNTS passes, arm 3 SOCKET fails "control.sock is present — got:" (empty), rc=1
+    context: |
+      Found while measuring 2706-9ahi (#2132), and independent of that change. The live router on this host has no control socket at the path the arm reads: either the router is not running (an environment state the step should name as could-not-run), or the socket moved. Read the arm's path against the router's current socket location first. Kept stderr: target/litmus-runtime/failed-stderr/litmus-router-key-home-absent-step1.stderr.
+    exit_criteria:
+      - with a running router the litmus is green (3 arms); with no router it is could-not-run naming that, never a FAIL on an absent socket
+  - packet_id: three-success-pattern-litmus-tests-assert-nothing-on-a-plain-run
+    order: 2707-pvj3
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus]
+    estimated_hours: 1
+    observed_by: lenovinha
+    unscoreable: "a census row over three litmus files; closure is each one disposed (retired file deleted, or made to run), cited on the row"
+    title: |
+      Three success_pattern litmus tests ran no step in the 2706-9ahi measurement: litmus:build-trace-index-dispatch-coverage and litmus:nix-cache-size-signal are phase: retired (excluded from every run, so they guard nothing while still bound), and litmus:approval-broker-signs-an-action-bound-record (post-build) executed nothing in the measurement and, run alone, fails refused:approval:not-compiled against a binary built without --features tray
+    context: |
+      Found while measuring 2706-9ahi (#2132). A retired test that stays bound reads as coverage and asserts nothing: delete it with its binding, or un-retire it if its property still matters. The approval-broker test needs the tray build of tillandsias; its step should either build or resolve that binary, or answer could-not-run naming it, rather than a FAIL on a non-tray binary.
+    exit_criteria:
+      - the two retired tests are deleted with their bindings, or un-retired and green, each disposition cited
+      - litmus:approval-broker-signs-an-action-bound-record runs against a tray build or answers could-not-run naming the missing tray build
