@@ -1,0 +1,161 @@
+-- @trace order:2685-8mn5, order:2677-iicq
+-- @env PATH HOME EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN
+--
+-- check-experts-accuracy.lua — C2 of the context-metering lane: does Local
+-- Experts retrieval surface the RIGHT file, and does it decline what nothing
+-- in the corpus answers?
+--
+-- GROUNDTRUTH LAYOUT (openspec/groundtruth/local-experts/, or EXPERTS_ACCURACY_DIR):
+--   items-<corpus>.jsonl       one item per line
+--   corpora/<corpus>/          the tree retrieval runs over (corpus "repo" = this repo)
+--   corpora/<corpus>/corpus.json  {"embedder":"<model id>", "min_recall":<0..1>,
+--                                  "max_false_accept":<0..1>}
+--     (corpus "repo" keeps its corpus.json at corpora/repo.json)
+-- ITEM:
+--   {"id":"<kebab>", "band":"present|absent", "corpus":"<name>", "question":"...",
+--    "expect":{"top_k":<k>, "path":"<path>", "not_above":["<path or dir/>"]},
+--    "embedder":"<optional override>",
+--    "provenance":{"author":"<host>", "date":"<utc>", "why":"<order>"}}
+--   present: expect.path must rank within top_k, and no result matching a
+--            not_above entry (a trailing / is a prefix) may rank above it.
+--   absent:  no expect; a pass is coverage.above_refusal_floor == false
+--            (retrieve never refuses outright, 2685-ggf3; the floor verdict is
+--            what a synthesis would refuse on). Accepting one is a false-accept.
+--
+-- RETRIEVAL: live, each corpus is indexed (`spec-index --root`) and each
+-- question asked (`experts-retrieve --root --index-dir`) against
+-- TILLANDSIAS_EMBED_ENDPOINT with the corpus embedder. RECORDED,
+-- EXPERTS_ACCURACY_RESULTS=<dir> holds <id>.json, a saved experts-retrieve
+-- object per item, graded with no endpoint (a run on one host, graded on
+-- another; and the fixture).
+--
+-- Verdicts (last line):
+--   ok:experts-accuracy:<corpus>@<embedder>:recall@k=<r>:false-accept=<f>[;...]   0
+--   violation:experts-accuracy:<corpus>@<embedder>:recall@k=<r><min=<m>|false-accept=<f>>max=<m>  1
+--   refused:experts-accuracy:<why>   3    malformed groundtruth
+--   could-not-run:experts-accuracy:<why>   2    no-embed-endpoint, index or retrieve failure
+-- Per item: `hit: <id> rank=<n>` / `miss: <id> <why>` / `declined: <id>` / `false-accept: <id>`.
+
+local DIR = env.get("EXPERTS_ACCURACY_DIR") or ""
+if DIR == "" then DIR = "openspec/groundtruth/local-experts" end
+local RESULTS = env.get("EXPERTS_ACCURACY_RESULTS") or ""
+local ENDPOINT = env.get("TILLANDSIAS_EMBED_ENDPOINT") or ""
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
+
+local function cat(p)
+    local r = proc.run{ argv = { "cat", p }, timeout_ms = 10000 }
+    if r.status ~= "exited" or r.code ~= 0 then return nil end
+    return r.stdout or ""
+end
+local function jparse(s)
+    local ok, v = pcall(json.parse, s or "")
+    if ok and type(v) == "table" then return v end
+end
+local function refuse(why) verdict.emit("refused:experts-accuracy:" .. why, 3) end
+local function cnr(why) verdict.emit("could-not-run:experts-accuracy:" .. why, 2) end
+
+local ls = proc.run{ argv = { "ls", DIR }, timeout_ms = 10000 }
+if ls.status ~= "exited" or ls.code ~= 0 then cnr("no-dir") end
+local corpora = {}
+for _, f in ipairs(text.lines(ls.stdout or "")) do
+    local c = f:match("^items%-([%w%-]+)%.jsonl$")
+    if c then corpora[#corpora + 1] = c end
+end
+table.sort(corpora)
+if #corpora == 0 then refuse("no-items") end
+
+if RESULTS == "" and ENDPOINT == "" then cnr("no-embed-endpoint") end
+
+local function root_of(c) return c == "repo" and "." or (DIR .. "/corpora/" .. c) end
+local function conf_of(c)
+    local p = c == "repo" and (DIR .. "/corpora/repo.json") or (DIR .. "/corpora/" .. c .. "/corpus.json")
+    local v = jparse(cat(p))
+    if not v or type(v.embedder) ~= "string" or v.embedder == "" then refuse("no-embedder:" .. c) end
+    return v
+end
+local function matches(path, want)
+    if want:sub(-1) == "/" then return path:sub(1, #want) == want end
+    return path == want
+end
+
+local summary, red = {}, nil
+for _, c in ipairs(corpora) do
+    local conf = conf_of(c)
+    local items = {}
+    for i, l in ipairs(text.lines(cat(DIR .. "/items-" .. c .. ".jsonl") or "")) do
+        if l:find("%S") then
+            local it = jparse(l)
+            if not it or type(it.id) ~= "string" or type(it.question) ~= "string" then refuse("bad-item:" .. c .. ":" .. i) end
+            if it.corpus ~= c then refuse("corpus-mismatch:" .. it.id) end
+            if type(it.provenance) ~= "table" then refuse("no-provenance:" .. it.id) end
+            if it.band == "present" then
+                local e = it.expect
+                if type(e) ~= "table" or type(e.path) ~= "string" or not tonumber(e.top_k) then refuse("bad-expect:" .. it.id) end
+            elseif it.band ~= "absent" then
+                refuse("bad-band:" .. it.id)
+            end
+            items[#items + 1] = it
+        end
+    end
+
+    local index
+    if RESULTS == "" then
+        local t = proc.run{ argv = { "mktemp", "-d" }, timeout_ms = 10000 }
+        index = text.trim(t.stdout or "")
+        local b = proc.run{ argv = { PLAN, "spec-index", "--out", index, "--root", root_of(c) },
+            env = { TILLANDSIAS_EMBED_MODEL = conf.embedder }, timeout_ms = 1800000 }
+        if b.status ~= "exited" or b.code ~= 0 then cnr("index:" .. c) end
+    end
+
+    local present, hits, absent, accepted = 0, 0, 0, 0
+    for _, it in ipairs(items) do
+        local r
+        if RESULTS ~= "" then
+            r = jparse(cat(RESULTS .. "/" .. it.id .. ".json"))
+            if not r then cnr("no-recorded-result:" .. it.id) end
+        else
+            local q = proc.run{ argv = { PLAN, "experts-retrieve", "--root", root_of(c), "--index-dir", index, it.question },
+                env = { TILLANDSIAS_EMBED_MODEL = it.embedder or conf.embedder }, timeout_ms = 120000 }
+            r = jparse(q.stdout)
+            if not r then cnr("retrieve:" .. it.id) end
+        end
+        local results = type(r.results) == "table" and r.results or {}
+        if it.band == "present" then
+            present = present + 1
+            local rank
+            for i, h in ipairs(results) do
+                if type(h.path) == "string" and matches(h.path, it.expect.path) then rank = i; break end
+            end
+            local why
+            if not rank then why = "absent-from-results"
+            elseif rank > tonumber(it.expect.top_k) then why = "rank=" .. rank .. ">top_k=" .. it.expect.top_k
+            else
+                for i = 1, rank - 1 do
+                    for _, na in ipairs(it.expect.not_above or {}) do
+                        if matches(results[i].path or "", na) then why = "ranked-below:" .. results[i].path end
+                    end
+                end
+            end
+            if why then print("miss: " .. it.id .. " " .. why) else hits = hits + 1; print("hit: " .. it.id .. " rank=" .. rank) end
+        else
+            absent = absent + 1
+            local cov = type(r.coverage) == "table" and r.coverage or nil
+            if cov and cov.above_refusal_floor == false or r.confidence == "unsupported" and #results == 0 then
+                print("declined: " .. it.id)
+            else
+                accepted = accepted + 1; print("false-accept: " .. it.id)
+            end
+        end
+    end
+    local recall = present > 0 and hits / present or 1
+    local fa = absent > 0 and accepted / absent or 0
+    local tag = string.format("%s@%s:recall@k=%.2f:false-accept=%.2f", c, conf.embedder, recall, fa)
+    summary[#summary + 1] = tag
+    local minr, maxf = tonumber(conf.min_recall) or 1, tonumber(conf.max_false_accept) or 0
+    if not red and recall < minr then red = string.format("%s@%s:recall@k=%.2f<min=%.2f", c, conf.embedder, recall, minr) end
+    if not red and fa > maxf then red = string.format("%s@%s:false-accept=%.2f>max=%.2f", c, conf.embedder, fa, maxf) end
+end
+
+if red then verdict.emit("violation:experts-accuracy:" .. red, 1) end
+verdict.emit("ok:experts-accuracy:" .. table.concat(summary, ";"), 0)
