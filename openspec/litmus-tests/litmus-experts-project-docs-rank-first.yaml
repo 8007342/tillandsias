@@ -26,7 +26,7 @@ critical_path:
     expected_behavior: "ok:"
 
   - step: "LIVE: the qr-project groundtruth item puts README.md at rank 1 on this host's embedder (a named skip with no endpoint)"
-    command: "EXPERTS_ACCURACY_SKIP_OK=1 \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-experts-accuracy.lua 2>&1"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-project-rank.lua 2>&1"
     timeout_ms: 600000
     expected_behavior: ":experts-accuracy:"
 
@@ -37,7 +37,7 @@ observability:
   log_fields:
     spec: "expert-serve-grounded-pipeline"
     test: "experts-project-docs-rank-first"
-    artifact: "crates/tillandsias-plan/src/spec.rs (project_doc_files, chunk_corpus) + src/pipeline.rs (tiered_top_k) + scripts/lua/check-experts-accuracy.lua + openspec/groundtruth/local-experts/"
+    artifact: "crates/tillandsias-plan/src/spec.rs (project_doc_files, chunk_corpus) + src/pipeline.rs (tiered_top_k) + scripts/lua/check-experts-project-rank.lua + openspec/groundtruth/local-experts/"
 
 rollback:
   on_failure: >
@@ -46,4 +46,4 @@ rollback:
     outranked by a cheatsheet, tiering is off or the domain filter is set.
     Do not raise a score boost to pass it: the tier exists because a boost
     needs a margin measured per embedder.
-  command: "EXPERTS_ACCURACY_SKIP_OK=1 \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-experts-accuracy.lua 2>&1"
+  command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-project-rank.lua 2>&1"

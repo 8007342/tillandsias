@@ -1,7 +1,11 @@
 -- @trace order:2692-afz3
 -- @env TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_PLAN_BIN EXPERTS_ACCURACY_BIN EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK
 --
--- check-experts-accuracy.lua — the first, one-corpus cut of C2's Local
+-- TEMPORARY: renamed from check-experts-accuracy.lua so it cannot collide with
+-- macbookair's C2 grader (#2104, which takes that name). Retire this file in
+-- favour of C2 once both land; the litmus step below is its only caller.
+--
+-- check-experts-project-rank.lua — the first, one-corpus cut of C2's Local
 -- Experts accuracy grader (shape agreed with macbookair 2026-12-08; C2 will
 -- read the same files). For a corpus under
 -- openspec/groundtruth/local-experts/corpora/<name>/ and its items in
@@ -17,7 +21,7 @@
 --
 --   TILLANDSIAS_EMBED_ENDPOINT=http://127.0.0.1:8096/v1 TILLANDSIAS_EMBED_MODEL=<id> \
 --   [EXPERTS_ACCURACY_BIN=<plan binary under test>] [EXPERTS_ACCURACY_CORPUS=qr-project] \
---   tillandsias-plan script run scripts/lua/check-experts-accuracy.lua
+--   tillandsias-plan script run scripts/lua/check-experts-project-rank.lua
 --
 -- Verdicts:
 --   ok:experts-accuracy:<corpus>:recall@k=<r>:false-accept=<f>:embedder=<m>
