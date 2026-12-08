@@ -35,13 +35,13 @@ description: >
   deletion of a salvage ref is refused without TILLANDSIAS_SALVAGE_DELETE_OK=1
   while rescues stay exempt; the pre-push exemption remains the hook's first
   decision (red if reordered below a worktree-state guard); and
-  sweep-salvage-refs.sh files unseen refs as ledger events idempotently.
+  scripts/lua/sweep-salvage-refs.lua files unseen refs as ledger lines idempotently.
 severity: high
 size: instant
 
 preconditions:
   - workspace contains scripts/salvage-dirty-worktree.sh
-  - workspace contains scripts/sweep-salvage-refs.sh
+  - workspace contains scripts/lua/sweep-salvage-refs.lua
   - workspace contains scripts/hooks/pre-push-local-gate.sh
   - workspace contains scripts/test-salvage-net.sh
   - shell utilities (git, bash, mktemp) are available in PATH

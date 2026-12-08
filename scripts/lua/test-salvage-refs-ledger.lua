@@ -20,7 +20,7 @@
 --   4  a locally marked line passes without the trunk token
 --   5  an unreadable trunk copy REFUSES (a zero-byte `git show` is not "no marker")
 --   6  ... and says the behind-tree case could NOT be ruled out
---   7  sweep-salvage-refs.sh states the one-pass-AFTER-the-marker deletion rule
+--   7  sweep-salvage-refs states the one-pass-AFTER-the-marker deletion rule
 --
 -- GRAMMAR ok:salvage-refs-ledger-fixture:<n> arms | violation:salvage-refs-ledger-fixture:<n>-failed
 --       | refused:salvage-refs-ledger-fixture:missing-checker
@@ -91,9 +91,9 @@ T:arm("6 and it says the behind-tree case could not be ruled out, rather than as
     refused and has(err, "could NOT be ruled out"), err:sub(1, 300))
 
 -- 5. the deletion protocol lives where the delete happens
-local SWEEP = "scripts/sweep-salvage-refs.sh"
+local SWEEP = "scripts/lua/sweep-salvage-refs.lua"
 local sw = fs.exists(SWEEP) and fs.read(SWEEP) or ""
-T:arm("7 sweep-salvage-refs.sh states the one-pass-after-the-marker deletion rule",
+T:arm("7 sweep-salvage-refs states the one-pass-after-the-marker deletion rule",
     has(sw:lower(), "pass after") and has(sw, "1173-a5ng"), fs.exists(SWEEP) and "rule absent" or "sweep script absent")
 
 T:finish()
