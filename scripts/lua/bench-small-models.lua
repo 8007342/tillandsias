@@ -91,7 +91,9 @@ local function chat(messages, extra)
     end
     local answered = content:match("%S") ~= nil or (type(m.tool_calls) == "table" and #m.tool_calls > 0)
     return { content = content, tool_calls = m.tool_calls, prefill_ms = t.prompt_ms, decode_tps = t.predicted_per_second,
-        thinking = thought:match("%S") ~= nil, think_tokens = thought:match("%S") and count_tokens(thought) or 0,
+        thinking = thought:match("%S") ~= nil, -- nil (row: n/a) when the server cannot tokenize, e.g. Lemonade has no
+        -- /tokenize; `x and count(x) or 0` would record a failed count as 0.
+        think_tokens = (function() if not thought:match("%S") then return 0 end return count_tokens(thought) end)(),
         capped = c.finish_reason == "length" and not answered }
 end
 
