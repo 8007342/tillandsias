@@ -1242,6 +1242,8 @@ try_batch() {
             "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>/dev/null)"; rc=$?
         [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc"; return 0; }
         case "$out" in *override:native-lint:*) abandon native-lint-debt; return 0 ;; esac
+    else
+        say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — the native-lint gate did NOT run for this train (2710-7mu4)"
     fi
     # host door
     if [ -n "$HOST_DOOR" ]; then
@@ -1668,6 +1670,11 @@ $_nlwhy
             merge_sha="$(git rev-parse HEAD)"
             say "debt:land-queue:$num:native-lint-unattested:$(printf '%s' "$_nldebt" | head -n 1) — lands UNLINTED on the candidate's named reason"
         fi
+    else
+        # ORDER 2710-7mu4: a missing checker is LOUD, never a silent pass. The
+        # rename to scripts/lua/ is when a wrong path would otherwise skip the
+        # gate with nothing red (macuahuitl review of #2144).
+        say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — #$num was NOT native-lint checked"
     fi
 
     # ── GATE THE MERGE RESULT ────────────────────────────────────────────────
