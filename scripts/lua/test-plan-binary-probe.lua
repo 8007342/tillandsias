@@ -1,0 +1,114 @@
+-- @trace spec:ci-release, order:783-jdeh, order:1142-wn2k, order:1415-my8j, order:2710-nyjs
+-- @env PATH HOME
+-- inputs: scripts/plan-binary-probe.sh lib/lua/common/
+--
+-- test-plan-binary-probe.lua — hermetic fixtures for resolve_plan_binary and
+-- resolve_target_binary in scripts/plan-binary-probe.sh (which stays shell: it
+-- is sourced by shell callers). Ported from test-plan-binary-probe.sh
+-- (2710-nyjs); same cases, each run as the .sh ran it: the probe sourced in a
+-- child POSIX shell with PATH=/usr/bin:/bin (tillandsias-plan unreachable
+-- through PATH), a chosen CARGO_TARGET_DIR or none, and a stub standing in for
+-- the binary. Only the CHILDREN run without a plan binary; this fixture runs on
+-- one (coordinator ruling 2026-12-08).
+--
+-- THE CASE THAT COST A FORGE CYCLE (783-jdeh): every forge exports
+-- CARGO_TARGET_DIR, so the mounted checkout has NO ./target; the probe looked
+-- only under ./target and PATH and could not see the binary just built.
+--
+--   1 FORGE      no ./target, binary under CARGO_TARGET_DIR: resolved
+--   2 NEGATIVE   the same tree with CARGO_TARGET_DIR unset: nothing resolved
+--   3 HOST       ./target/release still resolves
+--   4 RELATIVE   a relative CARGO_TARGET_DIR resolves against the checkout
+--   5 STALE      a binary failing `capabilities` is refused (704-zcgi)
+--   6 LOCUS      resolve_target_binary prefers the ELF over a runnable .exe (1142-wn2k)
+--   7-8 DRIVE    a drive-letter CARGO_TARGET_DIR stays absolute (1415-my8j; MSYS
+--                only, so elsewhere they skip by name)
+--   9 MUTANT     a probe that ignores CARGO_TARGET_DIR fails case 1
+--
+-- Verdict: ok:plan-binary-probe-fixture:<n> arms | violation:...
+
+local fixture = require "common.fixture"
+local T = fixture.new("plan-binary-probe-fixture")
+local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+local PROBE = ROOT .. "/scripts/plan-binary-probe.sh"
+local ANSWERS = '#!/usr/bin/env bash\n[ "${1:-}" = "capabilities" ] && { echo "answer"; exit 0; }\nexit 1\n'
+
+local function stub(d, rel, body)
+    local parent = rel:match("^(.*)/[^/]*$")
+    if parent then fs.mkdir(d.rel .. "/" .. parent) end
+    fs.write(d.rel .. "/" .. rel, body or ANSWERS)
+    proc.run{ argv = { "chmod", "+x", d.abs .. "/" .. rel } }
+end
+-- The probe, sourced in a child shell at cwd with the given CARGO_TARGET_DIR.
+local function probe(cwd, ctd, snippet, probe_path)
+    local env = { PATH = "/usr/bin:/bin" }
+    if ctd and ctd ~= "" then env.CARGO_TARGET_DIR = ctd end
+    local r = T:run{ SH, "-s", cwd = cwd,
+        stdin = ". '" .. (probe_path or PROBE) .. "'\n" .. (snippet or "resolve_plan_binary") .. "\n",
+        env_unset = { "CARGO_TARGET_DIR", "TILLANDSIAS_*" }, env = env, timeout_ms = 30000, refusal_ok = true }
+    return text.trim(r.stdout or "")
+end
+
+-- 1, 2
+local F = T:scratch("forge")
+fs.mkdir(F.rel .. "/checkout")
+stub(F, "cache/target/release/tillandsias-plan")
+local got = probe(F.abs .. "/checkout", F.abs .. "/cache/target")
+T:arm("1 FORGE no ./target, the binary under CARGO_TARGET_DIR resolves (783-jdeh)", got ~= "", got)
+got = probe(F.abs .. "/checkout", nil)
+T:arm("2 NEGATIVE the same tree with CARGO_TARGET_DIR unset resolves nothing", got == "", got)
+
+-- 3
+local H = T:scratch("host")
+stub(H, "target/release/tillandsias-plan")
+got = probe(H.abs, nil)
+T:arm("3 HOST ./target/release still resolves", got ~= "", got)
+
+-- 4
+local R = T:scratch("rel")
+stub(R, "build/release/tillandsias-plan")
+got = probe(R.abs, "build")
+T:arm("4 RELATIVE a relative CARGO_TARGET_DIR resolves against the checkout", got ~= "", got)
+
+-- 5
+local S = T:scratch("stale")
+stub(S, "target/release/tillandsias-plan", "#!/usr/bin/env bash\nexit 1\n")
+got = probe(S.abs, nil)
+T:arm("5 STALE a binary failing capabilities is refused (704-zcgi)", got == "", got)
+
+-- 6: both stubs RUN, so only candidate order decides; a non-runnable .exe would
+-- make the ELF win by default and pass the pre-fix order too (1041-up99).
+local L = T:scratch("locus")
+stub(L, "target/debug/tillandsias-policy", "#!/usr/bin/env bash\nexit 0\n")
+stub(L, "target/debug/tillandsias-policy.exe", "#!/usr/bin/env bash\nexit 0\n")
+got = probe(ROOT, nil, "resolve_target_binary tillandsias-policy debug '" .. L.abs .. "'")
+T:arm("6 LOCUS the ELF wins over a runnable .exe in the same dir (1142-wn2k)",
+    got:sub(-19) == "/tillandsias-policy", got)
+
+-- 7, 8: only MSYS can spell a drive-letter path
+local cyg = proc.run{ argv = { "cygpath", "--version" }, timeout_ms = 5000 }
+if cyg.status ~= "exited" or cyg.code ~= 0 then
+    out.line("skip: 7-8 DRIVE no cygpath, so no drive-letter spelling to test (1415-my8j is MSYS-only)")
+else
+    local D = T:scratch("drive")
+    stub(D, "target/release/tillandsias-plan")
+    stub(D, "target/debug/tillandsias-tray")
+    local dl = text.trim(proc.run{ argv = { "cygpath", "-m", D.abs .. "/target" } }.stdout or "")
+    got = probe("/", dl)
+    T:arm("7 DRIVE a drive-letter CARGO_TARGET_DIR resolves from / (1415-my8j)",
+        got:find("/drive/target/release/tillandsias%-plan$") ~= nil, got)
+    got = probe("/", dl, "resolve_target_binary tillandsias-tray debug /nonexistent-root")
+    T:arm("8 DRIVE resolve_target_binary keeps a drive-letter CARGO_TARGET_DIR absolute (1415-my8j)",
+        got:find("/drive/target/debug/tillandsias%-tray$") ~= nil, got)
+end
+
+-- 9 MUTANT
+local src = fs.read("scripts/plan-binary-probe.sh") or ""
+local mut = src:gsub('local ctd="%${CARGO_TARGET_DIR:%-}"', 'local ctd=""', 1)
+local M = T:scratch("mutant")
+fs.write(M.rel .. "/plan-binary-probe.sh", mut)
+got = probe(F.abs .. "/checkout", F.abs .. "/cache/target", nil, M.abs .. "/plan-binary-probe.sh")
+T:arm("9 MUTANT a probe ignoring CARGO_TARGET_DIR fails case 1",
+    mut ~= src and got == "", "applied=" .. tostring(mut ~= src) .. " got=" .. got)
+
+T:finish()

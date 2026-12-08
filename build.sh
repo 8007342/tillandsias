@@ -7587,8 +7587,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking test-plan-binary-probe (1063-nraf; 45ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-probe.sh" 2>&1; then
-        _error "scripts/test-plan-binary-probe.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    # 2710-nyjs: a Lua fixture since its port; the probe it tests stays shell.
+    if ! _run_lua_decider "scripts/lua/test-plan-binary-probe.lua" 2>&1; then
+        _error "scripts/lua/test-plan-binary-probe.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the probe-usage guard answers the same twice (1130-qk7d; 20 runs)..."
