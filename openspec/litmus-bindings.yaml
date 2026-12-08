@@ -742,6 +742,7 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
