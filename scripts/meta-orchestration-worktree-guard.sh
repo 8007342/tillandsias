@@ -295,8 +295,8 @@ case "$mode" in
     re-snapshot)
         # Re-anchor the boundary after the cycle intentionally LANDED startup
         # dirt it was licensed to land. Sole caller today: meta-orchestration
-        # step 4b, after scripts/check-resumable-claim-dirt.sh returned
-        # resumable: and the agent reviewed and committed that claim's diff.
+        # step 4b, after scripts/lua/check-resumable-claim-dirt.lua returned
+        # ok:...:resumable: and the agent reviewed and committed that claim's diff.
         # Order 540 also called it after committing launch-generated opsx dirt;
         # 1440-w8g8 retired that path (the dirt is refused, never committed).
         # Re-anchoring is safe only when the caller proved what the prior dirty

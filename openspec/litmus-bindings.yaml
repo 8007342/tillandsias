@@ -712,6 +712,7 @@ specs:
   - litmus:inference-container-implementation-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-tier-probe-shape
+  - litmus:npu-vendor-tier-line
   - litmus:inference-gpu-device-args
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-model-preload-policy
@@ -743,6 +744,7 @@ specs:
   - litmus:local-models-role-map
   - litmus:local-models-experts-context
   - litmus:capability-record-shape
+  - litmus:router-experts-passthrough
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -1473,6 +1475,8 @@ specs:
   - litmus:expert-serve-refusal-not-fallback
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
+  - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:experts-retrieve-only-envelope
   - litmus:spec-index-step-reprobes-embed-endpoint
   coverage_ratio: 100
   last_verified: '2026-08-28'

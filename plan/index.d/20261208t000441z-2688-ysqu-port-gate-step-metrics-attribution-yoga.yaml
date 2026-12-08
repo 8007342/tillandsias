@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's direction (macuahuitl-fedora 2026-12-07): a packet, NOT taken.
+packets:
+  - packet_id: port-gate-step-metrics-attribution-to-lua
+    order: "2688-ysqu"
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, lua, shell-to-lua]
+    estimated_hours: 4
+    title: "Port scripts/gate-step-metrics-attribution.sh to Lua without changing the per-step leak verdict or its process-ancestry rule"
+    context: |
+      84 lines, called by build.sh (~3538) after EVERY gate step to decide whether a step leaked timing records into
+      the shared fallback log (1204-3s2s, 1916-tsel). Two gate evictions came from this check's earlier version.
+      CONTRACT NOTE (why this was not ported in an hourly pass): build.sh parses its one stdout line,
+      `ours=<n> foreign=<n> unattributed=<n> concurrent=<0|1> verdict=<ok|warn|refuse>`; a Lua port must keep
+      that line (or change the parser in the same commit) while ending on a verdict line the door accepts. And it
+      walks process ancestry from arg 4, defaulting to $PPID (the gate's build.sh). Behind
+      `tillandsias-plan script run` the parent is the plan binary, so the default silently changes which gate is
+      "own"; build.sh must pass its own pid explicitly. The sibling-gate probe (pgrep -f, overridable by
+      TILLANDSIAS_GATE_SIBLING_PATTERN) must not match the probe itself.
+    exit_criteria:
+      - "scripts/lua/gate-step-metrics-attribution.lua replaces the .sh; build.sh calls it with its own pid; the three fixtures (test-gate-step-metrics-attribution, -isolation, -private-metrics-fallback) pass against it."
+      - "A side-by-side run on one shared log gives identical ours/foreign/unattributed/concurrent/verdict values to the .sh, including a concurrent-gate arm."
+      - "The per-step cost is measured before and after; a regression is named in the PR."
+    unscoreable: "pinned-elsewhere: the three existing fixtures named above."
+    next_action: "Unclaimed. Do not take in an hourly pass."
+    provenance: "macuahuitl-fedora 2026-12-07: file it with the contract note and do not take it."
+    events:
+      - type: filed
+        ts: "2026-12-08T00:04:41Z"
+        host: yoga
+        summary: "filed ready"
