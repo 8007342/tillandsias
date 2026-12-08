@@ -1,6 +1,6 @@
 -- @trace order:767-qrbv, spec:meta-orchestration
 --
--- test-smoke-consecutive-lanes.lua — scripts/smoke-consecutive-lanes.sh, with a
+-- test-smoke-consecutive-lanes.lua — scripts/lua/smoke-consecutive-lanes.lua, with a
 -- stub lane launcher and a stub podman driving every verdict. Ported from the .sh.
 --   1 both lanes green, stack kept -> ok:…:stack=kept, rc 0
 --   2 lane 1 fails                 -> lane1-failed, lane 2 NOT launched
@@ -17,12 +17,15 @@
 local fixture = require "common.fixture"
 local T = fixture.new("smoke-consecutive-lanes")
 local SH = fixture.posix_shell()
+local PLAN = fixture.plan_binary()
 local W = T:scratch()
-fs.mkdir(W.rel .. "/bin"); fs.mkdir(W.rel .. "/root/scripts")
-fs.write(W.rel .. "/root/scripts/smoke-consecutive-lanes.sh", fs.read("scripts/smoke-consecutive-lanes.sh"))
-fs.write(W.rel .. "/bin/podman", '#!/usr/bin/env bash\ncat "$STUB_DIR/containers"\n')
+fs.mkdir(W.rel .. "/bin")
+-- The runner hands children only its @env vars, so each stub finds its case
+-- directory from the lane-log path it was given.
+fs.write(W.rel .. "/bin/podman", '#!/usr/bin/env bash\ncat "$(dirname "$TILLANDSIAS_CONSECUTIVE_LANE_LOG")/containers"\n')
 fs.write(W.rel .. "/launcher.sh", [[
 #!/usr/bin/env bash
+STUB_DIR="$(dirname "$TILLANDSIAS_CONSECUTIVE_LANE_LOG")"
 # lane n = lines in $STUB_DIR/launched; plan line n: "<rc> <log-text> [name=newid]"
 echo x >> "$STUB_DIR/launched"
 n="$(wc -l < "$STUB_DIR/launched" | tr -d ' ')"
@@ -38,9 +41,9 @@ exit "$rc"
 -- an inherited PATH, and a C:/ root splits it at the drive.
 fs.write(W.rel .. "/go.sh", [[
 D="$(cd "$(dirname "$0")" && pwd)"
-export STUB_DIR="$D/c-$1" PATH="$D/bin:$PATH"
-export TILLANDSIAS_CONSECUTIVE_LAUNCHER="$D/launcher.sh" TILLANDSIAS_CONSECUTIVE_LANE_LOG="$STUB_DIR/lane.log"
-cd "$D/root" && bash scripts/smoke-consecutive-lanes.sh --gap 0 2>/dev/null
+export PATH="$D/bin:$PATH" TILLANDSIAS_CONSECUTIVE_OUT="$3/c-$1/out"
+export TILLANDSIAS_CONSECUTIVE_LAUNCHER="$D/launcher.sh" TILLANDSIAS_CONSECUTIVE_LANE_LOG="$D/c-$1/lane.log"
+exec "$2" script run scripts/lua/smoke-consecutive-lanes.lua -- --gap 0 2>/dev/null
 ]])
 T:must{ "chmod", "+x", W.abs .. "/bin/podman", W.abs .. "/launcher.sh" }
 
@@ -50,7 +53,7 @@ local function run(name, containers, lane1, lane2)
     fs.write(d .. "/containers", containers)
     fs.write(d .. "/plan", lane1 .. "\n" .. lane2 .. "\n")
     fs.write(d .. "/launched", "")
-    local r = T:run{ SH, W.abs .. "/go.sh", name, timeout_ms = 30000 }
+    local r = T:run{ SH, W.abs .. "/go.sh", name, PLAN, W.rel, timeout_ms = 30000 }
     local lines = text.lines(text.trim(r.stdout or ""))
     local _, launched = fs.read(d .. "/launched"):gsub("x", "")
     return lines[#lines] or "", r.code, launched, fs.read(d .. "/containers")

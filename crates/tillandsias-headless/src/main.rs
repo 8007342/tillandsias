@@ -1491,7 +1491,7 @@ fn main() {
 
     if inference_tier {
         // Order 392: the launch-authoritative tier verdict, in the
-        // pinned falsifiable grammar. scripts/inference-tier-probe.sh
+        // pinned falsifiable grammar. scripts/lua/inference-tier-probe.lua
         // defers to this when the binary is installed so the two
         // detection surfaces can never drift; the sibling lanes
         // (orders 401/402) grade their guests against it.
@@ -7628,7 +7628,7 @@ fn build_git_run_args(
 /// Order 392: classify this host's inference hardware tier.
 ///
 /// Pinned falsifiable grammar (shared with
-/// scripts/inference-tier-probe.sh, which defers to `--inference-tier`
+/// scripts/lua/inference-tier-probe.lua, which defers to `--inference-tier`
 /// when the binary is installed): `gpu-cuda | gpu-rocm | metal | cpu`.
 /// The tier is HARDWARE TRUTH only — whether the container runtime can
 /// actually hand the GPU to the container (CDI spec present) is checked
@@ -9043,7 +9043,19 @@ const LEMONADE_ROOT_IN_CONTAINER: &str = "/home/ollama/.ollama/models/.lemonade"
 ///
 /// @trace spec:inference-container
 fn lemonade_store_mount_arg() -> Option<String> {
-    let store = std::env::var(LEMONADE_STORE_ENV).ok()?;
+    // The env wins; otherwise the host config file
+    // $XDG_CONFIG_HOME/tillandsias/lemonade-store (one line, a path). A lane's
+    // terminal window does not inherit the tray's environment, so an env-only
+    // setting silently vanished for every tray-launched forge (2026-12-07).
+    let store = std::env::var(LEMONADE_STORE_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            std::fs::read_to_string(base.join("tillandsias").join("lemonade-store")).ok()
+        })?;
     let store = store.trim();
     if store.is_empty() || !Path::new(store).is_dir() {
         return None;
@@ -9234,6 +9246,39 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
         }
     };
     base.join("tillandsias")
+}
+
+/// 2695-4snr: the in-forge directory the router's first-turn meter dump lands in.
+const FORGE_METER_DUMP_DIR: &str = "/run/host/tillandsias-meter";
+
+/// 2695-4snr: resolve the host's opt-in `OPENCODE_ROUTER_METER_DUMP` value.
+/// `Ok(None)` when unset or empty (nothing mounted, nothing set); `Ok(Some(dir))`
+/// for an absolute, existing directory; `Err("refused:meter-dump:<reason>")`
+/// otherwise. The host path is only ever a mount source, never a forge env value.
+fn meter_dump_host_dir(raw: Option<&str>) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = raw.filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("refused:meter-dump:not-absolute".into());
+    }
+    if !path.is_dir() {
+        return Err("refused:meter-dump:not-an-existing-directory".into());
+    }
+    Ok(Some(path))
+}
+
+/// 2695-4snr: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn meter_dump_host_dir_from_env() -> Option<PathBuf> {
+    let raw = std::env::var("OPENCODE_ROUTER_METER_DUMP").ok();
+    match meter_dump_host_dir(raw.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no meter mount");
+            None
+        }
+    }
 }
 
 /// Host directory holding the NDJSON MCP tool socket (`mcp.sock`) for a lane
@@ -11777,7 +11822,7 @@ fn build_opencode_forge_args(
         "--tmpfs".into(),
         "/run/user/1000:size=64m,mode=0700".into(),
         "--tmpfs".into(),
-        "/opt/cheatsheets:size=8m,mode=0755".into(),
+        "/opt/cheatsheets:size=8m,mode=0755,U".into(),
         // Credential quarantine (order 224): empty tmpfs overlays prevent host
         // ~/.ssh and ~/.config/gh credentials from leaking into the forge even
         // when the host checkout IS the source mount. Unlike
@@ -11999,6 +12044,18 @@ fn build_opencode_forge_args(
             "--env".into(),
             "TILLANDSIAS_CONTROL_SOCKET=/run/host/tillandsias-mcp/mcp.sock".into(),
         ]);
+        // 2695-4snr: opt-in router meter dump, read-write, in-forge path only.
+        if let Some(dir) = meter_dump_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_METER_DUMP_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!("OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"),
+            ]);
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -23072,7 +23129,7 @@ fn build_forge_agent_run_args_with_vault(
         )
         .tmpfs("/tmp:size=256m,mode=1777")
         .tmpfs("/run/user/1000:size=64m,mode=0700")
-        .tmpfs("/opt/cheatsheets:size=8m,mode=0755")
+        .tmpfs("/opt/cheatsheets:size=8m,mode=0755,U")
         // Credential quarantine (order 170): empty tmpfs overlays at
         // credential-surface paths prevent host ~/.ssh and ~/.config/gh
         // from leaking into the forge even when the
@@ -23273,6 +23330,12 @@ fn build_forge_agent_run_args_with_vault(
                 "TILLANDSIAS_CONTROL_SOCKET",
                 "/run/host/tillandsias-mcp/mcp.sock",
             );
+        // 2695-4snr: opt-in router meter dump, read-write, in-forge path only.
+        if let Some(dir) = meter_dump_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_METER_DUMP_DIR, false)
+                .env("OPENCODE_ROUTER_METER_DUMP", FORGE_METER_DUMP_DIR);
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -27611,10 +27674,17 @@ mod tests {
     #[test]
     fn inference_run_args_mount_the_lemonade_store_only_when_set() {
         let _guard = env_lock();
-        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE"]);
+        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE", "XDG_CONFIG_HOME"]);
         let certs = Path::new("/tmp/tilland-test-certs");
         let image = "localhost/tillandsias-inference:test";
         let target = ":/home/ollama/.ollama/models/.lemonade:rw";
+        // Hermetic: the config-file fallback reads
+        // $XDG_CONFIG_HOME/tillandsias/lemonade-store, so the host's real
+        // ~/.config must not decide the negative arms.
+        let xdg = std::env::temp_dir().join(format!("tl-lemonade-xdg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&xdg);
+        std::fs::create_dir_all(xdg.join("tillandsias")).expect("xdg dir");
+        restore.set("XDG_CONFIG_HOME", xdg.to_str().unwrap());
 
         // Negative: unset/empty means no store mount at all.
         restore.set("TILLANDSIAS_LEMONADE_STORE", "");
@@ -27652,7 +27722,33 @@ mod tests {
             .expect("model cache mount");
         assert!(cache_at < at, "store must overlay the model cache mount");
         assert!(at < args.iter().position(|a| a == image).unwrap());
+
+        // Config-file fallback: env unset, the path in
+        // $XDG_CONFIG_HOME/tillandsias/lemonade-store is mounted (a
+        // tray-launched lane does not inherit the tray's environment).
+        restore.set("TILLANDSIAS_LEMONADE_STORE", "");
+        std::fs::write(
+            xdg.join("tillandsias").join("lemonade-store"),
+            format!("{}\n", store.display()),
+        )
+        .expect("config file");
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            args.contains(&want),
+            "the config-file store must be mounted when the env is unset; args: {args:?}"
+        );
+        // The env still wins over the file.
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "a set env must win over the config file; args: {args:?}"
+        );
         let _ = std::fs::remove_dir(&store);
+        let _ = std::fs::remove_dir_all(&xdg);
         drop(restore);
     }
 
@@ -40902,6 +40998,90 @@ esac
     /// never the full control socket directory or control.sock.
     ///
     /// @trace spec:mcp-tool-socket
+    // 2695-4snr arms (a)-(d): the opt-in meter dump mount and env.
+    fn meter_args(value: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore =
+            TestEnvRestore::capture(&["TILLANDSIAS_FORGE_INSTANCE", "OPENCODE_ROUTER_METER_DUMP"]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match value {
+            Some(v) => restore.set("OPENCODE_ROUTER_METER_DUMP", v),
+            None => restore.remove("OPENCODE_ROUTER_METER_DUMP"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    #[test]
+    fn meter_dump_unset_adds_no_env_and_no_mount() {
+        let args = meter_args(None);
+        assert!(!args.contains("OPENCODE_ROUTER_METER_DUMP"), "{args}");
+        assert!(!args.contains(FORGE_METER_DUMP_DIR), "{args}");
+        assert_eq!(meter_dump_host_dir(None), Ok(None));
+        assert_eq!(meter_dump_host_dir(Some("")), Ok(None));
+    }
+
+    #[test]
+    fn meter_dump_existing_dir_mounts_rw_and_sets_in_forge_path_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().to_str().unwrap().to_string();
+        let args = meter_args(Some(&host));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_METER_DUMP_DIR},relabel=shared "
+            )),
+            "meter mount missing: {args}"
+        );
+        assert!(
+            !args.contains(&format!(
+                "source={host},target={FORGE_METER_DUMP_DIR},readonly"
+            )),
+            "meter mount must be read-write: {args}"
+        );
+        // (d) the host path string never rides in the forge env.
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METER_DUMP={host}")),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn meter_dump_relative_or_missing_path_is_refused_without_mount() {
+        assert_eq!(
+            meter_dump_host_dir(Some("relative/dir")),
+            Err("refused:meter-dump:not-absolute".into())
+        );
+        assert_eq!(
+            meter_dump_host_dir(Some("/nonexistent/tillandsias-meter-2694")),
+            Err("refused:meter-dump:not-an-existing-directory".into())
+        );
+        for bad in ["relative/dir", "/nonexistent/tillandsias-meter-2694"] {
+            let args = meter_args(Some(bad));
+            assert!(!args.contains(FORGE_METER_DUMP_DIR), "{args}");
+            assert!(!args.contains("OPENCODE_ROUTER_METER_DUMP"), "{args}");
+        }
+    }
+
     #[test]
     fn forge_container_spec_mounts_only_per_lane_mcp_dir() {
         // @trace order1537-75tv: this reader derives its lane from process env.

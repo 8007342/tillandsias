@@ -1,0 +1,21 @@
+packets:
+  - packet_id: land-queue-trains-re-form-per-trunk-move-and-tiny-prs-land-by-train-only
+    order: 2684-gycw
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate, methodology]
+    estimated_hours: 4
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/land-queue.sh, scripts/lua/test-land-queue-trains.lua, lib/lua/common/land_queue_fixture.lua, methodology/multi-host-development.yaml, skills/advance-work-from-plan/SKILL.md, skills/join-the-fleet/SKILL.md, skills/project-discipline/SKILL.md]
+    title: |
+      Greedy landing (operator ruling 2026-12-07): land-queue re-forms trains on every new trunk while two or more candidates remain; a tiny PR (not p0/p1) lands by train only and is deferred with a named verdict when it has no partner; the ruling and the bundling rule go into methodology and the PR-opening skills
+    context: |
+      Operator ruling 2026-12-07, relayed by the coordinator (macuahuitl-fedora): "PRs should be greedier; tiny PRs get a penalty: integration by train only". Measured defect: try_batch runs once before the per-PR loop in scripts/land-queue.sh, so after the first train every PR gates solo (run265: 38 candidates, 1 train; ~4.5 landings/h, mostly solo gates). One p1 bundle, three items: (1) trains re-form on the new trunk whenever two or more eligible candidates remain, skipping landed and evicted PRs; (2) a PR under a size threshold is train-eligible only, deferred:tiny-awaiting-train without a partner, with p0/p1 in the title going solo; (3) the ruling with its why in methodology's land/PR discipline, and the bundling rule in advance-work-from-plan, join-the-fleet and project-discipline.
+    exit_criteria:
+      - 6 queued light candidates with BATCH_K=3 form two trains (red on the code before this row)
+      - a tiny PR alone is deferred:tiny-awaiting-train and never gated; two tiny PRs form a train; a tiny PR titled p1 gates solo
+      - methodology and the three skills carry the ruling, its why, and the bundling rule

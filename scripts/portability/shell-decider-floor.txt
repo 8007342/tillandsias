@@ -26,7 +26,6 @@ scripts/check-plan-binary-current.sh
 scripts/check-plan-binary-probe-usage.sh
 scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
-scripts/check-resumable-claim-dirt.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-sigpipe-verdict-pipelines-added.sh
@@ -37,7 +36,6 @@ scripts/test-awk-float-lc-numeric.sh
 scripts/test-change-class.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
-scripts/test-forge-swap-service.sh
 scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh

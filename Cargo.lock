@@ -3447,6 +3447,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tillandsias-lemonade-relay"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "tillandsias-litmus-rust"
 version = "0.1.260521"
 dependencies = [
@@ -3736,6 +3748,7 @@ dependencies = [
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-progress-tty",
  "tillandsias-secure-channel",
  "tillandsias-vm-layer",

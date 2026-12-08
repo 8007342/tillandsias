@@ -22,7 +22,9 @@
 --   violation:lemonade-relay-policy:tests-failed:<name>          exit 1
 -- Test seam: LEMONADE_RELAY_FIXTURE_FILE names a recorded cargo transcript.
 
-local SOURCE = "crates/tillandsias-windows-tray/src/lemonade_relay.rs"
+-- 2677-abfu: the policy core moved to the shared crate; the tray keeps only hv
+-- and the dark-flag test, so both crates' tests run below.
+local SOURCE = "crates/tillandsias-lemonade-relay/src/lib.rs"
 
 local APPROVED_ROUTES = {
     "GET /api/v1/models",
@@ -64,11 +66,15 @@ local PINNED_TESTS = {
     "withheld_embed_models_leave_the_approved_set",
     -- 2587-rbsy: /health is forwarded read-only; /load, /unload, /pull, /delete stay 403
     "get_health_is_forwarded_read_only",
+    -- 2683-g4e6 ruling (b): the chat guard loads only role models, bounded
+    "an_unresident_model_outside_the_role_set_is_refused_and_never_loaded",
+    "an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding",
+    "a_second_in_flight_request_to_a_fat_model_is_busy_until_the_first_ends",
 }
 
 -- 2557-qemb ruling (b): the tray pre-loads the embed model host-side (the relay
 -- keeps denying /load); its llamacpp_args are policy, pinned here.
-local MODELS_SOURCE = "crates/tillandsias-windows-tray/src/lemonade_models.rs"
+local MODELS_SOURCE = "crates/tillandsias-lemonade-relay/src/embed.rs"
 local EMBED_ARGS_PIN = 'pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";'
 
 
@@ -101,9 +107,11 @@ if fixture ~= nil and fixture ~= "" then
 else
     local cargo = require("common.fixture").which("cargo") or require("common.fixture").which("cargo.exe")
     if not cargo then verdict.emit("skip:lemonade-relay-policy-unverifiable:no-cargo", 0) end
-    local r = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray",
+    local core = proc.run({ argv = { cargo, "test", "-p", "tillandsias-lemonade-relay" }, timeout_ms = 170000 })
+    local tray = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray",
         "--bin", "tillandsias-windows-tray", "lemonade_relay" }, timeout_ms = 170000 })
-    output = (r.stdout or "") .. "\n" .. (r.stderr or "")
+    output = (core.stdout or "") .. "\n" .. (core.stderr or "") .. "\n"
+        .. (tray.stdout or "") .. "\n" .. (tray.stderr or "")
 end
 
 if text.contains(output, "Application Control policy has blocked") then

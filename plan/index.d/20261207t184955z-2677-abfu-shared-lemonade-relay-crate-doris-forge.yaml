@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed and claimed by doris-forge (Windows): linux-host-lemonade-relay tasks 1.1/1.2, coordinator ruling 2026-12-07.
+packets:
+  - packet_id: the-lemonade-relay-core-is-a-shared-crate-and-its-upstream-is-a-loopback-only-constructor-argument
+    order: 2677-abfu
+    status: in_progress
+    kind: refactor
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, relay, windows, linux]
+    size: M
+    related: [2609-kncz, 2456-lrly]
+    title: |
+      The Lemonade relay core is the shared crate tillandsias-lemonade-relay, and its upstream is a loopback-only constructor argument
+    context: |
+      linux-host-lemonade-relay (2609-kncz) tasks 1.1 and 1.2, which unblock memo's 2.2-2.4 (the Linux relay on the
+      lane sockets). The platform-neutral half of tillandsias-windows-tray/src/lemonade_relay.rs (routes, policy,
+      approved models, header rebuild, caps, lane registry, embed guard) and its tests move to
+      crates/tillandsias-lemonade-relay. The tray keeps only hv (hvsocket dial and lane fetch) plus its dark-flag test.
+      RelayConfig::with_upstream refuses a non-loopback address; resolve_loopback_upstream("localhost:13305") is the
+      Linux entry; Host is rebuilt from the configured upstream.
+    exit_criteria:
+      - 'cargo test -p tillandsias-lemonade-relay green natively and on x86_64-unknown-linux-musl'
+      - 'a non-loopback upstream is refused as refused:lemonade-relay:non-loopback-upstream'
+      - 'the Windows tray behaves as before (RelayConfig::tray_default is 127.0.0.1:13305)'
+    verifiable_closure: 'cargo test -p tillandsias-lemonade-relay upstream_is_a_constructor_argument_and_must_be_loopback green on Linux.'
+    next_action: Land; memo builds 2.2-2.4 on the crate.
+events:
+  - packet_id: the-lemonade-relay-core-is-a-shared-crate-and-its-upstream-is-a-loopback-only-constructor-argument
+    event:
+      type: note
+      ts: "2026-12-07T18:49:55Z"
+      host: doris-forge
+      summary: |-
+        claimed at filing by doris-forge (windows-doris-claude worker)
