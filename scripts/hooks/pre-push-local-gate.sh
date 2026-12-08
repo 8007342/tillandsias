@@ -402,7 +402,7 @@ if [[ "$_any_ref" -eq 1 && "$_all_salvage" -eq 1 ]]; then
     if [[ -n "$_salvage_delete" && "${TILLANDSIAS_SALVAGE_DELETE_OK:-0}" != "1" ]]; then
         refuse "deleting salvage ref $_salvage_delete — a salvage ref may be the ONLY copy of rescued work (874-w2gc)" \
                "Confirm the rescued content is merged or consciously abandoned (check the" \
-               "ledger event scripts/sweep-salvage-refs.sh filed for it), then re-run with:" \
+               "ledger line scripts/lua/sweep-salvage-refs.lua filed for it), then re-run with:" \
                "  TILLANDSIAS_SALVAGE_DELETE_OK=1 git push ..." \
                "Mixed pushes: delete salvage refs in their own push, separate from rescues."
     fi

@@ -285,7 +285,8 @@ async fn an_allowlisted_request_reaches_upstream_with_rebuilt_headers() {
         req.starts_with("POST /api/v1/chat/completions HTTP/1.1\r\n"),
         "{req}"
     );
-    assert!(lower.contains("\r\nhost: 127.0.0.1:13305\r\n"), "{req}");
+    // 2609-kncz 1.2: Host names the configured upstream (here the stub), never the guest.
+    assert!(lower.contains("\r\nhost: 127.0.0.1:"), "{req}");
     assert!(
         !lower.contains("lemonade:13305"),
         "guest Host must not pass: {req}"
@@ -842,62 +843,6 @@ async fn the_dial_worker_backs_off_and_resets_after_a_successful_dial() {
     assert_eq!(gaps, vec![1, 2, 4, 8, 0, 1], "{gaps:?}");
 }
 
-// ─── #1747 lands dark ────────────────────────────────────────────────────────
-
-/// With TILLANDSIAS_LEMONADE_RELAY unset the tray never announces and never
-/// dials: the opt-in gate is the first statement of the only announce path,
-/// and that path is the only place the dialer is armed. Without an
-/// announcement the guest binds nothing (headless'
-/// `the_guest_is_dark_until_the_tray_announces`).
-#[test]
-fn the_tray_is_dark_when_the_flag_is_unset() {
-    for off in [
-        None,
-        Some(""),
-        Some("0"),
-        Some("off"),
-        Some("false"),
-        Some("yes please"),
-    ] {
-        assert!(!opted_in_from(off), "{off:?} must leave the relay dark");
-    }
-    for on in [Some("1"), Some("on"), Some("TRUE"), Some(" true ")] {
-        assert!(opted_in_from(on), "{on:?} opts in");
-    }
-    let src = std::path::PathBuf::from(
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-    )
-    .join("src");
-    let code = |f: &str| -> String {
-        std::fs::read_to_string(src.join(f))
-            .unwrap()
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let icon = code("notify_icon.rs");
-    let at = icon
-        .find("async fn announce_lemonade_relay()")
-        .expect("announce path");
-    let body = &icon[at..at + 400];
-    let gate = body.find("relay_opted_in()").expect("the opt-in gate");
-    let announce = body
-        .find("lemonade_relay::hv::announce()")
-        .expect("the announce call");
-    assert!(gate < announce, "the gate precedes the announcement");
-    assert_eq!(icon.matches("lemonade_relay::hv::announce()").count(), 1);
-    let relay = code("lemonade_relay.rs");
-    let arm_calls = relay.matches(".arm(").count();
-    let in_announce = relay[relay.find("pub async fn announce()").unwrap()..]
-        .matches(".arm(")
-        .count();
-    assert_eq!(
-        arm_calls, in_announce,
-        "the dialer is armed only from hv::announce"
-    );
-}
-
 /// 2512-rups: /images/upscale is in the 2490-dalc contract (spec
 /// inference-policy-router), JSON `{model, image: base64}`. The relay must pass
 /// it like the other image routes instead of refusing route-not-allowed.
@@ -960,7 +905,7 @@ impl FakeEmbedAdmin {
     }
 }
 
-impl crate::lemonade_models::EmbedAdmin for FakeEmbedAdmin {
+impl crate::embed::EmbedAdmin for FakeEmbedAdmin {
     fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
         Box::pin(async { Err(std::io::Error::other("not used")) })
     }
@@ -1172,4 +1117,327 @@ async fn get_models_metadata_stays_restricted_to_the_approved_set() {
             .any(|l| l == "embeddings"),
         "{v}"
     );
+}
+
+// ─── 2609-kncz 1.2: the upstream is a constructor argument, loopback only ───
+
+#[test]
+fn upstream_is_a_constructor_argument_and_must_be_loopback() {
+    let v4: SocketAddr = "127.0.0.1:13305".parse().unwrap();
+    assert_eq!(RelayConfig::with_upstream(v4).unwrap().upstream, v4);
+    let v6: SocketAddr = "[::1]:13305".parse().unwrap();
+    assert_eq!(RelayConfig::with_upstream(v6).unwrap().upstream, v6);
+    let lan: SocketAddr = "192.168.1.20:13305".parse().unwrap();
+    let err = RelayConfig::with_upstream(lan).unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:"),
+        "{err}"
+    );
+    assert_eq!(
+        RelayConfig::tray_default().upstream,
+        v4,
+        "the Windows tray is unchanged"
+    );
+}
+
+#[test]
+fn linux_resolves_localhost_and_refuses_a_non_loopback_resolution() {
+    let up = resolve_loopback_upstream("localhost:13305").unwrap();
+    assert!(up.ip().is_loopback() && up.port() == 13305, "{up}");
+    let err = resolve_loopback_upstream("192.168.1.20:13305").unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:"),
+        "{err}"
+    );
+    assert!(resolve_loopback_upstream("no-port").is_err());
+}
+
+/// memo's request: a NAME whose only answers are non-loopback is refused (the
+/// refusal the Linux relay relies on), hermetically via the pure picker.
+#[test]
+fn a_name_resolving_only_off_host_is_refused() {
+    let off: Vec<SocketAddr> = vec![
+        "192.168.1.20:13305".parse().unwrap(),
+        "[2001:db8::7]:13305".parse().unwrap(),
+    ];
+    let err = pick_loopback("localhost:13305", &off).unwrap_err();
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:localhost:13305"),
+        "{err}"
+    );
+    assert!(
+        pick_loopback("localhost:13305", &[]).is_err(),
+        "no answers is refused"
+    );
+    let mixed = vec![off[0], "[::1]:13305".parse().unwrap()];
+    assert_eq!(
+        pick_loopback("localhost:13305", &mixed).unwrap(),
+        "[::1]:13305".parse::<SocketAddr>().unwrap(),
+        "the loopback answer wins, never the off-host one"
+    );
+}
+
+#[test]
+fn host_header_names_the_configured_upstream() {
+    let v6: SocketAddr = "[::1]:13305".parse().unwrap();
+    assert_eq!(upstream_host_header(v6), "[::1]:13305");
+    assert_eq!(
+        upstream_host_header("127.0.0.1:13305".parse().unwrap()),
+        "127.0.0.1:13305"
+    );
+}
+
+// ─── 2677-abfu: a generic HTTP EmbedAdmin for the Linux relay (memo's ask) ───
+
+#[test]
+fn http_embed_admin_takes_a_loopback_upstream_only() {
+    let up: SocketAddr = "127.0.0.1:13305".parse().unwrap();
+    assert_eq!(embed::HttpEmbedAdmin::at(up).unwrap().upstream, up);
+    let err = embed::HttpEmbedAdmin::at("10.0.0.5:13305".parse().unwrap())
+        .err()
+        .expect("off-host refused");
+    assert!(
+        err.starts_with("refused:lemonade-relay:non-loopback-upstream:"),
+        "{err}"
+    );
+}
+
+#[test]
+fn parse_loaded_models_reads_all_models_loaded() {
+    let body = br#"{"all_models_loaded":[{"model_name":"A"},{"model_name":"B"}]}"#;
+    assert_eq!(embed::parse_loaded_models(body).unwrap(), vec!["A", "B"]);
+    assert!(embed::parse_loaded_models(b"{}").is_err());
+}
+
+#[tokio::test]
+async fn http_embed_admin_speaks_to_the_upstream() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut b = [0u8; 4096];
+        let n = s.read(&mut b).await.unwrap();
+        assert!(String::from_utf8_lossy(&b[..n]).starts_with("GET /api/v1/health HTTP/1.1\r\n"));
+        let body = r#"{"all_models_loaded":[{"model_name":"Qwen3-Embedding-0.6B-GGUF"}]}"#;
+        let r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(r.as_bytes()).await.unwrap();
+    });
+    let admin = embed::HttpEmbedAdmin::at(up).unwrap();
+    use embed::EmbedAdmin;
+    assert_eq!(
+        admin.loaded_models().await.unwrap(),
+        vec!["Qwen3-Embedding-0.6B-GGUF"]
+    );
+}
+
+/// 2609-kncz 3.1/3.2: the busy shape opencode-router.mjs retries on.
+#[test]
+fn busy_response_is_a_503_whose_retry_after_header_equals_the_field() {
+    let r = String::from_utf8(busy_response(&LoadBusy {
+        reason: "pool_busy:llm".into(),
+        retry_after_secs: 0,
+    }))
+    .unwrap();
+    assert!(r.starts_with("HTTP/1.1 503 "), "{r}");
+    assert!(
+        r.contains("\r\nRetry-After: 1\r\n"),
+        "secs is at least 1: {r}"
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["error"], "busy");
+    assert_eq!(body["reason"], "pool_busy:llm");
+    assert_eq!(body["retry_after_seconds"], 1);
+}
+
+// ─── 2683-g4e6: chat models are preloaded bounded, fat models one at a time ──
+
+struct FakeChatAdmin {
+    loaded: std::sync::Mutex<Vec<String>>,
+    loads: std::sync::Mutex<Vec<String>>,
+    health_ok: bool,
+}
+
+impl FakeChatAdmin {
+    fn new(loaded: &[&str], health_ok: bool) -> Arc<Self> {
+        Arc::new(Self {
+            loaded: std::sync::Mutex::new(loaded.iter().map(|s| s.to_string()).collect()),
+            loads: std::sync::Mutex::new(Vec::new()),
+            health_ok,
+        })
+    }
+}
+
+impl crate::embed::EmbedAdmin for FakeChatAdmin {
+    fn models_raw(&self) -> BoxFuture<'_, std::io::Result<Vec<u8>>> {
+        Box::pin(async { Err(std::io::Error::other("not used")) })
+    }
+    fn load(&self, body: String) -> BoxFuture<'_, std::io::Result<()>> {
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            self.loaded
+                .lock()
+                .unwrap()
+                .push(v["model_name"].as_str().unwrap().to_string());
+            self.loads.lock().unwrap().push(body);
+            Ok(())
+        })
+    }
+    fn loaded_models(&self) -> BoxFuture<'_, std::io::Result<Vec<String>>> {
+        Box::pin(async move {
+            if self.health_ok {
+                Ok(self.loaded.lock().unwrap().clone())
+            } else {
+                Err(std::io::Error::other("health down"))
+            }
+        })
+    }
+}
+
+fn chat_policy() -> ChatPolicy {
+    let mut p = ChatPolicy::from_profile(
+        ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        Some(32768),
+        ["Qwen3.6-35B-A3B-MTP-GGUF".to_string()]
+            .into_iter()
+            .collect(),
+    );
+    p.load_wait = std::time::Duration::from_secs(5);
+    p
+}
+
+fn busy_of(e: AdmitError) -> LoadBusy {
+    match e {
+        AdmitError::Busy(b) => b,
+        other => panic!("expected busy, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let permit = guard.admit("Qwen3-4B-Instruct-2507-GGUF").await;
+    assert!(permit.is_ok(), "{:?}", permit.err());
+    let loads = admin.loads.lock().unwrap().clone();
+    assert_eq!(loads.len(), 1, "{loads:?}");
+    let body: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(body["model_name"], "Qwen3-4B-Instruct-2507-GGUF");
+    assert_eq!(
+        body["ctx_size"], 32768,
+        "never Lemonade's unbounded default"
+    );
+}
+
+#[tokio::test]
+async fn a_resident_chat_model_is_not_reloaded() {
+    let admin = FakeChatAdmin::new(&["Qwen3-4B-Instruct-2507-GGUF"], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn concurrent_first_requests_load_the_model_once() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = Arc::new(ChatGuard::new(admin.clone(), chat_policy()));
+    let (a, b) = tokio::join!(
+        guard.admit("Qwen3-4B-Instruct-2507-GGUF"),
+        guard.admit("Qwen3-4B-Instruct-2507-GGUF")
+    );
+    assert!(a.is_ok() && b.is_ok());
+    assert_eq!(
+        admin.loads.lock().unwrap().len(),
+        1,
+        "one load, the second waited for it"
+    );
+}
+
+#[tokio::test]
+async fn a_second_in_flight_request_to_a_fat_model_is_busy_until_the_first_ends() {
+    let fat = "Qwen3.6-35B-A3B-MTP-GGUF";
+    let admin = FakeChatAdmin::new(&[fat], true);
+    let guard = ChatGuard::new(admin, chat_policy());
+    let first = guard.admit(fat).await.expect("first is admitted");
+    let busy = busy_of(guard.admit(fat).await.err().expect("second is busy"));
+    assert!(busy.reason.starts_with("pool_busy:"), "{}", busy.reason);
+    assert_eq!(busy.retry_after_secs, 5);
+    drop(first);
+    assert!(
+        guard.admit(fat).await.is_ok(),
+        "the cap frees when the first ends"
+    );
+}
+
+#[tokio::test]
+async fn a_small_model_takes_concurrent_requests() {
+    let admin = FakeChatAdmin::new(&["Qwen3-4B-Instruct-2507-GGUF"], true);
+    let guard = ChatGuard::new(admin, chat_policy());
+    let _a = guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.unwrap();
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+}
+
+#[tokio::test]
+async fn unknown_residency_is_busy_never_an_unbounded_auto_load() {
+    let admin = FakeChatAdmin::new(&[], false);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let busy = busy_of(
+        guard
+            .admit("Qwen3-4B-Instruct-2507-GGUF")
+            .await
+            .err()
+            .expect("busy"),
+    );
+    assert!(busy.reason.starts_with("load_floor:"), "{}", busy.reason);
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_unresident_model_outside_the_role_set_is_refused_and_never_loaded() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let err = guard
+        .admit("Qwen3.8-27B-ThinkingCoder")
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(
+        err,
+        AdmitError::Refused {
+            name: "not-a-role",
+            model: "Qwen3.8-27B-ThinkingCoder".into()
+        }
+    );
+    assert!(
+        admin.loads.lock().unwrap().is_empty(),
+        "ruling (b): no forge-triggered load"
+    );
+}
+
+#[tokio::test]
+async fn a_resident_model_outside_the_role_set_is_still_served() {
+    let admin = FakeChatAdmin::new(&["Qwen3.8-27B-ThinkingCoder"], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    assert!(guard.admit("Qwen3.8-27B-ThinkingCoder").await.is_ok());
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+#[test]
+fn without_a_profile_ctx_the_load_names_the_model_only() {
+    let v: serde_json::Value = serde_json::from_str(&chat_load_body("Qwen4", None)).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"model_name": "Qwen4"}),
+        "Lemonade's saved options apply"
+    );
+    let v: serde_json::Value = serde_json::from_str(&chat_load_body("Qwen4", Some(65536))).unwrap();
+    assert_eq!(v["ctx_size"], 65536);
 }

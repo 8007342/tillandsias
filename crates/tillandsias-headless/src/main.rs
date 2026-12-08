@@ -1491,7 +1491,7 @@ fn main() {
 
     if inference_tier {
         // Order 392: the launch-authoritative tier verdict, in the
-        // pinned falsifiable grammar. scripts/inference-tier-probe.sh
+        // pinned falsifiable grammar. scripts/lua/inference-tier-probe.lua
         // defers to this when the binary is installed so the two
         // detection surfaces can never drift; the sibling lanes
         // (orders 401/402) grade their guests against it.
@@ -7628,7 +7628,7 @@ fn build_git_run_args(
 /// Order 392: classify this host's inference hardware tier.
 ///
 /// Pinned falsifiable grammar (shared with
-/// scripts/inference-tier-probe.sh, which defers to `--inference-tier`
+/// scripts/lua/inference-tier-probe.lua, which defers to `--inference-tier`
 /// when the binary is installed): `gpu-cuda | gpu-rocm | metal | cpu`.
 /// The tier is HARDWARE TRUTH only — whether the container runtime can
 /// actually hand the GPU to the container (CDI spec present) is checked

@@ -1,0 +1,56 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2677-iicq
+name: litmus:experts-retrieve-only-envelope
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2677-iicq, hybrid lane Y2 (operator-approved design 2026-12-07). A cloud
+  agent gets Local Experts context as SCORED EXCERPTS with no local-model
+  synthesis: expert-serve's `retrieve` model, `tillandsias-plan
+  experts-retrieve`, and the forge-plan MCP's experts_retrieve tool all return
+  one object, {confidence, results[{path, line_start, line_end, key, kind,
+  score, above_floor, excerpt}], freshness, rag_source_commit}, excerpts at most
+  6000 chars, a typed `unsupported:` under the refusal floor WITH the scores
+  still listed (2677-2pps: the nomic floor accepts 9 of 10 out-of-corpus
+  questions, so the caller judges from the numbers), and zero chat calls.
+  Measured on yoga CPU-only before this: a grounded answer took ~3 s, every one
+  of them a synthesis timeout (927-2q4w); a warm retrieve answers in ~0.1 s.
+  Red on the parent commit: the unit pins do not compile there.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-plan/src/pipeline.rs
+  - workspace contains scripts/lua/test-experts-retrieve-warm-subsecond.lua
+
+critical_path:
+  - step: "the retrieve envelope, zero chat calls, typed refusal with scores, and the excerpt budget are pinned in the crate"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::retrieve_returns_scored_excerpts_and_makes_no_chat_call --require-ok pipeline::tests::retrieve_under_the_floor_is_typed_unsupported_and_keeps_the_scores --require-ok pipeline::tests::retrieve_excerpts_stay_inside_the_budget --require-ok expert_serve::tests::models_json_lists_the_five_domains_and_retrieve"
+    timeout_ms: 600000
+    expected_behavior: "ok:"
+
+  - step: "the forge-plan MCP lists experts_retrieve and routes it to the binary"
+    command: "grep -q '\"name\":\"experts_retrieve\"' images/default/config-overlay/mcp/forge-plan.sh && grep -q 'experts-retrieve --root' images/default/config-overlay/mcp/forge-plan.sh && grep -qx 'experts-retrieve' crates/tillandsias-plan/capabilities.txt && echo 'ok: mcp-routed'"
+    timeout_ms: 5000
+    expected_behavior: "ok: mcp-routed"
+
+  - step: "LIVE: with a warm index on this host, three new retrieve questions each answer in under a second (skips by name with no index or endpoint)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-retrieve-warm-subsecond.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: ":experts-retrieve-warm-subsecond:"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:experts-retrieve-warm-subsecond:8 arms"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-retrieve-only-envelope"
+    artifact: "crates/tillandsias-plan/src/pipeline.rs (run_retrieve) + src/expert_serve.rs (model retrieve) + src/main.rs (experts-retrieve) + images/default/config-overlay/mcp/forge-plan.sh (experts_retrieve)"
+
+rollback:
+  on_failure: >
+    A failing unit pin names the broken property (shape, a chat call, a refusal
+    that dropped its scores, an excerpt over budget). A slow warm answer means
+    retrieve reached something it should not: look for a synthesis or decompose
+    call on the retrieve path before raising any budget.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-retrieve-warm-subsecond.lua 2>&1"
