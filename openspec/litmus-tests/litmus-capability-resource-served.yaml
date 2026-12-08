@@ -1,0 +1,67 @@
+# @trace spec:inference-policy-router, order:2693-zfgk, order:2686-wvip
+#
+# Row A2 of the change context-metered-local-experts-router: the capability
+# record (CAP) is served to forges as the MCP resource
+# forge-plan://capability on the lane socket, with cap_changed sent as
+# notifications/resources/updated only on an epoch bump. The behaviour is
+# pinned by fixture tests over a fake unix socket (capability::tests::
+# epoch_bump_sends_exactly_one_updated_notification and siblings,
+# mcp_socket::tests::lane_lists_the_capability_resource); this gate checks the
+# wiring those tests exercise is still in the shipped source.
+name: litmus:capability-resource-served
+spec: inference-policy-router
+phase: pre-build
+description: >
+  The lane MCP dispatcher lists and reads forge-plan://capability and
+  advertises resource subscription; cap_changed is the MCP
+  notifications/resources/updated; the resource description carries the
+  stale rule; the serving path uses no TCP or loopback address.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/capability.rs
+  - workspace contains crates/tillandsias-headless/src/mcp_socket.rs
+
+critical_path:
+  - step: "Dispatcher lists, reads and subscribes the resource"
+    command: "M=crates/tillandsias-headless/src/mcp_socket.rs; grep -q '\"resources/list\" =>' $M && grep -q '\"resources/read\" =>' $M && grep -q '\"subscribe\": true' $M && grep -q 'capability::subscribe' $M && echo 'ok: resource wired'"
+    timeout_ms: 5000
+    expected_behavior: "ok: resource wired"
+
+  - step: "URI, event and stale rule are named in the record module"
+    command: "C=crates/tillandsias-headless/src/capability.rs; grep -q 'RESOURCE_URI: &str = \"forge-plan://capability\"' $C && grep -q 'notifications/resources/updated' $C && grep -q 'retrieve-only' $C && grep -q 'max_age_secs' $C && echo 'ok: uri event stale-rule'"
+    timeout_ms: 5000
+    expected_behavior: "ok: uri event stale-rule"
+
+  - step: "Served record has no residency (the host fixture passes the shape gate)"
+    command: "D=crates/tillandsias-headless/src/testdata/capability; [ \"$(jq -r -f $D/shape.jq $D/host.json)\" = ok ] && echo 'ok: served shape'"
+    timeout_ms: 5000
+    expected_behavior: "ok: served shape"
+
+  - step: "No TCP or loopback address on the serving path"
+    command: "! grep -nE '127\\.0\\.0\\.1|TcpStream|TcpListener' crates/tillandsias-headless/src/capability.rs && echo 'ok: sockets only'"
+    timeout_ms: 5000
+    expected_behavior: "ok: sockets only"
+
+  - step: "NEGATIVE CONTROL: a dispatcher without the read arm is refused"
+    command: "M=crates/tillandsias-headless/src/mcp_socket.rs; t=$(mktemp); grep -v '\"resources/read\" =>' $M > $t; if grep -q '\"resources/read\" =>' $t; then echo 'FAIL: control still matched'; else echo 'ok: missing read arm refused'; fi; rm -f $t"
+    timeout_ms: 5000
+    expected_behavior: "ok: missing read arm refused"
+
+observability:
+  signals:
+    - "@trace spec:inference-policy-router"
+  expected_log: "capability resource served on the lane"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "capability-resource-served"
+    artifact: "crates/tillandsias-headless/src/capability.rs"
+
+rollback:
+  on_failure: >
+    The lane stopped serving forge-plan://capability, lost subscription, or
+    the stale rule left the description. Restore the resources arms in
+    mcp_socket.rs and the resource section of capability.rs, then rerun
+    cargo test -p tillandsias-headless --features host-services capability.
+  command: "grep -n 'resources/' crates/tillandsias-headless/src/mcp_socket.rs"

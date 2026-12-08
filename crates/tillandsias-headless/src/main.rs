@@ -70,6 +70,8 @@ use tracing::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 
 mod bringup_progress;
+#[cfg(target_os = "linux")]
+mod capability;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
@@ -77,8 +79,6 @@ mod bringup_progress;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
-#[cfg(target_os = "linux")]
-mod capability;
 mod host_profile;
 mod lemonade_host;
 mod linux_relay;

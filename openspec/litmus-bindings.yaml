@@ -744,6 +744,7 @@ specs:
   - litmus:local-models-role-map
   - litmus:local-models-experts-context
   - litmus:capability-record-shape
+  - litmus:capability-resource-served
   - litmus:router-experts-passthrough
   coverage_ratio: 100
   last_verified: '2026-07-28'

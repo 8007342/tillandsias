@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Row A2 (Linux half) of the coordinator's design (OpenSpec change context-metered-local-experts-router).
+packets:
+  - packet_id: capability-record-served-as-mcp-resource
+    order: 2693-zfgk
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-models, router]
+    size: S
+    title: |
+      serve CAP to forges as the MCP resource forge-plan://capability, with cap_changed
+    context: |
+      The lane MCP dispatcher (crates/tillandsias-headless/src/mcp_socket.rs, the per-forge
+      socket under $XDG_RUNTIME_DIR/tillandsias/mcp/<project>-<instance>/mcp.sock) lists and reads
+      forge-plan://capability and advertises resources.subscribe. resources/read returns the
+      tray's cached CAP (capability.json) parsed through CapabilityRecord, with any residency or
+      warmth field removed. Every forge gets the host CAP unchanged for now (no per-forge
+      adjustment yet). cap_changed is notifications/resources/updated, sent to subscribed lane
+      connections only when the epoch increases; warmth never bumps the epoch. A stale record is
+      served as-is with observed_at and max_age_secs; the resource description states the
+      retrieve-only rule. Sockets only, no TCP. Depends on 2686-wvip (PR #2084).
+    exit_criteria:
+      - 'resources/list on the lane includes forge-plan://capability and initialize advertises resources.subscribe.'
+      - 'resources/read returns valid CAP JSON with no residency field; a stale record is still served with max_age_secs.'
+      - 'An epoch bump sends exactly one notifications/resources/updated to a subscriber; an unchanged rewrite sends none.'
+      - 'litmus:capability-resource-served passes, with a negative control.'
+    verifiable_closure: litmus:capability-resource-served passes; also capability::tests and mcp_socket::lane_adoption_tests::lane_lists_the_capability_resource pass in tillandsias-headless (default and host-services).
+    related: [2686-wvip]
+    next_action: Land after #2084. The forge-side forge-plan.sh MCP still lists no resources; proxying it to the lane is a follow-up.
+    events:
+      - event: {type: note, ts: "2026-12-08T04:00:00Z", host: memo, summary: "A2 Linux half: lane MCP serves forge-plan://capability and cap_changed; branch work/2693-zfgk on origin/work/2686-wvip."}
