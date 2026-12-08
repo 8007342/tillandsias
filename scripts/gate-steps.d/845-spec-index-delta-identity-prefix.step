@@ -1,0 +1,11 @@
+# Gate step — data, not code (order 1072-b7eq).
+# 2685-wtgt: the delta refresh's identity sample must embed a reused chunk with
+# the build's document prefix. Without it every prefixed delta refused
+# (delta-identity-mismatch-at-chunk-5 on doris, 2026-12-07), so no forge could
+# reuse its persisted index. Hermetic: stub chunker and stub /embeddings.
+STEP_DESC="Checking the spec-index delta identity sample embeds with the document prefix (2685-wtgt)"
+STEP_LUA="scripts/lua/test-spec-index-delta-identity-uses-doc-prefix.lua"
+STEP_ERROR="the spec-index delta identity sample does not embed like the build (2685-wtgt) — see the arm lines above"
+STEP_OK="Spec-index delta identity sample matches the build"
+STEP_SECOND_REGIME="doris 2026-12-07 msys ok:spec-index-delta-identity-uses-doc-prefix:3 arms (Git Bash)"
+STEP_READS="scripts/spec-index-ensure.sh scripts/plan-binary-probe.sh scripts/lua/test-spec-index-delta-identity-uses-doc-prefix.lua lib/lua/common/fixture.lua"

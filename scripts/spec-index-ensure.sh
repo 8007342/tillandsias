@@ -926,7 +926,9 @@ if [ "$n_reused" -gt 0 ] && [ "$_sample" -gt 0 ]; then
         case "$dec" in R*) ;; *) continue ;; esac
         _cached="${dec#R	}"
         _text="$(sed -n "${_line}p" "$work/texts.jsonl")"
-        _probe="$(jq -nc --arg m "$EMBED_MODEL" --argjson t "$_text" '{model:$m, input:[$t]}')"
+        # 2685-wtgt: embed the sample EXACTLY as the build did, document prefix
+        # included; a bare-text probe can never match a prefixed vector.
+        _probe="$(jq -nc --arg m "$EMBED_MODEL" --arg p "${TILLANDSIAS_EMBED_DOC_PREFIX:-}" --argjson t "$_text" '{model:$m, input:[$p + $t]}')"
         _got="$(curl -fsS --max-time 120 "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
             -d "$_probe" 2>/dev/null | jq -c '.data[0].embedding' 2>/dev/null)"
         [ -n "$_got" ] && [ "$_got" != null ] || continue   # endpoint hiccup: not a mis-join

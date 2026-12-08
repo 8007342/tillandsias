@@ -1,0 +1,44 @@
+# @trace spec:observability-metrics, order:2699-thhe
+name: litmus:curated-event-privacy
+spec: observability-metrics
+phase: pre-build
+description: >
+  Order 2699-thhe (A4 of the context-metered local-experts router). The
+  tray's curated metrics socket admits an event only through
+  tillandsias_metrics::curated::admit, and that rule is privacy by
+  construction: a closed per-kind field allowlist; every field whose name says
+  it holds text (prompt, answer, body, content, messages, text, query,
+  excerpt, ...) refused by name under any kind; every string a short token
+  with no spaces, so free text cannot ride in an allowed field such as model;
+  a size cap; and a typed refusal (refused:curated-event:<reason>) that names
+  the field and never echoes the refused value. BOTH arms are asserted: a
+  counts-and-ids ctx.first_turn event is admitted, and a body-bearing event is
+  refused. Falsified by mutation: dropping the text-name check turns the
+  text-field test red, and admitting spaces in tokens turns two tests red.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-metrics/src/curated.rs
+
+critical_path:
+  - step: "a counts-and-ids event is admitted; text-named fields, free text in token fields, unknown fields, kinds and types are refused by name; no refusal echoes the refused value"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-metrics --require-ok curated::tests::a_counts_and_ids_event_is_admitted --require-ok curated::tests::every_text_named_field_is_refused_by_name_under_any_kind --require-ok curated::tests::free_text_cannot_ride_inside_an_allowed_token_field --require-ok curated::tests::unknown_fields_kinds_types_and_shapes_are_refused --require-ok curated::tests::a_refusal_never_echoes_the_refused_value"
+    timeout_ms: 600000
+    expected_behavior: "ok:"
+
+observability:
+  traces:
+    - "@trace spec:observability-metrics"
+  expected_log: "ok:"
+  log_fields:
+    spec: "observability-metrics"
+    test: "curated-event-privacy"
+    artifact: "crates/tillandsias-metrics/src/curated.rs"
+
+rollback:
+  on_failure: >
+    A red here means text could reach the tray's metrics. Never widen the
+    token charset or drop a TEXT_FIELD_NAMES entry to admit an event: send
+    a count or an id instead of the text.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-metrics --require-ok curated::tests::a_counts_and_ids_event_is_admitted"

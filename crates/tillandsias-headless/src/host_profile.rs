@@ -139,14 +139,27 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_exports_it_and_no_consumer_hard_codes_linux() {
-        let main = include_str!("main.rs");
-        assert_eq!(main.matches("host_profile::host_profile()").count(), 2);
-        let relay = include_str!("linux_relay.rs");
-        assert!(relay.contains("host_profile::host_side_profile()"));
-        assert!(!relay.contains("ROLE_PROFILE"));
-        let preload = include_str!("lemonade_role_preload.rs");
-        assert!(preload.contains("host_profile::host_side_profile()"));
-        assert!(!preload.contains("const PROFILE"));
+    fn the_launcher_and_host_side_consumers_read_one_answer() {
+        // Off a VM guest, what the launcher exports to forges is what the
+        // relay and role preload read (one selector, no second chain).
+        if !vm_guest() {
+            assert_eq!(
+                host_profile().as_deref(),
+                Some(host_side_profile().as_str())
+            );
+        }
+        let p = host_side_profile();
+        if std::env::var(PROFILE_ENV).is_err() && std::env::consts::OS == "linux" {
+            assert!(p.starts_with("linux"), "{p}");
+        }
+        // Both host-side consumers accept that answer against the shipped map.
+        let map = crate::linux_relay::ROLE_MAP_JSON;
+        #[cfg(all(target_os = "linux", feature = "host-services"))]
+        assert!(
+            crate::lemonade_role_preload::preload_set(map, &p).is_ok(),
+            "{p}"
+        );
+        let (policy, why) = crate::linux_relay::chat_policy_from(map, &p);
+        assert!(!policy.roles.is_empty(), "{p}: {why}");
     }
 }

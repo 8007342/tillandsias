@@ -178,8 +178,10 @@ specs:
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
   - litmus:land-queue-host-door-names-its-cause
+  - litmus:land-queue-removes-candidate-strays
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
+  - litmus:stack-ledger-scoped-ratchet
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
   - litmus:common-fixture
@@ -206,6 +208,7 @@ specs:
   - litmus:unreferenced-guard-fixtures-run
   - litmus:verify-closure-shape
   - litmus:reset-flags-accepted
+  - litmus:smoke-reset-spares-toolbox
   - litmus:tool-materialization
   - litmus:metrics-log-fallback-is-loud
   - litmus:gnuism-advisory-names-the-known-instances
@@ -402,6 +405,12 @@ specs:
   coverage_ratio: 0
   last_verified: '2026-05-07'
   tombstone: superseded:podman-orchestration
+- spec_id: disk-usage-detection
+  status: active
+  litmus_tests:
+  - litmus:disk-preflight-refuses-nested-worktree
+  coverage_ratio: 20
+  last_verified: '2026-12-07'
 - spec_id: download-telemetry
   status: deprecated
   litmus_tests: []
@@ -742,9 +751,15 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
   - litmus:lemonade-warmth-linux-shape
+  - litmus:capability-record-shape
   - litmus:router-experts-passthrough
+  - litmus:router-context-meter
+  - litmus:router-meter-dump
+  - litmus:router-curated-emit
+  - litmus:context-budget
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -1369,6 +1384,7 @@ specs:
   - litmus:runtime-bringup-step-timers
   - litmus:guest-container-metrics-wire-shape
   - litmus:memory-stall-named
+  - litmus:curated-event-privacy
   coverage_ratio: 100
   last_verified: '2026-05-29'
 - spec_id: podman-secrets-integration
@@ -1473,10 +1489,17 @@ specs:
   status: active
   litmus_tests:
   - litmus:expert-serve-refusal-not-fallback
+  - litmus:analyze-refusal-bands
+  - litmus:apply-relabelled-561
+  - litmus:measure-margin-bands
+  - litmus:refusal-calibration-network
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:experts-retrieve-only-envelope
+  - litmus:experts-excerpt-ids-bound-to-commit
+  - litmus:experts-accuracy
+  - litmus:experts-project-docs-rank-first
   - litmus:spec-index-step-reprobes-embed-endpoint
   coverage_ratio: 100
   last_verified: '2026-08-28'

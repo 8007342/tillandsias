@@ -29,7 +29,6 @@ scripts/check-release-asset-integrity.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-sigpipe-verdict-pipelines-added.sh
-scripts/check-skill-canonicalization.sh
 scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-awk-float-lc-numeric.sh
@@ -46,10 +45,8 @@ scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
 scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
-scripts/test-plan-binary-copy-refresh.sh
 scripts/test-plan-binary-probe.sh
 scripts/test-plan-only-lane-structural.sh
-scripts/test-podman-mock-refusal.sh
 scripts/test-preflight-fixtures-default-target.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh

@@ -103,7 +103,9 @@ No README row exists for v56.12.6.1, so there are no claims to account for.
 - priority: p1
 - owner_host: linux
 - capability_tags: [smoke, podman, skills]
-- status: ready
+- status: completed
+- closed_at: "2026-12-07T21:00:00Z"
+- closure_evidence: 57f1b2136 (scripts/lua/tillandsias-substrate-reset.lua; litmus:smoke-reset-spares-toolbox 6/6)
 - discovered_by: `/smoke-curl-install-and-test-e2e` on release `v56.12.6.1`
 - evidence:
   - `target/smoke-e2e/00-podman-ps-pre.txt` lists `tillandsias-builder` (the host's cargo toolbox, up 5 days) before §2; after §2 it is gone and `toolbox run -c tillandsias-builder` has no container.
@@ -116,3 +118,4 @@ No README row exists for v56.12.6.1, so there are no claims to account for.
     name prefix, or a dedicated store root), and leave toolbox containers (label
     com.github.containers.toolbox) untouched. Add a litmus that a labelled toolbox survives §2.
 - events:
+  - 2026-12-07T21:00:00Z completed (linux): §2 now runs `scripts/lua/tillandsias-substrate-reset.lua --apply` (owned objects only; toolbox-labelled containers and their images kept) and asserts `--verify`; both smoke skills, e2e-step2-linux.sh and selective-tillandsias-reset.sh call it. Live dry-run on memo kept tillandsias-builder and planned 50 owned objects. Memo-only row, not a ledger packet (order 2679 is also 2679-uemx), so it is closed here.

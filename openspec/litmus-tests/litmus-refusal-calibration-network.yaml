@@ -1,0 +1,33 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2699-7r59
+#
+# The refusal-calibration tools that call an inference endpoint (Lua ports of
+# measure-bands.sh, measure-recall-at-k.sh, inject-negatives.sh), run against a
+# stub curl and a stub plan binary.
+name: litmus:refusal-calibration-network
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: measure-bands never scores an unembedded question and prints a dot margin under a comma locale; measure-recall-at-k stops at SUPPORTED and passes --hybrid through; inject-negatives appends the server's raw vector in jq field order and its join proof catches a mis-joined append; each tool's mutant is caught.
+severity: low
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: bands, recall and inject arms against stubs, three mutants caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-refusal-calibration-network.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:refusal-calibration-network-fixture:10 arms"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "refusal-calibration endpoint tools behave against the stub endpoint"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "refusal-calibration-network"
+
+rollback:
+  on_failure: "read the FAIL arm: the embed, rank-walk or join logic drifted in scripts/lua/{measure-bands,measure-recall-at-k,inject-negatives}.lua in scripts/lua/measure-margin-bands.lua"
+  command: "tillandsias-plan script run scripts/lua/test-refusal-calibration-network.lua"

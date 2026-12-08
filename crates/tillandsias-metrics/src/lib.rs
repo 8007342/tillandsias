@@ -36,6 +36,9 @@
 #![deny(missing_debug_implementations)]
 
 mod container;
+pub mod curated;
+pub mod curated_digest;
+pub mod curated_rollup;
 mod dashboard;
 mod error;
 pub mod memory_stall;

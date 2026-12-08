@@ -30,7 +30,6 @@ scripts/litmus-covering-specs.sh 3
 scripts/local-ci.sh 6
 scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
-scripts/refusal-calibration/apply-relabelled-561.sh 1
 scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
 scripts/test-fragment-status-loss.sh 1

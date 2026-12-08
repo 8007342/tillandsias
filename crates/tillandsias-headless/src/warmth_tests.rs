@@ -664,7 +664,7 @@ fn the_psi_threshold_is_marked_unmeasured() {
     let at = src.find("pub(crate) const PSI_THRESHOLD").unwrap();
     let doc = &src[src[..at].rfind("pub(crate) const").unwrap_or(0)..at];
     assert!(
-        doc.contains("unmeasured:"),
+        doc.contains("unmeasured:"), // source-pin-ok: the doc marker on the const is itself the contract (2690-7wh8)
         "PSI_THRESHOLD lost its unmeasured: marker"
     );
 }
