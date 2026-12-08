@@ -2511,7 +2511,7 @@ impl LeafAction {
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
             LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
-            LeafAction::LocalModels => "Local Models",
+            LeafAction::LocalModels => "\u{1F34B} Local Models",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -7499,8 +7499,8 @@ mod tests {
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
         assert!(leaf_labels[5].contains("Copilot"));
-        // 2573-lmlb: labelled exactly "Local Models".
-        assert_eq!(leaf_labels[6], "Local Models");
+        // 2573-lmlb: labelled "🍋 Local Models" (operator 2026-12-07).
+        assert_eq!(leaf_labels[6], "\u{1F34B} Local Models");
         assert!(leaf_labels[7].contains("OpenCode Web"));
         assert!(leaf_labels[8].contains("Observatorium"));
         assert!(leaf_labels[9].contains("Maintenance"));

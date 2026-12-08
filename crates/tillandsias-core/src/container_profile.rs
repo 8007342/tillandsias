@@ -275,7 +275,7 @@ pub fn forge_opencode_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -305,7 +305,7 @@ pub fn forge_claude_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -337,7 +337,7 @@ pub fn forge_opencode_web_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -364,7 +364,7 @@ pub fn terminal_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
         env_vars: vec![
             ProfileEnvVar {

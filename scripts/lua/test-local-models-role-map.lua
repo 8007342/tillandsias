@@ -37,6 +37,8 @@
 --                (unlimited): the role map's max_resident bounds the pool
 --  13 EMPTIED    live (2587-rbsy): /health empties after a failed load; the
 --                router does not read that as free capacity
+--  14 DOWNSIZED  live (2690-4e6h): Lemonade 2026.50.7's "downsized" status is
+--                loaded and serving; "loading" is still in flight
 --  The fake's /health is the real 2026.48.3 entry shape (model_name, type,
 --  slot_pool, is_busy, is_streaming, pinned, status, backend_url).
 -- Red before 2574-lmrc; arms 10-11 red before 2587-rbsy. Without node the live arms
@@ -116,7 +118,7 @@ arm("9 WIRED the router start passes the host profile; the image ships the role 
 -- could-not-run, naming node, after the static arms have been judged.
 local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 10000 })
 local src = rd("images/default/opencode-router.mjs")
-local LIVE = { "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST", "10 POOL-FULL", "11 POOL-FREE", "12 UNLIMITED", "13 EMPTIED" }
+local LIVE = { "2 PROFILE", "3 NO-FLM", "4 BUSY", "5 BUSY-CAP", "6 RESIDENT", "7 FORECAST", "10 POOL-FULL", "11 POOL-FREE", "12 UNLIMITED", "13 EMPTIED", "14 DOWNSIZED" }
 if src == "" then
     for _, n in ipairs(LIVE) do arm(n, false, "images/default/opencode-router.mjs is missing or unreadable") end
 elseif node.code ~= 0 then
@@ -129,6 +131,8 @@ else
         'const loaded = (process.env.FAKE_LOADED || "").split(",").filter(Boolean).map(s => s.split(":"));',
         'const maxModels = process.env.FAKE_MAX ? Object.fromEntries(process.env.FAKE_MAX.split("/").map(kv => kv.split("=")).map(([k, v]) => [k, Number(v)])) : undefined;',
         'const typeOf = id => /Embedding/.test(id) ? "embedding" : "llm";',
+        '// FAKE_STATUS=id=status,...: a loaded model whose status is not ready (2690-4e6h).',
+        'const statusOf = Object.fromEntries((process.env.FAKE_STATUS || "").split(",").filter(Boolean).map(kv => kv.split("=")));',
         'const isLoaded = id => loaded.some(([l]) => l === id);',
         '// Like lemond 2026.48.3: a request for a model that is not loaded, into a full pool, evicts silently.',
         'const evicts = id => maxModels && !isLoaded(id) && loaded.filter(([l, t]) => (t || typeOf(l)) === typeOf(id)).length >= (maxModels[typeOf(id)] > 0 ? maxModels[typeOf(id)] : Infinity);',
@@ -144,7 +148,7 @@ else
         '  if (req.url.endsWith("/load") || req.url.endsWith("/unload")) { stats.load++; return json(200, {}); }',
         '  if (req.url.endsWith("/health")) { health++; const now = process.env.FAKE_DROP && health > 1 ? [] : loaded;',
         '    return json(200, { status: "ok", max_models: maxModels, all_models_loaded: now.map(([model_name, type]) => ({ model_name, type: type || typeOf(model_name),',
-        '      slot_pool: "standard/" + (type || typeOf(model_name)), is_busy: false, is_streaming: false, pinned: false, status: "ready",',
+        '      slot_pool: "standard/" + (type || typeOf(model_name)), is_busy: false, is_streaming: false, pinned: false, status: statusOf[model_name] || "ready",',
         '      backend_url: "http://127.0.0.1:8001/v1" })) }); }',
         '  if (req.url.endsWith("/models")) { stats.models++; return json(200, { data: all.map(m) }); }',
         '  const b = JSON.parse(raw || "{}");',
@@ -242,6 +246,19 @@ else
     arm("13 EMPTIED an empty all_models_loaded right after a full one (failed load) is not free capacity",
         o13:find("resource busy, try again", 1, true) ~= nil and s13.chat == 0 and s13.judge == 0,
         "chat=" .. tostring(s13.chat) .. " judge=" .. tostring(s13.judge) .. " " .. o13)
+    -- 14 (2690-4e6h): Lemonade 2026.50.7 marks an idle loaded model
+    -- "downsized" (still loaded, still serves). A full llm pool whose CODE
+    -- model is loaded-but-downsized is served by it, not answered busy; a
+    -- "loading" one is still a load in flight (busy).
+    local FULLD = "FAKE_LOADED=Qwen3.6-35B-A3B-MTP-GGUF:llm,Busy-A-GGUF:llm,Busy-B-GGUF:llm"
+    local m14, _, o14, s14 = live(13, "/v1/chat/completions", CODE_TURN,
+        with(with(POOL, FULLD), "FAKE_STATUS=Qwen3.6-35B-A3B-MTP-GGUF=downsized"))
+    local _, _, o14b, s14b = live(14, "/v1/chat/completions", CODE_TURN,
+        with(with(POOL, FULLD), "FAKE_STATUS=Qwen3.6-35B-A3B-MTP-GGUF=loading"))
+    arm("14 DOWNSIZED a loaded-but-downsized role model serves (no busy, no evict); a loading one is still busy",
+        m14 == "qwen3.6-35b-a3b-mtp-gguf" and s14.chat == 1 and s14.evict == 0
+            and o14b:find("resource busy, try again", 1, true) ~= nil and s14b.chat == 0,
+        "m=" .. m14 .. " chat=" .. tostring(s14.chat) .. " evict=" .. tostring(s14.evict) .. " | " .. o14 .. " | " .. o14b)
     proc.run({ argv = { "rm", "-rf", ABS } })
 end
 

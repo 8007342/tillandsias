@@ -1,0 +1,683 @@
+# @trace order:2686-j5zh
+# Small local models on memo (64 GB RAM, Ryzen 7 8845HS-class 16 threads, Radeon 780M iGPU, Fedora Silverblue), 2026-12-07.
+# Coordinator dispatch with operator approval. Measured by scripts/lua/bench-small-models-engine.lua, which calls
+# yoga's SHARED task runner scripts/lua/bench-small-models.lua (order 2685-3eji, commit bb4637ef1) UNCHANGED:
+# temp 0, seed 42, 3 runs, majority vote, 5 tasks (edit, test, diff[keyword], toolcall, grounded).
+#
+# Method:
+#   - one throwaway podman container at a time (tsbench-*), --memory 24g (40g for the 35B), held under
+#     flock /tmp/claude-1000/gpu.lock; host Lemonade and tillandsias containers untouched; server bound to localhost.
+#   - cpu rows: -ngl 0. vulkan rows: -ngl 99 with /dev/dri passed (the 35B adds --n-cpu-moe 99: experts on CPU).
+#   - pp512_tps/tg128_tps: llama-bench -p 512 -n 128 -r 2.
+#   - load_s: container start to /health 200 (page-cache warm after llama-bench).
+#   - ttft_ms/prefill_tps/decode_tps: server `timings` on a ~1000-token code-review prompt, 256 tokens out.
+#   - rss: podman stats cgroup memory (mmap'd weights mostly excluded); the shared rows' rss= is the server VmRSS.
+#   - vram_mib/gtt_mib: amdgpu sysfs delta across server load (the 780M has a 2 GiB carve-out; the rest is GTT).
+#   - max_ctx: largest of 8k/16k/32k/64k where the server loads under the cap and answers a short prompt
+#     (KV allocated, not a filled context). Every model fit 65536.
+#   - tasks_passed: the shared runner's verdict line; shared_task_rows are its per-task rows verbatim.
+#
+# Engines (each row's `build`):
+#   stock-b13043-6606b17dd  ghcr.io/ggml-org/llama.cpp:full-vulkan
+#                           sha256:235b9fea0f6218db1f0f121ff10b8361f96eba107b6fb7d6fd8619f0c6a0b28d
+#   upstream-b13056-...     yoga's pinned release asset llama-b13056-bin-ubuntu-vulkan-x64.tar.gz
+#                           sha256:8ae0a8c0fade506ed1a33785a7de10662dc323a23b7d61be66a5f01f79e5b186, in ubuntu:24.04 + mesa-vulkan-drivers
+#   fork:ba8becb...         PrismML-Eng/llama.cpp release prism-b12303-ba8becb, asset llama-prism-b12303-ba8becb-bin-ubuntu-vulkan-x64.tar.gz
+#                           sha256:7cca9443c0093e86f3fb424586ddf032a651874c0ccb3328eed3cd3c673aa482, same base image
+#
+# Licences (Hugging Face cards, 2026-12-07): all Apache-2.0 — prism-ml/Bonsai-8B-gguf, prism-ml/Ternary-Bonsai-2.5-27B-GGUF,
+# unsloth/Qwen3-4B-Instruct-2507-GGUF (Qwen/Qwen3-4B-Instruct-2507), unsloth/Qwen3-1.7B-GGUF, unsloth/Qwen3.6-35B-A3B-GGUF
+# (Qwen/Qwen3.6-35B-A3B). Qwen3-4B was already cached (tillandsias-lemonade-bench) and was hard-linked, not re-downloaded.
+
+summary:
+  - "Every model ran on every engine; none failed or fell back. Upstream llama.cpp (b13043, b13056) loads Bonsai-8B Q1_0 and runs it on the 780M via Vulkan, so the fork is not required on memo."
+  - "Best fit for a 780M coder tier: Qwen3-4B-Instruct-2507 Q4_K_M, 4-5/5 everywhere, ~450 tok/s prefill and ~27 tok/s decode on Vulkan using ~4 GB GPU memory."
+  - "Ternary-Bonsai-2.5-27B Q2_0 is the most capable small file (4-5/5, the only model to pass edit on CPU 3/3) but slow: ~8 tok/s decode, and ~10 tok/s prefill on CPU (TTFT ~100 s for 1k tokens); Vulkan raises prefill to ~100 tok/s."
+  - "Bonsai-8B Q1_0 scores 4/5 on every engine (fails edit 0/3). The fork beats stock on CPU prefill (45 vs 36 tok/s) but is slower on Vulkan (258-295 vs 394-477 tok/s); decode is equal."
+  - "Qwen3-1.7B: fastest (1300 tok/s pp512, ~60 tok/s decode on Vulkan), 3-4/5, never passes edit."
+  - "Qwen3.6-35B-A3B UD-Q4_K_M fits under 40g (VmRSS ~33 GB on CPU; Vulkan with experts on CPU uses ~19 GB GTT) at 18 tok/s decode CPU, 13.6 Vulkan, its task scores are INVALID (score_validity on both rows): the 768-token output cap was consumed by thinking, so 1-2/5 is not a capability score and must not rank it. Timings, memory and ctx stand."
+  - "Caveat (as yoga warned): Qwen3 thinking can use all 768 max_tokens on the edit task and fail as measured; the runner was not changed."
+
+rows:
+  - host: "memo"
+    engine: "cpu"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Bonsai-8B"
+    quant: "Q1_0"
+    file: "Bonsai-8B-Q1_0.gguf"
+    sha256: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "1.1"
+    ttft_ms: 28107
+    real_prompt_tokens: 1000
+    prefill_tps: 35.5
+    decode_tps: 21.7
+    pp512_tps: 36.478841
+    tg128_tps: 27.585861
+    rss: "1.395GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Bonsai-8B:4/5"
+    rss_at_ctx_65536: "9.764GB"
+    rss_at_ctx_8192: "1.291GB"
+    rss_at_ctx_16384: "2.501GB"
+    rss_at_ctx_32768: "4.922GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Bonsai-8B task=edit pass=0/3 prefill_ms=35 decode_tps=27.3 n_ctx=8192 rss=2502MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Bonsai-8B task=test pass=3/3 prefill_ms=35 decode_tps=27.2 n_ctx=8192 rss=2502MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Bonsai-8B task=diff pass=3/3 scoring=keyword prefill_ms=33 decode_tps=28.9 n_ctx=8192 rss=2502MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Bonsai-8B task=toolcall pass=3/3 prefill_ms=37 decode_tps=26.8 n_ctx=8192 rss=2502MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Bonsai-8B task=grounded pass=3/3 prefill_ms=39 decode_tps=27.2 n_ctx=8192 rss=2502MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Bonsai-8B"
+    quant: "Q1_0"
+    file: "Bonsai-8B-Q1_0.gguf"
+    sha256: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "1.1"
+    ttft_ms: 2536
+    real_prompt_tokens: 1000
+    prefill_tps: 394.2
+    decode_tps: 36.3
+    pp512_tps: 477.192193
+    tg128_tps: 40.362276
+    rss: "130.3MB"
+    vram_mib: 2281
+    gtt_mib: 125
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Bonsai-8B:4/5"
+    rss_at_ctx_65536: "116.5MB"
+    rss_at_ctx_16384: "101.4MB"
+    rss_at_ctx_32768: "107.2MB"
+    rss_at_ctx_8192: "98.34MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Bonsai-8B task=edit pass=0/3 prefill_ms=44 decode_tps=39.2 n_ctx=8192 rss=221MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Bonsai-8B task=test pass=3/3 prefill_ms=46 decode_tps=39.2 n_ctx=8192 rss=221MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Bonsai-8B task=diff pass=3/3 scoring=keyword prefill_ms=41 decode_tps=39.4 n_ctx=8192 rss=221MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Bonsai-8B task=toolcall pass=3/3 prefill_ms=42 decode_tps=38.9 n_ctx=8192 rss=221MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Bonsai-8B task=grounded pass=3/3 prefill_ms=41 decode_tps=39.2 n_ctx=8192 rss=221MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Bonsai-8B"
+    quant: "Q1_0"
+    file: "Bonsai-8B-Q1_0.gguf"
+    sha256: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "1.1"
+    ttft_ms: 27302
+    real_prompt_tokens: 1000
+    prefill_tps: 36.6
+    decode_tps: 21.1
+    pp512_tps: 40.108309
+    tg128_tps: 27.823178
+    rss: "1.403GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Bonsai-8B@b13056:4/5"
+    rss_at_ctx_65536: "9.772GB"
+    rss_at_ctx_32768: "4.929GB"
+    rss_at_ctx_16384: "2.509GB"
+    rss_at_ctx_8192: "1.299GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=edit pass=0/3 prefill_ms=36 decode_tps=27.2 n_ctx=8192 rss=2509MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=test pass=3/3 prefill_ms=36 decode_tps=27.0 n_ctx=8192 rss=2509MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=36 decode_tps=27.1 n_ctx=8192 rss=2509MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=toolcall pass=3/3 prefill_ms=37 decode_tps=26.5 n_ctx=8192 rss=2509MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=grounded pass=3/3 prefill_ms=39 decode_tps=27.0 n_ctx=8192 rss=2509MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Bonsai-8B"
+    quant: "Q1_0"
+    file: "Bonsai-8B-Q1_0.gguf"
+    sha256: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "3.2"
+    ttft_ms: 3903
+    real_prompt_tokens: 1000
+    prefill_tps: 256.1
+    decode_tps: 37.8
+    pp512_tps: 320.449078
+    tg128_tps: 42.291198
+    rss: "596.8MB"
+    vram_mib: 2281
+    gtt_mib: 125
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Bonsai-8B@b13056:4/5"
+    rss_at_ctx_16384: "532.1MB"
+    rss_at_ctx_32768: "420.5MB"
+    rss_at_ctx_8192: "596.5MB"
+    rss_at_ctx_65536: "612.9MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=edit pass=0/3 prefill_ms=42 decode_tps=41.1 n_ctx=8192 rss=664MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=test pass=3/3 prefill_ms=43 decode_tps=41.0 n_ctx=8192 rss=664MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=40 decode_tps=41.1 n_ctx=8192 rss=664MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=toolcall pass=3/3 prefill_ms=40 decode_tps=40.7 n_ctx=8192 rss=664MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Bonsai-8B@b13056 task=grounded pass=3/3 prefill_ms=41 decode_tps=40.9 n_ctx=8192 rss=664MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "fork:ba8becbe83fc7026ead9775f9f9696b576f64417"
+    image: "localhost/tsbench-prism-llama:ba8becb"
+    model: "Bonsai-8B"
+    quant: "Q1_0"
+    file: "Bonsai-8B-Q1_0.gguf"
+    sha256: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 22020
+    real_prompt_tokens: 1000
+    prefill_tps: 45.4
+    decode_tps: 22.9
+    pp512_tps: 45.254307
+    tg128_tps: 24.879675
+    rss: "2.376GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Bonsai-8B-fork:4/5"
+    rss_at_ctx_65536: "10.74GB"
+    rss_at_ctx_32768: "5.901GB"
+    rss_at_ctx_16384: "3.48GB"
+    rss_at_ctx_8192: "2.27GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=edit pass=0/3 prefill_ms=40 decode_tps=24.2 n_ctx=8192 rss=3428MiB"
+      - "row: host=memo engine=cpu fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=test pass=3/3 prefill_ms=37 decode_tps=26.8 n_ctx=8192 rss=3428MiB"
+      - "row: host=memo engine=cpu fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=diff pass=3/3 scoring=keyword prefill_ms=41 decode_tps=24.0 n_ctx=8192 rss=3428MiB"
+      - "row: host=memo engine=cpu fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=toolcall pass=3/3 prefill_ms=36 decode_tps=27.7 n_ctx=8192 rss=3428MiB"
+      - "row: host=memo engine=cpu fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=grounded pass=3/3 prefill_ms=42 decode_tps=23.8 n_ctx=8192 rss=3428MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "fork:ba8becbe83fc7026ead9775f9f9696b576f64417"
+    image: "localhost/tsbench-prism-llama:ba8becb"
+    model: "Bonsai-8B"
+    quant: "Q1_0"
+    file: "Bonsai-8B-Q1_0.gguf"
+    sha256: "284a335aa3fb2ced3b1b01fcb40b08aa783e3b70832767f0dd2e3fdfa134bd54"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 3869
+    real_prompt_tokens: 1000
+    prefill_tps: 258.4
+    decode_tps: 37.9
+    pp512_tps: 294.767898
+    tg128_tps: 41.697031
+    rss: "117.5MB"
+    vram_mib: 2280
+    gtt_mib: 125
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Bonsai-8B-fork:4/5"
+    rss_at_ctx_65536: "132MB"
+    rss_at_ctx_32768: "120.8MB"
+    rss_at_ctx_16384: "116MB"
+    rss_at_ctx_8192: "112.7MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=edit pass=0/3 prefill_ms=43 decode_tps=41.0 n_ctx=8192 rss=209MiB"
+      - "row: host=memo engine=vulkan fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=test pass=3/3 prefill_ms=45 decode_tps=40.7 n_ctx=8192 rss=209MiB"
+      - "row: host=memo engine=vulkan fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=diff pass=3/3 scoring=keyword prefill_ms=40 decode_tps=40.9 n_ctx=8192 rss=209MiB"
+      - "row: host=memo engine=vulkan fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=toolcall pass=3/3 prefill_ms=41 decode_tps=40.2 n_ctx=8192 rss=209MiB"
+      - "row: host=memo engine=vulkan fork:ba8becbe83fc7026ead9775f9f9696b576f64417 model=Bonsai-8B-fork task=grounded pass=3/3 prefill_ms=40 decode_tps=40.5 n_ctx=8192 rss=209MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Ternary-Bonsai-2.5-27B"
+    quant: "Q2_0"
+    file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+    sha256: "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 105967
+    real_prompt_tokens: 1040
+    prefill_tps: 9.8
+    decode_tps: 6.3
+    pp512_tps: 9.778144
+    tg128_tps: 6.551019
+    rss: "1.316GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Ternary-Bonsai-2.5-27B:5/5"
+    rss_at_ctx_32768: "2.623GB"
+    rss_at_ctx_65536: "4.774GB"
+    rss_at_ctx_16384: "1.548GB"
+    rss_at_ctx_8192: "1.011GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=edit pass=3/3 prefill_ms=505 decode_tps=6.5 n_ctx=8192 rss=8623MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=test pass=3/3 prefill_ms=506 decode_tps=6.6 n_ctx=8192 rss=8623MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=diff pass=3/3 scoring=keyword prefill_ms=505 decode_tps=6.6 n_ctx=8192 rss=8623MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=toolcall pass=3/3 prefill_ms=508 decode_tps=6.6 n_ctx=8192 rss=8623MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=grounded pass=3/3 prefill_ms=507 decode_tps=6.6 n_ctx=8192 rss=8623MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Ternary-Bonsai-2.5-27B"
+    quant: "Q2_0"
+    file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+    sha256: "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "3.3"
+    ttft_ms: 10409
+    real_prompt_tokens: 1040
+    prefill_tps: 99.9
+    decode_tps: 8.2
+    pp512_tps: 111.311989
+    tg128_tps: 8.298048
+    rss: "485.3MB"
+    vram_mib: 2336
+    gtt_mib: 5841
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Ternary-Bonsai-2.5-27B:4/5"
+    rss_at_ctx_8192: "320.3MB"
+    rss_at_ctx_65536: "324.6MB"
+    rss_at_ctx_16384: "322.5MB"
+    rss_at_ctx_32768: "325.7MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=edit pass=1/3 prefill_ms=258 decode_tps=8.3 n_ctx=8192 rss=561MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=test pass=3/3 prefill_ms=257 decode_tps=8.3 n_ctx=8192 rss=561MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=diff pass=3/3 scoring=keyword prefill_ms=254 decode_tps=8.3 n_ctx=8192 rss=561MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=toolcall pass=3/3 prefill_ms=263 decode_tps=8.3 n_ctx=8192 rss=561MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Ternary-Bonsai-2.5-27B task=grounded pass=3/3 prefill_ms=264 decode_tps=8.3 n_ctx=8192 rss=561MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Ternary-Bonsai-2.5-27B"
+    quant: "Q2_0"
+    file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+    sha256: "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 103547
+    real_prompt_tokens: 1040
+    prefill_tps: 10
+    decode_tps: 6.1
+    pp512_tps: 10.629491
+    tg128_tps: 6.618357
+    rss: "1.324GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Ternary-Bonsai-2.5-27B@b13056:4/5"
+    rss_at_ctx_65536: "4.786GB"
+    rss_at_ctx_16384: "1.556GB"
+    rss_at_ctx_32768: "2.633GB"
+    rss_at_ctx_8192: "1.018GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=edit pass=0/3 prefill_ms=542 decode_tps=6.3 n_ctx=8192 rss=8632MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=test pass=3/3 prefill_ms=522 decode_tps=6.3 n_ctx=8192 rss=8632MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=541 decode_tps=6.3 n_ctx=8192 rss=8632MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=toolcall pass=3/3 prefill_ms=541 decode_tps=6.3 n_ctx=8192 rss=8632MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=grounded pass=3/3 prefill_ms=541 decode_tps=6.3 n_ctx=8192 rss=8632MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Ternary-Bonsai-2.5-27B"
+    quant: "Q2_0"
+    file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+    sha256: "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "5.3"
+    ttft_ms: 12989
+    real_prompt_tokens: 1040
+    prefill_tps: 80
+    decode_tps: 8.1
+    pp512_tps: 91.334408
+    tg128_tps: 8.300367
+    rss: "936.8MB"
+    vram_mib: 2336
+    gtt_mib: 5841
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Ternary-Bonsai-2.5-27B@b13056:4/5"
+    rss_at_ctx_32768: "711.9MB"
+    rss_at_ctx_16384: "763.3MB"
+    rss_at_ctx_8192: "752.9MB"
+    rss_at_ctx_65536: "784.1MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=edit pass=0/3 prefill_ms=258 decode_tps=8.2 n_ctx=8192 rss=988MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=test pass=3/3 prefill_ms=265 decode_tps=8.2 n_ctx=8192 rss=988MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=255 decode_tps=8.2 n_ctx=8192 rss=988MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=toolcall pass=3/3 prefill_ms=266 decode_tps=8.2 n_ctx=8192 rss=988MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Ternary-Bonsai-2.5-27B@b13056 task=grounded pass=3/3 prefill_ms=263 decode_tps=8.2 n_ctx=8192 rss=988MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Qwen3-4B-Instruct-2507"
+    quant: "Q4_K_M"
+    file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 7161
+    real_prompt_tokens: 996
+    prefill_tps: 139
+    decode_tps: 17.6
+    pp512_tps: 147.728504
+    tg128_tps: 21.951371
+    rss: "3.143GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-4B-Instruct-2507:5/5"
+    rss_at_ctx_65536: "11.54GB"
+    rss_at_ctx_32768: "6.695GB"
+    rss_at_ctx_16384: "4.275GB"
+    rss_at_ctx_8192: "3.065GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=edit pass=2/3 prefill_ms=47 decode_tps=21.4 n_ctx=8192 rss=5426MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=test pass=3/3 prefill_ms=48 decode_tps=21.5 n_ctx=8192 rss=5426MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=diff pass=3/3 scoring=keyword prefill_ms=46 decode_tps=21.6 n_ctx=8192 rss=5426MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=toolcall pass=3/3 prefill_ms=48 decode_tps=21.3 n_ctx=8192 rss=5426MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=grounded pass=3/3 prefill_ms=47 decode_tps=21.5 n_ctx=8192 rss=5426MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Qwen3-4B-Instruct-2507"
+    quant: "Q4_K_M"
+    file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 2164
+    real_prompt_tokens: 996
+    prefill_tps: 460
+    decode_tps: 24.1
+    pp512_tps: 534.904856
+    tg128_tps: 27.10474
+    rss: "112.2MB"
+    vram_mib: 2377
+    gtt_mib: 1571
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-4B-Instruct-2507:4/5"
+    rss_at_ctx_65536: "118.2MB"
+    rss_at_ctx_32768: "107MB"
+    rss_at_ctx_16384: "101.1MB"
+    rss_at_ctx_8192: "99.62MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=edit pass=0/3 prefill_ms=39 decode_tps=26.2 n_ctx=8192 rss=204MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=test pass=3/3 prefill_ms=39 decode_tps=26.2 n_ctx=8192 rss=204MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=diff pass=3/3 scoring=keyword prefill_ms=39 decode_tps=26.2 n_ctx=8192 rss=204MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=toolcall pass=3/3 prefill_ms=39 decode_tps=26.1 n_ctx=8192 rss=204MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-4B-Instruct-2507 task=grounded pass=3/3 prefill_ms=39 decode_tps=26.1 n_ctx=8192 rss=204MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Qwen3-4B-Instruct-2507"
+    quant: "Q4_K_M"
+    file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "3.2"
+    ttft_ms: 7604
+    real_prompt_tokens: 996
+    prefill_tps: 130.9
+    decode_tps: 17.5
+    pp512_tps: 139.524867
+    tg128_tps: 22.035332
+    rss: "3.15GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-4B-Instruct-2507@b13056:5/5"
+    rss_at_ctx_16384: "4.282GB"
+    rss_at_ctx_65536: "11.55GB"
+    rss_at_ctx_8192: "3.073GB"
+    rss_at_ctx_32768: "6.703GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=edit pass=2/3 prefill_ms=47 decode_tps=21.6 n_ctx=8192 rss=5434MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=test pass=3/3 prefill_ms=47 decode_tps=21.5 n_ctx=8192 rss=5434MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=47 decode_tps=21.5 n_ctx=8192 rss=5434MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=toolcall pass=3/3 prefill_ms=47 decode_tps=21.3 n_ctx=8192 rss=5434MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=grounded pass=3/3 prefill_ms=47 decode_tps=21.6 n_ctx=8192 rss=5434MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Qwen3-4B-Instruct-2507"
+    quant: "Q4_K_M"
+    file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "3.2"
+    ttft_ms: 2266
+    real_prompt_tokens: 996
+    prefill_tps: 439.4
+    decode_tps: 24.3
+    pp512_tps: 506.989111
+    tg128_tps: 26.945618
+    rss: "454.6MB"
+    vram_mib: 2377
+    gtt_mib: 1571
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-4B-Instruct-2507@b13056:5/5"
+    rss_at_ctx_65536: "473.8MB"
+    rss_at_ctx_16384: "457.1MB"
+    rss_at_ctx_32768: "536.4MB"
+    rss_at_ctx_8192: "594.7MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=edit pass=3/3 prefill_ms=39 decode_tps=26.0 n_ctx=8192 rss=528MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=test pass=3/3 prefill_ms=39 decode_tps=26.0 n_ctx=8192 rss=528MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=39 decode_tps=26.0 n_ctx=8192 rss=528MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=toolcall pass=3/3 prefill_ms=39 decode_tps=25.8 n_ctx=8192 rss=528MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-4B-Instruct-2507@b13056 task=grounded pass=3/3 prefill_ms=39 decode_tps=26.0 n_ctx=8192 rss=528MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Qwen3-1.7B"
+    quant: "Q4_K_M"
+    file: "Qwen3-1.7B-Q4_K_M.gguf"
+    sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "1.1"
+    ttft_ms: 3050
+    real_prompt_tokens: 1000
+    prefill_tps: 327.7
+    decode_tps: 36.6
+    pp512_tps: 346.687952
+    tg128_tps: 48.160178
+    rss: "1.753GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-1.7B:4/5"
+    rss_at_ctx_16384: "2.642GB"
+    rss_at_ctx_65536: "8.292GB"
+    rss_at_ctx_8192: "1.7GB"
+    rss_at_ctx_32768: "4.524GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-1.7B task=edit pass=0/3 prefill_ms=22 decode_tps=42.9 n_ctx=8192 rss=2788MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-1.7B task=test pass=2/3 prefill_ms=23 decode_tps=43.3 n_ctx=8192 rss=2788MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-1.7B task=diff pass=3/3 scoring=keyword prefill_ms=23 decode_tps=46.0 n_ctx=8192 rss=2788MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-1.7B task=toolcall pass=3/3 prefill_ms=22 decode_tps=45.0 n_ctx=8192 rss=2788MiB"
+      - "row: host=memo engine=cpu stock-b13043-6606b17dd model=Qwen3-1.7B task=grounded pass=3/3 prefill_ms=23 decode_tps=45.9 n_ctx=8192 rss=2788MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "stock-b13043-6606b17dd"
+    image: "ghcr.io/ggml-org/llama.cpp:full-vulkan"
+    model: "Qwen3-1.7B"
+    quant: "Q4_K_M"
+    file: "Qwen3-1.7B-Q4_K_M.gguf"
+    sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "1.1"
+    ttft_ms: 1052
+    real_prompt_tokens: 1000
+    prefill_tps: 949.8
+    decode_tps: 52
+    pp512_tps: 1312.74277
+    tg128_tps: 59.387686
+    rss: "108.6MB"
+    vram_mib: 2007
+    gtt_mib: 269
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-1.7B:3/5"
+    rss_at_ctx_65536: "111.9MB"
+    rss_at_ctx_32768: "116.2MB"
+    rss_at_ctx_16384: "99.09MB"
+    rss_at_ctx_8192: "96.69MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-1.7B task=edit pass=0/3 prefill_ms=20 decode_tps=55.9 n_ctx=8192 rss=201MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-1.7B task=test pass=0/3 prefill_ms=21 decode_tps=55.8 n_ctx=8192 rss=201MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-1.7B task=diff pass=3/3 scoring=keyword prefill_ms=20 decode_tps=57.3 n_ctx=8192 rss=201MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-1.7B task=toolcall pass=3/3 prefill_ms=20 decode_tps=56.8 n_ctx=8192 rss=201MiB"
+      - "row: host=memo engine=vulkan stock-b13043-6606b17dd model=Qwen3-1.7B task=grounded pass=3/3 prefill_ms=20 decode_tps=57.0 n_ctx=8192 rss=201MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Qwen3-1.7B"
+    quant: "Q4_K_M"
+    file: "Qwen3-1.7B-Q4_K_M.gguf"
+    sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "2.2"
+    ttft_ms: 3038
+    real_prompt_tokens: 1000
+    prefill_tps: 329
+    decode_tps: 36.1
+    pp512_tps: 343.843163
+    tg128_tps: 48.733234
+    rss: "1.761GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-1.7B@b13056:4/5"
+    rss_at_ctx_16384: "2.649GB"
+    rss_at_ctx_65536: "8.3GB"
+    rss_at_ctx_32768: "4.532GB"
+    rss_at_ctx_8192: "1.708GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=edit pass=0/3 prefill_ms=22 decode_tps=43.2 n_ctx=8192 rss=2795MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=test pass=2/3 prefill_ms=23 decode_tps=43.6 n_ctx=8192 rss=2795MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=23 decode_tps=46.2 n_ctx=8192 rss=2795MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=toolcall pass=3/3 prefill_ms=22 decode_tps=45.4 n_ctx=8192 rss=2795MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=grounded pass=3/3 prefill_ms=23 decode_tps=45.2 n_ctx=8192 rss=2795MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Qwen3-1.7B"
+    quant: "Q4_K_M"
+    file: "Qwen3-1.7B-Q4_K_M.gguf"
+    sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    date: "2026-12-07"
+    mem_cap: "24g"
+    extra_args: ""
+    load_s: "3.2"
+    ttft_ms: 1053
+    real_prompt_tokens: 1000
+    prefill_tps: 949.6
+    decode_tps: 51.5
+    pp512_tps: 1294.073851
+    tg128_tps: 59.668677
+    rss: "471.5MB"
+    vram_mib: 2007
+    gtt_mib: 269
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3-1.7B@b13056:3/5"
+    rss_at_ctx_32768: "477.9MB"
+    rss_at_ctx_16384: "473.4MB"
+    rss_at_ctx_8192: "551.1MB"
+    rss_at_ctx_65536: "487MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=edit pass=0/3 prefill_ms=20 decode_tps=55.4 n_ctx=8192 rss=545MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=test pass=0/3 prefill_ms=21 decode_tps=55.2 n_ctx=8192 rss=545MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=diff pass=3/3 scoring=keyword prefill_ms=19 decode_tps=56.7 n_ctx=8192 rss=545MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=toolcall pass=3/3 prefill_ms=20 decode_tps=56.5 n_ctx=8192 rss=545MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3-1.7B@b13056 task=grounded pass=3/3 prefill_ms=20 decode_tps=56.5 n_ctx=8192 rss=545MiB"
+  - host: "memo"
+    engine: "cpu"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Qwen3.6-35B-A3B"
+    quant: "UD-Q4_K_M"
+    file: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+    sha256: "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61"
+    date: "2026-12-07"
+    mem_cap: "40g"
+    extra_args: ""
+    load_s: "11.7"
+    ttft_ms: 10913
+    real_prompt_tokens: 1040
+    prefill_tps: 95.2
+    decode_tps: 17.7
+    pp512_tps: 96.840319
+    tg128_tps: 18.401872
+    rss: "12.73GB"
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3.6-35B-A3B@b13056:1/5"
+    score_validity: "invalid: output cap 768 consumed by thinking; not a capability score. Timings, memory and ctx stand."
+    rss_at_ctx_16384: "12.76GB"
+    rss_at_ctx_65536: "13.77GB"
+    rss_at_ctx_32768: "13.09GB"
+    rss_at_ctx_8192: "12.59GB"
+    shared_task_rows:
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=edit pass=0/3 prefill_ms=117 decode_tps=17.9 n_ctx=8192 rss=33236MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=test pass=0/3 prefill_ms=119 decode_tps=17.9 n_ctx=8192 rss=33236MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=diff pass=0/3 scoring=keyword prefill_ms=121 decode_tps=17.9 n_ctx=8192 rss=33236MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=toolcall pass=3/3 prefill_ms=122 decode_tps=17.8 n_ctx=8192 rss=33236MiB"
+      - "row: host=memo engine=cpu upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=grounded pass=0/3 prefill_ms=123 decode_tps=17.9 n_ctx=8192 rss=33236MiB"
+  - host: "memo"
+    engine: "vulkan"
+    build: "upstream-b13056-d7e1e799b-ubuntu-vulkan-x64"
+    image: "localhost/tsbench-llama-upstream:b13056"
+    model: "Qwen3.6-35B-A3B"
+    quant: "UD-Q4_K_M"
+    file: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+    sha256: "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61"
+    date: "2026-12-07"
+    mem_cap: "40g"
+    extra_args: "--n-cpu-moe 99"
+    load_s: "9.5"
+    ttft_ms: 4898
+    real_prompt_tokens: 1040
+    prefill_tps: 212.3
+    decode_tps: 13
+    pp512_tps: 271.515823
+    tg128_tps: 13.595334
+    rss: "562.1MB"
+    vram_mib: 2148
+    gtt_mib: 19622
+    max_ctx: 65536
+    tasks_passed: "ok:bench-small-models:Qwen3.6-35B-A3B@b13056:2/5"
+    score_validity: "invalid: output cap 768 consumed by thinking; not a capability score. Timings, memory and ctx stand."
+    rss_at_ctx_32768: "701.8MB"
+    rss_at_ctx_65536: "662.9MB"
+    rss_at_ctx_16384: "558.1MB"
+    rss_at_ctx_8192: "557.7MB"
+    shared_task_rows:
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=edit pass=0/3 prefill_ms=139 decode_tps=13.2 n_ctx=8192 rss=586MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=test pass=0/3 prefill_ms=138 decode_tps=13.2 n_ctx=8192 rss=586MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=diff pass=2/3 scoring=keyword prefill_ms=137 decode_tps=13.2 n_ctx=8192 rss=586MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=toolcall pass=3/3 prefill_ms=143 decode_tps=13.2 n_ctx=8192 rss=586MiB"
+      - "row: host=memo engine=vulkan upstream-b13056-d7e1e799b-ubuntu-vulkan-x64 model=Qwen3.6-35B-A3B@b13056 task=grounded pass=0/3 prefill_ms=141 decode_tps=13.2 n_ctx=8192 rss=586MiB"

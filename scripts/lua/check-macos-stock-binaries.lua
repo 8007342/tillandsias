@@ -63,7 +63,7 @@ if ok_w and type(walked) == "table" then
         files[#files + 1] = rel
     end
 end
-for _, f in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs", "crates/tillandsias-vm-layer/src/materialize/macos.rs" }) do
+for _, f in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs" }) do
     if readable(at(f)) then files[#files + 1] = f end
 end
 table.sort(files)

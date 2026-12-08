@@ -95,6 +95,8 @@ const DISPATCH_ARMS: &[&str] = &[
     "policy",
     "expert-context-pack",
     "expert-serve",
+    "experts-expand",
+    "experts-retrieve",
     "expire-claims",
     "plan-events",
     "fragment-event-packets",
@@ -430,12 +432,23 @@ const USAGE: &str = concat!(
     "                                     the project's own identity, discipline and\n",
     "                                     CLAUDE.md/AGENTS.md excerpts. Leads every synthesis\n",
     "                                     prompt byte-identically (prefix-cache reuse).\n",
+    "           experts-expand [--index-dir D] <excerpt-id>\n",
+    "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
+    "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
+    "                                     typed stale: refusal when the index has moved on.\n",
+    "           experts-retrieve [--root D] [--index-dir D] <question...>\n",
+    "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
+    "                                     cloud agent: top-k {path, lines, key, kind, score,\n",
+    "                                     above_floor, excerpt} + freshness as one JSON object,\n",
+    "                                     excerpts <= 6000 chars, typed unsupported: (scores\n",
+    "                                     kept) under the floor, zero chat calls.\n",
     "           expert-serve [--port N] [--root D]\n",
     "                                     ORDER 920-pxg6. OpenAI-compatible loopback front-end\n",
     "                                     over the SAME grounded pipeline: 127.0.0.1:11436 by\n",
     "                                     default, POST /v1/chat/completions (non-stream and\n",
     "                                     stream:true SSE ending 'data: [DONE]'; the model id\n",
-    "                                     IS the domain: all|spec|code|methodology|cheatsheet),\n",
+    "                                     IS the domain: all|spec|code|methodology|cheatsheet;\n",
+    "                                     model retrieve = scored excerpts, no synthesis),\n",
     "                                     GET /v1/models, 404 JSON otherwise. Refusals are\n",
     "                                     rendered VERBATIM as completion content (HTTP 200,\n",
     "                                     finish_reason stop). Serves until stdin EOF —\n",
@@ -6518,6 +6531,116 @@ fn main() {
     // reason `verify-answer` does: it serves the SPEC-INDEX corpus, not the
     // plan ledger, and a long-lived endpoint must come up in a checkout whose
     // plan/index.yaml is broken or absent.
+    // Hybrid lane Y2 (order 2677-iicq): the retrieve-only answer on the
+    // command line, for the forge-plan MCP's experts_retrieve tool and for any
+    // shell. Scored excerpts plus freshness as one JSON object; no chat call.
+    // Exit 0 with an answer (retrieved or a typed unsupported:), 2 on usage.
+    if args[0] == "experts-retrieve" {
+        let mut root = root_for(&index);
+        let mut index_dir: Option<String> = None;
+        let mut words: Vec<String> = Vec::new();
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--root" => {
+                    i += 1;
+                    if let Some(r) = args.get(i) {
+                        root = PathBuf::from(r);
+                    }
+                }
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                "--" => {}
+                w => words.push(w.to_string()),
+            }
+            i += 1;
+        }
+        let query = words.join(" ");
+        if query.trim().is_empty() {
+            eprintln!(
+                "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] <question...>"
+            );
+            std::process::exit(2);
+        }
+        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "confidence": "unsupported",
+                        "answer": "unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds one",
+                        "query": query,
+                        "results": [],
+                    })
+                );
+                return;
+            }
+        };
+        let entry = match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "query": query, "results": []})
+                );
+                return;
+            }
+        };
+        let cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root);
+        println!(
+            "{}",
+            tillandsias_plan::pipeline::run_retrieve(&entry, &cfg, &query)
+        );
+        return;
+    }
+
+    // ORDER 2685-jvp6: expand an excerpt id from experts-retrieve to its full
+    // chunk text, refusing (typed `stale:`) when the index has moved on.
+    if args[0] == "experts-expand" {
+        let mut index_dir: Option<String> = None;
+        let mut id: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                "--" => {}
+                w => id = Some(w.to_string()),
+            }
+            i += 1;
+        }
+        let Some(id) = id else {
+            eprintln!("usage: tillandsias-plan experts-expand [--index-dir <dir>] <excerpt-id>");
+            std::process::exit(2);
+        };
+        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": "unsupported: no usable spec index", "id": id, "stale": false})
+                );
+                return;
+            }
+        };
+        match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(entry) => println!(
+                "{}",
+                tillandsias_plan::pipeline::expand_excerpt(&entry, &id)
+            ),
+            Err(e) => println!(
+                "{}",
+                serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "id": id, "stale": false})
+            ),
+        }
+        return;
+    }
+
     if args[0] == "expert-serve" {
         let mut port: u16 = tillandsias_plan::expert_serve::DEFAULT_PORT;
         let mut root = root_for(&index);

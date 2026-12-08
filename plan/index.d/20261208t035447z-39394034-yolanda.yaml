@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-meter-dump-opt-in-first-turn
+    field: status
+    value: in_progress
+    ts: "2026-12-08T03:54:47Z"
+    host: yolanda
+
+events:
+  - packet_id: router-meter-dump-opt-in-first-turn
+    event:
+      type: note
+      ts: "2026-12-08T03:54:47Z"
+      host: yolanda
+      summary: |-
+        claim: slot freed by 2691-pmru completion; WIP #1160, 2686-m2v7, this
