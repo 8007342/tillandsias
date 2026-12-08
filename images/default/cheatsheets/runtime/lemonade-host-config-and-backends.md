@@ -32,20 +32,20 @@ Every row comes from a command run on this host or from an upstream release page
 
 | Component | Installed (`lemonade backends`) | Upstream latest (GitHub releases API) | Note |
 |---|---|---|---|
-| Lemonade Server | 2026.50.5 | v2026.50.7 (2026-12-06) | 2 patch releases behind. v2026.50.7 adds Qwen4 on llama.cpp |
+| Lemonade Server | 2026.50.7 (winget AMD.LemonadeServer, upgraded 2026-12-07) | v2026.50.7 (2026-12-06) | Current. Adds Qwen4 on llama.cpp. 2026.50.7 still pins the backend versions below and offers no backend update |
 | llamacpp cpu/rocm/vulkan | b12973 (2026-12-03) | b13056 | Lemonade picks the llama.cpp build; don't override it by hand |
-| flm (npu) | v1.0.14 | v1.0.15 (2026-12-07) | |
+| flm (npu) | v1.0.14 | v1.0.15 (2026-12-07) | Lemonade 2026.50.7 pins v1.0.14; wait for Lemonade to adopt v1.0.15 |
 | ryzenai-llm (npu) | v1.9.0 | — | |
 | whispercpp | v1.8.4 | v1.9.6 (2026-11-23) | |
 | sd-cpp | master-1106/1117 | master-1204 | |
 
-To upgrade, update Lemonade itself; it brings its own tested backend builds. Changing the default backend or a setting needs the operator's OK.
+To upgrade, run `winget upgrade --id AMD.LemonadeServer --exact --silent` (no agreement prompt on 2026-12-07). Lemonade brings its own tested backend builds. Changing the default backend or a setting needs the operator's OK.
 
 ## Server config that matters (`lemonade config`, 2026-12-07)
 
 | Key | Value | Consequence |
 |---|---|---|
-| ctx_size | 65536 | The default when a load names no ctx. A request-triggered auto-load was seen at `--ctx-size 0` (the model's full window), which evicted the role set and preceded two llama-server aborts (0xc0000409). The relay's chat guard (#2079) now loads only role models, with the profile's ctx |
+| ctx_size | 32768 (set 2026-12-07 with the operator's OK; was 65536) | The default when a load names no ctx. A request-triggered auto-load was seen at `--ctx-size 0` (the model's full window), which evicted the role set and preceded two llama-server aborts (0xc0000409). The relay's chat guard (#2079) now loads only role models, with the profile's ctx |
 | auto_evict / threshold | true / 0.9 | Any large load can evict the role set |
 | max_loaded_models | -1 | No count cap; memory is the only bound |
 | llamacpp.backend | auto | |
