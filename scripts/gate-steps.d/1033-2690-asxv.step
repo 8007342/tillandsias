@@ -1,0 +1,13 @@
+# Gate step 2690-asxv — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The Local Models lane works offline: its OpenCode config has
+# no cloud default (model, small_model -> lemonade-router/auto; the local router
+# is the default agent; cloud agents stay selectable), a CAP local_chat:false
+# leaves the config alone, and the windows profile's chat ctx fits OpenCode's
+# first turn. Red before 2690-asxv: 3 of 5 arms (doris 2026-12-08).
+STEP_DESC="Checking the Local Models lane has no cloud default and a ctx OpenCode fits (2690-asxv)"
+STEP_LUA="scripts/lua/test-local-models-lane-offline-defaults.lua"
+STEP_ERROR="the Local Models lane would default to a cloud model, or its chat ctx is below OpenCode's first turn (2690-asxv); see which arm failed above"
+STEP_OK="the Local Models lane defaults to the local router offline"
+STEP_READS="images/default/lib-local-models.sh images/default/entrypoint-forge-opencode.sh images/default/config-overlay/opencode/config.json images/default/local-models-roles.json scripts/lua/test-local-models-lane-offline-defaults.lua"
+STEP_SECOND_REGIME="doris 2026-12-08 msys ok:local-models-lane-offline-defaults:5 arms"
