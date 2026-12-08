@@ -19,7 +19,7 @@ description: >
   getting bitten by.
 
 preconditions:
-  - workspace contains scripts/check-running-image-freshness.sh
+  - workspace contains scripts/lua/check-running-image-freshness.lua
   - workspace contains scripts/lua/test-running-image-freshness.lua
   - podman available (fixture SKIPs cleanly otherwise)
 
@@ -30,17 +30,17 @@ critical_path:
     expected_behavior: "ok:running-image-freshness:"
 
   - step: "the gate is content-hash based, not timestamp or heuristic based"
-    command: "grep -Fq 'hash-image-sources.sh' scripts/check-running-image-freshness.sh && ! grep -Eq 'date \\+%s|stat -c %Y' scripts/check-running-image-freshness.sh && echo 'ok: content-hash comparison'"
+    command: "grep -Fq 'hash-image-sources.sh' scripts/lua/check-running-image-freshness.lua && ! grep -Eq 'date \\+%s|stat -c %Y|os.time' scripts/lua/check-running-image-freshness.lua && echo 'ok: content-hash comparison'"
     timeout_ms: 5000
     expected_behavior: "ok: content-hash comparison"
 
   - step: "drift fails loud with a non-zero exit and names the offending container"
-    command: "grep -Fq 'exit 1' scripts/check-running-image-freshness.sh && grep -Fq 'STALE' scripts/check-running-image-freshness.sh && echo 'ok: fails loud'"
+    command: "grep -Fq ':drift' scripts/lua/check-running-image-freshness.lua && grep -Fq 'STALE' scripts/lua/check-running-image-freshness.lua && echo 'ok: fails loud'"
     timeout_ms: 5000
     expected_behavior: "ok: fails loud"
 
   - step: "the gate reports three states and never claims STALE without positive evidence"
-    command: "grep -Fq 'INDETERMINATE' scripts/check-running-image-freshness.sh && grep -Fq 'io.tillandsias.image.source-digest' scripts/check-running-image-freshness.sh && echo 'ok: three-state honesty'"
+    command: "grep -Fq 'INDETERMINATE' scripts/lua/check-running-image-freshness.lua && grep -Fq 'io.tillandsias.image.source-digest' scripts/lua/check-running-image-freshness.lua && echo 'ok: three-state honesty'"
     timeout_ms: 5000
     expected_behavior: "ok: three-state honesty"
 
@@ -56,5 +56,5 @@ rollback:
   on_failure: >
     Do NOT weaken the negative control to make this pass. If case 3 fails, the
     gate cannot detect staleness and is worse than absent. Inspect the container
-    image-tag resolution in scripts/check-running-image-freshness.sh.
-  command: "scripts/check-running-image-freshness.sh git"
+    image-tag resolution in scripts/lua/check-running-image-freshness.lua.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-running-image-freshness.lua -- git"

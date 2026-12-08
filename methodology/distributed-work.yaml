@@ -1622,7 +1622,7 @@ distributed_work:
       scripts/lua/check-fragment-status-loss.lua (gates: a declared terminal status the
       fold discards, and a `completed` event with no transition);
       scripts/lua/check-stranded-in-progress.lua (advisory: claims that never produced
-      an event); scripts/reclaim-stranded-claims.sh (returns claims older than the
+      an event); scripts/lua/reclaim-stranded-claims.lua (returns claims older than the
       TTL to `ready`).
 
   packet_discipline:
@@ -1905,7 +1905,7 @@ distributed_work:
         rule, recorded through --emit-tokens --from-transcript.
       execution: >
         A haiku packet is run in-session by the host through
-        `scripts/claude-delegate.sh implement <order>` (edits bounded to the
+        `scripts/lua/claude-delegate.lua implement <order>` (edits bounded to the
         packet's owned_files, no commit; the host verifies with the
         packet's closure, commits, and hands off on work/<order> as today),
         or by a dedicated `./repeat --model haiku` session once the claude
@@ -2065,7 +2065,7 @@ distributed_work:
         A FULL in-forge /meta-orchestration e2e cycle is provider-token
         expensive (the in-forge agent runs on a rate-limited provider
         budget). Hosts run it AT MOST ONCE PER 4 HOURS, enforced by
-        scripts/forge-e2e-rate-limit.sh (class full-meta, host-persistent
+        scripts/lua/forge-e2e-rate-limit.lua (class full-meta, host-persistent
         stamp under ~/.cache/tillandsias/e2e-rate-limit/). Every other
         forge-hosted e2e run MUST downgrade to the skill's Smoke Mode
         (skills/meta-orchestration/SKILL.md "Invocation Modes"):

@@ -5,7 +5,7 @@
 -- container whose recorded healthcheck still says healthy. The strings are the product's
 -- own (format_enclave_service_line). Ported from the .sh (2375-ch7i).
 --
---   1-9 the reporter   13-18 the acting arm (--act)   M mutants   20 a desynced CA pair
+--   1-9 the reporter   13-18 the acting arm (--act)   M mutants   (20, a desynced CA pair, retired with the CA check: 2660-mw2c)
 --   R a removed service is not a healthy one
 -- The reporter's clock (`date -u +%s`) is pinned to this fixture's: it read the clock again
 -- and a second boundary between the two reads reddened one run in twenty (1242-4x53).
@@ -31,7 +31,6 @@ case "$1" in
         key="$(printf '%s' "$2" | tr -c '[:alnum:]' '_')"
         eval "h=\"\${HEALTH_${key}:-}\"; l=\"\${LABEL_${key}:-}\""
         printf '%s|%s\n' "$h" "$l" ;;
-    secret) exit "${STUB_ROTATION_RC:-0}" ;;
     start) [ -z "${START_LOG:-}" ] || printf 'start %s\n' "$2" >> "$START_LOG"; exit "${START_RC:-0}" ;;
     container)
         [ "$2" = exists ] || exit 1
@@ -43,8 +42,6 @@ esac
 local real_date = fixture.which("date")
 if not real_date then T:refuse("no-date") end
 script("bin/date", '#!/usr/bin/env bash\nif [ "$*" = "-u +%s" ]; then echo ' .. string.format("%d", now) .. '; else exec "' .. real_date .. '" "$@"; fi\n')
-script("bin/ca-ok.sh", "#!/usr/bin/env bash\necho ok:enclave-ca-consistent\n")
-script("bin/ca-desync.sh", "#!/usr/bin/env bash\necho desync:enclave-ca-key-secret\nexit 1\n")
 local function row(name, state, code, started, exited, restarts)
     local function ago(s) return s == 0 and "0" or string.format("%d", now - s) end
     return table.concat({ "tillandsias-" .. name, state, code, ago(started), ago(exited), restarts or 0 }, "|")
@@ -112,7 +109,7 @@ local function act(ps, files, env, guard, plain)
     fs.mkdir(rel .. "/state"); fs.write(rel .. "/log", "")
     for n, body in pairs(files or {}) do fs.write(rel .. "/state/" .. n, body) end
     local e = { START_LOG = W.abs .. "/act" .. seq .. "/log", TILLANDSIAS_CYCLE_STATE_DIR = W.abs .. "/act" .. seq .. "/state",
-        TILLANDSIAS_CA_CONSISTENCY_CHECK = W.abs .. "/bin/ca-ok.sh", TILLANDSIAS_ENCLAVE_ACT_GRACE_S = "1800" }
+        TILLANDSIAS_ENCLAVE_ACT_GRACE_S = "1800" }
     for k, v in pairs(env or {}) do e[k] = v end
     local so, se = run(ps, plain and {} or { "--act" }, e, guard)
     return fs.read(rel .. "/log"), se, rel .. "/state/", so
@@ -155,11 +152,6 @@ T:arm("M without the grace guard the fresh stop IS fought", m and has(log, "star
 m = mutant("mutant-stale.sh", function(l) return has(l, 'health="stale-healthy"') and 1 or nil end)
 if m then o, err = run(CORPSE, nil, HEALTHY, m) else err = "branch not removed" end
 T:arm("M without the stale branch the corpse reports podman's healthy", m and has(err, ":health=healthy"), err)
-
-log, err, st, o = act({ row("vault", "running", 0, 7200, 0), row("proxy", "exited", 143, 7200, 3600) }, nil,
-    { TILLANDSIAS_CA_CONSISTENCY_CHECK = W.abs .. "/bin/ca-desync.sh", STUB_ROTATION_RC = "1" })
-T:arm("20 a desynced proxy is refused with its own reason, not restarted", has(err .. o, "enclave-ca-desync-unrepaired")
-    and not has(err .. o, "fix:enclave-service-restarted:service=tillandsias-proxy"), log .. err)
 
 -- No --expect on purpose: 6 passed all the while a deleted service read as healthy.
 local DECL = { TILLANDSIAS_ENCLAVE_EXPECTED_SERVICES = "-" }

@@ -88,6 +88,6 @@ This host follows the distributed-work canon (`methodology/distributed-work.yaml
   `git branch --show-current` before plan/code writes — it is easy to still be
   on the wrong branch from a prior step. A local `linux-next` also goes stale
   fast; merge `origin/linux-next` explicitly, not the local branch.
-- `cheatsheets/INDEX.md` is AUTO-GENERATED (`scripts/regenerate-cheatsheet-index.sh`)
+- `cheatsheets/INDEX.md` is AUTO-GENERATED (`scripts/lua/regenerate-cheatsheet-index.lua`)
   from each file's frontmatter — never hand-edit it.
 - Never push to `main`/`linux-next`/`osx-next` **code**; never force-push.

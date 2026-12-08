@@ -173,7 +173,7 @@ fan-out this tier can afford is modest but real.
 IS STRICTLY WORSE — qwen2.5:0.5b sound 5/10 (contradiction 4, inverted 1),
 qwen2.5:7b sound 0/10 (contradiction 9, inverted 1); measured by pirria
 2026-08-24, temperature 0, five pairs × both framings (ef0ef1a05,
-scripts/probe-complement-selfcheck.sh). The shared failure mode is specific:
+scripts/probe-complement-selfcheck.sh, since retired; read it at that commit). The shared failure mode is specific:
 on passages that do NOT answer, both models answer "is this passage ABOUT X"
 instead of processing the negation in "is the passage MISSING the answer";
 0.5B at least gets the affirmative framing right on all five, 7B gets nothing

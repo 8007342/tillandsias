@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # @trace spec:meta-orchestration
-# @trace order:1000-rqmx
+# @trace order:1000-rqmx, order:2659-93p6
 #
 # Refuse a push whose diff DELETES files the outgoing commits never touched.
 #
@@ -59,9 +59,19 @@ while read -r _lref lsha rref rsha; do
     # Paths the outgoing commits actually changed. --name-only over a range
     # lists each commit's own changes, so a file this branch deleted on purpose
     # IS here; a file only the trunk touched is NOT.
-    touched="$(git log --format= --name-only "$rsha..$lsha" 2>/dev/null | sort -u)"
+    #
+    # --no-renames ON BOTH SIDES (2659-93p6). With rename detection a commit that
+    # moved-and-edited a file (an openspec archive: R050) is listed under its NEW
+    # path only, while the end-to-end diff pairs nothing and reports the OLD path
+    # as D. A work ref that merged trunk was then refused for a deletion the merged
+    # trunk commit really made (#1179, openspec/changes/i18n-localization-wave-17/
+    # tasks.md, trunk 7c9ba9577). Without rename detection a rename is a delete of
+    # the old path plus an add of the new one, in the commit and in the diff alike,
+    # so the two sets agree; a stale base still never contains the commit that made
+    # the deletion, and is still refused.
+    touched="$(git log --no-renames --format= --name-only "$rsha..$lsha" 2>/dev/null | sort -u)"
     # Paths this push would delete relative to the CURRENT remote tip.
-    deleted="$(git diff --name-status "$rsha..$lsha" 2>/dev/null | awk '$1 == "D" { print $2 }' | sort -u)"
+    deleted="$(git diff --no-renames --name-status "$rsha..$lsha" 2>/dev/null | awk '$1 == "D" { print $2 }' | sort -u)"
 
     [ -n "$deleted" ] || continue
 

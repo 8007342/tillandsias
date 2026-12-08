@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "epoch": 7,
+  "observed_at": "2026-12-08T12:00:00Z",
+  "max_age_secs": 600,
+  "scope": "host",
+  "profile": "linux",
+  "accel": { "tier": "npu", "envelope": "accel_class=npu" },
+  "roles": { "DELEGATE": ["Qwen3-1.7B-FLM"], "CODE": ["Qwen3-4B-FLM"], "VISION": ["Gemma-3-4b-FLM"] },
+  "models": {
+    "Qwen3-1.7B-FLM": { "ctx": 8192, "synth_refusal_floor": 0.62, "fat": false },
+    "Qwen3-4B-FLM": { "ctx": 8192, "synth_refusal_floor": 0.62, "fat": true },
+    "Gemma-3-4b-FLM": { "ctx": 8192, "synth_refusal_floor": 0.62, "fat": false }
+  },
+  "max_loaded": { "lemonade": 2 },
+  "versions": { "lemonade": "10.0.1", "backend": "flm" },
+  "capabilities": {
+    "local_chat": true, "local_experts": true, "embed": true, "vision": true, "image": false,
+    "tts": false, "transcribe": false, "music": false, "cloud": true
+  }
+}

@@ -3,11 +3,11 @@
 --
 -- check-salvage-refs-ledger.lua — the local-gate-shaped check for the standing,
 -- append-only per-host salvage-refs ledger (plan/salvage-refs.d/, written by
--- scripts/sweep-salvage-refs.sh --apply). Ported from
+-- scripts/lua/sweep-salvage-refs.lua --apply). Ported from
 -- scripts/check-salvage-refs-ledger.sh (shell-to-lua debt); verdicts are
 -- byte-identical.
 --
--- WHY THIS EXISTS. sweep-salvage-refs.sh files a line the moment a salvage/*
+-- WHY THIS EXISTS. sweep-salvage-refs.lua files a line the moment a salvage/*
 -- ref is first seen; nothing then re-checks that the line still parses or
 -- still describes something real. A line with the wrong field count is
 -- silently unparseable by every future sweep and by a human skimming the
@@ -35,7 +35,7 @@
 -- remote cannot be asked (grammar half only). Per-violation detail on stderr.
 --
 -- Seams (fixture use): TILLANDSIAS_SALVAGE_ROOT (repo root, shared with
--- scripts/sweep-salvage-refs.sh), TILLANDSIAS_SALVAGE_TRUNK_REF.
+-- scripts/lua/sweep-salvage-refs.lua), TILLANDSIAS_SALVAGE_TRUNK_REF.
 --
 -- Usage: tillandsias-plan script run scripts/lua/check-salvage-refs-ledger.lua
 
