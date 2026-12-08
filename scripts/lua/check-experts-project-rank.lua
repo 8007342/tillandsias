@@ -1,5 +1,5 @@
 -- @trace order:2692-afz3
--- @env TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_PLAN_BIN EXPERTS_ACCURACY_BIN EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK
+-- @env TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_PLAN_BIN EXPERTS_ACCURACY_BIN EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK TILLANDSIAS_RETRIEVE_LEXICAL
 --
 -- TEMPORARY: renamed from check-experts-accuracy.lua so it cannot collide with
 -- macbookair's C2 grader (#2104, which takes that name). Retire this file in
@@ -85,7 +85,7 @@ local function matches(path, pat)
     return path == pat
 end
 
-local total, hit, failed = 0, 0, {}
+local total, hit, failed, at1, at3 = 0, 0, {}, 0, 0
 for line in (fs.read(GT .. "/items-" .. CORPUS .. ".jsonl") or ""):gmatch("[^\n]+") do
     local it = json.parse(line)
     if it.band == "present" then
@@ -93,7 +93,10 @@ for line in (fs.read(GT .. "/items-" .. CORPUS .. ".jsonl") or ""):gmatch("[^\n]
         -- proc.run children get a scrubbed environment: hand the endpoint on
         -- explicitly, or experts-retrieve answers unsupported with no results.
         local r = proc.run{ argv = { BIN, "experts-retrieve", "--root", CDIR, "--index-dir", IDX, it.question },
-            env = { TILLANDSIAS_EMBED_ENDPOINT = BASE, TILLANDSIAS_EMBED_MODEL = MODEL }, timeout_ms = 120000 }
+            env = { TILLANDSIAS_EMBED_ENDPOINT = BASE, TILLANDSIAS_EMBED_MODEL = MODEL,
+                -- the A/B switch (spec::lexical_channel_enabled): "0" = dense only
+                TILLANDSIAS_RETRIEVE_LEXICAL = env.get("TILLANDSIAS_RETRIEVE_LEXICAL") },
+            timeout_ms = 120000 }
         local ok, ans = pcall(json.parse, (r.ok and r.stdout) or "")
         local results = ok and type(ans) == "table" and ans.results or {}
         if #results == 0 then
@@ -115,10 +118,16 @@ for line in (fs.read(GT .. "/items-" .. CORPUS .. ".jsonl") or ""):gmatch("[^\n]
         local top = {}
         for i = 1, math.min(3, #results) do top[#top + 1] = string.format("%s(%.3f)", results[i].path, results[i].score or 0) end
         print(string.format("item: %s rank=%s top3=%s", it.id, tostring(rank), table.concat(top, ",")))
+        if rank == 1 then at1 = at1 + 1 end
+        if rank and rank <= 3 then at3 = at3 + 1 end
         if why then failed[#failed + 1] = it.id .. ":" .. why else hit = hit + 1 end
     end
 end
 if total == 0 then verdict.emit("could-not-run:experts-accuracy:no-present-items:" .. CORPUS, 3) end
+-- recall@1 / @3 are reported on every run, pass or fail, so a before/after
+-- table can be read off the log without re-deriving it from item lines.
+print(string.format("recall: corpus=%s embedder=%s lexical=%s n=%d at1=%d/%d (%.2f) at3=%d/%d (%.2f)", CORPUS, MODEL,
+    env.get("TILLANDSIAS_RETRIEVE_LEXICAL") == "0" and "off" or "on", total, at1, total, at1 / total, at3, total, at3 / total))
 if #failed > 0 then
     verdict.emit("violation:experts-accuracy:" .. failed[1], 1,
         "  embedder: " .. MODEL .. "  chunks: " .. n .. "  failed: " .. table.concat(failed, " "))
