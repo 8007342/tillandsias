@@ -367,6 +367,8 @@ specs:
   - litmus:forge-agent-result-format
   - litmus:forge-policy-binary-discoverability
   - litmus:forge-plan-binary-on-path
+  - litmus:forge-plan-bin-staged
+  - litmus:forge-image-ships-plan-bin
   - litmus:npm-harness-install-idempotent-shape
   - litmus:forge-opencode-is-pinned
   - litmus:forge-copilot-harness

@@ -71,7 +71,11 @@ provider_limit_retry_after_of() {
 # prints, retry_after=unknown) and an existing one is not judged active.
 _provider_limit_clock() {
     local run="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" lua="" c out
-    command -v "$run" >/dev/null 2>&1 || return 1
+    if ! command -v "$run" >/dev/null 2>&1; then
+        printf 'refused:no-plan-binary:_provider_limit_clock — %s is not on PATH, so no limit deadline is recorded or judged (2690-3msj)\n' "$run" >&2
+        printf '  why: the clock runs lua/provider-limit.lua on the plan binary; without it the deadline is unknown\n  remedy: the forge image must ship /usr/local/bin/tillandsias-plan (or set TILLANDSIAS_PLAN_BIN)\n' >&2
+        return 1
+    fi
     for c in "${BASH_SOURCE[0]%/*}/lua/provider-limit.lua" /usr/local/lib/tillandsias/lua/provider-limit.lua; do
         if [ -r "$c" ]; then lua="$c"; break; fi
     done

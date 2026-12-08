@@ -3087,7 +3087,25 @@ _stage_router_sidecar() {
           || "${FLAG_CI_FULL:-false}" == true ]]; then
         optional=0
     fi
+    # 2690-3msj: the opt-out is refused outright in a release or --ci-full lane,
+    # whose artifacts and images must carry the decider.
+    if [[ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" == 1 ]] \
+        && [[ "${FLAG_RELEASE:-false}" == true || "${FLAG_CI_FULL:-false}" == true \
+              || "${TILLANDSIAS_RELEASE_BUILD:-}" == 1 ]]; then
+        echo "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 is not honoured under --release, --ci-full or TILLANDSIAS_RELEASE_BUILD=1 (2690-3msj)" >&2
+        _afford "release and --ci-full artifacts and images must carry the bash-policy decider; the opt-out would ship a forge that refuses every Claude Bash command" \
+            "unset TILLANDSIAS_FORGE_PLAN_OPTIONAL; the lane stages images/default/policy-bin/tillandsias-plan itself"
+        exit 6
+    fi
     TILLANDSIAS_FORGE_PLAN_OPTIONAL="$optional" bash "$SCRIPT_DIR/scripts/build-sidecar.sh"
+    # 2690-3msj: crates/tillandsias-embed/build.rs refuses a linux build with no
+    # staged decider unless the opt-out is set, so a compile-only lane that
+    # could not stage it carries the opt-out into cargo (build.rs warns).
+    if [[ "$optional" == 1 ]]; then
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=1
+    else
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
+    fi
 }
 
 # Stage before every dispatch that compiles Rust. Pure teardown flags
@@ -7623,6 +7641,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Ten formerly-orphaned fixtures passed (1063-nraf)"
+    _step "Checking test-forge-plan-bin-contract (2690-3msj)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-plan-bin-contract.lua" 2>&1; then
+        _error "scripts/lua/test-forge-plan-bin-contract.lua failed — the forge image's tillandsias-plan staging, opt-out and release refusal contract; read the FAIL arm lines above"
+        exit 1
+    fi
 
     _step "Checking litmus steps can actually fail (972-cvdg)..."
     # 1247-ngc5: ported to scripts/lua (the shell-to-lua carried obligation);

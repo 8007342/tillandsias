@@ -238,6 +238,18 @@ trace_lifecycle() {
     fi
 }
 
+# ORDER 2690-3msj: a helper that needs tillandsias-plan and finds none says so
+# LOUDLY — refused:no-plan-binary:<caller> on stderr (not gated on DEBUG) and
+# in the lifecycle log — and the caller still returns 0 (fail-soft launch).
+refuse_no_plan_binary() {
+    local caller="$1"
+    shift
+    local line="refused:no-plan-binary:${caller} — $* (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)"
+    echo "$line" >&2
+    echo "[lifecycle] ${caller} | $line" >> "${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true
+    return 0
+}
+
 # 2004-in3v: the forge entrypoint's bring-up step timer, the 1915-brst shape.
 #
 #   forge_step_mark
@@ -552,6 +564,7 @@ install_project_discipline_hooks() {
     plan="${TILLANDSIAS_PLAN_BIN:-$(command -v tillandsias-plan 2>/dev/null)}"
     if [ -z "$plan" ] || ! "$plan" capabilities >/dev/null 2>&1; then
         trace_lifecycle "git-hook" "discipline hooks skipped (no runnable tillandsias-plan) — not a Tillandsias checkout"
+        [ -n "$plan" ] || refuse_no_plan_binary install_project_discipline_hooks "no tillandsias-plan on PATH; discipline hooks not installed"
         return 0
     fi
     local local_hooks="$project_dir/.git/hooks"
@@ -2201,6 +2214,7 @@ start_expert_serve_fail_soft() {
     [ -x "$bin" ] || bin="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
     if [ ! -x "$bin" ]; then
         trace_lifecycle "expert-serve" "skipped (no-binary): ${FORGE_EXPERTS_BIN_DIR}/tillandsias-plan is not installed and the image ships none"
+        refuse_no_plan_binary start_expert_serve_fail_soft "no ${FORGE_EXPERTS_BIN_DIR}/tillandsias-plan and no ${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}; expert-serve not started"
         return 0
     fi
     # Without its own spec-index producer the project is served from the
@@ -5504,6 +5518,7 @@ write_expert_context_pack() {
     [[ -n "$bin" ]] || bin="${FORGE_EXPERTS_BIN_DIR:-$HOME/.local/bin}/tillandsias-plan"
     if [[ ! -x "$bin" ]]; then
         trace_lifecycle "expert-context-pack" "skipped (no-binary): prompts carry no pack" || true
+        refuse_no_plan_binary write_expert_context_pack "no tillandsias-plan on PATH or at ${FORGE_EXPERTS_BIN_DIR:-$HOME/.local/bin}; prompts carry no context pack"
         return 0
     fi
     if timeout 10 "$bin" expert-context-pack --root "$project_dir" --out "$out" >/dev/null 2>&1; then
