@@ -1,5 +1,5 @@
 -- @trace order:2685-8mn5
--- @env METER_URL METER_INPUT METER_BUDGET
+-- @env METER_URL METER_INPUT METER_BUDGET METER_CALIBRATION_OUT METER_MODEL_ID
 --
 -- context-meter.lua — B0 of the context-metered router lane (order 2685-8mn5).
 -- Measures what a forwarded chat body COSTS in tokens, and how wrong the
@@ -100,7 +100,7 @@ if #files == 0 then
     verdict.emit("refused:context-meter:no-bodies", 2, "  why: " .. INPUT .. " holds no .json body")
 end
 
-local measured, ratios, failures = 0, {}, 0
+local measured, ratios, failures, prose = 0, {}, 0, {}
 for _, f in ipairs(files) do
     local path, name = f[1], f[2]
     local raw = fs.read(path)
@@ -140,6 +140,9 @@ for _, f in ipairs(files) do
             end
             err = string.format("%+.1f%%", (est - n) * 100 / n)
             ratios[#ratios + 1] = chars / n
+            -- the prose rate: the body with its schema taken out on both sides
+            local st = tonumber(stok) or 0
+            if n - st > 0 then prose[#prose + 1] = (chars - schema_chars) / (n - st) end
             if BUDGET then over = (n > BUDGET) and 1 or 0 end
         end
     elseif BUDGET then
@@ -163,6 +166,69 @@ local sum = 0
 for _, r in ipairs(ratios) do sum = sum + r end
 print(string.format("calibration: model=%s bodies=%d chars_per_token=%.3f (%.3f..%.3f)",
     MODEL, measured, sum / #ratios, ratios[1], ratios[#ratios]))
+
+-- ── METER_CALIBRATION_OUT: the router's calibration file (B-W1, #2103) ──
+-- The router estimates a turn as
+--   schema_tokens = tool_base_tokens + n_tools * per_tool_tokens + schema_chars / chars_per_token
+--   tokens        = (chars - schema_chars) / chars_per_token + schema_tokens
+-- chars_per_token is the mean prose rate over the bodies (schema removed on
+-- both sides). The two tool terms are what the chat template adds around
+-- tools beyond their JSON: measured with 0, 1, 2 and 4 copies of one tool on
+-- an otherwise fixed turn, overhead(n) = t(n) - t(0) - schema_chars(n)/cpt,
+-- fitted as base + n * per_tool by least squares over n = 1, 2, 4.
+local CAL_OUT = env.get("METER_CALIBRATION_OUT") or ""
+if CAL_OUT ~= "" then
+    if #prose == 0 then
+        verdict.emit("refused:context-meter:calibration-no-prose", 1,
+            "  why: no body gave a prose rate; calibration needs at least one measured body")
+    end
+    local cpt = 0
+    for _, r in ipairs(prose) do cpt = cpt + r end
+    cpt = cpt / #prose
+    local msgs = { { role = "user", content = "Open the file the user names." } }
+    local function tools_n(n)
+        local t = {}
+        for i = 1, n do
+            t[i] = { type = "function", ["function"] = { name = "read_" .. i, description = "Read a file from the project.",
+                parameters = { type = "object", properties = { filePath = { type = "string", description = "Path of the file to read" } },
+                    required = { "filePath" } } } }
+        end
+        return t
+    end
+    local t0, e0 = exact_tokens(msgs, {})
+    if not t0 then verdict.emit("refused:context-meter:calibration-tokenize-failed", 1, "  why: " .. tostring(e0)) end
+    local xs, ys = {}, {}
+    for _, n in ipairs({ 1, 2, 4 }) do
+        local tools = tools_n(n)
+        local tn, e = exact_tokens(msgs, tools)
+        if not tn then verdict.emit("refused:context-meter:calibration-tokenize-failed", 1, "  why: " .. tostring(e)) end
+        local overhead = (tn - t0) - js_len(json.encode(tools)) / cpt
+        xs[#xs + 1], ys[#ys + 1] = n, overhead
+        print(string.format("calibration-tools: n=%d tokens=%d over_bare=%d overhead=%.1f", n, tn, tn - t0, overhead))
+    end
+    local mx, my = 0, 0
+    for i = 1, #xs do mx, my = mx + xs[i], my + ys[i] end
+    mx, my = mx / #xs, my / #ys
+    local sxy, sxx = 0, 0
+    for i = 1, #xs do sxy, sxx = sxy + (xs[i] - mx) * (ys[i] - my), sxx + (xs[i] - mx) ^ 2 end
+    local per_tool = sxy / sxx
+    local base = my - per_tool * mx
+    local id = env.get("METER_MODEL_ID") or MODEL
+    local doc = { models = {} }
+    -- fs.read RAISES on a missing file, so a first calibration starts empty
+    local okr, raw = pcall(fs.read, CAL_OUT)
+    local okp, prev = pcall(json.parse, (okr and raw) or "")
+    if okp and type(prev) == "table" and type(prev.models) == "table" then doc = prev end
+    doc.models[id] = {
+        chars_per_token = math.floor(cpt * 1000 + 0.5) / 1000,
+        tool_base_tokens = math.floor(base + 0.5),
+        per_tool_tokens = math.floor(per_tool + 0.5),
+        measured = string.format("context-meter.lua over %d bodies, template+tokenizer of %s", #prose, MODEL),
+    }
+    fs.write(CAL_OUT, json.encode(doc) .. "\n")
+    print(string.format("calibration-file: %s model=%s chars_per_token=%.3f tool_base_tokens=%d per_tool_tokens=%d",
+        CAL_OUT, id, cpt, math.floor(base + 0.5), math.floor(per_tool + 0.5)))
+end
 if failures > 0 then
     verdict.emit("partial:context-meter:" .. measured .. "/" .. #files .. ":tokenize:" .. MODEL, 1,
         "  why: " .. failures .. " bodies could not be measured; the calibration covers the rest only")
