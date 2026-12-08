@@ -1,5 +1,5 @@
 -- @trace order:2685-3eji
--- @env BENCH_MAX_TOKENS BENCH_URL BENCH_MODEL BENCH_HOST BENCH_ENGINE BENCH_RUNS BENCH_SERVER_PID BENCH_PROVENANCE TILLANDSIAS_PLAN_BIN
+-- @env BENCH_OUTPUT_CAP BENCH_URL BENCH_MODEL BENCH_HOST BENCH_ENGINE BENCH_RUNS BENCH_SERVER_PID BENCH_PROVENANCE TILLANDSIAS_PLAN_BIN
 --
 -- bench-small-models.lua — the SHARED small-coding task set for local small
 -- models (order 2685-3eji, operator direction 2026-12-07). yoga, yolanda and
@@ -33,7 +33,7 @@
 --
 -- Output: one `row:` line per task, then the verdict
 --   ok:bench-small-models:<model>:<passed>/<scored>[:capped=<n>]   (exit 0; a measurement, not a gate)
--- Each row: result=pass|fail|capped, capped=<runs that hit BENCH_MAX_TOKENS with
+-- Each row: result=pass|fail|capped, capped=<runs that hit BENCH_OUTPUT_CAP with
 -- no final answer>, max_tokens, thinking=on|off, think_tokens (median). A capped
 -- row is left out of <scored>: the cap, not the model, decided it.
 
@@ -57,11 +57,13 @@ local function curl(path, body)
     return v
 end
 
--- BENCH_MAX_TOKENS (coordinator 2026-12-07): default 768, the cap every row
+-- (Named BENCH_OUTPUT_CAP, not BENCH_MAX_TOKENS: the door refuses any env name
+-- shaped like a credential, and *TOKENS* is, 2029-39bt §4.6.)
+-- BENCH_OUTPUT_CAP (coordinator 2026-12-07): default 768, the cap every row
 -- before it ran at; recorded on each row. A thinking model's reasoning is
 -- measured, and a run that hit the cap with no final answer is CAPPED, never
 -- a fail: it says nothing about whether the model could answer.
-local MAXTOK = tonumber(env.get("BENCH_MAX_TOKENS") or "") or 768
+local MAXTOK = tonumber(env.get("BENCH_OUTPUT_CAP") or "") or 768
 
 local function count_tokens(s)
     if s == "" then return 0 end

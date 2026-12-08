@@ -3,7 +3,7 @@ title: Local Small Models Capability (measured, per host x engine x model)
 tags: [inference, local-models, benchmark, bonsai, qwen3, igpu, npu, model-choice]
 languages: []
 since: "2026-12-07"
-last_verified: "2026-12-07"
+last_verified: "2026-12-08"
 sources:
   - https://huggingface.co/prism-ml/Bonsai-8B-gguf
   - https://huggingface.co/prism-ml/Ternary-Bonsai-8B-gguf
@@ -68,6 +68,32 @@ loaded `n_ctx` 8192. GPU memory is the change in the amdgpu VRAM+GTT counters
 from before load to after (system-wide, so meaningful on iGPU rows only).
 Server RSS: ~130-200 MiB on iGPU rows, 0.3-1.3 GiB on CPU rows.
 
+## Output cap: 768 vs 4096 (Qwen3, thinking on) — yoga iGPU, 2026-12-08
+
+The rows above ran at a 768-token output cap, which cut thinking models off
+mid-thought on `edit`. This run sets `BENCH_OUTPUT_CAP` and records each run as
+pass, fail or **capped** (it hit the cap with no final answer). A capped run
+never counts as a fail, and a capped row is left out of the score.
+`think_tokens` is the median reasoning length, counted with the model's own
+tokenizer.
+
+| Model | Cap | edit | test | diff* | toolcall | grounded | Score | edit think_tokens | Decode tok/s |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-4B Q4_K_M | 768 | capped | 2/3 | 3/3 | 3/3 | 3/3 | 4/4 +1 capped | 766 (cap) | 22.5 |
+| Qwen3-4B Q4_K_M | **4096** | **3/3** | 3/3 | 3/3 | 3/3 | 3/3 | **5/5** | 1339 | 21-22 |
+| Qwen3-1.7B Q8_0 | 768 | capped | 3/3 | 3/3 | 3/3 | 3/3 | 4/4 +1 capped | 766 (cap) | 37 |
+| Qwen3-1.7B Q8_0 | 4096 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4/5 | 1921 | 32-35 |
+| Qwen3-0.6B Q8_0 | 768 | capped | 0/3 | 3/3 | 0/3 | 3/3 | 2/4 +1 capped | 766 (cap) | 90-93 |
+| Qwen3-0.6B Q8_0 | 4096 | capped | 0/3 | 3/3 | 0/3 | 3/3 | 2/4 +1 capped | 4094 (cap) | 55-83 |
+
+- **Qwen3-4B fixes the bug when it may think for about 1.3k tokens**: 5/5, the
+  second small model to do so after Ternary-Bonsai-8B. The price is time: at
+  about 21 tok/s on the 840M, that edit takes roughly a minute before the
+  answer starts.
+- **Qwen3-1.7B's edit failure is real.** With room to finish, it reasons for
+  about 1.9k tokens and still answers wrong.
+- **Qwen3-0.6B never finishes the edit**: it reasons until any cap runs out.
+
 ## What the rows mean
 
 - **Only Ternary-Bonsai-8B fixed the bug.** `edit` (make `median` correct for
@@ -77,7 +103,7 @@ Server RSS: ~130-200 MiB on iGPU rows, 0.3-1.3 GiB on CPU rows.
 - **Tool calls and grounded citation are the floor everyone above 0.6B clears.**
   Every model from 1.7B up made a valid OpenCode `read` call and cited only the
   excerpt it used. Qwen3-0.6B never produced a valid tool call.
-- **Qwen3's thinking mode costs it `edit`.** The first answer ran into the
+- **Qwen3's thinking mode costs it `edit` at 768 tokens** (see the cap section: Qwen3-4B passes at 4096). The first answer ran into the
   768-token cap while still thinking. The task set is shared and unchanged, so
   this is measured as is, not tuned away.
 - **The iGPU is worth it from 1.7B up**: about 2x decode over CPU for the 4B-8B
