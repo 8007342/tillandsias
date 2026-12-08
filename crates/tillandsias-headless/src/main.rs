@@ -77,8 +77,10 @@ mod bringup_progress;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
-#[cfg(target_os = "linux")]
+// 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
+mod host_profile;
 mod lemonade_host;
+mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
@@ -7948,14 +7950,60 @@ fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static 
 }
 
 fn local_inference_disabled() -> bool {
-    inference_disable_flag(
+    local_inference_disabled_for(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
             .ok()
             .as_deref(),
-    ) || lemonade_lane::marker_present(
-        Path::new(lemonade_lane::STATE_DIR),
-        lemonade_lane::VM_GUEST_MARKER,
+        lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+        lemonade_lane::host_relay_live,
     )
+}
+
+/// [`local_inference_disabled`] over its inputs: the env switch, the VM guest
+/// marker, and the host-mode probe (evaluated only when nothing else disabled
+/// it, so host mode may probe).
+fn local_inference_disabled_for(
+    flag: Option<&str>,
+    vm_guest_marker: bool,
+    host_relay_live: impl FnOnce() -> bool,
+) -> bool {
+    inference_container_skipped(
+        inference_disable_flag(flag) || vm_guest_marker,
+        host_relay_live,
+    )
+}
+
+/// Why the inference container is skipped, for the log lines: Linux host
+/// mode names itself; every other case is the env switch or VM guest marker.
+fn inference_skip_reason() -> &'static str {
+    inference_skip_reason_for(
+        inference_disable_flag(
+            std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
+                .ok()
+                .as_deref(),
+        ) || lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+    )
+}
+
+fn inference_skip_reason_for(disabled_by_env_or_guest: bool) -> &'static str {
+    if disabled_by_env_or_guest {
+        "TILLANDSIAS_NO_LOCAL_INFERENCE"
+    } else {
+        "Lemonade host mode: forges use the host's Lemonade through the relay"
+    }
+}
+
+/// ORDER 2609-kncz (task 2.4): in Linux host mode forges reach the host's
+/// Lemonade through the relay, so the inference container leaves the launch
+/// plan (not built by a lane launch, not started, no readiness wait).
+fn inference_container_skipped(disabled: bool, host_mode: impl FnOnce() -> bool) -> bool {
+    disabled || host_mode()
 }
 
 async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<(), String> {
@@ -7964,7 +8012,8 @@ async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<
         if debug {
             eprintln!(
                 "[tillandsias] [forge-launch] local inference disabled \
-                 (TILLANDSIAS_NO_LOCAL_INFERENCE); skipping readiness wait"
+                 ({}); skipping readiness wait",
+                inference_skip_reason()
             );
         }
         return Ok(());
@@ -11871,9 +11920,16 @@ fn build_opencode_forge_args(
     }
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        args.extend([
+            "--env".into(),
+            format!("{}={profile}", host_profile::PROFILE_ENV),
+        ]);
     }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
@@ -15092,8 +15148,9 @@ fn run_status_check(debug: bool) -> Result<(), String> {
 
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 status-check runs without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 status-check runs without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -19295,8 +19352,9 @@ fn run_opencode_mode(
         }
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -21242,8 +21300,9 @@ pub(crate) fn run_opencode_web_mode(
         )?;
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode Web lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode Web lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -22231,8 +22290,9 @@ async fn ensure_inference_for_launch(
     if local_inference_disabled() {
         if debug {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 not starting tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 not starting tillandsias-inference",
+                inference_skip_reason()
             );
         }
     } else if crate::vault_bootstrap::container_running("tillandsias-inference") {
@@ -23145,9 +23205,13 @@ fn build_forge_agent_run_args_with_vault(
         .entrypoint(mode.entrypoint());
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         spec = spec.env(name, value);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        spec = spec.env(host_profile::PROFILE_ENV, profile);
     }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path
@@ -24698,6 +24762,15 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
+    // unless host mode is on (opt-in plus a loopback /health answer).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::spawn(linux_relay::run_if_host_mode());
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
     // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.
