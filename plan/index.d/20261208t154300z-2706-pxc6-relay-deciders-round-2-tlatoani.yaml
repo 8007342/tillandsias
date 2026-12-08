@@ -12,9 +12,10 @@ packets:
     verifiable_closure: "litmus:check-litmus-pin-claims"
     owned_files: [scripts/check-litmus-pin-claims.sh, scripts/lua/check-litmus-pin-claims.lua, scripts/lua/test-check-litmus-pin-claims.lua, scripts/preflight-fixtures-default-target.sh]
     title: |
-      Port the remaining unclaimed relay-preflight shell deciders to Lua as one bundle: check-litmus-pin-claims.sh, then preflight-fixtures-default-target.sh
+      Port the remaining unclaimed relay-preflight shell deciders to Lua as one bundle: check-litmus-pin-claims.sh is ported; preflight-fixtures-default-target.sh stays shell on the bootstrap allowlist (coordinator ruling 2026-12-08: its own fixture runs the checker in a no-runner regime)
     context: |
       Coordinator rule (2026-12-08): one PR per directory or domain bundle. check-litmus-pin-claims measured byte-identical to the .sh on this tree (58 checked) and on a mixed tree (an unresolvable, an unbound and a wrapped claim).
     exit_criteria:
-      - both .sh are deleted and every reader runs the .lua
+      - check-litmus-pin-claims.sh is deleted and every reader runs the .lua
+      - preflight-fixtures-default-target.sh is on bootstrap-shell-allowlist.txt with its reason, and test-decider-retirement's table names it
       - each port has a fixture with a mutant arm
