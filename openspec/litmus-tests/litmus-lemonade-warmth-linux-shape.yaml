@@ -46,7 +46,7 @@ critical_path:
     expected_behavior: "ok: no CAP write, localhost only"
 
   - step: "the PSI threshold is marked unmeasured (2690-7wh8), so it cannot read as calibrated"
-    command: "grep -B6 'pub(crate) const PSI_THRESHOLD' crates/tillandsias-headless/src/warmth.rs | grep -q 'unmeasured:' && echo 'ok: PSI threshold marked unmeasured'"
+    command: "s=$(grep -B6 'pub(crate) const PSI_THRESHOLD' crates/tillandsias-headless/src/warmth.rs); grep -q 'unmeasured:' <<<\"$s\" && echo 'ok: PSI threshold marked unmeasured'"
     timeout_ms: 3000
     expected_behavior: "ok: PSI threshold marked unmeasured"
 
