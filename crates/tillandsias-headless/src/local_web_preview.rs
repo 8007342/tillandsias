@@ -349,16 +349,11 @@ fn forge_names(project: &str, instance: &str) -> Vec<String> {
     } else {
         Some(instance)
     };
-    [
-        crate::ForgeAgentMode::OpenCode,
-        crate::ForgeAgentMode::Claude,
-        crate::ForgeAgentMode::Codex,
-        crate::ForgeAgentMode::Antigravity,
-        crate::ForgeAgentMode::Maintenance,
-    ]
-    .into_iter()
-    .map(|mode| crate::forge_container_name_for_mode_with_instance(project, mode, suffix))
-    .collect()
+    // Every mode (2708-939w): a hand list missed LocalModels and Copilot.
+    crate::ForgeAgentMode::ALL
+        .into_iter()
+        .map(|mode| crate::forge_container_name_for_mode_with_instance(project, mode, suffix))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -2622,6 +2617,33 @@ fn watch_source_lifetime(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2708-939w: preview refused a live Local Models forge (doris,
+    /// tlatoani.net, 2026-12-08) because forge_names listed five modes by hand
+    /// and missed LocalModels and Copilot. Every mode's container must be a
+    /// candidate lane, for the default and a named instance.
+    #[test]
+    fn every_forge_mode_container_is_a_preview_lane_candidate() {
+        for instance in ["default", "b"] {
+            let names = forge_names("tlatoani.net", instance);
+            for mode in crate::ForgeAgentMode::ALL {
+                let suffix = (instance != "default").then_some(instance);
+                let want = crate::forge_container_name_for_mode_with_instance(
+                    "tlatoani.net",
+                    mode,
+                    suffix,
+                );
+                assert!(
+                    names.contains(&want),
+                    "{mode:?}/{instance}: {want} not in {names:?}"
+                );
+            }
+        }
+        assert!(
+            forge_names("tlatoani.net", "default")
+                .contains(&"tillandsias-tlatoani.net-forge-local-models".to_string())
+        );
+    }
     use std::os::unix::process::ExitStatusExt;
 
     /// 1794-rf3a, red first: every publish on the v56.10.18.1 macOS guest was
