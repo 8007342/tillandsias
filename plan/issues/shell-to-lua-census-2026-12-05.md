@@ -146,9 +146,9 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-arrival-routing.sh` | decider | 251 | - | #1626 |  |  |
 | pure | `scripts/check-build-cache-sweep.sh` | decider | 277 | - |  |  |  |
 | pure | `scripts/check-carry-forward.sh` | decider | 172 | - |  |  | ported (2650-jz8m): scripts/lua/check-carry-forward.lua, identical stdout and stderr |
-| pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  |  |
+| pure | `scripts/check-daily-maintenance.sh` | decider | 277 | - |  |  | ported (2674-49rr): scripts/lua/check-daily-maintenance.lua, same verdicts, exit codes and marker; its fixture arms joined litmus:daily-maintenance-day-boundary |
 | pure | `scripts/check-dead-env-branches.sh` | decider | 362 | - | #1933 |  |  |
-| pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  |  |
+| pure | `scripts/check-deslop-due.sh` | decider | 612 | - |  |  | ported (2664-fm7u): scripts/lua/check-deslop-due.lua, same verdicts and exit polarity; fixture scripts/lua/test-check-deslop-due.lua bound in litmus:deslop-due-clock-shape |
 | pure | `scripts/check-forge-findings-persisted.sh` | decider | 303 | - |  |  |  |
 | pure | `scripts/check-gate-memory-floor.sh` | decider | 72 | - |  | yes |  |
 | pure | `scripts/check-groundtruth-regime-invariance.sh` | decider | 159 | - | #1331 |  |  |
@@ -163,7 +163,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/check-plan-binary-current.sh` | decider | 294 | - | #1629 |  |  |
 | pure | `scripts/check-plan-binary-probe-usage.sh` | decider | 337 | - |  |  |  |
 | pure | `scripts/check-refusal-affordance-added.sh` | decider | 162 | - | #1334 |  |  |
-| pure | `scripts/check-resumable-claim-dirt.sh` | decider | 184 | - |  |  |  |
+| pure | `scripts/check-resumable-claim-dirt.sh` | decider | 184 | - |  |  | PORTED: scripts/lua/check-resumable-claim-dirt.lua (exit 4 retired: ok:...:clean-tree 0, ok:...:resumable 0, refused:...:unattributable 3; readers dispatch on the token) |
 | pure | `scripts/check-script-exec-bits.sh` | decider | 176 | - |  |  |  |
 | pure | `scripts/check-sigpipe-verdict-pipelines-added.sh` | decider | 356 | - | #1225 |  |  |
 | pure | `scripts/check-skill-canonicalization.sh` | decider | 260 | - | #1192 |  |  |
@@ -183,7 +183,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/drain-queue.sh` | tool | 221 | - |  |  |  |
 | pure | `scripts/ensure-hooks.sh` | tool | 159 | - | #1223 |  |  |
 | pure | `scripts/fetch-cheatsheet-source.sh` | tool | 28 | - |  |  |  |
-| pure | `scripts/fetch-debug-source.sh` | tool | 74 | - |  |  |  |
+| pure | `scripts/fetch-debug-source.sh` | tool | 74 | - |  |  | ported: scripts/lua/fetch-debug-source.lua |
 | pure | `scripts/finalize-cycle.sh` | tool | 216 | - | #1195 |  |  |
 | pure | `scripts/fixtures/codex-mcp-stub.sh` | fixture | 140 | - |  |  |  |
 | pure | `scripts/fixtures/ignore-term-and-sleep.sh` | fixture | 6 | - |  |  |  |
@@ -203,7 +203,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/freshness-regime-budget.sh` | tool | 110 | - |  |  |  |
 | pure | `scripts/gate-stamp.sh` | tool | 1133 | - |  |  |  |
 | pure | `scripts/gate-step-metrics-attribution.sh` | tool | 84 | - |  |  |  |
-| pure | `scripts/gate-tree-hygiene.sh` | tool | 94 | - |  |  |  |
+| pure | `scripts/gate-tree-hygiene.sh` | tool | 94 | - | PORTED: scripts/lua/gate-tree-hygiene.lua (grammar change, coordinator ruling 2026-12-07) |  |  |
 | pure | `scripts/generate-dashboard.sh` | tool | 118 | - |  |  |  |
 | pure | `scripts/generate-evidence-bundle.sh` | tool | 361 | - |  |  |  |
 | pure | `scripts/generate-repo-key.sh` | tool | 286 | - |  |  |  |
@@ -232,23 +232,23 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/litmus-stdlib.sh` | tool | 341 | - | #1630 |  |  |
 | pure | `scripts/local-delegate-replay/verify-set.sh` | tool | 124 | - |  |  |  |
 | pure | `scripts/local-delegate.sh` | tool | 71 | - |  | yes |  |
-| pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  |  |
+| pure | `scripts/loop-status-metrics-audit.sh` | tool | 148 | - | #1195 |  | PORTED: scripts/lua/loop-status-metrics-audit.lua (verdict ok:/violation:/blocked:loop-status-metrics-audit:, exit codes kept) |
 | pure | `scripts/loop-success-probe.sh` | tool | 183 | - |  |  |  |
-| pure | `scripts/materialize-macos-tar-to-img.sh` | tool | 150 | - |  |  |  |
+| pure | `scripts/materialize-macos-tar-to-img.sh` | tool | 150 | - | RETIRED: caller-less (coordinator ruling 2026-12-07), with materialize/macos.rs |  |  |
 | pure | `scripts/merge-floor-driver.sh` | tool | 24 | - |  |  |  |
 | pure | `scripts/meta-orchestration-worktree-guard.sh` | tool | 337 | - |  |  |  |
 | pure | `scripts/metrics-log-path.sh` | tool | 217 | `Windows-only` |  |  | cross-platform; 'Windows-only' names one branch |
 | pure | `scripts/mo-full-attest.sh` | tool | 745 | - |  |  |  |
 | pure | `scripts/nix-build-container.sh` | tool | 108 | - |  |  |  |
 | pure | `scripts/nix-deps-drv-paths.sh` | tool | 82 | - | #1179 |  |  |
-| pure | `scripts/nix-push-cache.sh` | tool | 138 | - |  |  |  |
+| pure | `scripts/nix-push-cache.sh` | tool | 138 | - |  |  | RETIRED: no caller (coordinator 2026-12-07); removed with its floor rows |
 | pure | `scripts/nvidia-cdi-ensure.sh` | tool | 136 | - |  |  |  |
 | pure | `scripts/openspec-pin.sh` | tool | 261 | - |  |  |  |
 | pure | `scripts/plan-binary-probe.sh` | tool | 513 | - |  |  |  |
 | pure | `scripts/preflight-fixtures-default-target.sh` | tool | 269 | - | #1629 |  |  |
-| pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  |  |
+| pure | `scripts/probe-silverblue-update-skew.sh` | tool | 123 | - | #1202 |  | PORTED: scripts/lua/probe-silverblue-update-skew.lua (skew: is now degraded:silverblue-update-skew:) |
 | pure | `scripts/rank-refusal-hits.sh` | tool | 99 | - | #1334 |  |  |
-| pure | `scripts/reclaim-stranded-claims.sh` | tool | 190 | - |  |  |  |
+| pure | `scripts/reclaim-stranded-claims.sh` | tool | 190 | - |  |  | PORTED: scripts/lua/reclaim-stranded-claims.lua (rows and summary kept; verdict line added, exit codes kept) |
 | pure | `scripts/record-ci-phase-result.sh` | tool | 108 | - |  |  |  |
 | pure | `scripts/record-expert-accuracy.sh` | tool | 297 | - |  |  |  |
 | pure | `scripts/refusal-calibration/analyze-bands.sh` | tool | 76 | - |  |  |  |
@@ -265,7 +265,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/resolve-release-run.sh` | tool | 81 | - |  |  | **ported** 2026-12-06 to scripts/lua/resolve-release-run.lua (the .sh deleted; the release skill step 7 and test-resolve-release-run.lua repointed) |
 | pure | `scripts/resolve-smoke-release.sh` | tool | 70 | - | #1206 |  |  |
 | pure | `scripts/run-litmus-test.sh` | tool | 3565 | `wsl.exe -d` | #1212 |  | cross-platform runner; wsl.exe is its Windows branch |
-| pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  |  |
+| pure | `scripts/salvage-audit.sh` | tool | 148 | - |  |  | PORTED: scripts/lua/salvage-audit.lua (skipped:/fail: now skip:/refused:/could-not-run:salvage-audit:, exit 0 kept) |
 | pure | `scripts/salvage-dirty-worktree.sh` | tool | 409 | - |  |  |  |
 | pure | `scripts/scan-litmus-expression-pinning.sh` | tool | 141 | - |  |  | retired (2657-t7fb): no caller; the rule it ranked is enforced on added steps by scripts/lua/check-litmus-expression-pinning-added.lua (gate step 832) |
 | pure | `scripts/sccache-wrapper.sh` | tool | 52 | - |  |  |  |
@@ -278,7 +278,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | pure | `scripts/summarize-package-json.sh` | tool | 69 | - | #1175 |  |  |
 | pure | `scripts/summarize-pubspec.sh` | tool | 124 | - | #1175 |  |  |
 | pure | `scripts/summarize-pyproject.sh` | tool | 64 | - | #1175 |  |  |
-| pure | `scripts/sweep-salvage-refs.sh` | tool | 198 | - |  |  |  |
+| pure | `scripts/sweep-salvage-refs.sh` | tool | 198 | - |  |  | PORTED: scripts/lua/sweep-salvage-refs.lua (verdict grammar unchanged) |
 | pure | `scripts/sync-image-cheatsheets-for-commit.sh` | tool | 85 | - |  |  |  |
 | pure | `scripts/terminology-check-memo.sh` | tool | 88 | - |  |  |  |
 | pure | `scripts/test-awk-float-lc-numeric.sh` | fixture | 200 | - |  |  |  |
@@ -373,7 +373,7 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/e2e-step2-linux.sh` | tool | 54 | ` podman ` |  |  |  |
 | podman | `scripts/ensure-nvidia-cdi.sh` | tool | 147 | `toolbox run` |  |  |  |
 | podman | `scripts/ensure_toolbox.sh` | tool | 49 | `toolbox run` |  |  |  |
-| podman | `scripts/forge-e2e-rate-limit.sh` | tool | 80 | ``podman ` |  |  |  |
+| podman | `scripts/forge-e2e-rate-limit.sh` | tool | 80 | ``podman ` | PORTED: scripts/lua/forge-e2e-rate-limit.lua (grammar change, coordinator ruling 2026-12-07) |  |  |
 | podman | `scripts/forge-liveness-probe.sh` | tool | 205 | ` podman ` |  |  |  |
 | podman | `scripts/hooks/post-commit-expert-refresh.sh` | hook | 203 | ` podman ` | #1202 |  |  |
 | podman | `scripts/hooks/pre-push-main-branch-affordance.sh` | hook | 14 | `toolbox run` |  | yes |  |
@@ -393,19 +393,19 @@ Sorted by class, then path. `lines` is the file's own line count.
 | podman | `scripts/nix-toolbox.sh` | tool | 666 | ``podman ` |  |  |  |
 | podman | `scripts/podman-neutralize-proxy.sh` | tool | 42 | ` podman ` |  |  |  |
 | podman | `scripts/probe-complement-selfcheck.sh` | tool | 82 | ` podman ` |  |  | RETIRED: caller-less one-off measurement |
-| podman | `scripts/probe-nix-capability.sh` | tool | 176 | ` podman ` |  |  |  |
+| podman | `scripts/probe-nix-capability.sh` | tool | 176 | ` podman ` |  |  | PORTED: scripts/lua/probe-nix-capability.lua (JSON record then ok:/could-not-run:probe-nix-capability:<verdict>) |
 | podman | `scripts/provider-limit-relay.sh` | tool | 216 | ` podman ` |  |  |  |
 | podman | `scripts/refusal-calibration/inject-negatives.sh` | tool | 116 | ` podman ` |  |  |  |
 | podman | `scripts/research-warp-sidecar-rootless.sh` | tool | 313 | ` podman ` |  |  |  |
 | podman | `scripts/run-forge-project.sh` | tool | 183 | ` podman ` |  |  |  |
 | podman | `scripts/run-observatorium.sh` | tool | 312 | `_podman` |  |  |  |
 | podman | `scripts/run-safe-browser.sh` | tool | 48 | ` podman ` |  |  |  |
-| podman | `scripts/scan-litmus-false-pass.sh` | tool | 114 | ` podman ` |  |  |  |
+| podman | `scripts/scan-litmus-false-pass.sh` | tool | 114 | ` podman ` |  |  | PORTED: scripts/lua/scan-litmus-false-pass.lua (podman is only a deny-list word) |
 | podman | `scripts/select-work-batch.sh` | tool | 1380 | ``podman ` | #1202 |  |  |
 | podman | `scripts/selective-tillandsias-reset.sh` | tool | 162 | ``podman ` |  |  |  |
 | podman | `scripts/setup-podman-registries.sh` | tool | 78 | ` podman ` |  |  |  |
 | podman | `scripts/smoke-agent-watch.sh` | tool | 159 | ``podman ` |  |  |  |
-| podman | `scripts/smoke-consecutive-lanes.sh` | tool | 90 | ` podman ` |  |  |  |
+| podman | `scripts/smoke-consecutive-lanes.sh` | tool | 90 | ` podman ` | PORTED: scripts/lua/smoke-consecutive-lanes.lua |  |  |
 | podman | `scripts/stage-image-cheatsheets.sh` | tool | 234 | ` podman ` |  |  |  |
 | podman | `scripts/test-build-image-installed-version-alias.sh` | fixture | 162 | ` podman` |  |  |  |
 | podman | `scripts/test-concurrent-forge-shared-stack.sh` | fixture | 222 | ` podman ` |  |  |  |

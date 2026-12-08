@@ -625,7 +625,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 5.  **The reaper is a backstop for a dead host, not your return path.**
 
     A claim with no event by cycle end is *reclaimable* after **24h** by
-    `scripts/reclaim-stranded-claims.sh` — read the verb: reclaim**able**, not
+    `scripts/lua/reclaim-stranded-claims.lua` — read the verb: reclaim**able**, not
     reclaimed. The TTL is 24h (`TTL_HOURS=24`, "the fleet claim TTL";
     `expire-claims` reports `ttl_hours=24`). **No automation runs either tool:**
     the reaper has no caller outside its own source and fixture, and `build.sh`
@@ -674,7 +674,7 @@ Each host has a primary write scope. You can READ everything; you should normall
 | Host    | Primary write scope |
 |---------|---------------------|
 | Linux   | `crates/tillandsias-{headless,podman,control-wire,core,metrics,logging,vault-client}/`, `scripts/forge-diagnostics-*`, `scripts/distill-*`, `images/`, `openspec/litmus-tests/`, most `plan/issues/` |
-| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos,materialize/macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
+| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
 | Windows | `crates/tillandsias-windows-tray/`, `crates/tillandsias-vm-layer/src/{wsl,materialize/windows}.rs`, `scripts/install-windows*`, `scripts/tray-diagnose.ps1`, host-shell pty windows files |
 
 Cross-host shared scope (any host may write, but COORDINATE via the ledger first): `crates/tillandsias-control-wire/` (wire format — WIRE_VERSION must not break), `crates/tillandsias-host-shell/`, `methodology/`, `openspec/specs/`, top-level docs.

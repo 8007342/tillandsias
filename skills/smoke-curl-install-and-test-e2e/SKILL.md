@@ -1,6 +1,6 @@
 ---
 name: smoke-curl-install-and-test-e2e
-description: Clean-room end-to-end smoke test of a PUBLISHED release. Curl-installs the latest release binary from GitHub, does a full `podman system reset --force`, runs `tillandsias --debug --init` from a pristine state, and (if init is clean) launches `tillandsias --cloud 8007342/tillandsias --opencode` with ONE short fixed smoke prompt (run the credential guard, reply with a fixed token; never the /meta-orchestration loop, 1941-smkp). Every issue observed — by this skill's agent during install/reset/init, or by the agent's one turn inside the forge — is filed as a plan/issues work packet for later pickup by /advance-work-from-plan.
+description: Clean-room end-to-end smoke test of a PUBLISHED release. Curl-installs the latest release binary from GitHub, wipes Tillandsias' own podman substrate (scripts/lua/tillandsias-substrate-reset.lua; toolbox containers survive), runs `tillandsias --debug --init` from a pristine state, and (if init is clean) launches `tillandsias --cloud 8007342/tillandsias --opencode` with ONE short fixed smoke prompt (run the credential guard, reply with a fixed token; never the /meta-orchestration loop, 1941-smkp). Every issue observed — by this skill's agent during install/reset/init, or by the agent's one turn inside the forge — is filed as a plan/issues work packet for later pickup by /advance-work-from-plan.
 ---
 
 > **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
@@ -30,8 +30,8 @@ become `plan/issues/` work packets so they flow through the normal
 
 | Host | Installer | Destructive substrate | Re-provision |
 |---|---|---|---|
-| immutable Linux | `scripts/install.sh` via release curl URL | `podman system reset --force` | `tillandsias --debug --init` |
-| mutable Linux | `scripts/install.sh` via release curl URL | `podman system reset --force` | `tillandsias --debug --init` |
+| immutable Linux | `scripts/install.sh` via release curl URL | scoped substrate wipe (2679-v7nr) | `tillandsias --debug --init` |
+| mutable Linux | `scripts/install.sh` via release curl URL | scoped substrate wipe (2679-v7nr) | `tillandsias --debug --init` |
 | macOS | `scripts/install-macos.sh` via release curl URL — **launches the tray and begins VM provisioning; not a download test (1281-pgit)** | remove Tillandsias app state/cache VM dirs | installed tray `--provision` + `--diagnose --json` |
 | Windows | `scripts/install-windows.ps1` release path when available | `wsl --unregister tillandsias`, runtime-cache purge BY NAME (`%USERPROFILE%\.cache\tillandsias`, `%APPDATA%\tillandsias`; never `%LOCALAPPDATA%\tillandsias\wsl-build`, the builder distro — 1295-b4i8), plus `vault-shamir-share-v1` + `vault-root-token-v1` cleared from Credential Manager (keeping `tillandsias-vm-uuid`) | installed tray provision/diagnose — implemented by the §3 "Windows" block (`--provision-once`, `--status-once --json` polled to Ready, `--diagnose --json` LAST) |
 
@@ -46,9 +46,12 @@ tray's SOFT `--reset-state` once the new binary is in place
 images. §2 then destroys the rest. So the authorisation is read in §0 step 6,
 **before §1**, and a run without it stops there.
 
-On Linux, Step 2 runs **`podman system reset --force`**, which irreversibly
-deletes ALL Podman state for this user: every container, image, volume, network,
-and secret — including:
+On Linux, Step 2 runs **`scripts/lua/tillandsias-substrate-reset.lua --apply`**, which
+irreversibly deletes every container, image, volume, network and secret Tillandsias
+OWNS (name prefix `tillandsias-`, label `tillandsias.*`, image `localhost/tillandsias-*`)
+and never a container labelled `com.github.containers.toolbox` (2679-v7nr: the old
+`podman system reset --force` wiped the host's `tillandsias-builder` toolbox). Run it
+with `--dry-run` first to list what it would remove. What goes includes:
 
 - the `tillandsias-vault-data` volume (Vault's sealed store),
 - every project mirror volume (`tillandsias-mirror-*`),
@@ -1014,7 +1017,7 @@ If `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0` is set, the run should have stopped at
 **What §2 still destroys, given that §1's SOFT reset already removed the
 containers and images** (1324-emdf). The installer's reset kept all of the
 following, so this section is where it goes:
-- **Linux**: `podman system reset --force` removes every podman volume,
+- **Linux**: the scoped substrate wipe removes every Tillandsias-owned podman volume,
   including `tillandsias-vault-data` and the project mirrors
   (`tillandsias-mirror-*`), and any image the SOFT reset left behind.
   `scripts/clear-vault-host-credentials.sh` then removes the keyring shares,
@@ -1032,7 +1035,7 @@ Run the reset immediately. On Linux this step is mandatory.
 _T0="$(timing_now_ms)"
 TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
-  podman system reset --force 2>&1 | tee target/smoke-e2e/02-reset.log
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --apply 2>&1 | tee target/smoke-e2e/02-reset.log
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee target/smoke-e2e/02-reset-exit.txt
   # 900-z3kv (operator ruling 2026-09-13, landed by yoga): the reset is the baseline, and
   # an empty podman store is not a cold room — clear the host-held Vault credentials
@@ -1046,12 +1049,11 @@ timing_emit smoke-destructive-reset smoke "$_T0" "${RESET_RC:-1}" || true
 test -n "$RESET_RC" && test "$RESET_RC" -eq 0
 ```
 
-Confirm afterward that the store is empty:
+Confirm afterward that no Tillandsias-owned object remains (2679-v7nr: toolbox
+containers, label `com.github.containers.toolbox`, are kept by design):
 ```bash
-CONTAINERS="$(podman ps -aq)"; VOLUMES="$(podman volume ls -q)"; IMAGES="$(podman images -q)"
-printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES" "$IMAGES" \
-  | tee target/smoke-e2e/02-empty-store.txt
-test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --verify 2>&1 | tee target/smoke-e2e/02-empty-store.txt
+test "${PIPESTATUS[0]}" -eq 0
 ```
 
 **`0 volumes` is not `Vault's data is gone`, and the gap ran for ~2.5

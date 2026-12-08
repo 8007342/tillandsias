@@ -16,7 +16,7 @@ local function has(body, needle) return body:find(needle, 1, true) ~= nil end
 local ok_s, sheet = pcall(fs.read, SHEET)
 if not ok_s or type(sheet) ~= "string" then
     log.raw("  why: " .. SHEET .. " is absent, so no retrievable chunk says the forge has no docker")
-    log.raw("  remedy: author it (see order 1816-iyyc) and run scripts/regenerate-cheatsheet-index.sh")
+    log.raw("  remedy: author it (see order 1816-iyyc) and run tillandsias-plan script run scripts/lua/regenerate-cheatsheet-index.lua")
     verdict.emit("violation:forge-constraints-cheatsheet:absent", 1)
 end
 local ok_i, index = pcall(fs.read, INDEX)
@@ -33,7 +33,7 @@ end
 if #missing > 0 then
     for _, m in ipairs(missing) do log.raw("  missing: " .. m) end
     log.raw("  why: the sheet must carry the no-docker statement and be indexed to be retrievable")
-    log.raw("  remedy: restore the missing statements; regenerate INDEX.md with scripts/regenerate-cheatsheet-index.sh")
+    log.raw("  remedy: restore the missing statements; regenerate INDEX.md with tillandsias-plan script run scripts/lua/regenerate-cheatsheet-index.lua")
     verdict.emit("violation:forge-constraints-cheatsheet:" .. #missing .. " missing", 1)
 end
 verdict.emit("ok:forge-constraints-cheatsheet", 0)

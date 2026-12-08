@@ -691,3 +691,22 @@ async fn a_failed_load_that_blanks_the_resident_list_stops_the_run_unretried() {
         "{got:?}"
     );
 }
+
+/// 2683-g4e6: the relay's chat guard takes its roles, ctx and fat list from the
+/// embedded role map's windows profile, never from a hard-coded default.
+#[test]
+fn the_chat_policy_comes_from_the_windows_profile() {
+    let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
+    assert_eq!(p.ctx_size, Some(32768));
+    assert!(
+        p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"),
+        "{:?}",
+        p.roles
+    );
+    assert!(
+        !p.roles.contains("Qwen3-Embedding-0.6B-GGUF"),
+        "the embedder is not a chat role"
+    );
+    assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"), "{:?}", p.fat);
+    assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
+}

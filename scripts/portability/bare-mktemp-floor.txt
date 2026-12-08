@@ -4,7 +4,6 @@
 scripts/build-macos-tray.sh 1
 scripts/check-append-vs-origin-fold.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-daily-maintenance.sh 1
 scripts/check-dead-env-branches.sh 1
 scripts/check-forge-findings-persisted.sh 1
 scripts/check-mcp-expert-health.sh 1
@@ -29,7 +28,6 @@ scripts/install.sh 1
 scripts/land-queue.sh 4
 scripts/litmus-covering-specs.sh 3
 scripts/local-ci.sh 6
-scripts/materialize-macos-tar-to-img.sh 1
 scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
 scripts/refusal-calibration/apply-relabelled-561.sh 1
@@ -38,7 +36,6 @@ scripts/test-check-credential-channel.sh 1
 scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
-scripts/test-groundtruth-corpus-declaration.sh 3
 scripts/test-image-build-convergence.sh 1
 scripts/test-opencode-vault-auth-content.sh 1
 scripts/test-plan-binary-probe.sh 1

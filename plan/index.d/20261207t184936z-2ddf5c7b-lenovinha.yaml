@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: an-opencode-web-cold-start-waits-for-the-app-while-its-forge-is-alive-instead-of-giving-up-after-30-seconds
+    field: status
+    value: in_progress
+    ts: "2026-12-07T18:49:36Z"
+    host: lenovinha
+
+events:
+  - packet_id: an-opencode-web-cold-start-waits-for-the-app-while-its-forge-is-alive-instead-of-giving-up-after-30-seconds
+    event:
+      type: note
+      ts: "2026-12-07T18:49:36Z"
+      host: lenovinha
+      summary: |-
+        claimed by lenovinha per coordinator 2026-12-07: re-land work/1802-9xix as one squash on trunk (axsp folded in)

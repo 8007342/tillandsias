@@ -163,3 +163,23 @@ write nothing to stdout.
 #### Scenario: stdin EOF lifetime
 - **WHEN** `expert-serve` is started with stdin at EOF
 - **THEN** it exits promptly, keeping capability-sweep litmus runs fast
+
+### Requirement: R7 — every project's forge serves Local Experts
+<!-- req-id: 2657e7a1 -->
+A forge whose project carries neither `crates/tillandsias-plan` nor
+`scripts/spec-index-ensure.sh` SHALL still serve expert-serve (order
+2657-2i7f). The lane SHALL fall back to the image's `tillandsias-plan`, and
+`images/default/forge-expert-corpus.sh` SHALL build the corpus root: links to
+the checkout's top-level entries, plus `cheatsheets` pointing at the forge
+cheatsheet bundle when the project has none. It SHALL chunk that root, embed
+the chunks at the forge's embed endpoint (Lemonade when the launcher set
+`TILLANDSIAS_LEMONADE_URL`), and publish them in the spec-index layout under
+`FORGE_SPEC_INDEX_ROOT`. expert-serve SHALL validate citations against that
+root. The tier/trim/collect Lua scripts SHALL be compiled into the binary and
+used when the root has no `crates/tillandsias-plan/lua`.
+
+#### Scenario: a non-tillandsias project
+- **WHEN** a Local Models forge starts on a project with no spec-index producer
+- **THEN** the lifecycle log shows `ok:expert-corpus:built` (or `fresh`) and
+  `expert-serve | starting`, and `tellme howto <question>` answers grounded
+  with cheatsheet or checkout citations, or with a typed refusal

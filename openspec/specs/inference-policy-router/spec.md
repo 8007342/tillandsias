@@ -579,6 +579,22 @@ scoring. `OPENCODE_ROUTER_MODEL_<ROLE>` MUST override a role on one host.
 
 @trace spec:inference-policy-router
 
+- linux-cuda (order 2657-2i7f): a dGPU host on the gpu-cuda tier MUST load
+  its chat models with a context that fits an OpenCode turn
+  (`chat_ctx_size` 65536; measured first turn ~42.3k tokens by the router's
+  chars/3 + 2048 rule: 25,246 chars of messages + 95,638 chars of tool
+  schemas). The inference container MUST save each resident model's
+  `ctx_size` and `llamacpp_args` with Lemonade's
+  `POST /api/v1/models/<id>/options` and preload them host-side (ruling b),
+  so the router, the embedder and the coder fit the card together: a
+  `-ub 512` q8_0-KV router, a `-ub 2048` embedder (an embedding input must
+  fit one micro-batch) and an MoE coder with its experts in RAM
+  (`--n-cpu-moe`). The measured VRAM per model MUST be recorded in the
+  profile's `_why`.
+- When no downloaded model fits, the router MUST still refuse, and the
+  refusal MUST name the turn's estimated need and the largest context a
+  model advertises.
+
 #### Scenario: Always busy
 - **WHEN** Lemonade answers busy to every try
 - **THEN** the router MUST make 1 + 4 tries and answer "resource busy, try again"

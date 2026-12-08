@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "epoch": 3,
+  "observed_at": "2026-12-08T12:00:00Z",
+  "max_age_secs": 600,
+  "scope": "host",
+  "profile": "linux",
+  "accel": { "tier": "cpu", "envelope": "accel_class=cpu-only" },
+  "roles": { "EMBED": ["nomic-embed-text"] },
+  "models": { "nomic-embed-text": { "ctx": 2048, "synth_refusal_floor": 0.62, "fat": false } },
+  "max_loaded": { "lemonade": 1 },
+  "versions": { "lemonade": "unknown", "backend": "unknown" },
+  "capabilities": {
+    "local_chat": false, "local_experts": false, "embed": true, "vision": false, "image": false,
+    "tts": false, "transcribe": false, "music": false, "cloud": true
+  }
+}

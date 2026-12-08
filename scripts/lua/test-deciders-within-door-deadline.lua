@@ -1,4 +1,4 @@
--- @trace order:1500-gu5r, order:1518-8p5k, order:2181-dlcp, spec:ci-release
+-- @trace order:1500-gu5r, order:1518-8p5k, order:2181-dlcp, order:2672-nn9p, spec:ci-release
 -- @env PATH HOME TILLANDSIAS_PREFLIGHT_TIMEOUT TILLANDSIAS_DOOR_DECIDER_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-deciders-within-door-deadline.lua — the push deciders that used to
@@ -71,20 +71,44 @@ for _, h in ipairs(fs.list("scripts/hooks") or {}) do hooks = hooks .. (fs.read(
 for _, d in ipairs(DECLARED) do
     n = n + 1
     local decl = nil
-    local lines = text.lines(fs.read(DIR .. "/" .. d .. ".sh") or "")
+    -- ORDER 2672-nn9p: a ported decider is scripts/lua/<d>.lua and comments with `--`.
+    local path, file = DIR .. "/" .. d .. ".sh", d .. ".sh"
+    if fs.exists(DIR .. "/lua/" .. d .. ".lua") then path, file = DIR .. "/lua/" .. d .. ".lua", d .. ".lua" end
+    local lines = text.lines(fs.read(path) or "")
     for i = 1, math.min(40, #lines) do
-        local m = lines[i]:match("^# preflight: gate%-only%-decider%s*(.*)$")
+        local m = lines[i]:match("^# preflight: gate%-only%-decider%s*(.*)$") or lines[i]:match("^%-%- preflight: gate%-only%-decider%s*(.*)$")
         if m then decl = m:gsub("^—%s*", ""):gsub("^%-%s*", ""); break end
     end
     if decl == nil or decl == "" then
-        log.raw("FAIL: " .. d .. " is neither timed nor declared — it lost its '# preflight: gate-only-decider — <reason>' line, so the door would deadline-skip it in silence (1518-8p5k)")
+        log.raw("FAIL: " .. d .. " is neither timed nor declared — it lost its 'preflight: gate-only-decider — <reason>' line, so the door would deadline-skip it in silence (1518-8p5k)")
         fail = fail + 1
-    elseif text.contains(hooks, d .. ".sh") then
+    elseif text.contains(hooks, file) then
         log.raw("FAIL: " .. d .. " declares gate-only-decider but a pre-push hook runs it; the door ignores the declaration and deadline-skips it (1518-8p5k)")
         fail = fail + 1
     else
         out.line("ok:   " .. d .. " is declared gate-only-decider (the door names it; the gate runs it): " .. decl)
     end
+end
+
+-- NEGATIVE CONTROL (2672-nn9p, coordinator ruling 2026-12-07): the timing arm
+-- above must catch a .lua decider over the deadline BY NAME. A planted decider
+-- that busy-waits past a 1 s bound, run exactly as the loop runs one, must come
+-- back 124/137; anything else means an over-deadline .lua decider would be
+-- skipped in silence rather than fail loudly.
+n = n + 1
+local rel = "target/plan-scratch/door-deadline-" .. tostring(time.now_ms())
+proc.run({ argv = { "mkdir", "-p", rel } })
+fs.write(rel .. "/check-zz-slow.lua", "local t = time.now_ms()\nwhile time.now_ms() < t + 4000 do end\nverdict.ok(\"zz\", \"slow\")\n")
+local slow = { "timeout", "-k", "1", "1" }
+if setsid then slow[#slow + 1] = "setsid" end
+for _, a in ipairs({ PLAN, "script", "run", rel .. "/check-zz-slow.lua" }) do slow[#slow + 1] = a end
+local rs = run(slow, 10000)
+proc.run({ argv = { "rm", "-r", rel } })
+if rs.code == 124 or rs.code == 137 then
+    out.line("ok:   CONTROL: a planted .lua decider over a 1s bound is caught by the timing arm (rc=" .. tostring(rs.code) .. ")")
+else
+    log.raw("FAIL: CONTROL: a planted .lua decider over a 1s bound came back rc=" .. tostring(rs.code) .. " — the timing arm cannot see an over-deadline .lua decider")
+    fail = fail + 1
 end
 if fail > 0 then verdict.emit("violation:" .. NAME .. ":" .. (n - fail) .. "/" .. n, 1) end
 verdict.ok(NAME, n .. "/" .. n)

@@ -6,13 +6,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLAN_BIN="$(. "$SCRIPT_DIR/plan-binary-probe.sh" && resolve_plan_binary)"
 TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
   "$PLAN_BIN" lock run --name build-install-smoke-e2e -- \
-  podman system reset --force 2>&1 | tee "$LOG_DIR/02-reset.log"
+  "$PLAN_BIN" script run "$SCRIPT_DIR/lua/tillandsias-substrate-reset.lua" -- --apply 2>&1 | tee "$LOG_DIR/02-reset.log"
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee "$LOG_DIR/02-reset-exit.txt"
 test "$RESET_RC" -eq 0
-CONTAINERS="$(podman ps -aq)"; VOLUMES="$(podman volume ls -q)"; IMAGES="$(podman images -q)"
-printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES" "$IMAGES" \
-  | tee "$LOG_DIR/02-empty-store.txt"
-test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
+# 2679-v7nr: the wipe is scoped to what Tillandsias owns; toolboxes (label
+# com.github.containers.toolbox) survive it. Assert none of OURS remains.
+"$PLAN_BIN" script run "$SCRIPT_DIR/lua/tillandsias-substrate-reset.lua" -- --verify 2>&1 | tee "$LOG_DIR/02-empty-store.txt"
+test "${PIPESTATUS[0]}" -eq 0
 
 # ORDER 900-z3kv — THE STORE IS NOT THE WHOLE ROOM. `podman system reset
 # --force` empties containers, volumes and images (asserted immediately above)

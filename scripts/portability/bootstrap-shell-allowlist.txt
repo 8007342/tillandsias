@@ -76,3 +76,9 @@ images/web/entrypoint.sh
 images/web-wrangler/entrypoint.sh
 # Creates the toolbox that carries the tools (§6.5 row 5).
 scripts/ensure_toolbox.sh
+# ...nor gate the release that may run without it: release-preflight.sh's Gate 1
+# runs the monotonicity check on hosts and fixtures with no plan binary, and a
+# release gate must not gain a dependency or a bypass seam to move it (coordinator
+# ruling 2026-12-07; the same class as bump-version.sh, which build.sh runs before
+# the first compile).
+scripts/verify-version-monotonic.sh
