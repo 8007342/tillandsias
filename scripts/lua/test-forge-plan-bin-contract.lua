@@ -24,6 +24,8 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-plan-bin-contract.lua
 
 local NAME = "forge-plan-bin-contract"
+local fixture = require "common.fixture"
+local SH = fixture.posix_shell()
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
@@ -89,7 +91,18 @@ arm("3n NEGATIVE CONTROL: the pre-fix build.sh fails arm 3", not buildsh_ok(base
 
 -- ── 4 build-image.sh stages the decider for the forge image ──────────────
 local function buildimage_ok(b)
-    return b:match('IMAGE_NAME" == "forge" %]%]; then%s*\n%s*echo[^\n]*\n%s*bash "%$ROOT/scripts/build%-forge%-plan%-bin%.sh"') ~= nil
+    -- The forge block's first command (comments skipped) runs the stager; the
+    -- TILLANDSIAS_FORGE_PLAN_STAGER seam (a fixture stub) defaults to it.
+    local blk = b:match('IMAGE_NAME" == "forge" %]%]; then\n(.-)\nfi\n')
+    if not blk then return false end
+    local cmds = {}
+    for l in (blk .. "\n"):gmatch("([^\n]*)\n") do
+        local t = text.trim(l)
+        if t ~= "" and t:sub(1, 1) ~= "#" then cmds[#cmds + 1] = t end
+    end
+    return #cmds == 2 and cmds[1]:sub(1, 5) == "echo "
+        and (cmds[2] == 'bash "$ROOT/scripts/build-forge-plan-bin.sh"'
+             or cmds[2] == 'bash "${TILLANDSIAS_FORGE_PLAN_STAGER:-$ROOT/scripts/build-forge-plan-bin.sh}"')
 end
 arm("4 scripts/build-image.sh forge stages policy-bin/tillandsias-plan first", buildimage_ok(fs.read("scripts/build-image.sh")))
 arm("4n NEGATIVE CONTROL: the pre-fix build-image.sh fails arm 4", not buildimage_ok(base_text("scripts/build-image.sh")))
@@ -138,7 +151,7 @@ proc.run({ argv = { "chmod", "+x", W .. "/withbin/tillandsias-plan" }, timeout_m
 local function run_helper(pathdir)
     local log = W .. "/lifecycle-" .. tostring(math.random(100000, 999999)) .. ".log"
     fs.write(REL .. "/drive.sh", '. "$1"\nlocal_models_default_agent "$2"\n')
-    local r = proc.run({ argv = { "bash", W .. "/drive.sh",
+    local r = proc.run({ argv = { SH, W .. "/drive.sh",
         ROOT .. "/images/default/lib-local-models.sh", W .. "/cfg.json" },
         env = { PATH = W .. "/" .. pathdir .. ":/usr/bin:/bin", HOME = W, TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_LIFECYCLE_LOG = log, TMPDIR = W },
         timeout_ms = 30000 })
@@ -167,7 +180,7 @@ local function stager(extra)
         -- each arm pins both toggles and sets only the one it tests.
         TILLANDSIAS_FORGE_PLAN_OPTIONAL = "0", TILLANDSIAS_RELEASE_BUILD = "0" }
     for k, v in pairs(extra) do e[k] = v end
-    local r = proc.run({ argv = { "bash", W .. "/tree/scripts/build-forge-plan-bin.sh" }, cwd = W .. "/tree", env = e, timeout_ms = 60000 })
+    local r = proc.run({ argv = { SH, W .. "/tree/scripts/build-forge-plan-bin.sh" }, cwd = W .. "/tree", env = e, timeout_ms = 60000 })
     return r.code or -1, (r.stdout or "") .. (r.stderr or "")
 end
 local o

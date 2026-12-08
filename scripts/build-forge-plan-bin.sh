@@ -138,8 +138,20 @@ no_decider() {
 # landing host may ship musl-gcc in /usr/bin (land run 129, 2026-10-17).
 host_tc=1
 [ "${TILLANDSIAS_FORGE_PLAN_NO_HOST_TOOLCHAIN:-0}" = 1 ] && host_tc=0
+# No host cargo (Silverblue: cargo lives in the tillandsias-builder toolbox,
+# land run 274 died on "cargo: command not found" because musl-gcc IS in
+# /usr/bin): build through the toolbox, the same selection
+# scripts/lua/plan-rebuild-remedy.lua makes. NO_HOST_TOOLCHAIN masks it too.
+has_builder_toolbox() {
+    command -v toolbox >/dev/null 2>&1 || return 1
+    local l
+    l="$(toolbox list -c 2>/dev/null)" || return 1
+    grep -q 'tillandsias-builder' <<<"$l"
+}
 mode=""
-if [ "$host_tc" = 1 ] && [ -n "${!cc_var:-}" ]; then
+if [ "$host_tc" = 1 ] && ! command -v cargo >/dev/null 2>&1 && [ -z "${TOOLBOX_PATH:-}" ] && has_builder_toolbox; then
+    mode=toolbox
+elif [ "$host_tc" = 1 ] && [ -n "${!cc_var:-}" ]; then
     mode=cargo
 elif [ "$host_tc" = 1 ] && { command -v "${arch}-linux-musl-gcc" >/dev/null 2>&1 || command -v musl-gcc >/dev/null 2>&1; }; then
     mode=cargo
@@ -158,6 +170,13 @@ case "$mode" in
         [ "$mode" = zigbuild ] && sub=zigbuild
         echo "[build-forge-plan-bin] cargo $sub --release --target ${TARGET} -p tillandsias-plan"
         (cd "$ROOT" && CARGO_TARGET_DIR="$TDIR" cargo "$sub" --release --target "$TARGET" -p tillandsias-plan --bin tillandsias-plan)
+        ;;
+    toolbox)
+        echo "[build-forge-plan-bin] no host cargo: cargo build --release --target ${TARGET} -p tillandsias-plan in the tillandsias-builder toolbox"
+        if ! (cd "$ROOT" && toolbox run -c tillandsias-builder env CARGO_TARGET_DIR="$TDIR" \
+                cargo build --release --target "$TARGET" -p tillandsias-plan --bin tillandsias-plan); then
+            no_decider toolbox-build-failed "the tillandsias-builder toolbox build failed"
+        fi
         ;;
     container)
         # The toolchain inside is the one rust-toolchain.toml pins (rustup reads

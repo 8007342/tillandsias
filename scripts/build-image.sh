@@ -266,7 +266,9 @@ fi
 # refused:forge-plan-bin:<why>), unless TILLANDSIAS_FORGE_PLAN_OPTIONAL=1.
 if [[ "$IMAGE_NAME" == "forge" ]]; then
     echo "[build-image] Staging forge tillandsias-plan (build artifact — not committed)..."
-    bash "$ROOT/scripts/build-forge-plan-bin.sh"
+    # TILLANDSIAS_FORGE_PLAN_STAGER: a fixture seam (test-build-image-installed-
+    # version-alias.lua stubs it); unset, the real stager runs.
+    bash "${TILLANDSIAS_FORGE_PLAN_STAGER:-$ROOT/scripts/build-forge-plan-bin.sh}"
 fi
 
 # ---------------------------------------------------------------------------
