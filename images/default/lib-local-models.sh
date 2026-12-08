@@ -202,8 +202,10 @@ opencode_router_start() {
         else profile=linux; fi
     fi
     # 2694-na4q: OPENCODE_ROUTER_METER_DUMP passes through by value; unset or empty writes nothing.
+    # 2703-fjbp: OPENCODE_ROUTER_METRICS_SOCKET (the tray's curated metrics socket, set by the forge builder) passes through the same way.
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
         OPENCODE_ROUTER_METER_DUMP="${OPENCODE_ROUTER_METER_DUMP:-}" \
+        OPENCODE_ROUTER_METRICS_SOCKET="${OPENCODE_ROUTER_METRICS_SOCKET:-}" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
     echo "note:opencode-router:started (localhost:$port -> $base, profile $profile, pid $!)"
     return 0
