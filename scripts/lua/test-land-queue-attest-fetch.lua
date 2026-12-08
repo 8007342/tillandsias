@@ -1,11 +1,11 @@
 -- @trace order:2471-8ifv, spec:ci-release
--- inputs: scripts/land-queue.sh scripts/check-native-lint-attested.sh lib/lua/common/land_queue_fixture.lua
+-- inputs: scripts/land-queue.sh scripts/lua/check-native-lint-attested.lua lib/lua/common/land_queue_fixture.lua
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-attest-fetch.lua — scripts/land-queue.sh fetches the attestation namespaces
 -- (refs/attest/native-lint/* and refs/attest/smoke/*) from its remote before it gates anything.
 --
--- WHY (2471-8ifv). check-native-lint-attested.sh's ref_host reads refs/attest/native-lint/<tree>
+-- WHY (2471-8ifv). check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
 -- from the LANDER's clone only, and the queue fetched only its trunk and the daily namespaces. So
 -- an attestation another host had pushed was invisible to the lander: #1740 and #1741 were evicted
 -- three times on attestations already on origin (coordinator, 2026-11-29).
