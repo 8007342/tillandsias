@@ -115,7 +115,7 @@ make_mutant() {
     cmp -s "$1" "$dst" && bad "$1 carries no LC_ALL=C pin to strip"
     return 0
 }
-for s in scripts/freshness-inventory.sh scripts/refusal-calibration/measure-bands.sh scripts/select-work-batch.sh; do
+for s in scripts/freshness-inventory.sh scripts/select-work-batch.sh; do
     make_mutant "$s"
 done
 # The signal fixture (scripts/lua/test-awk-float-lc-numeric-signal.lua) sends
@@ -144,27 +144,10 @@ bg v fresh_pct "$(mpath scripts/freshness-inventory.sh)"
 if every_dot fresh $v >/dev/null; then bad "mutation arm vacuous: unpinned freshness-inventory still emitted '$v'"
 else ok "mutation arm: unpinned freshness-inventory emits '$v' (red as it must be)"; fi
 
-# ── 2. refusal-calibration/measure-bands.sh: margin column ─────────────────────
-mkdir -p "$TMP/bin"
-cat >"$TMP/bin/curl" <<'EOF'
-#!/bin/sh
-printf '{"data":[{"embedding":[0.1,0.2]}]}'
-EOF
-cat >"$TMP/plan-stub" <<'EOF'
-#!/bin/sh
-printf '[{"score":0.8312,"kind":"spec","path":"a"},{"score":0.7001,"kind":"spec","path":"b"}]'
-EOF
-chmod +x "$TMP/bin/curl" "$TMP/plan-stub"
-mkdir -p "$TMP/idx"
-printf '{"band":"answer","corpus":"spec","q":"what is x"}\n' >"$TMP/q.jsonl"
-bands_margin() { SHIM_PATH="$TMP/bin:$SHIM_PATH" TILLANDSIAS_PLAN_BIN="$TMP/plan-stub" inject bash "$1" \
-    --model m --index-dir "$TMP/idx" --questions "$TMP/q.jsonl" 2>/dev/null | awk -F'\t' 'NR==2{print $5}'; }
-bg v bands_margin scripts/refusal-calibration/measure-bands.sh
-if bad_v="$(every_dot bands $v)"; then ok "measure-bands margin=$v under $COMMA"
-else bad "measure-bands emitted margin '${bad_v}' under $COMMA (want dot decimal)"; fi
-bg v bands_margin "$(mpath scripts/refusal-calibration/measure-bands.sh)"
-if every_dot bands $v >/dev/null; then bad "mutation arm vacuous: unpinned measure-bands still emitted '$v'"
-else ok "mutation arm: unpinned measure-bands emits '$v' (red as it must be)"; fi
+# ── 2. (retired) refusal-calibration/measure-bands.sh is now
+# scripts/lua/measure-bands.lua (2699-7r59). Lua formats in the C locale whatever
+# the host's LC_NUMERIC is; scripts/lua/test-refusal-calibration-network.lua
+# arm B4 runs it under a comma locale and asserts the dot margin.
 
 # ── 3. select-work-batch.sh: frontier score, neglect=, p= ───────────────────────
 # Runs against the real folded ledger (read-only). A refusal is a FAIL, not a

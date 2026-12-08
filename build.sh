@@ -4886,6 +4886,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     if ! _run_lua_decider "scripts/lua/build-stack-ledger.lua" --check 2>&1; then
         _warn "advisory: docs/credits/stack.v1.json is stale against the sources of truth — regenerate with \`tillandsias-plan script run scripts/lua/build-stack-ledger.lua\` (refreshed at each stable release, 1958-jyfk)"
     fi
+    # ORDER 2702-id3t. ...but a change that ADDS or REMOVES a crate or an image
+    # regenerates it in the same PR: #2065 added a crate without one and every
+    # gate after it printed the stale line for a change none of them made.
+    # Scoped to this tree's own diff, so trunk-wide staleness blocks nobody.
+    if ! _run_lua_decider "scripts/lua/check-stack-ledger-scoped.lua" 2>&1; then
+        _error "this diff adds or removes a crate or an image and docs/credits/stack.v1.json is stale — regenerate it in this PR (2702-id3t); see the refused: line above"
+        exit 1
+    fi
 
     # ORDER 1484-uf29. The typed Lua runner is the decision path. Every input
     # is named here rather than discovered by the evaluator or a manifest.

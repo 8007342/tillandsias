@@ -1,0 +1,32 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2699-7r59
+#
+# The margin + lexical refusal reducer (Lua port of
+# scripts/refusal-calibration/measure-margin-bands.sh).
+name: litmus:measure-margin-bands
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: measure-margin-bands.lua reduces spec-refusal-calibrate rows to floor-only and current confusion, counts the refusing signal per band, sweeps the margin x lexical grid with absent signals abstaining, and blocks a missing or stale plan binary before embedding; the mutant (grid ignores the margin) is caught.
+severity: low
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: confusion, signals, grid, shipped raw, blocks, plan binary, mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-measure-margin-bands.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:measure-margin-bands-fixture:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "margin-bands reducer reproduces its confusion counts"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "measure-margin-bands"
+
+rollback:
+  on_failure: "read the FAIL arm: the confusion, grid or precondition logic drifted in scripts/lua/measure-margin-bands.lua"
+  command: "tillandsias-plan script run scripts/lua/test-measure-margin-bands.lua"
