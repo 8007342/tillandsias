@@ -64,5 +64,49 @@
       "pin": ["Qwen3-Embedding-4B-GGUF"],
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     }
+  },
+  "small_model_capability": {
+    "_doc": "Order 2685-3eji: what each SMALL local model may be trusted with, as MEASURED by scripts/lua/bench-small-models.lua and recorded in cheatsheets/runtime/local-small-models-capability.md (one row per host x engine x model). roles = the router roles the measurement supports; realistic = the one line the CAP renderer puts into AGENTS.md and tellme. A model absent here has no measured capability and gets no claim. requires_backend gates the claim: the CAP renderer states `realistic` only when the forge's CAP reports that backend (llamacpp-prism-fork is NOT stock Lemonade or upstream llama.cpp; PQ2_0 does not load without it). measured_on names the engine build the rows came from. min_output_tokens, when present, is the output budget the claim was measured at: the renderer claims the role only where the route grants at least that many. This block does not choose models for any profile; profiles.*.roles still do.",
+    "Ternary-Bonsai-8B-PQ2_0": {
+      "engine": "llama.cpp PrismML fork (PQ2_0)",
+      "requires_backend": "llamacpp-prism-fork",
+      "measured_on": "fork:ba8becb",
+      "roles": ["FAST", "DELEGATE", "CODE"],
+      "realistic": "Small, single-function code edits, unit tests, valid tool calls and cited answers from retrieved excerpts (5/5 on yoga, iGPU ~24 tok/s); not multi-file work.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Bonsai-8B-Q1_0": {
+      "engine": "llama.cpp upstream b13056+ or PrismML fork",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056 and fork:ba8becb",
+      "roles": ["FAST", "DELEGATE"],
+      "realistic": "Valid tool calls, unit tests and cited answers from retrieved excerpts; got the one bug fix measured wrong, so do not hand it code edits (4/5 on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-4B-Q4_K_M": {
+      "engine": "llama.cpp upstream",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056",
+      "roles": ["FAST", "DELEGATE", "CODE"],
+      "min_output_tokens": 4096,
+      "realistic": "With room to think (4096 output tokens), small single-function edits, unit tests, valid tool calls and cited answers (5/5 on yoga iGPU), but a fix takes about a minute of reasoning at ~21 tok/s; at a 768-token cap it cannot finish an edit.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#output-cap-768-vs-4096-qwen3-thinking-on--yoga-igpu-2026-12-08"
+    },
+    "Qwen3-1.7B-Q8_0": {
+      "engine": "llama.cpp upstream",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056",
+      "roles": ["ROUTER", "FAST"],
+      "realistic": "Fast tool-call routing and cited answers from excerpts; no code edits (4/5 iGPU at 36 tok/s, 3/5 CPU on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-0.6B-Q8_0": {
+      "engine": "llama.cpp upstream",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056",
+      "roles": [],
+      "realistic": "Can restate a retrieved excerpt with its citation; cannot make a valid tool call or write working code (2/5 on yoga). Hold no role.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    }
   }
 }
