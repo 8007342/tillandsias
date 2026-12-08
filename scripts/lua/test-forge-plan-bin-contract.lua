@@ -18,6 +18,9 @@
 -- this order touched the file) and must see it FAIL. Behavioural arms run the
 -- real shell in a scratch tree with a stub toolchain: no cargo, no image build.
 --
+-- Arm 9 (land run 268): every staged policy-bin file is gitignored; 9n drops
+-- the source-commit line and must see it untracked.
+--
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-plan-bin-contract.lua
 
 local NAME = "forge-plan-bin-contract"
@@ -177,6 +180,34 @@ arm("8 the opt-out in a release build is refused:forge-image:plan-optional-in-re
 rc, o = stager({ TILLANDSIAS_RELEASE_BUILD = "1" })
 arm("8n NEGATIVE CONTROL: a release build without the opt-out refuses on the toolchain, not on the opt-out",
     rc == 6 and not has(o, "plan-optional-in-release") and has(o, "refused:forge-plan-bin:no-musl-toolchain"), rc .. " " .. o)
+
+
+-- ── 9 the files staged under images/ are all ignored (land run 268) ─────────
+-- A staged file left untracked and NOT ignored makes hash-image-sources.sh
+-- refuse "untracked image source files" for every later landing candidate.
+-- A scratch checkout carries this tree's .gitignore, the stager's three
+-- outputs are written, and `git status --porcelain images/` must be empty.
+local function staged_porcelain(tag, ignore)
+    local d = REL .. "/ign-" .. tag
+    fs.mkdir(d .. "/images/default/policy-bin")
+    fs.write(d .. "/.gitignore", ignore)
+    fs.write(d .. "/images/default/policy-bin/README", "tracked\n")
+    local g = function(...) return proc.run({ argv = { "git", "-C", W .. "/ign-" .. tag, ... }, timeout_ms = 30000 }) end
+    g("init", "-q", "-b", "main")
+    g("-c", "user.email=f@example.invalid", "-c", "user.name=f", "-c", "commit.gpgsign=false", "add", "-A")
+    g("-c", "user.email=f@example.invalid", "-c", "user.name=f", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+    for _, f in ipairs({ "tillandsias-plan", ".stamp", "source-commit" }) do
+        fs.write(d .. "/images/default/policy-bin/" .. f, "staged\n")
+    end
+    return text.trim(g("status", "--porcelain", "images/").stdout or "")
+end
+local IGN = fs.read(".gitignore"):gsub("\r\n", "\n")
+local p = staged_porcelain("real", IGN)
+arm("9 policy-bin/tillandsias-plan, .stamp and source-commit are ignored: porcelain images/ empty", p == "", p)
+local IGN_N, hits = IGN:gsub("\nimages/default/policy%-bin/source%-commit\n", "\n")
+p = staged_porcelain("mutant", IGN_N)
+arm("9n NEGATIVE CONTROL: without the source-commit ignore line the file is left untracked",
+    hits == 1 and p == "?? images/default/policy-bin/source-commit", p)
 
 proc.run({ argv = { "rm", "-rf", W }, timeout_ms = 30000 })
 if #failed > 0 then verdict.emit("refused:" .. NAME .. ":" .. #failed .. "-of-" .. total, 1) end
