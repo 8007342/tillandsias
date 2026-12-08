@@ -1,0 +1,469 @@
+//! Tests for warmth (order 2689-b2tf). Fixtures only: a fake Lemonade, fake
+//! PSI and power signals, an in-memory event sink. No network, no real
+//! Lemonade, no model is loaded.
+//!
+//! @trace order:2689-b2tf, order:2686-wvip
+
+use super::*;
+use crate::lemonade_role_preload::{DEFAULT_EVICT_ORDER, preload_set, warmth_policy};
+use crate::load_admission::Policy;
+use std::cell::RefCell;
+
+const EMB: &str = "emb";
+const RTR: &str = "rtr";
+const CODE: &str = "code";
+
+struct Fake {
+    downloaded: Vec<String>,
+    /// (name, type, busy)
+    resident: RefCell<Vec<(String, String, bool)>>,
+    llm_max: i64,
+    loads: RefCell<Vec<String>>,
+    unloads: RefCell<Vec<String>>,
+}
+
+fn kind(id: &str) -> &'static str {
+    if id == EMB { "embedding" } else { "llm" }
+}
+
+impl Fake {
+    fn new(resident: &[&str], downloaded: &[&str], llm_max: i64) -> Self {
+        Self {
+            downloaded: downloaded.iter().map(|s| s.to_string()).collect(),
+            resident: RefCell::new(
+                resident
+                    .iter()
+                    .map(|m| (m.to_string(), kind(m).to_string(), false))
+                    .collect(),
+            ),
+            llm_max,
+            loads: RefCell::new(Vec::new()),
+            unloads: RefCell::new(Vec::new()),
+        }
+    }
+    fn names(&self) -> Vec<String> {
+        self.resident.borrow().iter().map(|r| r.0.clone()).collect()
+    }
+}
+
+fn model_of(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body).unwrap()["model_name"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+impl PreloadAdmin for Fake {
+    fn models_raw(&self) -> Result<String, String> {
+        let data: Vec<_> = self
+            .downloaded
+            .iter()
+            .map(|id| serde_json::json!({"id": id, "downloaded": true, "type": kind(id)}))
+            .collect();
+        Ok(serde_json::json!({ "data": data }).to_string())
+    }
+    fn health_raw(&self) -> Result<String, String> {
+        let loaded: Vec<_> = self
+            .resident
+            .borrow()
+            .iter()
+            .map(|(n, t, b)| serde_json::json!({"model_name": n, "type": t, "is_busy": b}))
+            .collect();
+        Ok(serde_json::json!({"status": "ok", "all_models_loaded": loaded,
+            "max_models": {"llm": self.llm_max, "embedding": 1}})
+        .to_string())
+    }
+    fn load(&self, body: &str) -> Result<(), String> {
+        let m = model_of(body);
+        self.loads.borrow_mut().push(m.clone());
+        self.resident
+            .borrow_mut()
+            .push((m.clone(), kind(&m).to_string(), false));
+        Ok(())
+    }
+    fn unload(&self, body: &str) -> Result<(), String> {
+        let m = model_of(body);
+        self.unloads.borrow_mut().push(m.clone());
+        self.resident.borrow_mut().retain(|r| r.0 != m);
+        Ok(())
+    }
+}
+
+struct Signals {
+    psi: Option<f64>,
+    battery: bool,
+}
+impl HostSignals for Signals {
+    fn psi_some_avg10(&self) -> Option<f64> {
+        self.psi
+    }
+    fn on_battery(&self) -> bool {
+        self.battery
+    }
+}
+const CALM: Signals = Signals {
+    psi: Some(0.0),
+    battery: false,
+};
+
+#[derive(Default)]
+struct VecSink(RefCell<Vec<WarmthEvent>>);
+impl WarmthSink for VecSink {
+    fn emit(&self, e: &WarmthEvent) {
+        self.0.borrow_mut().push(e.clone());
+    }
+}
+impl VecSink {
+    fn names(&self) -> Vec<&'static str> {
+        self.0.borrow().iter().map(|e| e.name()).collect()
+    }
+}
+
+/// A role map with one model per role; `extra` is spliced into the profile.
+fn map(preload: &[&str], max_resident: usize, extra: &str) -> String {
+    format!(
+        r#"{{"profiles":{{"t":{{"max_resident":{max_resident},"chat_ctx_size":8192,
+        "preload":{},
+        "roles":{{"EMBED":["emb"],"ROUTER":["rtr"],"CODE":["code"],"VISION":["vis"],
+                 "TTS":["tts"],"IMAGE":["img"],"MUSIC":["mus"]}}{extra}}}}}}}"#,
+        serde_json::to_string(preload).unwrap()
+    )
+}
+
+const PINNED: &str = r#","pin":["emb"],"evict_order":["MUSIC","IMAGE","TTS","VISION","CODE","ROUTER"]"#;
+
+fn warmth(json: &str) -> Warmth {
+    Warmth::new(
+        preload_set(json, "t").unwrap(),
+        warmth_policy(json, "t").unwrap(),
+    )
+}
+
+fn adm() -> Mutex<Admission> {
+    Mutex::new(Admission::new(Policy::default()))
+}
+
+const ALL: [&str; 7] = ["emb", "rtr", "code", "vis", "tts", "img", "mus"];
+
+// (a) ---------------------------------------------------------------------
+
+#[test]
+fn a_the_pinned_embed_is_never_evicted_when_max_loaded_is_at_least_2() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    let fake = Fake::new(&[EMB, RTR, "vis"], &ALL, 8);
+    let sink = VecSink::default();
+    let t0 = Instant::now();
+    // On battery every evictable model goes; the pin stays.
+    let out = w.handle(Trigger::Power { on_battery: true }, &fake, &adm(), &CALM, &sink, t0);
+    assert_eq!(out.evicted, vec!["vis".to_string(), RTR.to_string()]);
+    assert_eq!(fake.names(), vec![EMB.to_string()]);
+    // Under pressure with only the pin left, nothing is evicted.
+    let out = w.handle(Trigger::Pressure(90.0), &fake, &adm(), &CALM, &sink, t0);
+    assert!(out.evicted.is_empty());
+    assert!(fake.unloads.borrow().iter().all(|m| m != EMB));
+}
+
+#[test]
+fn a_the_embed_is_not_pinned_when_max_loaded_is_1() {
+    let mut w = warmth(&map(&[RTR], 1, PINNED));
+    let fake = Fake::new(&[EMB], &ALL, 8);
+    let sink = VecSink::default();
+    let out = w.handle(Trigger::ForgeOpen("p".into()), &fake, &adm(), &CALM, &sink, Instant::now());
+    assert_eq!(out.evicted, vec![EMB.to_string()]);
+    assert_eq!(out.loaded, vec![RTR.to_string()]);
+    assert_eq!(sink.names(), vec!["warmth.evicted", "warmth.loaded"]);
+}
+
+// (b) ---------------------------------------------------------------------
+
+#[test]
+fn b_the_eviction_order_is_followed() {
+    let mut w = warmth(&map(&[EMB], 8, PINNED));
+    let fake = Fake::new(&["rtr", "vis", "mus", "tts", "img", EMB], &ALL, 8);
+    let out = w.handle(
+        Trigger::Power { on_battery: true },
+        &fake,
+        &adm(),
+        &CALM,
+        &VecSink::default(),
+        Instant::now(),
+    );
+    assert_eq!(out.evicted, vec!["mus", "img", "tts", "vis", "rtr"]);
+}
+
+#[test]
+fn b_pressure_evicts_one_model_the_earliest_in_the_order() {
+    let mut w = warmth(&map(&[EMB], 8, PINNED));
+    let fake = Fake::new(&["rtr", "tts", "vis"], &ALL, 8);
+    let out = w.handle(Trigger::Pressure(50.0), &fake, &adm(), &CALM, &VecSink::default(), Instant::now());
+    assert_eq!(out.evicted, vec!["tts"]);
+}
+
+// (c) ---------------------------------------------------------------------
+
+#[test]
+fn c_code_is_not_evicted_before_10_minutes_idle() {
+    let mut w = warmth(&map(&[EMB], 4, PINNED));
+    let fake = Fake::new(&[CODE, RTR], &ALL, 8);
+    let t0 = Instant::now();
+    // CODE comes before ROUTER in the order, but is fresh: ROUTER goes.
+    let out = w.handle(Trigger::Pressure(50.0), &fake, &adm(), &CALM, &VecSink::default(), t0);
+    assert_eq!(out.evicted, vec![RTR.to_string()]);
+    // Still fresh at exactly 10 minutes: nothing left to evict.
+    let out = w.handle(Trigger::Pressure(50.0), &fake, &adm(), &CALM, &VecSink::default(), t0 + CODE_IDLE);
+    assert!(out.evicted.is_empty());
+    // Past 10 minutes idle: CODE goes.
+    let out = w.handle(
+        Trigger::Pressure(50.0),
+        &fake,
+        &adm(),
+        &CALM,
+        &VecSink::default(),
+        t0 + CODE_IDLE + Duration::from_secs(1),
+    );
+    assert_eq!(out.evicted, vec![CODE.to_string()]);
+}
+
+#[test]
+fn c_a_busy_code_model_resets_its_idle_clock() {
+    let mut w = warmth(&map(&[EMB], 4, PINNED));
+    let fake = Fake::new(&[CODE], &ALL, 8);
+    let t0 = Instant::now();
+    w.handle(Trigger::Pressure(0.0), &fake, &adm(), &CALM, &VecSink::default(), t0);
+    fake.resident.borrow_mut()[0].2 = true;
+    let t1 = t0 + Duration::from_secs(9 * 60);
+    w.handle(Trigger::Pressure(0.0), &fake, &adm(), &CALM, &VecSink::default(), t1);
+    fake.resident.borrow_mut()[0].2 = false;
+    let out = w.handle(
+        Trigger::Pressure(50.0),
+        &fake,
+        &adm(),
+        &CALM,
+        &VecSink::default(),
+        t0 + Duration::from_secs(11 * 60),
+    );
+    assert!(out.evicted.is_empty(), "used 2 minutes ago");
+}
+
+// (d) ---------------------------------------------------------------------
+
+#[test]
+fn d_psi_and_battery_only_unload_never_load() {
+    // Room for everything and the whole preload missing: a load trigger
+    // would load. PSI and power triggers must not.
+    let mut w = warmth(&map(&[EMB, RTR, CODE], 4, PINNED));
+    let fake = Fake::new(&["vis"], &ALL, 8);
+    let a = adm();
+    let t0 = Instant::now();
+    for t in [
+        Trigger::Pressure(90.0),
+        Trigger::Pressure(0.0),
+        Trigger::Power { on_battery: true },
+        Trigger::Power { on_battery: false },
+    ] {
+        w.handle(t, &fake, &a, &CALM, &VecSink::default(), t0);
+    }
+    assert!(fake.loads.borrow().is_empty(), "a PSI or power event sent /load");
+    assert_eq!(*fake.unloads.borrow(), vec!["vis".to_string()]);
+}
+
+#[test]
+fn d_while_pressured_or_on_battery_nothing_loads_even_on_forge_open() {
+    let mut w = warmth(&map(&[EMB, RTR], 4, PINNED));
+    let fake = Fake::new(&[], &ALL, 8);
+    let hot = Signals {
+        psi: Some(40.0),
+        battery: false,
+    };
+    let battery = Signals {
+        psi: Some(0.0),
+        battery: true,
+    };
+    for s in [&hot, &battery] {
+        w.handle(Trigger::ForgeOpen("p".into()), &fake, &adm(), s, &VecSink::default(), Instant::now());
+        w.handle(Trigger::Reconcile, &fake, &adm(), s, &VecSink::default(), Instant::now());
+    }
+    assert!(fake.loads.borrow().is_empty());
+}
+
+// (e) ---------------------------------------------------------------------
+
+#[test]
+fn e_a_churn_busy_means_no_load_and_no_unload() {
+    // llm pool of 1 holds ROUTER: loading CODE would evict, so admission is
+    // asked and records it. A second evicting load inside the floor is Busy.
+    let mut w = warmth(&map(&[RTR, CODE], 1, PINNED));
+    let fake = Fake::new(&["vis"], &ALL, 1);
+    let a = adm();
+    let t0 = Instant::now();
+    // Admission already saw an evicting load on this GPU a moment ago.
+    let slots = [Slot {
+        name: "x".into(),
+        pool: "standard/llm".into(),
+        busy: false,
+    }];
+    assert!(matches!(
+        a.lock().unwrap().advise("relay", "y", "standard/llm", 1, &slots, t0),
+        Advice::Admit { evicts: Some(_) }
+    ));
+    let sink = VecSink::default();
+    let out = w.handle(Trigger::ForgeOpen("p".into()), &fake, &a, &CALM, &sink, t0 + Duration::from_secs(1));
+    assert!(fake.loads.borrow().is_empty(), "Busy must mean no /load");
+    assert!(fake.unloads.borrow().is_empty(), "Busy must mean no unload");
+    assert!(out.loaded.is_empty());
+    assert_eq!(sink.names(), vec!["warmth.refused"]);
+}
+
+#[test]
+fn e_an_admitted_evicting_load_is_recorded_by_admission() {
+    let mut w = warmth(&map(&[RTR], 1, PINNED));
+    let fake = Fake::new(&["vis"], &ALL, 1);
+    let a = adm();
+    let t0 = Instant::now();
+    let out = w.handle(Trigger::ForgeOpen("p".into()), &fake, &a, &CALM, &VecSink::default(), t0);
+    assert_eq!(out.loaded, vec![RTR.to_string()]);
+    // The swap warmth made counts toward the floor for the next client.
+    let slots = [Slot {
+        name: RTR.into(),
+        pool: "standard/llm".into(),
+        busy: false,
+    }];
+    assert!(matches!(
+        a.lock().unwrap().advise("relay", CODE, "standard/llm", 1, &slots, t0 + Duration::from_secs(1)),
+        Advice::Busy { .. }
+    ));
+}
+
+// (f) ---------------------------------------------------------------------
+
+#[test]
+fn f_the_reconcile_is_a_silent_no_op_when_states_match() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    let fake = Fake::new(&[EMB, RTR], &ALL, 8);
+    let sink = VecSink::default();
+    let out = w.handle(Trigger::Reconcile, &fake, &adm(), &CALM, &sink, Instant::now());
+    assert_eq!(out, Outcome::default());
+    assert!(sink.0.borrow().is_empty());
+    assert!(fake.loads.borrow().is_empty() && fake.unloads.borrow().is_empty());
+}
+
+#[test]
+fn f_the_reconcile_logs_and_repairs_when_states_differ() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    let fake = Fake::new(&[EMB], &ALL, 8);
+    let out = w.handle(Trigger::Reconcile, &fake, &adm(), &CALM, &VecSink::default(), Instant::now());
+    assert!(out.logged);
+    assert_eq!(out.loaded, vec![RTR.to_string()]);
+}
+
+// (g) ---------------------------------------------------------------------
+
+#[test]
+fn g_a_non_role_model_is_never_loaded() {
+    let mut w = warmth(&map(&["rogue", RTR], 3, PINNED));
+    let fake = Fake::new(&[], &["rogue", EMB, RTR], 8);
+    let sink = VecSink::default();
+    w.handle(Trigger::ForgeOpen("p".into()), &fake, &adm(), &CALM, &sink, Instant::now());
+    w.handle(Trigger::Reconcile, &fake, &adm(), &CALM, &sink, Instant::now());
+    assert!(!fake.loads.borrow().iter().any(|m| m == "rogue"));
+    assert!(sink.0.borrow().iter().any(|e| matches!(e,
+        WarmthEvent::Refused { model, reason } if model == "rogue" && reason == "not_in_role_set")));
+}
+
+#[test]
+fn g_a_non_role_resident_is_never_unloaded_and_nothing_is_pulled() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    // RTR is not downloaded: refused, never pulled.
+    let fake = Fake::new(&["someone-elses"], &[EMB], 8);
+    let sink = VecSink::default();
+    w.handle(Trigger::Power { on_battery: true }, &fake, &adm(), &CALM, &sink, Instant::now());
+    w.handle(Trigger::ForgeOpen("p".into()), &fake, &adm(), &CALM, &sink, Instant::now());
+    assert!(fake.unloads.borrow().is_empty());
+    assert_eq!(*fake.loads.borrow(), vec![EMB.to_string()]);
+    assert!(sink.0.borrow().iter().any(|e| matches!(e,
+        WarmthEvent::Refused { model, reason } if model == RTR && reason == "not_downloaded")));
+}
+
+// (h) ---------------------------------------------------------------------
+
+#[test]
+fn h_warmth_never_writes_the_cap_record() {
+    let src = include_str!("warmth.rs");
+    let code = src.split("#[cfg(test)]").next().unwrap();
+    for banned in [
+        "capability",
+        "CapabilityDocument",
+        "write_capability_cache",
+        "record_measurement",
+        "accel_probe",
+    ] {
+        assert!(!code.contains(banned), "warmth.rs names {banned}");
+    }
+}
+
+// Plumbing ---------------------------------------------------------------
+
+#[test]
+fn forge_open_for_a_new_project_is_a_project_switch_and_both_load() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    let fake = Fake::new(&[], &ALL, 8);
+    let out = w.handle(Trigger::ForgeOpen("a".into()), &fake, &adm(), &CALM, &VecSink::default(), Instant::now());
+    assert_eq!(out.loaded, vec![EMB.to_string(), RTR.to_string()]);
+    fake.resident.borrow_mut().clear();
+    let out = w.handle(Trigger::ForgeOpen("b".into()), &fake, &adm(), &CALM, &VecSink::default(), Instant::now());
+    assert_eq!(out.loaded.len(), 2);
+}
+
+#[test]
+fn none_loadable_when_every_resident_is_protected() {
+    let mut w = warmth(&map(&[EMB, CODE, RTR], 2, PINNED));
+    let fake = Fake::new(&[EMB, CODE], &ALL, 8);
+    let sink = VecSink::default();
+    w.handle(Trigger::ForgeOpen("p".into()), &fake, &adm(), &CALM, &sink, Instant::now());
+    assert_eq!(sink.names(), Vec::<&str>::new(), "desired is capped at max_loaded: emb+code");
+    let mut w = warmth(&map(&[EMB, RTR], 2, PINNED));
+    let sink = VecSink::default();
+    w.handle(Trigger::ForgeOpen("p".into()), &fake, &adm(), &CALM, &sink, Instant::now());
+    assert_eq!(sink.names(), vec!["warmth.none_loadable"]);
+    assert!(fake.loads.borrow().is_empty());
+}
+
+#[test]
+fn a_profile_without_pin_or_order_gets_the_design_defaults() {
+    let p = warmth_policy(&map(&[EMB], 3, ""), "t").unwrap();
+    assert_eq!(p.pin, vec![EMB.to_string()]);
+    assert_eq!(p.evict_order, DEFAULT_EVICT_ORDER.map(String::from).to_vec());
+    assert_eq!(p.defaulted, vec!["pin", "evict_order"]);
+    let p = warmth_policy(&map(&[EMB], 3, PINNED), "t").unwrap();
+    assert!(p.defaulted.is_empty());
+}
+
+#[test]
+fn the_linux_profiles_pin_their_embed_and_carry_the_order() {
+    let json = crate::lemonade_role_preload::ROLE_MAP_JSON;
+    for profile in ["linux", "linux-cuda"] {
+        let p = warmth_policy(json, profile).unwrap();
+        assert!(p.defaulted.is_empty(), "{profile}");
+        let embeds: Vec<&String> = p.roles.iter().filter(|(r, _)| r == "EMBED").map(|(_, m)| m).collect();
+        assert!(!p.pin.is_empty() && p.pin.iter().all(|m| embeds.contains(&m)), "{profile}");
+        assert_eq!(p.evict_order, DEFAULT_EVICT_ORDER.map(String::from).to_vec());
+    }
+}
+
+#[test]
+fn psi_and_power_parsers() {
+    let psi = "some avg10=12.50 avg60=3.00 avg300=1.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=0\n";
+    assert_eq!(parse_psi_some_avg10(psi), Some(12.5));
+    assert_eq!(parse_psi_some_avg10("garbage"), None);
+    let s = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    assert!(on_battery_from(&s(&[("Mains", "0"), ("Battery", "")])));
+    assert!(!on_battery_from(&s(&[("Mains", "1"), ("Battery", "")])));
+    assert!(!on_battery_from(&s(&[("USB", "0")])), "a desktop is never on battery");
+}
+
+#[test]
+fn warmth_talks_to_localhost_never_127() {
+    let src = include_str!("warmth.rs");
+    assert!(!src.contains("127.0.0.1"));
+    assert_eq!(crate::lemonade_host::PROBE_HOST, "localhost");
+}

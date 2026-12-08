@@ -1,0 +1,70 @@
+# @trace spec:inference-policy-router
+# @trace order:2689-b2tf, order:2686-wvip
+#
+# Order 2689-b2tf (context-metered-local-experts-router, row A3, Linux):
+# warmth keeps the profile's role models warm on the Linux host. The behaviour
+# arms (a)-(h) are the cargo tests in
+# crates/tillandsias-headless/src/warmth_tests.rs (fixtures only: a fake
+# Lemonade, fake PSI and power). This litmus pins the shape those arms rest on,
+# grep-only, and proves the load-order guard REFUSES with a negative control.
+name: litmus:lemonade-warmth-linux-shape
+spec: inference-policy-router
+phase: pre-build
+description: >
+  Pin warmth's shape: one /load call site, after the load_admission advice;
+  pins and eviction order per profile in the role map; localhost only; no CAP
+  write; wired to forge_open and started beside the role preload. A negative
+  control injects a second /load before the admission call and the guard must
+  refuse it.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/warmth.rs
+  - workspace contains crates/tillandsias-headless/src/warmth_tests.rs
+  - workspace contains images/default/local-models-roles.json
+
+critical_path:
+  - step: "warmth exists, extends the role preload and reads the one profile selector"
+    command: "f=crates/tillandsias-headless/src/warmth.rs; grep -q 'use crate::lemonade_role_preload::' $f && grep -q 'host_profile::host_side_profile()' $f && grep -q 'fn warmth_policy' crates/tillandsias-headless/src/lemonade_role_preload.rs && echo 'ok: warmth extends the preload'"
+    timeout_ms: 3000
+    expected_behavior: "ok: warmth extends the preload"
+
+  - step: "exactly one /load call site, and it follows the load_admission advice"
+    command: "awk '/\\.advise\\(/{a=NR} /admin\\.load\\(/{n++; l=NR} END{exit !(n==1 && a>0 && a<l)}' crates/tillandsias-headless/src/warmth.rs && echo 'ok: every load is admitted first'"
+    timeout_ms: 3000
+    expected_behavior: "ok: every load is admitted first"
+
+  - step: "NEGATIVE CONTROL: a /load added before the admission call is REFUSED by the same guard"
+    command: "d=$(mktemp -d); sed '/pub(crate) fn handle(/i\\    fn bad(admin: \\&dyn PreloadAdmin) { let _ = admin.load(\"x\"); }' crates/tillandsias-headless/src/warmth.rs > \"$d/warmth.rs\"; if awk '/\\.advise\\(/{a=NR} /admin\\.load\\(/{n++; l=NR} END{exit !(n==1 && a>0 && a<l)}' \"$d/warmth.rs\"; then r=fail; else r=ok; fi; rm -rf \"$d\"; [ \"$r\" = ok ] && echo 'ok: an unadmitted load is refused'"
+    timeout_ms: 3000
+    expected_behavior: "ok: an unadmitted load is refused"
+
+  - step: "warmth never writes the CAP record and never names 127.0.0.1"
+    command: "f=crates/tillandsias-headless/src/warmth.rs; ! grep -Eq 'capabilit|accel_probe|record_measurement|127\\.0\\.0\\.1' $f && echo 'ok: no CAP write, localhost only'"
+    timeout_ms: 3000
+    expected_behavior: "ok: no CAP write, localhost only"
+
+  - step: "the linux and linux-cuda profiles carry pin and evict_order"
+    command: "f=images/default/local-models-roles.json; [ \"$(grep -c '\"pin\": \\[' $f)\" -ge 2 ] && [ \"$(grep -c '\"evict_order\": \\[\"MUSIC\", \"IMAGE\", \"TTS\", \"VISION\", \"CODE\", \"ROUTER\"\\]' $f)\" -ge 2 ] && echo 'ok: per-profile pins and order'"
+    timeout_ms: 3000
+    expected_behavior: "ok: per-profile pins and order"
+
+  - step: "the eight behaviour arms exist as tests"
+    command: "t=crates/tillandsias-headless/src/warmth_tests.rs; for a in a_ b_ c_ d_ e_ f_ g_ h_; do grep -q \"fn ${a}\" $t || { echo \"missing arm $a\"; exit 1; }; done; echo 'ok: arms a-h present'"
+    timeout_ms: 3000
+    expected_behavior: "ok: arms a-h present"
+
+  - step: "wired: forge_open notifies warmth and the tray starts it"
+    command: "m=crates/tillandsias-headless/src/main.rs; grep -q 'warmth::notify(warmth::Trigger::ForgeOpen' $m && grep -q 'spawn(warmth::run_host)' $m && echo 'ok: warmth wired'"
+    timeout_ms: 3000
+    expected_behavior: "ok: warmth wired"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "warmth admits every load, pins per profile, never writes CAP"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "litmus-lemonade-warmth-linux-shape"
+    artifact: "crates/tillandsias-headless/src/warmth.rs"

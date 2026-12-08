@@ -84,6 +84,9 @@ mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
+// 2689-b2tf (row A3): warmth keeps the role models warm on the Linux host.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod warmth;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -3371,6 +3374,9 @@ fn write_forge_launch_record(container: &str, project: &str, version: &str) -> O
         // operator's runtime dir.
         return Some(path);
     }
+    // 2689-b2tf: a forge opening is a warmth trigger (a no-op unless warmth runs).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    warmth::notify(warmth::Trigger::ForgeOpen(project.to_string()));
     let write = || -> std::io::Result<()> {
         let dir = path.parent().expect("the record has a parent dir");
         fs::create_dir_all(dir)?;
@@ -24699,6 +24705,13 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2689-b2tf (row A3): warmth, same gates as the preload; its own thread
+    // (it blocks on a channel with the 15-minute reconcile as its only timer).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    let _ = std::thread::Builder::new()
+        .name("warmth".into())
+        .spawn(warmth::run_host);
 
     // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
     // unless host mode is on (opt-in plus a loopback /health answer).
