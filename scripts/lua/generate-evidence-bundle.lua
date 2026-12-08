@@ -39,6 +39,8 @@
 -- (wc's padded 0, then `|| echo 0`), which is not JSON; this writes 0.
 -- =============================================================================
 
+-- The POSIX shell, resolved the native-Windows-safe way (2246-fkea).
+local SH = require("common.fixture").posix_shell()
 local GREEN, YELLOW, RED, NC = "\27[0;32m", "\27[0;33m", "\27[0;31m", "\27[0m"
 local function info(s) print(GREEN .. "[evidence]" .. NC .. " " .. s) end
 local function errl(s) io.stderr:write(RED .. "[evidence]" .. NC .. " " .. s .. "\n") end
@@ -68,7 +70,7 @@ end
 local function merged(argv, timeout_ms)
     local q = {}
     for _, a in ipairs(argv) do q[#q + 1] = "'" .. a:gsub("'", "'\\''") .. "'" end
-    local o, c = run({ "bash", "-s" }, { stdin = "exec 2>&1\nexec " .. table.concat(q, " ") .. "\n", timeout_ms = timeout_ms })
+    local o, c = run({ SH, "-s" }, { stdin = "exec 2>&1\nexec " .. table.concat(q, " ") .. "\n", timeout_ms = timeout_ms })
     return o, c
 end
 local function now_iso() return text.trim((run({ "date", "-u", "+%Y-%m-%dT%H:%M:%SZ" }))) end
@@ -198,7 +200,7 @@ info("Tests completed: " .. suites .. " suites passed")
 
 -- ── traces ───────────────────────────────────────────────────────────────────
 info("Validating trace coverage...")
-local to = merged({ "bash", ROOT .. "/scripts/validate-traces.sh" }, 1800000)
+local to = merged({ SH, ROOT .. "/scripts/validate-traces.sh" }, 1800000)
 local trace_out = to:gsub("\n$", "")
 local terr, twarn = 0, 0
 for _, l in ipairs(lines(trace_out)) do
@@ -231,7 +233,7 @@ if REUSE then
     litmus_out = table.concat(sources, "")
 else
     info("Running litmus tests...")
-    local o = merged({ "bash", ROOT .. "/scripts/run-litmus-test.sh" }, 7200000)
+    local o = merged({ SH, ROOT .. "/scripts/run-litmus-test.sh" }, 7200000)
     sources = { o }
     litmus_out = o
     write(STAGING .. "/litmus-run.log", litmus_out)

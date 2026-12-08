@@ -42,6 +42,11 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: evidence reuse enabled"
 
+  - step: "NEGATIVE CONTROL: the evidence generator must FAIL on a flag it does not know (exit 3, named), so the reuse flag above is parsed, not ignored"
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/generate-evidence-bundle.lua -- --no-such-flag 2>&1); rc=$?; [ \"$rc\" -eq 3 ] && case \"$out\" in *'Unknown flag: --no-such-flag'*) echo 'ok: unknown flag refused' ;; esac"
+    timeout_ms: 30000
+    expected_behavior: "ok: unknown flag refused"
+
   - step: "evidence bundle litmus totals use phase summaries"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-evidence-bundle-litmus-summary.lua 2>&1"
     timeout_ms: 3000
