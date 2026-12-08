@@ -824,7 +824,56 @@ pub fn chunk_corpus(root: &Path) -> Vec<Chunk> {
             }
         }
     }
+    for file in project_doc_files(root) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = to_repo_relative(root, &file);
+        if is_pruned(&rel) {
+            continue;
+        }
+        for mut c in chunk_markdown(&rel, PROJECT_KIND, &text) {
+            c.id = next_id;
+            next_id += 1;
+            chunks.push(c);
+        }
+    }
     chunks
+}
+
+/// @trace order:2692-afz3. The kind of the project's OWN prose: the root's
+/// top-level `*.md` (README.md first among them) and `docs/**/*.md`. Without
+/// it a small project's index was its bundled cheatsheets plus a few specs.
+/// Measured on doris 2026-12-08 (tlatoani.net): 6 project chunks against 3,183
+/// cheatsheet chunks, and README.md, which held the answer, was never
+/// chunked at all.
+pub const PROJECT_KIND: &str = "project";
+
+/// The project's own markdown, outside every CORPUS_ROOTS root: top-level
+/// `*.md` (not recursive, so a vendored tree is never swept in) and
+/// `docs/**/*.md` except `docs/cheatsheets`, which is already the cheatsheet
+/// root (indexing it twice would seat duplicate chunks at every rank).
+/// Sorted, so chunk ids stay stable for a given tree.
+pub fn project_doc_files(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().is_some_and(|x| x == "md") {
+                out.push(p);
+            }
+        }
+    }
+    let docs = root.join("docs");
+    if docs.is_dir() {
+        for p in walk_files(&docs, &["md"], &[]) {
+            if !p.starts_with(root.join("docs").join("cheatsheets")) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Walk the corpus under `root` and return only chunks whose domain matches
@@ -836,9 +885,11 @@ pub fn chunk_corpus_filtered(root: &Path, domain: Option<&str>) -> Vec<Chunk> {
         Some(d) => all
             .into_iter()
             .filter(|c| {
-                CORPUS_DOMAINS
-                    .iter()
-                    .any(|(r, dom)| *dom == d && c.path.starts_with(r))
+                // project chunks live under no root, so they match by kind
+                (d == PROJECT_KIND && c.kind == PROJECT_KIND)
+                    || CORPUS_DOMAINS
+                        .iter()
+                        .any(|(r, dom)| *dom == d && c.path.starts_with(r))
             })
             .collect(),
     }
@@ -2639,6 +2690,63 @@ mod tests {
                 panic!("a 0.80 best is covered, got OutOfCoverage {{ best: {best} }}")
             }
         }
+    }
+
+    /// 2692-afz3: a small project's own prose is in the corpus. README.md and
+    /// other top-level *.md, and docs/**/*.md, are chunked as `project`; a
+    /// nested tree outside docs/ is not swept in, and docs/cheatsheets stays
+    /// the cheatsheet root only (never indexed twice).
+    #[test]
+    fn chunk_corpus_indexes_the_projects_own_docs_as_project() {
+        let root = std::env::temp_dir().join(format!("tp-project-docs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let w = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        w(
+            "README.md",
+            "# QR dialog\n\nThe QR dialog encodes the page URL.\n",
+        );
+        w("NOTES.md", "# Notes\n\nproject notes\n");
+        w("docs/guide.md", "# Guide\n\nhow to use it\n");
+        w("docs/cheatsheets/jq.md", "# jq\n\njq filters\n");
+        w("public/vendor/lib.md", "# vendored\n\nnot ours\n");
+        w("cheatsheets/utils/yq.md", "# yq\n\nyq filters\n");
+        let chunks = chunk_corpus(&root);
+        let kind_of = |p: &str| -> Vec<String> {
+            chunks
+                .iter()
+                .filter(|c| c.path == p)
+                .map(|c| c.kind.clone())
+                .collect()
+        };
+        assert!(
+            kind_of("README.md").iter().all(|k| k == PROJECT_KIND)
+                && !kind_of("README.md").is_empty()
+        );
+        assert!(!kind_of("NOTES.md").is_empty());
+        assert!(!kind_of("docs/guide.md").is_empty());
+        assert_eq!(
+            kind_of("docs/cheatsheets/jq.md"),
+            vec!["cheatsheet".to_string()],
+            "indexed once, as cheatsheet"
+        );
+        assert!(
+            kind_of("public/vendor/lib.md").is_empty(),
+            "nested trees are not swept in"
+        );
+        assert_eq!(
+            kind_of("cheatsheets/utils/yq.md"),
+            vec!["cheatsheet".to_string()]
+        );
+        let filtered = chunk_corpus_filtered(&root, Some(PROJECT_KIND));
+        assert!(
+            filtered.iter().any(|c| c.path == "README.md"),
+            "the project domain filter finds it"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // ── 2685-ggf3: the per-embedder refusal-floor table ──────────────────

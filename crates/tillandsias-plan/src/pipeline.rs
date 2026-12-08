@@ -911,13 +911,16 @@ pub async fn run_grounded(
         // ORDER 1822-dmwz: dense cosine fused with BM25 over the variant's
         // own words by RRF; the carried score is still the cosine, so the
         // floors below keep their calibrated meaning. RETRIEVE_K unchanged.
-        let top = spec::hybrid_top_k(
+        // 2692-afz3: project chunks first; cheatsheets only when the
+        // project tier is under its floor.
+        let (top, _coverage_by_domain) = tiered_top_k(
             &p.prompt,
             qv,
-            &entry.vectors,
-            entry.lexical(),
+            entry,
             &selected,
             RETRIEVE_K,
+            &thresholds,
+            domain.is_some(),
         );
         // Coverage is decided by the BEST score; citation-worthiness per
         // chunk. A variant whose best hit is under the refusal floor is
@@ -1263,6 +1266,81 @@ fn excerpt_of(text: &str, max_chars: usize) -> String {
     s
 }
 
+/// @trace order:2692-afz3. Project-first retrieval. With no domain filter,
+/// the project's own chunks (every kind except the bundled `cheatsheet`) are
+/// ranked first. When their best hit clears the refusal rule, the answer is
+/// project-only and the cheatsheets are not consulted. When it does not, the
+/// top k/2 project hits come first, then the top cheatsheet hits fill the
+/// rest, so the bundle can still answer a tool question without drowning the
+/// project. A domain filter keeps the old single ranking.
+///
+/// Why tiers and not a score boost: doris 2026-12-08 (tlatoani.net,
+/// Qwen3-Embedding-0.6B) measured the best project chunk at .516, 7th behind
+/// cheatsheet chunks at .530-.550. A boost would need a measured margin per
+/// embedder; the tier needs none.
+///
+/// Returns the ordered hits and the per-domain coverage the answer reports.
+pub fn tiered_top_k(
+    query: &str,
+    qv: &[f32],
+    entry: &SpecIndexEntry,
+    selected: &[usize],
+    k: usize,
+    thresholds: &spec::RefusalThresholds,
+    domain_filtered: bool,
+) -> (Vec<(usize, f32)>, serde_json::Value) {
+    let rank = |idx: &[usize], k: usize| {
+        spec::hybrid_top_k(query, qv, &entry.vectors, entry.lexical(), idx, k)
+    };
+    let best_of = |hits: &[(usize, f32)]| hits.iter().map(|(_, s)| *s).fold(0.0f32, f32::max);
+    let clears = |hits: &[(usize, f32)]| {
+        let scored: Vec<ScoredChunk> = hits
+            .iter()
+            .map(|(i, s)| ScoredChunk {
+                chunk: entry.chunks[*i].clone(),
+                score: *s,
+            })
+            .collect();
+        matches!(
+            spec::apply_refusal_rule(scored, Some(query), thresholds),
+            spec::FloorDecision::Keep(_)
+        )
+    };
+    let (project, bundle): (Vec<usize>, Vec<usize>) = selected
+        .iter()
+        .partition(|&&i| entry.chunks[i].kind != "cheatsheet");
+    if domain_filtered || project.is_empty() || bundle.is_empty() {
+        let hits = rank(selected, k);
+        let cov = serde_json::json!({
+            "tiered": false,
+            "project": {"chunks": project.len()},
+            "cheatsheet": {"chunks": bundle.len()},
+        });
+        return (hits, cov);
+    }
+    let p_hits = rank(&project, k);
+    let p_ok = clears(&p_hits);
+    if p_ok {
+        let cov = serde_json::json!({
+            "tiered": true,
+            "project": {"chunks": project.len(), "best": best_of(&p_hits), "above_refusal_floor": true},
+            "cheatsheet": {"chunks": bundle.len(), "consulted": false},
+        });
+        return (p_hits, cov);
+    }
+    let c_hits = rank(&bundle, k);
+    let c_ok = clears(&c_hits);
+    let keep_p = (k / 2).min(p_hits.len());
+    let mut hits: Vec<(usize, f32)> = p_hits[..keep_p].to_vec();
+    hits.extend(c_hits.iter().take(k - keep_p).copied());
+    let cov = serde_json::json!({
+        "tiered": true,
+        "project": {"chunks": project.len(), "best": best_of(&p_hits), "above_refusal_floor": false},
+        "cheatsheet": {"chunks": bundle.len(), "consulted": true, "best": best_of(&c_hits), "above_refusal_floor": c_ok},
+    });
+    (hits, cov)
+}
+
 /// Retrieve-only answer for `query` over `entry`: the top hits with path,
 /// lines, key, kind, score, whether each clears the per-chunk floor, and an
 /// excerpt, inside [`RETRIEVE_EXCERPT_BUDGET`]. Never calls a chat endpoint.
@@ -1328,15 +1406,16 @@ pub fn run_retrieve(
             Vec::new(),
         );
     };
-    let top = spec::hybrid_top_k(
+    let (thresholds, floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
+    let (top, coverage_by_domain) = tiered_top_k(
         query,
         &qv,
-        &entry.vectors,
-        entry.lexical(),
+        entry,
         &selected,
         RETRIEVE_K,
+        &thresholds,
+        domain.is_some(),
     );
-    let (thresholds, floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
     let mut left = RETRIEVE_EXCERPT_BUDGET;
     let results: Vec<serde_json::Value> = top
         .iter()
@@ -1392,6 +1471,7 @@ pub fn run_retrieve(
         "query": query,
         "results": results,
         "coverage": coverage,
+        "coverage_by_domain": coverage_by_domain,
         "freshness": fresh,
         "rag_source_commit": freshness.source_commit(),
     })
@@ -2010,6 +2090,81 @@ mod tests {
             chat_calls.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "retrieve-only must never contact the synthesis endpoint"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2692-afz3: project-first retrieval ─────────────────────────
+
+    /// An index whose chunk i carries vectors[i], so a test can make the
+    /// bundled cheatsheet the closer match on purpose.
+    fn entry_with_vectors(dir: &Path, chunks: Vec<Chunk>, vectors: &[&str]) -> SpecIndexEntry {
+        let _ = entry_with(dir, chunks, Some("c0ffee1"));
+        std::fs::write(dir.join("vectors.jsonl"), vectors.join("\n") + "\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("fixture entry reloads")
+    }
+
+    /// doris's case, red before this order: the cheatsheet is the closer
+    /// cosine (1.0 vs 0.30, both chunks name the words), and the project's
+    /// README must still come first. The project tier is under the floor, so
+    /// the cheatsheet is consulted and follows it.
+    #[test]
+    fn project_ranks_before_a_closer_cheatsheet_and_coverage_is_per_domain() {
+        let root = fixture_root("tier-under");
+        let mut readme = chunk(0, "qr dialog", "project", "README.md");
+        readme.text = "the qr dialog encodes the page url".to_string();
+        let mut sheet = chunk(1, "jq", "cheatsheet", "cheatsheets/utils/jq.md");
+        sheet.text = "jq encodes json; the qr dialog is not here".to_string();
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![readme, sheet],
+            &["[0.3,0.954]", "[1.0,0.0]"],
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "what does the qr dialog encode");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r[0]["path"], "README.md", "project first: {v}");
+        assert_eq!(r[1]["path"], "cheatsheets/utils/jq.md", "{v}");
+        assert!(
+            r[1]["score"].as_f64() > r[0]["score"].as_f64(),
+            "the cheatsheet IS closer: {v}"
+        );
+        let cov = &v["coverage_by_domain"];
+        assert_eq!(cov["tiered"], true, "{v}");
+        assert_eq!(cov["project"]["above_refusal_floor"], false, "{v}");
+        assert_eq!(cov["cheatsheet"]["consulted"], true, "{v}");
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project tier that clears the floor answers alone: the cheatsheets
+    /// are not consulted, however close they are.
+    #[test]
+    fn a_covered_project_answers_alone() {
+        let root = fixture_root("tier-covered");
+        let mut readme = chunk(0, "qr dialog", "project", "README.md");
+        readme.text = "the qr dialog encodes the page url".to_string();
+        let mut sheet = chunk(1, "jq", "cheatsheet", "cheatsheets/utils/jq.md");
+        sheet.text = "the qr dialog encodes the page url".to_string();
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![readme, sheet],
+            &["[0.95,0.312]", "[1.0,0.0]"],
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "the qr dialog encodes the page url");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r.len(), 1, "project only: {v}");
+        assert_eq!(r[0]["path"], "README.md", "{v}");
+        assert_eq!(
+            v["coverage_by_domain"]["project"]["above_refusal_floor"], true,
+            "{v}"
+        );
+        assert_eq!(
+            v["coverage_by_domain"]["cheatsheet"]["consulted"], false,
+            "{v}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

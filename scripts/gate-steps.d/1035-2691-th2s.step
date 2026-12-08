@@ -1,0 +1,14 @@
+# Gate step 2691-th2s — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The forge's Local Experts index: an embed endpoint that comes
+# up after the re-probe window (the Windows relay forwarder) still gets the
+# index built; the embed model is the role map's EMBED for the active profile;
+# a model Lemonade does not list is refused, typed, and nothing is embedded;
+# two embed models publish two separately marked entries. Red before
+# 2691-th2s: 3 of 4 arms (doris 2026-12-08).
+STEP_DESC="Checking the forge expert index retries a late endpoint and embeds only the role map's served model (2691-th2s)"
+STEP_LUA="scripts/lua/test-forge-expert-index-retry-and-role-embed.lua"
+STEP_ERROR="the forge expert index can stay unbuilt for a forge's life or embed with a model the role map or Lemonade does not name (2691-th2s); see which arm failed above"
+STEP_OK="the forge expert index retries a late endpoint and embeds only the role map's served model"
+STEP_READS="images/default/lib-common.sh images/default/lib-embed-endpoint.sh images/default/forge-expert-corpus.sh images/default/local-models-roles.json scripts/lua/test-forge-expert-index-retry-and-role-embed.lua"
+STEP_SECOND_REGIME="doris 2026-12-08 msys ok:forge-expert-index-retry-and-role-embed:4 arms"
