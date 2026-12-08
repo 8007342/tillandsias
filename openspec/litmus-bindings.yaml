@@ -262,6 +262,7 @@ specs:
   - litmus:fragment-closure-evidence-gate-shape
   - litmus:fragment-status-loss-attribution-shape
   - litmus:added-fragment-parse-gate-shape
+  - litmus:check-litmus-pin-claims
   - litmus:fold-incompleteness-typed-shape
   - litmus:release-runbook-external-preconditions-shape
   - litmus:script-exec-bit-shape

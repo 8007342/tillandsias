@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-relay-preflight-deciders-round-2-to-lua
+    order: 2706-pxc6
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, relay-preflight]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:check-litmus-pin-claims"
+    owned_files: [scripts/check-litmus-pin-claims.sh, scripts/lua/check-litmus-pin-claims.lua, scripts/lua/test-check-litmus-pin-claims.lua, scripts/preflight-fixtures-default-target.sh]
+    title: |
+      Port the remaining unclaimed relay-preflight shell deciders to Lua as one bundle: check-litmus-pin-claims.sh, then preflight-fixtures-default-target.sh
+    context: |
+      Coordinator rule (2026-12-08): one PR per directory or domain bundle. check-litmus-pin-claims measured byte-identical to the .sh on this tree (58 checked) and on a mixed tree (an unresolvable, an unbound and a wrapped claim).
+    exit_criteria:
+      - both .sh are deleted and every reader runs the .lua
+      - each port has a fixture with a mutant arm

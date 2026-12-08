@@ -407,7 +407,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
             # 2701-gr4c: a Lua decider since its port; PLAN_PROBE_ROOT pins THIS tree.
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" PLAN_PROBE_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-plan-binary-probe-usage.lua" ;;
-        check-litmus-pin-claims) _cap bash "$SELF_DIR/check-litmus-pin-claims.sh" ;;
+        check-litmus-pin-claims)
+            # 2706-pxc6: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-litmus-pin-claims.lua" ;;
         check-script-exec-bits) _cap bash "$SELF_DIR/check-script-exec-bits.sh" ;;
         check-added-fragments-parse)
             _lua_runner "$name" || return 3
