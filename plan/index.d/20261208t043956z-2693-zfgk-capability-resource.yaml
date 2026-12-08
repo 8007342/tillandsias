@@ -31,4 +31,4 @@ packets:
     related: [2686-wvip]
     next_action: Land after #2084. The forge-side forge-plan.sh MCP still lists no resources; proxying it to the lane is a follow-up.
     events:
-      - event: {type: note, ts: "2026-12-08T04:00:00Z", host: memo, summary: "A2 Linux half: lane MCP serves forge-plan://capability and cap_changed; branch work/2693-zfgk on origin/work/2686-wvip."}
+      - event: {type: note, ts: "2026-12-08T04:39:56Z", host: memo, summary: "A2 Linux half: lane MCP serves forge-plan://capability and cap_changed; branch work/2693-zfgk on origin/work/2686-wvip."}
