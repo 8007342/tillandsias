@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: litmus-decide-cache-replays-an-environment-failure-as-a-tree-verdict
+    order: "2700-32xt"
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [litmus, gate, cache]
+    estimated_hours: 3
+    title: "litmus-decide caches 'linker cc not found' as refused:cargo-test:compile-error and replays it in an environment that can compile"
+    context: |
+      MEASURED on yoga 2026-12-08, order 2699-thhe. A cargo-test litmus step run on the Silverblue HOST (no C toolchain)
+      answered refused:cargo-test:compile-error, with stderr "error: linker cc not found". The next run, inside the
+      tillandsias-builder toolbox where the crate builds, answered the SAME refusal with cache=hit:age=15s, because the
+      key (scripts/lua/litmus-decide.lua: package, argv, HEAD, diff sha) has no environment in it. That makes an
+      environment failure a durable verdict about the tree.
+      LITMUS_DECIDE_NO_CACHE=1 did not take effect through scripts/with-tillandsias-builder.sh scripts/run-litmus-test.sh:
+      the run still said cache=hit. Six such entries sat in target/plan-scratch/litmus-decide-cache/ on yoga, some
+      from earlier sessions; deleting them made the step PASS.
+    exit_criteria:
+      - "A producer failure that is not about the tree (linker or toolchain missing, could-not-run) is never cached; a fixture asserts the second run re-executes."
+      - "The cache key includes the environment that compiled (at least the toolchain/host identity), or entries from another environment are not served."
+      - "LITMUS_DECIDE_NO_CACHE=1 reaches litmus-decide when set on the run-litmus-test.sh command line, shown by a fixture reading cache=off."
+    unscoreable: "pinned-elsewhere: the fixture written in the same PR."
+    next_action: "Unclaimed."
+    provenance: "yoga 2026-12-08, found while running litmus:curated-event-privacy."
+    events:
+      - type: filed
+        ts: "2026-12-08T08:42:04Z"
+        host: yoga
+        summary: "filed ready"

@@ -351,7 +351,6 @@ scripts scripts/check-release-asset-integrity.sh 11
 scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/check-script-exec-bits.sh 6
 scripts scripts/check-sigpipe-verdict-pipelines-added.sh 15
-scripts scripts/check-skill-canonicalization.sh 4
 scripts scripts/check-test-baseline.sh 8
 scripts scripts/claim-ledger-node.sh 6
 scripts scripts/clear-vault-host-credentials.sh 1
@@ -417,10 +416,6 @@ scripts scripts/push-plan-fragments-to-trunk.sh 19
 scripts scripts/rank-refusal-hits.sh 9
 scripts scripts/record-ci-phase-result.sh 10
 scripts scripts/record-expert-accuracy.sh 4
-scripts scripts/refusal-calibration/apply-relabelled-561.sh 2
-scripts scripts/refusal-calibration/inject-negatives.sh 2
-scripts scripts/refusal-calibration/measure-bands.sh 1
-scripts scripts/refusal-calibration/measure-recall-at-k.sh 5
 scripts scripts/regenerate-readme.sh 8
 scripts scripts/relay-preflight.sh 13
 scripts scripts/release-freeze.sh 8
@@ -451,7 +446,6 @@ scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-opencode-vault-auth-content.sh 3
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
 scripts scripts/test-plan-only-lane-structural.sh 8
-scripts scripts/test-podman-mock-refusal.sh 4
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-sigpipe-verdict-pipelines.sh 3
