@@ -905,6 +905,7 @@ pub(crate) struct UnixConnHandle {
 }
 
 /// Per-line cap on fs.connect_unix reads (the lane's own MCP line cap).
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const MAX_CONN_LINE_BYTES: usize = 8 * 1024 * 1024;
 
 impl UnixConnHandle {

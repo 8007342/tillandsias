@@ -15,7 +15,7 @@ use std::process::{Command, Output};
 const URI: &str = "forge-plan://capability";
 
 fn relay_script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
         .join("../../images/default/config-overlay/mcp/forge-plan-resources.lua")
 }
 
@@ -191,7 +191,7 @@ fn connect_outside_a_declared_root_is_refused() {
 
 fn forge_plan_sh() -> String {
     std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
             .join("../../images/default/config-overlay/mcp/forge-plan.sh"),
     )
     .unwrap()
