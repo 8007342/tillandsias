@@ -1,7 +1,7 @@
 -- @env PATH HOME
 -- @trace order:1261-bn7v, order:1458-8y85, order:2285-cbtf, order:2367-wtse
 --
--- test-append-vs-origin-fold.lua — check-append-vs-origin-fold.sh refuses an append that drops a
+-- test-append-vs-origin-fold.lua — check-append-vs-origin-fold.lua (the .sh's port, 2710-dr38) refuses an append that drops a
 -- line origin's fold holds. Ported from the .sh of the same name (2367-wtse). Scratch
 -- repositories whose origin/linux-next is a local ref.
 --
@@ -9,13 +9,16 @@
 --   3 the same scoped to the push                        4 what each scope folds
 --   5 a spent deadline is could-not-run, exit 3          6 a --replace acknowledging origin's value
 --   is admitted   7 one against a stale fold is refused
+--   8 MUTANT (2710-dr38): a checker copy whose line comparison never sees a drop
+--     admits arm 1's stale-base append, so arm 1 is what catches it
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-append-vs-origin-fold.lua
 -- Verdict: ok:append-vs-origin-fold:<n> arms | violation:... | skip:append-vs-origin-fold:...
 
 local fixture = require "common.fixture"
 local T = fixture.new("append-vs-origin-fold")
-local SH, PLAN = fixture.posix_shell(), fixture.plan_binary()
+local PLAN = fixture.plan_binary()
+local CHECK = fixture.repo_root() .. "/scripts/lua/check-append-vs-origin-fold.lua"
 if PLAN == "" then T:skip("no-plan-binary") end
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN }
 local L1 = "L1-PEER-WARNING-DO-NOT-DROP"
@@ -29,7 +32,7 @@ local function L1_AT(tail) return "BASE LINE.\n\n[2026-01-01T00:00:01Z host-a] "
 local function repo(with_l1)
     local d = T:git_repo()
     fs.mkdir(d.rel .. "/plan/index.d"); fs.mkdir(d.rel .. "/scripts")
-    for _, s in ipairs{ "check-append-vs-origin-fold.sh", "plan-binary-probe.sh" } do fs.write(d.rel .. "/scripts/" .. s, fs.read("scripts/" .. s)) end
+    fs.write(d.rel .. "/scripts/plan-binary-probe.sh", fs.read("scripts/plan-binary-probe.sh"))
     fs.write(d.rel .. "/plan/index.yaml", "packets:\n  - packet_id: fixture-packet\n    order: 950-fix\n    status: ready\n    next_action: |\n      BASE LINE.\n")
     fs.write(d.rel .. "/" .. ORIGIN, frag("next_action", 1, "host-a", L1_AT()))
     local function land(m)
@@ -43,11 +46,14 @@ local function repo(with_l1)
     d.push(with_l1 and L1_AT("\n\n[2026-01-01T00:00:02Z host-b] L2-FROM-A-CURRENT-BASE") or "BASE LINE.\n\n[2026-01-01T00:00:02Z host-b] L2-FROM-A-STALE-BASE")
     return d
 end
-local function check(d, arg, more)
+local function check(d, arg, more, script)
     local e = {}
     for k, v in pairs(E) do e[k] = v end
     for k, v in pairs(more or {}) do e[k] = v end
-    local r = proc.run{ argv = { SH, "scripts/check-append-vs-origin-fold.sh", arg }, cwd = d.abs, env = e, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000 }
+    -- The checkout's own .lua, rooted at the scratch repo by its cwd.
+    local argv = { PLAN, "script", "run", script or CHECK }
+    if arg then argv[#argv + 1] = "--"; argv[#argv + 1] = arg end
+    local r = proc.run{ argv = argv, cwd = d.abs, env = e, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000 }
     local o = (r.stdout or "") .. (r.stderr or "")
     return { rc = r.code, o = o, t = text.trim(o), why = "rc=" .. tostring(r.code) .. " " .. o:sub(1, 400) }
 end
@@ -89,4 +95,17 @@ T:arm("6 a --replace acknowledging origin's value is admitted", x.rc == 0 and te
 d = repo(true); d.push("BASE LINE, REVIEWED AND REWRITTEN.", '    replaces_sha256: "' .. sha("BASE LINE.") .. '"\n')
 x = check(d, PUSHED)
 T:arm("7 one written against a stale fold is refused", x.rc ~= 0 and text.contains(x.o, REFUSED .. ":replace-against-stale-fold"), x.why)
+-- 8 MUTANT: the comparison disabled, in a copy under the kit scratch.
+local src = fs.read("scripts/lua/check-append-vs-origin-fold.lua")
+local site = "and not have[l] then"
+local ms = T:scratch("mutant")
+local s1, e1 = src:find(site, 1, true)
+if not s1 then
+    T:arm("8 MUTANT the mutation site exists (else the mutant never applies)", false, "no '" .. site .. "' in the checker")
+else
+    fs.write(ms.rel .. "/check-mutant.lua", src:sub(1, s1 - 1) .. "and false then" .. src:sub(e1 + 1))
+    x = check(repo(false), nil, nil, ms.abs .. "/check-mutant.lua")
+    T:arm("8 MUTANT a copy that never sees a dropped line admits arm 1's stale append",
+        x.rc == 0 and x.o:sub(1, 28) == "ok:append-vs-origin:checked:", x.why)
+end
 T:finish()

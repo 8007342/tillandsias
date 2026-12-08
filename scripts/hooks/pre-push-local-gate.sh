@@ -1884,7 +1884,7 @@ attempt_plan_only_lane() {
     # against the fold the WRITING HOST HOLDS, and a peer's append this host has
     # not fetched is invisible to it. The lane already fetches, so the lane is
     # where the comparison can be made.
-    if [[ -f scripts/check-append-vs-origin-fold.sh ]]; then
+    if [[ -f scripts/lua/check-append-vs-origin-fold.lua ]]; then
         # ORDER 1310-7apk: fold only the pairs THIS PUSH's fragments write. The
         # whole-corpus scope cost 116 s on pirria and ~2 min on yolanda for a
         # one-line push. A push with no index.d fragment has nothing to fold.
@@ -1897,7 +1897,8 @@ attempt_plan_only_lane() {
         if [[ ${#_afold[@]} -eq 0 ]]; then
             out="ok:append-vs-origin:checked:0"
         else
-            out="$(bash scripts/check-append-vs-origin-fold.sh "${_afold[@]}" 2>&1)" || _afold_rc=$?
+            # Lua since 2710-dr38, on the lane's own plan binary.
+            out="$("$plan_bin" script run scripts/lua/check-append-vs-origin-fold.lua -- --plan "$plan_bin" "${_afold[@]}" 2>&1)" || _afold_rc=$?
         fi
         if [[ "$_afold_rc" -eq 3 ]]; then
             echo "plan-only lane: validation COULD NOT RUN — the fold comparison outlived its deadline (1310-7apk); this is not a verdict on the push:" >&2
@@ -1909,7 +1910,7 @@ attempt_plan_only_lane() {
             return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-append-vs-origin-fold.sh absent — skipped")
+        LANE_NOTES+=("scripts/lua/check-append-vs-origin-fold.lua absent — skipped")
     fi
 
     # ── Accept ────────────────────────────────────────────────────────────────
