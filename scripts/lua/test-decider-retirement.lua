@@ -76,7 +76,7 @@ for l in fs.read(ALLOW):gmatch("[^\n]+") do
     if p then entries[#entries + 1] = p end
 end
 -- §6.5: the fixed rows, then what its globs resolve to.
-for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh" } do want[#want + 1] = f end
+for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh" } do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end
 table.sort(entries); table.sort(want)
 T:arm("4a the allowlist is the §6.5 table", #entries > 8 and table.concat(entries, "\n") == table.concat(want, "\n"), table.concat(entries, " ") .. " / " .. table.concat(want, " "))
