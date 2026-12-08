@@ -2,26 +2,29 @@
 name: litmus:inference-tier-probe-shape
 spec: inference-container
 phase: pre-build
-description: Verify the inference hardware-tier probe emits the pinned falsifiable grammar, agrees with hardware truth, and degrades honestly
+description: >
+  Verify the inference hardware-tier probe emits the pinned falsifiable grammar
+  and degrades honestly. Since 2681-apqb the probe is
+  scripts/lua/inference-tier-probe.lua (ported from inference-tier-probe.sh):
+  the tier:<class> token stays first and unchanged (order 392), and the line
+  gains npu=<vendor>:<engine> (hybrid lane Y3). The NPU arms and the
+  stubbed-GPU degradation are litmus:npu-vendor-tier-line.
 severity: medium
 size: instant
 
 preconditions:
-  - workspace contains scripts/inference-tier-probe.sh
-  - bash is available in PATH
+  - workspace contains scripts/lua/inference-tier-probe.lua
 
 critical_path:
-  - step: "probe exists, is executable, and documents the grammar"
-    command: "test -x scripts/inference-tier-probe.sh && grep -Fq 'tier:(gpu-cuda|gpu-rocm|metal|cpu)' scripts/inference-tier-probe.sh"
+  - step: "probe exists and documents the grammar, class token first"
+    command: "test -f scripts/lua/inference-tier-probe.lua && grep -Fq 'tier:(gpu-cuda|gpu-rocm|metal|cpu) npu=(none|xdna|intel-npu):(engine-ready|engine-absent)' scripts/lua/inference-tier-probe.lua && echo 'ok: grammar documented'"
     timeout_ms: 3000
+    expected_behavior: "ok: grammar documented"
 
-  - step: "probe emits exactly one line in the pinned grammar"
-    command: "d=$(mktemp -d); printf '#!/bin/sh\\nexit 1\\n' > \"$d/tillandsias\"; chmod +x \"$d/tillandsias\"; out=$(PATH=\"$d:$PATH\" scripts/inference-tier-probe.sh); rm -rf \"$d\"; echo \"$out\"; [ \"$(printf '%s' \"$out\" | wc -l)\" -le 1 ] && printf '%s' \"$out\" | grep -qE '^tier:(gpu-cuda|gpu-rocm|metal|cpu)$'"
-    timeout_ms: 10000
-
-  - step: "falsifiability: with GPU tools shadowed by failing stubs, a linux host degrades to tier:cpu (darwin stays tier:metal)"
-    command: "d=$(mktemp -d); for t in nvidia-smi rocminfo tillandsias; do printf '#!/bin/sh\\nexit 1\\n' > \"$d/$t\"; chmod +x \"$d/$t\"; done; out=$(PATH=\"$d:$PATH\" scripts/inference-tier-probe.sh); rm -rf \"$d\"; echo \"$out\"; if [ \"$(uname -s)\" = Darwin ]; then [ \"$out\" = tier:metal ]; else [ \"$out\" = tier:cpu ]; fi"
-    timeout_ms: 10000
+  - step: "the probe answers this host with one line that starts with the class token"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/inference-tier-probe.lua"
+    timeout_ms: 60000
+    expected_behavior: "tier:"
 
   - step: "runtime device gating: cuda tier requires a CDI spec and warns with the remedy when absent (source pin)"
     command: "grep -Fq 'nvidia_cdi_available' crates/tillandsias-headless/src/main.rs && grep -Fq 'nvidia-ctk cdi generate' crates/tillandsias-headless/src/main.rs"
@@ -36,5 +39,5 @@ observability:
     test: "inference-tier-probe-shape"
 
 rollback:
-  on_failure: "inspect scripts/inference-tier-probe.sh and detect_inference_tier()/build_inference_run_args in crates/tillandsias-headless/src/main.rs"
-  command: "sed -n '1,60p' scripts/inference-tier-probe.sh"
+  on_failure: "inspect scripts/lua/inference-tier-probe.lua and detect_inference_tier()/build_inference_run_args in crates/tillandsias-headless/src/main.rs"
+  command: "sed -n '1,40p' scripts/lua/inference-tier-probe.lua"

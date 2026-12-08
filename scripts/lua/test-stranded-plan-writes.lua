@@ -52,4 +52,7 @@ T:arm("a write equal to trunk is not reported", not text.contains(o, ":gamma:"),
 T:arm("the verdict counts both kinds", last == "ok:stranded-plan-writes:1 would-change, 1 superseded, on 1 ref(s)", last)
 local _, last2 = check("audit-stale")
 T:arm("a stale snapshot is not a candidate", last2 == "ok:stranded-plan-writes:0 would-change, 0 superseded, on 0 ref(s)", last2)
+fs.write(w.rel .. "/audit-norefs", "  no refs matched: refs/heads/salvage/*.\nskip:salvage-audit:no-refs:refs/heads/salvage/*\n")
+local _, last3 = check("audit-norefs")
+T:arm("an audit that matched no refs reads as zero packets, not a failure", last3 == "ok:stranded-plan-writes:0 packet(s) on 0 ref(s)", last3)
 T:finish()

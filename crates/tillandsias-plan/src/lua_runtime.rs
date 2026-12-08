@@ -544,14 +544,63 @@ impl LuaRuntime {
 /// Shared, thread-safe handle to a Lua runtime for concurrent access.
 pub type SharedLuaRuntime = Arc<tokio::sync::Mutex<LuaRuntime>>;
 
+/// The tier/trim/collect scripts compiled into this binary. A checkout that
+/// carries `crates/tillandsias-plan/lua` (the tillandsias repo) still loads its
+/// own copy, so editing a script there needs no rebuild; every other project's
+/// forge runs expert-serve with no such directory and, before this, refused
+/// every request ("lua load error: failed to read lua dir").
+const EMBEDDED_LUA: &[(&str, &str)] = &[
+    ("collect.lua", include_str!("../lua/collect.lua")),
+    ("decompose.lua", include_str!("../lua/decompose.lua")),
+    ("init.lua", include_str!("../lua/init.lua")),
+    ("tier.lua", include_str!("../lua/tier.lua")),
+];
+
+/// Write [`EMBEDDED_LUA`] to a content-addressed directory under the temp dir
+/// (idempotent: same bytes, same directory) and return it.
+pub fn materialize_embedded_lua() -> Result<PathBuf, LuaError> {
+    materialize_embedded_lua_in(&std::env::temp_dir())
+}
+
+/// [`materialize_embedded_lua`] under an explicit base directory (tests pass
+/// a scratch dir so the gate's temp dir stays clean, 2408-rkvd).
+pub fn materialize_embedded_lua_in(base: &Path) -> Result<PathBuf, LuaError> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    EMBEDDED_LUA.hash(&mut h);
+    let dir = base.join(format!("tillandsias-plan-lua-{:016x}", h.finish()));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| LuaError::LoadError(format!("embedded lua: create {}: {e}", dir.display())))?;
+    for (name, body) in EMBEDDED_LUA {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(*body) {
+            std::fs::write(&path, body).map_err(|e| {
+                LuaError::LoadError(format!("embedded lua: write {}: {e}", path.display()))
+            })?;
+        }
+    }
+    Ok(dir)
+}
+
 /// Create a shared Lua runtime from the standard paths.
 ///
 /// Lua scripts are expected at `<repo_root>/crates/tillandsias-plan/lua/`.
 pub fn create_shared_runtime(repo_root: &Path) -> Result<SharedLuaRuntime, LuaError> {
-    let lua_dir = repo_root
+    create_shared_runtime_in(repo_root, &std::env::temp_dir())
+}
+
+/// [`create_shared_runtime`] with the embedded scripts materialized under `embed_base`.
+pub fn create_shared_runtime_in(
+    repo_root: &Path,
+    embed_base: &Path,
+) -> Result<SharedLuaRuntime, LuaError> {
+    let mut lua_dir = repo_root
         .join("crates")
         .join("tillandsias-plan")
         .join("lua");
+    if !lua_dir.is_dir() {
+        lua_dir = materialize_embedded_lua_in(embed_base)?;
+    }
     let runtime = LuaRuntime::new(&lua_dir, repo_root)?;
     Ok(Arc::new(tokio::sync::Mutex::new(runtime)))
 }
@@ -686,5 +735,22 @@ mod tests {
         assert_eq!(LatencyTier::Quick.budget_ms(), 3_000);
         assert_eq!(LatencyTier::Fine.budget_ms(), 12_000);
         assert_eq!(LatencyTier::NonUsable.budget_ms(), 15_000);
+    }
+
+    #[test]
+    fn embedded_lua_covers_every_shipped_script_and_loads_without_a_checkout() {
+        let shipped: std::collections::BTreeSet<String> = fs::read_dir(manifest_dir().join("lua"))
+            .expect("lua dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".lua"))
+            .collect();
+        let embedded: std::collections::BTreeSet<String> =
+            EMBEDDED_LUA.iter().map(|(n, _)| n.to_string()).collect();
+        assert_eq!(shipped, embedded, "EMBEDDED_LUA must list every lua/*.lua");
+        // A root with no crates/tillandsias-plan/lua (any non-tillandsias
+        // project) still gets a runtime: the pre-fix code refused here.
+        let root = fixture_lua_dir("no-checkout-lua");
+        assert!(create_shared_runtime_in(&root, &root).is_ok());
     }
 }

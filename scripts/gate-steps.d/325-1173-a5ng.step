@@ -24,4 +24,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:salvage-refs-ledg
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="plan/salvage-refs.d/** scripts/lua/check-salvage-refs-ledger.lua scripts/sweep-salvage-refs.sh scripts/lua/test-salvage-refs-ledger.lua"
+STEP_READS="plan/salvage-refs.d/** scripts/lua/check-salvage-refs-ledger.lua scripts/lua/sweep-salvage-refs.lua scripts/lua/test-salvage-refs-ledger.lua"
