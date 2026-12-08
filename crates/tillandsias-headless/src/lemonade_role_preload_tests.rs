@@ -98,7 +98,7 @@ const EMB: &str = "Qwen3-Embedding-0.6B-GGUF";
 const CHAT: &str = "Qwen3-4B-Instruct-2507-GGUF";
 
 fn linux_set() -> PreloadSet {
-    preload_set(ROLE_MAP_JSON, PROFILE).unwrap()
+    preload_set(ROLE_MAP_JSON, "linux").unwrap()
 }
 
 fn fast() -> Backoff {
