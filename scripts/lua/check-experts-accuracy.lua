@@ -119,6 +119,11 @@ for _, c in ipairs(corpora) do
                 env = { TILLANDSIAS_EMBED_MODEL = it.embedder or conf.embedder }, timeout_ms = 120000 }
             r = jparse(q.stdout)
             if not r then cnr("retrieve:" .. it.id) end
+            -- A retrieve that never embedded (no endpoint, no model, a stale binary)
+            -- judged nothing; read as a decline it would pass every absent item.
+            if r.confidence == "unsupported" and type(r.results) == "table" and #r.results == 0 then
+                cnr("retrieve-judged-nothing:" .. it.id .. ":" .. tostring(r.answer):sub(1, 80))
+            end
         end
         local results = type(r.results) == "table" and r.results or {}
         if it.band == "present" then
@@ -141,7 +146,7 @@ for _, c in ipairs(corpora) do
         else
             absent = absent + 1
             local cov = type(r.coverage) == "table" and r.coverage or nil
-            if cov and cov.above_refusal_floor == false or r.confidence == "unsupported" and #results == 0 then
+            if cov and cov.above_refusal_floor == false then
                 print("declined: " .. it.id)
             else
                 accepted = accepted + 1; print("false-accept: " .. it.id)
