@@ -1,5 +1,5 @@
 -- @trace order:2685-8mn5
--- @env METER_URL METER_INPUT METER_BUDGET METER_CALIBRATION_OUT METER_MODEL_ID
+-- @env METER_URL METER_INPUT METER_BUDGET METER_CALIBRATION_OUT METER_MODEL_ID METER_VALIDATE
 --
 -- context-meter.lua — B0 of the context-metered router lane (order 2685-8mn5).
 -- Measures what a forwarded chat body COSTS in tokens, and how wrong the
@@ -100,7 +100,7 @@ if #files == 0 then
     verdict.emit("refused:context-meter:no-bodies", 2, "  why: " .. INPUT .. " holds no .json body")
 end
 
-local measured, ratios, failures, prose = 0, {}, 0, {}
+local measured, ratios, failures, prose, bodies = 0, {}, 0, {}, {}
 for _, f in ipairs(files) do
     local path, name = f[1], f[2]
     local raw = fs.read(path)
@@ -143,6 +143,7 @@ for _, f in ipairs(files) do
             -- the prose rate: the body with its schema taken out on both sides
             local st = tonumber(stok) or 0
             if n - st > 0 then prose[#prose + 1] = (chars - schema_chars) / (n - st) end
+            bodies[#bodies + 1] = { name = name, chars = chars, schema_chars = schema_chars, ntools = #tools, tokens = n }
             if BUDGET then over = (n > BUDGET) and 1 or 0 end
         end
     elseif BUDGET then
@@ -167,6 +168,30 @@ for _, r in ipairs(ratios) do sum = sum + r end
 print(string.format("calibration: model=%s bodies=%d chars_per_token=%.3f (%.3f..%.3f)",
     MODEL, measured, sum / #ratios, ratios[1], ratios[#ratios]))
 
+
+-- The router's estimate for one body under a calibration entry (B-W1 formula),
+-- and its error against the exact count over a set of bodies. Every error is
+-- labelled by the set it was measured on: `fit` (the bodies the entry was
+-- fitted on: in-sample, it shows the formula CAN fit) or `heldout` (bodies
+-- the fit never saw: what a router refusal may rest on).
+local function predict(m, b)
+    local schema_tokens = 0
+    if b.ntools > 0 then
+        schema_tokens = m.tool_base_tokens + b.ntools * m.per_tool_tokens + b.schema_chars / m.chars_per_token
+    end
+    return (b.chars - b.schema_chars) / m.chars_per_token + schema_tokens
+end
+local function error_summary(m, set, label)
+    local sum, worst, names = 0, 0, {}
+    for _, b in ipairs(set) do
+        local e = (predict(m, b) - b.tokens) * 100 / b.tokens
+        print(string.format("%s: %s exact=%d predicted=%.0f err=%+.1f%%", label, b.name, b.tokens, predict(m, b), e))
+        sum, worst = sum + math.abs(e), math.max(worst, math.abs(e))
+        names[#names + 1] = b.name
+    end
+    return { bodies = #set, mean_abs_err_pct = math.floor(sum / #set * 10 + 0.5) / 10,
+        max_abs_err_pct = math.floor(worst * 10 + 0.5) / 10, body_names = names }
+end
 -- ── METER_CALIBRATION_OUT: the router's calibration file (B-W1, #2103) ──
 -- The router estimates a turn as
 --   schema_tokens = tool_base_tokens + n_tools * per_tool_tokens + schema_chars / chars_per_token
@@ -225,9 +250,41 @@ if CAL_OUT ~= "" then
         per_tool_tokens = math.floor(per_tool + 0.5),
         measured = string.format("context-meter.lua over %d bodies, template+tokenizer of %s", #prose, MODEL),
     }
+    -- in-sample: the bodies this entry was fitted on. A refusal must not rest on
+    -- it; see heldout (METER_VALIDATE).
+    doc.models[id].fit = error_summary(doc.models[id], bodies, "fit")
+    doc.models[id].heldout = nil
     fs.write(CAL_OUT, json.encode(doc) .. "\n")
     print(string.format("calibration-file: %s model=%s chars_per_token=%.3f tool_base_tokens=%d per_tool_tokens=%d",
         CAL_OUT, id, cpt, math.floor(base + 0.5), math.floor(per_tool + 0.5)))
+end
+
+-- ── METER_VALIDATE=<calibration file>: held-out error ──────────────────
+-- Scores an existing entry on THIS run's bodies, which must be ones the entry
+-- was not fitted on (refused when a body name is in the entry's fit set), and
+-- records the result as `heldout` beside `fit`.
+local VAL = env.get("METER_VALIDATE") or ""
+if VAL ~= "" then
+    local okr, raw = pcall(fs.read, VAL)
+    local okp, doc = pcall(json.parse, (okr and raw) or "")
+    local id = env.get("METER_MODEL_ID") or MODEL
+    local m = okp and type(doc) == "table" and type(doc.models) == "table" and doc.models[id]
+    if type(m) ~= "table" then
+        verdict.emit("refused:context-meter:validate-no-entry:" .. tostring(id), 1,
+            "  why: " .. VAL .. " has no calibration entry for this model; calibrate first (METER_CALIBRATION_OUT)")
+    end
+    local fitted = {}
+    for _, nm in ipairs((m.fit or {}).body_names or {}) do fitted[nm] = true end
+    for _, b in ipairs(bodies) do
+        if fitted[b.name] then
+            verdict.emit("refused:context-meter:validate-not-held-out:" .. b.name, 1,
+                "  why: " .. b.name .. " is one of the bodies this entry was fitted on; held-out error needs unseen bodies")
+        end
+    end
+    m.heldout = error_summary(m, bodies, "heldout")
+    fs.write(VAL, json.encode(doc) .. "\n")
+    print(string.format("heldout: model=%s bodies=%d mean_abs_err=%.1f%% max_abs_err=%.1f%% (fit: mean %.1f%%)",
+        id, m.heldout.bodies, m.heldout.mean_abs_err_pct, m.heldout.max_abs_err_pct, (m.fit or {}).mean_abs_err_pct or -1))
 end
 if failures > 0 then
     verdict.emit("partial:context-meter:" .. measured .. "/" .. #files .. ":tokenize:" .. MODEL, 1,
