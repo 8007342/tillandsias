@@ -32,6 +32,7 @@ tillandsias-msg = { path = "../tillandsias-msg" }
 tillandsias-metrics = { path = "../tillandsias-metrics" }
 tillandsias-otp = { path = "../tillandsias-otp" }
 tillandsias-podman = { path = "../tillandsias-podman" }
+tillandsias-lemonade-relay = { path = "../tillandsias-lemonade-relay" }
 # Order 628-p5tj: the shared portable menu builder lives in host-shell.
 # Linux's tray reuses it instead of maintaining an independent implementation.
 tillandsias-host-shell = { path = "../tillandsias-host-shell" }

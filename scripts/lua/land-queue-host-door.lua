@@ -18,6 +18,7 @@
 --                     (Linux; TILLANDSIAS_HOST_DOOR_REQUIRE_SIDECAR=0 skips)
 --   stale-worktrees   git worktree list names a prunable worktree
 --   disk-low          the target dir's filesystem has < DISK_GB free (default 40)
+--                     (after pruning <target>/{debug,release}/incremental, 2687-rpr2)
 --   tmp-low           /tmp (TMP_DIR) has < TMP_GB free (default 2)
 --   swap-low          swap is configured and < SWAP_FREE_PCT is free (default 25)
 -- Every input can be pointed elsewhere by the variables above (the fixture's
@@ -25,7 +26,7 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/land-queue-host-door.lua
 -- Verdict (stdout, one line):
---   ok:host-door:disk=<g>G tmp=<g>G swap-free=<p>%     exit 0
+--   ok:host-door:disk=<g>G tmp=<g>G swap-free=<p>%[ pruned=<dirs>]   exit 0
 --   could-not-run:host:<cause>:<detail>                 exit 3
 
 local function getenv(k, dflt)
@@ -91,8 +92,35 @@ end
 if not fs.exists(TARGET) then TARGET = ROOT end
 local disk = free_gb(TARGET)
 if disk == nil then refuse("disk-unreadable", "df could not read " .. TARGET) end
+-- ORDER 2687-rpr2: UNDER THE FLOOR, PRUNE CARGO'S INCREMENTAL CACHE FIRST, THEN
+-- MEASURE AGAIN. Twice on 2026-12-07 every candidate on macuahuitl was refused
+-- disk-low (19G, then 40.0G against the 40G floor) while target/debug/incremental
+-- held 33G and then 10G, and both times the remedy was removing it by hand. Queue
+-- gates never read it: they build with CARGO_INCREMENTAL=0 (land-queue.sh, order
+-- 1844-92bz), so it is written by the other cargo runs sharing the target (dev
+-- builds, clippy, cargo test), and deleting it costs those a warm cache and the
+-- gate nothing. Pruned only when the door would otherwise refuse, and named in
+-- the verdict either way. find -delete, not rm -rf: the target may be a shared
+-- directory outside the checkout.
+local pruned = {}
 if disk < DISK_GB then
-    refuse("disk-low", string.format("%.1fG free under %s, floor %dG; remedy: remove landed rows' target/work worktrees", disk, TARGET, DISK_GB))
+    for _, prof in ipairs({ "debug", "release" }) do
+        local inc = TARGET .. "/" .. prof .. "/incremental"
+        local ok_d = run{ "test", "-d", inc }
+        if ok_d then
+            run{ "find", inc, "-mindepth", "1", "-delete" }
+            pruned[#pruned + 1] = prof .. "/incremental"
+        end
+    end
+    if #pruned > 0 then
+        disk = free_gb(TARGET)
+        if disk == nil then refuse("disk-unreadable", "df could not read " .. TARGET .. " after pruning") end
+    end
+end
+local prune_note = #pruned > 0 and (" pruned=" .. table.concat(pruned, ",")) or ""
+if disk < DISK_GB then
+    refuse("disk-low", string.format("%.1fG free under %s, floor %dG%s; remedy: remove landed rows' target/work worktrees", disk, TARGET, DISK_GB,
+        #pruned > 0 and (" after pruning " .. table.concat(pruned, ",")) or ""))
 end
 
 -- 4. /tmp (a tmpfs on Silverblue: a full one pushes the host into swap)
@@ -116,4 +144,4 @@ if ok_m then
     end
 end
 
-verdict.emit(string.format("ok:host-door:disk=%.0fG tmp=%.1fG swap-free=%d%%", disk, tmpfree, swap_pct), 0)
+verdict.emit(string.format("ok:host-door:disk=%.0fG tmp=%.1fG swap-free=%d%%%s", disk, tmpfree, swap_pct, prune_note), 0)

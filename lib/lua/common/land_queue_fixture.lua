@@ -121,12 +121,13 @@ function L:candidate(S, order, file, content, msg_extra)
         'git -C "$W" checkout -q linux-next' }, "\n"))
 end
 
--- prs(S, { {number, head[, draft]} ... }) — what the fake gh lists. A string is written verbatim.
+-- prs(S, { {number, head[, draft[, title]]} ... }) — what the fake gh lists. A string is written verbatim.
 function L:prs(S, list)
     if type(list) == "string" then self:write(S.GH_PRS, list); return end
     local rows = {}
     for _, p in ipairs(list) do
-        rows[#rows + 1] = string.format('{"number":%d,"headRefName":"%s","isDraft":%s}', p[1], p[2], p[3] and "true" or "false")
+        rows[#rows + 1] = string.format('{"number":%d,"headRefName":"%s","isDraft":%s%s}', p[1], p[2], p[3] and "true" or "false",
+            p[4] and (',"title":"' .. p[4] .. '"') or "")
     end
     self:write(S.GH_PRS, "[" .. table.concat(rows, ",\n ") .. "]\n")
 end
@@ -170,6 +171,9 @@ function L:run_queue(S, opts, ...)
         { "TILLANDSIAS_LAND_QUEUE_PREFLIGHT", o("PREFLIGHT_CMD", "") },
         { "TILLANDSIAS_LAND_QUEUE_PLAN_REFRESH", o("PLAN_REFRESH_CMD", "") },
         { "TILLANDSIAS_LAND_QUEUE_BATCH_K", o("BATCH_K", "1") },
+        -- 2684-gycw: tiny-PR deferral is OFF unless an arm asks (every scaffold candidate
+        -- is a one-line diff, so the production default of 150 would defer them all).
+        { "TILLANDSIAS_LAND_QUEUE_TINY_LINES", o("TINY_LINES", "0") },
         { "TILLANDSIAS_LAND_QUEUE_TRAIN_LOG", o("TRAIN_LOG", T .. "/trains.log") },
         { "TILLANDSIAS_LAND_QUEUE_DAILY_SKIP", o("DAILY_SKIP", "1") },
         { "TILLANDSIAS_LAND_QUEUE_DAILY_MAX_AGE_S", o("DAILY_MAX_AGE_S", "86400") },
