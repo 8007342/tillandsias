@@ -754,6 +754,7 @@ specs:
   - litmus:local-models-role-map
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
