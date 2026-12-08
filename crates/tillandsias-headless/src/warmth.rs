@@ -39,7 +39,10 @@ pub(crate) const RECONCILE_EVERY: Duration = Duration::from_secs(15 * 60);
 /// A CODE model is evictable only after this long idle.
 pub(crate) const CODE_IDLE: Duration = Duration::from_secs(10 * 60);
 /// `some avg10` (percent) on /proc/pressure/memory at or above which warmth
-/// unloads and holds. PROVISIONAL: no host has measured it yet.
+/// unloads and holds.
+/// unmeasured: 10.0 is a placeholder, not a calibration; no host has measured
+/// memory PSI under a real swap-in. Measuring it on memo and macuahuitl is
+/// order 2690-7wh8.
 pub(crate) const PSI_THRESHOLD: f64 = 10.0;
 /// The admission lane warmth asks under.
 pub(crate) const LANE: &str = "warmth";
@@ -47,7 +50,8 @@ pub(crate) const LANE: &str = "warmth";
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Trigger {
     /// A forge opened for this project. A project other than the last one
-    /// seen is handled as a project switch.
+    /// seen is handled as a project switch: a STAND-IN, since the tray emits no
+    /// real project_switch signal yet (order 2690-azkk).
     ForgeOpen(String),
     ProjectSwitch(String),
     /// Memory PSI `some avg10`, in percent.

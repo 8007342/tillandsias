@@ -467,3 +467,12 @@ fn warmth_talks_to_localhost_never_127() {
     assert!(!src.contains("127.0.0.1"));
     assert_eq!(crate::lemonade_host::PROBE_HOST, "localhost");
 }
+
+#[test]
+fn the_psi_threshold_is_marked_unmeasured() {
+    // 2690-7wh8: the number must not look calibrated until it is measured.
+    let src = include_str!("warmth.rs");
+    let at = src.find("pub(crate) const PSI_THRESHOLD").unwrap();
+    let doc = &src[src[..at].rfind("pub(crate) const").unwrap_or(0)..at];
+    assert!(doc.contains("unmeasured:"), "PSI_THRESHOLD lost its unmeasured: marker");
+}

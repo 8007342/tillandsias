@@ -45,6 +45,11 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: no CAP write, localhost only"
 
+  - step: "the PSI threshold is marked unmeasured (2690-7wh8), so it cannot read as calibrated"
+    command: "grep -B6 'pub(crate) const PSI_THRESHOLD' crates/tillandsias-headless/src/warmth.rs | grep -q 'unmeasured:' && echo 'ok: PSI threshold marked unmeasured'"
+    timeout_ms: 3000
+    expected_behavior: "ok: PSI threshold marked unmeasured"
+
   - step: "the linux and linux-cuda profiles carry pin and evict_order"
     command: "f=images/default/local-models-roles.json; [ \"$(grep -c '\"pin\": \\[' $f)\" -ge 2 ] && [ \"$(grep -c '\"evict_order\": \\[\"MUSIC\", \"IMAGE\", \"TTS\", \"VISION\", \"CODE\", \"ROUTER\"\\]' $f)\" -ge 2 ] && echo 'ok: per-profile pins and order'"
     timeout_ms: 3000
