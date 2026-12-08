@@ -417,6 +417,40 @@ build_with_nix() {
     rm -rf "$ROOT/.nix-output/result-hx" "$ROOT/.nix-output/result-ha"
 }
 
+# ORDER 2690-ac8s (2690-3msj contract): a guest EMBEDS the forge image sources,
+# so the router sidecar and the plan binary must be staged FOR ITS ARCH before
+# it compiles. images/default/policy-bin/ and images/router/ hold ONE binary
+# each, so stage per arch right before that arch's cargo build: staging once
+# would embed an x86_64 plan binary in the aarch64 guest (memo, 2026-12-08).
+# A linux target refuses to compile without the sidecar (tillandsias-embed
+# build.rs, 710-w9kc). No plan binary is refused:forge-image:no-plan-binary;
+# TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 names the skip instead. Sets
+# STAGED_PLAN_SHA (empty after a named skip).
+stage_guest_embeds() {
+    local triple="$1"
+    local plan_bin="$ROOT/images/default/policy-bin/tillandsias-plan"
+    STAGED_PLAN_SHA=""
+    TILLANDSIAS_SIDECAR_TARGET="$triple" bash "$SCRIPT_DIR/build-sidecar.sh" || {
+        echo "[build-guest-binaries] REFUSED: scripts/build-sidecar.sh failed for $triple; nothing was compiled for it" >&2
+        return 1
+    }
+    if TILLANDSIAS_SIDECAR_TARGET="$triple" bash "$SCRIPT_DIR/build-forge-plan-bin.sh" && [ -s "$plan_bin" ]; then
+        STAGED_PLAN_SHA="$(sha256sum "$plan_bin" | cut -d' ' -f1)"
+    elif [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-}" = 1 ]; then
+        echo "skip:forge-image:no-plan-binary ($triple; TILLANDSIAS_FORGE_PLAN_OPTIONAL=1; its forges have no tillandsias-plan)" >&2
+    else
+        echo "refused:forge-image:no-plan-binary: scripts/build-forge-plan-bin.sh did not stage $plan_bin for $triple; nothing was compiled for it (set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 to build a forge without it)" >&2
+        return 1
+    fi
+}
+
+# Writes <guest>.policy-bin.sha256, the stamp build-windows-tray.ps1 requires
+# (lib-guest-plan-stamp.ps1); no stamp after a named skip.
+stamp_guest() {
+    rm -f "$1.policy-bin.sha256"
+    if [ -n "$2" ]; then printf '%s\n' "$2" > "$1.policy-bin.sha256"; fi
+}
+
 build_with_cargo() {
     command -v cargo >/dev/null 2>&1 || return 1
 
@@ -432,37 +466,22 @@ build_with_cargo() {
         return 1
     fi
 
-    # ORDER 2690-ac8s (2690-3msj contract): the guest EMBEDS the forge image
-    # sources, so the plan binary must be staged BEFORE it compiles, or every
-    # forge it builds has no tillandsias-plan. The nix lane stages it in the
-    # flake; this lane did not (the Windows/WSL path). Refuse, never skip
-    # silently; TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 names the skip instead.
-    # The router sidecar is the other embedded build artifact: a linux target
-    # refuses to compile without it (tillandsias-embed build.rs, 710-w9kc), so
-    # a fresh clone's cargo lane failed here before this staged it too.
-    bash "$SCRIPT_DIR/build-sidecar.sh" || {
-        echo "[build-guest-binaries] REFUSED: scripts/build-sidecar.sh failed; nothing was compiled" >&2
-        return 1
-    }
-    local plan_bin="$ROOT/images/default/policy-bin/tillandsias-plan"
-    if ! bash "$SCRIPT_DIR/build-forge-plan-bin.sh" || [ ! -s "$plan_bin" ]; then
-        if [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-}" = 1 ]; then
-            echo "skip:forge-image:no-plan-binary (TILLANDSIAS_FORGE_PLAN_OPTIONAL=1; forges from this guest have no tillandsias-plan)" >&2
-            plan_bin=""
-        else
-            echo "refused:forge-image:no-plan-binary: scripts/build-forge-plan-bin.sh did not stage $plan_bin; nothing was compiled (set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 to build a forge without it)" >&2
-            return 1
-        fi
-    fi
-
     echo "[build-guest-binaries] Building guest binaries using local Cargo fallback, label $GUEST_BUILD_LABEL..."
     # Features MUST match the Nix packages (flake.nix tillandsias-headless-*-musl:
     # `--features listen-vsock`). `--features tray` does NOT enable the vsock
     # listener, producing a guest that boots but never binds the control wire
     # (handshake timeout on a pristine provision — order 282 e2e, 2026-07-11).
+    local x86_sha="" arm_sha=""
+    stage_guest_embeds x86_64-unknown-linux-musl || return 1
+    x86_sha="$STAGED_PLAN_SHA"
     cargo build --package tillandsias-headless --bin tillandsias \
         --release --target x86_64-unknown-linux-musl --features listen-vsock \
         --manifest-path "$ROOT/Cargo.toml" || return 1
+    if want_aarch64; then
+        # Re-staged for aarch64: the single staged path now holds that arch.
+        stage_guest_embeds aarch64-unknown-linux-musl || return 1
+        arm_sha="$STAGED_PLAN_SHA"
+    fi
     if ! want_aarch64; then
         echo "[build-guest-binaries] TILLANDSIAS_GUEST_ARCHES=x86_64: aarch64 not built" >&2
     elif command -v aarch64-linux-musl-gcc >/dev/null 2>&1; then
@@ -493,15 +512,8 @@ build_with_cargo() {
     if want_aarch64; then
         install -m 0755 "$cargo_target_root/aarch64-unknown-linux-musl/release/tillandsias" "$AARCH64_DEST" || return 1
     fi
-    # 2690-ac8s: the stamp build-windows-tray.ps1 requires (lib-guest-plan-stamp.ps1).
-    rm -f "$X86_64_DEST.policy-bin.sha256" "$AARCH64_DEST.policy-bin.sha256"
-    if [ -n "$plan_bin" ]; then
-        local h; h="$(sha256sum "$plan_bin" | cut -d' ' -f1)"
-        printf '%s
-' "$h" > "$X86_64_DEST.policy-bin.sha256"
-        if want_aarch64; then printf '%s
-' "$h" > "$AARCH64_DEST.policy-bin.sha256"; fi
-    fi
+    stamp_guest "$X86_64_DEST" "$x86_sha"
+    if want_aarch64; then stamp_guest "$AARCH64_DEST" "$arm_sha"; fi
 }
 
 if ! build_with_nix; then
