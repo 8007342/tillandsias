@@ -220,6 +220,12 @@ async function admitted(model, signal) {
 // free capacity, and an entry whose status is not "ready" is a load in flight:
 // both read as busy until /health settles.
 const SETTLE_MS = 60000;
+// 2690-4e6h: Lemonade 2026.50.7 /health status is loading, ready, in_use,
+// downsizing, downsized, evicting or unloaded (docs/api/lemonade.md). An idle
+// model is downsized after 60 s and still serves, so these four count as
+// loaded; loading/evicting are in flight (busy) and unloaded is gone.
+const SERVING = new Set(["ready", "in_use", "downsizing", "downsized"]);
+const serving = l => !l.status || SERVING.has(l.status);
 let lastNonEmptyAt = 0;
 // Lemonade 2026.48.3 keys: llm, embedding, reranking, classification,
 // transcription, image, tts; -1 means unlimited, so the role map's
@@ -244,7 +250,7 @@ async function residency(signal) {
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
     const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
-    const unsettled = loaded.some(l => l.status && l.status !== "ready") ||
+    const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
     let max = {};
@@ -262,7 +268,7 @@ async function residency(signal) {
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
   if (!h) return true;
-  if (h.loaded.some(l => l.id === model.id && (!l.status || l.status === "ready"))) return true;
+  if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
   const bound = h.max[pool] ?? h.max["*"] ?? PROFILE.max_resident;
@@ -288,7 +294,7 @@ async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
   const h = await residency(signal);
   if (admits(h, selected, catalog)) return selected;
-  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && (!l.status || l.status === "ready")) && fits(m));
+  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
   const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
   if (hit) return hit;
   await awaitSlot(selected, catalog, signal);
