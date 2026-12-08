@@ -23,7 +23,7 @@ local SUBJECT = "scripts/lua/check-experts-accuracy.lua"
 local PROV = { author = "fx", date = "2026-12-08T00:00:00Z", why = "fixture" }
 
 local QR = { id = "qr", band = "present", corpus = "qr-project", question = "What does the QR dialog encode?",
-    expect = { top_k = 1, path = "README.md", not_above = { "cheatsheets/" } }, provenance = PROV }
+    expect = { top_k = 1, path = "about-qr.txt", not_above = { "sheets/" } }, provenance = PROV }
 local GONE = { id = "gone", band = "absent", corpus = "qr-project", question = "What is the capital of Peru?", provenance = PROV }
 
 local function hits(...) local r = {} for i, p in ipairs({ ... }) do r[i] = { path = p, score = 0.9 - i / 10 } end return r end
@@ -46,30 +46,30 @@ local function run(d, opts)
     local ls = text.lines(text.trim(r.stdout or ""))
     return ls[#ls] or "", r.code, r.stdout or ""
 end
-local DECLINED = { confidence = "supported", results = hits("cheatsheets/peru.md"), coverage = { above_refusal_floor = false } }
-local ACCEPTED = { confidence = "supported", results = hits("cheatsheets/peru.md"), coverage = { above_refusal_floor = true } }
+local DECLINED = { confidence = "supported", results = hits("sheets/peru.md"), coverage = { above_refusal_floor = false } }
+local ACCEPTED = { confidence = "supported", results = hits("sheets/peru.md"), coverage = { above_refusal_floor = true } }
 
 -- 1
-local v, c, out = run(case({ QR, GONE }, { qr = { results = hits("README.md", "cheatsheets/qr.md") }, gone = DECLINED }))
+local v, c, out = run(case({ QR, GONE }, { qr = { results = hits("about-qr.txt", "sheets/qr.md") }, gone = DECLINED }))
 T:arm("1 a hit and a declined absent item pass, naming the embedder",
     c == 0 and v == "ok:experts-accuracy:qr-project@fx-embed:recall@k=1.00:false-accept=0.00"
         and text.contains(out, "hit: qr rank=1") and text.contains(out, "declined: gone"), v)
 
 -- 2
 local qr2 = { id = "qr", band = "present", corpus = "qr-project", question = QR.question,
-    expect = { top_k = 2, path = "README.md", not_above = { "cheatsheets/" } }, provenance = PROV }
-local BELOW = case({ qr2 }, { qr = { results = hits("cheatsheets/qr.md", "README.md") } })
+    expect = { top_k = 2, path = "about-qr.txt", not_above = { "sheets/" } }, provenance = PROV }
+local BELOW = case({ qr2 }, { qr = { results = hits("sheets/qr.md", "about-qr.txt") } })
 v, c, out = run(BELOW)
-T:arm("2 NEGATIVE README ranked below a cheatsheet is a miss and red",
+T:arm("2 NEGATIVE the project doc ranked below a cheatsheet is a miss and red",
     c == 1 and v == "violation:experts-accuracy:qr-project@fx-embed:recall@k=0.00<min=1.00"
-        and text.contains(out, "miss: qr ranked-below:cheatsheets/qr.md"), v)
+        and text.contains(out, "miss: qr ranked-below:sheets/qr.md"), v)
 
 -- 3
-v, c, out = run(case({ QR }, { qr = { results = hits("docs/x.md", "README.md") } }))
+v, c, out = run(case({ QR }, { qr = { results = hits("docs/x.md", "about-qr.txt") } }))
 T:arm("3 NEGATIVE past top_k is a miss", c == 1 and text.contains(out, "miss: qr rank=2>top_k=1"), v)
 
 -- 4
-v, c, out = run(case({ QR, GONE }, { qr = { results = hits("README.md") }, gone = ACCEPTED }))
+v, c, out = run(case({ QR, GONE }, { qr = { results = hits("about-qr.txt") }, gone = ACCEPTED }))
 T:arm("4 NEGATIVE an absent item above the floor is a false-accept and red",
     c == 1 and v == "violation:experts-accuracy:qr-project@fx-embed:false-accept=1.00>max=0.00"
         and text.contains(out, "false-accept: gone"), v)
@@ -77,13 +77,13 @@ T:arm("4 NEGATIVE an absent item above the floor is a false-accept and red",
 -- 5
 local other = { id = "two", band = "present", corpus = "qr-project", question = "q2",
     expect = { top_k = 1, path = "a.md" }, provenance = PROV }
-v, c = run(case({ QR, other }, { qr = { results = hits("README.md") }, two = { results = hits("b.md") } },
+v, c = run(case({ QR, other }, { qr = { results = hits("about-qr.txt") }, two = { results = hits("b.md") } },
     { embedder = "fx-embed", min_recall = 0.5 }))
 T:arm("5 a min_recall baseline of 0.5 tolerates one miss in two",
     c == 0 and v == "ok:experts-accuracy:qr-project@fx-embed:recall@k=0.50:false-accept=0.00", v)
 
 -- 6
-local v1, c1 = run(case({ QR }, { qr = { results = hits("README.md") } }, { min_recall = 1 }))
+local v1, c1 = run(case({ QR }, { qr = { results = hits("about-qr.txt") } }, { min_recall = 1 }))
 local v2, c2 = run(case({ QR }, {}), { live = true })
 T:arm("6 NEGATIVE no embedder refuses; no endpoint and no recording could-not-run",
     c1 == 3 and v1 == "refused:experts-accuracy:no-embedder:qr-project"
