@@ -919,8 +919,15 @@ echo "{\
 
 # Generate simple dashboard if it doesn't exist or update it
 DASHBOARD_FILE="$ROOT/plan/metrics-dashboard.md"
-if [[ -f "$ROOT/scripts/generate-dashboard.sh" ]]; then
-    "$ROOT/scripts/generate-dashboard.sh" "$METRICS_FILE" "$DASHBOARD_FILE" || true
+# 2708-itkj: the generator is Lua since its port. Best-effort as before: with no
+# runnable plan binary the dashboard is simply not regenerated (it never failed
+# the build, and the committed history is kept either way, 766-7zqf).
+if [[ -f "$ROOT/scripts/lua/generate-dashboard.lua" ]]; then
+    _gd_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _gd_plan=""
+    case "$_gd_plan" in ./*) _gd_plan="$ROOT/${_gd_plan#./}" ;; esac
+    if [[ -n "$_gd_plan" ]]; then
+        "$_gd_plan" script run "$ROOT/scripts/lua/generate-dashboard.lua" -- "$METRICS_FILE" "$DASHBOARD_FILE" >/dev/null || true
+    fi
 fi
 
 # Explicit success exit (podman build may return non-zero even on success)
