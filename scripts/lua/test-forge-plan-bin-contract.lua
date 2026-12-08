@@ -161,7 +161,11 @@ for _, f in ipairs({ "scripts/build-sidecar.sh", "scripts/build-forge-plan-bin.s
 end
 local function stager(extra)
     local e = { PATH = "/usr/bin:/bin", HOME = W, TILLANDSIAS_FORGE_PLAN_NO_CONTAINER = "1",
-        TILLANDSIAS_FORGE_PLAN_NO_HOST_TOOLCHAIN = "1", TILLANDSIAS_SIDECAR_TARGET = "x86_64-unknown-linux-musl" }
+        TILLANDSIAS_FORGE_PLAN_NO_HOST_TOOLCHAIN = "1", TILLANDSIAS_SIDECAR_TARGET = "x86_64-unknown-linux-musl",
+        -- proc.run MERGES env over the caller's: a compile-only gate exports
+        -- TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (run 273 went red on 7n/8n), so
+        -- each arm pins both toggles and sets only the one it tests.
+        TILLANDSIAS_FORGE_PLAN_OPTIONAL = "0", TILLANDSIAS_RELEASE_BUILD = "0" }
     for k, v in pairs(extra) do e[k] = v end
     local r = proc.run({ argv = { "bash", W .. "/tree/scripts/build-forge-plan-bin.sh" }, cwd = W .. "/tree", env = e, timeout_ms = 60000 })
     return r.code or -1, (r.stdout or "") .. (r.stderr or "")
