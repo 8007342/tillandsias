@@ -79,6 +79,7 @@ mod capability;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
+// 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
 mod host_profile;
 mod lemonade_host;
 mod linux_relay;
@@ -175,6 +176,9 @@ mod oom_posture;
 mod memory_stall_watch;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
+// 2699-thhe A4: the curated metrics socket and its one digest writer.
+#[cfg(all(unix, feature = "tray"))]
+mod curated_socket;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -574,6 +578,19 @@ fn main() {
     // touches no container. Also listed in known_flags below (five sites).
     if user_args.iter().any(|a| a == "--msg-serve") {
         std::process::exit(msg_serve::run_cli(&user_args));
+    }
+
+    // Order 2699-thhe (A4): `metrics-rollup <YYYY-Www> [--out <path>]`, the
+    // explicit command that turns a week of the tray's curated digest
+    // (<state>/metrics-digest, written only by the tray) into counts. It is
+    // the only curated-metrics artifact meant for the repo. Read-only on the
+    // digest; dispatched early, it touches nothing else.
+    if user_args.first().map(String::as_str) == Some("metrics-rollup") {
+        let dir = tillandsias_core::config::state_dir().join("metrics-digest");
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli(
+            &user_args[1..],
+            &dir,
+        ));
     }
 
     // Order 1643-q3at: `devices resolve <query...>` / `devices list`. The
@@ -26764,7 +26781,7 @@ mod tests {
     ///
     /// LOCK ORDER: seam-users take this guard FIRST, before env_lock,
     /// consistently — a consistent order cannot deadlock.
-    fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn podman_seam_lock() -> crate::runtime_assets::PodmanSeamLock {
         crate::runtime_assets::podman_seam_lock()
     }
 
@@ -26782,7 +26799,7 @@ mod tests {
         }
     }
     struct PodmanFalseSeam {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }

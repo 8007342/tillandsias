@@ -201,7 +201,9 @@ opencode_router_start() {
         elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
         else profile=linux; fi
     fi
+    # 2694-na4q: OPENCODE_ROUTER_METER_DUMP passes through by value; unset or empty writes nothing.
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
+        OPENCODE_ROUTER_METER_DUMP="${OPENCODE_ROUTER_METER_DUMP:-}" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
     echo "note:opencode-router:started (localhost:$port -> $base, profile $profile, pid $!)"
     return 0
@@ -301,5 +303,36 @@ local_models_default_agent() {
         "{"*) mv -f "$cfg.tmp" "$cfg" ;;
         *) rm -f "$cfg.tmp"; echo "note:local-models:default-agent-not-set (${first:-helper gave no output})" ;;
     esac
+    return 0
+}
+
+# ORDER 2690-asxv: the Local Models lane works offline. The overlay's top-level
+# model and small_model are cloud (opencode/big-pickle, opencode/gpt-5-nano),
+# so with no internet every default turn and every session-title call failed
+# (doris 2026-12-08, EPROTO). In this lane both become lemonade-router/auto
+# and the default agent is the local router; cloud agents stay selectable.
+# Node, not tillandsias-plan: the forge image has no plan binary (measured
+# 2026-12-08), which is why local_models_default_agent was a silent no-op.
+# CAP rule (A1): when $TILLANDSIAS_CAPABILITY_FILE (JSON) says
+# local_chat:false, the config is left as is; absent or unreadable CAP means
+# the lane's own promise (local) applies. Prints one note: line; never fails.
+local_models_offline_defaults() {
+    local cfg="$1"
+    [ -f "$cfg" ] || { echo "note:local-models:no-config:$cfg"; return 0; }
+    command -v node >/dev/null 2>&1 || { echo "note:local-models:offline-defaults-not-set (no node)"; return 0; }
+    OC_CFG="$cfg" OC_CAP="${TILLANDSIAS_CAPABILITY_FILE:-/run/tillandsias/capability.json}" node -e '
+const fs = require("fs");
+const cfgPath = process.env.OC_CFG;
+let cap = null;
+try { cap = JSON.parse(fs.readFileSync(process.env.OC_CAP, "utf8")); } catch (_) {}
+if (cap && cap.local_chat === false) { console.log("note:local-models:offline-defaults-skipped (CAP local_chat false)"); process.exit(0); }
+const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+cfg.model = "lemonade-router/auto";
+cfg.small_model = "lemonade-router/auto";
+if (cfg.agent && cfg.agent["Router LemonadeLocal"]) cfg.default_agent = "Router LemonadeLocal";
+fs.writeFileSync(cfgPath + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
+fs.renameSync(cfgPath + ".tmp", cfgPath);
+console.log("note:local-models:offline-defaults model=lemonade-router/auto small_model=lemonade-router/auto default_agent=" + (cfg.default_agent || "-"));
+' 2>/dev/null || echo "note:local-models:offline-defaults-not-set (config unreadable)"
     return 0
 }

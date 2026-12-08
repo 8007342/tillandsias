@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda with the contract wording from macuahuitl-fedora, 2026-12-08: B-W2 of context-metered-local-experts-router.
+packets:
+- packet_id: router-delegate-resident-only-cap-one
+  order: 2700-jake
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [forge, router, local-models, local-experts]
+  related: [2691-pmru, 2694-na4q, 2685-jvp6]
+  title: "/v1/delegate: role-named, resident-only delegation; excerpt ids expanded in the router, host-wide cap 1 per fat model enforced at the relay"
+  context: |
+    B-W2 (coordinator 2026-12-08). The work is split.
+    - Endpoint: in images/default/opencode-router.mjs. In the forge, it expands excerpts and shapes the call.
+    - Enforcement: in the relay core (tillandsias-lemonade-relay). The concurrency cap is host-wide across forges, so only the relay can hold it.
+      The relay already denies load. It must also refuse a delegated call to a model that isn't resident: no implicit load through a chat completion.
+    Request: {role: "CODE"|"THINK", task: string, excerpt_ids: [x1:...], max_output_tokens}.
+    - The caller names a role, not a model. The router resolves the role from the active profile's role map, the same source as CAP.
+    - Ids expand via expand_excerpt (2685-jvp6). One stale id refuses the whole call as stale:<id>; there is no partial context.
+    - The response carries the model id and the x-context-* headers (2691-pmru).
+  next_action: >-
+    Relay core: a resident-only flag for delegated calls, plus a host-wide cap of 1 per fat model. Router: the /v1/delegate
+    handler, which resolves the role, expands ids and forwards with the delegate marker. Then the litmus.
+  exit_criteria:
+    - "Typed refusals in the unsupported: style: not-resident:<role>:<model>, busy:<model>, no-role:<role>, stale:<excerpt_id>. Never load on demand."
+    - "litmus:router-delegate arms: a not-resident refusal with no load issued; a second concurrent call refused busy; a stale id refused; no prompt text in any event or log."
+  verifiable_closure: "litmus:router-delegate on trunk."
+  unscoreable: "unpinnable-until-the-guard-exists (future litmus: litmus-router-delegate.yaml)"
+  notes: |
+    size: M
+  events:
+  - {type: filed, ts: "2026-12-08T10:26:31Z", host: yolanda, summary: 'B-W2, contract from macuahuitl-fedora 2026-12-08'}
+  - {type: claim, ts: "2026-12-08T10:26:31Z", host: yolanda, summary: 'claimed at WIP 3 (#1160, 2686-m2v7, this)'}

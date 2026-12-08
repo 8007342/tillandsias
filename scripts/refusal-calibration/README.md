@@ -12,16 +12,24 @@ having a rule at all.
 
 | script | does |
 | --- | --- |
-| `measure-bands.sh` | embed a labelled question set, retrieve top-2, emit TSV |
-| `analyze-bands.sh` | turn that TSV into a separability verdict, global and per corpus |
-| `inject-negatives.sh` | clone an index and append "declined alternative" chunks |
+| `scripts/lua/measure-bands.lua` | embed a labelled question set, retrieve top-2, emit TSV |
+| `scripts/lua/analyze-refusal-bands.lua` | turn that TSV into a separability verdict, global and per corpus (ported from `analyze-bands.sh`, 2699-7r59) |
+| `scripts/lua/inject-negatives.lua` | clone an index and append "declined alternative" chunks |
+| `scripts/lua/apply-relabelled-561.lua` | project a wide-579 result onto the relabelled 561 ground truth |
+| `scripts/lua/measure-margin-bands.lua` | the margin + lexical-overlap refusal confusion and grid |
+| `scripts/lua/measure-recall-at-k.lua` | separate retrieval recall from judge quality |
+
+All were `.sh` here until 2699-7r59; the Lua runner has no stdin and its own
+verdict as the last stdout line, so a TSV written with `>` ends with an `ok:` line
+that the readers skip (it has no tab).
 
 ```bash
 IDX=~/.local/share/containers/storage/volumes/tillandsias-spec-index-tillandsias/_data/<generation>
-scripts/refusal-calibration/measure-bands.sh \
+tillandsias-plan script run scripts/lua/measure-bands.lua -- \
     --model nomic-embed-text --index-dir "$IDX" \
     --questions scripts/refusal-calibration/questions-smoke.jsonl \
-  | scripts/refusal-calibration/analyze-bands.sh
+  > bands.tsv
+tillandsias-plan script run scripts/lua/analyze-refusal-bands.lua -- bands.tsv
 ```
 
 Question sets are JSONL: `{"band":"in|near|far","corpus":"…","q":"…"}`.
@@ -45,7 +53,7 @@ margin is thin and narrowed as near-miss questions were added.
 
 **Negative cases work, and change the problem.** See below.
 
-## `analyze-bands.sh` measures the THRESHOLD hypothesis only
+## `analyze-refusal-bands.lua` measures the THRESHOLD hypothesis only
 
 Read its verdict carefully when testing negative cases: it assumes a near-miss
 should score LOW. Under the negative-case design a near-miss should score HIGH,
@@ -120,7 +128,7 @@ gigabytes are still free. The failure names memory and is not about memory,
 which is why it read as a size limit for as long as it did.
 
 **Workaround, proven:** serialise the loads and unload between models.
-`measure-recall-at-k.sh` demonstrates it rather than describing it — phase 1
+`scripts/lua/measure-recall-at-k.lua` demonstrates it rather than describing it — phase 1
 embeds and unloads, phase 2 judges.
 
 Why this correction is loud rather than a quiet edit: a low-end host reading

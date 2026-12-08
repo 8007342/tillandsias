@@ -7,7 +7,8 @@
 --
 -- The door (build.sh _pf_run_guard) signals only the guard's pid, since darwin
 -- has no setsid: TERM, a 1 s grace polled in tenths, then KILL.
--- scripts/test-awk-float-lc-numeric.sh writes three mutants. They were BESIDE the
+-- scripts/test-awk-float-lc-numeric.sh writes two mutants (three until
+-- measure-bands.sh moved to Lua, 2699-7r59). They were BESIDE the
 -- producers until 2278-x4tw, so a kill that skipped its cleanup leaked them into the
 -- checkout, where diff-scoped guards read them as added code; they are now in its
 -- own TMPDIR.

@@ -275,6 +275,13 @@ fn podman_output(args: &[&str]) -> Result<std::process::Output, Class> {
             _ => Class::Transport,
         });
     }
+    // 2696-sz78: a test thread that does not hold the podman seam never
+    // reaches a binary. TILLANDSIAS_PODMAN_BIN is process-wide; without this,
+    // an unlocked caller ran another test's stub and wrote into its call log.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return Err(Class::Transport);
+    }
     let mut cmd = crate::podman_command();
     cmd.args(args);
     let budget = command_budget(Duration::from_secs(5)).map_err(|_| Class::Timeout)?;
@@ -3835,6 +3842,30 @@ mod tests {
                 std::fs::read_to_string(log).unwrap_or_default(),
                 calls_before,
                 "a refused label never reaches Podman"
+            );
+        });
+    }
+
+    /// Order 2696-sz78. A thread that does not hold the podman seam (the MCP
+    /// `tools/list` fixtures reached `inspect` through `studio_key::enabled`)
+    /// never runs the stub another test installed: it is refused before any
+    /// binary, so the owning test's call log holds only its own calls. Red
+    /// before 2696-sz78: the stray caller's `ps --all` landed in this log.
+    #[test]
+    fn an_unlocked_concurrent_inspect_never_reaches_the_owning_tests_stub() {
+        with_stub("exit 0", |log| {
+            let stray = std::thread::spawn(|| inspect("tillandsias-proj-web"));
+            assert!(stray.join().unwrap().is_err(), "refused, not absent");
+            assert_eq!(
+                std::fs::read_to_string(log).unwrap_or_default(),
+                "",
+                "the stray caller wrote into the owning test's stub log"
+            );
+            assert_eq!(inspect("tillandsias-proj-web"), Ok(None));
+            assert_eq!(
+                std::fs::read_to_string(log).unwrap(),
+                "ps --all --no-trunc --format {{.Names}} {{.ID}}\n",
+                "the owning thread still reaches its stub"
             );
         });
     }

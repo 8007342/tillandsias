@@ -29,6 +29,7 @@ pub(crate) enum HostMode {
 impl HostMode {
     /// One status-check line, per design.md "Choosing host mode":
     /// `lemonade=host:<version>` or `lemonade=host:off (<reason>)`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // the --status-check report is Linux-only
     pub(crate) fn status_line(&self) -> String {
         match self {
             HostMode::On(version) => format!("lemonade=host:{version}"),
@@ -138,6 +139,7 @@ fn parse_response(raw: &str) -> Result<(u16, String), String> {
 }
 
 /// Decide from the process environment with the real probe.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // the --status-check report is Linux-only
 pub(crate) fn current_host_mode() -> HostMode {
     let env = std::env::var(LEMONADE_HOST_ENV).ok();
     decide_host_mode(env.as_deref(), probe_health)
