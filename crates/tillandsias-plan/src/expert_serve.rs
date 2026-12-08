@@ -587,6 +587,39 @@ async fn route(
                 .await
             }
         }
+        // B3 (order 2685-jvp6): expand an excerpt id handed out by `retrieve`,
+        // from the index this server serves NOW. An id bound to another
+        // commit is refused as stale (409), never expanded to whatever lines
+        // sit at that range today. Body: {"id": "x1:<commit>:<a>-<b>:<path>"}.
+        ("POST", "/v1/expand") => {
+            let id = body
+                .as_deref()
+                .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
+                .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string));
+            let Some(id) = id else {
+                return write_response(
+                    stream,
+                    400,
+                    "application/json",
+                    &error_json("body must be JSON {\"id\": \"x1:<commit>:<start>-<end>:<path>\"}"),
+                )
+                .await;
+            };
+            let (entry, _rev) = match state.entry().await {
+                Ok(e) => e,
+                Err(e) => {
+                    return write_response(stream, 503, "application/json", &error_json(&e)).await;
+                }
+            };
+            let v = pipeline::expand_excerpt(&entry, &id);
+            write_response(
+                stream,
+                expand_status(&v),
+                "application/json",
+                &v.to_string(),
+            )
+            .await
+        }
         _ => {
             write_response(
                 stream,
@@ -596,6 +629,26 @@ async fn route(
             )
             .await
         }
+    }
+}
+
+/// The HTTP status of an expand answer; the body carries the typed answer
+/// either way: 200 retrieved, 409 stale, 400 malformed, 503 unbound (the
+/// index records no commit), 404 no chunk at those lines.
+fn expand_status(v: &serde_json::Value) -> u16 {
+    if v["confidence"] == "retrieved" {
+        return 200;
+    }
+    if v["stale"] == true {
+        return 409;
+    }
+    let answer = v["answer"].as_str().unwrap_or("");
+    if answer.starts_with("unsupported: malformed") {
+        400
+    } else if answer.starts_with("unsupported: unbound") {
+        503
+    } else {
+        404
     }
 }
 
@@ -1127,6 +1180,91 @@ mod tests {
             "shutdown took {:?}",
             begun.elapsed()
         );
+        let _ = std::fs::remove_dir_all(&entry_dir);
+    }
+
+    /// B3 (2685-jvp6): POST /v1/expand over HTTP. A current id returns its
+    /// chunk; an id bound to another commit, AT THE SAME RANGE AND PATH that
+    /// exists now, is refused 409 stale and never returns those lines.
+    #[test]
+    fn expand_route_returns_current_and_refuses_stale_ids() {
+        let entry_dir = fixture_entry("expand");
+        let cfg = ServeConfig {
+            port: 0,
+            root: repo_root(),
+            grounded: GroundedConfig {
+                inference: InferenceConfig {
+                    synth_base: "http://127.0.0.1:9/v1".to_string(),
+                    embed_base: None,
+                    model: "stub".to_string(),
+                    embed_model: Some("stub".to_string()),
+                    timeout: Duration::from_millis(300),
+                    domain: None,
+                },
+                root: repo_root(),
+                synth_budget_override_ms: None,
+            },
+            index_dir: Some(entry_dir.clone()),
+        };
+        let (btx, brx) = std::sync::mpsc::channel();
+        let (stx, srx) = tokio::sync::oneshot::channel();
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(serve(cfg, Some(btx), srx)).unwrap();
+        });
+        let port = brx.recv_timeout(Duration::from_secs(30)).expect("port");
+        let body_of = |resp: &str| -> serde_json::Value {
+            serde_json::from_str(&resp[resp.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+        };
+        let now = "abcdef1234567890abcdef1234567890abcdef12";
+
+        let ok = post(
+            port,
+            "/v1/expand",
+            &format!(r#"{{"id":"x1:{now}:1-2:README.md"}}"#),
+        );
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let v = body_of(&ok);
+        assert_eq!(v["confidence"], "retrieved");
+        assert_eq!(v["text"], "fixture-key body");
+
+        let old = "0000000000000000000000000000000000000000";
+        let stale = post(
+            port,
+            "/v1/expand",
+            &format!(r#"{{"id":"x1:{old}:1-2:README.md"}}"#),
+        );
+        assert!(stale.starts_with("HTTP/1.1 409"), "{stale}");
+        let v = body_of(&stale);
+        assert_eq!(v["confidence"], "unsupported");
+        assert_eq!(v["stale"], true);
+        assert!(
+            v["answer"]
+                .as_str()
+                .unwrap()
+                .starts_with("unsupported: stale:"),
+            "{v}"
+        );
+        assert_eq!(v["rag_source_commit"], now);
+        assert!(
+            v.get("text").is_none(),
+            "a stale id must not carry lines: {v}"
+        );
+        assert!(!stale.contains("fixture-key body"), "{stale}");
+
+        let bad = post(port, "/v1/expand", r#"{"id":"README.md:1-2"}"#);
+        assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+        let none = post(
+            port,
+            "/v1/expand",
+            &format!(r#"{{"id":"x1:{now}:5-9:README.md"}}"#),
+        );
+        assert!(none.starts_with("HTTP/1.1 404"), "{none}");
+        let nobody = post(port, "/v1/expand", "not json");
+        assert!(nobody.starts_with("HTTP/1.1 400"), "{nobody}");
+
+        stx.send(()).unwrap();
+        handle.join().expect("server thread joins");
         let _ = std::fs::remove_dir_all(&entry_dir);
     }
 }
