@@ -762,6 +762,7 @@ specs:
   - litmus:router-context-meter
   - litmus:router-meter-dump
   - litmus:router-delegate
+  - litmus:router-runtime-hints
   - litmus:router-curated-emit
   - litmus:context-budget
   coverage_ratio: 100
