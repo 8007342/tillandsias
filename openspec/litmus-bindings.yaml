@@ -184,6 +184,7 @@ specs:
   - litmus:stack-ledger-scoped-ratchet
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
   - litmus:gate-step-private-metrics-fallback
   - litmus:prebuilt-resolver-refuses-stale
