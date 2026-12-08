@@ -435,7 +435,6 @@ scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/select-work-batch.sh 41
-scripts scripts/selective-tillandsias-reset.sh 1
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/summarize-cargo.sh 10
@@ -454,7 +453,6 @@ scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-opencode-vault-auth-content.sh 3
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
-scripts scripts/test-plan-binary-copy-refresh.sh 1
 scripts scripts/test-plan-only-lane-structural.sh 8
 scripts scripts/test-podman-mock-refusal.sh 4
 scripts scripts/test-relay-preflight.sh 15

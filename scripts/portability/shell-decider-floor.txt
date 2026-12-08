@@ -46,7 +46,6 @@ scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
 scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
-scripts/test-plan-binary-copy-refresh.sh
 scripts/test-plan-binary-probe.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-podman-mock-refusal.sh
