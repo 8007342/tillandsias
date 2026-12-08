@@ -94,6 +94,68 @@ tokenizer.
   about 1.9k tokens and still answers wrong.
 - **Qwen3-0.6B never finishes the edit**: it reasons until any cap runs out.
 
+## yolanda (Windows, Lemonade) — 2026-12-08
+
+@trace order:2686-m2v7
+
+Host: AMD Ryzen AI 7 350 (Radeon 860M iGPU, XDNA2 NPU), 16 GB (15.5 GB visible),
+Windows 11, with the WSL2 VM and the Tillandsias tray running (the normal
+yolanda load). Engine: Lemonade 2026.47.1 with its bundled llama.cpp
+(`llamacpp_backend` vulkan or cpu), `ctx_size` 8192 (n_ctx 8192 confirmed
+through the backend's /props). Task set: `scripts/lua/bench-small-models.lua` at
+46f83f6fe, unchanged; 3 runs per task, temperature 0, seed 42.
+
+Memory columns are this host's floor-tier data:
+- **WS MB**: the llama-server backend's peak working set (PowerShell
+  `PeakWorkingSet64`), not RSS.
+- **Free before / min free**: host free physical memory before the load and the
+  lowest value sampled every 5 s during the run.
+
+| Model (quant) | Device | Cap | edit | test | diff* | toolcall | grounded | Score | Decode tok/s | WS MB | Free before MB | Min free MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Bonsai-1.7B (prism-ml Q1_0) | CPU | 768 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/5 | 80-93 | 1368 | 7717 | 6475 |
+| Bonsai-1.7B (prism-ml Q1_0) | iGPU (Vulkan) | 768 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/5 | 71-79 | 1554 | 7980 | 6109 |
+| Bonsai-8B (prism-ml Q1_0) | CPU | 768 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4/5 | 25-25 | 2375 | 7822 | 5573 |
+| Bonsai-8B (prism-ml Q1_0) | iGPU (Vulkan) | 768 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4/5 | 20-21 | 2655 | 7815 | 5218 |
+| Qwen3-0.6B (unsloth Q4_0) | CPU | 768 | capped (3/3) | 0/3 | 3/3 | capped (2/3) | 3/3 | 2/3 (capped 2) | 95-117 | 2222 | 7703 | 5513 |
+| Qwen3-0.6B (unsloth Q4_0) | iGPU (Vulkan) | 768 | capped (3/3) | 0/3 | 3/3 | 2/3 | 3/3 | 3/4 (capped 1) | 104-119 | 2402 | 7846 | 5263 |
+| Qwen3-1.7B (unsloth Q4_0) | CPU | 768 | capped (3/3) | 3/3 | 3/3 | 3/3 | 3/3 | 4/4 (capped 1) | 46-49 | 3214 | 7832 | 4561 |
+| Qwen3-1.7B (unsloth Q4_0) | iGPU (Vulkan) | 768 | capped (3/3) | 2/3 | 3/3 | 3/3 | 3/3 | 4/4 (capped 1) | 54-59 | 3130 | 7707 | 4685 |
+| Qwen3-4B (unsloth Q4_0) | CPU | 768 | capped (3/3) | 0/3 | 3/3 | 3/3 | 3/3 | 3/4 (capped 1) | 20-23 | 6121 | 8046 | 1884 |
+| Qwen3-4B (unsloth Q4_0) | iGPU (Vulkan) | 768 | capped (3/3) | 2/3 | 3/3 | 3/3 | 3/3 | 4/4 (capped 1) | 21-22 | 4823 | 7809 | 2768 |
+| Qwen3-0.6B (unsloth Q4_0) | CPU | 4096 | 0/3 | 0/3 | 3/3 | capped (2/3) | 3/3 | 2/4 (capped 1) | 61-116 | 2985 | 8197 | 4834 |
+| Qwen3-0.6B (unsloth Q4_0) | iGPU (Vulkan) | 4096 | capped (2/3) | 0/3 | 3/3 | 2/3 | 3/3 | 3/4 (capped 1) | 70-101 | 3502 | 7710 | 4661 |
+| Qwen3-1.7B (unsloth Q4_0) | CPU | 4096 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4/5 | 44-49 | 3316 | 7997 | 4511 |
+| Qwen3-1.7B (unsloth Q4_0) | iGPU (Vulkan) | 4096 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4/5 | 47-51 | 3245 | 7748 | 4609 |
+| Qwen3-4B (unsloth Q4_0) | iGPU (Vulkan) | 4096 | 3/3 | invalid | invalid | invalid | invalid | partial: host memory reap | 18-23 | 5213 | 8055 | ~2470 at the reap |
+| Qwen3-4B (unsloth Q4_0) | CPU | 4096 | — | — | — | — | — | not run (stopped after the iGPU reap) | — | — | — | — |
+| any | FLM | NPU | — | — | — | — | — | pending: FLM licence (operator) | — | — | — | — |
+
+"capped (n/3)" means n of 3 runs hit the output cap with no final answer. A
+capped cell is never a fail, and it is left out of the score: "4/4 (capped 1)"
+means 4 of the 4 scored tasks passed and 1 task was capped. `think_tokens` is
+n/a on Lemonade: its API does not proxy llama-server's `/tokenize`, so the
+script records 0. Read it as unmeasured.
+
+What these rows show on a 16 GB Windows host:
+- **At cap 768 every Qwen3 `edit` is capped, not failed.** At 4096, Qwen3-1.7B
+  answers the edit and gets it wrong (0/3, a real fail). Qwen3-4B on the iGPU
+  answered it correctly 3/3 before the reap, matching yoga's 5/5.
+- **Bonsai's `edit` 0/3 is a real fail**, not a cap. Bonsai-8B Q1_0 otherwise
+  scores 4/5 on both devices and leaves about 5 GB free.
+- **Qwen3-4B is the memory edge.** At cap 768 the host's minimum free was
+  1.9 GB on CPU and 2.8 GB on the iGPU. At cap 4096 on the iGPU (5.2 GB
+  working set, long thinking) Claude Code's low-memory reaper stopped the run
+  at about 2.5 GB free. With WSL and the tray up, treat about 2.5 GB free as
+  the floor where this host starts killing background work.
+- **Lemonade listens on :8000 here**, not the forge's 13305 default.
+- **Not run**: Bonsai-4B (Lemonade's pull fails twice: "Downloaded model is
+  unavailable under the current source"); Ternary-Bonsai PQ2_0 (needs the
+  PrismML fork, see yoga's rows).
+
+Raw logs (on yolanda, not committed): `target/work/bench/run-<model>-<device>-cap<N>.log`
+and `mem-*.log`.
+
 ## What the rows mean
 
 - **Only Ternary-Bonsai-8B fixed the bug.** `edit` (make `median` correct for
