@@ -897,7 +897,9 @@ pub async fn run_grounded(
     //    REAL: tokio::time::timeout around each synthesis dispatch) ─────────
     let mut synth_tasks = tokio::task::JoinSet::new();
     let mut retrieved: Vec<Option<Vec<ScoredChunk>>> = (0..trimmed.len()).map(|_| None).collect();
-    let thresholds = spec::RefusalThresholds::from_env();
+    // 2685-ggf3: synthesis gates on the floor measured for THIS index's
+    // embedder (spec::EMBEDDER_FLOORS); retrieve never gates (run_retrieve).
+    let (thresholds, _floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
     let mut best_floored: f32 = 0.0;
     let mut floored_rule = spec::RefusalRule::BelowFloor;
     // ORDER 1815-tei4: the forge's context pack, read once per request (the
@@ -1334,7 +1336,7 @@ pub fn run_retrieve(
         &selected,
         RETRIEVE_K,
     );
-    let thresholds = spec::RefusalThresholds::from_env();
+    let (thresholds, floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
     let mut left = RETRIEVE_EXCERPT_BUDGET;
     let results: Vec<serde_json::Value> = top
         .iter()
@@ -1361,22 +1363,37 @@ pub fn run_retrieve(
             score: *score,
         })
         .collect();
-    match spec::apply_refusal_rule(scored, Some(query), &thresholds) {
+    // 2685-ggf3: retrieve NEVER refuses on the floor. The floor is weak for
+    // some embedders (nomic at 0.62 still answered 11/70 far questions), and
+    // a cloud caller judging excerpts itself is better served by every
+    // scored excerpt than by a refusal. The floor's verdict is reported as
+    // `coverage`, with which floor was applied and where it came from;
+    // only synthesis (run_grounded) is gated by it.
+    let best = top.iter().map(|(_, s)| *s).fold(f32::MIN, f32::max);
+    let coverage = match spec::apply_refusal_rule(scored, Some(query), &thresholds) {
         spec::FloorDecision::Keep(_) => serde_json::json!({
-            "confidence": "retrieved",
-            "query": query,
-            "results": results,
-            "freshness": fresh,
-            "rag_source_commit": freshness.source_commit(),
+            "above_refusal_floor": true,
+            "rule": serde_json::Value::Null,
+            "best": best,
+            "refusal_floor": thresholds.refusal,
+            "floor_source": floor_source.label(),
         }),
-        spec::FloorDecision::OutOfCoverage { best, rule } => unsupported(
-            format!(
-                "nothing in the corpus clears the refusal floor for this question (rule {}, best score {best:.3}); the scores below are returned so the caller can judge",
-                rule.as_str()
-            ),
-            results,
-        ),
-    }
+        spec::FloorDecision::OutOfCoverage { best, rule } => serde_json::json!({
+            "above_refusal_floor": false,
+            "rule": rule.as_str(),
+            "best": best,
+            "refusal_floor": thresholds.refusal,
+            "floor_source": floor_source.label(),
+        }),
+    };
+    serde_json::json!({
+        "confidence": "retrieved",
+        "query": query,
+        "results": results,
+        "coverage": coverage,
+        "freshness": fresh,
+        "rag_source_commit": freshness.source_commit(),
+    })
 }
 
 #[cfg(test)]
@@ -1902,12 +1919,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Under the refusal floor the answer is a TYPED `unsupported:` — and the
-    /// scores are still listed, because the floor is weak for some embedders
-    /// (2677-2pps: nomic at 0.62 accepts 9 of 10 out-of-corpus questions) and
-    /// the caller must be able to judge for itself.
+    /// 2685-ggf3: retrieve NEVER refuses on the floor. Under it the answer is
+    /// still `retrieved` with every scored excerpt, and the floor's verdict is
+    /// reported in `coverage` (which floor, from where), because the floor is
+    /// weak for some embedders and a caller reading excerpts can judge.
     #[test]
-    fn retrieve_under_the_floor_is_typed_unsupported_and_keeps_the_scores() {
+    fn retrieve_under_the_floor_still_retrieves_and_reports_coverage() {
         let root = fixture_root("retrieve-floor");
         let entry = entry_with(
             &root.join("entry"),
@@ -1917,20 +1934,17 @@ mod tests {
         let (synth, chat_calls) = counting_listener();
         let cfg = cfg_with(Some(embedding_stub("[0.1,0.995]")), synth, root.clone());
         let v = run_retrieve(&entry, &cfg, "how do I bake a sourdough loaf");
-        assert_eq!(v["confidence"], "unsupported", "{v}");
-        assert!(
-            v["answer"]
-                .as_str()
-                .unwrap_or("")
-                .starts_with("unsupported: "),
-            "{v}"
-        );
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        assert!(v["answer"].is_null(), "no refusal text on a retrieve: {v}");
         let results = v["results"].as_array().expect("results array");
-        assert!(
-            !results.is_empty(),
-            "the scores must be listed even when refused: {v}"
-        );
+        assert!(!results.is_empty(), "every scored excerpt is returned: {v}");
         assert!(results[0]["score"].as_f64().unwrap_or(1.0) < 0.5, "{v}");
+        assert_eq!(results[0]["above_floor"], false, "{v}");
+        let cov = &v["coverage"];
+        assert_eq!(cov["above_refusal_floor"], false, "{v}");
+        assert!(cov["rule"].is_string(), "{v}");
+        assert!(cov["refusal_floor"].as_f64().is_some(), "{v}");
+        assert!(cov["floor_source"].is_string(), "{v}");
         assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
