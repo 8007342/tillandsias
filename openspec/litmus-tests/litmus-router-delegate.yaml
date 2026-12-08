@@ -1,0 +1,39 @@
+# @trace spec:inference-policy-router
+# @trace order:2700-jake
+#
+# B-W2 of context-metered-local-experts-router: POST /v1/delegate on the forge
+# router. The caller names a role (CODE|THINK); the router resolves it from the
+# profile's role map, expands excerpt ids through expert-serve's /v1/expand, and
+# sends one resident-only call marked x-tillandsias-delegate. The relay core's
+# half (resident-only under the marker, host-wide cap of 1 per fat model, marker
+# never forwarded) is pinned by the tillandsias-lemonade-relay unit tests.
+# Red on linux-next 4e5832120 without the router change: arms 1-5 fail (no /v1/delegate route);
+# arm 6, NO-TEXT, holds before and after as a positive control.
+# A sabotage that drops the stale check and the residency pick turns arms 1, 3, 5 red.
+name: litmus:router-delegate
+spec: inference-policy-router
+phase: pre-build
+description: POST /v1/delegate refuses with typed envelopes (unsupported: not-resident:<role>:<model> with no load, busy:<model> for a second concurrent fat call, stale:<id> for the whole call, no-role:<role>), serves a resident role model with the model id and x-context-* headers, and writes no task or excerpt text to its log.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and a POSIX shell; a stub Lemonade and a stub expert-serve on loopback ports, no network
+
+critical_path:
+  - step: "typed refusals, resident-only, no partial context, no prompt text logged"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-delegate.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-delegate:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms NOT-RESIDENT, BUSY, STALE, NO-ROLE, SERVED, NO-TEXT"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-delegate"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is delegate() in images/default/opencode-router.mjs and admit_resident_only in crates/tillandsias-lemonade-relay/src/chat.rs"
+  command: "grep -nE 'function delegate|DELEGATE_HEADER|admit_resident_only' images/default/opencode-router.mjs crates/tillandsias-lemonade-relay/src/chat.rs crates/tillandsias-lemonade-relay/src/lib.rs"
