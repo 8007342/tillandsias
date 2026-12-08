@@ -21618,6 +21618,7 @@ pub(crate) enum ForgeAgentMode {
 impl ForgeAgentMode {
     /// Every mode, once. `all_is_exhaustive` fails to compile-match when a
     /// variant is added without joining this list (2708-939w).
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
     pub(crate) const ALL: [ForgeAgentMode; 7] = [
         ForgeAgentMode::Claude,
         ForgeAgentMode::Codex,
