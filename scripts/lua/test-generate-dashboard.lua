@@ -13,6 +13,9 @@
 --   4 NO-INPUT  a missing metrics file is a named skip, nothing written
 --   5 USAGE     a missing argument is refused
 --   6 MUTANT    a generator without the 766-7zqf refusal destroys arm 3's file
+--   7 CALLER    build-image.sh's marked block, run from a root with no plan binary,
+--               says skip:generate-dashboard:no-plan-binary by name and leaves
+--               the dashboard untouched; with a runnable binary it regenerates
 --
 -- Verdict: ok:generate-dashboard-fixture:<n> arms | violation:...
 
@@ -85,5 +88,30 @@ fs.write(R.rel .. "/dash.md", o)
 v, c = run({ R.abs .. "/m.jsonl", R.abs .. "/dash.md" }, M.rel .. "/gd.lua")
 T:arm("6 MUTANT a generator without the 766-7zqf refusal destroys arm 3's richer file",
     mut ~= src and fs.read(R.rel .. "/dash.md") ~= o, v)
+
+-- 7: the caller's block, extracted between its markers and run as the image build runs it.
+local bi = fs.read("scripts/build-image.sh") or ""
+local block = bi:match("# >>> generate%-dashboard[^\n]*\n(.-)\n# <<< generate%-dashboard")
+local function caller(root, plan)
+    local env = { PATH = "/usr/bin:/bin" }
+    if plan then env.TILLANDSIAS_PLAN_BIN = plan end
+    local r = T:run{ fixture.posix_shell(), "-s", stdin = table.concat({
+        "ROOT=" .. root, "METRICS_FILE=" .. root .. "/m.jsonl", "DASHBOARD_FILE=" .. root .. "/dash.md", block or "exit 9" }, "\n") .. "\n",
+        env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, env = env, timeout_ms = 60000 }
+    return r.code, (r.stdout or "") .. (r.stderr or "")
+end
+local C = metrics(rows)
+fs.mkdir(C.rel .. "/scripts/lua")
+fs.write(C.rel .. "/scripts/lua/generate-dashboard.lua", src)
+fs.write(C.rel .. "/scripts/plan-binary-probe.sh", fs.read("scripts/plan-binary-probe.sh"))
+fs.write(C.rel .. "/dash.md", "committed\n")
+local c1, o1 = caller(C.abs, nil)
+local kept = fs.read(C.rel .. "/dash.md") == "committed\n"
+local c2, o2 = caller(C.abs, PLAN)
+local regen = text.contains(fs.read(C.rel .. "/dash.md") or "", '    x-axis "Builds" 1 -> 20')
+T:arm("7 CALLER with no plan binary the image build names the skip and keeps the dashboard; with one it regenerates",
+    block ~= nil and c1 == 0 and text.contains(o1, "skip:generate-dashboard:no-plan-binary") and kept and c2 == 0 and regen,
+    "block=" .. tostring(block ~= nil) .. " c1=" .. tostring(c1) .. " kept=" .. tostring(kept) .. " c2=" .. tostring(c2)
+        .. " regen=" .. tostring(regen) .. " " .. o1:sub(1, 200) .. " | " .. o2:sub(1, 200))
 
 T:finish()

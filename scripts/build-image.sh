@@ -919,16 +919,22 @@ echo "{\
 
 # Generate simple dashboard if it doesn't exist or update it
 DASHBOARD_FILE="$ROOT/plan/metrics-dashboard.md"
-# 2708-itkj: the generator is Lua since its port. Best-effort as before: with no
-# runnable plan binary the dashboard is simply not regenerated (it never failed
-# the build, and the committed history is kept either way, 766-7zqf).
+# >>> generate-dashboard (2708-itkj; extracted and run by scripts/lua/test-generate-dashboard.lua)
+# The generator is Lua since its port. It never fails the build, but it is never
+# SILENT either: with no runnable plan binary it says, by name, that the
+# dashboard was not regenerated. plan/metrics-dashboard.md is a committed repo
+# file, not an image input, so a skipped regeneration cannot ship a stale
+# dashboard inside an image; the committed history is kept (766-7zqf).
 if [[ -f "$ROOT/scripts/lua/generate-dashboard.lua" ]]; then
     _gd_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _gd_plan=""
     case "$_gd_plan" in ./*) _gd_plan="$ROOT/${_gd_plan#./}" ;; esac
     if [[ -n "$_gd_plan" ]]; then
-        "$_gd_plan" script run "$ROOT/scripts/lua/generate-dashboard.lua" -- "$METRICS_FILE" "$DASHBOARD_FILE" >/dev/null || true
+        "$_gd_plan" script run "$ROOT/scripts/lua/generate-dashboard.lua" -- "$METRICS_FILE" "$DASHBOARD_FILE" || true
+    else
+        echo "skip:generate-dashboard:no-plan-binary — $DASHBOARD_FILE was not regenerated (build with cargo build --release -p tillandsias-plan)" >&2
     fi
 fi
+# <<< generate-dashboard
 
 # Explicit success exit (podman build may return non-zero even on success)
 exit 0
