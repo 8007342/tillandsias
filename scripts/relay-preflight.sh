@@ -400,7 +400,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_CARRIED_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-carried-obligations.lua" -- --landing ;;
         check-sigpipe-verdict-pipelines-added) DEC_OUT="$(TILLANDSIAS_SIGPIPE_BASE="$BASE" bash "$SELF_DIR/check-sigpipe-verdict-pipelines-added.sh" 2>&1)"; return $? ;;
-        check-plan-binary-probe-usage) _cap bash "$SELF_DIR/check-plan-binary-probe-usage.sh" ;;
+        check-plan-binary-probe-usage)
+            # 2701-gr4c: a Lua decider since its port; PLAN_PROBE_ROOT pins THIS tree.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" PLAN_PROBE_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-plan-binary-probe-usage.lua" ;;
         check-litmus-pin-claims) _cap bash "$SELF_DIR/check-litmus-pin-claims.sh" ;;
         check-script-exec-bits) _cap bash "$SELF_DIR/check-script-exec-bits.sh" ;;
         check-added-fragments-parse)

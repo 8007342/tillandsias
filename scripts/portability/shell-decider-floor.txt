@@ -21,7 +21,6 @@ scripts/check-nix-builder-e2e.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh
-scripts/check-plan-binary-probe-usage.sh
 scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-scorable-obligation-added.sh

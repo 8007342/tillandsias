@@ -4615,7 +4615,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 # UNCONDITIONAL, and through the probe — never an `-x` on a
                 # hardcoded target/ path. The exec bit is a CLAIM; running the
                 # binary is evidence (721-nyev), and this arm's first draft got
-                # that wrong in the one file check-plan-binary-probe-usage.sh
+                # that wrong in the one file check-plan-binary-probe-usage
                 # does not scan (it walks scripts/ and the litmus corpus, not
                 # build.sh) — so the guard written to refuse exactly this could
                 # not see it. Filed separately; not worked around here.
@@ -6301,7 +6301,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # UNCLASSIFIED is the difference.
     # The probe-resolved binary, like the ledger-integrity step above (835-kjuv;
     # before that `cargo run -q`, a per-gate debug build), never a hardcoded
-    # target/ path: check-plan-binary-probe-usage.sh reds the build for one,
+    # target/ path: check-plan-binary-probe-usage.lua reds the build for one,
     # and it is right to (704-zcgi). The subcommand lives on the LEDGER-FREE
     # dispatch path, so this costs a walk, not a fold.
     _step "Reporting RAG corpus coverage (810-k8jy, advisory)..."
@@ -7581,7 +7581,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _step "Checking the probe-usage guard walks its whole population (1128-j9fc)..."
     if ! _run_lua_decider "scripts/lua/test-plan-binary-probe-usage-population.lua" 2>&1; then
-        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that check-plan-binary-probe-usage.sh WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
+        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that scripts/lua/check-plan-binary-probe-usage.lua WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking test-podman-sync-budgets (1063-nraf; 116ms)..."
