@@ -13,7 +13,7 @@ having a rule at all.
 | script | does |
 | --- | --- |
 | `measure-bands.sh` | embed a labelled question set, retrieve top-2, emit TSV |
-| `analyze-bands.sh` | turn that TSV into a separability verdict, global and per corpus |
+| `scripts/lua/analyze-refusal-bands.lua` | turn that TSV into a separability verdict, global and per corpus (ported from `analyze-bands.sh`, 2699-7r59) |
 | `inject-negatives.sh` | clone an index and append "declined alternative" chunks |
 
 ```bash
@@ -21,7 +21,8 @@ IDX=~/.local/share/containers/storage/volumes/tillandsias-spec-index-tillandsias
 scripts/refusal-calibration/measure-bands.sh \
     --model nomic-embed-text --index-dir "$IDX" \
     --questions scripts/refusal-calibration/questions-smoke.jsonl \
-  | scripts/refusal-calibration/analyze-bands.sh
+  > bands.tsv
+tillandsias-plan script run scripts/lua/analyze-refusal-bands.lua -- bands.tsv
 ```
 
 Question sets are JSONL: `{"band":"in|near|far","corpus":"…","q":"…"}`.
@@ -45,7 +46,7 @@ margin is thin and narrowed as near-miss questions were added.
 
 **Negative cases work, and change the problem.** See below.
 
-## `analyze-bands.sh` measures the THRESHOLD hypothesis only
+## `analyze-refusal-bands.lua` measures the THRESHOLD hypothesis only
 
 Read its verdict carefully when testing negative cases: it assumes a near-miss
 should score LOW. Under the negative-case design a near-miss should score HIGH,
