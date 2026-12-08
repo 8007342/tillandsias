@@ -40,8 +40,8 @@ local function store(toolbox_label)
             '{"Id":"c3","Names":["tillandsias-vault"],"ImageID":"i3","Labels":null},' ..
             '{"Id":"c4","Names":["unrelated-db"],"ImageID":"i4","Labels":{"app":"db"}}' .. "]' ;;",
         "  'images --format') printf '%s' '[" ..
-            '{"Id":"tbx","Names":["localhost/tillandsias-builder-toolbox:latest"]},' ..
-            '{"Id":"i3","Names":["localhost/tillandsias-vault:latest"]},' ..
+            '{"Id":"tbx","Names":["localhost/tillandsias-builder-toolbox:v0.0.0-fixture"]},' ..
+            '{"Id":"i3","Names":["localhost/tillandsias-vault:v0.0.0-fixture"]},' ..
             '{"Id":"i4","Names":["docker.io/library/postgres:16"]}' .. "]' ;;",
         "  'volume ls') printf '%s' '[{\"Name\":\"tillandsias-forge-cache\"},{\"Name\":\"pgdata\"}]' ;;",
         "  'network ls') printf '%s' '[{\"Name\":\"tillandsias-enclave\"},{\"Name\":\"podman\"}]' ;;",
