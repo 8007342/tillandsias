@@ -37,6 +37,7 @@
 
 mod container;
 pub mod curated;
+pub mod curated_digest;
 mod dashboard;
 mod error;
 pub mod memory_stall;
