@@ -42,7 +42,8 @@
 import http from "node:http";
 import { lookup } from "node:dns/promises";
 import { Readable } from "node:stream";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
@@ -122,6 +123,27 @@ function calibration(model) {
     const c = JSON.parse(readFileSync(file, "utf8")).models?.[model];
     return c && Number(c.chars_per_token) > 0 ? c : null;
   } catch { return null; }
+}
+// Meter dump (2694-na4q): with OPENCODE_ROUTER_METER_DUMP=<dir>, the FIRST metered
+// local turn of this router process is written to <dir>/<ts>-<sha8>.json as
+// {chars, schema_chars, model, body}, mode 0600, for the B0 calibration corpus.
+// The body holds prompt text: unset writes nothing, and the dump never leaves
+// the file (no event, no metric, no log line carries it).
+let meterDumped = false;
+function dumpFirstTurn(payload, model, metered) {
+  const dir = process.env.OPENCODE_ROUTER_METER_DUMP;
+  if (!dir || meterDumped) return;
+  meterDumped = true;
+  try {
+    const body = JSON.stringify(payload);
+    const sha8 = createHash("sha256").update(body).digest("hex").slice(0, 8);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(`${dir}/${Date.now()}-${sha8}.json`,
+      JSON.stringify({ chars: metered.chars, schema_chars: metered.schemaChars, model, body: payload }),
+      { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    console.error(`Lemonade router: meter dump not written (${e.code || e.message})`);
+  }
 }
 function meter(payload, model) {
   const tools = Array.isArray(payload.tools) ? payload.tools : [];
@@ -470,6 +492,7 @@ async function routeTurn(res, payload, controller) {
   }
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
   const metered = meter(payload, selected.id);
+  dumpFirstTurn(payload, selected.id, metered);
   if (metered.over && metered.calibrated) {
     return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
       `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +

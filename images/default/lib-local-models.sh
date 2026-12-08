@@ -199,7 +199,9 @@ opencode_router_start() {
         elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
         else profile=linux; fi
     fi
+    # 2694-na4q: OPENCODE_ROUTER_METER_DUMP passes through by value; unset or empty writes nothing.
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
+        OPENCODE_ROUTER_METER_DUMP="${OPENCODE_ROUTER_METER_DUMP:-}" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
     echo "note:opencode-router:started (localhost:$port -> $base, profile $profile, pid $!)"
     return 0
