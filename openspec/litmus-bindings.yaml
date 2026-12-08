@@ -747,6 +747,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
+  - litmus:router-meter-dump
   - litmus:context-budget
   coverage_ratio: 100
   last_verified: '2026-07-28'
@@ -1485,6 +1486,7 @@ specs:
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
+  - litmus:experts-accuracy
   - litmus:experts-project-docs-rank-first
   - litmus:spec-index-step-reprobes-embed-endpoint
   coverage_ratio: 100

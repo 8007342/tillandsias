@@ -2302,6 +2302,23 @@ pub fn hybrid_top_k(
             chosen.push(*i);
         }
     }
+    // PROSE QUESTIONS KEEP THE DENSE HEAD IN DENSE ORDER (order 2698-yrdh).
+    // The head was protected in MEMBERSHIP only: re-sorting the chosen set
+    // by fused rank let BM25 push the dense #1 down. Measured on the
+    // qr-project-docs groundtruth (yoga 2026-12-08): "How long does the site
+    // keep visitor logs?" put docs/privacy.md at dense #1 on both nomic
+    // (0.627) and Qwen3-Embedding (0.597), and the fused re-sort dropped it
+    // to rank 4 (recall@3 4/5 with lexical on, 5/5 off). The re-sort exists
+    // so that an EXACT IDENTIFIER both channels agree on leads, which is
+    // what BM25 recovers and a small embedder blurs. So it applies to
+    // identifier questions only; a prose question shows the protected head
+    // as dense ranked it, then the lexical picks.
+    if !query_has_identifier(query_text) {
+        return chosen
+            .into_iter()
+            .map(|i| (i, cos.get(&i).copied().unwrap_or(0.0)))
+            .collect();
+    }
     // Present the chosen set in FUSED order, so an exact-identifier hit that
     // both channels agree on leads.
     let rank_of: HashMap<usize, usize> = fused
@@ -3765,13 +3782,80 @@ mod hybrid_rrf_and_chunk_breadcrumbs {
         assert!(bm.legacy_chunks());
         let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &[0, 1, 2], 2);
         assert_eq!(hybrid, top_k(&[1.0, 0.0], &vectors, 2));
-        // The same corpus chunked by this order's chunker fuses: the chunk BM25
-        // prefers leads.
+        // The same corpus chunked by this order's chunker FUSES: the chunk BM25
+        // prefers is IN the set. Until 2698-yrdh this asserted it also LEADS
+        // (hybrid[0] == 1). Disproof: that re-sort is what demoted a prose
+        // question's dense #1 to rank 4 on qr-project-docs (docs/privacy.md,
+        // nomic 0.627 and Qwen3-Embedding 0.597; recall@3 4/5 with lexical on,
+        // 5/5 off). Price: none measured on 1822-dmwz's own set. spec-rung1
+        // grades the citation SET, which ordering cannot change, and grades
+        // 5/5 before and after (and with lexical off). So membership keeps the
+        // fusion 1822-dmwz measured, and a prose question leads with the
+        // dense #1.
         chunks[2].text = format!("{BREADCRUMB_MARK}methodology/m.yaml > rule\nrule: keep it terse");
         let bm = Bm25::from_chunks(&chunks);
         assert!(!bm.legacy_chunks());
         let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &[0, 1, 2], 2);
-        assert_eq!(hybrid[0].0, 1, "{hybrid:?}");
+        let ids: Vec<usize> = hybrid.iter().map(|h| h.0).collect();
+        assert_eq!(
+            ids,
+            vec![0, 1],
+            "dense #1 leads, BM25's pick fused in behind it: {hybrid:?}"
+        );
+    }
+
+    /// 2698-yrdh: the measured shape. A prose question whose dense #1 BM25
+    /// ranks low keeps it at rank 1 while BM25's favourite still enters the
+    /// set. An identifier question keeps the fused order, which is the case
+    /// the re-sort exists for.
+    #[test]
+    fn a_prose_dense_first_is_not_demoted_by_the_fused_resort() {
+        let chunks = vec![
+            chunk(
+                0,
+                "docs/privacy.md",
+                "request records are deleted after seven days",
+            ),
+            chunk(
+                1,
+                "README.md",
+                "the site keeps visitor logs of every visit to the site",
+            ),
+            chunk(2, "docs/config.md", "the site deploys the public folder"),
+            chunk(3, "docs/theme.md", "colours and the avatar"),
+            chunk(4, "docs/links.md", "the list of links"),
+        ];
+        let mut chunks = chunks;
+        // a new-chunker index, so the lexical channel fuses for prose
+        chunks[4].text = format!("{BREADCRUMB_MARK}docs/links.md > Links\nthe list of links");
+        let bm = Bm25::from_chunks(&chunks);
+        assert!(!bm.legacy_chunks());
+        // dense: privacy best, then config, theme, links; the README is LAST
+        let vectors = vec![
+            vec![1.0f32, 0.0],
+            vec![0.0, 1.0],
+            vec![0.9, 0.436],
+            vec![0.8, 0.6],
+            vec![0.7, 0.714],
+        ];
+        let all: Vec<usize> = (0..5).collect();
+        let q = "how long does the site keep visitor logs";
+        assert!(!query_has_identifier(q));
+        let lex = bm.rank(q, Some(&all), 5);
+        assert_eq!(
+            lex.first().map(|t| t.0),
+            Some(1),
+            "premise: BM25 prefers the README: {lex:?}"
+        );
+        let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &all, 4);
+        assert_eq!(
+            hybrid[0].0, 0,
+            "the dense #1 must stay first for a prose question: {hybrid:?}"
+        );
+        assert!(
+            hybrid.iter().any(|h| h.0 == 1),
+            "BM25's pick is still fused into the set: {hybrid:?}"
+        );
     }
 
     #[test]
