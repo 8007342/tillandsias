@@ -187,6 +187,7 @@ specs:
   - litmus:build-floor
   - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
+  - litmus:precondition-absent-is-a-skip-not-a-red
   - litmus:gate-step-private-metrics-fallback
   - litmus:prebuilt-resolver-refuses-stale
   - litmus:promote-stable-refusals-carry-affordance
