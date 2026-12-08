@@ -1,5 +1,5 @@
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_DEMUCS_WEIGHTS_DIR
--- @trace order:2068-cqis, order:2055-d9sa
+-- @trace order:2068-cqis, order:2055-d9sa, order:2707-3mve
 --
 -- test-audio-studio-separate.lua — audio-tool `separate` (images/audio-studio)
 -- splits a mix into Demucs stems on CPU from safetensors ONLY (2068-cqis).
@@ -34,11 +34,13 @@
 --   7  htdemucs:    4 stems, reconstruction >= 20 dB, bass holds the 55 Hz
 --   8  htdemucs_6s: 6 stems, reconstruction >= 20 dB
 -- Without the real weights the pipeline arms still decide (a failure is a
--- violation), and the verdict is could-not-run, never ok: the reconstruction
+-- violation), and the verdict is skip:audio-studio-separate:could-not-run:
+-- no-registered-weights (2707-3mve), never ok: the reconstruction
 -- is the criterion's own number and no random model can produce it.
 --
 -- PRE-FIX: audio-tool has no separate subcommand and refuses every arm.
 -- Verdict: ok:audio-studio-separate:<arms>-arms | violation:audio-studio-separate:failed=<n>
+--        | skip:audio-studio-separate:could-not-run:no-registered-weights (2707-3mve)
 --          | could-not-run:audio-studio-separate:<why>
 
 local CF = "images/audio-studio/Containerfile"
@@ -249,8 +251,13 @@ end
 
 out.line("audio-studio separate fixture: " .. passes .. " passed, " .. fails .. " failed")
 if fails > 0 then verdict.emit("violation:audio-studio-separate:failed=" .. fails, 1) end
+-- 2707-3mve: the PRECONDITION for the reconstruction arms is the registered
+-- weights. Without them the pipeline arms above have still decided (any
+-- failure was a violation, emitted before this line), and the missing weights
+-- are a fact about this host, named as a skip the litmus runner counts as
+-- neither pass nor fail. With them the reconstruction arms judge as before.
 if not real then
-    verdict.emit("could-not-run:audio-studio-separate:no-registered-weights", 2,
+    verdict.emit("skip:audio-studio-separate:could-not-run:no-registered-weights", 0,
         "the " .. passes .. " pipeline arms passed; the reconstruction arms need the registered Demucs safetensors in "
         .. "TILLANDSIAS_DEMUCS_WEIGHTS_DIR (the model cache's audio/demucs/, filled by audio.separate after the "
         .. "project's licence acknowledgement)")

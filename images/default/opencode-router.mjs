@@ -142,6 +142,32 @@ let curatedSent = false;
 function curatedToken(s) {
   return String(s ?? "").replace(/[^A-Za-z0-9._:/+-]/g, "_").slice(0, 128) || "_";
 }
+// 2708-6y8m: one curated line to the tray's socket; never delays or fails a turn.
+function sendCurated(path, ev) {
+  let reply = "";
+  const sock = createConnection(path);
+  sock.setTimeout(2000);
+  sock.on("connect", () => sock.end(JSON.stringify(ev) + "\n"));
+  sock.on("data", d => { reply += d; });
+  sock.on("timeout", () => sock.destroy());
+  sock.on("error", e => console.error(`Lemonade router: ${ev.kind} not sent (${e.code || e.message})`));
+  sock.on("close", () => {
+    if (reply && !reply.startsWith("ok:")) console.error(`Lemonade router: ${ev.kind} ${reply.trim()}`);
+  });
+}
+// 2708-6y8m: a router experiment is named by OPENCODE_ROUTER_EXPERIMENT; with
+// it and the metrics socket set, every delegated call reports its outcome as
+// router.delegate_outcome. Unset, nothing is sent.
+const EXPERIMENT = curatedToken(process.env.OPENCODE_ROUTER_EXPERIMENT || "");
+function emitDelegateOutcome(role, model, status, startedAt, hinted) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  if (!path || !process.env.OPENCODE_ROUTER_EXPERIMENT) return;
+  const ev = { v: 1, kind: "router.delegate_outcome", session: SESSION_ID, experiment: EXPERIMENT,
+    profile: curatedToken(PROFILE.name), role: curatedToken(role), model: curatedToken(model),
+    status: Math.max(0, Math.floor(status)), latency_ms: Math.max(0, Date.now() - startedAt), hints: Boolean(hinted) };
+  if (hinted && hostSample) ev.mem_free_mb = Math.floor(hostSample.free / 1048576);
+  sendCurated(path, ev);
+}
 function emitFirstTurn(model, metered) {
   const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
   if (!path || curatedSent) return;
@@ -152,16 +178,7 @@ function emitFirstTurn(model, metered) {
     tokens: metered.tokens, token_source: curatedToken(metered.source),
     chars: metered.chars, schema_chars: metered.schemaChars, schema_tokens: metered.schemaTokens,
     budget: Math.max(0, Math.floor(Number(CONTEXT_BUDGET) || 0)), over: Boolean(metered.over) };
-  let reply = "";
-  const sock = createConnection(path);
-  sock.setTimeout(2000);
-  sock.on("connect", () => sock.end(JSON.stringify(ev) + "\n"));
-  sock.on("data", d => { reply += d; });
-  sock.on("timeout", () => sock.destroy());
-  sock.on("error", e => console.error(`Lemonade router: ctx.first_turn not sent (${e.code || e.message})`));
-  sock.on("close", () => {
-    if (reply && !reply.startsWith("ok:")) console.error(`Lemonade router: ctx.first_turn ${reply.trim()}`);
-  });
+  sendCurated(path, ev);
 }
 function dumpFirstTurn(payload, model, metered) {
   const dir = process.env.OPENCODE_ROUTER_METER_DUMP;
@@ -725,6 +742,7 @@ async function delegate(res, payload, controller) {
   const max = Number(payload?.max_output_tokens);
   if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
   const metered = meter(body, model);
+  const startedAt = Date.now();
   let r;
   try {
     r = await fetch(`${upstream}/chat/completions`, {
@@ -735,6 +753,7 @@ async function delegate(res, payload, controller) {
     return fail(res, 502, unreachable(err.cause?.code || err.message));
   }
   const text = await r.text();
+  emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
   if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
   if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",

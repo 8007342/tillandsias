@@ -8,7 +8,7 @@
 name: litmus:router-runtime-hints
 spec: inference-policy-router
 phase: pre-build
-description: "With OPENCODE_ROUTER_HINTS=1 a /v1/delegate call forwards an x-tillandsias-hints JSON list whose every hint carries name, value, source and sampled_at (residency among them); unset, no header is sent; the forwarded body is byte-identical either way; the router issues no load; the host sampler runs every HINT_SAMPLE_MS >= 60000."
+description: "With OPENCODE_ROUTER_HINTS=1 a /v1/delegate call forwards an x-tillandsias-hints JSON list whose every hint carries name, value, source and sampled_at (residency among them); unset, no header is sent; the forwarded body is byte-identical either way; the router issues no load; the host sampler runs every HINT_SAMPLE_MS >= 60000; with OPENCODE_ROUTER_EXPERIMENT and the metrics socket set, each delegated call sends one router.delegate_outcome (no text), and nothing without the experiment name."
 severity: medium
 size: instant
 
@@ -24,11 +24,11 @@ critical_path:
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms OFF, ON, BODY, NO-LOADS, CADENCE"
+  expected_log: "arms OFF, ON, BODY, NO-LOADS, CADENCE, EXPERIMENT, EXP-OFF (a named pipe stands in for the socket on MSYS)"
   log_fields:
     spec: "inference-policy-router"
     test: "router-runtime-hints"
 
 rollback:
-  on_failure: "read the FAIL lines; the code is delegateHints() and sampleHost() in images/default/opencode-router.mjs"
+  on_failure: "read the FAIL lines; the code is delegateHints(), sampleHost() and emitDelegateOutcome() in images/default/opencode-router.mjs"
   command: "grep -nE 'delegateHints|sampleHost|HINTS_HEADER|HINT_SAMPLE_MS' images/default/opencode-router.mjs"
