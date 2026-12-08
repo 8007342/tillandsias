@@ -1,11 +1,11 @@
 -- @trace spec:ci-release, plan 1354-uv4e, order:2118-knjy
--- @env PATH HOME TILLANDSIAS_SIGPIPE_ROOT
+-- @env PATH HOME TILLANDSIAS_SIGPIPE_ROOT TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- census-sigpipe-verdict-pipelines.lua — how many verdict pipelines that SIGPIPE
 -- can decide does the STANDING corpus carry? Ported from the .sh of the same
 -- name (order 2118-knjy); the verdict line is byte-identical.
 --
--- `check-sigpipe-verdict-pipelines-added.sh` is DIFF-SCOPED by design: it flags
+-- `check-sigpipe-verdict-pipelines-added` (Lua since 2701-gr4c) is DIFF-SCOPED by design: it flags
 -- only pipelines added in a change, never the existing corpus. Nothing counts
 -- what is already there. This does, by RUNNING THE DECIDER, not reimplementing
 -- it: its own TILLANDSIAS_SIGPIPE_BASE seam is pointed at the EMPTY TREE, so
@@ -19,7 +19,10 @@
 -- Usage: tillandsias-plan script run scripts/lua/census-sigpipe-verdict-pipelines.lua [-- --list]
 -- Verdict: ok:sigpipe-verdict-standing:<sites> sites in <files> files
 
-local DECIDER = "scripts/check-sigpipe-verdict-pipelines-added.sh"
+local DECIDER = "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
+local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+if PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
 local list = (arg or {})[1] == "--list"
 local NAME = "sigpipe-verdict-standing"
 
@@ -38,7 +41,7 @@ if h.code ~= 0 or EMPTY == "" then
     report(0, 0)
 end
 
-local r = proc.run({ argv = { "bash", DECIDER }, timeout_ms = 1800000,
+local r = proc.run({ argv = { PLAN, "script", "run", DECIDER }, timeout_ms = 1800000,
     -- TILLANDSIAS_SIGPIPE_ROOT (the decider's own seam) is forwarded, so the
     -- fixture can census a scratch corpus instead of this whole checkout.
     env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_SIGPIPE_BASE = EMPTY,

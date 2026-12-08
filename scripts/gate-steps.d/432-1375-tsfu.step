@@ -1,10 +1,11 @@
 # Gate step 1375-tsfu — data, not code (order 1072-b7eq).
 #
 # WHAT IT GUARDS: the jq call-site ratchet. Arm 1 runs
-# scripts/check-jq-callsite-ratchet.sh over this tree, so every --check prints
+# scripts/lua/check-jq-callsite-ratchet.lua (the .sh until 2701-gr4c) over this tree, so every --check prints
 # `ok:jq-callsites:<n>:floor:<f>` (the adoption counter for `json get`), and a
 # NEW jq site whose filter `tillandsias-plan json get` already answers refuses
-# the tree. Arms 2-5 pin the block/warn/empty-population/ratchet behaviour.
+# the tree. Arms 2-8 pin the block/warn/empty-population/ratchet behaviour; arm 9 is a
+# mutant that ignores the floor.
 #
 # STEP_LUA is a LITERAL path on purpose (1063-nraf).
 STEP_DESC="Checking the jq call-site ratchet: count, block new in-subset sites, floor only falls (1375-tsfu)"
@@ -13,8 +14,8 @@ STEP_ERROR="a new jq call site is inside the json get subset, or the ratchet mis
 STEP_OK="jq call sites at or below the floor; new sites outside the subset only warn"
 STEP_SKIP_EXIT=3
 STEP_SKIP_DESC="no plan binary with the json verb resolved, so the ratchet could not classify"
-STEP_SECOND_REGIME="macbookair 2026-11-25 darwin ok:check-jq-callsite-ratchet:11 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:check-jq-callsite-ratchet:12 arms"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="openspec/litmus-tests/** scripts/check-jq-callsite-ratchet.sh scripts/plan-binary-probe.sh scripts/portability/** scripts/portability/jq-callsite-floor.txt scripts/lua/test-check-jq-callsite-ratchet.lua"
+STEP_READS="openspec/litmus-tests/** scripts/lua/check-jq-callsite-ratchet.lua scripts/plan-binary-probe.sh scripts/portability/** scripts/portability/jq-callsite-floor.txt scripts/lua/test-check-jq-callsite-ratchet.lua"
