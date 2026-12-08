@@ -19,6 +19,8 @@
 --   9 spec-index-ensure on an unchanged checkout picks the image binary, no cargo
 --  10 spec-index-ensure on a newer crate picks the checkout build
 --  11 NEGATIVE CONTROL spec-index-ensure without the rule (pre-2683) picks the checkout build
+--  12 the stager (record_source_commit, plus .stamp and tillandsias-plan) leaves git status --porcelain images/ empty
+--  13 NEGATIVE CONTROL the same with the source-commit ignore line removed shows the file untracked
 --  The rule itself is ONE module, images/default/lua/plan-image-bin.lua, run for real here.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-experts-image-binary.lua
@@ -170,5 +172,48 @@ arm("8 MUTATION a helper verdict that always says newer invokes cargo", "rc=1 ca
     scenario(nil, { fns = swap(FNS, '"image "*) return 1 ;;', '"never "*) return 1 ;;') }):match("^rc=%d cargo=%d"))
 arm("11 MUTATION spec-index-ensure without the image rule (pre-2683) takes the checkout's build",
     "bin=target cargo=0", sie(nil, "_sie_plan_binary() { resolve_plan_binary; }\n"))
+
+
+-- 12/13 THE STAGER LEAVES NO UNTRACKED IMAGE SOURCE (land run 268): record_source_commit, cut
+-- from scripts/build-forge-plan-bin.sh, runs in a scratch checkout carrying this tree's real
+-- .gitignore, next to the other files the stager (and flake.nix stagePlanBin) writes under
+-- images/. `git status --porcelain images/` must be empty, or hash-image-sources.sh refuses
+-- every later candidate on the landing host. The negative control drops the ignore line.
+local STAGER_SRC = "\n" .. fs.read("scripts/build-forge-plan-bin.sh"):gsub("\r\n", "\n")
+local RSC = (function()
+    local a = STAGER_SRC:find("\nrecord_source_commit() {\n", 1, true)
+    local b = a and STAGER_SRC:find("\n}\n", a, true)
+    if not b then T:refuse("function-not-found", "record_source_commit") end
+    return STAGER_SRC:sub(a + 1, b + 2)
+end)()
+local GITIGNORE = fs.read(".gitignore"):gsub("\r\n", "\n")
+local function stage_porcelain(ignore)
+    n = n + 1
+    local w = W.abs .. "/s" .. n
+    return sh("set -u\nP='" .. w .. "/proj'\n" .. [[
+git init -q -b main "$P"
+git -C "$P" config user.email fixture@example.invalid; git -C "$P" config user.name fixture
+git -C "$P" config commit.gpgsign false
+mkdir -p "$P/crates/tillandsias-plan/src" "$P/images/default/policy-bin"
+printf 'fn main() {}\n' > "$P/crates/tillandsias-plan/src/main.rs"
+printf 'tracked\n' > "$P/images/default/policy-bin/README"
+]] .. "cat > \"$P/.gitignore\" <<'GITIGNORE_EOF'\n" .. ignore .. "\nGITIGNORE_EOF\n" .. [[
+git -C "$P" add -A; git -C "$P" commit -qm base
+ROOT="$P"
+SOURCE_COMMIT="$ROOT/images/default/policy-bin/source-commit"
+]] .. RSC .. [[
+record_source_commit
+printf 'bin\n' > "$P/images/default/policy-bin/tillandsias-plan"
+printf 'stamp\n' > "$P/images/default/policy-bin/.stamp"
+[ -s "$SOURCE_COMMIT" ] || echo "source-commit-not-written"
+echo "porcelain=[$(git -C "$P" status --porcelain images/ | paste -sd, -)]"
+]])
+end
+arm("12 the stager's writes under images/ are all ignored: porcelain empty", "porcelain=[]",
+    stage_porcelain(GITIGNORE))
+local without, hits = GITIGNORE:gsub("\nimages/default/policy%-bin/source%-commit\n", "\n")
+if hits ~= 1 then T:refuse("mutation-anchor-missing", "images/default/policy-bin/source-commit in .gitignore") end
+arm("13 MUTATION without the source-commit ignore line the file is left untracked",
+    "porcelain=[?? images/default/policy-bin/source-commit]", stage_porcelain(without))
 
 T:finish()
