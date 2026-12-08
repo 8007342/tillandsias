@@ -1348,6 +1348,7 @@ pub fn run_retrieve(
                 "path": c.path,
                 "line_start": c.line_start,
                 "line_end": c.line_end,
+                "id": excerpt_id(freshness.source_commit(), c),
                 "key": c.key,
                 "kind": c.kind,
                 "score": score,
@@ -1394,6 +1395,100 @@ pub fn run_retrieve(
         "freshness": fresh,
         "rag_source_commit": freshness.source_commit(),
     })
+}
+// ── ORDER 2685-jvp6 (B3, ids half): excerpt ids bound to the source commit ──
+//
+// A retrieve result's lines are true only at the commit the index was built
+// from. An id that a caller holds and expands later must therefore carry
+// that commit, and expansion must REFUSE when the index has moved on rather
+// than hand back whatever now sits at those line numbers (shifted lines are
+// a well-formed wrong answer). Shape: `x1:<commit>:<start>-<end>:<path>`,
+// the path last so a ':' inside it cannot break parsing.
+
+/// The id of `chunk` as served from an index at `commit`.
+pub fn excerpt_id(commit: &str, chunk: &crate::spec::Chunk) -> String {
+    format!(
+        "x1:{commit}:{}-{}:{}",
+        chunk.line_start, chunk.line_end, chunk.path
+    )
+}
+
+/// A parsed excerpt id: (commit, line_start, line_end, path).
+pub fn parse_excerpt_id(id: &str) -> Option<(String, usize, usize, String)> {
+    let rest = id.strip_prefix("x1:")?;
+    let (commit, rest) = rest.split_once(':')?;
+    let (range, path) = rest.split_once(':')?;
+    let (a, b) = range.split_once('-')?;
+    let (a, b) = (a.parse().ok()?, b.parse().ok()?);
+    if commit.is_empty() || path.is_empty() || a == 0 || b < a {
+        return None;
+    }
+    Some((commit.to_string(), a, b, path.to_string()))
+}
+
+/// Expand an excerpt id to its full chunk text, from `entry` only.
+/// Typed answers, never other lines:
+///   `retrieved`              the chunk, with its full text
+///   `unsupported: stale: …`  the id names another commit than the index's
+///   `unsupported: unbound: …` the index records no commit, so no id can be
+///                            proved current
+///   `unsupported: …`         malformed id, or no chunk at those lines
+pub fn expand_excerpt(entry: &SpecIndexEntry, id: &str) -> serde_json::Value {
+    let freshness = entry.freshness();
+    let now = freshness.source_commit().to_string();
+    let refuse = |answer: String, stale: bool| {
+        serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: {answer}"),
+            "id": id,
+            "stale": stale,
+            "rag_source_commit": now,
+        })
+    };
+    let Some((commit, a, b, path)) = parse_excerpt_id(id) else {
+        return refuse(
+            "malformed excerpt id — expected x1:<commit>:<start>-<end>:<path>".to_string(),
+            false,
+        );
+    };
+    if now == "unknown" {
+        return refuse(
+            format!(
+                "unbound: the index at {} records no source commit, so no excerpt id can be proved current — rebuild the index",
+                entry.dir.display()
+            ),
+            false,
+        );
+    }
+    if commit != now {
+        return refuse(
+            format!(
+                "stale: this id is bound to {commit} but the index now serves {now}; lines may have shifted, so it is not expanded — retrieve again for a current id"
+            ),
+            true,
+        );
+    }
+    match entry
+        .chunks
+        .iter()
+        .find(|c| c.path == path && c.line_start == a && c.line_end == b)
+    {
+        Some(c) => serde_json::json!({
+            "confidence": "retrieved",
+            "id": id,
+            "path": c.path,
+            "line_start": c.line_start,
+            "line_end": c.line_end,
+            "key": c.key,
+            "kind": c.kind,
+            "text": c.text,
+            "rag_source_commit": now,
+        }),
+        None => refuse(
+            format!("no chunk at {path}:{a}-{b} in the index at {now}"),
+            false,
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -1915,6 +2010,114 @@ mod tests {
             chat_calls.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "retrieve-only must never contact the synthesis endpoint"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2685-jvp6: excerpt ids bound to the source commit ──────────
+
+    /// Every retrieve result carries an id that encodes the index's commit,
+    /// and that id expands back to the same chunk at that commit.
+    #[test]
+    fn retrieve_ids_encode_the_commit_and_expand_at_it() {
+        let root = fixture_root("ids-bound");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            Some("c0ffee1"),
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "alpha");
+        let id = v["results"][0]["id"]
+            .as_str()
+            .expect("result id")
+            .to_string();
+        assert_eq!(id, "x1:c0ffee1:1-2:openspec/specs/a/spec.md", "{v}");
+        let e = expand_excerpt(&entry, &id);
+        assert_eq!(e["confidence"], "retrieved", "{e}");
+        assert_eq!(e["text"], "alpha body", "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The case the ids exist for: the index moved to a new commit, and the
+    /// SAME path and lines now hold different text. Expanding the old id is
+    /// a typed stale refusal; the new text is never returned under it.
+    #[test]
+    fn an_id_from_another_commit_is_refused_stale_never_other_lines() {
+        let root = fixture_root("ids-stale");
+        let mut moved = chunk(0, "alpha", "spec", "openspec/specs/a/spec.md");
+        moved.text = "SHIFTED text now at these lines".to_string();
+        let entry = entry_with(&root.join("entry"), vec![moved], Some("beef002"));
+        let e = expand_excerpt(&entry, "x1:c0ffee1:1-2:openspec/specs/a/spec.md");
+        assert_eq!(e["confidence"], "unsupported", "{e}");
+        assert_eq!(e["stale"], true, "{e}");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: stale: "),
+            "{e}"
+        );
+        assert!(
+            !e.to_string().contains("SHIFTED"),
+            "stale must not leak the new lines: {e}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A frameless index (no .commit) cannot prove any id current; malformed
+    /// ids and ids naming no chunk are typed refusals too.
+    #[test]
+    fn unbound_malformed_and_missing_ids_are_typed_refusals() {
+        let root = fixture_root("ids-unbound");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            None,
+        );
+        let e = expand_excerpt(&entry, "x1:unknown:1-2:openspec/specs/a/spec.md");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: unbound: "),
+            "{e}"
+        );
+        let bound = entry_with(
+            &root.join("bound"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            Some("c0ffee1"),
+        );
+        for bad in [
+            "",
+            "x1:c0ffee1",
+            "x1:c0ffee1:2-1:p",
+            "x2:c0ffee1:1-2:p",
+            "x1:c0ffee1:0-2:p",
+        ] {
+            let e = expand_excerpt(&bound, bad);
+            assert!(
+                e["answer"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("unsupported: malformed"),
+                "{bad}: {e}"
+            );
+        }
+        let e = expand_excerpt(&bound, "x1:c0ffee1:5-9:openspec/specs/a/spec.md");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: no chunk"),
+            "{e}"
+        );
+        assert_eq!(e["stale"], false, "{e}");
+        // a ':' inside the path survives the round trip
+        assert_eq!(
+            parse_excerpt_id("x1:abc:3-4:dir/a:b.md"),
+            Some(("abc".to_string(), 3, 4, "dir/a:b.md".to_string()))
         );
         let _ = std::fs::remove_dir_all(&root);
     }
