@@ -182,6 +182,7 @@ specs:
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
   - litmus:stack-ledger-scoped-ratchet
+  - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
   - litmus:common-fixture

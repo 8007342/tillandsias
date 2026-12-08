@@ -747,6 +747,25 @@ _validator_surface_verdict() { # $1 = binary path
 # judged it, which is the whole point: a change elsewhere in the crate or
 # workspace lock must reach the mtime fallback only when no surface stamp
 # exists yet — never override an actual surface-hash verdict.
+# ORDER 2705-s9pv: the REMEDY a host holding a STALE plan binary can run, when
+# no fresher build exists. A bare cargo build fails on a Silverblue host with
+# no linker (yoga), whose build path is the builder toolbox;
+# scripts/lua/plan-rebuild-remedy.lua picks wsl, toolbox or cargo and names the
+# binary to push with. The stale binary still runs a script; if it cannot, the
+# two fixed lines below stand. Pinned by scripts/lua/test-plan-rebuild-remedy.lua,
+# which runs THIS function body against a stale copy of the binary.
+_lane_stale_remedy() { # $1 = the stale plan binary, $2 = the target dir it should come from
+    local _rr
+    _rr="$("$1" script run scripts/lua/plan-rebuild-remedy.lua -- --target "$2" 2>/dev/null | grep -E '^(REMEDY: |  then: )')"
+    if [[ -n "$_rr" ]]; then
+        printf '  %s\n' "${_rr//$'\n'/$'\n'  }" >&2
+    elif [[ -f scripts/with-wsl2-builder.sh ]] && grep -qi microsoft /proc/version 2>/dev/null; then
+        echo "  REMEDY: bash scripts/with-wsl2-builder.sh cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
+    else
+        echo "  REMEDY: cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
+    fi
+}
+
 _lane_staleness_check() { # $1 = binary path
     local _bin="$1" _rc
 
@@ -1408,10 +1427,8 @@ attempt_plan_only_lane() {
                 echo "  refresh it in place. Removing it is safe for that reason, not merely to" >&2
                 echo "  quiet this message." >&2
             fi
-        elif [[ -f scripts/with-wsl2-builder.sh ]] && grep -qi microsoft /proc/version 2>/dev/null; then
-            echo "  REMEDY: bash scripts/with-wsl2-builder.sh cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
         else
-            echo "  REMEDY: cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh" >&2
+            _lane_stale_remedy "$plan_bin" "${_ctd:-./target}"
         fi
         # ORDER 1152-y3bv: the second command above is not decoration. It
         # rebuilds the ONE crate this lane needs and, being mtime-fresh right
