@@ -7640,6 +7640,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Ten formerly-orphaned fixtures passed (1063-nraf)"
+    _step "Checking test-forge-plan-bin-contract (2690-3msj)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-plan-bin-contract.lua" 2>&1; then
+        _error "scripts/lua/test-forge-plan-bin-contract.lua failed — the forge image's tillandsias-plan staging, opt-out and release refusal contract; read the FAIL arm lines above"
+        exit 1
+    fi
 
     _step "Checking litmus steps can actually fail (972-cvdg)..."
     # 1247-ngc5: ported to scripts/lua (the shell-to-lua carried obligation);
