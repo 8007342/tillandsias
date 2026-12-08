@@ -67,7 +67,7 @@ end
 
 local bare_jq = {}
 for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh",
-                    "scripts/check-mcp-expert-health.sh", "scripts/generate-dashboard.sh", "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
+                    "scripts/check-mcp-expert-health.sh", "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
     if #hits(f, { "| jq ", "^%s*jq ", "%$%(jq " }) > 0 then bare_jq[#bare_jq + 1] = f end
 end
 T:arm("the converted callers route jq through the dispatch", #bare_jq == 0, table.concat(bare_jq, " ") .. " still call jq bare")

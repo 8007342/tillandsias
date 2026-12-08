@@ -45,6 +45,7 @@ import { Readable } from "node:stream";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
+import { freemem, totalmem } from "node:os";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
@@ -668,6 +669,31 @@ async function expandExcerpt(id, signal) {
   try { v = await r.json(); } catch {}
   return { status: r.status, v };
 }
+// 2708-6y8m: advisory runtime hints on a delegated call, opt-in by
+// OPENCODE_ROUTER_HINTS=1. Every hint names its source measurement and when it
+// was sampled; nothing is a guessed constant, so a hint with no measurement
+// behind it (parallelism, until doris's numbers land) is simply not sent.
+// Host memory is sampled every HINT_SAMPLE_MS (minutes-scale, never sub-minute);
+// residency is read per call from the /health the call already makes. The
+// router never loads. A backend that ignores x-tillandsias-hints is served
+// exactly as without it: the hints travel in a header, never in the body.
+const HINTS_ON = process.env.OPENCODE_ROUTER_HINTS === "1";
+const HINTS_HEADER = "x-tillandsias-hints";
+const HINT_SAMPLE_MS = 60000;
+let hostSample = null;
+function sampleHost() {
+  hostSample = { free: freemem(), total: totalmem(), at: new Date().toISOString() };
+}
+if (HINTS_ON) { sampleHost(); setInterval(sampleHost, HINT_SAMPLE_MS).unref(); }
+function delegateHints(model, health, healthAt) {
+  const hints = [{ name: "resident", value: true, source: "lemonade:/health all_models_loaded", sampled_at: healthAt,
+    detail: `${health.loaded.length} loaded` }];
+  if (hostSample) {
+    hints.push({ name: "host_mem_free_bytes", value: hostSample.free, source: "node:os.freemem", sampled_at: hostSample.at });
+    hints.push({ name: "host_mem_total_bytes", value: hostSample.total, source: "node:os.totalmem", sampled_at: hostSample.at });
+  }
+  return hints.filter(h => h.source && h.sampled_at);
+}
 async function delegate(res, payload, controller) {
   const role = String(payload?.role ?? "");
   const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
@@ -689,6 +715,7 @@ async function delegate(res, payload, controller) {
   }
   // Resident-only, read here first; the relay enforces it again under the marker.
   const h = await residency(controller.signal);
+  const healthAt = new Date().toISOString();
   // The first candidate that is resident and serving; none: the first is named.
   if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
   const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
@@ -701,7 +728,8 @@ async function delegate(res, payload, controller) {
   let r;
   try {
     r = await fetch(`${upstream}/chat/completions`, {
-      method: "POST", headers: { ...jsonHeaders, [DELEGATE_HEADER]: role }, body: JSON.stringify(body), signal: controller.signal });
+      method: "POST", headers: { ...jsonHeaders, [DELEGATE_HEADER]: role,
+        ...(HINTS_ON ? { [HINTS_HEADER]: JSON.stringify(delegateHints(model, h, healthAt)) } : {}) }, body: JSON.stringify(body), signal: controller.signal });
   } catch (err) {
     if (controller.signal.aborted) throw err;
     return fail(res, 502, unreachable(err.cause?.code || err.message));
