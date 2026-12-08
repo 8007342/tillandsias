@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's direction (macuahuitl-fedora 2026-12-08), from doris's live run.
+packets:
+  - packet_id: experts-index-project-docs-and-rank-project-first
+    order: "2692-afz3"
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, retrieval]
+    estimated_hours: 6
+    title: "Local Experts in a small project: index the project's own docs (README, top-level *.md, docs/) and rank project chunks before the bundled cheatsheets, with coverage per domain"
+    context: |
+      doris 2026-12-08, tlatoani.net forge (Qwen3-Embedding-0.6B, 3189 chunks): "What does the QR dialog encode?"
+      returned 7 cheatsheet hits in the top 8. Cause 1: README.md was never indexed. spec-index chunks only
+      CORPUS_ROOTS (openspec/specs, cheatsheets, methodology, crates, scripts, images): 6 project chunks against
+      3183 cheatsheet chunks. Cause 2: even so, the best project chunk (.516) ranked 7th behind cheatsheets
+      (.550); scores cluster .51-.55.
+    exit_criteria:
+      - "chunk_corpus indexes a project kind: root-level *.md (README included) and docs/**/*.md (except docs/cheatsheets)."
+      - "With no domain filter, retrieve and synthesis rank project chunks first; cheatsheets are consulted only when the project tier is under its floor, and the answer reports coverage per domain."
+      - "A C2 groundtruth item (openspec/groundtruth/local-experts/items-qr-project.jsonl, corpus qr-project) expects README.md at top_1, not_above cheatsheets/; measured red before and green after on a live embedder, with could-not-run when there is no endpoint."
+    unscoreable: "pinned-elsewhere: unit tests and the C2 item in the same PR."
+    next_action: "yoga implementing."
+    provenance: "doris-windows live run 2026-12-08; macuahuitl-fedora assigned it to yoga; C2 item shape from macbookair-macos."
+    events:
+      - type: filed
+        ts: "2026-12-08T02:36:17Z"
+        host: yoga
+        summary: "filed in_progress (yoga)"

@@ -124,6 +124,8 @@ const KNOWN_FLAGS: &[&str] = &[
     "--claude",
     "--codex",
     "--opencode",
+    // 2685-h6j5: the Local Models lane (headless already takes --local-models)
+    "--local-models",
     // the one option that modifies GUI mode and must reach `notify_icon::run`
     "--no-provision",
 ];
@@ -411,11 +413,14 @@ fn forge_launch_once() -> i32 {
         ("--claude", Some(SelectedAgent::Claude)),
         ("--codex", Some(SelectedAgent::Codex)),
         ("--opencode", Some(SelectedAgent::OpenCode)),
+        ("--local-models", Some(SelectedAgent::LocalModels)),
         ("--shell", None),
     ] {
         if args.iter().any(|a| a == flag) {
             if intent.is_some() {
-                eprintln!("refused: pass at most one of --shell/--claude/--codex/--opencode");
+                eprintln!(
+                    "refused: pass at most one of --shell/--claude/--codex/--opencode/--local-models"
+                );
                 return 2;
             }
             intent = Some(match agent {
@@ -517,6 +522,8 @@ mod tests {
             vec!["--logs"],
             vec!["--logs", "--tail", "50"],
             vec!["--logs", "--bak"],
+            // 2685-h6j5: the Local Models lane, launchable without a click
+            vec!["--forge", "8007342/tlatoani.net", "--local-models"],
         ] {
             assert_eq!(
                 unknown_flag(&argv(&good)),
