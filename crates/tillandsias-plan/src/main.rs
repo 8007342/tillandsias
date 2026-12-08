@@ -7127,7 +7127,7 @@ fn main() {
                 // index (ONE index load, not one per question), and emit the
                 // signals plus the verdict of the floor-only rule and the
                 // current (env/default) rule, one TSV row per question.
-                // scripts/refusal-calibration/measure-margin-bands.sh drives
+                // scripts/lua/measure-margin-bands.lua drives
                 // it and reduces the rows to confusion counts.
                 let (Some(dir), Some(qf)) = (index_dir, questions) else {
                     eprintln!(

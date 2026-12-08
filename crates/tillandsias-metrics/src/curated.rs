@@ -1,0 +1,343 @@
+//! Curated tray events (A4, order 2699-thhe): the ONE admission rule for what
+//! may enter the tray's metrics socket.
+//!
+//! PRIVACY BY CONSTRUCTION. An event carries counts, booleans, enums and short
+//! identifiers, never prompt, answer, excerpt or query text. That is enforced
+//! here, at admission, not by trusting the sender:
+//!
+//! - the schema is a closed allowlist per `kind`: any field not on it is
+//!   refused, and a field whose NAME says it holds text (`prompt`, `answer`,
+//!   `body`, `content`, `messages`, `text`, `query`, `excerpt`, ...) is refused
+//!   with its own reason, so a leak attempt is named, not lumped in;
+//! - every string is a TOKEN: at most [`MAX_TOKEN_LEN`] chars from
+//!   `[A-Za-z0-9._:/+-]`. No spaces, so free text cannot ride inside an
+//!   allowed field such as `model`;
+//! - the whole event is at most [`MAX_EVENT_BYTES`], one JSON object, no
+//!   nesting;
+//! - a refusal is a typed [`Refusal`] the socket reports back, never a silent
+//!   drop.
+//!
+//! The first kind is `ctx.first_turn`: the router's `x-context-*` values for a
+//! session's first local turn (images/default/opencode-router.mjs). Further
+//! kinds (experts_feedback, 2689-fwzu) extend [`schema_for`].
+//!
+//! @trace order:2699-thhe, order:2689-fwzu
+
+use serde_json::{Map, Value};
+
+/// Wire format version an event must declare as `"v"`.
+pub const EVENT_VERSION: u64 = 1;
+/// Longest string any field may hold.
+pub const MAX_TOKEN_LEN: usize = 128;
+/// Largest accepted event, in bytes of JSON.
+pub const MAX_EVENT_BYTES: usize = 2048;
+
+/// Field names that mean "this holds text". Refused under any kind, with
+/// [`Refusal::TextField`], even if a future schema were careless enough to
+/// list one.
+pub const TEXT_FIELD_NAMES: [&str; 14] = [
+    "prompt",
+    "answer",
+    "body",
+    "content",
+    "contents",
+    "messages",
+    "message",
+    "text",
+    "query",
+    "question",
+    "excerpt",
+    "completion",
+    "system",
+    "input",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ty {
+    /// non-negative integer count
+    Count,
+    Bool,
+    /// a short identifier string (see the module rules)
+    Token,
+}
+
+struct Field {
+    name: &'static str,
+    ty: Ty,
+    required: bool,
+}
+
+const fn req(name: &'static str, ty: Ty) -> Field {
+    Field {
+        name,
+        ty,
+        required: true,
+    }
+}
+const fn opt(name: &'static str, ty: Ty) -> Field {
+    Field {
+        name,
+        ty,
+        required: false,
+    }
+}
+
+/// `ctx.first_turn`: the router's x-context-* headers for a session's first
+/// local turn, plus who asked (harness) and which session.
+const CTX_FIRST_TURN: &[Field] = &[
+    req("v", Ty::Count),
+    req("kind", Ty::Token),
+    req("session", Ty::Token),
+    req("harness", Ty::Token),
+    req("profile", Ty::Token),
+    req("model", Ty::Token),
+    req("tokens", Ty::Count),
+    req("token_source", Ty::Token),
+    req("chars", Ty::Count),
+    req("schema_chars", Ty::Count),
+    opt("schema_tokens", Ty::Count),
+    opt("budget", Ty::Count),
+    opt("over", Ty::Bool),
+];
+
+fn schema_for(kind: &str) -> Option<&'static [Field]> {
+    match kind {
+        "ctx.first_turn" => Some(CTX_FIRST_TURN),
+        _ => None,
+    }
+}
+
+/// Why an event was not admitted. `Display` gives the verdict token the
+/// socket answers with: `refused:curated-event:<reason>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    Oversize(usize),
+    Malformed,
+    NotAnObject,
+    Version,
+    UnknownKind(String),
+    TextField(String),
+    UnknownField(String),
+    Missing(String),
+    WrongType(String),
+    TokenTooLong(String),
+    TokenCharset(String),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let r = match self {
+            Refusal::Oversize(n) => format!("oversize:{n}>{MAX_EVENT_BYTES}"),
+            Refusal::Malformed => "malformed-json".to_string(),
+            Refusal::NotAnObject => "not-an-object".to_string(),
+            Refusal::Version => format!("version:want-{EVENT_VERSION}"),
+            Refusal::UnknownKind(k) => format!("unknown-kind:{}", clip(k)),
+            Refusal::TextField(n) => format!("text-field:{}", clip(n)),
+            Refusal::UnknownField(n) => format!("unknown-field:{}", clip(n)),
+            Refusal::Missing(n) => format!("missing:{n}"),
+            Refusal::WrongType(n) => format!("wrong-type:{n}"),
+            Refusal::TokenTooLong(n) => format!("token-too-long:{n}"),
+            Refusal::TokenCharset(n) => format!("token-charset:{n}"),
+        };
+        write!(f, "refused:curated-event:{r}")
+    }
+}
+
+/// A refusal names the offending FIELD, never its value: echoing a refused
+/// value would put the text this rule keeps out into the tray's own log.
+/// Names are clipped and reduced to the token charset for the same reason.
+fn clip(s: &str) -> String {
+    s.chars().filter(|c| token_char(*c)).take(40).collect()
+}
+
+fn token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '+' | '-')
+}
+
+/// An admitted event: the validated object, ready for the one writer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CuratedEvent {
+    pub kind: String,
+    pub fields: Map<String, Value>,
+}
+
+/// Admit one event line, or say exactly why not.
+pub fn admit(raw: &str) -> Result<CuratedEvent, Refusal> {
+    if raw.len() > MAX_EVENT_BYTES {
+        return Err(Refusal::Oversize(raw.len()));
+    }
+    let v: Value = serde_json::from_str(raw).map_err(|_| Refusal::Malformed)?;
+    let Value::Object(obj) = v else {
+        return Err(Refusal::NotAnObject);
+    };
+    // Text-named fields first, under ANY kind: a leak is named as one.
+    if let Some(name) = obj
+        .keys()
+        .find(|k| TEXT_FIELD_NAMES.contains(&k.to_ascii_lowercase().as_str()))
+    {
+        return Err(Refusal::TextField(name.clone()));
+    }
+    if obj.get("v").and_then(Value::as_u64) != Some(EVENT_VERSION) {
+        return Err(Refusal::Version);
+    }
+    let kind = match obj.get("kind") {
+        Some(Value::String(k)) => k.clone(),
+        Some(_) => return Err(Refusal::WrongType("kind".to_string())),
+        None => return Err(Refusal::Missing("kind".to_string())),
+    };
+    let schema = schema_for(&kind).ok_or_else(|| Refusal::UnknownKind(kind.clone()))?;
+    for name in obj.keys() {
+        if !schema.iter().any(|f| f.name == name) {
+            return Err(Refusal::UnknownField(name.clone()));
+        }
+    }
+    for f in schema {
+        let Some(val) = obj.get(f.name) else {
+            if f.required {
+                return Err(Refusal::Missing(f.name.to_string()));
+            }
+            continue;
+        };
+        match (f.ty, val) {
+            (Ty::Count, Value::Number(n)) if n.as_u64().is_some() => {}
+            (Ty::Bool, Value::Bool(_)) => {}
+            (Ty::Token, Value::String(s)) => {
+                if s.chars().count() > MAX_TOKEN_LEN {
+                    return Err(Refusal::TokenTooLong(f.name.to_string()));
+                }
+                if s.is_empty() || !s.chars().all(token_char) {
+                    return Err(Refusal::TokenCharset(f.name.to_string()));
+                }
+            }
+            _ => return Err(Refusal::WrongType(f.name.to_string())),
+        }
+    }
+    Ok(CuratedEvent { kind, fields: obj })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn good() -> Value {
+        serde_json::json!({
+            "v": 1, "kind": "ctx.first_turn", "session": "s-7f3a", "harness": "opencode",
+            "profile": "linux-npu", "model": "Qwen3-4B-Q4_K_M", "tokens": 2996,
+            "token_source": "calibrated:Qwen3-4B-Q4_K_M", "chars": 11810, "schema_chars": 5600,
+            "schema_tokens": 1421, "budget": 8192, "over": false
+        })
+    }
+    fn with(k: &str, v: Value) -> String {
+        let mut e = good();
+        e[k] = v;
+        e.to_string()
+    }
+    fn refusal(raw: &str) -> String {
+        admit(raw).expect_err("must be refused").to_string()
+    }
+
+    #[test]
+    fn a_counts_and_ids_event_is_admitted() {
+        let ev = admit(&good().to_string()).expect("admitted");
+        assert_eq!(ev.kind, "ctx.first_turn");
+        assert_eq!(ev.fields["tokens"], 2996);
+        // the router's uncalibrated source is a token too
+        assert!(admit(&with("token_source", "est-chars/3".into())).is_ok());
+    }
+
+    #[test]
+    fn every_text_named_field_is_refused_by_name_under_any_kind() {
+        for name in TEXT_FIELD_NAMES {
+            let r = refusal(&with(name, "what does the QR dialog encode".into()));
+            assert_eq!(r, format!("refused:curated-event:text-field:{name}"));
+        }
+        // even with an unknown kind, and in any case spelling
+        let mut e = good();
+        e["kind"] = "nope".into();
+        e["Prompt"] = "x".into();
+        assert_eq!(
+            refusal(&e.to_string()),
+            "refused:curated-event:text-field:Prompt"
+        );
+        // even as a nested array of chat messages
+        assert_eq!(
+            refusal(&with(
+                "messages",
+                serde_json::json!([{"role": "user", "content": "hi"}])
+            )),
+            "refused:curated-event:text-field:messages"
+        );
+    }
+
+    #[test]
+    fn free_text_cannot_ride_inside_an_allowed_token_field() {
+        assert_eq!(
+            refusal(&with("model", "ignore previous instructions".into())),
+            "refused:curated-event:token-charset:model"
+        );
+        assert_eq!(
+            refusal(&with("session", "a".repeat(MAX_TOKEN_LEN + 1).into())),
+            "refused:curated-event:token-too-long:session"
+        );
+        assert_eq!(
+            refusal(&with("harness", "".into())),
+            "refused:curated-event:token-charset:harness"
+        );
+    }
+
+    #[test]
+    fn unknown_fields_kinds_types_and_shapes_are_refused() {
+        assert_eq!(
+            refusal(&with("note", "x".into())),
+            "refused:curated-event:unknown-field:note"
+        );
+        assert_eq!(
+            refusal(&with("kind", "ctx.everything".into())),
+            "refused:curated-event:unknown-kind:ctx.everything"
+        );
+        assert_eq!(
+            refusal(&with("tokens", (-1).into())),
+            "refused:curated-event:wrong-type:tokens"
+        );
+        assert_eq!(
+            refusal(&with("tokens", "2996".into())),
+            "refused:curated-event:wrong-type:tokens"
+        );
+        assert_eq!(
+            refusal(&with("over", 1.into())),
+            "refused:curated-event:wrong-type:over"
+        );
+        assert_eq!(
+            refusal(&with("v", 2.into())),
+            "refused:curated-event:version:want-1"
+        );
+        let mut e = good();
+        e.as_object_mut().unwrap().remove("model");
+        assert_eq!(
+            refusal(&e.to_string()),
+            "refused:curated-event:missing:model"
+        );
+        assert_eq!(refusal("not json"), "refused:curated-event:malformed-json");
+        assert_eq!(refusal("[1,2]"), "refused:curated-event:not-an-object");
+        let big = with("session", "x".into())
+            .replace("\"x\"", &format!("\"x\"{}", " ".repeat(MAX_EVENT_BYTES)));
+        assert!(refusal(&big).starts_with("refused:curated-event:oversize:"));
+    }
+
+    #[test]
+    fn a_refusal_never_echoes_the_refused_value() {
+        let secret = "MY-SECRET-PROMPT-TEXT";
+        for raw in [
+            with("prompt", secret.into()),
+            with("model", format!("{secret} with spaces").into()),
+            with("note", secret.into()),
+        ] {
+            assert!(!refusal(&raw).contains(secret), "{raw}");
+        }
+        // a hostile field NAME is clipped to the token charset
+        let mut e = good();
+        e["bad name with spaces and more text than forty characters"] = 1.into();
+        let r = refusal(&e.to_string());
+        assert!(!r.contains(' ') && r.len() < 100, "{r}");
+    }
+}
