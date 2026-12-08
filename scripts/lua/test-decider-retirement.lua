@@ -35,8 +35,10 @@ local function tree(...)
 end
 local function decider(name, d)
     if name == "check-bash-dialect" then return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/check-bash-dialect.lua" }, d, { TILLANDSIAS_REPO_ROOT = d }) end
-    if name == "check-jq-callsite-ratchet" then return run({ SH, ROOT .. "/scripts/" .. name .. ".sh", "--root", d }, ROOT) end
-    return run({ SH, ROOT .. "/scripts/" .. name .. ".sh" }, ROOT, { TILLANDSIAS_SIGPIPE_ROOT = d })
+    -- 2701-gr4c: the jq ratchet is a Lua decider since its port.
+    if name == "check-jq-callsite-ratchet" then return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/" .. name .. ".lua", "--", "--root", d }, ROOT) end
+    -- 2701-gr4c: the sigpipe guard is a Lua decider since its port.
+    return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/" .. name .. ".lua" }, ROOT, { TILLANDSIAS_SIGPIPE_ROOT = d })
 end
 local function retire(d, more) return run(d and { PLAN, "script", "run", RETIRE, "--", "--root", d } or { PLAN, "script", "run", RETIRE }, ROOT, more) end
 local DECIDERS = { "check-bash-dialect", "check-sigpipe-verdict-pipelines-added", "check-jq-callsite-ratchet" }

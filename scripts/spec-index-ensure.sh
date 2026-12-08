@@ -399,7 +399,30 @@ done
 # recurring, and CARGO_TARGET_DIR moves it (783-jdeh).
 # shellcheck source=scripts/plan-binary-probe.sh
 . "$ROOT/scripts/plan-binary-probe.sh"
-PLAN_BIN="$(resolve_plan_binary)" || { echo "skip:spec-index:no-plan-binary"; exit 0; }
+# ORDER 2683-3q5h: the image's tillandsias-plan first, unless this checkout's
+# crates/tillandsias-plan is newer than the commit the image was built from.
+# The rule is ONE module, lua/plan-image-bin.lua, which lib-common.sh's
+# forge_experts_use_image_binary also runs; this never re-derives it. An
+# explicit TILLANDSIAS_PLAN_BIN still wins, and off-image (no image binary or
+# no module) this is exactly resolve_plan_binary.
+_sie_plan_binary() {
+    local img lua="" c verdict
+    if [ -z "${TILLANDSIAS_PLAN_BIN:-}" ]; then
+        img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+        for c in "${FORGE_PLAN_IMAGE_BIN_LUA:-}" /usr/local/lib/tillandsias/lua/plan-image-bin.lua "$ROOT/images/default/lua/plan-image-bin.lua"; do
+            if [ -n "$c" ] && [ -r "$c" ]; then lua="$c"; break; fi
+        done
+        if [ -x "$img" ] && [ -n "$lua" ]; then
+            verdict="$("$img" script run --helper "$lua" -- \
+                "${FORGE_IMAGE_PLAN_COMMIT_FILE:-/usr/local/lib/tillandsias/policy-bin/source-commit}" "$ROOT" 2>/dev/null)" || verdict=""
+            case "$verdict" in
+                "image "*) printf '%s\n' "$img"; return 0 ;;
+            esac
+        fi
+    fi
+    resolve_plan_binary
+}
+PLAN_BIN="$(_sie_plan_binary)" || { echo "skip:spec-index:no-plan-binary"; exit 0; }
 
 # PROVE THE DESTINATION IS WRITABLE BEFORE DOING TWELVE MINUTES OF WORK.
 # Learned the expensive way on 2026-08-17: this script embedded all 9909 chunks
@@ -926,7 +949,9 @@ if [ "$n_reused" -gt 0 ] && [ "$_sample" -gt 0 ]; then
         case "$dec" in R*) ;; *) continue ;; esac
         _cached="${dec#R	}"
         _text="$(sed -n "${_line}p" "$work/texts.jsonl")"
-        _probe="$(jq -nc --arg m "$EMBED_MODEL" --argjson t "$_text" '{model:$m, input:[$t]}')"
+        # 2685-wtgt: embed the sample EXACTLY as the build did, document prefix
+        # included; a bare-text probe can never match a prefixed vector.
+        _probe="$(jq -nc --arg m "$EMBED_MODEL" --arg p "${TILLANDSIAS_EMBED_DOC_PREFIX:-}" --argjson t "$_text" '{model:$m, input:[$p + $t]}')"
         _got="$(curl -fsS --max-time 120 "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
             -d "$_probe" 2>/dev/null | jq -c '.data[0].embedding' 2>/dev/null)"
         [ -n "$_got" ] && [ "$_got" != null ] || continue   # endpoint hiccup: not a mis-join

@@ -1,0 +1,47 @@
+# @trace spec:inference-policy-router, order:2686-wvip
+#
+# Shape gate for the capability record (CAP), row A1 of the change
+# context-metered-local-experts-router. The fixtures under
+# crates/tillandsias-headless/src/testdata/capability/ are the builder's own
+# output: capability::tests::litmus_fixtures_match_the_builder fails when they
+# drift, so this test checks the record the tray actually writes.
+#
+# scripts/lua/test-capability-record-shape.lua is the single check (no jq: the
+# jq call-site ratchet); its negative controls feed it broken records so a
+# gate that accepts everything cannot pass.
+name: litmus:capability-record-shape
+spec: inference-policy-router
+phase: pre-build
+description: >
+  CAP is JSON data with the required static fields, no field holding code,
+  an epoch that increases on change, an unknown profile on a guest, and no
+  live residency field.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/testdata/capability/
+  - tillandsias-plan resolves (scripts/plan-binary-probe.sh)
+
+critical_path:
+  - step: "Shape (host, host-changed, guest), epoch bump, guest unknown, and 6 negative controls"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-capability-record-shape.lua 2>&1"
+    timeout_ms: 10000
+    expected_behavior: "ok:capability-record-shape:11 arms"
+
+observability:
+  signals:
+    - "@trace spec:inference-policy-router"
+  expected_log: "capability record shape pinned"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "capability-record-shape"
+    artifact: "crates/tillandsias-headless/src/testdata/capability/host.json"
+
+rollback:
+  on_failure: >
+    The capability record lost a required field, gained a residency field or
+    a code-bearing value, stopped bumping its epoch, or a guest claimed a
+    profile. Fix capability.rs, regenerate the fixtures with
+    TILLANDSIAS_REGEN_CAP_FIXTURES=1, and rerun.
+  command: "cat crates/tillandsias-headless/src/testdata/capability/host.json"

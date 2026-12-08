@@ -1735,6 +1735,74 @@ discover_generic_project() {
     return 0
 }
 
+# ── ORDER 2683-3q5h: the image binary first, a source build only when newer ──
+# @trace order:2683-3q5h, spec:expert-serve-grounded-pipeline
+# The forge image ships /usr/local/bin/tillandsias-plan (1788-qlwq) and
+# records the commit it was built from in policy-bin/source-commit
+# (scripts/build-forge-plan-bin.sh; flake.nix stagePlanBin). The checkout is
+# NEWER when its last commit under crates/tillandsias-plan is not an ancestor
+# of that commit, or crates/tillandsias-plan has uncommitted changes. Anything
+# unknowable (no record, no git, no history) counts as newer: the only cost
+# is a background build, never a stale binary served as current.
+FORGE_IMAGE_PLAN_COMMIT_FILE="${FORGE_IMAGE_PLAN_COMMIT_FILE:-/usr/local/lib/tillandsias/policy-bin/source-commit}"
+
+# _forge_experts_checkout_newer_than_image <project_dir> <image_bin>
+# rc 0 = newer (build), rc 1 = not newer (use the image binary). The rule is
+# lua/plan-image-bin.lua, run on the image binary itself; scripts/
+# spec-index-ensure.sh calls the same module. Sets FORGE_EXPERTS_IMAGE_VERDICT.
+_forge_experts_checkout_newer_than_image() {
+    local project_dir="$1" img="$2" lua="" c
+    FORGE_EXPERTS_IMAGE_VERDICT="newer no-helper"
+    for c in "${FORGE_PLAN_IMAGE_BIN_LUA:-}" "${BASH_SOURCE:+${BASH_SOURCE%/*}/lua/plan-image-bin.lua}" /usr/local/lib/tillandsias/lua/plan-image-bin.lua; do
+        if [ -n "$c" ] && [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    [ -n "$lua" ] || return 0
+    FORGE_EXPERTS_IMAGE_VERDICT="$("$img" script run --helper "$lua" -- "$FORGE_IMAGE_PLAN_COMMIT_FILE" "$project_dir" 2>/dev/null)" \
+        || FORGE_EXPERTS_IMAGE_VERDICT="newer helper-failed"
+    case "$FORGE_EXPERTS_IMAGE_VERDICT" in
+        "image "*) return 1 ;;
+    esac
+    return 0
+}
+
+# forge_experts_use_image_binary — SYNCHRONOUS and cargo-free.
+# rc 0: the image binary is installed and the state is ready (no build).
+# rc 2: the checkout is newer but the cache volume holds its build, so
+#       ensure_forge_experts restores it in O(cp); run it in the lane.
+# rc 1: anything else; ensure_forge_experts runs in the background.
+forge_experts_use_image_binary() {
+    local project_dir crate_dir img src_hash cache_stamp
+    project_dir=""
+    [ -n "${TILLANDSIAS_PROJECT:-}" ] && project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
+    [ -n "$project_dir" ] || project_dir="$PWD"
+    crate_dir="$project_dir/crates/tillandsias-plan"
+    [ -f "$crate_dir/Cargo.toml" ] || return 1
+    img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+    [ -x "$img" ] || return 1
+    if _forge_experts_checkout_newer_than_image "$project_dir" "$img"; then
+        cache_stamp="${FORGE_EXPERTS_CACHE_DIR:-${TILLANDSIAS_PROJECT_CACHE:-/home/forge/.cache/tillandsias-project}/cargo/prebuilt-plan}/source-hash"
+        src_hash="$(_forge_experts_source_hash "$crate_dir" "$project_dir")"
+        if [ "$src_hash" != "unknown" ] && [ "$(cat "$cache_stamp" 2>/dev/null || true)" = "$src_hash" ]; then
+            trace_lifecycle "experts" "checkout crate newer than image (${FORGE_EXPERTS_IMAGE_VERDICT}); cache volume holds its build — restoring before expert-serve"
+            return 2
+        fi
+        trace_lifecycle "experts" "checkout crate newer than image (${FORGE_EXPERTS_IMAGE_VERDICT}); building in the background — expert-serve starts on ${img}"
+        return 1
+    fi
+    if ! _forge_experts_probe_answer_surface "$img"; then
+        trace_lifecycle "experts" "image binary ${img} lacks the answer surface; building in the background"
+        return 1
+    fi
+    mkdir -p "$FORGE_EXPERTS_BIN_DIR" 2>/dev/null || true
+    if ! install -m 0755 "$img" "$FORGE_EXPERTS_BIN_DIR/tillandsias-plan" 2>/dev/null; then
+        trace_lifecycle "experts" "could not install ${img} -> ${FORGE_EXPERTS_BIN_DIR}; building in the background"
+        return 1
+    fi
+    trace_lifecycle "experts" "ready (image): crates/tillandsias-plan ${FORGE_EXPERTS_IMAGE_VERDICT} — ${img} installed, no cargo"
+    _forge_experts_set_state ready
+    return 0
+}
+
 # start_forge_experts_async — publish `building` SYNCHRONOUSLY, then fork.
 #
 # Publishing before the fork removes the race where inject_startup_context
@@ -1765,7 +1833,22 @@ start_forge_experts_async() {
     _generic_project_set_state building
     (
         discover_generic_project >>/tmp/forge-lifecycle.log 2>&1 || true
-        ensure_forge_experts >>/tmp/forge-lifecycle.log 2>&1 || true
+        # ORDER 2683-3q5h: the image's tillandsias-plan serves unless the
+        # checkout's crate is newer than the commit the image was built from.
+        # A newer crate builds in the BACKGROUND (the cold build was ~224 s on
+        # the critical path to expert-serve); expert-serve starts on the
+        # image binary meanwhile. SWAP-IN: the rebuilt binary lands in
+        # $FORGE_EXPERTS_BIN_DIR (read per call by the MCP wrapper) and the
+        # project cache volume; the running expert-serve keeps the image
+        # binary until the next launch, which restores the cached build in
+        # O(cp) before serving (forge_experts_use_image_binary rc 2).
+        _fe_rc=0
+        forge_experts_use_image_binary >>/tmp/forge-lifecycle.log 2>&1 || _fe_rc=$?
+        case "$_fe_rc" in
+            0) : ;;
+            2) ensure_forge_experts >>/tmp/forge-lifecycle.log 2>&1 || true ;;
+            *) ( ensure_forge_experts >>/tmp/forge-lifecycle.log 2>&1 || true ) & ;;
+        esac
         # ORDER 965-hz3f: warm the tier's selected model BEFORE expert-serve
         # is reachable, so the first real question does not pay the VRAM load
         # inside a tier budget that was only ever a promise about inference

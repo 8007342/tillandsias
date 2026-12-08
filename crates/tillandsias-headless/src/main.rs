@@ -70,6 +70,8 @@ use tracing::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 
 mod bringup_progress;
+#[cfg(target_os = "linux")]
+mod capability;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
@@ -77,8 +79,10 @@ mod bringup_progress;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
-#[cfg(target_os = "linux")]
+// 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
+mod host_profile;
 mod lemonade_host;
+mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
@@ -172,6 +176,9 @@ mod oom_posture;
 mod memory_stall_watch;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
+// 2699-thhe A4: the curated metrics socket and its one digest writer.
+#[cfg(all(unix, feature = "tray"))]
+mod curated_socket;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -571,6 +578,19 @@ fn main() {
     // touches no container. Also listed in known_flags below (five sites).
     if user_args.iter().any(|a| a == "--msg-serve") {
         std::process::exit(msg_serve::run_cli(&user_args));
+    }
+
+    // Order 2699-thhe (A4): `metrics-rollup <YYYY-Www> [--out <path>]`, the
+    // explicit command that turns a week of the tray's curated digest
+    // (<state>/metrics-digest, written only by the tray) into counts. It is
+    // the only curated-metrics artifact meant for the repo. Read-only on the
+    // digest; dispatched early, it touches nothing else.
+    if user_args.first().map(String::as_str) == Some("metrics-rollup") {
+        let dir = tillandsias_core::config::state_dir().join("metrics-digest");
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli(
+            &user_args[1..],
+            &dir,
+        ));
     }
 
     // Order 1643-q3at: `devices resolve <query...>` / `devices list`. The
@@ -7959,14 +7979,60 @@ fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static 
 }
 
 fn local_inference_disabled() -> bool {
-    inference_disable_flag(
+    local_inference_disabled_for(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
             .ok()
             .as_deref(),
-    ) || lemonade_lane::marker_present(
-        Path::new(lemonade_lane::STATE_DIR),
-        lemonade_lane::VM_GUEST_MARKER,
+        lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+        lemonade_lane::host_relay_live,
     )
+}
+
+/// [`local_inference_disabled`] over its inputs: the env switch, the VM guest
+/// marker, and the host-mode probe (evaluated only when nothing else disabled
+/// it, so host mode may probe).
+fn local_inference_disabled_for(
+    flag: Option<&str>,
+    vm_guest_marker: bool,
+    host_relay_live: impl FnOnce() -> bool,
+) -> bool {
+    inference_container_skipped(
+        inference_disable_flag(flag) || vm_guest_marker,
+        host_relay_live,
+    )
+}
+
+/// Why the inference container is skipped, for the log lines: Linux host
+/// mode names itself; every other case is the env switch or VM guest marker.
+fn inference_skip_reason() -> &'static str {
+    inference_skip_reason_for(
+        inference_disable_flag(
+            std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
+                .ok()
+                .as_deref(),
+        ) || lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+    )
+}
+
+fn inference_skip_reason_for(disabled_by_env_or_guest: bool) -> &'static str {
+    if disabled_by_env_or_guest {
+        "TILLANDSIAS_NO_LOCAL_INFERENCE"
+    } else {
+        "Lemonade host mode: forges use the host's Lemonade through the relay"
+    }
+}
+
+/// ORDER 2609-kncz (task 2.4): in Linux host mode forges reach the host's
+/// Lemonade through the relay, so the inference container leaves the launch
+/// plan (not built by a lane launch, not started, no readiness wait).
+fn inference_container_skipped(disabled: bool, host_mode: impl FnOnce() -> bool) -> bool {
+    disabled || host_mode()
 }
 
 async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<(), String> {
@@ -7975,7 +8041,8 @@ async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<
         if debug {
             eprintln!(
                 "[tillandsias] [forge-launch] local inference disabled \
-                 (TILLANDSIAS_NO_LOCAL_INFERENCE); skipping readiness wait"
+                 ({}); skipping readiness wait",
+                inference_skip_reason()
             );
         }
         return Ok(());
@@ -9257,6 +9324,58 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
         }
     };
     base.join("tillandsias")
+}
+
+/// 2703-fjbp: the tray's curated metrics socket lives ALONE in this
+/// subdirectory of `$XDG_RUNTIME_DIR/tillandsias/`, so a forge can be given
+/// the subdirectory without the runtime dir's secrets (the unseal key sits
+/// one level up). The directory, not the socket file, is mounted: a file bind
+/// would go stale when the tray restarts and re-binds.
+pub(crate) const CURATED_METRICS_DIR_NAME: &str = "curated-metrics";
+/// 2703-fjbp: the socket's file name inside that directory.
+pub(crate) const CURATED_METRICS_SOCKET_FILE: &str = "curated.sock";
+/// 2703-fjbp: the in-forge directory the socket directory is mounted at.
+const FORGE_CURATED_METRICS_DIR: &str = "/run/host/tillandsias-metrics";
+
+/// 2703-fjbp: resolve the opt-in curated-metrics mount. `Ok(None)` unless
+/// `TILLANDSIAS_CURATED_METRICS=1`; `Ok(Some(dir))` when the tray's socket
+/// directory exists; `Err("refused:curated-metrics:<reason>")` otherwise. The
+/// host path is only ever a mount source, never a forge env value.
+fn curated_metrics_host_dir(
+    opt_in: Option<&str>,
+    xdg_runtime_dir: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    if opt_in != Some("1") {
+        return Ok(None);
+    }
+    let Some(xdg) = xdg_runtime_dir.filter(|v| !v.is_empty()) else {
+        return Err("refused:curated-metrics:no-runtime-dir".into());
+    };
+    let dir = PathBuf::from(xdg)
+        .join("tillandsias")
+        .join(CURATED_METRICS_DIR_NAME);
+    if !dir.is_dir() {
+        return Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into());
+    }
+    Ok(Some(dir))
+}
+
+/// 2703-fjbp: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn curated_metrics_host_dir_from_env() -> Option<PathBuf> {
+    let opt_in = std::env::var("TILLANDSIAS_CURATED_METRICS").ok();
+    let xdg = std::env::var("XDG_RUNTIME_DIR").ok();
+    match curated_metrics_host_dir(opt_in.as_deref(), xdg.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no curated metrics mount");
+            None
+        }
+    }
+}
+
+/// 2703-fjbp: the forge env value naming the in-forge socket.
+fn forge_curated_metrics_socket() -> String {
+    format!("{FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}")
 }
 
 /// 2695-4snr: the in-forge directory the router's first-turn meter dump lands in.
@@ -11882,9 +12001,16 @@ fn build_opencode_forge_args(
     }
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        args.extend([
+            "--env".into(),
+            format!("{}={profile}", host_profile::PROFILE_ENV),
+        ]);
     }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
@@ -12065,6 +12191,21 @@ fn build_opencode_forge_args(
                 ),
                 "--env".into(),
                 format!("OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"),
+            ]);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_CURATED_METRICS_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!(
+                    "OPENCODE_ROUTER_METRICS_SOCKET={}",
+                    forge_curated_metrics_socket()
+                ),
             ]);
         }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
@@ -15103,8 +15244,9 @@ fn run_status_check(debug: bool) -> Result<(), String> {
 
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 status-check runs without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 status-check runs without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -19306,8 +19448,9 @@ fn run_opencode_mode(
         }
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -21253,8 +21396,9 @@ pub(crate) fn run_opencode_web_mode(
         )?;
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode Web lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode Web lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -22242,8 +22386,9 @@ async fn ensure_inference_for_launch(
     if local_inference_disabled() {
         if debug {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 not starting tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 not starting tillandsias-inference",
+                inference_skip_reason()
             );
         }
     } else if crate::vault_bootstrap::container_running("tillandsias-inference") {
@@ -23156,9 +23301,13 @@ fn build_forge_agent_run_args_with_vault(
         .entrypoint(mode.entrypoint());
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         spec = spec.env(name, value);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        spec = spec.env(host_profile::PROFILE_ENV, profile);
     }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path
@@ -23346,6 +23495,15 @@ fn build_forge_agent_run_args_with_vault(
             spec = spec
                 .bind_mount(dir.display().to_string(), FORGE_METER_DUMP_DIR, false)
                 .env("OPENCODE_ROUTER_METER_DUMP", FORGE_METER_DUMP_DIR);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_CURATED_METRICS_DIR, false)
+                .env(
+                    "OPENCODE_ROUTER_METRICS_SOCKET",
+                    forge_curated_metrics_socket(),
+                );
         }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
@@ -24709,6 +24867,25 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
+    // Reads the profile selector, the cached accel probe and the host-mode
+    // decision; written atomically, 0444. Served as forge-plan://capability (A2).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::task::spawn_blocking(capability::tray_write_capability);
+
+    // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
+    // unless host mode is on (opt-in plus a loopback /health answer).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::spawn(linux_relay::run_if_host_mode());
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
     // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.
@@ -26687,7 +26864,7 @@ mod tests {
     ///
     /// LOCK ORDER: seam-users take this guard FIRST, before env_lock,
     /// consistently — a consistent order cannot deadlock.
-    fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn podman_seam_lock() -> crate::runtime_assets::PodmanSeamLock {
         crate::runtime_assets::podman_seam_lock()
     }
 
@@ -26705,7 +26882,7 @@ mod tests {
         }
     }
     struct PodmanFalseSeam {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }
@@ -41074,6 +41251,109 @@ esac
             !args.contains(&format!("OPENCODE_ROUTER_METER_DUMP={host}")),
             "{args}"
         );
+    }
+
+    // 2703-fjbp: the opt-in curated metrics mount, on #2111's pattern.
+    fn curated_args(opt_in: Option<&str>, xdg: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore = TestEnvRestore::capture(&[
+            "TILLANDSIAS_FORGE_INSTANCE",
+            "TILLANDSIAS_CURATED_METRICS",
+            "XDG_RUNTIME_DIR",
+        ]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match opt_in {
+            Some(v) => restore.set("TILLANDSIAS_CURATED_METRICS", v),
+            None => restore.remove("TILLANDSIAS_CURATED_METRICS"),
+        }
+        match xdg {
+            Some(v) => restore.set("XDG_RUNTIME_DIR", v),
+            None => restore.remove("XDG_RUNTIME_DIR"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    fn curated_runtime() -> (tempfile::TempDir, String, String) {
+        let rt = tempfile::tempdir().unwrap();
+        let dir = rt.path().join("tillandsias").join(CURATED_METRICS_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let xdg = rt.path().to_str().unwrap().to_string();
+        let host = dir.to_str().unwrap().to_string();
+        (rt, xdg, host)
+    }
+
+    #[test]
+    fn curated_metrics_opted_in_mounts_the_socket_dir_at_the_in_forge_path_only() {
+        let (_rt, xdg, host) = curated_runtime();
+        let args = curated_args(Some("1"), Some(&xdg));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METRICS_SOCKET={FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_CURATED_METRICS_DIR},"
+            )),
+            "curated mount missing: {args}"
+        );
+        // the host path never rides in the forge env, and the runtime dir that
+        // holds the unseal key is never itself a mount source
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METRICS_SOCKET={host}")),
+            "{args}"
+        );
+        assert!(
+            !args.contains(&format!("source={xdg}/tillandsias,")),
+            "the runtime dir must not be mounted: {args}"
+        );
+    }
+
+    #[test]
+    fn curated_metrics_not_opted_in_adds_no_env_and_no_mount() {
+        let (_rt, xdg, _host) = curated_runtime();
+        for opt in [None, Some(""), Some("0"), Some("yes")] {
+            let args = curated_args(opt, Some(&xdg));
+            assert!(
+                !args.contains("OPENCODE_ROUTER_METRICS_SOCKET"),
+                "{opt:?}: {args}"
+            );
+            assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{opt:?}: {args}");
+        }
+        assert_eq!(curated_metrics_host_dir(None, Some(&xdg)), Ok(None));
+    }
+
+    #[test]
+    fn curated_metrics_without_a_serving_tray_is_refused_without_mount() {
+        let empty = tempfile::tempdir().unwrap();
+        let xdg = empty.path().to_str().unwrap();
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), Some(xdg)),
+            Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into())
+        );
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), None),
+            Err("refused:curated-metrics:no-runtime-dir".into())
+        );
+        let args = curated_args(Some("1"), Some(xdg));
+        assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{args}");
+        assert!(!args.contains("OPENCODE_ROUTER_METRICS_SOCKET"), "{args}");
     }
 
     #[test]

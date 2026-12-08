@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tillandsias:capability-record/v1",
+  "title": "Tillandsias capability record (CAP) v1",
+  "description": "Order 2686-wvip (row A1 of context-metered-local-experts-router). JSON DATA only, never Lua or evaluated code. Static fields that drive harness rendering; live residency is NOT here (warmth stream, A3). The tray writes its cache at $XDG_RUNTIME_DIR/tillandsias/capability.json (/run/tillandsias without XDG_RUNTIME_DIR) atomically, mode 0444; the interface is the MCP resource forge-plan://capability (A2). STALE RULE: a consumer treats a record whose observed_at is older than max_age_secs as retrieve-only (no local chat, no local experts). A VM guest whose host OS is unknown (2685-jycj) has scope guest, profile unknown, no roles and every local capability false. Builder: crates/tillandsias-headless/src/capability.rs. Shape gate: openspec/litmus-tests/litmus-capability-record-shape.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "epoch", "observed_at", "max_age_secs", "scope", "profile", "accel", "roles", "models", "max_loaded", "versions", "capabilities"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "epoch": {"type": "integer", "minimum": 1, "description": "Monotonic; bumped when any field other than epoch and observed_at changes."},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "max_age_secs": {"type": "integer", "minimum": 1, "description": "Older than this: retrieve-only."},
+    "scope": {"enum": ["host", "guest"]},
+    "profile": {"type": "string", "description": "host_profile.rs host_side_profile (linux, linux-cuda, windows), or unknown on a guest."},
+    "accel": {
+      "type": "object", "additionalProperties": false, "required": ["tier", "envelope"],
+      "properties": {
+        "tier": {"type": "string", "description": "accel_probe legacy_tier."},
+        "envelope": {"type": "string", "description": "accel_probe accel_envelope line."}
+      }
+    },
+    "roles": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "Role -> model ids, from the role-map profile."},
+    "models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["ctx", "synth_refusal_floor", "fat"],
+        "properties": {
+          "ctx": {"type": "integer", "minimum": 0, "description": "Per-model ctx_size from the role map, else the profile chat_ctx_size."},
+          "synth_refusal_floor": {"type": "number", "minimum": 0, "maximum": 1, "description": "The synthesis refusal floor only (retrieve returns scores plus above_floor and never applies it). Per-model synth_refusal_floor from the role map, else 0.62."},
+          "fat": {"type": "boolean", "description": "In the profile fat list (one request in flight)."}
+        }
+      }
+    },
+    "max_loaded": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "Pool -> max loaded models (lemonade = profile max_resident)."},
+    "versions": {
+      "type": "object", "additionalProperties": false, "required": ["lemonade", "backend"],
+      "properties": {"lemonade": {"type": "string"}, "backend": {"type": "string"}},
+      "description": "From the host-mode /health answer when known, else unknown."
+    },
+    "capabilities": {
+      "type": "object", "additionalProperties": false,
+      "required": ["local_chat", "local_experts", "embed", "vision", "image", "tts", "transcribe", "music", "cloud"],
+      "description": "Booleans the renderer gates on. Local ones need a known profile and a live host Lemonade; cloud goes through the enclave proxy.",
+      "properties": {
+        "local_chat": {"type": "boolean"}, "local_experts": {"type": "boolean"}, "embed": {"type": "boolean"},
+        "vision": {"type": "boolean"}, "image": {"type": "boolean"}, "tts": {"type": "boolean"},
+        "transcribe": {"type": "boolean"}, "music": {"type": "boolean"}, "cloud": {"type": "boolean"}
+      }
+    }
+  }
+}

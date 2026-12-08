@@ -22,8 +22,6 @@ use std::time::Duration;
 /// The host-only flag, shared with the Windows tray (same meaning: `1`, `on`
 /// or `true`; anything else is off).
 pub(crate) const FLAG: &str = "TILLANDSIAS_LEMONADE_ROLE_PRELOAD";
-/// The role map profile this host preloads.
-pub(crate) const PROFILE: &str = "linux";
 /// The role map, embedded as data (order 2574-lmrc).
 pub(crate) const ROLE_MAP_JSON: &str =
     include_str!("../../../images/default/local-models-roles.json");
@@ -453,7 +451,7 @@ pub(crate) fn tray_preload_roles() -> RolePreload {
         tracing::debug!(result = ?r, "lemonade role preload: skipped");
         return r;
     }
-    let set = match preload_set(ROLE_MAP_JSON, PROFILE) {
+    let set = match preload_set(ROLE_MAP_JSON, &crate::host_profile::host_side_profile()) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");

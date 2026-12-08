@@ -49,7 +49,7 @@ case "$_pb" in ./*) _pb="$ROOT/${_pb#./}" ;; esac
 # The deciders relay-preflight.sh shells out to, by their OWN relative
 # location — copied into every scratch repo's scripts/ dir so they judge the
 # SCRATCH tree, never this checkout's.
-DECIDER_FILES="timing-log.sh plan-binary-probe.sh check-sigpipe-verdict-pipelines-added.sh check-plan-binary-probe-usage.sh check-litmus-pin-claims.sh check-script-exec-bits.sh check-scorable-obligation-added.sh check-refusal-affordance-added.sh check-jq-callsite-ratchet.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh litmus-covering-specs.sh"
+DECIDER_FILES="timing-log.sh plan-binary-probe.sh check-litmus-pin-claims.sh check-script-exec-bits.sh check-scorable-obligation-added.sh check-refusal-affordance-added.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh litmus-covering-specs.sh"
 
 # _seed <dir>: a fresh repo at <dir> with relay-preflight.sh and every decider
 # it calls, one base commit, branch "linux-next".
@@ -88,6 +88,10 @@ _seed() {
     cp "$ROOT/scripts/lua/check-rust-source-pin-added.lua" "$d/scripts/lua/"
     # 2632-fmvu: check-added-test-is-referenced is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-added-test-is-referenced.lua" "$d/scripts/lua/"
+    # 2701-gr4c: check-jq-callsite-ratchet is a Lua decider since its port.
+    cp "$ROOT/scripts/lua/check-jq-callsite-ratchet.lua" "$d/scripts/lua/"
+    cp "$ROOT/scripts/lua/check-plan-binary-probe-usage.lua" "$d/scripts/lua/"
+    cp "$ROOT/scripts/lua/check-sigpipe-verdict-pipelines-added.lua" "$d/scripts/lua/"
     # 2624-tclu: the ghost-trace ratchet is Lua since trace-coverage.sh's port,
     # and its scan is a module the runner loads from the tree's lib/lua/.
     cp "$ROOT/scripts/lua/trace-coverage.lua" "$d/scripts/lua/"
@@ -375,12 +379,13 @@ scratch_git "$CLONE_H" "${GC[@]}" checkout -qb work/port
 # The retired decider is a .sh, as a real port's is: deleting one pays the
 # shell-to-lua carried obligation, so the landing switch (arms 9-10) does not
 # refuse this ref for an unrelated reason. It was check-no-python-scripts until
-# 1630-dwab ported that one to Lua; deleting a .lua pays nothing.
-scratch_git "$CLONE_H" "${GC[@]}" rm -q scripts/check-jq-callsite-ratchet.sh
-sed -i.bak -e 's/ check-jq-callsite-ratchet / /' -e '/^        check-jq-callsite-ratchet) /d' "$CLONE_H/scripts/relay-preflight.sh"
+# 1630-dwab ported that one to Lua; deleting a .lua pays nothing. It was then
+# check-jq-callsite-ratchet until 2701-gr4c ported that one too.
+scratch_git "$CLONE_H" "${GC[@]}" rm -q scripts/check-litmus-pin-claims.sh
+sed -i.bak -e 's/ check-litmus-pin-claims / /' -e '/^        check-litmus-pin-claims) /d' "$CLONE_H/scripts/relay-preflight.sh"
 rm -f "$CLONE_H/scripts/relay-preflight.sh.bak"
 scratch_git "$CLONE_H" "${GC[@]}" add -A
-scratch_git "$CLONE_H" "${GC[@]}" commit -qm "port: retire check-jq-callsite-ratchet and repoint the tool"
+scratch_git "$CLONE_H" "${GC[@]}" commit -qm "port: retire check-litmus-pin-claims and repoint the tool"
 scratch_git "$CLONE_H" "${GC[@]}" checkout -q linux-next
 _run "$CLONE_H" work/port --base origin/linux-next
 if [ "$RC" = 0 ] && grep -q '^ok:relay-preflight:' <<<"$OUT" && grep -q '^item: reexec:merged-copy ok' <<<"$ERR" \
