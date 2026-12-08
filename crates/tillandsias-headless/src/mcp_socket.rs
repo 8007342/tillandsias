@@ -2351,7 +2351,7 @@ esac
 
     /// Holds the podman seam and the env lock, and restores what it changed.
     struct Seams {
-        _podman: std::sync::MutexGuard<'static, ()>,
+        _podman: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         _dir: tempfile::TempDir,
         saved: Vec<(&'static str, Option<std::ffi::OsString>)>,

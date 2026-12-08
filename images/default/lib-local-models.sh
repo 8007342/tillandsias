@@ -189,17 +189,21 @@ opencode_router_start() {
     # OpenCode must reach the router directly, never through the egress proxy.
     case ",${NO_PROXY:-}," in *",localhost,"*) ;; *) export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost" ;; esac
     case ",${no_proxy:-}," in *",localhost,"*) ;; *) export no_proxy="${no_proxy:+$no_proxy,}localhost" ;; esac
-    # 2574-lmrc: the role-map profile (local-models-roles.json): windows when
-    # Lemonade comes through the tray relay (2562-lxwr), linux-cuda when the
-    # enclave's inference tier is gpu-cuda (a discrete NVIDIA card delivered by
-    # CDI), else linux. A host may set OPENCODE_ROUTER_HOST_PROFILE itself.
+    # 2574-lmrc: the role-map profile (local-models-roles.json). The launcher
+    # exports OPENCODE_ROUTER_HOST_PROFILE from the one selector
+    # (crates/tillandsias-headless/src/host_profile.rs, 2609-kncz). The chain
+    # below is ONLY the fallback for a launcher that does not export it (a VM
+    # guest today; its relay means a Windows host): remove it once every
+    # launcher exports the variable (order 2685-jycj).
     local profile="${OPENCODE_ROUTER_HOST_PROFILE:-}"
     if [ -z "$profile" ]; then
         if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then profile=windows
         elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
         else profile=linux; fi
     fi
+    # 2694-na4q: OPENCODE_ROUTER_METER_DUMP passes through by value; unset or empty writes nothing.
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
+        OPENCODE_ROUTER_METER_DUMP="${OPENCODE_ROUTER_METER_DUMP:-}" \
         nohup "$node" "$script" </dev/null >>"${TMPDIR:-/tmp}/opencode-router.log" 2>&1 &
     echo "note:opencode-router:started (localhost:$port -> $base, profile $profile, pid $!)"
     return 0

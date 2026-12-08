@@ -244,7 +244,18 @@ there.
      `stamped:plan-binary-validator-surface` means the stamp was written
      (yolanda, 2026-09-21, measured);
   4. open the PR: `gh pr create --base linux-next --head work/<order> --draft`,
-     and `gh pr ready` only once the closure evidence is on the row;
+     and `gh pr ready` only once the closure evidence is on the row.
+     Make it GREEDY (operator 2026-12-07, 2684-gycw):
+     - Bundle items that share readers, a domain or a gate step into one PR.
+     - Give each item one commit plus its own fixture arm, and name every
+       item in the title.
+     - A tiny PR (under 150 lines outside `plan/`, or a single-script port)
+       lands by train only; alone, it is `deferred:tiny-awaiting-train`.
+     - p0/p1 fixes go solo with `p0`/`p1` in the title.
+     - After an eviction, split out only the failing commit.
+
+     Canonical: `methodology/multi-host-development.yaml` →
+     `landing_queue.greedy_prs`.
      Before `gh pr ready`, the pre-ready check: MERGE `origin/linux-next` INTO
      THE WORK REF FIRST, then `git diff --name-status origin/linux-next...work/<order>`
      must show no `D` line the body does not explain. The order matters and it

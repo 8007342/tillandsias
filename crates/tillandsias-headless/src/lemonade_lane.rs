@@ -112,9 +112,40 @@ pub(crate) const ENCLAVE_LEMONADE_URL: &str = "http://inference:13305/api/v1";
 /// one: Local Experts then refuses with a named cause instead of probing it.
 pub(crate) fn forge_lemonade_url() -> Option<&'static str> {
     forge_lemonade_url_for(
-        armed() || relay_announced(),
+        armed() || relay_announced() || host_relay_live(),
         crate::local_inference_disabled(),
     )
+}
+
+/// ORDER 2609-kncz (task 2.3): the Linux host relay serves this host's
+/// Lemonade (host mode: the opt-in plus a loopback `/health` answer). Always
+/// false off Linux and on a VM guest, which use the tray's relay instead.
+pub(crate) fn host_relay_live() -> bool {
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    {
+        matches!(
+            crate::lemonade_host::cached_host_mode(),
+            crate::lemonade_host::HostMode::On(_)
+        )
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    )))]
+    {
+        false
+    }
+}
+
+/// Whether a forge launched now gets the relay env: a tray armed the guest's
+/// relay, or this Linux host is in host mode (2609-kncz 2.3).
+pub(crate) fn relay_env_live() -> bool {
+    armed() || host_relay_live()
 }
 
 pub(crate) fn forge_lemonade_url_for(
