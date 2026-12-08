@@ -404,3 +404,29 @@ fn a_dangling_in_root_symlink_cannot_be_used_to_write_outside_the_root() {
         "the refused write must leave the link untouched"
     );
 }
+
+/// Order 2683-4at8 (hybrid lane Y5): `lua-host` is the separate entry for host
+/// CLIs written in stock Lua (tellme's shebang falls back to it): io, os and
+/// io.popen are present, the sandbox's `json` is not, and the script's exit
+/// code is the process's.
+#[test]
+fn lua_host_runs_a_stock_vm_and_keeps_the_exit_code() {
+    let dir = std::env::temp_dir().join(format!("lua-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let script = dir.join("h.lua");
+    std::fs::write(
+        &script,
+        "#!/usr/bin/env lua\nprint(type(io.popen), type(os.execute), json, arg[1])\nos.exit(3)\n",
+    )
+    .expect("write");
+    let out = std::process::Command::new(plan_bin())
+        .args(["lua-host", script.to_str().expect("utf8"), "x"])
+        .output()
+        .expect("run lua-host");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "function\tfunction\tnil\tx\n"
+    );
+    assert_eq!(out.status.code(), Some(3));
+}

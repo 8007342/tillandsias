@@ -38,6 +38,11 @@ scripts/check-yaml-reader-availability.sh
 # such a push is ACCEPTED with no plan binary, so the checker cannot run on
 # Lua (§6.5 row 2, 2222-icbs).
 scripts/check-issue-citation-convention.sh
+# ...nor refuse a cold tree before it exists: build.sh hoists this guard into
+# the fast-refusal phase, and test-gate-fast-refusals.lua ARM 2 (885-92iu) pins
+# that no hoisted guard depends on a built binary (coordinator ruling
+# macuahuitl-fedora 2026-12-07, 2683-4at8: stays shell, bootstrap class).
+scripts/check-script-exec-bits.sh
 # ...nor run before it exists: build.sh asks the memory floor at gate START,
 # before the first compile; this is a bootstrap that execs
 # scripts/lua/check-gate-memory-floor.lua when a plan binary resolves and

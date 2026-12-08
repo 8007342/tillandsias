@@ -1,4 +1,4 @@
-#!/usr/bin/env lua
+#!/usr/bin/env -S sh -c 'command -v lua >/dev/null 2>&1 && exec lua "$0" "$@"; exec tillandsias-plan lua-host "$0" "$@"'
 -- tellme — search and lookup cheatsheets and dependency references in the forge.
 --
 -- Usage: tellme about <topic> [--full]
@@ -131,31 +131,45 @@ end
 -- expert_serve_ask(model, question) — true when expert-serve answered (answer
 -- and citations printed on stdout), false when the port did not answer or the
 -- reply was unusable (nothing on stdout; the caller falls back).
+-- 2683-4at8: every lane that does not answer records WHY here, and the final
+-- error names each one (lane: reason), so "no answer" is never anonymous.
+local LANES = {}
+local function lane_failed(lane, why) LANES[#LANES + 1] = lane .. ": " .. why end
+
 local function expert_serve_ask(model, question)
     local _, up = sh("curl -fsS --max-time " .. q(env("TELLME_EXPERT_PROBE_TIMEOUT") or "1") .. " " .. q(EXPERT_URL .. "/v1/models") .. " >/dev/null 2>&1")
-    if up ~= 0 then return false end
+    if up ~= 0 then lane_failed("expert-serve", "no answer at " .. EXPERT_URL .. "/v1/models"); return false end
     local plan = tellme_plan_bin()
     if not plan then
-        err("tellme: expert-serve answers at " .. EXPERT_URL .. " but no tillandsias-plan binary is installed to read its reply\n")
+        lane_failed("expert-serve", "answers at " .. EXPERT_URL .. " but no tillandsias-plan binary reads its reply")
         return false
     end
     -- The question is JSON-escaped by the plan binary; the object around it is
     -- assembled here (`json get` constructs no objects).
     local q_json, c = sh(q(plan) .. " json get -n -c --arg q " .. q(question) .. " '$q'")
-    if c ~= 0 then return false end
+    if c ~= 0 then lane_failed("expert-serve", "the plan binary could not JSON-escape the question"); return false end
     q_json = q_json:gsub("\n+$", "")
     local payload = '{"model":"' .. model .. '","stream":false,"messages":[{"role":"user","content":' .. q_json .. '}]}'
     local reply
     reply, c = sh("curl -fsS --max-time " .. q(env("TELLME_EXPERT_TIMEOUT") or "120") .. " -X POST " .. q(EXPERT_URL .. "/v1/chat/completions")
         .. " -H 'Content-Type: application/json' -d " .. q(payload) .. " 2>/dev/null")
     if c ~= 0 then
-        err("tellme: expert-serve at " .. EXPERT_URL .. " did not complete the request\n")
+        lane_failed("expert-serve", "did not complete the request at " .. EXPERT_URL)
         return false
     end
     reply = reply:gsub("\n+$", "")
     local answer = (sh("printf '%s' " .. q(reply) .. " | " .. q(plan) .. " json get -r '.choices[0].message.content // empty' 2>/dev/null")):gsub("\n+$", "")
     if answer == "" then
-        err("tellme: expert-serve at " .. EXPERT_URL .. " returned no answer content\n")
+        lane_failed("expert-serve", "returned no answer content at " .. EXPERT_URL)
+        return false
+    end
+    -- A typed non-answer is not an answer: "unsupported: ..." (below the
+    -- refusal floor), "synthesis timed out ..." (the model was slower than the
+    -- tier budget, 927-2q4w; yoga's CPU tier), "synthesis discarded ..." (the
+    -- prose cited nothing it retrieved). Record it and fall through to
+    -- retrieval, which needs no chat model, instead of printing it as the reply.
+    if answer:find("^unsupported:") or answer:find("^synthesis ") then
+        lane_failed("expert-serve", (answer:match("^[^\n]*")):sub(1, 160))
         return false
     end
     local cites = (sh("printf '%s' " .. q(reply) .. " | " .. q(plan)
@@ -172,6 +186,45 @@ local function expert_serve_ask(model, question)
         out("Sources: none cited (a typed refusal cites nothing)\n")
     end
     return true
+end
+
+-- retrieve_lane(question) — 2683-4at8 (hybrid lane Y1, tellme half). The
+-- second lane: the plan binary's `experts-retrieve` (2677-iicq) ranks the
+-- local index directly, with no expert-serve and no chat model, and returns
+-- cited excerpts. It is grounded (scores over the refusal floor) but not
+-- synthesised, and it says so. Below the floor it reports `unsupported` and
+-- the next lane runs.
+local function retrieve_lane(question)
+    local plan = tellme_plan_bin()
+    if not plan then lane_failed("retrieve", "no tillandsias-plan binary on PATH or in ~/.local/bin"); return false end
+    local reply, c = sh(q(plan) .. " experts-retrieve -- " .. q(question) .. " 2>/dev/null")
+    if c ~= 0 or reply == "" then lane_failed("retrieve", "experts-retrieve exited " .. tostring(c)); return false end
+    local function get(expr)
+        return (sh("printf '%s' " .. q(reply) .. " | " .. q(plan) .. " json get -r " .. q(expr) .. " 2>/dev/null")):gsub("\n+$", "")
+    end
+    local conf = get(".confidence // empty")
+    if conf ~= "retrieved" then
+        local why = get(".answer // empty")
+        lane_failed("retrieve", why ~= "" and why or ("confidence " .. (conf ~= "" and conf or "missing")))
+        return false
+    end
+    local n = tonumber((get(".results | length"))) or 0
+    if n == 0 then lane_failed("retrieve", "no excerpts returned"); return false end
+    out("\27[1;30m[retrieve: " .. n .. " cited excerpt(s) from the local index; no synthesis]\27[0m\n\n")
+    for i = 0, n - 1 do
+        local r = ".results[" .. i .. "]"
+        out(string.format("── %s:%s-%s (score %s)\n", get(r .. ".path"), get(r .. ".line_start"), get(r .. ".line_end"),
+            string.format("%.2f", tonumber((get(r .. ".score"))) or 0)))
+        out(get(r .. ".excerpt") .. "\n\n")
+    end
+    return true
+end
+
+-- The final word when every lane failed: each lane and why (2683-4at8).
+local function no_lane_answered()
+    err("tellme: no lane answered:\n")
+    for _, l in ipairs(LANES) do err("  - " .. l .. "\n") end
+    os.exit(1)
 end
 
 local function show_help()
@@ -202,6 +255,7 @@ end
 local function howto(query)
     -- Grounded first (1814-x78v): expert-serve's cheatsheet domain.
     if expert_serve_ask("cheatsheet", query) then os.exit(0) end
+    if retrieve_lane(query) then os.exit(0) end
 
     -- FALLBACK — expert-serve did not answer. The keyword-grep context
     -- below is not retrieval with a refusal threshold, so the answer is
@@ -210,14 +264,17 @@ local function howto(query)
 
     -- Verify inference service is reachable and get models
     local raw_models = (sh("curl -fsS --max-time 3 " .. q(inference .. "/api/tags") .. " 2>/dev/null || true")):gsub("\n+$", "")
-    if raw_models == "" then
-        err("Error: inference container not running (" .. inference .. "/api/tags unreachable)\n")
-        os.exit(1)
+    local models_list = ""
+    if raw_models ~= "" then
+        models_list = (sh("echo " .. q(raw_models) .. " | jq -r '.models[].name' 2>/dev/null || true")):gsub("\n+$", "")
     end
-    local models_list = (sh("echo " .. q(raw_models) .. " | jq -r '.models[].name' 2>/dev/null || true")):gsub("\n+$", "")
-    if models_list == "" then
-        err("Error: no models loaded at " .. (env("TILLANDSIAS_INFERENCE_URL") or "http://inference:11434") .. "\n")
-        os.exit(1)
+    -- 2683-4at8: an unreachable or empty /api/tags is not fatal. The keyword
+    -- lane below needs no model; without one it prints its context, labelled.
+    local no_model_why = nil
+    if raw_models == "" then
+        no_model_why = "no inference at " .. inference .. "/api/tags"
+    elseif models_list == "" then
+        no_model_why = "no models loaded at " .. inference
     end
 
     -- Select model: TILLANDSIAS_INFERENCE_MODEL when set (the variable
@@ -231,6 +288,7 @@ local function howto(query)
         for _, n in ipairs(names) do if n == m then chosen_model = m; break end end
     end
     chosen_model = chosen_model or names[1]
+    if no_model_why then chosen_model = nil end
 
     -- 1. RAG Context Building: alphanumeric keywords from the query, lowercased,
     -- small words dropped; matching index lines ranked, filename matches boosted.
@@ -253,8 +311,15 @@ local function howto(query)
     local context, count = "", 0
     for _, f in ipairs(matching_files) do
         if count >= 3 then break end
+        -- INDEX.md names a sheet by its bare file name (`cargo.md`); the file
+        -- lives in its category folder (`build/cargo.md`). Joining the bare
+        -- name to the root never matched, so this lane ran with no context
+        -- (found 2026-12-07, 2683-4at8). Resolve the name under the root.
         local path = cheatsheets_dir .. "/" .. f
-        if isfile(path) then
+        if not isfile(path) then
+            path = (sh("find " .. q(cheatsheets_dir) .. " -type f -name " .. q(f) .. " 2>/dev/null | LC_ALL=C sort | head -n 1")):gsub("\n+$", "")
+        end
+        if path ~= "" and isfile(path) then
             local file_content = (sh("head -n 120 " .. q(path)
                 .. " | awk 'NR==1 && /^---$/ { fm=1; next } fm && /^---$/ { fm=0; next } fm { next } { print }' | head -n 100")):gsub("\n+$", "")
             if file_content ~= "" then
@@ -262,6 +327,20 @@ local function howto(query)
                 count = count + 1
             end
         end
+    end
+
+    if count == 0 and not chosen_model then
+        lane_failed("keyword", "no INDEX.md line matches the question's words")
+        lane_failed("model", no_model_why)
+        no_lane_answered()
+    end
+
+    -- No model: the keyword lane is the answer, as raw context. No LLM.
+    if not chosen_model then
+        out("\27[1;30m[UNGROUNDED: keyword match in " .. INDEX_PATH .. "; no retrieval, no model (" .. no_model_why .. "), no citations]\27[0m\n")
+        out("\27[1;30m[Context: top " .. count .. " keyword-matched cheatsheet(s)]\27[0m\n")
+        out(context .. "\n")
+        os.exit(0)
     end
 
     -- Print info about model and cheatsheets used
