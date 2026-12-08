@@ -154,6 +154,37 @@ resolve_embed_endpoint() {
 # Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Never probes,
 # never downloads a model, always returns 0.
 LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="Qwen3-Embedding-0.6B-GGUF"
+# ORDER 2691-th2s: the embed model is DATA, the active profile's roles.EMBED[0]
+# in local-models-roles.json (the router's and CAP's source), never a value
+# hard-coded here. The profile rule is opencode_router_start's
+# (lib-local-models.sh): an explicit OPENCODE_ROUTER_HOST_PROFILE, else windows
+# behind the relay, linux-cuda on the gpu-cuda tier, else linux. The map is
+# found beside this lib (images/default/ in the tree, /usr/local/lib/tillandsias/
+# in the image) unless TILLANDSIAS_ROLE_MAP_FILE names one.
+_LEE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+local_models_host_profile() {
+    if [ -n "${OPENCODE_ROUTER_HOST_PROFILE:-}" ]; then printf '%s
+' "$OPENCODE_ROUTER_HOST_PROFILE"
+    elif [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then printf 'windows
+'
+    elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then printf 'linux-cuda
+'
+    else printf 'linux
+'; fi
+}
+# Prints the profile's EMBED[0]; returns 1 (nothing printed) when the map, the
+# profile or node is missing, so a caller says so instead of guessing a model.
+role_map_embed_model() {
+    local f profile
+    profile="$(local_models_host_profile)"
+    for f in "${TILLANDSIAS_ROLE_MAP_FILE:-}" "${_LEE_DIR:-.}/local-models-roles.json" /usr/local/lib/tillandsias/local-models-roles.json; do
+        [ -n "$f" ] && [ -r "$f" ] && break
+        f=""
+    done
+    [ -n "$f" ] && command -v node >/dev/null 2>&1 || return 1
+    node -e 'let j;try{j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))}catch(e){process.exit(1)}
+const m=(((j.profiles||{})[process.argv[2]]||{}).roles||{}).EMBED;if(!Array.isArray(m)||!m[0])process.exit(1);console.log(m[0])' "$f" "$profile" 2>/dev/null
+}
 LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT="Qwen3-4B-Instruct-2507-GGUF"
 local_experts_backend_env() {
     local _leb_url
@@ -189,10 +220,14 @@ local_experts_backend_env() {
         # Qwen3-Embedding-4B-GGUF, the benchmark's quality override, which a
         # 24 GB card affords (images/default/local-models-roles.json).
         "" | nomic-embed-text)
-            if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then
-                export TILLANDSIAS_EMBED_MODEL="Qwen3-Embedding-4B-GGUF"
+            # 2691-th2s: the role map's EMBED for this host's profile.
+            local _leb_embed
+            if _leb_embed="$(role_map_embed_model)" && [ -n "$_leb_embed" ]; then
+                export TILLANDSIAS_EMBED_MODEL="$_leb_embed"
             else
-                export TILLANDSIAS_EMBED_MODEL="$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT"
+                unset TILLANDSIAS_EMBED_MODEL
+                printf 'note:local-experts-backend:no-role-map-embed:%s (no embed model; the index is not built)
+' "$(local_models_host_profile)"
             fi
             ;;
     esac

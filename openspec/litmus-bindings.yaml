@@ -742,10 +742,13 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
   - litmus:capability-record-shape
   - litmus:capability-resource-served
   - litmus:router-experts-passthrough
+  - litmus:router-context-meter
+  - litmus:context-budget
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -1479,6 +1482,7 @@ specs:
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
+  - litmus:experts-project-docs-rank-first
   - litmus:spec-index-step-reprobes-embed-endpoint
   coverage_ratio: 100
   last_verified: '2026-08-28'

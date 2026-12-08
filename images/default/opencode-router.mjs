@@ -95,13 +95,57 @@ function loadProfile() {
   for (const file of candidates) {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
-      if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [] };
+      if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
+        context_budget: Number(p.context_budget) || 0 };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
-  return { name: "default", roles: {}, max_resident: 0, preload: [] };
+  return { name: "default", roles: {}, max_resident: 0, preload: [], context_budget: 0 };
 }
 const PROFILE = loadProfile();
+// Context meter (2691-pmru, B-W1 of context-metered-local-experts-router). Every
+// local turn is measured on the body the router forwards and answered with eight
+// x-context-* headers, the contract shared with the B0 meter (2685-8mn5).
+// Tokens come from a per-model calibration (OPENCODE_ROUTER_CALIBRATION_FILE,
+// {"models":{"<id>":{"chars_per_token","tool_base_tokens","per_tool_tokens"}}})
+// when one exists, else the estimate ceil(chars/3). The estimate is wrong both
+// ways (yoga, Qwen3-4B: tool turns under-counted 51%, prose over-counted 29-39%),
+// so over budget on an estimate is reported, never refused; over budget on a
+// calibrated count is refused with a typed answer. Budget: the profile's
+// context_budget, else 8192 on the windows profile (25% of 32768), else 0 (none).
+const CONTEXT_BUDGET = Number(process.env.OPENCODE_ROUTER_CONTEXT_BUDGET) || PROFILE.context_budget ||
+  (PROFILE.name === "windows" ? 8192 : 0);
+function calibration(model) {
+  const file = process.env.OPENCODE_ROUTER_CALIBRATION_FILE;
+  if (!file) return null;
+  try {
+    const c = JSON.parse(readFileSync(file, "utf8")).models?.[model];
+    return c && Number(c.chars_per_token) > 0 ? c : null;
+  } catch { return null; }
+}
+function meter(payload, model) {
+  const tools = Array.isArray(payload.tools) ? payload.tools : [];
+  const schemaChars = JSON.stringify(payload.tools ?? []).length;
+  const chars = JSON.stringify(payload.messages).length + schemaChars;
+  const cal = calibration(model);
+  let tokens, schemaTokens, source;
+  if (cal) {
+    schemaTokens = tools.length ? Math.ceil((Number(cal.tool_base_tokens) || 0) + tools.length * (Number(cal.per_tool_tokens) || 0)
+      + schemaChars / cal.chars_per_token) : 0;
+    tokens = Math.ceil((chars - schemaChars) / cal.chars_per_token) + schemaTokens;
+    source = `calibrated:${model}`;
+  } else {
+    schemaTokens = Math.ceil(schemaChars / 3);
+    tokens = Math.ceil(chars / 3);
+    source = "est-chars/3";
+  }
+  const over = CONTEXT_BUDGET > 0 && tokens > CONTEXT_BUDGET;
+  return { chars, schemaChars, tokens, schemaTokens, source, over, calibrated: Boolean(cal),
+    headers: { "x-context-chars": String(chars), "x-context-schema-chars": String(schemaChars),
+      "x-context-tokens": String(tokens), "x-context-schema-tokens": String(schemaTokens),
+      "x-context-token-source": source, "x-context-budget": String(CONTEXT_BUDGET),
+      "x-context-profile": PROFILE.name, "x-context-over": over ? "1" : "0" } };
+}
 function roleModels(role) {
   const env = (process.env[`OPENCODE_ROUTER_MODEL_${role}`] || "").trim();
   const listed = Array.isArray(PROFILE.roles[role]) ? PROFILE.roles[role] : null;
@@ -123,11 +167,11 @@ function fail(res, status, message) {
   res.end(JSON.stringify({ error: { message, type: "router_error" } }));
 }
 // Fail-soft answer: an ordinary assistant turn, so OpenCode shows the reason.
-function explain(res, payload, message) {
+function explain(res, payload, message, extra = {}) {
   if (res.headersSent) return res.destroy();
   const id = `router-${Date.now()}`;
   const created = Math.floor(Date.now() / 1000);
-  const headers = { "x-local-route-model": "none", "cache-control": "no-store" };
+  const headers = { "x-local-route-model": "none", "cache-control": "no-store", ...extra };
   if (payload?.stream) {
     res.writeHead(200, { ...headers, "content-type": "text/event-stream" });
     const chunk = (delta, finish) => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model: "auto",
@@ -425,6 +469,12 @@ async function routeTurn(res, payload, controller) {
     return explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
   }
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
+  const metered = meter(payload, selected.id);
+  if (metered.over && metered.calibrated) {
+    return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
+      `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +
+      "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
+  }
   await admitted(selected.id, controller.signal);
   const body = { ...payload, model: selected.id };
   let response;
@@ -442,6 +492,7 @@ async function routeTurn(res, payload, controller) {
     "x-local-route-class": task,
     "x-local-route-judge": judgeFor(models)?.id ?? "none",
     "x-local-route-profile": PROFILE.name,
+    ...metered.headers,
     "cache-control": "no-store"
   });
   if (!response.body) return res.end();
