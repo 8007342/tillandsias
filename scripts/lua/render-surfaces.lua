@@ -25,7 +25,7 @@
 -- capability false (the schema's own stale rule). The forge-plan MCP stays,
 -- so retrieval still works.
 --
--- The core prompt (config-overlay/forge-core-prompt.md) is written ONCE and
+-- The core prompt (config-overlay/opencode/instructions/forge-core-prompt.md) is written ONCE and
 -- every lane reads that same text: opencode through `instructions`, the
 -- other harnesses through AGENTS.md.
 --
@@ -118,7 +118,7 @@ if oc.provider then
         if not delegate then lr.models.delegate = nil end
     end
 end
-local CORE = "/home/forge/.config-overlay/forge-core-prompt.md"
+local CORE = "/home/forge/.config-overlay/opencode/instructions/forge-core-prompt.md"
 local instr = { CORE }
 for _, p in ipairs(oc.instructions or {}) do if p ~= CORE then instr[#instr + 1] = p end end
 oc.instructions = instr
@@ -135,9 +135,9 @@ for _, rel in ipairs(mcp_files) do
 end
 
 -- ── AGENTS.md: the core prompt, verbatim, and the capability line ──
-local okc, core = pcall(fs.read, OVERLAY .. "/forge-core-prompt.md")
+local okc, core = pcall(fs.read, OVERLAY .. "/opencode/instructions/forge-core-prompt.md")
 if not okc or not core or core == "" then
-    verdict.emit("could-not-run:render-surfaces:no-core-prompt", 3, "  why: " .. OVERLAY .. "/forge-core-prompt.md is missing")
+    verdict.emit("could-not-run:render-surfaces:no-core-prompt", 3, "  why: " .. OVERLAY .. "/opencode/instructions/forge-core-prompt.md is missing")
 end
 local function yn(b) return b and "yes" or "no" end
 local capline = string.format("capability: mode=%s profile=%s tier=%s local_chat=%s local_experts=%s vision=%s delegate=%s cloud=%s",

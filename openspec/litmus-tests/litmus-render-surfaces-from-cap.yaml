@@ -11,7 +11,7 @@ description: >
   agent, no vision, image or delegate model and no lemon-* task grant, while
   the four core MCPs and the cloud agent ARE rendered on every surface. A
   stale or missing record renders retrieve-only. Every lane reads one core
-  prompt (config-overlay/forge-core-prompt.md). The NPU arm is the premise:
+  prompt (config-overlay/opencode/instructions/forge-core-prompt.md). The NPU arm is the premise:
   it proves the gated entries exist to be dropped, so the absences are not
   vacuous. Each absence also requires that a config was actually rendered.
 severity: high
@@ -34,7 +34,7 @@ observability:
   log_fields:
     spec: "inference-policy-router"
     test: "render-surfaces-from-cap"
-    artifact: "scripts/lua/render-surfaces.lua + scripts/lua/test-render-surfaces.lua + scripts/lua/testdata/render-surfaces/ + images/default/config-overlay/forge-core-prompt.md"
+    artifact: "scripts/lua/render-surfaces.lua + scripts/lua/test-render-surfaces.lua + scripts/lua/testdata/render-surfaces/ + images/default/config-overlay/opencode/instructions/forge-core-prompt.md"
 
 rollback:
   on_failure: >

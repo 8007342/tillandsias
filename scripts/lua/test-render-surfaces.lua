@@ -127,13 +127,13 @@ check("none: renders retrieve-only:no-record", none.log:find("retrieve-only:no-r
 assert_no_local("none", none)
 
 -- core: one prompt, every lane
-local core = fs.read("images/default/config-overlay/forge-core-prompt.md")
+local core = fs.read("images/default/config-overlay/opencode/instructions/forge-core-prompt.md")
 for _, tag in ipairs({ "npu", "cpu", "stale" }) do
     local r = ({ npu = npu, cpu = cpu, stale = stale })[tag]
     local am = fs.read(r.out .. "/AGENTS.md")
     check(tag .. ": AGENTS.md holds the core prompt verbatim", am:find(core:gsub("\n*$", ""), 1, true) ~= nil)
     check(tag .. ": opencode reads the same core prompt first", r.oc and r.oc.instructions
-        and r.oc.instructions[1] == "/home/forge/.config-overlay/forge-core-prompt.md")
+        and r.oc.instructions[1] == "/home/forge/.config-overlay/opencode/instructions/forge-core-prompt.md")
 end
 
 if #failed > 0 then
