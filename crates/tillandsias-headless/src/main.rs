@@ -70,6 +70,8 @@ use tracing::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 
 mod bringup_progress;
+#[cfg(target_os = "linux")]
+mod capability;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
@@ -24778,6 +24780,16 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
+    // Reads the profile selector, the cached accel probe and the host-mode
+    // decision; written atomically, 0444. Served as forge-plan://capability (A2).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::task::spawn_blocking(capability::tray_write_capability);
 
     // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
     // unless host mode is on (opt-in plus a loopback /health answer).
