@@ -897,7 +897,7 @@ fn build_agent_rows(state: &MenuState) -> Vec<MenuItem> {
         (ids::VERB_OPENCODE, "\u{1F4BB} OpenCode"),
         (ids::VERB_ANTIGRAVITY, "\u{1FA90} Antigravity"),
         (ids::VERB_COPILOT, "\u{1F6E9}\u{FE0F} Copilot"),
-        (ids::VERB_LOCAL_MODELS, "Local Models"),
+        (ids::VERB_LOCAL_MODELS, "\u{1F34B} Local Models"),
         (ids::VERB_OPENCODE_WEB, "\u{1F4D0} OpenCode Web"),
         (ids::VERB_OBSERVATORIUM, "\u{1F52D} Observatorium"),
         (ids::VERB_MAINTENANCE, "\u{1F527} Maintenance"),
@@ -1077,7 +1077,7 @@ fn build_project_submenu(
         (ids::VERB_OPENCODE, "\u{1F4BB} OpenCode"),
         (ids::VERB_ANTIGRAVITY, "\u{1FA90} Antigravity"),
         (ids::VERB_COPILOT, "\u{1F6E9}\u{FE0F} Copilot"),
-        (ids::VERB_LOCAL_MODELS, "Local Models"),
+        (ids::VERB_LOCAL_MODELS, "\u{1F34B} Local Models"),
         (ids::VERB_OPENCODE_WEB, "\u{1F4D0} OpenCode Web"),
         (ids::VERB_OBSERVATORIUM, "\u{1F52D} Observatorium"),
         (ids::VERB_MAINTENANCE, "\u{1F527} Maintenance"),
@@ -2081,7 +2081,7 @@ mod tests {
         assert!(cloud.children[4].children[0].id.ends_with(".copilot"));
         // 2573-lmlb: Local Models follows Copilot.
         assert!(cloud.children[5].children[0].id.ends_with(".local-models"));
-        assert_eq!(cloud.children[5].label, "Local Models");
+        assert_eq!(cloud.children[5].label, "\u{1F34B} Local Models");
         assert!(cloud.children[8].children[0].id.ends_with(".maintenance"));
         assert!(
             cloud.children[0].children[0]

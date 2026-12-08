@@ -6,6 +6,7 @@
       "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder.",
       "max_resident": 5,
       "chat_ctx_size": 32768,
+      "fat": ["Qwen3.6-35B-A3B-MTP-GGUF"],
       "roles": {
         "ROUTER": ["gemma4-it-e4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
         "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
@@ -41,9 +42,9 @@
       "preload": ["Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF"]
     },
     "linux-cuda": {
-      "_why": "macuahuitl-class host: a discrete NVIDIA card (RTX A5000, 24 GB VRAM) delivered by CDI on the gpu-cuda tier, 62 GB RAM; the inference container's one llama.cpp backend is cuda and the operator's existing Lemonade store is mounted in place (TILLANDSIAS_LEMONADE_STORE), so these weights are already on disk. ROUTER/DELEGATE/FAST: Qwen3-4B-Instruct-2507-GGUF, the router the linux and windows profiles already trust (never gpt-oss). CODE/THINK: Qwen4-35B-A3B-GGUF (3B-active MoE, the newest coder in the store), falling back to Qwen3.6-35B-A3B-MTP-GGUF, the coder the windows profile measured. EMBED: Qwen3-Embedding-4B-GGUF, the embedder already in the store; a dGPU affords the 4B over the iGPU hosts' 0.6B. Media roles name the store's models. max_resident 4: unlike an iGPU host, a dGPU does not share the display's RAM, and 62 GB RAM takes llama.cpp's CPU-offloaded layers. Preload (router + embedder + coder) is ~25 GB at Q4, a little over VRAM; llama.cpp offloads the rest. Unmeasured: add a benchmark row to cheatsheets/runtime/lemonade-role-model-benchmark.md and re-justify.",
+      "_why": "macuahuitl-class host: a discrete NVIDIA card (RTX A5000, 24 GB VRAM) delivered by CDI on the gpu-cuda tier, 62 GB RAM; the inference container's one llama.cpp backend is cuda and the operator's existing Lemonade store is mounted in place (TILLANDSIAS_LEMONADE_STORE). ROUTER/DELEGATE/FAST: Qwen3-4B-Instruct-2507-GGUF (never gpt-oss). CODE/THINK: Qwen4-35B-A3B-GGUF, falling back to Qwen3.6-35B-A3B-MTP-GGUF. EMBED: Qwen3-Embedding-4B-GGUF. chat_ctx_size 65536 (order 2657-2i7f): OpenCode's first turn in a forge measured 25,246 chars of messages + 95,638 chars of tool schemas (125 tools) = ~42.3k tokens by the router's chars/3+2048 rule, so at 32768 no model fitted and the Router tab refused every turn. Residency (images/inference/lemonade-lane.sh tillandsias_lemonade_cuda_residency saves per-model options and preloads; measured nvidia-smi deltas 2026-12-06): Qwen3-Embedding-4B ctx 8192 -ub 2048 = 5.8 GB; Qwen3-4B-Instruct ctx 65536 -ub 512 q8_0 KV = 7.9 GB; Qwen4-35B-A3B ctx 65536 --n-cpu-moe 99 (experts in RAM) q8_0 KV = 5.6 GB VRAM at 32.5 tok/s decode; total 20.6 of 24.5 GB with the desktop's 1.4 GB. The default -ub 2048 at ctx 32768 cost 7.6 GB for the 4B alone and three such models OOMed a fourth load. max_resident 4 = these three plus one swap-in.",
       "max_resident": 4,
-      "chat_ctx_size": 32768,
+      "chat_ctx_size": 65536,
       "roles": {
         "ROUTER": ["Qwen3-4B-Instruct-2507-GGUF"],
         "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF"],
@@ -58,6 +59,50 @@
         "MUSIC": ["ACE-Step-Music"]
       },
       "preload": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-Embedding-4B-GGUF", "Qwen4-35B-A3B-GGUF"]
+    }
+  },
+  "small_model_capability": {
+    "_doc": "Order 2685-3eji: what each SMALL local model may be trusted with, as MEASURED by scripts/lua/bench-small-models.lua and recorded in cheatsheets/runtime/local-small-models-capability.md (one row per host x engine x model). roles = the router roles the measurement supports; realistic = the one line the CAP renderer puts into AGENTS.md and tellme. A model absent here has no measured capability and gets no claim. requires_backend gates the claim: the CAP renderer states `realistic` only when the forge's CAP reports that backend (llamacpp-prism-fork is NOT stock Lemonade or upstream llama.cpp; PQ2_0 does not load without it). measured_on names the engine build the rows came from. min_output_tokens, when present, is the output budget the claim was measured at: the renderer claims the role only where the route grants at least that many. This block does not choose models for any profile; profiles.*.roles still do.",
+    "Ternary-Bonsai-8B-PQ2_0": {
+      "engine": "llama.cpp PrismML fork (PQ2_0)",
+      "requires_backend": "llamacpp-prism-fork",
+      "measured_on": "fork:ba8becb",
+      "roles": ["FAST", "DELEGATE", "CODE"],
+      "realistic": "Small, single-function code edits, unit tests, valid tool calls and cited answers from retrieved excerpts (5/5 on yoga, iGPU ~24 tok/s); not multi-file work.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Bonsai-8B-Q1_0": {
+      "engine": "llama.cpp upstream b13056+ or PrismML fork",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056 and fork:ba8becb",
+      "roles": ["FAST", "DELEGATE"],
+      "realistic": "Valid tool calls, unit tests and cited answers from retrieved excerpts; got the one bug fix measured wrong, so do not hand it code edits (4/5 on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-4B-Q4_K_M": {
+      "engine": "llama.cpp upstream",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056",
+      "roles": ["FAST", "DELEGATE", "CODE"],
+      "min_output_tokens": 4096,
+      "realistic": "With room to think (4096 output tokens), small single-function edits, unit tests, valid tool calls and cited answers (5/5 on yoga iGPU), but a fix takes about a minute of reasoning at ~21 tok/s; at a 768-token cap it cannot finish an edit.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#output-cap-768-vs-4096-qwen3-thinking-on--yoga-igpu-2026-12-08"
+    },
+    "Qwen3-1.7B-Q8_0": {
+      "engine": "llama.cpp upstream",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056",
+      "roles": ["ROUTER", "FAST"],
+      "realistic": "Fast tool-call routing and cited answers from excerpts; no code edits (4/5 iGPU at 36 tok/s, 3/5 CPU on yoga).",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
+    },
+    "Qwen3-0.6B-Q8_0": {
+      "engine": "llama.cpp upstream",
+      "requires_backend": "llamacpp",
+      "measured_on": "upstream-b13056",
+      "roles": [],
+      "realistic": "Can restate a retrieved excerpt with its citation; cannot make a valid tool call or write working code (2/5 on yoga). Hold no role.",
+      "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
     }
   }
 }

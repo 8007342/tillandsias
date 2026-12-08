@@ -55,11 +55,11 @@ local ma = rd("crates/tillandsias-host-shell/src/menu_action.rs")
 local tray = rd("crates/tillandsias-headless/src/tray/mod.rs")
 local ni = rd("crates/tillandsias-windows-tray/src/notify_icon.rs")
 local ok1a, m1a = has_all(ms, { 'AGENT_LOCAL_MODELS: &str = "agent.local-models"', 'VERB_LOCAL_MODELS: &str = "local-models"',
-    '(ids::VERB_LOCAL_MODELS, "Local Models")', 'SelectedAgent::LocalModels => "Local Models"' })
+    '(ids::VERB_LOCAL_MODELS, "\\u{1F34B} Local Models")', 'SelectedAgent::LocalModels => "Local Models"' })
 local ok1b, m1b = has_all(ma, { '.local-models', "SelectedAgent::LocalModels" })
-local ok1c, m1c = has_all(tray, { 'LeafAction::LocalModels => "Local Models"', '"local-models" =>' })
+local ok1c, m1c = has_all(tray, { 'LeafAction::LocalModels => "\\u{1F34B} Local Models"', '"local-models" =>' })
 local ok1d, m1d = has_all(ni, { "SelectedAgent::LocalModels" })
-arm('1 MENU every tray has an entry labelled exactly "Local Models"', ok1a and ok1b and ok1c and ok1d,
+arm('1 MENU every tray has an entry labelled "Local Models" (🍋 on the Linux tray)', ok1a and ok1b and ok1c and ok1d,
     table.concat({ m1a, m1b, m1c, m1d }, " ; "))
 
 -- 2 launch

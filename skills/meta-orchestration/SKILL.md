@@ -1010,11 +1010,16 @@ filing — not the prompt.
 4b. **Resumable claim dirt (deterministic, order 833-fpe7)**: when the dirt is
    `non-opsx:`, run the second detector before refusing:
    ```bash
-   scripts/check-resumable-claim-dirt.sh
+   tillandsias-plan script run scripts/lua/check-resumable-claim-dirt.lua
    ```
-   It prints exactly one line matching
-   `^(resumable:<order>(,<order>)*|ok:clean-tree|unattributable:.*)$` and exits
-   `0` only when EVERY dirty path is tracked, the folded ledger names a live
+   It prints exactly one verdict line. **Dispatch on the TOKEN, never the exit
+   code** — clean and resumable both exit 0 since its Lua port (coordinator
+   ruling 2026-12-07; the .sh used exit 4 for clean):
+   `ok:resumable-claim-dirt:clean-tree` (nothing to attribute),
+   `ok:resumable-claim-dirt:resumable:<order>(,<order>)*` (the only licence below),
+   `refused:resumable-claim-dirt:unattributable:<why>` (exit 3) or
+   `could-not-run:resumable-claim-dirt:<why>` (exit 2). It answers
+   `resumable` only when EVERY dirty path is tracked, the folded ledger names a live
    claim OWNED BY THIS HOST (`tillandsias-plan expire-claims --list-live`:
    claim-convention event host, both claim and activity inside the TTL), and
    every dirty path's mtime postdates the oldest such claim. That is the
@@ -1028,8 +1033,8 @@ filing — not the prompt.
    own commit(s) citing the orders, then re-anchor with the guard's
    `re-snapshot` (scripts/meta-orchestration-worktree-guard.sh). Whether an edit
    IMPLEMENTS the packet beside it is the agent's judgment; the detector only
-   removes the deadlock. Any `unattributable:` verdict falls through to the
-   dirty-start refusal exactly as written. Pinned by
+   removes the deadlock. Any `refused:` or `could-not-run:` verdict falls
+   through to the dirty-start refusal exactly as written. Pinned by
    `litmus:resumable-claim-dirt-shape`.
 5. Update the active local branch from remote with fast-forward or an explicit
    merge from `origin/linux-next` into the platform branch when appropriate.

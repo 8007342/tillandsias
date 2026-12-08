@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: hybrid lane Y1 (tellme half) + Y5, bundled at the coordinator's direction 2026-12-07.
+packets:
+  - packet_id: hybrid-lane-tellme-lanes-and-unsandboxed-lua-entry
+    order: "2683-4at8"
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, tellme, lua]
+    estimated_hours: 6
+    title: "tellme falls back expert-serve -> direct retrieve -> UNGROUNDED INDEX.md keyword, names every lane on failure, and runs host-wide through a tillandsias-plan lua entry; expert-serve serves without stdin"
+    context: |
+      Hybrid lane, coordinator macuahuitl-fedora 2026-12-07, after work/2657-393q (#2077) reached origin. Based on
+      work/2677-iicq (#2066), because --sources uses retrieve.
+      Y1, tellme half: tellme tries expert-serve, then direct retrieve, then an INDEX.md keyword match marked UNGROUNDED,
+      which needs no LLM. When every lane fails, the error names each lane. tellme does not exit on a failing /api/tags.
+      Y5: a separate "tillandsias-plan lua <script>" entry with stock io/os ("script run" stays sandboxed), a tellme
+      shebang shim, and expert-serve serving without stdin (a user-service mode).
+    exit_criteria:
+      - "tellme with expert-serve down and retrieve available answers from retrieve; with both down it answers from INDEX.md marked UNGROUNDED; with all down the error names every lane."
+      - "tellme does not exit when /api/tags fails."
+      - "tillandsias-plan lua <script> runs a script with stock io/os; script run stays sandboxed."
+      - "litmus: expert-serve started in the background without stdin answers curl on :11436."
+    unscoreable: "pinned-elsewhere: the litmus written in the same commits."
+    next_action: "Implement on work/2683-4at8."
+    provenance: "macuahuitl-fedora 2026-12-07: the tellme half of Y1 plus Y5 as one bundle, based on #2066."
+    events:
+      - type: filed
+        ts: "2026-12-07T21:43:10Z"
+        host: yoga
+        summary: "filed in_progress"
