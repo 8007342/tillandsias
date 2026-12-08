@@ -7127,7 +7127,7 @@ fn main() {
                 // index (ONE index load, not one per question), and emit the
                 // signals plus the verdict of the floor-only rule and the
                 // current (env/default) rule, one TSV row per question.
-                // scripts/refusal-calibration/measure-margin-bands.sh drives
+                // scripts/lua/measure-margin-bands.lua drives
                 // it and reduces the rows to confusion counts.
                 let (Some(dir), Some(qf)) = (index_dir, questions) else {
                     eprintln!(
@@ -9891,6 +9891,14 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 _ => &[],
             } {
                 println!("evicted:{}", p.display());
+            }
+            // ORDER 2675-4mm8: a worktree holding another was kept; name both.
+            if let dp::Outcome::Ok { kept_nested, .. } | dp::Outcome::DiskLow { kept_nested, .. } =
+                &out
+            {
+                for (parent, child) in kept_nested {
+                    println!("kept:nested:{}:holds:{}", parent.display(), child.display());
+                }
             }
             println!("{}", dp::verdict(&target, &out));
             std::process::exit(if matches!(out, dp::Outcome::Ok { .. }) {

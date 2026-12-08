@@ -1,5 +1,5 @@
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
--- @trace order:1234-zade, order:1283-tpd5, order:1611-imnj
+-- @trace order:1234-zade, order:1283-tpd5, order:1611-imnj, order:2704-s7k5
 --
 -- test-order-citations-resolve.lua — the arms of 1234-zade's guard,
 -- scripts/lua/check-order-citations-resolve.lua. Lua port of the .sh fixture.
@@ -128,6 +128,36 @@ proc.run({ argv = { "rm", "-f", ROOT .. "/" .. T .. "/plan/index.d/q.yaml" } })
 local _, c7, e7 = guard(ROOT .. "/" .. T)
 arm("7 without the quoted declaration the citation is unresolvable, by name",
     c7 ~= 0 and e7:find("1999-qqqq", 1, true) ~= nil, "rc=" .. tostring(c7) .. " " .. e7:sub(1, 300))
+
+-- 8 and 9 (2704-s7k5): a citation filed on an OPEN work ref is pending, not
+-- invented. A hermetic git repo whose trunk declares only the guard's own
+-- citations, and a refs/remotes/origin/work/* ref whose fragment files 2000-pppp.
+local P = WREL .. "/pend"
+local PA = ROOT .. "/" .. P
+fs.mkdir(P .. "/scripts"); fs.mkdir(P .. "/plan/index.d"); fs.mkdir(P .. "/plan/archive")
+fs.write(P .. "/plan/index.yaml", table.concat(idx, "\n") .. "\n")
+local function pg(...)
+    local argv = { "git", "-C", PA, "-c", "user.name=fixture", "-c", "user.email=fixture@invalid", ... }
+    return proc.run({ argv = argv, timeout_ms = 30000, env = { PATH = env.get("PATH"), HOME = env.get("HOME") } })
+end
+pg("init", "-q")
+pg("add", "-A"); pg("commit", "-q", "-m", "trunk")
+pg("checkout", "-q", "-b", "filing")
+fs.write(P .. "/plan/index.d/p.yaml", "packets:\n  - packet_id: p\n    order: 2000-pppp\n")
+pg("add", "-A"); pg("commit", "-q", "-m", "filing")
+pg("update-ref", "refs/remotes/origin/work/2000-pppp", "HEAD")
+pg("checkout", "-q", "-")
+proc.run({ argv = { "rm", "-f", PA .. "/plan/index.d/p.yaml" } })
+fs.write(P .. "/scripts/cite.sh", "# " .. AT .. " order:2000-" .. "pppp\n")
+local o8, c8, e8 = guard(PA, PA)
+arm("8 a citation filed only on an open work ref is blocked:citation-pending naming the ref (exit 2), never a violation",
+    o8 == "blocked:citation-pending:2000-pppp:work/2000-pppp" and c8 == 2,
+    "rc=" .. tostring(c8) .. " [" .. o8 .. "] " .. e8:sub(1, 300))
+fs.write(P .. "/scripts/cite.sh", "# " .. AT .. " order:2000-" .. "pppp\n# " .. AT .. " order:2001-" .. "nnnn\n")
+local o9, c9, e9 = guard(PA, PA)
+arm("9 beside a pending citation, one found nowhere is still a violation, by name",
+    starts(o9, "violation:order-citations-unresolvable:1") and c9 ~= 0 and e9:find("2001-nnnn", 1, true) ~= nil,
+    "rc=" .. tostring(c9) .. " [" .. o9 .. "]")
 
 proc.run({ argv = { "rm", "-rf", W } })
 

@@ -70,6 +70,8 @@ use tracing::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 
 mod bringup_progress;
+#[cfg(target_os = "linux")]
+mod capability;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
@@ -174,6 +176,9 @@ mod oom_posture;
 mod memory_stall_watch;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
+// 2699-thhe A4: the curated metrics socket and its one digest writer.
+#[cfg(all(unix, feature = "tray"))]
+mod curated_socket;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -573,6 +578,19 @@ fn main() {
     // touches no container. Also listed in known_flags below (five sites).
     if user_args.iter().any(|a| a == "--msg-serve") {
         std::process::exit(msg_serve::run_cli(&user_args));
+    }
+
+    // Order 2699-thhe (A4): `metrics-rollup <YYYY-Www> [--out <path>]`, the
+    // explicit command that turns a week of the tray's curated digest
+    // (<state>/metrics-digest, written only by the tray) into counts. It is
+    // the only curated-metrics artifact meant for the repo. Read-only on the
+    // digest; dispatched early, it touches nothing else.
+    if user_args.first().map(String::as_str) == Some("metrics-rollup") {
+        let dir = tillandsias_core::config::state_dir().join("metrics-digest");
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli(
+            &user_args[1..],
+            &dir,
+        ));
     }
 
     // Order 1643-q3at: `devices resolve <query...>` / `devices list`. The
@@ -24762,6 +24780,16 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
+    // Reads the profile selector, the cached accel probe and the host-mode
+    // decision; written atomically, 0444. Served as forge-plan://capability (A2).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::task::spawn_blocking(capability::tray_write_capability);
 
     // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
     // unless host mode is on (opt-in plus a loopback /health answer).

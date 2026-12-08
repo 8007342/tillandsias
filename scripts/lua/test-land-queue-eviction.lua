@@ -457,4 +457,20 @@ ob = L:run_queue(S)
 arm("ARM 35b: at the same trunk base the trunk red is remembered: no trunk gate is spent again (2 gates)",
     line(ob, "^hold:trunk%-red:scripts/test%-other%.sh ") and gates(S) == 2 and not line(ob, "^evict"), "gates=" .. gates(S) .. " " .. ob)
 
+-- ── ARM 36 — A CITATION PENDING ON ANOTHER OPEN PR IS NOT AN EVICTION (2704-s7k5).
+-- The gate's citations decider answered blocked:citation-pending:<order>:<ref>:
+-- the queue says deferred:citation-pending, posts no comment, and gates the
+-- candidate again on the next run, before any untouched-red re-run (one gate
+-- per run, although the log also carries an untouched FAIL line).
+S = L:scaffold("citepend")
+L:candidate(S, "1890-aaaa", "a.txt", "A")
+L:prs(S, { { 90, "work/1890-aaaa" } })
+L:gate(S, 'echo gated >> @GATE_LOG@\necho "blocked:citation-pending:2686-wvip:work/2686-wvip"\necho "FAIL scripts/test-other.sh: untouched"\nexit 1\n')
+oa = L:run_queue(S)
+ob = L:run_queue(S)
+arm("ARM 36: blocked:citation-pending is deferred:citation-pending, comments and evicts nobody, and is gated again next run",
+    line(oa, "^deferred:citation%-pending:#90 2686%-wvip:work/2686%-wvip ") and not line(oa, "^evict")
+    and not has(L:read(S.GH_COMMENTS), "land-queue:evicted") and gates(S) == 2,
+    "gates=" .. gates(S) .. " " .. oa .. "\n---\n" .. ob)
+
 T:finish()

@@ -229,6 +229,30 @@ say() { printf '%s\n' "$*"; }
 # prints nothing, so the last line names where it stopped.
 _lq_mark() { say "timing:land-queue:#$1:$2=$((SECONDS - ${_LQ_T:-$SECONDS}))s"; _LQ_T=$SECONDS; }
 
+# ── ORDER 2698-dy4z: A CANDIDATE'S STRAYS DO NOT RED THE NEXT ONE ────────────
+# run268: #2078's gate wrote images/default/policy-bin/source-commit, ignored on
+# its branch and not on trunk; the next candidate's gate went red on it and the
+# queue held the whole run as trunk-red. Between candidates the queue removes
+# only the files that BECAME untracked (ignored or not: a branch can ignore what
+# trunk does not, and the tree checked out at sweep time decides neither) since the last snapshot, never anything
+# under target/ (the cache), never a file that was untracked before. Never
+# `git clean -X`: that wipes target/.
+_lq_untracked() { git -C "$ROOT" ls-files -z --others --exclude=/target/ 2>/dev/null | tr '\0' '\n' | grep -v '^target/' | LC_ALL=C sort; }
+_lq_strays_snap() { _lq_untracked_before="$(_lq_untracked)"; }
+_lq_strays_sweep() { # <label: the candidate the strays came from>
+    local _now _new _f _gone=""
+    _now="$(_lq_untracked)"
+    _new="$(LC_ALL=C comm -13 <(printf '%s\n' "$_lq_untracked_before") <(printf '%s\n' "$_now") | sed '/^$/d')"
+    if [ -n "$_new" ]; then
+        while IFS= read -r _f; do
+            case "$_f" in target/*|'') continue ;; esac
+            rm -f -- "$ROOT/$_f" && _gone="$_gone $_f"
+        done <<< "$_new"
+        [ -n "$_gone" ] && say "cleanup:land-queue:strays-after:$1:${_gone# } — untracked files that candidate's gate left, removed so the next gate does not read them (2698-dy4z)"
+    fi
+    _lq_strays_snap
+}
+
 # ORDER 2416-57a6: A NEW GATE STEP WHOSE PREFIX IS TAKEN MOVES INSIDE ITS OWN
 # LANDING. allocate-gate-step-prefix.sh (1162-qbrx) renames the added step to a
 # free slot; its only caller was land-on-platform-branch.sh, so two refs adding
@@ -1332,8 +1356,10 @@ try_batch() {
 # not re-tried: the same members over the same base would be the same answer.
 run_trains() {
     _train_try=1; _train_again=0
+    _lq_strays_sweep "${_lq_prev:-train}"  # 2698-dy4z: a candidate gated before this round
     try_batch
     if [ "$_train_again" -eq 1 ] && [ "$_held" -eq 0 ]; then _train_try=2; try_batch; fi
+    _lq_strays_sweep train
 }
 trains_due() { # rc 0 when a new round is worth a gate
     local n h c=0 now
@@ -1350,6 +1376,7 @@ trains_due() { # rc 0 when a new round is worth a gate
     done <<< "$_cands"
     return 1
 }
+_lq_strays_snap
 run_trains
 
 for _pass in 1 2; do
@@ -1361,6 +1388,7 @@ fi
 # 2684-gycw: before each pick, a new train round when one is due (trains_due).
 while { [ "$_pass" -ne 1 ] || ! trains_due || run_trains; :; } && next_candidate; do
     [ "$_held" -eq 0 ] || break  # a re-formed train found the trunk red
+    _lq_strays_sweep "${_lq_prev:-train}"; _lq_prev="#$num"
     [ -n "$num" ] || continue
     if [ "$_pass" -eq 1 ]; then
         if [ "$LIMIT" -gt 0 ] && [ "$_n" -ge "$LIMIT" ]; then break; fi
@@ -1751,6 +1779,20 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
     _lq_mark "$num" gate
     _lq_phase "$num" "$head" post-gate+push
     grep -o 'skip:class-selector:[^ ]*' "$_glog" > "$_RUNDIR/pr-$num-skips" 2>/dev/null || : > "$_RUNDIR/pr-$num-skips"  # 2174-dail: the gate log is removed on a green land
+    # ORDER 2704-s7k5: the candidate cites an order that another OPEN PR files
+    # (check-order-citations-resolve.lua answered blocked:citation-pending:
+    # <order>:<ref>). That is an ordering problem between two PRs, not a defect
+    # in this one: #2090 and #2100 were each evicted for a citation that resolved
+    # once the filing PR landed. Judged HERE, before the untouched-red re-run and
+    # the trunk check, which would spend two more gates on the same answer. No
+    # comment, no eviction marker; a later run gates it again.
+    if [ "$_grc" -ne 0 ]; then
+        _cpend="$(grep -m 1 '^blocked:citation-pending:' "$_glog" 2>/dev/null)"
+        if [ -n "$_cpend" ]; then
+            say "deferred:citation-pending:#$num ${_cpend#blocked:citation-pending:} — waits for the filing PR to land; not evicted (log: $_glog)"
+            continue
+        fi
+    fi
     # ── ORDER 2143-z5uj: A RED IN A TEST THE CANDIDATE DID NOT TOUCH IS RE-RUN
     # ONCE, ON THE IDENTICAL TREE, BEFORE IT EVICTS ANYONE. Measured 2026-11-20:
     # eight evictions in one day were one SIGPIPE flake class in fixtures the
@@ -1984,6 +2026,7 @@ The queue will re-gate on its next pass."
     requeued=$((requeued + 1))
 done
 done
+_lq_strays_sweep "${_lq_prev:-train}"
 
 shadow_launch
 if [ "$_held" -eq 1 ]; then

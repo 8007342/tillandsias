@@ -155,7 +155,7 @@ pub fn floor_from_table(embed_model: &str) -> (f32, FloorSource) {
 
 // ── ORDER 1820-m2kq: margin + lexical-overlap refusal, calibrated ───────────
 //
-// CALIBRATION (scripts/refusal-calibration/measure-margin-bands.sh, macuahuitl
+// CALIBRATION (scripts/lua/measure-margin-bands.lua, then .sh; macuahuitl
 // 2026-10-23, nomic-embed-text no prefix, live index generation at commit
 // 2c19c076 — 32,251 chunks, k=8, relabelled-561 ground truth in=458 near=33
 // far=70). Band means: margin (best − median of top-8) in 0.042 / near 0.030 /

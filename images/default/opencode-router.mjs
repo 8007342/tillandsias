@@ -43,7 +43,8 @@ import http from "node:http";
 import { lookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { createConnection } from "node:net";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
@@ -130,6 +131,37 @@ function calibration(model) {
 // The body holds prompt text: unset writes nothing, and the dump never leaves
 // the file (no event, no metric, no log line carries it).
 let meterDumped = false;
+// 2699-thhe (A4): ctx.first_turn to the tray's curated metrics socket. PUSHED
+// once per router process (one opencode session), never polled; counts, enums
+// and ids only, no prompt text. Opt-in: OPENCODE_ROUTER_METRICS_SOCKET names the
+// socket. The tray answers one verdict line; anything but ok: is logged, and the
+// turn is never delayed or failed by it.
+const SESSION_ID = `s-${randomBytes(6).toString("hex")}`;
+let curatedSent = false;
+function curatedToken(s) {
+  return String(s ?? "").replace(/[^A-Za-z0-9._:/+-]/g, "_").slice(0, 128) || "_";
+}
+function emitFirstTurn(model, metered) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  if (!path || curatedSent) return;
+  curatedSent = true;
+  const ev = { v: 1, kind: "ctx.first_turn", session: SESSION_ID,
+    harness: curatedToken(process.env.OPENCODE_ROUTER_HARNESS || "opencode"),
+    profile: curatedToken(PROFILE.name), model: curatedToken(model),
+    tokens: metered.tokens, token_source: curatedToken(metered.source),
+    chars: metered.chars, schema_chars: metered.schemaChars, schema_tokens: metered.schemaTokens,
+    budget: Math.max(0, Math.floor(Number(CONTEXT_BUDGET) || 0)), over: Boolean(metered.over) };
+  let reply = "";
+  const sock = createConnection(path);
+  sock.setTimeout(2000);
+  sock.on("connect", () => sock.end(JSON.stringify(ev) + "\n"));
+  sock.on("data", d => { reply += d; });
+  sock.on("timeout", () => sock.destroy());
+  sock.on("error", e => console.error(`Lemonade router: ctx.first_turn not sent (${e.code || e.message})`));
+  sock.on("close", () => {
+    if (reply && !reply.startsWith("ok:")) console.error(`Lemonade router: ctx.first_turn ${reply.trim()}`);
+  });
+}
 function dumpFirstTurn(payload, model, metered) {
   const dir = process.env.OPENCODE_ROUTER_METER_DUMP;
   if (!dir || meterDumped) return;
@@ -493,6 +525,7 @@ async function routeTurn(res, payload, controller) {
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
   const metered = meter(payload, selected.id);
   dumpFirstTurn(payload, selected.id, metered);
+  emitFirstTurn(selected.id, metered);
   if (metered.over && metered.calibrated) {
     return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
       `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +
