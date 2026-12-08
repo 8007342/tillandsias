@@ -14,6 +14,10 @@ description: >
   prompt (config-overlay/opencode/instructions/forge-core-prompt.md). The NPU arm is the premise:
   it proves the gated entries exist to be dropped, so the absences are not
   vacuous. Each absence also requires that a config was actually rendered.
+  Order 2711-iykj: a record with media capabilities renders one media: line
+  each in AGENTS.md, the rendered core prompt, media-capabilities.txt and
+  tellme about media; records without them list none; the first-turn block
+  stays within the 8192-token budget.
 severity: high
 size: instant
 
@@ -30,7 +34,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "ok:render-surfaces-fixture:84"
+  expected_log: "ok:render-surfaces-fixture:130"
   log_fields:
     spec: "inference-policy-router"
     test: "render-surfaces-from-cap"

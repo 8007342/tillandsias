@@ -27,7 +27,7 @@ critical_path:
   - step: "Shape (host, host-changed, guest), epoch bump, guest unknown, and 6 negative controls"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-capability-record-shape.lua 2>&1"
     timeout_ms: 10000
-    expected_behavior: "ok:capability-record-shape:11 arms"
+    expected_behavior: "ok:capability-record-shape:17 arms"
 
 observability:
   signals:

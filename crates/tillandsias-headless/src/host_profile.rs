@@ -245,6 +245,8 @@ mod tests {
                 lemonade_version: Some("9.9.9"),
                 backend_version: None,
                 observed_at: "2026-12-08T00:00:00Z",
+                catalog_json: None,
+                affordances: &[],
             })
         };
         let small = rec("macos");

@@ -1,5 +1,5 @@
 -- @trace spec:inference-policy-router
--- @trace order:2686-wvip
+-- @trace order:2686-wvip, order:2711-iykj
 --
 -- test-capability-record-shape.lua — the CAP (capability record) shape gate,
 -- over the builder's own fixtures in crates/tillandsias-headless/src/testdata/capability/
@@ -11,6 +11,11 @@
 -- (residency, code in a field, a missing field, an extra field, a non-boolean
 -- capability) are each refused, so a check that accepts everything cannot pass.
 --
+-- Media (2711-iykj): host-media lists a model per media kind with its boolean
+-- true, host lists none with the booleans false (present -> listed, absent ->
+-- not listed); a media boolean that disagrees with its list, a media list of
+-- non-strings and an unknown affordance are refused.
+--
 -- Verdict: ok:capability-record-shape:<n> arms | violation:capability-record-shape:<arm>
 
 local D = "crates/tillandsias-headless/src/testdata/capability"
@@ -19,9 +24,12 @@ local REQUIRED = { "schema_version", "epoch", "observed_at", "max_age_secs", "sc
     "accel", "roles", "models", "max_loaded", "versions", "capabilities" }
 local CAPS = { "local_chat", "local_experts", "embed", "vision", "image", "tts", "transcribe",
     "music", "cloud" }
+local MEDIA = { "image", "tts", "transcribe", "music" }
+local AFFORD = { ["relay-media"] = true, studio = true, blender = true }
 
 local function set(list) local s = {} for _, k in ipairs(list) do s[k] = true end return s end
 local REQ, CAPSET = set(REQUIRED), set(CAPS)
+REQ.media = true -- optional: a record written before 2711-iykj has none
 
 local function load(name)
     local body = fs.read(D .. "/" .. name .. ".json")
@@ -77,6 +85,22 @@ local function shape(r)
             if t ~= "number" and t ~= "boolean" then return "bad:model-field" end
         end
     end
+    if r.media ~= nil then
+        if type(r.media) ~= "table" then return "bad:media" end
+        for k in pairs(r.media) do
+            if k ~= "affordances" and not set(MEDIA)[k] then return "bad:media-extra:" .. k end
+        end
+        for _, k in ipairs(MEDIA) do
+            local l = r.media[k]
+            if type(l) ~= "table" then return "bad:media-missing:" .. k end
+            for _, id in ipairs(l) do if type(id) ~= "string" then return "bad:media-not-string:" .. k end end
+            if (#l > 0) ~= (r.capabilities[k] == true) then return "bad:media-disagrees:" .. k end
+        end
+        if type(r.media.affordances) ~= "table" then return "bad:media-missing:affordances" end
+        for _, a in ipairs(r.media.affordances) do
+            if not AFFORD[a] then return "bad:media-affordance:" .. tostring(a) end
+        end
+    end
     return "ok"
 end
 
@@ -90,8 +114,8 @@ local function arm(ok, name, why)
     arms = arms + 1
 end
 
-local host, changed, guest = load("host"), load("host-changed"), load("guest")
-for _, nr in ipairs({ { "host", host }, { "host-changed", changed }, { "guest", guest } }) do
+local host, changed, guest, media = load("host"), load("host-changed"), load("guest"), load("host-media")
+for _, nr in ipairs({ { "host", host }, { "host-changed", changed }, { "guest", guest }, { "host-media", media } }) do
     local name, r = nr[1], nr[2]
     local s = shape(r)
     arm(s == "ok", "shape-" .. name, s)
@@ -109,6 +133,19 @@ for k, v in pairs(guest.capabilities) do if k ~= "cloud" and v then local_on = t
 arm(guest.scope == "guest" and guest.profile == "unknown" and table.is_empty(guest.roles)
     and not local_on and not json.encode(guest):find("windows", 1, true), "guest-unknown", guest.profile)
 
+-- Media: present -> listed, absent -> not listed.
+local present = true
+for _, k in ipairs(MEDIA) do
+    if #media.media[k] == 0 or media.capabilities[k] ~= true then present = false end
+end
+arm(present, "media-present-listed", json.encode(media.media))
+local absent = true
+for _, k in ipairs(MEDIA) do
+    if #host.media[k] > 0 or host.capabilities[k] then absent = false end
+    if #guest.media[k] > 0 or guest.capabilities[k] then absent = false end
+end
+arm(absent and #guest.media.affordances == 0, "media-absent-not-listed", json.encode(host.media))
+
 -- NEGATIVE CONTROLS: each broken record is refused.
 local function broken(mut) local r = deep_copy(host) mut(r) return shape(r) end
 local model_names = {}
@@ -122,6 +159,9 @@ local negatives = {
     { "missing-max-age", function(r) r.max_age_secs = nil end },
     { "extra-field", function(r) r.render = "x" end },
     { "capability-not-boolean", function(r) r.capabilities.cloud = "yes" end },
+    { "media-disagrees", function(r) r.capabilities.image = true end },
+    { "media-not-string", function(r) r.media.tts = { 1 } end },
+    { "media-unknown-affordance", function(r) r.media.affordances = { "shell" } end },
 }
 for _, n in ipairs(negatives) do
     local name, mut = n[1], n[2]

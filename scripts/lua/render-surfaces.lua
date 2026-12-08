@@ -1,4 +1,4 @@
--- @trace order:2685-3262 spec:inference-policy-router
+-- @trace order:2685-3262 order:2711-iykj spec:inference-policy-router
 -- @env RENDER_CAP RENDER_OVERLAY RENDER_OUT RENDER_NOW
 --
 -- render-surfaces.lua: B1 of the context-metered local-experts router.
@@ -10,7 +10,12 @@
 --   claude/mcp.json           mcpServers
 --   copilot/mcp-config.json   mcpServers
 --   antigravity/mcp_config.json mcpServers
---   AGENTS.md                 the core prompt block plus one capability line
+--   AGENTS.md                 the core prompt block plus one capability line,
+--                             then one `media:` line per present media
+--                             capability (2711-iykj)
+--   forge-core-prompt.md      the core prompt plus the same media lines
+--   media-capabilities.txt    the media lines alone, for `tellme about media`
+--                             (empty when none is present)
 --
 -- Gating (from CAP .capabilities):
 --   local_chat    -> the lemonade-router provider, every lemon-* agent, both
@@ -146,16 +151,60 @@ local capline = string.format("capability: mode=%s profile=%s tier=%s local_chat
 local agents_md = "<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
     .. core:gsub("\n*$", "\n") .. "\n" .. capline .. "\n<!-- tillandsias:forge-core END -->\n"
 
+-- ── media lines (2711-iykj): one per present capability, none when absent ──
+-- Wording is a DRAFT pending the operator's OK. Each line names at most
+-- MEDIA_MAX_MODELS models so the first-turn block stays inside its budget.
+local MEDIA_MAX_MODELS = 3
+local media = (cap and type(cap.media) == "table") and cap.media or {}
+local afford = {}
+for _, a in ipairs(type(media.affordances) == "table" and media.affordances or {}) do afford[a] = true end
+local function models(kind)
+    local l = type(media[kind]) == "table" and media[kind] or {}
+    local names = {}
+    for i, id in ipairs(l) do
+        if i > MEDIA_MAX_MODELS then names[#names + 1] = "+" .. (#l - MEDIA_MAX_MODELS) .. " more" break end
+        names[#names + 1] = tostring(id)
+    end
+    return names
+end
+local MEDIA_KINDS = {
+    { "image", "make images", "POST /api/v1/images/generations" },
+    { "tts", "speak text aloud (TTS)", "POST /api/v1/audio/speech" },
+    { "transcribe", "transcribe audio (STT)", "POST /api/v1/audio/transcriptions" },
+    { "music", "make music and sound effects", nil },
+}
+local media_lines = {}
+for _, k in ipairs(MEDIA_KINDS) do
+    local kind, verb, route = k[1], k[2], k[3]
+    local names = models(kind)
+    if cap and caps[kind] == true and #names > 0 then
+        local line = "media: you can " .. verb .. " with " .. table.concat(names, ", ")
+        if route and afford["relay-media"] then line = line .. " via " .. route .. " on the lemonade relay" end
+        media_lines[#media_lines + 1] = line
+    end
+end
+if cap and afford.studio then media_lines[#media_lines + 1] = "media: Studio image pipelines (ComfyUI-style) are available" end
+if cap and afford.blender then media_lines[#media_lines + 1] = "media: headless Blender (blender -b) is available for 3D renders" end
+local media_block = #media_lines > 0 and (table.concat(media_lines, "\n") .. "\n") or ""
+agents_md = "<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
+    .. core:gsub("\n*$", "\n") .. "\n" .. capline .. "\n" .. media_block .. "<!-- tillandsias:forge-core END -->\n"
+local core_out = core:gsub("\n*$", "\n") .. (media_block ~= "" and ("\n" .. media_block) or "")
+
 -- ── write ──
 for _, d in ipairs({ OUT, OUT .. "/opencode", OUT .. "/claude", OUT .. "/copilot", OUT .. "/antigravity" }) do pcall(fs.mkdir, d) end
 fs.write(OUT .. "/opencode/config.json", json.encode(oc) .. "\n")
 for rel, doc in pairs(rendered) do fs.write(OUT .. "/" .. rel, json.encode(doc) .. "\n") end
-fs.write(OUT .. "/forge-core-prompt.md", core)
+fs.write(OUT .. "/forge-core-prompt.md", core_out)
+-- always written, EMPTY when no media capability is present, so a stale list never survives a re-render
+fs.write(OUT .. "/media-capabilities.txt", media_block)
 fs.write(OUT .. "/AGENTS.md", agents_md)
 
 local agents = {}
 for name in pairs(oc.agent or {}) do agents[#agents + 1] = name end
 table.sort(agents)
 print(capline)
+for _, l in ipairs(media_lines) do print(l) end
+-- the first-turn block every lane reads: its size, so a budget check can hold it
+print(string.format("first-turn-block: chars=%d est_tokens=%d", #agents_md, math.ceil(#agents_md / 4)))
 print("agents: " .. table.concat(agents, ","))
 verdict.emit("ok:render-surfaces:" .. mode .. ":agents=" .. #agents, 0)

@@ -26,5 +26,12 @@
     "transcribe": false,
     "music": false,
     "cloud": true
+  },
+  "media": {
+    "image": [],
+    "tts": [],
+    "transcribe": [],
+    "music": [],
+    "affordances": []
   }
 }

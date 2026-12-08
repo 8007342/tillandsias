@@ -1,4 +1,5 @@
--- @trace order:2685-3262
+-- @trace order:2685-3262 order:2711-iykj
+-- @env PATH
 --
 -- test-render-surfaces.lua: render-surfaces.lua must render, from a CAP, ONLY
 -- what the forge can run, on every harness surface, and every surface must
@@ -18,6 +19,14 @@
 --   none   no record at all renders retrieve-only.
 --   core   AGENTS.md holds the core prompt verbatim, and opencode lists the
 --          same file first in its instructions.
+--   media  (2711-iykj) a record with every media capability renders one
+--          `media:` line each (image, tts, transcribe, music, Studio, Blender)
+--          in AGENTS.md, the rendered core prompt and media-capabilities.txt;
+--          the npu, cpu, stale and none renders list none and leave
+--          media-capabilities.txt empty; and the media render's first-turn
+--          block stays within the first-turn budget (the router's 8192-token
+--          windows default, opencode-router.mjs CONTEXT_BUDGET) with every
+--          media line at most MEDIA_LINE_MAX chars.
 --
 -- Verdict: ok:render-surfaces-fixture:<n> | violation:render-surfaces-fixture:<failed>/<n>
 
@@ -134,6 +143,70 @@ for _, tag in ipairs({ "npu", "cpu", "stale" }) do
     check(tag .. ": AGENTS.md holds the core prompt verbatim", am:find(core:gsub("\n*$", ""), 1, true) ~= nil)
     check(tag .. ": opencode reads the same core prompt first", r.oc and r.oc.instructions
         and r.oc.instructions[1] == "/home/forge/.config-overlay/opencode/instructions/forge-core-prompt.md")
+end
+
+-- media: present -> listed, absent -> not listed, the budget holds
+local FIRST_TURN_BUDGET_TOKENS = 8192
+local MEDIA_LINE_MAX = 200
+local med = render("media", "linux-media.json", NOW)
+check("media: renderer answered ok:render-surfaces:live", med.log:find("ok:render-surfaces:live", 1, true) ~= nil, med.log)
+local function readf(path) local okr, b = pcall(fs.read, path) return okr and b or "" end
+local med_am, med_core, med_txt = readf(med.out .. "/AGENTS.md"), readf(med.out .. "/forge-core-prompt.md"), readf(med.out .. "/media-capabilities.txt")
+local WANT = {
+    "media: you can make images with Flux-2-Klein-4B, Flux-2-Klein-9B-GGUF, SD-Turbo, +1 more via POST /api/v1/images/generations on the lemonade relay",
+    "media: you can speak text aloud (TTS) with kokoro-v1 via POST /api/v1/audio/speech on the lemonade relay",
+    "media: you can transcribe audio (STT) with Whisper-Base, Whisper-Large-v3-Turbo via POST /api/v1/audio/transcriptions on the lemonade relay",
+    "media: you can make music and sound effects with ACE-Step-Music",
+    "media: Studio image pipelines (ComfyUI-style) are available",
+    "media: headless Blender (blender -b) is available for 3D renders",
+}
+for i, line in ipairs(WANT) do
+    check("media: AGENTS.md lists line " .. i, med_am:find(line .. "\n", 1, true) ~= nil, line)
+    check("media: core prompt lists line " .. i, med_core:find(line .. "\n", 1, true) ~= nil, line)
+    check("media: media-capabilities.txt lists line " .. i, med_txt:find(line .. "\n", 1, true) ~= nil, line)
+    check("media: line " .. i .. " within " .. MEDIA_LINE_MAX .. " chars", #line <= MEDIA_LINE_MAX, tostring(#line))
+end
+local est = tonumber(med.log:match("first%-turn%-block: chars=%d+ est_tokens=(%d+)"))
+check("media: first-turn block reported", est ~= nil, med.log)
+check("media: first-turn block within " .. FIRST_TURN_BUDGET_TOKENS .. " tokens", est ~= nil and est <= FIRST_TURN_BUDGET_TOKENS, tostring(est))
+check("media: first-turn block measured from the file", est == math.ceil(#med_am / 4), tostring(est) .. " vs " .. #med_am)
+-- tellme about media prints the same lines, and says "none" on an empty list.
+-- tellme runs in a sandboxed Lua world whose io.popen runs a real shell (the
+-- shape of test-tellme-stale-cheatsheet.lua), so no image is built.
+local TELLME = fs.read("images/default/cli/tellme") or ""
+local SH = fixture.posix_shell()
+local function tellme_media(list)
+    local buf, stop = {}, {}
+    local e = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_MEDIA_CAPABILITIES = root .. "/" .. list }
+    local sink = { write = function(self, ...) for _, v in ipairs({ ... }) do buf[#buf + 1] = v end return self end,
+        flush = function(self) return self end }
+    local world = { string = string, table = table, math = math, ipairs = ipairs, pairs = pairs, select = select,
+        tonumber = tonumber, tostring = tostring, type = type, arg = { [0] = "tellme", "about", "media" },
+        io = { stdout = sink, stderr = sink, popen = function(c)
+            local r = proc.run({ argv = { SH, "-s" }, stdin = c .. "\n", env = e, timeout_ms = 60000 })
+            local o = r.stdout or ""
+            return { read = function() local x = o; o = ""; return x end,
+                close = function() return r.code == 0 or nil, "exit", r.code end }
+        end },
+        os = { getenv = function(n) return e[n] end, exit = function(c) stop.code = c; error(stop) end } }
+    local f, why = load((TELLME:gsub("^#![^\n]*", "")), "=tellme", "t", world)
+    if not f then return "load: " .. tostring(why), nil end
+    local ok, got = pcall(f)
+    if not ok and got ~= stop then return "error: " .. tostring(got), nil end
+    return table.concat(buf), stop.code
+end
+local tm, tc = tellme_media(med.out .. "/media-capabilities.txt")
+check("media: tellme about media prints every media line", tc == 0 and tm == med_txt and med_txt ~= "", tm)
+local tn, tnc = tellme_media(cpu.out .. "/media-capabilities.txt")
+check("cpu: tellme about media lists none", tnc == 0 and not tn:find("media:", 1, true) and tn:find("no local media tool", 1, true) ~= nil, tn)
+
+for _, tag in ipairs({ "npu", "cpu", "stale", "none" }) do
+    local r = ({ npu = npu, cpu = cpu, stale = stale, none = none })[tag]
+    local am = readf(r.out .. "/AGENTS.md")
+    check(tag .. ": AGENTS.md rendered (premise of the media absence)", am ~= "")
+    check(tag .. ": AGENTS.md lists no media line", am ~= "" and not am:find("\nmedia:", 1, true))
+    check(tag .. ": rendered core prompt lists no media line", not readf(r.out .. "/forge-core-prompt.md"):find("\nmedia:", 1, true))
+    check(tag .. ": media-capabilities.txt empty", readf(r.out .. "/media-capabilities.txt") == "")
 end
 
 if #failed > 0 then

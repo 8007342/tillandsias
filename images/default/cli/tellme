@@ -328,6 +328,22 @@ elseif cmd == "about" then
     local topic = argv[2]
     local full = argv[3] == "--full" or argv[3] == "-f"
 
+    -- Media awareness (2711-iykj): the same `media:` lines render-surfaces.lua
+    -- wrote into AGENTS.md and the core prompt, from the capability record.
+    -- An empty or missing list means this forge has no local media tool.
+    if topic == "media" then
+        local path = env("TILLANDSIAS_MEDIA_CAPABILITIES") or "/home/forge/.config-overlay/media-capabilities.txt"
+        local body = sh("cat " .. q(path) .. " 2>/dev/null || true")
+        if body:match("%S") then
+            out(body)
+        else
+            out("no local media tool is listed for this forge (images, speech, transcription, music, Studio, Blender)\n")
+            out("  why: the capability record names no media model or tool (" .. path .. " is empty or missing)\n")
+            out("  remedy: ask the operator to install a media model in Lemonade; the list refreshes when the tray rewrites the record\n")
+        end
+        os.exit(0)
+    end
+
     -- Free-form about (1814-x78v): a question rather than a topic slug —
     -- whitespace in the topic, or several words — goes to expert-serve's
     -- `all` domain. A slug keeps the index lookup below.
