@@ -745,6 +745,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
+  - litmus:context-budget
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
