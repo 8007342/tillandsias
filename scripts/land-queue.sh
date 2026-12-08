@@ -828,7 +828,7 @@ fi
 
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
 # ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
-# check-native-lint-attested.sh's ref_host reads refs/attest/native-lint/<tree>
+# check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
 # from THIS clone only, and nothing fetched that namespace: #1740 and #1741 were
 # evicted three times on attestations already on origin (2026-11-29). The smoke
 # namespace (refs/attest/smoke/*, read by the promote gate) is fetched with it.
@@ -1237,11 +1237,13 @@ try_batch() {
         [ "$rc" -eq 0 ] || { abandon "carried-rc-$rc"; return 0; }
     fi
     # native lint (a recorded unlinted debt is a per-member decision: abandon)
-    if [ -f "$_SELF_DIR/check-native-lint-attested.sh" ]; then
+    if [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ]; then
         out="$(env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
-            bash "$_SELF_DIR/check-native-lint-attested.sh" --base "$base" < /dev/null 2>/dev/null)"; rc=$?
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>/dev/null)"; rc=$?
         [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc"; return 0; }
         case "$out" in *override:native-lint:*) abandon native-lint-debt; return 0 ;; esac
+    else
+        say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — the native-lint gate did NOT run for this train (2710-7mu4)"
     fi
     # host door
     if [ -n "$HOST_DOOR" ]; then
@@ -1625,10 +1627,10 @@ The queue continued with the next candidate.$(evict_marker "$num" "$head_sha" "$
     # would excuse every candidate in the run. The per-candidate override is a
     # `Native-Lint-Unattested: <reason>` trailer on the work ref, and the debt
     # is repeated on the land commit so a first-parent log tallies it.
-    if [ -f "$_SELF_DIR/check-native-lint-attested.sh" ]; then
+    if [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ]; then
         _nlout="$(mktemp "${TMPDIR:-/tmp}/land-queue-native-lint.XXXXXX")"; _nlerr="$(mktemp "${TMPDIR:-/tmp}/land-queue-native-lint.XXXXXX")"
         env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
-            bash "$_SELF_DIR/check-native-lint-attested.sh" --base "$base_sha" \
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base_sha" \
             < /dev/null > "$_nlout" 2> "$_nlerr"
         _nlrc=$?
         _nlverdict="$(head -n 1 "$_nlout")"
@@ -1668,6 +1670,11 @@ $_nlwhy
             merge_sha="$(git rev-parse HEAD)"
             say "debt:land-queue:$num:native-lint-unattested:$(printf '%s' "$_nldebt" | head -n 1) — lands UNLINTED on the candidate's named reason"
         fi
+    else
+        # ORDER 2710-7mu4: a missing checker is LOUD, never a silent pass. The
+        # rename to scripts/lua/ is when a wrong path would otherwise skip the
+        # gate with nothing red (macuahuitl review of #2144).
+        say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — #$num was NOT native-lint checked"
     fi
 
     # ── GATE THE MERGE RESULT ────────────────────────────────────────────────

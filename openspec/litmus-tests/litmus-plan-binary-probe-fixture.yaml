@@ -1,0 +1,34 @@
+# @trace spec:ci-release
+# @trace order:2710-nyjs
+#
+# resolve_plan_binary / resolve_target_binary (scripts/plan-binary-probe.sh)
+# under hermetic stubs: the forge layout (CARGO_TARGET_DIR, no ./target), its
+# negative control, the host layout, a relative CARGO_TARGET_DIR, a stale
+# binary, the ELF-over-.exe order and, on MSYS, drive-letter paths.
+name: litmus:plan-binary-probe-fixture
+spec: ci-release
+phase: pre-build
+description: The plan-binary probe resolves the binary under CARGO_TARGET_DIR with no ./target (and nothing without it), keeps ./target/release and relative CARGO_TARGET_DIR working, refuses a binary failing capabilities, prefers the ELF over a runnable .exe, and keeps drive-letter paths absolute on MSYS; a mutant probe ignoring CARGO_TARGET_DIR is caught.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: forge, negative control, host, relative, stale, locus order, drive letters (MSYS), mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-binary-probe.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:plan-binary-probe-fixture:"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "the plan-binary probe resolves by evidence across layouts"
+  log_fields:
+    spec: "ci-release"
+    test: "plan-binary-probe-fixture"
+
+rollback:
+  on_failure: "read the FAIL arm of scripts/lua/test-plan-binary-probe.lua; the probe is scripts/plan-binary-probe.sh"
+  command: "tillandsias-plan script run scripts/lua/test-plan-binary-probe.lua"
