@@ -50,6 +50,7 @@ disk-preflight
 expert-context-pack
 expert-serve
 experts-probe
+experts-retrieve
 expire-claims
 # does not remove the capability — it makes the expert UNDER-report itself, and
 # file are checked against each other BEHAVIOURALLY by

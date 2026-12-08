@@ -1230,6 +1230,155 @@ pub fn domain_label(domain: Option<&str>) -> &'static str {
     }
 }
 
+// ── retrieve-only (hybrid lane Y2, order 2677-iicq) ──────────────────
+//
+// A cloud agent asks for cited EXCERPTS and does its own reading (operator
+// ruling 2026-12-07: experts_retrieve first, delegate more to local models as
+// quality proves out). Measured on yoga, CPU only: ~3 s of every grounded call
+// was a synthesis attempt that cannot fit the 927-2q4w budget, so this path
+// embeds, ranks and applies the floors and makes ZERO chat calls.
+//
+// The scores are ALWAYS returned, above the floor or not: memo's 2677-2pps
+// measurement shows nomic at 0.62 accepting 9 of 10 out-of-corpus questions,
+// so the floor alone cannot be trusted and the caller judges relevance from
+// the numbers. `confidence` still says what the floor decided.
+
+/// Total excerpt characters one retrieve answer may carry.
+pub const RETRIEVE_EXCERPT_BUDGET: usize = 6000;
+/// Excerpt characters any single hit may take of that budget.
+const RETRIEVE_EXCERPT_PER_HIT: usize = 1200;
+
+fn excerpt_of(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let t = text.trim();
+    if t.chars().count() <= max_chars {
+        return t.to_string();
+    }
+    let mut s: String = t.chars().take(max_chars.saturating_sub(1)).collect();
+    s.push('…');
+    s
+}
+
+/// Retrieve-only answer for `query` over `entry`: the top hits with path,
+/// lines, key, kind, score, whether each clears the per-chunk floor, and an
+/// excerpt, inside [`RETRIEVE_EXCERPT_BUDGET`]. Never calls a chat endpoint.
+pub fn run_retrieve(
+    entry: &SpecIndexEntry,
+    cfg: &GroundedConfig,
+    query: &str,
+) -> serde_json::Value {
+    let freshness = entry.freshness();
+    let fresh = serde_json::json!({
+        "source_commit": freshness.source_commit(),
+        "indexed_at": freshness.indexed_at(),
+    });
+    let unsupported = |reason: String, results: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: {reason}"),
+            "query": query,
+            "results": results,
+            "freshness": fresh.clone(),
+            "rag_source_commit": freshness.source_commit(),
+        })
+    };
+    let Some(embed_base) = cfg.inference.embed_base.clone() else {
+        return unsupported(
+            "no embedding endpoint — set TILLANDSIAS_EMBED_ENDPOINT to a /v1 base".to_string(),
+            Vec::new(),
+        );
+    };
+    let Some(embed_model) = entry
+        .model
+        .clone()
+        .or_else(|| cfg.inference.embed_model.clone())
+    else {
+        return unsupported(
+            format!(
+                "no embedding model — the index entry at {} records no .model marker",
+                entry.dir.display()
+            ),
+            Vec::new(),
+        );
+    };
+    let domain = cfg.inference.domain.clone().filter(|d| d != "all");
+    let selected = domain_indices(&entry.chunks, domain.as_deref());
+    if selected.is_empty() {
+        return unsupported(
+            format!(
+                "the index at {} holds no chunks in domain {}",
+                entry.dir.display(),
+                domain.as_deref().unwrap_or("all")
+            ),
+            Vec::new(),
+        );
+    }
+    let input = format!(
+        "{}{}",
+        crate::spec_index::query_prefix_for(&embed_model, entry.prefix.as_deref()),
+        query
+    );
+    let Some(qv) = embed_query(&embed_base, &embed_model, &input, cfg.inference.timeout) else {
+        return unsupported(
+            format!("the embedding endpoint {embed_base} did not answer for model {embed_model}"),
+            Vec::new(),
+        );
+    };
+    let top = spec::hybrid_top_k(
+        query,
+        &qv,
+        &entry.vectors,
+        entry.lexical(),
+        &selected,
+        RETRIEVE_K,
+    );
+    let thresholds = spec::RefusalThresholds::from_env();
+    let mut left = RETRIEVE_EXCERPT_BUDGET;
+    let results: Vec<serde_json::Value> = top
+        .iter()
+        .map(|(idx, score)| {
+            let c = &entry.chunks[*idx];
+            let ex = excerpt_of(&c.text, left.min(RETRIEVE_EXCERPT_PER_HIT));
+            left = left.saturating_sub(ex.chars().count());
+            serde_json::json!({
+                "path": c.path,
+                "line_start": c.line_start,
+                "line_end": c.line_end,
+                "key": c.key,
+                "kind": c.kind,
+                "score": score,
+                "above_floor": *score >= thresholds.min_score,
+                "excerpt": ex,
+            })
+        })
+        .collect();
+    let scored: Vec<ScoredChunk> = top
+        .iter()
+        .map(|(idx, score)| ScoredChunk {
+            chunk: entry.chunks[*idx].clone(),
+            score: *score,
+        })
+        .collect();
+    match spec::apply_refusal_rule(scored, Some(query), &thresholds) {
+        spec::FloorDecision::Keep(_) => serde_json::json!({
+            "confidence": "retrieved",
+            "query": query,
+            "results": results,
+            "freshness": fresh,
+            "rag_source_commit": freshness.source_commit(),
+        }),
+        spec::FloorDecision::OutOfCoverage { best, rule } => unsupported(
+            format!(
+                "nothing in the corpus clears the refusal floor for this question (rule {}, best score {best:.3}); the scores below are returned so the caller can judge",
+                rule.as_str()
+            ),
+            results,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1707,6 +1856,114 @@ mod tests {
         );
     }
 
+    // ── retrieve-only (hybrid lane Y2, order 2677-iicq) ─────────────────────
+
+    /// The envelope a cloud agent reads: scored, cited excerpts plus the entry
+    /// frame, and ZERO chat calls — the synth endpoint is a counting listener
+    /// that must see no connection at all.
+    #[test]
+    fn retrieve_returns_scored_excerpts_and_makes_no_chat_call() {
+        let root = fixture_root("retrieve-shape");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![
+                chunk(0, "alpha", "spec", "openspec/specs/a/spec.md"),
+                chunk(1, "beta", "code", "crates/x/src/b.rs"),
+            ],
+            Some("abc1234"),
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "where is alpha");
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        assert_eq!(v["rag_source_commit"], "abc1234", "{v}");
+        let results = v["results"].as_array().expect("results array");
+        assert_eq!(results.len(), 2, "{v}");
+        for r in results {
+            for k in [
+                "path",
+                "line_start",
+                "line_end",
+                "key",
+                "kind",
+                "score",
+                "above_floor",
+                "excerpt",
+            ] {
+                assert!(!r[k].is_null(), "result lacks {k}: {r}");
+            }
+        }
+        assert!(results.iter().any(|r| r["excerpt"] == "alpha body"), "{v}");
+        assert_eq!(
+            chat_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "retrieve-only must never contact the synthesis endpoint"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Under the refusal floor the answer is a TYPED `unsupported:` — and the
+    /// scores are still listed, because the floor is weak for some embedders
+    /// (2677-2pps: nomic at 0.62 accepts 9 of 10 out-of-corpus questions) and
+    /// the caller must be able to judge for itself.
+    #[test]
+    fn retrieve_under_the_floor_is_typed_unsupported_and_keeps_the_scores() {
+        let root = fixture_root("retrieve-floor");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            None,
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[0.1,0.995]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how do I bake a sourdough loaf");
+        assert_eq!(v["confidence"], "unsupported", "{v}");
+        assert!(
+            v["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: "),
+            "{v}"
+        );
+        let results = v["results"].as_array().expect("results array");
+        assert!(
+            !results.is_empty(),
+            "the scores must be listed even when refused: {v}"
+        );
+        assert!(results[0]["score"].as_f64().unwrap_or(1.0) < 0.5, "{v}");
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The excerpts of one answer never exceed RETRIEVE_EXCERPT_BUDGET chars,
+    /// however long the chunks are.
+    #[test]
+    fn retrieve_excerpts_stay_inside_the_budget() {
+        let root = fixture_root("retrieve-budget");
+        let chunks: Vec<Chunk> = (0..8)
+            .map(|i| {
+                let mut c = chunk(i, &format!("k{i}"), "code", &format!("src/f{i}.rs"));
+                c.text = "x".repeat(5000);
+                c
+            })
+            .collect();
+        let entry = entry_with(&root.join("entry"), chunks, None);
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "x");
+        let total: usize = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["excerpt"].as_str().unwrap_or("").chars().count())
+            .sum();
+        assert!(
+            total <= RETRIEVE_EXCERPT_BUDGET,
+            "excerpts total {total} chars"
+        );
+        assert!(total > 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
     fn cfg_with(embed: Option<String>, synth: String, root: PathBuf) -> GroundedConfig {
         GroundedConfig {
             inference: InferenceConfig {
