@@ -1,5 +1,5 @@
 -- @trace order:1316-bnzt, order:1765-q7rg, order:1839-fuvg, order:2398-zvug, spec:ci-release
--- inputs: methodology/convergence.yaml methodology/multi-host-development.yaml scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/check-native-lint-attested.sh scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
+-- inputs: methodology/convergence.yaml methodology/multi-host-development.yaml scripts/agent-identity.sh scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/check-native-lint-attested.sh scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-eviction.lua — scripts/land-queue.sh, arms 14-35 of the
@@ -378,6 +378,16 @@ arm("ARM 32f: a red-twice red the trunk shares holds the queue and evicts nobody
 o, g = rt("arm32g", "1327-aaaa", 27, "if [ -e rt.txt ]; then " .. RT .. "; echo 'FAIL scripts/test-other.sh: x'; exit 1; fi")
 arm("ARM 32g (control): a red-twice beside another untouched red still re-runs once (3 gates)",
     g == 3 and has(o, "re-running the gate once"), "gates=" .. g .. " " .. o)
+-- ARM 32h (2682-dpf7): the gate's red-script: line names the red step; a FAIL
+-- line that QUOTES another script (test-shell-ratchet's FLOORS arm names
+-- scripts/agent-identity.sh) must not become the culprit. #2061 was reported
+-- under agent-identity.sh that way. Mutant: drop the red-script read and the
+-- sorted grep's first path (scripts/agent-identity.sh) is named again.
+o, g = rt("arm32h", "1328-aaaa", 28, "if [ -e rt.txt ]; then "
+    .. "echo 'FAIL: FLOORS: raising scripts/agent-identity.sh floor is refused'; "
+    .. "echo 'red-script:scripts/test-hs.sh'; exit 1; fi")
+arm("ARM 32h: a red-script: line names the red step, not a script quoted inside a FAIL line (3 gates)",
+    g == 3 and line(o, "^evicted:scripts/test%-hs%.sh ") and not has(o, "agent-identity"), "gates=" .. g .. " " .. o)
 
 -- ──────────────────────────────────────────────────────────── ARM 33
 -- Operator ruling 2026-11-20: A PLAN-LEDGER-ONLY PR LANDS ON THE PLAN-LANE

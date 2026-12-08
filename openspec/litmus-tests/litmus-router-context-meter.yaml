@@ -1,0 +1,35 @@
+# @trace spec:inference-policy-router
+# @trace order:2691-pmru
+#
+# B-W1 of context-metered-local-experts-router: the forge router meters the body
+# it forwards on every local turn and reports it in eight x-context-* headers
+# (the contract shared with the B0 meter, 2685-8mn5). Red on linux-next
+# a22b9b723 (6 of 7 arms; arm 7, experts turns unmetered, is a negative held
+# as a positive control).
+name: litmus:router-context-meter
+spec: inference-policy-router
+phase: pre-build
+description: opencode-router.mjs stamps x-context-{chars,schema-chars,tokens,schema-tokens,token-source,budget,profile,over} on every local turn (plain, streamed, tool-carrying), counted on the forwarded body; the windows profile's budget is 8192 tokens; over budget on the ceil(chars/3) estimate is reported and still forwarded, over budget on a calibrated count is a typed explain() answer naming the budget that never reaches Lemonade; tillandsias-experts/* turns carry no x-context-* header.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and a POSIX shell; a stub Lemonade on a loopback port, no network
+
+critical_path:
+  - step: "eight headers on plain, tool and streamed turns; windows budget; estimate reports, calibration refuses; experts unmetered"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-context-meter.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-context-meter:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "seven arms: HEADERS, TOOLS, STREAM, PROFILE, OVER-EST, OVER-CAL, EXPERTS"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-context-meter"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is meter(), calibration() and CONTEXT_BUDGET in images/default/opencode-router.mjs"
+  command: "grep -nE 'function meter|function calibration|CONTEXT_BUDGET' images/default/opencode-router.mjs"

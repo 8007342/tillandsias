@@ -1,0 +1,1 @@
+{"id":"qr-dialog-encodes-readme-first","band":"present","corpus":"qr-project","question":"What does the QR dialog encode?","expect":{"top_k":1,"path":"README.md","not_above":["cheatsheets/"]},"provenance":{"author":"yoga","date":"2026-12-08","why":"order:2692-afz3 (doris live run: README never surfaced; cheatsheets took 7 of the top 8)"}}
