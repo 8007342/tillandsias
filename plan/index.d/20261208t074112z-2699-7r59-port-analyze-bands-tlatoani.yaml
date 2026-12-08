@@ -9,7 +9,7 @@ packets:
     capability_tags: [shell-to-lua, debt, refusal-calibration]
     estimated_hours: 1
     observed_by: tlatoanis-macbook-air
-    verifiable_closure: "gate-step:1046-2699-7r59"
+    verifiable_closure: "litmus:analyze-refusal-bands"
     owned_files: [scripts/refusal-calibration/analyze-bands.sh, scripts/lua/analyze-refusal-bands.lua, scripts/lua/test-analyze-refusal-bands.lua, scripts/refusal-calibration/README.md]
     title: |
       Port scripts/refusal-calibration/analyze-bands.sh to scripts/lua/analyze-refusal-bands.lua (shell-to-lua census, pure row), with a hermetic fixture and a mutant arm
