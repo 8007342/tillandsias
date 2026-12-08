@@ -1,7 +1,8 @@
 //! A4 (order 2699-thhe) step 3: the tray's curated metrics socket.
 //!
-//! One local unix socket, `$XDG_RUNTIME_DIR/tillandsias/curated-metrics.sock`
-//! (mode 0600). A sender PUSHES newline-delimited JSON events; for every line
+//! One local unix socket, `$XDG_RUNTIME_DIR/tillandsias/curated-metrics/curated.sock`
+//! (socket 0600, its directory 0700 and holding nothing else, so a forge can
+//! be given the directory: 2703-fjbp). A sender PUSHES newline-delimited JSON events; for every line
 //! the tray answers one verdict line from
 //! [`tillandsias_metrics::curated_digest::Digest::handle_line`]:
 //! `ok:curated-event:<kind>` or a typed refusal. Nothing polls, nothing
@@ -22,12 +23,15 @@ use std::time::Duration;
 use tillandsias_metrics::curated::MAX_EVENT_BYTES;
 use tillandsias_metrics::curated_digest::Digest;
 
-pub(crate) const SOCKET_NAME: &str = "curated-metrics.sock";
-
 pub(crate) fn socket_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|v| !v.is_empty())
-        .map(|d| PathBuf::from(d).join("tillandsias").join(SOCKET_NAME))
+        .map(|d| {
+            PathBuf::from(d)
+                .join("tillandsias")
+                .join(crate::CURATED_METRICS_DIR_NAME)
+                .join(crate::CURATED_METRICS_SOCKET_FILE)
+        })
 }
 
 pub(crate) fn digest_dir() -> PathBuf {
@@ -39,6 +43,8 @@ pub(crate) fn bind(path: &Path) -> Result<UnixListener, String> {
     use std::os::unix::fs::PermissionsExt as _;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
     }
     if path.exists() && UnixStream::connect(path).is_err() {
         let _ = std::fs::remove_file(path);
@@ -143,13 +149,30 @@ mod tests {
     fn the_socket_answers_each_line_and_only_admitted_events_reach_the_digest() {
         use std::os::unix::fs::PermissionsExt as _;
         let t = tempfile::tempdir().unwrap();
-        let sock = t.path().join("run").join(SOCKET_NAME);
+        let sock = t
+            .path()
+            .join("run")
+            .join(crate::CURATED_METRICS_SOCKET_FILE);
         let digest = Digest::open(&t.path().join("state")).unwrap();
         let day_file = digest.path_for(chrono::Utc::now().date_naive());
         let listener = bind(&sock).unwrap();
         assert_eq!(
             std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777,
             0o600
+        );
+        // 2703-fjbp: the directory a forge may be given holds only the socket.
+        let dir = sock.parent().unwrap();
+        assert_eq!(
+            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            entries,
+            vec![std::ffi::OsString::from(crate::CURATED_METRICS_SOCKET_FILE)]
         );
         let stop = Arc::new(AtomicBool::new(false));
         let s2 = Arc::clone(&stop);
