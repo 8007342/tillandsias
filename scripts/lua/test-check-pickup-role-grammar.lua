@@ -17,7 +17,11 @@
 --   7 LIVE      the live ledger yields the report grammar and a split stream
 --               (total >= 10: an unsplit stream extracts at most one role)
 --   8 FOLD      the live path reads `query --limit 0 --json`, not the raw ledger
---   9 READONLY  the checker writes nothing to the worktree
+--   9 READONLY  the checker writes nothing: run with its working directory in a
+--               fresh scratch repo, that repo's status is unchanged, and its
+--               source has no write call. (2706-pxc6: this arm compared the
+--               CHECKOUT's status, which sibling preflight guards write to, so
+--               it flaked under preflight; reproduced with a concurrent writer.)
 --  10 MUTANT    a classifier without the follower words fails arm 2
 --
 -- Verdict: ok:check-pickup-role-grammar:<n> arms | violation:...
@@ -39,6 +43,7 @@ local function run(inp, args, subject)
     argv.env_unset = { "TILLANDSIAS_*" }
     argv.env = { TILLANDSIAS_PICKUP_ROLE_INPUT = inp, TILLANDSIAS_PLAN_BIN = PLAN }
     argv.timeout_ms = 120000
+    argv.cwd = RUN_CWD
     local r = T:run(argv)
     return r.stdout or "", r.code
 end
@@ -88,13 +93,20 @@ local src = fs.read(SUBJECT) or ""
 T:arm("8 FOLD the live path reads query --limit 0 --json, never the raw ledger",
     text.contains(src, '"query", "--limit", "0", "--json"') and not src:find("plan/index%.yaml\"") and not src:find("plan/index%.d\""), "")
 
--- 9
-local function status()
-    return proc.run{ argv = { "git", "status", "--porcelain", "--untracked-files=all", "--", ".", ":!target" }, timeout_ms = 60000 }.stdout or "?"
+-- 9: isolated from every other writer — a fresh repo only this run touches.
+local RO = T:scratch("readonly")
+proc.run{ argv = { "git", "init", "-q", RO.abs }, timeout_ms = 30000 }
+fs.write(RO.rel .. "/roles.txt", "linux\nlinux (litmus harness); Windows/macOS replicate later\n")
+local function ro_status()
+    return proc.run{ argv = { "git", "-C", RO.abs, "status", "--porcelain", "--untracked-files=all" }, timeout_ms = 60000 }.stdout or "?"
 end
-local before = status()
-run(nil)
-T:arm("9 READONLY the checker writes nothing to the worktree", status() == before, "")
+local before = ro_status()
+RUN_CWD = RO.abs
+local o9, c9 = run(RO.abs .. "/roles.txt", { "--detail" }, fixture.repo_root() .. "/" .. SUBJECT)
+RUN_CWD = nil
+local writes = src:find("fs%.write") or src:find('"tee"') or src:find('"rm"') or src:find('"mv"')
+T:arm("9 READONLY the checker writes nothing to the tree it runs in, and has no write call",
+    c9 == 1 and ro_status() == before and not writes, "rc=" .. tostring(c9) .. " write-call=" .. tostring(writes) .. " " .. o9:sub(1, 120))
 
 -- 10
 local mut = src:gsub('local SEQ_WORDS = %b{}', 'local SEQ_WORDS = {}', 1)
