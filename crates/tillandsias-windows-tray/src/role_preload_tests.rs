@@ -133,6 +133,7 @@ fn set(models: &[&str], max_resident: usize) -> PreloadSet {
         max_resident,
         chat: Vec::new(),
         chat_ctx_size: 32768,
+        llamacpp_args: Default::default(),
     }
 }
 
@@ -723,4 +724,60 @@ fn the_chat_policy_comes_from_the_windows_profile() {
     );
     assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"), "{:?}", p.fat);
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
+}
+
+// ── Per-model llamacpp_args (order 2708-mmnv) ───────────────────────────────
+// doris 2026-12-08: the 4B at --parallel 4 --kv-unified served 57.0 tok/s
+// aggregate at 4 concurrent vs 21.7 at --parallel 1. The value is policy in
+// the role map; these tests read it from there, never a literal.
+
+fn role_map_args(profile: &str, model: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    v["profiles"][profile]["llamacpp_args"][model]
+        .as_str()
+        .map(str::to_string)
+}
+
+#[tokio::test]
+async fn the_windows_4b_preload_carries_its_role_map_llamacpp_args() {
+    let chat = "Qwen3-4B-Instruct-2507-GGUF";
+    let want = role_map_args("windows", chat).expect("windows sets the 4B's llamacpp_args");
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let f = FakeLemonade::new(models_body(&[chat], &[]), &[]);
+    let (_s, sleep) = recorder();
+    let only = PreloadSet {
+        models: vec![chat.into()],
+        ..s
+    };
+    preload_roles(true, &f, &only, &fast_backoff(), &sleep).await;
+    let loads = f.loads.lock().unwrap().clone();
+    let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(v["llamacpp_args"], want.as_str());
+    assert_eq!(v["ctx_size"], role_map_ctx("windows"));
+    assert!(v.get("save_options").is_none());
+}
+
+#[tokio::test]
+async fn a_chat_model_without_an_args_entry_loads_without_llamacpp_args() {
+    let chat = "Qwen3.6-35B-A3B-MTP-GGUF";
+    assert!(role_map_args("windows", chat).is_none());
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let f = FakeLemonade::new(models_body(&[chat], &[]), &[]);
+    let (_s, sleep) = recorder();
+    let only = PreloadSet {
+        models: vec![chat.into()],
+        ..s
+    };
+    preload_roles(true, &f, &only, &fast_backoff(), &sleep).await;
+    let v: serde_json::Value = serde_json::from_str(&f.loads.lock().unwrap()[0]).unwrap();
+    assert!(v.get("llamacpp_args").is_none(), "{v}");
+}
+
+#[test]
+fn the_windows_chat_policy_carries_the_role_map_llamacpp_args() {
+    let chat = "Qwen3-4B-Instruct-2507-GGUF";
+    let want = role_map_args("windows", chat).expect("windows sets the 4B's llamacpp_args");
+    let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
+    assert_eq!(p.llamacpp_args.get(chat), Some(&want));
+    assert!(!p.llamacpp_args.contains_key("Qwen3.6-35B-A3B-MTP-GGUF"));
 }
