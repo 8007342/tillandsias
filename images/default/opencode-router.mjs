@@ -46,6 +46,28 @@ import { readFileSync } from "node:fs";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
+// Local Experts (2679-ssp7, lane W2 of hybrid-cloud-frontier-local-experts):
+// tillandsias-experts/<domain> is served by expert-serve, the grounded
+// loopback endpoint the forge starts beside its MCP servers. The router lists
+// the ids and hands the turn over with only the model renamed to the bare
+// domain; expert-serve's status, content type and body come back untouched.
+// No Lemonade, no cloud pick, no fallback: an unreachable expert-serve is a 502.
+const EXPERTS_PREFIX = "tillandsias-experts/";
+const EXPERT_DOMAINS = ["all", "spec", "code", "methodology", "cheatsheet", "retrieve"];
+const expertsPort = Number(process.env.TILLANDSIAS_EXPERT_SERVE_PORT || 11436);
+async function experts(res, payload, controller) {
+  const url = `http://localhost:${expertsPort}/v1/chat/completions`;
+  const body = JSON.stringify({ ...payload, model: String(payload.model).slice(EXPERTS_PREFIX.length) });
+  let r;
+  try {
+    r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: controller.signal });
+  } catch (e) {
+    return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${e.cause?.code || e.message}). It starts with the forge's MCP servers; check the forge lane log for "expert-serve".`);
+  }
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/octet-stream", "cache-control": "no-store" });
+  if (r.body) for await (const chunk of r.body) res.write(chunk);
+  res.end();
+}
 const jsonHeaders = { "content-type": "application/json" };
 const ROLE_DEFAULTS = {
   ROUTER: "Qwen3-4B-Instruct-2507-GGUF", // the only fast non-reasoning model measured (0.07 s TTFT)
@@ -198,6 +220,12 @@ async function admitted(model, signal) {
 // free capacity, and an entry whose status is not "ready" is a load in flight:
 // both read as busy until /health settles.
 const SETTLE_MS = 60000;
+// 2690-4e6h: Lemonade 2026.50.7 /health status is loading, ready, in_use,
+// downsizing, downsized, evicting or unloaded (docs/api/lemonade.md). An idle
+// model is downsized after 60 s and still serves, so these four count as
+// loaded; loading/evicting are in flight (busy) and unloaded is gone.
+const SERVING = new Set(["ready", "in_use", "downsizing", "downsized"]);
+const serving = l => !l.status || SERVING.has(l.status);
 let lastNonEmptyAt = 0;
 // Lemonade 2026.48.3 keys: llm, embedding, reranking, classification,
 // transcription, image, tts; -1 means unlimited, so the role map's
@@ -222,7 +250,7 @@ async function residency(signal) {
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
     const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
-    const unsettled = loaded.some(l => l.status && l.status !== "ready") ||
+    const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
     let max = {};
@@ -240,7 +268,7 @@ async function residency(signal) {
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
   if (!h) return true;
-  if (h.loaded.some(l => l.id === model.id && (!l.status || l.status === "ready"))) return true;
+  if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
   const bound = h.max[pool] ?? h.max["*"] ?? PROFILE.max_resident;
@@ -266,7 +294,7 @@ async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
   const h = await residency(signal);
   if (admits(h, selected, catalog)) return selected;
-  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && (!l.status || l.status === "ready")) && fits(m));
+  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
   const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
   if (hit) return hit;
   await awaitSlot(selected, catalog, signal);
@@ -510,7 +538,8 @@ async function handle(req, res) {
   if (req.method === "GET" && req.url === "/v1/models") {
     res.writeHead(200, jsonHeaders);
     return res.end(JSON.stringify({ object: "list",
-      data: ["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })) }));
+      data: [...["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
+        ...EXPERT_DOMAINS.map(d => ({ id: EXPERTS_PREFIX + d, object: "model", owned_by: "tillandsias-experts" }))] }));
   }
   // 2574-lmrc: the effective role map, for the tray, a human or a test.
   if (req.method === "GET" && req.url === "/v1/roles") {
@@ -548,6 +577,7 @@ async function handle(req, res) {
       if (raw.length > 16 * 1024 * 1024) return fail(res, 413, "Request is too large.");
     }
     const payload = JSON.parse(raw);
+    if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
     await serial(() => isRoute ? routeOnly(res, payload, controller) : route(req, res, payload, controller));
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);

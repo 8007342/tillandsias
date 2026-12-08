@@ -84,7 +84,73 @@ pub fn refusal_floor() -> f32 {
     std::env::var("TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0.62)
+        .unwrap_or(DEFAULT_REFUSAL_FLOOR)
+}
+
+/// The refusal floor when no table row and no override applies.
+pub const DEFAULT_REFUSAL_FLOOR: f32 = 0.62;
+
+/// @trace order:2685-ggf3. One row of the per-embedder refusal-floor table.
+/// A cosine floor is a property of the EMBEDDER (each model spreads scores
+/// differently), so synthesis uses the floor measured for the index's own
+/// embedder. Every row cites its measurement; an embedder with no row gets
+/// [`DEFAULT_REFUSAL_FLOOR`] and is reported as unmeasured, never as calibrated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmbedderFloor {
+    /// Matched case-insensitively as a substring of the index's model id, so
+    /// `nomic-embed-text`, `nomic-embed-text:v1.5` and a GGUF file name match.
+    pub model: &'static str,
+    pub refusal: f32,
+    pub measured: &'static str,
+}
+
+pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[EmbedderFloor {
+    model: "nomic-embed-text",
+    refusal: 0.62,
+    measured: "darwin 2026-08-29 n=30: covered best 0.65-0.87, off-topic 0.48-0.60; \
+               macuahuitl 2026-10-23 relabelled-561 (scripts/refusal-calibration): \
+               in answered 450/458, near refused 4/33, far refused 59/70",
+}];
+
+/// Where a refusal floor came from: an override, a measured table row, or
+/// the unmeasured default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FloorSource {
+    Env,
+    Table(&'static EmbedderFloor),
+    Unmeasured,
+}
+
+impl FloorSource {
+    pub fn label(&self) -> String {
+        match self {
+            FloorSource::Env => "env:TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR".to_string(),
+            FloorSource::Table(row) => format!("table:{}", row.model),
+            FloorSource::Unmeasured => "default-unmeasured".to_string(),
+        }
+    }
+}
+
+/// The refusal floor for an index built with `embed_model`: an explicit
+/// TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR wins, then the measured table row, then
+/// the default (labelled unmeasured).
+pub fn refusal_floor_for(embed_model: &str) -> (f32, FloorSource) {
+    if let Some(v) = std::env::var("TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        return (v, FloorSource::Env);
+    }
+    floor_from_table(embed_model)
+}
+
+/// The table half of [`refusal_floor_for`], without the env override.
+pub fn floor_from_table(embed_model: &str) -> (f32, FloorSource) {
+    let m = embed_model.to_ascii_lowercase();
+    match EMBEDDER_FLOORS.iter().find(|r| m.contains(r.model)) {
+        Some(row) => (row.refusal, FloorSource::Table(row)),
+        None => (DEFAULT_REFUSAL_FLOOR, FloorSource::Unmeasured),
+    }
 }
 
 // ── ORDER 1820-m2kq: margin + lexical-overlap refusal, calibrated ───────────
@@ -188,6 +254,19 @@ impl RefusalThresholds {
             lexical: retrieve_lexical_floor(),
             lexical_margin: retrieve_lexical_margin(),
         }
+    }
+
+    /// [`Self::from_env`] with the refusal floor of the index's embedder
+    /// (2685-ggf3), and where that floor came from.
+    pub fn for_embedder(embed_model: &str) -> (Self, FloorSource) {
+        let (refusal, source) = refusal_floor_for(embed_model);
+        (
+            RefusalThresholds {
+                refusal,
+                ..Self::from_env()
+            },
+            source,
+        )
     }
 
     /// The two absolute floors with the calibrated margin/lexical defaults.
@@ -2559,6 +2638,42 @@ mod tests {
             FloorDecision::OutOfCoverage { best, .. } => {
                 panic!("a 0.80 best is covered, got OutOfCoverage {{ best: {best} }}")
             }
+        }
+    }
+
+    // ── 2685-ggf3: the per-embedder refusal-floor table ──────────────────
+
+    /// A measured embedder gets its table row whatever the id's spelling;
+    /// anything else gets the default, labelled unmeasured, never calibrated.
+    #[test]
+    fn embedder_floor_table_matches_its_row_and_labels_the_unmeasured() {
+        for id in [
+            "nomic-embed-text",
+            "nomic-embed-text:v1.5",
+            "Nomic-Embed-Text-v1.5.Q8_0.gguf",
+        ] {
+            let (floor, src) = floor_from_table(id);
+            assert_eq!(floor, 0.62, "{id}");
+            assert_eq!(src.label(), "table:nomic-embed-text", "{id}");
+        }
+        let (floor, src) = floor_from_table("Qwen3-Embedding-0.6B");
+        assert_eq!(floor, DEFAULT_REFUSAL_FLOOR);
+        assert_eq!(src, FloorSource::Unmeasured);
+        assert_eq!(src.label(), "default-unmeasured");
+    }
+
+    /// Every row cites a measurement; a floor with no measurement is the
+    /// default's job, not the table's.
+    #[test]
+    fn every_embedder_floor_row_cites_its_measurement() {
+        for row in EMBEDDER_FLOORS {
+            assert!(row.measured.len() > 20, "{} has no measurement", row.model);
+            assert!(row.refusal > 0.0 && row.refusal < 1.0, "{}", row.model);
+            assert_eq!(
+                row.model,
+                row.model.to_ascii_lowercase(),
+                "rows match lowercased ids"
+            );
         }
     }
 
