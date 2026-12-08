@@ -11,7 +11,6 @@ scripts/check-forge-findings-persisted.sh
 scripts/check-groundtruth-regime-invariance.sh
 scripts/check-host-tools.sh
 scripts/check-issue-citation-convention.sh
-scripts/check-jq-callsite-ratchet.sh
 scripts/check-litmus-pin-claims.sh
 scripts/check-mcp-expert-health.sh
 scripts/check-mcp-live-build.sh

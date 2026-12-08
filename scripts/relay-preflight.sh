@@ -421,7 +421,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-no-python-scripts)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-no-python-scripts.lua" ;;
-        check-jq-callsite-ratchet) _cap bash "$SELF_DIR/check-jq-callsite-ratchet.sh" ;;
+        check-jq-callsite-ratchet)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-jq-callsite-ratchet.lua" -- --root "$ROOT" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
         check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
         trace-coverage)
