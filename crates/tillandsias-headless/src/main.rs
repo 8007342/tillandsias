@@ -24709,7 +24709,11 @@ async fn run_headless_async(
         feature = "host-services",
         not(feature = "listen-vsock")
     ))]
-    tokio::task::spawn_blocking(capability::tray_write_capability);
+    // 2694-wkz5: then rewritten on Lemonade/relay state changes and a slow tick.
+    std::thread::Builder::new()
+        .name("capability-watch".into())
+        .spawn(capability::tray_watch_capability)
+        .ok();
 
     // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
     // unless host mode is on (opt-in plus a loopback /health answer).

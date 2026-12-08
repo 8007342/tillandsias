@@ -745,6 +745,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:capability-record-shape
   - litmus:capability-resource-served
+  - litmus:capability-relay-and-refresh
   - litmus:router-experts-passthrough
   coverage_ratio: 100
   last_verified: '2026-07-28'

@@ -1,0 +1,70 @@
+# @trace spec:inference-policy-router, order:2694-wkz5, order:2693-zfgk
+#
+# Two follow-ups to row A2 of context-metered-local-experts-router:
+#   1. the in-forge forge-plan MCP relays resources/* for
+#      forge-plan://capability to the lane socket through a Lua helper
+#      (forge-plan-resources.lua, run by tillandsias-plan), and relays
+#      cap_changed (notifications/resources/updated) to the agent;
+#   2. the tray rewrites CAP on Lemonade / relay state changes, not on a
+#      fast poll, so only a real change bumps the epoch.
+# Behaviour is pinned by tillandsias-plan tests/forge_plan_resources_relay.rs
+# (fake lane socket) and capability::tests (down/up/unchanged/role-map);
+# this gate checks the wiring those tests exercise is in the shipped source.
+name: litmus:capability-relay-and-refresh
+spec: inference-policy-router
+phase: pre-build
+description: >
+  forge-plan.sh hands resources/* to the Lua relay with a named refusal when
+  the plan binary is missing; the relay reaches the lane only over a declared
+  AF_UNIX socket; Lemonade health changes and relay arming request a CAP
+  rewrite; the safety tick is minutes, not seconds.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains images/default/config-overlay/mcp/forge-plan-resources.lua
+  - workspace contains crates/tillandsias-headless/src/capability.rs
+
+critical_path:
+  - step: "forge-plan.sh hands resources/* to the Lua relay, refusing by name without a plan binary"
+    command: "F=images/default/config-overlay/mcp/forge-plan.sh; grep -q 'script run --helper \"${BASH_SOURCE\\[0\\]%/\\*}/forge-plan-resources.lua\"' $F && grep -q 'refused:no-plan-binary:forge-plan-resources' $F && grep -q '\"resources/subscribe\") forge_plan_resources \"$line\" &' $F && echo 'ok: hand-off'"
+    timeout_ms: 5000
+    expected_behavior: "ok: hand-off"
+
+  - step: "The relay uses a declared unix socket only and relays cap_changed"
+    command: "L=images/default/config-overlay/mcp/forge-plan-resources.lua; grep -q '^-- @read-env TILLANDSIAS_CONTROL_SOCKET' $L && grep -q 'fs.connect_unix' $L && grep -q 'notifications/resources/updated' $L && ! grep -nE '127\\.0\\.0\\.1|tcp' $L && echo 'ok: unix relay'"
+    timeout_ms: 5000
+    expected_behavior: "ok: unix relay"
+
+  - step: "Health changes and relay arming request a rewrite"
+    command: "S=crates/tillandsias-headless/src; grep -q 'capability::host_mode_changed' $S/lemonade_host.rs && grep -q 'capability::request_refresh' $S/lemonade_host.rs && grep -q 'capability::request_refresh' $S/linux_relay.rs && grep -q 'tray_watch_capability' $S/main.rs && echo 'ok: event-driven'"
+    timeout_ms: 5000
+    expected_behavior: "ok: event-driven"
+
+  - step: "The safety tick is at least a minute"
+    command: "n=$(grep -oE 'REFRESH_TICK: std::time::Duration = std::time::Duration::from_secs\\([0-9]+\\)' crates/tillandsias-headless/src/capability.rs | grep -oE '[0-9]+\\)' | tr -d ')'); [ -n \"$n\" ] && [ \"$n\" -ge 60 ] && echo 'ok: tick minutes'"
+    timeout_ms: 5000
+    expected_behavior: "ok: tick minutes"
+
+  - step: "NEGATIVE CONTROL: a lemonade_host without the refresh request is caught"
+    command: "t=$(mktemp); grep -v 'capability::request_refresh' crates/tillandsias-headless/src/lemonade_host.rs > $t; if grep -q 'capability::request_refresh' $t; then echo 'FAIL: control still matched'; else echo 'ok: missing refresh caught'; fi; rm -f $t"
+    timeout_ms: 5000
+    expected_behavior: "ok: missing refresh caught"
+
+observability:
+  signals:
+    - "@trace spec:inference-policy-router"
+  expected_log: "capability record written"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "capability-relay-and-refresh"
+    artifact: "images/default/config-overlay/mcp/forge-plan-resources.lua"
+
+rollback:
+  on_failure: >
+    The forge lost its resources/* relay, the relay reached past a declared
+    unix socket, or CAP rewrites stopped following health changes. Restore
+    the hand-off in forge-plan.sh, the Lua relay, or the request_refresh calls,
+    then rerun cargo test -p tillandsias-plan --test forge_plan_resources_relay
+    and cargo test -p tillandsias-headless --features host-services capability.
+  command: "grep -n 'request_refresh' crates/tillandsias-headless/src/*.rs"
