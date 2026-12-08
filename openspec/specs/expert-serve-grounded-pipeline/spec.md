@@ -183,3 +183,21 @@ used when the root has no `crates/tillandsias-plan/lua`.
 - **THEN** the lifecycle log shows `ok:expert-corpus:built` (or `fresh`) and
   `expert-serve | starting`, and `tellme howto <question>` answers grounded
   with cheatsheet or checkout citations, or with a typed refusal
+
+### Requirement: R8 — the image's binary serves unless the checkout's crate is newer
+<!-- req-id: be25dfec -->
+A forge on a project that carries `crates/tillandsias-plan` SHALL serve Local
+Experts from the image's `tillandsias-plan` with no cargo invocation unless
+the checkout is newer than the commit the image recorded in
+`/usr/local/lib/tillandsias/policy-bin/source-commit` (order 2683-3q5h). The
+checkout is newer when its last commit under `crates/tillandsias-plan` is not
+an ancestor of that commit, when the crate has uncommitted changes, or when no
+commit is recorded. A newer checkout SHALL build in the background and SHALL
+NOT delay expert-serve, which starts on the image binary; the build installs
+into `FORGE_EXPERTS_BIN_DIR` and the cache volume, and the next launch restores
+it before serving. `scripts/spec-index-ensure.sh` SHALL choose its binary by the same
+rule, through the one module `images/default/lua/plan-image-bin.lua`.
+
+#### Scenario: an unchanged checkout
+- **WHEN** a forge starts on a checkout whose plan crate is unchanged since the image's commit
+- **THEN** the lifecycle log shows `experts | ready (image)` and `expert-serve | starting`, and cargo is never invoked

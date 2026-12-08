@@ -596,7 +596,11 @@ _tb_dispatch() {
     exit "$rc"
 }
 
-ENV_FORWARD="$(tillandsias_env_forward_prefix)"
+# ORDER 2704-4iuv: LITMUS_* crosses too. yoga set LITMUS_DECIDE_NO_CACHE=1 for
+# run-litmus-test.sh through this wrapper and litmus-decide still answered
+# cache=hit: the toolbox boundary carried only TILLANDSIAS_*, while the
+# host-escape shim above and the skill both promise LITMUS_* as well.
+ENV_FORWARD="$(tillandsias_env_forward_prefix)$(tillandsias_env_forward_prefix LITMUS_)"
 
 # ORDER 1141-vf9w — ASK ABOUT COMPETING GATES HERE, ON THE HOST, BEFORE THE
 # DISPATCH. This is the only place on a Silverblue host where the question can

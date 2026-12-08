@@ -41,9 +41,9 @@ critical_path:
     timeout_ms: 120000
   - step: "an invented order suffix is refused"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-order-citations-resolve.lua 2>&1"
-    expected_behavior: "ok:order-citations-resolve-fixture:7 arms"
+    expected_behavior: "ok:order-citations-resolve-fixture:9 arms"
     assert_exit: 0
-    assert_output_contains: "ok:order-citations-resolve-fixture:7 arms"
+    assert_output_contains: "ok:order-citations-resolve-fixture:9 arms"
     timeout_ms: 120000
   - step: "a failing compiler wrapper does not red the plan binary refresh"
     command: "P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-plan-binary-survives-wrapper.lua 2>&1"
