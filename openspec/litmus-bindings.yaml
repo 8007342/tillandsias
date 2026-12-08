@@ -1479,6 +1479,7 @@ specs:
   - litmus:analyze-refusal-bands
   - litmus:apply-relabelled-561
   - litmus:measure-margin-bands
+  - litmus:refusal-calibration-network
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
