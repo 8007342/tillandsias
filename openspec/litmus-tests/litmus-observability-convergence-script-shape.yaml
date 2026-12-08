@@ -26,7 +26,7 @@ size: instant
 
 preconditions:
   - workspace contains scripts/lua/check-convergence-velocity.lua
-  - workspace contains scripts/generate-evidence-bundle.sh
+  - workspace contains scripts/lua/generate-evidence-bundle.lua
   - workspace contains scripts/release-preflight-local.sh
   - workspace contains scripts/lua/test-convergence-dashboard.lua
   - workspace contains scripts/update-convergence-dashboard.sh
@@ -37,7 +37,7 @@ critical_path:
   - step: "Req trace: @trace spec:observability-convergence on all 5 scripts"
     # Spec § Observability mandates each convergence script carry
     # the spec trace. Pin all 5 active shell surfaces.
-    command: "for f in scripts/lua/check-convergence-velocity.lua scripts/generate-evidence-bundle.sh scripts/release-preflight-local.sh scripts/lua/test-convergence-dashboard.lua scripts/update-convergence-dashboard.sh; do grep -Fq 'spec:observability-convergence' \"$f\" || { echo \"FAIL: $f missing@trace\"; exit 1; }; done && echo \"ok: 5 scripts traced\""
+    command: "for f in scripts/lua/check-convergence-velocity.lua scripts/lua/generate-evidence-bundle.lua scripts/release-preflight-local.sh scripts/lua/test-convergence-dashboard.lua scripts/update-convergence-dashboard.sh; do grep -Fq 'spec:observability-convergence' \"$f\" || { echo \"FAIL: $f missing@trace\"; exit 1; }; done && echo \"ok: 5 scripts traced\""
     timeout_ms: 5000
     expected_behavior: "ok: 5 scripts traced"
 
@@ -60,11 +60,11 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: python checker retired explicitly"
 
-  - step: "Req evidence bundle: generate-evidence-bundle.sh declares 4 exit codes (0/1/2/3)"
+  - step: "Req evidence bundle: generate-evidence-bundle.lua declares 4 exit codes (0/1/2/3)"
     # Spec § Evidence bundle is the raw-material input for
     # convergence analysis. The script's exit codes signal which
     # phase (tests/traces/dir-creation) failed.
-    command: "grep -cF 'Exit Codes' scripts/generate-evidence-bundle.sh | grep -qF '1' && grep -F '#   0 = bundle created' scripts/generate-evidence-bundle.sh && grep -F '#   1 = cargo test' scripts/generate-evidence-bundle.sh && grep -F '#   2 = trace validation' scripts/generate-evidence-bundle.sh && grep -F '#   3 = output directory' scripts/generate-evidence-bundle.sh && echo 'ok: 4 exit codes'"
+    command: "grep -cF 'Exit Codes' scripts/lua/generate-evidence-bundle.lua | grep -qF '1' && grep -F -- '--   0 = bundle created' scripts/lua/generate-evidence-bundle.lua && grep -F -- '--   1 = cargo test' scripts/lua/generate-evidence-bundle.lua && grep -F -- '--   2 = trace validation' scripts/lua/generate-evidence-bundle.lua && grep -F -- '--   3 = output directory' scripts/lua/generate-evidence-bundle.lua && echo 'ok: 4 exit codes'"
     timeout_ms: 3000
     expected_behavior: "ok: 4 exit codes"
 
@@ -110,7 +110,7 @@ rollback:
     convergence-dashboard.sh, update-convergence-dashboard.sh);
     check-convergence-velocity's `could-not-run:convergence-velocity:no-rust-checker`
     verdict (order 831-ezea — it must NOT go back to a green no-op);
-    generate-evidence-bundle.sh 4 exit codes; the fixture
+    generate-evidence-bundle.lua 4 exit codes; the fixture
     test-convergence-dashboard.lua green; spec body staleness threshold
     (30 days) and alert thresholds (red < 90%, yellow < 95%).
-  command: "grep -n 'spec:observability-convergence\\|Python retired\\|could-not-run:convergence-velocity\\|Exit Code\\|30 days\\|red < 90%' scripts/lua/check-convergence-velocity.lua scripts/generate-evidence-bundle.sh scripts/lua/test-convergence-dashboard.lua openspec/specs/observability-convergence/spec.md 2>/dev/null | head -20"
+  command: "grep -n 'spec:observability-convergence\\|Python retired\\|could-not-run:convergence-velocity\\|Exit Code\\|30 days\\|red < 90%' scripts/lua/check-convergence-velocity.lua scripts/lua/generate-evidence-bundle.lua scripts/lua/test-convergence-dashboard.lua openspec/specs/observability-convergence/spec.md 2>/dev/null | head -20"

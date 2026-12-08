@@ -1520,12 +1520,15 @@ mod tests {
 
     /// 2609-kncz: a fake host lemond on a temp port, bound and reached by the
     /// name `localhost`. Serves /api/v1/health and /api/v1/unload; records calls.
+    // Only the Linux HostLemonade tests construct it (2709-rphq).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     struct FakeLemond {
         port: u16,
         models: Arc<Mutex<Vec<String>>>,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     impl FakeLemond {
         fn start(models: &[&str]) -> Self {
             use std::io::{Read, Write};
@@ -1597,11 +1600,15 @@ mod tests {
             }
         }
 
+        // HostLemonade is a Linux-host type; on darwin this module compiles only
+        // with listen-vsock (the guest), where it does not exist (2709-rphq).
+        #[cfg(target_os = "linux")]
         fn engine(&self) -> Arc<HostLemonade> {
             Arc::new(HostLemonade::at("localhost", self.port))
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn host_lemonade_engine_talks_to_lemond_by_name() {
         let fake = FakeLemond::start(&["Qwen3-Embedding-0.6B-GGUF"]);
@@ -1622,6 +1629,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn host_lemonade_serves_each_gpu_tool_and_keeps_unload_host_only() {
         let _l = crate::imagegen_warm::test_seam::LOCK

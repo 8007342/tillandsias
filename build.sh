@@ -4404,8 +4404,9 @@ if [[ "$FLAG_INSTALL" == true ]]; then
         fi
 
         _step "Generating evidence bundle..."
+        # 2708-itkj: the generator is Lua since its port; it stays non-fatal.
         if DASHBOARD_FILE="$SCRIPT_DIR/target/convergence/centicolon-dashboard.json" \
-            bash "$SCRIPT_DIR/scripts/generate-evidence-bundle.sh" --reuse-ci-results; then
+            _run_lua_decider "scripts/lua/generate-evidence-bundle.lua" --reuse-ci-results; then
             _info "Evidence bundle generated for convergence validation"
         else
             _warn "Evidence bundle generation failed (non-fatal)"

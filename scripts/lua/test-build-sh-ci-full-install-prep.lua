@@ -18,8 +18,9 @@ local fixture = require "common.fixture"
 local T = fixture.new("build-sh-ci-full-install-prep")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
 local SRC = "\n" .. fs.read("build.sh"):gsub("\r", "")
-local EVIDENCE, DASH = "scripts/generate-evidence-bundle.sh", "scripts/update-convergence-dashboard.sh"
-for _, f in ipairs{ "build.sh", EVIDENCE, DASH } do
+-- 2708-itkj: the evidence bundle is Lua since its port; it is not a shell file to parse.
+local EVIDENCE, DASH = "scripts/lua/generate-evidence-bundle.lua", "scripts/update-convergence-dashboard.sh"
+for _, f in ipairs{ "build.sh", DASH } do
     local r = T:run{ SH, "-n", ROOT .. "/" .. f, cwd = ROOT }
     T:arm("1 " .. f .. " parses", r.code == 0, r.stderr or "")
 end
@@ -55,7 +56,7 @@ for _, s in ipairs{ 'MD_OUT="$SCRIPT_DIR/target/convergence/centicolon-dashboard
     if not has(s) then lost[#lost + 1] = s end
 end
 T:arm("5a build.sh redirects its outputs to target/ and runs the installed binary", #lost == 0, table.concat(lost, " | "))
-T:arm("5b the evidence bundle defaults there too", text.contains(fs.read(EVIDENCE), 'DASHBOARD_FILE="${DASHBOARD_FILE:-$PROJECT_ROOT/target/convergence/centicolon-dashboard.json}"'), "default moved")
+T:arm("5b the evidence bundle defaults there too", text.contains(fs.read(EVIDENCE), 'DASHBOARD_FILE = ROOT .. "/target/convergence/centicolon-dashboard.json"'), "default moved")
 T:arm("6 the Silverblue builder installs no Python", not text.contains(fs.read("scripts/with-tillandsias-builder.sh"), "python" .. "3"), "found")
 local TRACKED = { "docs/convergence/centicolon-dashboard.md", "docs/convergence/centicolon-dashboard.json" }
 local function clean() return not fs.exists(TRACKED[1]) and not fs.exists(TRACKED[2]) end

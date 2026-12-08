@@ -266,6 +266,7 @@ specs:
   - litmus:fragment-status-loss-attribution-shape
   - litmus:added-fragment-parse-gate-shape
   - litmus:check-litmus-pin-claims
+  - litmus:generate-dashboard
   - litmus:fold-incompleteness-typed-shape
   - litmus:release-runbook-external-preconditions-shape
   - litmus:script-exec-bit-shape
@@ -763,8 +764,10 @@ specs:
   - litmus:router-context-meter
   - litmus:router-meter-dump
   - litmus:router-delegate
+  - litmus:router-runtime-hints
   - litmus:router-curated-emit
   - litmus:context-budget
+  - litmus:macos-local-chat-profile
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
