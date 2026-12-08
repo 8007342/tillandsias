@@ -118,6 +118,8 @@ no_decider() {
     # lib-build-version.sh and release.yml use).
     if [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" = 1 ] && [ "${TILLANDSIAS_RELEASE_BUILD:-}" = 1 ]; then
         echo "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 is not honoured when TILLANDSIAS_RELEASE_BUILD=1 ($1: $2) (2690-3msj)" >&2
+        echo "  why: a release build must carry the bash-policy decider; without it the forge refuses every Claude Bash command" >&2
+        echo "  remedy: unset TILLANDSIAS_FORGE_PLAN_OPTIONAL for release builds (or unset TILLANDSIAS_RELEASE_BUILD for a compile-only lane)" >&2
         exit 6
     fi
     if [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" = 1 ]; then
