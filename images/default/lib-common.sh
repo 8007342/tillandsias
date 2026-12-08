@@ -1905,6 +1905,25 @@ ensure_forge_spec_index() {
         done
         echo "[spec-index] embed endpoint re-probed: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
     fi
+    # ORDER 2691-th2s: never skipped for the forge's life. The Windows relay
+    # forwarder can answer after the window above (doris 2026-12-08), so keep
+    # re-probing in this background lane with capped backoff
+    # (FORGE_EMBED_RETRY_INITIAL s doubling to FORGE_EMBED_RETRY_CAP s).
+    # FORGE_EMBED_RETRY_MAX bounds the attempts for fixtures; unset is forever.
+    if [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && declare -F resolve_embed_endpoint >/dev/null; then
+        local retry_n=0 retry_wait="${FORGE_EMBED_RETRY_INITIAL:-30}"
+        echo "[spec-index] waiting (no-embed-endpoint): ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-no verdict}; retrying with backoff"
+        while [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; do
+            if [ -n "${FORGE_EMBED_RETRY_MAX:-}" ] && [ "$retry_n" -ge "$FORGE_EMBED_RETRY_MAX" ]; then break; fi
+            retry_n=$((retry_n + 1))
+            sleep "$retry_wait"
+            resolve_embed_endpoint >/dev/null 2>&1 && break
+            retry_wait=$((retry_wait * 2))
+            [ "$retry_wait" -le "${FORGE_EMBED_RETRY_CAP:-300}" ] || retry_wait="${FORGE_EMBED_RETRY_CAP:-300}"
+            [ "$retry_wait" -gt 0 ] || retry_wait=1
+        done
+        [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && echo "[spec-index] embed endpoint resolved after ${retry_n} retr(ies): ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}"
+    fi
     ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
     if [ -z "$ep" ]; then
         echo "[spec-index] skipped (no-embed-endpoint): TILLANDSIAS_EMBED_ENDPOINT is unset (${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-no verdict}) — spec_answer keeps its typed refusal (712-r5x8)"
@@ -1915,12 +1934,14 @@ ensure_forge_spec_index() {
     # window instead of failing the first launch's build on a 404. Bounded,
     # not forever: on timeout the ensure still runs so the failure is typed
     # by the producer, never silent here.
-    model="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+    # 2691-th2s: no hard default; an unset model is the producer's typed refusal.
+    model="${TILLANDSIAS_EMBED_MODEL:-}"
     deadline=$(( $(date +%s 2>/dev/null || echo 0) + ${FORGE_SPEC_INDEX_MODEL_WAIT:-600} ))
+    [ -n "$model" ] || deadline=0
     while :; do
         models="$(curl -fsS -m 3 "${ep%/}/models" 2>/dev/null)" || models=""
         case "$models" in
-            *"$model"*) break ;;
+            *"$model"*) [ -n "$model" ] && break ;;
         esac
         if [ "$(date +%s 2>/dev/null || echo 0)" -ge "$deadline" ]; then
             echo "[spec-index] embed model ${model} not served at ${ep} after ${FORGE_SPEC_INDEX_MODEL_WAIT:-600}s — running the ensure anyway so the refusal is typed, not silent"

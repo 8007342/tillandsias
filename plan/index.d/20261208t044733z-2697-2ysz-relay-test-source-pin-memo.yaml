@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: linux-relay-host-mode-test-asserts-behaviour-not-main-rs-text
+    order: 2697-2ysz
+    status: ready
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, tests, rust]
+    size: S
+    related: [2609-kncz, 2693-zfgk]
+    title: |
+      host_mode_forges_get_the_relay_pair_and_no_host_address asserts forge-arg behaviour, not main.rs source text
+    context: |
+      crates/tillandsias-headless/src/linux_relay_tests.rs host_mode_forges_get_the_relay_pair_and_no_host_address
+      still reads main.rs as text (main.matches(...), !main.contains(...)). check-rust-source-pin-added does not
+      count matches() or negated contains, so it passes the gate, but it is a source pin. Left alone during the
+      run267 fixes so as not to re-gate #2067/#2106/#2107; take it in a later bundle.
+    exit_criteria:
+      - 'the test builds forge args through the real builder in host mode and asserts the relay env pair is present and no host address appears; no read of main.rs remains'
+    verifiable_closure: 'cargo test -p tillandsias-headless --features host-services host_mode_forges_get_the_relay_pair_and_no_host_address'
+    next_action: Pick up in a later Linux test-hygiene bundle after #2067 lands.
+events:
+  - packet_id: linux-relay-host-mode-test-asserts-behaviour-not-main-rs-text
+    event: {type: note, ts: "2026-12-08T04:47:33Z", host: memo, summary: "filed per the coordinator after run267: residual source pin, not new in memo PRs"}
