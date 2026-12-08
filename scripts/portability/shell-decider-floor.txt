@@ -25,7 +25,6 @@ scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
-scripts/check-sigpipe-verdict-pipelines-added.sh
 scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-awk-float-lc-numeric.sh

@@ -34,7 +34,7 @@
 #
 # ── WHY THIS REPLACES A PRODUCER-NAME LIST ──────────────────────────────────
 #
-# check-sigpipe-verdict-pipelines-added.sh recognises producers by NAME. The
+# check-sigpipe-verdict-pipelines-added (Lua since 2701-gr4c) recognises producers by NAME. The
 # live instance on 2026-09-05 was `sed 's/#.*//' "$lane" | grep -qE ...`, which
 # met its verdict-context and early-exit-consumer tests and escaped solely
 # because `sed` is absent from UNBOUNDED_PRODUCER_RE. That list had already
