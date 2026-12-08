@@ -435,7 +435,6 @@ scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/select-work-batch.sh 41
-scripts scripts/selective-tillandsias-reset.sh 1
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/summarize-cargo.sh 10

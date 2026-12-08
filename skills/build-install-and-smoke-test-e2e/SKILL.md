@@ -332,36 +332,13 @@ child of the spawning process and is reaped by the order-385
 `spawn_terminal_and_reap` helper when the tray spawned it; terminals the
 OPERATOR opened by hand are operator-owned and only flagged if they orphan.
 
-#### Opt-in fast-iteration mode (Linux only): selective reset
+#### Retired: the selective-reset opt-in (order 222)
 
-**Superseded by 2679-v7nr.** The default §2 wipe is now scoped to what Tillandsias
-owns, so it already keeps the upstream base images; `scripts/selective-tillandsias-reset.sh`
-now delegates to `scripts/lua/tillandsias-substrate-reset.lua`. The text below is history.
-
-`podman system reset --force` also wipes the upstream base images pulled from
-public registries (`registry.fedoraproject.org/fedora-minimal:44`,
-`docker.io/library/alpine:3.20`, `docker.io/hashicorp/vault:1.18`,
-`docker.io/library/caddy:2-alpine`), forcing a full re-pull on every iteration
-even though those bases rarely change and the thing actually under test is
-always the `localhost/tillandsias-*` layer
-(`plan/issues/forge-image-creation-vs-firstrun-split-research-2026-07-04.md`,
-order 222). When `TILLANDSIAS_SMOKE_RESET_MODE=selective` is set, use
-`scripts/selective-tillandsias-reset.sh` instead of `podman system reset
---force` for gate 2 — it wipes every container, volume, secret, and
-`localhost/tillandsias-*` image but preserves the allowlisted upstream bases:
-
-```bash
-[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh/fish expand it empty'; exit 2; }
-TILLANDSIAS_SMOKE_LOCK_LOG="$LOG_DIR/00-smoke-lock.log" \
-  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name build-install-smoke-e2e -- \
-  scripts/selective-tillandsias-reset.sh 2>&1 | tee "$LOG_DIR/02-reset.log"
-RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee "$LOG_DIR/02-reset-exit.txt"
-test "$RESET_RC" -eq 0
-```
-
-This is an **iteration-speed opt-in only** — it does NOT replace the full
-`podman system reset --force` gate for release-acceptance runs. Default
-behavior (no env var set) is unchanged: the full destructive reset above.
+**Retired by 2701-24mz.** Order 222's `TILLANDSIAS_SMOKE_RESET_MODE=selective` ran a
+script that kept upstream base images across a reset. Since 2679-v7nr the default
+§2 wipe is `scripts/lua/tillandsias-substrate-reset.lua`, which removes only what
+Tillandsias owns and so already keeps those bases. The wrapper script was deleted
+because nothing ran it. There is no separate mode to set.
 
 ### 2·macOS — destroy the Virtualization.framework VM
 
