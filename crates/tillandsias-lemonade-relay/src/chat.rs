@@ -121,7 +121,28 @@ impl ChatGuard {
     /// Admit one request for `model`: the in-flight cap first (cheap, no I/O),
     /// then residency, loading bounded when absent.
     pub async fn admit(&self, model: &str) -> Result<ChatPermit, AdmitError> {
-        let permit = {
+        let permit = self.take_slot(model)?;
+        self.ensure_resident(model).await?;
+        Ok(permit)
+    }
+
+    /// Admit one DELEGATED request (order 2700-jake, B-W2): the same in-flight
+    /// cap, but residency is only read, never established. An unresident model
+    /// is `not-resident` (a 403, no load issued, role or not): a delegated call
+    /// never loads on demand, implicitly or otherwise.
+    pub async fn admit_resident_only(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        let permit = self.take_slot(model)?;
+        if !self.resident(model).await.map_err(AdmitError::Busy)? {
+            return Err(AdmitError::Refused {
+                name: "not-resident",
+                model: model.to_string(),
+            });
+        }
+        Ok(permit)
+    }
+
+    fn take_slot(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        Ok({
             let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
             let n = m.entry(model.to_string()).or_insert(0);
             if self.policy.fat.contains(model) && *n >= 1 {
@@ -134,9 +155,7 @@ impl ChatGuard {
                 model: model.to_string(),
                 inflight: self.inflight.clone(),
             }
-        };
-        self.ensure_resident(model).await?;
-        Ok(permit)
+        })
     }
 
     async fn ensure_resident(&self, model: &str) -> Result<(), AdmitError> {

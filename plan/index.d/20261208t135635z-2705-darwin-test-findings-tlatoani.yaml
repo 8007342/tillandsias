@@ -1,0 +1,40 @@
+packets:
+  - packet_id: litmus-decide-reads-a-test-failure-as-a-compile-error
+    order: 2705-ge2i
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [litmus, decider, cargo]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    unscoreable: |
+      unpinnable-until-the-guard-exists: the future litmus is openspec/litmus-tests/litmus-litmus-decide-test-failure-verdict.yaml, written in the same commit as the fix (1136-n8sh)
+    owned_files: [scripts/lua/litmus-decide.lua]
+    title: |
+      litmus-decide cargo-test classifies cargo's own "error: test failed, to rerun pass ..." line as a compile error, so one failing test in an unrelated module refuses every --require-ok step on the crate as compile-error with no test named
+    context: |
+      Measured 2026-12-08T13:56:35Z on tlatoanis-macbook-air, trunk 321268734 (after #2125), LITMUS_DECIDE_NO_CACHE=1: litmus-experts-project-docs-rank-first step 1 answered refused:cargo-test:compile-error although cargo test --no-run succeeds. The full cargo test -p tillandsias-plan run has 579 passed, 1 failed (see 2705-anpk), and cargo then prints "error: test failed, to rerun pass `-p tillandsias-plan --lib`"; compile_err's regex (?m)^error(\[E[0-9]+\])?: matches that line. The remedy it prints ("cargo build --tests, fix the first error above") points at nothing, because no output is shown.
+    exit_criteria:
+      - a failing test is reported as a test failure naming the test, and the --require-ok tests are judged on their own results
+      - a real compile error is still refused as compile-error
+  - packet_id: disk-preflight-nested-worktree-test-fails-on-darwin
+    order: 2705-anpk
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [disk-preflight, darwin, test]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    unscoreable: |
+      unpinnable-until-the-guard-exists: the future litmus is openspec/litmus-tests/litmus-disk-preflight-nested-worktree-darwin.yaml, written in the same commit as the fix (1136-n8sh)
+    owned_files: [crates/tillandsias-plan/src/disk_preflight.rs]
+    title: |
+      disk_preflight::tests::a_parent_holding_a_dirty_nested_worktree_is_kept_and_names_it fails 3/3 on darwin at disk_preflight.rs:957 ("parent listed"), likely /var vs /private/var
+    context: |
+      Measured 2026-12-08T13:56:35Z on tlatoanis-macbook-air, trunk 321268734: fails 3/3 in 0.8 s, from f86e20d9a (2675-4mm8). The test finds the parent by `w.path == parent`; on macOS a tempdir under /var/folders is /private/var/folders to git worktree list, so the comparison likely never matches (not yet confirmed by printing both paths). It is the one failure in cargo test -p tillandsias-plan here, and through 2705-ge2i it refuses unrelated litmus steps as compile-error.
+    exit_criteria:
+      - the test passes on darwin and Linux, comparing canonicalized paths

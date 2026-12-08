@@ -857,7 +857,12 @@ mod tests {
     /// local commit). The parent's HEAD is the older, so it is tried first.
     fn nested_fixture(child_state: &str) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::tempdir().unwrap();
-        let base = d.path().to_path_buf();
+        // 2705-anpk: canonical, because `git worktree list` reports canonical
+        // paths and these tests compare against them. On macOS the tempdir is
+        // /var/folders/... while git says /private/var/folders/..., so
+        // `w.path == parent` never matched and the test failed 3/3 on darwin.
+        // A no-op on Linux, where the temp root is not a symlink.
+        let base = d.path().canonicalize().unwrap();
         let remote = base.join("remote.git");
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();

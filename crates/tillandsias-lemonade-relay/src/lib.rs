@@ -882,7 +882,13 @@ struct Checked {
     content_type: Option<String>,
     accept: Option<String>,
     body: Vec<u8>,
+    /// The forge router's /v1/delegate marked this call (order 2700-jake):
+    /// resident-only, never a load. The header itself is never forwarded.
+    delegate: bool,
 }
+
+/// The header opencode-router.mjs sets on a /v1/delegate call (2700-jake).
+pub const DELEGATE_HEADER: &str = "x-tillandsias-delegate";
 
 /// The guest's live lanes, as the control wire reports them.
 pub struct LaneSnapshot {
@@ -1212,7 +1218,12 @@ impl Relay {
             (Some(guard), Some(model))
                 if route == "/api/v1/chat/completions" || route == "/api/v1/completions" =>
             {
-                match guard.admit(model).await {
+                let admitted = if checked.delegate {
+                    guard.admit_resident_only(model).await
+                } else {
+                    guard.admit(model).await
+                };
+                match admitted {
                     Ok(p) => Some(p),
                     Err(AdmitError::Busy(busy)) => {
                         tracing::warn!(%lane, route, %model, reason = %busy.reason, "lemonade relay: busy, try again");
@@ -1226,6 +1237,18 @@ impl Relay {
                         return;
                     }
                 }
+            }
+            // A delegated call with no guard to hold the cap is refused: Lemonade
+            // would otherwise auto-load an unresident model (2700-jake).
+            _ if checked.delegate => {
+                self.refuse(
+                    &mut guest,
+                    &lane,
+                    route,
+                    Refusal::new(403, "delegate-unguarded"),
+                )
+                .await;
+                return;
             }
             _ => None,
         };
@@ -1578,6 +1601,7 @@ impl Relay {
             .into_iter()
             .next()
             .filter(|a| a.bytes().all(|b| b.is_ascii_graphic() || b == b' '));
+        let delegate = !header(DELEGATE_HEADER).is_empty();
         let expect_continue = header("expect")
             .iter()
             .any(|v| v.eq_ignore_ascii_case("100-continue"));
@@ -1637,6 +1661,7 @@ impl Relay {
             content_type,
             accept,
             body,
+            delegate,
         })
     }
 }
