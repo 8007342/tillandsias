@@ -29,6 +29,11 @@ AARCH64_NAME="tillandsias-headless-aarch64-unknown-linux-musl"
 
 X86_64_DEST="$TARGET_DIR/$X86_64_NAME"
 AARCH64_DEST="$TARGET_DIR/$AARCH64_NAME"
+# ORDER 2690-ac8s: TILLANDSIAS_GUEST_ARCHES=x86_64 builds, stages and verifies
+# the x86_64 guest only. A WSL2 guest always matches the Windows host arch
+# (build-windows-tray.ps1 embeds that one), and the WSL build distro has no
+# aarch64 musl linker, so without this the Windows path could not stage at all.
+want_aarch64() { [ "${TILLANDSIAS_GUEST_ARCHES:-x86_64,aarch64}" != x86_64 ]; }
 
 verify_binaries() {
     echo "[build-guest-binaries] Verifying staged binaries in $TARGET_DIR..."
@@ -38,7 +43,7 @@ verify_binaries() {
         echo "[build-guest-binaries] ERROR: Missing x86_64 binary at $X86_64_DEST" >&2
         return 1
     fi
-    if [[ ! -f "$AARCH64_DEST" ]]; then
+    if want_aarch64 && [[ ! -f "$AARCH64_DEST" ]]; then
         echo "[build-guest-binaries] ERROR: Missing aarch64 binary at $AARCH64_DEST" >&2
         return 1
     fi
@@ -47,7 +52,7 @@ verify_binaries() {
         echo "[build-guest-binaries] ERROR: $X86_64_DEST is not executable" >&2
         return 1
     fi
-    if [[ ! -x "$AARCH64_DEST" ]]; then
+    if want_aarch64 && [[ ! -x "$AARCH64_DEST" ]]; then
         echo "[build-guest-binaries] ERROR: $AARCH64_DEST is not executable" >&2
         return 1
     fi
@@ -62,7 +67,8 @@ verify_binaries() {
     fi
 
     local arm_file_info
-    arm_file_info="$(file "$AARCH64_DEST")"
+    arm_file_info="aarch64 statically linked (not built: TILLANDSIAS_GUEST_ARCHES=x86_64)"
+    want_aarch64 && arm_file_info="$(file "$AARCH64_DEST")"
     if [[ ! "$arm_file_info" =~ "aarch64" || ! "$arm_file_info" =~ "statically linked" ]]; then
         echo "[build-guest-binaries] ERROR: $AARCH64_DEST is not a statically linked aarch64 ELF" >&2
         echo "File info: $arm_file_info" >&2
@@ -89,7 +95,7 @@ verify_binaries() {
     fi
 
     # For aarch64, we can do strings check as we cannot run aarch64 on x86_64 natively
-    if ! strings "$AARCH64_DEST" | grep -F "$VERSION_VAL" >/dev/null; then # sigpipe-ok: safe pipeline
+    if want_aarch64 && ! strings "$AARCH64_DEST" | grep -F "$VERSION_VAL" >/dev/null; then # sigpipe-ok: safe pipeline
         echo "[build-guest-binaries] ERROR: $AARCH64_DEST does not contain version string '$VERSION_VAL'" >&2
         return 1
     fi
@@ -195,7 +201,7 @@ restage_blocker() {
     if [[ -x "$ROOT/scripts/nix-toolbox.sh" ]] && "$ROOT/scripts/nix-toolbox.sh" capability >/dev/null 2>&1; then
         return 1
     fi
-    if command -v aarch64-linux-musl-gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
+    if ! want_aarch64 || command -v aarch64-linux-musl-gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
         return 1
     fi
     printf 'no nix, and no aarch64 musl linker (aarch64-linux-musl-gcc or clang + rust-lld)'
@@ -400,6 +406,12 @@ build_with_nix() {
     mkdir -p "$TARGET_DIR"
     install -m 0755 "$hx" "$X86_64_DEST" || return 1
     install -m 0755 "$ha" "$AARCH64_DEST" || return 1
+    # 2690-ac8s: the nix headless always embeds the plan binary (flake.nix
+    # stagePlanBin runs in preBuild, a dependency edge), so it is stamped too.
+    # The plan binary never lands in this checkout here, so the stamp hashes
+    # that provenance (the headless store path), not the plan file.
+    printf 'nix-flake-preBuild:%s' "$hx" | sha256sum | cut -d' ' -f1 > "$X86_64_DEST.policy-bin.sha256"
+    printf 'nix-flake-preBuild:%s' "$ha" | sha256sum | cut -d' ' -f1 > "$AARCH64_DEST.policy-bin.sha256"
 
     # Remove symlinks to keep directory clean
     rm -rf "$ROOT/.nix-output/result-hx" "$ROOT/.nix-output/result-ha"
@@ -414,10 +426,33 @@ build_with_cargo() {
     # milliseconds, reported as a linker problem when the actionable fact was
     # that the nix lane (which carries that linker) was unavailable. The first
     # line a reader sees must be the decision point, not the wreckage.
-    if ! command -v aarch64-linux-musl-gcc >/dev/null 2>&1 \
+    if want_aarch64 && ! command -v aarch64-linux-musl-gcc >/dev/null 2>&1 \
         && ! command -v clang >/dev/null 2>&1; then
         echo "[build-guest-binaries] REFUSED: the cargo fallback cannot succeed on this host — no aarch64 musl linker (aarch64-linux-musl-gcc or clang + rust-lld). Nothing was compiled. The nix lane carries that toolchain; its unavailability verdict is printed above and is the thing to fix." >&2
         return 1
+    fi
+
+    # ORDER 2690-ac8s (2690-3msj contract): the guest EMBEDS the forge image
+    # sources, so the plan binary must be staged BEFORE it compiles, or every
+    # forge it builds has no tillandsias-plan. The nix lane stages it in the
+    # flake; this lane did not (the Windows/WSL path). Refuse, never skip
+    # silently; TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 names the skip instead.
+    # The router sidecar is the other embedded build artifact: a linux target
+    # refuses to compile without it (tillandsias-embed build.rs, 710-w9kc), so
+    # a fresh clone's cargo lane failed here before this staged it too.
+    bash "$SCRIPT_DIR/build-sidecar.sh" || {
+        echo "[build-guest-binaries] REFUSED: scripts/build-sidecar.sh failed; nothing was compiled" >&2
+        return 1
+    }
+    local plan_bin="$ROOT/images/default/policy-bin/tillandsias-plan"
+    if ! bash "$SCRIPT_DIR/build-forge-plan-bin.sh" || [ ! -s "$plan_bin" ]; then
+        if [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-}" = 1 ]; then
+            echo "skip:forge-image:no-plan-binary (TILLANDSIAS_FORGE_PLAN_OPTIONAL=1; forges from this guest have no tillandsias-plan)" >&2
+            plan_bin=""
+        else
+            echo "refused:forge-image:no-plan-binary: scripts/build-forge-plan-bin.sh did not stage $plan_bin; nothing was compiled (set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 to build a forge without it)" >&2
+            return 1
+        fi
     fi
 
     echo "[build-guest-binaries] Building guest binaries using local Cargo fallback, label $GUEST_BUILD_LABEL..."
@@ -428,7 +463,9 @@ build_with_cargo() {
     cargo build --package tillandsias-headless --bin tillandsias \
         --release --target x86_64-unknown-linux-musl --features listen-vsock \
         --manifest-path "$ROOT/Cargo.toml" || return 1
-    if command -v aarch64-linux-musl-gcc >/dev/null 2>&1; then
+    if ! want_aarch64; then
+        echo "[build-guest-binaries] TILLANDSIAS_GUEST_ARCHES=x86_64: aarch64 not built" >&2
+    elif command -v aarch64-linux-musl-gcc >/dev/null 2>&1; then
         cargo build --package tillandsias-headless --bin tillandsias \
             --release --target aarch64-unknown-linux-musl --features listen-vsock \
             --manifest-path "$ROOT/Cargo.toml" || return 1
@@ -453,7 +490,18 @@ build_with_cargo() {
     local cargo_target_root="${CARGO_TARGET_DIR:-$ROOT/target}"
     mkdir -p "$TARGET_DIR"
     install -m 0755 "$cargo_target_root/x86_64-unknown-linux-musl/release/tillandsias" "$X86_64_DEST" || return 1
-    install -m 0755 "$cargo_target_root/aarch64-unknown-linux-musl/release/tillandsias" "$AARCH64_DEST" || return 1
+    if want_aarch64; then
+        install -m 0755 "$cargo_target_root/aarch64-unknown-linux-musl/release/tillandsias" "$AARCH64_DEST" || return 1
+    fi
+    # 2690-ac8s: the stamp build-windows-tray.ps1 requires (lib-guest-plan-stamp.ps1).
+    rm -f "$X86_64_DEST.policy-bin.sha256" "$AARCH64_DEST.policy-bin.sha256"
+    if [ -n "$plan_bin" ]; then
+        local h; h="$(sha256sum "$plan_bin" | cut -d' ' -f1)"
+        printf '%s
+' "$h" > "$X86_64_DEST.policy-bin.sha256"
+        if want_aarch64; then printf '%s
+' "$h" > "$AARCH64_DEST.policy-bin.sha256"; fi
+    fi
 }
 
 if ! build_with_nix; then

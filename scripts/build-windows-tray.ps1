@@ -192,6 +192,10 @@ foreach ($guestArch in $guestArches) {
             }
             continue
         }
+        # 2690-ac8s: a guest built without the forge plan binary is refused
+        # (or, with TILLANDSIAS_FORGE_PLAN_OPTIONAL=1, warned as skip:).
+        . (Join-Path $PSScriptRoot 'lib-guest-plan-stamp.ps1')
+        $null = Test-GuestPlanStamp -StagedGuest $stagedGuest
         $srcHash = (Get-FileHash $stagedGuest -Algorithm SHA256).Hash
         $dstHash = ''
         if ((Test-Path $assetGuest) -and ((Get-Item $assetGuest).Length -gt 0)) {
