@@ -763,7 +763,7 @@ read_queue() { # <first>
     _titles="$("$PLAN" json get -r '.[] | .number, (.title // "")' < "$_qjson" 2>/dev/null)"
     while IFS= read -r n && IFS= read -r h; do   # number line, then title line
         [ -n "$n" ] || continue
-        [[ " ${h,,} " =~ [^a-z0-9]p[01][^a-z0-9] ]] && _urgent="$_urgent$n "
+        [[ " $h " =~ [^a-zA-Z0-9][pP][01][^a-zA-Z0-9] ]] && _urgent="$_urgent$n "
     done <<< "$_titles"
     if [ "$1" -eq 1 ]; then
         # ORDER 2100-vkpg: A DRAFT IS SKIPPED, AND SKIPPING IT SILENTLY IS HOW 18
