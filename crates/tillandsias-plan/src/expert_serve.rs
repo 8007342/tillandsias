@@ -31,7 +31,14 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 /// The five servable model ids — each id selects a retrieval domain.
-pub const MODEL_IDS: &[&str] = &["all", "spec", "code", "methodology", "cheatsheet"];
+pub const MODEL_IDS: &[&str] = &[
+    "all",
+    "spec",
+    "code",
+    "methodology",
+    "cheatsheet",
+    "retrieve",
+];
 
 /// Default loopback port: one above the inference container's 11434 and the
 /// conventional 11435 embed alias, so the three never collide on a dev host.
@@ -295,6 +302,57 @@ pub fn models_json() -> serde_json::Value {
     })
 }
 
+/// The served model id for retrieve-only answers (hybrid lane Y2): cited,
+/// scored excerpts over every domain, zero chat calls.
+pub const RETRIEVE_MODEL_ID: &str = "retrieve";
+
+/// One retrieve-only request: the cached index entry, the blocking embed and
+/// rank on a worker thread, and a typed `unsupported:` when no index loads.
+async fn retrieve_query(state: &ServerState, query: &str) -> serde_json::Value {
+    let (entry, _rev) = match state.entry().await {
+        Ok(e) => e,
+        Err(e) => {
+            return serde_json::json!({
+                "confidence": "unsupported",
+                "answer": format!("unsupported: {e}"),
+                "query": query,
+                "results": [],
+            });
+        }
+    };
+    let cfg = state.cfg.grounded.clone();
+    let q = query.to_string();
+    match tokio::task::spawn_blocking(move || pipeline::run_retrieve(&entry, &cfg, &q)).await {
+        Ok(v) => v,
+        Err(e) => serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: the retrieve worker failed: {e}"),
+            "query": query,
+            "results": [],
+        }),
+    }
+}
+
+/// The retrieve completion: OpenAI-shaped, the retrieve JSON as the message
+/// content (so any chat client can read it), and the same object under
+/// `tillandsias_retrieve` with `rag_source_commit` lifted for callers.
+pub fn retrieve_completion_json(id: u64, v: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("expert-serve-{id}"),
+        "object": "chat.completion",
+        "created": epoch_now(),
+        "model": RETRIEVE_MODEL_ID,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": v.to_string()},
+            "finish_reason": "stop",
+        }],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        "rag_source_commit": v.get("rag_source_commit").cloned().unwrap_or(serde_json::Value::Null),
+        "tillandsias_retrieve": v,
+    })
+}
+
 /// The non-streaming completion. `rag_source_commit` is the served entry's
 /// own frame (the envelope's freshness commit — 801-g9nn), NEVER this
 /// process's HEAD; `tillandsias_envelope` carries the full ratified envelope
@@ -479,7 +537,7 @@ async fn route(
                     404,
                     "application/json",
                     &error_json(&format!(
-                        "unknown model {model:?} — the served ids are the retrieval domains: all, spec, code, methodology, cheatsheet"
+                        "unknown model {model:?} — the served ids are the retrieval domains: all, spec, code, methodology, cheatsheet, and retrieve (scored excerpts, no synthesis)"
                     )),
                 )
                 .await;
@@ -494,6 +552,20 @@ async fn route(
                 )
                 .await;
             };
+
+            // Hybrid lane Y2 (order 2677-iicq): `retrieve` answers with
+            // the scored excerpts themselves and never reaches a chat model.
+            if model == RETRIEVE_MODEL_ID {
+                let v = retrieve_query(&state, &query).await;
+                let id = state.counter.fetch_add(1, Ordering::SeqCst);
+                return write_response(
+                    stream,
+                    200,
+                    "application/json",
+                    &retrieve_completion_json(id, &v).to_string(),
+                )
+                .await;
+            }
 
             let envelope = answer_query(&state, &model, &query).await;
             let id = state.counter.fetch_add(1, Ordering::SeqCst);
@@ -583,7 +655,7 @@ pub async fn serve(
 
     // THE PINNED LINE — and the only startup output. stdout stays silent.
     eprintln!(
-        "expert-serve: listening on http://127.0.0.1:{port} root={} domains=all|spec|code|methodology|cheatsheet",
+        "expert-serve: listening on http://127.0.0.1:{port} root={} domains=all|spec|code|methodology|cheatsheet|retrieve",
         cfg.root.display()
     );
     if let Some(tx) = bound {
@@ -713,7 +785,9 @@ mod tests {
     }
 
     #[test]
-    fn models_json_lists_exactly_the_five_domains() {
+    /// Five retrieval domains plus `retrieve` (scored excerpts, no synthesis;
+    /// hybrid lane Y2, order 2677-iicq).
+    fn models_json_lists_the_five_domains_and_retrieve() {
         let v = models_json();
         let ids: Vec<&str> = v["data"]
             .as_array()
@@ -723,7 +797,14 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            vec!["all", "spec", "code", "methodology", "cheatsheet"]
+            vec![
+                "all",
+                "spec",
+                "code",
+                "methodology",
+                "cheatsheet",
+                "retrieve"
+            ]
         );
     }
 

@@ -104,6 +104,17 @@ fec_build() {
         printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
         rm -rf "$work"; echo "ok:expert-corpus:fresh:$n:$entry"; return 0
     fi
+    # ORDER 2691-th2s: embed only with a model Lemonade serves. The index keys
+    # on the model (fp above, .model below), so a wrong model would publish a
+    # corpus no query path can use; refuse it, typed, and embed nothing.
+    local served
+    if ! served="$(curl -fsS -m 10 "$ep/models" 2>/dev/null)"; then
+        echo "blocked:expert-corpus:models-unreachable:$ep"; rm -rf "$work"; return 0
+    fi
+    if ! printf '%s' "$served" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch(e){process.exit(1)}
+process.exit((j.data||[]).some(x=>x&&x.id===process.argv[1])?0:1)})' "$model" 2>/dev/null; then
+        echo "refused:expert-corpus:embed-model-not-served:$model"; rm -rf "$work"; return 0
+    fi
     if ! node -e "$FEC_EMBED_JS" "$ep" "$model" "$prefix" "${TILLANDSIAS_SPEC_INDEX_MAX_CHARS:-6000}" \
         "${TILLANDSIAS_SPEC_INDEX_BATCH:-16}" "$work/chunks.jsonl" "$work/vectors.jsonl" >/dev/null 2>"$work/embed.err"; then
         echo "blocked:expert-corpus:embed-failed:$(tail -c 300 "$work/embed.err" | tr '\n' ' ')"; rm -rf "$work"; return 0

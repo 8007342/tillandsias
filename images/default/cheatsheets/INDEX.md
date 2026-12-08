@@ -186,6 +186,7 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 - lemonade-role-model-benchmark.md          — choosing or changing the default model for a router role (classifier, FAST, COD… [pull-on-demand: project-committed]
 - linux-user-session-podman.md              — documenting the Linux runtime boundary for Tillandsias on a real desktop sessio… [pull-on-demand: stub]
 - local-inference.md                        — an agent inside the forge needs to call a local LLM — for triggers, summarisati… [pull-on-demand: stub]
+- local-small-models-capability.md          — deciding what a small local model may be trusted with (which router [pull-on-demand: project-committed]
 - logging-levels.md                         — Configuring log verbosity, enabling accountability windows, or troubleshooting … [bundled, unverified]
 - low-end-cpu-inference-floor.md            — deciding whether a small x86 host can serve the expert layer, hold a [pull-on-demand: project-committed]
 - macos-guest-host-vsock-measurement.md     — anything inside the macOS guest has to reach a host-native [bundled, unverified]

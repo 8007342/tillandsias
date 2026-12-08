@@ -1,0 +1,5 @@
+{
+  "floor_schema_chars": 95600,
+  "target_schema_chars": 30000,
+  "why": "floor = tool-schema chars measured on the forge opencode profile (2685-8mn5 lane); the ratchet only moves down. target = the C1 budget."
+}

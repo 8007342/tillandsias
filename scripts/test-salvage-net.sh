@@ -21,7 +21,7 @@ set -uo pipefail
 
 REAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SALVAGE="$REAL_ROOT/scripts/salvage-dirty-worktree.sh"
-SWEEP="$REAL_ROOT/scripts/sweep-salvage-refs.sh"
+SWEEP="$REAL_ROOT/scripts/lua/sweep-salvage-refs.lua"
 HOOK="$REAL_ROOT/scripts/hooks/pre-push-local-gate.sh"
 ONLY="${1:-all}"
 fail=0
@@ -183,10 +183,12 @@ if want sweep; then
     ( cd "$D/root" && git fetch -q origin >/dev/null 2>&1 )
     mkdir -p "$D/state"
     printf '{"r":1}\n{"r":2}\n{"r":3}\n' > "$D/state/overlap-refusals.jsonl"
+    # The sweep is Lua too (2679 bundle); same runner as the checker below.
     env_sweep() {
+        [ -n "$PLAN_BIN" ] || { echo "could-not-run:no-plan-binary"; return 3; }
         TILLANDSIAS_SALVAGE_ROOT="$D/root" \
         TILLANDSIAS_CYCLE_STATE_DIR="$D/state" \
-            bash "$SWEEP" "$@"
+            "$PLAN_BIN" script run "$SWEEP" -- "$@"
     }
     # The checker is Lua now (shell-to-lua debt); it runs on the plan binary's
     # script runner, resolved the sanctioned way.
@@ -243,6 +245,21 @@ if want sweep; then
         ok:salvage-sweep:refs=2:new=0:filed=0:refusals-new=0) ok "second sweep is idempotent; refusal cursor advanced" ;;
         *) bad "idempotence verdict: $out" ;;
     esac
+
+    # MUTANT: a sweep that never consults the ledger (every ref "unseen") must
+    # fail the idempotence check above, or that check has no teeth.
+    _mut_src="$(cat "$SWEEP")"
+    _mut_needle='if not ok(run{ "grep", "-rqF", "--", ref, LEDGER_DIR }) then'
+    printf '%s\n' "${_mut_src/"$_mut_needle"/if true then}" > "$D/sweep-mutant.lua"
+    if [ "$(cat "$D/sweep-mutant.lua")" = "$_mut_src" ]; then
+        bad "mutant did not apply: the seen-check line moved; update the needle"
+    else
+        out="$(SWEEP="$D/sweep-mutant.lua" env_sweep | tail -1)"
+        case "$out" in
+            ok:salvage-sweep:refs=2:new=0:*) bad "MUTANT: a sweep ignoring the ledger still passed the idempotence check: $out" ;;
+            *) ok "MUTANT: a sweep ignoring the ledger fails the idempotence check ($out)" ;;
+        esac
+    fi
 
     good_out="$(env_checker)"; good_rc=$?
     case "$good_out" in

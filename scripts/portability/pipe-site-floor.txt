@@ -351,7 +351,6 @@ scripts scripts/check-plan-binary-current.sh 5
 scripts scripts/check-plan-binary-probe-usage.sh 8
 scripts scripts/check-refusal-affordance-added.sh 3
 scripts scripts/check-release-asset-integrity.sh 11
-scripts scripts/check-resumable-claim-dirt.sh 1
 scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/check-script-exec-bits.sh 6
 scripts scripts/check-sigpipe-verdict-pipelines-added.sh 15
@@ -391,7 +390,6 @@ scripts scripts/generate-repo-key.sh 6
 scripts scripts/hardware-fingerprint.sh 4
 scripts scripts/hash-image-sources.sh 3
 scripts scripts/host-capability-probe.sh 3
-scripts scripts/inference-tier-probe.sh 4
 scripts scripts/install-chromium.sh 21
 scripts scripts/install-hooks.sh 7
 scripts scripts/land-on-platform-branch.sh 10
@@ -405,7 +403,6 @@ scripts scripts/lib/tool-materialize.sh 4
 scripts scripts/litmus-covering-specs.sh 9
 scripts scripts/litmus-stdlib.sh 10
 scripts scripts/local-ci.sh 49
-scripts scripts/loop-status-metrics-audit.sh 3
 scripts scripts/loop-success-probe.sh 1
 scripts scripts/manage-cache.sh 12
 scripts scripts/meta-orchestration-worktree-guard.sh 1
@@ -413,7 +410,6 @@ scripts scripts/mo-full-attest.sh 4
 scripts scripts/native-scratch-dir.sh 1
 scripts scripts/nix-build-container.sh 23
 scripts scripts/nix-cache-service.sh 4
-scripts scripts/nix-push-cache.sh 9
 scripts scripts/nix-toolbox.sh 9
 scripts scripts/openspec-pin.sh 4
 scripts scripts/orchestrate-enclave.sh 16
@@ -422,7 +418,6 @@ scripts scripts/preflight-fixtures-default-target.sh 3
 scripts scripts/promote-stable.sh 11
 scripts scripts/push-plan-fragments-to-trunk.sh 19
 scripts scripts/rank-refusal-hits.sh 9
-scripts scripts/reclaim-stranded-claims.sh 6
 scripts scripts/record-ci-phase-result.sh 10
 scripts scripts/record-expert-accuracy.sh 4
 scripts scripts/refusal-calibration/apply-relabelled-561.sh 2
@@ -438,7 +433,6 @@ scripts scripts/run-forge-project.sh 4
 scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
-scripts scripts/salvage-audit.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/select-work-batch.sh 41
 scripts scripts/selective-tillandsias-reset.sh 1
