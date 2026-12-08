@@ -29,7 +29,7 @@ preconditions:
 
 critical_path:
   - step: "the three nested-worktree arms pass (dirty child kept and named; unevictable clean child kept; evictable clean child evicted first, then its parent)"
-    command: "out=$(cargo test -p tillandsias-plan --lib disk_preflight::tests::a_parent_holding_ 2>&1); [[ $out =~ test\ result:\ ok\.\ 3\ passed ]] && echo 'ok: nested-worktree arms'"
+    command: 'out=$(cargo test -p tillandsias-plan --lib disk_preflight::tests::a_parent_holding_ 2>&1); [[ $out == *"test result: ok. 3 passed"* ]] && echo "ok: nested-worktree arms"'
     timeout_ms: 600000
     expected_behavior: "ok: nested-worktree arms"
 
