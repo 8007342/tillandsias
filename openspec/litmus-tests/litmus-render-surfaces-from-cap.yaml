@@ -1,0 +1,45 @@
+# @trace spec:inference-policy-router, order:2685-3262
+name: litmus:render-surfaces-from-cap
+spec: inference-policy-router
+phase: pre-build
+description: >
+  Order 2685-3262 (B1 of the context-metered local-experts router).
+  scripts/lua/render-surfaces.lua renders the opencode, claude, copilot and
+  antigravity MCP/agent surfaces and the AGENTS.md core block from the forge's
+  capability record (CAP, order 2686-wvip, v1 schema). On a linux-cpu record
+  it renders no lemonade-router provider, no lemon-* or Router * LemonadeLocal
+  agent, no vision, image or delegate model and no lemon-* task grant, while
+  the four core MCPs and the cloud agent ARE rendered on every surface. A
+  stale or missing record renders retrieve-only. Every lane reads one core
+  prompt (config-overlay/forge-core-prompt.md). The NPU arm is the premise:
+  it proves the gated entries exist to be dropped, so the absences are not
+  vacuous. Each absence also requires that a config was actually rendered.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/render-surfaces.lua
+  - workspace contains scripts/lua/testdata/render-surfaces/linux-cpu.json
+
+critical_path:
+  - step: "presence and absence on npu/cpu/stale/none CAP records; one core prompt on every lane"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-render-surfaces.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:render-surfaces-fixture:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "ok:render-surfaces-fixture:84"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "render-surfaces-from-cap"
+    artifact: "scripts/lua/render-surfaces.lua + scripts/lua/test-render-surfaces.lua + scripts/lua/testdata/render-surfaces/ + images/default/config-overlay/forge-core-prompt.md"
+
+rollback:
+  on_failure: >
+    A failing absence on cpu or stale means a local entry escaped the gate:
+    add its name pattern to lemonade_agent/experts_agent in render-surfaces.lua,
+    never delete it from the overlay. A failing npu presence means the gate
+    drops too much. A new MCP in an overlay must appear on all four surfaces.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-render-surfaces.lua 2>&1"
