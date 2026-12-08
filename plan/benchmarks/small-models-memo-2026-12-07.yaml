@@ -35,7 +35,7 @@ summary:
   - "Ternary-Bonsai-2.5-27B Q2_0 is the most capable small file (4-5/5, the only model to pass edit on CPU 3/3) but slow: ~8 tok/s decode, and ~10 tok/s prefill on CPU (TTFT ~100 s for 1k tokens); Vulkan raises prefill to ~100 tok/s."
   - "Bonsai-8B Q1_0 scores 4/5 on every engine (fails edit 0/3). The fork beats stock on CPU prefill (45 vs 36 tok/s) but is slower on Vulkan (258-295 vs 394-477 tok/s); decode is equal."
   - "Qwen3-1.7B: fastest (1300 tok/s pp512, ~60 tok/s decode on Vulkan), 3-4/5, never passes edit."
-  - "Qwen3.6-35B-A3B UD-Q4_K_M fits under 40g (VmRSS ~33 GB on CPU; Vulkan with experts on CPU uses ~19 GB GTT) at 18 tok/s decode CPU, 13.6 Vulkan, but scores only 1-2/5: it is a thinking model and the unchanged runner's 768 max_tokens cut it off. That is a harness limit, not its capability."
+  - "Qwen3.6-35B-A3B UD-Q4_K_M fits under 40g (VmRSS ~33 GB on CPU; Vulkan with experts on CPU uses ~19 GB GTT) at 18 tok/s decode CPU, 13.6 Vulkan, its task scores are INVALID (score_validity on both rows): the 768-token output cap was consumed by thinking, so 1-2/5 is not a capability score and must not rank it. Timings, memory and ctx stand."
   - "Caveat (as yoga warned): Qwen3 thinking can use all 768 max_tokens on the edit task and fail as measured; the runner was not changed."
 
 rows:
@@ -636,6 +636,7 @@ rows:
     rss: "12.73GB"
     max_ctx: 65536
     tasks_passed: "ok:bench-small-models:Qwen3.6-35B-A3B@b13056:1/5"
+    score_validity: "invalid: output cap 768 consumed by thinking; not a capability score. Timings, memory and ctx stand."
     rss_at_ctx_16384: "12.76GB"
     rss_at_ctx_65536: "13.77GB"
     rss_at_ctx_32768: "13.09GB"
@@ -669,6 +670,7 @@ rows:
     gtt_mib: 19622
     max_ctx: 65536
     tasks_passed: "ok:bench-small-models:Qwen3.6-35B-A3B@b13056:2/5"
+    score_validity: "invalid: output cap 768 consumed by thinking; not a capability score. Timings, memory and ctx stand."
     rss_at_ctx_32768: "701.8MB"
     rss_at_ctx_65536: "662.9MB"
     rss_at_ctx_16384: "558.1MB"
