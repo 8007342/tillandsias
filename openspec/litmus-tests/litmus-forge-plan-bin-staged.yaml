@@ -1,0 +1,31 @@
+# @trace spec:default-image, order:2690-3msj, order:1750-a4re
+# Litmus: every forge image ships tillandsias-plan, or its build fails loudly.
+name: litmus:forge-plan-bin-staged
+spec: default-image
+phase: pre-build
+description: >
+  2690-3msj. images/default/Containerfile linked /usr/local/bin/tillandsias-plan
+  only if policy-bin/tillandsias-plan had been staged, and built silently
+  without it; doris measured `command -v tillandsias-plan` failing in a forge,
+  so the bash-policy hook refused every command and every `tillandsias-plan
+  script run --helper` caller did nothing. THE CONTRACT, shared by every
+  platform: the staged path is images/default/policy-bin/tillandsias-plan; its
+  absence is refused:forge-image:no-plan-binary (the Containerfile and the
+  tillandsias-embed build.rs that every linux/musl headless is built from);
+  the only opt-out is TILLANDSIAS_FORGE_PLAN_OPTIONAL=1, which prints a WARNING
+  and is refused as refused:forge-image:plan-optional-in-release under
+  --release, --ci-full or TILLANDSIAS_RELEASE_BUILD=1; helper callers say
+  refused:no-plan-binary:<caller>. Static and scratch-tree arms each carry a
+  negative control (the pre-fix text, or a staged decider).
+severity: high
+size: instant
+
+preconditions:
+  - images/default/Containerfile exists
+  - scripts/lua/test-forge-plan-bin-contract.lua exists
+
+critical_path:
+  - step: "contract arms: Containerfile, build.rs, build.sh, build-image.sh, helper loud lines, opt-out warning and release refusal (each with a negative control)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-plan-bin-contract.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:forge-plan-bin-contract:18"

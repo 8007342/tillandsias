@@ -3066,6 +3066,17 @@ fn image_build_inputs(
             .ok_or_else(|| "forge identity requires forge-base identity".to_string())?;
         build_args.insert("BASE_IMAGE".to_string(), base.canonical_tag.clone());
         dependency_digests.insert("forge-base".to_string(), base.source_digest.clone());
+        // ORDER 2690-3msj: the Containerfile refuses a build context with no
+        // policy-bin/tillandsias-plan (refused:forge-image:no-plan-binary).
+        // Its one opt-out is forwarded only when the operator set it, and it
+        // is part of the image identity, so an opted-out image never passes
+        // for a full one.
+        if std::env::var("TILLANDSIAS_FORGE_PLAN_OPTIONAL").is_ok_and(|v| v == "1") {
+            build_args.insert(
+                "TILLANDSIAS_FORGE_PLAN_OPTIONAL".to_string(),
+                "1".to_string(),
+            );
+        }
     } else if runtime_assets::studio_image_id(image_name).is_some() {
         let forge = identities
             .get("forge")

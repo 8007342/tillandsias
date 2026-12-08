@@ -150,6 +150,10 @@ tillandsias_expert_capability() {
     # A runner counts only when its answer is in the grammar: the binary under
     # test may itself be a stale or stub binary that answers `script run` with a
     # usage dump, and the next candidate must then be tried.
+    if [ -n "$_tec_lua" ] && [ -z "${TILLANDSIAS_PLAN_BIN:-}" ] && ! command -v tillandsias-plan >/dev/null 2>&1 \
+        && ! command -v "$_tec_bin" >/dev/null 2>&1; then
+        { printf 'refused:no-plan-binary:tillandsias_expert_capability — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "tillandsias-plan" >&2; printf '[lifecycle] tillandsias_expert_capability | refused:no-plan-binary:tillandsias_expert_capability — %s is not on PATH (2690-3msj)\n' "tillandsias-plan" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }
+    fi
     if [ -n "$_tec_lua" ]; then
         for _tec_run in "${TILLANDSIAS_PLAN_BIN:-}" tillandsias-plan "$_tec_bin"; do
             [ -n "$_tec_run" ] && command -v "$_tec_run" >/dev/null 2>&1 || continue

@@ -20,6 +20,23 @@
 # non-zero for that. No jq: the generator is lua/local-models.lua on
 # tillandsias-plan.
 
+# ORDER 2690-3msj: a missing tillandsias-plan is not a quiet note. Each helper
+# caller that finds none says so on stderr AND in the forge lifecycle log, as
+# refused:no-plan-binary:<caller>, then still returns 0 (fail-soft launch).
+# _lm_plan_or_refuse <caller> — prints the runnable plan binary, or refuses.
+_lm_plan_or_refuse() {
+    local caller="$1" plan line
+    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
+    if command -v "$plan" >/dev/null 2>&1; then
+        printf '%s\n' "$plan"
+        return 0
+    fi
+    line="refused:no-plan-binary:${caller} — ${plan} is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)"
+    echo "$line" >&2
+    echo "[lifecycle] local-models | $line" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true
+    return 1
+}
+
 LEMONADE_DEFAULT_URL="http://localhost:13305/api/v1"
 LOCAL_FALLBACK_DEFAULT_URL="http://inference:11434/v1"
 
@@ -142,8 +159,7 @@ lemonade_opencode_config() {
     for c in "${BASH_SOURCE[0]%/*}/lua/local-models.lua" /usr/local/lib/tillandsias/lua/local-models.lua; do
         if [ -r "$c" ]; then lua="$c"; break; fi
     done
-    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
-    if [ -z "$lua" ] || ! command -v "$plan" >/dev/null 2>&1; then
+    if [ -z "$lua" ] || ! plan="$(_lm_plan_or_refuse lemonade_opencode_config)"; then
         echo "note:opencode-local:helper-missing"
         return 0
     fi
@@ -218,8 +234,7 @@ opencode_cloud_agents_config() {
     for c in "${BASH_SOURCE[0]%/*}/lua/opencode-cloud-agents.lua" /usr/local/lib/tillandsias/lua/opencode-cloud-agents.lua; do
         if [ -r "$c" ]; then lua="$c"; break; fi
     done
-    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
-    if [ -z "$lua" ] || ! command -v "$plan" >/dev/null 2>&1; then echo "note:cloud-agents:helper-missing"; return 0; fi
+    if [ -z "$lua" ] || ! plan="$(_lm_plan_or_refuse opencode_cloud_agents_config)"; then echo "note:cloud-agents:helper-missing"; return 0; fi
     dir="$(mktemp -d "${TMPDIR:-/tmp}/cloud-agents.XXXXXX")" || return 0
     timeout 20 "$oc" auth list </dev/null >"$dir/auth" 2>/dev/null || true
     timeout 20 "$oc" models openai </dev/null >"$dir/models" 2>/dev/null || true
@@ -292,7 +307,7 @@ local_models_default_agent() {
     local cfg="$1" lua plan first
     [ -f "$cfg" ] || { echo "note:local-models:no-config:$cfg"; return 0; }
     lua="$(_local_models_lua)" || { echo "note:local-models:helper-missing"; return 0; }
-    plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
+    plan="$(_lm_plan_or_refuse local_models_default_agent)" || { echo "note:local-models:helper-missing"; return 0; }
     OPENCODE_CONFIG_FILE="$cfg" "$plan" script run --helper "$lua" -- default-agent "Router LemonadeLocal" > "$cfg.tmp" 2>/dev/null || true
     IFS= read -r first < "$cfg.tmp" || first=""
     case "$first" in

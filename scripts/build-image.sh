@@ -260,6 +260,15 @@ if [[ "$IMAGE_NAME" == "router" ]]; then
     bash "$ROOT/scripts/build-sidecar.sh"
 fi
 
+# 2690-3msj: the forge image COPYs images/default/policy-bin/tillandsias-plan
+# and its Containerfile refuses (refused:forge-image:no-plan-binary) when it is
+# absent. Stage it here, loud on failure (build-forge-plan-bin.sh exits 6 with
+# refused:forge-plan-bin:<why>), unless TILLANDSIAS_FORGE_PLAN_OPTIONAL=1.
+if [[ "$IMAGE_NAME" == "forge" ]]; then
+    echo "[build-image] Staging forge tillandsias-plan (build artifact — not committed)..."
+    bash "$ROOT/scripts/build-forge-plan-bin.sh"
+fi
+
 # ---------------------------------------------------------------------------
 # Step 1: Aggressive stale-state cleanup + staleness detection
 # ---------------------------------------------------------------------------
@@ -455,6 +464,11 @@ fi
 
 # Build args: pass a resolved chromium-core image reference for framework images
 BUILD_ARGS=()
+# 2690-3msj: the forge Containerfile's only opt-out from the staged-decider
+# refusal; forwarded only when set, so the default build refuses.
+if [[ "$IMAGE_NAME" == "forge" && "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" == 1 ]]; then
+    BUILD_ARGS+=(--build-arg "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1")
+fi
 if [[ "$IMAGE_NAME" == "chromium-framework" ]]; then
     resolve_chromium_core_image() {
         local candidate

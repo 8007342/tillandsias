@@ -97,7 +97,14 @@ arch="${TARGET%%-*}"
 # and release lanes never set it (build.sh --install/--release/--ci-full,
 # build-image.sh; the release builds the decider through nix).
 no_decider() {
+    # 2690-3msj: never honoured in a release build (the signal
+    # lib-build-version.sh and release.yml use).
+    if [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" = 1 ] && [ "${TILLANDSIAS_RELEASE_BUILD:-}" = 1 ]; then
+        echo "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 is not honoured when TILLANDSIAS_RELEASE_BUILD=1 ($1: $2) (2690-3msj)" >&2
+        exit 6
+    fi
     if [ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" = 1 ]; then
+        echo "WARNING: TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 honoured: no bash-policy decider will be in a forge built from this tree (it refuses every Claude Bash command) and every tillandsias-plan helper is disabled (2690-3msj)" >&2
         echo "skip:forge-plan-bin:$1 — $2; ${DEST} not staged (a compile-only lane; an image built from this tree would refuse every Claude Bash command)" >&2
         exit 0
     fi
