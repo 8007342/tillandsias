@@ -25,6 +25,7 @@
 --                 an empty population is could-not-run, count min/max
 --   9 FAMILY      an unknown family is could-not-run, exit 3, naming the known
 --                 ones
+--  10a ENV-WRITE  the environment could-not-run leaves no cache entry on disk
 --  10 ENV         a missing linker (2704-4iuv) is could-not-run:…:environment,
 --                 uncached, and the same tree is judged fresh once fixed
 --
@@ -223,7 +224,21 @@ arm(9, "FAMILY: an unknown family is could-not-run naming the known ones",
 -- compile-error refusal, and it is NOT cached: the same call runs the producer
 -- again, and once the toolchain is there the same tree is judged fresh (miss).
 mode("linker")
+-- the cache directory as the decider sees it (cwd = ROOT); fs.list is blind
+-- under the gitignored target/, so ask ls
+local CACHE_ABS = ROOT .. "/target/plan-scratch/litmus-decide-cache"
+local function cache_files()
+    local r = run({ "ls", "-1", CACHE_ABS })
+    local set = {}
+    for _, l in ipairs(text.lines(r.stdout or "")) do if l ~= "" then set[l] = true end end
+    return set
+end
+local before = cache_files()
 rc, so, se = decide("cargo-test", "--package", "arm10", "--name", "pins")
+local written = {}
+for f in pairs(cache_files()) do if not before[f] then written[#written + 1] = f end end
+arm("10a", "ENV-WRITE: an environment could-not-run writes NO cache entry (the write guard, apart from the read-side discard)",
+    #written == 0, "new cache files: " .. table.concat(written, " "))
 local rc2, so2 = decide("cargo-test", "--package", "arm10", "--name", "pins")
 local env_calls = calls()
 fs.write(REL .. "/bin/mode", "green\n")
