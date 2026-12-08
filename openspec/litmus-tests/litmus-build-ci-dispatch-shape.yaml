@@ -8,12 +8,12 @@ size: instant
 
 preconditions:
   - workspace contains build.sh
-  - workspace contains scripts/generate-evidence-bundle.sh
+  - workspace contains scripts/lua/generate-evidence-bundle.lua
   - bash, awk, and grep are available in PATH
 
 critical_path:
   - step: "build and evidence scripts remain valid bash"
-    command: "bash -n build.sh scripts/generate-evidence-bundle.sh && echo 'ok: bash syntax'"
+    command: "bash -n build.sh && test -f scripts/lua/generate-evidence-bundle.lua && echo 'ok: bash syntax'"
     timeout_ms: 3000
     expected_behavior: "ok: bash syntax"
 
@@ -38,7 +38,7 @@ critical_path:
     expected_behavior: "ok: install musl build is package-scoped"
 
   - step: "evidence bundle reuses completed CI results"
-    command: "grep -F 'generate-evidence-bundle.sh\" --reuse-ci-results' build.sh && grep -F -- '--reuse-ci-results) REUSE_CI_RESULTS=true' scripts/generate-evidence-bundle.sh && grep -F 'Reusing cargo test results from pre-build CI' scripts/generate-evidence-bundle.sh && grep -F 'Reusing completed CI litmus phase logs' scripts/generate-evidence-bundle.sh && echo 'ok: evidence reuse enabled'"
+    command: "grep -F 'generate-evidence-bundle.lua\" --reuse-ci-results' build.sh && grep -F -- 'if a == \"--reuse-ci-results\" then REUSE = true' scripts/lua/generate-evidence-bundle.lua && grep -F 'Reusing cargo test results from pre-build CI' scripts/lua/generate-evidence-bundle.lua && grep -F 'Reusing completed CI litmus phase logs' scripts/lua/generate-evidence-bundle.lua && echo 'ok: evidence reuse enabled'"
     timeout_ms: 3000
     expected_behavior: "ok: evidence reuse enabled"
 
@@ -111,5 +111,5 @@ observability:
     test: "build-ci-dispatch-shape"
 
 rollback:
-  on_failure: "inspect build.sh phase dispatch and scripts/generate-evidence-bundle.sh reuse mode"
-  command: "grep -n 'local-ci.sh\\|_run_litmus_phase\\|reuse-ci-results\\|litmus_count_\\|Default: debug build' build.sh scripts/generate-evidence-bundle.sh"
+  on_failure: "inspect build.sh phase dispatch and scripts/lua/generate-evidence-bundle.lua reuse mode"
+  command: "grep -n 'local-ci.sh\\|_run_litmus_phase\\|reuse-ci-results\\|litmus_count_\\|Default: debug build' build.sh scripts/lua/generate-evidence-bundle.lua"

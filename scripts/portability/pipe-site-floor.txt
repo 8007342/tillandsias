@@ -378,7 +378,6 @@ scripts scripts/forge-diagnostics-annex.sh 3
 scripts scripts/forge-validate.sh 1
 scripts scripts/freshness-inventory.sh 16
 scripts scripts/gate-stamp.sh 34
-scripts scripts/generate-evidence-bundle.sh 11
 scripts scripts/generate-repo-key.sh 6
 scripts scripts/hardware-fingerprint.sh 4
 scripts scripts/hash-image-sources.sh 3
