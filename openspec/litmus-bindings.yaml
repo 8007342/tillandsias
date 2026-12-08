@@ -206,6 +206,7 @@ specs:
   - litmus:unreferenced-guard-fixtures-run
   - litmus:verify-closure-shape
   - litmus:reset-flags-accepted
+  - litmus:smoke-reset-spares-toolbox
   - litmus:tool-materialization
   - litmus:metrics-log-fallback-is-loud
   - litmus:gnuism-advisory-names-the-known-instances
