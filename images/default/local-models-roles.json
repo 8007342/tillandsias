@@ -65,15 +65,15 @@
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     },
     "macos": {
-      "_why": "Apple Silicon, small tier (unified memory under 48 GB; this profile is sized for 16 GB), order 2709-rphq, operator ruling relayed 2026-12-08: offer local chat on macOS now, starting with Bonsai. Model choice follows the MEASURED small_model_capability block, not the model's name: Bonsai-8B-Q1_0 holds FAST and DELEGATE (4/5 on yoga's x86 iGPU; it got the measured bug fix wrong, so no code edits), and CODE/THINK name Ternary-Bonsai-8B-PQ2_0 (5/5 on yoga's x86 iGPU, single-function edits), which loads only on the llama.cpp PrismML fork. Both scores are yoga's, NOT darwin's: these rows are unmeasured on a Mac until scripts/lua/bench-small-models.lua runs there; where that backend is absent the CAP renderer makes no CODE claim and the router falls back to capability scoring. ROUTER is left empty: no small model here is measured for it beyond Qwen3-1.7B, and a third resident model does not fit beside the embedder and Bonsai on 16 GB. UNMEASURED ON THIS HOST until the operator approves the pull: whether upstream llama.cpp runs Q1_0 natively on Metal (memo measured upstream on Vulkan), the ids Lemonade lists for these models once pulled (they must match the names here), and chat_ctx_size, set to 65536 because OpenCode's first forge turn measured ~42.3k tokens (linux-cuda note) and an 8B model's q8_0 KV cache at 65536 is about 4.7 GB on top of ~1.2 GB of Q1_0 weights.",
+      "_why": "Apple Silicon, small tier (unified memory under 48 GB; this profile is sized for 16 GB), order 2709-rphq, operator ruling relayed 2026-12-08: offer local chat on macOS now, starting with Bonsai. Model choice follows the MEASURED small_model_capability block, not the model's name: Bonsai-8B-Q1_0 holds FAST and DELEGATE (4/5 on yoga's x86 iGPU; it got the measured bug fix wrong, so no code edits), and CODE/THINK name Ternary-Bonsai-8B-PQ2_0 (5/5 on yoga's x86 iGPU, single-function edits), which loads only on the llama.cpp PrismML fork. Both scores are yoga's, NOT darwin's: these rows are unmeasured on a Mac until scripts/lua/bench-small-models.lua runs there; where that backend is absent the CAP renderer makes no CODE claim and the router falls back to capability scoring. ROUTER is left empty: no small model here is measured for it beyond Qwen3-1.7B, and a third resident model does not fit beside the embedder and Bonsai on 16 GB. UNMEASURED ON THIS HOST until the operator approves the pull: whether upstream llama.cpp runs Q1_0 natively on Metal (memo measured upstream on Vulkan), the ids Lemonade lists for these models once pulled (they must match the names here), and chat_ctx_size, set to 65536 because OpenCode's first forge turn measured ~42.3k tokens (linux-cuda note) and an 8B model's q8_0 KV cache at 65536 is about 4.7 GB on top of ~1.2 GB of Q1_0 weights. MEASURED ON DARWIN 2026-12-09 (order 2714-v64k, tlatoanis-macbook-air, 16 GB, Lemonade 2026.48.3 on Metal): this Lemonade lists the Bonsai 8B as Bonsai-8B-gguf (checkpoint prism-ml/Bonsai-8B-gguf:Q1_0), so the roles use that id; it loads in 3 s and runs at 79 tok/s (TTFT 0.15 s), but its answer to a one-line shell task was wrong, and so was Qwen3.5-4B-GGUF's (35 tok/s). Ternary-Bonsai-8B-PQ2_0 is not in this Lemonade's registry. So CODE and THINK are empty on purpose and go to cloud, like the linux profile; Bonsai keeps FAST and DELEGATE. Lemonade caps residents PER CATEGORY (llm 1, embedding 1): the embedder plus one chat model is the two this profile holds.",
       "max_resident": 2,
       "chat_ctx_size": 65536,
       "roles": {
         "ROUTER": [],
-        "DELEGATE": ["Bonsai-8B-Q1_0"],
-        "FAST": ["Bonsai-8B-Q1_0"],
-        "CODE": ["Ternary-Bonsai-8B-PQ2_0"],
-        "THINK": ["Ternary-Bonsai-8B-PQ2_0"],
+        "DELEGATE": ["Bonsai-8B-gguf"],
+        "FAST": ["Bonsai-8B-gguf"],
+        "CODE": [],
+        "THINK": [],
         "VISION": [],
         "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
         "IMAGE": [],
@@ -81,7 +81,7 @@
         "TRANSCRIBE": [],
         "MUSIC": []
       },
-      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Bonsai-8B-Q1_0"],
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Bonsai-8B-gguf"],
       "pin": ["Qwen3-Embedding-0.6B-GGUF"],
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     },

@@ -410,7 +410,7 @@ fn secure_control_wire_mode() -> Result<SecureWireMode, String> {
 
 type GuestWireStream = Box<dyn tillandsias_control_wire::transport::AsyncReadWrite + Unpin + Send>;
 
-enum ControlWireStream {
+pub(crate) enum ControlWireStream {
     Plain(GuestWireStream),
     Secure(Box<EncryptedStream<GuestWireStream>>),
 }
@@ -525,7 +525,7 @@ async fn collect_vault_handover_on_ready(vz: &VzRuntime) {
     }
 }
 
-async fn open_control_wire_stream(
+pub(crate) async fn open_control_wire_stream(
     vz: &VzRuntime,
     port: u32,
     timeout: Duration,
@@ -1213,7 +1213,7 @@ async fn poll_github_login_once(
 
 /// Default vsock CID for the Tillandsias guest. Matches what the
 /// in-VM headless binds; the host always connects to this CID.
-const TILLANDSIAS_GUEST_CID: u32 = 3;
+pub(crate) const TILLANDSIAS_GUEST_CID: u32 = 3;
 
 /// Status-chip text the wire-degradation branch of
 /// `spawn_vm_status_poller` writes when `poll_vm_status_once` fails
@@ -3815,6 +3815,16 @@ async fn run_push_listener(
                         let ready_now = matches!(phase, tillandsias_control_wire::VmPhase::Ready);
                         if ready_now && !was_ready {
                             collect_vault_handover_on_ready(&vz).await;
+                            // 2714-v64k: announce the host Lemonade relay to
+                            // this boot (a no-op unless opted in). Spawned, so
+                            // a slow guest never stalls the status stream.
+                            let relay_vz = vz.clone();
+                            tokio::spawn(async move {
+                                if let Err(e) = crate::lemonade_relay::vz::announce(relay_vz).await
+                                {
+                                    eprintln!("[tillandsias-tray] lemonade relay announce: {e}");
+                                }
+                            });
                         }
                         was_ready = ready_now;
                         let rebuild_needed = apply_vm_status(

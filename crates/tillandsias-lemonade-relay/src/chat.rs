@@ -201,3 +201,44 @@ impl ChatGuard {
         }
     }
 }
+
+/// The chat guard's policy from one role-map profile (order 2683-g4e6), shared by
+/// every host relay (Linux headless, the macOS tray, order 2714-v64k): roles = its
+/// `preload` plus every model its `roles` lists; ctx = its `chat_ctx_size` (None if
+/// absent); fat = its `fat` list (empty if absent). An unreadable map or a missing
+/// profile gives an empty role set, so the guard loads nothing (resident models are
+/// still served). Returns the policy and a note on where it came from.
+pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
+    let strings = |v: Option<&serde_json::Value>| -> BTreeSet<String> {
+        v.and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.as_str().map(str::to_string))
+            .collect()
+    };
+    let map = serde_json::from_str::<serde_json::Value>(role_map).ok();
+    let Some(p) = map
+        .as_ref()
+        .and_then(|v| v.pointer(&format!("/profiles/{profile}")))
+    else {
+        return (
+            ChatPolicy::from_profile(BTreeSet::new(), None, BTreeSet::new()),
+            format!("no role map profile {profile}: no roles, nothing is loaded"),
+        );
+    };
+    let mut roles = strings(p.get("preload"));
+    if let Some(r) = p.get("roles").and_then(|r| r.as_object()) {
+        for list in r.values() {
+            roles.extend(strings(Some(list)));
+        }
+    }
+    let ctx = p
+        .get("chat_ctx_size")
+        .and_then(|c| c.as_u64())
+        .and_then(|n| u32::try_from(n).ok());
+    let fat = strings(p.get("fat"));
+    (
+        ChatPolicy::from_profile(roles, ctx, fat),
+        format!("role map profile {profile}"),
+    )
+}
