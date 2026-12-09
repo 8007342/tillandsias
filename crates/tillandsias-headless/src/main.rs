@@ -191,6 +191,8 @@ mod one_shot;
 mod provider_limit_relay;
 #[cfg(any(feature = "tray", feature = "listen-vsock"))]
 pub mod remote_projects;
+// 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
+mod inference_freshness;
 mod runtime_assets;
 #[cfg(target_os = "linux")]
 mod swap_cmd;
@@ -2278,7 +2280,7 @@ fn print_usage(version: &str) {
     );
     println!("  --status-check Verify services are online through a representative stack smoke");
     println!(
-        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy; --init only builds images"
+        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy — and recreate an exited or other-build tillandsias-inference (a running current one is untouched); --init only builds images"
     );
     println!(
         "  --sync <project> [<branch>] Fetch upstream into this host's mirror for <project> and print the mirror's sync state for <branch> (default linux-next) — the on-demand half of the state the mirror also publishes on a cadence; ask this BEFORE spending a push on a stale mirror. Exits non-zero unless the answer is heads-current"
@@ -14791,7 +14793,55 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
         "not-running"
     };
     println!("ok:enclave-ensured:proxy={proxy}");
+    let inference = ensure_inference_current(debug)?;
+    println!("ok:inference-ensured:{inference}");
     Ok(())
+}
+
+/// ORDER 2656-qc8s: the inference half of `--ensure-enclave`. An EXITED
+/// container (macuahuitl 2026-12-08: Exited(143) for 46 h, because only a
+/// forge launch recreated it) or one running ANOTHER build's image is removed
+/// and recreated through the same start path a forge launch uses; a running
+/// current container is untouched, and an absent one stays the forge launch's
+/// job, as before. One inspect per ensure, never a timer. See
+/// `inference_freshness` for the decision.
+///
+/// @trace order:2656-qc8s
+fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
+    if local_inference_disabled() {
+        return Ok("disabled");
+    }
+    let version = VERSION.trim();
+    let want = versioned_image_tag("inference", version);
+    let (state, removed) = inference_freshness::retire_stale_inference(&want);
+    if !state.needs_recreate() {
+        return Ok(state.token());
+    }
+    eprintln!(
+        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
+        state.token()
+    );
+    if !removed {
+        return Err(format!(
+            "refused:inference-ensure:remove-failed:{}\n  \
+             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
+             would reuse the stale container.\n  \
+             remedy: read `podman inspect tillandsias-inference` and `podman logs \
+             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
+             then re-run `tillandsias --ensure-enclave`.",
+            state.token(),
+            state.token()
+        ));
+    }
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["inference"], version, debug)?;
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let certs_dir = PathBuf::from(ca_dir());
+    rt.block_on(ensure_inference_for_launch(
+        &client, &certs_dir, version, debug,
+    ))?;
+    Ok("recreated")
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
