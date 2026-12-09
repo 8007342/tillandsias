@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: unbound-retired-build-litmus-bind-or-tombstone
+    order: 2736-8vbc
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, litmus, ci-release]
+    size: S
+    related: [2734-azki, 2731-rt75]
+    title: |
+      Four retired build litmus have no spec binding and cannot run via --test: bind each or tombstone it
+    context: |
+      2734-azki (#2194) re-pointed scripts/build.sh -> build.sh in litmus:build-cache-transparent,
+      litmus:build-clean-from-scratch-works, litmus:ci-unchanged-behavior and litmus:toolbox-isolation. None is bound
+      under a spec in openspec/litmus-bindings.yaml, so scripts/run-litmus-test.sh --test refuses them rc 3; their
+      steps are never run anywhere. litmus-clickable-trace-index-generation.yaml shows the tombstone form
+      (@tombstone header, phase/status retired, the reason and where any live property moved).
+    exit_criteria:
+      - 'each of the four is either bound to a spec in openspec/litmus-bindings.yaml and passes via --test, or carries a tombstone header naming why it is retired and where its live property is enforced'
+      - 'no unrunnable litmus remains: ideally a check (with negative controls and why/remedy) refuses a litmus file that is neither bound nor tombstoned, gated in build.sh'
+    unscoreable: 'unpinnable-until-the-guard-exists: the deliverable is the binding/tombstone guard itself (future scripts/lua/check-litmus-bound-or-tombstoned.lua with its fixture)'
+    next_action: linux lane picks it up; bind or tombstone the four, then add the bound-or-tombstoned check.
