@@ -267,6 +267,7 @@ _forge_now_us() {
     if [ -n "$t" ]; then
         echo "${t//[.,]/}"
     else
+        # bash < 5 only (no EPOCHREALTIME), so no printf %(..)T either (bash 4.2): keep the fork (2726-g4dr)
         echo "$(($(date +%s) * 1000000))"
     fi
 }
@@ -391,9 +392,8 @@ ensure_forge_git_index() {
 forge_src_budget_report() {
     local dir="${1:-/home/forge/src}" line pct size used
     [ -d "$dir" ] || dir="$(dirname "$dir")"
-    line="$(df -P -h "$dir" 2>/dev/null | awk 'NR == 2 { print $2, $3, $5 }')" || return 1
-    [ -n "$line" ] || return 1
-    read -r size used pct <<<"$line"
+    # df's second line, fields 2, 3 and 5 (2721-dr8r: was `| awk 'NR == 2'`)
+    { read -r line && read -r line size used line pct line; } < <(df -P -h "$dir" 2>/dev/null) || return 1
     pct="${pct%\%}"
     case "$pct" in ''|*[!0-9]*) return 1 ;; esac
     [ "$pct" -ge 95 ] || return 1
@@ -1001,17 +1001,13 @@ resolve_forge_seed_branch() { # in the clone; prints "<branch>|<source>"
         text="$(git show "${ref}:.tillandsias/branch-discipline.yaml" 2>/dev/null)" || continue
         [[ -n "$text" ]] || continue
         for key in forge linux; do
-            b="$(awk -v k="${key}:" '
-                /^integration:/ { inb = 1; next }
-                inb && /^[^[:space:]#]/ { inb = 0 }
-                inb && $1 == k { v = $2; gsub(/["\047]/, "", v); print v; exit }
-            ' <<<"$text")"
+            b="$(_seed_yaml_value integration "$key" <<<"$text")"
             if [[ -n "$b" ]] && git show-ref --verify --quiet "refs/remotes/origin/${b}"; then
                 printf '%s|the discipline seed'"'"'s integration.%s (.tillandsias/branch-discipline.yaml at %s)\n' "$b" "$key" "$ref"
                 return 0
             fi
         done
-        b="$(awk '$1 == "default_branch:" { v = $2; gsub(/["\047]/, "", v); print v; exit }' <<<"$text")"
+        b="$(_seed_yaml_value "" default_branch <<<"$text")"
         if [[ -n "$b" ]] && git show-ref --verify --quiet "refs/remotes/origin/${b}"; then
             printf '%s|the discipline seed'"'"'s default_branch (.tillandsias/branch-discipline.yaml at %s)\n' "$b" "$ref"
             return 0
@@ -1025,6 +1021,27 @@ resolve_forge_seed_branch() { # in the clone; prints "<branch>|<source>"
         fi
     done
     return 1
+}
+
+# _seed_yaml_value <section> <key> — the awk resolve_forge_seed_branch used to
+# fork (2721-dr8r, paying forge-helper-shell): on stdin, the first line whose
+# first field is "<key>:" (inside the top-level `<section>:` block when
+# <section> is non-empty; the block ends at the next line starting with
+# neither blank nor #) prints its second field with " and ' removed.
+_seed_yaml_value() {
+    local section="$1" key="$2:" line f1 f2 inb=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ -n "$section" ]]; then
+            if [[ "$line" == "$section:"* ]]; then inb=1; continue; fi
+            [[ $inb = 1 && "$line" =~ ^[^[:space:]#] ]] && inb=0
+            [[ $inb = 1 ]] || continue
+        fi
+        read -r f1 f2 _ <<<"$line"
+        if [[ "$f1" == "$key" ]]; then
+            printf '%s\n' "${f2//[\"\']/}"
+            return 0
+        fi
+    done
 }
 
 checkout_forge_seed_branch() {
@@ -1532,7 +1549,7 @@ _forge_experts_set_state() {
         printf '%s\n' "$state" > "$FORGE_EXPERTS_STATE_DIR/state" 2>/dev/null || true
     fi
     if [ "$state" = "building" ]; then
-        date +%s > "$FORGE_EXPERTS_STATE_DIR/started_at" 2>/dev/null || true
+        printf '%(%s)T\n' -1 > "$FORGE_EXPERTS_STATE_DIR/started_at" 2>/dev/null || true
     fi
     return 0
 }
@@ -1555,7 +1572,7 @@ forge_experts_state_line() {
             case "$started" in
                 '' | *[!0-9]*) started=0 ;;
             esac
-            now="$(date +%s 2>/dev/null || echo 0)"
+            printf -v now '%(%s)T' -1
             elapsed=$((now - started))
             [ "$elapsed" -ge 0 ] || elapsed=0
             budget="${FORGE_EXPERTS_BUILD_BUDGET_SECS:-300}"
@@ -1627,7 +1644,7 @@ _generic_project_set_state() {
     local state="$1" reason="${2:-}"
     mkdir -p "$FORGE_EXPERTS_STATE_DIR" 2>/dev/null || true
     if [ "$state" = "building" ]; then
-        date +%s > "$FORGE_EXPERTS_STATE_DIR/generic_started_at" 2>/dev/null || true
+        printf '%(%s)T\n' -1 > "$FORGE_EXPERTS_STATE_DIR/generic_started_at" 2>/dev/null || true
         printf 'building\n' > "$FORGE_EXPERTS_STATE_DIR/generic_state" 2>/dev/null || true
     elif [ "$state" = "ready" ]; then
         printf 'ready\n' > "$FORGE_EXPERTS_STATE_DIR/generic_state" 2>/dev/null || true
@@ -1653,7 +1670,7 @@ generic_project_state_line() {
             case "$started" in
                 '' | *[!0-9]*) started=0 ;;
             esac
-            now="$(date +%s 2>/dev/null || echo 0)"
+            printf -v now '%(%s)T' -1
             elapsed=$((now - started))
             [ "$elapsed" -ge 0 ] || elapsed=0
             budget="${FORGE_EXPERTS_BUILD_BUDGET_SECS:-300}"
@@ -2270,7 +2287,7 @@ ensure_forge_experts() {
     local project_dir crate_dir bin_dst stamp src_hash short_hash target_dir built
     local cache_dir cache_bin cache_stamp _cache_tmp
     local started rc=0 elapsed=0
-    started="$(date +%s 2>/dev/null || echo 0)"
+    printf -v started '%(%s)T' -1
 
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
@@ -2297,7 +2314,7 @@ ensure_forge_experts() {
     bin_dst="$FORGE_EXPERTS_BIN_DIR/tillandsias-plan"
     stamp="$FORGE_EXPERTS_STATE_DIR/plan-source-hash"
     src_hash="$(_forge_experts_source_hash "$crate_dir" "$project_dir")"
-    short_hash="$(printf '%s' "$src_hash" | cut -c1-12)"
+    short_hash="${src_hash:0:12}"
 
     # Idempotency fast path: same sources + an installed binary => already
     # converged. A relaunched or rebuilt forge lands here.
@@ -2423,7 +2440,7 @@ ensure_forge_experts() {
         fi
     fi
 
-    elapsed=$(( $(date +%s 2>/dev/null || echo 0) - started ))
+    local _end; printf -v _end '%(%s)T' -1; elapsed=$(( _end - started ))
     [ "$elapsed" -ge 0 ] || elapsed=0
     trace_lifecycle "experts" "ready: installed ${bin_dst} (src=${short_hash}) in ${elapsed}s"
     _forge_experts_set_state ready
@@ -3235,7 +3252,7 @@ ensure_forge_harnesses() {
     # harnesses.  Installers are idempotent and cached binaries remain the
     # fail-soft fallback when the proxy is unavailable.
     local update_stamp="$HOME/.cache/tillandsias-project/harness-update-stamp"
-    date +%s > "$update_stamp" 2>/dev/null || true
+    printf '%(%s)T\n' -1 > "$update_stamp" 2>/dev/null || true
 
     # The official vendor curl installer is the source of truth for Claude,
     # writing only into the persistent harness-curl cache; a bounded,
@@ -3365,7 +3382,7 @@ needs_update_check() {
         return 0
     fi
     local now last_check age
-    now="$(date +%s)"
+    printf -v now '%(%s)T' -1
     last_check="$(cat "$stamp_file" 2>/dev/null || echo 0)"
     age=$(( now - last_check ))
     # 86400 seconds = 24 hours
@@ -3375,7 +3392,7 @@ needs_update_check() {
 record_update_check() {
     local stamp_file="$1"
     mkdir -p "$(dirname "$stamp_file")" 2>/dev/null || true
-    date +%s > "$stamp_file"
+    printf '%(%s)T\n' -1 > "$stamp_file"
 }
 
 # ── Find project directory ──────────────────────────────────
@@ -3802,8 +3819,8 @@ claude_record_refresh_current() {
     local bin="$1" record version now tmp
     claude_probe "$bin" || return 1
     record="$(claude_refresh_record_file)"
-    version="$(claude_version "$bin" | awk '{print $1}')"
-    now="$(date +%s)"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
+    printf -v now '%(%s)T' -1
     [ -n "$version" ] || return 1
     tmp="${record}.tmp.$$"
     printf '%s %s\n' "$version" "$now" >"$tmp" 2>/dev/null \
@@ -3820,8 +3837,8 @@ claude_refresh_is_current() {
     record="$(claude_refresh_record_file)"
     [ -r "$record" ] && claude_probe "$bin" || return 1
     read -r recorded_version recorded_at <"$record" || return 1
-    version="$(claude_version "$bin" | awk '{print $1}')"
-    now="$(date +%s)"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
+    printf -v now '%(%s)T' -1
     case "$recorded_at:$max_age" in
         *[!0-9:]* | :* | *:) return 1 ;;
     esac
@@ -3868,7 +3885,7 @@ claude_record_curl_last_good() {
     claude_probe "$bin" || return 1
     last_good="$(claude_last_good_path)"
     version_file="$(claude_last_good_version_file)"
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     recorded="$(cat "$version_file" 2>/dev/null || true)"
     if [ -x "$last_good" ] && [ -n "$version" ] && [ "$version" = "$recorded" ]; then
         return 0
@@ -4266,7 +4283,7 @@ require_antigravity() {
 
     if command -v agy >/dev/null 2>&1; then
         local _now _last
-        _now="$(date +%s)"
+        printf -v _now '%(%s)T' -1
         _last="$(cat "$_stamp" 2>/dev/null || echo 0)"
         case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
         if [ $(( _now - _last )) -lt "$_refresh" ]; then
@@ -4288,7 +4305,7 @@ require_antigravity() {
         if [ -n "$_agy_installer" ] && curl -fsSL --max-time 90 "$_agy_url" -o "$_agy_installer" 2>/dev/null; then
             if bash "$_agy_installer" --dir "$_target_dir" 2>/dev/null; then
                 rm -f "$_agy_installer" 2>/dev/null || true
-                date +%s > "$_stamp" 2>/dev/null || true
+                printf '%(%s)T\n' -1 > "$_stamp" 2>/dev/null || true
                 command -v agy >/dev/null 2>&1 && return 0
                 [ -x "$_target_dir/agy" ] && return 0
             fi
@@ -5068,8 +5085,16 @@ export_project_env() {
     local project_genus="${TILLANDSIAS_PROJECT_GENUS:-}"
     if [ -z "$project_genus" ] && [ -f "$project_path/.tillandsias/config.toml" ]; then
         # Try to read genus from project config
-        project_genus=$(grep -E '^\s*genus\s*=' "$project_path/.tillandsias/config.toml" 2>/dev/null | \
-            sed 's/.*=\s*"\([^"]*\)".*/\1/' || echo "")
+        # (2721-dr8r: was grep -E '^\s*genus\s*=' | sed 's/.*=\s*"\([^"]*\)".*/\1/':
+        # every genus line, its last `= "..."` value, or the line itself when
+        # it has none; joined by newlines with the trailing ones dropped)
+        local _gl
+        while IFS= read -r _gl || [ -n "$_gl" ]; do
+            [[ $_gl =~ ^[[:space:]]*genus[[:space:]]*= ]] || continue
+            [[ $_gl =~ ^.*=[[:space:]]*\"([^\"]*)\".*$ ]] && _gl="${BASH_REMATCH[1]}"
+            project_genus+="$_gl"$'\n'
+        done 2>/dev/null <"$project_path/.tillandsias/config.toml"
+        while [[ $project_genus == *$'\n' ]]; do project_genus="${project_genus%$'\n'}"; done
     fi
     if [ -z "$project_genus" ]; then
         # Fallback to TILLANDSIAS_PROJECT env var if available
