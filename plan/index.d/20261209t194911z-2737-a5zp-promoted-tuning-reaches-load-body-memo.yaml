@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: promoted-tuning-reaches-load-body
+    order: 2737-a5zp
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, lua, local-models]
+    size: M
+    related: [2727-w6xp, 2722-eyvg, 2711-dsgn]
+    title: |
+      A promoted tuning reaches the /load body: warmth builds the llama.cpp args from the pinned treatment's declared, re-derived param_set fields
+    context: |
+      Follow-up to 2727-w6xp / PR #2199 (task C.4 caller). #2199 passes a live durable host tuning's treatment id
+      through load_admission::advise_param_set before warmth's one /load, but the /load body still carries the role
+      map's default args, so the treatment is admitted and recorded but never run. This row declares the treatment's
+      fields in images/default/local-models-roles.json param_sets (keyed by the 12-hex id, lane A's field set), verifies
+      each id re-derives from its fields with the param_set digest rule, and has warmth build the /load args from the
+      pinned treatment. Operator-free: host scope only, no experiment arms (those wait on the operator).
+    exit_criteria:
+      - 'a warmth test fails on #2199 tip because the /load args stay unchanged for a pinned treatment, and passes after'
+      - 'with no pin the /load body is byte-identical to the role-map default'
+      - 'a declared param_set whose id does not re-derive from its fields, or an unknown id, is refused with why/remedy and the default is loaded'
+      - 'exactly one /load site in warmth with the advice before it; litmus:lemonade-warmth-linux-shape and check-lane-param-sets stay green'
+    verifiable_closure: 'cargo test -p tillandsias-headless --features host-services warmth; tillandsias-plan script run scripts/lua/check-lane-param-sets.lua'
+    next_action: memo implements on work/2737-a5zp, stacked on work/2727-w6xp (#2199) until it lands.
+status:
+  - packet_id: promoted-tuning-reaches-load-body
+    field: status
+    value: in_progress
+    ts: "2026-12-09T19:49:11Z"
+    host: memo
+events:
+  - packet_id: promoted-tuning-reaches-load-body
+    event: {type: claim, ts: "2026-12-09T19:49:11Z", host: memo, summary: "filed and claimed by memo per coordinator ruling (operator-free follow-up to 2727-w6xp / #2199); in_progress on work/2737-a5zp"}
