@@ -15,7 +15,9 @@
 --               excludes zero (a known effect is detected)
 --   6 NOWRITE   the router (images/default/opencode-router.mjs) holds no path
 --               into the durable tuning store (C2: session tunings never write
---               durable state; only the tray promotes)
+--               durable state; only the tray promotes), and its reader of the
+--               read-only tunings mount (tuningDigest, 2727-w6xp C.1) calls no
+--               fs writer
 --
 -- No env toggles are read (pure data and one source file); no node, no
 -- cargo, no plan binary beyond the runner itself.
@@ -102,9 +104,20 @@ arm("5 BRACKET the CI brackets the observed effect and excludes zero",
 
 local ROUTER = "images/default/opencode-router.mjs"
 local src = fs.read(ROUTER) or ""
-arm("6 NOWRITE the router names no durable tuning store path",
-    #src > 0 and not src:find("tunings/", 1, true) and not src:find("router/verdicts", 1, true),
-    #src > 0 and "the router mentions tunings/ or router/verdicts" or (ROUTER .. " unreadable"))
+-- 2727-w6xp C.1: the one reader of the read-only tunings mount
+-- (TILLANDSIAS_ROUTER_TUNINGS_DIR) is tuningDigest(); it calls no fs writer.
+local s0 = src:find("function tuningDigest(", 1, true)
+local s1 = s0 and src:find("\n}\n", s0, true)
+local reader = (s0 and s1) and src:sub(s0, s1) or ""
+local WRITERS = { "writeFile", "appendFile", "mkdir", "rmSync", "unlink", "rename", "openSync", "copyFile", "symlink" }
+local wrote
+for _, w in ipairs(WRITERS) do if reader:find(w, 1, true) then wrote = w end end
+local _, env_uses = src:gsub("TILLANDSIAS_ROUTER_TUNINGS_DIR", "")
+arm("6 NOWRITE the router names no durable tuning store path and its tunings reader writes nothing",
+    #src > 0 and not src:find("tunings/", 1, true) and not src:find("router/verdicts", 1, true)
+        and reader:find("TILLANDSIAS_ROUTER_TUNINGS_DIR", 1, true) ~= nil and not wrote,
+    #src == 0 and (ROUTER .. " unreadable") or ("reader=" .. #reader .. " writer=" .. tostring(wrote)
+        .. " env_uses=" .. env_uses))
 
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
 verdict.emit("ok:" .. NAME .. ":" .. passed .. " arms", 0)

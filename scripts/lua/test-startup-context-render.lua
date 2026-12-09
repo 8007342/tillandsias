@@ -224,11 +224,22 @@ end
 local NEW = run_world("new", new_body)
 if pre then
     local OLD = run_world("old", extract(pre, { "_read_frontmatter_field", "_inject_override_callout", "_regen_runtime_index" }))
-    arm("5 PARITY the pre-port shell and the port agree (fields, callouts, INDEX)",
-        OLD.fields ~= "" and OLD.fields == NEW.fields and OLD.fm == NEW.fm and OLD.nofm == NEW.nofm
-            and OLD.index == NEW.index and NEW.fm == want1
+    -- The callouts are judged against the spec'd text (want1/want2), not against
+    -- the pre-port shell: on darwin the pre-port shell's BSD awk/sed never
+    -- inserted the callout (macbookair 2026-12-09), and comparing to it would
+    -- pin that bug. A pre-port callout that misses the spec'd text is noted, not failed.
+    -- Fields and INDEX stay old-vs-new parity.
+    local old_cb = (OLD.fm == want1 and OLD.nofm == want2)
+    if not old_cb then out.line("note: 5 PARITY the pre-port shell's callouts miss the spec'd text on this host (old.fm="
+        .. string.format("%q", OLD.fm or "") .. "); judged against want1/want2 only") end
+    arm("5 PARITY the port matches the pre-port shell (fields, INDEX) and the spec'd callouts (want1, want2)",
+        OLD.fields ~= "" and OLD.fields == NEW.fields and NEW.fm == want1 and NEW.nofm == want2
+            and OLD.index == NEW.index
             and NEW.index:find("languages/java/rxjava.md", 1, true) ~= nil and NEW.index:find("[pulled]", 1, true) ~= nil,
-        "old=" .. OLD.fields .. OLD.index .. " new=" .. NEW.fields .. NEW.index .. " err=" .. NEW.err)
+        "fields=" .. tostring(OLD.fields == NEW.fields) .. " fm_want=" .. tostring(NEW.fm == want1)
+            .. " nofm_want=" .. tostring(NEW.nofm == want2) .. " index=" .. tostring(OLD.index == NEW.index)
+            .. " new.fm=" .. string.format("%q", NEW.fm or "") .. " new.nofm=" .. string.format("%q", NEW.nofm or "")
+            .. " err=" .. NEW.err)
 else
     out.line("note: 5 PARITY skipped: this clone's history has no pre-port " .. LIB .. " (shallow?)")
     passed = passed + 1

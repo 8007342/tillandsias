@@ -28,6 +28,8 @@ preconditions:
 
 critical_path:
   - step: "Req: both admission gates exist and are executable"
+    # missing-path-ok: scripts/check-plan-schema-divergence.sh absence assertion: test ! -e proves the Lua port retired the shell gate
+    # missing-path-ok: scripts/check-added-fragments-parse.sh absence assertion: test ! -e proves the Lua port retired the shell gate
     command: "test -s scripts/lua/check-added-fragments-parse.lua && test ! -e scripts/check-added-fragments-parse.sh && test -s scripts/lua/check-plan-schema-divergence.lua && test ! -e scripts/check-plan-schema-divergence.sh && echo 'ok: gates present'"
     timeout_ms: 3000
     expected_behavior: "ok: gates present"

@@ -24,6 +24,7 @@ preconditions:
 
 critical_path:
   - step: "the Lua port is present and the shell original is retired"
+    # missing-path-ok: scripts/test-exit-pause-host-hold.sh absence assertion: test ! -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-exit-pause-host-hold.lua && test ! -e scripts/test-exit-pause-host-hold.sh && echo 'ok: exit-pause-fixture-present'"
     timeout_ms: 3000
     expected_behavior: "ok: exit-pause-fixture-present"

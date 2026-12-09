@@ -11,7 +11,8 @@
 # admitted or held per load_admission, an unpinned one refused). This litmus
 # is the runner-only twin: no node, no cargo.
 # Falsified: changing the pinned ci_lo in the fixture by 1e-6, or one SplitMix
-# constant, fails arm 2; adding "tunings/" to the router fails arm 6.
+# constant, fails arm 2; adding "tunings/" to the router, or any fs writer
+# call inside its tuningDigest() reader (2727-w6xp C.1), fails arm 6.
 name: litmus:router-ab-verdict
 spec: inference-policy-router
 phase: pre-build
