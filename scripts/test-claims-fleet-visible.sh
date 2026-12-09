@@ -94,6 +94,7 @@ git config core.hooksPath .git/hooks
 git config core.autocrlf false
 mkdir -p scripts/hooks scripts/lua plan/index.d plan/loop_status.d
 cp "$GUARD" scripts/hooks/pre-push-local-gate.sh
+cp "$ROOT/scripts/plan-lane-paths.txt" scripts/plan-lane-paths.txt  # 2716-dqxz: the hook's plan-lane path set
 cp "$HELPER" scripts/push-plan-fragments-to-trunk.sh
 # EVERY CHECKER THE LANE CALLS MUST BE HERE, or the scratch lane runs SHORT and
 # ARM 1 refuses it — which is the arm working, not a fixture bug. Adding a
