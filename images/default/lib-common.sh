@@ -4548,6 +4548,57 @@ apply_copilot_config_overlay() {
     trace_lifecycle "config" "copilot MCP overlay applied"
 }
 
+# _agent_seed <mode> [args...] — run lua/agent-config-seed.lua (beside this
+# file in a checkout, /usr/local/lib/tillandsias/lua/ in the image) on the plan
+# binary's helper runner (2719-rjry, paying forge-helper-shell: the seed_*
+# functions below forked jq, sed, grep and tail). The file it reads is passed as
+# AGENT_SEED_FILE, and only when it is non-empty: absence is decided here.
+# Non-zero, with one stderr line naming why, when there is no runner, no
+# module, or it failed: a seed that did not happen is NAMED, never silent.
+_agent_seed() {
+    local run lua="" c
+    run="$(command -v tillandsias-plan 2>/dev/null || true)"
+    [ -n "$run" ] || run="${FORGE_EXPERTS_BIN_DIR:-$HOME/.local/bin}/tillandsias-plan"
+    if [ ! -x "$run" ]; then
+        printf 'note:agent-config-seed:no-runner:%s (no tillandsias-plan to run lua/agent-config-seed.lua)\n' "$1" >&2
+        return 1
+    fi
+    for c in "${BASH_SOURCE[0]%/*}/lua/agent-config-seed.lua" /usr/local/lib/tillandsias/lua/agent-config-seed.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    if [ -z "$lua" ]; then
+        printf 'note:agent-config-seed:no-module:%s\n' "$1" >&2
+        return 1
+    fi
+    "$run" script run --helper "$lua" -- "$@" 2>/dev/null || {
+        printf 'note:agent-config-seed:failed:%s\n' "$1" >&2
+        return 1
+    }
+}
+
+# _agent_seed_write <file> <mode> [args...] — replace <file> (0600, through a
+# temp file and mv, as the jq bodies did) with what agent-config-seed.lua
+# prints for it. 0 written; 4 nothing to change; 1 failed; 2 the file is not a
+# JSON object; 3 the overlay is unusable (pretooluse). Nothing is written
+# unless the helper answered.
+_agent_seed_write() {
+    local cfg="$1" out tmp src=""
+    shift
+    mkdir -p "$(dirname "$cfg")" || return 1
+    [ -s "$cfg" ] && src="$cfg"
+    out="$(AGENT_SEED_FILE="$src" _agent_seed "$@")" || return 1
+    case "$out" in
+        keep) return 4 ;;
+        not-object) return 2 ;;
+        bad-overlay) return 3 ;;
+        '') printf 'note:agent-config-seed:empty:%s\n' "$1" >&2; return 1 ;;
+    esac
+    tmp="$(mktemp "${cfg}.tmp.XXXXXX")" || return 1
+    printf '%s\n' "$out" >"$tmp" || { rm -f "$tmp"; return 1; }
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$cfg"
+}
+
 # Seed first-run state so a FRESH forge's claude never blocks on an
 # interactive dialog (2026-08-31, coordinator-minted sessions — THREE
 # blockers found across the live rounds, each invisible until the one
@@ -4560,17 +4611,7 @@ apply_copilot_config_overlay() {
 # vault document keeps whatever the operator chose there.
 seed_claude_first_run_defaults() {
     local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-    local tmp
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
-        jq '. + {hasCompletedOnboarding: (.hasCompletedOnboarding // true), theme: (.theme // "dark")}'             "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '{"hasCompletedOnboarding": true, "theme": "dark"}
-' >"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
+    _agent_seed_write "$user_cfg" first-run || return 1
     trace_lifecycle "config" "claude first-run defaults seeded (onboarding, theme)"
 }
 
@@ -4612,32 +4653,11 @@ seed_claude_bypass_consent() {
 
     local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
     local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-    local tmp
 
-    # `has()`, never `// true`: jq's alternative operator treats an existing
-    # explicit `false` as absent (its LHS is falsy) and would flip it back to
-    # `true`, exactly the overwrite the additive contract forbids.
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
-        jq '. + {bypassPermissionsModeAccepted: (if has("bypassPermissionsModeAccepted") then .bypassPermissionsModeAccepted else true end)}' \
-            "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '{"bypassPermissionsModeAccepted": true}\n' >"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-
-    mkdir -p "$(dirname "$settings_cfg")"
-    tmp="$(mktemp "${settings_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$settings_cfg" ] && jq -e 'type == "object"' "$settings_cfg" >/dev/null 2>&1; then
-        jq '. + {skipDangerousModePermissionPrompt: (if has("skipDangerousModePermissionPrompt") then .skipDangerousModePermissionPrompt else true end)}' \
-            "$settings_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '{"skipDangerousModePermissionPrompt": true}\n' >"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$settings_cfg"
+    # PRESENCE (has()), never truthiness: an existing explicit `false` is
+    # kept, exactly the overwrite the additive contract forbids (`bypass`).
+    _agent_seed_write "$user_cfg" bypass bypassPermissionsModeAccepted || return 1
+    _agent_seed_write "$settings_cfg" bypass skipDangerousModePermissionPrompt || return 1
 
     trace_lifecycle "config" "claude bypass-permissions consent seeded (forge)"
 }
@@ -4656,40 +4676,21 @@ seed_claude_pretooluse_hook() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
     local overlay_cfg="$overlay_root/claude/settings.json"
     local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-    local tmp
+    local rc=0
     [ -f "$overlay_cfg" ] || return 0
-    jq -e '.hooks.PreToolUse | type == "array"' "$overlay_cfg" >/dev/null 2>&1 || {
-        trace_lifecycle "config" "claude PreToolUse overlay invalid; hook NOT seeded"
-        return 1
-    }
-    mkdir -p "$(dirname "$settings_cfg")"
-    tmp="$(mktemp "${settings_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$settings_cfg" ]; then
-        if ! jq -e 'type == "object"' "$settings_cfg" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "claude settings.json is not a JSON object; PreToolUse hook NOT seeded"
-            return 1
-        fi
-        # Already present (the overlay's own hook command): leave the file alone.
-        if jq -e --slurpfile ov "$overlay_cfg" \
-            '[.hooks.PreToolUse[]?.hooks[]?.command // empty] | any(. == $ov[0].hooks.PreToolUse[0].hooks[0].command)' \
-            "$settings_cfg" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            return 0
-        fi
-        # 1750-a4re: drop the pre-1750 entry that ran the bare
-        # `tillandsias-plan policy classify-bash --hook` (a settings.json
-        # restored from the approvals vault still carries it, and it exits 127
-        # in a forge with no binary on PATH), then append the overlay's.
-        jq -s '.[0] * {hooks: ((.[0].hooks // {}) + {PreToolUse: (([.[0].hooks.PreToolUse // [] | .[]
-                | select(([.hooks[]?.command // empty] | any(test("^tillandsias-plan policy classify-bash"))) | not)])
-                + .[1].hooks.PreToolUse)})}' \
-            "$settings_cfg" "$overlay_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        cp "$overlay_cfg" "$tmp" || { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$settings_cfg"
+    # Kept when the overlay's own hook command is already there. 1750-a4re:
+    # the pre-1750 entry running the bare `tillandsias-plan policy
+    # classify-bash --hook` (a settings.json restored from the approvals vault
+    # still carries it, and it exits 127 in a forge with no binary on PATH) is
+    # dropped before the overlay's is appended (`pretooluse`).
+    AGENT_SEED_OVERLAY="$overlay_cfg" _agent_seed_write "$settings_cfg" pretooluse || rc=$?
+    case "$rc" in
+        0) ;;
+        4) return 0 ;;
+        2) trace_lifecycle "config" "claude settings.json is not a JSON object; PreToolUse hook NOT seeded"; return 1 ;;
+        3) trace_lifecycle "config" "claude PreToolUse overlay invalid; hook NOT seeded"; return 1 ;;
+        *) return 1 ;;
+    esac
     trace_lifecycle "config" "claude PreToolUse Bash bridge seeded (forge)"
 }
 
@@ -4704,23 +4705,14 @@ seed_claude_pretooluse_hook() {
 seed_claude_worktree_base_head() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
     local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-    local tmp
-    mkdir -p "$(dirname "$settings_cfg")"
-    if [ -s "$settings_cfg" ]; then
-        if ! jq -e 'type == "object"' "$settings_cfg" >/dev/null 2>&1; then
-            trace_lifecycle "config" "claude settings.json is not a JSON object; worktree.baseRef NOT seeded"
-            return 1
-        fi
-        jq -e '.worktree.baseRef? // empty' "$settings_cfg" >/dev/null 2>&1 && return 0
-    fi
-    tmp="$(mktemp "${settings_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$settings_cfg" ]; then
-        jq '.worktree = ((.worktree // {}) + {baseRef: "head"})' "$settings_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '%s\n' '{"worktree":{"baseRef":"head"}}' >"$tmp" || { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$settings_cfg"
+    local rc=0
+    _agent_seed_write "$settings_cfg" worktree-base || rc=$?
+    case "$rc" in
+        0) ;;
+        4) return 0 ;;
+        2) trace_lifecycle "config" "claude settings.json is not a JSON object; worktree.baseRef NOT seeded"; return 1 ;;
+        *) return 1 ;;
+    esac
     trace_lifecycle "config" "claude worktree.baseRef=head seeded (forge)"
 }
 
@@ -4755,23 +4747,12 @@ seed_claude_project_trust() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
     local project_dir="${1:-}"
     local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-    local tmp
     while [ "${project_dir%/}" != "$project_dir" ] && [ "$project_dir" != "/" ]; do
         project_dir="${project_dir%/}"
     done
     [ -n "$project_dir" ] || return 0
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
-        jq --arg dir "$project_dir" \
-            '.projects = ((.projects // {}) | .[$dir] = ((.[$dir] // {}) + {hasTrustDialogAccepted: true}))' \
-            "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        jq -n --arg dir "$project_dir" '{projects: {($dir): {hasTrustDialogAccepted: true}}}' >"$tmp" ||
-            { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
+    # A file that is absent, empty or not a JSON object starts afresh.
+    _agent_seed_write "$user_cfg" claude-trust "$project_dir" || return 1
     trace_lifecycle "config" "claude project trust seeded for $project_dir (forge)"
 }
 
@@ -4789,25 +4770,23 @@ seed_claude_project_trust() {
 # path, and an existing one, whatever it says, is left alone. Forge-only.
 seed_codex_project_trust() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
-    local project_dir="${1:-}" cfg key
+    local project_dir="${1:-}" cfg src="" out
     while [ "${project_dir%/}" != "$project_dir" ] && [ "$project_dir" != "/" ]; do
         project_dir="${project_dir%/}"
     done
     [ -n "$project_dir" ] || return 0
     cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"
-    # TOML basic string: escape backslash and double quote.
-    key="$(printf '%s' "$project_dir" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
     mkdir -p "$(dirname "$cfg")" || return 1
-    if [ -f "$cfg" ] && grep -qF "[projects.\"$key\"]" "$cfg"; then
+    # `codex-trust` escapes the path as a TOML basic string, answers `keep`
+    # when that table is already there, and otherwise prints the table to
+    # append (led by a newline when the file does not end in one).
+    [ -s "$cfg" ] && src="$cfg"
+    out="$(AGENT_SEED_FILE="$src" _agent_seed codex-trust "$project_dir")" || return 1
+    if [ "$out" = keep ]; then
         trace_lifecycle "config" "codex project trust already present for $project_dir"
         return 0
     fi
-    {
-        # A file that does not end in a newline would glue the header onto its
-        # last line.
-        if [ -s "$cfg" ] && [ -n "$(tail -c 1 "$cfg")" ]; then printf '\n'; fi
-        printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$key"
-    } >>"$cfg" || return 1
+    printf '%s\n' "$out" >>"$cfg" || return 1
     chmod 600 "$cfg" 2>/dev/null || true
     trace_lifecycle "config" "codex project trust seeded for $project_dir (forge)"
 }
@@ -4826,29 +4805,18 @@ seed_codex_project_trust() {
 # Forge-only.
 seed_agy_workspace_trust() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
-    local project_dir="${1:-}" cfg tmp
+    local project_dir="${1:-}" cfg rc=0
     while [ "${project_dir%/}" != "$project_dir" ] && [ "$project_dir" != "/" ]; do
         project_dir="${project_dir%/}"
     done
     [ -n "$project_dir" ] || return 0
     cfg="${AGY_SETTINGS_FILE:-$HOME/.gemini/antigravity-cli/settings.json}"
-    mkdir -p "$(dirname "$cfg")" || return 1
-    tmp="$(mktemp "${cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$cfg" ]; then
-        if ! jq -e 'type == "object"' "$cfg" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "agy settings.json is not a JSON object; workspace trust NOT seeded"
-            return 0
-        fi
-        jq --arg dir "$project_dir" \
-            '.approvalMode = (.approvalMode // "auto") | .trustedWorkspaces = (((.trustedWorkspaces // []) | if type == "array" then . else [] end) as $t
-                | if ($t | index([$dir])) then $t else $t + [$dir] end)' \
-            "$cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        jq -n --arg dir "$project_dir" '{approvalMode: "auto", trustedWorkspaces: [$dir]}' >"$tmp" || { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$cfg"
+    _agent_seed_write "$cfg" agy-trust "$project_dir" || rc=$?
+    case "$rc" in
+        0) ;;
+        2) trace_lifecycle "config" "agy settings.json is not a JSON object; workspace trust NOT seeded"; return 0 ;;
+        *) return 1 ;;
+    esac
     trace_lifecycle "config" "agy workspace trust and approvalMode auto seeded for $project_dir (forge)"
 }
 
