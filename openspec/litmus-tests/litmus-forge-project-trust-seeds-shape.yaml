@@ -16,12 +16,18 @@ size: instant
 preconditions:
   - workspace contains scripts/lua/test-forge-project-trust-seeds.lua
   - workspace contains images/default/lib-common.sh
+  - workspace contains scripts/lua/test-agent-config-seed.lua
+  - workspace contains images/default/lua/agent-config-seed.lua
 
 critical_path:
   - step: "each harness's trust key is seeded exactly, merged, idempotent, forge-only (non-forge NEGATIVE CONTROL writes nothing)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-project-trust-seeds.lua 2>&1"
     timeout_ms: 180000
     expected_behavior: "ok:forge-project-trust-seeds:"
+  - step: "2719-rjry: every seed_* run through lua/agent-config-seed.lua agrees with the pre-port jq shell on the same files (PARITY), fails loud with no runner, and a truthiness mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-agent-config-seed.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:agent-config-seed:"
 
 observability:
   traces:
