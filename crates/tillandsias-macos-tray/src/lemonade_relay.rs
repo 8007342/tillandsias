@@ -52,7 +52,9 @@ pub(crate) fn profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String
 
 #[cfg(target_os = "macos")]
 fn host_ram_gb() -> Option<f64> {
-    let out = std::process::Command::new("sysctl")
+    // Absolute stock path: the tray spawns only stock-macOS binaries by full
+    // path (litmus:macos-stock-binaries-only), never through PATH.
+    let out = std::process::Command::new("/usr/sbin/sysctl")
         .args(["-n", "hw.memsize"])
         .output()
         .ok()?;
