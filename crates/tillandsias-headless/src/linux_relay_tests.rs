@@ -237,14 +237,22 @@ fn host_mode_forges_get_the_relay_pair_and_no_host_address() {
         Some("relay")
     );
     let url = get("TILLANDSIAS_LEMONADE_URL").expect("relay url");
-    for (_, v) in &env {
-        assert!(!v.contains("localhost"), "the host's name leaked: {v}");
-        assert!(!v.contains(UPSTREAM_SPEC), "the upstream leaked: {v}");
+    // 2718-nexe: the URL is exactly the forwarder's address. The forwarder
+    // shares the forge's netns, so the forge's `localhost` is the forwarder,
+    // never the host; the host's UPSTREAM_SPEC is textually the same name and
+    // port, so the leak guard is "the URL is the forwarder's address and no
+    // other value names a host", not a substring ban on `localhost`.
+    let port = crate::lemonade_lane::FORGE_LOOPBACK_PORT;
+    let host = crate::lemonade_lane::FORGE_LOOPBACK_HOST;
+    assert_eq!(url, format!("http://{host}:{port}/api/v1"));
+    for (k, v) in &env {
+        assert!(!v.contains("127.0.0.1"), "a numeric loopback leaked: {v}");
         assert!(!v.contains("inference:"), "{v}");
+        if *k != "TILLANDSIAS_LEMONADE_URL" {
+            assert!(!v.contains("localhost"), "the host's name leaked: {v}");
+            assert!(!v.contains(UPSTREAM_SPEC), "the upstream leaked: {v}");
+        }
     }
-    // The forge's own loopback port, the existing cross-platform contract.
-    let port = crate::lemonade_lane::FORGE_LOOPBACK_PORT.to_string();
-    assert!(url.contains(&format!(":{port}/api/v1")), "{url}");
     // Both launch paths ask the host-mode-aware switch.
     let main = include_str!("main.rs");
     assert_eq!(
