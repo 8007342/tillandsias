@@ -953,13 +953,20 @@ impl LuaUserData for UnixConnHandle {
                     let Some(r) = this.stream.as_mut() else {
                         return (LuaValue::Nil, "eof").into_lua_multi(lua);
                     };
-                    r.get_ref()
-                        .set_read_timeout(
-                            timeout_ms
-                                .filter(|m| *m > 0)
-                                .map(std::time::Duration::from_millis),
-                        )
-                        .map_err(|e| mlua::Error::RuntimeError(format!("recv_line: {e}")))?;
+                    // macOS answers SO_RCVTIMEO with EINVAL once the peer has
+                    // closed (darwin portability, order 2730-3iif). The read
+                    // below then drains what is buffered and reports eof, so
+                    // that error is not a failure of this call.
+                    match r.get_ref().set_read_timeout(
+                        timeout_ms
+                            .filter(|m| *m > 0)
+                            .map(std::time::Duration::from_millis),
+                    ) {
+                        Err(e) if e.raw_os_error() != Some(libc::EINVAL) => {
+                            return Err(mlua::Error::RuntimeError(format!("recv_line: {e}")));
+                        }
+                        _ => {}
+                    }
                     let mut buf = Vec::new();
                     match r
                         .by_ref()
