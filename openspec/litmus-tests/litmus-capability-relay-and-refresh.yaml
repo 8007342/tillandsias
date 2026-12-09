@@ -47,7 +47,7 @@ critical_path:
     expected_behavior: "ok: event-driven"
 
   - step: "The safety tick is at least a minute"
-    command: "n=$(grep -oE 'REFRESH_TICK: std::time::Duration = std::time::Duration::from_secs\\([0-9]+\\)' crates/tillandsias-headless/src/capability.rs | grep -oE '[0-9]+\\)' | tr -d ')'); [ -n \"$n\" ] && [ \"$n\" -ge 60 ] && echo 'ok: tick minutes'"
+    command: "n=$(grep -oE 'REFRESH_TICK: std::time::Duration = std::time::Duration::from_secs\\([0-9]+\\)' crates/tillandsias-headless/src/capability.rs); n=${n##*from_secs?}; n=${n%?}; [ -n \"$n\" ] && [ \"$n\" -ge 60 ] && echo 'ok: tick minutes'"
     timeout_ms: 5000
     expected_behavior: "ok: tick minutes"
 
