@@ -214,7 +214,11 @@ pub(crate) fn decide_host_mode_cached(
 /// [`decide_host_mode_cached`]. The relay disarms and re-arms on these events
 /// instead of polling.
 #[cfg_attr(
-    any(not(feature = "host-services"), not(target_os = "linux")),
+    any(
+        not(feature = "host-services"),
+        not(target_os = "linux"),
+        feature = "listen-vsock"
+    ),
     allow(dead_code)
 )]
 fn host_mode_sender() -> &'static tokio::sync::watch::Sender<Option<HostMode>> {
@@ -225,7 +229,11 @@ fn host_mode_sender() -> &'static tokio::sync::watch::Sender<Option<HostMode>> {
 
 /// Subscribe to host-mode change events (2713-injn).
 #[cfg_attr(
-    any(not(feature = "host-services"), not(target_os = "linux")),
+    any(
+        not(feature = "host-services"),
+        not(target_os = "linux"),
+        feature = "listen-vsock"
+    ),
     allow(dead_code)
 )]
 pub(crate) fn host_mode_events() -> tokio::sync::watch::Receiver<Option<HostMode>> {
