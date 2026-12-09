@@ -55,6 +55,7 @@ G("remote", "add", "origin", BARE)
 G("config", "core.hooksPath", ".git/hooks")
 for _, d in ipairs{ "scripts/hooks", "scripts/lua", "plan/issues", "plan/index.d" } do fs.mkdir(WCR .. "/" .. d) end
 T:must{ "cp", ROOT .. "/" .. GUARD_REL, WC .. "/" .. GUARD_REL }
+T:must{ "cp", ROOT .. "/scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" }  -- 2716-dqxz
 -- check-issue-citation-convention.sh is needed by arm 3: without it an issues-only push
 -- is refused for a DIFFERENT missing validator.
 for _, f in ipairs{ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" } do
