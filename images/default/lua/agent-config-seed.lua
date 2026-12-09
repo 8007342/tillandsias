@@ -15,7 +15,8 @@
 --   the whole new document (JSON, pretty) or the text to APPEND (codex TOML)
 --   `keep`        nothing to change; the shell leaves the file alone
 --   `not-object`  the file exists, is non-empty and is not a JSON object
---   `bad-overlay` (pretooluse) the overlay has no .hooks.PreToolUse array
+--   `bad-overlay` the overlay is unusable (pretooluse: no .hooks.PreToolUse
+--                 array; mcp-merge: no .mcpServers object)
 --
 --   first-run                 .hasCompletedOnboarding // true, .theme // "dark"
 --   bypass <key>              <key>: true unless the key is PRESENT (has(),
@@ -28,6 +29,8 @@
 --                             the pre-1750 classify-bash one); keep when its
 --                             command is already there
 --   codex-trust <dir>         the `[projects."<dir>"]` table to append, or keep
+--   mcp-merge                 the overlay's .mcpServers merged (jq `*`) into the
+--                             file's; the overlay itself for a fresh file
 --
 -- One deliberate difference from jq: json.encode writes keys in byte order,
 -- where jq kept the file's order. The VALUES are the same; the fixture
@@ -203,6 +206,39 @@ elseif mode == "codex-trust" and arg[2] then
         local lead = (cfg and cfg ~= "" and cfg:sub(-1) ~= "\n") and "\n" or ""
         io.write(lead .. '\n[projects."' .. key .. '"]\ntrust_level = "trusted"\n')
     end
+elseif mode == "mcp-merge" then
+    -- apply_{claude,antigravity,copilot}_config_overlay (2720-b9aj):
+    --   jq -e 'type == "object" and (.mcpServers | type == "object")' overlay
+    --   jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}'
+    -- and, for an absent or empty file, the overlay itself. jq's `*` is a
+    -- recursive merge: objects on both sides merge key by key, anything else
+    -- takes the right-hand value.
+    local okp, ov = pcall(json.parse, read(env.get("AGENT_SEED_OVERLAY")) or "")
+    if not (okp and is_object(ov) and is_object(ov.mcpServers)) then
+        print("bad-overlay")
+        return
+    end
+    local d = doc()
+    if d == nil then
+        emit(ov)
+        return
+    end
+    -- `.[0].mcpServers // {}` then `*` errors on a present non-object, as the
+    -- file not being an object does: both are jq failing, which the shell
+    -- reported as one "config invalid".
+    local cur = is_object(d) and (present(d.mcpServers) and d.mcpServers or {}) or nil
+    if not is_object(cur) then
+        print("not-object")
+        return
+    end
+    local function merge(a, b)
+        for k, v in pairs(b) do
+            if is_object(a[k]) and is_object(v) then merge(a[k], v) else a[k] = v end
+        end
+        return a
+    end
+    d.mcpServers = merge(cur, ov.mcpServers)
+    emit(d)
 else
-    error("agent-config-seed.lua: usage: first-run | bypass <key> | worktree-base | claude-trust <dir> | agy-trust <dir> | pretooluse | codex-trust <dir>")
+    error("agent-config-seed.lua: usage: first-run | bypass <key> | worktree-base | claude-trust <dir> | agy-trust <dir> | pretooluse | codex-trust <dir> | mcp-merge")
 end

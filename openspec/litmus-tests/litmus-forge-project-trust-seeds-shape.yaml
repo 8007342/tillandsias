@@ -17,6 +17,7 @@ preconditions:
   - workspace contains scripts/lua/test-forge-project-trust-seeds.lua
   - workspace contains images/default/lib-common.sh
   - workspace contains scripts/lua/test-agent-config-seed.lua
+  - workspace contains scripts/lua/test-mcp-config-overlay.lua
   - workspace contains images/default/lua/agent-config-seed.lua
 
 critical_path:
@@ -28,6 +29,10 @@ critical_path:
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-agent-config-seed.lua 2>&1"
     timeout_ms: 300000
     expected_behavior: "ok:agent-config-seed:"
+  - step: "2720-b9aj: apply_{claude,antigravity,copilot}_config_overlay run through agent-config-seed.lua's mcp-merge agree with the pre-port jq shell on the same files (PARITY, nested servers included), fail loud with no runner, and a one-level-merge mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mcp-config-overlay.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:mcp-config-overlay:"
 
 observability:
   traces:
