@@ -48,6 +48,35 @@ if [[ -f "$ROOT/VERSION" ]] && grep -qxF "$VERSION_TEST_SENTINEL" "$ROOT/VERSION
 fi
 
 tmp="$(mktemp -d)"
+
+# ── NEVER WRITE INTO THE CHECKOUT THIS GATES (order 2733-qi9z) ────────────────
+# The VERSION and Containerfile edits below, and the `git add` of the latter,
+# used to land in $ROOT, the LIVE checkout, where a concurrent gate reading the
+# tree or the index saw them (2732-54j8's race, which reddened the v56.12.9.1
+# cut gate). Everything from here runs in a throwaway worktree of the same tree
+# (HEAD plus the checkout's uncommitted tracked diff); the repairs above still
+# act on the live tree, for damage an older run left there. The live tree is
+# fingerprinted before and after, and the run fails if it changed.
+LIVE_ROOT="$ROOT"
+live_fingerprint() { # HEAD + the tracked diff + the untracked list, as one hash
+    local f="$tmp/live-fp.$1"
+    { git -C "$LIVE_ROOT" rev-parse HEAD; git -C "$LIVE_ROOT" diff HEAD --binary
+      git -C "$LIVE_ROOT" ls-files --others --exclude-standard; } >"$f" 2>&1
+    git hash-object "$f"
+}
+LIVE_FP_BEFORE="$(live_fingerprint before)"
+WT="$tmp/wt"
+if ! git -C "$LIVE_ROOT" worktree add -q --detach "$WT" HEAD >/dev/null 2>&1; then
+    echo "FAIL: could not create the throwaway worktree; refusing to mutate the live checkout" >&2
+    rm -rf "$tmp"; exit 1
+fi
+git -C "$LIVE_ROOT" diff HEAD --binary >"$tmp/live.diff"
+if [[ -s "$tmp/live.diff" ]] && ! git -C "$WT" apply --whitespace=nowarn "$tmp/live.diff"; then
+    echo "FAIL: could not carry the checkout's uncommitted diff into the worktree" >&2
+    git -C "$LIVE_ROOT" worktree remove --force "$WT" >/dev/null 2>&1; rm -rf "$tmp"; exit 1
+fi
+ROOT="$WT"
+CONTAINERFILE="$ROOT/${CONTAINERFILE#"$LIVE_ROOT/"}"
 original_version="$tmp/VERSION.orig"
 original_containerfile="$tmp/Containerfile.orig"
 cp "$ROOT/VERSION" "$original_version"
@@ -88,6 +117,8 @@ cleanup() {
     # The index too: the context-change case stages its edit, and an unstaged
     # copy would leave the blob staged while the working tree looked clean.
     restore_containerfile_from_head
+    git -C "$LIVE_ROOT" worktree remove --force "$WT" >/dev/null 2>&1
+    git -C "$LIVE_ROOT" worktree prune >/dev/null 2>&1
     rm -rf "$tmp"
     trap - EXIT INT TERM HUP
     exit "$rc"
@@ -210,4 +241,10 @@ assert_build_count 2 "missing canonical image retags from alias"
 assert_build_count 3 "force rebuild is explicit"
 assert_squash_policy
 
+# 2733-qi9z: every write above landed in the throwaway worktree.
+if [[ "$(live_fingerprint after)" != "$LIVE_FP_BEFORE" || "$ROOT" == "$LIVE_ROOT" ]]; then
+    echo "FAIL: the live checkout changed during the fixture, or it ran in the live checkout (ROOT=$ROOT)" >&2
+    exit 1
+fi
+echo "ok: live checkout byte-identical (the fixture ran in a throwaway worktree)"
 echo "ok: image build convergence sequence"
