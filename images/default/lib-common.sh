@@ -4433,43 +4433,31 @@ apply_opencode_config_overlay() {
     fi
 }
 
+# _apply_mcp_overlay <who> <overlay> <file> — merge the overlay's .mcpServers
+# into <file> (jq `*`, recursive), or install the overlay when <file> is absent
+# or empty. agent-config-seed.lua's `mcp-merge` does the JSON (2720-b9aj,
+# paying forge-helper-shell: three copies of this body forked jq three times
+# each); this keeps the presence check, the traces and the write. <who> names
+# the traces: "claude", "antigravity", "copilot".
+_apply_mcp_overlay() {
+    local who="$1" overlay_cfg="$2" user_cfg="$3" rc=0
+    [ -f "$overlay_cfg" ] || return 0
+    AGENT_SEED_OVERLAY="$overlay_cfg" _agent_seed_write "$user_cfg" mcp-merge || rc=$?
+    case "$rc" in
+        0) trace_lifecycle "config" "$who MCP overlay applied" ;;
+        3) trace_lifecycle "config" "$who MCP overlay invalid; existing config preserved"; return 1 ;;
+        2) trace_lifecycle "config" "${4:-$who config} invalid; existing file preserved"; return 1 ;;
+        *) return 1 ;;
+    esac
+}
+
 # ── Claude config overlay ───────────────────────────────────
 # @trace spec:forge-environment-discoverability, order:568
 # Claude stores credentials, project state, and MCP registration in one file.
 # Merge only the forge MCP servers so restoring OAuth state remains lossless.
 apply_claude_config_overlay() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local overlay_cfg="$overlay_root/claude/mcp.json"
-    local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-    local tmp
-
-    [ -f "$overlay_cfg" ] || return 0
-    if ! jq -e 'type == "object" and (.mcpServers | type == "object")' \
-        "$overlay_cfg" >/dev/null 2>&1; then
-        trace_lifecycle "config" "claude MCP overlay invalid; existing config preserved"
-        return 1
-    fi
-
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ]; then
-        if ! jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1 \
-            || ! jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}' \
-                "$user_cfg" "$overlay_cfg" >"$tmp"; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "claude config invalid; existing file preserved"
-            return 1
-        fi
-    else
-        cp "$overlay_cfg" "$tmp" || {
-            rm -f "$tmp"
-            return 1
-        }
-    fi
-
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-    trace_lifecycle "config" "claude MCP overlay applied"
+    _apply_mcp_overlay claude "$overlay_root/claude/mcp.json" "${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
 }
 
 # ── Antigravity config overlay ──────────────────────────────
@@ -4478,37 +4466,8 @@ apply_claude_config_overlay() {
 # Merge the forge MCP servers into the user configuration.
 apply_antigravity_config_overlay() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local overlay_cfg="$overlay_root/antigravity/mcp_config.json"
-    local user_cfg="${AGY_MCP_CONFIG_FILE:-$HOME/.gemini/config/mcp_config.json}"
-    local tmp
-
-    [ -f "$overlay_cfg" ] || return 0
-    if ! jq -e 'type == "object" and (.mcpServers | type == "object")' \
-        "$overlay_cfg" >/dev/null 2>&1; then
-        trace_lifecycle "config" "antigravity MCP overlay invalid; existing config preserved"
-        return 1
-    fi
-
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ]; then
-        if ! jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1 \
-            || ! jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}' \
-                "$user_cfg" "$overlay_cfg" >"$tmp"; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "antigravity config invalid; existing file preserved"
-            return 1
-        fi
-    else
-        cp "$overlay_cfg" "$tmp" || {
-            rm -f "$tmp"
-            return 1
-        }
-    fi
-
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-    trace_lifecycle "config" "antigravity MCP overlay applied"
+    _apply_mcp_overlay antigravity "$overlay_root/antigravity/mcp_config.json" \
+        "${AGY_MCP_CONFIG_FILE:-$HOME/.gemini/config/mcp_config.json}"
 }
 
 # 2063-nfag: the copilot lane's MCP servers (forge-plan, project-info,
@@ -4517,35 +4476,8 @@ apply_antigravity_config_overlay() {
 # (--disable-builtin-mcps in the entrypoint): git goes through the mirror.
 apply_copilot_config_overlay() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local overlay_cfg="$overlay_root/copilot/mcp-config.json"
-    local user_cfg="${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json"
-    local tmp
-
-    [ -f "$overlay_cfg" ] || return 0
-    if ! jq -e 'type == "object" and (.mcpServers | type == "object")' \
-        "$overlay_cfg" >/dev/null 2>&1; then
-        trace_lifecycle "config" "copilot MCP overlay invalid; existing config preserved"
-        return 1
-    fi
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ]; then
-        if ! jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1 \
-            || ! jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}' \
-                "$user_cfg" "$overlay_cfg" >"$tmp"; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "copilot MCP config invalid; existing file preserved"
-            return 1
-        fi
-    else
-        cp "$overlay_cfg" "$tmp" || {
-            rm -f "$tmp"
-            return 1
-        }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-    trace_lifecycle "config" "copilot MCP overlay applied"
+    _apply_mcp_overlay copilot "$overlay_root/copilot/mcp-config.json" \
+        "${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json" "copilot MCP config"
 }
 
 # _agent_seed <mode> [args...] — run lua/agent-config-seed.lua (beside this
