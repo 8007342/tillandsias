@@ -28,7 +28,10 @@ description: >
   fail-fast, build.sh installs the hooks, and the stamp mechanism can actually
   refuse a stale tree.
 severity: high
-size: quick
+# size: long (2732-54j8): the gate-stamp memoization step drives real build.sh
+# gates for ~270 s standalone and has a 900 s timeout. As "quick" it was run by
+# the 110 s floor, which killed it and counted the kill as red.
+size: long
 
 preconditions:
   - repository contains scripts/release-preflight.sh and scripts/gate-stamp.sh
