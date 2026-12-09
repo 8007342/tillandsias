@@ -683,3 +683,71 @@ async fn a_non_fat_model_is_not_capped() {
     assert!(first.starts_with("HTTP/1.1 200"), "{first}");
     assert!(second.starts_with("HTTP/1.1 200"), "{second}");
 }
+
+// ---- 2713-injn: the disarm is event-driven, with no timer.
+
+#[tokio::test]
+async fn disarm_fires_from_the_host_mode_event_alone_and_requests_one_refresh() {
+    let (tx, mut rx) = tokio::sync::watch::channel(None::<HostMode>);
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let r = refreshes.clone();
+    let waiter = tokio::spawn(async move {
+        let mut armed = true;
+        let why = wait_for_disarm(&mut rx, &mut armed, || {
+            r.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        (why, armed, rx)
+    });
+    // No event yet: nothing fires, however long it waits (no timer re-reads).
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished());
+    tx.send_replace(Some(HostMode::On("10.0.0".into())));
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished(), "host mode on does not disarm");
+    tx.send_replace(Some(HostMode::Off("lemond stopped".into())));
+    let (why, armed, mut rx) = tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("the Off event alone disarms")
+        .unwrap();
+    assert_eq!(why.as_deref(), Some("lemond stopped"));
+    assert!(!armed);
+    assert_eq!(
+        refreshes.load(Ordering::SeqCst),
+        1,
+        "one CAP rewrite request"
+    );
+
+    // Re-arm also waits on the event: On brings it back.
+    tx.send_replace(Some(HostMode::Off("still down".into())));
+    let rearm = tokio::spawn(async move { wait_for_host_mode_on(&mut rx).await });
+    tokio::task::yield_now().await;
+    assert!(!rearm.is_finished(), "Off again does not re-arm");
+    tx.send_replace(Some(HostMode::On("10.0.1".into())));
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), rearm)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_closed_event_source_ends_the_wait_without_disarming() {
+    let (tx, mut rx) = tokio::sync::watch::channel(None::<HostMode>);
+    drop(tx);
+    let mut armed = true;
+    assert_eq!(
+        wait_for_disarm(&mut rx, &mut armed, || panic!("no refresh")).await,
+        None
+    );
+    assert!(armed);
+}
+
+/// Rule 2026-10-28: nothing on the host-mode path polls faster than minutes.
+/// The relay has no timer (the arms above fire on the event alone); the only
+/// periodic re-decision is the CAP watcher's tick.
+#[test]
+fn the_only_host_mode_recheck_period_is_minutes() {
+    assert!(crate::capability::REFRESH_TICK >= Duration::from_secs(60));
+}

@@ -203,9 +203,33 @@ pub(crate) fn decide_host_mode_cached(
     ))]
     if crate::capability::host_mode_changed(slot.as_ref().map(|(_, m)| m), &mode) {
         crate::capability::request_refresh();
+        // 2713-injn: the same change is the relay's disarm/re-arm event.
+        host_mode_sender().send_replace(Some(mode.clone()));
     }
     *slot = Some((now, mode.clone()));
     mode
+}
+
+/// 2713-injn: every host-mode state change, published by
+/// [`decide_host_mode_cached`]. The relay disarms and re-arms on these events
+/// instead of polling.
+#[cfg_attr(
+    any(not(feature = "host-services"), not(target_os = "linux")),
+    allow(dead_code)
+)]
+fn host_mode_sender() -> &'static tokio::sync::watch::Sender<Option<HostMode>> {
+    static TX: std::sync::OnceLock<tokio::sync::watch::Sender<Option<HostMode>>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| tokio::sync::watch::Sender::new(None))
+}
+
+/// Subscribe to host-mode change events (2713-injn).
+#[cfg_attr(
+    any(not(feature = "host-services"), not(target_os = "linux")),
+    allow(dead_code)
+)]
+pub(crate) fn host_mode_events() -> tokio::sync::watch::Receiver<Option<HostMode>> {
+    host_mode_sender().subscribe()
 }
 
 /// The cached decision with the real env, clock and probe. Used by
