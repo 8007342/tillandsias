@@ -7082,6 +7082,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
+    _step "Checking every litmus is bound under a spec or tombstoned (2736-8vbc)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-bound-or-tombstoned.lua" 2>&1; then
+        exit 1
+    fi
+
     _step "Checking the CA path has one declaration (998-3z6g)..."
     # PORTED to Lua (1526-gv3t): scripts/lua/check-ca-path-literals.lua.
     if ! _run_lua_decider "scripts/lua/check-ca-path-literals.lua" 2>&1; then

@@ -18,12 +18,20 @@ size: long
 phase: pre-build
 preconditions:
   - workspace contains scripts/lua/check-added-test-is-referenced.lua
+  - workspace contains scripts/lua/check-litmus-bound-or-tombstoned.lua
+  - workspace contains scripts/lua/test-litmus-bound-or-tombstoned.lua
 critical_path:
   - step: "every script a step of this file names exists"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-step-scripts-exist.lua 2>&1"
-    expected_behavior: "ok:litmus-step-scripts-exist-fixture:3"
+    expected_behavior: "ok:litmus-step-scripts-exist-fixture:7 arms"
     assert_exit: 0
-    assert_output_matches: "ok:litmus-step-scripts-exist-fixture:3"
+    assert_output_matches: "ok:litmus-step-scripts-exist-fixture:7 arms"
+    timeout_ms: 120000
+  - step: "2736-8vbc: every litmus is bound under a spec or tombstoned; unbound ones, half tombstones, tombstoned-and-bound, a stale CARRIED entry, an empty registry and a thin sweep are each refused"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-bound-or-tombstoned.lua 2>&1"
+    expected_behavior: "ok:litmus-bound-or-tombstoned-fixture:9 arms"
+    assert_exit: 0
+    assert_output_matches: "ok:litmus-bound-or-tombstoned-fixture:9 arms"
     timeout_ms: 120000
   - step: "the sigpipe census empty-tree mode discriminates"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-census-sigpipe-verdict-pipelines.lua 2>&1"
