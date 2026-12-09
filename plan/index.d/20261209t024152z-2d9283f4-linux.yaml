@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-gate-step-metrics-attribution-to-lua
+    field: status
+    value: completed
+    ts: "2026-12-09T02:41:52Z"
+    host: linux
+
+events:
+  - packet_id: port-gate-step-metrics-attribution-to-lua
+    event:
+      type: completed
+      ts: "2026-12-09T02:41:52Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 607cd67c6 (PR #2150 merge) + test-gate-step-metrics-attribution 6 arms, -isolation 4, -private-metrics-fallback 9 arms; mutants 6/6 killed
+  - packet_id: port-gate-step-metrics-attribution-to-lua
+    event:
+      type: note
+      ts: "2026-12-09T02:41:52Z"
+      host: linux
+      summary: |-
+        closed after landing: gate-step-metrics-attribution is Lua, the .sh is deleted, build.sh runs it with its own pid
