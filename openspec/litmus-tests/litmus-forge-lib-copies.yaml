@@ -22,7 +22,7 @@ critical_path:
     expected_behavior: "ok: every sourced lib is copied"
 
   - step: "2047-ci2k NEGATIVE CONTROL: a sourced lib without its COPY line is refused"
-    command: "mkdir -p target; T=$(mktemp -d target/litmus-flc.XXXXXX); cp images/default/lib-common.sh images/default/lib-mcp-build-id.sh \"$T/\"; grep -v 'COPY lib-mcp-build-id.sh ' images/default/Containerfile > \"$T/Containerfile\"; printf '. /usr/local/lib/tillandsias/lib-mcp-build-id.sh\\n' > \"$T/wrapper.sh\"; out=$(TILLANDSIAS_FORGE_IMAGE_DIR=\"$T\" tillandsias-plan script run scripts/lua/check-forge-lib-copies.lua 2>/dev/null); rc=$?; find \"$T\" -delete; [ \"$rc\" -eq 1 ] && [ \"$out\" = 'violation:forge-lib-copies:lib-mcp-build-id.sh' ] && echo 'ok: missing COPY refused' || { echo \"FAIL rc=$rc out=[$out]\"; exit 1; }"
+    command: "mkdir -p target; T=$(mktemp -d target/litmus-flc.XXXXXX); cp images/default/lib-common.sh images/default/lib-mcp-build-id.sh \"$T/\"; cp -r images/default/lua \"$T/\"; grep -v 'COPY lib-mcp-build-id.sh ' images/default/Containerfile > \"$T/Containerfile\"; printf '. /usr/local/lib/tillandsias/lib-mcp-build-id.sh\\n' > \"$T/wrapper.sh\"; out=$(TILLANDSIAS_FORGE_IMAGE_DIR=\"$T\" tillandsias-plan script run scripts/lua/check-forge-lib-copies.lua 2>/dev/null); rc=$?; find \"$T\" -delete; [ \"$rc\" -eq 1 ] && [ \"$out\" = 'violation:forge-lib-copies:lib-mcp-build-id.sh' ] && echo 'ok: missing COPY refused' || { echo \"FAIL rc=$rc out=[$out]\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: missing COPY refused"
 
