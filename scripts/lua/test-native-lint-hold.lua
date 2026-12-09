@@ -4,7 +4,8 @@
 -- whose own macOS-tray content was natively linted when its merge onto a newer
 -- base (which also changed the crate) was not; and a darwin attestation REF for
 -- exactly the merged subtree re-admits the same candidate with no new commit.
--- Drives the REAL scripts/check-native-lint-attested.sh and
+-- Drives the REAL scripts/lua/check-native-lint-attested.lua (the .sh's port,
+-- 2710-7mu4) and
 -- scripts/attest-native-lint.sh in a scratch repo, with a stub cargo.
 --
 --   1 CASE 1 (base did not touch the crate): attested, rc 0 (the control)
@@ -24,14 +25,17 @@ local fixture = require "common.fixture"
 local T = fixture.new("native-lint-hold")
 local ROOT = fixture.repo_root()
 local PKG, CRATE = "tillandsias-macos-tray", "crates/tillandsias-macos-tray"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary", "the checker is Lua and needs a plan binary to run") end
 
 local r = T:scratch("repo")
 local R = r.abs
 scratch.mkdir(r.leaf .. "/scripts")
+scratch.mkdir(r.leaf .. "/scripts/lua")
 scratch.mkdir(r.leaf .. "/" .. CRATE .. "/src")
 scratch.mkdir(r.leaf .. "/crates/other/src")
 scratch.mkdir(r.leaf .. "/bin")
-for _, s in ipairs({ "check-native-lint-attested.sh", "attest-native-lint.sh" }) do
+for _, s in ipairs({ "lua/check-native-lint-attested.lua", "attest-native-lint.sh", "plan-binary-probe.sh" }) do
     scratch.write(r.leaf .. "/scripts/" .. s, fs.read("scripts/" .. s))
 end
 scratch.write(r.leaf .. "/" .. CRATE .. "/src/a.rs", "a\n")
@@ -45,7 +49,7 @@ scratch.write(r.leaf .. "/.gitignore", "bin/\ncargo.argv\n")
 local ENV = {
     PATH = R .. "/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     GIT_AUTHOR_NAME = "f", GIT_AUTHOR_EMAIL = "f@x", GIT_COMMITTER_NAME = "f", GIT_COMMITTER_EMAIL = "f@x",
-    TILLANDSIAS_NATIVE_LINT_PLATFORM = "darwin",
+    TILLANDSIAS_NATIVE_LINT_PLATFORM = "darwin", TILLANDSIAS_PLAN_BIN = PLAN,
     GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_NOSYSTEM = "1",
 }
 local function git(...)
@@ -57,6 +61,7 @@ local function git(...)
 end
 local function sh(script, ...) -- -> rc, stdout, stderr
     local argv = { "bash", R .. "/scripts/" .. script }
+    if script:sub(-4) == ".lua" then argv = { PLAN, "script", "run", R .. "/scripts/" .. script, "--" } end
     for _, a in ipairs({ ... }) do argv[#argv + 1] = a end
     local x = proc.run{ argv = argv, cwd = R, env = ENV, timeout_ms = 60000 }
     return (x.status == "exited") and x.code or -1, x.stdout or "", x.stderr or ""
@@ -77,7 +82,7 @@ git("switch", "-q", "main")
 edit("crates/other/src/lib.rs", "o2\n"); git("commit", "-qam", "trunk: other")
 local t1 = git("rev-parse", "HEAD")
 git("switch", "-q", "--detach", t1); git("merge", "-q", "--no-edit", "work")
-local rc, o = sh("check-native-lint-attested.sh", "--base", t1, "--hold")
+local rc, o = sh("lua/check-native-lint-attested.lua", "--base", t1, "--hold")
 T:arm("1 CASE 1 (base did not touch the crate): attested", rc == 0 and text.contains(o, "ok:native-lint:attested:" .. PKG), "rc=" .. rc .. " " .. o)
 
 -- CASE 2: base advances INSIDE the crate (b.rs).
@@ -87,11 +92,12 @@ local t2 = git("rev-parse", "HEAD")
 git("switch", "-q", "--detach", t2); git("merge", "-q", "--no-edit", "work")
 local merge = git("rev-parse", "HEAD")
 local merged_tree = git("rev-parse", "HEAD:" .. CRATE)
-rc, o = sh("check-native-lint-attested.sh", "--base", t2)
+rc, o = sh("lua/check-native-lint-attested.lua", "--base", t2)
 T:arm("2 CASE 2 without --hold: still refused as stale", rc == 1 and text.contains(o, "refused:native-lint:stale:" .. PKG), "rc=" .. rc .. " " .. o)
-rc, o = sh("check-native-lint-attested.sh", "--base", t2, "--hold")
+rc, o = sh("lua/check-native-lint-attested.lua", "--base", t2, "--hold")
 T:arm("3 CASE 2 with --hold: HOLD naming exactly the merged subtree, rc 3",
-    rc == 3 and text.trim(o) == "hold:native-lint:" .. PKG .. ":" .. merged_tree, "rc=" .. rc .. " " .. o)
+    -- The port closes with one verdict line the runner's grammar allows (2710-7mu4).
+    rc == 3 and text.trim(o) == "hold:native-lint:" .. PKG .. ":" .. merged_tree .. "\nblocked:native-lint:held", "rc=" .. rc .. " " .. o)
 
 -- The darwin host services the hold: lint that merge's content, write the ref.
 local before = git("rev-parse", "work")
@@ -104,7 +110,7 @@ T:arm("4 attest --ref --at <merge>: the ref's tree IS the merged subtree; no bra
         and git("rev-parse", "work") == before and git("rev-parse", "HEAD") == back,
     "rc=" .. arc2 .. " " .. ao .. " reftree=" .. reftree)
 
-rc, o = sh("check-native-lint-attested.sh", "--base", t2, "--hold")
+rc, o = sh("lua/check-native-lint-attested.lua", "--base", t2, "--hold")
 T:arm("5 the SAME candidate now passes on the ref, no new commit", rc == 0 and text.contains(o, "ok:native-lint:attested:" .. PKG),
     "rc=" .. rc .. " " .. o)
 
@@ -113,7 +119,7 @@ git("update-ref", "-d", ref)
 local forged = git("commit-tree", git("rev-parse", cand .. ":" .. CRATE), "-m",
     "forged\n\nNative-Lint: x darwin " .. CRATE .. "=" .. merged_tree .. " clippy-all-targets-D-warnings")
 git("update-ref", ref, forged)
-rc, o = sh("check-native-lint-attested.sh", "--base", t2, "--hold")
+rc, o = sh("lua/check-native-lint-attested.lua", "--base", t2, "--hold")
 T:arm("6 a forged ref whose tree is not its name does not count (still a hold)", rc == 3, "rc=" .. rc .. " " .. o)
 git("update-ref", "-d", ref)
 
@@ -121,7 +127,7 @@ git("update-ref", "-d", ref)
 git("switch", "-q", "work")
 edit(CRATE .. "/src/a.rs", "a3\n"); git("commit", "-qam", "candidate: unattested edit")
 git("switch", "-q", "--detach", t2); git("merge", "-q", "--no-edit", "work")
-rc, o = sh("check-native-lint-attested.sh", "--base", t2, "--hold")
+rc, o = sh("lua/check-native-lint-attested.lua", "--base", t2, "--hold")
 T:arm("7 an author's own unattested edit still REFUSES under --hold", rc == 1 and text.contains(o, "refused:native-lint:stale:" .. PKG),
     "rc=" .. rc .. " " .. o)
 

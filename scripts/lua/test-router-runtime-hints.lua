@@ -11,6 +11,9 @@
 --               a backend that ignores the header is served exactly as before
 --   4 NO-LOADS  the router issued no load call in either run
 --   5 CADENCE   HINT_SAMPLE_MS (comments stripped) is >= 60000: no sub-minute sampler
+--   6 EXPERIMENT OPENCODE_ROUTER_EXPERIMENT + the metrics socket: exactly one
+--               router.delegate_outcome line per delegated call, no task text
+--   7 EXP-OFF   the socket set without an experiment name: nothing is sent
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-runtime-hints.lua
 -- Verdict: ok:router-runtime-hints:<n> arms | violation:router-runtime-hints:<n>-failed
@@ -53,6 +56,16 @@ fs.write(REL .. "/lemonade.mjs", table.concat({
     '  });',
     '}).listen(Number(port), "127.0.0.1");',
 }, "\n") .. "\n")
+-- A stub tray: appends every received line to <log> and answers ok.
+fs.write(REL .. "/tray.mjs", table.concat({
+    'import net from "node:net";',
+    'import { appendFileSync, writeFileSync } from "node:fs";',
+    'const [sock, log] = process.argv.slice(2);',
+    'writeFileSync(log, "");',
+    'net.createServer(c => { let b = ""; c.on("data", d => { b += d; let i;',
+    '  while ((i = b.indexOf("\\n")) >= 0) { appendFileSync(log, b.slice(0, i + 1)); b = b.slice(i + 1); c.write("ok:curated-event\\n"); } });',
+    '  c.on("end", () => c.end()); }).listen(sock);',
+}, "\n") .. "\n")
 fs.write(REL .. "/roles.json", json.encode({ profiles = { windows = { roles = { CODE = { CODE } } } } }))
 fs.write(REL .. "/call.req", json.encode({ role = "CODE", task = "hint-task", excerpt_ids = {} }))
 
@@ -73,7 +86,15 @@ local driver = table.concat({
     'kill "$r" 2>/dev/null; wait "$r" 2>/dev/null',
     'start OPENCODE_ROUTER_HINTS=1',
     'post on',
-    'kill "$r" "$l" 2>/dev/null; wait 2>/dev/null; exit 0',
+    'kill "$r" 2>/dev/null; wait "$r" 2>/dev/null',
+    'case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sock="//./pipe/rrh-$$";; *) sock="$d/t.sock";; esac',
+    'node "$d/tray.mjs" "$sock" "$d/tray.log" 2>"$d/tray.err" & t=$!; sleep 0.5',
+    'start OPENCODE_ROUTER_HINTS=1 OPENCODE_ROUTER_EXPERIMENT=hints-v1 OPENCODE_ROUTER_METRICS_SOCKET="$sock"',
+    'post exp; sleep 0.5',
+    'kill "$r" 2>/dev/null; wait "$r" 2>/dev/null; cp "$d/tray.log" "$d/tray-exp.log"',
+    'start OPENCODE_ROUTER_METRICS_SOCKET="$sock"',
+    'post expoff; sleep 0.5',
+    'kill "$r" "$l" "$t" 2>/dev/null; wait 2>/dev/null; exit 0',
 }, "\n") .. "\n"
 local run = proc.run({ argv = { SH, "-s", ABS, P_LEM, P_RT, ROOT .. "/" .. ROUTER, curl }, stdin = driver, timeout_ms = 120000 })
 
@@ -84,9 +105,10 @@ for line in rd("lemonade.log"):gmatch("[^\n]+") do
 end
 local diag = " | rc=" .. tostring(run.code) .. " n=" .. #lem .. " err=" .. rd("router.err"):sub(1, 300)
 local off, on = lem[1], lem[2]
+local function lines(n) local t = {} for l in rd(n):gmatch("[^\n]+") do t[#t + 1] = l end return t end
 
 arm("1 OFF flag unset: no hints header on the forwarded call",
-    #lem == 2 and off ~= nil and type(off.hints) ~= "string", (off and tostring(off.hints) or "nil") .. diag)
+    #lem == 4 and off ~= nil and type(off.hints) ~= "string", (off and tostring(off.hints) or "nil") .. diag)
 
 local hints = nil
 if on and type(on.hints) == "string" then local ok, v = pcall(json.parse, on.hints); if ok then hints = v end end
@@ -103,7 +125,7 @@ arm("3 BODY the forwarded body is byte-identical with and without hints",
 
 local loads = 0
 for _, e in ipairs(lem) do if (e.url or ""):find("load", 1, true) then loads = loads + 1 end end
-arm("4 NO-LOADS the router issued no load call", loads == 0 and #lem == 2, "loads=" .. loads .. diag)
+arm("4 NO-LOADS the router issued no load call", loads == 0 and #lem == 4, "loads=" .. loads .. diag)
 
 local code = src:gsub("//[^\n]*", "")
 local ms = tonumber(code:match("const HINT_SAMPLE_MS = (%d+);"))
@@ -111,6 +133,17 @@ local intervals = 0
 for _ in code:gmatch("setInterval%(sampleHost, HINT_SAMPLE_MS%)") do intervals = intervals + 1 end
 arm("5 CADENCE the host sampler runs every HINT_SAMPLE_MS >= 60000, once",
     ms ~= nil and ms >= 60000 and intervals == 1, "ms=" .. tostring(ms) .. " intervals=" .. intervals)
+
+local exp = lines("tray-exp.log")
+local ev = nil
+if #exp == 1 then local ok, v = pcall(json.parse, exp[1]); if ok then ev = v end end
+arm("6 EXPERIMENT one router.delegate_outcome per delegated call, no task text",
+    ev ~= nil and ev.kind == "router.delegate_outcome" and ev.experiment == "hints-v1" and ev.role == "CODE"
+        and ev.status == 200 and type(ev.latency_ms) == "number" and ev.hints == true
+        and not rd("tray-exp.log"):find("hint-task", 1, true),
+    "lines=" .. #exp .. " " .. rd("tray-exp.log"):sub(1, 300) .. " err=" .. (rd("router.err"):gsub("Lemonade router listening[^\n]*\n", "")):sub(1, 400))
+arm("7 EXP-OFF the socket without an experiment name receives nothing",
+    #lines("tray.log") == #exp and #exp == 1, "tray=" .. rd("tray.log"):sub(1, 300) .. " trayerr=" .. rd("tray.err"):gsub("%s+", " "):sub(1, 500))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

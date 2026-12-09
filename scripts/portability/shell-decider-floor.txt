@@ -15,7 +15,6 @@ scripts/check-mcp-expert-health.sh
 scripts/check-mcp-live-build.sh
 scripts/check-mcp-surface.sh
 scripts/check-mo-full-attestations.sh
-scripts/check-native-lint-attested.sh
 scripts/check-nix-builder-e2e.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
@@ -26,7 +25,6 @@ scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
-scripts/test-awk-float-lc-numeric.sh
 scripts/test-change-class.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
@@ -40,7 +38,6 @@ scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
 scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
-scripts/test-plan-binary-probe.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-preflight-fixtures-default-target.sh
 scripts/test-relay-preflight.sh
