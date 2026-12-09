@@ -14664,6 +14664,7 @@ fn run_reset_state(debug: bool) -> Result<(), String> {
 }
 
 /// ORDER 2740-at6b: how long the reset's reprovision waits before its one retry.
+#[cfg(target_os = "linux")]
 const REPROVISION_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// ORDER 2740-at6b, per the 2026-10-25 retry ruling (automatic backoff retries,
@@ -14672,6 +14673,7 @@ const REPROVISION_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from
 /// (2026-12-09) a single failed build ended the install and a plain `--init`
 /// right after went green. A missing podman binary is not retried: it cannot
 /// change in ten seconds. Pure over its seams, so both outcomes are tested.
+#[cfg(any(target_os = "linux", test))]
 fn reprovision_with_retry(
     mut init: impl FnMut() -> Result<(), String>,
     backoff: std::time::Duration,
