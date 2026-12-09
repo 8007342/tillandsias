@@ -391,9 +391,8 @@ ensure_forge_git_index() {
 forge_src_budget_report() {
     local dir="${1:-/home/forge/src}" line pct size used
     [ -d "$dir" ] || dir="$(dirname "$dir")"
-    line="$(df -P -h "$dir" 2>/dev/null | awk 'NR == 2 { print $2, $3, $5 }')" || return 1
-    [ -n "$line" ] || return 1
-    read -r size used pct <<<"$line"
+    # df's second line, fields 2, 3 and 5 (2721-dr8r: was `| awk 'NR == 2'`)
+    { read -r line && read -r line size used line pct line; } < <(df -P -h "$dir" 2>/dev/null) || return 1
     pct="${pct%\%}"
     case "$pct" in ''|*[!0-9]*) return 1 ;; esac
     [ "$pct" -ge 95 ] || return 1
@@ -1001,17 +1000,13 @@ resolve_forge_seed_branch() { # in the clone; prints "<branch>|<source>"
         text="$(git show "${ref}:.tillandsias/branch-discipline.yaml" 2>/dev/null)" || continue
         [[ -n "$text" ]] || continue
         for key in forge linux; do
-            b="$(awk -v k="${key}:" '
-                /^integration:/ { inb = 1; next }
-                inb && /^[^[:space:]#]/ { inb = 0 }
-                inb && $1 == k { v = $2; gsub(/["\047]/, "", v); print v; exit }
-            ' <<<"$text")"
+            b="$(_seed_yaml_value integration "$key" <<<"$text")"
             if [[ -n "$b" ]] && git show-ref --verify --quiet "refs/remotes/origin/${b}"; then
                 printf '%s|the discipline seed'"'"'s integration.%s (.tillandsias/branch-discipline.yaml at %s)\n' "$b" "$key" "$ref"
                 return 0
             fi
         done
-        b="$(awk '$1 == "default_branch:" { v = $2; gsub(/["\047]/, "", v); print v; exit }' <<<"$text")"
+        b="$(_seed_yaml_value "" default_branch <<<"$text")"
         if [[ -n "$b" ]] && git show-ref --verify --quiet "refs/remotes/origin/${b}"; then
             printf '%s|the discipline seed'"'"'s default_branch (.tillandsias/branch-discipline.yaml at %s)\n' "$b" "$ref"
             return 0
@@ -1025,6 +1020,27 @@ resolve_forge_seed_branch() { # in the clone; prints "<branch>|<source>"
         fi
     done
     return 1
+}
+
+# _seed_yaml_value <section> <key> — the awk resolve_forge_seed_branch used to
+# fork (2721-dr8r, paying forge-helper-shell): on stdin, the first line whose
+# first field is "<key>:" (inside the top-level `<section>:` block when
+# <section> is non-empty; the block ends at the next line starting with
+# neither blank nor #) prints its second field with " and ' removed.
+_seed_yaml_value() {
+    local section="$1" key="$2:" line f1 f2 inb=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ -n "$section" ]]; then
+            if [[ "$line" == "$section:"* ]]; then inb=1; continue; fi
+            [[ $inb = 1 && "$line" =~ ^[^[:space:]#] ]] && inb=0
+            [[ $inb = 1 ]] || continue
+        fi
+        read -r f1 f2 _ <<<"$line"
+        if [[ "$f1" == "$key" ]]; then
+            printf '%s\n' "${f2//[\"\']/}"
+            return 0
+        fi
+    done
 }
 
 checkout_forge_seed_branch() {
@@ -3802,7 +3818,7 @@ claude_record_refresh_current() {
     local bin="$1" record version now tmp
     claude_probe "$bin" || return 1
     record="$(claude_refresh_record_file)"
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     now="$(date +%s)"
     [ -n "$version" ] || return 1
     tmp="${record}.tmp.$$"
@@ -3820,7 +3836,7 @@ claude_refresh_is_current() {
     record="$(claude_refresh_record_file)"
     [ -r "$record" ] && claude_probe "$bin" || return 1
     read -r recorded_version recorded_at <"$record" || return 1
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     now="$(date +%s)"
     case "$recorded_at:$max_age" in
         *[!0-9:]* | :* | *:) return 1 ;;
@@ -3868,7 +3884,7 @@ claude_record_curl_last_good() {
     claude_probe "$bin" || return 1
     last_good="$(claude_last_good_path)"
     version_file="$(claude_last_good_version_file)"
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     recorded="$(cat "$version_file" 2>/dev/null || true)"
     if [ -x "$last_good" ] && [ -n "$version" ] && [ "$version" = "$recorded" ]; then
         return 0
@@ -5068,8 +5084,16 @@ export_project_env() {
     local project_genus="${TILLANDSIAS_PROJECT_GENUS:-}"
     if [ -z "$project_genus" ] && [ -f "$project_path/.tillandsias/config.toml" ]; then
         # Try to read genus from project config
-        project_genus=$(grep -E '^\s*genus\s*=' "$project_path/.tillandsias/config.toml" 2>/dev/null | \
-            sed 's/.*=\s*"\([^"]*\)".*/\1/' || echo "")
+        # (2721-dr8r: was grep -E '^\s*genus\s*=' | sed 's/.*=\s*"\([^"]*\)".*/\1/':
+        # every genus line, its last `= "..."` value, or the line itself when
+        # it has none; joined by newlines with the trailing ones dropped)
+        local _gl
+        while IFS= read -r _gl || [ -n "$_gl" ]; do
+            [[ $_gl =~ ^[[:space:]]*genus[[:space:]]*= ]] || continue
+            [[ $_gl =~ ^.*=[[:space:]]*\"([^\"]*)\".*$ ]] && _gl="${BASH_REMATCH[1]}"
+            project_genus+="$_gl"$'\n'
+        done 2>/dev/null <"$project_path/.tillandsias/config.toml"
+        while [[ $project_genus == *$'\n' ]]; do project_genus="${project_genus%$'\n'}"; done
     fi
     if [ -z "$project_genus" ]; then
         # Fallback to TILLANDSIAS_PROJECT env var if available
