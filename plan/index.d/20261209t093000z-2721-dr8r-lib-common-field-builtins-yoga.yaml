@@ -1,0 +1,23 @@
+packets:
+  - packet_id: lib-common-field-extractions-to-bash-builtins
+    order: 2721-dr8r
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-field-builtins.lua, scripts/lua/test-forge-seed-branch-resolution.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace eight awk/sed/grep field extractions in images/default/lib-common.sh with bash builtins: resolve_forge_seed_branch's discipline-file reads, export_project_env's genus grep|sed, forge_src_budget_report's df|awk, and three claude_version|awk callers (forge-helper-shell 211 -> 203 measured at the branch head)
+    context: |
+      Follows 2720-b9aj (merged #2169). Coordinator direction 2026-12-08 (macuahuitl-fedora): drive the shell-out backlog down in bundles; leave
+      _require_release_harness, the hook installers and the git calls alone (the git show / show-ref calls stay). The warm-model sed in
+      warm_tier_model_fail_soft is left to the Local Models owners. These sites only pulled one field out of text, so a read loop is the
+      whole port; no Lua module is needed.
+    exit_criteria:
+      - the eight sites fork no awk, sed or grep and the forge-helper-shell counter falls by eight
+      - a fixture runs each pre-port function and its port side by side on the same inputs with every external stubbed, and a mutant arm shows it would notice a section-boundary difference
