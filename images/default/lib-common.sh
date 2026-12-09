@@ -1179,7 +1179,7 @@ _clone_project_from_mirror_impl() {
             local github_url=""
             if [[ -n "$mirror_origin" ]]; then
                 # Strip user[:password]@ prefix if present.
-                github_url="$(echo "$mirror_origin" | sed -E 's#https://[^@/]+@#https://#')"
+                github_url="$(_ctx_strip_url_creds "$mirror_origin")"
             fi
             if [[ -n "$github_url" ]] && [[ "$github_url" != "$src" ]]; then
                 git remote set-url origin "$github_url" 2>/dev/null || true
@@ -1306,7 +1306,7 @@ _clone_project_from_mirror_impl() {
                     #     from upstream, or upstream is genuinely empty.
                     local advertised
                     advertised="$(git ls-remote "git://$(git_mirror_host)/${TILLANDSIAS_PROJECT}" 2>/dev/null || true)"
-                    if [[ -n "$advertised" ]] && ! echo "$advertised" | grep -q $'\tHEAD$'; then
+                    if [[ -n "$advertised" ]] && ! _ctx_lists_head "$advertised"; then
                         echo "[forge] The mirror ADVERTISES refs but its HEAD is unset (unborn-HEAD mirror defect)." >&2
                         echo "[forge] Restart/rebuild the tillandsias-git container so ensure-mirror-head repairs it (images/git/ensure-mirror-head.sh)." >&2
                     else
@@ -5476,6 +5476,23 @@ _ctx_exported() {
     local d
     d="$(declare -p "$1" 2>/dev/null)" || return 1
     [[ "$d" == "declare -x"* || "$d" == "declare -"*x*" "* ]]
+}
+
+# _ctx_strip_url_creds <url> — `echo <url> | sed -E 's#https://[^@/]+@#https://#'`:
+# the first https://user[:password]@ loses its credentials.
+_ctx_strip_url_creds() {
+    local re='https://[^@/]+@'
+    if [[ "$1" =~ $re ]]; then
+        printf '%s\n' "${1/"${BASH_REMATCH[0]}"/https://}"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# _ctx_lists_head <ls-remote text> — 0 when a line ends in TAB HEAD:
+# `echo <text> | grep -q $'\tHEAD$'`.
+_ctx_lists_head() {
+    [[ $'\n'"$1"$'\n' == *$'\tHEAD\n'* ]]
 }
 
 # _ctx_accel_class <envelope> — `sed -n 's/.*accel_class=\([^ ]*\).*/\1/p'`
