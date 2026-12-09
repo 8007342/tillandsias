@@ -311,8 +311,10 @@ measured.
 - **THEN** every pinned model SHALL be restored from its own modelfile minus
   `num_gpu`, with no `num_gpu 0` left and its other parameters intact
 - **AND** the pin record SHALL be removed
-- Measurable: `scripts/lua/test-decode-floor-pin.lua` arm 3 (gate step
-  `840-1647-fb52`).
+- RETIRED by 2719-psdf: the ollama daemon and its decode-floor pin are gone
+  from the inference image (Lemonade is its only server); the fixture and gate
+  step 840-1647-fb52 were removed with it. A Lemonade-shaped replacement is open
+  spec debt.
 
 #### Scenario: A stalled GPU runner is ended and its model quarantined to the CPU
 <!-- order: 1648-gy9z (793-a8e7 S4) -->
@@ -326,8 +328,8 @@ measured.
   cannot be attributed to one GPU model, SHALL be logged `watchdog blind:` and
   left alone, never killed
 - **AND** `OLLAMA_LOAD_TIMEOUT=2m` bounds a stalled model load on that lane
-- Measurable: `scripts/lua/test-gpu-stall-watchdog.lua` (gate step
-  `850-1648-gy9z`). The measured hang (793-a8e7: a cold qwen2.5:3b load stuck
+- RETIRED by 2719-psdf with the ollama daemon (the watchdog read its runners);
+  the fixture and gate step 850-1648-gy9z were removed with it. The measured hang (793-a8e7: a cold qwen2.5:3b load stuck
   at 40% prefill for over 9 minutes) was not reproduced in 8 cold loads on
   yolanda 2026-10-12.
 
