@@ -224,4 +224,8 @@ proc.run({ argv = { "rm", "-rf", ROOT .. "/" .. REL }, timeout_ms = 30000 })
 if #failed > 0 then
     verdict.emit("violation:inference-supervise:" .. #failed .. "-failed", 1)
 end
-verdict.ok("inference-supervise", passed .. " arms")
+-- 2731-sgiu: a host where unshare cannot make a user+pid namespace (darwin)
+-- runs only the child-regime arms; say so in the verdict, so the litmus can
+-- accept that count only alongside the named could-not-run, never silently.
+local pid1_cnr = stdout:find("skip: PID-1 regime", 1, true) ~= nil
+verdict.ok("inference-supervise", passed .. " arms" .. (pid1_cnr and " pid1-regime:could-not-run:no-user-pid-namespace" or ""))
