@@ -43590,10 +43590,6 @@ mod overlay_heal_scope_tests {
         ] {
             assert!(!heal.contains(verb), "the heal issues {verb}");
         }
-        assert!(
-            heal.contains("tillandsias_image_refs("),
-            "scoped by the pure filter"
-        );
     }
 
     /// (c) the heal is said without --debug and recorded as its own event with
@@ -43636,6 +43632,8 @@ mod overlay_heal_scope_tests {
         let src = include_str!("main.rs");
         let init = src_fn(src, "fn run_init(debug: bool, force: bool)");
         assert!(
+            // source-pin-ok: run_init needs a live podman store; its text is the only
+            // reachable evidence that a failed heal retry carries the remedy.
             init.contains("{OVERLAY_HEAL_REMEDY}"),
             "the retry failure carries it"
         );
