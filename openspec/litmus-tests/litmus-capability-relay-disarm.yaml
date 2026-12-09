@@ -1,9 +1,12 @@
 # @trace spec:inference-policy-router, order:2713-injn
 #
 # The Lemonade host relay used to arm once and never disarm, so a Lemonade
-# outage had no relay event for CAP to follow. It now re-reads the cached
-# host-mode decision while armed; when host mode turns off it tears every lane
-# down, requests one CAP rewrite, and re-arms when Lemonade answers again.
+# outage had no relay event for CAP to follow. It now waits on host-mode
+# change events (published by lemonade_host::decide_host_mode_cached, the same
+# change that requests a CAP rewrite), with no timer of its own (rule
+# 2026-10-28: no polling faster than minutes). When host mode turns off it
+# tears every lane down, requests one CAP rewrite, and re-arms on the event
+# that says Lemonade is back.
 # Behaviour (a disarm bumps the epoch exactly once) is pinned by the cargo test
 # capability::tests::relay_disarm_bumps_the_epoch_exactly_once; this gate runs
 # the Lua guard that pins the wiring, with its negative controls.
@@ -11,8 +14,8 @@ name: litmus:capability-relay-disarm
 spec: inference-policy-router
 phase: pre-build
 description: >
-  The relay disarms when host mode goes off and that disarm requests a CAP
-  rewrite; the guard's rc and verdict are both judged.
+  The relay disarms on the host-mode-off event (no relay timer) and that
+  disarm requests a CAP rewrite; the guard's rc and verdict are both judged.
 severity: medium
 size: instant
 
@@ -22,7 +25,7 @@ preconditions:
 
 critical_path:
   - step: "the disarm guard passes on the tree, negative controls included; rc must be 0"
-    command: "B=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; out=$(\"$B\" script run scripts/lua/check-capability-relay-disarm.lua 2>&1); rc=$?; [ \"$rc\" -eq 0 ] && [ \"$out\" = 'ok:capability-relay-disarm:7 arms' ] && echo 'ok: relay disarm wired' || { echo \"FAIL rc=$rc out=[$out]\"; exit 1; }"
+    command: "B=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; out=$(\"$B\" script run scripts/lua/check-capability-relay-disarm.lua 2>&1); rc=$?; [ \"$rc\" -eq 0 ] && [ \"$out\" = 'ok:capability-relay-disarm:9 arms' ] && echo 'ok: relay disarm wired' || { echo \"FAIL rc=$rc out=[$out]\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: relay disarm wired"
 
@@ -43,7 +46,8 @@ observability:
 rollback:
   on_failure: >
     The relay stopped disarming on host mode off, or the disarm no longer
-    requests a CAP rewrite. Restore disarm_on_host_mode_off and its call with
-    crate::capability::request_refresh in linux_relay.rs, then rerun
+    requests a CAP rewrite. Restore wait_for_disarm with
+    crate::capability::request_refresh in linux_relay.rs (no timer) and the
+    host-mode event in lemonade_host.rs, then rerun
     cargo test -p tillandsias-headless --features host-services relay_disarm.
   command: "grep -n 'disarm_on_host_mode_off' crates/tillandsias-headless/src/linux_relay.rs"
