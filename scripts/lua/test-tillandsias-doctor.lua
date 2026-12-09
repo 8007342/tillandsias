@@ -152,14 +152,10 @@ arm("6 ROUTER both router rows are failed with a reason",
         and #direct.detail > 0 and #proxied.detail > 0,
     show(direct) .. " / " .. show(proxied))
 
--- 2710-q7tg moved the context body out of lib-common.sh: inject_startup_context
--- renders lua/startup-context.md.tmpl, so the text lives in the template.
 local lib = fs.read("images/default/lib-common.sh") or ""
 local ctx = lib:match("inject_startup_context%(%) {.-\n}\n") or ""
-local tmpl = fs.read("images/default/lua/startup-context.md.tmpl") or ""
 arm("7 CONTEXT the forge startup context names tillandsias-doctor",
-    ctx:find("_startup_ctx render", 1, true) ~= nil and tmpl:find("tillandsias-doctor", 1, true) ~= nil,
-    "renders=" .. tostring(ctx:find("_startup_ctx render", 1, true) ~= nil) .. " tmpl_names=" .. tostring(tmpl:find("tillandsias-doctor", 1, true) ~= nil))
+    ctx:find("tillandsias-doctor", 1, true) ~= nil, #ctx > 0 and "inject_startup_context found" or "no inject_startup_context")
 
 -- 2070-mtf9: a live listener plus the tray's lane-stale marker beside it.
 fs.mkdir(REL .. "/live")
