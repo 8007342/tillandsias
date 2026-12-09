@@ -175,6 +175,7 @@ specs:
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
   - litmus:land-queue-attest-fetch
+  - litmus:plan-lane-paths-shared
   - litmus:append-vs-origin-fold
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
