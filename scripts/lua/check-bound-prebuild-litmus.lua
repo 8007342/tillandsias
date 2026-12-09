@@ -130,7 +130,7 @@ local function input_key(p)
     for _, a in ipairs(p.sel or {}) do if not seen[a] then seen[a] = true; paths[#paths + 1] = a end end
     for tok in (y.stdout or ""):gmatch("[%w_%.%-/]+") do
         tok = tok:gsub("^%./", ""):gsub("[%.]+$", "")
-        if tok:find("/", 1, true) and tok:sub(1, 1) ~= "/" and not seen[tok] then
+        if tok:find("/", 1, true) and tok:sub(1, 1) ~= "/" and not tok:find("^%a:[/\\]") and not seen[tok] then
             seen[tok] = true
             paths[#paths + 1] = tok
         end
