@@ -164,6 +164,7 @@ specs:
   litmus_tests:
   - litmus:cheatsheet-tier-discipline
   - litmus:cheatsheets-license-allowlist-shape
+  - litmus:startup-context-render
   coverage_ratio: 67
   last_verified: '2026-05-29'
 - spec_id: ci-release
@@ -174,6 +175,8 @@ specs:
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
   - litmus:land-queue-attest-fetch
+  - litmus:plan-lane-paths-shared
+  - litmus:append-vs-origin-fold
   - litmus:dead-env-branches-fixture
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
@@ -764,6 +767,8 @@ specs:
   - litmus:local-models-experts-context
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
+  - litmus:capability-resource-served
+  - litmus:capability-relay-and-refresh
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
   - litmus:router-meter-dump

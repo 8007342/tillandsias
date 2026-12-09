@@ -24,7 +24,7 @@ size: instant
 
 preconditions:
   - scripts/lua/check-sigpipe-verdict-pipelines-added.lua is present (the .sh until 2701-gr4c)
-  - scripts/test-sigpipe-verdict-pipelines.sh is present and executable
+  - scripts/lua/test-sigpipe-verdict-pipelines.lua is present (the .sh until 2713-55iu)
   - git is available (the enforcer is diff-scoped)
 
 critical_path:
@@ -32,9 +32,11 @@ critical_path:
     # Reproduces the early-match failure, then proves it is SIGPIPE and not
     # something else via the late-match and pipefail-off controls, then proves
     # the here-string rewrite is immune under identical conditions.
-    command: "bash scripts/test-sigpipe-verdict-pipelines.sh 2>&1 | tail -1"
-    timeout_ms: 120000
-    expected_behavior: "ok:sigpipe-verdict-pipelines-fixture:22"
+    # Lua since 2713-55iu: the .sh's 22 arms, its two preconditions as arms,
+    # and a mutant guard that ignores `# sigpipe-ok:` (25).
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-sigpipe-verdict-pipelines.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:sigpipe-verdict-pipelines:25 arms"
 
   # `-eq`, NOT `=` — BSD wc PADS ITS COUNT AND THIS FAILED ON EVERY macOS HOST.
   # `echo "$out" | wc -l` prints "       1" on BSD/macOS and "1" on GNU, so the

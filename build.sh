@@ -3553,7 +3553,10 @@ _gs_one() {
     # a concurrent step that rotated or truncated it between them left a refusal
     # that printed an empty block and kept nothing (#1349, macuahuitl
     # 2026-11-22). TILLANDSIAS_GATE_METRICS_ATTRIBUTION is the fixture's seam.
-    _metrics_attr_bin="${TILLANDSIAS_GATE_METRICS_ATTRIBUTION:-$SCRIPT_DIR/scripts/gate-step-metrics-attribution.sh}"
+    # ORDER 2688-ysqu: the default attributor is scripts/lua/gate-step-metrics-attribution.lua,
+    # run by this gate's plan binary; its FIRST stdout line is the result (the second is
+    # the runtime's house verdict). The seam still names a bash script.
+    _metrics_attr_bin="${TILLANDSIAS_GATE_METRICS_ATTRIBUTION:-}"
     _metrics_snap="${TMPDIR:-/tmp}/gate-leak-$$-${_step_path##*/}.jsonl"
     _metrics_snap_why=""
     if [ -f "$_metrics_shared" ]; then
@@ -3561,7 +3564,14 @@ _gs_one() {
         # shared log can be large, and this runs after every step.
         tail -n "+$(( ${_metrics_shared_before:-0} + 1 ))" "$_metrics_shared" > "$_metrics_snap" 2>/dev/null \
             || { : > "$_metrics_snap" 2>/dev/null; _metrics_snap_why="copy-failed"; }
-        _metrics_attr="$(bash "$_metrics_attr_bin" "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+        if [ -n "$_metrics_attr_bin" ]; then
+            _metrics_attr="$(bash "$_metrics_attr_bin" "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+        elif [ -n "${_gs_plan:-}" ]; then
+            _metrics_attr="$("$_gs_plan" script run "$SCRIPT_DIR/scripts/lua/gate-step-metrics-attribution.lua" -- "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+            _metrics_attr="${_metrics_attr%%$'\n'*}"
+        else
+            _metrics_attr="verdict=refuse could-not-attribute:no-plan-binary"
+        fi
         case "$_metrics_attr" in
             ours=0\ *verdict=refuse*)
                 _warn "the shared timing log gained id-less record(s) during ${_step_path##*/} ($_metrics_attr); this gate's own fallback is private (1966-ubsw), so they were written outside it and this step is not refused. The line(s):"
