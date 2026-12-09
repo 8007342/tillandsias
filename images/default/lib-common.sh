@@ -3812,8 +3812,9 @@ claude_probe() {
 
 claude_version() {
     local bin="$1" version
-    version="$(timeout 30 env DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
-        "$bin" --version 2>/dev/null | head -1)" || version="?"
+    version=""
+    IFS= read -r version < <(timeout 30 env DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
+        "$bin" --version 2>/dev/null) || true
     printf '%s\n' "${version:-?}"
 }
 
@@ -3888,7 +3889,8 @@ claude_restore_cached_launcher() {
     # hosts) produces the same basename list as GNU find in the Linux image.
     version="$(find "$share/versions" -mindepth 1 -maxdepth 1 -type f \
         -perm -u+x 2>/dev/null | awk -F/ '{print $NF}' \
-        | LC_ALL=C sort -V | tail -1)"
+        | LC_ALL=C sort -V)" || true
+    version="${version##*$'\n'}"
     [ -n "$version" ] || return 1
     ln -sfn "$HOME/.local/share/claude/versions/$version" "$launcher" 2>/dev/null
     [ -x "$launcher" ]
