@@ -591,10 +591,26 @@ fn main() {
     // the only curated-metrics artifact meant for the repo. Read-only on the
     // digest; dispatched early, it touches nothing else.
     if user_args.first().map(String::as_str) == Some("metrics-rollup") {
-        let dir = tillandsias_core::config::state_dir().join("metrics-digest");
-        std::process::exit(tillandsias_metrics::curated_rollup::run_cli(
+        let state = tillandsias_core::config::state_dir();
+        // 2727-w6xp: the week's A/B verdicts ride along, counts-only.
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli_with(
             &user_args[1..],
-            &dir,
+            &state.join("metrics-digest"),
+            Some(&state.join("router").join("verdicts")),
+        ));
+    }
+
+    // Order 2727-w6xp (lane C of router-adaptive-runtime-and-ab-testing):
+    // `metrics-verdict <exp> [--seed N] [--expiry-days N] [--promote]`. Reads
+    // only the local digest and <state>/router/experiments.json, records the
+    // verdict under <state>/router/verdicts, and with --promote writes the
+    // durable tuning ONLY from a live promote verdict. No network, no repo.
+    if user_args.first().map(String::as_str) == Some("metrics-verdict") {
+        let state = tillandsias_core::config::state_dir();
+        std::process::exit(tillandsias_metrics::ab_verdict::run_cli(
+            &user_args[1..],
+            &state.join("metrics-digest"),
+            &state.join("router"),
         ));
     }
 
