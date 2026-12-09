@@ -21,7 +21,12 @@
 #   sealed     8 x 503 sealed then success -> never capped
 #   mixed      conn, auth, dns, auth, 503, auth -> capped on the 3rd AUTH only
 #   reset      auth, auth, token-then-auth, auth, auth -> capped at run 5
-#   unknown    an unrecognised failure counts as auth (fail closed)
+#   unknown    an unrecognised failure counts as auth (fail closed) and logs
+#              counted-unrecognised: with the Agent's error text
+#   redacted   that line never carries the secret_id (UUID) or a token
+#              (hvs./s.); AppRole material that is not UUID-shaped is withheld
+#   quiet      negative control: recognised refusals and outages never log
+#              counted-unrecognised:
 #   signal     an Agent killed by a signal is not restarted
 #   valid      a good SecretID logs in once and stays up
 #   config     both Agent configs set exit_on_err = true
@@ -68,6 +73,9 @@ case "$o" in
     sealed) api 503 'Vault is sealed'; exit 1 ;;
     auth) api 400 'invalid role or secret ID'; exit 1 ;;
     unknown) echo '[ERROR] agent: something new went wrong' >&2; exit 1 ;;
+    leaky) pad=""; i=0; while [ "$i" -lt 80 ]; do pad="$pad pad"; i=$((i + 1)); done
+        echo "[ERROR] agent: unexpected reply for secret_id=$LEAK_SECRET with client token hvs.CAESIFakeTokenK3yk0123456789 (s.legacyTokenK3yk)$pad" >&2; exit 1 ;;
+    leaklit) echo "[ERROR] agent: unexpected reply quoting $LEAK_SECRET verbatim" >&2; exit 1 ;;
     ok) echo tok > "$VAULT_TOKEN_FILE"; while :; do sleep 1; done ;;
     okauth) echo tok > "$VAULT_TOKEN_FILE"; api 400 'invalid role or secret ID'; exit 1 ;;
     term) kill -TERM $$; sleep 5; exit 3 ;;
@@ -152,6 +160,40 @@ echo "ok: reset arm: a token-writing run resets the count"
 run_arm unknown unknown
 [ "$RC" -eq 75 ] && [ "$COUNT" -eq 3 ] || fail "unknown: rc=$RC after $COUNT, want 75 after 3"
 echo "ok: unknown arm: an unrecognised failure counts as a refusal (fail closed)"
+
+grep -Fq '[vault-agent] counted-unrecognised: [ERROR] agent: something new went wrong' "$WORK/unknown.err" \
+    || fail "unknown: no counted-unrecognised: line carrying the Agent's error text"
+echo "ok: unknown arm: counted-unrecognised: carries the Agent's error text"
+
+LEAK_SECRET=3f2a9c4e-1b7d-4e8f-9a6b-2c5d7e8f0a1b
+printf '{"role_id":"role-k3yk","secret_id":"%s"}\n' "$LEAK_SECRET" > "$WORK/approle.json"
+export LEAK_SECRET
+run_arm redacted leaky
+[ "$RC" -eq 75 ] && [ "$COUNT" -eq 3 ] || fail "redacted: rc=$RC after $COUNT, want 75 after 3 (still counted)"
+grep -Fq 'counted-unrecognised:' "$WORK/redacted.err" || fail "redacted: no counted-unrecognised: line"
+grep -F 'counted-unrecognised:' "$WORK/redacted.err" > "$WORK/redacted.lines"
+grep -Fq "$LEAK_SECRET" "$WORK/redacted.lines" && fail "redacted: the secret_id reached the log"
+grep -Fq 'hvs.CAESIFakeToken' "$WORK/redacted.lines" && fail "redacted: an hvs. token reached the log"
+grep -Fq 's.legacyToken' "$WORK/redacted.lines" && fail "redacted: an s. token reached the log"
+grep -Fq 'secret_id=<uuid>' "$WORK/redacted.lines" || fail "redacted: secret_id not replaced by <uuid>"
+grep -Fq 'client token <token>' "$WORK/redacted.lines" || fail "redacted: hvs. token not replaced by <token>"
+# "[vault-agent] counted-unrecognised: " is 36 chars; the text is capped at 300.
+while IFS= read -r l; do [ "${#l}" -eq 336 ] || fail "redacted: line of ${#l} chars, want 336 (36 + the 300-char cap)"; done < "$WORK/redacted.lines"
+echo "ok: redacted arm: secret_id and hvs./s. tokens replaced, capped at 300, still counted"
+
+LEAK_SECRET=secret-k3yk
+printf '{"role_id":"role-k3yk","secret_id":"%s"}\n' "$LEAK_SECRET" > "$WORK/approle.json"
+run_arm withheld leaklit
+grep -Fq 'counted-unrecognised: <withheld: the error text contains AppRole or token material>' "$WORK/withheld.err" \
+    || fail "withheld: non-UUID AppRole material was not withheld"
+grep -F 'counted-unrecognised:' "$WORK/withheld.err" > "$WORK/withheld.lines"
+grep -Fq "$LEAK_SECRET" "$WORK/withheld.lines" && fail "withheld: the secret_id reached the log"
+echo "ok: withheld arm: literal AppRole material withholds the whole text"
+
+for a in capped uncapped mixed reset sealed outage; do
+    grep -Fq 'counted-unrecognised:' "$WORK/$a.err" && fail "quiet: $a logged counted-unrecognised: for a recognised failure"
+done
+echo "ok: quiet control: recognised refusals and outages never log counted-unrecognised:"
 
 run_arm signal term
 [ "$RC" -gt 128 ] && [ "$COUNT" -eq 1 ] || fail "signal: rc=$RC count=$COUNT, want rc>128 after 1"

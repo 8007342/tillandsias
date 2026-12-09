@@ -86,8 +86,35 @@ classify_exit() {
     elif grep -Eq 'connection refused|no such host|i/o timeout|connection reset|Code: (500|502|503|504)\.|[Vv]ault is sealed|context deadline exceeded|: EOF' "$1"; then
         echo outage
     else
-        echo auth
+        echo unrecognised
     fi
+}
+
+# report_unrecognised <run-log>: one container-log line carrying the Agent's
+# error text, so a new failure shape can be added to classify_exit. Redacted
+# first: UUIDs (role_id / secret_id shape), Vault tokens (hvs. hvb. hvr. s. b.)
+# and any long opaque run become placeholders; if the AppRole material or the
+# sink's token still appears literally, the text is withheld entirely. Never
+# prints a file's contents. Capped at 300 characters.
+report_unrecognised() {
+    _raw="$(sed -n -E \
+        -e '/[Ee][Rr][Rr][Oo][Rr]/!d' \
+        -e 's/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/<uuid>/g' \
+        -e 's/(^|[^A-Za-z0-9])(hvs|hvb|hvr|s|b)\.[A-Za-z0-9_-]{6,}/\1<token>/g' \
+        -e 's/[A-Za-z0-9+\/_=-]{32,}/<opaque>/g' \
+        -e p "$1")"
+    for _f in "$ROLE_ID_FILE" "$SECRET_ID_FILE" "$SINK_FILE"; do
+        [ -s "$_f" ] || continue
+        _v="$(cat "$_f")"
+        [ "${#_v}" -ge 4 ] || continue
+        case "$_raw" in *"$_v"*) _raw="<withheld: the error text contains AppRole or token material>" ;; esac
+    done
+    set -f
+    # shellcheck disable=SC2086  # word-split on purpose: joins lines, squeezes blanks
+    set -- $_raw
+    set +f
+    _one="$*"
+    printf '[vault-agent] counted-unrecognised: %.300s\n' "${_one:-<no error line>}" >&2
 }
 
 _fifo="${RUN_LOG}.fifo"
@@ -132,6 +159,8 @@ while :; do
     # Any token the dead Agent left behind has expired: that is why it re-logged in.
     rm -f "$SINK_FILE"
     _kind="$(classify_exit "$RUN_LOG")"
+    # Unrecognised failures count as refusals (fail closed), and say so.
+    [ "$_kind" = unrecognised ] && report_unrecognised "$RUN_LOG"
     if [ "$_kind" = outage ]; then
         _wait="$_backoff"
         _backoff=$((_backoff * 2))
