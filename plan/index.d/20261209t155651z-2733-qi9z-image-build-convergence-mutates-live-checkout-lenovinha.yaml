@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora, sibling of 2732-54j8).
+packets:
+  - packet_id: the-image-build-convergence-fixture-never-writes-into-the-checkout-it-gates
+    order: "2733-qi9z"
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, fixture, release-cut]
+    estimated_hours: 2
+    title: "test-image-build-convergence.sh runs in a throwaway worktree, never the live checkout, and proves the live tree byte-identical"
+    context: |
+      Sibling of 2732-54j8, found while fixing it. scripts/test-image-build-convergence.sh
+      (litmus:image-build-convergence-shape) writes VERSION and a Containerfile in $ROOT, the live
+      checkout, and STAGES the Containerfile edit (git add). A concurrent gate reading the tree
+      or the index sees the mutation, the same race that reddened the v56.12.9.1 cut gate.
+    exit_criteria:
+      - "Every VERSION, Containerfile and index write lands in a throwaway worktree, not $ROOT."
+      - "An arm proves the live checkout's fingerprint (HEAD, tracked diff, untracked list) identical before and after."
+      - "The sentinel repair of an older killed run's damage in the live tree still works."
+    unscoreable: "unpinnable-until-the-guard-exists: the fixture's own live-tree fingerprint arm; pre-fix result: VERSION and the index mutated during the run."
+    next_action: "Claimed by lenovinha; bundled into #2188 (work/2732-54j8) at the coordinator's request."
+    provenance: "macuahuitl-fedora, 2026-12-09, after #2188 named the sibling."
+    events:
+      - type: filed
+        ts: "2026-12-09T15:56:51Z"
+        host: lenovinha
+        summary: "filed ready"
