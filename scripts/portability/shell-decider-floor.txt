@@ -40,7 +40,6 @@ scripts/test-plan-only-lane-structural.sh
 scripts/test-preflight-fixtures-default-target.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
-scripts/test-sigpipe-verdict-pipelines.sh
 scripts/test-tool-materialize.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-version-monotonic.sh
