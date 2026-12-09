@@ -30,7 +30,11 @@ local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local GUARD = "scripts/lua/check-plan-binary-probe-usage.lua" -- the .sh until 2701-gr4c
 local RUNS = tonumber(env.get("TILLANDSIAS_DETERMINISM_RUNS") or "") or 20
+-- The file that flaked on 2026-09-12 was scripts/test-fragment-status-loss.sh. It is
+-- Lua since 2717-7v6d, so its bytes are FROZEN as data (a synthetic stand-in of the
+-- same size did not reproduce the flake) and planted under its old name in the tree.
 local SUBJECT = "scripts/test-fragment-status-loss.sh"
+local FROZEN = "scripts/fixtures/probe-usage-flake-subject.sh.txt"
 local PROBE = "resolve_plan_binary() { echo /bin/true; }\n"
 
 local function tree(subject_body)
@@ -44,10 +48,10 @@ local function guard(d, subject)
     return T:run{ PLAN, "script", "run", subject or GUARD, env = { PLAN_PROBE_ROOT = d.abs }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000, refusal_ok = true }
 end
 
-if not fs.exists(SUBJECT) then
-    T:arm("1 the real flaking file is present (this arm has no subject without it)", false, SUBJECT .. " is absent")
+if not fs.exists(FROZEN) then
+    T:arm("1 the real flaking file is present (this arm has no subject without it)", false, FROZEN .. " is absent")
 else
-    local d = tree(fs.read(SUBJECT))
+    local d = tree(fs.read(FROZEN))
     local seen, order, t0 = {}, {}, time.now_ms()
     for _ = 1, RUNS do
         local v = text.trim(guard(d).stdout or "")
