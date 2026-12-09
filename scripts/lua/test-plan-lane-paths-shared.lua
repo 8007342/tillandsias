@@ -2,7 +2,7 @@
 --
 -- test-plan-lane-paths-shared.lua — the land queue's lane=plan-only classifier
 -- and the pre-push hook's plan-only lane read ONE path set
--- (scripts/lib-plan-lane-paths.sh), so a candidate whose ledger files sit
+-- (scripts/plan-lane-paths.txt, data), so a candidate whose ledger files sit
 -- outside that set takes the full gate instead of requeueing forever.
 --
 -- #2062 and #2098 carried plan/benchmarks/*: the queue classified the merge
@@ -16,10 +16,10 @@
 --   3 NESTED      plan/issues/a/x.md is admitted, plan/issues/a/b/x.md and
 --                 plan/index.d/a/x.yaml are not (the hook's nesting rules)
 --   4 SAME SET    the hook's attempt_plan_only_lane case arms name exactly the
---                 lib's <dir>?*<suffix> set, in order
+--                 data file's <dir>?*<suffix> set, in order
 --   5 REQUEUE     a push-did-not-land requeue carries the hook's first refusal
 --                 line in its say line and in the PR comment
--- FAILS ON THE PRE-FIX TREE: no lib exists, and arm 1 answers plan-only.
+-- FAILS ON THE PRE-FIX TREE: no path set exists, and arm 1 answers plan-only.
 --
 -- Verdict: ok:plan-lane-paths-shared:<n> arms | violation:plan-lane-paths-shared:<n>-failed
 
@@ -27,8 +27,8 @@ local fixture = require "common.fixture"
 local T = fixture.new("plan-lane-paths-shared")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
-if not fs.exists("scripts/lib-plan-lane-paths.sh") then
-    T:refuse("no-lib", "scripts/lib-plan-lane-paths.sh is absent: the queue and the hook keep separate path sets")
+if not fs.exists("scripts/plan-lane-paths.txt") then
+    T:refuse("no-set", "scripts/plan-lane-paths.txt is absent: the queue and the hook keep separate path sets")
 end
 local S = T:scratch("pl")
 
@@ -43,11 +43,11 @@ fs.write(S.rel .. "/classify.sh", table.concat({
     'base="$(git rev-parse HEAD)"',
     'mkdir -p "$(dirname "$add")" && echo x > "$add" && git add -A && git commit -qm add',
     '_SELF_DIR="$root/scripts"',
-    '. "$root/scripts/lib-plan-lane-paths.sh"',
-    'eval "$(sed -n "/^delta_plan_only() {/,/^}/p" "$root/scripts/land-queue.sh")"',
+    'PLAN_LANE_PATHS_FILE="$root/scripts/plan-lane-paths.txt"',
+    'eval "$(sed -n "/^plan_lane_path_admitted() {/,/^}/p;/^delta_plan_only() {/,/^}/p" "$root/scripts/land-queue.sh")"',
     'if delta_plan_only "$base" HEAD; then echo lane=plan-only; else echo lane=full; fi',
 }, "\n") .. "\n")
-fs.write(S.rel .. "/admit.sh", '. "$1/scripts/lib-plan-lane-paths.sh"; shift\n'
+fs.write(S.rel .. "/admit.sh", 'PLAN_LANE_PATHS_FILE="$1/scripts/plan-lane-paths.txt"; eval "$(sed -n "/^plan_lane_path_admitted() {/,/^}/p" "$1/scripts/land-queue.sh")"; shift\n'
     .. 'for p in "$@"; do if plan_lane_path_admitted "$p"; then echo "IN $p"; else echo "OUT $p"; fi; done\n')
 
 local function classify(n, path)
@@ -74,17 +74,18 @@ local stop = body:find("\n                %*%)")
 body = stop and body:sub(1, stop) or ""
 local arms = {}
 for arm in body:gmatch("\n                (plan/[^\n]-)%)\n") do arms[#arms + 1] = arm end
-local lib = fs.read("scripts/lib-plan-lane-paths.sh")
-local set = lib:match('PLAN_LANE_PATH_SET="(.-)"') or ""
 local want = {}
-for dir, suf in set:gmatch("(%S+)%s+(%S+)%s+%d") do want[#want + 1] = dir .. "?*" .. suf end
-T:arm("4 SAME SET the hook's plan-only case arms equal the lib's set",
+for line in (fs.read("scripts/plan-lane-paths.txt") .. "\n"):gmatch("([^\n]*)\n") do
+    local dir, suf = line:match("^(plan/%S*)%s+(%S+)%s+%d+%s*$")
+    if dir then want[#want + 1] = dir .. "?*" .. suf end
+end
+T:arm("4 SAME SET the hook's plan-only case arms equal the data file's set",
     #arms > 0 and table.concat(arms, " ") == table.concat(want, " "),
-    "hook=[" .. table.concat(arms, " ") .. "] lib=[" .. table.concat(want, " ") .. "]")
+    "hook=[" .. table.concat(arms, " ") .. "] file=[" .. table.concat(want, " ") .. "]")
 
 local q = fs.read("scripts/land-queue.sh")
 T:arm("5 REQUEUE push-did-not-land names the hook's first refusal line",
     q:find('first refusal: $_prc_why', 1, true) ~= nil and q:find('First refusal line: \\`$_prc_why\\`', 1, true) ~= nil
-    and q:find('. "$_SELF_DIR/lib-plan-lane-paths.sh"', 1, true) ~= nil, "land-queue.sh lost the refusal headline or the lib")
+    and q:find('PLAN_LANE_PATHS_FILE="$_SELF_DIR/plan-lane-paths.txt"', 1, true) ~= nil, "land-queue.sh lost the refusal headline or stopped reading the path set")
 
 T:finish()

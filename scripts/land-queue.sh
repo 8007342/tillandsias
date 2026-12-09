@@ -117,9 +117,28 @@ _SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # and release-preflight (1255-s4im).
 # shellcheck source=lib-freeze-paths.sh
 . "$_SELF_DIR/lib-freeze-paths.sh"
-# ORDER 2712-eqbm: the plan-only lane's path set, the one the push hook admits.
-# shellcheck source=lib-plan-lane-paths.sh
-. "$_SELF_DIR/lib-plan-lane-paths.sh"
+# ORDER 2712-eqbm: the plan-only lane's path set, the one the push hook admits, is
+# DATA in scripts/plan-lane-paths.txt (<dir> <suffix> <nest> per arm), read here
+# with a builtin while-read. <path> -> 0 when the lane admits it by path alone.
+PLAN_LANE_PATHS_FILE="$_SELF_DIR/plan-lane-paths.txt"
+plan_lane_path_admitted() {
+    local p="$1" dir suf nest rest
+    [ -f "$PLAN_LANE_PATHS_FILE" ] || return 1          # no set: nothing is plan-only
+    while read -r dir suf nest; do
+        case "$dir" in ''|'#'*) continue ;; esac
+        case "$p" in "$dir"*) ;; *) continue ;; esac
+        rest="${p#"$dir"}"
+        case "$rest" in *"$suf") ;; *) continue ;; esac
+        [ "${rest##*/}" != "$suf" ] || continue         # the hook's glob is ?*<suffix>
+        case "$nest" in
+            0) case "$rest" in */*) continue ;; esac ;;
+            1) case "$rest" in */*/*) continue ;; esac ;;
+            *) continue ;;
+        esac
+        return 0
+    done < "$PLAN_LANE_PATHS_FILE"
+    return 1
+}
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
     echo "fail:land-queue:not-a-git-repo — run this from the checkout you are landing into" >&2
@@ -397,7 +416,7 @@ delta_plan_only() {
     _delta_classes="$(printf '%s\n' "$_paths" | bash "$_SELF_DIR/gate-stamp.sh" classify 2>/dev/null)"
     [ -n "$_delta_classes" ] || return 1
     # ORDER 2712-eqbm: plan-ledger is every path under plan/, but the push hook's
-    # lane admits only lib-plan-lane-paths.sh's set. A path outside it (plan/benchmarks/)
+    # lane admits only scripts/plan-lane-paths.txt's set. A path outside it (plan/benchmarks/)
     # takes the full gate, or the push is refused for want of a stamp, forever.
     while IFS= read -r _p; do
         [ -n "$_p" ] || continue
