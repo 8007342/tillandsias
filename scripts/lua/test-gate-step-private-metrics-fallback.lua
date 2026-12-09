@@ -1,5 +1,5 @@
--- @env PATH TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX TILLANDSIAS_SHARED_TARGET_HELD TILLANDSIAS_SHARED_TARGET CARGO_TARGET_DIR
--- @trace order:1966-ubsw, order:1204-3s2s, order:1916-tsel, order:2238-3skn, spec:ci-release
+-- @env PATH TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX TILLANDSIAS_SHARED_TARGET_HELD TILLANDSIAS_SHARED_TARGET CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @trace order:1966-ubsw, order:1204-3s2s, order:1916-tsel, order:2238-3skn, order:2688-ysqu, spec:ci-release
 --
 -- test-gate-step-private-metrics-fallback.lua — a record some OTHER process
 -- writes into the host's shared timing fallback never evicts the gate step
@@ -144,7 +144,10 @@ arm("4 CLEAN a step that writes nothing passes with no leak warning",
 -- leaked line and keep a copy: both come from the one snapshot.
 -- PRE-FIX (attribution, tail and cp each read the live file): the line block
 -- printed nothing and no copy was kept.
-fs.write(REL .. "/attr-then-rotate.sh", 'out="$(bash "' .. ROOT .. '/scripts/gate-step-metrics-attribution.sh" "$@")"; rc=$?\n'
+-- 2688-ysqu: the real helper is the Lua port; its result is its FIRST stdout line.
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+fs.write(REL .. "/attr-then-rotate.sh", 'out="$("' .. PLAN .. '" script run "' .. ROOT .. '/scripts/lua/gate-step-metrics-attribution.lua" -- "$@")"; rc=$?; out="${out%%' .. "$'\\n'" .. '*}"\n'
     .. 'rm -f "' .. SHARED .. '"\nprintf \'%s\\n\' "$out"; exit $rc\n')
 rc, o = gate(root("rotated", "printf '{\"step\":\"rotated-leak-2238\",\"duration_ms\":1,\"run_id\":\"%s\"}\\n' \"$TILLANDSIAS_TIMING_RUN_ID\" >> \"$TILLANDSIAS_GATE_SHARED_TIMING_PATH\""),
     { attr = ABS .. "/attr-then-rotate.sh" })

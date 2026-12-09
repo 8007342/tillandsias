@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-decision-span-and-param-set-trace
+    order: 2722-eyvg
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, lua, node, local-models]
+    size: M
+    related: [2708-6y8m, 2699-thhe, 2711-dsgn]
+    title: |
+      Router lane A: router.decision curated span per turn, canonical param_set with a 12-hex digest, lane/role-map agreement check
+    context: |
+      Lane A of openspec change router-adaptive-runtime-and-ab-testing (draft PR #2146, work/2711-dsgn; tasks A.1-A.5,
+      exit criteria A1-A3). Yoga declined the lane; the coordinator assigned it to memo. images/default/opencode-router.mjs
+      emits one text-free router.decision event per local chat turn through the A4 curated socket (or a local NDJSON file
+      when no socket is set); crates/tillandsias-metrics curated.rs gains the closed router.decision schema; the role map
+      gains param_sets whose id is the first 12 hex of sha256 over the canonical sorted key=value form; a Lua decider
+      checks images/inference/lemonade-lane.sh's resident args against the linux-cuda param_sets (#2164's --parallel 4
+      --kv-unified, --n-cpu-moe 36). Windows router emission is yolanda's; this row defines the schema she matches.
+    exit_criteria:
+      - 'A1: a turn through the router yields a router.decision line naming model, param_set, ttft and outcome; admit() accepts it'
+      - 'A2: a router.decision carrying a prompt field is refused refused:curated-event:text-field:prompt; an unknown field is refused'
+      - 'A3: changing one llamacpp arg in the role map changes param_set in the next span; lemonade-lane.sh resident args disagreeing with the role map fail a check'
+    verifiable_closure: 'cargo test -p tillandsias-metrics; tillandsias-plan script run scripts/lua/check-lane-param-sets.lua; tillandsias-plan script run scripts/lua/test-router-decision-span.lua'
+    next_action: memo implements on work/2722-eyvg; PR into linux-next lands after the v56.12.9.1 cut.
+status:
+  - packet_id: router-decision-span-and-param-set-trace
+    field: status
+    value: in_progress
+    ts: "2026-12-09T09:56:17Z"
+    host: memo
+events:
+  - packet_id: router-decision-span-and-param-set-trace
+    event: {type: note, ts: "2026-12-09T09:56:17Z", host: memo, summary: "filed from #2146 lane A (openspec router-adaptive-runtime-and-ab-testing); yoga declined it, coordinator assigned it to memo. in_progress, claimed by memo on work/2722-eyvg"}

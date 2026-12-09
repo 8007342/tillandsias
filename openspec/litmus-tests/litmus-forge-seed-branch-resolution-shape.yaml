@@ -15,12 +15,26 @@ size: instant
 
 preconditions:
   - workspace contains scripts/lua/test-forge-seed-branch-resolution.lua
+  - workspace contains scripts/lua/test-lib-common-field-builtins.lua
+  - workspace contains scripts/lua/test-lib-common-tail-builtins.lua
 
 critical_path:
   - step: "two mirrors with different HEADs seed the same named branch; each fallback named; explicit seed wins; nothing-resolvable is loud and never fatal; host-mount untouched"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-seed-branch-resolution.lua 2>&1"
     timeout_ms: 120000
     expected_behavior: "ok:forge-seed-branch-resolution:6 arms"
+  - step: "2721-dr8r: the discipline-file reader and lib-common.sh's other awk/sed/grep field extractions, now bash builtins, agree with the pre-port functions on the same inputs (seed, genus, df, claude version), and a section-never-ends mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-field-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-field-builtins:6 arms"
+  - step: "2731-pe98: lib-common.sh holds no printf '%(..)T' (bash 4.2+ only; fixtures run its functions under darwin's bash 3.2, where it reads an empty clock); negative control: the same matcher must find the literal in a planted line"
+    command: "P='%[(][^)]*[)]T'; printf '%s\\n' \"printf -v now '%(%s)T' -1\" | grep -qE \"$P\" || { echo 'FAIL: neg-control: the matcher misses a planted %(..)T'; exit 1; }; if grep -nE \"$P\" images/default/lib-common.sh; then echo 'FAIL: printf %(..)T in lib-common.sh'; exit 1; fi; echo 'ok: no-bash42-printf-time-in-lib-common'"
+    timeout_ms: 30000
+    expected_behavior: "ok: no-bash42-printf-time-in-lib-common"
+  - step: "2728-sj4h: lib-common.sh's cut/tr/head tails, now read builtins and one-fork _tail_flat, agree with the pre-port pipelines on the same inputs, and a sentinel-less _tail_flat mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-tail-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-tail-builtins:6 arms"
 
 observability:
   traces:

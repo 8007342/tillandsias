@@ -395,11 +395,11 @@ _CLASS_SET_MEMO=""      # computed once per run; empty until first asked
 # by scripts/lua/scan-cargo-test-repo-roots.lua --list (headless + its path-dep
 # closure), and gate step 954 runs that scanner's --check so a new embedded or
 # read path cannot be missed here. Every uncertainty in the scan WIDENS this.
-_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
+_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
 # ORDER 2440-8893: what the two clippy passes COMPILE IN, in the selector's grammar, GENERATED by
 # scripts/lua/scan-cargo-test-repo-roots.lua --list --workspace --compile-only (include*! targets, build.rs
 # reads). Run-time reads are not clippy's input; step 954 --checks this list (a gap refuses).
-_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/fleet-activity.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
+_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/fleet-activity.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
 
 _class_set_once() {
     [ -n "$_CLASS_SET_MEMO" ] && return 0
@@ -410,7 +410,7 @@ _class_set_once() {
 
 # _class_may_skip <guard> <declared-classes...> — build.sh owns the DATA, the
 # library owns the RULE (change_class_may_skip), so the rule is reachable from
-# scripts/test-change-class.sh and the matrix stays where a reader of the gate
+# scripts/lua/test-change-class.lua and the matrix stays where a reader of the gate
 # will find it.
 _class_may_skip() {
     local guard="$1"; shift
@@ -787,7 +787,7 @@ _pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
 # name what it leaves: `<writer> artifacts=<basename-glob> <reason>`. Its traps
 # remove them, and a KILL runs no trap. The guard the door killed is that
 # writer, or names the writer's path in its own source (the lc-numeric signal
-# .lua runs scripts/test-awk-float-lc-numeric.sh). Only UNTRACKED files whose
+# .lua runs scripts/lua/test-awk-float-lc-numeric.lua). Only UNTRACKED files whose
 # basename matches are removed, each by its literal path, never a glob rm, so
 # a tracked file can never go. Recorded as `swept:declared-artifact:<path>`.
 _pf_sweep_declared_artifacts() {  # $1 = guard path (roster-relative), $2 = outfile
@@ -3087,7 +3087,25 @@ _stage_router_sidecar() {
           || "${FLAG_CI_FULL:-false}" == true ]]; then
         optional=0
     fi
+    # 2690-3msj: the opt-out is refused outright in a release or --ci-full lane,
+    # whose artifacts and images must carry the decider.
+    if [[ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" == 1 ]] \
+        && [[ "${FLAG_RELEASE:-false}" == true || "${FLAG_CI_FULL:-false}" == true \
+              || "${TILLANDSIAS_RELEASE_BUILD:-}" == 1 ]]; then
+        echo "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 is not honoured under --release, --ci-full or TILLANDSIAS_RELEASE_BUILD=1 (2690-3msj)" >&2
+        _afford "release and --ci-full artifacts and images must carry the bash-policy decider; the opt-out would ship a forge that refuses every Claude Bash command" \
+            "unset TILLANDSIAS_FORGE_PLAN_OPTIONAL; the lane stages images/default/policy-bin/tillandsias-plan itself"
+        exit 6
+    fi
     TILLANDSIAS_FORGE_PLAN_OPTIONAL="$optional" bash "$SCRIPT_DIR/scripts/build-sidecar.sh"
+    # 2690-3msj: crates/tillandsias-embed/build.rs refuses a linux build with no
+    # staged decider unless the opt-out is set, so a compile-only lane that
+    # could not stage it carries the opt-out into cargo (build.rs warns).
+    if [[ "$optional" == 1 ]]; then
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=1
+    else
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
+    fi
 }
 
 # Stage before every dispatch that compiles Rust. Pure teardown flags
@@ -3535,7 +3553,10 @@ _gs_one() {
     # a concurrent step that rotated or truncated it between them left a refusal
     # that printed an empty block and kept nothing (#1349, macuahuitl
     # 2026-11-22). TILLANDSIAS_GATE_METRICS_ATTRIBUTION is the fixture's seam.
-    _metrics_attr_bin="${TILLANDSIAS_GATE_METRICS_ATTRIBUTION:-$SCRIPT_DIR/scripts/gate-step-metrics-attribution.sh}"
+    # ORDER 2688-ysqu: the default attributor is scripts/lua/gate-step-metrics-attribution.lua,
+    # run by this gate's plan binary; its FIRST stdout line is the result (the second is
+    # the runtime's house verdict). The seam still names a bash script.
+    _metrics_attr_bin="${TILLANDSIAS_GATE_METRICS_ATTRIBUTION:-}"
     _metrics_snap="${TMPDIR:-/tmp}/gate-leak-$$-${_step_path##*/}.jsonl"
     _metrics_snap_why=""
     if [ -f "$_metrics_shared" ]; then
@@ -3543,7 +3564,14 @@ _gs_one() {
         # shared log can be large, and this runs after every step.
         tail -n "+$(( ${_metrics_shared_before:-0} + 1 ))" "$_metrics_shared" > "$_metrics_snap" 2>/dev/null \
             || { : > "$_metrics_snap" 2>/dev/null; _metrics_snap_why="copy-failed"; }
-        _metrics_attr="$(bash "$_metrics_attr_bin" "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+        if [ -n "$_metrics_attr_bin" ]; then
+            _metrics_attr="$(bash "$_metrics_attr_bin" "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+        elif [ -n "${_gs_plan:-}" ]; then
+            _metrics_attr="$("$_gs_plan" script run "$SCRIPT_DIR/scripts/lua/gate-step-metrics-attribution.lua" -- "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+            _metrics_attr="${_metrics_attr%%$'\n'*}"
+        else
+            _metrics_attr="verdict=refuse could-not-attribute:no-plan-binary"
+        fi
         case "$_metrics_attr" in
             ours=0\ *verdict=refuse*)
                 _warn "the shared timing log gained id-less record(s) during ${_step_path##*/} ($_metrics_attr); this gate's own fallback is private (1966-ubsw), so they were written outside it and this step is not refused. The line(s):"
@@ -4404,8 +4432,9 @@ if [[ "$FLAG_INSTALL" == true ]]; then
         fi
 
         _step "Generating evidence bundle..."
+        # 2708-itkj: the generator is Lua since its port; it stays non-fatal.
         if DASHBOARD_FILE="$SCRIPT_DIR/target/convergence/centicolon-dashboard.json" \
-            bash "$SCRIPT_DIR/scripts/generate-evidence-bundle.sh" --reuse-ci-results; then
+            _run_lua_decider "scripts/lua/generate-evidence-bundle.lua" --reuse-ci-results; then
             _info "Evidence bundle generated for convergence validation"
         else
             _warn "Evidence bundle generation failed (non-fatal)"
@@ -4615,7 +4644,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 # UNCONDITIONAL, and through the probe — never an `-x` on a
                 # hardcoded target/ path. The exec bit is a CLAIM; running the
                 # binary is evidence (721-nyev), and this arm's first draft got
-                # that wrong in the one file check-plan-binary-probe-usage.sh
+                # that wrong in the one file check-plan-binary-probe-usage
                 # does not scan (it walks scripts/ and the litmus corpus, not
                 # build.sh) — so the guard written to refuse exactly this could
                 # not see it. Filed separately; not worked around here.
@@ -4886,6 +4915,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     if ! _run_lua_decider "scripts/lua/build-stack-ledger.lua" --check 2>&1; then
         _warn "advisory: docs/credits/stack.v1.json is stale against the sources of truth — regenerate with \`tillandsias-plan script run scripts/lua/build-stack-ledger.lua\` (refreshed at each stable release, 1958-jyfk)"
     fi
+    # ORDER 2702-id3t. ...but a change that ADDS or REMOVES a crate or an image
+    # regenerates it in the same PR: #2065 added a crate without one and every
+    # gate after it printed the stale line for a change none of them made.
+    # Scoped to this tree's own diff, so trunk-wide staleness blocks nobody.
+    if ! _run_lua_decider "scripts/lua/check-stack-ledger-scoped.lua" 2>&1; then
+        _error "this diff adds or removes a crate or an image and docs/credits/stack.v1.json is stale — regenerate it in this PR (2702-id3t); see the refused: line above"
+        exit 1
+    fi
 
     # ORDER 1484-uf29. The typed Lua runner is the decision path. Every input
     # is named here rather than discovered by the evaluator or a manifest.
@@ -4954,7 +4991,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # missing must not be hoisted above the build. Speed is not the only axis —
     # a faster check that cannot fail is worse than a slow one that can.
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-litmus-pin-claims.sh" 2>&1; then
+    # 2706-pxc6: Lua since its port. _run_lua_decider refuses (never skips) with
+    # no plan binary, so this stays a fast guard that can fail.
+    if ! _run_lua_decider "scripts/lua/check-litmus-pin-claims.lua" 2>&1; then
         _error "a litmus pin claim does not resolve or execute (721-77yu) — see the verdict line above"
         exit 1
     fi
@@ -6301,7 +6340,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # UNCLASSIFIED is the difference.
     # The probe-resolved binary, like the ledger-integrity step above (835-kjuv;
     # before that `cargo run -q`, a per-gate debug build), never a hardcoded
-    # target/ path: check-plan-binary-probe-usage.sh reds the build for one,
+    # target/ path: check-plan-binary-probe-usage.lua reds the build for one,
     # and it is right to (704-zcgi). The subcommand lives on the LEDGER-FREE
     # dispatch path, so this costs a walk, not a fold.
     _step "Reporting RAG corpus coverage (810-k8jy, advisory)..."
@@ -6401,7 +6440,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # and it is not statically decidable), so a corpus-wide gate would be a
     # false-alarm generator. New code gets the safe idiom for free.
     _step "Checking for newly-added SIGPIPE-decidable verdict pipelines (792-ksr8)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-sigpipe-verdict-pipelines-added.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" 2>&1; then
         _error "a newly-added pipeline lets SIGPIPE decide a verdict (792-ksr8)"
         exit 1
     fi
@@ -7038,6 +7077,16 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
+    _step "Checking every script a litmus step names exists (2731-rt75)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-step-scripts-exist.lua" 2>&1; then
+        exit 1
+    fi
+
+    _step "Checking every litmus is bound under a spec or tombstoned (2736-8vbc)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-bound-or-tombstoned.lua" 2>&1; then
+        exit 1
+    fi
+
     _step "Checking the CA path has one declaration (998-3z6g)..."
     # PORTED to Lua (1526-gv3t): scripts/lua/check-ca-path-literals.lua.
     if ! _run_lua_decider "scripts/lua/check-ca-path-literals.lua" 2>&1; then
@@ -7329,7 +7378,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 30ms, and it pins both the refusal and that preflight still routes through
     # the guarded function rather than installing directly.
     _step "Checking an unrunnable binary is never installed over the canonical copy (1060-wxdh)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-copy-refresh.sh" 2>&1; then
+    # 2662-qd4b: the fixture is Lua. No runnable plan binary is a failed check.
+    _pbcr_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbcr_plan=""
+    case "$_pbcr_plan" in ./*) _pbcr_plan="$SCRIPT_DIR/${_pbcr_plan#./}" ;; esac
+    if [[ -z "$_pbcr_plan" ]]; then
+        _error "could-not-run:plan-binary-copy-refresh:no-plan-binary — scripts/lua/test-plan-binary-copy-refresh.lua needs tillandsias-plan script run (1060-wxdh)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run "$_pbcr_plan" script run scripts/lua/test-plan-binary-copy-refresh.lua) 2>&1; then
         _error "the expert-refresh no longer refuses an unrunnable binary (1060-wxdh) — see the verdict line above"
         exit 1
     fi
@@ -7570,8 +7626,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking test-plan-binary-probe (1063-nraf; 45ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-probe.sh" 2>&1; then
-        _error "scripts/test-plan-binary-probe.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    # 2710-nyjs: a Lua fixture since its port; the probe it tests stays shell.
+    if ! _run_lua_decider "scripts/lua/test-plan-binary-probe.lua" 2>&1; then
+        _error "scripts/lua/test-plan-binary-probe.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the probe-usage guard answers the same twice (1130-qk7d; 20 runs)..."
@@ -7581,7 +7638,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _step "Checking the probe-usage guard walks its whole population (1128-j9fc)..."
     if ! _run_lua_decider "scripts/lua/test-plan-binary-probe-usage-population.lua" 2>&1; then
-        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that check-plan-binary-probe-usage.sh WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
+        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that scripts/lua/check-plan-binary-probe-usage.lua WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking test-podman-sync-budgets (1063-nraf; 116ms)..."
@@ -7605,6 +7662,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Ten formerly-orphaned fixtures passed (1063-nraf)"
+    _step "Checking test-forge-plan-bin-contract (2690-3msj)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-plan-bin-contract.lua" 2>&1; then
+        _error "scripts/lua/test-forge-plan-bin-contract.lua failed — the forge image's tillandsias-plan staging, opt-out and release refusal contract; read the FAIL arm lines above"
+        exit 1
+    fi
 
     _step "Checking litmus steps can actually fail (972-cvdg)..."
     # 1247-ngc5: ported to scripts/lua (the shell-to-lua carried obligation);
@@ -7636,6 +7698,15 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Proxy permissive-port routing check passed"
+
+    # Order 2713-injn: the Lemonade host relay disarms when host mode goes off,
+    # and that disarm requests a CAP rewrite.
+    _step "Checking the Lemonade relay disarm requests a CAP rewrite (2713-injn)..."
+    if ! _run_lua_decider "scripts/lua/check-capability-relay-disarm.lua" 2>&1; then
+        _error "the relay disarm no longer requests a CAP rewrite (2713-injn) — see the verdict line above"
+        exit 1
+    fi
+    _info "Relay disarm check passed"
 
     # Order 797-8dzt. A test that slices its own source between two SYMBOL
     # NAMES silently widens when one of those symbols is renamed away:
@@ -7697,6 +7768,70 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Purge credential-clearing check passed"
+
+    # Order 2722-eyvg (lane A of router-adaptive-runtime-and-ab-testing). The
+    # router names a param_set id in every router.decision span; the CUDA lane's
+    # resident args and the role map's param_sets must be the same parameters,
+    # or a span attributes a turn to the wrong ones. Negative controls inside.
+    _step "Checking the CUDA lane's resident args match the role map's param_sets (2722-eyvg)..."
+    if ! _run_lua_decider "scripts/lua/check-lane-param-sets.lua" 2>&1; then
+        _error "images/inference/lemonade-lane.sh resident args and local-models-roles.json linux-cuda param_sets disagree (2722-eyvg) — change both together and key each param_set by the id the check prints"
+        exit 1
+    fi
+    _info "Lane param_set check passed"
+
+    _step "Checking the router emits a text-free router.decision span per turn (2722-eyvg)..."
+    # Live against the real router under node. A host without node (Silverblue:
+    # node lives in the tillandsias-builder toolbox) runs it THROUGH that
+    # toolbox, as the router media-guidance step does (2711-iykj); only a host
+    # with neither answers could-not-run (named, not passed). The fixture's own
+    # verdict line is the judge: a toolbox that fails to start also exits 1.
+    _rds_rc=0
+    if command -v node >/dev/null 2>&1 || [ -n "${TOOLBOX_PATH:-}" ]; then
+        _run_lua_decider "scripts/lua/test-router-decision-span.lua" 2>&1 || _rds_rc=$?
+    elif command -v toolbox >/dev/null 2>&1 && grep -q 'tillandsias-builder' <<<"$(toolbox list -c 2>/dev/null)"; then
+        _rds_bin="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _rds_bin=""
+        case "$_rds_bin" in ./*) _rds_bin="$SCRIPT_DIR/${_rds_bin#./}" ;; esac
+        if [ -z "$_rds_bin" ]; then
+            _afford "no tillandsias-plan resolves, so test-router-decision-span.lua was not run" \
+                "cargo build --release -p tillandsias-plan, then re-run"
+            _rds_rc=3
+        else
+            _info "no host node: running test-router-decision-span.lua in the tillandsias-builder toolbox"
+            _rds_out="$( (cd "$SCRIPT_DIR" && toolbox run -c tillandsias-builder "$_rds_bin" script run "$SCRIPT_DIR/scripts/lua/test-router-decision-span.lua") 2>&1 )" || true
+            printf '%s\n' "$_rds_out"
+            if grep -q '^ok:router-decision-span:' <<<"$_rds_out"; then
+                _rds_rc=0
+            elif grep -q '^violation:router-decision-span:' <<<"$_rds_out"; then
+                _rds_rc=1
+            else
+                _rds_rc=3
+            fi
+        fi
+    else
+        echo "could-not-run:lua-decider:test-router-decision-span.lua:no-node-no-toolbox"
+        _rds_rc=3
+    fi
+    if [ "$_rds_rc" -eq 1 ]; then
+        _error "the router's router.decision span is missing, carries text, leaves the allowlist, or names the wrong param_set (2722-eyvg)"
+        exit 1
+    elif [ "$_rds_rc" -ne 0 ]; then
+        _afford "router decision-span fixture could not run here (exit $_rds_rc) — not evidence either way" \
+            "install node on the host or create the tillandsias-builder toolbox, then re-run"
+    else
+        _info "Router decision span fixture passed"
+    fi
+
+    # Order 2727-w6xp (lane C of router-adaptive-runtime-and-ab-testing). The
+    # A/B verdict's seeded bootstrap has a Lua twin held to the same shared
+    # fixture the Rust test pins, so a reported CI is reproducible; and the
+    # router holds no path into the tray's durable tuning store.
+    _step "Checking the A/B verdict bootstrap twin and the router's no-durable-write guard (2727-w6xp)..."
+    if ! _run_lua_decider "scripts/lua/test-router-ab-verdict.lua" 2>&1; then
+        _error "the A/B verdict bootstrap twin disagrees with the pinned fixture, or the router names the durable tuning store (2727-w6xp) — read the FAIL lines; the Rust side is crates/tillandsias-metrics/src/ab_verdict.rs"
+        exit 1
+    fi
+    _info "A/B verdict twin passed"
 
     # Order 716-f5kc. REPORT, not refusal. A Linux build of the Windows tray
     # compiles src/stubs/ and goes green without ever parsing the edited file,

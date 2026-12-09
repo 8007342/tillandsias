@@ -192,16 +192,30 @@ fn unknown_profile_or_bad_map_is_an_error() {
 // Qwen3-4B auto-sized to ~194k tokens (~30 GB) and was OOM-killed (memo,
 // 2557-9tjn). Every chat model the tray loads carries the profile's bound.
 
+/// The profile's `chat_ctx_size` straight from the role map JSON, so these
+/// tests follow a deliberate ctx change (2690-asxv: windows 32768 -> 65536)
+/// instead of pinning a literal.
+fn role_map_ctx(profile: &str) -> u64 {
+    let v: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    v["profiles"][profile]["chat_ctx_size"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("{profile} has no chat_ctx_size"))
+}
+
 #[test]
-fn both_profiles_bound_chat_context_to_32k() {
+fn both_profiles_bound_chat_context() {
     for profile in ["windows", "linux"] {
         let s = preload_set(ROLE_MAP_JSON, profile).unwrap();
-        assert_eq!(s.chat_ctx_size, 32768, "{profile}");
+        let want = role_map_ctx(profile);
+        // A bound, never lemond's unbounded default (-1 / 0) and never the
+        // ~194k auto-size that OOM-killed the 4B (2611-m2w7).
+        assert!((4096..=131072).contains(&want), "{profile}: {want}");
+        assert_eq!(s.chat_ctx_size, want, "{profile}");
     }
 }
 
 #[tokio::test]
-async fn a_chat_model_load_body_carries_ctx_size_32768() {
+async fn a_chat_model_load_body_carries_the_profile_ctx_size() {
     let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
     let chat = "Qwen3-4B-Instruct-2507-GGUF";
     assert!(s.models.iter().any(|m| m == chat));
@@ -215,7 +229,7 @@ async fn a_chat_model_load_body_carries_ctx_size_32768() {
     let loads = f.loads.lock().unwrap().clone();
     let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
     assert_eq!(v["model_name"], chat);
-    assert_eq!(v["ctx_size"], 32768);
+    assert_eq!(v["ctx_size"], role_map_ctx("windows"));
     assert_eq!(
         loads[1],
         embed_load_body(EMBED_DEFAULT_MODEL),
@@ -697,7 +711,7 @@ async fn a_failed_load_that_blanks_the_resident_list_stops_the_run_unretried() {
 #[test]
 fn the_chat_policy_comes_from_the_windows_profile() {
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
-    assert_eq!(p.ctx_size, Some(32768));
+    assert_eq!(p.ctx_size.map(u64::from), Some(role_map_ctx("windows")));
     assert!(
         p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"),
         "{:?}",
@@ -709,4 +723,14 @@ fn the_chat_policy_comes_from_the_windows_profile() {
     );
     assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"), "{:?}", p.fat);
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
+}
+
+/// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
+/// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
+#[test]
+fn the_windows_chat_policy_admits_the_27b_thinker_as_a_fat_swap_in() {
+    let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
+    let m = "Qwen3.8-27B-ThinkingCoder";
+    assert!(p.roles.contains(m), "{:?}", p.roles);
+    assert!(p.fat.contains(m), "{:?}", p.fat);
 }

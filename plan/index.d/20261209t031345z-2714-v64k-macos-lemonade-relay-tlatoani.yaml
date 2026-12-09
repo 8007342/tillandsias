@@ -1,0 +1,27 @@
+packets:
+  - packet_id: macos-tray-host-lemonade-relay
+    order: 2714-v64k
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [local-experts, lemonade, macos, relay]
+    estimated_hours: 6
+    observed_by: tlatoanis-macbook-air
+    epic: forge-local-experts-milestone
+    verifiable_closure: "litmus:macos-local-chat-profile"
+    owned_files: [crates/tillandsias-macos-tray/src/lemonade_relay.rs, crates/tillandsias-macos-tray/src/action_host.rs, crates/tillandsias-lemonade-relay/src/chat.rs, images/default/local-models-roles.json]
+    title: |
+      macOS: forges in the VZ guest reach host Lemonade through the shared relay (VZ vsock dialer), so a small VM delegates local models to the host
+    context: |
+      Operator direction 2026-12-09: inference lives in the host Lemonade App Server, the VM stays small (podman + forge, no local ollama), and every forge except the lemon Local Models lane gets Local Experts plus a small local model in hybrid with cloud, at feature parity with yoga/yolanda (16 GB). Under umbrella 391 beside 2709-rphq, mirroring the Windows tray (2456-lrly, yolanda) and the Linux host relay (2609-kncz, memo).
+      Done in this slice: crates/tillandsias-macos-tray/src/lemonade_relay.rs runs the shared core with a VZ vsock dialer (opt-in TILLANDSIAS_LEMONADE_RELAY=1), announced on each guest Ready with LemonadeLanesRequest over the authenticated control wire, embed and chat guards over host Lemonade on loopback, and the chat policy from this Mac's profile (macos, or macos-large at 48 GB and up, or OPENCODE_ROUTER_HOST_PROFILE). The guest side needs no change: headless handles the lanes on any vsock. chat_policy_from moved into the core so Linux and macOS read one rule. The macos profile now uses the id this Lemonade lists (Bonsai-8B-gguf) and leaves CODE/THINK to cloud.
+      Measured on darwin 2026-12-09, 16 GB, Lemonade 2026.48.3 on Metal: Bonsai-8B-gguf loads in 3 s, 79 tok/s, TTFT 0.15 s; Qwen3.5-4B-GGUF loads in 7 s, 35 tok/s; both answered a one-line shell task wrongly. Lemonade binds 127.0.0.1/::1 only and caps residents per category (llm 1, embedding 1).
+    next_action: |
+      1. LIVE CHECK on a published release (a dev bundle must not drive the guest): start the tray with TILLANDSIAS_LEMONADE_RELAY=1, confirm "lemonade relay dialing the guest" in the tray log, and from a forge GET $TILLANDSIAS_LEMONADE_URL/health and run one chat completion through the relay.
+      2. OPERATOR OK NEEDED before any pull: Qwen3-Embedding-0.6B-GGUF (the EMBED role Local Experts need) is NOT downloaded on this Mac. Show its licence and size first.
+      3. Export OPENCODE_ROUTER_HOST_PROFILE from the tray into the guest (2709-rphq next_action), so the forge's router reads the same profile the relay's chat guard uses.
+    exit_criteria:
+      - a forge in the macOS guest completes a chat through host Lemonade via the relay, with the tray log naming the dial and the profile
+      - the relay stays dark without TILLANDSIAS_LEMONADE_RELAY=1 (pinned by the tray's unit test)

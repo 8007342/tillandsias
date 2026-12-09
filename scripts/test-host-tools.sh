@@ -30,7 +30,9 @@ CHECK="$ROOT/scripts/check-host-tools.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/host-tools.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 pass=0; fail=0; unverified=0
-_spec="$(awk '/cat <<.SPEC.$/{f=1;next} /^SPEC$/{f=0} f' "$CHECK")"
+# 2717-7v6d: the table is DATA (scripts/host-tools-spec.txt), not this script's heredoc.
+SPEC_FILE="$ROOT/scripts/host-tools-spec.txt"
+_spec="$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$SPEC_FILE")"
 
 # A prover is a bash script under scripts/, or (since order 527 paid the
 # shell-to-lua item for check-ripgrep-available) a Lua decider under
@@ -71,15 +73,7 @@ farm() {
     for t in git jq cargo rustc rustup gh timeout gtimeout pkg-config curl shasum sha256sum \
              plutil codesign xcrun podman python3 ruby awk sed grep tar gzip xz find sort head \
              tail wc basename dirname mktemp chmod cp mv rm ln ls cat printf date hostname \
-             uname id stat openssl ssh-keygen nc pgrep lsof file diff comm tr cut env bash sh \
-             rg; do
-        # ORDER 1129-xm5z — `rg` joins this list for the same reason openssl did:
-        # it is a GATE-SCOPED required tool, so an arm that farms a PATH without
-        # it makes check-host-tools.sh report missing:host-tools:linux:gate:rg
-        # and every unrelated arm goes red on a shortfall it never meant to
-        # create. MEASURED: adding the rg row without this line took the fixture
-        # from 21/21 to 2/22 red on a Linux host, both failures in the
-        # 1004-cp6p tray-build arms, neither of which is about rg.
+             uname id stat openssl ssh-keygen nc pgrep lsof file diff comm tr cut env bash sh; do
         for skip in "$@"; do [ "$t" = "$skip" ] && continue 2; done
         p="$(command -v "$t" 2>/dev/null)" && link_tool "$p" "$dir/$t"
     done
@@ -209,7 +203,7 @@ while IFS='|' read -r tool kind scope platforms prover expect why remedy; do
         check FAIL "without $tool, $prover reports $expect" "got=[$got] with-tool=[$ctl]"
     fi
 done <<EOF
-$(awk '/cat <<.SPEC.$/{f=1;next} /^SPEC$/{f=0} f' "$CHECK")
+$_spec
 EOF
 
 # 4b. ORDER 1004-x9ua — THE NARROWING IS PROVED ON BOTH SIDES, per criterion 4.

@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-check-pickup-role-grammar-to-lua
+    order: 2701-gr4c
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, plan-ledger]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:pickup-role-grammar-shape"
+    owned_files: [scripts/check-pickup-role-grammar.sh, scripts/lua/check-pickup-role-grammar.lua, scripts/lua/test-check-pickup-role-grammar.lua, openspec/litmus-tests/litmus-pickup-role-grammar-shape.yaml]
+    title: |
+      Port scripts/check-pickup-role-grammar.sh to scripts/lua/check-pickup-role-grammar.lua, and move its litmus's piped one-liners into a Lua fixture with a mutant arm
+    context: |
+      Measured 2026-12-08 on tlatoanis-macbook-air: on the live folded ledger (3553 rows) and on a fixture covering canonical, follower, co-owned, single-host prose and blank lines, the report line, the --detail lines and the exit codes (0/1/2) are identical to the .sh. The runner requires a standard verdict line, so the .sh's `pickup-role: ...` line is still printed unchanged and an ok:/violation:/could-not-run: line follows it.
+    exit_criteria:
+      - the .sh is deleted and its shell-decider and pipe-site floor rows dropped
+      - litmus:pickup-role-grammar-shape runs the 10-arm fixture, with a mutant that fails the follower arm

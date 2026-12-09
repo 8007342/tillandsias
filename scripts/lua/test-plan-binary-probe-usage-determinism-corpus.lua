@@ -1,5 +1,5 @@
 -- @trace order:1130-qk7d, order:2181-dlcp
--- @env PATH HOME TILLANDSIAS_DETERMINISM_CORPUS_RUNS
+-- @env PATH HOME TILLANDSIAS_DETERMINISM_CORPUS_RUNS TILLANDSIAS_PLAN_BIN
 --
 -- test-plan-binary-probe-usage-determinism-corpus.lua — the BREADTH arm.
 -- Ported from the .sh of the same name (order 2181-dlcp); same run count, same
@@ -31,11 +31,13 @@ local RUNS = tonumber(env.get("TILLANDSIAS_DETERMINISM_CORPUS_RUNS") or "") or 1
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, env = E }).stdout or "")
 E.PLAN_PROBE_ROOT = ROOT
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 
 local seen, order = {}, {}
 local t0 = time.now_ms()
 for _ = 1, RUNS do
-    local r = proc.run({ argv = { "bash", ROOT .. "/scripts/check-plan-binary-probe-usage.sh" }, env = E, timeout_ms = 600000 })
+    local r = proc.run({ argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/check-plan-binary-probe-usage.lua" }, env = E, timeout_ms = 600000 })
     for _, l in ipairs(text.lines(r.stdout or "")) do
         if l ~= "" and not seen[l] then seen[l] = true; order[#order + 1] = l end
     end

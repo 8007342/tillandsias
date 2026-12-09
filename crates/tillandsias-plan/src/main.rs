@@ -6194,6 +6194,17 @@ fn main() {
     if let Some(canonical) = mcp_tool_alias(&args[0]) {
         args[0] = canonical;
     }
+    // ORDER 2690-3msj. `--version` / `-V`: the conventional liveness probe the
+    // forge image build and its litmus run (`tillandsias-plan --version`).
+    // Touches nothing; prints the same identity as `build-id`.
+    if args[0] == "--version" || args[0] == "-V" {
+        println!(
+            "tillandsias-plan {}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
     let subcommand = args.first().cloned().unwrap_or_else(|| "none".to_string());
 
     // ORDER 569. `capabilities` runs FIRST and touches nothing — no ledger, no
@@ -7127,7 +7138,7 @@ fn main() {
                 // index (ONE index load, not one per question), and emit the
                 // signals plus the verdict of the floor-only rule and the
                 // current (env/default) rule, one TSV row per question.
-                // scripts/refusal-calibration/measure-margin-bands.sh drives
+                // scripts/lua/measure-margin-bands.lua drives
                 // it and reduces the rows to confusion counts.
                 let (Some(dir), Some(qf)) = (index_dir, questions) else {
                     eprintln!(
@@ -9892,6 +9903,14 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             } {
                 println!("evicted:{}", p.display());
             }
+            // ORDER 2675-4mm8: a worktree holding another was kept; name both.
+            if let dp::Outcome::Ok { kept_nested, .. } | dp::Outcome::DiskLow { kept_nested, .. } =
+                &out
+            {
+                for (parent, child) in kept_nested {
+                    println!("kept:nested:{}:holds:{}", parent.display(), child.display());
+                }
+            }
             println!("{}", dp::verdict(&target, &out));
             std::process::exit(if matches!(out, dp::Outcome::Ok { .. }) {
                 0
@@ -11546,7 +11565,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             };
             // ORDER 1458-8y85. A DELIBERATE --replace of long-form prose writes
             // an acknowledgement into its own bytes: the sha256 of the exact
-            // folded value it read and replaced. check-append-vs-origin-fold.sh
+            // folded value it read and replaced. check-append-vs-origin-fold.lua
             // (1261-bn7v) admits the drop only when that hash equals ORIGIN's
             // current fold of the field, so "I read these lines and drop them"
             // is distinguishable from "I never saw them" (a peer's newer append

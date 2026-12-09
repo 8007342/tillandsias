@@ -20,10 +20,12 @@ preconditions:
 
 critical_path:
   - step: "verify generator script is present and executable"
+    # missing-path-ok: scripts/generate-traces.sh tombstoned litmus (@tombstone held:observatorium, status retired) kept as the contract record; 7c352c409 moved ghost detection to scripts/lua/trace-coverage.lua --gate
     command: "test -x scripts/generate-traces.sh && grep -F 'generate-traces.sh' openspec/specs/clickable-trace-index/spec.md"
     timeout_ms: 3000
 
   - step: "regenerate traces from the current checkout"
+    # missing-path-ok: scripts/generate-traces.sh tombstoned litmus (@tombstone held:observatorium, status retired) kept as the contract record; 7c352c409 moved ghost detection to scripts/lua/trace-coverage.lua --gate
     command: "./scripts/generate-traces.sh"
     timeout_ms: 120000
 
@@ -49,4 +51,5 @@ observability:
 
 rollback:
   on_failure: "inspect scripts/generate-traces.sh, TRACES.md, and openspec/specs/clickable-trace-index/TRACES.md for drift"
+  # missing-path-ok: scripts/generate-traces.sh tombstoned litmus rollback (@tombstone held:observatorium); the generator was retired by 7c352c409
   command: "sed -n '1,260p' scripts/generate-traces.sh && sed -n '1,120p' TRACES.md && sed -n '1,160p' openspec/specs/clickable-trace-index/TRACES.md"

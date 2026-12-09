@@ -121,7 +121,28 @@ impl ChatGuard {
     /// Admit one request for `model`: the in-flight cap first (cheap, no I/O),
     /// then residency, loading bounded when absent.
     pub async fn admit(&self, model: &str) -> Result<ChatPermit, AdmitError> {
-        let permit = {
+        let permit = self.take_slot(model)?;
+        self.ensure_resident(model).await?;
+        Ok(permit)
+    }
+
+    /// Admit one DELEGATED request (order 2700-jake, B-W2): the same in-flight
+    /// cap, but residency is only read, never established. An unresident model
+    /// is `not-resident` (a 403, no load issued, role or not): a delegated call
+    /// never loads on demand, implicitly or otherwise.
+    pub async fn admit_resident_only(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        let permit = self.take_slot(model)?;
+        if !self.resident(model).await.map_err(AdmitError::Busy)? {
+            return Err(AdmitError::Refused {
+                name: "not-resident",
+                model: model.to_string(),
+            });
+        }
+        Ok(permit)
+    }
+
+    fn take_slot(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        Ok({
             let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
             let n = m.entry(model.to_string()).or_insert(0);
             if self.policy.fat.contains(model) && *n >= 1 {
@@ -134,9 +155,7 @@ impl ChatGuard {
                 model: model.to_string(),
                 inflight: self.inflight.clone(),
             }
-        };
-        self.ensure_resident(model).await?;
-        Ok(permit)
+        })
     }
 
     async fn ensure_resident(&self, model: &str) -> Result<(), AdmitError> {
@@ -181,4 +200,45 @@ impl ChatGuard {
             Err(e) => Err(self.busy(format!("load_floor:residency-unknown: {e}"))),
         }
     }
+}
+
+/// The chat guard's policy from one role-map profile (order 2683-g4e6), shared by
+/// every host relay (Linux headless, the macOS tray, order 2714-v64k): roles = its
+/// `preload` plus every model its `roles` lists; ctx = its `chat_ctx_size` (None if
+/// absent); fat = its `fat` list (empty if absent). An unreadable map or a missing
+/// profile gives an empty role set, so the guard loads nothing (resident models are
+/// still served). Returns the policy and a note on where it came from.
+pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
+    let strings = |v: Option<&serde_json::Value>| -> BTreeSet<String> {
+        v.and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.as_str().map(str::to_string))
+            .collect()
+    };
+    let map = serde_json::from_str::<serde_json::Value>(role_map).ok();
+    let Some(p) = map
+        .as_ref()
+        .and_then(|v| v.pointer(&format!("/profiles/{profile}")))
+    else {
+        return (
+            ChatPolicy::from_profile(BTreeSet::new(), None, BTreeSet::new()),
+            format!("no role map profile {profile}: no roles, nothing is loaded"),
+        );
+    };
+    let mut roles = strings(p.get("preload"));
+    if let Some(r) = p.get("roles").and_then(|r| r.as_object()) {
+        for list in r.values() {
+            roles.extend(strings(Some(list)));
+        }
+    }
+    let ctx = p
+        .get("chat_ctx_size")
+        .and_then(|c| c.as_u64())
+        .and_then(|n| u32::try_from(n).ok());
+    let fat = strings(p.get("fat"));
+    (
+        ChatPolicy::from_profile(roles, ctx, fat),
+        format!("role map profile {profile}"),
+    )
 }

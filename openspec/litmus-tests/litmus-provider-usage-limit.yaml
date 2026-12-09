@@ -20,14 +20,14 @@ preconditions:
 
 critical_path:
   - step: "the recorded 429 is reported as a usage limit and holds the next launch"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-provider-usage-limit.lua 2>&1"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-provider-usage-limit.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:provider-usage-limit:static + record + default + control + refuse + supervise arms"
+    expected_behavior: "ok:provider-usage-limit:static + record + default + control + refuse + supervise + clock + noclock arms"
 
 observability:
   traces:
     - "@trace spec:default-image"
-  expected_log: "seventeen arms: three static, four record, one default, one control, four refuse, four supervise"
+  expected_log: "seventeen arms: three static, four record, one default, one control, four refuse, four supervise; then clock and noclock (2706-2aqu)"
   log_fields:
     spec: "default-image"
     test: "provider-usage-limit"

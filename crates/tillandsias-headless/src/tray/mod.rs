@@ -4127,6 +4127,11 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
         let mover_shutdown = Arc::clone(&shutdown);
         crate::msg_serve::spawn_resident(move || mover_shutdown.is_triggered());
     }
+    // Order 2699-thhe (A4): the curated metrics socket, stopped by the same latch.
+    {
+        let curated_shutdown = Arc::clone(&shutdown);
+        crate::curated_socket::spawn_resident(move || curated_shutdown.is_triggered());
+    }
     // Order 1461-8tyy: the Linux tray is this host's resident process, so it
     // keeps the GitHub token in Vault alive (due-check at start, then every
     // 15 min, rotating inside the 30-minute window). No desktop-session gate:

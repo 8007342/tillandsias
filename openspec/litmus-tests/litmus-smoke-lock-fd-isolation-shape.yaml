@@ -27,12 +27,12 @@ preconditions:
 
 critical_path:
   - step: "payload holds no fd on the lock file (CLOEXEC, the 9>&- property)"
-    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; export TILLANDSIAS_SMOKE_LOCK_ROOT=$(mktemp -d); out=$(\"$P\" lock run --name fdtest -- find /proc/self/fd -maxdepth 1 -lname '*/fdtest.lock' 2>/dev/null); rc=$?; rm -rf \"$TILLANDSIAS_SMOKE_LOCK_ROOT\"; [ \"$rc\" = 0 ] && [ -z \"$out\" ] && echo 'ok: fd-not-inherited' || { echo \"FAIL: rc=$rc bin=$P lock fd visible to payload: $out\"; exit 1; }"
+    command: "[ -d /proc/self/fd ] || { echo 'skip:smoke-lock-fd-isolation:could-not-run:no-proc-self-fd'; exit 0; }; P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; export TILLANDSIAS_SMOKE_LOCK_ROOT=$(mktemp -d); out=$(\"$P\" lock run --name fdtest -- find /proc/self/fd -maxdepth 1 -lname '*/fdtest.lock' 2>/dev/null); rc=$?; rm -rf \"$TILLANDSIAS_SMOKE_LOCK_ROOT\"; [ \"$rc\" = 0 ] && [ -z \"$out\" ] && echo 'ok: fd-not-inherited' || { echo \"FAIL: rc=$rc bin=$P lock fd visible to payload: $out\"; exit 1; }"
     timeout_ms: 15000
     expected_behavior: "ok: fd-not-inherited"
 
   - step: "an orphaned child outliving the wrapper does NOT retain the lock"
-    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; export TILLANDSIAS_SMOKE_LOCK_ROOT=$(mktemp -d); \"$P\" lock run --name orphan -- setsid -f sleep 20 >/dev/null 2>&1; S=$(date +%s); \"$P\" lock run --name orphan --timeout 8 -- true >/dev/null 2>&1; rc=$?; E=$(( $(date +%s) - S )); rm -rf \"$TILLANDSIAS_SMOKE_LOCK_ROOT\"; [ \"$rc\" = 0 ] && [ \"$E\" -le 5 ] && echo 'ok: orphan-does-not-hold' || { echo \"FAIL: rc=$rc elapsed=${E}s (orphan retained the lock)\"; exit 1; }"
+    command: "command -v setsid >/dev/null || { echo 'skip:smoke-lock-fd-isolation:could-not-run:no-setsid'; exit 0; }; P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; export TILLANDSIAS_SMOKE_LOCK_ROOT=$(mktemp -d); \"$P\" lock run --name orphan -- setsid -f sleep 20 >/dev/null 2>&1; S=$(date +%s); \"$P\" lock run --name orphan --timeout 8 -- true >/dev/null 2>&1; rc=$?; E=$(( $(date +%s) - S )); rm -rf \"$TILLANDSIAS_SMOKE_LOCK_ROOT\"; [ \"$rc\" = 0 ] && [ \"$E\" -le 5 ] && echo 'ok: orphan-does-not-hold' || { echo \"FAIL: rc=$rc elapsed=${E}s (orphan retained the lock)\"; exit 1; }"
     timeout_ms: 40000
     expected_behavior: "ok: orphan-does-not-hold"
 

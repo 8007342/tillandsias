@@ -21,6 +21,7 @@ preconditions:
 
 critical_path:
   - step: "the fixture parses and carries its exec bit"
+    # missing-path-ok: scripts/test-uninstall-confirms-before-destroying.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-uninstall-confirms-before-destroying.lua && ! test -e scripts/test-uninstall-confirms-before-destroying.sh && echo 'ok: uninstall-confirms-fixture-parses'"
     timeout_ms: 3000
     expected_behavior: "ok: uninstall-confirms-fixture-parses"

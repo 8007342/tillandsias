@@ -35,8 +35,10 @@ local function tree(...)
 end
 local function decider(name, d)
     if name == "check-bash-dialect" then return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/check-bash-dialect.lua" }, d, { TILLANDSIAS_REPO_ROOT = d }) end
-    if name == "check-jq-callsite-ratchet" then return run({ SH, ROOT .. "/scripts/" .. name .. ".sh", "--root", d }, ROOT) end
-    return run({ SH, ROOT .. "/scripts/" .. name .. ".sh" }, ROOT, { TILLANDSIAS_SIGPIPE_ROOT = d })
+    -- 2701-gr4c: the jq ratchet is a Lua decider since its port.
+    if name == "check-jq-callsite-ratchet" then return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/" .. name .. ".lua", "--", "--root", d }, ROOT) end
+    -- 2701-gr4c: the sigpipe guard is a Lua decider since its port.
+    return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/" .. name .. ".lua" }, ROOT, { TILLANDSIAS_SIGPIPE_ROOT = d })
 end
 local function retire(d, more) return run(d and { PLAN, "script", "run", RETIRE, "--", "--root", d } or { PLAN, "script", "run", RETIRE }, ROOT, more) end
 local DECIDERS = { "check-bash-dialect", "check-sigpipe-verdict-pipelines-added", "check-jq-callsite-ratchet" }
@@ -75,8 +77,14 @@ for l in fs.read(ALLOW):gmatch("[^\n]+") do
     local p = l:match("^%s*([^#%s]%S*)")
     if p then entries[#entries + 1] = p end
 end
--- §6.5: the fixed rows, then what its globs resolve to.
-for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh" } do want[#want + 1] = f end
+-- §6.5: the fixed rows, then what its globs resolve to. (2706-pxc6 adds
+-- preflight-fixtures-default-target.sh: it judges the no-runner regime;
+-- 2710-q7tg adds provider-limit-relay.sh: the tray spawns it with no plan resolver;
+-- 2717-7v6d adds three fixtures that drive a real gate, a self-TERM trap, or nix.)
+for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh",
+    "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh",
+    "scripts/test-gate-stamp-memoization.sh", "scripts/test-pending-capability-row-does-not-wedge.sh",
+    "scripts/test-nix-cache-service.sh", "scripts/check-host-tools.sh" } do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end
 table.sort(entries); table.sort(want)
 T:arm("4a the allowlist is the §6.5 table", #entries > 8 and table.concat(entries, "\n") == table.concat(want, "\n"), table.concat(entries, " ") .. " / " .. table.concat(want, " "))

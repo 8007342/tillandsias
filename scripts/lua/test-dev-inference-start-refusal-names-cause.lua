@@ -41,6 +41,10 @@ local function case(tag, image, err, old_log)
     -- PATH is set in the shell, from its own directory (msys; see 2272-cuxh).
     fs.write(d.rel .. "/go.sh", 'D="$(cd "$(dirname "$0")" && pwd)"\nPATH="$D/bin:/usr/bin:/bin" HOME="$D/home" ' ..
         'TILLANDSIAS_DEV_INFERENCE_HOME="$D/state" TILLANDSIAS_DEV_INFERENCE_READY_SECS=1 \\\n' ..
+        -- 2731-sgiu: these cases are the container lane's; pin it through the
+        -- script's own test seam (1249-xngp), or a darwin host picks macos-native
+        -- and answers blocked:no-engine before any podman call.
+        '    TILLANDSIAS_DEV_INFERENCE_LANE_OVERRIDE=linux-container \\\n' ..
         '    bash "$D/scripts/dev-inference-ensure.sh" </dev/null\nrc=$?\necho "$D" > "$D/where"\nexit $rc\n')
     T:must{ "chmod", "+x", d.abs .. "/bin/curl", d.abs .. "/bin/podman", d.abs .. "/scripts/nvidia-cdi-ensure.sh" }
     local r = T:run{ SH, d.abs .. "/go.sh", timeout_ms = 30000 }

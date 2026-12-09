@@ -1,0 +1,38 @@
+# @trace spec:ci-release
+# @trace order:2706-9ahi
+#
+# A success_pattern step passed whenever its output matched, even when its
+# command exited non-zero (2309-fa7q only logged it as census:nonzero-text-match),
+# so every success_pattern litmus could be false-green. It now passes only when
+# the command exits 0 AND the pattern matches; a step that means to exit
+# non-zero declares assert_exit with assert_output_matches. Measured before the
+# flip: 90 success_pattern tests executed on lenovinha, 0 matched over a
+# non-zero exit. Red before 2706-9ahi: arm 8 expected the old pass.
+name: litmus:success-pattern-step-needs-exit-zero
+spec: ci-release
+phase: pre-build
+description: The litmus runner fails a success_pattern step whose command exits non-zero (naming assert_exit), passes the same match at exit 0, honours a declared assert_exit, and a runner without the rule passes the non-zero match again
+severity: high
+size: quick
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and bash; scratch litmus files under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "nonzero success_pattern match fails; exit 0 passes; declared assert_exit passes; the mutant runner passes the nonzero match"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-litmus-verdict-reads-stdout-only.lua 2>&1"
+    timeout_ms: 300000
+    success_pattern: "^ok:litmus-verdict-stdout-fixture:[0-9]+ arms$"
+    expected_behavior: "ok:litmus-verdict-stdout-fixture:<n> arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "arm 8's four checks beside the runner's other stdout and exit arms"
+  log_fields:
+    spec: "ci-release"
+    test: "success-pattern-step-needs-exit-zero"
+
+rollback:
+  on_failure: "read the FAIL lines; the rule is the 2706-9ahi block in scripts/run-litmus-test.sh, inside the success_pattern arm"
+  command: "grep -n 2706-9ahi scripts/run-litmus-test.sh"

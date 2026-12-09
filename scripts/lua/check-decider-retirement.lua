@@ -148,10 +148,18 @@ local function run_decider(name)
             return "could-not-run:decider-retirement:no-script-runner:" .. name, ""
         end
     elseif name == "check-jq-callsite-ratchet" then
-        r = proc.run({ argv = { SH, script, "--root", ROOT }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        -- 2701-gr4c: a Lua decider since its port; it reads its population from --root.
+        r = proc.run({ argv = { PLAN, "script", "run", script, "--", "--root", ROOT }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        if r.status == "spawn_failed" then
+            return "could-not-run:decider-retirement:no-script-runner:" .. name, ""
+        end
     else
+        -- 2701-gr4c: check-sigpipe-verdict-pipelines-added is a Lua decider since its port.
         e.TILLANDSIAS_SIGPIPE_ROOT = ROOT
-        r = proc.run({ argv = { SH, script }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        r = proc.run({ argv = { PLAN, "script", "run", script }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        if r.status == "spawn_failed" then
+            return "could-not-run:decider-retirement:no-script-runner:" .. name, ""
+        end
     end
     return text.lines(r.stdout or "")[1] or "", r.stderr or ""
 end

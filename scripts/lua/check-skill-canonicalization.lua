@@ -1,0 +1,122 @@
+-- @trace spec:project-bootstrap-readme, order:631-wpkd, order:1055-6yp8, order:2676-dawr
+-- @env PATH HOME
+--
+-- check-skill-canonicalization.lua — every skill has exactly ONE source of
+-- truth. PORTED from scripts/check-skill-canonicalization.sh; the decision, the
+-- offender lines and the remedy text are the .sh's. The history (631-wpkd:
+-- .claude held 10 symlinks and 14 real directories, three skills existed in one
+-- harness only; 1055-6yp8: yolanda reported all 75 entries as violations on a
+-- CORRECT tree because core.symlinks=false) is in
+-- `git log -p -- scripts/check-skill-canonicalization.sh`.
+--
+-- Canonical skills live in skills/; every harness (.claude .opencode .codex
+-- .gemini .github) reaches them by symlink. The openspec-* skills are GENERATED
+-- by the openspec CLI and exempt by name AND marker: the prefix alone never buys
+-- an exemption, the SKILL.md must also carry `generatedBy:`.
+--
+-- THE INDEX IS THE AUTHORITY, NOT THE WORKTREE (1055-6yp8): a committed symlink
+-- is mode 120000 in `git ls-files -s`, whatever the checkout materialised; the
+-- worktree's readlink is only the fallback for an untracked path.
+--
+-- Verdict (the LAST line; the offenders and the remedy are printed above it):
+--   ok:skills-canonical:<n> entries checked across 5 harnesses           exit 0
+--   violation:harness-exclusive-skill:<n> offender(s)                     exit 1
+
+local CANONICAL = "skills"
+local HARNESSES = { ".claude", ".opencode", ".codex", ".gemini", ".github" }
+local GENERATED_PREFIX = "openspec-"
+local E = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME") }
+local function run(argv, stdin) return proc.run{ argv = argv, env = E, stdin = stdin, timeout_ms = 60000 } end
+
+-- path -> committed symlink target, from one ls-files and one cat-file --batch.
+local IDX = {}
+do
+    local argv = { "git", "ls-files", "-s", "--" }
+    for _, h in ipairs(HARNESSES) do argv[#argv + 1] = h .. "/skills" end
+    local paths, shas = {}, {}
+    for _, l in ipairs(text.lines(run(argv).stdout or "")) do
+        local mode, sha, path = l:match("^(%d+) (%x+) %d+\t(.+)$")
+        if mode == "120000" then paths[#paths + 1] = path; shas[#shas + 1] = sha end
+    end
+    if #shas > 0 then
+        local raw = run({ "git", "cat-file", "--batch" }, table.concat(shas, "\n") .. "\n").stdout or ""
+        local pos = 1
+        for i = 1, #shas do
+            local hdr_end = raw:find("\n", pos, true)
+            if not hdr_end then break end
+            local size = tonumber(raw:sub(pos, hdr_end - 1):match("^%x+ %S+ (%d+)$") or "")
+            if not size then break end
+            local content = raw:sub(hdr_end + 1, hdr_end + size)
+            if #content ~= size or content:find("\n", 1, true) then
+                verdict.emit("violation:skills-canonical:index-unreadable — a committed symlink target is " .. size
+                    .. " bytes but read back " .. #content .. "; a newline in the target would do this (1055-6yp8)", 1)
+            end
+            IDX[paths[i]] = content
+            pos = hdr_end + size + 2
+        end
+    end
+end
+
+local function ends(s, suf) return suf == "" or s:sub(-#suf) == suf end
+local violations, checked = {}, 0
+
+for _, h in ipairs(HARNESSES) do
+    local dir = h .. "/skills"
+    if run({ "test", "-d", dir }).code == 0 then
+        local whole = IDX[dir]
+        if whole ~= nil then
+            -- the whole skills/ directory is one committed symlink
+            if ends(whole, CANONICAL) or ends(whole, CANONICAL .. "/") then
+                checked = checked + 1
+            else
+                violations[#violations + 1] = dir .. " -> " .. whole .. " (directory symlink does not point into " .. CANONICAL .. "/)"
+            end
+        else
+            local names = {}
+            for _, n in ipairs(text.lines(run({ "ls", "-1", dir }).stdout or "")) do if n ~= "" then names[#names + 1] = n end end
+            table.sort(names)
+            for _, name in ipairs(names) do
+                local d = dir .. "/" .. name
+                if run({ "test", "-e", d }).code == 0 then
+                    checked = checked + 1
+                    local target = IDX[d]
+                    if target == nil or target == "" then
+                        target = nil
+                        if run({ "test", "-L", d }).code == 0 then target = text.trim(run({ "readlink", d }).stdout or "") end
+                    end
+                    if target then
+                        if not (ends(target, "/" .. CANONICAL .. "/" .. name) or target == "../../" .. CANONICAL .. "/" .. name) then
+                            violations[#violations + 1] = d .. " -> " .. target .. " (symlink does not point into " .. CANONICAL .. "/)"
+                        end
+                    elseif name:sub(1, #GENERATED_PREFIX) == GENERATED_PREFIX
+                        and (fs.read(d .. "/SKILL.md") or ""):find("generatedBy:", 1, true) then
+                        -- generated by the openspec CLI: exempt by prefix AND marker
+                    else
+                        local kind = run({ "test", "-d", d }).code == 0 and "real directory" or "regular file, not a symlink in the index"
+                        violations[#violations + 1] = d .. " (" .. kind .. "; hand-written skills belong in " .. CANONICAL .. "/ and are reached by symlink)"
+                    end
+                end
+            end
+        end
+    end
+end
+
+if #violations > 0 then
+    for _, v in ipairs(violations) do out.line("  " .. v) end
+    for _, l in ipairs({
+        "  why: a hand-written skill reached by only one harness drifts from the",
+        "  canonical copy every other harness loads.",
+        "  REMEDY: only when skills/<name> does NOT already exist —",
+        "    git mv <path> skills/<name>",
+        "  then, in every case, replace the harness path with a symlink:",
+        "    rm -rf <path> && ln -s ../../skills/<name> <path>",
+        "  If skills/<name> DOES exist, the harness copy is redundant: delete it",
+        "  and symlink. Never 'git mv' onto an existing directory — it moves the",
+        "  source into it and reports success.",
+        "  On a checkout without symlink support (core.symlinks=false), make the",
+        "  change on a host that has them; this check reads the index, so it will",
+        "  agree once the symlink is committed.",
+    }) do out.line(l) end
+    verdict.emit("violation:harness-exclusive-skill:" .. #violations .. " offender(s)", 1)
+end
+verdict.emit("ok:skills-canonical:" .. checked .. " entries checked across " .. #HARNESSES .. " harnesses", 0)
