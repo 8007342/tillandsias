@@ -38,7 +38,7 @@ local GATE_ENV = { "TILLANDSIAS_TIMING_*", "TILLANDSIAS_METRICS_*" }
 local build = fs.read("build.sh")
 local function has(s) return build:find(s, 1, true) ~= nil end
 T:arm("1 the step loop compares the shared path and refuses on its own run id (1916-tsel)",
-    has("1204-3s2s") and has("_metrics_shared_before") and has("gate-step-metrics-attribution.sh"), "build.sh no longer guards the shared metrics path around gate steps")
+    has("1204-3s2s") and has("_metrics_shared_before") and has("scripts/lua/gate-step-metrics-attribution.lua"), "build.sh no longer guards the shared metrics path around gate steps")
 
 local function log_in(dir)
     local p = W.rel .. "/" .. dir .. "/tillandsias-timing.jsonl"

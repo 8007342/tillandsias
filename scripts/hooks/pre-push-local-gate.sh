@@ -826,6 +826,37 @@ _lane_staleness_check() { # $1 = binary path
     esac
 }
 
+# ORDER 1261-bn7v / 2710-dr38. The plan lane's origin-fold drop guard, as a
+# function so test-append-vs-origin-fold.lua can drive it alone. Same guard as
+# the base64 check: an EMPTY plan_bin, or one that predates `script run`, is a
+# named could-not-run with the full gate required, never `"" script run` (rc
+# 127, "command not found") read as a drop (macuahuitl review of #2147).
+# Usage: _append_fold_guard <plan_bin> <fragment>...   rc 0 = admitted
+_append_fold_guard() {
+    local _pb="$1" out _rc=0
+    shift
+    if [[ -z "$_pb" ]]; then
+        echo "plan-only lane: validation COULD-NOT-RUN — check-append-vs-origin-fold: no tillandsias-plan with \`script run\` resolves (full gate required)" >&2
+        return 1
+    fi
+    if ! grep -qx script <<<"$("$_pb" capabilities 2>/dev/null)"; then
+        echo "plan-only lane: validation COULD-NOT-RUN — check-append-vs-origin-fold: $_pb predates \`script run\`, so the check was not asked (full gate required)" >&2
+        echo "  remedy: cargo build --release -p tillandsias-plan (or scripts/cycle-preflight.sh), then push again" >&2
+        return 1
+    fi
+    out="$("$_pb" script run scripts/lua/check-append-vs-origin-fold.lua -- --plan "$_pb" "$@" 2>&1)" || _rc=$?
+    if [[ "$_rc" -eq 3 ]]; then
+        echo "plan-only lane: validation COULD NOT RUN — the fold comparison outlived its deadline (1310-7apk); this is not a verdict on the push:" >&2
+        echo "$out" | head -6 | sed 's/^/  /' >&2
+        return 1
+    elif [[ "$_rc" -ne 0 ]]; then
+        echo "plan-only lane: validation FAILED — this push drops a line origin's fold carries (1261-bn7v):" >&2
+        echo "$out" | head -12 | sed 's/^/  /' >&2
+        return 1
+    fi
+    return 0
+}
+
 attempt_plan_only_lane() {
     local -a files=() srcs=() bases=() issue_bases=()
     local att_seen=0
@@ -1884,7 +1915,7 @@ attempt_plan_only_lane() {
     # against the fold the WRITING HOST HOLDS, and a peer's append this host has
     # not fetched is invisible to it. The lane already fetches, so the lane is
     # where the comparison can be made.
-    if [[ -f scripts/check-append-vs-origin-fold.sh ]]; then
+    if [[ -f scripts/lua/check-append-vs-origin-fold.lua ]]; then
         # ORDER 1310-7apk: fold only the pairs THIS PUSH's fragments write. The
         # whole-corpus scope cost 116 s on pirria and ~2 min on yolanda for a
         # one-line push. A push with no index.d fragment has nothing to fold.
@@ -1893,23 +1924,11 @@ attempt_plan_only_lane() {
         for _af in "${files[@]}"; do
             case "$_af" in plan/index.d/*.yaml) _afold+=("$_af") ;; esac
         done
-        local _afold_rc=0
-        if [[ ${#_afold[@]} -eq 0 ]]; then
-            out="ok:append-vs-origin:checked:0"
-        else
-            out="$(bash scripts/check-append-vs-origin-fold.sh "${_afold[@]}" 2>&1)" || _afold_rc=$?
-        fi
-        if [[ "$_afold_rc" -eq 3 ]]; then
-            echo "plan-only lane: validation COULD NOT RUN — the fold comparison outlived its deadline (1310-7apk); this is not a verdict on the push:" >&2
-            echo "$out" | head -6 | sed 's/^/  /' >&2
-            return 1
-        elif [[ "$_afold_rc" -ne 0 ]]; then
-            echo "plan-only lane: validation FAILED — this push drops a line origin's fold carries (1261-bn7v):" >&2
-            echo "$out" | head -12 | sed 's/^/  /' >&2
-            return 1
+        if [[ ${#_afold[@]} -gt 0 ]]; then
+            _append_fold_guard "$plan_bin" "${_afold[@]}" || return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-append-vs-origin-fold.sh absent — skipped")
+        LANE_NOTES+=("scripts/lua/check-append-vs-origin-fold.lua absent — skipped")
     fi
 
     # ── Accept ────────────────────────────────────────────────────────────────

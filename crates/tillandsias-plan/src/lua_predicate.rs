@@ -893,6 +893,114 @@ impl LuaUserData for UnixSocketHandle {
     }
 }
 
+/// ORDER 2694-wkz5: one CONNECTED AF_UNIX stream socket owned by a Lua
+/// script (fs.connect_unix). Line-oriented: `send(line)` writes the line and a
+/// newline, `recv_line(timeout_ms?)` returns the next line without its newline,
+/// or nil plus "timeout" / "eof". A line is capped at [`MAX_CONN_LINE_BYTES`].
+/// No TCP: only AF_UNIX, and only at a path the script declared as a read
+/// root (`-- @read-env NAME`), judged by script_run before this is built.
+pub(crate) struct UnixConnHandle {
+    #[cfg(unix)]
+    stream: Option<std::io::BufReader<std::os::unix::net::UnixStream>>,
+}
+
+/// Per-line cap on fs.connect_unix reads (the lane's own MCP line cap).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) const MAX_CONN_LINE_BYTES: usize = 8 * 1024 * 1024;
+
+impl UnixConnHandle {
+    pub(crate) fn connect(path: &Path) -> Result<Self, String> {
+        if let Some(r) = sun_path_refusal(path) {
+            return Err(r);
+        }
+        #[cfg(unix)]
+        {
+            let s = std::os::unix::net::UnixStream::connect(path)
+                .map_err(|e| format!("could not connect '{}': {e}", path.display()))?;
+            Ok(Self {
+                stream: Some(std::io::BufReader::new(s)),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Err(format!(
+                "unsupported — AF_UNIX sockets are not available on this platform ('{}')",
+                path.display()
+            ))
+        }
+    }
+}
+
+impl LuaUserData for UnixConnHandle {
+    fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
+        #[cfg(unix)]
+        {
+            methods.add_method_mut("send", |_, this, line: String| {
+                use std::io::Write;
+                let Some(r) = this.stream.as_mut() else {
+                    return Err(mlua::Error::RuntimeError("send: connection closed".into()));
+                };
+                let s = r.get_mut();
+                s.write_all(line.trim_end_matches('\n').as_bytes())
+                    .and_then(|_| s.write_all(b"\n"))
+                    .and_then(|_| s.flush())
+                    .map_err(|e| mlua::Error::RuntimeError(format!("send: {e}")))
+            });
+            methods.add_method_mut(
+                "recv_line",
+                |lua, this, timeout_ms: Option<u64>| -> LuaResult<LuaMultiValue> {
+                    use std::io::{BufRead, Read};
+                    let Some(r) = this.stream.as_mut() else {
+                        return (LuaValue::Nil, "eof").into_lua_multi(lua);
+                    };
+                    r.get_ref()
+                        .set_read_timeout(
+                            timeout_ms
+                                .filter(|m| *m > 0)
+                                .map(std::time::Duration::from_millis),
+                        )
+                        .map_err(|e| mlua::Error::RuntimeError(format!("recv_line: {e}")))?;
+                    let mut buf = Vec::new();
+                    match r
+                        .by_ref()
+                        .take(MAX_CONN_LINE_BYTES as u64 + 1)
+                        .read_until(b'\n', &mut buf)
+                    {
+                        Ok(0) => (LuaValue::Nil, "eof").into_lua_multi(lua),
+                        Ok(n) if n > MAX_CONN_LINE_BYTES => Err(mlua::Error::RuntimeError(
+                            format!("recv_line: line exceeds {MAX_CONN_LINE_BYTES} bytes"),
+                        )),
+                        Ok(_) => {
+                            while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                                buf.pop();
+                            }
+                            lua.create_string(&buf)?.into_lua_multi(lua)
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            (LuaValue::Nil, "timeout").into_lua_multi(lua)
+                        }
+                        Err(e) => Err(mlua::Error::RuntimeError(format!("recv_line: {e}"))),
+                    }
+                },
+            );
+        }
+        methods.add_method_mut("close", |_, this, ()| {
+            #[cfg(unix)]
+            {
+                this.stream = None;
+            }
+            #[cfg(not(unix))]
+            let _ = this;
+            Ok(())
+        });
+    }
+}
+
 /// fs.mkdir / fs.write / fs.list / fs.exists: OBSERVING ONLY (order 1380-u7sq).
 /// Rooted exactly like fs.read, so a script can touch the checkout (or the
 /// root TILLANDSIAS_REPO_ROOT names, which is how the archiver's --check points
