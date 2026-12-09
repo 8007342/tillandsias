@@ -84,7 +84,8 @@ local function run_one(p, cwd, timeout_ms)
     -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
     local r = proc.run({ argv = { "bash", RUNNER, p.spec, "--test", p.test, "--phase", "pre-build", "--compact" },
         cwd = cwd, timeout_ms = timeout_ms })
-    local o = (r.stdout or ""):gsub("\27%[[%d;]*m", "")
+    -- the runner prints its Test Verdicts tally on STDERR
+    local o = ((r.stdout or "") .. "\n" .. (r.stderr or "")):gsub("\27%[[%d;]*m", "")
     local failed = tonumber(o:match("Test Verdicts: passed=%d+ advisory=%d+ skipped=%d+ not%-run=%d+ failed=(%d+)") or "")
     if r.ok and failed == 0 then return "ok", o end
     if failed and failed > 0 and not o:find("[ENV-FAIL]", 1, true) then return "red", o end
