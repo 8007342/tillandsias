@@ -117,6 +117,9 @@ _SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # and release-preflight (1255-s4im).
 # shellcheck source=lib-freeze-paths.sh
 . "$_SELF_DIR/lib-freeze-paths.sh"
+# ORDER 2712-eqbm: the plan-only lane's path set, the one the push hook admits.
+# shellcheck source=lib-plan-lane-paths.sh
+. "$_SELF_DIR/lib-plan-lane-paths.sh"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
     echo "fail:land-queue:not-a-git-repo — run this from the checkout you are landing into" >&2
@@ -389,9 +392,18 @@ plan_refresh_key() {
 
 delta_plan_only() {
     local _c
-    _delta_classes="$(git diff --name-only "$1" "$2" 2>/dev/null \
-                      | bash "$_SELF_DIR/gate-stamp.sh" classify 2>/dev/null)"
+    local _paths _p
+    _paths="$(git diff --name-only "$1" "$2" 2>/dev/null)"
+    _delta_classes="$(printf '%s\n' "$_paths" | bash "$_SELF_DIR/gate-stamp.sh" classify 2>/dev/null)"
     [ -n "$_delta_classes" ] || return 1
+    # ORDER 2712-eqbm: plan-ledger is every path under plan/, but the push hook's
+    # lane admits only lib-plan-lane-paths.sh's set. A path outside it (plan/benchmarks/)
+    # takes the full gate, or the push is refused for want of a stamp, forever.
+    while IFS= read -r _p; do
+        [ -n "$_p" ] || continue
+        plan_lane_path_admitted "$_p" || { _delta_classes="$_delta_classes
+plan-outside-lane"; return 1; }
+    done <<< "$_paths"
     while IFS= read -r _c; do
         [ -n "$_c" ] || continue
         [ "$_c" = "plan-ledger" ] || return 1
@@ -2021,9 +2033,12 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
         landed=$((landed + 1))
         continue
     fi
-    say "requeue:land-queue:$num:push-did-not-land:rc=$_prc — the remote does not have ${merge_sha:0:9}"
+    # ORDER 2712-eqbm: the hook's FIRST refusal line names the cause; the tail may not.
+    _prefuse="$(printf '%s\n' "$_pout" | grep -m1 -E '(^|: )(refused|violation|blocked|fail):|not applicable')"
+    _prc_why="${_prefuse:-no refusal line in the push output}"
+    say "requeue:land-queue:$num:push-did-not-land:rc=$_prc — the remote does not have ${merge_sha:0:9}; first refusal: $_prc_why"
     printf '%s\n' "$_pout" | tail -n 20 | sed 's/^/  push-output: /'
-    pr_comment "$num" "Re-queued, not landed: the push of \`${merge_sha:0:9}\` to \`$TRUNK\` was refused (rc=$_prc) after a green gate. The push command said:
+    pr_comment "$num" "Re-queued, not landed: the push of \`${merge_sha:0:9}\` to \`$TRUNK\` was refused (rc=$_prc) after a green gate. First refusal line: \`$_prc_why\`. The push command said:
 
 \`\`\`
 $(printf '%s\n' "$_pout" | tail -n 20)
