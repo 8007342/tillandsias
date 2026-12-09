@@ -7002,15 +7002,45 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Forge media guidance fixture passed"
 
     _step "Checking a local model's request carries the media lines (2711-iykj)..."
-    # Live against the real router under node; a host without node answers
-    # could-not-run (named, not passed), only a violation (1) fails the gate.
+    # Live against the real router under node. A host without node (Silverblue:
+    # node lives in the tillandsias-builder toolbox) runs it THROUGH that
+    # toolbox, the selection build-forge-plan-bin.sh and plan-rebuild-remedy.lua
+    # make; only a host with neither node nor the toolbox answers could-not-run
+    # (named, not passed). Only a violation (1) fails the gate.
     _rmg_rc=0
-    _run_lua_decider "scripts/lua/test-router-media-guidance.lua" 2>&1 || _rmg_rc=$?
+    if command -v node >/dev/null 2>&1 || [ -n "${TOOLBOX_PATH:-}" ]; then
+        _run_lua_decider "scripts/lua/test-router-media-guidance.lua" 2>&1 || _rmg_rc=$?
+    elif command -v toolbox >/dev/null 2>&1 && grep -q 'tillandsias-builder' <<<"$(toolbox list -c 2>/dev/null)"; then
+        _rmg_bin="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _rmg_bin=""
+        case "$_rmg_bin" in ./*) _rmg_bin="$SCRIPT_DIR/${_rmg_bin#./}" ;; esac
+        if [ -z "$_rmg_bin" ]; then
+            _afford "no tillandsias-plan resolves, so test-router-media-guidance.lua was not run" \
+                "cargo build --release -p tillandsias-plan, then re-run"
+            _rmg_rc=3
+        else
+            _info "no host node: running test-router-media-guidance.lua in the tillandsias-builder toolbox"
+            _rmg_out="$( (cd "$SCRIPT_DIR" && toolbox run -c tillandsias-builder "$_rmg_bin" script run "$SCRIPT_DIR/scripts/lua/test-router-media-guidance.lua") 2>&1 )" || true
+            printf '%s\n' "$_rmg_out"
+            # Judge by the fixture's own verdict line: a toolbox that fails to
+            # start also exits 1, and that is no evidence about the router.
+            if grep -q '^ok:router-media-guidance:' <<<"$_rmg_out"; then
+                _rmg_rc=0
+            elif grep -q '^violation:router-media-guidance:' <<<"$_rmg_out"; then
+                _rmg_rc=1
+            else
+                _rmg_rc=3
+            fi
+        fi
+    else
+        echo "could-not-run:lua-decider:test-router-media-guidance.lua:no-node-no-toolbox"
+        _rmg_rc=3
+    fi
     if [ "$_rmg_rc" -eq 1 ]; then
         _error "a chat turn or a delegated call reaches a local model without the forge's media lines (2711-iykj) — the model will say it cannot make images"
         exit 1
     elif [ "$_rmg_rc" -ne 0 ]; then
-        _warn "router media-guidance fixture could not run here (exit $_rmg_rc; it needs node) — not evidence either way"
+        _afford "router media-guidance fixture could not run here (exit $_rmg_rc) — not evidence either way" \
+            "install node on the host or create the tillandsias-builder toolbox, then re-run"
     else
         _info "Router media guidance fixture passed"
     fi
