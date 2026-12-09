@@ -159,6 +159,13 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "ok: discovery-renders-and-names-fallback"
 
+  - step: "NEGATIVE CONTROL: a startup-context template without the ENGINE-vs-CHECKOUT machine line must fail the discovery pin above"
+    # 2723-q4mw: the pin now reads lua/startup-context.md.tmpl (2710-q7tg moved
+    # the context there); this proves the grep can see the line go missing.
+    command: "mkdir -p target; t=$(mktemp target/litmus-pe-neg.XXXXXX); grep -v 'Machine-readable ENGINE-vs-CHECKOUT skew' images/default/lua/startup-context.md.tmpl > \"$t\"; if grep -q 'Machine-readable ENGINE-vs-CHECKOUT skew' \"$t\"; then rm -f \"$t\"; echo 'FAIL: the stripped template still matches'; exit 1; fi; grep -q 'Machine-readable ENGINE-vs-CHECKOUT skew' images/default/lua/startup-context.md.tmpl; rc=$?; rm -f \"$t\"; [ \"$rc\" = 0 ] && echo 'ok: neg-control-stripped-template-fails'"
+    timeout_ms: 5000
+    expected_behavior: "ok: neg-control-stripped-template-fails"
+
   - step: "FAIL-SOFT: the probe returns 0 and stays inside the grammar for every hostile input"
     # The engine is OPTIONAL (order 486 warn-and-continue): a capability probe
     # that breaks a launch is strictly worse than the skew it measures — and
