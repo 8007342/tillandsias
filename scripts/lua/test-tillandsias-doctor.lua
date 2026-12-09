@@ -152,10 +152,12 @@ arm("6 ROUTER both router rows are failed with a reason",
         and #direct.detail > 0 and #proxied.detail > 0,
     show(direct) .. " / " .. show(proxied))
 
-local lib = fs.read("images/default/lib-common.sh") or ""
-local ctx = lib:match("inject_startup_context%(%) {.-\n}\n") or ""
+-- The startup context is rendered from images/default/lua/startup-context.md.tmpl
+-- (it moved out of lib-common.sh's inject_startup_context), so read the template.
+local TMPL = "images/default/lua/startup-context.md.tmpl"
+local ctx = fs.exists(TMPL) and fs.read(TMPL) or ""
 arm("7 CONTEXT the forge startup context names tillandsias-doctor",
-    ctx:find("tillandsias-doctor", 1, true) ~= nil, #ctx > 0 and "inject_startup_context found" or "no inject_startup_context")
+    ctx:find("tillandsias-doctor", 1, true) ~= nil, #ctx > 0 and (TMPL .. " lacks tillandsias-doctor") or (TMPL .. " absent"))
 
 -- 2070-mtf9: a live listener plus the tray's lane-stale marker beside it.
 fs.mkdir(REL .. "/live")
