@@ -84,7 +84,7 @@ end
 for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh",
     "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh",
     "scripts/test-gate-stamp-memoization.sh", "scripts/test-pending-capability-row-does-not-wedge.sh",
-    "scripts/test-nix-cache-service.sh" } do want[#want + 1] = f end
+    "scripts/test-nix-cache-service.sh", "scripts/check-host-tools.sh" } do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end
 table.sort(entries); table.sort(want)
 T:arm("4a the allowlist is the §6.5 table", #entries > 8 and table.concat(entries, "\n") == table.concat(want, "\n"), table.concat(entries, " ") .. " / " .. table.concat(want, " "))

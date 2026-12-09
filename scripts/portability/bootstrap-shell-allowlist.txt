@@ -104,3 +104,7 @@ scripts/test-gate-stamp-memoization.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 # - needs Linux, nix and a running enclave; it can only be judged where it runs.
 scripts/test-nix-cache-service.sh
+# - reports a missing cargo; a host without cargo has no plan binary, so a Lua
+#   checker could not run in the one case it exists for (2717-7v6d). Its table
+#   is data (scripts/host-tools-spec.txt) that every reader loads.
+scripts/check-host-tools.sh
