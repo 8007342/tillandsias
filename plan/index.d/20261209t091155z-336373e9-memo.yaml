@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: inference-image-retires-ollama-serve-lemonade-is-the-main-process
+    field: next_action
+    value: 'Forges still request ollama model names on inference:11434, and Lemonade''s model ids differ, so retiring the ollama daemon breaks forge model resolution unless the forge model-name contract changes first. Also: no live image build or GPU run was done (lemond''s Ollama-compatible routes were only seen in its binary''s route table); the draft deletes 6 inference litmus files plus 3 fixtures and drops the forge-experts-teardown GPU-residency steps with no Lemonade replacement; the inference-container and inference-engine-slots specs still describe ollama. Needs an OpenSpec change FIRST (the forge model-name contract on :11434, plus replacement residency checks); this is NOT a port. Measured benefit is clarity plus ~23 MB RSS against a -4714-line change. Released by memo, unclaimed; the shelved draft lives on work/2719-psdf (887f6a63f; #2168 split by coordinator ruling).'
+    ts: "2026-12-09T09:11:55Z"
+    host: memo
+    replaces_sha256: "edfb246c16a45428d53aa4a5cf15475bafa0ba5bca7cb253cf9925a10e2b4063"
