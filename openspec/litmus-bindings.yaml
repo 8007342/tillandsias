@@ -182,9 +182,12 @@ specs:
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
   - litmus:stack-ledger-scoped-ratchet
+  - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
+  - litmus:precondition-absent-is-a-skip-not-a-red
   - litmus:gate-step-private-metrics-fallback
   - litmus:prebuilt-resolver-refuses-stale
   - litmus:promote-stable-refusals-carry-affordance
@@ -262,6 +265,9 @@ specs:
   - litmus:fragment-closure-evidence-gate-shape
   - litmus:fragment-status-loss-attribution-shape
   - litmus:added-fragment-parse-gate-shape
+  - litmus:check-litmus-pin-claims
+  - litmus:generate-dashboard
+  - litmus:plan-binary-probe-fixture
   - litmus:fold-incompleteness-typed-shape
   - litmus:release-runbook-external-preconditions-shape
   - litmus:script-exec-bit-shape
@@ -363,6 +369,8 @@ specs:
   - litmus:forge-agent-result-format
   - litmus:forge-policy-binary-discoverability
   - litmus:forge-plan-binary-on-path
+  - litmus:forge-plan-bin-staged
+  - litmus:forge-image-ships-plan-bin
   - litmus:npm-harness-install-idempotent-shape
   - litmus:forge-opencode-is-pinned
   - litmus:forge-copilot-harness
@@ -753,14 +761,18 @@ specs:
   - litmus:local-models-role-map
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
   - litmus:router-meter-dump
+  - litmus:router-delegate
+  - litmus:router-runtime-hints
   - litmus:router-curated-emit
   - litmus:context-budget
+  - litmus:macos-local-chat-profile
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -1502,6 +1514,7 @@ specs:
   - litmus:experts-accuracy
   - litmus:experts-project-docs-rank-first
   - litmus:spec-index-step-reprobes-embed-endpoint
+  - litmus:forge-experts-image-binary
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

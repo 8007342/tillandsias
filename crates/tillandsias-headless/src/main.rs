@@ -86,6 +86,9 @@ mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
+// 2689-b2tf (row A3): warmth keeps the role models warm on the Linux host.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod warmth;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -3086,6 +3089,17 @@ fn image_build_inputs(
             .ok_or_else(|| "forge identity requires forge-base identity".to_string())?;
         build_args.insert("BASE_IMAGE".to_string(), base.canonical_tag.clone());
         dependency_digests.insert("forge-base".to_string(), base.source_digest.clone());
+        // ORDER 2690-3msj: the Containerfile refuses a build context with no
+        // policy-bin/tillandsias-plan (refused:forge-image:no-plan-binary).
+        // Its one opt-out is forwarded only when the operator set it, and it
+        // is part of the image identity, so an opted-out image never passes
+        // for a full one.
+        if std::env::var("TILLANDSIAS_FORGE_PLAN_OPTIONAL").is_ok_and(|v| v == "1") {
+            build_args.insert(
+                "TILLANDSIAS_FORGE_PLAN_OPTIONAL".to_string(),
+                "1".to_string(),
+            );
+        }
     } else if runtime_assets::studio_image_id(image_name).is_some() {
         let forge = identities
             .get("forge")
@@ -3389,6 +3403,9 @@ fn write_forge_launch_record(container: &str, project: &str, version: &str) -> O
         // operator's runtime dir.
         return Some(path);
     }
+    // 2689-b2tf: a forge opening is a warmth trigger (a no-op unless warmth runs).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    warmth::notify(warmth::Trigger::ForgeOpen(project.to_string()));
     let write = || -> std::io::Result<()> {
         let dir = path.parent().expect("the record has a parent dir");
         fs::create_dir_all(dir)?;
@@ -9315,6 +9332,58 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
     base.join("tillandsias")
 }
 
+/// 2703-fjbp: the tray's curated metrics socket lives ALONE in this
+/// subdirectory of `$XDG_RUNTIME_DIR/tillandsias/`, so a forge can be given
+/// the subdirectory without the runtime dir's secrets (the unseal key sits
+/// one level up). The directory, not the socket file, is mounted: a file bind
+/// would go stale when the tray restarts and re-binds.
+pub(crate) const CURATED_METRICS_DIR_NAME: &str = "curated-metrics";
+/// 2703-fjbp: the socket's file name inside that directory.
+pub(crate) const CURATED_METRICS_SOCKET_FILE: &str = "curated.sock";
+/// 2703-fjbp: the in-forge directory the socket directory is mounted at.
+const FORGE_CURATED_METRICS_DIR: &str = "/run/host/tillandsias-metrics";
+
+/// 2703-fjbp: resolve the opt-in curated-metrics mount. `Ok(None)` unless
+/// `TILLANDSIAS_CURATED_METRICS=1`; `Ok(Some(dir))` when the tray's socket
+/// directory exists; `Err("refused:curated-metrics:<reason>")` otherwise. The
+/// host path is only ever a mount source, never a forge env value.
+fn curated_metrics_host_dir(
+    opt_in: Option<&str>,
+    xdg_runtime_dir: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    if opt_in != Some("1") {
+        return Ok(None);
+    }
+    let Some(xdg) = xdg_runtime_dir.filter(|v| !v.is_empty()) else {
+        return Err("refused:curated-metrics:no-runtime-dir".into());
+    };
+    let dir = PathBuf::from(xdg)
+        .join("tillandsias")
+        .join(CURATED_METRICS_DIR_NAME);
+    if !dir.is_dir() {
+        return Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into());
+    }
+    Ok(Some(dir))
+}
+
+/// 2703-fjbp: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn curated_metrics_host_dir_from_env() -> Option<PathBuf> {
+    let opt_in = std::env::var("TILLANDSIAS_CURATED_METRICS").ok();
+    let xdg = std::env::var("XDG_RUNTIME_DIR").ok();
+    match curated_metrics_host_dir(opt_in.as_deref(), xdg.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no curated metrics mount");
+            None
+        }
+    }
+}
+
+/// 2703-fjbp: the forge env value naming the in-forge socket.
+fn forge_curated_metrics_socket() -> String {
+    format!("{FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}")
+}
+
 /// 2695-4snr: the in-forge directory the router's first-turn meter dump lands in.
 const FORGE_METER_DUMP_DIR: &str = "/run/host/tillandsias-meter";
 
@@ -12128,6 +12197,21 @@ fn build_opencode_forge_args(
                 ),
                 "--env".into(),
                 format!("OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"),
+            ]);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_CURATED_METRICS_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!(
+                    "OPENCODE_ROUTER_METRICS_SOCKET={}",
+                    forge_curated_metrics_socket()
+                ),
             ]);
         }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
@@ -21543,6 +21627,33 @@ pub(crate) enum ForgeAgentMode {
 }
 
 impl ForgeAgentMode {
+    /// Every mode, once. `all_is_exhaustive` fails to compile-match when a
+    /// variant is added without joining this list (2708-939w).
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+    pub(crate) const ALL: [ForgeAgentMode; 7] = [
+        ForgeAgentMode::Claude,
+        ForgeAgentMode::Codex,
+        ForgeAgentMode::OpenCode,
+        ForgeAgentMode::Antigravity,
+        ForgeAgentMode::Copilot,
+        ForgeAgentMode::LocalModels,
+        ForgeAgentMode::Maintenance,
+    ];
+
+    #[cfg(test)]
+    fn all_is_exhaustive(self) -> usize {
+        // A new variant is a compile error here until it is placed in ALL.
+        match self {
+            ForgeAgentMode::Claude => 0,
+            ForgeAgentMode::Codex => 1,
+            ForgeAgentMode::OpenCode => 2,
+            ForgeAgentMode::Antigravity => 3,
+            ForgeAgentMode::Copilot => 4,
+            ForgeAgentMode::LocalModels => 5,
+            ForgeAgentMode::Maintenance => 6,
+        }
+    }
+
     fn entrypoint(self) -> &'static str {
         match self {
             ForgeAgentMode::Claude => "/usr/local/bin/entrypoint-forge-claude.sh",
@@ -23418,6 +23529,15 @@ fn build_forge_agent_run_args_with_vault(
                 .bind_mount(dir.display().to_string(), FORGE_METER_DUMP_DIR, false)
                 .env("OPENCODE_ROUTER_METER_DUMP", FORGE_METER_DUMP_DIR);
         }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_CURATED_METRICS_DIR, false)
+                .env(
+                    "OPENCODE_ROUTER_METRICS_SOCKET",
+                    forge_curated_metrics_socket(),
+                );
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -24781,6 +24901,12 @@ async fn run_headless_async(
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
 
+    // 2689-b2tf (row A3): warmth, same gates as the preload; its own thread
+    // (it blocks on a channel with the 15-minute reconcile as its only timer).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    let _ = std::thread::Builder::new()
+        .name("warmth".into())
+        .spawn(warmth::run_host);
     // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
     // Reads the profile selector, the cached accel probe and the host-mode
     // decision; written atomically, 0444. Served as forge-plan://capability (A2).
@@ -26464,6 +26590,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn forge_agent_mode_all_lists_every_variant_once() {
+        for (i, m) in ForgeAgentMode::ALL.into_iter().enumerate() {
+            assert_eq!(m.all_is_exhaustive(), i, "{m:?}");
+        }
+    }
     use std::path::PathBuf;
     use tillandsias_podman::{CommandFailure, CommandOutput, FakeBackend, RetryClass};
 
@@ -41168,6 +41301,109 @@ esac
             !args.contains(&format!("OPENCODE_ROUTER_METER_DUMP={host}")),
             "{args}"
         );
+    }
+
+    // 2703-fjbp: the opt-in curated metrics mount, on #2111's pattern.
+    fn curated_args(opt_in: Option<&str>, xdg: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore = TestEnvRestore::capture(&[
+            "TILLANDSIAS_FORGE_INSTANCE",
+            "TILLANDSIAS_CURATED_METRICS",
+            "XDG_RUNTIME_DIR",
+        ]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match opt_in {
+            Some(v) => restore.set("TILLANDSIAS_CURATED_METRICS", v),
+            None => restore.remove("TILLANDSIAS_CURATED_METRICS"),
+        }
+        match xdg {
+            Some(v) => restore.set("XDG_RUNTIME_DIR", v),
+            None => restore.remove("XDG_RUNTIME_DIR"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    fn curated_runtime() -> (tempfile::TempDir, String, String) {
+        let rt = tempfile::tempdir().unwrap();
+        let dir = rt.path().join("tillandsias").join(CURATED_METRICS_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let xdg = rt.path().to_str().unwrap().to_string();
+        let host = dir.to_str().unwrap().to_string();
+        (rt, xdg, host)
+    }
+
+    #[test]
+    fn curated_metrics_opted_in_mounts_the_socket_dir_at_the_in_forge_path_only() {
+        let (_rt, xdg, host) = curated_runtime();
+        let args = curated_args(Some("1"), Some(&xdg));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METRICS_SOCKET={FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_CURATED_METRICS_DIR},"
+            )),
+            "curated mount missing: {args}"
+        );
+        // the host path never rides in the forge env, and the runtime dir that
+        // holds the unseal key is never itself a mount source
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METRICS_SOCKET={host}")),
+            "{args}"
+        );
+        assert!(
+            !args.contains(&format!("source={xdg}/tillandsias,")),
+            "the runtime dir must not be mounted: {args}"
+        );
+    }
+
+    #[test]
+    fn curated_metrics_not_opted_in_adds_no_env_and_no_mount() {
+        let (_rt, xdg, _host) = curated_runtime();
+        for opt in [None, Some(""), Some("0"), Some("yes")] {
+            let args = curated_args(opt, Some(&xdg));
+            assert!(
+                !args.contains("OPENCODE_ROUTER_METRICS_SOCKET"),
+                "{opt:?}: {args}"
+            );
+            assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{opt:?}: {args}");
+        }
+        assert_eq!(curated_metrics_host_dir(None, Some(&xdg)), Ok(None));
+    }
+
+    #[test]
+    fn curated_metrics_without_a_serving_tray_is_refused_without_mount() {
+        let empty = tempfile::tempdir().unwrap();
+        let xdg = empty.path().to_str().unwrap();
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), Some(xdg)),
+            Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into())
+        );
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), None),
+            Err("refused:curated-metrics:no-runtime-dir".into())
+        );
+        let args = curated_args(Some("1"), Some(xdg));
+        assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{args}");
+        assert!(!args.contains("OPENCODE_ROUTER_METRICS_SOCKET"), "{args}");
     }
 
     #[test]

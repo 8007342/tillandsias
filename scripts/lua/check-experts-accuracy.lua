@@ -1,5 +1,5 @@
 -- @trace order:2685-8mn5, order:2677-iicq
--- @env PATH HOME EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN
+-- @env PATH HOME TMPDIR EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN TILLANDSIAS_RETRIEVE_LEXICAL
 --
 -- check-experts-accuracy.lua — C2 of the context-metering lane: does Local
 -- Experts retrieval surface the RIGHT file, and does it decline what nothing
@@ -35,6 +35,23 @@
 --   refused:experts-accuracy:<why>   3    malformed groundtruth
 --   could-not-run:experts-accuracy:<why>   2    no-embed-endpoint, index or retrieve failure
 -- Per item: `hit: <id> rank=<n>` / `miss: <id> <why>` / `declined: <id>` / `false-accept: <id>`.
+-- Per corpus: `recall: corpus=<c> embedder=<m> lexical=<on|off> n=<n> at1=<a>/<n> at3=<b>/<n>`
+-- (diagnostics, never a verdict: how #2116's before/after was read).
+--
+-- OPTIONS (2701-gr4c, taking over scripts/lua/check-experts-project-rank.lua):
+--   EXPERTS_ACCURACY_CORPUS=<c>   grade that corpus only (default: every items-*.jsonl)
+--   EXPERTS_ACCURACY_SKIP_OK=1    with no endpoint and no recording, a named
+--                                 skip:experts-accuracy:no-embed-endpoint (exit 0)
+--                                 instead of could-not-run: a litmus step on a host
+--                                 with no embedder opts into it; run directly, it
+--                                 still says it could not run.
+--   TILLANDSIAS_RETRIEVE_LEXICAL  handed to experts-retrieve (the dense/lexical A/B
+--                                 switch, spec::lexical_channel_enabled; "0" = dense)
+-- LIVE INDEXING: `spec-index` only CHUNKS; this grader embeds every chunk
+-- through ENDPOINT/embeddings itself (as check-experts-project-rank did) and
+-- writes vectors.jsonl, keeping each vector as the server's raw array text.
+-- proc.run children get a scrubbed environment, so the endpoint, model and
+-- lexical switch are handed to experts-retrieve explicitly.
 
 local DIR = env.get("EXPERTS_ACCURACY_DIR") or ""
 if DIR == "" then DIR = "openspec/groundtruth/local-experts" end
@@ -65,7 +82,48 @@ end
 table.sort(corpora)
 if #corpora == 0 then refuse("no-items") end
 
-if RESULTS == "" and ENDPOINT == "" then cnr("no-embed-endpoint") end
+local ONLY = env.get("EXPERTS_ACCURACY_CORPUS") or ""
+if ONLY ~= "" then
+    local keep = {}
+    for _, c in ipairs(corpora) do if c == ONLY then keep[1] = c end end
+    if #keep == 0 then cnr("no-corpus:" .. ONLY) end
+    corpora = keep
+end
+local LEXICAL = env.get("TILLANDSIAS_RETRIEVE_LEXICAL") or ""
+
+if RESULTS == "" and ENDPOINT == "" then
+    if env.get("EXPERTS_ACCURACY_SKIP_OK") == "1" then
+        print("  why: no TILLANDSIAS_EMBED_ENDPOINT on this host and no recorded results; nothing was measured")
+        verdict.emit("skip:experts-accuracy:no-embed-endpoint", 0)
+    end
+    cnr("no-embed-endpoint")
+end
+ENDPOINT = ENDPOINT:gsub("/$", "")
+
+-- The raw text of the first "embedding": [...] array, whitespace removed, or nil.
+local function raw_embedding(resp)
+    local s = resp:find('"embedding"%s*:%s*%[')
+    if not s then return nil end
+    local open = resp:find("[", s, true)
+    local depth = 0
+    for i = open, #resp do
+        local ch = resp:sub(i, i)
+        if ch == "[" then depth = depth + 1 elseif ch == "]" then
+            depth = depth - 1
+            if depth == 0 then
+                local raw = resp:sub(open, i):gsub("%s", "")
+                local v = jparse(raw)
+                if v and #v > 0 then return raw end
+                return nil
+            end
+        end
+    end
+end
+-- Write anywhere (the index lives under a mktemp dir; fs.write is repository-only).
+local function write(path, body)
+    local w = proc.run{ argv = { "tee", path }, stdin = body, timeout_ms = 60000 }
+    return w.status == "exited" and w.code == 0
+end
 
 local function root_of(c) return c == "repo" and "." or (DIR .. "/corpora/" .. c) end
 local function conf_of(c)
@@ -106,9 +164,28 @@ for _, c in ipairs(corpora) do
         local b = proc.run{ argv = { PLAN, "spec-index", "--out", index, "--root", root_of(c) },
             env = { TILLANDSIAS_EMBED_MODEL = conf.embedder }, timeout_ms = 1800000 }
         if b.status ~= "exited" or b.code ~= 0 then cnr("index:" .. c) end
+        -- spec-index only chunks: embed every chunk, in chunk order.
+        local vecs = {}
+        for _, line in ipairs(text.lines(cat(index .. "/chunks.jsonl") or "")) do
+            if line:find("%S") then
+                local ch = jparse(line)
+                if not ch then cnr("bad-chunk:" .. c) end
+                local e = proc.run{ argv = { "curl", "-sS", "--max-time", "120", "-H", "Content-Type: application/json",
+                    "-d", "@-", ENDPOINT .. "/embeddings" }, stdin = json.encode({ model = conf.embedder, input = ch.text }),
+                    timeout_ms = 125000 }
+                local raw = e.status == "exited" and e.code == 0 and raw_embedding(e.stdout or "") or nil
+                if not raw then cnr("embed-failed:" .. c .. ":chunk-" .. tostring(ch.id)) end
+                vecs[#vecs + 1] = raw
+            end
+        end
+        if #vecs == 0 then cnr("empty-corpus:" .. c) end
+        if not (write(index .. "/vectors.jsonl", table.concat(vecs, "\n") .. "\n") and write(index .. "/.model", conf.embedder .. "\n")
+            and write(index .. "/.commit", "groundtruth-" .. c .. "\n")) then
+            cnr("index-unwritable:" .. c)
+        end
     end
 
-    local present, hits, absent, accepted = 0, 0, 0, 0
+    local present, hits, absent, accepted, at1, at3 = 0, 0, 0, 0, 0, 0
     for _, it in ipairs(items) do
         local r
         if RESULTS ~= "" then
@@ -116,7 +193,8 @@ for _, c in ipairs(corpora) do
             if not r then cnr("no-recorded-result:" .. it.id) end
         else
             local q = proc.run{ argv = { PLAN, "experts-retrieve", "--root", root_of(c), "--index-dir", index, it.question },
-                env = { TILLANDSIAS_EMBED_MODEL = it.embedder or conf.embedder }, timeout_ms = 120000 }
+                env = { TILLANDSIAS_EMBED_ENDPOINT = ENDPOINT, TILLANDSIAS_EMBED_MODEL = it.embedder or conf.embedder,
+                    TILLANDSIAS_RETRIEVE_LEXICAL = LEXICAL ~= "" and LEXICAL or nil }, timeout_ms = 120000 }
             r = jparse(q.stdout)
             if not r then cnr("retrieve:" .. it.id) end
             -- A retrieve that never embedded (no endpoint, no model, a stale binary)
@@ -142,6 +220,8 @@ for _, c in ipairs(corpora) do
                     end
                 end
             end
+            if rank == 1 then at1 = at1 + 1 end
+            if rank and rank <= 3 then at3 = at3 + 1 end
             if why then print("miss: " .. it.id .. " " .. why) else hits = hits + 1; print("hit: " .. it.id .. " rank=" .. rank) end
         else
             absent = absent + 1
@@ -152,6 +232,10 @@ for _, c in ipairs(corpora) do
                 accepted = accepted + 1; print("false-accept: " .. it.id)
             end
         end
+    end
+    if present > 0 then
+        print(string.format("recall: corpus=%s embedder=%s lexical=%s n=%d at1=%d/%d at3=%d/%d", c, conf.embedder,
+            LEXICAL == "0" and "off" or "on", present, at1, present, at3, present))
     end
     local recall = present > 0 and hits / present or 1
     local fa = absent > 0 and accepted / absent or 0

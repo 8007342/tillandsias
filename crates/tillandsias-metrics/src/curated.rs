@@ -100,9 +100,27 @@ const CTX_FIRST_TURN: &[Field] = &[
     opt("over", Ty::Bool),
 ];
 
+/// `router.delegate_outcome` (2708-6y8m): one delegated call under a named
+/// router experiment. The outcome only: status, latency and whether hints were
+/// sent. No task, excerpt or answer text.
+const ROUTER_DELEGATE_OUTCOME: &[Field] = &[
+    req("v", Ty::Count),
+    req("kind", Ty::Token),
+    req("session", Ty::Token),
+    req("experiment", Ty::Token),
+    req("profile", Ty::Token),
+    req("role", Ty::Token),
+    req("model", Ty::Token),
+    req("status", Ty::Count),
+    req("latency_ms", Ty::Count),
+    req("hints", Ty::Bool),
+    opt("mem_free_mb", Ty::Count),
+];
+
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
     match kind {
         "ctx.first_turn" => Some(CTX_FIRST_TURN),
+        "router.delegate_outcome" => Some(ROUTER_DELEGATE_OUTCOME),
         _ => None,
     }
 }
@@ -218,6 +236,30 @@ pub fn admit(raw: &str) -> Result<CuratedEvent, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2708-6y8m: a router experiment outcome is admitted with counts, a bool
+    /// and tokens; a text field under it is refused by name, and a missing
+    /// latency is refused as missing.
+    #[test]
+    fn a_router_delegate_outcome_is_admitted_and_carries_no_text() {
+        let ok = serde_json::json!({
+            "v": 1, "kind": "router.delegate_outcome", "session": "s-1a2b",
+            "experiment": "hints-v1", "profile": "windows", "role": "CODE",
+            "model": "Qwen3-4B-GGUF", "status": 200, "latency_ms": 812,
+            "hints": true, "mem_free_mb": 20480
+        });
+        let ev = admit(&ok.to_string()).expect("admitted");
+        assert_eq!(ev.kind, "router.delegate_outcome");
+        let mut leak = ok.clone();
+        leak["task"] = "secret prompt".into();
+        assert!(admit(&leak.to_string()).is_err(), "a text field is refused");
+        let mut short = ok.clone();
+        short.as_object_mut().unwrap().remove("latency_ms");
+        assert_eq!(
+            admit(&short.to_string()).unwrap_err().to_string(),
+            "refused:curated-event:missing:latency_ms"
+        );
+    }
 
     fn good() -> Value {
         serde_json::json!({

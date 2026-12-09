@@ -62,10 +62,18 @@ COPY codex-safe-state.sh /usr/local/lib/tillandsias/codex-safe-state.sh
 # 1750-a4re: the Bash command policy for Claude in EVERY forge, not only in
 # Tillandsias checkouts. policy-bin/tillandsias-plan is a static musl build
 # staged by scripts/build-forge-plan-bin.sh (a build artifact, never committed;
-# the release's nix build always stages it). The directory is tracked, so a
-# dev tree without the binary still builds an image. bash-policy-hook is what
+# the release's nix build always stages it). bash-policy-hook is what
 # config-overlay/claude/settings.json names, and it refuses every command when
 # no binary can decide (fails closed).
+# 2690-3msj, THE STAGING CONTRACT shared by every platform's image build
+# (Linux, macOS, and the Windows guest): the binary MUST be at
+# images/default/policy-bin/tillandsias-plan in the build context, or this
+# build stops with refused:forge-image:no-plan-binary. It used to build
+# silently without it, and that forge refused every Bash command and every
+# `tillandsias-plan script run --helper` caller did nothing. The only opt-out
+# is TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (a build arg; the headless image build
+# forwards the env var of that name), which gives skip:forge-image:no-plan-binary.
+ARG TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
 # 1788-qlwq: the same binary is also on PATH (/usr/local/bin is on both the
 # login and the non-login PATH), so a new project's discipline hook stubs and
 # install-hooks find it; before this every stub refused with no-plan-binary.
@@ -73,9 +81,18 @@ COPY codex-safe-state.sh /usr/local/lib/tillandsias/codex-safe-state.sh
 COPY policy-bin/ /usr/local/lib/tillandsias/policy-bin/
 COPY bash-policy-hook /usr/local/lib/tillandsias/bash-policy-hook
 RUN chmod 0755 /usr/local/lib/tillandsias/bash-policy-hook \
-    && { [ ! -e /usr/local/lib/tillandsias/policy-bin/tillandsias-plan ] \
-         || { chmod 0755 /usr/local/lib/tillandsias/policy-bin/tillandsias-plan \
-              && ln -sf /usr/local/lib/tillandsias/policy-bin/tillandsias-plan /usr/local/bin/tillandsias-plan; }; }
+    && if [ -e /usr/local/lib/tillandsias/policy-bin/tillandsias-plan ]; then \
+           chmod 0755 /usr/local/lib/tillandsias/policy-bin/tillandsias-plan \
+           && ln -sf /usr/local/lib/tillandsias/policy-bin/tillandsias-plan /usr/local/bin/tillandsias-plan \
+           && /usr/local/bin/tillandsias-plan --version; \
+       elif [ "$TILLANDSIAS_FORGE_PLAN_OPTIONAL" = 1 ]; then \
+           echo "WARNING: TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 honoured — skip:forge-image:no-plan-binary: this forge has no bash-policy decider (it refuses every Claude Bash command) and every tillandsias-plan helper is disabled (2690-3msj)" >&2; \
+       else \
+           echo "refused:forge-image:no-plan-binary — images/default/policy-bin/tillandsias-plan was not staged into the build context (2690-3msj)" >&2; \
+           echo "  why: without it the forge refuses every Claude Bash command and every tillandsias-plan helper does nothing" >&2; \
+           echo "  remedy: bash scripts/build-forge-plan-bin.sh before the image build; to build without it on purpose set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1" >&2; \
+           exit 1; \
+       fi
 COPY brew-tools-allowlist.txt /usr/local/lib/tillandsias/brew-tools-allowlist.txt
 COPY brew-shim-exec.sh /usr/local/bin/tillandsias-brew-shim-exec
 # 767-nkkq: minimal PID-1 crash supervision for non-interactive harness runs —

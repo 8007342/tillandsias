@@ -5149,6 +5149,10 @@ const SHARE_WAIT_POLL: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareCheck {
     pub keychain: bool,
+    /// 2520-vwip. True only when the keychain ANSWERED (an entry, or a
+    /// definite no-entry). A locked, absent or timed-out keychain is not an
+    /// answer, so its `keychain: false` is not evidence that the share is gone.
+    pub keychain_answered: bool,
     /// `None`: no delivery has arrived. `Some(ok)`: the host delivered, and
     /// `ok` says whether that delivery carried a well-formed share.
     pub delivered: Option<bool>,
@@ -5166,6 +5170,15 @@ impl ShareCheck {
     /// the host may be asleep, or its keyring locked (1909-aryk).
     fn must_wait_for_host(&self) -> bool {
         self.in_vm && self.delivered.is_none()
+    }
+
+    /// 2520-vwip, the credentials_at_rest ruling: a store is wiped only on
+    /// POSITIVE evidence that the share is gone: a host delivery that came
+    /// without one, or (native host only) a keychain that answered no-entry.
+    /// A deadline passing with no deliverer is absence of a deliverer, not
+    /// evidence, so it keeps the store sealed and waiting.
+    fn absence_is_proven(&self) -> bool {
+        self.delivered == Some(false) || (!self.in_vm && self.keychain_answered && !self.keychain)
     }
 
     /// One clause per source, so a wipe explains which places were empty.
@@ -5218,7 +5231,7 @@ pub(crate) fn decide_partial_init(
         }
         let waited = now().saturating_duration_since(start);
         if waited >= deadline {
-            if c.must_wait_for_host() {
+            if c.must_wait_for_host() || !c.absence_is_proven() {
                 return PartialInitVerdict::WaitForHost(c);
             }
             return PartialInitVerdict::Wipe { last: c, waited };
@@ -5249,11 +5262,23 @@ fn share_check_now() -> ShareCheck {
     if in_vm {
         let _ = adopt_agent_delivery();
     }
-    let keychain = !in_vm
-        && keyring_entry(VAULT_SHAMIR_SHARE_V1)
-            .ok()
-            .and_then(|entry| with_keyring_timeout(move || entry.get_password()).ok())
-            .is_some_and(|s| valid(&s));
+    // 2520-vwip: keep "answered no-entry" apart from "could not ask".
+    let (keychain, keychain_answered) = if in_vm {
+        (false, false)
+    } else {
+        match keyring_entry(VAULT_SHAMIR_SHARE_V1) {
+            Err(_) => (false, false),
+            Ok(entry) => match with_keyring_timeout(move || match entry.get_password() {
+                Ok(s) => Ok(Some(s)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(e),
+            }) {
+                Ok(Some(s)) => (valid(&s), true),
+                Ok(None) => (false, true),
+                Err(_) => (false, false),
+            },
+        }
+    };
     let delivered = IN_VM_CREDENTIALS.get().and_then(|cell| {
         let guard = cell.lock().ok()?;
         let creds = guard.as_ref()?;
@@ -5261,6 +5286,7 @@ fn share_check_now() -> ShareCheck {
     });
     ShareCheck {
         keychain,
+        keychain_answered,
         delivered,
         in_vm,
     }
@@ -8927,6 +8953,7 @@ mod tests {
     fn delivery_without_a_share_leaves_the_wipe_predicate_able_to_fire() {
         let c = ShareCheck {
             keychain: false,
+            keychain_answered: false,
             delivered: Some(false),
             in_vm: true,
         };
@@ -10562,6 +10589,7 @@ mod tests {
     fn nothing() -> ShareCheck {
         ShareCheck {
             keychain: false,
+            keychain_answered: true,
             delivered: None,
             in_vm: false,
         }
@@ -10629,6 +10657,7 @@ mod tests {
     fn a_locked_host_keyring_waits_with_a_status_line_and_never_wipes() {
         let locked_host = ShareCheck {
             keychain: false,
+            keychain_answered: false,
             delivered: None,
             in_vm: true,
         };
@@ -10701,6 +10730,92 @@ mod tests {
         );
     }
 
+    /// 2520-vwip. The macOS `--exec-guest` wipe: a boot with no tray, so no
+    /// deliverer, and a keychain that cannot answer (no Secret Service in the
+    /// guest, or a misclassified guest reading as native). Before the fix the
+    /// deadline was the decision and this WIPED. A passing deadline is the
+    /// absence of a deliverer, not evidence: the store stays sealed and waits,
+    /// and the verdict names it.
+    #[test]
+    fn no_deliverer_and_an_unanswered_keychain_never_wipes_past_the_deadline() {
+        for in_vm in [false, true] {
+            let unanswered = ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: None,
+                in_vm,
+            };
+            let clock = FakeClock::new();
+            let v = decide_partial_init(
+                true,
+                || unanswered.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert_eq!(
+                v,
+                PartialInitVerdict::WaitForHost(unanswered.clone()),
+                "in_vm={in_vm}"
+            );
+            assert!(
+                clock.elapsed.get() >= SHARE_WAIT_DEADLINE,
+                "it still waited the deadline out first"
+            );
+            // A late delivery after the wait finds the store intact.
+            let late = ShareCheck {
+                delivered: Some(true),
+                ..unanswered
+            };
+            let v = decide_partial_init(
+                true,
+                || late.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert!(matches!(v, PartialInitVerdict::Keep(_)), "{v:?}");
+        }
+    }
+
+    /// 2520-vwip, the positive evidence still wipes: a delivery without a
+    /// share (guest or native), and a native keychain that ANSWERED no-entry.
+    #[test]
+    fn positive_evidence_of_absence_still_wipes() {
+        let cases = [
+            ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: Some(false),
+                in_vm: true,
+            },
+            ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: Some(false),
+                in_vm: false,
+            },
+            nothing(),
+        ];
+        for c in cases {
+            let clock = FakeClock::new();
+            let v = decide_partial_init(
+                true,
+                || c.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert!(
+                matches!(v, PartialInitVerdict::Wipe { .. }),
+                "{c:?} -> {v:?}"
+            );
+        }
+    }
+
     /// A share already present is kept at once, and no store means no decision.
     #[test]
     fn a_present_share_keeps_at_once_and_no_store_decides_nothing() {
@@ -10745,6 +10860,7 @@ mod tests {
     fn the_wipe_reason_names_every_source_and_the_wait() {
         let last = ShareCheck {
             keychain: false,
+            keychain_answered: false,
             delivered: Some(false),
             in_vm: true,
         };

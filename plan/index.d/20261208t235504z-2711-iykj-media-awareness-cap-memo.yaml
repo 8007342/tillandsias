@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-media-awareness-from-capability-record
+    order: 2711-iykj
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, rust, lua, local-models]
+    size: M
+    related: [391, 397, 2686-wvip, 2685-3262]
+    title: |
+      Local models know which media tools the forge has: CAP media fields, one line per capability in AGENTS.md, tellme and the core prompt
+    context: |
+      Operator direction 2026-12-08 (via doris): doris's Lemonade lists image, music/SFX, TTS and STT models, yet the
+      local models told the operator they could not make images. The capability record (CAP,
+      crates/tillandsias-headless/src/capability.rs) carries image/tts/transcribe/music booleans derived only from
+      role-map roles; nothing tells the agent which models or forge affordances exist. Code only, no downloads.
+      Yoga held this row for an operator ruling; the coordinator assigned it to memo. The user-facing wording needs
+      the operator's OK, so the PR stays draft.
+    exit_criteria:
+      - 'CAP gains a media object derived from the Lemonade catalog (by recipe/labels) plus forge affordances (relay media routes, Studio/ComfyUI, headless Blender), each only where present; the existing booleans extend from it rather than duplicate it; shape gate and fixtures updated together'
+      - 'render-surfaces writes one line per present media capability into AGENTS.md, the core prompt carries the rule, and tellme answers from the same block; the block is absent when the capability is absent'
+      - 'arms: present -> listed, absent -> not listed, and the rendered first-turn block stays within the first-turn context budget'
+    verifiable_closure: 'cargo test -p tillandsias-headless capability; tillandsias-plan script run scripts/lua/test-capability-record-shape.lua; tillandsias-plan script run scripts/lua/test-render-surfaces.lua'
+    next_action: memo implements on work/2711-iykj; draft PR into linux-next pending the operator's wording OK.
+status:
+  - packet_id: forge-media-awareness-from-capability-record
+    field: status
+    value: in_progress
+    ts: "2026-12-08T23:55:04Z"
+    host: memo
+events:
+  - packet_id: forge-media-awareness-from-capability-record
+    event: {type: note, ts: "2026-12-08T23:55:04Z", host: memo, summary: "filed per operator direction 2026-12-08 via doris; yoga held it for an operator ruling, coordinator assigned it to memo. in_progress, claimed by memo on work/2711-iykj"}

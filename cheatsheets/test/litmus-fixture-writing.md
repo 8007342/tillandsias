@@ -293,7 +293,7 @@ still fail just relocates the vacuousness into the guard. Where alternation
 in a quoted regex trips a shell-parsing guard, prefer rewriting the pattern
 (a repeated word-class) over exempting the line.
 
-## `check-litmus-pin-claims.sh` refuses bare litmus names (721-77yu)
+## `scripts/lua/check-litmus-pin-claims.lua` refuses bare litmus names (721-77yu)
 
 That guard greps every `*.sh` for `litmus:<name>` and refuses any name no test
 declares — correctly, because *a script naming a litmus test that does not exist

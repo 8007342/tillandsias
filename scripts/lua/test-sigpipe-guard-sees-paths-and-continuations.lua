@@ -2,7 +2,7 @@
 -- @env PATH HOME TMPDIR
 --
 -- test-sigpipe-guard-sees-paths-and-continuations.lua — hermetic fixture for
--- scripts/check-sigpipe-verdict-pipelines-added.sh. Ported from
+-- scripts/lua/check-sigpipe-verdict-pipelines-added.lua (the .sh until 2701-gr4c). Ported from
 -- test-sigpipe-guard-sees-paths-and-continuations.sh (2385-psbb); same fifteen arms.
 --
 -- Every arm builds a throwaway repo, commits a base (branch base-ref), adds a shell file, and
@@ -37,8 +37,9 @@ local V = require "common.verdict"
 local NAME = "sigpipe-guard-sees-paths-and-continuations"
 local T = fixture.new(NAME)
 local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
-local GUARD = ROOT .. "/scripts/check-sigpipe-verdict-pipelines-added.sh"
-if not fs.exists("scripts/check-sigpipe-verdict-pipelines-added.sh") then
+local GUARD = ROOT .. "/scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
+local PLANB = fixture.plan_binary()
+if not fs.exists("scripts/lua/check-sigpipe-verdict-pipelines-added.lua") then
     V.emit("could-not-run:" .. NAME .. ":missing-guard", 3)
 end
 local P, BS = "|", "\\"
@@ -64,7 +65,7 @@ local function repo(body)
     return d
 end
 local function run(d)
-    local r = T:run{ SH, GUARD, cwd = d.abs, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
+    local r = T:run{ PLANB, "script", "run", MUTANT or GUARD, cwd = d.abs, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
         env = { TILLANDSIAS_SIGPIPE_ROOT = d.abs, TILLANDSIAS_SIGPIPE_BASE = "base-ref", TMPDIR = env.get("TMPDIR") } }
     local o = (r.stdout or "") .. (r.stderr or "")
     return r.code, o
@@ -134,5 +135,16 @@ clean("C a sigpipe-ok marker still exempts the and-or spelling too",
 -- C2: without it, "flag every printf into grep -q" passes every arm above.
 clean("C2 (negative control): a pipeline with no branch on its status is NOT flagged",
     repo(HDRU .. "printf '%s' \"$out\" " .. P .. " grep -q 'pat'\necho unrelated\n"))
+
+-- MUTANT (2701-gr4c): a guard that never counts a printf of a variable as a
+-- producer lets arm B's line through, so arm B can tell the difference.
+local src = fs.read("scripts/lua/check-sigpipe-verdict-pipelines-added.lua") or ""
+local mut = src:gsub("or ere%(PRODUCER_UNKNOWN_SIZE_RE, producer%)", "or false", 1)
+local M = T:scratch("mutant")
+fs.write(M.rel .. "/guard.lua", mut)
+MUTANT = M.abs .. "/guard.lua"
+local mrc = run(repo(HDRU .. "if printf '%s' \"$out\" " .. P .. " grep -q 'pat'; then echo yes; fi\n"))
+MUTANT = nil
+T:arm("MUTANT a guard that ignores printf-of-a-variable producers lets arm B's line through", mut ~= src and mrc == 0, "rc=" .. tostring(mrc))
 
 T:finish()

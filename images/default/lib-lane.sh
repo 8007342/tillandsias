@@ -16,19 +16,26 @@ lane_socket_state() {
     local sock="${TILLANDSIAS_CONTROL_SOCKET:-}"
     [[ -n "$sock" ]] || { echo unset; return 0; }
     [[ -S "$sock" ]] || { echo absent; return 0; }
-    # connect() is the whole question. curl speaks to a unix socket and exits
-    # 7 when the connection is refused (nothing accepts: stale); any other
-    # outcome means a listener took the connection, whatever it then said.
-    local rc
-    curl -s -o /dev/null --max-time 1 --unix-socket "$sock" http://lane/ 2>/dev/null
-    rc=$?
-    if [ "$rc" -eq 7 ]; then
-        echo stale
-    elif [ "$rc" -eq 127 ]; then
+    # connect() is the whole question, and it is asked by lua/lane.lua on the
+    # plan binary's helper runner (2703-fjbp; forge-lua-helpers): ready when a
+    # listener takes the connection, stale when it is refused. With no runner
+    # or no module the lane cannot be judged: unknown, never ready.
+    local run="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" lua="" c out
+    if ! command -v "$run" >/dev/null 2>&1; then
+        printf 'refused:no-plan-binary:lane_socket_state — %s is not on PATH, so the lane cannot be judged (2690-3msj)\n' "$run" >&2
+        printf '  why: the lane probe runs lua/lane.lua on the plan binary; without it the state is unknown, never ready\n  remedy: the forge image must ship /usr/local/bin/tillandsias-plan (or set TILLANDSIAS_PLAN_BIN)\n' >&2
         echo unknown
-    else
-        echo ready
+        return 0
     fi
+    for c in "${BASH_SOURCE[0]%/*}/lua/lane.lua" /usr/local/lib/tillandsias/lua/lane.lua; do
+        if [[ -r "$c" ]]; then lua="$c"; break; fi
+    done
+    [[ -n "$lua" ]] || { echo unknown; return 0; }
+    out="$("$run" script run --helper "$lua" -- connect "$sock" 2>/dev/null)"
+    case "$out" in
+        ready | stale) echo "$out" ;;
+        *) echo unknown ;;
+    esac
 }
 
 # Wait (up to $1 seconds, default 10) for the lane socket to accept before the

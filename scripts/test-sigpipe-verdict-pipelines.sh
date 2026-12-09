@@ -16,7 +16,12 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GATE="$ROOT/scripts/check-sigpipe-verdict-pipelines-added.sh"
+# 2701-gr4c: the guard is Lua since its port; it runs on the checkout's plan binary.
+GATE="$ROOT/scripts/lua/check-sigpipe-verdict-pipelines-added.lua"
+. "$ROOT/scripts/plan-binary-probe.sh"
+PLANB="$(cd "$ROOT" && resolve_plan_binary 2>/dev/null)" || PLANB=""
+case "$PLANB" in ./*) PLANB="$ROOT/${PLANB#./}" ;; esac
+[ -n "$PLANB" ] || { echo "could-not-run:sigpipe-verdict-pipelines-fixture:no-plan-binary"; exit 3; }
 fail=0
 
 npass=0
@@ -96,7 +101,7 @@ git -C "$repo" branch -f testbase HEAD
 
 run_gate() { # <expect-rc> <label>
     local want="$1" label="$2" out rc
-    out="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=testbase bash "$GATE" 2>&1)"
+    out="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=testbase "$PLANB" script run "$GATE" 2>&1)"
     rc=$?
     if [ "$rc" -eq "$want" ]; then
         pass "$label"
@@ -177,7 +182,7 @@ run_gate 0 "GATE an undecided writer into the helper stays clean (2141-2m3f)"
 # 2h. ORDER 2632-iu72: the guard ASSERTS ITS POPULATION. Handed a base its root's
 # git cannot resolve, it must not answer ok. It used to print
 # ok:sigpipe-verdict-added:base-unavailable (rc 0), a silent pass.
-out_2h="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=0000000000000000000000000000000000000bad bash "$GATE" 2>/dev/null)"; rc_2h=$?
+out_2h="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=0000000000000000000000000000000000000bad "$PLANB" script run "$GATE" 2>/dev/null)"; rc_2h=$?
 case "$rc_2h:$out_2h" in
     3:could-not-run:sigpipe-verdict-added:base-unavailable:*) pass "GATE an unusable base is could-not-run, not ok (2632-iu72) [$out_2h]" ;;
     *) bad "GATE an unusable base must be could-not-run rc=3 (2632-iu72) — got rc=$rc_2h [$out_2h]" ;;
@@ -186,7 +191,7 @@ esac
 # 2i. ORDER 2632-iu72, the legitimate case: NO base named and NO origin/linux-next
 # in the checkout (a shallow or single-branch clone, a forge mirror without the
 # ref). That must not red a gate, and must not read as ok either: a NAMED skip, rc 0.
-out_2i="$(env -u TILLANDSIAS_SIGPIPE_BASE -u TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_SIGPIPE_ROOT="$repo" bash "$GATE" 2>/dev/null)"; rc_2i=$?
+out_2i="$(env -u TILLANDSIAS_SIGPIPE_BASE -u TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_SIGPIPE_ROOT="$repo" "$PLANB" script run "$GATE" 2>/dev/null)"; rc_2i=$?
 case "$rc_2i:$out_2i" in
     0:skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:origin/linux-next) pass "GATE no base named and none in the checkout is a named skip rc 0, not ok and not a fail (2632-iu72)" ;;
     *) bad "GATE no base named and none in the checkout must be a named skip rc=0 (2632-iu72) — got rc=$rc_2i [$out_2i]" ;;
@@ -241,7 +246,7 @@ run_gate 0 "GATE NEGATIVE no pipefail means no defect, not refused"
 #    enforcement), but since 2632-iu72 it no longer answers ok either: it says
 #    it could not run (rc 3), because a guard must assert its population.
 printf '#!/usr/bin/env bash\nset -uo pipefail\nif cat /etc/hosts | grep -q root; then :; fi\n' > "$repo/scripts/victim.sh"
-out7="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=no-such-ref bash "$GATE" 2>/dev/null)"; rc7=$?
+out7="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=no-such-ref "$PLANB" script run "$GATE" 2>/dev/null)"; rc7=$?
 if [ "$rc7" -eq 3 ] && [ "$out7" = "could-not-run:sigpipe-verdict-added:base-unavailable:no-such-ref" ]; then
     pass "GATE unavailable base ref is could-not-run, not violation and not ok (634-39ik, 2632-iu72)"
 else
@@ -268,7 +273,7 @@ run_gate 1 "GATE U1 an untracked new script's verdict pipeline is refused"
 #     files looked at, so ok:...:0 can only mean nothing was in scope.
 #     PRE-FIX: FAILS (the counter moved only on a violation, so ok always read 0).
 printf '#!/usr/bin/env bash\nset -uo pipefail\nv="$(cat /etc/hosts)"\ngrep -q root <<<"$v" && :\n' > "$repo/scripts/brand-new.sh"
-out_u2="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=testbase bash "$GATE" 2>/dev/null)"
+out_u2="$(TILLANDSIAS_SIGPIPE_ROOT="$repo" TILLANDSIAS_SIGPIPE_BASE=testbase "$PLANB" script run "$GATE" 2>/dev/null)"
 case "$out_u2" in
     "ok:sigpipe-verdict-added:0 checked") bad "GATE U2 a clean untracked script was not counted [$out_u2]" ;;
     ok:sigpipe-verdict-added:[1-9]*" checked") pass "GATE U2 a clean untracked script is examined and counted [$out_u2]" ;;
