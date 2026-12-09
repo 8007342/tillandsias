@@ -171,7 +171,10 @@ critical_path:
   - step: "the startup context wires the helper and emits the machine-readable branch key"
     # Agents MUST be able to branch without parsing prose. The token line and the
     # closed reason vocabulary both have to reach .forge-startup-context.md.
-    command: "grep -Fq 'lib-inference-state.sh' images/default/lib-common.sh && grep -Fq 'tillandsias_inference_state \"http://inference:11434\"' images/default/lib-common.sh && grep -Fq 'inference_state=${_inference_state} inference_models=${_inference_count} inference_warm=${_inference_warm} inference_reason=${_inference_reason}' images/default/lib-common.sh && grep -Fq 'COPY lib-inference-state.sh' images/default/Containerfile && echo 'ok: startup-context wiring'"
+    # 2710-q7tg (3ec045d83) moved the context body from a lib-common.sh heredoc
+    # into lua/startup-context.md.tmpl; the machine line now lives in the
+    # template, and lib-common.sh must still hand the four values to the render.
+    command: "grep -Fq 'lib-inference-state.sh' images/default/lib-common.sh && grep -Fq 'tillandsias_inference_state \"http://inference:11434\"' images/default/lib-common.sh && grep -Fq 'inference_state=${_inference_state} inference_models=${_inference_count} inference_warm=${_inference_warm} inference_reason=${_inference_reason}' images/default/lua/startup-context.md.tmpl && for v in _inference_state _inference_count _inference_warm _inference_reason; do grep -Fq \"$v=\\\"\\${$v:-}\\\"\" images/default/lib-common.sh || { echo \"FAIL: $v not passed to the startup-context render\"; exit 1; }; done && grep -Fq 'COPY lua/ /usr/local/lib/tillandsias/lua/' images/default/Containerfile && grep -Fq 'COPY lib-inference-state.sh' images/default/Containerfile && echo 'ok: startup-context wiring'"
     timeout_ms: 3000
     expected_behavior: "ok: startup-context wiring"
 
