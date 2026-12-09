@@ -185,3 +185,36 @@ fn pinned_param_sets_follow_tunings_and_the_flag() {
     assert_eq!(on.len(), 3);
     assert!(on.contains("111111111111") && on.contains("222222222222"));
 }
+
+/// 2727-w6xp C.1 twin: the router (opencode-router.mjs, held by
+/// scripts/lua/test-router-tunings-mount.lua) reads the same fixture and must
+/// reach the same verdict_id and layer digest as this loader.
+#[test]
+fn the_router_tunings_fixture_loads_with_the_pinned_digest() {
+    const DIR: &str = "../../../scripts/lua/testdata/router-tunings";
+    let expect: Value = serde_json::from_str(include_str!(
+        "../../../scripts/lua/testdata/router-tunings/expect.json"
+    ))
+    .unwrap();
+    let id = expect["verdict_id"].as_str().unwrap();
+    let (_t, s) = store();
+    let rec: Value = serde_json::from_str(include_str!(
+        "../../../scripts/lua/testdata/router-tunings/verdicts/336e3eff0edb.json"
+    ))
+    .unwrap();
+    assert_eq!(verdict_id(&rec), id, "fixture verdict under {DIR}");
+    s.write_verdict(&rec).unwrap();
+    let host = s.layer_path(&Layer::Host);
+    std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+    std::fs::write(
+        &host,
+        include_str!("../../../scripts/lua/testdata/router-tunings/host.json"),
+    )
+    .unwrap();
+    let t = s.load_layer(&Layer::Host, now()).unwrap();
+    assert_eq!(t.verdict_id, id);
+    assert_eq!(
+        s.layer_digest(&Layer::Host, now()),
+        expect["host_digest"].as_str().unwrap()
+    );
+}
