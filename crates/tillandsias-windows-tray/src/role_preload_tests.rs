@@ -810,7 +810,7 @@ fn the_windows_small_policy_is_npu_first_with_the_27b_as_its_one_fat_model() {
     let b27 = "Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0";
     assert!(p.roles.contains(b27), "{:?}", p.roles);
     assert!(p.fat.contains(b27) && p.fat.len() == 1, "{:?}", p.fat);
-    assert!(p.roles.contains("qwen3-4b-FLM"), "{:?}", p.roles);
+    assert!(p.roles.contains("qwen3-it-4b-FLM"), "{:?}", p.roles);
     let s = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
     assert!(!s.models.iter().any(|m| m == b27), "the fat 27B is a swap-in, never preloaded");
 }

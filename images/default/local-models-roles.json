@@ -25,16 +25,16 @@
       "preload": ["gemma4-it-e4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
     },
     "windows-small": {
-      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA NPU + Radeon 860M, 15 GB; operator 2026-12-08). Power before speed: chat and routing run on the NPU (FastFlowLM *-FLM), with llama.cpp GGUF fallbacks. ROUTER, FAST and DELEGATE share one home list: with one LLM slot, different first picks would evict each other. ctx 8192 is the only context measured on this host. CODE/THINK: Ternary-Bonsai-2.5-27B (Q2_0, 8 GB) is the one fat swap-in; Lemonade holds one LLM here, so it evicts the NPU chat model while it serves. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health. NPU vs GGUF per model is to be measured by the operator-gated benchmark row.",
+      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA NPU + Radeon 860M, 15 GB; operator 2026-12-08). Power before speed: chat and routing run on the NPU (FastFlowLM *-FLM), with llama.cpp GGUF fallbacks. ROUTER, FAST and DELEGATE share one home list: with one LLM slot, different first picks would evict each other. ctx 8192 is the only context measured on this host. Home is qwen3-it-4b-FLM (non-thinking; measured on yolanda 2026-12-08: a 4-token answer in 4 tokens, decode 0.14 s). qwen3-4b-FLM spent a 20-token budget reasoning and answered nothing, so it is never the router. CODE/THINK: Ternary-Bonsai-2.5-27B (Q2_0, 8 GB) is the one fat swap-in; Lemonade holds one LLM here, so it evicts the NPU chat model while it serves. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health. NPU vs GGUF per model is to be measured by the operator-gated benchmark row.",
       "max_resident": 2,
       "chat_ctx_size": 8192,
       "fat": ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0"],
       "roles": {
-        "ROUTER": ["qwen3-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
-        "DELEGATE": ["qwen3-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
-        "FAST": ["qwen3-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
-        "CODE": ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0", "qwen3-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
-        "THINK": ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0", "qwen3-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
+        "ROUTER": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
+        "DELEGATE": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
+        "FAST": ["qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
+        "CODE": ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0", "qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
+        "THINK": ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0", "qwen3-it-4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
         "VISION": [],
         "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
         "IMAGE": [],
@@ -42,7 +42,7 @@
         "TRANSCRIBE": [],
         "MUSIC": []
       },
-      "preload": ["Qwen3-Embedding-0.6B-GGUF", "qwen3-4b-FLM"]
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "qwen3-it-4b-FLM"]
     },
     "linux": {
       "_why": "memo-class host (iGPU, one GPU backend per container): at most 3 resident models (embed + router + one coder); a fourth evicts, and model churn froze an iGPU host. ROUTER and DELEGATE: Qwen3-4B-Instruct-2507-GGUF (memo's measurement; never gpt-oss-20b, which scored 0/10 on the 780M with a small max_tokens). The heavy coder is left unset until memo measures one: set OPENCODE_ROUTER_MODEL_CODE on the host.",
