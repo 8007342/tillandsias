@@ -791,3 +791,26 @@ fn the_windows_chat_policy_carries_the_role_map_llamacpp_args() {
     assert_eq!(p.llamacpp_args.get(chat), Some(&want));
     assert!(!p.llamacpp_args.contains_key("Qwen3.6-35B-A3B-MTP-GGUF"));
 }
+
+// ── windows-small: the low-power profile, chosen by RAM ─────────────────────
+
+#[test]
+fn a_small_windows_host_takes_windows_small_and_an_explicit_profile_wins() {
+    assert_eq!(windows_profile_for(None, Some(15.2)), "windows-small");
+    assert_eq!(windows_profile_for(None, None), "windows-small");
+    assert_eq!(windows_profile_for(None, Some(64.0)), "windows");
+    assert_eq!(windows_profile_for(Some("windows"), Some(15.2)), "windows");
+    assert_eq!(windows_profile_for(Some("  "), Some(64.0)), "windows");
+}
+
+#[test]
+fn the_windows_small_policy_is_npu_first_with_the_27b_as_its_one_fat_model() {
+    let p = chat_policy(ROLE_MAP_JSON, "windows-small").expect("windows-small profile");
+    assert_eq!(p.profile.as_deref(), Some("windows-small"));
+    let b27 = "Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0";
+    assert!(p.roles.contains(b27), "{:?}", p.roles);
+    assert!(p.fat.contains(b27) && p.fat.len() == 1, "{:?}", p.fat);
+    assert!(p.roles.contains("qwen3-4b-FLM"), "{:?}", p.roles);
+    let s = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
+    assert!(!s.models.iter().any(|m| m == b27), "the fat 27B is a swap-in, never preloaded");
+}

@@ -213,7 +213,12 @@ opencode_router_start() {
     # launcher exports the variable (order 2685-jycj).
     local profile="${OPENCODE_ROUTER_HOST_PROFILE:-}"
     if [ -z "$profile" ]; then
-        if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then profile=windows
+        if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then
+            # The tray picks the profile (windows / windows-small by RAM) and its
+            # relay reports it in /health as tillandsias_profile; one source.
+            profile="$(curl -fsS -m 5 "$base/health" 2>/dev/null \
+                | sed -n 's/.*"tillandsias_profile":"\([A-Za-z0-9._-]*\)".*/\1/p')"
+            [ -n "$profile" ] || profile=windows
         elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
         else profile=linux; fi
     fi
