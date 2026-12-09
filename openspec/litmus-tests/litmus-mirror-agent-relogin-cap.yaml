@@ -4,21 +4,24 @@ spec: git-mirror-service
 phase: pre-build
 description: >
   Order 2568-k3yk. The git mirror's Vault Agent exits on a failed AppRole
-  login (exit_on_err) and vault-agent-bootstrap restarts it at most three
-  times in a row before stopping with refused:relogin-capped, so a dead
-  SecretID never reaches Vault's lockout threshold (5 failed logins in 15
-  minutes) and the upstream-auth probe reads agent-unauthenticated. A stub
-  stands in for the official Agent binary only. Arms: capped (3 logins),
-  uncapped negative control (cap 10 counts 10), a token-writing run resets
-  the count, a signal-killed Agent is not restarted, and a valid SecretID
-  logs in once.
+  login (exit_on_err) and vault-agent-bootstrap classifies each exit from the
+  Agent's stderr. Refused logins (Code 400/403 from auth/approle/login,
+  "invalid role or secret ID", "permission denied") count, and the third in a
+  row stops with refused:relogin-capped, below Vault's lockout threshold (5
+  failed logins in 15 minutes). Outages (connection refused, no such host,
+  timeouts, Code 5xx including sealed) never count and retry forever with a
+  bounded exponential backoff. An unrecognised failure counts (fail closed).
+  A stub prints the stderr vault 1.18 agent printed in the git image. Arms:
+  capped, uncapped negative control, outage-then-token, sealed x8, mixed,
+  reset, unknown, signal, valid, config. POSIX sh, so it also runs under the
+  image's busybox.
 severity: critical
 size: instant
 
 preconditions:
   - workspace contains images/git/vault-agent-bootstrap.sh and both Agent configs
   - workspace contains scripts/test-mirror-agent-relogin-cap.sh
-  - bash, jq and standard POSIX utilities are available
+  - a POSIX sh, jq and standard POSIX utilities are available
 
 critical_path:
   - step: "a dead SecretID is retried at most 3 times, then refused with why/remedy"
@@ -31,7 +34,7 @@ observability:
   traces:
     - "@trace spec:git-mirror-service"
     - "@trace spec:tillandsias-vault"
-  expected_log: "3 logins then refused:relogin-capped; control cap 10 counts 10; valid SecretID logs in once"
+  expected_log: "3 refusals then refused:relogin-capped; outages and 503 never counted; only auth refusals count in a mix"
   log_fields:
     spec: git-mirror-service
     test: mirror-agent-relogin-cap

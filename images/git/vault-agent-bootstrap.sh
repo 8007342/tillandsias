@@ -35,22 +35,36 @@ jq -er '.secret_id | strings | select(length > 0)' \
     || fail "AppRole document has no non-empty secret_id"
 chmod 0400 "$ROLE_ID_FILE" "$SECRET_ID_FILE"
 
-# ORDER 2568-k3yk: bound AppRole re-logins below Vault's lockout threshold.
+# ORDER 2568-k3yk: bound AppRole re-logins below Vault's lockout threshold,
+# without giving up on a Vault that is merely down.
 # Left to itself the Agent retried a dead SecretID with its own backoff, every
 # few minutes, for hours (calmecacpilli 2026-12-01). Vault locks an AppRole
 # out after 5 failed logins in 15 minutes, and that lockout also refuses the
 # correctly provisioned replacement until it lapses. The Agent config sets
 # `exit_on_err = true`, so ONE failed login ends the Agent process; this loop
-# is the only thing that starts another, and it counts. A run that writes the
-# client-token sink resets the count (Vault also resets its counter on a good
-# login). After VAULT_AGENT_RELOGIN_CAP consecutive failed runs it stops,
-# clears the sink so the upstream-auth probe publishes agent-unauthenticated
-# at once, and leaves the repair (fresh AppRole material, 2568-ut8k) to the
-# host. With the default cap of 3 the count can never reach Vault's 5.
+# is the only thing that starts another, and it reads the Agent's stderr to
+# decide what the failure was. Strings measured from vault 1.18 agent in this
+# image (memo 2026-12-09, dev server + approle):
+#   outage  "connect: connection refused", "no such host", "i/o timeout",
+#           "Code: 503" (sealed / standby), "Code: 500|502|504", "EOF"
+#           -> never counted; bounded exponential backoff, retried forever
+#   auth    "Code: 400" / "Code: 403" from PUT .../auth/approle/login
+#           ("invalid role or secret ID", "permission denied", "login attempts
+#           exceeded") -> counted; after VAULT_AGENT_RELOGIN_CAP in a row, stop
+#   other   an unrecognised failure is counted as auth: a misread outage costs
+#           a restart by hand, a misread refusal costs the lockout
+# A run that wrote the client-token sink resets the count (Vault also resets
+# its counter on a good login). On the cap it clears the sink so the
+# upstream-auth probe publishes agent-unauthenticated, and leaves the repair
+# (fresh AppRole material, 2568-ut8k) to the host. Default cap 3 < Vault's 5.
 SINK_FILE="${VAULT_TOKEN_FILE:-/tmp/tillandsias-vault-token}"
 RELOGIN_CAP="${VAULT_AGENT_RELOGIN_CAP:-3}"
 RELOGIN_SPACING_SECS="${VAULT_AGENT_RELOGIN_SPACING_SECS:-20}"
+OUTAGE_BACKOFF_MIN_SECS="${VAULT_AGENT_OUTAGE_BACKOFF_MIN_SECS:-15}"
+OUTAGE_BACKOFF_MAX_SECS="${VAULT_AGENT_OUTAGE_BACKOFF_MAX_SECS:-300}"
+RUN_LOG="${VAULT_AGENT_RUN_LOG:-/tmp/tillandsias-vault-agent-run.log}"
 AGENT_CHILD=""
+TEE_CHILD=""
 
 forward() {
     [ -n "$AGENT_CHILD" ] && kill "-$1" "$AGENT_CHILD" 2>/dev/null
@@ -65,10 +79,30 @@ trap 'forward USR1' USR1
 trap 'forward HUP' HUP
 trap stop_child TERM INT
 
+# classify_exit <run-log> -> prints outage | auth
+classify_exit() {
+    if grep -Eq 'Code: (400|403)\.|invalid role or secret ID|permission denied|login attempts exceeded' "$1"; then
+        echo auth
+    elif grep -Eq 'connection refused|no such host|i/o timeout|connection reset|Code: (500|502|503|504)\.|[Vv]ault is sealed|context deadline exceeded|: EOF' "$1"; then
+        echo outage
+    else
+        echo auth
+    fi
+}
+
+_fifo="${RUN_LOG}.fifo"
 _failed=0
+_backoff="$OUTAGE_BACKOFF_MIN_SECS"
 while :; do
-    echo "[vault-agent] starting auto-auth (renew + re-auth enabled; failed logins in a row: $_failed of $RELOGIN_CAP)"
-    "$VAULT_AGENT_BIN" agent -config="$VAULT_AGENT_CONFIG" &
+    echo "[vault-agent] starting auto-auth (renew + re-auth enabled; refused logins in a row: $_failed of $RELOGIN_CAP)"
+    # The Agent's stderr still reaches ours, through tee, and is kept per run
+    # so its exit can be classified.
+    : > "$RUN_LOG"
+    rm -f "$_fifo"
+    mkfifo "$_fifo" || { echo "[vault-agent] cannot create $_fifo" >&2; exit 1; }
+    tee -a "$RUN_LOG" < "$_fifo" >&2 &
+    TEE_CHILD=$!
+    "$VAULT_AGENT_BIN" agent -config="$VAULT_AGENT_CONFIG" 2> "$_fifo" &
     AGENT_CHILD=$!
     # A trapped signal interrupts `wait`; wait again until the child is gone.
     _rc=0
@@ -78,6 +112,9 @@ while :; do
         kill -0 "$AGENT_CHILD" 2>/dev/null || break
     done
     AGENT_CHILD=""
+    wait "$TEE_CHILD" 2>/dev/null
+    TEE_CHILD=""
+    rm -f "$_fifo"
     if [ "$_rc" -eq 0 ]; then
         echo "[vault-agent] Agent exited cleanly; not restarting"
         exit 0
@@ -90,19 +127,28 @@ while :; do
     fi
     if [ -s "$SINK_FILE" ]; then
         _failed=0
-    else
-        _failed=$((_failed + 1))
+        _backoff="$OUTAGE_BACKOFF_MIN_SECS"
     fi
     # Any token the dead Agent left behind has expired: that is why it re-logged in.
     rm -f "$SINK_FILE"
-    if [ "$_failed" -ge "$RELOGIN_CAP" ]; then
-        echo "[vault-agent] refused:relogin-capped:$_failed failed AppRole logins in a row; not retrying" >&2
-        echo "  why: Vault locks the AppRole out after 5 failed logins in 15 minutes, and that lockout also refuses a correctly provisioned replacement" >&2
-        echo "  remedy: recreate the mirror with fresh AppRole material (tillandsias --ensure-enclave, order 2568-ut8k); the upstream-auth ref now reads agent-unauthenticated. Do NOT run GitHub Login." >&2
-        exit 75
+    _kind="$(classify_exit "$RUN_LOG")"
+    if [ "$_kind" = outage ]; then
+        _wait="$_backoff"
+        _backoff=$((_backoff * 2))
+        [ "$_backoff" -le "$OUTAGE_BACKOFF_MAX_SECS" ] || _backoff="$OUTAGE_BACKOFF_MAX_SECS"
+        echo "[vault-agent] Vault unreachable or unavailable (rc=$_rc); not a refused login, not counted; next login in ${_wait}s"
+    else
+        _failed=$((_failed + 1))
+        _wait="$RELOGIN_SPACING_SECS"
+        if [ "$_failed" -ge "$RELOGIN_CAP" ]; then
+            echo "[vault-agent] refused:relogin-capped:$_failed refused AppRole logins in a row; not retrying" >&2
+            echo "  why: Vault locks the AppRole out after 5 failed logins in 15 minutes, and that lockout also refuses a correctly provisioned replacement" >&2
+            echo "  remedy: recreate the mirror with fresh AppRole material (tillandsias --ensure-enclave, order 2568-ut8k); the upstream-auth ref now reads agent-unauthenticated. Do NOT run GitHub Login." >&2
+            exit 75
+        fi
+        echo "[vault-agent] AppRole login refused (rc=$_rc; $_failed of $RELOGIN_CAP); next login in ${_wait}s"
     fi
-    echo "[vault-agent] Agent exited rc=$_rc; next login in ${RELOGIN_SPACING_SECS}s"
-    sleep "$RELOGIN_SPACING_SECS" &
+    sleep "$_wait" &
     AGENT_CHILD=$!
     wait "$AGENT_CHILD" 2>/dev/null
     AGENT_CHILD=""
