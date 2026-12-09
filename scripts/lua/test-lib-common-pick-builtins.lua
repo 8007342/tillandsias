@@ -1,22 +1,25 @@
 -- @env PATH
 -- @trace order:2742-wqdc, spec:default-image
 --
--- test-lib-common-pick-builtins.lua — claude_version's `| head -1` and
--- claude_restore_cached_launcher's `| tail -1`, after they became a `read`
--- and a parameter expansion (2742-wqdc, paying forge-helper-shell), run SIDE
--- BY SIDE with the pipelines they replaced. Only bash-3.2 forms are used:
--- fixtures run lib-common.sh functions under darwin's /bin/bash 3.2 (2731-pe98).
+-- test-lib-common-pick-builtins.lua — claude_restore_cached_launcher's
+-- `| tail -1`, after it became ${x##*$'\n'} (2742-wqdc, paying
+-- forge-helper-shell), run SIDE BY SIDE with the pipeline it replaced. Only
+-- bash-3.2 forms are used: fixtures run lib-common.sh functions under darwin's
+-- /bin/bash 3.2 (2731-pe98).
 --
---   1 PREMISE  the two functions fork head/tail 2 more times before the port
---              than after it (else new is compared to new)
---   2 FIRST    `IFS= read -r v < <(p) || true` then ${v:-?} equals
---              `$(p | head -1)` then ${v:-?} over 6 --version outputs
---   3 LAST     ${x##*$'\n'} over $(p | sort -V) equals `p | sort -V | tail -1`
+-- claude_version's `| head -1` was NOT ported: lib-common.sh runs under
+-- `set -euo pipefail`, so its `|| version="?"` fires when the binary fails
+-- after printing, and a `read` cannot see that status. Both callers of
+-- claude_restore_cached_launcher run it under `|| true`, so set -e is off
+-- inside it and the `|| true` on the substitution changes nothing there.
+--
+--   1 PREMISE  the function forks tail once more before the port than after
+--              it (else new is compared to new)
+--   2 LAST     ${x##*$'\n'} over $(p | sort -V) equals `p | sort -V | tail -1`
 --              over 5 versions/ listings
---   4 SET-E    under `set -e`, a failing producer leaves both ported lines
---              running with an empty value, as the pipelines' head/tail did
---   5 MUTANT   the read without `|| true` aborts under `set -e` on output
---              with no final newline
+--   3 SET-E    under `set -e`, a failing producer leaves the ported line
+--              running with an empty value
+--   4 MUTANT   the same line without `|| true` aborts under `set -e`
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-lib-common-pick-builtins.lua
 -- Verdict: ok:lib-common-pick-builtins:<n> arms | violation:... | skip:...
@@ -34,18 +37,11 @@ local pr = T:run{ "git", "show", pre_ref .. ":" .. LIB, cwd = ROOT }
 if pr.code ~= 0 then T:skip("no-pre-port-lib:" .. pre_ref .. " (shallow clone?)") end
 local PRE, NOW = pr.stdout, fs.read(LIB)
 
-local TOUCHED = { "claude_version", "claude_restore_cached_launcher" }
-local function cut(lib, name)
-    return ("\n" .. lib):match("\n(" .. name:gsub("[%-%.]", "%%%0") .. "%(%) {[^\n]*\n.-\n}\n)")
-end
-local function cut_all(lib)
-    local out = {}
-    for _, n in ipairs(TOUCHED) do
-        local f = cut(lib, n)
-        if not f then T:refuse("no-subject", n .. "() is not in the lib text") end
-        out[#out + 1] = f
-    end
-    return table.concat(out)
+local NAME = "claude_restore_cached_launcher"
+local function cut(lib)
+    local f = ("\n" .. lib):match("\n(" .. NAME .. "%(%) {[^\n]*\n.-\n}\n)")
+    if not f then T:refuse("no-subject", NAME .. "() is not in the lib text") end
+    return f
 end
 local function forks(body)
     local n = 0
@@ -53,16 +49,15 @@ local function forks(body)
         if not l:match("^%s*#") then
             local s = "\n" .. l:gsub("%$%(", "\n"):gsub("[|;`]", "\n"):gsub("&&", "\n")
             for seg in s:gmatch("\n([^\n]*)") do
-                local w = seg:match("^%s*[!%(%{]?%s*([%w_%-]+)")
-                if w == "tail" or w == "head" then n = n + 1 end
+                if seg:match("^%s*[!%(%{]?%s*([%w_%-]+)") == "tail" then n = n + 1 end
             end
         end
     end
     return n
 end
-local old_n, new_n = forks(cut_all(PRE)), forks(cut_all(NOW))
-T:arm("1 PREMISE pre-port " .. pre_ref .. " forks head/tail 2 more times than the port",
-    old_n - new_n == 2, "old=" .. old_n .. " new=" .. new_n)
+local old_n, new_n = forks(cut(PRE)), forks(cut(NOW))
+T:arm("1 PREMISE pre-port " .. pre_ref .. " forks tail once more than the port",
+    old_n - new_n == 1, "old=" .. old_n .. " new=" .. new_n)
 
 local W = T:scratch("picks")
 local function sh(body)
@@ -70,32 +65,24 @@ local function sh(body)
         env = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs, LC_ALL = "C" }, stdin = body .. "\n" }
     return text.trim(r.stdout or ""), r.code
 end
-local function parity(label, outs, old, new)
-    local lines = {}
-    for k, prod in ipairs(outs) do
-        lines[#lines + 1] = "p() { " .. prod .. "; }"
-        lines[#lines + 1] = old .. "; " .. new .. "; [ \"$a\" = \"$b\" ] && echo same || echo \"diff:" .. k .. ":[$a]:[$b]\""
-    end
-    local o = sh(table.concat(lines, "\n"))
-    T:arm(label, o == string.rep("same\n", #outs):sub(1, -2), o)
+
+local OUTS = { "printf '2.1.3\\n2.1.10\\n2.1.9\\n'", "printf '1.0.0\\n'", "printf ''",
+    "printf '0.9\\n0.10'", "printf '2.0.0-beta\\n2.0.0\\n'" }
+local lines = {}
+for k, prod in ipairs(OUTS) do
+    lines[#lines + 1] = "p() { " .. prod .. "; }"
+    lines[#lines + 1] = "a=\"$(p | LC_ALL=C sort -V | tail -1)\"; b=\"$(p | LC_ALL=C sort -V)\" || true; b=\"${b##*$'\\n'}\"; "
+        .. "[ \"$a\" = \"$b\" ] && echo same || echo \"diff:" .. k .. ":[$a]:[$b]\""
 end
+local o2 = sh(table.concat(lines, "\n"))
+T:arm("2 LAST ${x##*$'\\n'} after sort -V equals sort -V | tail -1 over 5 listings",
+    o2 == string.rep("same\n", #OUTS):sub(1, -2), o2)
 
-parity("2 FIRST read + ${v:-?} equals head -1 + ${v:-?} over 6 --version outputs", {
-    "printf '2.1.3 (Claude Code)\\n'", "printf '2.1.3\\nupdate available\\n'", "printf ''",
-    "printf 'no newline'", "printf '\\n2.0\\n'", "printf '  lead and trail  \\n'" },
-    "a=\"$(p | head -1)\" || a=\"?\"; a=\"${a:-?}\"",
-    "b=\"\"; IFS= read -r b < <(p) || true; b=\"${b:-?}\"")
-parity("3 LAST ${x##*$'\\n'} after sort -V equals sort -V | tail -1 over 5 listings", {
-    "printf '2.1.3\\n2.1.10\\n2.1.9\\n'", "printf '1.0.0\\n'", "printf ''",
-    "printf '0.9\\n0.10'", "printf '2.0.0-beta\\n2.0.0\\n'" },
-    "a=\"$(p | LC_ALL=C sort -V | tail -1)\"",
-    "b=\"$(p | LC_ALL=C sort -V)\" || true; b=\"${b##*$'\\n'}\"")
-
-local o4, c4 = sh("set -e\nv=\"\"; IFS= read -r v < <(false) || true\nw=\"$(false)\" || true; w=\"${w##*$'\\n'}\"\necho \"reached:[$v][$w]\"")
-T:arm("4 SET-E failing producers leave both ported lines running under set -e",
-    c4 == 0 and o4 == "reached:[][]", "rc=" .. tostring(c4) .. " out=" .. o4)
-local o5, c5 = sh("set -e\nv=\"\"; IFS= read -r v < <(printf 'x')\necho \"reached:[$v]\"")
-T:arm("5 MUTANT without || true the read aborts under set -e", c5 ~= 0 and o5 == "",
-    "rc=" .. tostring(c5) .. " out=" .. o5)
+local o3, c3 = sh("set -e\nw=\"$(false)\" || true; w=\"${w##*$'\\n'}\"\necho \"reached:[$w]\"")
+T:arm("3 SET-E a failing producer leaves the ported line running under set -e",
+    c3 == 0 and o3 == "reached:[]", "rc=" .. tostring(c3) .. " out=" .. o3)
+local o4, c4 = sh("set -e\nw=\"$(false)\"; w=\"${w##*$'\\n'}\"\necho \"reached:[$w]\"")
+T:arm("4 MUTANT without || true the line aborts under set -e", c4 ~= 0 and o4 == "",
+    "rc=" .. tostring(c4) .. " out=" .. o4)
 
 T:finish()

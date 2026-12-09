@@ -3812,9 +3812,8 @@ claude_probe() {
 
 claude_version() {
     local bin="$1" version
-    version=""
-    IFS= read -r version < <(timeout 30 env DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
-        "$bin" --version 2>/dev/null) || true
+    version="$(timeout 30 env DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
+        "$bin" --version 2>/dev/null | head -1)" || version="?"
     printf '%s\n' "${version:-?}"
 }
 
