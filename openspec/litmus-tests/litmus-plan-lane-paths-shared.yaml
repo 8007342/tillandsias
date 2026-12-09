@@ -1,0 +1,25 @@
+# @trace spec:ci-release
+# @trace order:2712-eqbm
+#
+# The land queue's lane=plan-only classifier and the pre-push hook's plan-only
+# lane read one path set, scripts/lib-plan-lane-paths.sh. #2062 and #2098
+# carried plan/benchmarks/*: the queue skipped build-check because every path
+# was under plan/, the hook refused the push for want of a stamp, and the PRs
+# requeued with push-did-not-land:rc=1 every run for days. A requeue now names
+# the hook's first refusal line.
+name: litmus:plan-lane-paths-shared
+spec: ci-release
+phase: pre-build
+description: plan/benchmarks takes the full gate in the land queue, plan/index.d stays plan-only, and the queue's path set equals the hook's
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/land-queue.sh and scripts/hooks/pre-push-local-gate.sh
+  - a tillandsias-plan with `script run` resolves through scripts/plan-binary-probe.sh
+
+critical_path:
+  - step: "benchmarks is full, a fragment is plan-only, nesting matches the hook, the hook's arms equal the lib, and a requeue names the first refusal"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-lane-paths-shared.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:plan-lane-paths-shared:5 arms"

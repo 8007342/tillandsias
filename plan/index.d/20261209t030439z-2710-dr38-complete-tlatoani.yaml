@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: port-check-append-vs-origin-fold-to-lua
+    field: status
+    value: completed
+    ts: "2026-12-09T03:04:39Z"
+    host: tlatoanis-macbook-air
+events:
+  - packet_id: port-check-append-vs-origin-fold-to-lua
+    event: {type: completed, ts: "2026-12-09T03:04:39Z", host: tlatoanis-macbook-air, sha: b1056a478, summary: "Landed via #2147 (land b1056a478). scripts/lua/check-append-vs-origin-fold.lua replaces the .sh; the pre-push plan lane runs it through _append_fold_guard (an empty or pre-script-run plan binary is a named could-not-run). test-append-vs-origin-fold 15 arms with a mutant, claims-fleet-visible 27/27, litmus:append-vs-origin-fold passes. Releases pre-push-local-gate.sh."}
