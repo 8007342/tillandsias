@@ -350,4 +350,42 @@ arm("ARM 13c: a due, silent candidate is EVICTED as carried-silent before its ga
     and line(cm, "^2 %-%-body Evicted") and line(cm, "^Carried%-Waiver: shell%-to%-lua") and not line(tr, "^land%(2%)")
     and LQ.nlines(L:read(S.GATE_LOG)) == 2, "gates=" .. LQ.nlines(L:read(S.GATE_LOG)) .. " " .. out .. " comments: " .. cm)
 
+-- ──────────────────────────────────────────────────────────── ARM 14
+-- THE PRE-BUILD LITMUS BOUND TO WHAT A CANDIDATE CHANGED RUNS AFTER A GREEN
+-- GATE, AND A RED EVICTS (2723-zfsa). Pre-fix the queue ran no litmus, so a
+-- candidate breaking one landed green and the red surfaced at the release cut.
+-- The decider is stubbed (its own arms are check-bound-prebuild-litmus.lua's);
+-- this arm pins the queue's reaction to each verdict.
+local function bl_stub(S, body)
+    local p = S.dir .. "/bound-litmus.sh"
+    L:must("printf '%s' " .. q(body) .. " > " .. q(p))
+    return "bash " .. p
+end
+S = L:scaffold("arm14")
+L:candidate(S, "1401-aaaa", "a.txt", "A")
+L:prs(S, { { 1, "work/1401-aaaa" } })
+L:gate(S, GREEN)
+before = L:rev(S.WORK, "origin/linux-next")
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'RED:  litmus:x (spec s, rc 1)'\necho 'violation:bound-prebuild-litmus:1-red:litmus:x'\nexit 1\n") })
+L:git(S, "fetch", "-q", "origin", "linux-next")
+after = L:rev(S.WORK, "origin/linux-next")
+cm = L:read(S.GH_COMMENTS)
+arm("ARM 14a: a green gate with a RED bound litmus EVICTS, naming the test on stdout and on the PR, and nothing lands",
+    line(out, "^evict:land%-queue:1:bound%-litmus%-red:1%-red:litmus:x") and after == before
+    and has(cm, "violation:bound-prebuild-litmus:1-red:litmus:x") and not has(out, "land:1 "), out .. " comments: " .. cm)
+S = L:scaffold("arm14b")
+L:candidate(S, "1402-bbbb", "b.txt", "B")
+L:prs(S, { { 1, "work/1402-bbbb" } })
+L:gate(S, GREEN)
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'ok:bound-prebuild-litmus:3 ran'\nexit 0\n") })
+arm("ARM 14b (control): with the bound litmus green the same candidate LANDS and the queue says how many ran",
+    has(out, "land:1 ") and has(out, "bound-litmus:#1 3 ran"), out)
+S = L:scaffold("arm14c")
+L:candidate(S, "1403-cccc", "c.txt", "C")
+L:prs(S, { { 1, "work/1403-cccc" } })
+L:gate(S, GREEN)
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'could-not-run:bound-prebuild-litmus:no base'\nexit 3\n") })
+arm("ARM 14c: could-not-run is this host's state — the candidate is NOT evicted and lands, with the could-not-run named",
+    has(out, "land:1 ") and has(out, "could-not-run:bound-litmus:#1") and not has(out, "evict:land-queue:1"), out)
+
 T:finish()

@@ -792,4 +792,18 @@ arm("ARM 66i: tiny-only PRs sharing no file train together; a member-only confli
     landed(out, "^train: 2 members #84,#86") == 1 and line(out, "^train:conflict:#85 with%-member ")
     and not line(out, "^train:conflict:#85 with%-trunk "), "gates=" .. gates(S) .. " " .. out)
 
+-- ARM 67 (2723-zfsa): a green train whose bound pre-build litmus is red does not
+-- land as a train; nobody is evicted BY the train, every member goes one at a
+-- time, and the solo path (whose own bound run is the same stub) evicts each.
+S = L:scaffold("arm67")
+prs_n(S, cands(S, { { "1671-aaaa", "a67.txt" }, { "1672-bbbb", "b67.txt" } }))
+L:gate(S, GATED)
+local stub67 = S.dir .. "/bound-litmus.sh"
+L:must("printf '%s' " .. q("echo 'violation:bound-prebuild-litmus:1-red:litmus:x'\nexit 1\n") .. " > " .. q(stub67))
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = "bash " .. stub67 })
+arm("ARM 67: a green train with a RED bound litmus lands nothing as a train and sends both members one at a time, where each is evicted naming the test",
+    line(out, "^train:red:bound%-litmus:1%-red:litmus:x") and landed(out, "^land:6%d .*train=") == 0
+    and line(out, "^evict:land%-queue:61:bound%-litmus%-red:") and line(out, "^evict:land%-queue:62:bound%-litmus%-red:"),
+    "gates=" .. gates(S) .. " " .. out)
+
 T:finish()

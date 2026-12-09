@@ -203,6 +203,9 @@ PLAN_LANE_CHECK="${TILLANDSIAS_LAND_QUEUE_PLAN_LANE_CHECK-\"\$PLAN\" check}"
 # preamble stages it, so a fresh queue checkout would otherwise never pass).
 # Set either to the empty string to disable (the fixture's default).
 HOST_DOOR="${TILLANDSIAS_LAND_QUEUE_HOST_DOOR-\"\$PLAN\" script run scripts/lua/land-queue-host-door.lua}"
+# ORDER 2723-zfsa: the pre-build litmus bound to a candidate's changed paths, run
+# after a green gate. Empty disables it (fixtures that gate a scratch repo).
+BOUND_LITMUS="${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS-\"\$PLAN\" script run --timeout 40m scripts/lua/check-bound-prebuild-litmus.lua}"
 SIDECAR_STAGE="${TILLANDSIAS_LAND_QUEUE_SIDECAR_STAGE-[ -e images/router/tillandsias-router-sidecar ] || bash scripts/build-sidecar.sh}"
 # ORDER 2118-tpmy: before an evicted:<test> red evicts, the bare trunk is gated
 # once; the same failing test there is hold:trunk-red:<test>: the queue holds
@@ -1355,6 +1358,23 @@ try_batch() {
         git checkout -q --detach "$base" 2>/dev/null
         return 0
     fi
+    # 2723-zfsa: the pre-build litmus bound to the union's changed paths. A red
+    # evicts nobody here (a train cannot say which member broke it): every member
+    # goes one at a time, where its own run names and evicts the culprit.
+    if [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
+        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$_RUNDIR/train-bound-litmus.log" 2>&1
+        _tbv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_RUNDIR/train-bound-litmus.log" | tail -n 1)"
+        case "$_tbv" in
+            violation:*)
+                say "train:red:bound-litmus:${_tbv#violation:bound-prebuild-litmus:} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-bound-litmus.log)"
+                for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
+                train_log "$ids" "$base" "$union" "red:bound-litmus" "$gs"
+                git checkout -q --detach "$base" 2>/dev/null
+                return 0 ;;
+            ok:*) say "bound-litmus:train $ids ${_tbv#ok:bound-prebuild-litmus:}" ;;
+            *) say "could-not-run:bound-litmus:train $ids ${_tbv:-no verdict} — the train is not held (log: $_RUNDIR/train-bound-litmus.log)" ;;
+        esac
+    fi
     # The tree that ships is the tree that gated: re-read the trunk.
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
     now="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)"
@@ -1987,6 +2007,40 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
         continue
     fi
     rm -f "$_glog"
+
+    # ── ORDER 2723-zfsa: THE PRE-BUILD LITMUS BOUND TO WHAT THIS CANDIDATE CHANGED ──
+    # ./build.sh --check runs no litmus (748-tkjx), so a change that broke a
+    # pre-build litmus landed green and the red surfaced only at the release cut:
+    # 16 at once on v56.12.9.1 (2026-12-09). check-bound-prebuild-litmus.lua runs
+    # exactly the tests litmus-covering-specs.sh maps the candidate's paths to;
+    # a candidate touching no covered path runs none. A red evicts with the test
+    # named; could-not-run is this host's state and evicts nobody. The plan-only
+    # lane is exempt (ledger data, no bound litmus). Empty
+    # TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS disables it (fixtures).
+    if [ "$_lane" != plan-only ] && [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
+        _lq_phase "$num" "$head" bound-litmus
+        _blog="$_RUNDIR/pr-$num-bound-litmus.log"
+        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
+        _brc=$?
+        _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
+        case "$_bv" in
+            violation:*)
+                say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — log kept at $_blog"
+                pr_comment "$num" "The land queue evicted this candidate: the gate was green, but a pre-build litmus bound to the files it changes is red (2723-zfsa).
+
+\`$_bv\`
+
+\`\`\`
+$(grep -E '^(RED:|      )' "$_blog" | head -n 40)
+\`\`\`
+
+Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-build\`. Log kept on the landing host at \`$_blog\`.$(evict_marker "$num" "$head_sha" "$base_sha" bound-litmus-red)"
+                evicted=$((evicted + 1))
+                continue ;;
+            ok:*) say "bound-litmus:#$num ${_bv#ok:bound-prebuild-litmus:}"; rm -f "$_blog" ;;
+            *) say "could-not-run:bound-litmus:#$num rc=$_brc ${_bv:-no verdict} — not evicted; log kept at $_blog" ;;
+        esac
+    fi
 
     # ── THE TREE THAT SHIPS MUST BE THE TREE THAT GATED ──────────────────────
     # Read the target AGAIN. If it moved while we gated, the green verdict above
