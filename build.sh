@@ -410,7 +410,7 @@ _class_set_once() {
 
 # _class_may_skip <guard> <declared-classes...> — build.sh owns the DATA, the
 # library owns the RULE (change_class_may_skip), so the rule is reachable from
-# scripts/test-change-class.sh and the matrix stays where a reader of the gate
+# scripts/lua/test-change-class.lua and the matrix stays where a reader of the gate
 # will find it.
 _class_may_skip() {
     local guard="$1"; shift
