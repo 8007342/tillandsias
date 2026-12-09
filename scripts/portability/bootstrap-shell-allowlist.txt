@@ -88,3 +88,9 @@ scripts/verify-version-monotonic.sh
 # arms 1-7) runs the CHECKER in that regime against a STUB plan binary that cannot
 # run Lua. A Lua port could not start there (coordinator ruling 2026-12-08, 2706-pxc6).
 scripts/preflight-fixtures-default-target.sh
+# ...nor the cross-host provider-limit relay: the tray spawns it via bash and has
+# no plan-binary resolver on that path, so a Lua port would make a missing
+# tillandsias-plan silently stop cross-host limits, the failure shape #2130 just
+# fixed. Port it only after the tray gains a resolver that fails loud
+# (coordinator ruling 2026-12-08, 2710-q7tg).
+scripts/provider-limit-relay.sh

@@ -78,9 +78,10 @@ for l in fs.read(ALLOW):gmatch("[^\n]+") do
     if p then entries[#entries + 1] = p end
 end
 -- §6.5: the fixed rows, then what its globs resolve to. (2706-pxc6 adds
--- preflight-fixtures-default-target.sh: it judges the no-runner regime.)
+-- preflight-fixtures-default-target.sh: it judges the no-runner regime;
+-- 2710-q7tg adds provider-limit-relay.sh: the tray spawns it with no plan resolver.)
 for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh",
-    "scripts/preflight-fixtures-default-target.sh" } do want[#want + 1] = f end
+    "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh" } do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end
 table.sort(entries); table.sort(want)
 T:arm("4a the allowlist is the §6.5 table", #entries > 8 and table.concat(entries, "\n") == table.concat(want, "\n"), table.concat(entries, " ") .. " / " .. table.concat(want, " "))
