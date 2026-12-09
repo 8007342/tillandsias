@@ -2833,7 +2833,7 @@ print_summary() {
     # counted with skipped (no question was asked), never with failed.
     if [[ ${#COULD_NOT_RUN[@]} -gt 0 ]]; then
         local _c
-        for _c in "${COULD_NOT_RUN[@]}"; do
+        for _c in ${COULD_NOT_RUN[@]+"${COULD_NOT_RUN[@]}"}; do
             printf '%bCould-Not-Run%b: %s\n' "${YELLOW}" "${NC}" "$_c" >&2
         done
     fi
