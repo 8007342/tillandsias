@@ -42,7 +42,7 @@ The sweep judges; a detector detects. Each run names its corpus from a
 committed detector whose output is a list a stranger can reproduce:
 
 ```bash
-scripts/check-dead-env-branches.sh        # TILLANDSIAS_* vars live code reads and nothing assigns or documents
+tillandsias-plan script run scripts/lua/check-dead-env-branches.lua  # TILLANDSIAS_* vars live code reads and nothing assigns or documents
 tillandsias-plan script run scripts/lua/check-stale-ready-rows.lua  # ready rows a landed commit subject cites (1144-jfr5)
 ```
 
@@ -68,7 +68,7 @@ For each finding the worker records, in this order:
    REFUTED_BY_EXECUTION (the mutation broke the observable), INCONCLUSIVE
    (what would settle it);
 4. the pair, prediction stated BEFORE the run: for shell `bash -n`, the
-   file's own fixture, and `check-dead-env-branches.sh | grep -c VAR` going
+   file's own fixture, and the detector naming VAR no more (`tillandsias-plan script run scripts/lua/check-dead-env-branches.lua`, read its findings) going
    to 0; for Rust `cargo check` and the module's tests;
 5. the observed output, verbatim to the verdict lines, and the diff.
 

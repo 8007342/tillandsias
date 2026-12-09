@@ -1,0 +1,33 @@
+# @trace spec:ci-release
+# @trace order:829-dkuc, order:2712-rx5c
+#
+# The dead-env-branch detector (scripts/lua/check-dead-env-branches.lua, ported
+# from the .sh, 2712-rx5c) passes its planted-fixture controls, and a mutant
+# that ignores a Rust nonempty default is caught by them.
+name: litmus:dead-env-branches-fixture
+spec: ci-release
+phase: pre-build
+description: the dead-env-branch detector names a planted dead variable, spares assigned, documented and tunable ones across the shell and Rust shapes, anchors its evidence, and a mutant that drops the Rust default exclusion fails the self-test
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); grep; find; a scratch fixture under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "the detector's self-test passes and its mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-dead-env-branches.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:dead-env-branches-fixture:2 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "two arms"
+  log_fields:
+    spec: "ci-release"
+    test: "dead-env-branches-fixture"
+
+rollback:
+  on_failure: "read the FAIL lines; the detector's controls are its --self-test block"
+  command: "grep -n 'self-test' scripts/lua/check-dead-env-branches.lua"
