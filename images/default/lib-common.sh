@@ -1611,7 +1611,7 @@ _forge_experts_source_hash() {
                 find "$crate_dir" -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'capabilities.txt' \) -print0 2>/dev/null \
                     | sort -z | xargs -0 cat 2>/dev/null || true
                 cat "$project_dir/Cargo.lock" 2>/dev/null || true
-            } | sha256sum 2>/dev/null | cut -d' ' -f1
+            } | sha256sum 2>/dev/null | { read -r _h _ || :; printf '%s\n' "$_h"; }  # first field (2728-sj4h: cut before)
         )" || out=""
     fi
     printf '%s\n' "${out:-unknown}"
@@ -3045,7 +3045,7 @@ opencode_render_contract_ok() {
 # whole point is to gate a NEW artifact.
 opencode_render_contract_cached() {
     local bin_path="$1" key stamp
-    key="$( { sha256sum "$bin_path" 2>/dev/null || shasum -a 256 "$bin_path" 2>/dev/null; } | cut -d' ' -f1)"
+    key="$( { sha256sum "$bin_path" 2>/dev/null || shasum -a 256 "$bin_path" 2>/dev/null; } | { read -r _h _ || :; printf '%s' "$_h"; })"  # first field (2728-sj4h)
     [ -n "$key" ] || { opencode_render_contract_ok "$bin_path"; return $?; }
     stamp="${HARNESS_CURL_ROOT:-$HOME/.cache/tillandsias-harness}/opencode/.render-ok.$key"
     [ -f "$stamp" ] && return 0
@@ -3669,6 +3669,18 @@ _require_release_harness() {
     echo "$path"
 }
 
+# _tail_flat <n> <file> — the last <n> lines of <file> on one line, newlines
+# as spaces, at most 300 characters: what `tail -n | tr '\n' ' ' | cut -c1-300`
+# printed, with one fork instead of three (2728-sj4h). The sentinel keeps the
+# trailing newline, so the output keeps tr's trailing space.
+_tail_flat() {
+    local t
+    t="$(tail -n "$1" -- "$2" 2>/dev/null; printf x)"
+    t="${t%x}"
+    t="${t//$'\n'/ }"
+    printf '%s' "${t:0:300}"
+}
+
 _require_harness() {
     # $1=friendly-name  $2=npm-package  $3=bin-name  → echoes resolved path
     local name="$1" pkg="$2" bin="$3" path errlog pin spec have
@@ -3678,7 +3690,8 @@ _require_harness() {
     [ -x "$path" ] || path="${TILLANDSIAS_HARNESS_FALLBACK_DIR:-/usr/local/bin}/$bin"
     # A cached copy at another version than the pin is not this forge's harness.
     if [ -n "$pin" ] && [ -x "$path" ]; then
-        have="$("$path" --version 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        IFS= read -r have < <("$path" --version 2>/dev/null) || true  # first line (2728-sj4h: head before)
+        have="${have//[[:space:]]/}"
         if [ "$have" != "$pin" ]; then
             trace_lifecycle "harness" "$name is ${have:-unknown}, pinned $pin (2027-e2cf) — reinstalling the pin"
             path="${NPM_CONFIG_PREFIX:-/usr/local}/bin/$bin.not-the-pin"
@@ -3714,7 +3727,7 @@ _require_harness() {
         _clear_stale_npm_staging "$pkg"
         errlog="$(mktemp /tmp/npm-install-${bin}.XXXXXX 2>/dev/null || echo /tmp/npm-install-$bin.err)"
         if ! npm install -g --no-audit --no-fund "$spec" >"$errlog" 2>&1; then
-            trace_lifecycle "harness" "$name install FAILED (non-fatal): $(tail -3 "$errlog" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+            trace_lifecycle "harness" "$name install FAILED (non-fatal): $(_tail_flat 3 "$errlog")"
             trace_lifecycle "harness" "$name install log: $errlog"
             echo "$path"
             return 0
@@ -3988,7 +4001,7 @@ claude_run_locked_refresh() (
         return 0
     fi
 
-    trace_lifecycle "harness" "claude curl-install FAILED, no cached binary: $(tail -3 "$errlog" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+    trace_lifecycle "harness" "claude curl-install FAILED, no cached binary: $(_tail_flat 3 "$errlog")"
     return 1
 )
 
@@ -4170,7 +4183,8 @@ openspec_pin_marker() {
 ensure_openspec_pinned() {
     local dir="${1:-}" pin have lock waited=0
     [ -n "$dir" ] && [ -r "$dir/openspec/cli-version" ] || return 0
-    pin="$(tr -d ' \t\r\n' <"$dir/openspec/cli-version" 2>/dev/null)"
+    { pin="$(<"$dir/openspec/cli-version")"; } 2>/dev/null || pin=""
+    pin="${pin//[$' \t\r\n']/}"  # (2728-sj4h: tr -d before)
     case "$pin" in
         ''|*[!0-9.]*|.*|*.|*..*)
             echo "[entrypoint] WARNING: openspec/cli-version is not a version ('$pin') — keeping the installed openspec" >&2
