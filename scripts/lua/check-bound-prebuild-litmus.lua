@@ -29,7 +29,8 @@
 --   bound-litmus: selected=<n> ran=<n> cached=<n> red=<n> trunk-red=<n> could-not-run=<n> unrun=<n> <s>s
 -- TILLANDSIAS_BOUND_LITMUS_BUDGET_S caps the run (default 600).
 -- TILLANDSIAS_BOUND_LITMUS_RUNNER replaces scripts/run-litmus-test.sh (fixtures; an absolute path).
--- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR
+-- TILLANDSIAS_BOUND_LITMUS_COVERING replaces scripts/litmus-covering-specs.sh (fixtures; an absolute path).
+-- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR TILLANDSIAS_BOUND_LITMUS_COVERING
 
 local base, head = (arg or {})[1], (arg or {})[2] or "HEAD"
 if not base or base == "" then
@@ -47,7 +48,7 @@ end
 if #files == 0 then verdict.ok("bound-prebuild-litmus", "0 ran") end
 
 -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
-local cargv = { "bash", "scripts/litmus-covering-specs.sh" }
+local cargv = { "bash", env.get("TILLANDSIAS_BOUND_LITMUS_COVERING") or "scripts/litmus-covering-specs.sh" }
 for _, f in ipairs(files) do cargv[#cargv + 1] = f end
 local c = proc.run({ argv = cargv, timeout_ms = 120000 })
 local cov = c.stdout or ""
@@ -61,12 +62,19 @@ local function phase_of(test)
     return fs.read(p):match("\nphase:%s*([%w%-]+)") or fs.read(p):match("^phase:%s*([%w%-]+)")
 end
 
-local picked, seen = {}, {}
+-- by_test: each test's SELECTING paths, every changed path that mapped to it.
+-- They join the cache key (2725-mghs), so a change to a file that binds a test
+-- without its yaml naming it still changes the key and re-runs the test.
+local picked, seen, by_test = {}, {}, {}
 for _, l in ipairs(text.lines(cov)) do
-    local spec, test, bind = l:match("^[^\t]*\tspec:([^\t]+)\ttest:([^\t]+)\t[^\t]*\tbinding:(%S+)")
-    if spec and bind == "bound" and not seen[test] and phase_of(test) == "pre-build" then
-        seen[test] = true
-        picked[#picked + 1] = { spec = spec, test = test }
+    local path, spec, test, bind = l:match("^([^\t]*)\tspec:([^\t]+)\ttest:([^\t]+)\t[^\t]*\tbinding:(%S+)")
+    if spec and bind == "bound" then
+        if not seen[test] and phase_of(test) == "pre-build" then
+            seen[test] = true
+            by_test[test] = {}
+            picked[#picked + 1] = { spec = spec, test = test, sel = by_test[test] }
+        end
+        if by_test[test] and path ~= "" then by_test[test][#by_test[test] + 1] = path end
     end
 end
 table.sort(picked, function(a, b) return a.test < b.test end)
@@ -97,7 +105,8 @@ end
 -- and most of them see the same inputs on the next candidate. A test's key is
 -- the sha256 of `git ls-tree <head> -- <paths>`, the object ids at <head> of:
 -- its own yaml, every repo path the yaml names (the same tokens
--- litmus-covering-specs.sh matches), the runner, and two transitive inputs
+-- litmus-covering-specs.sh matches), every changed path that SELECTED it (a
+-- file can bind a test without its yaml naming it), the runner, and two transitive inputs
 -- every test shares (lib/lua, the plan crate). HEAD itself is not in the key,
 -- so an unrelated commit does not invalidate it. Only a GREEN run is stored:
 -- a red, a could-not-run or a budget miss always runs again.
@@ -114,6 +123,7 @@ local function input_key(p)
     if not y.ok then return nil end
     local paths, seen = { yaml }, { [yaml] = true }
     for _, a in ipairs(ALWAYS) do if not seen[a] then seen[a] = true; paths[#paths + 1] = a end end
+    for _, a in ipairs(p.sel or {}) do if not seen[a] then seen[a] = true; paths[#paths + 1] = a end end
     for tok in (y.stdout or ""):gmatch("[%w_%.%-/]+") do
         tok = tok:gsub("^%./", ""):gsub("[%.]+$", "")
         if tok:find("/", 1, true) and tok:sub(1, 1) ~= "/" and not seen[tok] then
