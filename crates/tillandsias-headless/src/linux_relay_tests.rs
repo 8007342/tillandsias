@@ -748,6 +748,7 @@ async fn a_closed_event_source_ends_the_wait_without_disarming() {
 /// The relay has no timer (the arms above fire on the event alone); the only
 /// periodic re-decision is the CAP watcher's tick.
 #[test]
+#[cfg(target_os = "linux")]
 fn the_only_host_mode_recheck_period_is_minutes() {
     assert!(crate::capability::REFRESH_TICK >= Duration::from_secs(60));
 }
