@@ -1,4 +1,4 @@
--- @env PATH HOME XDG_RUNTIME_DIR
+-- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_LIVE_INFERENCE_FIXTURE
 -- @trace spec:inference-container, spec:enclave-network
 --
 -- test-inference.lua — diagnostic: launch the inference container in
@@ -33,6 +33,13 @@ local function fail(why)
     tail_logs()
     cleanup()
     verdict.emit("blocked:inference-diagnostic:" .. why, 1)
+end
+
+-- @live-fixture TILLANDSIAS_LIVE_INFERENCE_FIXTURE
+-- OPT-IN ONLY (2207-v7x2): this starts a REAL inference container against the
+-- operator's real model cache, so a gate never runs it as a changed fixture.
+if env.get("TILLANDSIAS_LIVE_INFERENCE_FIXTURE") ~= "1" then
+    verdict.emit("could-not-run:inference-diagnostic:live-fixture-not-opted-in — set TILLANDSIAS_LIVE_INFERENCE_FIXTURE=1 to launch a real inference container", 3)
 end
 
 if podman({ "--version" }, 15000).code ~= 0 then
