@@ -4587,25 +4587,62 @@ fn is_overlay_corruption_error(error: &str) -> bool {
     lower.contains("overlay") && lower.contains("no such file")
 }
 
-/// Trait seam for `podman system reset --force` so the one-shot self-heal can
-/// be unit-tested without touching real podman state.
+/// Trait seam for the one-shot overlay self-heal's removal, so it can be
+/// unit-tested without touching real podman state.
+///
+/// ORDER 2738-8yf8: this USED to be `podman system reset --force`. On
+/// macuahuitl (2026-12-09) the installer's own init hit it mid-build and the
+/// reset removed EVERY image on the operator's store (fedora-toolbox, alpine,
+/// caddy ...) plus the base this init had just built; the retry then pulled a
+/// tag that was gone (exit 125, `overlay_heal_retry_failed`). The heal now
+/// removes only Tillandsias' own image references; a store still corrupt after
+/// that is named to the operator with the reset as THEIR choice.
 trait OverlayHeal {
-    fn podman_system_reset_force(&self) -> Result<(), String>;
+    fn remove_tillandsias_images(&self) -> Result<(), String>;
 }
 
-struct RealSystemReset;
+/// The Tillandsias image references in a `podman images --format
+/// '{{.Repository}}:{{.Tag}}'` listing (order 2738-8yf8). Pure, so the scope is
+/// tested directly: never another repository, never a `<none>` reference.
+fn tillandsias_image_refs(listing: &str) -> Vec<String> {
+    let mut refs: Vec<String> = listing
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("<none>"))
+        .filter(|l| {
+            let repo = l.rsplit_once(':').map_or(*l, |(r, _)| r);
+            let name = repo.rsplit('/').next().unwrap_or(repo);
+            name.starts_with("tillandsias-")
+        })
+        .map(str::to_string)
+        .collect();
+    refs.dedup();
+    refs
+}
 
-impl OverlayHeal for RealSystemReset {
-    fn podman_system_reset_force(&self) -> Result<(), String> {
-        let status = podman_command()
-            .args(["system", "reset", "--force"])
-            .status_bounded(tillandsias_podman::OperationKind::Container.default_budget())
-            .map_err(|e| format!("Failed to spawn podman system reset: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("podman system reset --force exited with {status}"))
+/// The operator-facing remedy when the store is still corrupt after the scoped
+/// heal (order 2738-8yf8): the whole-store reset is named, never run.
+const OVERLAY_HEAL_REMEDY: &str = "podman's image storage may be corrupt. Tillandsias removed only its \
+     own images and the build still failed. To repair the store run `podman system reset` yourself \
+     (it deletes ALL your podman images and containers, not only Tillandsias'), then `tillandsias --init`.";
+
+struct RealScopedHeal;
+
+impl OverlayHeal for RealScopedHeal {
+    fn remove_tillandsias_images(&self) -> Result<(), String> {
+        let listing = podman_command()
+            .args(["images", "--format", "{{.Repository}}:{{.Tag}}"])
+            .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+            .map_err(|e| format!("Failed to list podman images: {e}"))?;
+        let refs = tillandsias_image_refs(&String::from_utf8_lossy(&listing.stdout));
+        for r in &refs {
+            // By reference: an image that also carries someone else's tag
+            // keeps it (rmi of a tag untags when other tags remain).
+            let _ = podman_command()
+                .args(["rmi", "-f", r])
+                .status_bounded(tillandsias_podman::OperationKind::Image.default_budget());
         }
+        Ok(())
     }
 }
 
@@ -4629,16 +4666,17 @@ fn try_overlay_self_heal<H: OverlayHeal>(
             "Overlay corruption self-heal already attempted; second build also failed: {error}"
         ));
     }
-    if debug {
-        eprintln!(
-            "[tillandsias] overlay corruption detected; running one-shot podman system reset --force"
-        );
-    }
-    // Set healed BEFORE the reset: even if reset fails, the flag prevents
-    // infinite retry loops. A failed reset + failed retry both mean the
+    // 2738-8yf8: always said, never only under --debug: the installer runs
+    // without it, and a silent heal is how macuahuitl's wipe went unseen.
+    let _ = debug;
+    eprintln!(
+        "[tillandsias] image storage error; removing Tillandsias' own images once and rebuilding"
+    );
+    // Set healed BEFORE the removal: even if it fails, the flag prevents
+    // infinite retry loops. A failed heal + failed retry both mean the
     // operator must intervene; the healed flag ensures we stop.
     *healed = true;
-    healer.podman_system_reset_force()?;
+    healer.remove_tillandsias_images()?;
     Ok(true)
 }
 
@@ -13495,21 +13533,56 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
             // Order 281: overlay corruption self-heal — a killed-build leaves
             // a dangling layer ref. One-shot podman system reset --force, then
             // retry exactly once. Non-overlay failures are NOT retried.
-            match try_overlay_self_heal(&e, &mut overlay_healed, &RealSystemReset, debug) {
+            match try_overlay_self_heal(&e, &mut overlay_healed, &RealScopedHeal, debug) {
                 Ok(true) => {
+                    // 2738-8yf8: the heal is an event of its own, carrying the
+                    // error that triggered it (redacted for secrets only), so a
+                    // misclassified "overlay corruption" is visible afterwards.
+                    let healed = image_build_event(
+                        "image.build.healed",
+                        &build_id,
+                        image,
+                        &identity,
+                        &decision,
+                    )
+                    .with_outcome("healed", duration_ms, 1)
+                    .with_redacted_error("overlay_heal_original_error", &e);
+                    emit_image_build_event(&healed, debug);
                     if debug {
                         eprintln!(
                             "[tillandsias] overlay heal succeeded; retrying build of {image}"
                         );
                     }
-                    let retry_result = build_image_with_logging(
-                        &root,
-                        image,
-                        &identity,
-                        &build_args,
-                        &log_file,
-                        debug,
-                    );
+                    // 2737-ube3 / 2738-8yf8: the heal's `podman system reset
+                    // --force` also removed every image this init already
+                    // built, the base this one builds FROM included. Put the
+                    // base back (it rebuilds) before the retry, or the retry
+                    // pulls a tag that is gone (exit 125, macuahuitl
+                    // 2026-12-09).
+                    let retry_result = match image_dependency(image)
+                        .and_then(|dep| identities.get(dep).cloned().map(|d| (dep, d)))
+                    {
+                        Some((dep, dep_identity)) => ensure_dependency_canonical(
+                            &rt,
+                            &client,
+                            &root,
+                            dep,
+                            &dep_identity,
+                            &identities,
+                            debug,
+                        ),
+                        None => Ok(()),
+                    }
+                    .and_then(|()| {
+                        build_image_with_logging(
+                            &root,
+                            image,
+                            &identity,
+                            &build_args,
+                            &log_file,
+                            debug,
+                        )
+                    });
                     let retry_duration_ms = build_started.elapsed().as_millis() as u64;
                     if let Err(retry_e) = retry_result {
                         if debug {
@@ -13526,7 +13599,10 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
                         .with_redacted_error("overlay_heal_retry_failed", &retry_e);
                         emit_image_build_event(&failed, debug);
                         state.mark_failed(image);
-                        failed_images.push((image.to_string(), retry_e));
+                        failed_images.push((
+                            image.to_string(),
+                            format!("{retry_e}\n{OVERLAY_HEAL_REMEDY}"),
+                        ));
                     } else {
                         let alias_result = rt.block_on(apply_image_aliases(&client, &identity));
                         if let Err(alias_e) = alias_result {
@@ -41974,7 +42050,7 @@ esac
     }
 
     impl OverlayHeal for MockHealer {
-        fn podman_system_reset_force(&self) -> Result<(), String> {
+        fn remove_tillandsias_images(&self) -> Result<(), String> {
             let n = self.call_count.get() + 1;
             self.call_count.set(n);
             if self.fail {
@@ -43364,6 +43440,22 @@ mod dependency_canonical_tests {
             init[..check].contains("image_dependency(image)"),
             "the check is keyed on the image's declared dependency"
         );
+        // The overlay heal's `system reset --force` removes the base too, so
+        // its retry must re-check as well (2738-8yf8).
+        let call = init
+            .find("try_overlay_self_heal(&e, &mut overlay_healed")
+            .expect("run_init's heal call");
+        let heal = &init[call..];
+        let heal = &heal[heal
+            .find("Ok(true) =>")
+            .expect("run_init's overlay-heal arm")..];
+        let retry = heal
+            .find("build_image_with_logging(")
+            .expect("the heal's retry build");
+        assert!(
+            heal[..retry].contains("ensure_dependency_canonical("),
+            "the heal retry re-checks the dependency before building FROM it"
+        );
     }
 
     /// LIVE, on a host with a reachable podman: build a scratch base, remove its
@@ -43445,5 +43537,107 @@ mod dependency_canonical_tests {
         assert!(gone, "the premise: the canonical tag was removed");
         assert!(repaired.is_ok(), "{repaired:?}");
         assert!(back, "the canonical tag is back, re-tagged from the alias");
+    }
+}
+
+/// ORDER 2738-8yf8: the overlay self-heal ran `podman system reset --force`
+/// inside the installer's init and removed every image on the operator's store
+/// (macuahuitl 2026-12-09, `overlay_heal_retry_failed`). Each arm is red on
+/// the pre-fix code.
+#[cfg(test)]
+mod overlay_heal_scope_tests {
+    use super::*;
+
+    fn src_fn<'a>(src: &'a str, sig: &str) -> &'a str {
+        let at = src.find(sig).unwrap_or_else(|| panic!("{sig} present"));
+        let body = &src[at..];
+        &body[..body.find("\n}\n").expect("fn end")]
+    }
+
+    /// (a) the heal touches only Tillandsias references: never alpine, a
+    /// toolbox, caddy or a dangling `<none>`.
+    #[test]
+    fn the_heal_scope_is_tillandsias_images_only() {
+        let listing = "docker.io/library/alpine:3.22\n\
+                       registry.fedoraproject.org/fedora-toolbox:45\n\
+                       docker.io/library/caddy:2\n\
+                       localhost/tillandsias-chromium-core:sha256-ae2ac12c\n\
+                       localhost/tillandsias-chromium-core:v56.12.9.1\n\
+                       localhost/tillandsias-proxy:latest\n\
+                       <none>:<none>\n\
+                       localhost/not-tillandsias-x:1\n";
+        assert_eq!(
+            tillandsias_image_refs(listing),
+            vec![
+                "localhost/tillandsias-chromium-core:sha256-ae2ac12c".to_string(),
+                "localhost/tillandsias-chromium-core:v56.12.9.1".to_string(),
+                "localhost/tillandsias-proxy:latest".to_string(),
+            ]
+        );
+    }
+
+    /// (a) the real healer issues no whole-store verb.
+    #[test]
+    fn the_real_heal_never_resets_or_prunes_the_store() {
+        let src = include_str!("main.rs");
+        let heal = src_fn(src, "impl OverlayHeal for RealScopedHeal {");
+        for verb in [
+            "\"system\"",
+            "\"prune\"",
+            "\"reset\"",
+            "\"-a\"",
+            "\"--all\"",
+        ] {
+            assert!(!heal.contains(verb), "the heal issues {verb}");
+        }
+        assert!(
+            heal.contains("tillandsias_image_refs("),
+            "scoped by the pure filter"
+        );
+    }
+
+    /// (c) the heal is said without --debug and recorded as its own event with
+    /// the error that triggered it, before the retry builds.
+    #[test]
+    fn the_heal_is_announced_and_recorded_without_debug() {
+        let src = include_str!("main.rs");
+        let heal = src_fn(src, "fn try_overlay_self_heal<H: OverlayHeal>(");
+        let note = heal.find("eprintln!(").expect("the heal prints a note");
+        let before = &heal[..note];
+        let last_if = before.rfind("if debug {");
+        let last_close = before.rfind('}');
+        assert!(
+            last_if.is_none() || last_close > last_if,
+            "the heal's note is not gated on --debug"
+        );
+        let init = src_fn(src, "fn run_init(debug: bool, force: bool)");
+        let call = init
+            .find("try_overlay_self_heal(&e, &mut overlay_healed")
+            .expect("run_init's heal call");
+        let arm = &init[call..];
+        let arm = &arm[arm.find("Ok(true) =>").expect("heal arm")..];
+        let event = arm
+            .find("\"image.build.healed\"")
+            .expect("run_init records the heal as an event");
+        let retry = arm.find("build_image_with_logging(").expect("retry");
+        assert!(event < retry, "the heal event precedes the retry");
+        assert!(
+            arm[event..retry].contains("overlay_heal_original_error"),
+            "the event carries the triggering error"
+        );
+    }
+
+    /// (a) a failed retry hands the operator the store remedy, naming the
+    /// whole-store reset as THEIR choice.
+    #[test]
+    fn a_failed_heal_retry_names_the_store_remedy() {
+        assert!(OVERLAY_HEAL_REMEDY.contains("podman system reset"));
+        assert!(OVERLAY_HEAL_REMEDY.contains("ALL your podman images"));
+        let src = include_str!("main.rs");
+        let init = src_fn(src, "fn run_init(debug: bool, force: bool)");
+        assert!(
+            init.contains("{OVERLAY_HEAL_REMEDY}"),
+            "the retry failure carries it"
+        );
     }
 }
