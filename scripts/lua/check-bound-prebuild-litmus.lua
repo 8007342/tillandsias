@@ -95,8 +95,12 @@ local function run_one(p, cwd, timeout_ms)
         cwd = cwd, timeout_ms = timeout_ms })
     -- the runner prints its Test Verdicts tally on STDERR
     local o = ((r.stdout or "") .. "\n" .. (r.stderr or "")):gsub("\27%[[%d;]*m", "")
-    local failed = tonumber(o:match("Test Verdicts: passed=%d+ advisory=%d+ skipped=%d+ not%-run=%d+ failed=(%d+)") or "")
-    if r.ok and failed == 0 then return "ok", o end
+    local passed, advisory, failed = o:match("Test Verdicts: passed=(%d+) advisory=(%d+) skipped=%d+ not%-run=%d+ failed=(%d+)")
+    passed, advisory, failed = tonumber(passed or ""), tonumber(advisory or ""), tonumber(failed or "")
+    -- green needs a property that HELD: a test whose steps all skipped or could not
+    -- run (2730-zzzk counts an rc-3 could-not-run with skipped) asked nothing, and
+    -- must never be cached as green
+    if r.ok and failed == 0 and (passed or 0) + (advisory or 0) > 0 then return "ok", o end
     if failed and failed > 0 and not o:find("[ENV-FAIL]", 1, true) then return "red", o end
     return "could-not-run", o
 end

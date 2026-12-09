@@ -15,6 +15,8 @@
 --  10 CHANGED   one changed byte in a test's yaml re-runs that test (negative control)
 --  11 UNNAMED   a change only to a file that binds a test without its yaml naming it
 --               re-runs that test (stub covering map; macuahuitl's #2183 review)
+--  12 SKIPPED   a test that held no property (skipped or could-not-run only) is
+--               could-not-run, never green, never cached (2730-zzzk)
 --
 -- Verdict: ok:check-bound-prebuild-litmus:<n> arms | violation:check-bound-prebuild-litmus:<n>-failed
 
@@ -72,6 +74,7 @@ fs.write(S.rel .. "/runner.sh", table.concat({
     'case "$TILLANDSIAS_STUB_MODE" in',
     '  newred) case "$PWD" in *bound-litmus-base-*) pass ;; *) fail ;; esac ;;',
     '  trunkred) fail ;;',
+    '  skiponly) echo "Could-Not-Run: $3 could-not-run:x:no-tool"; echo "Test Verdicts: passed=0 advisory=0 skipped=1 not-run=0 failed=0"; exit 0 ;;',
     '  envfail) echo "  [ENV-FAIL] node is not on PATH"; echo "Test Verdicts: passed=0 advisory=0 skipped=0 not-run=0 failed=1"; exit 1 ;;',
     '  *) pass ;;',
     'esac',
@@ -188,6 +191,20 @@ if have.ok then
             and c11 == 0 and nb == 1 and o11:find("ran=1 cached=0", 1, true) ~= nil,
             "same-A runs=" .. nh .. " changed-B runs=" .. nb .. " " .. o11)
     end
+
+    -- 12: since 2730-zzzk the runner counts an rc-3 could-not-run step with
+    -- skipped, exit 0. A test that held no property is could-not-run, never
+    -- green, and never cached: the second run still runs it.
+    local CNT12 = S.rel .. "/count12"
+    stubbed("skiponly", nil, "cache12", nil, S.abs .. "/count12")
+    local n12a = count(CNT12)
+    local c12, o12 = stubbed("skiponly", nil, "cache12", nil, S.abs .. "/count12")
+    local n12b = count(CNT12)
+    T:arm("12 SKIPPED ONLY a test that held no property (all steps skipped or could not run) is could-not-run and never cached",
+        c12 == 0 and n12a > 0 and n12b == 2 * n12a
+        and o12:find("skip:bound-prebuild-litmus:could-not-run:", 1, true) ~= nil
+        and not o12:find("skip:bound-prebuild-litmus:cached:", 1, true) and not o12:find("violation:", 1, true),
+        "runs " .. n12a .. "->" .. n12b .. " " .. o12)
 end
 
 T:finish()
