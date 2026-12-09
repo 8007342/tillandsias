@@ -38,6 +38,7 @@ for _, f in ipairs(text.lines(d.stdout or "")) do
 end
 if #files == 0 then verdict.ok("bound-prebuild-litmus", "0 ran") end
 
+-- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
 local cargv = { "bash", "scripts/litmus-covering-specs.sh" }
 for _, f in ipairs(files) do cargv[#cargv + 1] = f end
 local c = proc.run({ argv = cargv, timeout_ms = 120000 })
@@ -69,6 +70,7 @@ end
 
 local red = {}
 for _, p in ipairs(picked) do
+    -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
     local r = proc.run({ argv = { "bash", "scripts/run-litmus-test.sh", p.spec, "--test", p.test, "--phase", "pre-build", "--compact" },
         timeout_ms = 600000 })
     if r.ok then

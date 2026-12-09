@@ -1371,8 +1371,8 @@ try_batch() {
                 train_log "$ids" "$base" "$union" "red:bound-litmus" "$gs"
                 git checkout -q --detach "$base" 2>/dev/null
                 return 0 ;;
-            ok:*) say "bound-litmus:train $ids ${_tbv#ok:bound-prebuild-litmus:}" ;;
-            *) say "could-not-run:bound-litmus:train $ids ${_tbv:-no verdict} — the train is not held (log: $_RUNDIR/train-bound-litmus.log)" ;;
+            ok:*) say "bound-litmus-train: $ids ${_tbv#ok:bound-prebuild-litmus:}" ;;
+            *) say "could-not-run:bound-litmus-train: $ids ${_tbv:-no verdict} — the train is not held (log: $_RUNDIR/train-bound-litmus.log)" ;;
         esac
     fi
     # The tree that ships is the tree that gated: re-read the trunk.
