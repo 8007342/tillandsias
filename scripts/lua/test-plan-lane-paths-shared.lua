@@ -44,10 +44,13 @@ fs.write(S.rel .. "/classify.sh", table.concat({
     'mkdir -p "$(dirname "$add")" && echo x > "$add" && git add -A && git commit -qm add',
     '_SELF_DIR="$root/scripts"',
     'PLAN_LANE_PATHS_FILE="$root/scripts/plan-lane-paths.txt"',
-    'eval "$(sed -n "/^plan_lane_path_admitted() {/,/^}/p;/^delta_plan_only() {/,/^}/p" "$root/scripts/land-queue.sh")"',
+    "fn_re='/^plan_lane_path_admitted() {/,/^}/p;/^delta_plan_only() {/,/^}/p'",
+    'eval "$(sed -n "$fn_re" "$root/scripts/land-queue.sh")"',
     'if delta_plan_only "$base" HEAD; then echo lane=plan-only; else echo lane=full; fi',
 }, "\n") .. "\n")
-fs.write(S.rel .. "/admit.sh", 'PLAN_LANE_PATHS_FILE="$1/scripts/plan-lane-paths.txt"; eval "$(sed -n "/^plan_lane_path_admitted() {/,/^}/p" "$1/scripts/land-queue.sh")"; shift\n'
+fs.write(S.rel .. "/admit.sh", 'PLAN_LANE_PATHS_FILE="$1/scripts/plan-lane-paths.txt"\n'
+    .. "fn_re='/^plan_lane_path_admitted() {/,/^}/p'\n"
+    .. 'eval "$(sed -n "$fn_re" "$1/scripts/land-queue.sh")"; shift\n'
     .. 'for p in "$@"; do if plan_lane_path_admitted "$p"; then echo "IN $p"; else echo "OUT $p"; fi; done\n')
 
 local function classify(n, path)
@@ -93,9 +96,18 @@ T:arm("5 REQUEUE push-did-not-land names the hook's first refusal line",
 -- the file does not admit away from every plan arm.
 -- 7 CONTROL (2716-dqxz): with no path-set file the hook admits NOTHING and names
 -- the refusal ONCE on stderr (paths-file-absent; the lane takes the full gate).
+-- 2731-txde: the sed program sits in a single-quoted variable. Written inline as
+-- "$(sed -n "/^…() {/,/^}/p" …)", bash 3.2 (darwin's /bin/sh and /bin/bash)
+-- mis-split the nested double quotes, sed got a mangled program, nothing was
+-- defined, and every path read OUT. Arm 8 keeps that form as the mutant.
+local LOOP = 'for p in "$@"; do if _plan_lane_path_admitted "$p"; then echo "IN $p"; else echo "OUT $p"; fi; done\n'
 fs.write(S.rel .. "/hook-admit.sh", 'REPO_ROOT="$1"; PLAN_LANE_PATHS_FILE="$2"; shift 2\n'
+    .. "fn_re='/^_plan_lane_path_admitted() {/,/^}/p'\n"
+    .. 'eval "$(sed -n "$fn_re" "$REPO_ROOT/scripts/hooks/pre-push-local-gate.sh")"\n'
+    .. LOOP)
+fs.write(S.rel .. "/hook-admit-inline.sh", 'REPO_ROOT="$1"; PLAN_LANE_PATHS_FILE="$2"; shift 2\n'
     .. 'eval "$(sed -n "/^_plan_lane_path_admitted() {/,/^}/p" "$REPO_ROOT/scripts/hooks/pre-push-local-gate.sh")"\n'
-    .. 'for p in "$@"; do if _plan_lane_path_admitted "$p"; then echo "IN $p"; else echo "OUT $p"; fi; done\n')
+    .. LOOP)
 local CASES = { "plan/benchmarks/x.yaml", "plan/index.d/x.yaml", "plan/index.d/a/x.yaml", "plan/issues/a/x.md",
     "plan/issues/a/b/x.md", "plan/inbox/codex.md", "plan/index.yaml" }
 local function admit(script, file)
@@ -116,5 +128,19 @@ local none, nerr = admit("hook-admit.sh", S.abs .. "/no-such-file.txt")
 local _, nn = nerr:gsub("paths%-file%-absent", "")
 T:arm("7 CONTROL with no path-set file the hook admits nothing and names paths-file-absent once",
     none ~= "" and none:find("IN ", 1, true) == nil and nn == 1, none .. " stderr=[" .. nerr .. "]")
+
+-- 8 (2731-txde): the wrapper itself defines the predicate on this shell (no
+-- "command not found", plan/index.d/x.yaml IN). The inline-quoted MUTANT is run
+-- beside it: under bash 3.2 it defines nothing and admits nothing, which is
+-- what redded arms 2, 3 and 7 on darwin; on bash 5 or dash it parses, so its
+-- answer is printed, not judged.
+local _, herr = admit("hook-admit.sh", ROOT .. "/scripts/plan-lane-paths.txt")
+local mq, merr = admit("hook-admit-inline.sh", ROOT .. "/scripts/plan-lane-paths.txt")
+out.line("note: 8 mutant (inline-quoted wrapper) on this shell: "
+    .. (mq:find("IN plan/index.d/x.yaml", 1, true) and "parses" or "defines nothing")
+    .. (merr:find("command not found", 1, true) and " (command not found)" or ""))
+T:arm("8 WRAPPER the hook-admit wrapper defines the predicate on this shell",
+    hq:find("IN plan/index.d/x.yaml", 1, true) ~= nil and not herr:find("command not found", 1, true),
+    "out=[" .. hq .. "] stderr=[" .. herr .. "]")
 
 T:finish()
