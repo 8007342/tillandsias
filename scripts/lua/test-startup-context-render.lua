@@ -228,7 +228,15 @@ if pre then
         OLD.fields ~= "" and OLD.fields == NEW.fields and OLD.fm == NEW.fm and OLD.nofm == NEW.nofm
             and OLD.index == NEW.index and NEW.fm == want1
             and NEW.index:find("languages/java/rxjava.md", 1, true) ~= nil and NEW.index:find("[pulled]", 1, true) ~= nil,
-        "old=" .. OLD.fields .. OLD.index .. " new=" .. NEW.fields .. NEW.index .. " err=" .. NEW.err)
+        -- name the component that differs; the callouts print escaped so a CR,
+        -- a trailing blank line or a missing final newline is visible (darwin
+        -- triage 2026-12-09: fields and INDEX were byte-identical in the old detail)
+        "fields=" .. tostring(OLD.fields == NEW.fields) .. " fm=" .. tostring(OLD.fm == NEW.fm)
+            .. " nofm=" .. tostring(OLD.nofm == NEW.nofm) .. " index=" .. tostring(OLD.index == NEW.index)
+            .. " fm_want=" .. tostring(NEW.fm == want1)
+            .. " old.fm=" .. string.format("%q", OLD.fm or "") .. " new.fm=" .. string.format("%q", NEW.fm or "")
+            .. " old.nofm=" .. string.format("%q", OLD.nofm or "") .. " new.nofm=" .. string.format("%q", NEW.nofm or "")
+            .. " err=" .. NEW.err)
 else
     out.line("note: 5 PARITY skipped: this clone's history has no pre-port " .. LIB .. " (shallow?)")
     passed = passed + 1

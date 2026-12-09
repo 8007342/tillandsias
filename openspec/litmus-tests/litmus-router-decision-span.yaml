@@ -6,7 +6,12 @@
 # curated::tests::a_router_decision_is_admitted_and_text_is_refused).
 # Falsified: with the router of linux-next before 2722-eyvg, seven of eight
 # decision-span arms fail; each of the six lane/role-map mutations inside
-# check-lane-param-sets.lua is caught.
+# check-lane-param-sets.lua is caught. 2727-w6xp C.1 (arms TUNED..NOWRITE):
+# dropping the expiry check from tuningDigest() fails EXPIRED, dropping the
+# verdict re-hash fails FORGED, and editing host_digest in
+# scripts/lua/testdata/router-tunings/expect.json fails TUNED here and the
+# cargo twin tuning_store_tests::the_router_tunings_fixture_loads_with_the_pinned_digest.
+# @trace order:2727-w6xp
 name: litmus:router-decision-span
 spec: inference-policy-router
 phase: pre-build
@@ -22,7 +27,7 @@ critical_path:
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-lane-param-sets.lua 2>&1"
     timeout_ms: 60000
     expected_behavior: "ok:lane-param-sets:"
-  - step: "one router.decision per turn, allowlisted keys, no text, declared param_set, a changed arg is a new id, NDJSON fallback, fit_fail spans"
+  - step: "one router.decision per turn, allowlisted keys, no text, declared param_set, a changed arg is a new id, NDJSON fallback, fit_fail spans, read-only durable tunings honoured by expiry and verdict_id"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-decision-span.lua 2>&1"
     timeout_ms: 300000
     expected_behavior: "ok:router-decision-span:"
@@ -30,7 +35,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms SPAN, TWIN, KEYS, NOTEXT, PARAM, FILE, UNSET, FITFAIL"
+  expected_log: "arms SPAN, TWIN, KEYS, NOTEXT, PARAM, FILE, UNSET, FITFAIL, TUNED, EXPIRED, FORGED, NOTUNE, NOWRITE"
   log_fields:
     spec: "inference-policy-router"
     test: "router-decision-span"
