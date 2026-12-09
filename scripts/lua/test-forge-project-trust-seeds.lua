@@ -13,26 +13,25 @@
 --   (TILLANDSIAS_TEST_REAL_AGY=1, it starts a sign-in) loads it (and rejects a map-shaped one)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-project-trust-seeds.lua
--- Verdict: ok:forge-project-trust-seeds:<n> arms | violation:... | skip:...:no-jq
+-- Verdict: ok:forge-project-trust-seeds:<n> arms | violation:... | skip:...:no-plan-binary
 
 local fixture = require "common.fixture"
+local world = require "common.agent_seed_world"
 -- Git's own bash on native Windows, never WSL's (2246-fkea).
 local BASH = fixture.posix_shell()
 local T = fixture.new("forge-project-trust-seeds")
 local ROOT = fixture.repo_root()
-local LIB = ROOT .. "/images/default/lib-common.sh"
-if not fixture.which("jq") then T:skip("no-jq") end
 local w = T:scratch()
--- Cut the three functions, then run them in order; trace_lifecycle is a no-op as in the image.
+local ALL = { "seed_claude_project_trust", "seed_codex_project_trust", "seed_agy_workspace_trust" }
+-- 2719-rjry: the three functions, the _agent_seed wrappers they call and
+-- lua/agent-config-seed.lua beside them; trace_lifecycle is a no-op as in the image.
+local W = world.build(T, ALL)
+if W.plan == "" then T:skip("no-plan-binary") end
 local SEED = [[lib="$1"; proj="$2"; shift 2
-trace_lifecycle() { :; }
-for fn in seed_claude_project_trust seed_codex_project_trust seed_agy_workspace_trust; do
-    eval "$(sed -n "/^$fn()/,/^}/p" "$lib")"
-    declare -F "$fn" >/dev/null || { echo "undefined:$fn"; exit 7; }
-done
+. "$lib"
+for fn in "$@"; do declare -F "$fn" >/dev/null || { echo "undefined:$fn"; exit 7; }; done
 for fn in "$@"; do "$fn" "$proj"; done
 ]]
-local ALL = { "seed_claude_project_trust", "seed_codex_project_trust", "seed_agy_workspace_trust" }
 -- A fresh HOME; PROJ is what find_project_dir returns (trailing slash), KEY how the harnesses key it.
 local function home(name)
     local h = { rel = w.rel .. "/" .. name, abs = w.abs .. "/" .. name }
@@ -41,9 +40,9 @@ local function home(name)
     return h
 end
 local function seed(h, kind, fns)
-    local argv = { BASH, "-s", "--", LIB, h.proj }
+    local argv = { BASH, "-s", "--", W.lib, h.proj }
     for _, f in ipairs(fns or ALL) do argv[#argv + 1] = f end
-    local e = { PATH = env.get("PATH"), HOME = h.abs, CODEX_HOME = h.codex, TILLANDSIAS_HOST_KIND = kind }
+    local e = { PATH = W.bin .. ":" .. (env.get("PATH") or "/usr/bin:/bin"), HOME = h.abs, CODEX_HOME = h.codex, TILLANDSIAS_HOST_KIND = kind }
     local r = proc.run{ argv = argv, stdin = SEED, env = e, env_unset = { "TILLANDSIAS_*", "CLAUDE_CONFIG_FILE", "AGY_SETTINGS_FILE" }, timeout_ms = 60000 }
     if r.code == 7 then T:refuse("seed-undefined", r.stdout) end
     return r
