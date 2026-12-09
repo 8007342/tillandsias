@@ -43510,10 +43510,14 @@ mod dependency_canonical_tests {
         rt.block_on(apply_image_aliases(&client, &identity))
             .expect("aliases");
         // The vanished-tag state: aliases kept, canonical gone.
+        // Remove ONLY the canonical name: `podman untag <image>` with no name
+        // list strips EVERY name, aliases included (run288 on macuahuitl: the
+        // repair then rebuilt an unregistered scratch type).
         let _ = podman_cmd_sync()
-            .args(["untag", &identity.canonical_tag])
+            .args(["untag", &identity.canonical_tag, &identity.canonical_tag])
             .output_bounded(OperationKind::Image.default_budget());
         let gone = !rt.block_on(client.image_exists(&identity.canonical_tag));
+        let alias_kept = rt.block_on(client.image_exists(&identity.version_alias));
         let repaired = ensure_dependency_canonical(
             &rt,
             &client,
@@ -43535,6 +43539,10 @@ mod dependency_canonical_tests {
                 .output_bounded(OperationKind::Image.default_budget());
         }
         assert!(gone, "the premise: the canonical tag was removed");
+        assert!(
+            alias_kept,
+            "the premise: only the canonical went; the alias still holds the image"
+        );
         assert!(repaired.is_ok(), "{repaired:?}");
         assert!(back, "the canonical tag is back, re-tagged from the alias");
     }

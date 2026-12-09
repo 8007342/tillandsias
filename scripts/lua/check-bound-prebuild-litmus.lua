@@ -1,4 +1,4 @@
--- @trace order:2723-zfsa, order:748-tkjx, spec:ci-release
+-- @trace order:2725-mghs, order:2723-zfsa, order:748-tkjx, spec:ci-release
 --
 -- check-bound-prebuild-litmus.lua — run the pre-build litmus tests bound to the
 -- files a candidate changes, and refuse on a red.
@@ -25,10 +25,12 @@
 -- A RED is a real [FAIL] that is NOT red at <base> too. Before the verdict:
 --   skip:bound-prebuild-litmus:could-not-run:<tests>  (needs a tool this host lacks)
 --   skip:bound-prebuild-litmus:trunk-red:<tests>      (red at <base> as well)
---   bound-litmus: selected=<n> ran=<n> red=<n> trunk-red=<n> could-not-run=<n> unrun=<n> <s>s
+--   skip:bound-prebuild-litmus:cached:<tests>         (inputs unchanged since a green run, 2725-mghs)
+--   bound-litmus: selected=<n> ran=<n> cached=<n> red=<n> trunk-red=<n> could-not-run=<n> unrun=<n> <s>s
 -- TILLANDSIAS_BOUND_LITMUS_BUDGET_S caps the run (default 600).
 -- TILLANDSIAS_BOUND_LITMUS_RUNNER replaces scripts/run-litmus-test.sh (fixtures; an absolute path).
--- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER
+-- TILLANDSIAS_BOUND_LITMUS_COVERING replaces scripts/litmus-covering-specs.sh (fixtures; an absolute path).
+-- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR TILLANDSIAS_BOUND_LITMUS_COVERING
 
 local base, head = (arg or {})[1], (arg or {})[2] or "HEAD"
 if not base or base == "" then
@@ -46,7 +48,7 @@ end
 if #files == 0 then verdict.ok("bound-prebuild-litmus", "0 ran") end
 
 -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
-local cargv = { "bash", "scripts/litmus-covering-specs.sh" }
+local cargv = { "bash", env.get("TILLANDSIAS_BOUND_LITMUS_COVERING") or "scripts/litmus-covering-specs.sh" }
 for _, f in ipairs(files) do cargv[#cargv + 1] = f end
 local c = proc.run({ argv = cargv, timeout_ms = 120000 })
 local cov = c.stdout or ""
@@ -60,12 +62,19 @@ local function phase_of(test)
     return fs.read(p):match("\nphase:%s*([%w%-]+)") or fs.read(p):match("^phase:%s*([%w%-]+)")
 end
 
-local picked, seen = {}, {}
+-- by_test: each test's SELECTING paths, every changed path that mapped to it.
+-- They join the cache key (2725-mghs), so a change to a file that binds a test
+-- without its yaml naming it still changes the key and re-runs the test.
+local picked, seen, by_test = {}, {}, {}
 for _, l in ipairs(text.lines(cov)) do
-    local spec, test, bind = l:match("^[^\t]*\tspec:([^\t]+)\ttest:([^\t]+)\t[^\t]*\tbinding:(%S+)")
-    if spec and bind == "bound" and not seen[test] and phase_of(test) == "pre-build" then
-        seen[test] = true
-        picked[#picked + 1] = { spec = spec, test = test }
+    local path, spec, test, bind = l:match("^([^\t]*)\tspec:([^\t]+)\ttest:([^\t]+)\t[^\t]*\tbinding:(%S+)")
+    if spec and bind == "bound" then
+        if not seen[test] and phase_of(test) == "pre-build" then
+            seen[test] = true
+            by_test[test] = {}
+            picked[#picked + 1] = { spec = spec, test = test, sel = by_test[test] }
+        end
+        if by_test[test] and path ~= "" then by_test[test][#by_test[test] + 1] = path end
     end
 end
 table.sort(picked, function(a, b) return a.test < b.test end)
@@ -86,10 +95,69 @@ local function run_one(p, cwd, timeout_ms)
         cwd = cwd, timeout_ms = timeout_ms })
     -- the runner prints its Test Verdicts tally on STDERR
     local o = ((r.stdout or "") .. "\n" .. (r.stderr or "")):gsub("\27%[[%d;]*m", "")
-    local failed = tonumber(o:match("Test Verdicts: passed=%d+ advisory=%d+ skipped=%d+ not%-run=%d+ failed=(%d+)") or "")
-    if r.ok and failed == 0 then return "ok", o end
+    local passed, advisory, failed = o:match("Test Verdicts: passed=(%d+) advisory=(%d+) skipped=%d+ not%-run=%d+ failed=(%d+)")
+    passed, advisory, failed = tonumber(passed or ""), tonumber(advisory or ""), tonumber(failed or "")
+    -- green needs a property that HELD: a test whose steps all skipped or could not
+    -- run (2730-zzzk counts an rc-3 could-not-run with skipped) asked nothing, and
+    -- must never be cached as green
+    if r.ok and failed == 0 and (passed or 0) + (advisory or 0) > 0 then return "ok", o end
     if failed and failed > 0 and not o:find("[ENV-FAIL]", 1, true) then return "red", o end
     return "could-not-run", o
+end
+
+-- VERDICT CACHE (2725-mghs). #2161's paths select 17 tests, 427s a candidate,
+-- and most of them see the same inputs on the next candidate. A test's key is
+-- the sha256 of `git ls-tree <head> -- <paths>`, the object ids at <head> of:
+-- its own yaml, every repo path the yaml names (the same tokens
+-- litmus-covering-specs.sh matches), every changed path that SELECTED it (a
+-- file can bind a test without its yaml naming it), the runner, and two transitive inputs
+-- every test shares (lib/lua, the plan crate). HEAD itself is not in the key,
+-- so an unrelated commit does not invalidate it. Only a GREEN run is stored:
+-- a red, a could-not-run or a budget miss always runs again.
+-- TILLANDSIAS_BOUND_LITMUS_NO_CACHE=1 disables it; TTL default 86400 s.
+local CACHE_DIR = env.get("TILLANDSIAS_BOUND_LITMUS_CACHE_DIR") or "target/plan-scratch/bound-litmus-cache"
+local NO_CACHE = (env.get("TILLANDSIAS_BOUND_LITMUS_NO_CACHE") or "") ~= ""
+local CACHE_TTL_S = tonumber(env.get("TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S") or "") or 86400
+local ALWAYS = { "lib/lua", "crates/tillandsias-plan", "scripts/run-litmus-test.sh" }
+
+local function input_key(p)
+    local yaml = "openspec/litmus-tests/litmus-" .. p.test:gsub("^litmus:", "") .. ".yaml"
+    -- read at <head>: the key describes the tree being judged, not the working copy
+    local y = proc.run({ argv = { "git", "show", head .. ":" .. yaml }, timeout_ms = 30000 })
+    if not y.ok then return nil end
+    local paths, seen = { yaml }, { [yaml] = true }
+    for _, a in ipairs(ALWAYS) do if not seen[a] then seen[a] = true; paths[#paths + 1] = a end end
+    for _, a in ipairs(p.sel or {}) do if not seen[a] then seen[a] = true; paths[#paths + 1] = a end end
+    for tok in (y.stdout or ""):gmatch("[%w_%.%-/]+") do
+        tok = tok:gsub("^%./", ""):gsub("[%.]+$", "")
+        if tok:find("/", 1, true) and tok:sub(1, 1) ~= "/" and not tok:find("^%a:[/\\]") and not seen[tok] then
+            seen[tok] = true
+            paths[#paths + 1] = tok
+        end
+    end
+    table.sort(paths)
+    local argv = { "git", "ls-tree", head, "--" }
+    for _, x in ipairs(paths) do argv[#argv + 1] = x end
+    local r = proc.run({ argv = argv, timeout_ms = 60000 })
+    if not r.ok or text.trim(r.stdout or "") == "" then return nil end
+    return hash.sha256(p.spec .. "\0" .. p.test .. "\0" .. RUNNER .. "\0" .. r.stdout)
+end
+
+local function cache_hit(key)
+    if NO_CACHE or not key then return nil end
+    local f = CACHE_DIR .. "/" .. key .. ".ok"
+    if not fs.exists(f) then return nil end
+    local ts = tonumber((fs.read(f) or ""):match("ts_ms=(%d+)"))
+    if not ts then return nil end
+    local age = math.floor((time.now_ms() - ts) / 1000)
+    if age < 0 or age > CACHE_TTL_S then return nil end
+    return age
+end
+
+local function cache_put(key, p)
+    if NO_CACHE or not key then return end
+    pcall(fs.mkdir, CACHE_DIR)
+    pcall(fs.write, CACHE_DIR .. "/" .. key .. ".ok", "ts_ms=" .. tostring(time.now_ms()) .. " test=" .. p.test .. "\n")
 end
 
 local function base_worktree()
@@ -103,15 +171,27 @@ end
 
 local BUDGET_MS = (tonumber(env.get("TILLANDSIAS_BOUND_LITMUS_BUDGET_S") or "") or 600) * 1000
 local t0 = time.now_ms()
-local red, cnr, trunk_red, unrun = {}, {}, {}, {}
+local red, cnr, trunk_red, unrun, cached = {}, {}, {}, {}, {}
 for i, p in ipairs(picked) do
     local left = BUDGET_MS - (time.now_ms() - t0)
     if left < 15000 then
         for j = i, #picked do unrun[#unrun + 1] = picked[j].test end
         break
     end
-    local k, o = run_one(p, nil, left)
-    if k == "ok" then
+    local key = input_key(p)
+    local age = cache_hit(key)
+    local k, o
+    if age then
+        k, o = "cached", ""
+        cached[#cached + 1] = p.test
+        out.line("ok:   " .. p.test .. " cached (inputs unchanged since a green run " .. age .. "s ago)")
+    else
+        k, o = run_one(p, nil, left)
+        if k == "ok" then cache_put(key, p) end
+    end
+    if k == "cached" then
+        -- counted above
+    elseif k == "ok" then
         out.line("ok:   " .. p.test)
     elseif k == "could-not-run" then
         out.line("SKIP: " .. p.test .. " could-not-run on this host (not a verdict on the change)")
@@ -146,8 +226,9 @@ if #red > 0 then
 end
 
 local secs = math.floor((time.now_ms() - t0) / 1000)
-out.line(string.format("bound-litmus: selected=%d ran=%d red=%d trunk-red=%d could-not-run=%d unrun=%d %ds",
-    #picked, #picked - #unrun, #new_red, #trunk_red, #cnr, #unrun, secs))
+out.line(string.format("bound-litmus: selected=%d ran=%d cached=%d red=%d trunk-red=%d could-not-run=%d unrun=%d %ds",
+    #picked, #picked - #unrun - #cached, #cached, #new_red, #trunk_red, #cnr, #unrun, secs))
+if #cached > 0 then out.line("skip:bound-prebuild-litmus:cached:" .. table.concat(cached, ",")) end
 if #cnr > 0 then out.line("skip:bound-prebuild-litmus:could-not-run:" .. table.concat(cnr, ",")) end
 if #trunk_red > 0 then out.line("skip:bound-prebuild-litmus:trunk-red:" .. table.concat(trunk_red, ",")) end
 if #new_red > 0 then
