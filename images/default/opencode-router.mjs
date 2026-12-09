@@ -655,6 +655,20 @@ async function routeOnly(res, payload, controller) {
   if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
   return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
 }
+// 2711-iykj: the forge's media lines. A chat turn reaches the local model
+// verbatim (routeTurn forwards OpenCode's payload, AGENTS.md included), but a
+// delegated call is composed HERE from the task alone, so before this its
+// model never saw the forge guidance and answered "I cannot make images".
+// The lines are the ones the forge-start step wrote
+// (config-overlay/mcp/forge-media-guidance.lua); read per call, so a forge
+// that gains a model needs no router restart. None listed: no message.
+function mediaSystem() {
+  const dir = process.env.TILLANDSIAS_FORGE_GUIDANCE_DIR || `${process.env.HOME || "/home/forge"}/.cache/tillandsias/forge-guidance`;
+  let lines = "";
+  try { lines = readFileSync(`${dir}/media-capabilities.txt`, "utf8").trim(); } catch {}
+  if (!lines) return [];
+  return [{ role: "system", content: "Media tools in this forge (your caller can use them; say so rather than that it cannot be done):\n" + lines }];
+}
 // /v1/delegate (2700-jake, B-W2 of context-metered-local-experts-router).
 // The caller names a ROLE, never a model: {role: "CODE"|"THINK", task,
 // excerpt_ids: ["x1:..."], max_output_tokens}. The role resolves from the
@@ -737,7 +751,7 @@ async function delegate(res, payload, controller) {
   if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
   const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
   if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
-  const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
+  const messages = [...mediaSystem(), { role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
   const body = { model, messages, stream: false };
   const max = Number(payload?.max_output_tokens);
   if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);

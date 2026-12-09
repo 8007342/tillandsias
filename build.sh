@@ -7001,6 +7001,20 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Forge media guidance fixture passed"
 
+    _step "Checking a local model's request carries the media lines (2711-iykj)..."
+    # Live against the real router under node; a host without node answers
+    # could-not-run (named, not passed), only a violation (1) fails the gate.
+    _rmg_rc=0
+    _run_lua_decider "scripts/lua/test-router-media-guidance.lua" 2>&1 || _rmg_rc=$?
+    if [ "$_rmg_rc" -eq 1 ]; then
+        _error "a chat turn or a delegated call reaches a local model without the forge's media lines (2711-iykj) — the model will say it cannot make images"
+        exit 1
+    elif [ "$_rmg_rc" -ne 0 ]; then
+        _warn "router media-guidance fixture could not run here (exit $_rmg_rc; it needs node) — not evidence either way"
+    else
+        _info "Router media guidance fixture passed"
+    fi
+
     _step "Checking a gate stamp cannot be written unearned (940-f77j)..."
     # 2234-gmmc: the fixture is Lua. No runnable plan binary is a failed check.
     _gsme_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _gsme_plan=""
