@@ -14,6 +14,8 @@
 --   5 run from outside the repo, the guard still answers a verdict
 --   6 a QUOTED order declaration resolves beside an unquoted one (1283-tpd5)
 --   7 without the quoted declaration the same citation fails, by name
+--  10 an unfiled order at the END of a long @trace line is refused (2720-xw65)
+--  11 the same line passes once it is filed;  12 CONTROL a quoted @trace claims nothing
 -- Probes go in a SCRATCH tree, never in this checkout's scripts/ (1611-imnj).
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-order-citations-resolve.lua
@@ -128,6 +130,35 @@ proc.run({ argv = { "rm", "-f", ROOT .. "/" .. T .. "/plan/index.d/q.yaml" } })
 local _, c7, e7 = guard(ROOT .. "/" .. T)
 arm("7 without the quoted declaration the citation is unresolvable, by name",
     c7 ~= 0 and e7:find("1999-qqqq", 1, true) ~= nil, "rc=" .. tostring(c7) .. " " .. e7:sub(1, 300))
+
+-- 10-12 (2720-xw65): EVERY order on an @trace line is a citation, not only the ones
+-- within 60 characters of @trace. #2160 landed `@trace spec:..., order:783-xyk5, ...
+-- (eight orders), order:2717-7v6d` with 2717-7v6d unfiled, and the guard saw only the
+-- first three. The tail order here sits past that window.
+local function tree2(name, declare_tail)
+    local D = WREL .. "/" .. name
+    fs.mkdir(D .. "/scripts"); fs.mkdir(D .. "/plan/index.d"); fs.mkdir(D .. "/plan/archive")
+    local ix = {}
+    for _, l in ipairs(idx) do ix[#ix + 1] = l end
+    if declare_tail then ix[#ix + 1] = "    - packet_id: tail"; ix[#ix + 1] = "      order: 2001-tlex" end
+    fs.write(D .. "/plan/index.yaml", table.concat(ix, "\n") .. "\n")
+    local U = "order:1998-" .. "uuuu, "
+    fs.write(D .. "/scripts/long.sh", "# " .. AT .. " spec:spec-traceability, " .. U .. U .. U .. U .. "order:2001-" .. "tlex\n")
+    return ROOT .. "/" .. D
+end
+local o10, c10, e10 = guard(tree2("long-unfiled", false))
+arm("10 (teeth) an unfiled order at the END of a long @trace line is refused, by name",
+    c10 ~= 0 and e10:find("2001-tlex", 1, true) ~= nil, "rc=" .. tostring(c10) .. " [" .. o10 .. "] " .. e10:sub(1, 200))
+local o11, c11 = guard(tree2("long-filed", true))
+arm("11 the same line passes once that order is filed", c11 == 0 and starts(o11, "ok:order-citations-resolve:"), "rc=" .. tostring(c11) .. " [" .. o11 .. "]")
+-- 12 CONTROL: @trace inside a quoted string, an unfiled order after the quote, is not
+-- a citation (the window stops at a quote, per hop).
+local D12 = WREL .. "/quoted"
+fs.mkdir(D12 .. "/scripts"); fs.mkdir(D12 .. "/plan/index.d"); fs.mkdir(D12 .. "/plan/archive")
+fs.write(D12 .. "/plan/index.yaml", table.concat(idx, "\n") .. "\n")
+fs.write(D12 .. "/scripts/quoted.lua", 'log("' .. AT .. '", "x", "order:2002-' .. 'ctlz")\n')
+local o12, c12 = guard(ROOT .. "/" .. D12)
+arm("12 CONTROL an @trace inside a quoted string claims no order after the quote", c12 == 0, "rc=" .. tostring(c12) .. " [" .. o12 .. "]")
 
 -- 8 and 9 (2704-s7k5): a citation filed on an OPEN work ref is pending, not
 -- invented. A hermetic git repo whose trunk declares only the guard's own
