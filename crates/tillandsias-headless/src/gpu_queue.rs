@@ -1226,6 +1226,12 @@ mod tests {
     /// unload; the engine OOMed into exit 139 with a resident LLM).
     #[test]
     fn an_image_job_evicts_a_resident_llm_and_runs() {
+        // 2719-rwu6: the arbiter also reads the lemonade seam, which the
+        // lemonade tests install under this lock (1/20 at 32 threads saw a
+        // stub Lemonade here and no LLM eviction). Same order as the others.
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _g = crate::imagegen_tool::SEAM_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
