@@ -108,6 +108,111 @@ pub(crate) struct CapabilityRecord {
     pub max_loaded: BTreeMap<String, u64>,
     pub versions: Versions,
     pub capabilities: Capabilities,
+    /// Which media models and forge media tools exist (order 2711-iykj).
+    /// Absent in a record written before 2711-iykj, read as none.
+    #[serde(default)]
+    pub media: Media,
+}
+
+/// Media awareness (order 2711-iykj). Model lists come from what Lemonade
+/// already lists (its `/api/v1/models` catalog, classified by recipe and
+/// labels) plus the role map's media roles; `affordances` are forge tools
+/// the caller saw present. Every list is empty when its capability is absent,
+/// and every list is sorted, so the record stays stable for the epoch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Media {
+    pub image: Vec<String>,
+    pub tts: Vec<String>,
+    pub transcribe: Vec<String>,
+    pub music: Vec<String>,
+    /// A subset of [`AFFORDANCES`].
+    pub affordances: Vec<String>,
+}
+
+/// The forge media affordances a record may name: the relay's media routes
+/// (images/audio through the lemonade relay), Studio (the ComfyUI-style
+/// imagegen pipelines) and headless Blender.
+pub(crate) const AFFORDANCES: [&str; 3] = ["relay-media", "studio", "blender"];
+
+/// The media kind of one Lemonade catalog entry, by recipe first, then
+/// labels. `None` for chat, embeddings and anything not downloaded.
+pub(crate) fn media_kind(entry: &serde_json::Value) -> Option<&'static str> {
+    if entry.get("downloaded").and_then(|d| d.as_bool()) == Some(false) {
+        return None;
+    }
+    let recipe = entry
+        .get("recipe")
+        .and_then(|r| r.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let labels: Vec<String> = strings(entry.get("labels"))
+        .into_iter()
+        .map(|l| l.to_ascii_lowercase())
+        .collect();
+    let label = |names: &[&str]| labels.iter().any(|l| names.contains(&l.as_str()));
+    if recipe.starts_with("sd-")
+        || recipe.contains("diffusion")
+        || label(&["image", "image-generation"])
+    {
+        Some("image")
+    } else if recipe.contains("kokoro") || label(&["tts", "speech", "text-to-speech"]) {
+        Some("tts")
+    } else if recipe.contains("whisper")
+        || label(&[
+            "transcription",
+            "stt",
+            "speech-to-text",
+            "audio-transcription",
+        ])
+    {
+        Some("transcribe")
+    } else if recipe.contains("ace") || label(&["music", "sfx", "audio-generation"]) {
+        Some("music")
+    } else {
+        None
+    }
+}
+
+/// Media lists from the catalog body (`{"data":[...]}` or a bare array) and
+/// the role map's media roles, merged, sorted and deduplicated.
+fn media_lists(catalog_json: Option<&str>, roles: &BTreeMap<String, Vec<String>>) -> Media {
+    let mut m = Media::default();
+    let mut push = |kind: &str, id: String| {
+        let list = match kind {
+            "image" => &mut m.image,
+            "tts" => &mut m.tts,
+            "transcribe" => &mut m.transcribe,
+            "music" => &mut m.music,
+            _ => return,
+        };
+        if !list.contains(&id) {
+            list.push(id);
+        }
+    };
+    let cat = catalog_json.and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok());
+    let entries = cat
+        .as_ref()
+        .and_then(|c| c.get("data").or(Some(c)))
+        .and_then(|d| d.as_array());
+    for e in entries.into_iter().flatten() {
+        if let (Some(kind), Some(id)) = (media_kind(e), e.get("id").and_then(|i| i.as_str())) {
+            push(kind, id.to_string());
+        }
+    }
+    for (role, kind) in [
+        ("IMAGE", "image"),
+        ("TTS", "tts"),
+        ("TRANSCRIBE", "transcribe"),
+        ("MUSIC", "music"),
+    ] {
+        for id in roles.get(role).into_iter().flatten() {
+            push(kind, id.clone());
+        }
+    }
+    for l in [&mut m.image, &mut m.tts, &mut m.transcribe, &mut m.music] {
+        l.sort();
+    }
+    m
 }
 
 /// What the builder reads. Every input is plain data, so the build is pure.
@@ -122,6 +227,11 @@ pub(crate) struct Inputs<'a> {
     pub lemonade_version: Option<&'a str>,
     pub backend_version: Option<&'a str>,
     pub observed_at: &'a str,
+    /// Lemonade's `/api/v1/models` body when the caller fetched it.
+    pub catalog_json: Option<&'a str>,
+    /// Forge media tools the caller saw present (names from [`AFFORDANCES`];
+    /// anything else is dropped).
+    pub affordances: &'a [&'a str],
 }
 
 fn strings(v: Option<&serde_json::Value>) -> Vec<String> {
@@ -181,15 +291,32 @@ pub(crate) fn build(i: &Inputs) -> CapabilityRecord {
     let has = |r: &str| roles.get(r).is_some_and(|l: &Vec<String>| !l.is_empty());
     // Local lanes are claimed only with a known profile AND a live Lemonade.
     let local = profile_v.is_some() && i.lemonade_version.is_some();
+    // Media models are claimed under the same rule as every local lane.
+    let mut media = if local {
+        media_lists(i.catalog_json, &roles)
+    } else {
+        Media::default()
+    };
+    let any_media = !(media.image.is_empty()
+        && media.tts.is_empty()
+        && media.transcribe.is_empty()
+        && media.music.is_empty());
+    media.affordances = AFFORDANCES
+        .iter()
+        .filter(|a| i.affordances.contains(a))
+        // The relay's media routes are only worth naming with a model behind them.
+        .filter(|a| **a != "relay-media" || any_media)
+        .map(|a| a.to_string())
+        .collect();
     let capabilities = Capabilities {
         local_chat: local && CHAT_ROLES.iter().any(|r| has(r)),
         local_experts: local && EXPERT_ROLES.iter().any(|r| has(r)),
         embed: local && has("EMBED"),
         vision: local && has("VISION"),
-        image: local && has("IMAGE"),
-        tts: local && has("TTS"),
-        transcribe: local && has("TRANSCRIBE"),
-        music: local && has("MUSIC"),
+        image: !media.image.is_empty(),
+        tts: !media.tts.is_empty(),
+        transcribe: !media.transcribe.is_empty(),
+        music: !media.music.is_empty(),
         // Cloud goes through the enclave proxy and does not depend on the
         // host OS, so a guest can claim it too.
         cloud: true,
@@ -213,6 +340,7 @@ pub(crate) fn build(i: &Inputs) -> CapabilityRecord {
             backend: i.backend_version.unwrap_or(UNKNOWN).to_string(),
         },
         capabilities,
+        media,
     }
 }
 
@@ -259,6 +387,26 @@ pub(crate) fn cache_path(xdg: Option<String>) -> PathBuf {
         .join(FILE_NAME)
 }
 
+/// The forge env var that carries the record into a forge at launch
+/// (2711-iykj). The forge-start step
+/// (images/default/config-overlay/mcp/forge-media-guidance.lua) reads it.
+pub(crate) const FORGE_ENV: &str = "TILLANDSIAS_CAPABILITY_JSON";
+
+/// The record as one compact JSON line for [`FORGE_ENV`], or `None` when the
+/// body is not a capability record (a forge then gets no record, which its
+/// start step reads as retrieve-only, never as a guess).
+pub(crate) fn forge_env_value(body: &str) -> Option<String> {
+    let rec: CapabilityRecord = serde_json::from_str(body).ok()?;
+    serde_json::to_string(&rec).ok()
+}
+
+/// `(FORGE_ENV, record)` from the tray's cache, when there is one.
+pub(crate) fn forge_env() -> Option<(&'static str, String)> {
+    let path = cache_path(std::env::var("XDG_RUNTIME_DIR").ok());
+    let body = std::fs::read_to_string(path).ok()?;
+    forge_env_value(&body).map(|v| (FORGE_ENV, v))
+}
+
 /// Reads the previous record (if any), bumps the epoch, and writes the new
 /// one atomically (temp file + rename) with mode 0444. Returns what it wrote.
 pub(crate) fn write_record(path: &Path, new: CapabilityRecord) -> Result<CapabilityRecord, String> {
@@ -282,9 +430,27 @@ pub(crate) fn write_record(path: &Path, new: CapabilityRecord) -> Result<Capabil
     Ok(rec)
 }
 
-/// The tray's run at startup on a Linux host (blocking; call from
-/// `spawn_blocking`). Reads the one profile selector, the cached accel probe
-/// and the Lemonade host-mode decision; contacts nothing else.
+/// The tray's capability thread (2711-iykj): rewrites the record every half
+/// `max_age_secs`, so a forge launched hours after the tray started still
+/// gets a FRESH record (the stale rule would otherwise make it
+/// retrieve-only, and its agents would deny the media tools it has). The
+/// epoch only moves when something other than `observed_at` changed.
+#[cfg(all(
+    target_os = "linux",
+    feature = "host-services",
+    not(feature = "listen-vsock")
+))]
+pub(crate) fn tray_refresh_loop() {
+    loop {
+        tray_write_capability();
+        std::thread::sleep(std::time::Duration::from_secs(DEFAULT_MAX_AGE_SECS / 2));
+    }
+}
+
+/// One write of the record on a Linux host (blocking). Reads the one profile selector, the cached accel probe
+/// and the Lemonade host-mode decision; with host mode on it also asks that
+/// same Lemonade for its model catalog (media awareness, 2711-iykj). It
+/// contacts nothing else and downloads nothing.
 #[cfg(all(
     target_os = "linux",
     feature = "host-services",
@@ -299,6 +465,22 @@ pub(crate) fn tray_write_capability() {
         crate::lemonade_host::HostMode::On(v) => Some(v),
         crate::lemonade_host::HostMode::Off(_) => None,
     };
+    let catalog = lemonade.as_ref().and_then(|_| {
+        crate::lemonade_host::http_call(
+            crate::lemonade_host::PROBE_HOST,
+            crate::lemonade_host::PROBE_PORT,
+            "GET",
+            "/api/v1/models",
+            None,
+            std::time::Duration::from_secs(3),
+        )
+        .ok()
+        .filter(|(code, _)| *code == 200)
+        .map(|(_, body)| body)
+    });
+    // The relay serves the media routes whenever it runs; Studio and Blender
+    // detection are not wired yet, so they are never claimed here.
+    let affordances: &[&str] = &["relay-media"];
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let rec = build(&Inputs {
         profile: Some(&profile),
@@ -308,6 +490,8 @@ pub(crate) fn tray_write_capability() {
         lemonade_version: lemonade.as_deref(),
         backend_version: None,
         observed_at: &now,
+        catalog_json: catalog.as_deref(),
+        affordances,
     });
     let path = cache_path(std::env::var("XDG_RUNTIME_DIR").ok());
     match write_record(&path, rec) {
@@ -334,6 +518,8 @@ mod tests {
             lemonade_version: lemonade,
             backend_version: None,
             observed_at: T0,
+            catalog_json: None,
+            affordances: &[],
         })
     }
 
@@ -346,6 +532,8 @@ mod tests {
             lemonade_version: None,
             backend_version: None,
             observed_at: T0,
+            catalog_json: None,
+            affordances: &[],
         })
     }
 
@@ -388,6 +576,8 @@ mod tests {
             lemonade_version: Some("1"),
             backend_version: Some("llamacpp-b1"),
             observed_at: T0,
+            catalog_json: None,
+            affordances: &[],
         });
         assert_eq!(
             r.models["a"],
@@ -491,6 +681,112 @@ mod tests {
         assert_eq!(on_disk.epoch, 2);
     }
 
+    /// A Lemonade catalog the way `/api/v1/models` lists it: chat, embed, one
+    /// model per media recipe, and an image model not downloaded.
+    const CATALOG: &str = r#"{"data":[
+        {"id":"Qwen3-4B-Instruct-2507-GGUF","recipe":"llamacpp","labels":["chat"],"downloaded":true},
+        {"id":"Qwen3-Embedding-0.6B-GGUF","recipe":"llamacpp","labels":["embeddings"],"downloaded":true},
+        {"id":"SD-Turbo","recipe":"sd-cpp","labels":["image"],"downloaded":true},
+        {"id":"Flux-2-Klein-4B","recipe":"sd-cpp","labels":["image"],"downloaded":false},
+        {"id":"kokoro-v1","recipe":"kokoro","labels":["tts"],"downloaded":true},
+        {"id":"Whisper-Base","recipe":"whispercpp","labels":["audio"],"downloaded":true},
+        {"id":"ACE-Step-Music","recipe":"ace-step","labels":["music"],"downloaded":true}
+    ]}"#;
+
+    fn host_media(
+        lemonade: Option<&str>,
+        affordances: &'static [&'static str],
+    ) -> CapabilityRecord {
+        build(&Inputs {
+            profile: Some("linux"),
+            role_map_json: MAP,
+            accel_tier: "gpu-vulkan",
+            accel_envelope: "accel_class=workstation-gpu",
+            lemonade_version: lemonade,
+            backend_version: None,
+            observed_at: T0,
+            catalog_json: Some(CATALOG),
+            affordances,
+        })
+    }
+
+    #[test]
+    fn media_present_is_listed_from_the_catalog() {
+        let r = host_media(Some("9.1.2"), &["relay-media", "studio", "bogus"]);
+        assert_eq!(r.media.image, vec!["SD-Turbo".to_string()]);
+        assert_eq!(r.media.tts, vec!["kokoro-v1".to_string()]);
+        assert_eq!(r.media.transcribe, vec!["Whisper-Base".to_string()]);
+        assert_eq!(r.media.music, vec!["ACE-Step-Music".to_string()]);
+        assert_eq!(r.media.affordances, vec!["relay-media", "studio"]);
+        let c = &r.capabilities;
+        assert!(c.image && c.tts && c.transcribe && c.music);
+    }
+
+    #[test]
+    fn media_absent_is_not_listed() {
+        // no Lemonade: nothing local, so no media model and no relay route
+        let r = host_media(None, &["relay-media"]);
+        assert_eq!(r.media, Media::default());
+        assert!(!(r.capabilities.image || r.capabilities.tts));
+        // a live Lemonade with no media model: relay-media is not named
+        let r = host("linux", Some("1"));
+        assert!(r.media.image.is_empty() && r.media.music.is_empty());
+        assert!(!r.capabilities.image);
+        let r = build(&Inputs {
+            affordances: &["relay-media", "blender"],
+            ..Inputs {
+                profile: Some("linux"),
+                role_map_json: MAP,
+                accel_tier: "cpu",
+                accel_envelope: "",
+                lemonade_version: Some("1"),
+                backend_version: None,
+                observed_at: T0,
+                catalog_json: None,
+                affordances: &[],
+            }
+        });
+        assert_eq!(r.media.affordances, vec!["blender"]);
+    }
+
+    #[test]
+    fn role_map_media_roles_still_count() {
+        let map = r#"{"profiles":{"p":{"roles":{"IMAGE":["img-a"],"CODE":["c"]}}}}"#;
+        let r = build(&Inputs {
+            profile: Some("p"),
+            role_map_json: map,
+            accel_tier: "cpu",
+            accel_envelope: "",
+            lemonade_version: Some("1"),
+            backend_version: None,
+            observed_at: T0,
+            catalog_json: None,
+            affordances: &[],
+        });
+        assert_eq!(r.media.image, vec!["img-a".to_string()]);
+        assert!(r.capabilities.image);
+    }
+
+    #[test]
+    fn forge_env_carries_a_record_and_nothing_else() {
+        let rec = host_media(Some("9.1.2"), &["relay-media"]);
+        let pretty = serde_json::to_string_pretty(&rec).unwrap();
+        let v = forge_env_value(&pretty).expect("a record passes");
+        assert!(!v.contains('\n'), "one env line");
+        let back: CapabilityRecord = serde_json::from_str(&v).unwrap();
+        assert_eq!(back, rec);
+        assert_eq!(forge_env_value("{\"not\":\"a record\"}"), None);
+        assert_eq!(forge_env_value("garbage"), None);
+    }
+
+    #[test]
+    fn a_record_without_media_still_parses() {
+        let mut v = serde_json::to_value(host("linux", Some("1"))).unwrap();
+        v.as_object_mut().unwrap().remove("media");
+        let r: CapabilityRecord = serde_json::from_value(v).unwrap();
+        assert_eq!(r.media, Media::default());
+    }
+
     /// The litmus fixtures are the builder's own output: regenerate with
     /// `TILLANDSIAS_REGEN_CAP_FIXTURES=1`, otherwise any drift fails here.
     #[test]
@@ -504,6 +800,10 @@ mod tests {
             ("host.json", a),
             ("host-changed.json", b),
             ("guest.json", next_epoch(None, guest())),
+            (
+                "host-media.json",
+                next_epoch(None, host_media(Some("9.1.2"), &["relay-media", "studio"])),
+            ),
         ];
         for (name, rec) in fixtures {
             let body = serde_json::to_string_pretty(&rec).unwrap() + "\n";

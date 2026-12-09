@@ -47,6 +47,16 @@
         "vision": {"type": "boolean"}, "image": {"type": "boolean"}, "tts": {"type": "boolean"},
         "transcribe": {"type": "boolean"}, "music": {"type": "boolean"}, "cloud": {"type": "boolean"}
       }
+    },
+    "media": {
+      "type": "object", "additionalProperties": false,
+      "required": ["image", "tts", "transcribe", "music", "affordances"],
+      "description": "Order 2711-iykj. Media model ids from the Lemonade catalog (classified by recipe and labels) plus the role map media roles, sorted; empty when the capability is absent (the matching capabilities boolean is true exactly when its list is non-empty). affordances names forge media tools seen present. Optional: a record without it has no media.",
+      "properties": {
+        "image": {"type": "array", "items": {"type": "string"}}, "tts": {"type": "array", "items": {"type": "string"}},
+        "transcribe": {"type": "array", "items": {"type": "string"}}, "music": {"type": "array", "items": {"type": "string"}},
+        "affordances": {"type": "array", "items": {"enum": ["relay-media", "studio", "blender"]}}
+      }
     }
   }
 }

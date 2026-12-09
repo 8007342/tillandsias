@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "epoch": 3,
+  "observed_at": "2026-12-08T12:00:00Z",
+  "max_age_secs": 600,
+  "scope": "host",
+  "profile": "linux",
+  "accel": { "tier": "gpu-vulkan", "envelope": "accel_class=workstation-gpu" },
+  "roles": { "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF"], "IMAGE": ["SD-Turbo"] },
+  "models": {
+    "Qwen3-4B-Instruct-2507-GGUF": { "ctx": 32768, "synth_refusal_floor": 0.62, "fat": false },
+    "SD-Turbo": { "ctx": 32768, "synth_refusal_floor": 0.62, "fat": false }
+  },
+  "max_loaded": { "lemonade": 3 },
+  "versions": { "lemonade": "9.1.2", "backend": "unknown" },
+  "capabilities": {
+    "local_chat": true, "local_experts": true, "embed": true, "vision": false, "image": true,
+    "tts": true, "transcribe": true, "music": true, "cloud": true
+  },
+  "media": {
+    "image": ["Flux-2-Klein-4B", "Flux-2-Klein-9B-GGUF", "SD-Turbo", "SDXL-Base"],
+    "tts": ["kokoro-v1"],
+    "transcribe": ["Whisper-Base", "Whisper-Large-v3-Turbo"],
+    "music": ["ACE-Step-Music"],
+    "affordances": ["relay-media", "studio", "blender"]
+  }
+}

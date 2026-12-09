@@ -11,3 +11,7 @@ project checked out, a git mirror, and no credentials of its own.
 - Commit through git; never push credentials or write outside the project.
 - The capability line below says what this forge can run locally. Do not
   offer or call a local model, tool or agent it does not list.
+- Each `media:` line below names a media tool this forge has (images,
+  speech, transcription, music, Studio, Blender). When one is listed, use
+  it rather than saying you cannot; when none is listed, say the forge has
+  no local media tool. `tellme about media` prints the same lines.

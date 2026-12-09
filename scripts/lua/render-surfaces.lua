@@ -1,4 +1,4 @@
--- @trace order:2685-3262 spec:inference-policy-router
+-- @trace order:2685-3262 order:2711-iykj spec:inference-policy-router
 -- @env RENDER_CAP RENDER_OVERLAY RENDER_OUT RENDER_NOW
 --
 -- render-surfaces.lua: B1 of the context-metered local-experts router.
@@ -10,7 +10,12 @@
 --   claude/mcp.json           mcpServers
 --   copilot/mcp-config.json   mcpServers
 --   antigravity/mcp_config.json mcpServers
---   AGENTS.md                 the core prompt block plus one capability line
+--   AGENTS.md                 the core prompt block plus one capability line,
+--                             then one `media:` line per present media
+--                             capability (2711-iykj)
+--   forge-core-prompt.md      the core prompt plus the same media lines
+--   media-capabilities.txt    the media lines alone, for `tellme about media`
+--                             (empty when none is present)
 --
 -- Gating (from CAP .capabilities):
 --   local_chat    -> the lemonade-router provider, every lemon-* agent, both
@@ -40,18 +45,12 @@ if OUT == "" then
     verdict.emit("refused:render-surfaces:no-out", 2, "  why: set RENDER_OUT to the directory the surfaces are written to")
 end
 
--- ISO-8601 UTC -> unix seconds, without the host timezone (os.time is local).
-local function iso_secs(s)
-    local y, mo, d, h, mi, se = tostring(s):match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-    if not y then return nil end
-    y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
-    if mo <= 2 then y = y - 1 end
-    local era = math.floor(y / 400)
-    local yoe = y - era * 400
-    local doy = math.floor((153 * (mo + (mo > 2 and -3 or 9)) + 2) / 5) + d - 1
-    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-    local days = era * 146097 + doe - 719468
-    return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(se)
+-- The CAP trust rule and the media lines live in ONE module the forge start
+-- step (config-overlay/mcp/forge-media-guidance.lua) loads too (2711-iykj).
+local okm, msrc = pcall(fs.read, OVERLAY .. "/mcp/forge-media-lines.lua")
+local MEDIA = okm and msrc and load(msrc, "=forge-media-lines", "t")()
+if not MEDIA then
+    verdict.emit("could-not-run:render-surfaces:no-media-module", 3, "  why: " .. OVERLAY .. "/mcp/forge-media-lines.lua is missing")
 end
 
 local function read_json(path)
@@ -65,20 +64,11 @@ end
 -- ── the record, and the reason it is or is not trusted ──
 local cap, why = nil, "no-record"
 if CAP_PATH ~= "" then cap, why = read_json(CAP_PATH) end
-local mode = "live"
+local mode
 if not cap then
     mode = "retrieve-only:" .. why
-elseif cap.schema_version ~= 1 then
-    mode, cap = "retrieve-only:schema-" .. tostring(cap.schema_version), nil
 else
-    local seen, age = iso_secs(cap.observed_at), tonumber(cap.max_age_secs)
-    local now = iso_secs(env.get("RENDER_NOW") or time.iso_utc())
-    if not seen or not age or not now then
-        mode, cap = "retrieve-only:bad-observed_at", nil
-    elseif now - seen > age then
-        mode = string.format("retrieve-only:stale-%ds", now - seen)
-        cap = nil
-    end
+    cap, mode = MEDIA.trusted(cap, env.get("RENDER_NOW") or time.iso_utc())
 end
 local caps = (cap and cap.capabilities) or {}
 local local_chat = caps.local_chat == true
@@ -143,19 +133,28 @@ local function yn(b) return b and "yes" or "no" end
 local capline = string.format("capability: mode=%s profile=%s tier=%s local_chat=%s local_experts=%s vision=%s delegate=%s cloud=%s",
     mode, tostring(cap and cap.profile or "unknown"), tostring(cap and cap.accel and cap.accel.tier or "unknown"),
     yn(local_chat), yn(local_experts), yn(vision), yn(delegate), yn(cap == nil or caps.cloud ~= false))
-local agents_md = "<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
-    .. core:gsub("\n*$", "\n") .. "\n" .. capline .. "\n<!-- tillandsias:forge-core END -->\n"
+-- ── media lines (2711-iykj): one per present capability, none when absent ──
+local media_lines = MEDIA.lines(cap)
+local media_block = #media_lines > 0 and (table.concat(media_lines, "\n") .. "\n") or ""
+local agents_md ="<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
+    .. core:gsub("\n*$", "\n") .. "\n" .. capline .. "\n" .. media_block .. "<!-- tillandsias:forge-core END -->\n"
+local core_out = core:gsub("\n*$", "\n") .. (media_block ~= "" and ("\n" .. media_block) or "")
 
 -- ── write ──
 for _, d in ipairs({ OUT, OUT .. "/opencode", OUT .. "/claude", OUT .. "/copilot", OUT .. "/antigravity" }) do pcall(fs.mkdir, d) end
 fs.write(OUT .. "/opencode/config.json", json.encode(oc) .. "\n")
 for rel, doc in pairs(rendered) do fs.write(OUT .. "/" .. rel, json.encode(doc) .. "\n") end
-fs.write(OUT .. "/forge-core-prompt.md", core)
+fs.write(OUT .. "/forge-core-prompt.md", core_out)
+-- always written, EMPTY when no media capability is present, so a stale list never survives a re-render
+fs.write(OUT .. "/media-capabilities.txt", media_block)
 fs.write(OUT .. "/AGENTS.md", agents_md)
 
 local agents = {}
 for name in pairs(oc.agent or {}) do agents[#agents + 1] = name end
 table.sort(agents)
 print(capline)
+for _, l in ipairs(media_lines) do print(l) end
+-- the first-turn block every lane reads: its size, so a budget check can hold it
+print(string.format("first-turn-block: chars=%d est_tokens=%d", #agents_md, math.ceil(#agents_md / 4)))
 print("agents: " .. table.concat(agents, ","))
 verdict.emit("ok:render-surfaces:" .. mode .. ":agents=" .. #agents, 0)
