@@ -953,13 +953,28 @@ impl LuaUserData for UnixConnHandle {
                     let Some(r) = this.stream.as_mut() else {
                         return (LuaValue::Nil, "eof").into_lua_multi(lua);
                     };
-                    r.get_ref()
-                        .set_read_timeout(
-                            timeout_ms
-                                .filter(|m| *m > 0)
-                                .map(std::time::Duration::from_millis),
-                        )
-                        .map_err(|e| mlua::Error::RuntimeError(format!("recv_line: {e}")))?;
+                    // macOS answers SO_RCVTIMEO with EINVAL once the peer has
+                    // closed (darwin portability, order 2730-3iif). The read
+                    // below then drains what is buffered and reports eof, so
+                    // that error is not a failure of this call.
+                    //
+                    // Narrow by construction: 0 or nil means "block" (the 2694-wkz5
+                    // API), so it never reaches the syscall as a value; anything
+                    // else is Duration::from_millis(n > 0). Rust rejects a zero
+                    // Duration itself as InvalidInput with NO raw os error, so it
+                    // still errors here, and mlua refuses a negative or NaN before
+                    // the call. The only OS EINVAL left is setsockopt on a socket
+                    // the peer has shut down.
+                    match r.get_ref().set_read_timeout(
+                        timeout_ms
+                            .filter(|m| *m > 0)
+                            .map(std::time::Duration::from_millis),
+                    ) {
+                        Err(e) if e.raw_os_error() != Some(libc::EINVAL) => {
+                            return Err(mlua::Error::RuntimeError(format!("recv_line: {e}")));
+                        }
+                        _ => {}
+                    }
                     let mut buf = Vec::new();
                     match r
                         .by_ref()

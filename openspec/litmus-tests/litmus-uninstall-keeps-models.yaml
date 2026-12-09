@@ -22,6 +22,7 @@ preconditions:
 
 critical_path:
   - step: "the fixture parses and carries its exec bit"
+    # missing-path-ok: scripts/test-uninstall-keeps-models.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-uninstall-keeps-models.lua && ! test -e scripts/test-uninstall-keeps-models.sh && echo 'ok: uninstall-keeps-models-fixture-parses'"
     timeout_ms: 3000
     expected_behavior: "ok: uninstall-keeps-models-fixture-parses"
