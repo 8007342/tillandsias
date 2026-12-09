@@ -739,6 +739,24 @@ fn register(
                 roots.iter().any(|r| c.starts_with(r)).then_some(c)
             }
         };
+        // ORDER 2694-wkz5: fs.connect_unix(path) -> connection. AF_UNIX only,
+        // and only to a socket inside a DECLARED read root (`-- @read-env
+        // NAME`), judged by its realpath like fs.read. No TCP, no loopback.
+        if let Ok(fs_t) = g.get::<LuaTable>("fs") {
+            let within = within.clone();
+            fs_t.set(
+                "connect_unix",
+                lua.create_function(move |_, p: String| {
+                    let Some(c) = within(&p) else {
+                        return Err(LuaError::RuntimeError(format!(
+                            "fs.connect_unix: refused — '{p}' is not inside a declared @read-env root"
+                        )));
+                    };
+                    crate::lua_predicate::UnixConnHandle::connect(&c)
+                        .map_err(|e| LuaError::RuntimeError(format!("fs.connect_unix: {e}")))
+                })?,
+            )?;
+        }
         if let Ok(fs_t) = g.get::<LuaTable>("fs") {
             if !roots.is_empty() {
                 let orig: LuaFunction = fs_t.get("read")?;

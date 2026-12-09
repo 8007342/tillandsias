@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-test-sigpipe-verdict-pipelines-to-lua
+    order: 2713-55iu
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, fixture]
+    estimated_hours: 2
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:sigpipe-verdict-pipeline-shape"
+    owned_files: [scripts/test-sigpipe-verdict-pipelines.sh, scripts/lua/test-sigpipe-verdict-pipelines.lua, openspec/litmus-tests/litmus-sigpipe-verdict-pipeline-shape.yaml]
+    title: |
+      Port the shell fixture test-sigpipe-verdict-pipelines.sh to Lua; its subject (check-sigpipe-verdict-pipelines-added) is already Lua
+    context: |
+      Ported 2026-12-09 on tlatoanis-macbook-air. The .sh's 22 arms (the SIGPIPE race and its three controls, and the guard's diff-scoped arms) pass as Lua, its two precondition checks are now arms, and a new mutant arm runs a guard copy that ignores `# sigpipe-ok:` and must refuse the line arm 4 admits: 25/25. The litmus step runs the .lua with no pipe.
+    exit_criteria:
+      - the .sh is deleted and the litmus runs the .lua
+      - the fixture keeps its arms and gains a mutant arm

@@ -1351,8 +1351,17 @@ msg_send_tool() {
 # If this is replaced by string concatenation again, the wire format becomes
 # shell-dependent and a strict MCP client starts dropping frames it cannot
 # parse — with no error anywhere in this server.
+# 2694-wkz5: ONE writer at a time on stdout. The background resources/subscribe
+# relay writes here too, and a frame over PIPE_BUF (4096) is not one atomic
+# write, so every complete frame is written under an exclusive lock.
+FORGE_PLAN_STDOUT_LOCK="${TMPDIR:-/tmp}/forge-plan-stdout.$$.lock"
 emit_frame() {
-    printf '%s\n' "$1"
+    if command -v flock >/dev/null 2>&1; then
+        { flock 9; printf '%s\n' "$1"; } 9>>"$FORGE_PLAN_STDOUT_LOCK"
+    else
+        until mkdir "$FORGE_PLAN_STDOUT_LOCK.d" 2>/dev/null; do sleep 0.01; done
+        printf '%s\n' "$1"; rmdir "$FORGE_PLAN_STDOUT_LOCK.d"
+    fi
 }
 
 rpc_result_text() {
@@ -1409,6 +1418,14 @@ rpc_result_text() {
         '{jsonrpc:"2.0", id:$id, result:{content:[{type:"text", text:.}]}}')"
 }
 
+# 2694-wkz5: resources/* go to the Lua relay, run by the plan binary.
+forge_plan_resources() {
+    [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)" || true
+    [ -x "$PLAN_BIN" ] || { echo "refused:no-plan-binary:forge-plan-resources" >&2; rpc_error "$id_json" -32002 "refused:no-plan-binary:forge-plan-resources"; return 0; }
+    "$PLAN_BIN" script run --helper "${BASH_SOURCE[0]%/*}/forge-plan-resources.lua" -- "$1" </dev/null \
+        | while IFS= read -r _fpr; do emit_frame "$_fpr"; done || true
+}
+
 rpc_error() {
     _re_id="$1"
     _re_code="$2"
@@ -1434,7 +1451,7 @@ while IFS= read -r line; do
     case "$method" in
         "initialize")
             emit_frame "$(jq -cn --argjson id "$id_json" \
-                '{jsonrpc:"2.0", id:$id, result:{protocolVersion:"2024-11-05", capabilities:{tools:{}}, serverInfo:{name:"forge-plan", version:"1.0.0"}}}')"
+                '{jsonrpc:"2.0", id:$id, result:{protocolVersion:"2024-11-05", capabilities:{tools:{}, resources:{subscribe:true}}, serverInfo:{name:"forge-plan", version:"1.0.0"}}}')"
             ;;
         "tools/list")
             # The tool table is a literal here (it contains no interpolation, so
@@ -1877,12 +1894,9 @@ TOOLS_JSON
         "prompts/list")
             emit_frame "$(jq -cn --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{prompts:[]}}')"
             ;;
-        "resources/list")
-            emit_frame "$(jq -cn --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{resources:[]}}')"
-            ;;
-        "resources/templates/list")
-            emit_frame "$(jq -cn --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{resourceTemplates:[]}}')"
-            ;;
+        # 2694-wkz5: hand-off only; the relay to the lane is forge-plan-resources.lua.
+        "resources/subscribe") forge_plan_resources "$line" & ;;
+        "resources/"*) forge_plan_resources "$line" ;;
         "notifications/initialized")
             ;;
         *)
