@@ -38,7 +38,6 @@ scripts/test-nix-toolbox.sh
 scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-only-lane-structural.sh
-scripts/test-preflight-fixtures-default-target.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
 scripts/test-tool-materialize.sh
