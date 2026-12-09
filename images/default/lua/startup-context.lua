@@ -1,7 +1,8 @@
 -- @trace order:2710-q7tg, spec:cheatsheets-license-tiered, spec:default-image
 -- @class observing
--- @env STARTUP_CTX_SRC STARTUP_CTX_ROOT STARTUP_CTX_INDEX STARTUP_CTX_PULL STARTUP_CTX_GITIGNORE
--- @read-env STARTUP_CTX_SRC STARTUP_CTX_ROOT STARTUP_CTX_INDEX STARTUP_CTX_PULL STARTUP_CTX_GITIGNORE
+-- @env STARTUP_CTX_SRC STARTUP_CTX_ROOT STARTUP_CTX_INDEX STARTUP_CTX_PULL STARTUP_CTX_GITIGNORE STARTUP_CTX_TEMPLATE
+-- @env _accel_envelope agent_name _base_detail _base_head _base_state branch _cap_advice _cap_line _disk_line _experts_elapsed _expert_sources _experts_reason _experts_state _experts_status FORGE_EXPERTS_STATE_DIR _hook_line _inference_count _inference_reason _inference_state _inference_status _inference_warm _lane_state _ledger_lag_h _ledger_newest _model_warm_line _pe_advice _pe_line _project_experts_elapsed _project_experts_reason _project_experts_state _project_experts_status project_name _push_branch_line _push_branch_machine _push_line _push_machine _seed TILLANDSIAS_CONTROL_SOCKET TILLANDSIAS_INFERENCE_TIER version
+-- @read-env STARTUP_CTX_SRC STARTUP_CTX_ROOT STARTUP_CTX_INDEX STARTUP_CTX_PULL STARTUP_CTX_GITIGNORE STARTUP_CTX_TEMPLATE
 --
 -- startup-context.lua — the text bodies of lib-common.sh's cheatsheet and
 -- context-pack helpers, run by `tillandsias-plan script run --helper`
@@ -188,7 +189,77 @@ local function index_append()
     return out
 end
 
-if mode == "field" and arg[2] then
+-- ── render: the .forge-startup-context.md heredoc, as a template ──
+-- startup-context.md.tmpl is inject_startup_context's former heredoc body,
+-- unescaped (\` \$ \\ and backslash-newline applied, as bash applied them).
+-- Expansions, with bash's meanings (unset and empty alike): $name, ${name},
+-- ${name:-word}, ${name:+word}; a word may hold further expansions.
+-- STARTUP_CTX_GENERATED is the render time, UTC to the minute.
+local function utc_minute(t)
+    local days, secs = t // 86400, t % 86400
+    local z = days + 719468
+    local era = (z >= 0 and z or z - 146096) // 146097
+    local doe = z - era * 146097
+    local yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    local doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    local mp = (5 * doy + 2) // 153
+    local d = doy - (153 * mp + 2) // 5 + 1
+    local m = mp < 10 and mp + 3 or mp - 9
+    local y = yoe + era * 400 + (m <= 2 and 1 or 0)
+    return string.format("%04d-%02d-%02dT%02d:%02dZ", y, m, d, secs // 3600, secs % 3600 // 60)
+end
+
+local function render(tmpl, vars)
+    local function value(name) local v = vars[name]; return v or "" end
+    local function expand(s)
+        local outp, i, n = {}, 1, #s
+        while i <= n do
+            local c = s:sub(i, i)
+            if c ~= "$" then
+                outp[#outp + 1] = c; i = i + 1
+            elseif s:sub(i + 1, i + 1) == "{" then
+                -- matching brace, counting nested ${
+                local depth, j = 1, i + 2
+                while j <= n and depth > 0 do
+                    local cj = s:sub(j, j)
+                    if cj == "{" and s:sub(j - 1, j - 1) == "$" then depth = depth + 1
+                    elseif cj == "}" then depth = depth - 1 end
+                    if depth > 0 then j = j + 1 end
+                end
+                local inner = s:sub(i + 2, j - 1)
+                local name, op, word = inner:match("^([A-Za-z_][A-Za-z0-9_]*)(:[-+])(.*)$")
+                if not name then name = inner end
+                local v = value(name)
+                if op == ":-" then outp[#outp + 1] = (v ~= "" and v or expand(word))
+                elseif op == ":+" then outp[#outp + 1] = (v ~= "" and expand(word) or "")
+                else outp[#outp + 1] = v end
+                i = j + 1
+            else
+                local name = s:match("^[A-Za-z_][A-Za-z0-9_]*", i + 1)
+                if name then
+                    outp[#outp + 1] = value(name); i = i + 1 + #name
+                else
+                    outp[#outp + 1] = c; i = i + 1
+                end
+            end
+        end
+        return table.concat(outp)
+    end
+    return expand(tmpl)
+end
+
+if mode == "render" then
+    local tmpl = read(env.get("STARTUP_CTX_TEMPLATE"))
+    if not tmpl then error("startup-context.lua: render: STARTUP_CTX_TEMPLATE unreadable") end
+    local vars = { STARTUP_CTX_GENERATED = utc_minute(time.now_ms() // 1000) }
+    for name in tmpl:gmatch("%$%{?([A-Za-z_][A-Za-z0-9_]*)") do
+        if name ~= "STARTUP_CTX_GENERATED" then vars[name] = env.get(name) end
+    end
+    -- the heredoc's $(...) dropped trailing newlines only of command output;
+    -- the body itself ended at CONTEXT_EOF with one newline, which print adds.
+    local r = render(tmpl, vars)
+    io.write(r)
+elseif mode == "field" and arg[2] then
     for _, v in ipairs(field(read(env.get("STARTUP_CTX_SRC")) or "", arg[2])) do print(v) end
 elseif mode == "callout" then
     local content = read(env.get("STARTUP_CTX_SRC"))

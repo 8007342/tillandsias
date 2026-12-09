@@ -5029,7 +5029,8 @@ _startup_ctx() {
         printf 'note:startup-context:no-module:%s\n' "$1" >&2
         return 1
     fi
-    "$run" script run --helper "$lua" -- "$@" 2>/dev/null
+    STARTUP_CTX_TEMPLATE="${STARTUP_CTX_TEMPLATE:-${lua%/*}/startup-context.md.tmpl}" \
+        "$run" script run --helper "$lua" -- "$@" 2>/dev/null
 }
 
 # @trace spec:cheatsheets-license-tiered (task 6.2 helper)
@@ -5810,183 +5811,53 @@ inject_startup_context() {
     local project_name
     project_name="${TILLANDSIAS_PROJECT:-$(basename "$project_dir")}"
 
-    cat > "$ctx_file" <<CONTEXT_EOF
-# Forge Startup Context
-
-**Project**: ${project_name}
-**Startup branch**: ${branch} — \`base_state=${_base_state}\`
-> Note: Branch is a startup snapshot; agents may switch branches during orchestration.
-> Machine-readable (branch on this, do not parse the prose): \`base_state=${_base_state} base_actual=${branch} base_expected=${_seed:-<unset>} base_head=${_base_head} ledger_lag_h=${_ledger_lag_h} ledger_newest=${_ledger_newest} expert_sources=${_expert_sources}\`
-> \`base_state\` is one of \`ok\` | \`mismatch\` | \`unknown\`. ${_base_detail}.
-> EVERY expert answer reflects THIS checkout at \`${branch}@${_base_head}\` (order 835-h2wq). A nonzero \`ledger_lag_h\` means the mirror carries a branch (\`ledger_newest=${_ledger_newest}\`) whose newest commit is ~${_ledger_lag_h}h ahead of this base — rows filed there are INVISIBLE to the experts here, and a confident answer about "current" blockers, packet counts, or fleet state may be days stale. \`base_state=ok\` does NOT clear this: a seed that matches an old branch agrees with itself. When reporting plan or fleet state, say "as of \`${branch}@${_base_head}\`"; when \`ledger_lag_h\` is large, prefer switching to (or at least reading) \`${_ledger_newest}\` before recommending operator action.
-> \`expert_sources=absent\` means this checkout HAS a \`crates/tillandsias-plan\` but NOT \`src/answer.rs\`, so the expert build produces a PRE-EXPERT binary: \`experts: ready\` is then reported truthfully while every \`plan_answer\` / \`methodology_path\` call returns \`confidence=unsupported\`. That is order 531, and note \`base_state\` can read \`ok\` in this situation — the launch landed exactly where it was gated, on a base that cannot build the expert. Do NOT read \`unsupported\` as "the plan has no answer"; it means the ARTIFACT is wrong. Switch to a branch carrying the expert sources before trusting any expert answer, and report which branch you moved to. (\`n/a\` means this project has no plan-expert crate at all, which is normal off-Tillandsias.)
-**Version**: ${version}
-**Agent**: ${agent_name}
-**Generated**: $(date -u +%Y-%m-%dT%H:%MZ)
-
-## Infrastructure (all transparent — zero configuration needed)
-
-- **Git**: push/fetch route through the enclave git mirror; GitHub token is handled automatically.
-  - ${_push_line}${_push_branch_line:+
-  - ${_push_branch_line}}
-  - Machine-readable (branch on this): \`${_push_machine} ${_push_branch_machine}\`. A read-only token is SUPPORTED: build, run and serve locally; only pushing is unavailable (order 1264-s4id).
-- **HTTPS proxy**: outbound traffic is cached; CA is trusted at startup.
-- **Accelerators** — \`${_accel_envelope}\`
-  - This is the HOST's hardware, projected onto a closed vocabulary so you can branch on it without probing devices you cannot see. \`accel_class\` is the one field worth reading first: \`workstation-gpu\` (a discrete GPU is deliverable to this container — larger models are cheap here), \`mobile-npu\` (an NPU is deliverable — prefer small quantized models), \`hybrid-gpu-npu\` (both), or \`cpu-only\`.
-  - \`cpu-only\` is never a bare verdict: when hardware is present but unreachable, \`accel_gpu\`/\`accel_npu\` read \`present-unusable\` and \`accel_reason\` names the obstruction (e.g. \`cdi-spec-missing\` — the GPU exists but the container runtime has no CDI spec to hand it over; \`engine-missing\` — the NPU exists but no runtime targets it yet). Report the reason rather than concluding the node has no accelerator.
-  - \`accel_class\` describes CAPACITY, not readiness. It is independent of \`inference_state\` below: a \`workstation-gpu\` node still reports \`inference_state=not-ready\` until a model is cached.
-  - **A device can be absent for three different reasons and \`accel_gpu\`/\`accel_npu\` distinguish them** (order 793-qr4t). \`none\` — the probe looked and there is no such device. \`unknown\` — the probe has no arm for this class on this platform, so it never looked (an Apple Neural Engine reads this: present, drivable, and invisible only because the probe reads \`/sys/class/accel\`). \`unobservable-from-this-side\` — the probe looked from a guest or a container and the device is on the far side of that boundary; measured on WSL2, where a healthy XDNA2 NPU on the Windows side used to read \`none\` in the guest. Only \`none\` licenses "this machine cannot do that kind of work".
-  - \`accel_side\` says WHERE the probe stood (\`native-linux\`, \`wsl2-guest\`, \`windows-host\`, \`macos-host\`, \`container\`, \`unknown-side\`), and it is what makes the three answers above readable. \`accel_gpu_path\` is HOW the GPU is reached (\`drm\`, \`dxg-d3d12\`, \`metal\`, \`cuda\`, \`none\`) and \`accel_gpu_engine\` is WHAT can drive it (\`rocm\`, \`cuda\`, \`metal\`, \`vulkan-radv\`, \`vulkan-dozen\`, an engine's own slug, or \`engine-missing\` when the device is real and nothing we ship can drive it). Path and engine are independent: a WSL2 host had a real \`/dev/dxg\` path and no Vulkan loader on it, and logged \`library=cpu\` while every other signal said GPU.
-  - **\`accel_mem_budget_gb\` is the ONE memory budget, and ONLY \`accel_mem_model=unified\` licenses reading it as the whole machine.** Never add a GPU pool to it on any value — summing double-counts a pool that does not exist. The non-decided values say WHY there is no answer, and they are three different problems (order 964-r98h): \`no-gpu\` (nothing to sum against), \`unobservable-from-this-side\` (a real GPU whose evidence path this side cannot reach — a WSL2 guest sees no DRM sysfs for a paravirtual GPU, so it reports this permanently and correctly), and \`undetermined\` (the classifier ran here and refused). Only the last is a gap in the probe.
-  - \`accel_prefill_dev\`/\`accel_decode_dev\` are the per-PHASE routing policy (order 793-qc6q), not a per-host verdict: prefill is compute-bound and wins on an accelerator, decode is memory-bandwidth-bound and on unified memory the CPU wins below a per-host size threshold. That threshold is \`accel_decode_crossover_b\`, in billions of parameters, MEASURED on this host — \`unmeasured\` means no measurement exists here and decode stays on the CPU rather than borrowing another machine's number, and \`cpu-wins\` means this host measured it and the CPU won at every size. On the WSL2 Vulkan opt-in lane (order 1647-fb52) the ENGINE enforces a per-model floor, stated as \`accel_decode_floor_b\` with \`accel_decode_floor_source\` (\`measured\`, \`cpu-wins\`, or \`provisional\` — 3B, the smallest size measured to gain, until this host measures): models at or above it decode on the GPU, smaller ones are pinned to the CPU, and \`accel_decode_dev=gpu\` there means exactly that. \`-\` means no engine enforces a floor here. Embedding never goes to the GPU. The CPU is always available; a fallback always names its reason.
-- **Inference**: \`http://inference:11434\` (Ollama) — ${_inference_status}, tier: ${TILLANDSIAS_INFERENCE_TIER:-unknown}.
-  - Machine-readable (branch on this, do not parse the prose): \`inference_state=${_inference_state} inference_models=${_inference_count} inference_warm=${_inference_warm} inference_reason=${_inference_reason}\`
-  - \`inference_state\` is \`ready\` only when the endpoint answers AND at least one model is cached. Otherwise \`not-ready\` with a named \`inference_reason\`: \`no-models\` (endpoint up, nothing cached), \`endpoint-unreachable\`, \`endpoint-timeout\`, \`endpoint-http-error\`, \`probe-tool-missing\`, \`probe-helper-missing\`, or \`probe-error-<n>\`. There is no indeterminate "starting up" state.
-  - Local inference is OPTIONAL: a \`not-ready\` endpoint never blocks this session. Use cloud models, or pull one yourself (\`curl http://inference:11434/api/pull -d '{"name":"qwen2.5:0.5b"}'\`).
-  - Machine-readable MODEL WARM-UP (order 965-hz3f — branch on this, do not parse the prose): \`${_model_warm_line}\`
-  - This is a SEPARATE line from the tier verdicts on purpose. A tier budget is a promise about INFERENCE latency, and a cold model charges a VRAM load against it: measured on an RTX A5000, qwen2.5:7b took 23353ms cold and 938ms warm, 14b 9996ms then 1474ms — both warm figures inside the Quick tier's 3000ms, both cold ones far outside. Folding the load into a tier verdict makes "loading" and "slow" indistinguishable, which is exactly how a cold-start was once read as a model-size floor and nearly answered by raising the budget. \`warm_state\` is \`warm\` (loaded, and \`load_ms\` is what the load cost), \`failed\` (the request errored — the first real query pays the load), or \`skipped\` with a named \`warm_reason\`: \`no-curl\`, \`endpoint-unreachable\`, \`no-candidate-present\`. The budget is NOT raised to accommodate a cold model; \`TILLANDSIAS_SYNTH_BUDGET_MS\` remains the operator escape hatch for a genuinely slow lane.
-- **Host lane** — machine-readable (order 1863-eckw — branch on this, do not parse the prose): \`host_lane=${_lane_state} socket=${TILLANDSIAS_CONTROL_SOCKET:-none}\`
-  - \`publish_local\`, \`browser.open\`, the \`service_*\` tools and the host toolchains (\`flutter\`) all go over this one socket. \`ready\` means they can work. \`stale\` means the socket file exists but nothing on the host accepts on it: the process that served this lane is gone, every one of those tools fails, and an MCP server reported as failed at startup stays failed. Quit nothing; tell the operator \`host_lane=stale\`, and a running tray re-serves the lane within a second, after which a new session of the agent reconnects. \`absent\`/\`unset\` mean this forge was launched with no lane at all.
-- **Diagnose** — run \`tillandsias-doctor\` (or \`tillandsias-doctor --json\`) when a tool, the router or \`flutter\` fails: one call reports the lane socket, every MCP server with its reason, the router direct and through the proxy, the flutter toolchain, the cheatsheets and free space (order 1874-6p63). There is no in-forge renderer; previews open in the host browser.
-- **Disk** — machine-readable (order 1878-2cwt — branch on this, do not parse the prose): \`${_disk_line}\`
-  - L0 is this forge's source tmpfs; the threshold is a quarter of it. \`refused:disk-low\` means a new worktree would fill it: run \`tillandsias-plan disk-preflight --repo <checkout> --target /home/forge/src --l0\`, which removes only clean, pushed worktrees, oldest first, and refuses when that is not enough. \`would_evict\` counts the worktrees it would remove now.
-- **Git guards** — machine-readable (order 969-nhh7 — branch on this, do not parse the prose): \`${_hook_line}\`
-  - \`pre_push=present\` means this checkout has the composed pre-push gate, so a push with no \`./build.sh --check\` stamp is REFUSED. \`pre_push=absent\` means it is not: push CI no longer exists on any working branch, so the local gate is the ONLY automated trunk protection, and without it nothing but your own discipline is checking what reaches the trunk. Run \`scripts/install-hooks.sh\` if you see \`absent\`, and treat every push until then as unguarded. This line exists because a forge carried exactly two hooks — neither a guard — for long enough that a cycle ran the gate, got a REFUSAL, and pushed anyway with nothing to stop it; the gap was found by accident while checking something else, and an unobservable guard is indistinguishable from a missing one.
-- **Experts** — \`experts: ${_experts_status}\`. An expert is a CITED RETRIEVAL SURFACE behind an MCP tool, not a model; the plan expert runs NO inference. Query it through the \`forge-plan\` MCP server (\`plan_answer\`, \`plan_next\`, \`methodology_ask\`, \`spec_answer\`, \`plan_check\`, \`plan_status\`, \`plan_ready\`, \`plan_blocked_by\`, \`plan_closure\`, \`plan_burndown\`; \`expert_capability\` when any answer is \`unsupported\`) instead of grepping \`plan/index.yaml\`.
-  - Machine-readable (branch on this, do not parse the prose): \`experts_state=${_experts_state} experts_reason=${_experts_reason} experts_elapsed=${_experts_elapsed}\`
-  - Machine-readable CAPABILITY SKEW (order 569 — branch on this, do not parse the prose): \`${_cap_line}\`
-  - \`experts_state=ready\` only means THE BUILD FINISHED. It has never meant the binary can answer — a forge seeded from a base without the expert sources builds a pre-expert binary and reports \`ready\` truthfully while every \`plan_answer\` returns \`confidence=unsupported\` (order 531). The line above is the honest one. Read it as three answers: \`now=\` is what you can use in THIS session; \`after_relaunch=\` is what the MOUNTED CHECKOUT would give you on the next forge run (so it already includes your uncommitted edits to the expert crate); \`blocked_capabilities=\` is the direct answer to "is my current work blocked pending a relaunch".
-  - \`skew\` is the field to branch on, and two of its values demand OPPOSITE actions: \`pending-build\` means the build is still running and the capability WILL appear in this session — wait and retry; \`relaunch-required\` means no build will deliver it here, so retrying is FUTILE and you must relaunch the forge (or rebuild by hand). \`relaunch-regresses\` means the running binary has MORE than the checkout and a relaunch would REMOVE capability. \`none\` means nothing is to be gained by waiting or relaunching. \`now=stale-binary\` means a binary is installed but predates the capability manifest, so its abilities are unknowable — treat everything as blocked.
-  - ${_cap_advice}
-  - \`experts_state\` is \`ready\` only once \`tillandsias-plan\` is built and installed on PATH. \`building\` carries elapsed seconds and is TRANSIENT — retry the MCP tool. \`degraded\` always names a reason from a closed set: \`no-plan-crate\` (this project has no plan expert — expected off-tillandsias), \`no-checkout\`, \`no-cargo\`, \`build-failed\`, \`build-timeout\`, \`binary-missing\`, \`install-failed\`, \`stale-source\` (the binary built + installed but its compiled \`capabilities\` surface lacks \`answer\` — the checkout predates the expert crate; order 531), \`not-built\`. There is no indeterminate "may still be building" state.
-  - Experts are OPTIONAL: the build is backgrounded right after the project clone and never gates this session. Details: \`/tmp/forge-lifecycle.log\`.
-- **Generic Project Index** — \`project-expert: ${_project_experts_status}\`. Query via the \`project-info\` MCP server (\`project_answer\`, \`project_metadata\`, \`project_structure\`).
-  - Machine-readable (branch on this, do not parse the prose): \`project_expert_state=${_project_experts_state} project_expert_reason=${_project_experts_reason} project_expert_elapsed=${_project_experts_elapsed}\`
-  - \`project-expert\` is \`ready\` when the generic project index is built into tmpfs (\`$FORGE_EXPERTS_STATE_DIR/project-index/index.json\`).
-  - Machine-readable ENGINE-vs-CHECKOUT skew (order 619-pfsj — branch on this, do not parse the prose): \`${_pe_line}\`
-  - \`project-expert: ready\` above describes the tmpfs INDEX, not the engine. The answer engine (\`project-info.sh\`) is IMAGE-BAKED, so unlike the launch-built plan engine no relaunch rebuilds it: \`state=ready\` means the baked engine matches the mounted checkout's answer contract (or the checkout carries none — \`expected=-\`); \`state=skewed\` means this image's engine and the checkout disagree (\`missing_in_engine=\`/\`engine_only=\` name the difference) and only an image rebuild heals it; \`state=stale-engine\` means the engine predates the capability manifest and its abilities are unknowable; \`state=absent\` means no engine is installed.
-  - ${_pe_advice}
-  - With no local inference endpoint, \`project_answer\` still answers the deterministic subset (type, status, commands, layout, actions; plan-backed answers on Tillandsias) and refuses synthesis questions TYPED: \`unsupported: synthesis question — missing_capability=local-inference inference_state=... inference_reason=...\` — branch on \`missing_capability=\`, never parse the prose.
-- **Vault**: secrets are available at \`http://vault:8200\`; token is injected automatically.
-
-You never need to configure git remotes, tokens, SSH keys, proxy settings, or CA certs.
-
-## Plan entry points
-
-Ask, don't grep — answers come back cited, the files are thousands of lines:
-
-- **Current Direction**: \`plan_answer "what is the current Direction?"\` (forge-plan MCP)
-- **What's next**: \`plan_next\` (forge-plan MCP)
-- **Conversational status**: Local Experts mode (the \`local-experts\` agent → grounded \`expert-serve\`) — citations or a typed \`unsupported:\` refusal, never raw-model prose.
-- Fallback when experts are degraded/unsupported (see \`experts_state\` above): read \`plan/index.yaml\` / \`plan/loop_status.md\` directly and RECORD the outage (\`mcp_first_read_path\`).
-
-Pick up work using the \`/meta-orchestration\` skill or \`/advance-work-from-plan\`.
-
-### THIS CHECKOUT IS EPHEMERAL — a finding you do not PUSH is a finding you destroyed
-
-This workspace is a \`git clone\` into the container. When the forge tears down it
-goes with it, and nothing warns you. Writing a fragment to \`plan/index.d/\` and
-validating it with \`tillandsias-plan check\` proves it is WELL-FORMED, not that it
-survives — those are different claims, and the second one is the only one that
-matters to the host that launched you.
-
-On 2026-08-15 a review agent here found four real defects, minted three order
-tokens, wrote three valid fragments, confirmed the ledger accepted them
-(857 packets), and exited. Every fragment was destroyed. They reached the ledger
-only because a human-readable summary happened to be on stdout and the launching
-host re-filed them BY HAND. Unattended, all four findings would have been lost
-while the launcher returned zero (order 741-3y48).
-
-So: **commit and push every finding before you exit.** Git push routes through
-the enclave mirror and needs no configuration. Then prove it:
-
-\`\`\`bash
-scripts/check-forge-findings-persisted.sh   # ok:no-findings | ok:findings-persisted | unpersisted:<why>
-\`\`\`
-
-It is a GATE, not advice — a non-zero exit means work already done is about to be
-thrown away, which is unrecoverable once this container stops. It covers
-\`plan/index.d/\`, \`plan/loop_status.d/\`, \`plan/issues/\` and
-\`plan/mo-full-attestations.d/\`, and it catches the case \`git status\` cannot: a
-COMMITTED fragment that was never pushed looks identical to a pushed one.
-A cycle that legitimately files nothing prints \`ok:no-findings\` and is silent.
-
-If you genuinely cannot push, say so loudly in your final output and reproduce
-each finding there in full, so the launching host can re-file it. Do not exit
-quietly.
-
-## Skills
-
-Available skills are under \`.claude/skills/\` (Claude Code), \`.codex/skills/\` (Codex), \`.gemini/skills/\` (Antigravity), or \`.opencode/skills/\` (OpenCode).
-Skills come from two places: the project checkout (the directories above, current with the branch you cloned) and, for every project, the generic ones such as \`/project-discipline\`, which agent-profile.sh links from \`/opt/skills\` into your user skill directory (\`~/.claude/skills/\` and siblings). \`/opt/skills\` is frozen at image build; to change a skill, edit the checkout copy, never \`/opt/skills\`.
-Key skills: \`/forge-quick-intro\`, \`meta-orchestration\`, \`advance-work-from-plan\`, \`merge-to-main-and-release\`.
-
-## Tooling actually present here — check this before reaching for something
-
-Do NOT assume a tool exists because a skill or doc names it. This forge is a
-Fedora base, not your host, and the difference has bitten agents repeatedly.
-
-**Present:** \`jq\` \`yq\` \`git\` \`gh\` \`cargo\` \`rustc\` \`node\` \`go\` \`rust-analyzer\` \`lua\` (5.4, with \`lfs\` and \`lpeg\`)
-
-**For scripted edits, use the Lua helpers, not a python3 heredoc** (\`tellme about lua\`):
-\`lua-edit FILE OLD NEW [OLD NEW ...]\` applies every pair or none: it refuses, changing
-nothing, unless each OLD occurs exactly once. \`lua-conflict FILE ours|theirs|both [HUNK]\`
-resolves merge-conflict hunks; \`git add\` the file after.
-**Size heavy jobs from this forge's budget, not the host's** (2067-dwqd): \`nproc\` can
-report more CPUs than this forge may use, and memory.high THROTTLES instead of killing,
-so an oversized job freezes the forge. \`forge-guard budget\` prints the real CPUs and
-memory headroom; \`forge-guard run [--need-mb N] [--threads N] -- CMD\` queues heavy jobs
-one at a time, refuses when the memory is not there, caps thread pools, and kills the
-job tree under sustained memory pressure. \`forge-guard wait --pid P|--file F\` replaces
-\`pgrep -f\` wait loops (which match themselves).
-**ABSENT:** \`ruby\` — several skills still show \`ruby -ryaml\` for YAML validation.
-It is not here. Use \`yq\` instead (verified: it accepts valid YAML and exits
-non-zero on invalid).
-
-\`\`\`bash
-yq . <file> >/dev/null || echo "INVALID YAML: <file>"
-\`\`\`
-
-**\`python3\` is present and is FORBIDDEN for committed automation**
-(\`methodology.yaml\` → \`tlatoani_hard_no_python\`). Its presence is not permission.
-This is the trap worth naming: the sanctioned validator (\`ruby\`) is missing, the
-compiled one (\`tillandsias-policy\`) is built per-lane and may not exist yet, and
-the forbidden one is sitting right there on PATH. Reach for \`yq\`.
-
-**On-demand tools** (\`tmux\`, \`lazygit\`, \`gum\`, \`fd\`, \`rg\`, …): typing the command
-triggers a userspace Homebrew install through a shim, gated on an allowlist. That
-install is NOT free — it verifies a Sigstore attestation per bottle and is
-time-bounded, so it can fail with "this tool is unavailable". That is a normal
-outcome, not a broken forge: prefer what is already present, and treat an
-on-demand tool as a convenience rather than a dependency.
-
-## Code navigation — LSP is available (order 399)
-
-\`rust-analyzer\` ships in this forge. OpenCode's built-in LSP picks it up
-from PATH — prefer structural queries (go-to-definition, references,
-symbol search) over grepping source when resolving code questions.
-
-## Web servers — you are in a FORGE container (read before starting one)
-
-Two flows; pick by intent:
-
-1. **Dev server (iterating)**: run it in here, but bind \`0.0.0.0\` on the
-   framework's conventional port — NEVER \`localhost\`/\`127.0.0.1\` (that is
-   this container's own loopback; the router cannot reach it and the
-   enclave blocks direct ingress — the server will look dead). Hand the
-   user \`http://<service>.${project_name}.localhost/\` (no port). Full
-   conventions: the web-services instruction / \`tellme about web\`.
-2. **Hosting/publishing** ("host/serve/publish this project"): do NOT run
-   a server in here. Delegate to the host over the MCP tools
-    (\`host-browser\` server): \`publish_local {"category":"WEB",\
-    "runtime":"auto"}\` selects the managed static or local-Wrangler
-    preview against this lane's live worktree (add \`"app_dir":"<subdir>"\`
-    for an app in a subdirectory with its own wrangler config); \`service_status\`,
-    \`service_reload {"category":"WEB"}\`, and \`service_stop\` manage it.
-    The host attributes the project and lane from your session. Publishing is
-    local-only: Wrangler local preview never deploys, logs in, or accepts
-    remote bindings/commands from an agent.
-CONTEXT_EOF
+    # 2710-q7tg: the context body is lua/startup-context.md.tmpl, rendered by
+    # startup-context.lua (`render`) from these values; it was a heredoc here.
+    # Without a runner the file still exists and says why it is short.
+    if ! \
+        _accel_envelope="${_accel_envelope:-}" \
+        agent_name="${agent_name:-}" \
+        _base_detail="${_base_detail:-}" \
+        _base_head="${_base_head:-}" \
+        _base_state="${_base_state:-}" \
+        branch="${branch:-}" \
+        _cap_advice="${_cap_advice:-}" \
+        _cap_line="${_cap_line:-}" \
+        _disk_line="${_disk_line:-}" \
+        _experts_elapsed="${_experts_elapsed:-}" \
+        _expert_sources="${_expert_sources:-}" \
+        _experts_reason="${_experts_reason:-}" \
+        _experts_state="${_experts_state:-}" \
+        _experts_status="${_experts_status:-}" \
+        FORGE_EXPERTS_STATE_DIR="${FORGE_EXPERTS_STATE_DIR:-}" \
+        _hook_line="${_hook_line:-}" \
+        _inference_count="${_inference_count:-}" \
+        _inference_reason="${_inference_reason:-}" \
+        _inference_state="${_inference_state:-}" \
+        _inference_status="${_inference_status:-}" \
+        _inference_warm="${_inference_warm:-}" \
+        _lane_state="${_lane_state:-}" \
+        _ledger_lag_h="${_ledger_lag_h:-}" \
+        _ledger_newest="${_ledger_newest:-}" \
+        _model_warm_line="${_model_warm_line:-}" \
+        _pe_advice="${_pe_advice:-}" \
+        _pe_line="${_pe_line:-}" \
+        _project_experts_elapsed="${_project_experts_elapsed:-}" \
+        _project_experts_reason="${_project_experts_reason:-}" \
+        _project_experts_state="${_project_experts_state:-}" \
+        _project_experts_status="${_project_experts_status:-}" \
+        project_name="${project_name:-}" \
+        _push_branch_line="${_push_branch_line:-}" \
+        _push_branch_machine="${_push_branch_machine:-}" \
+        _push_line="${_push_line:-}" \
+        _push_machine="${_push_machine:-}" \
+        _seed="${_seed:-}" \
+        TILLANDSIAS_CONTROL_SOCKET="${TILLANDSIAS_CONTROL_SOCKET:-}" \
+        TILLANDSIAS_INFERENCE_TIER="${TILLANDSIAS_INFERENCE_TIER:-}" \
+        version="${version:-}" \
+        _startup_ctx render > "$ctx_file"; then
+        printf '# Forge Startup Context\n\nNOT RENDERED: no runner for lua/startup-context.lua (note:startup-context). Project: %s, branch: %s, version: %s.\n' "$project_name" "$branch" "$version" > "$ctx_file"
+    fi
 
     # ── Checkout-sourced addendum (order 743-y5wh) ───────────────────────────
     # Everything above is IMAGE content: this function is baked into
