@@ -3514,6 +3514,7 @@ dependencies = [
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-progress-tty",
  "tillandsias-secure-channel",
  "tillandsias-vm-layer",
