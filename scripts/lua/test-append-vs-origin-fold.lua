@@ -11,6 +11,10 @@
 --   is admitted   7 one against a stale fold is refused
 --   8 MUTANT (2710-dr38): a checker copy whose line comparison never sees a drop
 --     admits arm 1's stale-base append, so arm 1 is what catches it
+--   9 the pre-push hook's _append_fold_guard with an EMPTY plan binary is a named
+--     COULD-NOT-RUN (full gate required), never `"" script run` (rc 127)
+--  10 the same with a binary that predates `script run` (no `script` capability)
+--  11 CONTROL: the same guard on the real binary still refuses arm 1's stale append
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-append-vs-origin-fold.lua
 -- Verdict: ok:append-vs-origin-fold:<n> arms | violation:... | skip:append-vs-origin-fold:...
@@ -107,5 +111,36 @@ else
     x = check(repo(false), nil, nil, ms.abs .. "/check-mutant.lua")
     T:arm("8 MUTANT a copy that never sees a dropped line admits arm 1's stale append",
         x.rc == 0 and x.o:sub(1, 28) == "ok:append-vs-origin:checked:", x.why)
+end
+-- 9-11: the hook's guard, extracted from the hook's own text and run alone.
+local hook = fs.read("scripts/hooks/pre-push-local-gate.sh")
+local fs1 = hook:find("\n_append_fold_guard%(%) {\n")
+local fe1 = fs1 and hook:find("\n}\n", fs1 + 1, true)
+if not (fs1 and fe1) then
+    T:arm("9 the hook defines _append_fold_guard", false, "no _append_fold_guard() { ... } block in the hook")
+else
+    local fn = hook:sub(fs1 + 1, fe1 + 2)
+    local function guard(d, pb)
+        fs.mkdir(d.rel .. "/scripts/lua")
+        fs.write(d.rel .. "/scripts/lua/check-append-vs-origin-fold.lua", fs.read("scripts/lua/check-append-vs-origin-fold.lua"))
+        local r = proc.run{ argv = { fixture.posix_shell(), "-s", "--", pb, PUSHED }, cwd = d.abs,
+            stdin = fn .. '_append_fold_guard "$@"; echo "guard-rc=$?"\n',
+            env = E, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000 }
+        local o = (r.stdout or "") .. (r.stderr or "")
+        return { rc = tonumber(o:match("guard%-rc=(%d+)")), o = o, why = o:sub(1, 400) }
+    end
+    local g = guard(repo(false), "")
+    T:arm("9 an EMPTY plan binary is a named could-not-run with the full gate required",
+        g.rc == 1 and text.contains(g.o, "COULD-NOT-RUN") and text.contains(g.o, "full gate required")
+        and not text.contains(g.o, "command not found"), g.why)
+    local old = T:scratch("old-plan")
+    fs.write(old.rel .. "/tillandsias-plan", "#!/bin/sh\n[ \"$1\" = capabilities ] && { echo field-get; exit 0; }\nexit 2\n")
+    T:must{ "chmod", "+x", old.abs .. "/tillandsias-plan" }
+    g = guard(repo(false), old.abs .. "/tillandsias-plan")
+    T:arm("10 a binary that predates `script run` is a named could-not-run, not a drop",
+        g.rc == 1 and text.contains(g.o, "predates `script run`") and not text.contains(g.o, "drops a line"), g.why)
+    g = guard(repo(false), PLAN)
+    T:arm("11 CONTROL the guard on the real binary still refuses the stale append",
+        g.rc == 1 and text.contains(g.o, "drops a line origin's fold carries") and text.contains(g.o, REFUSED), g.why)
 end
 T:finish()

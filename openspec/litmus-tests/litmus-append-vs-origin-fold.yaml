@@ -8,7 +8,7 @@
 name: litmus:append-vs-origin-fold
 spec: ci-release
 phase: pre-build
-description: a stale-base append that drops origin's line is refused, a current-base one is admitted, every scope folds the pairs it should, a spent deadline is could-not-run, a matching --replace is admitted and a stale one refused, and a mutant that never sees a drop is caught
+description: a stale-base append that drops origin's line is refused, a current-base one is admitted, every scope folds the pairs it should, a spent deadline is could-not-run, a matching --replace is admitted and a stale one refused, a mutant that never sees a drop is caught, and the hook guard names an empty or pre-script-run plan binary as could-not-run
 severity: high
 size: instant
 
@@ -19,12 +19,12 @@ critical_path:
   - step: "the origin-fold drop guard refuses a drop, admits the rest, and its mutant arm is caught"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-append-vs-origin-fold.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:append-vs-origin-fold:12 arms"
+    expected_behavior: "ok:append-vs-origin-fold:15 arms"
 
 observability:
   traces:
     - "@trace spec:ci-release"
-  expected_log: "twelve arms"
+  expected_log: "fifteen arms"
   log_fields:
     spec: "ci-release"
     test: "append-vs-origin-fold"

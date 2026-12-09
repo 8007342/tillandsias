@@ -10,7 +10,7 @@ STEP_DESC="Checking the origin-fold drop guard admits only acknowledged replaces
 STEP_LUA="scripts/lua/test-append-vs-origin-fold.lua"
 STEP_ERROR="the origin-fold drop guard admits an unacknowledged or stale drop, or refuses an acknowledged deliberate replace (1458-8y85, 1261-bn7v) — see the FAIL lines above"
 STEP_OK="Origin-fold drop guard passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:append-vs-origin-fold:12 arms (Lua checker, 2710-dr38)"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:append-vs-origin-fold:15 arms (Lua checker, 2710-dr38)"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
