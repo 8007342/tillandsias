@@ -164,11 +164,14 @@ impl Admission {
 }
 
 /// Why a param_set may not be loaded (2727-w6xp).
+// 2727-w6xp: only warmth (Linux host services) calls this; it does not exist where it cannot be called.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinRefusal {
     pub param_set: String,
 }
 
+#[cfg(all(target_os = "linux", feature = "host-services"))]
 impl std::fmt::Display for PinRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -187,6 +190,7 @@ impl Admission {
     /// per [`Admission::advise`]: a pinned set still waits on churn, the floor
     /// and a busy pool. `None` is the role map's default and goes straight to
     /// `advise`, so with no tunings and the flag off nothing changes.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
     #[allow(clippy::too_many_arguments)]
     pub fn advise_param_set(
         &mut self,
@@ -247,6 +251,7 @@ mod tests {
     /// load_admission; an unpinned one is refused with why/remedy; the
     /// default (None) is unchanged.
     #[test]
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
     fn a_verdict_pinned_param_set_is_admitted_or_refused_per_load_admission() {
         let pins: std::collections::BTreeSet<String> = ["bbbbbbbbbbbb".to_string()].into();
         let t0 = Instant::now();
