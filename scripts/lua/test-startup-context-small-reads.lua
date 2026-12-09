@@ -49,7 +49,7 @@ local HELPERS = table.concat(body, "\n") .. "\n"
 local NHELP = 0
 for _ in HELPERS:gmatch("\n_ctx_[%w_]+%(%) {") do NHELP = NHELP + 1 end
 if HELPERS:match("^_ctx_") then NHELP = NHELP + 1 end
-arm("1 PREMISE seven _ctx_ helpers extracted", NHELP == 7, NHELP)
+arm("1 PREMISE nine _ctx_ helpers extracted", NHELP == 9, NHELP)
 
 -- inputs
 fs.write(REL .. "/one.txt", "model_warm=yes warm_state=warm\nsecond\n")
@@ -95,6 +95,14 @@ for t in GH_TOKEN GITHUB_TOKEN HOMEBREW_GITHUB_API_TOKEN READONLY_EXPORTED NOT_S
 done
 for e in "accel_class=workstation-gpu accel_gpu=yes" "accel_gpu=no" "accel_class= accel_gpu=no" "x accel_class=a y accel_class=b z" ""; do
     cmp "accel:${e:0:20}" "$(echo "$e" | sed -n 's/.*accel_class=\([^ ]*\).*/\1/p')" "$(_ctx_accel_class "$e")"
+done
+for u in "https://x-access-token:ghs_abc@github.com/o/r.git" "https://github.com/o/r.git" "https://u@h/p https://v:w@h2/q" "git://mirror/p" "" "https://a@b@c/d"; do
+    cmp "strip-creds:${u:0:24}" "$(echo "$u" | sed -E 's#https://[^@/]+@#https://#')" "$(_ctx_strip_url_creds "$u")"
+done
+for t in $'abc\tHEAD\ndef\trefs/heads/main' $'def\trefs/heads/main' $'abc\tHEAD' $'abc\tHEADX\n' "x HEAD" ""; do
+    if echo "$t" | grep -q $'\tHEAD$'; then o=yes; else o=no; fi
+    if _ctx_lists_head "$t"; then n=yes; else n=no; fi
+    cmp "lists-head:${#t}" "$o" "$n"
 done
 ]=]
 local function run(helpers, tag)
