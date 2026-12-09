@@ -175,6 +175,7 @@ specs:
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
   - litmus:land-queue-attest-fetch
+  - litmus:carried-obligations-fixture
   - litmus:fixture-default-target-fixture
   - litmus:plan-lane-paths-shared
   - litmus:change-class-fixture
