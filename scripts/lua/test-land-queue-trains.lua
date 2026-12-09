@@ -749,5 +749,47 @@ arm("ARM 66f: a deferred tiny PR rides the next round with a later tiny one, aft
     line(out, "^deferred:tiny%-awaiting%-train:#78 ") and line(out, "^land:79 ") and not line(out, "^land:79 .*train=")
     and landed(out, "^train: 2 members #78,#80") == 1 and landed(out, "^land:(%d+) .*train=") == 2 and gates(S) == 2,
     "gates=" .. gates(S) .. " " .. out)
+-- ──────────────────────────────────────────────────────────── ARM 66g-i
+-- ORDER 2714-tx5w (run279: #2139, #2149, #2154 deferred every run, never trained).
+-- (g) a tiny PR that CONFLICTS WITH THE TRUNK is named by the train round and is
+-- NOT deferred: the one-at-a-time path takes it, so its conflict is evicted with
+-- the comment that reaches the author. PRE-FIX: deferred:tiny-awaiting-train, silent.
+S = L:scaffold("arm66g")
+L:candidate(S, "1681-aaaa", "a66g.txt", "A")
+L:candidate(S, "1682-bbbb", "b66g.txt", "B")
+L:must("set -e\nW=" .. q(S.WORK) .. "\nprintf 'TRUNK\\n' > \"$W/a66g.txt\"; git -C \"$W\" add -A; git -C \"$W\" commit -q -m trunk-a66g; git -C \"$W\" push -q origin linux-next")
+L:prs(S, { { 81, "work/1681-aaaa", false, "fix(1681-aaaa): conflicts" }, { 82, "work/1682-bbbb", false, "fix(1682-bbbb): clean" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66g: a tiny PR conflicting with the trunk is named train:conflict with-trunk and evicted, never deferred",
+    line(out, "^train:conflict:#81 with%-trunk ") and line(out, "^evict:land%-queue:81:conflict:")
+    and not line(out, "^deferred:tiny%-awaiting%-train:#81 "), "gates=" .. gates(S) .. " " .. out)
+-- (h) the staleness valve: with TINY_MAX_DEFERS=1 a lone tiny PR is deferred on
+-- its first run and gated solo, named tiny-stale, on its second (same log root).
+-- CONTROL: the first run gates nothing.
+S = L:scaffold("arm66h")
+L:candidate(S, "1683-aaaa", "a66h.txt", "A")
+L:prs(S, { { 83, "work/1683-aaaa", false, "fix(1683-aaaa): lonely" } })
+L:gate(S, GATED)
+local STALE = { BATCH_K = "3", HEAVY_MAX = "6", TINY_LINES = "150", extra = { TILLANDSIAS_LAND_QUEUE_TINY_MAX_DEFERS = "1" } }
+local out1 = L:run_queue(S, STALE)
+local g1 = gates(S)
+out = L:run_queue(S, STALE)
+arm("ARM 66h: a tiny PR deferred on TINY_MAX_DEFERS runs is gated solo next run, named tiny-stale",
+    line(out1, "^deferred:tiny%-awaiting%-train:#83 .*deferred=1/1 ") and g1 == 0
+    and line(out, "^tiny%-stale:#83 .*deferred=1 max=1 ") and line(out, "^land:83 ") and gates(S) == 1,
+    "g1=" .. g1 .. " gates=" .. gates(S) .. "\n" .. out1 .. "\n---\n" .. out)
+-- (i) a tiny-only train forms from the members that merge, while one that
+-- conflicts only with an earlier MEMBER (same file) is named with-member and waits.
+S = L:scaffold("arm66i")
+L:candidate(S, "1684-aaaa", "s66i.txt", "A")
+L:candidate(S, "1685-bbbb", "s66i.txt", "B")
+L:candidate(S, "1686-cccc", "c66i.txt", "C")
+L:prs(S, { { 84, "work/1684-aaaa", false, "fix: a" }, { 85, "work/1685-bbbb", false, "fix: b" }, { 86, "work/1686-cccc", false, "fix: c" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66i: tiny-only PRs sharing no file train together; a member-only conflict is named with-member, not with-trunk",
+    landed(out, "^train: 2 members #84,#86") == 1 and line(out, "^train:conflict:#85 with%-member ")
+    and not line(out, "^train:conflict:#85 with%-trunk "), "gates=" .. gates(S) .. " " .. out)
 
 T:finish()
