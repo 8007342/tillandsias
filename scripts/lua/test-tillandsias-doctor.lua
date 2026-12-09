@@ -67,6 +67,11 @@ end
 local REL = "target/plan-scratch/dr" .. tostring(math.random(1000, 9999))
 fs.mkdir(REL)
 local DIR = ROOT .. "/" .. REL
+-- lib-lane.sh judges the lane by running lua/lane.lua on the plan binary
+-- (2703-fjbp). Resolve it inside the checkout and pass it absolute, so the
+-- doctor never depends on the caller's PATH or CARGO_TARGET_DIR (84f37ff24).
+local PLAN_BIN = require("common.fixture").plan_binary()
+if PLAN_BIN == "" then verdict.could_not_run("tillandsias-doctor", "no plan binary resolved in the checkout") end
 
 local failed, passed = {}, 0
 local function arm(name, cond, got)
@@ -116,6 +121,7 @@ local r = run_doctor({
         TILLANDSIAS_PROJECT = "doctor-smoke",
         TILLANDSIAS_CONTROL_SOCKET = DIR .. "/s.s",
         TILLANDSIAS_DOCTOR_LIB_DIR = ROOT .. "/images/default",
+        TILLANDSIAS_PLAN_BIN = PLAN_BIN,
         TILLANDSIAS_DOCTOR_MCP_CONFIG = DIR .. "/config.json",
         TILLANDSIAS_DOCTOR_CHEATSHEETS = DIR .. "/sheets",
         TILLANDSIAS_DOCTOR_SRC_DIR = DIR,
@@ -171,6 +177,7 @@ if ok_l then
             TILLANDSIAS_PROJECT = "doctor-smoke",
             TILLANDSIAS_CONTROL_SOCKET = DIR .. "/live/m.s",
             TILLANDSIAS_DOCTOR_LIB_DIR = ROOT .. "/images/default",
+            TILLANDSIAS_PLAN_BIN = PLAN_BIN,
             TILLANDSIAS_DOCTOR_MCP_CONFIG = DIR .. "/none.json",
             TILLANDSIAS_DOCTOR_CHEATSHEETS = DIR .. "/sheets",
             TILLANDSIAS_DOCTOR_SRC_DIR = DIR,
@@ -200,6 +207,7 @@ local function base(extra)
         TILLANDSIAS_PROJECT = "doctor-smoke",
         TILLANDSIAS_CONTROL_SOCKET = DIR .. "/s.s",
         TILLANDSIAS_DOCTOR_LIB_DIR = ROOT .. "/images/default",
+        TILLANDSIAS_PLAN_BIN = PLAN_BIN,
         TILLANDSIAS_DOCTOR_MCP_CONFIG = DIR .. "/config.json",
         TILLANDSIAS_DOCTOR_CHEATSHEETS = DIR .. "/sheets",
         TILLANDSIAS_DOCTOR_SRC_DIR = DIR,
