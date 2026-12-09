@@ -35,6 +35,7 @@ preconditions:
 
 critical_path:
   - step: "the suite is the Lua port (the .sh is gone)"
+    # missing-path-ok: scripts/test-studio-grapesjs.sh absence assertion: ! test -e proves the Lua port retired the shell suite
     command: "test -f scripts/lua/test-studio-grapesjs.lua && ! test -e scripts/test-studio-grapesjs.sh && echo 'ok: studio-grapesjs-suite-present'"
     timeout_ms: 3000
     expected_behavior: "ok: studio-grapesjs-suite-present"

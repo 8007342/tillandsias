@@ -32,6 +32,7 @@ preconditions:
 
 critical_path:
   - step: "probe defines committable_branch_verdict, parses, and is executable"
+    # missing-path-ok: scripts/check-committable-branch.sh absence assertion: test ! -e proves the Lua port retired the shell probe
     command: "test -s scripts/lua/check-committable-branch.lua && grep -q 'verdict.emit(\"ok:branch-' scripts/lua/check-committable-branch.lua && test ! -e scripts/check-committable-branch.sh && echo 'ok: probe-defined'"
     timeout_ms: 3000
     expected_behavior: "ok: probe-defined"
