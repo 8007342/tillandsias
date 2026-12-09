@@ -81,6 +81,7 @@ end
 -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
 local RUNNER = env.get("TILLANDSIAS_BOUND_LITMUS_RUNNER") or "scripts/run-litmus-test.sh"
 local function run_one(p, cwd, timeout_ms)
+    -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
     local r = proc.run({ argv = { "bash", RUNNER, p.spec, "--test", p.test, "--phase", "pre-build", "--compact" },
         cwd = cwd, timeout_ms = timeout_ms })
     local o = (r.stdout or ""):gsub("\27%[[%d;]*m", "")
