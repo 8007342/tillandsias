@@ -387,5 +387,16 @@ L:gate(S, GREEN)
 out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'could-not-run:bound-prebuild-litmus:no base'\nexit 3\n") })
 arm("ARM 14c: could-not-run is this host's state — the candidate is NOT evicted and lands, with the could-not-run named",
     has(out, "land:1 ") and has(out, "could-not-run:bound-litmus:#1") and not has(out, "evict:land-queue:1"), out)
+S = L:scaffold("arm14d")
+L:candidate(S, "1404-dddd", "d.txt", "D")
+L:prs(S, { { 1, "work/1404-dddd" } })
+L:gate(S, GREEN)
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'bound-litmus: selected=3 ran=3 red=0 trunk-red=1 could-not-run=1 unrun=0 42s'\n"
+    .. "echo 'skip:bound-prebuild-litmus:could-not-run:litmus:needs-node'\necho 'skip:bound-prebuild-litmus:trunk-red:litmus:already-red'\n"
+    .. "echo 'ok:bound-prebuild-litmus:1 ran'\nexit 0\n") })
+arm("ARM 14d: a test red at trunk too and one that could not run are named skips in the queue log, with the count and seconds, and the candidate LANDS",
+    has(out, "land:1 ") and has(out, "skip:bound-prebuild-litmus:trunk-red:litmus:already-red #1")
+    and has(out, "skip:bound-prebuild-litmus:could-not-run:litmus:needs-node #1") and has(out, "bound-litmus: selected=3") and has(out, "42s #1")
+    and not has(out, "evict:land-queue:1"), out)
 
 T:finish()

@@ -119,7 +119,7 @@ critical_path:
     timeout_ms: 120000
   - step: "the land queue's bound pre-build litmus selection names the test a change would break (2723-zfsa)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-check-bound-prebuild-litmus.lua 2>&1"
-    expected_behavior: "ok:check-bound-prebuild-litmus:3 arms"
+    expected_behavior: "ok:check-bound-prebuild-litmus:7 arms"
     assert_exit: 0
-    assert_output_contains: "ok:check-bound-prebuild-litmus:3 arms"
+    assert_output_contains: "ok:check-bound-prebuild-litmus:7 arms"
     timeout_ms: 300000

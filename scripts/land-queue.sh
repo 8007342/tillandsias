@@ -1364,6 +1364,7 @@ try_batch() {
     if [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
         ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$_RUNDIR/train-bound-litmus.log" 2>&1
         _tbv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_RUNDIR/train-bound-litmus.log" | tail -n 1)"
+        sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids/p" "$_RUNDIR/train-bound-litmus.log"
         case "$_tbv" in
             violation:*)
                 say "train:red:bound-litmus:${_tbv#violation:bound-prebuild-litmus:} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-bound-litmus.log)"
@@ -2023,6 +2024,7 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
         ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
         _brc=$?
         _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
+        sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num/p" "$_blog"
         case "$_bv" in
             violation:*)
                 say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — log kept at $_blog"

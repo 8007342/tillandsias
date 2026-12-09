@@ -54,4 +54,42 @@ T:arm("3 NO BASE no base ref is could-not-run, never ok",
     c3 ~= 0 and o3:find("could-not-run:bound-prebuild-litmus", 1, true) ~= nil and not o3:find("\nok:", 1, true),
     "rc=" .. tostring(c3) .. " " .. o3)
 
+-- 4-7 judge the CLASSIFICATION with a stub runner (TILLANDSIAS_BOUND_LITMUS_RUNNER)
+-- over #2161's real selection. The stub reads TILLANDSIAS_STUB_MODE; a cwd under
+-- bound-litmus-base- is the decider's base worktree.
+local S = T:scratch("bl")
+local STUB = S.abs .. "/runner.sh"
+fs.write(S.rel .. "/runner.sh", table.concat({
+    'pass() { echo "Test Verdicts: passed=1 advisory=0 skipped=0 not-run=0 failed=0"; exit 0; }',
+    'fail() { echo "  [FAIL] expected=ok got=no"; echo "Test Verdicts: passed=0 advisory=0 skipped=0 not-run=0 failed=1"; exit 1; }',
+    'case "$TILLANDSIAS_STUB_MODE" in',
+    '  newred) case "$PWD" in *bound-litmus-base-*) pass ;; *) fail ;; esac ;;',
+    '  trunkred) fail ;;',
+    '  envfail) echo "  [ENV-FAIL] node is not on PATH"; echo "Test Verdicts: passed=0 advisory=0 skipped=0 not-run=0 failed=1"; exit 1 ;;',
+    '  *) pass ;;',
+    'esac',
+}, "\n") .. "\n")
+local function stubbed(mode, budget)
+    local argv = { PLAN, "script", "run", D, "--", MERGE .. "^1", MERGE }
+    argv.timeout_ms = 300000; argv.refusal_ok = true
+    argv.env = { TILLANDSIAS_BOUND_LITMUS_RUNNER = STUB, TILLANDSIAS_STUB_MODE = mode, TILLANDSIAS_BOUND_LITMUS_BUDGET_S = budget or "600" }
+    local r = T:run(argv)
+    return r.code, r.stdout or ""
+end
+if have.ok then
+    local c4, o4 = stubbed("newred")
+    T:arm("4 NEW RED red here and green at base is a violation naming the tests",
+        c4 ~= 0 and o4:find("violation:bound%-prebuild%-litmus:%d+%-red:[^\n]*litmus:plan%-only%-push%-lane%-shape") ~= nil, "rc=" .. tostring(c4) .. " " .. o4)
+    local c5, o5 = stubbed("trunkred")
+    T:arm("5 TRUNK RED red at base too is skip:...:trunk-red and never a violation",
+        c5 == 0 and o5:find("skip:bound-prebuild-litmus:trunk-red:", 1, true) ~= nil and not o5:find("violation:", 1, true), o5)
+    local c6, o6 = stubbed("envfail")
+    T:arm("6 COULD NOT RUN an [ENV-FAIL] is skip:...:could-not-run and never a violation",
+        c6 == 0 and o6:find("skip:bound-prebuild-litmus:could-not-run:", 1, true) ~= nil and not o6:find("violation:", 1, true), o6)
+    local c7, o7 = stubbed("pass", "1")
+    T:arm("7 BUDGET an exhausted budget is could-not-run:...:litmus-budget with the count line, never a violation",
+        c7 ~= 0 and o7:find("could-not-run:bound-prebuild-litmus:litmus-budget:", 1, true) ~= nil
+        and o7:find("bound-litmus: selected=", 1, true) ~= nil and not o7:find("violation:", 1, true), o7)
+end
+
 T:finish()
