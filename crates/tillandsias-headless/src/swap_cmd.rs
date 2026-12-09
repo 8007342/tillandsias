@@ -10,7 +10,7 @@
 //! (1376-8zdz; design plan/issues/forge-memory-swap-architecture-design-2026-09-26.md
 //! §9) are embedded from `scripts/forge-swap/` with `include_str!`, and `--swap on`
 //! writes exactly what `scripts/install-forge-swap-service.sh` writes, byte for
-//! byte (scripts/test-forge-swap-service.sh compares the two trees), so a host
+//! byte (scripts/lua/test-forge-swap-service.lua compares the two trees), so a host
 //! with no checkout installs the same service a checkout does.
 //!
 //! ROOT, ONCE. A live `on`/`off` (no `--prefix`) needs root. Run as a user, it

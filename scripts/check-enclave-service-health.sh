@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# ORDER 998-qrwu: the CA directory comes from the ONE declaration
-# (images/default/ca-path.txt), never a literal — see scripts/lib-ca-path.sh.
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-ca-path.sh"
 # @trace spec:runtime-diagnostics
 #
 # check-enclave-service-health.sh — ONE place that reports the health of the
@@ -385,48 +382,6 @@ if [ "$ACT" -eq 1 ] && [ -n "${down_list:-}" ]; then
 "
             continue
         fi
-        # ORDER 975-rsgm. RESTORE THE PRECONDITION BEFORE STARTING THE PROXY,
-        # because `podman start` alone is what CREATES the second failure.
-        #
-        # The proxy is served its certificate from a bind mount and its private
-        # key from the podman secret `tillandsias-ca-key`.
-        # `ensure_proxy_ca_key_secret` refreshes that secret with `--replace`
-        # immediately before every launch — on the LAUNCH path only. This
-        # self-heal, and the REMEDY line this script prints, both use plain
-        # `podman start`, which bypasses it. So after any CA regeneration the
-        # heal "succeeds", squid comes up, and dies:
-        #
-        #   WARNING: '/etc/squid/certs/intermediate.key' X509_check_private_key() failed
-        #   FATAL: No valid signing certificate configured for HTTP_port [::]:3128
-        #
-        # MEASURED on yoga over five cycles: the restart reported
-        # `fix:enclave-service-restarted:...:action=started` and the container
-        # was dead seconds later, with a message naming neither file. The heal
-        # was reporting success for an action that could not work.
-        #
-        # Refreshing the secret from the current bundle is exactly what the
-        # launch path does, so this is not a new policy — it is the same
-        # precondition, applied on the path that was missing it. It runs ONLY
-        # for the proxy and ONLY when the pair actually disagrees, so a healthy
-        # host pays one modulus comparison and nothing is rotated needlessly.
-        _ca_check="${TILLANDSIAS_CA_CONSISTENCY_CHECK:-$_HEALTH_DIR/check-enclave-ca-consistency.sh}"
-        if [ "$name" = "tillandsias-proxy" ] && [ -x "$_ca_check" ]; then
-            if ! bash "$_ca_check" >/dev/null 2>&1; then
-                _cadir="${TILLANDSIAS_CA_DIR}"
-                if [ -r "$_cadir/intermediate.key" ] \
-                   && _run podman secret create --replace tillandsias-ca-key "$_cadir/intermediate.key" >/dev/null 2>&1; then
-                    details="${details}fix:enclave-ca-key-rotated:service=${name}:action=secret-replaced
-"
-                else
-                    # Say so rather than starting into a certain death. A start
-                    # that reports `started` and dies is worse than a refusal
-                    # that names the reason.
-                    details="${details}fail:enclave-ca-desync-unrepaired:service=${name}:action=operator
-"
-                    continue
-                fi
-            fi
-        fi
         if _run podman start "$name" >/dev/null 2>&1; then
             [ "$_cepoch" -eq 0 ] && _cepoch="$now"
             _ccount=$((_ccount + 1))
@@ -509,18 +464,23 @@ if [ -n "$details" ]; then
     # later is classified without editing this text. Vault and proxy are named
     # here because they are what --ensure-enclave ensures — that list belongs to
     # the command, and if it grows this line should shrink.
-    _covered_re='^tillandsias-(vault|proxy)$'
+    #
+    # ORDER 2656-qc8s: --ensure-enclave now also recreates an EXITED (or
+    # other-build) tillandsias-inference through the launch path, so a dead
+    # inference container is covered. An ABSENT one is still the forge launch's
+    # job; absent services are reported by the declared-but-missing block above.
+    _covered_re='^tillandsias-(vault|proxy|inference)$'
     _uncovered="$(printf '%s' "$details" \
         | sed -n 's/.*:service=\([^:]*\):.*/\1/p' \
         | sort -u | grep -vE "$_covered_re" || true)"
     if [ -n "$_uncovered" ]; then
         echo "  NOT COVERED BY THAT REMEDY (1219-dcma) — 'tillandsias --ensure-enclave' ensures" >&2
-        echo "  VAULT and PROXY only. It will exit 0 and print ok:enclave-ensured without touching:" >&2
+        echo "  VAULT and PROXY only, plus an exited tillandsias-inference (2656-qc8s). It will exit 0 and print ok:enclave-ensured without touching:" >&2
         printf '%s\n' "$_uncovered" | sed 's/^/      /' >&2
-        echo "  For tillandsias-inference the path that ensures it is the FORGE LAUNCH" >&2
+        echo "  An ABSENT tillandsias-inference is still started only by a FORGE LAUNCH" >&2
         echo "  ('tillandsias <project> --opencode' or --codex), which waits for the inference" >&2
-        echo "  API to answer before proceeding; running --ensure-enclave will not start it." >&2
-        echo "  Read 'podman logs tillandsias-inference' first: rc=137 is SIGKILL and READS like" >&2
+        echo "  API to answer before proceeding." >&2
+        echo "  Read 'podman logs <service>' first: rc=137 is SIGKILL and READS like" >&2
         echo "  an OOM, but check 'journalctl -k' for an actual out-of-memory record before" >&2
         echo "  believing that — on lenovinha the kernel had none and the kill came from outside." >&2
     fi

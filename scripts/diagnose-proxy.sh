@@ -61,30 +61,6 @@ fi
 
 log_step "Proxy image: $PROXY_IMAGE"
 
-# Create temporary directory for CA certs
-CERTS_DIR=$(mktemp -d)
-trap "rm -rf $CERTS_DIR" EXIT
-
-log_step "Generating self-signed CA certificates..."
-"$OPENSSL" req -x509 -newkey rsa:2048 -keyout "$CERTS_DIR/intermediate.key" \
-    -out "$CERTS_DIR/intermediate.crt" -days 30 -nodes \
-    -subj "/CN=tillandsias-proxy" 2>&1 | grep -v "Generating\|Can't load"
-
-# The cert is public material; the PRIVATE key stays owner-only (755-qcxh) —
-# the container receives it as a podman secret, not through file modes.
-chmod 644 "$CERTS_DIR/intermediate.crt"
-chmod 600 "$CERTS_DIR/intermediate.key"
-chmod 755 "$CERTS_DIR"
-
-log_info "Certificate files:"
-ls -lah "$CERTS_DIR/"
-
-# Also copy the PUBLIC cert to /tmp for convenient host-side inspection. The
-# private key is never copied out or loosened (755-qcxh).
-cp "$CERTS_DIR/intermediate.crt" /tmp/proxy-ca.crt
-chmod 644 /tmp/proxy-ca.crt
-log_info "Also copied to /tmp/proxy-ca.crt"
-
 # Create network if needed
 # @trace spec:enclave-network, order:1118-zvai, order:972-a8vh
 # See the note at the create call in scripts/run-forge-project.sh: --internal
@@ -102,11 +78,9 @@ CONTAINER="test-proxy-$$"
 podman rm -f "$CONTAINER" 2>/dev/null || true
 
 log_step "Launching proxy container: $CONTAINER"
-log_step "CA cert dir: $CERTS_DIR"
 
-# 755-qcxh: deliver the CA private key as a podman secret (matches the
-# entrypoint's only key path); the public cert stays a bind mount.
-podman secret create --replace --driver=file tillandsias-ca-key "$CERTS_DIR/intermediate.key"
+# 2609-gt7x: the proxy receives NO certificate material; its listeners use a
+# throwaway pair the entrypoint generates inside the container.
 
 podman run \
     --interactive \
@@ -123,10 +97,6 @@ podman run \
     --read-only \
     --tmpfs=/tmp \
     --tmpfs=/var/run \
-    --tmpfs=/var/spool/squid \
-    --tmpfs=/var/lib/squid \
-    -v "$CERTS_DIR/intermediate.crt:/etc/squid/certs/intermediate.crt:ro" \
-    --secret "tillandsias-ca-key,uid=1000,gid=1000,mode=0400" \
     "$PROXY_IMAGE"
 
 log_info "Proxy diagnostic complete"

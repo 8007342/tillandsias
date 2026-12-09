@@ -1,0 +1,9 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: preview-admits-launched-outside-project-test-flakes-under-the-full-host-services-suite
+    event:
+      type: note
+      ts: "2026-12-08T05:04:36Z"
+      host: memo
+      summary: |-
+        in_progress, claimed by memo. Leaker found: the mcp_socket tools/list fixtures (job_queue_lane_fixtures, host_tool_discovery_fixtures, image_generate_fixtures) reach local_web_preview::inspect through studio_key::enabled -> studio_tool::read_checkout_file -> resolve_live_source WITHOUT the podman seam lock, so they ran whichever stub with_stub had installed and wrote the ps --all line into its log. Fix: podman_seam_lock marks its holding thread; local_web_preview::podman_output refuses (transport) on a test thread that does not hold it. Regression arm an_unlocked_concurrent_inspect_never_reaches_the_owning_tests_stub.

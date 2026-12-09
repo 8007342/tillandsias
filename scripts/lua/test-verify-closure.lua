@@ -3,8 +3,8 @@
 -- closures name. The arms that matter are the ones that must NOT accept: a wrong count, a
 -- wrong rc, an empty placeholder, prose with no command (5), a delegate's "met" (6), a prose
 -- threshold beside a command that exits 0 (7, the 1437-gbwi misreport), a skip (8).
--- Port of test-verify-closure.sh; since 2619-vcls it drives the Lua verifier, whose verdict
--- lines are byte-identical to the .sh's. The verdict line is the one its callers match.
+-- Ported from the shell fixture; since 2619-vcls it drives the Lua verifier, whose verdict
+-- lines were byte-identical to the retired shell verifier's (2620-vcrt). The verdict line is the one its callers match.
 local fixture = require "common.fixture"
 local T = fixture.new("verify-closure")
 local plan = fixture.plan_binary()

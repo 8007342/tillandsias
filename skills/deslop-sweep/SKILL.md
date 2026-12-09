@@ -19,13 +19,13 @@ budget, and every rule below was applied there before it was written here.
 
 `methodology.yaml` is the source of truth. The sweep is a scheduled
 meta-orchestration step, never a build gate. Its clock, record grammar and
-kill rule live in `scripts/check-deslop-due.sh` and
+kill rule live in `scripts/lua/check-deslop-due.lua` and
 `scripts/lua/check-deslop-sweep-health.lua`; this file does not redefine them.
 
 ## 0 — Is it due, and is it budgeted?
 
 ```bash
-scripts/check-deslop-due.sh check     # exit 0 = NOT due; prints ok:deslop-not-due:… or deslop-due:…
+tillandsias-plan script run scripts/lua/check-deslop-due.lua     # exit 0 = NOT due; prints ok:deslop-not-due:… or deslop-due:…
 tillandsias-plan script run scripts/lua/check-deslop-sweep-health.lua  # the ritual detector; a red here retires the sweep, not the queue
 ```
 
@@ -42,7 +42,7 @@ The sweep judges; a detector detects. Each run names its corpus from a
 committed detector whose output is a list a stranger can reproduce:
 
 ```bash
-scripts/check-dead-env-branches.sh        # TILLANDSIAS_* vars live code reads and nothing assigns or documents
+tillandsias-plan script run scripts/lua/check-dead-env-branches.lua  # TILLANDSIAS_* vars live code reads and nothing assigns or documents
 tillandsias-plan script run scripts/lua/check-stale-ready-rows.lua  # ready rows a landed commit subject cites (1144-jfr5)
 ```
 
@@ -68,7 +68,7 @@ For each finding the worker records, in this order:
    REFUTED_BY_EXECUTION (the mutation broke the observable), INCONCLUSIVE
    (what would settle it);
 4. the pair, prediction stated BEFORE the run: for shell `bash -n`, the
-   file's own fixture, and `check-dead-env-branches.sh | grep -c VAR` going
+   file's own fixture, and the detector naming VAR no more (`tillandsias-plan script run scripts/lua/check-dead-env-branches.lua`, read its findings) going
    to 0; for Rust `cargo check` and the module's tests;
 5. the observed output, verbatim to the verdict lines, and the diff.
 
@@ -121,7 +121,7 @@ The coordinator applies the confirmed diffs from the workers' returned text
 allowed, then records:
 
 ```bash
-scripts/check-deslop-due.sh record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
+tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <n> --confirmed <n> --findings <n> --retracted <n> --filed <n> --net-lines <±n>
 scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> main_ctx=<n> subagent_tokens=<n> agents=<n> by_model=<sonnet:11,opus:1> label=deslop-sweep
 ```
 

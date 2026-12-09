@@ -177,9 +177,9 @@ fi
 
 podman rm -f "$PROXY_CONTAINER" 2>/dev/null || true
 
-# 755-qcxh: deliver the CA private key as a podman secret (matches the
-# entrypoint's only key path); the public cert stays a bind mount.
-podman secret create --replace --driver=file tillandsias-ca-key "$CERTS_DIR/intermediate.key"
+# 2609-gt7x: the proxy receives NO certificate material. It no longer caches
+# or intercepts TLS; its listeners use a throwaway pair the entrypoint makes
+# inside the container. The CA above still serves every other consumer.
 
 if ! podman run \
     --detach \
@@ -192,8 +192,6 @@ if ! podman run \
     --userns=keep-id \
     --pids-limit=32 \
     --env "DEBUG_PROXY=1" \
-    -v "$CERTS_DIR/intermediate.crt:/etc/squid/certs/intermediate.crt:ro" \
-    --secret "tillandsias-ca-key,uid=1000,gid=1000,mode=0400" \
     "$PROXY_IMAGE" 2>&1 | tee /tmp/proxy-start.log; then
     log_error "Failed to start proxy container"
     podman logs "$PROXY_CONTAINER" 2>&1 | tail -20
@@ -442,7 +440,7 @@ podman rm -f "$FORGE_CONTAINER" 2>/dev/null || true
 
 # ORDER 1170-e5im: the forge launch below used to sit inside the
 # STATUS_CHECK_MODE guard above -- a variable
-# scripts/check-dead-env-branches.sh reports READ (line 65) and never
+# the dead-env-branch detector (now scripts/lua/check-dead-env-branches.lua) reported READ and never
 # ASSIGNED anywhere in this tree, so the guard was never true on a real
 # invocation and this launch never ran. It must run unconditionally; see
 # scripts/lua/test-orchestrate-enclave.lua, whose mutation-control arm rewraps

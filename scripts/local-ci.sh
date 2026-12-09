@@ -1014,7 +1014,7 @@ fi
 # ============================================================================
 # CHECK 0b: DEAD ENV BRANCHES advisory (order 829-dkuc, wired 865-j3kd)
 # ============================================================================
-# Advisory ONLY, and the distinction matters. check-dead-env-branches.sh names
+# Advisory ONLY, and the distinction matters. check-dead-env-branches.lua names
 # TILLANDSIAS_* variables that live code READS and nothing ASSIGNS or DOCUMENTS
 # — a branch guarded by a variable nothing sets is unreachable code wearing a
 # feature flag's costume. It currently reports dead=14, which is a BURNDOWN
@@ -1031,9 +1031,13 @@ fi
 #
 # Gating it would trade one release blocker for another, which is why this is
 # advisory until 829-dkuc burns the list down.
-if [[ -x "scripts/check-dead-env-branches.sh" ]]; then
+if [[ -f "scripts/lua/check-dead-env-branches.lua" ]]; then
     log_section "DEAD ENV BRANCH advisory (non-gating)"
-    _dead_report="$(scripts/check-dead-env-branches.sh 2>/dev/null || true)"
+    # Lua since 2712-rx5c; no plan binary leaves no verdict line (advisory).
+    _dead_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _dead_plan=""
+    case "$_dead_plan" in ""|/*) ;; *) _dead_plan="$REPO_ROOT/${_dead_plan#./}" ;; esac
+    _dead_report=""
+    [[ -n "$_dead_plan" ]] && _dead_report="$("$_dead_plan" script run scripts/lua/check-dead-env-branches.lua 2>/dev/null || true)"
     _dead_verdict="$(printf '%s\n' "$_dead_report" | grep -E '^dead-env-branches:' | tail -1)"
     if [[ -n "$_dead_verdict" ]]; then
         log_info "${_dead_verdict}"

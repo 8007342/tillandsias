@@ -2511,7 +2511,7 @@ impl LeafAction {
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
             LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
-            LeafAction::LocalModels => "Local Models",
+            LeafAction::LocalModels => "\u{1F34B} Local Models",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -4126,6 +4126,11 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     {
         let mover_shutdown = Arc::clone(&shutdown);
         crate::msg_serve::spawn_resident(move || mover_shutdown.is_triggered());
+    }
+    // Order 2699-thhe (A4): the curated metrics socket, stopped by the same latch.
+    {
+        let curated_shutdown = Arc::clone(&shutdown);
+        crate::curated_socket::spawn_resident(move || curated_shutdown.is_triggered());
     }
     // Order 1461-8tyy: the Linux tray is this host's resident process, so it
     // keeps the GitHub token in Vault alive (due-check at start, then every
@@ -7499,8 +7504,8 @@ mod tests {
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
         assert!(leaf_labels[5].contains("Copilot"));
-        // 2573-lmlb: labelled exactly "Local Models".
-        assert_eq!(leaf_labels[6], "Local Models");
+        // 2573-lmlb: labelled "🍋 Local Models" (operator 2026-12-07).
+        assert_eq!(leaf_labels[6], "\u{1F34B} Local Models");
         assert!(leaf_labels[7].contains("OpenCode Web"));
         assert!(leaf_labels[8].contains("Observatorium"));
         assert!(leaf_labels[9].contains("Maintenance"));

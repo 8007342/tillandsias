@@ -1,5 +1,5 @@
 -- @trace spec:mcp-tool-socket, order:1863-eckw
--- @env PATH
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-lane-socket-state.lua — the forge names a stale lane socket (1863-eckw).
 --
@@ -13,7 +13,10 @@
 --   3 ABSENT  no socket file — NEGATIVE CONTROL: a missing socket is not
 --             called stale
 --   4 UNSET   no TILLANDSIAS_CONTROL_SOCKET at all
--- The function is cut from lib-lane.sh and run by bash under each socket.
+--   5 NORUNNER a live socket with no helper runner is unknown, never ready
+--             (2703-fjbp: the connect probe is lua/lane.lua on the runner)
+-- lib-lane.sh is sourced by bash under each socket, with the plan binary as
+-- its helper runner.
 -- The stale socket is made the way the field made it: bound, hard-linked,
 -- and the listener closed, which unlinks the bound name and leaves the link
 -- as a socket inode nothing accepts on.
@@ -50,10 +53,18 @@ local function arm(name, cond, got)
     end
 end
 
-local function state(sock)
-    local envt = { PATH = env.get("PATH") or "/usr/bin:/bin" }
+-- 2703-fjbp: the connect probe moved to images/default/lua/lane.lua on the
+-- helper runner, so the REAL file is sourced (lua/ beside it) with a real
+-- runner, instead of the function cut out and run alone.
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
+if not PLAN or PLAN == "" then
+    verdict.could_not_run("lane-socket-state", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
+end
+local function state(sock, runner)
+    local envt = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_PLAN_BIN = runner or PLAN }
     if sock then envt.TILLANDSIAS_CONTROL_SOCKET = sock end
-    local r = proc.run({ argv = { "bash", "-s" }, stdin = fn .. "lane_socket_state\n", env = envt, timeout_ms = 10000 })
+    local r = proc.run({ argv = { require("common.fixture").posix_shell(), "-s" }, stdin = "source '" .. ROOT .. "/" .. LIB .. "'\nlane_socket_state\n", env = envt, timeout_ms = 20000 })
     return text.trim(r.stdout or "")
 end
 
@@ -79,6 +90,8 @@ end
 
 got = state(DIR .. "/m.s")
 arm("3 ABSENT a missing socket is not called stale", got == "absent", got)
+got = state(DIR .. "/l.s", ROOT .. "/" .. REL .. "/no-such-runner")
+arm("5 NORUNNER a live socket with no helper runner is unknown, never ready", got == "unknown", got)
 got = state(nil)
 arm("4 UNSET no TILLANDSIAS_CONTROL_SOCKET", got == "unset", got)
 

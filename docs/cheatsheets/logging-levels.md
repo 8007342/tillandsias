@@ -155,7 +155,7 @@ tail -f ~/Library/Logs/tillandsias/tillandsias.log          # macOS
 | Project not appearing in tray menu | `tillandsias --log=scanner:debug` |
 | Tray menu items wrong / missing | `tillandsias --log=menu:debug` |
 | Self-update failed | `tillandsias --log-update-cycle --update` |
-| Proxy not caching / offline failures | `tillandsias --log-proxy /path/to/project` |
+| Proxy denies or resets / offline failures (the proxy has no cache) | `tillandsias --log-proxy /path/to/project` |
 | Enclave network issues | `tillandsias --log-enclave /path/to/project` |
 | Git mirror clone or push fails | `tillandsias --log-git /path/to/project` |
 | Full enclave audit | `tillandsias --log-enclave --log-proxy --log-git /path/to/project` |

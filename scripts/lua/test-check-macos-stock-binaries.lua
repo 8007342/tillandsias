@@ -33,11 +33,10 @@ end
 if not PLAN or PLAN == "" then T:skip("no-plan-binary (TILLANDSIAS_SCRIPT_RUNNER_BIN, TILLANDSIAS_PLAN_BIN or target/*/tillandsias-plan)") end
 local LINT = ROOT .. "/scripts/lua/check-macos-stock-binaries.lua"
 
--- What the lint reads: the tray's src tree, two vm-layer files, the installer.
+-- What the lint reads: the tray's src tree, vz.rs, the installer.
 local ls = proc.run{ argv = { "git", "-C", ROOT, "ls-files", "crates/tillandsias-macos-tray/src" } }
 local SOURCES = text.lines(ls.stdout or "")
-for _, p in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs", "crates/tillandsias-vm-layer/src/materialize/macos.rs",
-        "scripts/install-macos.sh" }) do
+for _, p in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs", "scripts/install-macos.sh" }) do
     SOURCES[#SOURCES + 1] = p
 end
 if #SOURCES < 4 then T:refuse("setup-failed", "git ls-files found no tray sources") end

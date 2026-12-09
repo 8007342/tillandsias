@@ -311,7 +311,7 @@ Host
  ├─ tillandsias-proxy:3128 (CRITICAL)
  │   ├─ Image: tillandsias-proxy:v{VERSION}
  │   ├─ Health: curl --fail http://localhost:3128
- │   └─ Role: Caching HTTP/S proxy; ALL containers use it for outbound
+ │   └─ Role: Allowlisting HTTP/S proxy (no cache); ALL containers use it for outbound
  │
  ├─ tillandsias-git (CRITICAL)
  │   ├─ Image: tillandsias-git:v{VERSION}

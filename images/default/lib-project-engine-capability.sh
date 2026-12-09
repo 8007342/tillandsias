@@ -128,6 +128,8 @@ tillandsias_project_engine_capability() {
     _tpe_vals=""
     if [ -n "$_tpe_lua" ] && command -v "$_tpe_run" >/dev/null 2>&1; then
         _tpe_vals="$("$_tpe_run" script run --helper "$_tpe_lua" -- "$_tpe_bin" "$_tpe_checkout" 2>/dev/null)" || _tpe_vals=""
+    elif [ -n "$_tpe_lua" ]; then
+        { printf 'refused:no-plan-binary:tillandsias_project_engine_capability — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "$_tpe_run" >&2; printf '[lifecycle] tillandsias_project_engine_capability | refused:no-plan-binary:tillandsias_project_engine_capability — %s is not on PATH (2690-3msj)\n' "$_tpe_run" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }
     fi
     if [ -n "$_tpe_vals" ]; then
         { IFS= read -r _tpe_s; IFS= read -r _tpe_b; IFS= read -r _tpe_e; IFS= read -r _tpe_m; IFS= read -r _tpe_o; } <<_TPE_EOF

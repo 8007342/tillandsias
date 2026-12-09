@@ -1,0 +1,34 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2700-ph25
+#
+# The relabel projection (Lua port of
+# scripts/refusal-calibration/apply-relabelled-561.sh): a wide-579 measurement
+# projected onto the corrected 561-question ground truth, so embedders compare
+# on the same labels.
+name: litmus:apply-relabelled-561
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: apply-relabelled-561.lua takes each band from the baseline, drops questions the relabelling dropped, reproduces the recorded nomic baseline under --verify and blocks a mismatch; the fixture's mutant (keeps the measured band) is caught.
+severity: low
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: projection, verify, mismatch, no baseline, usage, shipped pair, mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-apply-relabelled-561.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:apply-relabelled-561-fixture:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "relabel projection reproduces the corrected ground truth"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "apply-relabelled-561"
+
+rollback:
+  on_failure: "read the FAIL arm: the column-8 join, the drop rule or the verify comparison drifted in scripts/lua/apply-relabelled-561.lua"
+  command: "tillandsias-plan script run scripts/lua/apply-relabelled-561.lua -- --verify"

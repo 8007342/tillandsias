@@ -31,6 +31,9 @@ mod guest_binary;
 mod guest_exec_relay;
 #[cfg(target_os = "macos")]
 mod installation_uuid;
+// 2714-v64k: the forge -> host Lemonade relay (opt-in TILLANDSIAS_LEMONADE_RELAY=1).
+#[cfg(target_os = "macos")]
+mod lemonade_relay;
 #[cfg(target_os = "macos")]
 mod main_thread;
 #[cfg(target_os = "macos")]

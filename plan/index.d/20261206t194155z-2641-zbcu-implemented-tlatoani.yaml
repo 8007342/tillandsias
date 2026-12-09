@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the 2641-zbcu fix.
+status:
+  - packet_id: macos-in-place-smoke-provisions-while-the-relaunched-tray-is-rebuilding
+    field: status
+    value: implemented
+    ts: "2026-12-06T19:41:55Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: macos-in-place-smoke-provisions-while-the-relaunched-tray-is-rebuilding
+    event:
+      type: implemented
+      ts: "2026-12-06T19:41:55Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        the in-place macOS block now waits with scripts/lua/wait-tray-ready.lua (tray.log event=Routing Proxy after the install, bounded, named timeout) before --provision; fixture test-wait-tray-ready.lua 7 arms, bound in litmus:unreferenced-lane-fixtures-run. The same PR fixes the two other traps that run found (the CLI lane refuses rc 3 while the menu-bar tray runs; the tarball digest lives only in SHA256SUMS-macos) and the files-only archive step that let an evidence directory leak into the next round.

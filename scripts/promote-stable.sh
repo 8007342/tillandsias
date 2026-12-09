@@ -109,7 +109,17 @@ _nwo() { gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
 WEBSITE_NS="${TILLANDSIAS_WEBSITE_NS:-8007342/tillandsias.org}"
 _enqueue_website_update() { # $1=previous stable commit (may be empty) $2=commit $3=tag
     local _reasons _plan _state _body _out _rc=0
-    _reasons="$(bash "$REPO_ROOT/scripts/release-website-marker.sh" "$1" "$2" 2>/dev/null)" || _reasons=""
+    # The Lua marker runs on the REAL plan binary, never the TILLANDSIAS_PLAN_BIN
+    # coordinator client below (a test stubs that), and in the caller's cwd, whose
+    # git it reads, as the .sh did. Its last line is its verdict,
+    # ok:website-marker:<n>-reasons; drop it. No runner: no reasons, never a block.
+    local _runner
+    _runner="$(cd "$REPO_ROOT" && unset TILLANDSIAS_PLAN_BIN && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _runner=""
+    _reasons=""
+    if [ -n "$_runner" ]; then
+        _reasons="$("$_runner" script run "$REPO_ROOT/scripts/lua/release-website-marker.lua" -- "$1" "$2" 2>/dev/null)" || _reasons=""
+        _reasons="$(printf '%s\n' "$_reasons" | grep -v '^ok:website-marker:' || true)"
+    fi
     [ -n "$_reasons" ] || return 0
     _state="${XDG_STATE_HOME:-$HOME/.local/state}/tillandsias/website-update"
     if [ -e "$_state/$3" ]; then

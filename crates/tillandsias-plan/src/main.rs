@@ -95,6 +95,8 @@ const DISPATCH_ARMS: &[&str] = &[
     "policy",
     "expert-context-pack",
     "expert-serve",
+    "experts-expand",
+    "experts-retrieve",
     "expire-claims",
     "plan-events",
     "fragment-event-packets",
@@ -260,7 +262,7 @@ const USAGE: &str = concat!(
     "                                     letter no selector reads again. Same YAML parse and the\n",
     "                                     same exit 3 on an unparseable fragment as its three\n",
     "                                     fragment-* siblings. ADVISORY today (adoption 4.6%),\n",
-    "                                     see scripts/check-carry-forward.sh for the promotion bar.\n",
+    "                                     see scripts/lua/check-carry-forward.lua for the promotion bar.\n",
     "           arrival-routing-check <fragment.yaml>...\n",
     "                                     ORDER 831-ezea, the ARRIVAL half of carry-forward.\n",
     "                                     Print `population|<n>` (rows the named fragments NEWLY\n",
@@ -430,12 +432,23 @@ const USAGE: &str = concat!(
     "                                     the project's own identity, discipline and\n",
     "                                     CLAUDE.md/AGENTS.md excerpts. Leads every synthesis\n",
     "                                     prompt byte-identically (prefix-cache reuse).\n",
+    "           experts-expand [--index-dir D] <excerpt-id>\n",
+    "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
+    "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
+    "                                     typed stale: refusal when the index has moved on.\n",
+    "           experts-retrieve [--root D] [--index-dir D] <question...>\n",
+    "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
+    "                                     cloud agent: top-k {path, lines, key, kind, score,\n",
+    "                                     above_floor, excerpt} + freshness as one JSON object,\n",
+    "                                     excerpts <= 6000 chars, typed unsupported: (scores\n",
+    "                                     kept) under the floor, zero chat calls.\n",
     "           expert-serve [--port N] [--root D]\n",
     "                                     ORDER 920-pxg6. OpenAI-compatible loopback front-end\n",
     "                                     over the SAME grounded pipeline: 127.0.0.1:11436 by\n",
     "                                     default, POST /v1/chat/completions (non-stream and\n",
     "                                     stream:true SSE ending 'data: [DONE]'; the model id\n",
-    "                                     IS the domain: all|spec|code|methodology|cheatsheet),\n",
+    "                                     IS the domain: all|spec|code|methodology|cheatsheet;\n",
+    "                                     model retrieve = scored excerpts, no synthesis),\n",
     "                                     GET /v1/models, 404 JSON otherwise. Refusals are\n",
     "                                     rendered VERBATIM as completion content (HTTP 200,\n",
     "                                     finish_reason stop). Serves until stdin EOF —\n",
@@ -2141,7 +2154,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
         // would report "no rows are marked" — the answer that looks like
         // success.
         "must_ship",
-        // ORDER 1443-qwpj. scripts/verify-closure.sh (and its Lua port) runs a packet's OWN
+        // ORDER 1443-qwpj. scripts/lua/verify-closure.lua runs a packet's OWN
         // closure command and compares the printed output — the acceptance
         // an orchestrator runs instead of reading a delegate's "met". It
         // needs the FOLDED closure (a set-field correction wins), and this
@@ -4460,7 +4473,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
         }
         "carry-forward-check-batch" => {
             // ORDER 1500-gu5r. The per-file arm below, over many fragments in ONE
-            // process. scripts/check-carry-forward.sh used to spawn this binary
+            // process. scripts/check-carry-forward.sh (Lua since 2650-jz8m) used to spawn this binary
             // once per fragment (3,300+): 13 s on yoga, over the preflight door's
             // 5 s deadline. Same parse, same carry_forward_gaps, same verdict per
             // file; the caller reconstructs its counts and messages from these
@@ -4495,7 +4508,7 @@ fn dispatch_fragment_only(subcommand: &str, args: &[String]) -> bool {
             // adoption would reject essentially every fragment the fleet writes
             // tonight, and a gate that blocks everyone on its first night is
             // switched off within a day. The caller
-            // (scripts/check-carry-forward.sh) prints the advisory and exits 0;
+            // (scripts/lua/check-carry-forward.lua) prints the advisory and exits 0;
             // the promotion threshold is recorded there.
             //
             // Exit 3 on an unparseable fragment, identically to its three
@@ -6181,6 +6194,17 @@ fn main() {
     if let Some(canonical) = mcp_tool_alias(&args[0]) {
         args[0] = canonical;
     }
+    // ORDER 2690-3msj. `--version` / `-V`: the conventional liveness probe the
+    // forge image build and its litmus run (`tillandsias-plan --version`).
+    // Touches nothing; prints the same identity as `build-id`.
+    if args[0] == "--version" || args[0] == "-V" {
+        println!(
+            "tillandsias-plan {}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
     let subcommand = args.first().cloned().unwrap_or_else(|| "none".to_string());
 
     // ORDER 569. `capabilities` runs FIRST and touches nothing — no ledger, no
@@ -6518,6 +6542,116 @@ fn main() {
     // reason `verify-answer` does: it serves the SPEC-INDEX corpus, not the
     // plan ledger, and a long-lived endpoint must come up in a checkout whose
     // plan/index.yaml is broken or absent.
+    // Hybrid lane Y2 (order 2677-iicq): the retrieve-only answer on the
+    // command line, for the forge-plan MCP's experts_retrieve tool and for any
+    // shell. Scored excerpts plus freshness as one JSON object; no chat call.
+    // Exit 0 with an answer (retrieved or a typed unsupported:), 2 on usage.
+    if args[0] == "experts-retrieve" {
+        let mut root = root_for(&index);
+        let mut index_dir: Option<String> = None;
+        let mut words: Vec<String> = Vec::new();
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--root" => {
+                    i += 1;
+                    if let Some(r) = args.get(i) {
+                        root = PathBuf::from(r);
+                    }
+                }
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                "--" => {}
+                w => words.push(w.to_string()),
+            }
+            i += 1;
+        }
+        let query = words.join(" ");
+        if query.trim().is_empty() {
+            eprintln!(
+                "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] <question...>"
+            );
+            std::process::exit(2);
+        }
+        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "confidence": "unsupported",
+                        "answer": "unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds one",
+                        "query": query,
+                        "results": [],
+                    })
+                );
+                return;
+            }
+        };
+        let entry = match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "query": query, "results": []})
+                );
+                return;
+            }
+        };
+        let cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root);
+        println!(
+            "{}",
+            tillandsias_plan::pipeline::run_retrieve(&entry, &cfg, &query)
+        );
+        return;
+    }
+
+    // ORDER 2685-jvp6: expand an excerpt id from experts-retrieve to its full
+    // chunk text, refusing (typed `stale:`) when the index has moved on.
+    if args[0] == "experts-expand" {
+        let mut index_dir: Option<String> = None;
+        let mut id: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                "--" => {}
+                w => id = Some(w.to_string()),
+            }
+            i += 1;
+        }
+        let Some(id) = id else {
+            eprintln!("usage: tillandsias-plan experts-expand [--index-dir <dir>] <excerpt-id>");
+            std::process::exit(2);
+        };
+        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": "unsupported: no usable spec index", "id": id, "stale": false})
+                );
+                return;
+            }
+        };
+        match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(entry) => println!(
+                "{}",
+                tillandsias_plan::pipeline::expand_excerpt(&entry, &id)
+            ),
+            Err(e) => println!(
+                "{}",
+                serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "id": id, "stale": false})
+            ),
+        }
+        return;
+    }
+
     if args[0] == "expert-serve" {
         let mut port: u16 = tillandsias_plan::expert_serve::DEFAULT_PORT;
         let mut root = root_for(&index);
@@ -7004,7 +7138,7 @@ fn main() {
                 // index (ONE index load, not one per question), and emit the
                 // signals plus the verdict of the floor-only rule and the
                 // current (env/default) rule, one TSV row per question.
-                // scripts/refusal-calibration/measure-margin-bands.sh drives
+                // scripts/lua/measure-margin-bands.lua drives
                 // it and reduces the rows to confusion counts.
                 let (Some(dir), Some(qf)) = (index_dir, questions) else {
                     eprintln!(
@@ -9769,6 +9903,14 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             } {
                 println!("evicted:{}", p.display());
             }
+            // ORDER 2675-4mm8: a worktree holding another was kept; name both.
+            if let dp::Outcome::Ok { kept_nested, .. } | dp::Outcome::DiskLow { kept_nested, .. } =
+                &out
+            {
+                for (parent, child) in kept_nested {
+                    println!("kept:nested:{}:holds:{}", parent.display(), child.display());
+                }
+            }
             println!("{}", dp::verdict(&target, &out));
             std::process::exit(if matches!(out, dp::Outcome::Ok { .. }) {
                 0
@@ -11423,7 +11565,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             };
             // ORDER 1458-8y85. A DELIBERATE --replace of long-form prose writes
             // an acknowledgement into its own bytes: the sha256 of the exact
-            // folded value it read and replaced. check-append-vs-origin-fold.sh
+            // folded value it read and replaced. check-append-vs-origin-fold.lua
             // (1261-bn7v) admits the drop only when that hash equals ORIGIN's
             // current fold of the field, so "I read these lines and drop them"
             // is distinguishable from "I never saw them" (a peer's newer append

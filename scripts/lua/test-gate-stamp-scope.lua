@@ -79,7 +79,7 @@ function Repo:head(ref) return (self:git("ls-remote", "origin", ref):match("^%x+
 
 -- A throwaway repo with the real scripts, a bare origin and the real hook.
 local SCRIPTS = { "scripts/gate-stamp.sh", "scripts/hooks/pre-push-local-gate.sh", "scripts/plan-binary-probe.sh",
-    "scripts/check-scorable-obligation-added.sh" }  -- 1069-5sp4: the lane runs it when present
+    "scripts/check-scorable-obligation-added.sh", "scripts/plan-lane-paths.txt" }  -- 1069-5sp4: the lane runs it when present; 2716-dqxz: its path set
 local function repo(tag)
     local d = T:scratch(tag)
     local R = setmetatable({ rel = d.rel, abs = d.abs, n = 0 }, Repo)

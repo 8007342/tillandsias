@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda on the coordinator's ask, 2026-12-07, found while verifying 2679-ssp7.
+packets:
+- packet_id: forge-opencode-router-mode-arm8-roles-red
+  order: 2680-y7ne
+  status: ready
+  kind: bug
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux-or-windows
+  capability_tags: [forge, router, local-models, test]
+  related: [2574-lmrc, 2679-ssp7]
+  title: "test-forge-opencode-router-mode arm 8 ROLES is red on trunk (no role pick comes back)"
+  context: |
+    yolanda 2026-12-07, on linux-next b4662475e with unmodified opencode-router.mjs:
+      FAIL: 8 ROLES live: judge Qwen3-4B-Instruct-2507, CODE -> gpt-oss-20b; override wins;
+            absent default -> scoring — got: j1= m1=none m2=none m3=none j3= o1=http/1.1 200 ok
+    The router answers 200 but x-local-route-model is "none" and no judge is recorded, so the
+    turn took the explain() path rather than a role pick against the fake Lemonade. The coordinator
+    (macuahuitl, Fedora) sees the identical failure with and without the 2657 changes, so it is not
+    Windows-only and not caused by 2679-ssp7. Arms 1-7 and 9 pass. Cause not yet attributed: read the
+    explain() text in the o1 body and the fake Lemonade's /models answer before touching either side.
+  next_action: >-
+    Attribute with git log on the commit that turned arm 8 red (not by a stash re-run), print the
+    explain() message the router returned, then fix the router or the fixture, whichever drifted.
+  exit_criteria:
+    - "test-forge-opencode-router-mode reports all arms ok on Linux and Windows."
+    - "The commit that turned it red is named in the completion event."
+  verifiable_closure: "scripts/lua/test-forge-opencode-router-mode.lua ok on trunk."
+  unscoreable: "no litmus runs test-forge-opencode-router-mode.lua today; binding one is part of the fix (future litmus: litmus-forge-opencode-router-mode.yaml)"
+  notes: |
+    size: S
+  events:
+  - {type: filed, ts: "2026-12-07T20:00:00Z", host: yolanda, summary: 'arm 8 ROLES red on trunk, seen on yolanda and macuahuitl'}

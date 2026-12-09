@@ -1,0 +1,244 @@
+//! ORDER 2683-g4e6: chat models are loaded by the host, bounded, and a fat
+//! model serves one request at a time.
+//!
+//! Measured on doris 2026-12-07: a forge chat request for an unresident model
+//! made Lemonade auto-load it with its default context (`--ctx-size 0`, the
+//! model's full window). That load evicted the bounded role set, and
+//! llama-server aborted twice (0xc0000409) while four OpenCode sub-agents hit
+//! the 35B coder at once. The relay now owns both decisions, host-side, so
+//! "forges never load" still holds:
+//!   1. an unresident ROLE chat model is loaded HERE with the profile's ctx
+//!      (none: Lemonade's saved per-model options) before forwarding; any
+//!      other unresident model is refused (ruling (b)), never loaded; once, with concurrent first
+//!      requests waiting on that one load; residency that cannot be read is a
+//!      busy answer, never an unbounded auto-load;
+//!   2. a model flagged fat takes one request in flight; a second one is a
+//!      503 with Retry-After (`pool_busy:`), which opencode-router.mjs retries.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::LoadBusy;
+use crate::embed::EmbedAdmin;
+
+/// What the host decided for chat models, from its role-map profile.
+#[derive(Debug, Clone)]
+pub struct ChatPolicy {
+    /// The active profile's chat-role models: the ONLY models this guard may
+    /// load. Ruling (b): the tray loads its role set; any other unresident
+    /// model is a forge-triggered load, so it is refused, never loaded.
+    pub roles: BTreeSet<String>,
+    /// The profile's `chat_ctx_size`. `None` sends no ctx_size, so Lemonade's
+    /// saved per-model options (recipe_options.json) apply untouched.
+    pub ctx_size: Option<u32>,
+    /// Models that take one in-flight request (the profile's `fat` list).
+    pub fat: BTreeSet<String>,
+    /// Retry-After for a busy answer.
+    pub retry_after_secs: u64,
+    /// How long a request waits for the model's load before answering busy.
+    pub load_wait: Duration,
+}
+
+impl ChatPolicy {
+    /// A profile's policy with the default pacing (Retry-After 5 s, 110 s
+    /// load wait). Nothing is hard-coded: roles, ctx and fat come from the
+    /// caller's role-map profile.
+    pub fn from_profile(
+        roles: BTreeSet<String>,
+        ctx_size: Option<u32>,
+        fat: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            roles,
+            ctx_size,
+            fat,
+            retry_after_secs: 5,
+            load_wait: Duration::from_secs(110),
+        }
+    }
+}
+
+/// The `/api/v1/load` body for a chat model. Without a profile ctx the body
+/// names the model only, so Lemonade's saved per-model options win.
+pub fn chat_load_body(model: &str, ctx_size: Option<u32>) -> String {
+    match ctx_size {
+        Some(ctx) => serde_json::json!({ "model_name": model, "ctx_size": ctx }),
+        None => serde_json::json!({ "model_name": model }),
+    }
+    .to_string()
+}
+
+/// Why a chat request was not admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmitError {
+    /// Try again: a 503 with Retry-After.
+    Busy(LoadBusy),
+    /// Retrying will not help (an unresident non-role model): a named 403,
+    /// `refused:lemonade-relay:<reason>`, and no load.
+    Refused { name: &'static str, model: String },
+}
+
+pub struct ChatGuard {
+    admin: Arc<dyn EmbedAdmin>,
+    policy: ChatPolicy,
+    inflight: Arc<Mutex<HashMap<String, usize>>>,
+    loading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// Held while a request to `model` is in flight; releases the slot on drop.
+pub struct ChatPermit {
+    model: String,
+    inflight: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for ChatPermit {
+    fn drop(&mut self) {
+        let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.model) {
+            *n = n.saturating_sub(1);
+        }
+    }
+}
+
+impl ChatGuard {
+    pub fn new(admin: Arc<dyn EmbedAdmin>, policy: ChatPolicy) -> Self {
+        Self {
+            admin,
+            policy,
+            inflight: Arc::new(Mutex::new(HashMap::new())),
+            loading: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn busy(&self, reason: String) -> LoadBusy {
+        LoadBusy {
+            reason,
+            retry_after_secs: self.policy.retry_after_secs.max(1),
+        }
+    }
+
+    /// Admit one request for `model`: the in-flight cap first (cheap, no I/O),
+    /// then residency, loading bounded when absent.
+    pub async fn admit(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        let permit = self.take_slot(model)?;
+        self.ensure_resident(model).await?;
+        Ok(permit)
+    }
+
+    /// Admit one DELEGATED request (order 2700-jake, B-W2): the same in-flight
+    /// cap, but residency is only read, never established. An unresident model
+    /// is `not-resident` (a 403, no load issued, role or not): a delegated call
+    /// never loads on demand, implicitly or otherwise.
+    pub async fn admit_resident_only(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        let permit = self.take_slot(model)?;
+        if !self.resident(model).await.map_err(AdmitError::Busy)? {
+            return Err(AdmitError::Refused {
+                name: "not-resident",
+                model: model.to_string(),
+            });
+        }
+        Ok(permit)
+    }
+
+    fn take_slot(&self, model: &str) -> Result<ChatPermit, AdmitError> {
+        Ok({
+            let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+            let n = m.entry(model.to_string()).or_insert(0);
+            if self.policy.fat.contains(model) && *n >= 1 {
+                return Err(AdmitError::Busy(
+                    self.busy(format!("pool_busy:inflight:{model}")),
+                ));
+            }
+            *n += 1;
+            ChatPermit {
+                model: model.to_string(),
+                inflight: self.inflight.clone(),
+            }
+        })
+    }
+
+    async fn ensure_resident(&self, model: &str) -> Result<(), AdmitError> {
+        if self.resident(model).await.map_err(AdmitError::Busy)? {
+            return Ok(());
+        }
+        if !self.policy.roles.contains(model) {
+            return Err(AdmitError::Refused {
+                name: "not-a-role",
+                model: model.to_string(),
+            });
+        }
+        let lock = {
+            let mut l = self.loading.lock().unwrap_or_else(|e| e.into_inner());
+            l.entry(model.to_string()).or_default().clone()
+        };
+        let wait = self.policy.load_wait;
+        let r = tokio::time::timeout(wait, async {
+            let _one = lock.lock().await;
+            // A concurrent first request may have loaded it while we waited.
+            if self.resident(model).await? {
+                return Ok(());
+            }
+            tracing::info!(%model, ctx = ?self.policy.ctx_size, "lemonade relay: preloading a role chat model");
+            self.admin
+                .load(chat_load_body(model, self.policy.ctx_size))
+                .await
+                .map_err(|e| self.busy(format!("load_floor:preload-failed:{model}: {e}")))
+        })
+        .await;
+        match r {
+            Ok(r) => r.map_err(AdmitError::Busy),
+            Err(_) => Err(AdmitError::Busy(
+                self.busy(format!("load_floor:preloading:{model}")),
+            )),
+        }
+    }
+
+    async fn resident(&self, model: &str) -> Result<bool, LoadBusy> {
+        match self.admin.loaded_models().await {
+            Ok(l) => Ok(l.iter().any(|m| m == model)),
+            Err(e) => Err(self.busy(format!("load_floor:residency-unknown: {e}"))),
+        }
+    }
+}
+
+/// The chat guard's policy from one role-map profile (order 2683-g4e6), shared by
+/// every host relay (Linux headless, the macOS tray, order 2714-v64k): roles = its
+/// `preload` plus every model its `roles` lists; ctx = its `chat_ctx_size` (None if
+/// absent); fat = its `fat` list (empty if absent). An unreadable map or a missing
+/// profile gives an empty role set, so the guard loads nothing (resident models are
+/// still served). Returns the policy and a note on where it came from.
+pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
+    let strings = |v: Option<&serde_json::Value>| -> BTreeSet<String> {
+        v.and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.as_str().map(str::to_string))
+            .collect()
+    };
+    let map = serde_json::from_str::<serde_json::Value>(role_map).ok();
+    let Some(p) = map
+        .as_ref()
+        .and_then(|v| v.pointer(&format!("/profiles/{profile}")))
+    else {
+        return (
+            ChatPolicy::from_profile(BTreeSet::new(), None, BTreeSet::new()),
+            format!("no role map profile {profile}: no roles, nothing is loaded"),
+        );
+    };
+    let mut roles = strings(p.get("preload"));
+    if let Some(r) = p.get("roles").and_then(|r| r.as_object()) {
+        for list in r.values() {
+            roles.extend(strings(Some(list)));
+        }
+    }
+    let ctx = p
+        .get("chat_ctx_size")
+        .and_then(|c| c.as_u64())
+        .and_then(|n| u32::try_from(n).ok());
+    let fat = strings(p.get("fat"));
+    (
+        ChatPolicy::from_profile(roles, ctx, fat),
+        format!("role map profile {profile}"),
+    )
+}

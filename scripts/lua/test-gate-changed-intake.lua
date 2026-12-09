@@ -94,7 +94,7 @@ local function count(out, prefix)
 end
 
 local ONE = changes("one", { "scripts/rank-refusal-hits.sh" })
-local SLOW = changes("slow", { "scripts/test-token-instrument.sh" })
+local SLOW = changes("slow", { "scripts/lua/test-token-instrument.lua" })
 local GUARD = changes("guard", { "build.sh" })
 
 -- 1
@@ -113,8 +113,8 @@ T:arm("1 DEFER-STAR whole-tree readers are deferred on one line, and run + defer
 rc, o = gc{ "--list", "--intake", "--files", SLOW }
 def = first(o, "deferred:") or ""
 T:arm("2 DEFER-SLOW a gate-only fixture is deferred (slow), not run",
-    rc == 0 and def:find("scripts/test-token-instrument.sh(slow)", 1, true) ~= nil
-        and not o:find("select:fixture:scripts/test-token-instrument.sh", 1, true),
+    rc == 0 and def:find("scripts/lua/test-token-instrument.lua(slow)", 1, true) ~= nil
+        and not o:find("select:fixture:scripts/lua/test-token-instrument.lua", 1, true),
     "rc=" .. rc .. " " .. def:sub(1, 300))
 
 -- 3, 4

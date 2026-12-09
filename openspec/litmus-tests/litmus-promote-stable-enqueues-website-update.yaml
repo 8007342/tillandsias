@@ -41,5 +41,5 @@ observability:
     test: promote-stable-enqueues-website-update
 
 rollback:
-  on_failure: "read the FAIL lines; step 5 is _enqueue_website_update in promote-stable.sh, the reasons come from scripts/release-website-marker.sh"
+  on_failure: "read the FAIL lines; step 5 is _enqueue_website_update in promote-stable.sh, the reasons come from scripts/lua/release-website-marker.lua"
   command: "grep -n 'website-update' scripts/promote-stable.sh"

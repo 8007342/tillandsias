@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at the coordinator's request (macuahuitl-fedora 2026-12-06), from 1935-w558 / #2000.
+packets:
+  - packet_id: openspec-stale-notice-ages-from-created-so-updating-never-clears-it
+    order: 2639-ztq3
+    status: ready
+    kind: fix
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec, hooks]
+    size: S
+    title: |
+      The commit hook's OpenSpec stale-change notice ages a change from its immutable created: date, so the advice "consider archiving or updating" is half false: updating can never clear it
+    context: |
+      scripts/hooks/pre-commit-openspec.sh (around lines 296-320) reads `created:` from the change's
+      .openspec.yaml and warns at >= 7 days. Measured on yoga 2026-12-06 (#2000, work/1935-w558): after a
+      commit that refreshed openspec/changes/dev-control-mcp/tasks.md, that same commit's hook output still
+      listed dev-control-mcp at 131 days. A deliberately long-lived change that is the spec target of live
+      rows (dev-control-mcp for 507-514) therefore warns on every commit forever, and the notice teaches
+      readers to ignore it.
+    exit_criteria:
+      - 'A change whose tasks.md (or a declared last-touched date) was committed within the threshold prints no stale notice; a change untouched for longer still does; both shown by a fixture that runs the hook against two scratch changes.'
+      - 'The notice text names what clears it, and what it names actually clears it.'
+    unscoreable: 'a hook message fix; the fixture that proves it is part of the work'
+    related: [1935-w558, 1935-9upa]
+    next_action: Pick the freshness source (last commit touching the change dir is the obvious one), add the two-change fixture, then fix the message.

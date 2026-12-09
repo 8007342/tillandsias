@@ -4747,6 +4747,25 @@ impl VzRuntime {
         Ok(guard.as_ref().map(|h| unsafe { h.0.state() }.0))
     }
 
+    /// Order 2641-m7qf: the VZ state, read ON THE VM'S QUEUE, so a tokio worker
+    /// (the tray's status poll) may ask it without trapping in
+    /// dispatch_assert_queue (1429-u2wd). `None` when no VM handle is held,
+    /// which includes a deliberate stop (stop() takes the handle). 0 is
+    /// Stopped and 3 is Error (see `vz_state_name`).
+    pub fn vz_state(&self) -> Result<Option<isize>, VmError> {
+        let vm = {
+            let guard = self
+                .vm
+                .lock()
+                .map_err(|e| format!("vm lock poisoned: {e}"))?;
+            guard.as_ref().map(|h| h.0.clone())
+        };
+        match vm {
+            None => Ok(None),
+            Some(vm) => Ok(Some(on_vm_queue(&vm, |vm| unsafe { vm.state() }.0)?)),
+        }
+    }
+
     /// Order 2449-kxrb: when the guest stopped on its own, boot it again if it
     /// asked for that (`Ok(true)`), else return the named error. `Ok(false)`
     /// means it has not stopped.

@@ -70,6 +70,8 @@ use tracing::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 
 mod bringup_progress;
+#[cfg(target_os = "linux")]
+mod capability;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
@@ -77,6 +79,16 @@ mod bringup_progress;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
+// 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
+mod host_profile;
+mod lemonade_host;
+mod linux_relay;
+// 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod lemonade_role_preload;
+// 2689-b2tf (row A3): warmth keeps the role models warm on the Linux host.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod warmth;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -167,6 +179,9 @@ mod oom_posture;
 mod memory_stall_watch;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
+// 2699-thhe A4: the curated metrics socket and its one digest writer.
+#[cfg(all(unix, feature = "tray"))]
+mod curated_socket;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -176,6 +191,9 @@ mod one_shot;
 mod provider_limit_relay;
 #[cfg(any(feature = "tray", feature = "listen-vsock"))]
 pub mod remote_projects;
+mod router_tunings;
+// 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
+mod inference_freshness;
 mod runtime_assets;
 #[cfg(target_os = "linux")]
 mod swap_cmd;
@@ -566,6 +584,35 @@ fn main() {
     // touches no container. Also listed in known_flags below (five sites).
     if user_args.iter().any(|a| a == "--msg-serve") {
         std::process::exit(msg_serve::run_cli(&user_args));
+    }
+
+    // Order 2699-thhe (A4): `metrics-rollup <YYYY-Www> [--out <path>]`, the
+    // explicit command that turns a week of the tray's curated digest
+    // (<state>/metrics-digest, written only by the tray) into counts. It is
+    // the only curated-metrics artifact meant for the repo. Read-only on the
+    // digest; dispatched early, it touches nothing else.
+    if user_args.first().map(String::as_str) == Some("metrics-rollup") {
+        let state = tillandsias_core::config::state_dir();
+        // 2727-w6xp: the week's A/B verdicts ride along, counts-only.
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli_with(
+            &user_args[1..],
+            &state.join("metrics-digest"),
+            Some(&state.join("router").join("verdicts")),
+        ));
+    }
+
+    // Order 2727-w6xp (lane C of router-adaptive-runtime-and-ab-testing):
+    // `metrics-verdict <exp> [--seed N] [--expiry-days N] [--promote]`. Reads
+    // only the local digest and <state>/router/experiments.json, records the
+    // verdict under <state>/router/verdicts, and with --promote writes the
+    // durable tuning ONLY from a live promote verdict. No network, no repo.
+    if user_args.first().map(String::as_str) == Some("metrics-verdict") {
+        let state = tillandsias_core::config::state_dir();
+        std::process::exit(tillandsias_metrics::ab_verdict::run_cli(
+            &user_args[1..],
+            &state.join("metrics-digest"),
+            &state.join("router"),
+        ));
     }
 
     // Order 1643-q3at: `devices resolve <query...>` / `devices list`. The
@@ -1486,7 +1533,7 @@ fn main() {
 
     if inference_tier {
         // Order 392: the launch-authoritative tier verdict, in the
-        // pinned falsifiable grammar. scripts/inference-tier-probe.sh
+        // pinned falsifiable grammar. scripts/lua/inference-tier-probe.lua
         // defers to this when the binary is installed so the two
         // detection surfaces can never drift; the sibling lanes
         // (orders 401/402) grade their guests against it.
@@ -2250,7 +2297,7 @@ fn print_usage(version: &str) {
     );
     println!("  --status-check Verify services are online through a representative stack smoke");
     println!(
-        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy; --init only builds images"
+        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy — and recreate an exited or other-build tillandsias-inference (a running current one is untouched); --init only builds images"
     );
     println!(
         "  --sync <project> [<branch>] Fetch upstream into this host's mirror for <project> and print the mirror's sync state for <branch> (default linux-next) — the on-demand half of the state the mirror also publishes on a cadence; ask this BEFORE spending a push on a stale mirror. Exits non-zero unless the answer is heads-current"
@@ -3061,6 +3108,17 @@ fn image_build_inputs(
             .ok_or_else(|| "forge identity requires forge-base identity".to_string())?;
         build_args.insert("BASE_IMAGE".to_string(), base.canonical_tag.clone());
         dependency_digests.insert("forge-base".to_string(), base.source_digest.clone());
+        // ORDER 2690-3msj: the Containerfile refuses a build context with no
+        // policy-bin/tillandsias-plan (refused:forge-image:no-plan-binary).
+        // Its one opt-out is forwarded only when the operator set it, and it
+        // is part of the image identity, so an opted-out image never passes
+        // for a full one.
+        if std::env::var("TILLANDSIAS_FORGE_PLAN_OPTIONAL").is_ok_and(|v| v == "1") {
+            build_args.insert(
+                "TILLANDSIAS_FORGE_PLAN_OPTIONAL".to_string(),
+                "1".to_string(),
+            );
+        }
     } else if runtime_assets::studio_image_id(image_name).is_some() {
         let forge = identities
             .get("forge")
@@ -3364,6 +3422,9 @@ fn write_forge_launch_record(container: &str, project: &str, version: &str) -> O
         // operator's runtime dir.
         return Some(path);
     }
+    // 2689-b2tf: a forge opening is a warmth trigger (a no-op unless warmth runs).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    warmth::notify(warmth::Trigger::ForgeOpen(project.to_string()));
     let write = || -> std::io::Result<()> {
         let dir = path.parent().expect("the record has a parent dir");
         fs::create_dir_all(dir)?;
@@ -5802,9 +5863,9 @@ mod ca_refresh_margin_tests {
 /// Clamp the CA private key to owner-only access (0600) — 755-qcxh.
 ///
 /// The key never needs to be readable by anyone but the owning uid: host-side
-/// readers (`ensure_vault_tls_leaf`) run as the owner, and the proxy container
-/// receives the key as a podman secret (`ensure_proxy_ca_key_secret`), not
-/// through this file's mode. Anything wider lets any local uid mint
+/// readers (`ensure_vault_tls_leaf`) run as the owner, and no container is
+/// given this key at all (the proxy stopped receiving it in order 2609-gt7x).
+/// Anything wider lets any local uid mint
 /// certificates the enclave trusts.
 #[cfg(unix)]
 fn enforce_ca_key_mode(key: &Path) -> std::io::Result<()> {
@@ -6169,9 +6230,9 @@ fn ensure_ca_bundle(debug: bool) -> Result<PathBuf, String> {
     // 2007-uvtl: forges read the certificate from the cert-only directory.
     publish_ca_trust(&certs_dir)?;
 
-    // 755-qcxh: the proxy no longer reads this file through a bind mount —
-    // it receives the key as a podman secret — so nothing legitimate needs it
-    // wider than owner-only. Heal DOWN to 0600 every call so keys generated
+    // 755-qcxh, 2609-gt7x: no container reads this file — the proxy, once its
+    // only container consumer, no longer receives the key at all — so nothing
+    // legitimate needs it wider than owner-only. Heal DOWN to 0600 every call so keys generated
     // before this fix (deliberately world-readable 0644) are repaired without
     // requiring a CA rotation.
     #[cfg(unix)]
@@ -6352,24 +6413,6 @@ fn build_catalog_service_run_args(
     ])
 }
 
-/// Name of the podman secret carrying the proxy CA private key.
-///
-/// Spec `podman-secrets-integration` has always mandated secret delivery for
-/// this material (`--secret=tillandsias-ca-key`); the launcher had drifted to
-/// a world-readable host bind mount, filed as security packet 755-qcxh. The
-/// name doubles as the in-container mount path
-/// `/run/secrets/tillandsias-ca-key`, which `images/proxy/entrypoint.sh`
-/// consumes.
-pub(crate) const PROXY_CA_KEY_SECRET: &str = "tillandsias-ca-key";
-
-/// Podman `--secret` mount options for the proxy CA key. Mirrors
-/// `GIT_VAULT_TOKEN_SECRET_OPTS`: the proxy image runs as the unprivileged
-/// `proxy` user (uid/gid 1000, `images/proxy/Containerfile`) under
-/// `--userns=keep-id`, and podman defaults a secret mount to `root:root` —
-/// unreadable to that entrypoint. uid/gid 1000 + `mode=0400` keeps the key
-/// least-privilege while readable by exactly its consumer.
-pub(crate) const PROXY_CA_KEY_SECRET_OPTS: &str = "uid=1000,gid=1000,mode=0400";
-
 /// Credential-quarantine tmpfs overlays (orders 170/224) for the forge's
 /// `~/.ssh` and `~/.config/gh`. The trailing `U` is REQUIRED, not cosmetic:
 /// podman mounts a tmpfs `root:root` unless told otherwise, and the forge runs
@@ -6388,8 +6431,13 @@ pub(crate) const FORGE_GH_QUARANTINE_TMPFS: &str = "/home/forge/.config/gh:size=
 #[cfg(test)]
 mod enclave_healthcheck_tests;
 
-fn build_proxy_run_args(certs_dir: &Path, image: &str) -> Vec<String> {
-    let mut args: Vec<String> = vec![
+/// Order 2609-gt7x (operator ruling 2026-12-05): the proxy receives NO
+/// certificate material. It no longer caches or intercepts TLS, so it does not
+/// hold the enclave CA or its key; its listeners use a throwaway pair that
+/// `images/proxy/entrypoint.sh` generates inside the container. The enclave CA
+/// and every other consumer of it are unchanged.
+fn build_proxy_run_args(image: &str) -> Vec<String> {
+    vec![
         "--detach".into(),
         // 1922-rann: the proxy announces readiness (READY=1 once squid listens).
         tillandsias_podman::readiness::SDNOTIFY_FLAG.into(),
@@ -6410,33 +6458,9 @@ fn build_proxy_run_args(certs_dir: &Path, image: &str) -> Vec<String> {
         "--pids-limit=32".into(),
         "--env".into(),
         "DEBUG_PROXY=1".into(),
-        "-v".into(),
-        format!(
-            "{}:/etc/squid/certs/intermediate.crt:ro",
-            certs_dir.join("intermediate.crt").display()
-        ),
-        // 755-qcxh, 1118-fqfk: the CA PRIVATE key travels as a runtime secret
-        // file on tmpfs (0700 dir), never a bind from the durable CA dir and
-        // never a podman secret (plaintext on disk). The public cert above
-        // stays a bind mount on purpose.
-        "--volume".into(),
-        crate::vault_bootstrap::runtime_secret_volume(
-            PROXY_CA_KEY_SECRET,
-            PROXY_CA_KEY_SECRET_OPTS,
-        ),
-    ];
-    // Order 472: record WHICH CA this proxy was started with, so a running
-    // proxy can be compared against the certificate on disk after a rotation.
-    if let Some(generation) = ca_generation(certs_dir) {
-        args.push("--label".into());
-        args.push(format!("{PROXY_CA_GENERATION_LABEL}={generation}"));
-    }
-    args.push(image.into());
-    args
+        image.into(),
+    ]
 }
-
-/// Label on the proxy container naming the CA generation it signs with (order 472).
-const PROXY_CA_GENERATION_LABEL: &str = "tillandsias.ca-generation";
 
 /// The CA generation: the first 16 hex digits of the SHA-256 of the published
 /// `intermediate.crt`. A rotation publishes a new certificate by rename, so the
@@ -6447,84 +6471,6 @@ fn ca_generation(certs_dir: &Path) -> Option<String> {
     let bytes = std::fs::read(certs_dir.join("intermediate.crt")).ok()?;
     let hex = format!("{:x}", Sha256::digest(&bytes));
     Some(hex[..16].to_string())
-}
-
-/// Whether a RUNNING proxy still signs with the CA consumers are given.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ProxyCaCheck {
-    /// The running proxy's generation matches the certificate on disk.
-    Current,
-    /// It does not, or the proxy predates the label: it must be replaced
-    /// before any consumer that mounts the on-disk certificate starts.
-    Stale {
-        running: Option<String>,
-        on_disk: String,
-    },
-    /// Nothing to compare against (the certificate or the container could not
-    /// be read). Keep the serving proxy rather than restart on a guess.
-    Unknown,
-}
-
-/// The pure decision behind [`ensure_proxy_running`]'s early return (order 472).
-///
-/// THE DEFECT IT CLOSES. A forge launch first satisfies CaBundle, which
-/// rotates the CA after 25 days and publishes a new certificate, and then
-/// satisfies Proxy, which used to return early whenever the proxy was
-/// running. The new forge mounted and trusted ONLY the rotated certificate,
-/// while the running proxy kept signing bumped leaves with the key it was
-/// started with (the key reaches it as a podman secret at launch), so every
-/// bumped TLS connection from the fresh forge failed verification.
-///
-/// A proxy with NO label predates this check. It is treated as stale: its
-/// generation is unknowable, and a single replacement on upgrade is cheaper
-/// than a split-trust window nobody can see.
-fn proxy_ca_check(
-    running_label: Result<Option<String>, ()>,
-    on_disk: Option<String>,
-) -> ProxyCaCheck {
-    match (running_label, on_disk) {
-        (_, None) | (Err(()), _) => ProxyCaCheck::Unknown,
-        (Ok(Some(r)), Some(d)) if r == d => ProxyCaCheck::Current,
-        (Ok(running), Some(on_disk)) => ProxyCaCheck::Stale { running, on_disk },
-    }
-}
-
-/// The running proxy's generation label: `Ok(None)` when it has none, `Err`
-/// when the container could not be inspected.
-fn running_proxy_ca_generation() -> Result<Option<String>, ()> {
-    let out = podman_cmd_sync()
-        .args([
-            "container",
-            "inspect",
-            "--format",
-            &format!("{{{{index .Config.Labels \"{PROXY_CA_GENERATION_LABEL}\"}}}}"),
-            "tillandsias-proxy",
-        ])
-        .output_bounded(tillandsias_podman::OperationKind::Container.default_budget())
-        .map_err(|_| ())?;
-    if !out.status.success() {
-        return Err(());
-    }
-    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Ok(match value.as_str() {
-        "" | "<no value>" => None,
-        _ => Some(value),
-    })
-}
-
-/// Refresh the `tillandsias-ca-key` podman secret from the CA bundle.
-///
-/// Called immediately before every proxy launch. `--replace` underneath makes
-/// it rotation-safe: the 30-day CA refresh in `ensure_ca_bundle` reaches the
-/// proxy at its next start — the same visibility the old bind mount had, since
-/// the bundle publishes keys by inode rename, which a live bind mount never
-/// observed either.
-fn ensure_proxy_ca_key_secret(certs_dir: &Path, debug: bool) -> Result<(), String> {
-    crate::vault_bootstrap::create_file_runtime_secret(
-        PROXY_CA_KEY_SECRET,
-        &certs_dir.join("intermediate.key"),
-        debug,
-    )
 }
 
 /// Ensure the enclave egress proxy (squid) container is running.
@@ -6555,8 +6501,8 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
     if crate::vault_bootstrap::container_running("tillandsias-proxy") {
         // Heal the CA private key BEFORE returning (772-shi9 / 795-zshi).
         //
-        // `ensure_ca_bundle` below also clamps the mode, but this early
-        // return skips it — so on the commonest path of all (the proxy is
+        // `ensure_ca_bundle` also clamps the mode, but nothing on this path
+        // calls it (2609-gt7x: the proxy no longer needs the bundle) — so on the commonest path of all (the proxy is
         // already up) a key left group- or world-readable stayed that way
         // for the VM's lifetime. That gap is precisely why the macOS host
         // preambles carry their own `chmod`, and why those preambles need a
@@ -6566,32 +6512,14 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
         // Best-effort: an unreadable or absent key is not a reason to refuse
         // a proxy that is already serving.
         let _ = enforce_ca_key_mode(&PathBuf::from(ca_dir()).join("intermediate.key"));
-        // Order 472: "running" is not "current". A proxy started before the
-        // last CA rotation signs with a key no new consumer trusts.
-        match proxy_ca_check(
-            running_proxy_ca_generation(),
-            ca_generation(&PathBuf::from(ca_dir())),
-        ) {
-            ProxyCaCheck::Stale { running, on_disk } => {
-                // LOUD, on both streams (767-nkkq: launchers capture different
-                // ones): a proxy restart interrupts in-flight downloads.
-                let line = format!(
-                    "[tillandsias] proxy CA is stale (running {}, on disk {on_disk}); replacing the proxy",
-                    running.as_deref().unwrap_or("unlabelled")
-                );
-                println!("{line}");
-                eprintln!("{line}");
-                // Fall through: the launch below uses --replace.
-            }
-            ProxyCaCheck::Current | ProxyCaCheck::Unknown => {
-                if debug {
-                    eprintln!("[tillandsias] enclave proxy already running");
-                }
-                // 1922-gate: reused, so no new ready event will come.
-                tillandsias_podman::readiness::mark_reused("tillandsias-proxy");
-                return Ok(());
-            }
+        // Order 2609-gt7x: the proxy holds no CA material, so a CA rotation
+        // cannot make a running proxy stale. Running is current.
+        if debug {
+            eprintln!("[tillandsias] enclave proxy already running");
         }
+        // 1922-gate: reused, so no new ready event will come.
+        tillandsias_podman::readiness::mark_reused("tillandsias-proxy");
+        return Ok(());
     }
     // Remove any stopped/exited container from a prior run so that `podman run
     // --name tillandsias-proxy` does not fail with "name already in use".
@@ -6603,8 +6531,6 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
     ensure_enclave_network(debug)?;
     ensure_versioned_images(&root, &["proxy"], version, debug)?;
     let proxy_image = versioned_image_tag("proxy", version);
-    let certs_dir = ensure_ca_bundle(debug)?;
-    ensure_proxy_ca_key_secret(&certs_dir, debug)?;
     let rt = podman_runtime()?;
     let client = PodmanClient::new();
     rt.block_on(async {
@@ -6612,7 +6538,7 @@ fn ensure_proxy_running(debug: bool) -> Result<(), String> {
             .run_container_observed(
                 "ensure-proxy",
                 "tillandsias-proxy",
-                &build_proxy_run_args(&certs_dir, &proxy_image),
+                &build_proxy_run_args(&proxy_image),
                 debug,
             )
             .await
@@ -7758,7 +7684,7 @@ fn build_git_run_args(
 /// Order 392: classify this host's inference hardware tier.
 ///
 /// Pinned falsifiable grammar (shared with
-/// scripts/inference-tier-probe.sh, which defers to `--inference-tier`
+/// scripts/lua/inference-tier-probe.lua, which defers to `--inference-tier`
 /// when the binary is installed): `gpu-cuda | gpu-rocm | metal | cpu`.
 /// The tier is HARDWARE TRUTH only — whether the container runtime can
 /// actually hand the GPU to the container (CDI spec present) is checked
@@ -8078,14 +8004,60 @@ fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static 
 }
 
 fn local_inference_disabled() -> bool {
-    inference_disable_flag(
+    local_inference_disabled_for(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
             .ok()
             .as_deref(),
-    ) || lemonade_lane::marker_present(
-        Path::new(lemonade_lane::STATE_DIR),
-        lemonade_lane::VM_GUEST_MARKER,
+        lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+        lemonade_lane::host_relay_live,
     )
+}
+
+/// [`local_inference_disabled`] over its inputs: the env switch, the VM guest
+/// marker, and the host-mode probe (evaluated only when nothing else disabled
+/// it, so host mode may probe).
+fn local_inference_disabled_for(
+    flag: Option<&str>,
+    vm_guest_marker: bool,
+    host_relay_live: impl FnOnce() -> bool,
+) -> bool {
+    inference_container_skipped(
+        inference_disable_flag(flag) || vm_guest_marker,
+        host_relay_live,
+    )
+}
+
+/// Why the inference container is skipped, for the log lines: Linux host
+/// mode names itself; every other case is the env switch or VM guest marker.
+fn inference_skip_reason() -> &'static str {
+    inference_skip_reason_for(
+        inference_disable_flag(
+            std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
+                .ok()
+                .as_deref(),
+        ) || lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+    )
+}
+
+fn inference_skip_reason_for(disabled_by_env_or_guest: bool) -> &'static str {
+    if disabled_by_env_or_guest {
+        "TILLANDSIAS_NO_LOCAL_INFERENCE"
+    } else {
+        "Lemonade host mode: forges use the host's Lemonade through the relay"
+    }
+}
+
+/// ORDER 2609-kncz (task 2.4): in Linux host mode forges reach the host's
+/// Lemonade through the relay, so the inference container leaves the launch
+/// plan (not built by a lane launch, not started, no readiness wait).
+fn inference_container_skipped(disabled: bool, host_mode: impl FnOnce() -> bool) -> bool {
+    disabled || host_mode()
 }
 
 async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<(), String> {
@@ -8094,7 +8066,8 @@ async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<
         if debug {
             eprintln!(
                 "[tillandsias] [forge-launch] local inference disabled \
-                 (TILLANDSIAS_NO_LOCAL_INFERENCE); skipping readiness wait"
+                 ({}); skipping readiness wait",
+                inference_skip_reason()
             );
         }
         return Ok(());
@@ -9133,6 +9106,18 @@ fn build_inference_run_args(
             "{}:/home/ollama/.ollama/models:rw",
             model_cache_dir.display()
         ),
+    ]);
+    // Opt-in operator Lemonade store (TILLANDSIAS_LEMONADE_STORE): an existing
+    // bare-metal store (cache/ = lemond cache_dir with user_models.json and
+    // bin/<backend>/, hf/hub = HF cache) is mounted IN PLACE over the lane's
+    // root, after the model-cache mount so it overlays the .lemonade subdir.
+    // Weights are hundreds of GB on a host whose store disk has little free
+    // space: never copied, and never chowned here (the operator owns that).
+    // Unset, empty or missing = no mount, today's behaviour exactly.
+    if let Some(store) = lemonade_store_mount_arg() {
+        args.extend(["-v".into(), store]);
+    }
+    args.extend([
         "--mount".into(),
         format!(
             "type=bind,source={},target=/etc/tillandsias/ca.crt,readonly=true",
@@ -9149,6 +9134,36 @@ fn build_inference_run_args(
     ]);
 
     args
+}
+
+/// Host env naming an existing Lemonade store to mount at the lane's root.
+const LEMONADE_STORE_ENV: &str = "TILLANDSIAS_LEMONADE_STORE";
+/// Where lemonade-lane.sh keeps LEMONADE_ROOT inside the inference container.
+const LEMONADE_ROOT_IN_CONTAINER: &str = "/home/ollama/.ollama/models/.lemonade";
+
+/// The `-v` value for the operator's Lemonade store, when
+/// TILLANDSIAS_LEMONADE_STORE names an existing directory.
+///
+/// @trace spec:inference-container
+fn lemonade_store_mount_arg() -> Option<String> {
+    // The env wins; otherwise the host config file
+    // $XDG_CONFIG_HOME/tillandsias/lemonade-store (one line, a path). A lane's
+    // terminal window does not inherit the tray's environment, so an env-only
+    // setting silently vanished for every tray-launched forge (2026-12-07).
+    let store = std::env::var(LEMONADE_STORE_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            std::fs::read_to_string(base.join("tillandsias").join("lemonade-store")).ok()
+        })?;
+    let store = store.trim();
+    if store.is_empty() || !Path::new(store).is_dir() {
+        return None;
+    }
+    Some(format!("{store}:{LEMONADE_ROOT_IN_CONTAINER}:rw"))
 }
 
 /// Path on host to the dynamic Caddyfile written by the headless runtime,
@@ -9334,6 +9349,91 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
         }
     };
     base.join("tillandsias")
+}
+
+/// 2703-fjbp: the tray's curated metrics socket lives ALONE in this
+/// subdirectory of `$XDG_RUNTIME_DIR/tillandsias/`, so a forge can be given
+/// the subdirectory without the runtime dir's secrets (the unseal key sits
+/// one level up). The directory, not the socket file, is mounted: a file bind
+/// would go stale when the tray restarts and re-binds.
+pub(crate) const CURATED_METRICS_DIR_NAME: &str = "curated-metrics";
+/// 2703-fjbp: the socket's file name inside that directory.
+pub(crate) const CURATED_METRICS_SOCKET_FILE: &str = "curated.sock";
+/// 2703-fjbp: the in-forge directory the socket directory is mounted at.
+const FORGE_CURATED_METRICS_DIR: &str = "/run/host/tillandsias-metrics";
+
+/// 2703-fjbp: resolve the opt-in curated-metrics mount. `Ok(None)` unless
+/// `TILLANDSIAS_CURATED_METRICS=1`; `Ok(Some(dir))` when the tray's socket
+/// directory exists; `Err("refused:curated-metrics:<reason>")` otherwise. The
+/// host path is only ever a mount source, never a forge env value.
+fn curated_metrics_host_dir(
+    opt_in: Option<&str>,
+    xdg_runtime_dir: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    if opt_in != Some("1") {
+        return Ok(None);
+    }
+    let Some(xdg) = xdg_runtime_dir.filter(|v| !v.is_empty()) else {
+        return Err("refused:curated-metrics:no-runtime-dir".into());
+    };
+    let dir = PathBuf::from(xdg)
+        .join("tillandsias")
+        .join(CURATED_METRICS_DIR_NAME);
+    if !dir.is_dir() {
+        return Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into());
+    }
+    Ok(Some(dir))
+}
+
+/// 2703-fjbp: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn curated_metrics_host_dir_from_env() -> Option<PathBuf> {
+    let opt_in = std::env::var("TILLANDSIAS_CURATED_METRICS").ok();
+    let xdg = std::env::var("XDG_RUNTIME_DIR").ok();
+    match curated_metrics_host_dir(opt_in.as_deref(), xdg.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no curated metrics mount");
+            None
+        }
+    }
+}
+
+/// 2703-fjbp: the forge env value naming the in-forge socket.
+fn forge_curated_metrics_socket() -> String {
+    format!("{FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}")
+}
+
+/// 2695-4snr: the in-forge directory the router's first-turn meter dump lands in.
+const FORGE_METER_DUMP_DIR: &str = "/run/host/tillandsias-meter";
+
+/// 2695-4snr: resolve the host's opt-in `OPENCODE_ROUTER_METER_DUMP` value.
+/// `Ok(None)` when unset or empty (nothing mounted, nothing set); `Ok(Some(dir))`
+/// for an absolute, existing directory; `Err("refused:meter-dump:<reason>")`
+/// otherwise. The host path is only ever a mount source, never a forge env value.
+fn meter_dump_host_dir(raw: Option<&str>) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = raw.filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("refused:meter-dump:not-absolute".into());
+    }
+    if !path.is_dir() {
+        return Err("refused:meter-dump:not-an-existing-directory".into());
+    }
+    Ok(Some(path))
+}
+
+/// 2695-4snr: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn meter_dump_host_dir_from_env() -> Option<PathBuf> {
+    let raw = std::env::var("OPENCODE_ROUTER_METER_DUMP").ok();
+    match meter_dump_host_dir(raw.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no meter mount");
+            None
+        }
+    }
 }
 
 /// Host directory holding the NDJSON MCP tool socket (`mcp.sock`) for a lane
@@ -11877,7 +11977,7 @@ fn build_opencode_forge_args(
         "--tmpfs".into(),
         "/run/user/1000:size=64m,mode=0700".into(),
         "--tmpfs".into(),
-        "/opt/cheatsheets:size=8m,mode=0755".into(),
+        "/opt/cheatsheets:size=8m,mode=0755,U".into(),
         // Credential quarantine (order 224): empty tmpfs overlays prevent host
         // ~/.ssh and ~/.config/gh credentials from leaking into the forge even
         // when the host checkout IS the source mount. Unlike
@@ -11926,13 +12026,24 @@ fn build_opencode_forge_args(
     }
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        args.extend([
+            "--env".into(),
+            format!("{}={profile}", host_profile::PROFILE_ENV),
+        ]);
     }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
+    }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        args.extend(router_tunings::forge_args(&root, project_name));
     }
     // Project source routing. Both branches mount under
     // `/home/forge/src/…` conventions (not flat at `/home/forge/src`) so the
@@ -12099,6 +12210,33 @@ fn build_opencode_forge_args(
             "--env".into(),
             "TILLANDSIAS_CONTROL_SOCKET=/run/host/tillandsias-mcp/mcp.sock".into(),
         ]);
+        // 2695-4snr: opt-in router meter dump, read-write, in-forge path only.
+        if let Some(dir) = meter_dump_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_METER_DUMP_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!("OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"),
+            ]);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_CURATED_METRICS_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!(
+                    "OPENCODE_ROUTER_METRICS_SOCKET={}",
+                    forge_curated_metrics_socket()
+                ),
+            ]);
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -14676,7 +14814,55 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
         "not-running"
     };
     println!("ok:enclave-ensured:proxy={proxy}");
+    let inference = ensure_inference_current(debug)?;
+    println!("ok:inference-ensured:{inference}");
     Ok(())
+}
+
+/// ORDER 2656-qc8s: the inference half of `--ensure-enclave`. An EXITED
+/// container (macuahuitl 2026-12-08: Exited(143) for 46 h, because only a
+/// forge launch recreated it) or one running ANOTHER build's image is removed
+/// and recreated through the same start path a forge launch uses; a running
+/// current container is untouched, and an absent one stays the forge launch's
+/// job, as before. One inspect per ensure, never a timer. See
+/// `inference_freshness` for the decision.
+///
+/// @trace order:2656-qc8s
+fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
+    if local_inference_disabled() {
+        return Ok("disabled");
+    }
+    let version = VERSION.trim();
+    let want = versioned_image_tag("inference", version);
+    let (state, removed) = inference_freshness::retire_stale_inference(&want);
+    if !state.needs_recreate() {
+        return Ok(state.token());
+    }
+    eprintln!(
+        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
+        state.token()
+    );
+    if !removed {
+        return Err(format!(
+            "refused:inference-ensure:remove-failed:{}\n  \
+             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
+             would reuse the stale container.\n  \
+             remedy: read `podman inspect tillandsias-inference` and `podman logs \
+             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
+             then re-run `tillandsias --ensure-enclave`.",
+            state.token(),
+            state.token()
+        ));
+    }
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["inference"], version, debug)?;
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let certs_dir = PathBuf::from(ca_dir());
+    rt.block_on(ensure_inference_for_launch(
+        &client, &certs_dir, version, debug,
+    ))?;
+    Ok("recreated")
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
@@ -15014,6 +15200,12 @@ fn run_status_check(debug: bool) -> Result<(), String> {
     ) {
         eprintln!("[tillandsias] {line}");
     }
+    // @trace order:2609-kncz: lemonade host-mode decision (report only).
+    #[cfg(target_os = "linux")]
+    eprintln!(
+        "[tillandsias] {}",
+        crate::lemonade_host::current_host_mode().status_line()
+    );
 
     let rt = podman_runtime()?;
     let client = PodmanClient::new();
@@ -15053,12 +15245,11 @@ fn run_status_check(debug: bool) -> Result<(), String> {
         )
         .await;
 
-        ensure_proxy_ca_key_secret(&certs_dir, debug)?;
         client
             .run_container_observed(
                 "status-proxy",
                 "tillandsias-proxy",
-                &build_proxy_run_args(&certs_dir, &proxy_image),
+                &build_proxy_run_args(&proxy_image),
                 debug,
             )
             .await
@@ -15130,8 +15321,9 @@ fn run_status_check(debug: bool) -> Result<(), String> {
 
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 status-check runs without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 status-check runs without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -16645,10 +16837,9 @@ fn run_list_cloud_projects(debug: bool) -> Result<(), String> {
         use crate::container_deps::ensure_git_login;
         let _witness = ensure_git_login(debug)?;
     }
-    // Squid's sslcrtd cert-generator child takes a few seconds to initialize
-    // after the container starts listening on :3128.  Without this check the
-    // containerized `gh` HTTPS handshake can race sslcrtd and hang for the
-    // full GH_INVOCATION_TIMEOUT (25s).
+    // Confirm the proxy is serving before the containerized `gh` runs, so a
+    // proxy that is not up yet fails here instead of hanging the handshake for
+    // the full GH_INVOCATION_TIMEOUT (25s).
     check_auth_required_services(&["tillandsias-proxy"], debug)?;
 
     let start = std::time::Instant::now();
@@ -19239,12 +19430,11 @@ fn run_opencode_mode(
             let _ = podman_cmd_sync()
                 .args(["rm", "--ignore", "tillandsias-proxy"])
                 .output_bounded(tillandsias_podman::OperationKind::Container.default_budget());
-            ensure_proxy_ca_key_secret(&certs_dir, debug)?;
             client
                 .run_container_observed(
                     "opencode-proxy",
                     "tillandsias-proxy",
-                    &build_proxy_run_args(&certs_dir, &versioned_image_tag("proxy", version)),
+                    &build_proxy_run_args(&versioned_image_tag("proxy", version)),
                     debug,
                 )
                 .await
@@ -19335,8 +19525,9 @@ fn run_opencode_mode(
         }
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -21196,12 +21387,11 @@ pub(crate) fn run_opencode_web_mode(
             let _ = podman_cmd_sync()
                 .args(["rm", "--ignore", "tillandsias-proxy"])
                 .output_bounded(tillandsias_podman::OperationKind::Container.default_budget());
-            ensure_proxy_ca_key_secret(&certs_dir, debug)?;
             client
                 .run_container_observed(
                     "opencode-web-proxy",
                     "tillandsias-proxy",
-                    &build_proxy_run_args(&certs_dir, &versioned_image_tag("proxy", version)),
+                    &build_proxy_run_args(&versioned_image_tag("proxy", version)),
                     debug,
                 )
                 .await
@@ -21283,8 +21473,9 @@ pub(crate) fn run_opencode_web_mode(
         )?;
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode Web lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode Web lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -21507,6 +21698,33 @@ pub(crate) enum ForgeAgentMode {
 }
 
 impl ForgeAgentMode {
+    /// Every mode, once. `all_is_exhaustive` fails to compile-match when a
+    /// variant is added without joining this list (2708-939w).
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+    pub(crate) const ALL: [ForgeAgentMode; 7] = [
+        ForgeAgentMode::Claude,
+        ForgeAgentMode::Codex,
+        ForgeAgentMode::OpenCode,
+        ForgeAgentMode::Antigravity,
+        ForgeAgentMode::Copilot,
+        ForgeAgentMode::LocalModels,
+        ForgeAgentMode::Maintenance,
+    ];
+
+    #[cfg(test)]
+    fn all_is_exhaustive(self) -> usize {
+        // A new variant is a compile error here until it is placed in ALL.
+        match self {
+            ForgeAgentMode::Claude => 0,
+            ForgeAgentMode::Codex => 1,
+            ForgeAgentMode::OpenCode => 2,
+            ForgeAgentMode::Antigravity => 3,
+            ForgeAgentMode::Copilot => 4,
+            ForgeAgentMode::LocalModels => 5,
+            ForgeAgentMode::Maintenance => 6,
+        }
+    }
+
     fn entrypoint(self) -> &'static str {
         match self {
             ForgeAgentMode::Claude => "/usr/local/bin/entrypoint-forge-claude.sh",
@@ -22272,8 +22490,9 @@ async fn ensure_inference_for_launch(
     if local_inference_disabled() {
         if debug {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 not starting tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 not starting tillandsias-inference",
+                inference_skip_reason()
             );
         }
     } else if crate::vault_bootstrap::container_running("tillandsias-inference") {
@@ -23170,7 +23389,7 @@ fn build_forge_agent_run_args_with_vault(
         )
         .tmpfs("/tmp:size=256m,mode=1777")
         .tmpfs("/run/user/1000:size=64m,mode=0700")
-        .tmpfs("/opt/cheatsheets:size=8m,mode=0755")
+        .tmpfs("/opt/cheatsheets:size=8m,mode=0755,U")
         // Credential quarantine (order 170): empty tmpfs overlays at
         // credential-surface paths prevent host ~/.ssh and ~/.config/gh
         // from leaking into the forge even when the
@@ -23186,9 +23405,13 @@ fn build_forge_agent_run_args_with_vault(
         .entrypoint(mode.entrypoint());
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         spec = spec.env(name, value);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        spec = spec.env(host_profile::PROFILE_ENV, profile);
     }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path
@@ -23215,6 +23438,20 @@ fn build_forge_agent_run_args_with_vault(
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         spec = spec.env(name, value);
+    }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        let binds = router_tunings::binds(&root, project_name);
+        if !binds.is_empty() {
+            for (src, target) in binds {
+                spec = spec.volume(
+                    src.display().to_string(),
+                    target,
+                    MountMode::Custom("ro,z".into()),
+                );
+            }
+            spec = spec.env(router_tunings::ENV, router_tunings::MOUNT_DIR);
+        }
     }
     if let Some(checkout) = host_checkout {
         if let Some(seed) = read_host_project_current_branch(checkout) {
@@ -23371,6 +23608,21 @@ fn build_forge_agent_run_args_with_vault(
                 "TILLANDSIAS_CONTROL_SOCKET",
                 "/run/host/tillandsias-mcp/mcp.sock",
             );
+        // 2695-4snr: opt-in router meter dump, read-write, in-forge path only.
+        if let Some(dir) = meter_dump_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_METER_DUMP_DIR, false)
+                .env("OPENCODE_ROUTER_METER_DUMP", FORGE_METER_DUMP_DIR);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_CURATED_METRICS_DIR, false)
+                .env(
+                    "OPENCODE_ROUTER_METRICS_SOCKET",
+                    forge_curated_metrics_socket(),
+                );
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -24727,6 +24979,41 @@ async fn run_headless_async(
     // that was queued ahead of the vsock bind. Wrapping a sync fn in an async
     // block does not make it async; it just hides a blocking call on a worker.
     tokio::task::spawn_blocking(run_disk_usage_check);
+
+    // 2609-kncz (task 4.2): host-mode preload of the `linux` role set through
+    // the host Lemonade (localhost:13305). Dark behind
+    // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2689-b2tf (row A3): warmth, same gates as the preload; its own thread
+    // (it blocks on a channel with the 15-minute reconcile as its only timer).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    let _ = std::thread::Builder::new()
+        .name("warmth".into())
+        .spawn(warmth::run_host);
+    // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
+    // Reads the profile selector, the cached accel probe and the host-mode
+    // decision; written atomically, 0444. Served as forge-plan://capability (A2).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    // 2694-wkz5: then rewritten on Lemonade/relay state changes and a slow tick.
+    std::thread::Builder::new()
+        .name("capability-watch".into())
+        .spawn(capability::tray_watch_capability)
+        .ok();
+
+    // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
+    // unless host mode is on (opt-in plus a loopback /health answer).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::spawn(linux_relay::run_if_host_mode());
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
     // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.
@@ -26098,7 +26385,7 @@ mod tests {
         let captured = control_socket_host_dir().to_string_lossy().into_owned();
         let certs = PathBuf::from("/tmp/ca");
         let sites: Vec<(&str, Vec<String>)> = vec![
-            ("proxy", build_proxy_run_args(&certs, "p:v1")),
+            ("proxy", build_proxy_run_args("p:v1")),
             (
                 "git",
                 build_git_run_args("alpha", None, &certs, "g:v1", None, None, None, None),
@@ -26245,7 +26532,7 @@ mod tests {
         // before the fix (it misread `--network-alias <v>` as the image).
         let certs = PathBuf::from("/tmp/ca");
         let sites: Vec<(&str, Vec<String>)> = vec![
-            ("proxy", build_proxy_run_args(&certs, "p:v1")),
+            ("proxy", build_proxy_run_args("p:v1")),
             (
                 "git",
                 build_git_run_args("alpha", None, &certs, "g:v1", None, None, None, None),
@@ -26388,6 +26675,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn forge_agent_mode_all_lists_every_variant_once() {
+        for (i, m) in ForgeAgentMode::ALL.into_iter().enumerate() {
+            assert_eq!(m.all_is_exhaustive(), i, "{m:?}");
+        }
+    }
     use std::path::PathBuf;
     use tillandsias_podman::{CommandFailure, CommandOutput, FakeBackend, RetryClass};
 
@@ -26705,7 +26999,7 @@ mod tests {
     ///
     /// LOCK ORDER: seam-users take this guard FIRST, before env_lock,
     /// consistently — a consistent order cannot deadlock.
-    fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn podman_seam_lock() -> crate::runtime_assets::PodmanSeamLock {
         crate::runtime_assets::podman_seam_lock()
     }
 
@@ -26723,7 +27017,7 @@ mod tests {
         }
     }
     struct PodmanFalseSeam {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }
@@ -27697,6 +27991,87 @@ mod tests {
             !args.iter().any(|a| a.starts_with("OLLAMA_KEEP_ALIVE=")),
             "the launcher must not translate the override into an ollama literal; args: {args:?}"
         );
+        drop(restore);
+    }
+
+    #[test]
+    fn inference_run_args_mount_the_lemonade_store_only_when_set() {
+        let _guard = env_lock();
+        let restore = TestEnvRestore::capture(&["TILLANDSIAS_LEMONADE_STORE", "XDG_CONFIG_HOME"]);
+        let certs = Path::new("/tmp/tilland-test-certs");
+        let image = "localhost/tillandsias-inference:test";
+        let target = ":/home/ollama/.ollama/models/.lemonade:rw";
+        // Hermetic: the config-file fallback reads
+        // $XDG_CONFIG_HOME/tillandsias/lemonade-store, so the host's real
+        // ~/.config must not decide the negative arms.
+        let xdg = std::env::temp_dir().join(format!("tl-lemonade-xdg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&xdg);
+        std::fs::create_dir_all(xdg.join("tillandsias")).expect("xdg dir");
+        restore.set("XDG_CONFIG_HOME", xdg.to_str().unwrap());
+
+        // Negative: unset/empty means no store mount at all.
+        restore.set("TILLANDSIAS_LEMONADE_STORE", "");
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "no store mount without the setting; args: {args:?}"
+        );
+
+        // Negative: a path that does not exist is not mounted.
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "a missing store dir must not be mounted; args: {args:?}"
+        );
+
+        // Positive: an existing dir is mounted after the model cache, before the image.
+        let store = std::env::temp_dir().join(format!("tl-lemonade-store-{}", std::process::id()));
+        std::fs::create_dir_all(&store).expect("store dir");
+        restore.set("TILLANDSIAS_LEMONADE_STORE", store.to_str().unwrap());
+        let args = build_inference_run_args(certs, image, false);
+        let want = format!("{}{target}", store.display());
+        let at = args
+            .iter()
+            .position(|a| *a == want)
+            .unwrap_or_else(|| panic!("store mount missing; args: {args:?}"));
+        assert_eq!(args.get(at - 1).map(String::as_str), Some("-v"));
+        let cache_at = args
+            .iter()
+            .position(|a| a.ends_with(":/home/ollama/.ollama/models:rw"))
+            .expect("model cache mount");
+        assert!(cache_at < at, "store must overlay the model cache mount");
+        assert!(at < args.iter().position(|a| a == image).unwrap());
+
+        // Config-file fallback: env unset, the path in
+        // $XDG_CONFIG_HOME/tillandsias/lemonade-store is mounted (a
+        // tray-launched lane does not inherit the tray's environment).
+        restore.set("TILLANDSIAS_LEMONADE_STORE", "");
+        std::fs::write(
+            xdg.join("tillandsias").join("lemonade-store"),
+            format!("{}\n", store.display()),
+        )
+        .expect("config file");
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            args.contains(&want),
+            "the config-file store must be mounted when the env is unset; args: {args:?}"
+        );
+        // The env still wins over the file.
+        restore.set(
+            "TILLANDSIAS_LEMONADE_STORE",
+            "/nonexistent/tillandsias-lemonade-store",
+        );
+        let args = build_inference_run_args(certs, image, false);
+        assert!(
+            !args.iter().any(|a| a.ends_with(target)),
+            "a set env must win over the config file; args: {args:?}"
+        );
+        let _ = std::fs::remove_dir(&store);
+        let _ = std::fs::remove_dir_all(&xdg);
         drop(restore);
     }
 
@@ -31158,82 +31533,55 @@ mod tests {
         assert_eq!(next_shutdown_poll_delay_ms(u64::MAX), SHUTDOWN_POLL_CAP_MS);
     }
 
-    // ---- order 472: the CaBundle -> Proxy generation edge -------------------
+    // ---- order 2609-gt7x: the proxy holds no CA material --------------------
 
     #[test]
-    fn proxy_args_label_the_ca_generation_and_keep_the_image_last() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("intermediate.crt"), "CERT-A").unwrap();
-        let args = build_proxy_run_args(dir.path(), "tillandsias-proxy:v1");
-        let gen_a = ca_generation(dir.path()).unwrap();
-        assert_eq!(gen_a.len(), 16);
-        assert!(has_arg(
-            &args,
-            &format!("{PROXY_CA_GENERATION_LABEL}={gen_a}")
-        ));
+    fn proxy_args_keep_the_image_last() {
+        let args = build_proxy_run_args("tillandsias-proxy:v1");
         assert_eq!(
             args.last().map(String::as_str),
             Some("tillandsias-proxy:v1")
         );
-        // A rotation publishes different bytes, so the generation moves.
+    }
+
+    /// The enclave CA's generation still moves with a rotation (its other
+    /// consumers and the flow event depend on it); only the proxy stopped
+    /// carrying it.
+    #[test]
+    fn ca_generation_moves_with_the_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("intermediate.crt"), "CERT-A").unwrap();
+        let gen_a = ca_generation(dir.path()).unwrap();
+        assert_eq!(gen_a.len(), 16);
         std::fs::write(dir.path().join("intermediate.crt"), "CERT-B").unwrap();
         assert_ne!(ca_generation(dir.path()).unwrap(), gen_a);
     }
 
+    /// A running proxy is reused without consulting the CA: it has no CA
+    /// material to go stale. Pins that the generation check does not come
+    /// back and restart a serving proxy on every CA rotation.
     #[test]
-    fn a_proxy_started_before_a_rotation_is_stale() {
-        assert_eq!(
-            proxy_ca_check(Ok(Some("aaaa".into())), Some("bbbb".into())),
-            ProxyCaCheck::Stale {
-                running: Some("aaaa".into()),
-                on_disk: "bbbb".into()
-            }
-        );
-        assert_eq!(
-            proxy_ca_check(Ok(Some("aaaa".into())), Some("aaaa".into())),
-            ProxyCaCheck::Current
-        );
-    }
-
-    #[test]
-    fn an_unlabelled_proxy_is_stale_and_an_unreadable_one_is_kept() {
-        assert!(matches!(
-            proxy_ca_check(Ok(None), Some("bbbb".into())),
-            ProxyCaCheck::Stale { running: None, .. }
-        ));
-        assert_eq!(
-            proxy_ca_check(Err(()), Some("bbbb".into())),
-            ProxyCaCheck::Unknown
-        );
-        assert_eq!(
-            proxy_ca_check(Ok(Some("aaaa".into())), None),
-            ProxyCaCheck::Unknown
-        );
-    }
-
-    /// The pre-fix defect was an unconditional early return for a running
-    /// proxy. This pins that the check sits between the running test and the
-    /// return, so deleting it fails here rather than in a user's forge.
-    #[test]
-    fn ensure_proxy_running_checks_the_ca_generation_before_returning_early() {
+    fn ensure_proxy_running_reuses_a_running_proxy_without_a_ca_check() {
         let body = source_window(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs")),
             "fn ensure_proxy_running(",
         );
-        let running = body
-            .find("container_running(\"tillandsias-proxy\")")
-            .expect("the running test");
-        let check = body.find("proxy_ca_check(").expect("the generation check");
-        let early = body.find("return Ok(());").expect("the early return");
-        assert!(
-            running < check && check < early,
-            "check must gate the early return"
-        );
+        assert!(body.contains("container_running(\"tillandsias-proxy\")"));
+        for gone in [
+            concat!("proxy_ca", "_check("),
+            concat!("ensure_proxy_ca", "_key_secret("),
+            concat!("ensure_ca", "_bundle("),
+        ] {
+            assert!(
+                !body.contains(gone),
+                "{gone} is back in ensure_proxy_running"
+            );
+        }
     }
 
     #[test]
     fn proxy_args_encode_the_expected_container_shape() {
-        let args = build_proxy_run_args(&PathBuf::from("/tmp/ca"), "tillandsias-proxy:v1");
+        let args = build_proxy_run_args("tillandsias-proxy:v1");
 
         assert!(has_arg(&args, "--detach"));
         assert!(has_arg(&args, "tillandsias-proxy"));
@@ -31242,20 +31590,28 @@ mod tests {
         assert!(!has_arg(&args, "10.0.42.2"));
         assert!(has_arg(&args, "DEBUG_PROXY=1"));
         assert!(has_arg(&args, "tillandsias-proxy:v1"));
-        // 755-qcxh: the CA private key never travels as a bind mount of the
-        // host key file. 1118-fqfk 2a: it is a tmpfs runtime secret mounted at
-        // /run/secrets/tillandsias-ca-key, not a podman file-driver secret.
+        // 2609-gt7x: the proxy is given NO certificate material — no CA cert,
+        // no CA key, by bind mount, runtime secret file or podman secret —
+        // and no cache volume.
         assert!(!has_arg(&args, "--secret"));
-        assert!(has_arg(
-            &args,
-            &crate::vault_bootstrap::runtime_secret_volume(
-                "tillandsias-ca-key",
-                "uid=1000,gid=1000,mode=0400"
-            )
-        ));
+        for forbidden in [
+            "intermediate.key",
+            "intermediate.crt",
+            "tillandsias-ca-key",
+            "tillandsias-ca-cert",
+            "/run/secrets",
+            "/etc/squid/certs",
+            "/var/spool/squid",
+            "ca-generation",
+        ] {
+            assert!(
+                !args.iter().any(|a| a.contains(forbidden)),
+                "the proxy must not receive {forbidden}: {args:?}"
+            );
+        }
         assert!(
-            !args.iter().any(|a| a.contains("intermediate.key")),
-            "CA private key must not be bind-mounted: {args:?}"
+            !has_arg(&args, "-v") && !has_arg(&args, "--volume"),
+            "the proxy takes no mounts at all: {args:?}"
         );
     }
 
@@ -31510,7 +31866,7 @@ mod tests {
     #[test]
     fn enclave_egress_dual_home_targets_managed_egress_network() {
         let certs = PathBuf::from("/tmp/ca");
-        let proxy = build_proxy_run_args(&certs, "tillandsias-proxy:v1");
+        let proxy = build_proxy_run_args("tillandsias-proxy:v1");
         let git = build_git_run_args(
             "alpha",
             None,
@@ -34093,7 +34449,7 @@ mod tests {
     fn stack_run_args_use_replace_for_idempotency() {
         let certs = PathBuf::from("/tmp/ca");
 
-        let proxy = build_proxy_run_args(&certs, "tillandsias-proxy:v1");
+        let proxy = build_proxy_run_args("tillandsias-proxy:v1");
         assert!(
             has_arg(&proxy, "--replace"),
             "proxy args must include --replace (order 387): {proxy:?}"
@@ -34143,7 +34499,7 @@ mod tests {
     #[test]
     fn stack_service_args_do_not_pin_static_ips() {
         let certs = PathBuf::from("/tmp/ca");
-        let proxy = build_proxy_run_args(&certs, "tillandsias-proxy:v1");
+        let proxy = build_proxy_run_args("tillandsias-proxy:v1");
         let git = build_git_run_args(
             "alpha",
             None,
@@ -40965,6 +41321,193 @@ esac
     /// never the full control socket directory or control.sock.
     ///
     /// @trace spec:mcp-tool-socket
+    // 2695-4snr arms (a)-(d): the opt-in meter dump mount and env.
+    fn meter_args(value: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore =
+            TestEnvRestore::capture(&["TILLANDSIAS_FORGE_INSTANCE", "OPENCODE_ROUTER_METER_DUMP"]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match value {
+            Some(v) => restore.set("OPENCODE_ROUTER_METER_DUMP", v),
+            None => restore.remove("OPENCODE_ROUTER_METER_DUMP"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    #[test]
+    fn meter_dump_unset_adds_no_env_and_no_mount() {
+        let args = meter_args(None);
+        assert!(!args.contains("OPENCODE_ROUTER_METER_DUMP"), "{args}");
+        assert!(!args.contains(FORGE_METER_DUMP_DIR), "{args}");
+        assert_eq!(meter_dump_host_dir(None), Ok(None));
+        assert_eq!(meter_dump_host_dir(Some("")), Ok(None));
+    }
+
+    #[test]
+    fn meter_dump_existing_dir_mounts_rw_and_sets_in_forge_path_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().to_str().unwrap().to_string();
+        let args = meter_args(Some(&host));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_METER_DUMP_DIR},relabel=shared "
+            )),
+            "meter mount missing: {args}"
+        );
+        assert!(
+            !args.contains(&format!(
+                "source={host},target={FORGE_METER_DUMP_DIR},readonly"
+            )),
+            "meter mount must be read-write: {args}"
+        );
+        // (d) the host path string never rides in the forge env.
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METER_DUMP={host}")),
+            "{args}"
+        );
+    }
+
+    // 2703-fjbp: the opt-in curated metrics mount, on #2111's pattern.
+    fn curated_args(opt_in: Option<&str>, xdg: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore = TestEnvRestore::capture(&[
+            "TILLANDSIAS_FORGE_INSTANCE",
+            "TILLANDSIAS_CURATED_METRICS",
+            "XDG_RUNTIME_DIR",
+        ]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match opt_in {
+            Some(v) => restore.set("TILLANDSIAS_CURATED_METRICS", v),
+            None => restore.remove("TILLANDSIAS_CURATED_METRICS"),
+        }
+        match xdg {
+            Some(v) => restore.set("XDG_RUNTIME_DIR", v),
+            None => restore.remove("XDG_RUNTIME_DIR"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    fn curated_runtime() -> (tempfile::TempDir, String, String) {
+        let rt = tempfile::tempdir().unwrap();
+        let dir = rt.path().join("tillandsias").join(CURATED_METRICS_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let xdg = rt.path().to_str().unwrap().to_string();
+        let host = dir.to_str().unwrap().to_string();
+        (rt, xdg, host)
+    }
+
+    #[test]
+    fn curated_metrics_opted_in_mounts_the_socket_dir_at_the_in_forge_path_only() {
+        let (_rt, xdg, host) = curated_runtime();
+        let args = curated_args(Some("1"), Some(&xdg));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METRICS_SOCKET={FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_CURATED_METRICS_DIR},"
+            )),
+            "curated mount missing: {args}"
+        );
+        // the host path never rides in the forge env, and the runtime dir that
+        // holds the unseal key is never itself a mount source
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METRICS_SOCKET={host}")),
+            "{args}"
+        );
+        assert!(
+            !args.contains(&format!("source={xdg}/tillandsias,")),
+            "the runtime dir must not be mounted: {args}"
+        );
+    }
+
+    #[test]
+    fn curated_metrics_not_opted_in_adds_no_env_and_no_mount() {
+        let (_rt, xdg, _host) = curated_runtime();
+        for opt in [None, Some(""), Some("0"), Some("yes")] {
+            let args = curated_args(opt, Some(&xdg));
+            assert!(
+                !args.contains("OPENCODE_ROUTER_METRICS_SOCKET"),
+                "{opt:?}: {args}"
+            );
+            assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{opt:?}: {args}");
+        }
+        assert_eq!(curated_metrics_host_dir(None, Some(&xdg)), Ok(None));
+    }
+
+    #[test]
+    fn curated_metrics_without_a_serving_tray_is_refused_without_mount() {
+        let empty = tempfile::tempdir().unwrap();
+        let xdg = empty.path().to_str().unwrap();
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), Some(xdg)),
+            Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into())
+        );
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), None),
+            Err("refused:curated-metrics:no-runtime-dir".into())
+        );
+        let args = curated_args(Some("1"), Some(xdg));
+        assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{args}");
+        assert!(!args.contains("OPENCODE_ROUTER_METRICS_SOCKET"), "{args}");
+    }
+
+    #[test]
+    fn meter_dump_relative_or_missing_path_is_refused_without_mount() {
+        assert_eq!(
+            meter_dump_host_dir(Some("relative/dir")),
+            Err("refused:meter-dump:not-absolute".into())
+        );
+        assert_eq!(
+            meter_dump_host_dir(Some("/nonexistent/tillandsias-meter-2694")),
+            Err("refused:meter-dump:not-an-existing-directory".into())
+        );
+        for bad in ["relative/dir", "/nonexistent/tillandsias-meter-2694"] {
+            let args = meter_args(Some(bad));
+            assert!(!args.contains(FORGE_METER_DUMP_DIR), "{args}");
+            assert!(!args.contains("OPENCODE_ROUTER_METER_DUMP"), "{args}");
+        }
+    }
+
     #[test]
     fn forge_container_spec_mounts_only_per_lane_mcp_dir() {
         // @trace order1537-75tv: this reader derives its lane from process env.

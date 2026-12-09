@@ -31,7 +31,14 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 /// The five servable model ids — each id selects a retrieval domain.
-pub const MODEL_IDS: &[&str] = &["all", "spec", "code", "methodology", "cheatsheet"];
+pub const MODEL_IDS: &[&str] = &[
+    "all",
+    "spec",
+    "code",
+    "methodology",
+    "cheatsheet",
+    "retrieve",
+];
 
 /// Default loopback port: one above the inference container's 11434 and the
 /// conventional 11435 embed alias, so the three never collide on a dev host.
@@ -295,6 +302,57 @@ pub fn models_json() -> serde_json::Value {
     })
 }
 
+/// The served model id for retrieve-only answers (hybrid lane Y2): cited,
+/// scored excerpts over every domain, zero chat calls.
+pub const RETRIEVE_MODEL_ID: &str = "retrieve";
+
+/// One retrieve-only request: the cached index entry, the blocking embed and
+/// rank on a worker thread, and a typed `unsupported:` when no index loads.
+async fn retrieve_query(state: &ServerState, query: &str) -> serde_json::Value {
+    let (entry, _rev) = match state.entry().await {
+        Ok(e) => e,
+        Err(e) => {
+            return serde_json::json!({
+                "confidence": "unsupported",
+                "answer": format!("unsupported: {e}"),
+                "query": query,
+                "results": [],
+            });
+        }
+    };
+    let cfg = state.cfg.grounded.clone();
+    let q = query.to_string();
+    match tokio::task::spawn_blocking(move || pipeline::run_retrieve(&entry, &cfg, &q)).await {
+        Ok(v) => v,
+        Err(e) => serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: the retrieve worker failed: {e}"),
+            "query": query,
+            "results": [],
+        }),
+    }
+}
+
+/// The retrieve completion: OpenAI-shaped, the retrieve JSON as the message
+/// content (so any chat client can read it), and the same object under
+/// `tillandsias_retrieve` with `rag_source_commit` lifted for callers.
+pub fn retrieve_completion_json(id: u64, v: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("expert-serve-{id}"),
+        "object": "chat.completion",
+        "created": epoch_now(),
+        "model": RETRIEVE_MODEL_ID,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": v.to_string()},
+            "finish_reason": "stop",
+        }],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        "rag_source_commit": v.get("rag_source_commit").cloned().unwrap_or(serde_json::Value::Null),
+        "tillandsias_retrieve": v,
+    })
+}
+
 /// The non-streaming completion. `rag_source_commit` is the served entry's
 /// own frame (the envelope's freshness commit — 801-g9nn), NEVER this
 /// process's HEAD; `tillandsias_envelope` carries the full ratified envelope
@@ -479,7 +537,7 @@ async fn route(
                     404,
                     "application/json",
                     &error_json(&format!(
-                        "unknown model {model:?} — the served ids are the retrieval domains: all, spec, code, methodology, cheatsheet"
+                        "unknown model {model:?} — the served ids are the retrieval domains: all, spec, code, methodology, cheatsheet, and retrieve (scored excerpts, no synthesis)"
                     )),
                 )
                 .await;
@@ -494,6 +552,20 @@ async fn route(
                 )
                 .await;
             };
+
+            // Hybrid lane Y2 (order 2677-iicq): `retrieve` answers with
+            // the scored excerpts themselves and never reaches a chat model.
+            if model == RETRIEVE_MODEL_ID {
+                let v = retrieve_query(&state, &query).await;
+                let id = state.counter.fetch_add(1, Ordering::SeqCst);
+                return write_response(
+                    stream,
+                    200,
+                    "application/json",
+                    &retrieve_completion_json(id, &v).to_string(),
+                )
+                .await;
+            }
 
             let envelope = answer_query(&state, &model, &query).await;
             let id = state.counter.fetch_add(1, Ordering::SeqCst);
@@ -515,6 +587,39 @@ async fn route(
                 .await
             }
         }
+        // B3 (order 2685-jvp6): expand an excerpt id handed out by `retrieve`,
+        // from the index this server serves NOW. An id bound to another
+        // commit is refused as stale (409), never expanded to whatever lines
+        // sit at that range today. Body: {"id": "x1:<commit>:<a>-<b>:<path>"}.
+        ("POST", "/v1/expand") => {
+            let id = body
+                .as_deref()
+                .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
+                .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string));
+            let Some(id) = id else {
+                return write_response(
+                    stream,
+                    400,
+                    "application/json",
+                    &error_json("body must be JSON {\"id\": \"x1:<commit>:<start>-<end>:<path>\"}"),
+                )
+                .await;
+            };
+            let (entry, _rev) = match state.entry().await {
+                Ok(e) => e,
+                Err(e) => {
+                    return write_response(stream, 503, "application/json", &error_json(&e)).await;
+                }
+            };
+            let v = pipeline::expand_excerpt(&entry, &id);
+            write_response(
+                stream,
+                expand_status(&v),
+                "application/json",
+                &v.to_string(),
+            )
+            .await
+        }
         _ => {
             write_response(
                 stream,
@@ -524,6 +629,26 @@ async fn route(
             )
             .await
         }
+    }
+}
+
+/// The HTTP status of an expand answer; the body carries the typed answer
+/// either way: 200 retrieved, 409 stale, 400 malformed, 503 unbound (the
+/// index records no commit), 404 no chunk at those lines.
+fn expand_status(v: &serde_json::Value) -> u16 {
+    if v["confidence"] == "retrieved" {
+        return 200;
+    }
+    if v["stale"] == true {
+        return 409;
+    }
+    let answer = v["answer"].as_str().unwrap_or("");
+    if answer.starts_with("unsupported: malformed") {
+        400
+    } else if answer.starts_with("unsupported: unbound") {
+        503
+    } else {
+        404
     }
 }
 
@@ -583,7 +708,7 @@ pub async fn serve(
 
     // THE PINNED LINE — and the only startup output. stdout stays silent.
     eprintln!(
-        "expert-serve: listening on http://127.0.0.1:{port} root={} domains=all|spec|code|methodology|cheatsheet",
+        "expert-serve: listening on http://127.0.0.1:{port} root={} domains=all|spec|code|methodology|cheatsheet|retrieve",
         cfg.root.display()
     );
     if let Some(tx) = bound {
@@ -713,7 +838,9 @@ mod tests {
     }
 
     #[test]
-    fn models_json_lists_exactly_the_five_domains() {
+    /// Five retrieval domains plus `retrieve` (scored excerpts, no synthesis;
+    /// hybrid lane Y2, order 2677-iicq).
+    fn models_json_lists_the_five_domains_and_retrieve() {
         let v = models_json();
         let ids: Vec<&str> = v["data"]
             .as_array()
@@ -723,7 +850,14 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            vec!["all", "spec", "code", "methodology", "cheatsheet"]
+            vec![
+                "all",
+                "spec",
+                "code",
+                "methodology",
+                "cheatsheet",
+                "retrieve"
+            ]
         );
     }
 
@@ -1046,6 +1180,91 @@ mod tests {
             "shutdown took {:?}",
             begun.elapsed()
         );
+        let _ = std::fs::remove_dir_all(&entry_dir);
+    }
+
+    /// B3 (2685-jvp6): POST /v1/expand over HTTP. A current id returns its
+    /// chunk; an id bound to another commit, AT THE SAME RANGE AND PATH that
+    /// exists now, is refused 409 stale and never returns those lines.
+    #[test]
+    fn expand_route_returns_current_and_refuses_stale_ids() {
+        let entry_dir = fixture_entry("expand");
+        let cfg = ServeConfig {
+            port: 0,
+            root: repo_root(),
+            grounded: GroundedConfig {
+                inference: InferenceConfig {
+                    synth_base: "http://127.0.0.1:9/v1".to_string(),
+                    embed_base: None,
+                    model: "stub".to_string(),
+                    embed_model: Some("stub".to_string()),
+                    timeout: Duration::from_millis(300),
+                    domain: None,
+                },
+                root: repo_root(),
+                synth_budget_override_ms: None,
+            },
+            index_dir: Some(entry_dir.clone()),
+        };
+        let (btx, brx) = std::sync::mpsc::channel();
+        let (stx, srx) = tokio::sync::oneshot::channel();
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(serve(cfg, Some(btx), srx)).unwrap();
+        });
+        let port = brx.recv_timeout(Duration::from_secs(30)).expect("port");
+        let body_of = |resp: &str| -> serde_json::Value {
+            serde_json::from_str(&resp[resp.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+        };
+        let now = "abcdef1234567890abcdef1234567890abcdef12";
+
+        let ok = post(
+            port,
+            "/v1/expand",
+            &format!(r#"{{"id":"x1:{now}:1-2:README.md"}}"#),
+        );
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let v = body_of(&ok);
+        assert_eq!(v["confidence"], "retrieved");
+        assert_eq!(v["text"], "fixture-key body");
+
+        let old = "0000000000000000000000000000000000000000";
+        let stale = post(
+            port,
+            "/v1/expand",
+            &format!(r#"{{"id":"x1:{old}:1-2:README.md"}}"#),
+        );
+        assert!(stale.starts_with("HTTP/1.1 409"), "{stale}");
+        let v = body_of(&stale);
+        assert_eq!(v["confidence"], "unsupported");
+        assert_eq!(v["stale"], true);
+        assert!(
+            v["answer"]
+                .as_str()
+                .unwrap()
+                .starts_with("unsupported: stale:"),
+            "{v}"
+        );
+        assert_eq!(v["rag_source_commit"], now);
+        assert!(
+            v.get("text").is_none(),
+            "a stale id must not carry lines: {v}"
+        );
+        assert!(!stale.contains("fixture-key body"), "{stale}");
+
+        let bad = post(port, "/v1/expand", r#"{"id":"README.md:1-2"}"#);
+        assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+        let none = post(
+            port,
+            "/v1/expand",
+            &format!(r#"{{"id":"x1:{now}:5-9:README.md"}}"#),
+        );
+        assert!(none.starts_with("HTTP/1.1 404"), "{none}");
+        let nobody = post(port, "/v1/expand", "not json");
+        assert!(nobody.starts_with("HTTP/1.1 400"), "{nobody}");
+
+        stx.send(()).unwrap();
+        handle.join().expect("server thread joins");
         let _ = std::fs::remove_dir_all(&entry_dir);
     }
 }

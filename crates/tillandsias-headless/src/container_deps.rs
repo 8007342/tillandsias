@@ -76,12 +76,11 @@ const DEPS: &[(Service, &[Service])] = &[
     (Service::CaBundle, &[]),
     (Service::Vault, &[Service::EnclaveNetwork]),
     (
+        // Order 2609-gt7x: no CaBundle edge. The proxy no longer caches or
+        // intercepts TLS, so it receives no CA material; every node that
+        // still consumes the CA declares its own CaBundle edge below.
         Service::Proxy,
-        &[
-            Service::EnclaveNetwork,
-            Service::EgressNetwork,
-            Service::CaBundle,
-        ],
+        &[Service::EnclaveNetwork, Service::EgressNetwork],
     ),
     (
         Service::GitLogin,
@@ -678,7 +677,12 @@ mod tests {
         assert!(pos(Service::EnclaveNetwork) < pos(Service::Vault));
         assert!(pos(Service::EnclaveNetwork) < pos(Service::Proxy));
         assert!(pos(Service::EgressNetwork) < pos(Service::Proxy));
-        assert!(pos(Service::CaBundle) < pos(Service::Proxy));
+        // 2609-gt7x: the CA is GitLogin's own prerequisite, not the proxy's.
+        assert!(pos(Service::CaBundle) < pos(Service::GitLogin));
+        assert!(
+            !deps(Service::Proxy).contains(&Service::CaBundle),
+            "the proxy holds no CA material and must not depend on the bundle"
+        );
         assert_eq!(*order.last().unwrap(), Service::GitLogin);
     }
 

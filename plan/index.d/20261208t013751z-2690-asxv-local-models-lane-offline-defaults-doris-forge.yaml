@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-local-models-lane-has-no-cloud-default-and-a-ctx-opencode-fits
+    order: 2690-asxv
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, opencode, lemonade, windows]
+    size: S
+    related: [2573-lmlb, 2690-4e6h, 2657-2i7f]
+    title: |
+      In the Local Models lane OpenCode's model and small_model default to lemonade-router/auto, and the windows chat ctx is 65536
+    context: |
+      Live on doris 2026-12-08 (tlatoani.net, host internet down): the lane's OpenCode default agent was build on
+      opencode/big-pickle and small_model was opencode/gpt-5-nano, so every default turn and every title call failed
+      with EPROTO. local_models_default_agent was a silent no-op: the forge image has no tillandsias-plan binary.
+      local_models_offline_defaults (node, no jq) sets model, small_model and default_agent; CAP local_chat:false
+      leaves the config alone. Also windows chat_ctx_size 32768 -> 65536: at 32768 the router's fitsFor skipped the
+      35B for OpenCode's ~42.3k-token first turn and picked an unloaded 262k model (busy). Coordinator ruling: back
+      toward 32768 only once the meter shows the first turn fits.
+    exit_criteria:
+      - 'a Local Models lane config with a cloud default or a windows ctx below 65536 is red (gate step 1033)'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/test-local-models-lane-offline-defaults.lua prints ok:local-models-lane-offline-defaults:5 arms.'
+    unscoreable: 'pinned by gate step 1033 (a Lua fixture, not a litmus)'
+    next_action: Land; the CAP renderer (A1) takes the same rule later.
+events:
+  - packet_id: the-local-models-lane-has-no-cloud-default-and-a-ctx-opencode-fits
+    event: {type: note, ts: "2026-12-08T01:37:51Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

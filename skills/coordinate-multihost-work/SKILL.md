@@ -114,7 +114,7 @@ coordinator's control, because a host can still claim without the helper.
 ## Is Any Host's Work Stranded — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/salvage-audit.sh                    # or --branch <ref> --pattern refs/heads/work/*
+tillandsias-plan script run scripts/lua/salvage-audit.lua   # or -- --branch <ref> --pattern refs/heads/work/*
 ```
 
 Order 1226-jb8y. Reports each salvage/work ref that holds content not on the
@@ -472,7 +472,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     carry the prefix (the README) are not hosts and are skipped:
 
     ```bash
-    scripts/loop-status-metrics-audit.sh
+    tillandsias-plan script run scripts/lua/loop-status-metrics-audit.lua
     ```
 
     **RUN THE SCRIPT. DO NOT RETYPE THE LOOP.** The audit used to live here as
@@ -481,7 +481,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     paraphrase dropped both fixes and two figures filed into packet 1074-96z9
     came out of the wrong entry. A corrected instrument that lives in prose gets
     retyped, and a retyped command is a new command with none of the
-    corrections. The loop is now `scripts/loop-status-metrics-audit.sh` and the
+    corrections. The loop is now `scripts/lua/loop-status-metrics-audit.lua` and the
     two fixes travel with it:
 
     -   **Sort by NAME, never by mtime.** After a merge or a checkout every

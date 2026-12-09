@@ -5,7 +5,7 @@
 -- twice? Ported from the .sh of the same name (2412-ewmt); its breadth sibling is
 -- test-plan-binary-probe-usage-determinism-corpus.lua (--ci-full only).
 --
--- WHY. On 2026-09-12 check-plan-binary-probe-usage.sh returned a different verdict on an
+-- WHY. On 2026-09-12 check-plan-binary-probe-usage.sh (Lua since 2701-gr4c) returned a different verdict on an
 -- unchanged tree between consecutive runs: 10 runs split 7/3, and exactly one file flipped, the
 -- largest. THE CAUSE, kept so nobody "simplifies" the fix away: the eligibility test was
 -- `printf | grep -v | grep -q`; grep -q exits on its first match and SIGPIPEs the writer, and under
@@ -26,9 +26,15 @@
 local fixture = require "common.fixture"
 local T = fixture.new("plan-binary-probe-usage-determinism")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
-local GUARD = ROOT .. "/scripts/check-plan-binary-probe-usage.sh"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+local GUARD = "scripts/lua/check-plan-binary-probe-usage.lua" -- the .sh until 2701-gr4c
 local RUNS = tonumber(env.get("TILLANDSIAS_DETERMINISM_RUNS") or "") or 20
+-- The file that flaked on 2026-09-12 was scripts/test-fragment-status-loss.sh. It is
+-- Lua since 2717-7v6d, so its bytes are FROZEN as data (a synthetic stand-in of the
+-- same size did not reproduce the flake) and planted under its old name in the tree.
 local SUBJECT = "scripts/test-fragment-status-loss.sh"
+local FROZEN = "scripts/fixtures/probe-usage-flake-subject.sh.txt"
 local PROBE = "resolve_plan_binary() { echo /bin/true; }\n"
 
 local function tree(subject_body)
@@ -38,14 +44,14 @@ local function tree(subject_body)
     if subject_body then fs.write(d.rel .. "/" .. SUBJECT, subject_body) end
     return d
 end
-local function guard(d)
-    return T:run{ SH, GUARD, env = { PLAN_PROBE_ROOT = d.abs }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000, refusal_ok = true }
+local function guard(d, subject)
+    return T:run{ PLAN, "script", "run", subject or GUARD, env = { PLAN_PROBE_ROOT = d.abs }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000, refusal_ok = true }
 end
 
-if not fs.exists(SUBJECT) then
-    T:arm("1 the real flaking file is present (this arm has no subject without it)", false, SUBJECT .. " is absent")
+if not fs.exists(FROZEN) then
+    T:arm("1 the real flaking file is present (this arm has no subject without it)", false, FROZEN .. " is absent")
 else
-    local d = tree(fs.read(SUBJECT))
+    local d = tree(fs.read(FROZEN))
     local seen, order, t0 = {}, {}, time.now_ms()
     for _ = 1, RUNS do
         local v = text.trim(guard(d).stdout or "")
@@ -60,4 +66,13 @@ local p = tree(table.concat(pad))
 local misses = 0
 for _ = 1, RUNS do if guard(p).code == 0 then misses = misses + 1 end end
 T:arm("2 a planted violation is refused " .. RUNS .. "/" .. RUNS, misses == 0, "missed on " .. misses .. " runs (the 1130-qk7d symptom)")
+
+-- 3 MUTANT: a guard whose compliance test always passes lets arm 2's planted
+-- violation through, so arm 2 can see the difference.
+local src = fs.read(GUARD) or ""
+local mut = src:gsub("local function uses_probe%(code%)", "local function uses_probe(code) do return true end", 1)
+local M = T:scratch("mutant")
+fs.write(M.rel .. "/pbu.lua", mut)
+local mr = guard(p, M.rel .. "/pbu.lua")
+T:arm("3 MUTANT a guard that calls every file compliant passes the planted violation", mut ~= src and mr.code == 0, "rc=" .. tostring(mr.code))
 T:finish()

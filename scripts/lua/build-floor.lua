@@ -11,11 +11,14 @@
 --            row) plus every litmus file the diff touches, run one by one
 --            through scripts/run-litmus-test.sh --test. A size:long test, or
 --            one that would overrun the budget, is SKIPPED BY NAME, never
---            silently; the queue runs it.
+--            silently; the queue runs it. A test whose every step named a
+--            skip (the runner's `passed=0 advisory=0 skipped=N`, e.g.
+--            skip:browser-ephemeral:no-display under this cleared env) asked
+--            no question: it is counted NOT-RUN by name, never as ran (2638-u5pu).
 -- The diff is against the merge base with origin/linux-next (TILLANDSIAS_FLOOR_BASE
 -- overrides), working tree included. The packet comes from the branch name
 -- work/<order> (TILLANDSIAS_FLOOR_ORDER overrides).
--- Verdict: ok:floor:fmt=<s>:lua=<n>:litmus=<ran>ran/<skipped>skipped:<secs>s (0)
+-- Verdict: ok:floor:fmt=<s>:lua=<n>:litmus=<ran>ran/<skipped>skipped/<notrun>not-run:<secs>s (0)
 --        | violation:floor:<what> (1) | could-not-run:floor:<why> (2)
 local t0 = time.now_ms()
 local budget_ms = (tonumber(env.get("TILLANDSIAS_FLOOR_BUDGET_S") or "") or 110) * 1000
@@ -112,6 +115,7 @@ for _, p in ipairs(changed) do
     if n and fs.exists(at(p)) then want(n) end
 end
 local ran, skipped, skipped_names = 0, 0, {}
+local notrun, notrun_names = 0, {}
 for _, n in ipairs(names) do
     local file = "openspec/litmus-tests/litmus-" .. n .. ".yaml"
     local y = fs.exists(at(file)) and fs.read(at(file)) or ""
@@ -123,16 +127,24 @@ for _, n in ipairs(names) do
         skipped_names[#skipped_names + 1] = n .. "(" .. (size == "long" and "size:long" or "budget") .. ")"
     else
         local r = run({ BASH, at("scripts/run-litmus-test.sh"), "--test", "litmus:" .. n, "--compact" }, math.max(left(), 20000))
-        ran = ran + 1
-        if not r.ok then
-            log.raw(text.trim((r.stdout or "") .. "\n" .. (r.stderr or "")))
-            problems[#problems + 1] = "litmus:" .. n
+        local o = (r.stdout or "") .. "\n" .. (r.stderr or "")
+        local p, a, s = o:match("passed=(%d+) advisory=(%d+) skipped=(%d+)")
+        if r.ok and p and tonumber(p) + tonumber(a) == 0 and tonumber(s) > 0 then
+            notrun = notrun + 1
+            notrun_names[#notrun_names + 1] = n .. "(" .. (o:match("(skip:[%w%-:]+)") or "skip") .. ")"
+        else
+            ran = ran + 1
+            if not r.ok then
+                log.raw(text.trim(o))
+                problems[#problems + 1] = "litmus:" .. n
+            end
         end
     end
 end
 if #skipped_names > 0 then log.raw("floor: skipped (the queue runs them): " .. table.concat(skipped_names, ", ")) end
-log.raw("floor: litmus " .. ran .. " ran, " .. skipped .. " skipped" .. (order ~= "" and (" (packet " .. order .. ")") or " (no work/<order> branch)"))
+if #notrun_names > 0 then log.raw("floor: not-run, every step named a skip: " .. table.concat(notrun_names, ", ")) end
+log.raw("floor: litmus " .. ran .. " ran, " .. skipped .. " skipped, " .. notrun .. " not-run" .. (order ~= "" and (" (packet " .. order .. ")") or " (no work/<order> branch)"))
 
 local secs = math.floor((time.now_ms() - t0) / 1000)
 if #problems > 0 then verdict.emit("violation:floor:" .. table.concat(problems, ";"), 1) end
-verdict.emit(string.format("ok:floor:fmt=%s:lua=%d:litmus=%dran/%dskipped:%ds", fmt, lua_n, ran, skipped, secs), 0)
+verdict.emit(string.format("ok:floor:fmt=%s:lua=%d:litmus=%dran/%dskipped/%dnot-run:%ds", fmt, lua_n, ran, skipped, notrun, secs), 0)

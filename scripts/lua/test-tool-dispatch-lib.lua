@@ -1,5 +1,5 @@
 -- @env PATH HOME TOOLBOX_PATH container
--- @trace order:799-tb7q, order:956-llei, order:2387-b6v2
+-- @trace order:799-tb7q, order:956-llei, order:2387-b6v2, order:2654-vh6k
 --
 -- test-tool-dispatch-lib.lua — scripts/lib/tool-dispatch.sh resolves a host tool to its bare name,
 -- falls back to the documented toolbox invocation, and names a tooling gap when neither has it;
@@ -54,14 +54,20 @@ if on_mask("jq") then
     T:arm("PRECONDITION: jq is unreachable on the masked PATH", false, "jq still reachable — the fallback arm would test nothing")
 elseif not on_mask("toolbox") then
     out.line("skip: no toolbox on this host: the fallback arm is not applicable")
+elseif T:run{ BASH, "-s", stdin = 'toolbox run --container tillandsias-builder true >/dev/null 2>&1\n' }.code ~= 0 then
+    -- 2654-vh6k: toolbox on PATH is not the container reachable. Under a cleared
+    -- environment (the floor runs litmus that way: no XDG_RUNTIME_DIR, no session
+    -- bus) toolbox cannot enter it, and the arm read '' as a dispatch failure.
+    -- Measured on lenovinha 2026-12-06, red the same way on trunk's fixture.
+    out.line("skip: the tillandsias-builder toolbox is not reachable from this environment: the fallback arm is not applicable")
 else
     got = lib(mask, "resolve_tool", "jq")
     T:arm("host tool absent -> the documented toolbox invocation", got == "toolbox run --container tillandsias-builder jq", "'" .. got .. "'")
 end
 
 local bare_jq = {}
-for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh", "scripts/check-stranded-in-progress.sh",
-                    "scripts/check-mcp-expert-health.sh", "scripts/generate-dashboard.sh", "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
+for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh",
+                    "scripts/check-mcp-expert-health.sh", "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
     if #hits(f, { "| jq ", "^%s*jq ", "%$%(jq " }) > 0 then bare_jq[#bare_jq + 1] = f end
 end
 T:arm("the converted callers route jq through the dispatch", #bare_jq == 0, table.concat(bare_jq, " ") .. " still call jq bare")
@@ -86,14 +92,25 @@ for f in (T:run{ "git", "-C", ROOT, "ls-files", "scripts/*.sh" }.stdout or ""):g
 local hd = proc.run{ argv = files, cwd = ROOT, timeout_ms = 120000 }
 T:arm("no $JQ inside any heredoc — generated scripts keep bare jq", hd.code == 0 and text.trim(hd.stdout or "") == "", "$JQ appears inside a heredoc: " .. tostring(hd.status) .. " " .. (hd.stdout or "") .. (hd.stderr or hd.why or ""))
 
+-- The converted openssl callers. 2654-vh6k: 2609-gt7x (14fe8ade5) retired
+-- diagnose-proxy.sh's TLS interception and with it every openssl call and its
+-- CERTS_DIR, so it left this population. The population arm below keeps the list
+-- honest: a listed file that never invokes "$OPENSSL" is a stale entry, and it
+-- read here as a CERTS_DIR outside a measured root.
+local OPENSSL_CALLERS = { "scripts/run-forge-project.sh", "scripts/orchestrate-enclave.sh" }
+local idle = {}
+for _, f in ipairs(OPENSSL_CALLERS) do
+    if #hits(f, { '"%$OPENSSL"' }) == 0 then idle[#idle + 1] = f end
+end
+T:arm("every listed openssl caller still invokes \"$OPENSSL\" (no stale population)", #idle == 0, table.concat(idle, " ") .. " never invoke openssl")
 local ssl = {}
-for _, f in ipairs{ "scripts/diagnose-proxy.sh", "scripts/run-forge-project.sh", "scripts/orchestrate-enclave.sh" } do
+for _, f in ipairs(OPENSSL_CALLERS) do
     if not text.contains(src(f), "resolve_tool openssl") then ssl[#ssl + 1] = f .. " does not resolve openssl through the dispatch" end
     if #hits(f, { "^%s*openssl ", "| openssl ", "%$%(openssl " }) > 0 then ssl[#ssl + 1] = f .. " still calls openssl bare" end
 end
 T:arm("the converted openssl callers resolve it through the dispatch", #ssl == 0, table.concat(ssl, "; "))
 local certs = {}
-for _, f in ipairs{ "scripts/diagnose-proxy.sh", "scripts/run-forge-project.sh", "scripts/orchestrate-enclave.sh" } do
+for _, f in ipairs(OPENSSL_CALLERS) do
     local cd = src(f):match('CERTS_DIR="?[^"\n]*"?') or ""
     if not (text.contains(cd, "mktemp") or text.contains(cd, "/tmp/") or text.contains(cd, "TILLANDSIAS_CA_DIR")) then certs[#certs + 1] = f .. ": " .. cd end
 end

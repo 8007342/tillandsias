@@ -1,6 +1,6 @@
 ---
 name: smoke-curl-install-and-test-e2e
-description: Clean-room end-to-end smoke test of a PUBLISHED release. Curl-installs the latest release binary from GitHub, does a full `podman system reset --force`, runs `tillandsias --debug --init` from a pristine state, and (if init is clean) launches `tillandsias --cloud 8007342/tillandsias --opencode` with ONE short fixed smoke prompt (run the credential guard, reply with a fixed token; never the /meta-orchestration loop, 1941-smkp). Every issue observed — by this skill's agent during install/reset/init, or by the agent's one turn inside the forge — is filed as a plan/issues work packet for later pickup by /advance-work-from-plan.
+description: Clean-room end-to-end smoke test of a PUBLISHED release. Curl-installs the latest release binary from GitHub, wipes Tillandsias' own podman substrate (scripts/lua/tillandsias-substrate-reset.lua; toolbox containers survive), runs `tillandsias --debug --init` from a pristine state, and (if init is clean) launches `tillandsias --cloud 8007342/tillandsias --opencode` with ONE short fixed smoke prompt (run the credential guard, reply with a fixed token; never the /meta-orchestration loop, 1941-smkp). Every issue observed — by this skill's agent during install/reset/init, or by the agent's one turn inside the forge — is filed as a plan/issues work packet for later pickup by /advance-work-from-plan.
 ---
 
 > **Disk preflight (order 1878-2cwt, D5).** Before creating a worktree or
@@ -30,8 +30,8 @@ become `plan/issues/` work packets so they flow through the normal
 
 | Host | Installer | Destructive substrate | Re-provision |
 |---|---|---|---|
-| immutable Linux | `scripts/install.sh` via release curl URL | `podman system reset --force` | `tillandsias --debug --init` |
-| mutable Linux | `scripts/install.sh` via release curl URL | `podman system reset --force` | `tillandsias --debug --init` |
+| immutable Linux | `scripts/install.sh` via release curl URL | scoped substrate wipe (2679-v7nr) | `tillandsias --debug --init` |
+| mutable Linux | `scripts/install.sh` via release curl URL | scoped substrate wipe (2679-v7nr) | `tillandsias --debug --init` |
 | macOS | `scripts/install-macos.sh` via release curl URL — **launches the tray and begins VM provisioning; not a download test (1281-pgit)** | remove Tillandsias app state/cache VM dirs | installed tray `--provision` + `--diagnose --json` |
 | Windows | `scripts/install-windows.ps1` release path when available | `wsl --unregister tillandsias`, runtime-cache purge BY NAME (`%USERPROFILE%\.cache\tillandsias`, `%APPDATA%\tillandsias`; never `%LOCALAPPDATA%\tillandsias\wsl-build`, the builder distro — 1295-b4i8), plus `vault-shamir-share-v1` + `vault-root-token-v1` cleared from Credential Manager (keeping `tillandsias-vm-uuid`) | installed tray provision/diagnose — implemented by the §3 "Windows" block (`--provision-once`, `--status-once --json` polled to Ready, `--diagnose --json` LAST) |
 
@@ -46,9 +46,12 @@ tray's SOFT `--reset-state` once the new binary is in place
 images. §2 then destroys the rest. So the authorisation is read in §0 step 6,
 **before §1**, and a run without it stops there.
 
-On Linux, Step 2 runs **`podman system reset --force`**, which irreversibly
-deletes ALL Podman state for this user: every container, image, volume, network,
-and secret — including:
+On Linux, Step 2 runs **`scripts/lua/tillandsias-substrate-reset.lua --apply`**, which
+irreversibly deletes every container, image, volume, network and secret Tillandsias
+OWNS (name prefix `tillandsias-`, label `tillandsias.*`, image `localhost/tillandsias-*`)
+and never a container labelled `com.github.containers.toolbox` (2679-v7nr: the old
+`podman system reset --force` wiped the host's `tillandsias-builder` toolbox). Run it
+with `--dry-run` first to list what it would remove. What goes includes:
 
 - the `tillandsias-vault-data` volume (Vault's sealed store),
 - every project mirror volume (`tillandsias-mirror-*`),
@@ -571,7 +574,17 @@ and no `sha256: ok` line, so its only version evidence was `--diagnose`
 CONSOLE, so step 1 tees the console into `01-install.log`. The pin goes on
 `bash`, not on `curl` (install-macos.sh line 24). The installer opens the app.
 That relaunch is part of an in-place install, and no login item is registered
-(no `--login-item`). The macOS tray has no `--status-once`, so Ready is
+(no `--login-item`).
+
+The reopened app runs its OWN bring-up, and on an unclean previous stop that is
+a REBUILD of the guest disk in the same directory. So step 3 first waits for it
+with `scripts/lua/wait-tray-ready.lua`, which ends on the tray log's `event=Routing
+Proxy` after the install and never on the first `phase=Ready` (1751-ipuw).
+MEASURED on v56.12.6.1, 2026-12-06 (2641-zbcu): a `--provision` started beside the
+rebuild raced it and failed with `rootfs.qcow2: No such file or directory`. The
+same run found the two other traps fixed below: the CLI forge lane refuses with
+rc 3 while the menu-bar tray runs, and the tray tarball's digest is only in
+`SHA256SUMS-macos`. The macOS tray has no `--status-once`, so Ready is
 `--provision` exiting 0 plus `--diagnose --json` reporting `provisioned: true`,
 this tag's `version`, and `guest_binary_staged_matches_bundle: true`. Run the
 §0 step 2 resolve block first, in the same shell, so `SMOKE_TAG` is set.
@@ -581,9 +594,11 @@ this tag's `version`, and `guest_binary_staged_matches_bundle: true`. Run the
 set -uo pipefail
 E=target/smoke-e2e
 # -1: archive the previous round, then date this one.
-if [ -d "$E" ] && [ -n "$(find "$E" -maxdepth 1 -type f -print -quit)" ]; then
+# Directories move too: a leftover evidence DIRECTORY (05-kernel-fault-*) once
+# survived a files-only archive into the next round (2641-zbcu).
+if [ -d "$E" ] && [ -n "$(find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -print -quit)" ]; then
     A="$E/_archived-$(date -u +%Y%m%dt%H%M%Sz)"; mkdir -p "$A"
-    find "$E" -maxdepth 1 -type f -exec mv {} "$A"/ \;
+    find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -exec mv {} "$A"/ \;
 fi
 mkdir -p "$E"
 # 0: the tag must already be resolved and well formed.
@@ -600,6 +615,9 @@ curl -fsSL "$BASE/install-macos.sh" -o "$E/.install-macos.sh" || { echo "refused
 got="$(shasum -a 256 "$E/.install-macos.sh" | cut -d' ' -f1)"; pub="$(sums_line install-macos.sh)"
 printf 'computed=%s\npublished=%s\n' "$got" "$pub" > "$E/01-installer.sha256"
 [ -n "$pub" ] && [ "${pub%% *}" = "$got" ] || { echo "refused:in-place-macos:installer-sha256-mismatch"; exit 1; }
+# The tray log mark for step 3's wait: the second BEFORE the installer reopens
+# the app, with NO trailing Z (wait-tray-ready.lua compares it as text).
+TRAY_SINCE="$(date -u +%Y-%m-%dT%H:%M:%S)"
 TILLANDSIAS_VERSION="$SMOKE_TAG" bash "$E/.install-macos.sh" > "$E/01-install.log" 2>&1
 RC=$?; printf 'install_exit=%s\n' "$RC" > "$E/01-install-exit.txt"
 rm -f "$E/.install-macos.sh"
@@ -616,7 +634,12 @@ TRAY=/Applications/Tillandsias.app/Contents/MacOS/tillandsias-tray
 "$TRAY" --version > "$E/01-version.txt" 2>&1
 grep -qE "(^|[^0-9.])${V//./\\.}([^0-9.]|\$)" "$E/01-version.txt" || { echo "refused:in-place-macos:version-not-$SMOKE_TAG"; exit 1; }
 
-# 3: no reset. Provision in place, then diagnose.
+# 3: no reset. FIRST wait for the reopened tray's own bring-up (2641-zbcu), then
+#    provision in place and diagnose.
+./target/release/tillandsias-plan script run scripts/lua/wait-tray-ready.lua -- \
+    --log "$HOME/Library/Logs/tillandsias/tray.log" --since "$TRAY_SINCE" --timeout-s 2400 \
+    > "$E/03-tray-ready.txt" 2>&1 \
+    || { echo "refused:in-place-macos:tray-not-ready ($(tail -1 "$E/03-tray-ready.txt"))"; exit 1; }
 "$TRAY" --provision > "$E/03-provision.log" 2>&1; PRC=$?
 "$TRAY" --diagnose --json > "$E/03-diagnose.json" 2>"$E/03-diagnose.stderr"
 prov="$(grep -oE '"provisioned": *(true|false)' "$E/03-diagnose.json" | grep -oE 'true|false')"
@@ -628,13 +651,20 @@ printf 'provision_exit=%s provisioned=%s version=%s guest_binary_staged_matches_
 ```
 
 Step 4 is one forge lane through the installed tray, with the SMOKE-AGENT-OK
-prompt. The log keeps NO sign-in line:
+prompt. The log keeps NO sign-in line. The CLI lane refuses with rc 3 while the
+menu-bar tray is running ("quit the tray … and re-run"), so the block quits the
+app with an Apple event first (osascript's -128 is normal) and reopens it after.
+A clean quit drains the VM and does NOT trigger a rebuild:
 
 ```bash
+osascript -e 'quit app "Tillandsias"' >/dev/null 2>&1
+for _ in $(seq 1 70); do pgrep -f "Tillandsias.app/Contents/MacOS/tillandsias-tray" >/dev/null || break; sleep 1; done
+pgrep -f "Tillandsias.app/Contents/MacOS/tillandsias-tray" >/dev/null && { echo "refused:in-place-macos:tray-did-not-quit"; exit 1; }
 P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
 "$TRAY" --cloud 8007342/tillandsias --opencode --prompt "$P" 2>&1 \
   | grep -viE 'device|login|code|verif|token|auth' > "$E/04-opencode.log"
 LRC="${PIPESTATUS[0]}"; printf 'rc=%s\n' "$LRC" >> "$E/04-opencode.log"
+open -a Tillandsias
 [ "$LRC" = 0 ] || { echo "refused:in-place-macos:lane-exit-$LRC"; exit 1; }
 ```
 
@@ -644,7 +674,10 @@ section does not write a second one.
 
 Step 5 writes `credential-step.txt` with the same wording as Windows. Step 6 is
 §5a with `--regime darwin-arm64` and the asset
-`tillandsias-tray-<ver>-macos-arm64.tar.gz`.
+`tillandsias-tray-<ver>-macos-arm64.tar.gz`. That asset's digest is listed only in
+`SHA256SUMS-macos`, so on this lane the §5a block's download reads
+`-p SHA256SUMS-macos`, not `-p SHA256SUMS` (whose awk finds nothing and stops
+the attest at "no RC sha or asset sha256").
 
 ---
 
@@ -984,7 +1017,7 @@ If `TILLANDSIAS_DESTRUCTIVE_RESET_OK=0` is set, the run should have stopped at
 **What §2 still destroys, given that §1's SOFT reset already removed the
 containers and images** (1324-emdf). The installer's reset kept all of the
 following, so this section is where it goes:
-- **Linux**: `podman system reset --force` removes every podman volume,
+- **Linux**: the scoped substrate wipe removes every Tillandsias-owned podman volume,
   including `tillandsias-vault-data` and the project mirrors
   (`tillandsias-mirror-*`), and any image the SOFT reset left behind.
   `scripts/clear-vault-host-credentials.sh` then removes the keyring shares,
@@ -1002,7 +1035,7 @@ Run the reset immediately. On Linux this step is mandatory.
 _T0="$(timing_now_ms)"
 TILLANDSIAS_SMOKE_LOCK_LOG=target/smoke-e2e/00-smoke-lock.log \
   "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
-  podman system reset --force 2>&1 | tee target/smoke-e2e/02-reset.log
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --apply 2>&1 | tee target/smoke-e2e/02-reset.log
 RESET_RC=${PIPESTATUS[0]}; printf 'reset_exit=%s\n' "$RESET_RC" | tee target/smoke-e2e/02-reset-exit.txt
   # 900-z3kv (operator ruling 2026-09-13, landed by yoga): the reset is the baseline, and
   # an empty podman store is not a cold room — clear the host-held Vault credentials
@@ -1016,12 +1049,11 @@ timing_emit smoke-destructive-reset smoke "$_T0" "${RESET_RC:-1}" || true
 test -n "$RESET_RC" && test "$RESET_RC" -eq 0
 ```
 
-Confirm afterward that the store is empty:
+Confirm afterward that no Tillandsias-owned object remains (2679-v7nr: toolbox
+containers, label `com.github.containers.toolbox`, are kept by design):
 ```bash
-CONTAINERS="$(podman ps -aq)"; VOLUMES="$(podman volume ls -q)"; IMAGES="$(podman images -q)"
-printf '[containers]\n%s\n[volumes]\n%s\n[images]\n%s\n' "$CONTAINERS" "$VOLUMES" "$IMAGES" \
-  | tee target/smoke-e2e/02-empty-store.txt
-test -z "$CONTAINERS"; test -z "$VOLUMES"; test -z "$IMAGES"
+"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/tillandsias-substrate-reset.lua -- --verify 2>&1 | tee target/smoke-e2e/02-empty-store.txt
+test "${PIPESTATUS[0]}" -eq 0
 ```
 
 **`0 volumes` is not `Vault's data is gone`, and the gap ran for ~2.5

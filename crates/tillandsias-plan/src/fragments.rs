@@ -1008,7 +1008,7 @@ pub fn with_claim_story(body: &str, story: &str) -> String {
 
 /// ORDER 1458-8y85 — insert `replaces_sha256: "<hex>"` into the FIRST status
 /// entry of a set-field body (the one row set-field writes), right after its
-/// `host:` line. The fold ignores the key; check-append-vs-origin-fold.sh reads it.
+/// `host:` line. The fold ignores the key; check-append-vs-origin-fold.lua reads it.
 pub fn with_replace_acknowledgement(body: &str, sha256: &str) -> String {
     if sha256.is_empty() {
         return body.to_string();

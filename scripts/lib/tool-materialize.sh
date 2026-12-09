@@ -12,7 +12,8 @@
 #
 # 133x. For a FLAT caller with 7-9 sites that is ~2 s and acceptable, which is
 # why the 799-tb7q sweep converted 23 of them and stopped. For a caller that
-# invokes jq inside a LOOP it is ruinous: measure-bands.sh's shape — 9 sites in
+# invokes jq inside a LOOP it is ruinous: measure-bands.sh's shape (since
+# ported to Lua, 2699-7r59) — 9 sites in
 # a loop — projects to 238 s over 100 iterations, on exactly the tool-less host
 # the dispatch exists to serve. That is what "unusably slow" meant.
 #

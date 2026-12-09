@@ -15,7 +15,8 @@
 # What it checks:
 #   1. Ghost traces — @trace referencing non-existent specs
 #   2. Zero-trace specs — specs with no @trace annotations in the codebase
-#   3. Stale changes — active changes older than 7 days
+#   3. Stale changes — active changes no commit has touched in 7 days
+#      (via scripts/lua/check-openspec-stale-changes.lua; 2639-ztq3, 2643-7t5a)
 #   4. Cheatsheet source binding — INDEX.json ↔ local: path ↔ file consistency
 #      (via scripts/lua/check-cheatsheet-sources.lua --no-sha)
 #      ERRORS from the binding check are printed as warnings.
@@ -265,62 +266,27 @@ zero_trace_check() {
 }
 
 # --- 3. Active change staleness check ---------------------------------------
-# Flag changes with created: dates older than 7 days.
-
+# Flag active changes nobody has touched in 7 days: scripts/lua/check-openspec-stale-changes.lua
+# (ported, 2639-ztq3 / 2643-7t5a). It ages a change from its last commit, not its
+# created: date, so updating a change clears its notice, and it reads quoted dates
+# and reports an unparseable one by name instead of skipping it.
 staleness_check() {
     [[ -d "$CHANGES_DIR" ]] || return 0
+    local checker="scripts/lua/check-openspec-stale-changes.lua"
+    [[ -f "${REPO_ROOT}/${checker}" ]] || return 0
 
-    local today_epoch
-    today_epoch="$(date +%s 2>/dev/null)" || return 0
+    local plan_bin=""
+    plan_bin="$(cd "${REPO_ROOT}" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || plan_bin=""
+    [[ -n "${plan_bin}" ]] || return 0   # no script runner: this check is non-blocking anyway
+    case "${plan_bin}" in ./*) plan_bin="${REPO_ROOT}/${plan_bin#./}" ;; esac
 
-    # Spawn-free per change (order 734-sjb3, second measurement). This loop ran
-    # dirname + two basenames + a four-stage grep|head|sed|tr pipeline for every
-    # change directory -- eight processes each, and on Windows a spawn costs far
-    # more than the work. Parameter expansion and a read loop do the same job
-    # with none. Only `date -d` remains, once per surviving change, because
-    # parsing YYYY-MM-DD to epoch in bash is not worth the subtlety.
-    # Measured: 3.6s -> 0.6s.
-    for yaml_file in "$CHANGES_DIR"/*/.openspec.yaml; do
-        [[ -f "$yaml_file" ]] || continue
-
-        local change_dir="${yaml_file%/.openspec.yaml}"
-        local change_name="${change_dir##*/}"
-
-        # Skip the archive directory
-        [[ "$change_name" == "archive" ]] && continue
-
-        if spec_is_ignored "$change_name"; then
-            continue
-        fi
-
-        # Extract created: date (YYYY-MM-DD format) — first match wins, exactly
-        # as the old `| head -1` did.
-        local created_date="" line
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ "$line" =~ ^created:[[:space:]]*(.*)$ ]]; then
-                created_date="${BASH_REMATCH[1]//[[:space:]]/}"
-                break
-            fi
-        done < "$yaml_file"
-
-        [[ -z "$created_date" ]] && continue
-
-        # Parse date to epoch
-        local created_epoch
-        # GNU then BSD. `date -d` is GNU-only and its failure lands on a
-        # `|| continue`, so on macOS this whole staleness check silently
-        # skipped EVERY change — a warning that could never fire, which is
-        # indistinguishable from "nothing is stale" (784-dwkh).
-        created_epoch="$(date -d "$created_date" +%s 2>/dev/null \
-            || date -j -u -f '%Y-%m-%d' "${created_date%%T*}" +%s 2>/dev/null)" || continue
-
-        local age_days=$(( (today_epoch - created_epoch) / 86400 ))
-
-        if [[ "$age_days" -ge 7 ]]; then
-            echo "  ⚠ OpenSpec: change '$change_name' is $age_days days old — consider archiving or updating" >&2
-            warnings=$((warnings + 1))
-        fi
-    done
+    local output line
+    output="$(cd "${REPO_ROOT}" && "${plan_bin}" script run "${checker}" 2>&1)" || true
+    while IFS= read -r line; do
+        case "$line" in
+            '  ⚠ '*) echo "$line" >&2; warnings=$((warnings + 1)) ;;
+        esac
+    done <<< "${output}"
 }
 
 # ORDER 2083-6k44. Both cheatsheet phases below run a checker that first does

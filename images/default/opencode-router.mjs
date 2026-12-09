@@ -42,10 +42,35 @@
 import http from "node:http";
 import { lookup } from "node:dns/promises";
 import { Readable } from "node:stream";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { createConnection } from "node:net";
+import { freemem, totalmem } from "node:os";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
+// Local Experts (2679-ssp7, lane W2 of hybrid-cloud-frontier-local-experts):
+// tillandsias-experts/<domain> is served by expert-serve, the grounded
+// loopback endpoint the forge starts beside its MCP servers. The router lists
+// the ids and hands the turn over with only the model renamed to the bare
+// domain; expert-serve's status, content type and body come back untouched.
+// No Lemonade, no cloud pick, no fallback: an unreachable expert-serve is a 502.
+const EXPERTS_PREFIX = "tillandsias-experts/";
+const EXPERT_DOMAINS = ["all", "spec", "code", "methodology", "cheatsheet", "retrieve"];
+const expertsPort = Number(process.env.TILLANDSIAS_EXPERT_SERVE_PORT || 11436);
+async function experts(res, payload, controller) {
+  const url = `http://localhost:${expertsPort}/v1/chat/completions`;
+  const body = JSON.stringify({ ...payload, model: String(payload.model).slice(EXPERTS_PREFIX.length) });
+  let r;
+  try {
+    r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: controller.signal });
+  } catch (e) {
+    return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${e.cause?.code || e.message}). It starts with the forge's MCP servers; check the forge lane log for "expert-serve".`);
+  }
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/octet-stream", "cache-control": "no-store" });
+  if (r.body) for await (const chunk of r.body) res.write(chunk);
+  res.end();
+}
 const jsonHeaders = { "content-type": "application/json" };
 const ROLE_DEFAULTS = {
   ROUTER: "Qwen3-4B-Instruct-2507-GGUF", // the only fast non-reasoning model measured (0.07 s TTFT)
@@ -73,13 +98,304 @@ function loadProfile() {
   for (const file of candidates) {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
-      if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [] };
+      if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
+        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {} };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
-  return { name: "default", roles: {}, max_resident: 0, preload: [] };
+  return { name: "default", roles: {}, max_resident: 0, preload: [], context_budget: 0 };
 }
 const PROFILE = loadProfile();
+// param_set (2722-eyvg, lane A of router-adaptive-runtime-and-ab-testing): every
+// runtime parameter a resident model runs with, declared in the role map's
+// profiles.<p>.param_sets. Its id is computed HERE from the fields, never read
+// from the key: one key=value line per field, keys in ascending byte order,
+// joined by LF, integers in decimal; id = first 12 hex of sha256. The Rust twin
+// is crates/tillandsias-metrics/src/param_set.rs; scripts/lua/check-lane-param-sets.lua
+// holds the keys and images/inference/lemonade-lane.sh to the same ids.
+function paramSetId(fields) {
+  const lines = [];
+  for (const k of Object.keys(fields).filter(k => !k.startsWith("_")).sort()) {
+    const v = fields[k];
+    if (!/^[a-z0-9_]+$/.test(k)) return null;
+    if (Number.isInteger(v) && v >= 0) lines.push(`${k}=${v}`);
+    else if (typeof v === "string" && v && !/[=\r\n]/.test(v)) lines.push(`${k}=${v}`);
+    else return null;
+  }
+  return lines.length ? createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 12) : null;
+}
+const PARAM_SETS = new Map();
+for (const [key, fields] of Object.entries(PROFILE.param_sets || {})) {
+  const id = paramSetId(fields || {});
+  if (!id || !fields.model) continue;
+  if (id !== key) console.error(`Lemonade router: param_set ${key} in the ${PROFILE.name} profile hashes to ${id}; spans name ${id}. ` +
+    "Re-key it (scripts/lua/check-lane-param-sets.lua prints the ids).");
+  PARAM_SETS.set(fields.model, { id, fields });
+}
+// Context meter (2691-pmru, B-W1 of context-metered-local-experts-router). Every
+// local turn is measured on the body the router forwards and answered with eight
+// x-context-* headers, the contract shared with the B0 meter (2685-8mn5).
+// Tokens come from a per-model calibration (OPENCODE_ROUTER_CALIBRATION_FILE,
+// {"models":{"<id>":{"chars_per_token","tool_base_tokens","per_tool_tokens"}}})
+// when one exists, else the estimate ceil(chars/3). The estimate is wrong both
+// ways (yoga, Qwen3-4B: tool turns under-counted 51%, prose over-counted 29-39%),
+// so over budget on an estimate is reported, never refused; over budget on a
+// calibrated count is refused with a typed answer. Budget: the profile's
+// context_budget, else 8192 on the windows profile (25% of 32768), else 0 (none).
+const CONTEXT_BUDGET = Number(process.env.OPENCODE_ROUTER_CONTEXT_BUDGET) || PROFILE.context_budget ||
+  (PROFILE.name === "windows" ? 8192 : 0);
+function calibration(model) {
+  const file = process.env.OPENCODE_ROUTER_CALIBRATION_FILE;
+  if (!file) return null;
+  try {
+    const c = JSON.parse(readFileSync(file, "utf8")).models?.[model];
+    return c && Number(c.chars_per_token) > 0 ? c : null;
+  } catch { return null; }
+}
+// Meter dump (2694-na4q): with OPENCODE_ROUTER_METER_DUMP=<dir>, the FIRST metered
+// local turn of this router process is written to <dir>/<ts>-<sha8>.json as
+// {chars, schema_chars, model, body}, mode 0600, for the B0 calibration corpus.
+// The body holds prompt text: unset writes nothing, and the dump never leaves
+// the file (no event, no metric, no log line carries it).
+let meterDumped = false;
+// 2699-thhe (A4): ctx.first_turn to the tray's curated metrics socket. PUSHED
+// once per router process (one opencode session), never polled; counts, enums
+// and ids only, no prompt text. Opt-in: OPENCODE_ROUTER_METRICS_SOCKET names the
+// socket. The tray answers one verdict line; anything but ok: is logged, and the
+// turn is never delayed or failed by it.
+const SESSION_ID = `s-${randomBytes(6).toString("hex")}`;
+let curatedSent = false;
+function curatedToken(s) {
+  return String(s ?? "").replace(/[^A-Za-z0-9._:/+-]/g, "_").slice(0, 128) || "_";
+}
+// 2708-6y8m: one curated line to the tray's socket; never delays or fails a turn.
+function sendCurated(path, ev) {
+  let reply = "";
+  const sock = createConnection(path);
+  sock.setTimeout(2000);
+  sock.on("connect", () => sock.end(JSON.stringify(ev) + "\n"));
+  sock.on("data", d => { reply += d; });
+  sock.on("timeout", () => sock.destroy());
+  sock.on("error", e => console.error(`Lemonade router: ${ev.kind} not sent (${e.code || e.message})`));
+  sock.on("close", () => {
+    if (reply && !reply.startsWith("ok:")) console.error(`Lemonade router: ${ev.kind} ${reply.trim()}`);
+  });
+}
+// 2708-6y8m: a router experiment is named by OPENCODE_ROUTER_EXPERIMENT; with
+// it and the metrics socket set, every delegated call reports its outcome as
+// router.delegate_outcome. Unset, nothing is sent.
+const EXPERIMENT = curatedToken(process.env.OPENCODE_ROUTER_EXPERIMENT || "");
+function emitDelegateOutcome(role, model, status, startedAt, hinted) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  if (!path || !process.env.OPENCODE_ROUTER_EXPERIMENT) return;
+  const ev = { v: 1, kind: "router.delegate_outcome", session: SESSION_ID, experiment: EXPERIMENT,
+    profile: curatedToken(PROFILE.name), role: curatedToken(role), model: curatedToken(model),
+    status: Math.max(0, Math.floor(status)), latency_ms: Math.max(0, Date.now() - startedAt), hints: Boolean(hinted) };
+  if (hinted && hostSample) ev.mem_free_mb = Math.floor(hostSample.free / 1048576);
+  sendCurated(path, ev);
+}
+// Durable tunings (2727-w6xp C.1): the tray binds this host's layer, THIS
+// project's layer and the verdict record each names, read-only, under
+// TILLANDSIAS_ROUTER_TUNINGS_DIR. The router only reads them, with the
+// tuning_store loader's rules: verdict_id and a future expires_at present,
+// the named verdict record hashes to its id, is `promote`, and its
+// treatment_param_set is the tuning's param_set. Anything else is absent
+// ("-"). A layer's digest is the first 12 hex of sha256 over its canonical
+// JSON, as tuning_store::layer_digest computes it. Read per span (tiny files),
+// so a re-promotion is live; never written, never created.
+// Canonical JSON keeping number literals as written (serde's own text).
+function canonicalJson(text, dropTop) {
+  let i = 0;
+  const ws = () => { while (i < text.length && " \t\r\n".includes(text[i])) i++; };
+  const str = () => {
+    const s = i++;
+    while (text[i] !== '"') { if (text[i] === "\\") i++; if (i >= text.length) throw new Error("eof"); i++; }
+    i++;
+    return JSON.stringify(JSON.parse(text.slice(s, i)));
+  };
+  const val = (depth = 0) => {
+    ws();
+    const c = text[i];
+    if (c === "{") {
+      i++; let kv = []; ws();
+      if (text[i] === "}") { i++; return "{}"; }
+      for (;;) {
+        ws(); if (text[i] !== '"') throw new Error("key");
+        const k = str(); ws(); if (text[i++] !== ":") throw new Error("colon");
+        kv.push([JSON.parse(k), k, val(depth + 1)]); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i++] !== "}") throw new Error("object");
+        break;
+      }
+      if (new Set(kv.map(e => e[0])).size !== kv.length) throw new Error("dup");
+      if (depth === 0 && dropTop) kv = kv.filter(e => e[0] !== dropTop);
+      kv.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      return `{${kv.map(e => `${e[1]}:${e[2]}`).join(",")}}`;
+    }
+    if (c === "[") {
+      i++; const xs = []; ws();
+      if (text[i] === "]") { i++; return "[]"; }
+      for (;;) {
+        xs.push(val(depth + 1)); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i++] !== "]") throw new Error("array");
+        break;
+      }
+      return `[${xs.join(",")}]`;
+    }
+    if (c === '"') return str();
+    const m = /^(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+    if (!m) throw new Error("value");
+    i += m[0].length;
+    return m[0];
+  };
+  const out = val(); ws();
+  if (i !== text.length) throw new Error("trailing");
+  return out;
+}
+const sha12 = s => createHash("sha256").update(s).digest("hex").slice(0, 12);
+function tuningDigest(name, now = Date.now()) {
+  const dir = (process.env.TILLANDSIAS_ROUTER_TUNINGS_DIR || "").trim();
+  if (!dir) return undefined;
+  try {
+    const raw = readFileSync(`${dir}/${name}.json`, "utf8");
+    const t = JSON.parse(raw);
+    const id = t?.verdict_id;
+    if (typeof id !== "string" || !/^[0-9a-f]{12}$/.test(id)) return "-";
+    const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+    const exp = typeof t.expires_at === "string" && RFC3339.test(t.expires_at) ? Date.parse(t.expires_at) : NaN;
+    if (!Number.isFinite(exp) || exp <= now) return "-";
+    const vraw = readFileSync(`${dir}/verdicts/${id}.json`, "utf8");
+    const v = JSON.parse(vraw);
+    if (v?.verdict_id !== id || v.verdict !== "promote") return "-";
+    // Re-hash the record without its id, keeping its number literals.
+    if (sha12(canonicalJson(vraw, "verdict_id")) !== id) return "-";
+    if (typeof t.param_set !== "string" || t.param_set !== v.treatment_param_set) return "-";
+    return sha12(canonicalJson(raw));
+  } catch {
+    return "-";
+  }
+}
+// router.decision (2722-eyvg): one span per local chat turn, OpenTelemetry
+// semantics on a flat curated event: ids, the choice, the meter, the param_set
+// in effect, warmth, timings (ms) and an outcome. Counts, bools, enums and
+// tokens only; never prompt, answer or tool text. Sent after the response is
+// finished, fire-and-forget: to OPENCODE_ROUTER_METRICS_SOCKET when set, else
+// appended to OPENCODE_ROUTER_DECISION_FILE (local NDJSON, mode 0600) when set,
+// else nowhere. Its keys must stay inside ROUTER_DECISION in
+// crates/tillandsias-metrics/src/curated.rs, which refuses anything else.
+const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "parent", "harness", "profile", "host_class",
+  "lane", "role", "model", "model_digest", "candidates", "rejected_fit", "rejected_busy", "pinned_role",
+  "tokens", "budget", "over", "param_set", "params_source", "np", "ctx", "kv_unified", "batch", "ubatch",
+  "tune_session", "tune_project", "tune_host", "exp", "arm", "warm", "cold_load_ms",
+  "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome"]);
+const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
+function newSpan() {
+  return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
+    pinned: false, outcome: "upstream_err" };
+}
+const count = n => Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+function decisionEvent(span) {
+  const ps = PARAM_SETS.get(span.model);
+  const f = ps?.fields ?? {};
+  const total = Date.now() - span.t0;
+  const gen = span.ttft !== undefined ? total - span.ttft : 0;
+  const ev = { v: 1, kind: "router.decision", session: SESSION_ID, trace: span.trace,
+    harness: curatedToken(process.env.OPENCODE_ROUTER_HARNESS || "opencode"), profile: curatedToken(PROFILE.name),
+    lane: "chat", role: curatedToken(span.role), model: curatedToken(span.model), candidates: count(span.candidates) ?? 0,
+    rejected_fit: count(span.rejectedFit), pinned_role: Boolean(span.pinned),
+    tokens: count(span.metered?.tokens), budget: span.metered ? count(Number(CONTEXT_BUDGET) || 0) : undefined,
+    over: span.metered ? Boolean(span.metered.over) : undefined,
+    param_set: ps ? ps.id : "-", params_source: ps ? "declared" : "unknown",
+    np: count(f.np), ctx: count(f.ctx_size), kv_unified: ps ? f.kv_unified === 1 : undefined,
+    batch: count(f.b), ubatch: count(f.ub), warm: span.warm,
+    tune_project: tuningDigest("project"), tune_host: tuningDigest("host"),
+    queue_wait: count(span.queueWait), ttft: count(span.ttft), total: count(total) ?? 0,
+    tok_out: count(span.tokOut), tok_s_x100: span.tokOut && gen > 0 ? count(span.tokOut * 100000 / gen) : undefined,
+    outcome: span.outcome };
+  for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
+  return ev;
+}
+// The router's own admission, before anything leaves: a key off the allowlist
+// or a text-named key is refused here, named, and nothing is sent.
+function decisionRefusal(ev) {
+  for (const k of Object.keys(ev)) {
+    if (TEXT_FIELDS.test(k)) return `text-field:${curatedToken(k)}`;
+    if (!DECISION_FIELDS.has(k)) return `unknown-field:${curatedToken(k)}`;
+    const v = ev[k];
+    if (typeof v === "string" && (!v || v.length > 128 || /[^A-Za-z0-9._:/+-]/.test(v))) return `token-charset:${k}`;
+    if (v !== null && typeof v === "object") return `wrong-type:${k}`;
+  }
+  return null;
+}
+function emitDecision(span) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  const file = process.env.OPENCODE_ROUTER_DECISION_FILE;
+  if (!path && !file) return;
+  const ev = decisionEvent(span);
+  const why = decisionRefusal(ev);
+  if (why) {
+    console.error(`Lemonade router: router.decision not sent (refused:curated-event:${why}). ` +
+      "Why: a span carries counts, ids and enums only. Remedy: keep decisionEvent() inside DECISION_FIELDS and ROUTER_DECISION in curated.rs.");
+    return;
+  }
+  if (path) return sendCurated(path, ev);
+  try {
+    appendFileSync(file, JSON.stringify(ev) + "\n", { mode: 0o600 });
+  } catch (e) {
+    console.error(`Lemonade router: router.decision not written to ${file} (${e.code || e.message})`);
+  }
+}
+function emitFirstTurn(model, metered) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  if (!path || curatedSent) return;
+  curatedSent = true;
+  const ev = { v: 1, kind: "ctx.first_turn", session: SESSION_ID,
+    harness: curatedToken(process.env.OPENCODE_ROUTER_HARNESS || "opencode"),
+    profile: curatedToken(PROFILE.name), model: curatedToken(model),
+    tokens: metered.tokens, token_source: curatedToken(metered.source),
+    chars: metered.chars, schema_chars: metered.schemaChars, schema_tokens: metered.schemaTokens,
+    budget: Math.max(0, Math.floor(Number(CONTEXT_BUDGET) || 0)), over: Boolean(metered.over) };
+  sendCurated(path, ev);
+}
+function dumpFirstTurn(payload, model, metered) {
+  const dir = process.env.OPENCODE_ROUTER_METER_DUMP;
+  if (!dir || meterDumped) return;
+  meterDumped = true;
+  try {
+    const body = JSON.stringify(payload);
+    const sha8 = createHash("sha256").update(body).digest("hex").slice(0, 8);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(`${dir}/${Date.now()}-${sha8}.json`,
+      JSON.stringify({ chars: metered.chars, schema_chars: metered.schemaChars, model, body: payload }),
+      { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    console.error(`Lemonade router: meter dump not written (${e.code || e.message})`);
+  }
+}
+function meter(payload, model) {
+  const tools = Array.isArray(payload.tools) ? payload.tools : [];
+  const schemaChars = JSON.stringify(payload.tools ?? []).length;
+  const chars = JSON.stringify(payload.messages).length + schemaChars;
+  const cal = calibration(model);
+  let tokens, schemaTokens, source;
+  if (cal) {
+    schemaTokens = tools.length ? Math.ceil((Number(cal.tool_base_tokens) || 0) + tools.length * (Number(cal.per_tool_tokens) || 0)
+      + schemaChars / cal.chars_per_token) : 0;
+    tokens = Math.ceil((chars - schemaChars) / cal.chars_per_token) + schemaTokens;
+    source = `calibrated:${model}`;
+  } else {
+    schemaTokens = Math.ceil(schemaChars / 3);
+    tokens = Math.ceil(chars / 3);
+    source = "est-chars/3";
+  }
+  const over = CONTEXT_BUDGET > 0 && tokens > CONTEXT_BUDGET;
+  return { chars, schemaChars, tokens, schemaTokens, source, over, calibrated: Boolean(cal),
+    headers: { "x-context-chars": String(chars), "x-context-schema-chars": String(schemaChars),
+      "x-context-tokens": String(tokens), "x-context-schema-tokens": String(schemaTokens),
+      "x-context-token-source": source, "x-context-budget": String(CONTEXT_BUDGET),
+      "x-context-profile": PROFILE.name, "x-context-over": over ? "1" : "0" } };
+}
 function roleModels(role) {
   const env = (process.env[`OPENCODE_ROUTER_MODEL_${role}`] || "").trim();
   const listed = Array.isArray(PROFILE.roles[role]) ? PROFILE.roles[role] : null;
@@ -101,11 +417,11 @@ function fail(res, status, message) {
   res.end(JSON.stringify({ error: { message, type: "router_error" } }));
 }
 // Fail-soft answer: an ordinary assistant turn, so OpenCode shows the reason.
-function explain(res, payload, message) {
+function explain(res, payload, message, extra = {}) {
   if (res.headersSent) return res.destroy();
   const id = `router-${Date.now()}`;
   const created = Math.floor(Date.now() / 1000);
-  const headers = { "x-local-route-model": "none", "cache-control": "no-store" };
+  const headers = { "x-local-route-model": "none", "cache-control": "no-store", ...extra };
   if (payload?.stream) {
     res.writeHead(200, { ...headers, "content-type": "text/event-stream" });
     const chunk = (delta, finish) => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model: "auto",
@@ -198,6 +514,12 @@ async function admitted(model, signal) {
 // free capacity, and an entry whose status is not "ready" is a load in flight:
 // both read as busy until /health settles.
 const SETTLE_MS = 60000;
+// 2690-4e6h: Lemonade 2026.50.7 /health status is loading, ready, in_use,
+// downsizing, downsized, evicting or unloaded (docs/api/lemonade.md). An idle
+// model is downsized after 60 s and still serves, so these four count as
+// loaded; loading/evicting are in flight (busy) and unloaded is gone.
+const SERVING = new Set(["ready", "in_use", "downsizing", "downsized"]);
+const serving = l => !l.status || SERVING.has(l.status);
 let lastNonEmptyAt = 0;
 // Lemonade 2026.48.3 keys: llm, embedding, reranking, classification,
 // transcription, image, tts; -1 means unlimited, so the role map's
@@ -222,7 +544,7 @@ async function residency(signal) {
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
     const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
-    const unsettled = loaded.some(l => l.status && l.status !== "ready") ||
+    const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
     let max = {};
@@ -240,7 +562,7 @@ async function residency(signal) {
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
   if (!h) return true;
-  if (h.loaded.some(l => l.id === model.id && (!l.status || l.status === "ready"))) return true;
+  if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
   const bound = h.max[pool] ?? h.max["*"] ?? PROFILE.max_resident;
@@ -262,11 +584,13 @@ async function awaitSlot(model, catalog, signal) {
 // Residency bound: a pick that is not loaded, in a full pool, would evict.
 // Keep to a loaded model that fits instead; with none, wait for a slot, then
 // busy.
+let lastHealth = null;
 async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
   const h = await residency(signal);
+  lastHealth = h;
   if (admits(h, selected, catalog)) return selected;
-  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && (!l.status || l.status === "ready")) && fits(m));
+  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
   const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
   if (hit) return hit;
   await awaitSlot(selected, catalog, signal);
@@ -366,14 +690,21 @@ function pick(models, task, images, tools, chars, pinnedRole = null) {
 const PINNED = { fast: "FAST", code: "CODE", think: "THINK", delegate: "DELEGATE", vision: "VISION" };
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
+  const span = newSpan();
   try {
-    return await routeTurn(res, payload, controller);
+    return await routeTurn(res, payload, controller, span);
   } catch (e) {
-    if (e instanceof Busy) return explain(res, payload, busyText(e.message));
+    if (e instanceof Busy) {
+      span.outcome = "busy";
+      return explain(res, payload, busyText(e.message));
+    }
+    span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
     throw e;
+  } finally {
+    emitDecision(span);
   }
 }
-async function routeTurn(res, payload, controller) {
+async function routeTurn(res, payload, controller, span) {
   let models;
   try {
     models = await inventory(controller.signal);
@@ -388,11 +719,37 @@ async function routeTurn(res, payload, controller) {
   const chars = JSON.stringify(payload.messages).length + JSON.stringify(payload.tools ?? []).length;
   const pinned = PINNED[String(payload.model || "").replace(/^lemonade-router\//, "")] ?? null;
   const task = pinned ?? await classify(models, contentText(text?.content), controller.signal);
+  span.pinned = pinned !== null;
+  span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
+  span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, chars)(m)).length;
+  span.rejectedFit = models.length - span.candidates;
   let selected = pick(models, task, images, tools, chars, pinned);
-  if (!selected) return explain(res, payload, "Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs.");
+  if (!selected) {
+    span.outcome = "fit_fail";
+    // Loud and specific: name the measured need and the largest loaded context,
+    // so a ctx_size shortfall is not mistaken for a missing capability.
+    const need = Math.ceil(chars / 3) + 2048;
+    const widest = Math.max(0, ...models.map(m => Number(m.context_length) || 0));
+    return explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
+  }
+  const queued = Date.now();
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
+  span.model = selected.id;
+  if (lastHealth) span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
+  const metered = meter(payload, selected.id);
+  span.metered = metered;
+  dumpFirstTurn(payload, selected.id, metered);
+  emitFirstTurn(selected.id, metered);
+  if (metered.over && metered.calibrated) {
+    span.outcome = "fit_fail";
+    return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
+      `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +
+      "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
+  }
   await admitted(selected.id, controller.signal);
+  span.queueWait = Date.now() - queued;
   const body = { ...payload, model: selected.id };
+  const sent = Date.now();
   let response;
   try {
     response = await upstreamFetch(`${upstream}/chat/completions`, {
@@ -402,17 +759,32 @@ async function routeTurn(res, payload, controller) {
     if (controller.signal.aborted || e instanceof Busy) throw e;
     return explain(res, payload, unreachable(e.cause?.code || e.message));
   }
+  span.outcome = response.ok ? "ok" : "upstream_err";
   res.writeHead(response.status, {
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,
     "x-local-route-class": task,
     "x-local-route-judge": judgeFor(models)?.id ?? "none",
     "x-local-route-profile": PROFILE.name,
+    ...metered.headers,
     "cache-control": "no-store"
   });
   if (!response.body) return res.end();
+  // TTFT and output tokens for the span: the first byte's time, and the
+  // completion_tokens COUNT from the usage block at the tail. No text is kept
+  // past this listener beyond a 4 KiB rolling tail that is only matched for a number.
+  let tail = "";
   await new Promise((resolve, reject) => {
     const source = Readable.fromWeb(response.body);
+    source.on("data", c => {
+      if (span.ttft === undefined) span.ttft = Date.now() - sent;
+      tail = (tail + c).slice(-4096);
+    });
+    source.on("end", () => {
+      const m = tail.match(/"completion_tokens"\s*:\s*(\d+)/g);
+      if (m) span.tokOut = Number(m[m.length - 1].match(/(\d+)$/)[1]);
+      tail = "";
+    });
     source.on("error", reject);
     res.on("error", reject);
     res.on("finish", resolve);
@@ -496,6 +868,111 @@ async function routeOnly(res, payload, controller) {
   if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
   return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
 }
+// /v1/delegate (2700-jake, B-W2 of context-metered-local-experts-router).
+// The caller names a ROLE, never a model: {role: "CODE"|"THINK", task,
+// excerpt_ids: ["x1:..."], max_output_tokens}. The role resolves from the
+// active profile's role map (the same source as CAP), with no built-in default.
+// Every excerpt id is expanded by expert-serve's /v1/expand. One stale id
+// refuses the whole call: no partial context. The call is resident-only: the
+// router reads /health first, and marks the request so the relay refuses an
+// unresident model too (no load on demand) and holds the host-wide cap of
+// 1 per fat model. Refusals are typed envelopes:
+//   unsupported: no-role:<role> | stale:<id> | not-resident:<role>:<model> | busy:<model>
+// No task or excerpt text is ever logged.
+const DELEGATE_ROLES = ["CODE", "THINK"];
+const DELEGATE_HEADER = "x-tillandsias-delegate";
+// The role's ordered candidates: an env override first, then the profile's list.
+function delegateModels(role) {
+  const env = (process.env[`OPENCODE_ROUTER_MODEL_${role}`] || "").trim();
+  const listed = Array.isArray(PROFILE.roles[role]) ? PROFILE.roles[role].filter(Boolean) : [];
+  return [...new Set([env, ...listed].filter(Boolean))];
+}
+function refuseDelegate(res, status, kind, detail, extra = {}) {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(status, { ...jsonHeaders, "cache-control": "no-store", ...extra });
+  res.end(JSON.stringify({ answer: `unsupported: ${kind}:${detail}`, confidence: "unsupported", refusal: kind }));
+}
+async function expandExcerpt(id, signal) {
+  const r = await fetch(`http://localhost:${expertsPort}/v1/expand`, {
+    method: "POST", headers: jsonHeaders, body: JSON.stringify({ id }), signal });
+  let v = null;
+  try { v = await r.json(); } catch {}
+  return { status: r.status, v };
+}
+// 2708-6y8m: advisory runtime hints on a delegated call, opt-in by
+// OPENCODE_ROUTER_HINTS=1. Every hint names its source measurement and when it
+// was sampled; nothing is a guessed constant, so a hint with no measurement
+// behind it (parallelism, until doris's numbers land) is simply not sent.
+// Host memory is sampled every HINT_SAMPLE_MS (minutes-scale, never sub-minute);
+// residency is read per call from the /health the call already makes. The
+// router never loads. A backend that ignores x-tillandsias-hints is served
+// exactly as without it: the hints travel in a header, never in the body.
+const HINTS_ON = process.env.OPENCODE_ROUTER_HINTS === "1";
+const HINTS_HEADER = "x-tillandsias-hints";
+const HINT_SAMPLE_MS = 60000;
+let hostSample = null;
+function sampleHost() {
+  hostSample = { free: freemem(), total: totalmem(), at: new Date().toISOString() };
+}
+if (HINTS_ON) { sampleHost(); setInterval(sampleHost, HINT_SAMPLE_MS).unref(); }
+function delegateHints(model, health, healthAt) {
+  const hints = [{ name: "resident", value: true, source: "lemonade:/health all_models_loaded", sampled_at: healthAt,
+    detail: `${health.loaded.length} loaded` }];
+  if (hostSample) {
+    hints.push({ name: "host_mem_free_bytes", value: hostSample.free, source: "node:os.freemem", sampled_at: hostSample.at });
+    hints.push({ name: "host_mem_total_bytes", value: hostSample.total, source: "node:os.totalmem", sampled_at: hostSample.at });
+  }
+  return hints.filter(h => h.source && h.sampled_at);
+}
+async function delegate(res, payload, controller) {
+  const role = String(payload?.role ?? "");
+  const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
+  if (!candidates.length) return refuseDelegate(res, 422, "no-role", role || "-");
+  const task = typeof payload?.task === "string" ? payload.task : "";
+  if (!task) return fail(res, 400, "delegate needs a non-empty task string.");
+  const ids = Array.isArray(payload?.excerpt_ids) ? payload.excerpt_ids.map(String) : [];
+  const excerpts = [];
+  for (const id of ids) {
+    let e;
+    try { e = await expandExcerpt(id, controller.signal); }
+    catch (err) {
+      if (controller.signal.aborted) throw err;
+      return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${err.cause?.code || err.message}).`);
+    }
+    if (e.status === 409 || e.v?.stale === true) return refuseDelegate(res, 409, "stale", id);
+    if (e.status !== 200 || typeof e.v?.text !== "string") return refuseDelegate(res, 422, "excerpt", id);
+    excerpts.push(`[${id}]\n${e.v.text}`);
+  }
+  // Resident-only, read here first; the relay enforces it again under the marker.
+  const h = await residency(controller.signal);
+  const healthAt = new Date().toISOString();
+  // The first candidate that is resident and serving; none: the first is named.
+  if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
+  const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
+  if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
+  const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
+  const body = { model, messages, stream: false };
+  const max = Number(payload?.max_output_tokens);
+  if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
+  const metered = meter(body, model);
+  const startedAt = Date.now();
+  let r;
+  try {
+    r = await fetch(`${upstream}/chat/completions`, {
+      method: "POST", headers: { ...jsonHeaders, [DELEGATE_HEADER]: role,
+        ...(HINTS_ON ? { [HINTS_HEADER]: JSON.stringify(delegateHints(model, h, healthAt)) } : {}) }, body: JSON.stringify(body), signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) throw err;
+    return fail(res, 502, unreachable(err.cause?.code || err.message));
+  }
+  const text = await r.text();
+  emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
+  if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
+  if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",
+    "x-local-route-model": model, "x-local-route-class": `delegate:${role}`, "x-local-route-profile": PROFILE.name, ...metered.headers });
+  res.end(text);
+}
 async function handle(req, res) {
   if (req.headers.origin || req.headers["sec-fetch-site"]) return fail(res, 403, "Browser requests are not allowed.");
   if (req.method === "GET" && req.url === "/health") {
@@ -504,7 +981,8 @@ async function handle(req, res) {
   if (req.method === "GET" && req.url === "/v1/models") {
     res.writeHead(200, jsonHeaders);
     return res.end(JSON.stringify({ object: "list",
-      data: ["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })) }));
+      data: [...["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
+        ...EXPERT_DOMAINS.map(d => ({ id: EXPERTS_PREFIX + d, object: "model", owned_by: "tillandsias-experts" }))] }));
   }
   // 2574-lmrc: the effective role map, for the tray, a human or a test.
   if (req.method === "GET" && req.url === "/v1/roles") {
@@ -527,6 +1005,22 @@ async function handle(req, res) {
       if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
     });
   }
+  if (req.method === "POST" && req.url === "/v1/delegate") {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      let raw = "";
+      for await (const part of req) {
+        raw += part;
+        if (raw.length > 1024 * 1024) return fail(res, 413, "Request is too large.");
+      }
+      // Never serialised: concurrent delegations meet the relay's per-model cap.
+      return await delegate(res, JSON.parse(raw), controller);
+    } catch (e) {
+      if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
+      return;
+    }
+  }
   const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
   if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");
   const controller = new AbortController();
@@ -542,6 +1036,7 @@ async function handle(req, res) {
       if (raw.length > 16 * 1024 * 1024) return fail(res, 413, "Request is too large.");
     }
     const payload = JSON.parse(raw);
+    if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
     await serial(() => isRoute ? routeOnly(res, payload, controller) : route(req, res, payload, controller));
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);

@@ -57,7 +57,7 @@ RUN microdnf install -y bash curl ca-certificates zstd tar gzip pciutils \
 # tells a real device (Dozen's "Microsoft Direct3D12 (...)" on a WSL2 host
 # that opted in with TILLANDSIAS_INFERENCE_GPU=vulkan) from llvmpipe, which the
 # loader offers without complaint when the GPU cannot be reached.
-RUN microdnf install -y vulkan-loader mesa-vulkan-drivers vulkan-tools \
+RUN microdnf install -y xz vulkan-loader mesa-vulkan-drivers vulkan-tools \
     && microdnf clean all
 
 # @trace spec:inference-engine-slots — order 482b llama-server slot shim

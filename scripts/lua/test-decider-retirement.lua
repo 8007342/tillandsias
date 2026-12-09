@@ -35,8 +35,10 @@ local function tree(...)
 end
 local function decider(name, d)
     if name == "check-bash-dialect" then return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/check-bash-dialect.lua" }, d, { TILLANDSIAS_REPO_ROOT = d }) end
-    if name == "check-jq-callsite-ratchet" then return run({ SH, ROOT .. "/scripts/" .. name .. ".sh", "--root", d }, ROOT) end
-    return run({ SH, ROOT .. "/scripts/" .. name .. ".sh" }, ROOT, { TILLANDSIAS_SIGPIPE_ROOT = d })
+    -- 2701-gr4c: the jq ratchet is a Lua decider since its port.
+    if name == "check-jq-callsite-ratchet" then return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/" .. name .. ".lua", "--", "--root", d }, ROOT) end
+    -- 2701-gr4c: the sigpipe guard is a Lua decider since its port.
+    return run({ PLAN, "script", "run", ROOT .. "/scripts/lua/" .. name .. ".lua" }, ROOT, { TILLANDSIAS_SIGPIPE_ROOT = d })
 end
 local function retire(d, more) return run(d and { PLAN, "script", "run", RETIRE, "--", "--root", d } or { PLAN, "script", "run", RETIRE }, ROOT, more) end
 local DECIDERS = { "check-bash-dialect", "check-sigpipe-verdict-pipelines-added", "check-jq-callsite-ratchet" }
@@ -48,10 +50,12 @@ local function retired(x)
     return n
 end
 local BOOT = tree("scripts/install.sh", "scripts/ensure_toolbox.sh", "scripts/hooks/pre-commit-openspec.sh", "build.sh", "launch.sh")
-local CLEAN = { "ok:bash-dialect-clean", "ok:sigpipe-verdict-added:base-unavailable", "ok:jq-callsites:0:floor:0" }
+-- 2632-iu72: with no base named and none in the checkout, the sigpipe decider
+-- answers a NAMED skip (not ok); its population still counts.
+local CLEAN = { "ok:bash-dialect-clean", "skip:sigpipe-verdict-added:base-unavailable:no-base-in-checkout:", "ok:jq-callsites:0:floor:0" }
 for i, n in ipairs(DECIDERS) do
     local x = decider(n, BOOT)
-    T:arm("1 " .. n .. " answers " .. CLEAN[i] .. " and prints its population", x.out == CLEAN[i] and x.err:find("\npopulation=%d+ bootstrap=%d+\n") ~= nil, x.why)
+    T:arm("1 " .. n .. " answers " .. CLEAN[i] .. " and prints its population", (x.out == CLEAN[i] or (CLEAN[i]:sub(-1) == ":" and x.out:sub(1, #CLEAN[i]) == CLEAN[i])) and x.err:find("\npopulation=%d+ bootstrap=%d+\n") ~= nil, x.why)
 end
 local x = retire(BOOT)
 T:arm("2a a bootstrap-only tree retires all three", x.rc == 0 and retired(x) == 3 and x.last == "ok:decider-retirement:0 live", x.why)
@@ -73,8 +77,14 @@ for l in fs.read(ALLOW):gmatch("[^\n]+") do
     local p = l:match("^%s*([^#%s]%S*)")
     if p then entries[#entries + 1] = p end
 end
--- §6.5: the fixed rows, then what its globs resolve to.
-for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh" } do want[#want + 1] = f end
+-- §6.5: the fixed rows, then what its globs resolve to. (2706-pxc6 adds
+-- preflight-fixtures-default-target.sh: it judges the no-runner regime;
+-- 2710-q7tg adds provider-limit-relay.sh: the tray spawns it with no plan resolver;
+-- 2717-7v6d adds three fixtures that drive a real gate, a self-TERM trap, or nix.)
+for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh",
+    "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh",
+    "scripts/test-gate-stamp-memoization.sh", "scripts/test-pending-capability-row-does-not-wedge.sh",
+    "scripts/test-nix-cache-service.sh", "scripts/check-host-tools.sh" } do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end
 table.sort(entries); table.sort(want)
 T:arm("4a the allowlist is the §6.5 table", #entries > 8 and table.concat(entries, "\n") == table.concat(want, "\n"), table.concat(entries, " ") .. " / " .. table.concat(want, " "))

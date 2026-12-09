@@ -1,7 +1,8 @@
 -- @env PATH HOME
 -- @trace order:1375-tsfu, order:2359-a3c5
 --
--- test-check-jq-callsite-ratchet.lua — check-jq-callsite-ratchet.sh counts jq call sites, blocks a
+-- test-check-jq-callsite-ratchet.lua — scripts/lua/check-jq-callsite-ratchet.lua (the .sh until
+-- 2701-gr4c) counts jq call sites, blocks a
 -- new one `json get` already answers, and its floor only falls. Ported from the .sh of the same
 -- name (2359-a3c5). Scratch trees are not repositories to git (a ceiling), so the guard
 -- walks them as it would a tarball.
@@ -10,6 +11,7 @@
 --   2 a new in-subset site is blocked by name     3 one outside the subset only warns
 --   4 an empty population is blocked              5 --ratchet lowers a floor and never raises one
 --   6 unknown argument, 7 empty population, 8 no plan binary: why and remedy, and the remedy clears it
+--   9 MUTANT a guard that ignores the floor blocks the standing debt arm 6b accepts
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-check-jq-callsite-ratchet.lua
 -- Verdict: ok:check-jq-callsite-ratchet:<n> arms | violation:... | could-not-run:... (exit 3)
@@ -17,15 +19,16 @@
 local fixture = require "common.fixture"
 local T = fixture.new("check-jq-callsite-ratchet")
 local SH, PLAN, ROOT = fixture.posix_shell(), fixture.plan_binary(), fixture.repo_root()
-local GUARD = ROOT .. "/scripts/check-jq-callsite-ratchet.sh"
+local GUARD = "scripts/lua/check-jq-callsite-ratchet.lua"
 -- Exit 3: the gate step nominates it as its skip.
 if PLAN == "" then verdict.emit("could-not-run:check-jq-callsite-ratchet:no-plan-binary", 3) end
 local caps = T:run{ PLAN, "capabilities" }
 if not text.contains("\n" .. (caps.stdout or ""), "\njson\n") then verdict.emit("could-not-run:check-jq-callsite-ratchet:plan-binary-lacks-json-verb", 3) end
 local Q = "j" .. "q" -- COMPOSED, so this file holds no call site
 local ceiling
+GUARD_PATH = nil
 local function guard(plan, ...)
-    local argv = { SH, GUARD }
+    local argv = { PLAN, "script", "run", GUARD_PATH or GUARD, "--" }
     for _, a in ipairs{ ... } do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000,
         env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = plan or PLAN, GIT_CEILING_DIRECTORIES = ceiling } }
@@ -38,9 +41,13 @@ local function afford(x) return text.contains(x.err, "\n  why: ") and text.conta
 
 local x = guard()
 local n, f = x.all:match("\nok:jq%-callsites:(%d+):floor:(%d+)")
-local g = T:run{ SH, "-s", "--", GUARD, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, stdin = [==[
-eval "$(grep -E "^P[123]=" "$1")"
-git grep -cE -e "$P1" -e "$P2" -e "$P3" -- 'scripts/*.sh' build.sh launch.sh 'openspec/litmus-tests/*.yaml' ':!scripts/check-jq-callsite-ratchet.sh' | awk -F: '{ s += $NF } END { print s + 0 }'
+-- The patterns, as the guard's header documents them (the guard composes the
+-- same strings in Lua; this is the independent count arm 1 compares against).
+local g = T:run{ SH, "-s", cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, stdin = [==[
+P1='^[[:space:]]*(jq|"?\$\{?JQ\}?"?)[[:space:]]+(-|'"'"'|"|\.|\$)'
+P2='^[^#]*([|;&({`!:]|[[:space:]](if|then|do|else|elif|while|until))[[:space:]]*(jq|"?\$\{?JQ\}?"?)[[:space:]]+(-|'"'"'|"|\.|\$)'
+P3='^[[:space:]]*(if|then|do|else|elif|while|until|!)[[:space:]]+(jq|"?\$\{?JQ\}?"?)[[:space:]]+(-|'"'"'|"|\.|\$)'
+git grep -cE -e "$P1" -e "$P2" -e "$P3" -- 'scripts/*.sh' build.sh launch.sh 'openspec/litmus-tests/*.yaml' | awk -F: '{ s += $NF } END { print s + 0 }'
 ]==] }
 T:arm("1 the tree is at or below its floor, and git grep counts the same", x.rc == 0 and n ~= nil and tonumber(n) <= tonumber(f) and text.trim(g.stdout or "") == n, x.why .. " git grep=" .. text.trim(g.stdout or ""))
 
@@ -92,4 +99,14 @@ x = guard(d.abs .. "/no-such-plan", "--root", d.abs)
 T:arm("8a no plan binary says why and names the variable", x.rc == 3 and x.out:sub(1, 40) == "could-not-run:jq-ratchet:no-plan-binary " and afford(x) and text.contains(x.err, "TILLANDSIAS_PLAN_BIN"), x.why)
 x = guard(nil, "--root", d.abs)
 T:arm("8b with one the classification says why and what to write", x.rc == 1 and line(x, ADDED) and has(x, "\n  why: tillandsias-plan json get already answers '.a'") and has(x, "\n  remedy: tillandsias-plan json get '.a'"), x.why)
+local src = fs.read(GUARD) or ""
+local mut = src:gsub("local new = %(f < 0%) and n or %(n %- f%)", "local new = n", 1)
+local M = T:scratch("mutant")
+fs.write(M.rel .. "/jqr.lua", mut)
+GUARD_PATH = M.rel .. "/jqr.lua"
+d = tree{}
+x = guard(nil, "--root", d.abs)
+GUARD_PATH = nil
+T:arm("9 MUTANT a guard that ignores the floor blocks the standing debt arm 6b accepts",
+    mut ~= src and x.rc == 1 and line(x, "blocked:jq-callsite-added:scripts/old.sh:.x"), x.why)
 T:finish()

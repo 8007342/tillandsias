@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: the shell-to-lua item the coordinator ruled be ported on top of 2672-nn9p (2026-12-07).
+packets:
+  - packet_id: port-check-groundtruth-regime-invariance-sh-to-lua
+    order: 2673-9z7b
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/check-groundtruth-regime-invariance.sh (928-qm8k, 1500-gu5r) to scripts/lua, keeping its gate-only-decider declaration
+    context: |
+      The one declared host-floor decider. Its port waited on 2672-nn9p, which taught the door to read
+      `-- preflight: gate-only-decider` on scripts/lua/check-*. Stacked on that work ref.
+    exit_criteria:
+      - 'The Lua decider keeps the grammar and exits 1:1 (ok:groundtruth-regime-invariant:<n>-cases / violation:groundtruth-regime-dependent:<ids> / unavailable:<reason>; --strict), grades concurrently, fails closed on an incomplete grade, and answers as the .sh did on yoga.'
+      - 'test-groundtruth-regime-fails-closed.lua drives the Lua decider 3/3, and a decider without the fail-closed loop fails arm 2.'
+      - 'build.sh runs the Lua decider; the .sh is deleted and leaves its floors; the door-deadline fixture finds the declaration in the .lua.'
+    unscoreable: 'a port; its fixture is the proof'
+    related: [928-qm8k, 1500-gu5r, 1518-8p5k, 2672-nn9p]
+    depends_on: [door-gate-only-decider-reads-lua-deciders]
+    next_action: Land after 2672-nn9p.

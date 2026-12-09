@@ -6,7 +6,7 @@
 -- runs it with nothing beside it.
 --
 -- WHY (history; the copies left the checkout in 2278-x4tw). Gate steps 450
--- (scripts/test-awk-float-lc-numeric.sh) and 455 (the
+-- (scripts/test-awk-float-lc-numeric.sh, Lua since 2710-nyjs) and 455 (the
 -- signal .lua, which runs the same .sh) both write .mutant-lcnum-* copies
 -- beside three producers in scripts/. The door ran them concurrently with
 -- each other and with tree-scanning guards, so step 455 found step 450's live
@@ -22,7 +22,7 @@
 --   3 SH         a .sh with `# preflight: serial — r` still predecides 12
 --   4 BARE       `-- preflight: serial` with no reason runs concurrently (0),
 --                with the door's note: the reason rule holds for .lua too
---   5 FORMER     the two former writers of checkout copies: the .sh writes none now
+--   5 FORMER     the two former writers of checkout copies: the fixture (Lua since 2710-nyjs) writes none now
 --                (2278-x4tw) and runs concurrently (0); the signal .lua still runs
 --                alone (12), because it times a 1 s grace
 --   6 ALONE      the door's launcher at jobs=2 runs scan, WRITER.lua, scan:
@@ -133,9 +133,9 @@ arm("3 SH a .sh `# preflight: serial — <reason>` still predecides serial (12)"
 o = predecide("post", PD, "scripts/test-bare.lua")
 arm("4 BARE a `-- preflight: serial` with no reason runs concurrently, with the door's note",
     o:find("rc=0", 1, true) ~= nil and o:find("serial-without-a-reason", 1, true) ~= nil, o)
-local w1 = predecide("post", ROOT, "scripts/test-awk-float-lc-numeric.sh")
+local w1 = predecide("post", ROOT, "scripts/lua/test-awk-float-lc-numeric.lua")
 local w2 = predecide("post", ROOT, "scripts/lua/test-awk-float-lc-numeric-signal.lua")
-arm("5 FORMER the .sh that left the checkout runs concurrently (0), the timed .lua still alone (12)",
+arm("5 FORMER the fixture that left the checkout (Lua now) runs concurrently (0), the timed .lua still alone (12)",
     w1:find("rc=0", 1, true) ~= nil and w2:find("rc=12", 1, true) ~= nil, "step 450 [" .. w1 .. "] step 455 [" .. w2 .. "]")
 
 -- ── 6/7 the launcher's own scheduling ──────────────────────────────────────

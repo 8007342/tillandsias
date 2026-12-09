@@ -1,4 +1,4 @@
--- @trace order:1800-nvsc, order:1799-5kvy, order:1624-bv73
+-- @trace order:1800-nvsc, order:1799-5kvy, order:1624-bv73, order:2704-4iuv, order:2705-ge2i
 -- @env LITMUS_DECIDE_CARGO LITMUS_DECIDE_NO_CACHE LITMUS_DECIDE_CACHE_TTL_S
 --
 -- litmus-decide.lua — the parameterised deciders a litmus `command:` names
@@ -176,8 +176,23 @@ local function cache_get(key, ttl_s)
     if age_s < 0 or age_s > ttl_s then return nil end
     return body:gsub("^[^\n]*\n", "", 1), age_s
 end
+-- ORDER 2704-4iuv (yoga reported it as 2700-32xt): an ENVIRONMENT failure says nothing about the tree, and the
+-- cache key is the tree. yoga's host had no `cc`, so `cargo test` printed
+-- "error: linker `cc` not found"; that body was cached under the tree's key,
+-- judged as a compile error, and replayed inside the toolbox, where cc exists.
+-- Such a body is never cached, never judged, and a cached copy of one (from
+-- before this fix) is discarded: the run is could-not-run:<name>:environment.
+local function env_failure(out)
+    local linker = out:match("error: linker `([^`]+)` not found")
+    if linker then return "linker-missing:" .. linker end
+    local proc_ = out:match("could not execute process `([^`%s]+)")
+    if proc_ then return "process-spawn:" .. (proc_:match("([^/]+)$") or proc_) end
+    if out:find("error: no such command:", 1, true) then return "cargo-subcommand-missing" end
+    return nil
+end
 local function cache_put(key, body)
     if not key then return end
+    if env_failure(body) then return end
     pcall(fs.mkdir, CACHE_DIR)
     pcall(fs.write, CACHE_DIR .. "/" .. key .. ".out", "#litmus-decide-cache ts_ms=" .. tostring(time.now_ms()) .. "\n" .. body)
 end
@@ -246,7 +261,7 @@ FAMILIES["cargo-test"] = function(name, argv)
         key = cache_key("cargo-test", cargo_argv, { "crates", "Cargo.toml", "Cargo.lock" })
         local hit
         hit, age = cache_get(key, ttl)
-        if hit then output, cache_mode = hit, "hit" else cache_mode = "miss" end
+        if hit and not env_failure(hit) then output, cache_mode = hit, "hit" else cache_mode = "miss"; age = nil end
     end
     if not output then
         local r
@@ -269,7 +284,19 @@ FAMILIES["cargo-test"] = function(name, argv)
     end
 
     -- judge
-    local compile_err = text.is_match(output, "(?m)^error(\\[E[0-9]+\\])?: |could not compile")
+    local envf = env_failure(output)
+    if envf then
+        local L = "could-not-run:" .. name .. ":environment:" .. envf .. ":cache=" .. cache_mode .. ":attempts=" .. attempts
+        for _, l in ipairs(lines(text.first_match(output, "^(error.*|.*not found.*)$", { lines = 5 }) or "")) do log.raw("  " .. l) end
+        why("the producer failed on this HOST (" .. envf .. "), before compiling or testing the tree; nothing was decided and nothing was cached (2704-4iuv)")
+        remedy("run where the toolchain is complete (the builder toolbox), or install the missing tool")
+        verdict.emit(L, 3, "environment, not the tree")
+    end
+    -- ORDER 2705-ge2i: a COMPILE error is rustc's error[E…] or cargo's "could not
+    -- compile". A bare "error: " also heads cargo's own "error: test failed, to rerun
+    -- pass …" after ANY failing test, and matching it read one failed test as a
+    -- compile error with no test named.
+    local compile_err = text.is_match(output, "(?m)^error\\[E[0-9]+\\]: |could not compile")
     local failed_names = text.captures_all(output, "(?m)^test (.+) \\.\\.\\. FAILED$")
     local panics = text.captures_all(output, "(?m)^(.*panicked at .*)$")
     local passed = text.count_lines(output, "^test .* \\.\\.\\. ok$")

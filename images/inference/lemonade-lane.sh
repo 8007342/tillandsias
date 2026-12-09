@@ -18,6 +18,14 @@
 #     $LEMONADE_ROOT/config  lemond's config.json
 #     $LEMONADE_ROOT/hf      Hugging Face weights (HF_HOME)
 #
+# OPERATOR STORE (TILLANDSIAS_LEMONADE_STORE on the host): the launcher may
+# bind-mount an existing Lemonade store over $LEMONADE_ROOT. Its layout is the
+# one a bare-metal `lemond <store>/cache` uses: cache/ is lemond's positional
+# cache_dir (user_models.json, bin/<backend>/), hf/hub is the HF cache. lemond's
+# config_dir is the second positional; the bare-metal one lives outside the
+# store, so here config/ is created fresh inside it. Weights are reused in
+# place, never copied.
+#
 # OPT-OUT: TILLANDSIAS_LEMONADE=0 leaves the lane off; ollama is unaffected.
 #
 # FAILURE never takes ollama down: a lane that cannot start logs one line and
@@ -29,10 +37,10 @@
 # tarball is fetched here, checked against its pinned SHA-256 BEFORE it is
 # unpacked, and kept in the model volume so later starts skip the download.
 # TO BUMP: change LEMONADE_VERSION and both digests together.
-LEMONADE_VERSION="2026.48.3"
+LEMONADE_VERSION="2026.50.5"
 case "$(uname -m)" in
-    x86_64 | amd64)  LEMONADE_ARCH="x64";   LEMONADE_SHA256="9552749597fc6bae03f37794bd157d2388cbd488f7ad9bab6098d8918e57470d" ;;
-    aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="c30ddbdf031d7899d619cf1a3cf96e51d55c381879cb2635d48b02a77310acaf" ;;
+    x86_64 | amd64)  LEMONADE_ARCH="x64";   LEMONADE_SHA256="eea91c704f1aa83e88f1497a95f3cb4c394d480e1f67fa6dec436a3f3a499a7b" ;;
+    aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="9cf51f6ac84ef3c4616fa5ebf5a11744e0d670fb127fbab4501f4c8498e87dcf" ;;
     *)               LEMONADE_ARCH="";      LEMONADE_SHA256="" ;;
 esac
 LEMONADE_TOOLS="${LEMONADE_TOOLS:-${OLLAMA_MODELS:-/home/ollama/.ollama/models/}.tools/lemonade/$LEMONADE_VERSION}"
@@ -103,8 +111,15 @@ tillandsias_lemonade_lane() {
 # faster than Vulkan and its backend is 1.5 GB against 96 MB.
 tillandsias_lemonade_backend() {
     case "${TILLANDSIAS_LEMONADE_BACKEND:-auto}" in
-        cpu | vulkan | rocm) echo "$TILLANDSIAS_LEMONADE_BACKEND"; return 0 ;;
+        cpu | vulkan | rocm | cuda) echo "$TILLANDSIAS_LEMONADE_BACKEND"; return 0 ;;
     esac
+    # gpu-cuda tier (CDI nvidia.com/gpu=all): the NVIDIA card is the one GPU
+    # this container sees, so its one backend is llamacpp:cuda. On a host whose
+    # Lemonade store is mounted (TILLANDSIAS_LEMONADE_STORE) the cuda backend is
+    # usually already under cache/bin/llamacpp/cuda and is reused, not fetched.
+    if [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] || [ -e /dev/nvidia0 ]; then
+        echo cuda; return 0
+    fi
     for _tlb_node in /dev/dri/renderD*; do
         if [ -r "$_tlb_node" ] && [ -w "$_tlb_node" ]; then echo vulkan; return 0; fi
     done
@@ -157,11 +172,65 @@ tillandsias_lemonade_provision() {
     fi
     # Qwen3-Embedding-0.6B: best recall per second on the spec corpus
     # (order 2556-3w7t; cheatsheets/runtime/lemonade-role-model-benchmark.md).
-    for _tlp_model in ${TILLANDSIAS_LEMONADE_PRELOAD-Qwen3-Embedding-0.6B-GGUF}; do
+    # gpu-cuda: the linux-cuda role map's embedder and router instead
+    # (images/default/local-models-roles.json); on a mounted operator store
+    # both are usually present already and the pull is a no-op.
+    _tlp_preload_default="Qwen3-Embedding-0.6B-GGUF"
+    [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] \
+        && _tlp_preload_default="Qwen3-Embedding-4B-GGUF Qwen3-4B-Instruct-2507-GGUF"
+    for _tlp_model in ${TILLANDSIAS_LEMONADE_PRELOAD-$_tlp_preload_default}; do
         if "$_tlp_cli" --host localhost --port "$LEMONADE_PORT" pull "$_tlp_model" >/dev/null 2>&1; then
             echo "[inference] lemonade: model $_tlp_model ready" >&2
         else
             echo "[inference] lemonade: model $_tlp_model pull failed" >&2
         fi
     done
+    [ "${TILLANDSIAS_INFERENCE_TIER:-}" = "gpu-cuda" ] && tillandsias_lemonade_cuda_residency
+    return 0
+}
+
+# Per-model load options for the gpu-cuda tier (order 2657-2i7f, spec:inference-
+# policy-router): the linux-cuda profile of images/default/local-models-roles.json
+# keeps router + embedder + coder resident on one 24 GB card. Saved with
+# POST /api/v1/models/<id>/options (lemond 2026.50.5 writes them to
+# config/recipe_options.json, merged flag-by-flag over the server-wide args),
+# then loaded once: ruling (b), the HOST side preloads, the forge never /loads.
+# Measured on macuahuitl (RTX A5000 24 GB, 62 GB RAM, Lemonade 2026.50.5 CUDA,
+# 2026-12-09 bring-up; ~1030-token prompt, 256 tokens out, one run each):
+#   --parallel 4 --kv-unified on all three: four slots share ONE KV pool of
+#       ctx_size, so a single OpenCode turn still gets the whole 65536 window
+#       and concurrent forge agents stop queueing behind each other.
+#   Qwen3-4B-Instruct   ctx 65536, -ub 512, q8 KV   149 tok/s single stream,
+#       341 tok/s aggregate at 4 streams (TTFT 0.20 s / 0.35 s)
+#   Qwen4-35B-A3B       ctx 65536, --n-cpu-moe 36   29.8 / 11.3 tok/s per
+#       stream, 22.2 / 34.7 tok/s aggregate; 36 keeps more experts on the
+#       card than 99 (all in RAM) while still fitting beside the other two
+#   Qwen3-Embedding-4B  ctx 8192, -ub 2048          no gain from -np (GPU-bound,
+#       ~26 texts/s); --parallel 4 kept for uniform concurrency
+#   total 23.4 GB of 24.5 GB VRAM with all three resident.
+# Each line: <model>|<ctx_size>|<llamacpp_args>. TILLANDSIAS_LEMONADE_CUDA_RESIDENT
+# replaces the list ("" = save and load nothing). Fail-soft per model.
+TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
+Qwen3-4B-Instruct-2507-GGUF|65536|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
+Qwen4-35B-A3B-GGUF|65536|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified'
+tillandsias_lemonade_cuda_residency() {
+    _tlr_base="http://127.0.0.1:$LEMONADE_PORT/api/v1"
+    printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |
+        while IFS='|' read -r _tlr_model _tlr_ctx _tlr_args; do
+            [ -n "$_tlr_model" ] || continue
+            _tlr_body="{\"model_name\":\"$_tlr_model\",\"ctx_size\":$_tlr_ctx,\"llamacpp_args\":\"$_tlr_args\"}"
+            if curl -fsS -m 30 -X POST "$_tlr_base/models/$_tlr_model/options" \
+                -H 'content-type: application/json' -d "$_tlr_body" </dev/null >/dev/null 2>&1; then
+                echo "[inference] lemonade: options saved for $_tlr_model (ctx $_tlr_ctx)" >&2
+            else
+                echo "[inference] lemonade: options for $_tlr_model not saved (not downloaded?)" >&2
+                continue
+            fi
+            if curl -fsS -m 600 -X POST "$_tlr_base/load" -H 'content-type: application/json' \
+                -d "{\"model_name\":\"$_tlr_model\"}" </dev/null >/dev/null 2>&1; then
+                echo "[inference] lemonade: $_tlr_model resident" >&2
+            else
+                echo "[inference] lemonade: $_tlr_model preload failed" >&2
+            fi
+        done
 }

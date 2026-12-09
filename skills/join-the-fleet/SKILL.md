@@ -127,7 +127,7 @@ Bare metal (all three OSes):
    (1025-a896: a re-auth on one host evicts the operator's token on every
    other host); the operator provides tokens (`tillandsias --github-login
    --with-token`, stdin), never an agent.
-6. **Start-of-day maintenance**: `scripts/check-daily-maintenance.sh check`;
+6. **Start-of-day maintenance**: `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua`;
    on `due:*` run the Start Of Day gate in skills/meta-orchestration once.
 7. **Experts answer**: `scripts/check-mcp-expert-health.sh`; if not,
    `scripts/dev-host-experts.sh`. Reads go through the experts first
@@ -183,7 +183,7 @@ there.
   host arms its OWN slot; floor forges and the operator's own forge have no
   slot and are driven one-off by the coordinator. The full e2e lane is rate
   limited to one full cycle per 4 hours per host
-  (`scripts/forge-e2e-rate-limit.sh`).
+  (`scripts/lua/forge-e2e-rate-limit.lua`).
 - **A worker's slot** is two commands, in this order:
   `scripts/lua/check-fleet-membership.lua` (the daily-maintenance and credential
   checks come out as `todo:` lines; on `due:*` run the Start Of Day gate in
@@ -244,7 +244,18 @@ there.
      `stamped:plan-binary-validator-surface` means the stamp was written
      (yolanda, 2026-09-21, measured);
   4. open the PR: `gh pr create --base linux-next --head work/<order> --draft`,
-     and `gh pr ready` only once the closure evidence is on the row;
+     and `gh pr ready` only once the closure evidence is on the row.
+     Make it GREEDY (operator 2026-12-07, 2684-gycw):
+     - Bundle items that share readers, a domain or a gate step into one PR.
+     - Give each item one commit plus its own fixture arm, and name every
+       item in the title.
+     - A tiny PR (under 150 lines outside `plan/`, or a single-script port)
+       lands by train only; alone, it is `deferred:tiny-awaiting-train`.
+     - p0/p1 fixes go solo with `p0`/`p1` in the title.
+     - After an eviction, split out only the failing commit.
+
+     Canonical: `methodology/multi-host-development.yaml` →
+     `landing_queue.greedy_prs`.
      Before `gh pr ready`, the pre-ready check: MERGE `origin/linux-next` INTO
      THE WORK REF FIRST, then `git diff --name-status origin/linux-next...work/<order>`
      must show no `D` line the body does not explain. The order matters and it

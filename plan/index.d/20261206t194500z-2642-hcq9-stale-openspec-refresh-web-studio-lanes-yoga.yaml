@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga under the coordinator's stale-OpenSpec pool direction (macuahuitl-fedora 2026-12-06).
+packets:
+  - packet_id: openspec-change-web-studio-lanes-tasks-lag-six-landed-rows
+    order: 2642-hcq9
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec]
+    size: S
+    title: |
+      openspec change web-studio-lanes shows 0 of 8 tasks done although six of its rows landed; refresh tasks.md and keep it open for 1859-57mi and 1866-9696
+    context: |
+      Stale notice at 42 days. Rows 1860-auhm (completed) and 1861-nmpp, 1862-wrx5, 1863-dmke, 1864-ay3x,
+      1865-dn5h (implemented) all have land commits on linux-next. 1859-57mi and 1866-9696 are ready.
+    exit_criteria:
+      - 'tasks.md ticks exactly the tasks whose rows landed, each citing its land commit, and names the state of each open row.'
+    unscoreable: 'a ledger-to-reality refresh of a planning document'
+    related: [1935-w558, 2639-ztq3]
+    next_action: Refresh tasks.md on the work ref and land it.

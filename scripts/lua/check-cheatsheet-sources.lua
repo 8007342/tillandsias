@@ -63,7 +63,7 @@ if not index_text then
         verdict.ok("cheatsheet-sources-retired")
     end
     log.raw("  " .. INDEX .. " does not exist - no sources fetched yet; nothing to validate")
-    log.raw("  Run: scripts/fetch-cheatsheet-source.sh <URL> --cite cheatsheets/<path>")
+    log.raw("  Run: tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- <URL> --cite cheatsheets/<path>")
     verdict.emit("skip:cheatsheet-sources-not-fetched", 0)
 end
 

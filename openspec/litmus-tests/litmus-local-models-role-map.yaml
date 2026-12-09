@@ -21,12 +21,12 @@ critical_path:
   - step: "role map data, NPU router, busy back-off, residency bound, forecast hook, subagents, wiring"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-models-role-map.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:local-models-role-map:13 arms"
+    expected_behavior: "ok:local-models-role-map:14 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "13 arms: DATA, PROFILE, NO-FLM, BUSY, BUSY-CAP, RESIDENT, FORECAST, SUBAGENTS, WIRED, POOL-FULL, POOL-FREE, UNLIMITED, EMPTIED"
+  expected_log: "14 arms: DATA, PROFILE, NO-FLM, BUSY, BUSY-CAP, RESIDENT, FORECAST, SUBAGENTS, WIRED, POOL-FULL, POOL-FREE, UNLIMITED, EMPTIED, DOWNSIZED"
   log_fields:
     spec: "inference-policy-router"
     test: "local-models-role-map"

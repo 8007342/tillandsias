@@ -3,7 +3,7 @@
 -- preflight: gate-only — it builds two images and runs a container (32 s on lenovinha 2026-11-24)
 --
 -- test-running-image-freshness.lua — fixture for
--- scripts/check-running-image-freshness.sh (order 422). Port of
+-- scripts/lua/check-running-image-freshness.lua (order 422; ported by 2669-gp3e). Port of
 -- scripts/test-running-image-freshness.sh (shell-to-lua debt); the same six cases.
 --
 -- The gate exists to stop us debugging a defect we already fixed because the
@@ -31,7 +31,9 @@
 local fixture = require "common.fixture"
 local T = fixture.new("running-image-freshness")
 local ROOT = fixture.repo_root()
-local GATE = ROOT .. "/scripts/check-running-image-freshness.sh"
+-- 2669-gp3e: the gate is Lua, run on the one runner; `--` hands it its arguments.
+local PLAN = fixture.plan_binary()
+local GATE = "scripts/lua/check-running-image-freshness.lua"
 local C_NAME = "tillandsias-git-freshness-fixture"
 local STALE_HASH = "00000000000000000000000000000000000000000000000000000000deadbeef"
 local STALE_TAG = "localhost/tillandsias-git:" .. STALE_HASH
@@ -64,7 +66,7 @@ local function setup(ok, what)
     T:finish()
 end
 local function gate(...)
-    local r = T:run(argv(120000, GATE, ...))
+    local r = T:run(argv(120000, PLAN, "script", "run", GATE, "--", ...))
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
 local function inspect(fmt, ref)
@@ -72,10 +74,11 @@ local function inspect(fmt, ref)
     return r.code == 0 and text.trim(r.stdout or "") or ""
 end
 
+if PLAN == "" then T:refuse("no-plan-binary", "the gate is Lua and needs tillandsias-plan script run") end
 if fixture.which("podman") == nil then T:skip("no-podman (named skip, not a pass)") end
 podman_ok = true
 if pod("image", "exists", LATEST).code ~= 0 then
-    T:skip("no-git-image — ./build-git.sh builds it (named skip, not a pass)")
+    T:skip("no-git-image — scripts/build-image.sh git builds it (named skip, not a pass)")
 end
 -- A leaked container from a previous run must not satisfy the negative control.
 quiet_rm()
@@ -121,7 +124,7 @@ setup(h.code == 0 and expected ~= "", "case 4: cannot hash images/git")
 local tags = " " .. inspect("{{range .RepoTags}}{{.}} {{end}}", LATEST) .. " "
 if not tags:find(" localhost/tillandsias-git:" .. expected .. " ", 1, true) then
     out.line("not-run:running-image-freshness:case4 — :latest is not this checkout's image ("
-        .. expected:sub(1, 12) .. "); ./build-git.sh builds it")
+        .. expected:sub(1, 12) .. "); scripts/build-image.sh git builds it")
 else
     quiet_rm()
     setup(pod("run", "-d", "--name", C_NAME, "--entrypoint", "sleep", LATEST, "300").code == 0,

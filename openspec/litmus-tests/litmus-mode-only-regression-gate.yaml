@@ -97,12 +97,12 @@ critical_path:
   # only the skip form across many runs, the memo behaviour is going unobserved
   # and that is worth filing — the skip text names itself so it can be grepped.
   - step: "1036-e5w9a: a worktree-only chmod does NOT move the stamp digest (889-8tcb's index-sourced rule)"
-    command: "set -e; v=scripts/check-litmus-pin-claims.sh; test -x \"$v\"; before=$(bash scripts/gate-stamp.sh compute); chmod -x \"$v\"; after=$(bash scripts/gate-stamp.sh compute); chmod +x \"$v\"; test \"$before\" = \"$after\" || { echo \"FAIL: the chmod moved the digest ($before -> $after) — 889-8tcb's index-sourced rule is broken\"; exit 1; }; echo 'ok: worktree chmod leaves the digest unchanged'"
+    command: "set -e; v=scripts/check-issue-citation-convention.sh; test -x \"$v\"; before=$(bash scripts/gate-stamp.sh compute); chmod -x \"$v\"; after=$(bash scripts/gate-stamp.sh compute); chmod +x \"$v\"; test \"$before\" = \"$after\" || { echo \"FAIL: the chmod moved the digest ($before -> $after) — 889-8tcb's index-sourced rule is broken\"; exit 1; }; echo 'ok: worktree chmod leaves the digest unchanged'"
     timeout_ms: 30000
     expected_behavior: "ok: worktree chmod leaves the digest unchanged"
 
   - step: "1036-e5w9b: with a warm stamp, a worktree-only chmod makes the memo refuse"
-    command: "v=scripts/check-litmus-pin-claims.sh; clean=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); case \"$clean\" in ok:gate-fresh*) : ;; *) echo \"skip:1036-e5w9b:no-warm-stamp memo says '$clean' — memo arm not exercised (arm 1036-e5w9a still proved digest invariance)\"; exit 0 ;; esac; chmod -x \"$v\"; out=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); chmod +x \"$v\"; case \"$out\" in stale:worktree-mode-drift*) echo 'ok: memo refuses on worktree mode drift' ;; *) echo \"FAIL: memo said '$out' for a worktree-only chmod\"; exit 1 ;; esac"
+    command: "v=scripts/check-issue-citation-convention.sh; clean=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); case \"$clean\" in ok:gate-fresh*) : ;; *) echo \"skip:1036-e5w9b:no-warm-stamp memo says '$clean' — memo arm not exercised (arm 1036-e5w9a still proved digest invariance)\"; exit 0 ;; esac; chmod -x \"$v\"; out=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); chmod +x \"$v\"; case \"$out\" in stale:worktree-mode-drift*) echo 'ok: memo refuses on worktree mode drift' ;; *) echo \"FAIL: memo said '$out' for a worktree-only chmod\"; exit 1 ;; esac"
     timeout_ms: 30000
     success_pattern: "^(ok: memo refuses on worktree mode drift|skip:1036-e5w9b:no-warm-stamp )"
 

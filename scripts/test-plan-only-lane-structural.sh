@@ -161,6 +161,7 @@ GA() { scratch_git "$AB/wc" -c user.email=t@t -c user.name=t "$@"; }
 
 mkdir -p "$AB/wc/scripts/hooks" "$AB/wc/plan/index.d"
 cp "$GUARD" "$AB/wc/scripts/hooks/pre-push-local-gate.sh"
+cp "$ROOT/scripts/plan-lane-paths.txt" "$AB/wc/scripts/plan-lane-paths.txt"  # 2716-dqxz
 for f in plan-binary-probe.sh gate-stamp.sh common.sh check-issue-citation-convention.sh; do
     cp "$ROOT/scripts/$f" "$AB/wc/scripts/$f" 2>/dev/null || true
 done
@@ -315,6 +316,7 @@ GC() { scratch_git "$CD/wc" -c user.email=t@t -c user.name=t "$@"; }
 mkdir -p "$CD/wc/scripts/hooks" "$CD/wc/plan/index.d" "$CD/wc/target/release" \
          "$CD/wc/crates/tillandsias-plan/src"
 cp "$GUARD" "$CD/wc/scripts/hooks/pre-push-local-gate.sh"
+cp "$ROOT/scripts/plan-lane-paths.txt" "$CD/wc/scripts/plan-lane-paths.txt"  # 2716-dqxz
 cp "$CHECKER" "$CD/wc/scripts/check-plan-binary-current.sh"
 for f in plan-binary-probe.sh gate-stamp.sh common.sh check-issue-citation-convention.sh; do
     cp "$ROOT/scripts/$f" "$CD/wc/scripts/$f" 2>/dev/null || true
