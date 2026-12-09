@@ -865,7 +865,11 @@ _append_fold_guard() {
 # Same predicate as land-queue.sh's; litmus:plan-lane-paths-shared drives both.
 _plan_lane_path_admitted() {
     local p="$1" dir suf nest rest f="${PLAN_LANE_PATHS_FILE:-$REPO_ROOT/scripts/plan-lane-paths.txt}"
-    [ -f "$f" ] || return 0
+    if [ ! -f "$f" ]; then
+        # named, once per push, so a hook running without its set cannot hide drift
+        [ -n "${_PLAN_LANE_ABSENT_NOTED:-}" ] || { echo "note:plan-lane:paths-file-absent — using built-in set ($f)" >&2; _PLAN_LANE_ABSENT_NOTED=1; }
+        return 0
+    fi
     while read -r dir suf nest; do
         case "$dir" in ''|'#'*) continue ;; esac
         case "$p" in "$dir"*) ;; *) continue ;; esac
