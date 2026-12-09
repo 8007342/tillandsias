@@ -43389,7 +43389,11 @@ mod dependency_canonical_tests {
             latest_alias: format!("{repo}:latest"),
             labels: BTreeMap::new(),
         };
-        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        // Read at runtime (check-manifest-dir-env, 1590-j20f).
+        let manifest_dir = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        );
+        let scratch = manifest_dir
             .join("../../target/depfix-test")
             .join(pid.to_string());
         std::fs::create_dir_all(&scratch).unwrap();
@@ -43421,7 +43425,7 @@ mod dependency_canonical_tests {
         let repaired = ensure_dependency_canonical(
             &rt,
             &client,
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+            &manifest_dir,
             "depfix",
             &identity,
             &HashMap::new(),
