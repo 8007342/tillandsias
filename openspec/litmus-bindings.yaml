@@ -192,6 +192,7 @@ specs:
   - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:install-cycle-timer-parity
   - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
   - litmus:precondition-absent-is-a-skip-not-a-red
