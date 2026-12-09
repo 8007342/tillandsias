@@ -3294,6 +3294,85 @@ async fn alias_matches_image(
         == Some(canonical_image_id)
 }
 
+/// ORDER 2737-ube3: what to do about a dependency whose canonical tag a
+/// dependent is about to build FROM. Pure, so each branch is tested directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DependencyRepair {
+    /// The canonical tag is there: build as before.
+    Present,
+    /// The canonical is gone, but the version alias holds an image labelled
+    /// with the same source digest: put the canonical back on it.
+    RetagFromAlias,
+    /// Nothing usable is left: rebuild the dependency first.
+    Rebuild,
+}
+
+fn dependency_repair(
+    canonical_exists: bool,
+    alias_source_digest: Option<&str>,
+    want_source_digest: &str,
+) -> DependencyRepair {
+    if canonical_exists {
+        DependencyRepair::Present
+    } else if alias_source_digest == Some(want_source_digest) {
+        DependencyRepair::RetagFromAlias
+    } else {
+        DependencyRepair::Rebuild
+    }
+}
+
+/// Make `dep`'s canonical tag present before a dependent builds FROM it
+/// (order 2737-ube3): re-tag from the version alias when it is the same
+/// content, else rebuild `dep` and re-apply its aliases. Loud either way.
+fn ensure_dependency_canonical(
+    rt: &RuntimeOrHandle,
+    client: &PodmanClient,
+    root: &Path,
+    dep: &str,
+    dep_identity: &ImageBuildIdentity,
+    identities: &HashMap<String, ImageBuildIdentity>,
+    debug: bool,
+) -> Result<(), String> {
+    let exists = rt.block_on(client.image_exists(&dep_identity.canonical_tag));
+    let alias_digest = if exists {
+        None
+    } else {
+        rt.block_on(client.image_inspect(&dep_identity.version_alias))
+            .ok()
+            .and_then(|json| image_inspect_metadata(&json).ok())
+            .and_then(|(_, digest)| digest)
+    };
+    match dependency_repair(exists, alias_digest.as_deref(), &dep_identity.source_digest) {
+        DependencyRepair::Present => Ok(()),
+        DependencyRepair::RetagFromAlias => {
+            eprintln!(
+                "[tillandsias] image {dep}: canonical tag {} vanished after it was built; \
+                 re-tagging it from {} (same source digest) (2737-ube3)",
+                dep_identity.canonical_tag, dep_identity.version_alias
+            );
+            rt.block_on(client.image_tag(&dep_identity.version_alias, &dep_identity.canonical_tag))
+                .map_err(|e| format!("re-tag {dep} canonical from its alias: {e}"))
+        }
+        DependencyRepair::Rebuild => {
+            eprintln!(
+                "[tillandsias] image {dep}: canonical tag {} is missing and no alias holds \
+                 the same content; rebuilding {dep} before its dependent (2737-ube3)",
+                dep_identity.canonical_tag
+            );
+            let (dep_args, _) = image_build_inputs(dep, identities)?;
+            build_image_with_logging(
+                root,
+                dep,
+                dep_identity,
+                &dep_args,
+                &init_log_file(dep, debug),
+                debug,
+            )?;
+            rt.block_on(apply_image_aliases(client, dep_identity))
+        }
+    }
+}
+
 async fn apply_image_aliases(
     client: &PodmanClient,
     identity: &ImageBuildIdentity,
@@ -13371,6 +13450,33 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
             }
         }
 
+        // ORDER 2737-ube3: the base this image builds FROM must still carry its
+        // canonical tag. On macuahuitl (2026-12-09) chromium-core's canonical
+        // was gone one second after this same init built and aliased it, and
+        // the framework build then pulled it from a registry (exit 125). Re-tag
+        // it from its version alias when that image is the same content, else
+        // rebuild it; never build FROM a tag that is not there.
+        if let Some(dep) = image_dependency(image)
+            && let Some(dep_identity) = identities.get(dep).cloned()
+            && let Err(e) = ensure_dependency_canonical(
+                &rt,
+                &client,
+                &root,
+                dep,
+                &dep_identity,
+                &identities,
+                debug,
+            )
+        {
+            let failed =
+                image_build_event("image.build.failed", &build_id, image, &identity, &decision)
+                    .with_outcome("failure", 0, 1)
+                    .with_redacted_error("dependency_canonical_missing", &e);
+            emit_image_build_event(&failed, debug);
+            state.mark_failed(image);
+            failed_images.push((image.to_string(), e));
+            continue;
+        }
         let log_file = init_log_file(image, debug);
         let build_started = Instant::now();
         let started = image_build_event(
@@ -27001,6 +27107,10 @@ mod tests {
     /// consistently — a consistent order cannot deadlock.
     fn podman_seam_lock() -> crate::runtime_assets::PodmanSeamLock {
         crate::runtime_assets::podman_seam_lock()
+    }
+
+    pub(super) fn podman_seam_lock_for_dependency_tests() -> crate::runtime_assets::PodmanSeamLock {
+        podman_seam_lock()
     }
 
     fn podman_false_seam() -> PodmanFalseSeam {
@@ -43203,5 +43313,133 @@ mod keep_id_warm_tests {
                 "NEGATIVE CONTROL: shifting answer {answer:?} must create nothing"
             );
         }
+    }
+}
+
+/// ORDER 2737-ube3: a dependent never builds FROM a base whose canonical tag
+/// is gone (chromium-framework, exit 125 pulling chromium-core:sha256-…,
+/// macuahuitl 2026-12-09).
+#[cfg(test)]
+mod dependency_canonical_tests {
+    use super::*;
+
+    #[test]
+    fn dependency_repair_takes_each_branch() {
+        assert_eq!(
+            dependency_repair(true, None, "sha256-a"),
+            DependencyRepair::Present
+        );
+        assert_eq!(
+            dependency_repair(false, Some("sha256-a"), "sha256-a"),
+            DependencyRepair::RetagFromAlias
+        );
+        // An alias on OTHER content must not be re-tagged as this identity.
+        assert_eq!(
+            dependency_repair(false, Some("sha256-b"), "sha256-a"),
+            DependencyRepair::Rebuild
+        );
+        assert_eq!(
+            dependency_repair(false, None, "sha256-a"),
+            DependencyRepair::Rebuild
+        );
+    }
+
+    /// run_init asks before EVERY dependent build, and before the build
+    /// itself: red on the code that built FROM the tag unchecked.
+    #[test]
+    fn run_init_verifies_the_dependency_before_building_from_it() {
+        let src = include_str!("main.rs");
+        let init = &src[src
+            .find("fn run_init(debug: bool, force: bool)")
+            .expect("run_init")..];
+        let init = &init[..init.find("\n}\n").expect("end")];
+        let check = init
+            .find("ensure_dependency_canonical(")
+            .expect("run_init re-verifies a dependency's canonical tag (2737-ube3)");
+        let build = init
+            .find("build_image_with_logging(&root, image, &identity, &build_args")
+            .expect("run_init's build");
+        assert!(check < build, "the check precedes the build FROM it");
+        assert!(
+            init[..check].contains("image_dependency(image)"),
+            "the check is keyed on the image's declared dependency"
+        );
+    }
+
+    /// LIVE, on a host with a reachable podman: build a scratch base, remove its
+    /// canonical tag (the vanished-tag state), and the repair puts it back from
+    /// the version alias, the same image, without a rebuild.
+    #[test]
+    fn a_vanished_canonical_is_retagged_from_its_alias() {
+        let _lock = tests::podman_seam_lock_for_dependency_tests();
+        let info = podman_cmd_sync()
+            .args(["info", "--format", "{{.Host.Arch}}"])
+            .output_bounded(OperationKind::Availability.default_budget());
+        if !info.as_ref().is_ok_and(|o| o.status.success()) {
+            eprintln!("skip: no reachable podman here (could-not-run:no-podman-engine)");
+            return;
+        }
+        let pid = std::process::id();
+        let digest = format!("sha256-depfix{pid}");
+        let repo = format!("localhost/tillandsias-depfix-test-{pid}");
+        let identity = ImageBuildIdentity {
+            source_digest: digest.clone(),
+            canonical_tag: format!("{repo}:{digest}"),
+            version_alias: format!("{repo}:v0"),
+            latest_alias: format!("{repo}:latest"),
+            labels: BTreeMap::new(),
+        };
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/depfix-test")
+            .join(pid.to_string());
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::write(scratch.join("f.txt"), format!("2737-ube3 {pid}")).unwrap();
+        std::fs::write(
+            scratch.join("Containerfile"),
+            "FROM scratch\nCOPY f.txt /\n",
+        )
+        .unwrap();
+        let built = podman_cmd_sync()
+            .args(["build", "-q", "-t", &identity.canonical_tag])
+            .args(["--label", &format!("{SOURCE_DIGEST_LABEL}={digest}")])
+            .arg(&scratch)
+            .output_bounded(OperationKind::Image.default_budget());
+        let _ = std::fs::remove_dir_all(&scratch);
+        if !built.as_ref().is_ok_and(|o| o.status.success()) {
+            eprintln!("skip: cannot build a scratch image here");
+            return;
+        }
+        let rt = podman_runtime().expect("runtime");
+        let client = PodmanClient::new();
+        rt.block_on(apply_image_aliases(&client, &identity))
+            .expect("aliases");
+        // The vanished-tag state: aliases kept, canonical gone.
+        let _ = podman_cmd_sync()
+            .args(["untag", &identity.canonical_tag])
+            .output_bounded(OperationKind::Image.default_budget());
+        let gone = !rt.block_on(client.image_exists(&identity.canonical_tag));
+        let repaired = ensure_dependency_canonical(
+            &rt,
+            &client,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+            "depfix",
+            &identity,
+            &HashMap::new(),
+            false,
+        );
+        let back = rt.block_on(client.image_exists(&identity.canonical_tag));
+        // Only what this test created, by name.
+        for t in [
+            &identity.canonical_tag,
+            &identity.version_alias,
+            &identity.latest_alias,
+        ] {
+            let _ = podman_cmd_sync()
+                .args(["rmi", "-f", t])
+                .output_bounded(OperationKind::Image.default_budget());
+        }
+        assert!(gone, "the premise: the canonical tag was removed");
+        assert!(repaired.is_ok(), "{repaired:?}");
+        assert!(back, "the canonical tag is back, re-tagged from the alias");
     }
 }
