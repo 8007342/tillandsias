@@ -376,6 +376,8 @@ mod runtime {
             tasks: Mutex::new(HashMap::new()),
         });
         eprintln!("[tillandsias] lemonade host relay armed: upstream {UPSTREAM_SPEC}");
+        // 2694-wkz5: the relay arming is a CAP-relevant change.
+        crate::capability::request_refresh();
         let mut ps = tillandsias_podman::podman_cmd();
         ps.args(["ps", "--format", "{{.Names}}"]);
         if let Ok(out) = ps.output().await {

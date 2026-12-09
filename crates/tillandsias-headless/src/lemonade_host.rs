@@ -194,6 +194,16 @@ pub(crate) fn decide_host_mode_cached(
         }
     }
     let mode = decide_host_mode(env, probe);
+    // 2694-wkz5: a state change (on/off, version) rewrites CAP; the same
+    // answer again does not.
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    if crate::capability::host_mode_changed(slot.as_ref().map(|(_, m)| m), &mode) {
+        crate::capability::request_refresh();
+    }
     *slot = Some((now, mode.clone()));
     mode
 }

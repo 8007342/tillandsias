@@ -295,7 +295,9 @@ pub(crate) fn tray_write_capability() {
     let tier = crate::effective_inference_tier();
     let doc = crate::accel_probe::load_or_probe(tier);
     let envelope = crate::accel_probe::accel_envelope(&doc);
-    let lemonade = match crate::lemonade_host::current_host_mode() {
+    // 2694-wkz5: the cached decision, so a state change seen here also
+    // reaches request_refresh like any other health observation.
+    let lemonade = match crate::lemonade_host::cached_host_mode() {
         crate::lemonade_host::HostMode::On(v) => Some(v),
         crate::lemonade_host::HostMode::Off(_) => None,
     };
@@ -315,6 +317,69 @@ pub(crate) fn tray_write_capability() {
             tracing::info!(path = %path.display(), epoch = r.epoch, profile = %r.profile, "capability record written")
         }
         Err(e) => tracing::warn!(path = %path.display(), %e, "capability record not written"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2694-wkz5: event-driven rewrites. The tray rewrites CAP when a health signal
+// it already has changes state: the Lemonade host-mode decision flipping
+// on/off or changing version (lemonade_host::decide_host_mode_cached), or the
+// relay arming (linux_relay::run_if_host_mode). Each calls [`request_refresh`].
+// A slow [`REFRESH_TICK`] also rewrites, which keeps `observed_at` inside
+// `max_age_secs` and catches a profile or role-map change; an unchanged
+// rewrite holds the epoch, so only a real change sends cap_changed. With
+// Lemonade down the record's local capabilities are false (build()).
+// ---------------------------------------------------------------------------
+
+/// The slowest-moving safety net: minutes, never faster. Below max_age_secs
+/// so a healthy host's record never goes stale.
+pub(crate) const REFRESH_TICK: std::time::Duration = std::time::Duration::from_secs(300);
+
+static REFRESH: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// Ask the watcher to rewrite CAP now. Cheap; coalesces.
+pub(crate) fn request_refresh() {
+    let (m, c) = &REFRESH;
+    *m.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    c.notify_one();
+}
+
+/// Block until a refresh is requested or `tick` passes. True when requested.
+fn wait_for_refresh(tick: std::time::Duration) -> bool {
+    let (m, c) = &REFRESH;
+    let g = m.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut g, _) = c
+        .wait_timeout_while(g, tick, |pending| !*pending)
+        .unwrap_or_else(|p| p.into_inner());
+    std::mem::replace(&mut *g, false)
+}
+
+/// True when a health observation is a CAP-relevant state change: on/off, or
+/// a different version. The same answer again is not.
+pub(crate) fn host_mode_changed(
+    prev: Option<&crate::lemonade_host::HostMode>,
+    now: &crate::lemonade_host::HostMode,
+) -> bool {
+    use crate::lemonade_host::HostMode::{Off, On};
+    match (prev, now) {
+        (None, _) => true,
+        (Some(On(a)), On(b)) => a != b,
+        (Some(Off(_)), Off(_)) => false,
+        _ => true,
+    }
+}
+
+/// The tray's watcher thread: write once, then on every request or tick.
+#[cfg(all(
+    target_os = "linux",
+    feature = "host-services",
+    not(feature = "listen-vsock")
+))]
+pub(crate) fn tray_watch_capability() {
+    loop {
+        tray_write_capability();
+        wait_for_refresh(REFRESH_TICK);
     }
 }
 
@@ -777,5 +842,92 @@ mod tests {
         drop(subscribe(w));
         write_and_publish(&path, host("windows", None)).unwrap();
         assert!(drain(&mut forge).is_empty());
+    }
+
+    // ---- 2694-wkz5: event-driven rewrites.
+
+    fn with_role_map(map: &str, lemonade: Option<&str>, at: &str) -> CapabilityRecord {
+        build(&Inputs {
+            profile: Some("linux"),
+            role_map_json: map,
+            accel_tier: "gpu-vulkan",
+            accel_envelope: "accel_class=workstation-gpu",
+            lemonade_version: lemonade,
+            backend_version: None,
+            observed_at: at,
+        })
+    }
+
+    #[test]
+    fn lemonade_down_then_up_bumps_once_each_and_down_is_retrieve_only() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write_record(&path, with_role_map(MAP, Some("10.0.0"), T0)).unwrap();
+        let (w, mut forge) = fake_lane();
+        let _sub = subscribe(w);
+
+        let (down, bumped) =
+            write_and_publish(&path, with_role_map(MAP, None, "2026-12-07T00:05:00Z")).unwrap();
+        assert!(bumped);
+        assert_eq!(down.epoch, 2);
+        assert!(!down.capabilities.local_chat && !down.capabilities.local_experts);
+        assert_eq!(drain(&mut forge).len(), 1);
+
+        // An unchanged health tick: Lemonade still down.
+        let (still, bumped) =
+            write_and_publish(&path, with_role_map(MAP, None, "2026-12-07T00:10:00Z")).unwrap();
+        assert!(!bumped);
+        assert_eq!(still.epoch, 2);
+        assert!(drain(&mut forge).is_empty());
+
+        let (up, bumped) = write_and_publish(
+            &path,
+            with_role_map(MAP, Some("10.0.0"), "2026-12-07T00:15:00Z"),
+        )
+        .unwrap();
+        assert!(bumped);
+        assert_eq!(up.epoch, 3);
+        assert!(up.capabilities.local_chat);
+        assert_eq!(drain(&mut forge).len(), 1);
+    }
+
+    #[test]
+    fn role_map_change_bumps_the_epoch() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write_record(&path, with_role_map(MAP, Some("10.0.0"), T0)).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(MAP).unwrap();
+        // Drop every role of the linux profile: a real role-map change.
+        v["profiles"]["linux"]["roles"] = serde_json::json!({});
+        let changed = v.to_string();
+        let (rec, bumped) =
+            write_and_publish(&path, with_role_map(&changed, Some("10.0.0"), T0)).unwrap();
+        assert!(bumped, "role map change must bump");
+        assert_eq!(rec.epoch, 2);
+    }
+
+    #[test]
+    fn host_mode_change_is_on_off_or_version_only() {
+        use crate::lemonade_host::HostMode::{Off, On};
+        assert!(host_mode_changed(None, &Off("x".into())));
+        assert!(host_mode_changed(
+            Some(&On("1".into())),
+            &Off("down".into())
+        ));
+        assert!(host_mode_changed(Some(&Off("a".into())), &On("1".into())));
+        assert!(host_mode_changed(Some(&On("1".into())), &On("2".into())));
+        assert!(!host_mode_changed(Some(&On("1".into())), &On("1".into())));
+        assert!(!host_mode_changed(Some(&Off("a".into())), &Off("b".into())));
+    }
+
+    #[test]
+    fn a_refresh_request_wakes_the_watcher_without_waiting_for_the_tick() {
+        request_refresh();
+        let t = std::time::Instant::now();
+        assert!(wait_for_refresh(std::time::Duration::from_secs(60)));
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!wait_for_refresh(std::time::Duration::from_millis(10)));
     }
 }
