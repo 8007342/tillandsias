@@ -22,4 +22,4 @@ critical_path:
   - step: "benchmarks is full, a fragment is plan-only, nesting matches the hook, the hook's arms equal the lib, and a requeue names the first refusal"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-lane-paths-shared.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:plan-lane-paths-shared:5 arms"
+    expected_behavior: "ok:plan-lane-paths-shared:7 arms"

@@ -991,6 +991,27 @@ TINY_LINES="${TILLANDSIAS_LAND_QUEUE_TINY_LINES:-150}"
 [[ "$TINY_LINES" =~ ^[0-9]{1,6}$ ]] || { say "train:tiny-lines-unreadable:'$TINY_LINES' — using 150"; TINY_LINES=150; }
 TINY_LINES=$((10#$TINY_LINES))
 _tiny_wait=" "   # deferred tiny PRs: picked (in _seen) but still train-eligible this run
+# ORDER 2714-tx5w: two ways a tiny PR used to wait forever, silently (run279:
+# #2139, #2149, #2154 deferred every run). (1) A tiny PR that CONFLICTS WITH THE
+# TRUNK can never join a train (try_batch's merge fails) and was deferred before
+# its own merge was ever tried, so the conflict eviction never told its author.
+# try_batch now names it train:conflict and records it here; the one-at-a-time
+# path does not defer it, so the ordinary conflict handling reaches the author.
+# (2) A tiny PR with no partner for TINY_MAX_DEFERS runs gates solo (tiny-stale):
+# the count of runs that deferred it lives in TINY_DEFER_LOG, under the log root.
+_train_conflict=" "
+TINY_MAX_DEFERS="${TILLANDSIAS_LAND_QUEUE_TINY_MAX_DEFERS:-6}"
+[[ "$TINY_MAX_DEFERS" =~ ^[0-9]{1,4}$ ]] || { say "train:tiny-max-defers-unreadable:'$TINY_MAX_DEFERS' — using 6"; TINY_MAX_DEFERS=6; }
+TINY_MAX_DEFERS=$((10#$TINY_MAX_DEFERS))
+TINY_DEFER_LOG="${TILLANDSIAS_LAND_QUEUE_TINY_DEFER_LOG:-$_LOGROOT/tiny-deferrals.tsv}"
+tiny_defers() { # <num> <head-sha> -> how many earlier runs deferred this PR (any head)
+    [ -f "$TINY_DEFER_LOG" ] || { echo 0; return; }
+    awk -F'\t' -v n="$1" '$1 == n { c++ } END { print c + 0 }' "$TINY_DEFER_LOG" 2>/dev/null || echo 0
+}
+tiny_defer_record() { # <num> <head-sha>: one line per run that deferred it
+    mkdir -p "$(dirname "$TINY_DEFER_LOG")" 2>/dev/null
+    printf '%s\t%s\t%s\n' "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$TINY_DEFER_LOG" 2>/dev/null || true
+}
 tiny_reason() { # <merge-base> <head> -> prints lines=<n> or port=<stem> and rc 0 when tiny
     local _ns _l=0 _a _d _f _st _dels="" _port=""
     _ns="$(git diff --numstat "$1" "$2" -- . ':(exclude)plan/' 2>/dev/null)" || return 1
@@ -1243,6 +1264,15 @@ try_batch() {
         else
             git merge --abort >/dev/null 2>&1 || true
             git reset -q --hard "$pre"
+            # 2714-tx5w: named, never silent. Against the TRUNK alone it can never
+            # ride a train, so the one-at-a-time path takes it (and its conflict
+            # handling tells the author); against an earlier member only, it waits.
+            if git merge-tree --write-tree "$base" "$hs" >/dev/null 2>&1; then
+                say "train:conflict:#$n with-member — conflicts with an earlier member of this round; waits for another round"
+            else
+                say "train:conflict:#$n with-trunk — conflicts with ${base:0:9} itself; goes one at a time so the conflict reaches its author"
+                _train_conflict="$_train_conflict$n "
+            fi
         fi
     done <<< "$_cands"
     ids="${ids%,}"
@@ -1451,12 +1481,19 @@ while { [ "$_pass" -ne 1 ] || ! trains_due || run_trains; :; } && next_candidate
     # 2684-gycw: a tiny PR (see TINY_LINES) never buys a gate of its own; it waits
     # for a train round that gives it a partner, this run or a later one.
     if [ "$_pass" -eq 1 ] && [ "$TINY_LINES" -gt 0 ] && [ "$BATCH_K" -ge 2 ] 2>/dev/null \
-       && ! case "$_urgent$_train_tried" in *" $num "*) true ;; *) false ;; esac \
+       && ! case "$_urgent$_train_tried$_train_conflict" in *" $num "*) true ;; *) false ;; esac \
        && _tiny="$(tiny_reason "$(git merge-base "$base_sha" "$head_sha" 2>/dev/null)" "$head_sha")"; then
-        say "deferred:tiny-awaiting-train:#$num $_tiny threshold=$TINY_LINES — gated only in a train (operator 2026-12-07); bundle it with related work, or put p0/p1 in the title if it is urgent"
-        _tiny_wait="$_tiny_wait$num "
-        skipped=$((skipped + 1))
-        continue
+        _tdef="$(tiny_defers "$num")"
+        if [ "$TINY_MAX_DEFERS" -gt 0 ] && [ "$_tdef" -ge "$TINY_MAX_DEFERS" ]; then
+            # 2714-tx5w: the staleness valve — nothing starves waiting for a partner.
+            say "tiny-stale:#$num $_tiny deferred=$_tdef max=$TINY_MAX_DEFERS — no train took it in $_tdef runs; gated solo"
+        else
+            tiny_defer_record "$num" "$head_sha"
+            say "deferred:tiny-awaiting-train:#$num $_tiny threshold=$TINY_LINES deferred=$((_tdef + 1))/$TINY_MAX_DEFERS — gated only in a train (operator 2026-12-07); bundle it with related work, or put p0/p1 in the title if it is urgent"
+            _tiny_wait="$_tiny_wait$num "
+            skipped=$((skipped + 1))
+            continue
+        fi
     fi
     say "land-queue: #$num $head tier=full base=${base_sha:0:9} head=${head_sha:0:9}"
 
