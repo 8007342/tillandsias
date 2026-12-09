@@ -168,15 +168,24 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "ok: probe-tool-missing + exit 0"
 
-  - step: "the startup context wires the helper and emits the machine-readable branch key"
-    # Agents MUST be able to branch without parsing prose. The token line and the
-    # closed reason vocabulary both have to reach .forge-startup-context.md.
-    # 2710-q7tg (3ec045d83) moved the context body from a lib-common.sh heredoc
-    # into lua/startup-context.md.tmpl; the machine line now lives in the
-    # template, and lib-common.sh must still hand the four values to the render.
-    command: "grep -Fq 'lib-inference-state.sh' images/default/lib-common.sh && grep -Fq 'tillandsias_inference_state \"http://inference:11434\"' images/default/lib-common.sh && grep -Fq 'inference_state=${_inference_state} inference_models=${_inference_count} inference_warm=${_inference_warm} inference_reason=${_inference_reason}' images/default/lua/startup-context.md.tmpl && for v in _inference_state _inference_count _inference_warm _inference_reason; do grep -Fq \"$v=\\\"\\${$v:-}\\\"\" images/default/lib-common.sh || { echo \"FAIL: $v not passed to the startup-context render\"; exit 1; }; done && grep -Fq 'COPY lua/ /usr/local/lib/tillandsias/lua/' images/default/Containerfile && grep -Fq 'COPY lib-inference-state.sh' images/default/Containerfile && echo 'ok: startup-context wiring'"
+  - step: "the startup context RENDERS the machine-readable inference branch key from the four values"
+    # Agents MUST be able to branch without parsing prose. 2710-q7tg (3ec045d83)
+    # moved the context body into lua/startup-context.md.tmpl, rendered by
+    # startup-context.lua; this step renders it the way lib-common.sh's
+    # _startup_ctx does, with known _inference_* values, and asserts the OUTPUT.
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; out=$(STARTUP_CTX_TEMPLATE=images/default/lua/startup-context.md.tmpl _inference_state=not-ready _inference_count=0 _inference_warm=- _inference_reason=endpoint-timeout \"$PB\" script run --helper images/default/lua/startup-context.lua -- render 2>&1); rc=$?; [ \"$rc\" -eq 0 ] || { echo \"FAIL: render rc=$rc\"; exit 1; }; case \"$out\" in *'`inference_state=not-ready inference_models=0 inference_warm=- inference_reason=endpoint-timeout`'*) echo 'ok: startup-context renders inference branch key';; *) echo 'FAIL: rendered context lacks the inference_state line'; exit 1;; esac"
+    timeout_ms: 20000
+    expected_behavior: "ok: startup-context renders inference branch key"
+
+  - step: "lib-common.sh hands the four values to the render, and the image ships lua/"
+    command: "grep -Fq 'lib-inference-state.sh' images/default/lib-common.sh && grep -Fq 'tillandsias_inference_state \"http://inference:11434\"' images/default/lib-common.sh && for v in _inference_state _inference_count _inference_warm _inference_reason; do grep -Fq \"$v=\\\"\\${$v:-}\\\"\" images/default/lib-common.sh || { echo \"FAIL: $v not passed to the startup-context render\"; exit 1; }; done && grep -Fq 'COPY lua/ /usr/local/lib/tillandsias/lua/' images/default/Containerfile && grep -Fq 'COPY lib-inference-state.sh' images/default/Containerfile && echo 'ok: startup-context wiring'"
     timeout_ms: 3000
     expected_behavior: "ok: startup-context wiring"
+
+  - step: "negative control: the pass-through check must FAIL on a copy missing _inference_state"
+    command: "d=$(mktemp -d); sed '/_inference_state=\"\\${_inference_state:-}\"/d' images/default/lib-common.sh > \"$d/lib-common.sh\"; grep -Fq '_inference_state=\"${_inference_state:-}\"' \"$d/lib-common.sh\"; rc=$?; rm -rf \"$d\"; [ \"$rc\" -ne 0 ] || { echo 'FAIL: negative control did not fail'; exit 1; }; echo 'ok: negative control fails as required'"
+    timeout_ms: 3000
+    expected_behavior: "ok: negative control fails as required"
 
   - step: "no indeterminate state survives: the context documents the closed vocabulary and disclaims a 'starting up' state"
     command: "grep -Fq 'There is no indeterminate' images/default/lib-common.sh && for r in no-models endpoint-unreachable endpoint-timeout endpoint-http-error probe-tool-missing; do grep -Fq \"$r\" images/default/lib-common.sh || { echo \"FAIL: $r missing from the context vocabulary\"; exit 1; }; done; echo 'ok: closed vocabulary documented'"
