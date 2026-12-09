@@ -1,0 +1,43 @@
+packets:
+  - packet_id: carried-unbound-litmus-bind-or-tombstone-each
+    order: 2737-n8n7
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, litmus, ci-release]
+    size: M
+    related: [2736-8vbc]
+    observed_by: yoga
+    owned_files: [scripts/lua/check-litmus-bound-or-tombstoned.lua, openspec/litmus-bindings.yaml]
+    title: |
+      Eighteen litmus files are neither bound under a spec nor cleanly tombstoned, so scripts/run-litmus-test.sh --test refuses them and their steps run nowhere; check-litmus-bound-or-tombstoned.lua carries them in a shrink-only CARRIED list: decide each (bind under its spec and make it pass, or tombstone it naming where its property lives) and delete its CARRIED line
+    context: |
+      Found by the 2736-8vbc check on 2026-12-09 (707 files: 689 bound, 4 tombstoned, 18 carried). The kinds differ: most are unbound
+      (macos/windows tray menus, vm provisioning/shutdown, vault auto-unseal, mount/token cleanup, ca-ephemeral, publish-local-e2e,
+      control-dispatch, tray-host-control-socket, cross-platform-terminal-attach, the two clickable-trace-index ones); nix-cache-size-signal
+      and clickable-trace-index-generation are tombstoned AND bound; status-check-stack-verification has @tombstone without status: retired;
+      no-dangling-removed-component-refs has no name: line. Platform runtime ones may need a darwin/windows host to bind and pass.
+      The CARRIED list (file names):
+        - litmus-build-trace-index-dispatch-coverage.yaml
+        - litmus-ca-ephemeral.yaml
+        - litmus-clickable-trace-index-generation.yaml
+        - litmus-clickable-trace-index-observatorium-skeleton.yaml
+        - litmus-control-dispatch-shape.yaml
+        - litmus-cross-platform-terminal-attach.yaml
+        - litmus-macos-tray-menu-renders.yaml
+        - litmus-mount-cleanup.yaml
+        - litmus-nix-cache-size-signal.yaml
+        - litmus-no-dangling-removed-component-refs.yaml
+        - litmus-publish-local-e2e.yaml
+        - litmus-status-check-stack-verification.yaml
+        - litmus-token-file-cleanup.yaml
+        - litmus-tray-host-control-socket-unix-shape.yaml
+        - litmus-vault-auto-unseal-no-prompt.yaml
+        - litmus-vm-provisioning-idempotent.yaml
+        - litmus-vm-shutdown-drains-forges.yaml
+        - litmus-windows-tray-menu-renders.yaml
+    exit_criteria:
+      - CARRIED in scripts/lua/check-litmus-bound-or-tombstoned.lua is empty and the check passes on the whole corpus
+    unscoreable: 'pinned by the check itself: its ok: line reports "0 carried" when done'
