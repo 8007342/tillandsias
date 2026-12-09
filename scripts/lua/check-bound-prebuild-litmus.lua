@@ -1,4 +1,4 @@
--- @trace order:2723-zfsa, order:748-tkjx, spec:ci-release
+-- @trace order:2725-mghs, order:2723-zfsa, order:748-tkjx, spec:ci-release
 --
 -- check-bound-prebuild-litmus.lua — run the pre-build litmus tests bound to the
 -- files a candidate changes, and refuse on a red.
@@ -25,10 +25,11 @@
 -- A RED is a real [FAIL] that is NOT red at <base> too. Before the verdict:
 --   skip:bound-prebuild-litmus:could-not-run:<tests>  (needs a tool this host lacks)
 --   skip:bound-prebuild-litmus:trunk-red:<tests>      (red at <base> as well)
---   bound-litmus: selected=<n> ran=<n> red=<n> trunk-red=<n> could-not-run=<n> unrun=<n> <s>s
+--   skip:bound-prebuild-litmus:cached:<tests>         (inputs unchanged since a green run, 2725-mghs)
+--   bound-litmus: selected=<n> ran=<n> cached=<n> red=<n> trunk-red=<n> could-not-run=<n> unrun=<n> <s>s
 -- TILLANDSIAS_BOUND_LITMUS_BUDGET_S caps the run (default 600).
 -- TILLANDSIAS_BOUND_LITMUS_RUNNER replaces scripts/run-litmus-test.sh (fixtures; an absolute path).
--- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER
+-- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR
 
 local base, head = (arg or {})[1], (arg or {})[2] or "HEAD"
 if not base or base == "" then
@@ -92,6 +93,59 @@ local function run_one(p, cwd, timeout_ms)
     return "could-not-run", o
 end
 
+-- VERDICT CACHE (2725-mghs). #2161's paths select 17 tests, 427s a candidate,
+-- and most of them see the same inputs on the next candidate. A test's key is
+-- the sha256 of `git ls-tree <head> -- <paths>`, the object ids at <head> of:
+-- its own yaml, every repo path the yaml names (the same tokens
+-- litmus-covering-specs.sh matches), the runner, and two transitive inputs
+-- every test shares (lib/lua, the plan crate). HEAD itself is not in the key,
+-- so an unrelated commit does not invalidate it. Only a GREEN run is stored:
+-- a red, a could-not-run or a budget miss always runs again.
+-- TILLANDSIAS_BOUND_LITMUS_NO_CACHE=1 disables it; TTL default 86400 s.
+local CACHE_DIR = env.get("TILLANDSIAS_BOUND_LITMUS_CACHE_DIR") or "target/plan-scratch/bound-litmus-cache"
+local NO_CACHE = (env.get("TILLANDSIAS_BOUND_LITMUS_NO_CACHE") or "") ~= ""
+local CACHE_TTL_S = tonumber(env.get("TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S") or "") or 86400
+local ALWAYS = { "lib/lua", "crates/tillandsias-plan", "scripts/run-litmus-test.sh" }
+
+local function input_key(p)
+    local yaml = "openspec/litmus-tests/litmus-" .. p.test:gsub("^litmus:", "") .. ".yaml"
+    -- read at <head>: the key describes the tree being judged, not the working copy
+    local y = proc.run({ argv = { "git", "show", head .. ":" .. yaml }, timeout_ms = 30000 })
+    if not y.ok then return nil end
+    local paths, seen = { yaml }, { [yaml] = true }
+    for _, a in ipairs(ALWAYS) do if not seen[a] then seen[a] = true; paths[#paths + 1] = a end end
+    for tok in (y.stdout or ""):gmatch("[%w_%.%-/]+") do
+        tok = tok:gsub("^%./", ""):gsub("[%.]+$", "")
+        if tok:find("/", 1, true) and tok:sub(1, 1) ~= "/" and not seen[tok] then
+            seen[tok] = true
+            paths[#paths + 1] = tok
+        end
+    end
+    table.sort(paths)
+    local argv = { "git", "ls-tree", head, "--" }
+    for _, x in ipairs(paths) do argv[#argv + 1] = x end
+    local r = proc.run({ argv = argv, timeout_ms = 60000 })
+    if not r.ok or text.trim(r.stdout or "") == "" then return nil end
+    return hash.sha256(p.spec .. "\0" .. p.test .. "\0" .. RUNNER .. "\0" .. r.stdout)
+end
+
+local function cache_hit(key)
+    if NO_CACHE or not key then return nil end
+    local f = CACHE_DIR .. "/" .. key .. ".ok"
+    if not fs.exists(f) then return nil end
+    local ts = tonumber((fs.read(f) or ""):match("ts_ms=(%d+)"))
+    if not ts then return nil end
+    local age = math.floor((time.now_ms() - ts) / 1000)
+    if age < 0 or age > CACHE_TTL_S then return nil end
+    return age
+end
+
+local function cache_put(key, p)
+    if NO_CACHE or not key then return end
+    pcall(fs.mkdir, CACHE_DIR)
+    pcall(fs.write, CACHE_DIR .. "/" .. key .. ".ok", "ts_ms=" .. tostring(time.now_ms()) .. " test=" .. p.test .. "\n")
+end
+
 local function base_worktree()
     local top = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }).stdout or "")
     if top == "" then return nil end
@@ -103,15 +157,27 @@ end
 
 local BUDGET_MS = (tonumber(env.get("TILLANDSIAS_BOUND_LITMUS_BUDGET_S") or "") or 600) * 1000
 local t0 = time.now_ms()
-local red, cnr, trunk_red, unrun = {}, {}, {}, {}
+local red, cnr, trunk_red, unrun, cached = {}, {}, {}, {}, {}
 for i, p in ipairs(picked) do
     local left = BUDGET_MS - (time.now_ms() - t0)
     if left < 15000 then
         for j = i, #picked do unrun[#unrun + 1] = picked[j].test end
         break
     end
-    local k, o = run_one(p, nil, left)
-    if k == "ok" then
+    local key = input_key(p)
+    local age = cache_hit(key)
+    local k, o
+    if age then
+        k, o = "cached", ""
+        cached[#cached + 1] = p.test
+        out.line("ok:   " .. p.test .. " cached (inputs unchanged since a green run " .. age .. "s ago)")
+    else
+        k, o = run_one(p, nil, left)
+        if k == "ok" then cache_put(key, p) end
+    end
+    if k == "cached" then
+        -- counted above
+    elseif k == "ok" then
         out.line("ok:   " .. p.test)
     elseif k == "could-not-run" then
         out.line("SKIP: " .. p.test .. " could-not-run on this host (not a verdict on the change)")
@@ -146,8 +212,9 @@ if #red > 0 then
 end
 
 local secs = math.floor((time.now_ms() - t0) / 1000)
-out.line(string.format("bound-litmus: selected=%d ran=%d red=%d trunk-red=%d could-not-run=%d unrun=%d %ds",
-    #picked, #picked - #unrun, #new_red, #trunk_red, #cnr, #unrun, secs))
+out.line(string.format("bound-litmus: selected=%d ran=%d cached=%d red=%d trunk-red=%d could-not-run=%d unrun=%d %ds",
+    #picked, #picked - #unrun - #cached, #cached, #new_red, #trunk_red, #cnr, #unrun, secs))
+if #cached > 0 then out.line("skip:bound-prebuild-litmus:cached:" .. table.concat(cached, ",")) end
 if #cnr > 0 then out.line("skip:bound-prebuild-litmus:could-not-run:" .. table.concat(cnr, ",")) end
 if #trunk_red > 0 then out.line("skip:bound-prebuild-litmus:trunk-red:" .. table.concat(trunk_red, ",")) end
 if #new_red > 0 then

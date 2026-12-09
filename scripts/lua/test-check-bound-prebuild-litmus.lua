@@ -1,4 +1,4 @@
--- @trace order:2723-zfsa, spec:ci-release
+-- @trace order:2723-zfsa, order:2725-mghs, spec:ci-release
 -- inputs: scripts/lua/check-bound-prebuild-litmus.lua scripts/litmus-covering-specs.sh openspec/litmus-tests/ openspec/litmus-bindings.yaml
 --
 -- test-check-bound-prebuild-litmus.lua — the selection the land queue runs
@@ -9,6 +9,10 @@
 --               v56.12.9.1 cut, and only pre-build tests
 --   2 EMPTY     base == head selects nothing and answers ok:...:0 ran
 --   3 NO BASE   no base ref is could-not-run, never an ok
+--   4-7         classification with a stub runner (new red, trunk red, env-fail, budget)
+--   8 CACHED    a second run on identical bound inputs runs nothing, names them cached
+--   9 RED       a red is never cached: it re-runs and is still a violation
+--  10 CHANGED   one changed byte in a test's yaml re-runs that test (negative control)
 --
 -- Verdict: ok:check-bound-prebuild-litmus:<n> arms | violation:check-bound-prebuild-litmus:<n>-failed
 
@@ -62,6 +66,7 @@ local STUB = S.abs .. "/runner.sh"
 fs.write(S.rel .. "/runner.sh", table.concat({
     'pass() { echo "Test Verdicts: passed=1 advisory=0 skipped=0 not-run=0 failed=0"; exit 0; }',
     'fail() { echo "  [FAIL] expected=ok got=no"; echo "Test Verdicts: passed=0 advisory=0 skipped=0 not-run=0 failed=1"; exit 1; }',
+    '[ -n "$TILLANDSIAS_STUB_COUNT" ] && echo "$3" >> "$TILLANDSIAS_STUB_COUNT"',
     'case "$TILLANDSIAS_STUB_MODE" in',
     '  newred) case "$PWD" in *bound-litmus-base-*) pass ;; *) fail ;; esac ;;',
     '  trunkred) fail ;;',
@@ -69,10 +74,11 @@ fs.write(S.rel .. "/runner.sh", table.concat({
     '  *) pass ;;',
     'esac',
 }, "\n") .. "\n")
-local function stubbed(mode, budget)
-    local argv = { PLAN, "script", "run", D, "--", MERGE .. "^1", MERGE }
+local function stubbed(mode, budget, cache, head, count)
+    local argv = { PLAN, "script", "run", D, "--", MERGE .. "^1", head or MERGE }
     argv.timeout_ms = 300000; argv.refusal_ok = true
-    argv.env = { TILLANDSIAS_BOUND_LITMUS_RUNNER = STUB, TILLANDSIAS_STUB_MODE = mode, TILLANDSIAS_BOUND_LITMUS_BUDGET_S = budget or "600" }
+    argv.env = { TILLANDSIAS_BOUND_LITMUS_RUNNER = STUB, TILLANDSIAS_STUB_MODE = mode, TILLANDSIAS_BOUND_LITMUS_BUDGET_S = budget or "600",
+        TILLANDSIAS_BOUND_LITMUS_CACHE_DIR = S.abs .. "/" .. (cache or ("cache-" .. mode)), TILLANDSIAS_STUB_COUNT = count or (S.abs .. "/count-none") }
     local r = T:run(argv)
     return r.code, r.stdout or ""
 end
@@ -90,6 +96,58 @@ if have.ok then
     T:arm("7 BUDGET an exhausted budget is could-not-run:...:litmus-budget with the count line, never a violation",
         c7 ~= 0 and o7:find("could-not-run:bound-prebuild-litmus:litmus-budget:", 1, true) ~= nil
         and o7:find("bound-litmus: selected=", 1, true) ~= nil and not o7:find("violation:", 1, true), o7)
+
+    -- 8-10: the verdict cache (2725-mghs). The stub appends each test it runs
+    -- to a count file, so "ran" is measured, not read back from the decider.
+    local function count(p)
+        local b = fs.exists(p) and text.trim(fs.read(p) or "") or ""
+        return b == "" and 0 or #text.lines(b), b
+    end
+    local CNT8 = S.rel .. "/count8"
+    local c8a, o8a = stubbed("pass", nil, "cache8", nil, S.abs .. "/count8")
+    local n8a = count(CNT8)
+    local c8b, o8b = stubbed("pass", nil, "cache8", nil, S.abs .. "/count8")
+    local n8b = count(CNT8)
+    T:arm("8 CACHED a second run on byte-identical inputs runs nothing and names every test cached",
+        c8a == 0 and c8b == 0 and n8a > 0 and n8b == n8a
+        and o8b:find("skip:bound%-prebuild%-litmus:cached:[^\n]*litmus:plan%-only%-push%-lane%-shape") ~= nil
+        and o8b:find("bound-litmus: selected=" .. n8a .. " ran=0 cached=" .. n8a, 1, true) ~= nil,
+        "runs " .. n8a .. "->" .. n8b .. " " .. o8b)
+
+    local CNT9 = S.rel .. "/count9"
+    stubbed("newred", nil, "cache9", nil, S.abs .. "/count9")
+    local n9a = count(CNT9)
+    local c9, o9 = stubbed("newred", nil, "cache9", nil, S.abs .. "/count9")
+    local n9b = count(CNT9)
+    T:arm("9 RED NOT CACHED a red re-runs on identical inputs and is still a violation",
+        c9 ~= 0 and n9b > n9a and o9:find("violation:bound-prebuild-litmus:", 1, true) ~= nil
+        and not o9:find("skip:bound-prebuild-litmus:cached:", 1, true), "runs " .. n9a .. "->" .. n9b .. " " .. o9)
+
+    -- 10: a commit on MERGE whose only change is one byte in the test's own yaml
+    -- (plumbing into a private index; no ref moves).
+    local Y = "openspec/litmus-tests/litmus-plan-only-push-lane-shape.yaml"
+    local IDX = S.abs .. "/index10"
+    -- a fixed identity: a litmus run scrubs HOME, so commit-tree has none
+    local genv = { GIT_INDEX_FILE = IDX, GIT_AUTHOR_NAME = "fixture", GIT_AUTHOR_EMAIL = "fixture@invalid",
+        GIT_COMMITTER_NAME = "fixture", GIT_COMMITTER_EMAIL = "fixture@invalid" }
+    local function g(argv, stdin) return proc.run({ argv = argv, env = genv, stdin = stdin, timeout_ms = 60000 }) end
+    local show = g({ "git", "show", MERGE .. ":" .. Y })
+    local rt = g({ "git", "read-tree", MERGE })
+    local blob = text.trim(g({ "git", "hash-object", "-w", "--stdin" }, (show.stdout or "") .. "# 2725-mghs input change\n").stdout or "")
+    local ui = g({ "git", "update-index", "--cacheinfo", "100644," .. blob .. "," .. Y })
+    local tree = text.trim(g({ "git", "write-tree" }).stdout or "")
+    local NEW = text.trim(g({ "git", "commit-tree", tree, "-p", MERGE, "-m", "2725-mghs fixture: one changed bound input" }).stdout or "")
+    if not (show.ok and rt.ok and ui.ok and #NEW == 40) then
+        T:arm("10 CHANGED INPUT the fixture commit was built", false, "show/read-tree/update-index/commit-tree failed: " .. NEW .. " " .. text.trim(g({ "git", "commit-tree", tree, "-p", MERGE, "-m", "x" }).stderr or ""))
+    else
+        local CNT10 = S.rel .. "/count10"
+        local c10, o10 = stubbed("pass", nil, "cache8", NEW, S.abs .. "/count10")
+        local _, ran10 = count(CNT10)
+        T:arm("10 CHANGED INPUT a changed byte in a test's bound input re-runs that test (negative control)",
+            c10 == 0 and ran10:find("litmus:plan-only-push-lane-shape", 1, true) ~= nil
+            and not (o10:match("skip:bound%-prebuild%-litmus:cached:([^\n]*)") or ""):find("plan-only-push-lane-shape", 1, true),
+            "ran=" .. ran10 .. " " .. o10)
+    end
 end
 
 T:finish()
