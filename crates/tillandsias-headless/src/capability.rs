@@ -324,7 +324,8 @@ pub(crate) fn tray_write_capability() {
 // 2694-wkz5: event-driven rewrites. The tray rewrites CAP when a health signal
 // it already has changes state: the Lemonade host-mode decision flipping
 // on/off or changing version (lemonade_host::decide_host_mode_cached), or the
-// relay arming (linux_relay::run_if_host_mode). Each calls [`request_refresh`].
+// relay arming or disarming (linux_relay::run_if_host_mode; 2713-injn). Each
+// calls [`request_refresh`].
 // A slow [`REFRESH_TICK`] also rewrites, which keeps `observed_at` inside
 // `max_age_secs` and catches a profile or role-map change; an unchanged
 // rewrite holds the epoch, so only a real change sends cap_changed. With
@@ -890,6 +891,70 @@ mod tests {
         assert_eq!(up.epoch, 3);
         assert!(up.capabilities.local_chat);
         assert_eq!(drain(&mut forge).len(), 1);
+    }
+
+    // ---- 2713-injn: the relay disarm requests a CAP rewrite.
+
+    #[test]
+    fn relay_disarm_bumps_the_epoch_exactly_once() {
+        use crate::lemonade_host::HostMode;
+        use crate::linux_relay::disarm_on_host_mode_off;
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write_record(&path, with_role_map(MAP, Some("10.0.0"), T0)).unwrap();
+        let (w, mut forge) = fake_lane();
+        let _sub = subscribe(w);
+
+        // Each refresh the disarm requests is one CAP rewrite (Lemonade down).
+        let mut armed = true;
+        let mut refreshes = 0;
+        let mut bumps = 0;
+        let mut epoch = 1;
+        let observations = [
+            HostMode::On("10.0.0".into()),
+            HostMode::Off("lemond stopped".into()),
+            HostMode::Off("lemond stopped".into()),
+            HostMode::Off("still stopped".into()),
+        ];
+        for (i, mode) in observations.iter().enumerate() {
+            let at = format!("2026-12-07T00:0{}:00Z", i + 1);
+            disarm_on_host_mode_off(&mut armed, mode, || {
+                refreshes += 1;
+                let (rec, bumped) =
+                    write_and_publish(&path, with_role_map(MAP, None, &at)).unwrap();
+                epoch = rec.epoch;
+                if bumped {
+                    bumps += 1;
+                }
+            });
+        }
+        assert!(!armed, "host mode off disarms the relay");
+        assert_eq!(refreshes, 1, "the disarm requests exactly one rewrite");
+        assert_eq!(bumps, 1, "the disarm bumps the epoch exactly once");
+        assert_eq!(epoch, 2);
+        assert_eq!(drain(&mut forge).len(), 1, "one cap_changed for the disarm");
+    }
+
+    #[test]
+    fn a_relay_that_is_on_or_already_disarmed_requests_nothing() {
+        use crate::lemonade_host::HostMode;
+        use crate::linux_relay::disarm_on_host_mode_off;
+        let mut armed = true;
+        let mut calls = 0;
+        assert!(!disarm_on_host_mode_off(
+            &mut armed,
+            &HostMode::On("1".into()),
+            || calls += 1
+        ));
+        assert!(armed);
+        armed = false;
+        assert!(!disarm_on_host_mode_off(
+            &mut armed,
+            &HostMode::Off("x".into()),
+            || calls += 1
+        ));
+        assert_eq!(calls, 0);
     }
 
     #[test]

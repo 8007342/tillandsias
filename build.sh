@@ -7689,6 +7689,15 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Proxy permissive-port routing check passed"
 
+    # Order 2713-injn: the Lemonade host relay disarms when host mode goes off,
+    # and that disarm requests a CAP rewrite.
+    _step "Checking the Lemonade relay disarm requests a CAP rewrite (2713-injn)..."
+    if ! _run_lua_decider "scripts/lua/check-capability-relay-disarm.lua" 2>&1; then
+        _error "the relay disarm no longer requests a CAP rewrite (2713-injn) — see the verdict line above"
+        exit 1
+    fi
+    _info "Relay disarm check passed"
+
     # Order 797-8dzt. A test that slices its own source between two SYMBOL
     # NAMES silently widens when one of those symbols is renamed away:
     # `str::split` on an absent needle returns the WHOLE remainder, so the

@@ -313,6 +313,45 @@ pub(crate) fn host_lane_root(xdg_runtime_dir: Option<String>) -> Option<PathBuf>
     crate::nonempty_runtime_dir(xdg_runtime_dir).map(|d| d.join("tillandsias/lemonade"))
 }
 
+/// 2713-injn: how often an armed relay re-reads the cached host-mode decision
+/// (itself trusted 30 s on, 10 s off), and how often a disarmed relay checks
+/// whether host mode is back.
+#[cfg_attr(
+    any(
+        not(target_os = "linux"),
+        not(feature = "host-services"),
+        feature = "listen-vsock"
+    ),
+    allow(dead_code)
+)]
+pub(crate) const HOST_MODE_RECHECK: Duration = Duration::from_secs(30);
+
+/// 2713-injn: one host-mode observation for an armed relay. True exactly when
+/// the relay must disarm now (it is armed and host mode is off); it then
+/// clears `armed` and calls `refresh` (a CAP rewrite request) once. Off again
+/// while already disarmed, or on, does nothing.
+#[cfg_attr(
+    any(
+        not(target_os = "linux"),
+        not(feature = "host-services"),
+        feature = "listen-vsock"
+    ),
+    allow(dead_code)
+)]
+pub(crate) fn disarm_on_host_mode_off(
+    armed: &mut bool,
+    mode: &crate::lemonade_host::HostMode,
+    refresh: impl FnOnce(),
+) -> bool {
+    if *armed && matches!(mode, crate::lemonade_host::HostMode::Off(_)) {
+        *armed = false;
+        refresh();
+        true
+    } else {
+        false
+    }
+}
+
 #[cfg(all(
     target_os = "linux",
     feature = "host-services",
@@ -375,38 +414,106 @@ mod runtime {
             root,
             tasks: Mutex::new(HashMap::new()),
         });
-        eprintln!("[tillandsias] lemonade host relay armed: upstream {UPSTREAM_SPEC}");
-        // 2694-wkz5: the relay arming is a CAP-relevant change.
-        crate::capability::request_refresh();
-        let mut ps = tillandsias_podman::podman_cmd();
-        ps.args(["ps", "--format", "{{.Names}}"]);
-        if let Ok(out) = ps.output().await {
-            for name in String::from_utf8_lossy(&out.stdout).lines() {
-                host.on_event("start", name.trim()).await;
-            }
-        }
-        let mut ev = tillandsias_podman::podman_cmd();
-        ev.args(["events", "--format", "json", "--filter", "type=container"]);
-        ev.stdout(std::process::Stdio::piped());
-        let Ok(mut child) = ev.spawn() else {
-            eprintln!("[tillandsias] lemonade host relay: podman events unavailable");
-            return;
-        };
-        let Some(stdout) = child.stdout.take() else {
-            return;
-        };
-        let mut lines = tokio::io::BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
-            };
-            if let Some((action, name)) = event_action_and_name(&v) {
-                host.on_event(action, name).await;
+        loop {
+            eprintln!("[tillandsias] lemonade host relay armed: upstream {UPSTREAM_SPEC}");
+            // 2694-wkz5: the relay arming is a CAP-relevant change.
+            crate::capability::request_refresh();
+            let why = host.serve_until_host_mode_off().await;
+            // 2713-injn: host mode went off. Tear every lane down; the
+            // disarm already asked for a CAP rewrite (once).
+            host.disarm_all().await;
+            eprintln!(
+                "[tillandsias] lemonade host relay disarmed: host mode off ({why}); \
+                 it re-arms when Lemonade answers again"
+            );
+            loop {
+                tokio::time::sleep(HOST_MODE_RECHECK).await;
+                let mode = tokio::task::spawn_blocking(crate::lemonade_host::cached_host_mode)
+                    .await
+                    .unwrap_or_else(|e| crate::lemonade_host::HostMode::Off(e.to_string()));
+                if matches!(mode, crate::lemonade_host::HostMode::On(_)) {
+                    break;
+                }
             }
         }
     }
 
     impl HostRelay {
+        /// Arm lanes for running forges and follow podman events until host
+        /// mode turns off (2713-injn). Returns why it went off. Without an
+        /// event stream it still watches host mode.
+        async fn serve_until_host_mode_off(&self) -> String {
+            let mut ps = tillandsias_podman::podman_cmd();
+            ps.args(["ps", "--format", "{{.Names}}"]);
+            if let Ok(out) = ps.output().await {
+                for name in String::from_utf8_lossy(&out.stdout).lines() {
+                    self.on_event("start", name.trim()).await;
+                }
+            }
+            let mut ev = tillandsias_podman::podman_cmd();
+            ev.args(["events", "--format", "json", "--filter", "type=container"]);
+            ev.stdout(std::process::Stdio::piped());
+            ev.kill_on_drop(true);
+            let mut child = ev.spawn().ok();
+            if child.is_none() {
+                eprintln!("[tillandsias] lemonade host relay: podman events unavailable");
+            }
+            let mut lines = child
+                .as_mut()
+                .and_then(|c| c.stdout.take())
+                .map(|out| tokio::io::BufReader::new(out).lines());
+            let mut tick = tokio::time::interval(HOST_MODE_RECHECK);
+            tick.tick().await;
+            let mut armed = true;
+            loop {
+                tokio::select! {
+                    line = async {
+                        match lines.as_mut() {
+                            Some(l) => l.next_line().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        match line {
+                            Ok(Some(line)) => {
+                                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                                    continue;
+                                };
+                                if let Some((action, name)) = event_action_and_name(&v) {
+                                    self.on_event(action, name).await;
+                                }
+                            }
+                            _ => lines = None,
+                        }
+                    }
+                    _ = tick.tick() => {
+                        let mode = tokio::task::spawn_blocking(crate::lemonade_host::cached_host_mode)
+                            .await
+                            .unwrap_or_else(|e| crate::lemonade_host::HostMode::Off(e.to_string()));
+                        if disarm_on_host_mode_off(&mut armed, &mode, crate::capability::request_refresh) {
+                            return match mode {
+                                crate::lemonade_host::HostMode::Off(why) => why,
+                                crate::lemonade_host::HostMode::On(_) => String::new(),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Disarm every lane this relay armed.
+        async fn disarm_all(&self) {
+            let forges: Vec<String> = self
+                .tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .keys()
+                .cloned()
+                .collect();
+            for forge in forges {
+                self.disarm(&forge).await;
+            }
+        }
+
         async fn on_event(&self, action: &str, name: &str) {
             match classify_event(action, name, true) {
                 LaneEvent::Arm => self.arm(name).await,
