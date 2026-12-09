@@ -25,7 +25,6 @@ scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
-scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-host-tools.sh

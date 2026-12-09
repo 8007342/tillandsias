@@ -430,7 +430,6 @@ scripts scripts/summarize-pubspec.sh 7
 scripts scripts/summarize-pyproject.sh 3
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
-scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-image-build-convergence.sh 2

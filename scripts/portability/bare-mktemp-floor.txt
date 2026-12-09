@@ -29,7 +29,6 @@ scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
 scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
-scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
 scripts/test-image-build-convergence.sh 1

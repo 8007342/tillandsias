@@ -94,3 +94,17 @@ scripts/preflight-fixtures-default-target.sh
 # fixed. Port it only after the tray gains a resolver that fails loud
 # (coordinator ruling 2026-12-08, 2710-q7tg).
 scripts/provider-limit-relay.sh
+# Stay shell by coordinator ruling 2026-12-09 (2717-7v6d), each for a reason a
+# Lua port cannot keep:
+# - drives a REAL ./build.sh --check in this checkout and kills it mid-gate to
+#   assert which branch it took; a port would only re-wrap the same shell gate.
+scripts/test-gate-stamp-memoization.sh
+# - TERMs and KILLs itself and needs its shell trap to remove a $TMPDIR scaffold;
+#   the Lua runner has no TERM hook and may not rm under $TMPDIR without consent.
+scripts/test-pending-capability-row-does-not-wedge.sh
+# - needs Linux, nix and a running enclave; it can only be judged where it runs.
+scripts/test-nix-cache-service.sh
+# - reports a missing cargo; a host without cargo has no plan binary, so a Lua
+#   checker could not run in the one case it exists for (2717-7v6d). Its table
+#   is data (scripts/host-tools-spec.txt) that every reader loads.
+scripts/check-host-tools.sh

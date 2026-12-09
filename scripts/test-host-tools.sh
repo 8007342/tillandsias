@@ -30,7 +30,9 @@ CHECK="$ROOT/scripts/check-host-tools.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/host-tools.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 pass=0; fail=0; unverified=0
-_spec="$(awk '/cat <<.SPEC.$/{f=1;next} /^SPEC$/{f=0} f' "$CHECK")"
+# 2717-7v6d: the table is DATA (scripts/host-tools-spec.txt), not this script's heredoc.
+SPEC_FILE="$ROOT/scripts/host-tools-spec.txt"
+_spec="$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$SPEC_FILE")"
 
 # A prover is a bash script under scripts/, or (since order 527 paid the
 # shell-to-lua item for check-ripgrep-available) a Lua decider under
@@ -209,7 +211,7 @@ while IFS='|' read -r tool kind scope platforms prover expect why remedy; do
         check FAIL "without $tool, $prover reports $expect" "got=[$got] with-tool=[$ctl]"
     fi
 done <<EOF
-$(awk '/cat <<.SPEC.$/{f=1;next} /^SPEC$/{f=0} f' "$CHECK")
+$_spec
 EOF
 
 # 4b. ORDER 1004-x9ua — THE NARROWING IS PROVED ON BOTH SIDES, per criterion 4.
