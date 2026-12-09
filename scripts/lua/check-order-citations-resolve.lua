@@ -1,6 +1,6 @@
 -- @env TILLANDSIAS_ORDER_CITATIONS_ROOT
 -- @read-env TILLANDSIAS_ORDER_CITATIONS_ROOT
--- @trace order:1234-zade, order:2321-feiw, order:2704-s7k5, spec:spec-traceability
+-- @trace order:1234-zade, order:2321-feiw, order:2704-s7k5, order:2720-xw65, spec:spec-traceability
 --
 -- check-order-citations-resolve.lua — PORTED from check-order-citations-resolve.sh
 -- (1118-fqfk carry). Every `@trace order:<id>` must name a packet that exists.
@@ -97,8 +97,14 @@ local function cite_args(extra)
     return args
 end
 
+-- ORDER 2720-xw65: EVERY order on an @trace line, not only those within 60 characters
+-- of @trace. The window (no quote, at most 60 characters) keeps a quoted "@trace"
+-- from claiming an order far along its line, and it now applies PER HOP: each further
+-- order counts when it is within 60 non-quote characters of the one before. #2160
+-- cited an unfiled order eighth on such a line, past the old single window, and passed.
+local CITE = '@trace[^"]{0,60}order:[0-9]{3,4}-[a-z0-9]{4}([^"]{0,60}order:[0-9]{3,4}-[a-z0-9]{4})*'
 local cited, cited_list = {}, {}
-for _, l in ipairs(grep('@trace[^"]{0,60}order:[0-9]{3,4}-[a-z0-9]{4}', cite_args({ "-rhoE" }))) do
+for _, l in ipairs(grep(CITE, cite_args({ "-rhoE" }))) do
     for id in l:gmatch("order:([0-9][0-9][0-9][0-9]?%-[a-z0-9][a-z0-9][a-z0-9][a-z0-9])") do
         if not cited[id] then
             cited[id] = true

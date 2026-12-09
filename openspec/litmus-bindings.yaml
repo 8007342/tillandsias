@@ -1163,6 +1163,7 @@ specs:
 - spec_id: spec-traceability
   status: active
   litmus_tests:
+  - litmus:order-citations-trace-line-window
   - litmus:litmus-timeout-retry-shape
   - litmus:plan-next-names-a-stale-ledger-and-hides-rows-siblings-hold
   - litmus:no-fixture-writes-live-ledger-shape
