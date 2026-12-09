@@ -26,18 +26,18 @@ critical_path:
     expected_behavior: "ok:"
 
   - step: "LIVE: the qr-project groundtruth item puts README.md at rank 1 on this host's embedder (a named skip with no endpoint)"
-    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-project-rank.lua 2>&1"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_CORPUS=qr-project TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-accuracy.lua 2>&1"
     timeout_ms: 600000
     expected_behavior: ":experts-accuracy:"
 
 observability:
   traces:
     - "@trace spec:expert-serve-grounded-pipeline"
-  expected_log: "ok:experts-accuracy:qr-project:recall@k=1.00"
+  expected_log: "ok:experts-accuracy:qr-project@<embedder>:recall@k=1.00:false-accept=0.00"
   log_fields:
     spec: "expert-serve-grounded-pipeline"
     test: "experts-project-docs-rank-first"
-    artifact: "crates/tillandsias-plan/src/spec.rs (project_doc_files, chunk_corpus) + src/pipeline.rs (tiered_top_k) + scripts/lua/check-experts-project-rank.lua + openspec/groundtruth/local-experts/"
+    artifact: "crates/tillandsias-plan/src/spec.rs (project_doc_files, chunk_corpus) + src/pipeline.rs (tiered_top_k) + scripts/lua/check-experts-accuracy.lua (C2; check-experts-project-rank.lua until 2701-gr4c) + openspec/groundtruth/local-experts/"
 
 rollback:
   on_failure: >
@@ -46,4 +46,4 @@ rollback:
     outranked by a cheatsheet, tiering is off or the domain filter is set.
     Do not raise a score boost to pass it: the tier exists because a boost
     needs a margin measured per embedder.
-  command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-project-rank.lua 2>&1"
+  command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; EXPERTS_ACCURACY_SKIP_OK=1 EXPERTS_ACCURACY_CORPUS=qr-project TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/check-experts-accuracy.lua 2>&1"

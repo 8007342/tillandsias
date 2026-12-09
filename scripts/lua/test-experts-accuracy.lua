@@ -12,6 +12,11 @@
 --   5 a min_recall baseline below 1 tolerates one miss
 --   6 NEGATIVE no embedder, and no endpoint with no recording, are typed refusals
 --   7 MUTANT a grader that ignores not_above passes arm 2
+--   8 CORPUS EXPERTS_ACCURACY_CORPUS grades one corpus; an unknown one could-not-run
+--   9 SKIP with no endpoint and no recording, EXPERTS_ACCURACY_SKIP_OK=1 is a
+--       named skip (exit 0); without it, arm 6's could-not-run stands
+--  10 RECALL the per-corpus recall@1/@3 line is printed on every graded run
+--  11 MUTANT a grader whose skip ignores the opt-in skips arm 6's case
 --
 -- Verdict: ok:experts-accuracy-fixture:<n> arms | violation:...
 
@@ -40,6 +45,7 @@ end
 local function run(d, opts)
     opts = opts or {}
     local e = { EXPERTS_ACCURACY_DIR = d.abs .. "/gt" }
+    for k, v in pairs(opts.env or {}) do e[k] = v end
     if not opts.live then e.EXPERTS_ACCURACY_RESULTS = d.abs .. "/rec" end
     local r = T:run{ PLAN, "script", "run", opts.subject or SUBJECT, env_unset = { "TILLANDSIAS_*", "EXPERTS_*" },
         env = e, timeout_ms = 30000 }
@@ -97,5 +103,35 @@ fs.write(M.rel .. "/check.lua", mut)
 v, c = run(BELOW, { subject = M.rel .. "/check.lua" })
 T:arm("7 MUTANT a grader ignoring not_above passes arm 2's case",
     mut ~= src and c == 0 and v:find("^ok:experts%-accuracy:qr%-project@fx%-embed:recall@k=1%.00") ~= nil, v)
+
+-- 8
+local d8 = case({ QR }, { qr = { results = hits("about-qr.txt") } })
+fs.mkdir(d8.rel .. "/gt/corpora/other")
+fs.write(d8.rel .. "/gt/corpora/other/corpus.json", json.encode({ embedder = "fx-embed" }))
+fs.write(d8.rel .. "/gt/items-other.jsonl", json.encode({ id = "o1", band = "present", corpus = "other", question = "q",
+    expect = { top_k = 1, path = "nowhere.md" }, provenance = PROV }) .. "\n")
+fs.write(d8.rel .. "/rec/o1.json", json.encode({ results = hits("elsewhere.md") }))
+local va, ca = run(d8)
+local vb, cb = run(d8, { env = { EXPERTS_ACCURACY_CORPUS = "qr-project" } })
+local vc, cc = run(d8, { env = { EXPERTS_ACCURACY_CORPUS = "no-such" } })
+T:arm("8 CORPUS one corpus is graded alone; an unknown one could-not-run",
+    ca == 1 and cb == 0 and vb == "ok:experts-accuracy:qr-project@fx-embed:recall@k=1.00:false-accept=0.00"
+        and cc == 2 and vc == "could-not-run:experts-accuracy:no-corpus:no-such", va .. " | " .. vb .. " | " .. vc)
+
+-- 9
+v, c = run(case({ QR }, {}), { live = true, env = { EXPERTS_ACCURACY_SKIP_OK = "1" } })
+T:arm("9 SKIP the opt-in turns no-endpoint into a named skip", c == 0 and v == "skip:experts-accuracy:no-embed-endpoint", v)
+
+-- 10
+v, c, out = run(case({ QR }, { qr = { results = hits("about-qr.txt") } }))
+T:arm("10 RECALL the recall@1/@3 line is printed",
+    c == 0 and text.contains(out, "recall: corpus=qr-project embedder=fx-embed lexical=on n=1 at1=1/1 at3=1/1"), out)
+
+-- 11
+local mut2 = src:gsub('if env%.get%("EXPERTS_ACCURACY_SKIP_OK"%) == "1" then', "if true then", 1)
+local M2 = T:scratch("mutant-skip")
+fs.write(M2.rel .. "/check.lua", mut2)
+v, c = run(case({ QR }, {}), { live = true, subject = M2.rel .. "/check.lua" })
+T:arm("11 MUTANT a skip that ignores the opt-in fails arm 6's could-not-run", mut2 ~= src and c == 0, v)
 
 T:finish()

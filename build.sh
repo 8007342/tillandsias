@@ -787,7 +787,7 @@ _pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
 # name what it leaves: `<writer> artifacts=<basename-glob> <reason>`. Its traps
 # remove them, and a KILL runs no trap. The guard the door killed is that
 # writer, or names the writer's path in its own source (the lc-numeric signal
-# .lua runs scripts/test-awk-float-lc-numeric.sh). Only UNTRACKED files whose
+# .lua runs scripts/lua/test-awk-float-lc-numeric.lua). Only UNTRACKED files whose
 # basename matches are removed, each by its literal path, never a glob rm, so
 # a tracked file can never go. Recorded as `swept:declared-artifact:<path>`.
 _pf_sweep_declared_artifacts() {  # $1 = guard path (roster-relative), $2 = outfile
@@ -3087,7 +3087,25 @@ _stage_router_sidecar() {
           || "${FLAG_CI_FULL:-false}" == true ]]; then
         optional=0
     fi
+    # 2690-3msj: the opt-out is refused outright in a release or --ci-full lane,
+    # whose artifacts and images must carry the decider.
+    if [[ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" == 1 ]] \
+        && [[ "${FLAG_RELEASE:-false}" == true || "${FLAG_CI_FULL:-false}" == true \
+              || "${TILLANDSIAS_RELEASE_BUILD:-}" == 1 ]]; then
+        echo "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 is not honoured under --release, --ci-full or TILLANDSIAS_RELEASE_BUILD=1 (2690-3msj)" >&2
+        _afford "release and --ci-full artifacts and images must carry the bash-policy decider; the opt-out would ship a forge that refuses every Claude Bash command" \
+            "unset TILLANDSIAS_FORGE_PLAN_OPTIONAL; the lane stages images/default/policy-bin/tillandsias-plan itself"
+        exit 6
+    fi
     TILLANDSIAS_FORGE_PLAN_OPTIONAL="$optional" bash "$SCRIPT_DIR/scripts/build-sidecar.sh"
+    # 2690-3msj: crates/tillandsias-embed/build.rs refuses a linux build with no
+    # staged decider unless the opt-out is set, so a compile-only lane that
+    # could not stage it carries the opt-out into cargo (build.rs warns).
+    if [[ "$optional" == 1 ]]; then
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=1
+    else
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
+    fi
 }
 
 # Stage before every dispatch that compiles Rust. Pure teardown flags
@@ -4404,8 +4422,9 @@ if [[ "$FLAG_INSTALL" == true ]]; then
         fi
 
         _step "Generating evidence bundle..."
+        # 2708-itkj: the generator is Lua since its port; it stays non-fatal.
         if DASHBOARD_FILE="$SCRIPT_DIR/target/convergence/centicolon-dashboard.json" \
-            bash "$SCRIPT_DIR/scripts/generate-evidence-bundle.sh" --reuse-ci-results; then
+            _run_lua_decider "scripts/lua/generate-evidence-bundle.lua" --reuse-ci-results; then
             _info "Evidence bundle generated for convergence validation"
         else
             _warn "Evidence bundle generation failed (non-fatal)"
@@ -4615,7 +4634,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 # UNCONDITIONAL, and through the probe — never an `-x` on a
                 # hardcoded target/ path. The exec bit is a CLAIM; running the
                 # binary is evidence (721-nyev), and this arm's first draft got
-                # that wrong in the one file check-plan-binary-probe-usage.sh
+                # that wrong in the one file check-plan-binary-probe-usage
                 # does not scan (it walks scripts/ and the litmus corpus, not
                 # build.sh) — so the guard written to refuse exactly this could
                 # not see it. Filed separately; not worked around here.
@@ -4962,7 +4981,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # missing must not be hoisted above the build. Speed is not the only axis —
     # a faster check that cannot fail is worse than a slow one that can.
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-litmus-pin-claims.sh" 2>&1; then
+    # 2706-pxc6: Lua since its port. _run_lua_decider refuses (never skips) with
+    # no plan binary, so this stays a fast guard that can fail.
+    if ! _run_lua_decider "scripts/lua/check-litmus-pin-claims.lua" 2>&1; then
         _error "a litmus pin claim does not resolve or execute (721-77yu) — see the verdict line above"
         exit 1
     fi
@@ -6309,7 +6330,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # UNCLASSIFIED is the difference.
     # The probe-resolved binary, like the ledger-integrity step above (835-kjuv;
     # before that `cargo run -q`, a per-gate debug build), never a hardcoded
-    # target/ path: check-plan-binary-probe-usage.sh reds the build for one,
+    # target/ path: check-plan-binary-probe-usage.lua reds the build for one,
     # and it is right to (704-zcgi). The subcommand lives on the LEDGER-FREE
     # dispatch path, so this costs a walk, not a fold.
     _step "Reporting RAG corpus coverage (810-k8jy, advisory)..."
@@ -6409,7 +6430,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # and it is not statically decidable), so a corpus-wide gate would be a
     # false-alarm generator. New code gets the safe idiom for free.
     _step "Checking for newly-added SIGPIPE-decidable verdict pipelines (792-ksr8)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-sigpipe-verdict-pipelines-added.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" 2>&1; then
         _error "a newly-added pipeline lets SIGPIPE decide a verdict (792-ksr8)"
         exit 1
     fi
@@ -7585,8 +7606,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking test-plan-binary-probe (1063-nraf; 45ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-probe.sh" 2>&1; then
-        _error "scripts/test-plan-binary-probe.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    # 2710-nyjs: a Lua fixture since its port; the probe it tests stays shell.
+    if ! _run_lua_decider "scripts/lua/test-plan-binary-probe.lua" 2>&1; then
+        _error "scripts/lua/test-plan-binary-probe.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the probe-usage guard answers the same twice (1130-qk7d; 20 runs)..."
@@ -7596,7 +7618,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _step "Checking the probe-usage guard walks its whole population (1128-j9fc)..."
     if ! _run_lua_decider "scripts/lua/test-plan-binary-probe-usage-population.lua" 2>&1; then
-        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that check-plan-binary-probe-usage.sh WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
+        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that scripts/lua/check-plan-binary-probe-usage.lua WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking test-podman-sync-budgets (1063-nraf; 116ms)..."
@@ -7620,6 +7642,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Ten formerly-orphaned fixtures passed (1063-nraf)"
+    _step "Checking test-forge-plan-bin-contract (2690-3msj)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-plan-bin-contract.lua" 2>&1; then
+        _error "scripts/lua/test-forge-plan-bin-contract.lua failed — the forge image's tillandsias-plan staging, opt-out and release refusal contract; read the FAIL arm lines above"
+        exit 1
+    fi
 
     _step "Checking litmus steps can actually fail (972-cvdg)..."
     # 1247-ngc5: ported to scripts/lua (the shell-to-lua carried obligation);

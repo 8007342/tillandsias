@@ -45,6 +45,7 @@ import { Readable } from "node:stream";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
+import { freemem, totalmem } from "node:os";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
@@ -141,6 +142,32 @@ let curatedSent = false;
 function curatedToken(s) {
   return String(s ?? "").replace(/[^A-Za-z0-9._:/+-]/g, "_").slice(0, 128) || "_";
 }
+// 2708-6y8m: one curated line to the tray's socket; never delays or fails a turn.
+function sendCurated(path, ev) {
+  let reply = "";
+  const sock = createConnection(path);
+  sock.setTimeout(2000);
+  sock.on("connect", () => sock.end(JSON.stringify(ev) + "\n"));
+  sock.on("data", d => { reply += d; });
+  sock.on("timeout", () => sock.destroy());
+  sock.on("error", e => console.error(`Lemonade router: ${ev.kind} not sent (${e.code || e.message})`));
+  sock.on("close", () => {
+    if (reply && !reply.startsWith("ok:")) console.error(`Lemonade router: ${ev.kind} ${reply.trim()}`);
+  });
+}
+// 2708-6y8m: a router experiment is named by OPENCODE_ROUTER_EXPERIMENT; with
+// it and the metrics socket set, every delegated call reports its outcome as
+// router.delegate_outcome. Unset, nothing is sent.
+const EXPERIMENT = curatedToken(process.env.OPENCODE_ROUTER_EXPERIMENT || "");
+function emitDelegateOutcome(role, model, status, startedAt, hinted) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  if (!path || !process.env.OPENCODE_ROUTER_EXPERIMENT) return;
+  const ev = { v: 1, kind: "router.delegate_outcome", session: SESSION_ID, experiment: EXPERIMENT,
+    profile: curatedToken(PROFILE.name), role: curatedToken(role), model: curatedToken(model),
+    status: Math.max(0, Math.floor(status)), latency_ms: Math.max(0, Date.now() - startedAt), hints: Boolean(hinted) };
+  if (hinted && hostSample) ev.mem_free_mb = Math.floor(hostSample.free / 1048576);
+  sendCurated(path, ev);
+}
 function emitFirstTurn(model, metered) {
   const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
   if (!path || curatedSent) return;
@@ -151,16 +178,7 @@ function emitFirstTurn(model, metered) {
     tokens: metered.tokens, token_source: curatedToken(metered.source),
     chars: metered.chars, schema_chars: metered.schemaChars, schema_tokens: metered.schemaTokens,
     budget: Math.max(0, Math.floor(Number(CONTEXT_BUDGET) || 0)), over: Boolean(metered.over) };
-  let reply = "";
-  const sock = createConnection(path);
-  sock.setTimeout(2000);
-  sock.on("connect", () => sock.end(JSON.stringify(ev) + "\n"));
-  sock.on("data", d => { reply += d; });
-  sock.on("timeout", () => sock.destroy());
-  sock.on("error", e => console.error(`Lemonade router: ctx.first_turn not sent (${e.code || e.message})`));
-  sock.on("close", () => {
-    if (reply && !reply.startsWith("ok:")) console.error(`Lemonade router: ctx.first_turn ${reply.trim()}`);
-  });
+  sendCurated(path, ev);
 }
 function dumpFirstTurn(payload, model, metered) {
   const dir = process.env.OPENCODE_ROUTER_METER_DUMP;
@@ -637,6 +655,111 @@ async function routeOnly(res, payload, controller) {
   if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
   return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
 }
+// /v1/delegate (2700-jake, B-W2 of context-metered-local-experts-router).
+// The caller names a ROLE, never a model: {role: "CODE"|"THINK", task,
+// excerpt_ids: ["x1:..."], max_output_tokens}. The role resolves from the
+// active profile's role map (the same source as CAP), with no built-in default.
+// Every excerpt id is expanded by expert-serve's /v1/expand. One stale id
+// refuses the whole call: no partial context. The call is resident-only: the
+// router reads /health first, and marks the request so the relay refuses an
+// unresident model too (no load on demand) and holds the host-wide cap of
+// 1 per fat model. Refusals are typed envelopes:
+//   unsupported: no-role:<role> | stale:<id> | not-resident:<role>:<model> | busy:<model>
+// No task or excerpt text is ever logged.
+const DELEGATE_ROLES = ["CODE", "THINK"];
+const DELEGATE_HEADER = "x-tillandsias-delegate";
+// The role's ordered candidates: an env override first, then the profile's list.
+function delegateModels(role) {
+  const env = (process.env[`OPENCODE_ROUTER_MODEL_${role}`] || "").trim();
+  const listed = Array.isArray(PROFILE.roles[role]) ? PROFILE.roles[role].filter(Boolean) : [];
+  return [...new Set([env, ...listed].filter(Boolean))];
+}
+function refuseDelegate(res, status, kind, detail, extra = {}) {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(status, { ...jsonHeaders, "cache-control": "no-store", ...extra });
+  res.end(JSON.stringify({ answer: `unsupported: ${kind}:${detail}`, confidence: "unsupported", refusal: kind }));
+}
+async function expandExcerpt(id, signal) {
+  const r = await fetch(`http://localhost:${expertsPort}/v1/expand`, {
+    method: "POST", headers: jsonHeaders, body: JSON.stringify({ id }), signal });
+  let v = null;
+  try { v = await r.json(); } catch {}
+  return { status: r.status, v };
+}
+// 2708-6y8m: advisory runtime hints on a delegated call, opt-in by
+// OPENCODE_ROUTER_HINTS=1. Every hint names its source measurement and when it
+// was sampled; nothing is a guessed constant, so a hint with no measurement
+// behind it (parallelism, until doris's numbers land) is simply not sent.
+// Host memory is sampled every HINT_SAMPLE_MS (minutes-scale, never sub-minute);
+// residency is read per call from the /health the call already makes. The
+// router never loads. A backend that ignores x-tillandsias-hints is served
+// exactly as without it: the hints travel in a header, never in the body.
+const HINTS_ON = process.env.OPENCODE_ROUTER_HINTS === "1";
+const HINTS_HEADER = "x-tillandsias-hints";
+const HINT_SAMPLE_MS = 60000;
+let hostSample = null;
+function sampleHost() {
+  hostSample = { free: freemem(), total: totalmem(), at: new Date().toISOString() };
+}
+if (HINTS_ON) { sampleHost(); setInterval(sampleHost, HINT_SAMPLE_MS).unref(); }
+function delegateHints(model, health, healthAt) {
+  const hints = [{ name: "resident", value: true, source: "lemonade:/health all_models_loaded", sampled_at: healthAt,
+    detail: `${health.loaded.length} loaded` }];
+  if (hostSample) {
+    hints.push({ name: "host_mem_free_bytes", value: hostSample.free, source: "node:os.freemem", sampled_at: hostSample.at });
+    hints.push({ name: "host_mem_total_bytes", value: hostSample.total, source: "node:os.totalmem", sampled_at: hostSample.at });
+  }
+  return hints.filter(h => h.source && h.sampled_at);
+}
+async function delegate(res, payload, controller) {
+  const role = String(payload?.role ?? "");
+  const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
+  if (!candidates.length) return refuseDelegate(res, 422, "no-role", role || "-");
+  const task = typeof payload?.task === "string" ? payload.task : "";
+  if (!task) return fail(res, 400, "delegate needs a non-empty task string.");
+  const ids = Array.isArray(payload?.excerpt_ids) ? payload.excerpt_ids.map(String) : [];
+  const excerpts = [];
+  for (const id of ids) {
+    let e;
+    try { e = await expandExcerpt(id, controller.signal); }
+    catch (err) {
+      if (controller.signal.aborted) throw err;
+      return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${err.cause?.code || err.message}).`);
+    }
+    if (e.status === 409 || e.v?.stale === true) return refuseDelegate(res, 409, "stale", id);
+    if (e.status !== 200 || typeof e.v?.text !== "string") return refuseDelegate(res, 422, "excerpt", id);
+    excerpts.push(`[${id}]\n${e.v.text}`);
+  }
+  // Resident-only, read here first; the relay enforces it again under the marker.
+  const h = await residency(controller.signal);
+  const healthAt = new Date().toISOString();
+  // The first candidate that is resident and serving; none: the first is named.
+  if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
+  const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
+  if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
+  const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
+  const body = { model, messages, stream: false };
+  const max = Number(payload?.max_output_tokens);
+  if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
+  const metered = meter(body, model);
+  const startedAt = Date.now();
+  let r;
+  try {
+    r = await fetch(`${upstream}/chat/completions`, {
+      method: "POST", headers: { ...jsonHeaders, [DELEGATE_HEADER]: role,
+        ...(HINTS_ON ? { [HINTS_HEADER]: JSON.stringify(delegateHints(model, h, healthAt)) } : {}) }, body: JSON.stringify(body), signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) throw err;
+    return fail(res, 502, unreachable(err.cause?.code || err.message));
+  }
+  const text = await r.text();
+  emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
+  if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
+  if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",
+    "x-local-route-model": model, "x-local-route-class": `delegate:${role}`, "x-local-route-profile": PROFILE.name, ...metered.headers });
+  res.end(text);
+}
 async function handle(req, res) {
   if (req.headers.origin || req.headers["sec-fetch-site"]) return fail(res, 403, "Browser requests are not allowed.");
   if (req.method === "GET" && req.url === "/health") {
@@ -668,6 +791,22 @@ async function handle(req, res) {
     return serial(() => media(req, res, Buffer.concat(parts), controller)).catch(e => {
       if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
     });
+  }
+  if (req.method === "POST" && req.url === "/v1/delegate") {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      let raw = "";
+      for await (const part of req) {
+        raw += part;
+        if (raw.length > 1024 * 1024) return fail(res, 413, "Request is too large.");
+      }
+      // Never serialised: concurrent delegations meet the relay's per-model cap.
+      return await delegate(res, JSON.parse(raw), controller);
+    } catch (e) {
+      if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
+      return;
+    }
   }
   const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
   if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");

@@ -1441,3 +1441,122 @@ fn without_a_profile_ctx_the_load_names_the_model_only() {
     let v: serde_json::Value = serde_json::from_str(&chat_load_body("Qwen4", Some(65536))).unwrap();
     assert_eq!(v["ctx_size"], 65536);
 }
+
+// ─── 2700-jake (B-W2): a delegated call is resident-only, cap 1 per fat model ─
+
+const FAT: &str = "Qwen3.6-35B-A3B-MTP-GGUF";
+const ROLE: &str = "Qwen3-4B-Instruct-2507-GGUF";
+
+#[tokio::test]
+async fn a_delegated_call_to_an_unresident_role_model_is_not_resident_and_loads_nothing() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let err = guard
+        .admit_resident_only(ROLE)
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(
+        err,
+        AdmitError::Refused {
+            name: "not-resident",
+            model: ROLE.into()
+        }
+    );
+    assert!(
+        admin.loads.lock().unwrap().is_empty(),
+        "a delegated call never loads, even a role model"
+    );
+    // The refusal released its slot: once resident, the model is admitted.
+    admin.loaded.lock().unwrap().push(ROLE.into());
+    assert!(guard.admit_resident_only(ROLE).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_second_delegated_call_to_a_fat_model_is_busy_while_the_first_runs() {
+    let admin = FakeChatAdmin::new(&[FAT], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let first = guard.admit_resident_only(FAT).await.expect("first");
+    let busy = busy_of(guard.admit_resident_only(FAT).await.err().expect("busy"));
+    assert_eq!(busy.reason, format!("pool_busy:inflight:{FAT}"));
+    // The cap is shared with ordinary chat: one fat slot, whoever holds it.
+    assert!(guard.admit(FAT).await.is_err(), "ordinary chat waits too");
+    drop(first);
+    assert!(guard.admit_resident_only(FAT).await.is_ok());
+    assert!(admin.loads.lock().unwrap().is_empty());
+}
+
+async fn chat_fixture(admin: Arc<FakeChatAdmin>, guarded: bool) -> Fixture {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![ROLE.to_string(), FAT.to_string()]));
+    let mut relay = Relay::new(config, lanes, catalog);
+    if guarded {
+        relay = relay.with_chat_guard(Arc::new(ChatGuard::new(admin, chat_policy())));
+    }
+    Fixture {
+        relay: Arc::new(relay),
+        stub,
+        cred,
+    }
+}
+
+fn delegated_chat(cred: &LaneCredential, model: &str, delegate: bool) -> Vec<u8> {
+    let body = format!(
+        "{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"secret-task-text\"}}]}}"
+    );
+    let extra = if delegate {
+        format!("{DELEGATE_HEADER}: CODE\r\n")
+    } else {
+        String::new()
+    };
+    with_preamble(cred, &post_json("/api/v1/chat/completions", &body, &extra))
+}
+
+#[tokio::test]
+async fn the_relay_refuses_a_delegated_unresident_model_before_any_upstream_byte() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let f = chat_fixture(admin.clone(), true).await;
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, true)).await;
+    assert_eq!(status(&r), 403, "{}", text(&r));
+    assert!(
+        text(&r).contains(&format!("refused:lemonade-relay:not-resident:{ROLE}")),
+        "{}",
+        text(&r)
+    );
+    assert!(
+        !text(&r).contains("secret-task-text"),
+        "no prompt text echoed"
+    );
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+    assert!(admin.loads.lock().unwrap().is_empty(), "no load issued");
+    // Control: the same call WITHOUT the marker is an ordinary chat and loads.
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, false)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    assert_eq!(admin.loads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_delegated_resident_call_is_forwarded_without_the_marker() {
+    let admin = FakeChatAdmin::new(&[ROLE], true);
+    let f = chat_fixture(admin, true).await;
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, true)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    let seen = f.stub.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    let head = String::from_utf8_lossy(&seen[0]).to_ascii_lowercase();
+    assert!(!head.contains(DELEGATE_HEADER), "{head}");
+}
+
+#[tokio::test]
+async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
+    let admin = FakeChatAdmin::new(&[ROLE], true);
+    let f = chat_fixture(admin, false).await;
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, true)).await;
+    assert_eq!(status(&r), 403, "{}", text(&r));
+    assert!(text(&r).contains("refused:lemonade-relay:delegate-unguarded"));
+    assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}

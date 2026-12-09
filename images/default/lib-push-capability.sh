@@ -40,7 +40,7 @@
 # plan binary's helper runner. Non-zero when there is no runner or no module.
 _tillandsias_push_helper() {
     _ph_run="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
-    command -v "$_ph_run" >/dev/null 2>&1 || return 1
+    command -v "$_ph_run" >/dev/null 2>&1 || { { printf 'refused:no-plan-binary:_tillandsias_push_helper — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "$_ph_run" >&2; printf '[lifecycle] _tillandsias_push_helper | refused:no-plan-binary:_tillandsias_push_helper — %s is not on PATH (2690-3msj)\n' "$_ph_run" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }; return 1; }
     _ph_lua=""
     for _ph_c in "${BASH_SOURCE:+${BASH_SOURCE%/*}/lua/push-capability.lua}" /usr/local/lib/tillandsias/lua/push-capability.lua; do
         if [ -n "$_ph_c" ] && [ -r "$_ph_c" ]; then _ph_lua="$_ph_c"; break; fi

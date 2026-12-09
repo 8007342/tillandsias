@@ -1,4 +1,4 @@
--- @trace spec:approval-record, order:1879-5jkt
+-- @trace spec:approval-record, order:1879-5jkt, order:2707-pvj3
 -- @env TILLANDSIAS_HEADLESS_BIN
 --
 -- test-approval-broker.lua: `tillandsias approval request` turns a request for
@@ -35,7 +35,8 @@
 -- PRE-FIX: the headless binary has no `approval` subcommand.
 -- The binary is TILLANDSIAS_HEADLESS_BIN, else target/debug/tillandsias.
 -- Verdict: ok:approval-broker:<arms>; refused:approval-broker:<failed>;
--- skip:approval-broker:no-headless-binary; could-not-run:approval-broker:...
+-- skip:approval-broker:no-headless-binary; skip:approval-broker:could-not-run:no-tray-build
+-- (2707-pvj3: a binary without --features tray); could-not-run:approval-broker:...
 -- Usage: tillandsias-plan script run scripts/lua/test-approval-broker.lua
 
 local NAME = "approval-broker"
@@ -121,6 +122,17 @@ end
 
 -- 1 REQUEST
 local rc, o, e = request("Merge work/1879-5jkt into linux-next")
+-- 2707-pvj3: the PRECONDITION is a binary built with the host services
+-- (--features tray). Without them `approval request` answers
+-- refused:approval:not-compiled before it reads anything, which is a fact
+-- about the build, not about the broker. Named as a skip the litmus runner does
+-- not count as a pass or a fail; with the feature present every arm below
+-- judges the broker as before.
+if has(o .. e, "refused:approval:not-compiled") then
+    proc.run({ argv = { "rm", "-rf", S } })
+    verdict.skip(NAME, "could-not-run:no-tray-build",
+        BIN .. " was built without the host services (refused:approval:not-compiled); build tillandsias-headless with --features tray, or set TILLANDSIAS_HEADLESS_BIN to such a build")
+end
 local record = o:match("ok:approval%-request:(%S+)")
 if rc == 0 and record and fs.exists(record:sub(#ROOT + 2)) then
     ok("request exits 0 and names its record (" .. record:match("[^/]+$") .. ")")

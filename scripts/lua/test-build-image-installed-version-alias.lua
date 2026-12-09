@@ -96,6 +96,10 @@ T:must{ "chmod", "+x", W.abs .. "/bin/podman" }
 -- A native Windows door cannot spawn the fake (an extensionless bash script); hand it the fake
 -- through bash (2268-kvxh).
 local DOOR = {}
+-- 2690-3msj: build-image.sh stages the forge's tillandsias-plan (a real musl
+-- cargo build) before its "sources unchanged" shortcut; this fixture is about
+-- tags, so the stager is a stub (land run 274: no host cargo, arm red).
+fs.write(W.rel .. "/bin/stage-plan-stub.sh", "#!/usr/bin/env bash\necho '[stub] forge tillandsias-plan staging skipped'\n")
 if fixture.which("cygpath") then
     local function m(p) return text.trim(T:run{ "cygpath", "-m", p }.stdout or "") end
     DOOR = { "TILLANDSIAS_PODMAN=" .. m(BASH), "TILLANDSIAS_PODMAN_ARGS=" .. m(W.abs .. "/bin/podman") }
@@ -128,7 +132,7 @@ local function run_arm(arm, installed, ...)
         "TILLANDSIAS_FIXTURE_PODMAN_STORE=" .. home_abs .. "/store",
         "FAKE_PODMAN_STORE=" .. home_abs .. "/store" }
     for _, d in ipairs(DOOR) do argv[#argv + 1] = d end
-    for _, a in ipairs{ "TILLANDSIAS_PLAN_BIN=" .. PLAN_BIN, "TERM=dumb", BASH, ROOT .. "/scripts/build-image.sh", IMG } do
+    for _, a in ipairs{ "TILLANDSIAS_PLAN_BIN=" .. PLAN_BIN, "TILLANDSIAS_FORGE_PLAN_STAGER=" .. W.abs .. "/bin/stage-plan-stub.sh", "TERM=dumb", BASH, ROOT .. "/scripts/build-image.sh", IMG } do
         argv[#argv + 1] = a
     end
     argv.cwd = ROOT

@@ -1,4 +1,4 @@
--- @trace order:1800-nvsc, order:1799-5kvy, order:1624-bv73, order:2704-4iuv
+-- @trace order:1800-nvsc, order:1799-5kvy, order:1624-bv73, order:2704-4iuv, order:2705-ge2i
 -- @env LITMUS_DECIDE_CARGO LITMUS_DECIDE_NO_CACHE LITMUS_DECIDE_CACHE_TTL_S
 --
 -- litmus-decide.lua — the parameterised deciders a litmus `command:` names
@@ -292,7 +292,11 @@ FAMILIES["cargo-test"] = function(name, argv)
         remedy("run where the toolchain is complete (the builder toolbox), or install the missing tool")
         verdict.emit(L, 3, "environment, not the tree")
     end
-    local compile_err = text.is_match(output, "(?m)^error(\\[E[0-9]+\\])?: |could not compile")
+    -- ORDER 2705-ge2i: a COMPILE error is rustc's error[E…] or cargo's "could not
+    -- compile". A bare "error: " also heads cargo's own "error: test failed, to rerun
+    -- pass …" after ANY failing test, and matching it read one failed test as a
+    -- compile error with no test named.
+    local compile_err = text.is_match(output, "(?m)^error\\[E[0-9]+\\]: |could not compile")
     local failed_names = text.captures_all(output, "(?m)^test (.+) \\.\\.\\. FAILED$")
     local panics = text.captures_all(output, "(?m)^(.*panicked at .*)$")
     local passed = text.count_lines(output, "^test .* \\.\\.\\. ok$")

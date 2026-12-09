@@ -40,7 +40,7 @@ local CASES = {
     { "lua", "scripts/lua/check-added-test-is-referenced.lua",      "unavailable — added-test" },
     { "sh",  "scripts/check-arrival-routing.sh",                    "no-diff-base" },
     { "sh",  "scripts/check-issue-citation-convention.sh",          "unavailable — added-citation" },
-    { "sh",  "scripts/check-sigpipe-verdict-pipelines-added.sh",    "base-unavailable" },
+    { "lua", "scripts/lua/check-sigpipe-verdict-pipelines-added.lua", "base-unavailable" },
     { "sh",  "scripts/preflight-fixtures-default-target.sh",        "base-ref-unavailable" },
     { "lua", "scripts/lua/check-added-fragments-parse.lua",         "unavailable — added-fragment" },
     { "lua", "scripts/lua/check-declared-closures-added.lua",       "unavailable — declared-closures" },

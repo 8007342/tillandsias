@@ -399,9 +399,18 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-carried-obligations)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_CARRIED_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-carried-obligations.lua" -- --landing ;;
-        check-sigpipe-verdict-pipelines-added) DEC_OUT="$(TILLANDSIAS_SIGPIPE_BASE="$BASE" bash "$SELF_DIR/check-sigpipe-verdict-pipelines-added.sh" 2>&1)"; return $? ;;
-        check-plan-binary-probe-usage) _cap bash "$SELF_DIR/check-plan-binary-probe-usage.sh" ;;
-        check-litmus-pin-claims) _cap bash "$SELF_DIR/check-litmus-pin-claims.sh" ;;
+        check-sigpipe-verdict-pipelines-added)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_SIGPIPE_ROOT="$ROOT" TILLANDSIAS_SIGPIPE_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-sigpipe-verdict-pipelines-added.lua" ;;
+        check-plan-binary-probe-usage)
+            # 2701-gr4c: a Lua decider since its port; PLAN_PROBE_ROOT pins THIS tree.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" PLAN_PROBE_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-plan-binary-probe-usage.lua" ;;
+        check-litmus-pin-claims)
+            # 2706-pxc6: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-litmus-pin-claims.lua" ;;
         check-script-exec-bits) _cap bash "$SELF_DIR/check-script-exec-bits.sh" ;;
         check-added-fragments-parse)
             _lua_runner "$name" || return 3
@@ -421,7 +430,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-no-python-scripts)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-no-python-scripts.lua" ;;
-        check-jq-callsite-ratchet) _cap bash "$SELF_DIR/check-jq-callsite-ratchet.sh" ;;
+        check-jq-callsite-ratchet)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-jq-callsite-ratchet.lua" -- --root "$ROOT" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
         check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
         trace-coverage)

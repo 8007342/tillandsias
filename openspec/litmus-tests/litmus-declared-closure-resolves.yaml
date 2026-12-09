@@ -30,22 +30,22 @@ size: instant
 
 preconditions:
   - workspace contains scripts/lua/check-declared-closures-added.lua
-  - workspace contains scripts/check-litmus-pin-claims.sh
+  - workspace contains scripts/lua/check-litmus-pin-claims.lua
   - shell utilities (bash, grep, sed, find, mktemp) are available in PATH
 
 critical_path:
   - step: "both guards parse, are executable, and build.sh invokes each by name (an orphaned guard is fixed by invoking it, not by mentioning it)"
-    command: "test -f scripts/lua/check-declared-closures-added.lua && bash -n scripts/check-litmus-pin-claims.sh && \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-gate-fast-refusals.lua >/dev/null && grep -q 'check-litmus-pin-claims.sh' build.sh && echo 'ok: guards-wired'"
+    command: "test -f scripts/lua/check-declared-closures-added.lua && test -f scripts/lua/check-litmus-pin-claims.lua && \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-gate-fast-refusals.lua >/dev/null && grep -q 'check-litmus-pin-claims.lua' build.sh && echo 'ok: guards-wired'"
     timeout_ms: 5000
     expected_behavior: "ok: guards-wired"
 
   - step: "CORPUS SELECTOR (885-92iu criterion 1): pointed at a directory with no shell or C sources the pin checker reports 0, not a count of prose lines that merely mention a .sh path"
-    command: ". scripts/plan-binary-probe.sh; b=\"$(resolve_plan_binary)\" || b=; [ -n \"$b\" ] || { echo 'ok: skipped-no-plan-binary'; exit 0; }; d=$(mktemp -d); mkdir -p \"$d/sub\"; printf 'see scripts/foo.sh: it claims litmus:totally-invented-name\\n' > \"$d/sub/notes.md\"; out=$(TILLANDSIAS_PIN_SCAN_DIR=\"$d\" scripts/check-litmus-pin-claims.sh 2>/dev/null); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 0 ] && [ \"$out\" = 'ok:litmus-pin-claims:0 checked' ] && echo 'ok: corpus-by-filename' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: ". scripts/plan-binary-probe.sh; b=\"$(resolve_plan_binary)\" || b=; [ -n \"$b\" ] || { echo 'ok: skipped-no-plan-binary'; exit 0; }; d=$(mktemp -d); mkdir -p \"$d/sub\"; printf 'see scripts/foo.sh: it claims litmus:totally-invented-name\\n' > \"$d/sub/notes.md\"; out=$(TILLANDSIAS_PIN_SCAN_DIR=\"$d\" \"$b\" script run scripts/lua/check-litmus-pin-claims.lua 2>/dev/null); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 0 ] && [ \"$out\" = 'ok:litmus-pin-claims:0 checked' ] && echo 'ok: corpus-by-filename' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: corpus-by-filename"
 
   - step: "the pin checker still scans real shell sources (the selector fix must not have emptied the corpus it was written for)"
-    command: "out=$(scripts/check-litmus-pin-claims.sh 2>/dev/null); n=$(printf '%s' \"$out\" | sed 's/^ok:litmus-pin-claims:\\([0-9]*\\) checked$/\\1/'); case \"$out\" in ok:litmus-pin-claims:*) [ \"$n\" -gt 20 ] && echo 'ok: real-corpus-nonempty' || { echo \"FAIL: only $n checked\"; exit 1; } ;; *) echo \"FAIL: $out\"; exit 1 ;; esac"
+    command: "out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-litmus-pin-claims.lua 2>/dev/null); n=$(printf '%s' \"$out\" | sed 's/^ok:litmus-pin-claims:\\([0-9]*\\) checked$/\\1/'); case \"$out\" in ok:litmus-pin-claims:*) [ \"$n\" -gt 20 ] && echo 'ok: real-corpus-nonempty' || { echo \"FAIL: only $n checked\"; exit 1; } ;; *) echo \"FAIL: $out\"; exit 1 ;; esac"
     timeout_ms: 20000
     expected_behavior: "ok: real-corpus-nonempty"
 
@@ -87,7 +87,7 @@ observability:
   log_fields:
     spec: "spec-traceability"
     test: "declared-closure-resolves"
-    artifact: "crates/tillandsias-plan/src/main.rs (declared-closures) + scripts/lua/check-declared-closures-added.lua + scripts/check-litmus-pin-claims.sh"
+    artifact: "crates/tillandsias-plan/src/main.rs (declared-closures) + scripts/lua/check-declared-closures-added.lua + scripts/lua/check-litmus-pin-claims.lua"
 
 rollback:
   on_failure: >
@@ -100,4 +100,4 @@ rollback:
     both extracting tokens from the `verifiable_closure` FIELD only, and keep
     check-litmus-pin-claims.sh selecting its corpus with `find -name` rather
     than by filtering its own grep output.
-  command: "bash -c '. scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" declared-closures'; scripts/check-litmus-pin-claims.sh; bash -c '. scripts/plan-binary-probe.sh; b=\"$(resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$b\" \"$b\" script run scripts/lua/check-declared-closures-added.lua'"
+  command: "bash -c '. scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" declared-closures'; bash -c '. scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" script run scripts/lua/check-litmus-pin-claims.lua'; bash -c '. scripts/plan-binary-probe.sh; b=\"$(resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$b\" \"$b\" script run scripts/lua/check-declared-closures-added.lua'"

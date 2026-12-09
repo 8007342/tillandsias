@@ -73,7 +73,10 @@ proc.run({ argv = { "chmod", "+x", W .. "/bin/cargo", W .. "/bin/strip", W .. "/
 local function run(script, optional)
     local e = { PATH = W .. "/bin:/usr/bin:/bin", HOME = W .. "/home", TILLANDSIAS_FORGE_PLAN_NO_CONTAINER = "1",
         TILLANDSIAS_FORGE_PLAN_NO_HOST_TOOLCHAIN = "1",
-        TILLANDSIAS_SIDECAR_TARGET = "x86_64-unknown-linux-musl" }
+        TILLANDSIAS_SIDECAR_TARGET = "x86_64-unknown-linux-musl",
+        -- proc.run MERGES env over the caller's, and build.sh --check exports
+        -- TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (2690-3msj): pin both toggles off.
+        TILLANDSIAS_FORGE_PLAN_OPTIONAL = "0", TILLANDSIAS_RELEASE_BUILD = "0" }
     if optional then e.TILLANDSIAS_FORGE_PLAN_OPTIONAL = "1" end
     local r = proc.run({ argv = { "bash", W .. "/tree/scripts/" .. script }, cwd = W .. "/tree", env = e, timeout_ms = 60000 })
     return r.code or -1, (r.stdout or "") .. (r.stderr or "")

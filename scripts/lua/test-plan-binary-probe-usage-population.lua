@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN
 -- @trace order:1128-j9fc
 --
 -- test-plan-binary-probe-usage-population.lua — does the probe-usage guard
@@ -6,7 +6,7 @@
 -- scripts/test-plan-binary-probe-usage-population.sh (order 2239-5gb5 pays the
 -- carried shell-to-lua item); same four arms and verdict.
 --
--- WHY THIS EXISTS. check-plan-binary-probe-usage.sh has been found too narrow
+-- WHY THIS EXISTS. check-plan-binary-probe-usage (.sh until 2701-gr4c) has been found too narrow
 -- three times, each time by a human noticing a file that resolved the binary
 -- by hand while the guard was green (751-vega litmus commands, 1060-428m
 -- mention-vs-use, 1128-j9fc the gate entry point). An unwalked surface and a
@@ -19,12 +19,14 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-plan-binary-probe-usage-population.lua
 -- Verdict: ok:plan-binary-probe-usage-population:4 | violation:plan-binary-probe-usage-population:<n>-failed
 
-local GUARD = "scripts/check-plan-binary-probe-usage.sh"
+local GUARD = "scripts/lua/check-plan-binary-probe-usage.lua" -- the .sh until 2701-gr4c
 local BAD = '#!/usr/bin/env bash\nif [ -x "$R/target/release/tillandsias-plan" ]; then :; fi\n'
 local CLEAN = '#!/usr/bin/env bash\n. scripts/plan-binary-probe.sh\nP="$(resolve_plan_binary)"\n'
 local fails = 0
 
 local root = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }).stdout or "")
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+if PLAN == "" then PLAN = root .. "/target/release/tillandsias-plan" end
 local BASE = "target/plan-scratch/probe-usage-pop-" .. tostring(time.now_ms())
 local n = 0
 local function mkroot()
@@ -38,7 +40,7 @@ local function mkroot()
 end
 
 local function expect(name, want_rc, want_sub, d, extra)
-    local argv = { "bash", root .. "/" .. GUARD }
+    local argv = { PLAN, "script", "run", root .. "/" .. GUARD, "--" }
     if extra then argv[#argv + 1] = extra end
     local r = proc.run({ argv = argv, timeout_ms = 120000,
         env = { PATH = env.get("PATH"), HOME = env.get("HOME"), PLAN_PROBE_ROOT = root .. "/" .. d } })
