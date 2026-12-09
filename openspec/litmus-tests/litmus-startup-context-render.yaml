@@ -23,6 +23,10 @@ critical_path:
     command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-startup-context-render.lua 2>&1"
     timeout_ms: 120000
     expected_behavior: "ok:startup-context-render:7 arms"
+  - step: "inject_startup_context's builtin reads agree with the commands they replaced"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; \"$PB\" script run scripts/lua/test-startup-context-small-reads.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:startup-context-small-reads:3 arms"
 
 observability:
   traces:

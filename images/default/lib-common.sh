@@ -5418,6 +5418,73 @@ else
     wait_for_lane_socket() { return 0; }
 fi
 
+# ── inject_startup_context's small reads, as builtins (2710-q7tg) ──
+# Each replaces one external command the startup path forked (head, grep, tail,
+# cat|tr, sed, env|grep) with bash builtins, paying forge-helper-shell items
+# without a runner dependency. scripts/lua/test-startup-context-small-reads.lua
+# runs every one beside the command it replaced on the same inputs.
+
+# _ctx_first_line <file> — `head -1 <file>` (a last line without \n included).
+_ctx_first_line() {
+    local l=""
+    { IFS= read -r l || [[ -n "$l" ]]; } < "$1" 2>/dev/null || true
+    printf '%s' "$l"
+}
+
+# _ctx_disk_summary <text> — "<would-evict count> <last line>", the
+# `grep -c '^would-evict:'` and `tail -n 1` of printf '%s\n' <text>.
+_ctx_disk_summary() {
+    local l n=0 last=""
+    while IFS= read -r l; do
+        [[ "$l" == would-evict:* ]] && n=$((n + 1))
+        last="$l"
+    done <<< "$1"
+    printf '%s %s' "$n" "$last"
+}
+
+# _ctx_read_version <file> — `cat <file> | tr -d '[:space:]'`: empty when the
+# file is missing (the pipeline's status was tr's, so the old `|| echo
+# unknown` never fired; kept).
+_ctx_read_version() {
+    local v=""
+    { v="$(< "$1")"; } 2>/dev/null || v=""
+    printf '%s' "${v//[[:space:]]/}"
+}
+
+# _ctx_head_bytes <n> <file> — `head -c <n> <file>` for a text file (bytes, as
+# C-locale read -N counts them; a NUL byte is dropped where head kept it).
+_ctx_head_bytes() {
+    local LC_ALL=C buf=""
+    IFS= read -r -d '' -N "$1" buf < "$2" 2>/dev/null || true
+    printf '%s' "$buf"
+}
+
+# _ctx_line_missing <file> <line> — 0 when <file> exists without that exact
+# line: `[[ -f f ]] && ! grep -qxF <line> f`.
+_ctx_line_missing() {
+    local l
+    [[ -f "$1" ]] || return 1
+    while IFS= read -r l || [[ -n "$l" ]]; do
+        [[ "$l" == "$2" ]] && return 1
+    done < "$1"
+    return 0
+}
+
+# _ctx_exported <name> — 0 when <name> is in the environment: `env | grep -q "^<name>="`.
+_ctx_exported() {
+    local d
+    d="$(declare -p "$1" 2>/dev/null)" || return 1
+    [[ "$d" == "declare -x"* || "$d" == "declare -"*x*" "* ]]
+}
+
+# _ctx_accel_class <envelope> — `sed -n 's/.*accel_class=\([^ ]*\).*/\1/p'`
+# (greedy: the LAST accel_class= on the line).
+_ctx_accel_class() {
+    local re='.*accel_class=([^ ]*)'
+    [[ "$1" =~ $re ]] && printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+}
+
 # ── Forge startup context injection ─────────────────────────
 # @trace spec:project-bootstrap-readme, spec:forge-environment-discoverability
 # Writes .forge-startup-context.md into the project workspace so agents know
@@ -5472,7 +5539,7 @@ inject_startup_context() {
     local _model_warm_line _model_warm_file
     _model_warm_file="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}/model-warm"
     if [[ -r "$_model_warm_file" ]]; then
-        _model_warm_line="$(head -1 "$_model_warm_file" 2>/dev/null)"
+        _model_warm_line="$(_ctx_first_line "$_model_warm_file")"
     fi
     [[ -n "${_model_warm_line:-}" ]] \
         || _model_warm_line="model_warm=- warm_state=pending warm_reason=lifecycle-not-reached load_ms=-"
@@ -5484,8 +5551,10 @@ inject_startup_context() {
     # (disk-preflight --dry-run evicts nothing); shell only relays its verdict.
     local _disk_line _disk_out _disk_n
     _disk_out="$("$FORGE_EXPERTS_BIN_DIR/tillandsias-plan" disk-preflight --repo "$project_dir" --target /home/forge/src --l0 --dry-run 2>/dev/null || true)"
-    _disk_n="$(printf '%s\n' "$_disk_out" | grep -c '^would-evict:' || true)"
-    _disk_line="$(printf '%s\n' "$_disk_out" | tail -n 1)"
+    local _disk_sum
+    _disk_sum="$(_ctx_disk_summary "$_disk_out")"
+    _disk_n="${_disk_sum%% *}"
+    _disk_line="${_disk_sum#* }"
     [[ -n "$_disk_line" ]] || _disk_line="refused:disk-low:/home/forge/src:unknown (disk-preflight unavailable)"
     _disk_line="${_disk_line} would_evict=${_disk_n:-0}"
     local _hook_line
@@ -5736,7 +5805,7 @@ inject_startup_context() {
             printf '[forge] %s\n' "$_push_branch_line" >&2
         fi
     fi
-    version="$(cat "$project_dir/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "unknown")"
+    version="$(_ctx_read_version "$project_dir/VERSION")"
     agent_name="${TILLANDSIAS_AGENT_NAME:-forge}"
     local project_name
     project_name="${TILLANDSIAS_PROJECT:-$(basename "$project_dir")}"
@@ -5968,7 +6037,7 @@ CONTEXT_EOF
             printf '\n'
             printf '## Checkout addendum — NOT authoritative for machine-readable lines\n'
             printf 'The generator lines ABOVE this header (base_state, inference_state, expert_capability, project_engine) are authoritative. Tail-grep consumers stop at this header.\n\n'
-            head -c "$addendum_max_bytes" "$addendum"
+            _ctx_head_bytes "$addendum_max_bytes" "$addendum"
             printf '\n'
         } >>"$ctx_file" 2>/dev/null || true
         trace_lifecycle "startup-context" "appended checkout addendum from $addendum (<=${addendum_max_bytes}B) under boundary header"
@@ -5998,7 +6067,7 @@ CONTEXT_EOF
 
     # Ensure the file is gitignored (idempotent append).
     local gitignore="$project_dir/.gitignore"
-    if [[ -f "$gitignore" ]] && ! grep -qxF '.forge-startup-context.md' "$gitignore"; then
+    if _ctx_line_missing "$gitignore" '.forge-startup-context.md'; then
         echo '.forge-startup-context.md' >> "$gitignore"
     fi
 
@@ -6010,7 +6079,7 @@ CONTEXT_EOF
 
     local observed_tokens=""
     for t in GH_TOKEN GITHUB_TOKEN HOMEBREW_GITHUB_API_TOKEN; do
-        if env | grep -q "^${t}="; then
+        if _ctx_exported "$t"; then
             if [[ -z "$observed_tokens" ]]; then
                 observed_tokens="$t"
             else
@@ -6022,7 +6091,7 @@ CONTEXT_EOF
 
     local observed_accel="unknown"
     if [[ -n "${TILLANDSIAS_ACCEL_ENVELOPE:-}" ]]; then
-        observed_accel=$(echo "$TILLANDSIAS_ACCEL_ENVELOPE" | sed -n 's/.*accel_class=\([^ ]*\).*/\1/p')
+        observed_accel="$(_ctx_accel_class "$TILLANDSIAS_ACCEL_ENVELOPE")"
         [[ -z "$observed_accel" ]] && observed_accel="unknown"
     fi
 
