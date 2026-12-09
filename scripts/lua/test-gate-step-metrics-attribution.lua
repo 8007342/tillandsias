@@ -113,7 +113,7 @@ else bad(5, "an id-less record with no concurrent gate did not refuse: [" .. v5 
 -- unique name the pattern matches and nothing else on the host does.
 local tag = "gsma-anc-" .. tostring(time.now_ms())
 fs.write(rel .. "/anc.sh", 'echo $$ > "$1"; exec -a "$2" sleep 60\n')
-local anc = proc.spawn{ argv = { "bash", W .. "/anc.sh", W .. "/anc.pid", tag }, timeout_ms = 90000 }
+local anc = proc.spawn{ argv = { require("common.fixture").posix_shell(), W .. "/anc.sh", W .. "/anc.pid", tag }, timeout_ms = 90000 }
 local apid = ""
 for _ = 1, 50 do
     apid = text.trim(fs.exists(rel .. "/anc.pid") and fs.read(rel .. "/anc.pid") or "")
