@@ -8,7 +8,12 @@
 //! and token source, an over-budget count, and a token-size histogram. No
 //! session id, no per-event row, no raw value is carried over.
 //!
-//! @trace order:2699-thhe
+//! VERDICTS (2727-w6xp, lane C): when given the router's verdict dir, the
+//! rollup also carries the week's A/B verdicts, each reduced to the
+//! [`VERDICT_ALLOWLIST`] fields (experiment id, outcome, counts, CI bounds,
+//! seed), plus counts per verdict outcome. Nothing else of a record is copied.
+//!
+//! @trace order:2699-thhe, order:2727-w6xp
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,8 +40,82 @@ fn bucket(tokens: u64) -> String {
     }
 }
 
+/// The only fields of a verdict record the rollup carries: counts, bounds,
+/// the seed and enums. No session id, no param text, no timestamps.
+pub const VERDICT_ALLOWLIST: [&str; 13] = [
+    "exp",
+    "verdict",
+    "reason",
+    "metric",
+    "seed",
+    "resamples",
+    "sessions_control",
+    "sessions_treatment",
+    "spans",
+    "contaminated",
+    "days",
+    "ci_lo",
+    "ci_hi",
+];
+
+/// The week's verdicts from `dir` (records whose `computed_at` falls in it).
+fn verdicts(dir: &Path, monday: NaiveDate) -> (BTreeMap<String, u64>, Vec<Value>) {
+    let end = monday + chrono::Days::new(7);
+    let mut by = BTreeMap::new();
+    let mut recs: Vec<Value> = Vec::new();
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    paths.sort();
+    for p in paths {
+        let Some(v) = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|b| serde_json::from_str::<Value>(&b).ok())
+        else {
+            continue;
+        };
+        let Some(day) = v
+            .get("computed_at")
+            .and_then(Value::as_str)
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.date_naive())
+        else {
+            continue;
+        };
+        if day < monday || day >= end {
+            continue;
+        }
+        let mut kept = serde_json::Map::new();
+        for f in VERDICT_ALLOWLIST {
+            match v.get(f) {
+                Some(x @ (Value::Number(_) | Value::Null)) => {
+                    kept.insert(f.to_string(), x.clone());
+                }
+                Some(Value::String(s)) if crate::ab_verdict::is_token(s) => {
+                    kept.insert(f.to_string(), Value::String(s.clone()));
+                }
+                _ => {}
+            }
+        }
+        if let Some(Value::String(o)) = kept.get("verdict") {
+            *by.entry(o.clone()).or_default() += 1;
+        }
+        recs.push(Value::Object(kept));
+    }
+    (by, recs)
+}
+
 /// Roll up the week starting `monday` from the digest dir.
 pub fn rollup(dir: &Path, monday: NaiveDate) -> Value {
+    rollup_with_verdicts(dir, None, monday)
+}
+
+/// [`rollup`], plus the week's A/B verdicts from `verdict_dir` when given.
+pub fn rollup_with_verdicts(dir: &Path, verdict_dir: Option<&Path>, monday: NaiveDate) -> Value {
     let mut events = 0u64;
     let mut refused_lines = 0u64;
     let mut over = 0u64;
@@ -83,7 +162,7 @@ pub fn rollup(dir: &Path, monday: NaiveDate) -> Value {
         }
     }
     let iso = monday.iso_week();
-    json!({
+    let mut out = json!({
         "v": 1,
         "week": format!("{}-W{:02}", iso.year(), iso.week()),
         "days_present": days_present,
@@ -96,13 +175,24 @@ pub fn rollup(dir: &Path, monday: NaiveDate) -> Value {
         "by_harness": by["harness"],
         "by_token_source": by["token_source"],
         "tokens_histogram": by["tokens"],
-    })
+    });
+    if let Some(vd) = verdict_dir {
+        let (by_verdict, recs) = verdicts(vd, monday);
+        out["by_verdict"] = json!(by_verdict);
+        out["verdicts"] = Value::Array(recs);
+    }
+    out
 }
 
 /// `tillandsias metrics-rollup <YYYY-Www> [--out <path>]`, given the digest
 /// dir. Prints the rollup (or writes it to --out) and a verdict line on
 /// stderr. Returns the exit code.
 pub fn run_cli(args: &[String], dir: &Path) -> i32 {
+    run_cli_with(args, dir, None)
+}
+
+/// [`run_cli`] with the router's verdict dir (2727-w6xp).
+pub fn run_cli_with(args: &[String], dir: &Path, verdict_dir: Option<&Path>) -> i32 {
     let usage = "usage: tillandsias metrics-rollup <YYYY-Www> [--out <path>]";
     let (mut week, mut out) = (None, None);
     let mut it = args.iter();
@@ -120,7 +210,7 @@ pub fn run_cli(args: &[String], dir: &Path) -> i32 {
         eprintln!("refused:metrics-rollup:week\n{usage}");
         return 2;
     };
-    let r = rollup(dir, monday);
+    let r = rollup_with_verdicts(dir, verdict_dir, monday);
     let text = serde_json::to_string_pretty(&r).unwrap_or_default() + "\n";
     match out {
         Some(p) => {
@@ -196,6 +286,61 @@ mod tests {
         for leaked in ["SECRET", "s-aaa111", "s-bbb222", "s-ccc333", "session"] {
             assert!(!text.contains(leaked), "{leaked} in {text}");
         }
+    }
+
+    /// C3 (2727-w6xp): verdicts enter the rollup as allowlisted counts and
+    /// CI bounds only; a record's other fields (session ids, text, param
+    /// sets, timestamps) never do, and a verdict from another week is left out.
+    #[test]
+    fn verdicts_roll_up_counts_only() {
+        let t = tempfile::tempdir().unwrap();
+        let vd = t.path().join("verdicts");
+        std::fs::create_dir_all(&vd).unwrap();
+        let rec = |id: &str, at: &str, verdict: &str| {
+            json!({"v":1,"kind":"router.verdict","exp":"np4-kvu-qwen3-4b","verdict":verdict,
+                "reason":"ci-better","metric":"tok_s","seed":7,"resamples":10000,
+                "sessions_control":31,"sessions_treatment":33,"spans":400,"contaminated":3,
+                "days":8,"ci_lo":1.25,"ci_hi":3.5,"computed_at":at,"verdict_id":id,
+                "control_param_set":"aaaaaaaaaaaa","treatment_param_set":"bbbbbbbbbbbb",
+                "session":"s-secret1","note":"the model said SECRET-TEXT"})
+        };
+        for (id, at, v) in [
+            ("111111111111", "2026-12-08T10:00:00Z", "promote"),
+            ("222222222222", "2026-12-09T10:00:00Z", "inconclusive"),
+            ("333333333333", "2026-12-15T10:00:00Z", "promote"),
+        ] {
+            std::fs::write(vd.join(format!("{id}.json")), rec(id, at, v).to_string()).unwrap();
+        }
+        let r = rollup_with_verdicts(t.path(), Some(&vd), parse_week("2026-W50").unwrap());
+        assert_eq!(r["by_verdict"]["promote"], 1, "{r}");
+        assert_eq!(r["by_verdict"]["inconclusive"], 1);
+        let recs = r["verdicts"].as_array().unwrap();
+        assert_eq!(recs.len(), 2);
+        for v in recs {
+            for k in v.as_object().unwrap().keys() {
+                assert!(
+                    VERDICT_ALLOWLIST.contains(&k.as_str()),
+                    "{k} left the allowlist"
+                );
+            }
+            assert_eq!(v["ci_lo"], 1.25);
+        }
+        let text = r.to_string();
+        for leaked in [
+            "SECRET",
+            "s-secret1",
+            "\"session\"",
+            "aaaaaaaaaaaa",
+            "verdict_id",
+            "computed_at",
+        ] {
+            assert!(!text.contains(leaked), "{leaked} in {text}");
+        }
+        assert!(
+            rollup(t.path(), parse_week("2026-W50").unwrap())
+                .get("verdicts")
+                .is_none()
+        );
     }
 
     #[test]

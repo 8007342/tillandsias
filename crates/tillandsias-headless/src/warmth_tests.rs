@@ -967,3 +967,34 @@ fn pin_no_save_options_in_the_source() {
         assert!(!src.contains("\"save_options\""));
     }
 }
+
+/// 2727-w6xp: warmth feeds a span's cold_load_ms: every `warmth.loaded`
+/// event carries the measured `/load` time on the warmth stream.
+#[test]
+fn h_warmth_loaded_events_carry_the_measured_load_time() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    let fake = Fake::new(&[], &ALL, 8);
+    let sink = VecSink::default();
+    w.handle(
+        Trigger::ForgeOpen("p".into()),
+        &fake,
+        &adm(),
+        &CALM,
+        &sink,
+        Instant::now(),
+    );
+    let loads: Vec<u64> = sink
+        .0
+        .borrow()
+        .iter()
+        .filter_map(|e| match e {
+            WarmthEvent::Loaded { load_ms, .. } => Some(*load_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(!loads.is_empty(), "forge open loads the preload set");
+    assert!(
+        loads.iter().all(|ms| *ms < 60_000),
+        "a fake load is fast: {loads:?}"
+    );
+}

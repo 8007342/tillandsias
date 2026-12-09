@@ -67,6 +67,9 @@ pub(crate) enum WarmthEvent {
     Loaded {
         model: String,
         role: String,
+        /// 2727-w6xp: how long the `/load` took, the cold-load cost a
+        /// router.decision span reports as `cold_load_ms`.
+        load_ms: u64,
     },
     Evicted {
         model: String,
@@ -524,10 +527,35 @@ impl Warmth {
                     busy: r.busy,
                 })
                 .collect();
-            let advice = admission
+            // 2727-w6xp: through the param_set gate. Warmth loads only the
+            // role map's default (`None`), which needs no pin; a verdict-
+            // pinned set goes through the same call with `Some(id)`.
+            let advice = match admission
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .advise(LANE, &id, &pool, pool_max, &slots, now);
+                .advise_param_set(
+                    LANE,
+                    &id,
+                    None,
+                    &std::collections::BTreeSet::new(),
+                    &pool,
+                    pool_max,
+                    &slots,
+                    now,
+                ) {
+                Ok(a) => a,
+                Err(r) => {
+                    emit(
+                        sink,
+                        &mut out,
+                        WarmthEvent::Refused {
+                            model: id.clone(),
+                            reason: r.to_string(),
+                        },
+                    );
+                    break;
+                }
+            };
             if let Advice::Busy {
                 reason,
                 retry_after,
@@ -555,8 +583,10 @@ impl Warmth {
                 break;
             }
             let pinned = (self.pin_ok && self.pins().contains(&id)).then_some(true);
+            let started = Instant::now();
             match admin.load(&load_body_with(&id, &self.set, pinned)) {
                 Ok(()) => {
+                    let load_ms = started.elapsed().as_millis() as u64;
                     out.loaded.push(id.clone());
                     self.last_active.insert(id.clone(), now);
                     res.push(Resident {
@@ -572,6 +602,7 @@ impl Warmth {
                         WarmthEvent::Loaded {
                             role: self.role_label(&id),
                             model: id,
+                            load_ms,
                         },
                     );
                 }

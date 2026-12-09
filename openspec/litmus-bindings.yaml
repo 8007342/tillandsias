@@ -780,6 +780,7 @@ specs:
   - litmus:router-runtime-hints
   - litmus:router-curated-emit
   - litmus:router-decision-span
+  - litmus:router-ab-verdict
   - litmus:context-budget
   - litmus:macos-local-chat-profile
   coverage_ratio: 100

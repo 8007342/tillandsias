@@ -1,0 +1,41 @@
+# @trace spec:inference-policy-router
+# @trace order:2727-w6xp
+#
+# Lane C of openspec change router-adaptive-runtime-and-ab-testing (#2146),
+# exit criteria C1-C3. The statistical and store arms are cargo tests in
+# crates/tillandsias-metrics (ab_verdict_tests.rs: min-sample, min-days,
+# seeded promote CI, contamination void, flag off by default;
+# tuning_store_tests.rs: no write without a live promote verdict, loader
+# refuses unverified tunings; curated_rollup.rs: verdicts counts-only) and
+# crates/tillandsias-headless (load_admission: a verdict-pinned param_set is
+# admitted or held per load_admission, an unpinned one refused). This litmus
+# is the runner-only twin: no node, no cargo.
+# Falsified: changing the pinned ci_lo in the fixture by 1e-6, or one SplitMix
+# constant, fails arm 2; adding "tunings/" to the router fails arm 6.
+name: litmus:router-ab-verdict
+spec: inference-policy-router
+phase: pre-build
+description: The A/B verdict's 10k-resample seeded percentile bootstrap is reproducible from a shared fixture by an independent Lua twin (same seed, same bounds; constant arms exact; the CI brackets a known effect), and the router holds no path into the tray's durable tuning store.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) with `script run`; no node, no network
+
+critical_path:
+  - step: "SplitMix64 reference stream, fixture CI equals the pinned bounds, seed determinism, constant arms, bracket, no durable write path in the router"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-ab-verdict.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:router-ab-verdict:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms SPLITMIX, TWIN, SEED, CONST, BRACKET, NOWRITE"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-ab-verdict"
+
+rollback:
+  on_failure: "read the FAIL lines; the Rust bootstrap is bootstrap_ci() in crates/tillandsias-metrics/src/ab_verdict.rs and the pinned bounds live in scripts/lua/testdata/router-ab-verdict/bootstrap.json"
+  command: "grep -nE 'fn bootstrap_ci|SplitMix64' crates/tillandsias-metrics/src/ab_verdict.rs"
