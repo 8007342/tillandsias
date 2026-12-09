@@ -164,6 +164,7 @@ specs:
   litmus_tests:
   - litmus:cheatsheet-tier-discipline
   - litmus:cheatsheets-license-allowlist-shape
+  - litmus:startup-context-render
   coverage_ratio: 67
   last_verified: '2026-05-29'
 - spec_id: ci-release
@@ -174,6 +175,12 @@ specs:
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
   - litmus:land-queue-attest-fetch
+  - litmus:carried-obligations-fixture
+  - litmus:fixture-default-target-fixture
+  - litmus:plan-lane-paths-shared
+  - litmus:change-class-fixture
+  - litmus:append-vs-origin-fold
+  - litmus:dead-env-branches-fixture
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
@@ -763,12 +770,17 @@ specs:
   - litmus:local-models-experts-context
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
+  - litmus:capability-resource-served
+  - litmus:capability-relay-and-refresh
+  - litmus:capability-relay-disarm
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
   - litmus:router-meter-dump
   - litmus:router-delegate
   - litmus:router-runtime-hints
   - litmus:router-curated-emit
+  - litmus:router-decision-span
+  - litmus:router-ab-verdict
   - litmus:context-budget
   - litmus:macos-local-chat-profile
   coverage_ratio: 100
@@ -1154,6 +1166,7 @@ specs:
 - spec_id: spec-traceability
   status: active
   litmus_tests:
+  - litmus:order-citations-trace-line-window
   - litmus:litmus-timeout-retry-shape
   - litmus:plan-next-names-a-stale-ledger-and-hides-rows-siblings-hold
   - litmus:no-fixture-writes-live-ledger-shape

@@ -191,6 +191,9 @@ mod one_shot;
 mod provider_limit_relay;
 #[cfg(any(feature = "tray", feature = "listen-vsock"))]
 pub mod remote_projects;
+mod router_tunings;
+// 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
+mod inference_freshness;
 mod runtime_assets;
 #[cfg(target_os = "linux")]
 mod swap_cmd;
@@ -589,10 +592,26 @@ fn main() {
     // the only curated-metrics artifact meant for the repo. Read-only on the
     // digest; dispatched early, it touches nothing else.
     if user_args.first().map(String::as_str) == Some("metrics-rollup") {
-        let dir = tillandsias_core::config::state_dir().join("metrics-digest");
-        std::process::exit(tillandsias_metrics::curated_rollup::run_cli(
+        let state = tillandsias_core::config::state_dir();
+        // 2727-w6xp: the week's A/B verdicts ride along, counts-only.
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli_with(
             &user_args[1..],
-            &dir,
+            &state.join("metrics-digest"),
+            Some(&state.join("router").join("verdicts")),
+        ));
+    }
+
+    // Order 2727-w6xp (lane C of router-adaptive-runtime-and-ab-testing):
+    // `metrics-verdict <exp> [--seed N] [--expiry-days N] [--promote]`. Reads
+    // only the local digest and <state>/router/experiments.json, records the
+    // verdict under <state>/router/verdicts, and with --promote writes the
+    // durable tuning ONLY from a live promote verdict. No network, no repo.
+    if user_args.first().map(String::as_str) == Some("metrics-verdict") {
+        let state = tillandsias_core::config::state_dir();
+        std::process::exit(tillandsias_metrics::ab_verdict::run_cli(
+            &user_args[1..],
+            &state.join("metrics-digest"),
+            &state.join("router"),
         ));
     }
 
@@ -2278,7 +2297,7 @@ fn print_usage(version: &str) {
     );
     println!("  --status-check Verify services are online through a representative stack smoke");
     println!(
-        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy; --init only builds images"
+        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy — and recreate an exited or other-build tillandsias-inference (a running current one is untouched); --init only builds images"
     );
     println!(
         "  --sync <project> [<branch>] Fetch upstream into this host's mirror for <project> and print the mirror's sync state for <branch> (default linux-next) — the on-demand half of the state the mirror also publishes on a cadence; ask this BEFORE spending a push on a stale mirror. Exits non-zero unless the answer is heads-current"
@@ -12022,6 +12041,10 @@ fn build_opencode_forge_args(
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        args.extend(router_tunings::forge_args(&root, project_name));
+    }
     // Project source routing. Both branches mount under
     // `/home/forge/src/…` conventions (not flat at `/home/forge/src`) so the
     // in-container tree matches the entrypoint clone path and
@@ -14791,7 +14814,55 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
         "not-running"
     };
     println!("ok:enclave-ensured:proxy={proxy}");
+    let inference = ensure_inference_current(debug)?;
+    println!("ok:inference-ensured:{inference}");
     Ok(())
+}
+
+/// ORDER 2656-qc8s: the inference half of `--ensure-enclave`. An EXITED
+/// container (macuahuitl 2026-12-08: Exited(143) for 46 h, because only a
+/// forge launch recreated it) or one running ANOTHER build's image is removed
+/// and recreated through the same start path a forge launch uses; a running
+/// current container is untouched, and an absent one stays the forge launch's
+/// job, as before. One inspect per ensure, never a timer. See
+/// `inference_freshness` for the decision.
+///
+/// @trace order:2656-qc8s
+fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
+    if local_inference_disabled() {
+        return Ok("disabled");
+    }
+    let version = VERSION.trim();
+    let want = versioned_image_tag("inference", version);
+    let (state, removed) = inference_freshness::retire_stale_inference(&want);
+    if !state.needs_recreate() {
+        return Ok(state.token());
+    }
+    eprintln!(
+        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
+        state.token()
+    );
+    if !removed {
+        return Err(format!(
+            "refused:inference-ensure:remove-failed:{}\n  \
+             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
+             would reuse the stale container.\n  \
+             remedy: read `podman inspect tillandsias-inference` and `podman logs \
+             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
+             then re-run `tillandsias --ensure-enclave`.",
+            state.token(),
+            state.token()
+        ));
+    }
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["inference"], version, debug)?;
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let certs_dir = PathBuf::from(ca_dir());
+    rt.block_on(ensure_inference_for_launch(
+        &client, &certs_dir, version, debug,
+    ))?;
+    Ok("recreated")
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
@@ -23368,6 +23439,20 @@ fn build_forge_agent_run_args_with_vault(
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         spec = spec.env(name, value);
     }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        let binds = router_tunings::binds(&root, project_name);
+        if !binds.is_empty() {
+            for (src, target) in binds {
+                spec = spec.volume(
+                    src.display().to_string(),
+                    target,
+                    MountMode::Custom("ro,z".into()),
+                );
+            }
+            spec = spec.env(router_tunings::ENV, router_tunings::MOUNT_DIR);
+        }
+    }
     if let Some(checkout) = host_checkout {
         if let Some(seed) = read_host_project_current_branch(checkout) {
             spec = spec.env("TILLANDSIAS_FORGE_SEED_BRANCH", seed);
@@ -24915,7 +25000,11 @@ async fn run_headless_async(
         feature = "host-services",
         not(feature = "listen-vsock")
     ))]
-    tokio::task::spawn_blocking(capability::tray_write_capability);
+    // 2694-wkz5: then rewritten on Lemonade/relay state changes and a slow tick.
+    std::thread::Builder::new()
+        .name("capability-watch".into())
+        .spawn(capability::tray_watch_capability)
+        .ok();
 
     // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
     // unless host mode is on (opt-in plus a loopback /health answer).

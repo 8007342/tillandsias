@@ -22,7 +22,8 @@
 -- Usage: tillandsias-plan script run scripts/lua/check-unrunnable-platform-arms.lua
 --          [-- --platform P] [--base REF] [--spec-source FILE]
 
-local SPEC_SOURCE = "scripts/check-host-tools.sh"
+-- 2717-7v6d: the table is DATA now; a shell file with a `<<SPEC` heredoc is still read.
+local SPEC_SOURCE = "scripts/host-tools-spec.txt"
 local PLATFORM = ""
 local function envor(k) local v = env.get(k); if v and v ~= "" then return v end end
 local BASE_REF = envor("TILLANDSIAS_UNRUNNABLE_BASE") or envor("TILLANDSIAS_GATE_DIFF_BASE") or "origin/linux-next"
@@ -58,7 +59,10 @@ end
 -- awk: /<<.?SPEC.?$/ opens, /^SPEC$/ closes; inside, rows with a | that are
 -- not comments.
 local rows, inh = {}, false
-for line in ((fs.read(SPEC_SOURCE) or "") .. "\n"):gmatch("([^\n]*)\n") do
+local SRC = fs.read(SPEC_SOURCE) or ""
+-- A data file (no heredoc marker) is read whole: every non-comment row.
+if not SRC:find("<<.?SPEC.?\n") then inh = true end
+for line in (SRC .. "\n"):gmatch("([^\n]*)\n") do
     if line:match("<<.?SPEC.?$") then
         inh = true
     else

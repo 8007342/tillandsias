@@ -391,9 +391,8 @@ ensure_forge_git_index() {
 forge_src_budget_report() {
     local dir="${1:-/home/forge/src}" line pct size used
     [ -d "$dir" ] || dir="$(dirname "$dir")"
-    line="$(df -P -h "$dir" 2>/dev/null | awk 'NR == 2 { print $2, $3, $5 }')" || return 1
-    [ -n "$line" ] || return 1
-    read -r size used pct <<<"$line"
+    # df's second line, fields 2, 3 and 5 (2721-dr8r: was `| awk 'NR == 2'`)
+    { read -r line && read -r line size used line pct line; } < <(df -P -h "$dir" 2>/dev/null) || return 1
     pct="${pct%\%}"
     case "$pct" in ''|*[!0-9]*) return 1 ;; esac
     [ "$pct" -ge 95 ] || return 1
@@ -1001,17 +1000,13 @@ resolve_forge_seed_branch() { # in the clone; prints "<branch>|<source>"
         text="$(git show "${ref}:.tillandsias/branch-discipline.yaml" 2>/dev/null)" || continue
         [[ -n "$text" ]] || continue
         for key in forge linux; do
-            b="$(awk -v k="${key}:" '
-                /^integration:/ { inb = 1; next }
-                inb && /^[^[:space:]#]/ { inb = 0 }
-                inb && $1 == k { v = $2; gsub(/["\047]/, "", v); print v; exit }
-            ' <<<"$text")"
+            b="$(_seed_yaml_value integration "$key" <<<"$text")"
             if [[ -n "$b" ]] && git show-ref --verify --quiet "refs/remotes/origin/${b}"; then
                 printf '%s|the discipline seed'"'"'s integration.%s (.tillandsias/branch-discipline.yaml at %s)\n' "$b" "$key" "$ref"
                 return 0
             fi
         done
-        b="$(awk '$1 == "default_branch:" { v = $2; gsub(/["\047]/, "", v); print v; exit }' <<<"$text")"
+        b="$(_seed_yaml_value "" default_branch <<<"$text")"
         if [[ -n "$b" ]] && git show-ref --verify --quiet "refs/remotes/origin/${b}"; then
             printf '%s|the discipline seed'"'"'s default_branch (.tillandsias/branch-discipline.yaml at %s)\n' "$b" "$ref"
             return 0
@@ -1025,6 +1020,27 @@ resolve_forge_seed_branch() { # in the clone; prints "<branch>|<source>"
         fi
     done
     return 1
+}
+
+# _seed_yaml_value <section> <key> — the awk resolve_forge_seed_branch used to
+# fork (2721-dr8r, paying forge-helper-shell): on stdin, the first line whose
+# first field is "<key>:" (inside the top-level `<section>:` block when
+# <section> is non-empty; the block ends at the next line starting with
+# neither blank nor #) prints its second field with " and ' removed.
+_seed_yaml_value() {
+    local section="$1" key="$2:" line f1 f2 inb=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ -n "$section" ]]; then
+            if [[ "$line" == "$section:"* ]]; then inb=1; continue; fi
+            [[ $inb = 1 && "$line" =~ ^[^[:space:]#] ]] && inb=0
+            [[ $inb = 1 ]] || continue
+        fi
+        read -r f1 f2 _ <<<"$line"
+        if [[ "$f1" == "$key" ]]; then
+            printf '%s\n' "${f2//[\"\']/}"
+            return 0
+        fi
+    done
 }
 
 checkout_forge_seed_branch() {
@@ -1179,7 +1195,7 @@ _clone_project_from_mirror_impl() {
             local github_url=""
             if [[ -n "$mirror_origin" ]]; then
                 # Strip user[:password]@ prefix if present.
-                github_url="$(echo "$mirror_origin" | sed -E 's#https://[^@/]+@#https://#')"
+                github_url="$(_ctx_strip_url_creds "$mirror_origin")"
             fi
             if [[ -n "$github_url" ]] && [[ "$github_url" != "$src" ]]; then
                 git remote set-url origin "$github_url" 2>/dev/null || true
@@ -1306,7 +1322,7 @@ _clone_project_from_mirror_impl() {
                     #     from upstream, or upstream is genuinely empty.
                     local advertised
                     advertised="$(git ls-remote "git://$(git_mirror_host)/${TILLANDSIAS_PROJECT}" 2>/dev/null || true)"
-                    if [[ -n "$advertised" ]] && ! echo "$advertised" | grep -q $'\tHEAD$'; then
+                    if [[ -n "$advertised" ]] && ! _ctx_lists_head "$advertised"; then
                         echo "[forge] The mirror ADVERTISES refs but its HEAD is unset (unborn-HEAD mirror defect)." >&2
                         echo "[forge] Restart/rebuild the tillandsias-git container so ensure-mirror-head repairs it (images/git/ensure-mirror-head.sh)." >&2
                     else
@@ -1594,7 +1610,7 @@ _forge_experts_source_hash() {
                 find "$crate_dir" -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'capabilities.txt' \) -print0 2>/dev/null \
                     | sort -z | xargs -0 cat 2>/dev/null || true
                 cat "$project_dir/Cargo.lock" 2>/dev/null || true
-            } | sha256sum 2>/dev/null | cut -d' ' -f1
+            } | sha256sum 2>/dev/null | { read -r _h _ || :; printf '%s\n' "$_h"; }  # first field (2728-sj4h: cut before)
         )" || out=""
     fi
     printf '%s\n' "${out:-unknown}"
@@ -2297,7 +2313,7 @@ ensure_forge_experts() {
     bin_dst="$FORGE_EXPERTS_BIN_DIR/tillandsias-plan"
     stamp="$FORGE_EXPERTS_STATE_DIR/plan-source-hash"
     src_hash="$(_forge_experts_source_hash "$crate_dir" "$project_dir")"
-    short_hash="$(printf '%s' "$src_hash" | cut -c1-12)"
+    short_hash="${src_hash:0:12}"
 
     # Idempotency fast path: same sources + an installed binary => already
     # converged. A relaunched or rebuilt forge lands here.
@@ -3028,7 +3044,7 @@ opencode_render_contract_ok() {
 # whole point is to gate a NEW artifact.
 opencode_render_contract_cached() {
     local bin_path="$1" key stamp
-    key="$( { sha256sum "$bin_path" 2>/dev/null || shasum -a 256 "$bin_path" 2>/dev/null; } | cut -d' ' -f1)"
+    key="$( { sha256sum "$bin_path" 2>/dev/null || shasum -a 256 "$bin_path" 2>/dev/null; } | { read -r _h _ || :; printf '%s' "$_h"; })"  # first field (2728-sj4h)
     [ -n "$key" ] || { opencode_render_contract_ok "$bin_path"; return $?; }
     stamp="${HARNESS_CURL_ROOT:-$HOME/.cache/tillandsias-harness}/opencode/.render-ok.$key"
     [ -f "$stamp" ] && return 0
@@ -3652,6 +3668,18 @@ _require_release_harness() {
     echo "$path"
 }
 
+# _tail_flat <n> <file> — the last <n> lines of <file> on one line, newlines
+# as spaces, at most 300 characters: what `tail -n | tr '\n' ' ' | cut -c1-300`
+# printed, with one fork instead of three (2728-sj4h). The sentinel keeps the
+# trailing newline, so the output keeps tr's trailing space.
+_tail_flat() {
+    local t
+    t="$(tail -n "$1" -- "$2" 2>/dev/null; printf x)"
+    t="${t%x}"
+    t="${t//$'\n'/ }"
+    printf '%s' "${t:0:300}"
+}
+
 _require_harness() {
     # $1=friendly-name  $2=npm-package  $3=bin-name  → echoes resolved path
     local name="$1" pkg="$2" bin="$3" path errlog pin spec have
@@ -3661,7 +3689,8 @@ _require_harness() {
     [ -x "$path" ] || path="${TILLANDSIAS_HARNESS_FALLBACK_DIR:-/usr/local/bin}/$bin"
     # A cached copy at another version than the pin is not this forge's harness.
     if [ -n "$pin" ] && [ -x "$path" ]; then
-        have="$("$path" --version 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        IFS= read -r have < <("$path" --version 2>/dev/null) || true  # first line (2728-sj4h: head before)
+        have="${have//[[:space:]]/}"
         if [ "$have" != "$pin" ]; then
             trace_lifecycle "harness" "$name is ${have:-unknown}, pinned $pin (2027-e2cf) — reinstalling the pin"
             path="${NPM_CONFIG_PREFIX:-/usr/local}/bin/$bin.not-the-pin"
@@ -3697,7 +3726,7 @@ _require_harness() {
         _clear_stale_npm_staging "$pkg"
         errlog="$(mktemp /tmp/npm-install-${bin}.XXXXXX 2>/dev/null || echo /tmp/npm-install-$bin.err)"
         if ! npm install -g --no-audit --no-fund "$spec" >"$errlog" 2>&1; then
-            trace_lifecycle "harness" "$name install FAILED (non-fatal): $(tail -3 "$errlog" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+            trace_lifecycle "harness" "$name install FAILED (non-fatal): $(_tail_flat 3 "$errlog")"
             trace_lifecycle "harness" "$name install log: $errlog"
             echo "$path"
             return 0
@@ -3802,7 +3831,7 @@ claude_record_refresh_current() {
     local bin="$1" record version now tmp
     claude_probe "$bin" || return 1
     record="$(claude_refresh_record_file)"
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     now="$(date +%s)"
     [ -n "$version" ] || return 1
     tmp="${record}.tmp.$$"
@@ -3820,7 +3849,7 @@ claude_refresh_is_current() {
     record="$(claude_refresh_record_file)"
     [ -r "$record" ] && claude_probe "$bin" || return 1
     read -r recorded_version recorded_at <"$record" || return 1
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     now="$(date +%s)"
     case "$recorded_at:$max_age" in
         *[!0-9:]* | :* | *:) return 1 ;;
@@ -3868,7 +3897,7 @@ claude_record_curl_last_good() {
     claude_probe "$bin" || return 1
     last_good="$(claude_last_good_path)"
     version_file="$(claude_last_good_version_file)"
-    version="$(claude_version "$bin" | awk '{print $1}')"
+    read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
     recorded="$(cat "$version_file" 2>/dev/null || true)"
     if [ -x "$last_good" ] && [ -n "$version" ] && [ "$version" = "$recorded" ]; then
         return 0
@@ -3971,7 +4000,7 @@ claude_run_locked_refresh() (
         return 0
     fi
 
-    trace_lifecycle "harness" "claude curl-install FAILED, no cached binary: $(tail -3 "$errlog" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+    trace_lifecycle "harness" "claude curl-install FAILED, no cached binary: $(_tail_flat 3 "$errlog")"
     return 1
 )
 
@@ -4153,7 +4182,8 @@ openspec_pin_marker() {
 ensure_openspec_pinned() {
     local dir="${1:-}" pin have lock waited=0
     [ -n "$dir" ] && [ -r "$dir/openspec/cli-version" ] || return 0
-    pin="$(tr -d ' \t\r\n' <"$dir/openspec/cli-version" 2>/dev/null)"
+    { pin="$(<"$dir/openspec/cli-version")"; } 2>/dev/null || pin=""
+    pin="${pin//[$' \t\r\n']/}"  # (2728-sj4h: tr -d before)
     case "$pin" in
         ''|*[!0-9.]*|.*|*.|*..*)
             echo "[entrypoint] WARNING: openspec/cli-version is not a version ('$pin') — keeping the installed openspec" >&2
@@ -4433,43 +4463,31 @@ apply_opencode_config_overlay() {
     fi
 }
 
+# _apply_mcp_overlay <who> <overlay> <file> — merge the overlay's .mcpServers
+# into <file> (jq `*`, recursive), or install the overlay when <file> is absent
+# or empty. agent-config-seed.lua's `mcp-merge` does the JSON (2720-b9aj,
+# paying forge-helper-shell: three copies of this body forked jq three times
+# each); this keeps the presence check, the traces and the write. <who> names
+# the traces: "claude", "antigravity", "copilot".
+_apply_mcp_overlay() {
+    local who="$1" overlay_cfg="$2" user_cfg="$3" rc=0
+    [ -f "$overlay_cfg" ] || return 0
+    AGENT_SEED_OVERLAY="$overlay_cfg" _agent_seed_write "$user_cfg" mcp-merge || rc=$?
+    case "$rc" in
+        0) trace_lifecycle "config" "$who MCP overlay applied" ;;
+        3) trace_lifecycle "config" "$who MCP overlay invalid; existing config preserved"; return 1 ;;
+        2) trace_lifecycle "config" "${4:-$who config} invalid; existing file preserved"; return 1 ;;
+        *) return 1 ;;
+    esac
+}
+
 # ── Claude config overlay ───────────────────────────────────
 # @trace spec:forge-environment-discoverability, order:568
 # Claude stores credentials, project state, and MCP registration in one file.
 # Merge only the forge MCP servers so restoring OAuth state remains lossless.
 apply_claude_config_overlay() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local overlay_cfg="$overlay_root/claude/mcp.json"
-    local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-    local tmp
-
-    [ -f "$overlay_cfg" ] || return 0
-    if ! jq -e 'type == "object" and (.mcpServers | type == "object")' \
-        "$overlay_cfg" >/dev/null 2>&1; then
-        trace_lifecycle "config" "claude MCP overlay invalid; existing config preserved"
-        return 1
-    fi
-
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ]; then
-        if ! jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1 \
-            || ! jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}' \
-                "$user_cfg" "$overlay_cfg" >"$tmp"; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "claude config invalid; existing file preserved"
-            return 1
-        fi
-    else
-        cp "$overlay_cfg" "$tmp" || {
-            rm -f "$tmp"
-            return 1
-        }
-    fi
-
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-    trace_lifecycle "config" "claude MCP overlay applied"
+    _apply_mcp_overlay claude "$overlay_root/claude/mcp.json" "${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
 }
 
 # ── Antigravity config overlay ──────────────────────────────
@@ -4478,37 +4496,8 @@ apply_claude_config_overlay() {
 # Merge the forge MCP servers into the user configuration.
 apply_antigravity_config_overlay() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local overlay_cfg="$overlay_root/antigravity/mcp_config.json"
-    local user_cfg="${AGY_MCP_CONFIG_FILE:-$HOME/.gemini/config/mcp_config.json}"
-    local tmp
-
-    [ -f "$overlay_cfg" ] || return 0
-    if ! jq -e 'type == "object" and (.mcpServers | type == "object")' \
-        "$overlay_cfg" >/dev/null 2>&1; then
-        trace_lifecycle "config" "antigravity MCP overlay invalid; existing config preserved"
-        return 1
-    fi
-
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ]; then
-        if ! jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1 \
-            || ! jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}' \
-                "$user_cfg" "$overlay_cfg" >"$tmp"; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "antigravity config invalid; existing file preserved"
-            return 1
-        fi
-    else
-        cp "$overlay_cfg" "$tmp" || {
-            rm -f "$tmp"
-            return 1
-        }
-    fi
-
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-    trace_lifecycle "config" "antigravity MCP overlay applied"
+    _apply_mcp_overlay antigravity "$overlay_root/antigravity/mcp_config.json" \
+        "${AGY_MCP_CONFIG_FILE:-$HOME/.gemini/config/mcp_config.json}"
 }
 
 # 2063-nfag: the copilot lane's MCP servers (forge-plan, project-info,
@@ -4517,35 +4506,59 @@ apply_antigravity_config_overlay() {
 # (--disable-builtin-mcps in the entrypoint): git goes through the mirror.
 apply_copilot_config_overlay() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local overlay_cfg="$overlay_root/copilot/mcp-config.json"
-    local user_cfg="${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json"
-    local tmp
+    _apply_mcp_overlay copilot "$overlay_root/copilot/mcp-config.json" \
+        "${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json" "copilot MCP config"
+}
 
-    [ -f "$overlay_cfg" ] || return 0
-    if ! jq -e 'type == "object" and (.mcpServers | type == "object")' \
-        "$overlay_cfg" >/dev/null 2>&1; then
-        trace_lifecycle "config" "copilot MCP overlay invalid; existing config preserved"
+# _agent_seed <mode> [args...] — run lua/agent-config-seed.lua (beside this
+# file in a checkout, /usr/local/lib/tillandsias/lua/ in the image) on the plan
+# binary's helper runner (2719-rjry, paying forge-helper-shell: the seed_*
+# functions below forked jq, sed, grep and tail). The file it reads is passed as
+# AGENT_SEED_FILE, and only when it is non-empty: absence is decided here.
+# Non-zero, with one stderr line naming why, when there is no runner, no
+# module, or it failed: a seed that did not happen is NAMED, never silent.
+_agent_seed() {
+    local run lua="" c
+    run="$(command -v tillandsias-plan 2>/dev/null || true)"
+    [ -n "$run" ] || run="${FORGE_EXPERTS_BIN_DIR:-$HOME/.local/bin}/tillandsias-plan"
+    if [ ! -x "$run" ]; then
+        printf 'note:agent-config-seed:no-runner:%s (no tillandsias-plan to run lua/agent-config-seed.lua)\n' "$1" >&2
         return 1
     fi
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ]; then
-        if ! jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1 \
-            || ! jq -s '.[0] * {mcpServers: ((.[0].mcpServers // {}) * .[1].mcpServers)}' \
-                "$user_cfg" "$overlay_cfg" >"$tmp"; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "copilot MCP config invalid; existing file preserved"
-            return 1
-        fi
-    else
-        cp "$overlay_cfg" "$tmp" || {
-            rm -f "$tmp"
-            return 1
-        }
+    for c in "${BASH_SOURCE[0]%/*}/lua/agent-config-seed.lua" /usr/local/lib/tillandsias/lua/agent-config-seed.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    if [ -z "$lua" ]; then
+        printf 'note:agent-config-seed:no-module:%s\n' "$1" >&2
+        return 1
     fi
+    "$run" script run --helper "$lua" -- "$@" 2>/dev/null || {
+        printf 'note:agent-config-seed:failed:%s\n' "$1" >&2
+        return 1
+    }
+}
+
+# _agent_seed_write <file> <mode> [args...] — replace <file> (0600, through a
+# temp file and mv, as the jq bodies did) with what agent-config-seed.lua
+# prints for it. 0 written; 4 nothing to change; 1 failed; 2 the file is not a
+# JSON object; 3 the overlay is unusable (pretooluse). Nothing is written
+# unless the helper answered.
+_agent_seed_write() {
+    local cfg="$1" out tmp src=""
+    shift
+    mkdir -p "$(dirname "$cfg")" || return 1
+    [ -s "$cfg" ] && src="$cfg"
+    out="$(AGENT_SEED_FILE="$src" _agent_seed "$@")" || return 1
+    case "$out" in
+        keep) return 4 ;;
+        not-object) return 2 ;;
+        bad-overlay) return 3 ;;
+        '') printf 'note:agent-config-seed:empty:%s\n' "$1" >&2; return 1 ;;
+    esac
+    tmp="$(mktemp "${cfg}.tmp.XXXXXX")" || return 1
+    printf '%s\n' "$out" >"$tmp" || { rm -f "$tmp"; return 1; }
     chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-    trace_lifecycle "config" "copilot MCP overlay applied"
+    mv -f "$tmp" "$cfg"
 }
 
 # Seed first-run state so a FRESH forge's claude never blocks on an
@@ -4560,17 +4573,7 @@ apply_copilot_config_overlay() {
 # vault document keeps whatever the operator chose there.
 seed_claude_first_run_defaults() {
     local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-    local tmp
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
-        jq '. + {hasCompletedOnboarding: (.hasCompletedOnboarding // true), theme: (.theme // "dark")}'             "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '{"hasCompletedOnboarding": true, "theme": "dark"}
-' >"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
+    _agent_seed_write "$user_cfg" first-run || return 1
     trace_lifecycle "config" "claude first-run defaults seeded (onboarding, theme)"
 }
 
@@ -4612,32 +4615,11 @@ seed_claude_bypass_consent() {
 
     local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
     local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-    local tmp
 
-    # `has()`, never `// true`: jq's alternative operator treats an existing
-    # explicit `false` as absent (its LHS is falsy) and would flip it back to
-    # `true`, exactly the overwrite the additive contract forbids.
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
-        jq '. + {bypassPermissionsModeAccepted: (if has("bypassPermissionsModeAccepted") then .bypassPermissionsModeAccepted else true end)}' \
-            "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '{"bypassPermissionsModeAccepted": true}\n' >"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
-
-    mkdir -p "$(dirname "$settings_cfg")"
-    tmp="$(mktemp "${settings_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$settings_cfg" ] && jq -e 'type == "object"' "$settings_cfg" >/dev/null 2>&1; then
-        jq '. + {skipDangerousModePermissionPrompt: (if has("skipDangerousModePermissionPrompt") then .skipDangerousModePermissionPrompt else true end)}' \
-            "$settings_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '{"skipDangerousModePermissionPrompt": true}\n' >"$tmp"
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$settings_cfg"
+    # PRESENCE (has()), never truthiness: an existing explicit `false` is
+    # kept, exactly the overwrite the additive contract forbids (`bypass`).
+    _agent_seed_write "$user_cfg" bypass bypassPermissionsModeAccepted || return 1
+    _agent_seed_write "$settings_cfg" bypass skipDangerousModePermissionPrompt || return 1
 
     trace_lifecycle "config" "claude bypass-permissions consent seeded (forge)"
 }
@@ -4656,40 +4638,21 @@ seed_claude_pretooluse_hook() {
     local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
     local overlay_cfg="$overlay_root/claude/settings.json"
     local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-    local tmp
+    local rc=0
     [ -f "$overlay_cfg" ] || return 0
-    jq -e '.hooks.PreToolUse | type == "array"' "$overlay_cfg" >/dev/null 2>&1 || {
-        trace_lifecycle "config" "claude PreToolUse overlay invalid; hook NOT seeded"
-        return 1
-    }
-    mkdir -p "$(dirname "$settings_cfg")"
-    tmp="$(mktemp "${settings_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$settings_cfg" ]; then
-        if ! jq -e 'type == "object"' "$settings_cfg" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "claude settings.json is not a JSON object; PreToolUse hook NOT seeded"
-            return 1
-        fi
-        # Already present (the overlay's own hook command): leave the file alone.
-        if jq -e --slurpfile ov "$overlay_cfg" \
-            '[.hooks.PreToolUse[]?.hooks[]?.command // empty] | any(. == $ov[0].hooks.PreToolUse[0].hooks[0].command)' \
-            "$settings_cfg" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            return 0
-        fi
-        # 1750-a4re: drop the pre-1750 entry that ran the bare
-        # `tillandsias-plan policy classify-bash --hook` (a settings.json
-        # restored from the approvals vault still carries it, and it exits 127
-        # in a forge with no binary on PATH), then append the overlay's.
-        jq -s '.[0] * {hooks: ((.[0].hooks // {}) + {PreToolUse: (([.[0].hooks.PreToolUse // [] | .[]
-                | select(([.hooks[]?.command // empty] | any(test("^tillandsias-plan policy classify-bash"))) | not)])
-                + .[1].hooks.PreToolUse)})}' \
-            "$settings_cfg" "$overlay_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        cp "$overlay_cfg" "$tmp" || { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$settings_cfg"
+    # Kept when the overlay's own hook command is already there. 1750-a4re:
+    # the pre-1750 entry running the bare `tillandsias-plan policy
+    # classify-bash --hook` (a settings.json restored from the approvals vault
+    # still carries it, and it exits 127 in a forge with no binary on PATH) is
+    # dropped before the overlay's is appended (`pretooluse`).
+    AGENT_SEED_OVERLAY="$overlay_cfg" _agent_seed_write "$settings_cfg" pretooluse || rc=$?
+    case "$rc" in
+        0) ;;
+        4) return 0 ;;
+        2) trace_lifecycle "config" "claude settings.json is not a JSON object; PreToolUse hook NOT seeded"; return 1 ;;
+        3) trace_lifecycle "config" "claude PreToolUse overlay invalid; hook NOT seeded"; return 1 ;;
+        *) return 1 ;;
+    esac
     trace_lifecycle "config" "claude PreToolUse Bash bridge seeded (forge)"
 }
 
@@ -4704,23 +4667,14 @@ seed_claude_pretooluse_hook() {
 seed_claude_worktree_base_head() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
     local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-    local tmp
-    mkdir -p "$(dirname "$settings_cfg")"
-    if [ -s "$settings_cfg" ]; then
-        if ! jq -e 'type == "object"' "$settings_cfg" >/dev/null 2>&1; then
-            trace_lifecycle "config" "claude settings.json is not a JSON object; worktree.baseRef NOT seeded"
-            return 1
-        fi
-        jq -e '.worktree.baseRef? // empty' "$settings_cfg" >/dev/null 2>&1 && return 0
-    fi
-    tmp="$(mktemp "${settings_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$settings_cfg" ]; then
-        jq '.worktree = ((.worktree // {}) + {baseRef: "head"})' "$settings_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        printf '%s\n' '{"worktree":{"baseRef":"head"}}' >"$tmp" || { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$settings_cfg"
+    local rc=0
+    _agent_seed_write "$settings_cfg" worktree-base || rc=$?
+    case "$rc" in
+        0) ;;
+        4) return 0 ;;
+        2) trace_lifecycle "config" "claude settings.json is not a JSON object; worktree.baseRef NOT seeded"; return 1 ;;
+        *) return 1 ;;
+    esac
     trace_lifecycle "config" "claude worktree.baseRef=head seeded (forge)"
 }
 
@@ -4755,23 +4709,12 @@ seed_claude_project_trust() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
     local project_dir="${1:-}"
     local user_cfg="${CLAUDE_CONFIG_FILE:-$HOME/.claude.json}"
-    local tmp
     while [ "${project_dir%/}" != "$project_dir" ] && [ "$project_dir" != "/" ]; do
         project_dir="${project_dir%/}"
     done
     [ -n "$project_dir" ] || return 0
-    mkdir -p "$(dirname "$user_cfg")"
-    tmp="$(mktemp "${user_cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$user_cfg" ] && jq -e 'type == "object"' "$user_cfg" >/dev/null 2>&1; then
-        jq --arg dir "$project_dir" \
-            '.projects = ((.projects // {}) | .[$dir] = ((.[$dir] // {}) + {hasTrustDialogAccepted: true}))' \
-            "$user_cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        jq -n --arg dir "$project_dir" '{projects: {($dir): {hasTrustDialogAccepted: true}}}' >"$tmp" ||
-            { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$user_cfg"
+    # A file that is absent, empty or not a JSON object starts afresh.
+    _agent_seed_write "$user_cfg" claude-trust "$project_dir" || return 1
     trace_lifecycle "config" "claude project trust seeded for $project_dir (forge)"
 }
 
@@ -4789,25 +4732,23 @@ seed_claude_project_trust() {
 # path, and an existing one, whatever it says, is left alone. Forge-only.
 seed_codex_project_trust() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
-    local project_dir="${1:-}" cfg key
+    local project_dir="${1:-}" cfg src="" out
     while [ "${project_dir%/}" != "$project_dir" ] && [ "$project_dir" != "/" ]; do
         project_dir="${project_dir%/}"
     done
     [ -n "$project_dir" ] || return 0
     cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"
-    # TOML basic string: escape backslash and double quote.
-    key="$(printf '%s' "$project_dir" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
     mkdir -p "$(dirname "$cfg")" || return 1
-    if [ -f "$cfg" ] && grep -qF "[projects.\"$key\"]" "$cfg"; then
+    # `codex-trust` escapes the path as a TOML basic string, answers `keep`
+    # when that table is already there, and otherwise prints the table to
+    # append (led by a newline when the file does not end in one).
+    [ -s "$cfg" ] && src="$cfg"
+    out="$(AGENT_SEED_FILE="$src" _agent_seed codex-trust "$project_dir")" || return 1
+    if [ "$out" = keep ]; then
         trace_lifecycle "config" "codex project trust already present for $project_dir"
         return 0
     fi
-    {
-        # A file that does not end in a newline would glue the header onto its
-        # last line.
-        if [ -s "$cfg" ] && [ -n "$(tail -c 1 "$cfg")" ]; then printf '\n'; fi
-        printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$key"
-    } >>"$cfg" || return 1
+    printf '%s\n' "$out" >>"$cfg" || return 1
     chmod 600 "$cfg" 2>/dev/null || true
     trace_lifecycle "config" "codex project trust seeded for $project_dir (forge)"
 }
@@ -4826,29 +4767,18 @@ seed_codex_project_trust() {
 # Forge-only.
 seed_agy_workspace_trust() {
     [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
-    local project_dir="${1:-}" cfg tmp
+    local project_dir="${1:-}" cfg rc=0
     while [ "${project_dir%/}" != "$project_dir" ] && [ "$project_dir" != "/" ]; do
         project_dir="${project_dir%/}"
     done
     [ -n "$project_dir" ] || return 0
     cfg="${AGY_SETTINGS_FILE:-$HOME/.gemini/antigravity-cli/settings.json}"
-    mkdir -p "$(dirname "$cfg")" || return 1
-    tmp="$(mktemp "${cfg}.tmp.XXXXXX")" || return 1
-    if [ -s "$cfg" ]; then
-        if ! jq -e 'type == "object"' "$cfg" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            trace_lifecycle "config" "agy settings.json is not a JSON object; workspace trust NOT seeded"
-            return 0
-        fi
-        jq --arg dir "$project_dir" \
-            '.approvalMode = (.approvalMode // "auto") | .trustedWorkspaces = (((.trustedWorkspaces // []) | if type == "array" then . else [] end) as $t
-                | if ($t | index([$dir])) then $t else $t + [$dir] end)' \
-            "$cfg" >"$tmp" || { rm -f "$tmp"; return 1; }
-    else
-        jq -n --arg dir "$project_dir" '{approvalMode: "auto", trustedWorkspaces: [$dir]}' >"$tmp" || { rm -f "$tmp"; return 1; }
-    fi
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$cfg"
+    _agent_seed_write "$cfg" agy-trust "$project_dir" || rc=$?
+    case "$rc" in
+        0) ;;
+        2) trace_lifecycle "config" "agy settings.json is not a JSON object; workspace trust NOT seeded"; return 0 ;;
+        *) return 1 ;;
+    esac
     trace_lifecycle "config" "agy workspace trust and approvalMode auto seeded for $project_dir (forge)"
 }
 
@@ -4987,147 +4917,60 @@ _regen_runtime_index() {
     local index="/opt/cheatsheets/INDEX.md"
     [ -f "$index" ] || return 0
 
-    local pull_cache="${TILLANDSIAS_PULL_CACHE:-}"
-    local section_header_pulled="## pulled"
-    local appended=0
-
-    # Pass 1: project-committed and other runtime-merged entries under
-    # /opt/cheatsheets/. Skip files whose relative path is already listed in
-    # the index; the image-baked entries are present from the cp -a above.
-    # The host-side renderer drops the category prefix on lines under a
-    # `## <category>` section (the section header carries the category), so a
-    # path like `languages/python.md` shows up in the index as `- python.md`
-    # under `## languages`. We dedup against EITHER the relative path (for
-    # one-level-deeper subdirs like `languages/java/rxjava-event-driven.md`,
-    # which renders as `- java/rxjava-event-driven.md`) OR the bare basename.
-    local f rel base no_cat badge desc tier shadows committed
-    while IFS= read -r -d '' f; do
-        rel="${f#/opt/cheatsheets/}"
-        case "$rel" in
-            INDEX.md|TEMPLATE.md|*/INDEX.md) continue ;;
-        esac
-        base="$(basename "$rel")"
-        # The host renderer drops the category prefix: `languages/python.md`
-        # under `## languages` shows as `- python.md`, and one-level-deeper
-        # `languages/java/rxjava-event-driven.md` shows as `- java/rxjava-...md`.
-        # Dedup by trying the full rel, the first-component-stripped form,
-        # and the bare basename.
-        no_cat="${rel#*/}"
-        if grep -qE -- "^- ${rel}([[:space:]]|$)" "$index" 2>/dev/null \
-           || grep -qE -- "^- ${no_cat}([[:space:]]|$)" "$index" 2>/dev/null \
-           || grep -qE -- "^- ${base}([[:space:]]|$)" "$index" 2>/dev/null; then
-            continue
-        fi
-
-        tier="$(_read_frontmatter_field "$f" tier | head -n1)"
-        shadows="$(_read_frontmatter_field "$f" shadows_forge_default | head -n1)"
-        committed="$(_read_frontmatter_field "$f" committed_for_project | head -n1)"
-
-        if [ -n "$shadows" ]; then
-            badge="[bundled, project-committed]"
-        elif [ "$committed" = "true" ] || [ "$tier" = "pull-on-demand" ]; then
-            badge="[pull-on-demand: project-committed]"
-        else
-            badge="[project-committed]"
-        fi
-
-        # Best-effort description: first body line matching `**Use when**:` or
-        # the title H1 fallback. Empty description is acceptable — agent can
-        # cat the file for content; INDEX is for discovery.
-        desc="$(awk '
-            /^---$/ { in_fm = !in_fm; next }
-            in_fm { next }
-            /^\*\*Use when\*\*:/ {
-                sub(/^\*\*Use when\*\*:[[:space:]]*/, "")
-                print
-                exit
-            }
-        ' "$f" 2>/dev/null | head -n1)"
-        [ -z "$desc" ] && desc="$(awk '/^# / { sub(/^# /, ""); print; exit }' "$f" 2>/dev/null)"
-
-        if [ -n "$desc" ]; then
-            printf -- '- %s %s — %s\n' "$rel" "$badge" "$desc" >> "$index"
-        else
-            printf -- '- %s %s\n' "$rel" "$badge" >> "$index"
-        fi
-        appended=1
-    done < <(find /opt/cheatsheets -type f -name '*.md' -print0 2>/dev/null)
-
-    # Pass 2: pulled materializations under the per-project pull cache. These
-    # mirror URL-host structure (<host>/<path>) and have no frontmatter — emit
-    # the bare path with [pulled] under a dedicated `## pulled` section.
-    if [ -n "$pull_cache" ] && [ -d "$pull_cache" ]; then
-        local pull_rows
-        pull_rows="$(find "$pull_cache" -type f -name '*.md' 2>/dev/null \
-                     | sort 2>/dev/null)"
-        if [ -n "$pull_rows" ]; then
-            # Add the section header once if not already present.
-            if ! grep -qF -- "$section_header_pulled" "$index" 2>/dev/null; then
-                printf '\n%s\n\n' "$section_header_pulled" >> "$index"
-            fi
-            local p rel_pull
-            while IFS= read -r p; do
-                [ -f "$p" ] || continue
-                rel_pull="${p#${pull_cache}/}"
-                if grep -qF -- "- ${rel_pull} " "$index" 2>/dev/null; then
-                    continue
-                fi
-                printf -- '- %s [pulled]\n' "$rel_pull" >> "$index"
-                appended=1
-            done <<< "$pull_rows"
-        fi
-    fi
-
-    if [ "$appended" = "1" ]; then
+    # Pass 1: project-committed and other runtime-merged entries under the
+    # cheatsheets root that INDEX.md does not list yet (deduplicated by the
+    # relative path, the category-stripped form and the bare basename, the way
+    # the host renderer drops the category prefix), each with its tier badge
+    # and a best-effort description. Pass 2: pulled materializations under the
+    # per-project pull cache, as `[pulled]` rows under one `## pulled` header.
+    # Both are startup-context.lua's `index-append` (2710-q7tg), which prints
+    # the lines and writes nothing; this function appends them.
+    local rows
+    rows="$(STARTUP_CTX_ROOT="${index%/INDEX.md}" STARTUP_CTX_INDEX="$index" \
+        STARTUP_CTX_PULL="${TILLANDSIAS_PULL_CACHE:-}" _startup_ctx index-append)" || {
+        trace_lifecycle "hot-paths" "runtime INDEX.md not augmented: no startup-context runner (see note:startup-context)"
+        return 0
+    }
+    if [ -n "$rows" ]; then
+        printf '%s\n' "$rows" >> "$index"
         trace_lifecycle "hot-paths" "runtime INDEX.md augmented with project-committed/pulled entries"
     fi
     return 0
 }
 
+# _startup_ctx <mode> [args...] — run lua/startup-context.lua (beside this file
+# in a checkout, /usr/local/lib/tillandsias/lua/ in the image) on the plan
+# binary's helper runner (2710-q7tg, paying forge-helper-shell). The caller
+# passes the files it names as STARTUP_CTX_* in the environment. Non-zero, with
+# one stderr line naming why, when there is no runner, no module, or it failed:
+# a missing render is NAMED, never silently empty.
+_startup_ctx() {
+    local run lua="" c
+    run="$(command -v tillandsias-plan 2>/dev/null || true)"
+    [ -n "$run" ] || run="${FORGE_EXPERTS_BIN_DIR:-$HOME/.local/bin}/tillandsias-plan"
+    if [ ! -x "$run" ]; then
+        printf 'note:startup-context:no-runner:%s (no tillandsias-plan to run lua/startup-context.lua)\n' "$1" >&2
+        return 1
+    fi
+    for c in "${BASH_SOURCE[0]%/*}/lua/startup-context.lua" /usr/local/lib/tillandsias/lua/startup-context.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    if [ -z "$lua" ]; then
+        printf 'note:startup-context:no-module:%s\n' "$1" >&2
+        return 1
+    fi
+    STARTUP_CTX_TEMPLATE="${STARTUP_CTX_TEMPLATE:-${lua%/*}/startup-context.md.tmpl}" \
+        "$run" script run --helper "$lua" -- "$@" 2>/dev/null
+}
+
 # @trace spec:cheatsheets-license-tiered (task 6.2 helper)
-# Read a single scalar (or first line of a `|` block scalar) from YAML
-# frontmatter at the head of FILE. Echoes empty string on miss. Bash-only
-# parser; mirrors the discipline in scripts/check-cheatsheet-tiers.sh but
-# narrower (single-key lookup, no full document parse).
+# Read a single scalar (or every line of a `|` block scalar) from YAML
+# frontmatter at the head of FILE. Echoes empty string on miss. The parser is
+# startup-context.lua's `field` (2710-q7tg); before that it was an awk here.
 _read_frontmatter_field() {
     local file="$1" key="$2"
     [ -f "$file" ] || { echo ""; return 0; }
-    awk -v key="$key" '
-        BEGIN { in_fm = 0; depth = 0; cur_key = ""; multiline = 0 }
-        NR == 1 {
-            if ($0 == "---") { in_fm = 1; next }
-            else { exit }
-        }
-        in_fm && $0 == "---" { exit }
-        in_fm {
-            if (multiline) {
-                # Collect indented continuation lines for the matched key.
-                if (match($0, /^[ \t]+/)) {
-                    line = $0
-                    sub(/^[ \t]+/, "", line)
-                    print line
-                    next
-                } else {
-                    exit
-                }
-            }
-            # Match top-level "key: value" (no indent).
-            if (match($0, /^[A-Za-z_][A-Za-z0-9_]*[ \t]*:/)) {
-                k = $0
-                sub(/[ \t]*:.*$/, "", k)
-                if (k == key) {
-                    v = $0
-                    sub(/^[^:]*:[ \t]*/, "", v)
-                    if (v == "|" || v == ">" || v == "|-" || v == "|+" || v == ">-" || v == ">+") {
-                        multiline = 1
-                        next
-                    }
-                    print v
-                    exit
-                }
-            }
-        }
-    ' "$file" 2>/dev/null
+    STARTUP_CTX_SRC="$file" _startup_ctx field "$key" || true
 }
 
 # @trace spec:cheatsheets-license-tiered (task 6.4)
@@ -5139,57 +4982,12 @@ _read_frontmatter_field() {
 # AFTER the YAML frontmatter (if present), BEFORE the first content line.
 _inject_override_callout() {
     local src="$1" dest="$2"
-    local sh re co fb
-    sh="$(_read_frontmatter_field "$src" shadows_forge_default)"
-    re="$(_read_frontmatter_field "$src" override_reason)"
-    co="$(_read_frontmatter_field "$src" override_consequences)"
-    fb="$(_read_frontmatter_field "$src" override_fallback)"
-
-    # Build the callout. Multi-line scalars get folded into single lines for
-    # quote-block readability (the cheatsheet body still has the full text).
-    local callout
-    callout="$(cat <<EOF
-> [!OVERRIDE]
-> **shadows_forge_default**: ${sh}
->
-> **override_reason**: $(printf '%s' "$re" | tr '\n' ' ' | sed 's/[[:space:]]\+$//')
-> **override_consequences**: $(printf '%s' "$co" | tr '\n' ' ' | sed 's/[[:space:]]\+$//')
-> **override_fallback**: $(printf '%s' "$fb" | tr '\n' ' ' | sed 's/[[:space:]]\+$//')
-
-EOF
-)"
-
-    # Split the source: frontmatter (---\n...\n---\n) + body. If no frontmatter
-    # is present, prepend the callout directly. Use awk for a single pass.
-    awk -v callout="$callout" '
-        BEGIN { state = "pre"; emitted = 0 }
-        state == "pre" {
-            if (NR == 1 && $0 == "---") { print; state = "fm"; next }
-            # No frontmatter — emit callout first, then everything.
-            print callout
-            print
-            state = "body"
-            emitted = 1
-            next
-        }
-        state == "fm" {
-            print
-            if ($0 == "---") { state = "after-fm" }
-            next
-        }
-        state == "after-fm" {
-            print callout
-            print
-            state = "body"
-            emitted = 1
-            next
-        }
-        state == "body" { print }
-        END {
-            # If the file was just frontmatter with no body, still emit callout.
-            if (state == "after-fm" && !emitted) { print callout }
-        }
-    ' "$src" > "$dest" 2>/dev/null || cp -af "$src" "$dest" 2>/dev/null || true
+    # The callout and the split around frontmatter are startup-context.lua's
+    # `callout` (2710-q7tg). Without a runner the cheatsheet is copied as is,
+    # the same fallback the awk had, and _startup_ctx names why on stderr.
+    if ! STARTUP_CTX_SRC="$src" _startup_ctx callout > "$dest"; then
+        cp -af "$src" "$dest" 2>/dev/null || true
+    fi
 }
 
 # ── Pull cache LRU eviction ─────────────────────────────────
@@ -5300,8 +5098,16 @@ export_project_env() {
     local project_genus="${TILLANDSIAS_PROJECT_GENUS:-}"
     if [ -z "$project_genus" ] && [ -f "$project_path/.tillandsias/config.toml" ]; then
         # Try to read genus from project config
-        project_genus=$(grep -E '^\s*genus\s*=' "$project_path/.tillandsias/config.toml" 2>/dev/null | \
-            sed 's/.*=\s*"\([^"]*\)".*/\1/' || echo "")
+        # (2721-dr8r: was grep -E '^\s*genus\s*=' | sed 's/.*=\s*"\([^"]*\)".*/\1/':
+        # every genus line, its last `= "..."` value, or the line itself when
+        # it has none; joined by newlines with the trailing ones dropped)
+        local _gl
+        while IFS= read -r _gl || [ -n "$_gl" ]; do
+            [[ $_gl =~ ^[[:space:]]*genus[[:space:]]*= ]] || continue
+            [[ $_gl =~ ^.*=[[:space:]]*\"([^\"]*)\".*$ ]] && _gl="${BASH_REMATCH[1]}"
+            project_genus+="$_gl"$'\n'
+        done 2>/dev/null <"$project_path/.tillandsias/config.toml"
+        while [[ $project_genus == *$'\n' ]]; do project_genus="${project_genus%$'\n'}"; done
     fi
     if [ -z "$project_genus" ]; then
         # Fallback to TILLANDSIAS_PROJECT env var if available
@@ -5523,11 +5329,13 @@ write_expert_context_pack() {
     fi
     if timeout 10 "$bin" expert-context-pack --root "$project_dir" --out "$out" >/dev/null 2>&1; then
         export TILLANDSIAS_EXPERT_CONTEXT_PACK="$out"
-        local gitignore="$project_dir/.gitignore"
-        if [[ -f "$gitignore" ]] && ! grep -qxF '.forge-expert-context.md' "$gitignore"; then
+        local gitignore="$project_dir/.gitignore" size
+        # 2710-q7tg: the line check and the byte count are startup-context.lua's.
+        if [[ -f "$gitignore" ]] && [[ "$(STARTUP_CTX_GITIGNORE="$gitignore" _startup_ctx gitignore-missing '.forge-expert-context.md')" == missing ]]; then
             echo '.forge-expert-context.md' >> "$gitignore"
         fi
-        trace_lifecycle "expert-context-pack" "written to $out ($(wc -c < "$out" 2>/dev/null | tr -d ' ') bytes)" || true
+        size="$(STARTUP_CTX_SRC="$out" _startup_ctx size)" || size="?"
+        trace_lifecycle "expert-context-pack" "written to $out (${size} bytes)" || true
     else
         trace_lifecycle "expert-context-pack" "skipped (generator-failed or pre-1815 binary): prompts carry no pack" || true
     fi
@@ -5548,6 +5356,90 @@ else
     lane_socket_state() { echo unknown; }
     wait_for_lane_socket() { return 0; }
 fi
+
+# ── inject_startup_context's small reads, as builtins (2710-q7tg) ──
+# Each replaces one external command the startup path forked (head, grep, tail,
+# cat|tr, sed, env|grep) with bash builtins, paying forge-helper-shell items
+# without a runner dependency. scripts/lua/test-startup-context-small-reads.lua
+# runs every one beside the command it replaced on the same inputs.
+
+# _ctx_first_line <file> — `head -1 <file>` (a last line without \n included).
+_ctx_first_line() {
+    local l=""
+    { IFS= read -r l || [[ -n "$l" ]]; } < "$1" 2>/dev/null || true
+    printf '%s' "$l"
+}
+
+# _ctx_disk_summary <text> — "<would-evict count> <last line>", the
+# `grep -c '^would-evict:'` and `tail -n 1` of printf '%s\n' <text>.
+_ctx_disk_summary() {
+    local l n=0 last=""
+    while IFS= read -r l; do
+        [[ "$l" == would-evict:* ]] && n=$((n + 1))
+        last="$l"
+    done <<< "$1"
+    printf '%s %s' "$n" "$last"
+}
+
+# _ctx_read_version <file> — `cat <file> | tr -d '[:space:]'`: empty when the
+# file is missing (the pipeline's status was tr's, so the old `|| echo
+# unknown` never fired; kept).
+_ctx_read_version() {
+    local v=""
+    { v="$(< "$1")"; } 2>/dev/null || v=""
+    printf '%s' "${v//[[:space:]]/}"
+}
+
+# _ctx_head_bytes <n> <file> — `head -c <n> <file>` for a text file (bytes, as
+# C-locale read -N counts them; a NUL byte is dropped where head kept it).
+_ctx_head_bytes() {
+    local LC_ALL=C buf=""
+    IFS= read -r -d '' -N "$1" buf < "$2" 2>/dev/null || true
+    printf '%s' "$buf"
+}
+
+# _ctx_line_missing <file> <line> — 0 when <file> exists without that exact
+# line: `[[ -f f ]] && ! grep -qxF <line> f`.
+_ctx_line_missing() {
+    local l
+    [[ -f "$1" ]] || return 1
+    while IFS= read -r l || [[ -n "$l" ]]; do
+        [[ "$l" == "$2" ]] && return 1
+    done < "$1"
+    return 0
+}
+
+# _ctx_exported <name> — 0 when <name> is in the environment: `env | grep -q "^<name>="`.
+_ctx_exported() {
+    local d
+    d="$(declare -p "$1" 2>/dev/null)" || return 1
+    [[ "$d" == "declare -x"* || "$d" == "declare -"*x*" "* ]]
+}
+
+# _ctx_strip_url_creds <url> — `echo <url> | sed -E 's#https://[^@/]+@#https://#'`:
+# the first https://user[:password]@ loses its credentials.
+_ctx_strip_url_creds() {
+    local re='https://[^@/]+@'
+    if [[ "$1" =~ $re ]]; then
+        printf '%s\n' "${1/"${BASH_REMATCH[0]}"/https://}"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# _ctx_lists_head <ls-remote text> — 0 when a line ends in TAB HEAD:
+# `echo <text> | grep -q $'\tHEAD$'`.
+_ctx_lists_head() {
+    [[ $'\n'"$1"$'\n' == *$'\tHEAD\n'* ]]
+}
+
+# _ctx_accel_class <envelope> — `sed -n 's/.*accel_class=\([^ ]*\).*/\1/p'`
+# (greedy: the LAST accel_class= on the line).
+_ctx_accel_class() {
+    local re='.*accel_class=([^ ]*)'
+    [[ "$1" =~ $re ]] && printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+}
 
 # ── Forge startup context injection ─────────────────────────
 # @trace spec:project-bootstrap-readme, spec:forge-environment-discoverability
@@ -5603,7 +5495,7 @@ inject_startup_context() {
     local _model_warm_line _model_warm_file
     _model_warm_file="${FORGE_EXPERTS_STATE_DIR:-/dev/shm/tillandsias-experts}/model-warm"
     if [[ -r "$_model_warm_file" ]]; then
-        _model_warm_line="$(head -1 "$_model_warm_file" 2>/dev/null)"
+        _model_warm_line="$(_ctx_first_line "$_model_warm_file")"
     fi
     [[ -n "${_model_warm_line:-}" ]] \
         || _model_warm_line="model_warm=- warm_state=pending warm_reason=lifecycle-not-reached load_ms=-"
@@ -5615,8 +5507,10 @@ inject_startup_context() {
     # (disk-preflight --dry-run evicts nothing); shell only relays its verdict.
     local _disk_line _disk_out _disk_n
     _disk_out="$("$FORGE_EXPERTS_BIN_DIR/tillandsias-plan" disk-preflight --repo "$project_dir" --target /home/forge/src --l0 --dry-run 2>/dev/null || true)"
-    _disk_n="$(printf '%s\n' "$_disk_out" | grep -c '^would-evict:' || true)"
-    _disk_line="$(printf '%s\n' "$_disk_out" | tail -n 1)"
+    local _disk_sum
+    _disk_sum="$(_ctx_disk_summary "$_disk_out")"
+    _disk_n="${_disk_sum%% *}"
+    _disk_line="${_disk_sum#* }"
     [[ -n "$_disk_line" ]] || _disk_line="refused:disk-low:/home/forge/src:unknown (disk-preflight unavailable)"
     _disk_line="${_disk_line} would_evict=${_disk_n:-0}"
     local _hook_line
@@ -5867,188 +5761,58 @@ inject_startup_context() {
             printf '[forge] %s\n' "$_push_branch_line" >&2
         fi
     fi
-    version="$(cat "$project_dir/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "unknown")"
+    version="$(_ctx_read_version "$project_dir/VERSION")"
     agent_name="${TILLANDSIAS_AGENT_NAME:-forge}"
     local project_name
     project_name="${TILLANDSIAS_PROJECT:-$(basename "$project_dir")}"
 
-    cat > "$ctx_file" <<CONTEXT_EOF
-# Forge Startup Context
-
-**Project**: ${project_name}
-**Startup branch**: ${branch} — \`base_state=${_base_state}\`
-> Note: Branch is a startup snapshot; agents may switch branches during orchestration.
-> Machine-readable (branch on this, do not parse the prose): \`base_state=${_base_state} base_actual=${branch} base_expected=${_seed:-<unset>} base_head=${_base_head} ledger_lag_h=${_ledger_lag_h} ledger_newest=${_ledger_newest} expert_sources=${_expert_sources}\`
-> \`base_state\` is one of \`ok\` | \`mismatch\` | \`unknown\`. ${_base_detail}.
-> EVERY expert answer reflects THIS checkout at \`${branch}@${_base_head}\` (order 835-h2wq). A nonzero \`ledger_lag_h\` means the mirror carries a branch (\`ledger_newest=${_ledger_newest}\`) whose newest commit is ~${_ledger_lag_h}h ahead of this base — rows filed there are INVISIBLE to the experts here, and a confident answer about "current" blockers, packet counts, or fleet state may be days stale. \`base_state=ok\` does NOT clear this: a seed that matches an old branch agrees with itself. When reporting plan or fleet state, say "as of \`${branch}@${_base_head}\`"; when \`ledger_lag_h\` is large, prefer switching to (or at least reading) \`${_ledger_newest}\` before recommending operator action.
-> \`expert_sources=absent\` means this checkout HAS a \`crates/tillandsias-plan\` but NOT \`src/answer.rs\`, so the expert build produces a PRE-EXPERT binary: \`experts: ready\` is then reported truthfully while every \`plan_answer\` / \`methodology_path\` call returns \`confidence=unsupported\`. That is order 531, and note \`base_state\` can read \`ok\` in this situation — the launch landed exactly where it was gated, on a base that cannot build the expert. Do NOT read \`unsupported\` as "the plan has no answer"; it means the ARTIFACT is wrong. Switch to a branch carrying the expert sources before trusting any expert answer, and report which branch you moved to. (\`n/a\` means this project has no plan-expert crate at all, which is normal off-Tillandsias.)
-**Version**: ${version}
-**Agent**: ${agent_name}
-**Generated**: $(date -u +%Y-%m-%dT%H:%MZ)
-
-## Infrastructure (all transparent — zero configuration needed)
-
-- **Git**: push/fetch route through the enclave git mirror; GitHub token is handled automatically.
-  - ${_push_line}${_push_branch_line:+
-  - ${_push_branch_line}}
-  - Machine-readable (branch on this): \`${_push_machine} ${_push_branch_machine}\`. A read-only token is SUPPORTED: build, run and serve locally; only pushing is unavailable (order 1264-s4id).
-- **HTTPS proxy**: outbound traffic is cached; CA is trusted at startup.
-- **Accelerators** — \`${_accel_envelope}\`
-  - This is the HOST's hardware, projected onto a closed vocabulary so you can branch on it without probing devices you cannot see. \`accel_class\` is the one field worth reading first: \`workstation-gpu\` (a discrete GPU is deliverable to this container — larger models are cheap here), \`mobile-npu\` (an NPU is deliverable — prefer small quantized models), \`hybrid-gpu-npu\` (both), or \`cpu-only\`.
-  - \`cpu-only\` is never a bare verdict: when hardware is present but unreachable, \`accel_gpu\`/\`accel_npu\` read \`present-unusable\` and \`accel_reason\` names the obstruction (e.g. \`cdi-spec-missing\` — the GPU exists but the container runtime has no CDI spec to hand it over; \`engine-missing\` — the NPU exists but no runtime targets it yet). Report the reason rather than concluding the node has no accelerator.
-  - \`accel_class\` describes CAPACITY, not readiness. It is independent of \`inference_state\` below: a \`workstation-gpu\` node still reports \`inference_state=not-ready\` until a model is cached.
-  - **A device can be absent for three different reasons and \`accel_gpu\`/\`accel_npu\` distinguish them** (order 793-qr4t). \`none\` — the probe looked and there is no such device. \`unknown\` — the probe has no arm for this class on this platform, so it never looked (an Apple Neural Engine reads this: present, drivable, and invisible only because the probe reads \`/sys/class/accel\`). \`unobservable-from-this-side\` — the probe looked from a guest or a container and the device is on the far side of that boundary; measured on WSL2, where a healthy XDNA2 NPU on the Windows side used to read \`none\` in the guest. Only \`none\` licenses "this machine cannot do that kind of work".
-  - \`accel_side\` says WHERE the probe stood (\`native-linux\`, \`wsl2-guest\`, \`windows-host\`, \`macos-host\`, \`container\`, \`unknown-side\`), and it is what makes the three answers above readable. \`accel_gpu_path\` is HOW the GPU is reached (\`drm\`, \`dxg-d3d12\`, \`metal\`, \`cuda\`, \`none\`) and \`accel_gpu_engine\` is WHAT can drive it (\`rocm\`, \`cuda\`, \`metal\`, \`vulkan-radv\`, \`vulkan-dozen\`, an engine's own slug, or \`engine-missing\` when the device is real and nothing we ship can drive it). Path and engine are independent: a WSL2 host had a real \`/dev/dxg\` path and no Vulkan loader on it, and logged \`library=cpu\` while every other signal said GPU.
-  - **\`accel_mem_budget_gb\` is the ONE memory budget, and ONLY \`accel_mem_model=unified\` licenses reading it as the whole machine.** Never add a GPU pool to it on any value — summing double-counts a pool that does not exist. The non-decided values say WHY there is no answer, and they are three different problems (order 964-r98h): \`no-gpu\` (nothing to sum against), \`unobservable-from-this-side\` (a real GPU whose evidence path this side cannot reach — a WSL2 guest sees no DRM sysfs for a paravirtual GPU, so it reports this permanently and correctly), and \`undetermined\` (the classifier ran here and refused). Only the last is a gap in the probe.
-  - \`accel_prefill_dev\`/\`accel_decode_dev\` are the per-PHASE routing policy (order 793-qc6q), not a per-host verdict: prefill is compute-bound and wins on an accelerator, decode is memory-bandwidth-bound and on unified memory the CPU wins below a per-host size threshold. That threshold is \`accel_decode_crossover_b\`, in billions of parameters, MEASURED on this host — \`unmeasured\` means no measurement exists here and decode stays on the CPU rather than borrowing another machine's number, and \`cpu-wins\` means this host measured it and the CPU won at every size. On the WSL2 Vulkan opt-in lane (order 1647-fb52) the ENGINE enforces a per-model floor, stated as \`accel_decode_floor_b\` with \`accel_decode_floor_source\` (\`measured\`, \`cpu-wins\`, or \`provisional\` — 3B, the smallest size measured to gain, until this host measures): models at or above it decode on the GPU, smaller ones are pinned to the CPU, and \`accel_decode_dev=gpu\` there means exactly that. \`-\` means no engine enforces a floor here. Embedding never goes to the GPU. The CPU is always available; a fallback always names its reason.
-- **Inference**: \`http://inference:11434\` (Ollama) — ${_inference_status}, tier: ${TILLANDSIAS_INFERENCE_TIER:-unknown}.
-  - Machine-readable (branch on this, do not parse the prose): \`inference_state=${_inference_state} inference_models=${_inference_count} inference_warm=${_inference_warm} inference_reason=${_inference_reason}\`
-  - \`inference_state\` is \`ready\` only when the endpoint answers AND at least one model is cached. Otherwise \`not-ready\` with a named \`inference_reason\`: \`no-models\` (endpoint up, nothing cached), \`endpoint-unreachable\`, \`endpoint-timeout\`, \`endpoint-http-error\`, \`probe-tool-missing\`, \`probe-helper-missing\`, or \`probe-error-<n>\`. There is no indeterminate "starting up" state.
-  - Local inference is OPTIONAL: a \`not-ready\` endpoint never blocks this session. Use cloud models, or pull one yourself (\`curl http://inference:11434/api/pull -d '{"name":"qwen2.5:0.5b"}'\`).
-  - Machine-readable MODEL WARM-UP (order 965-hz3f — branch on this, do not parse the prose): \`${_model_warm_line}\`
-  - This is a SEPARATE line from the tier verdicts on purpose. A tier budget is a promise about INFERENCE latency, and a cold model charges a VRAM load against it: measured on an RTX A5000, qwen2.5:7b took 23353ms cold and 938ms warm, 14b 9996ms then 1474ms — both warm figures inside the Quick tier's 3000ms, both cold ones far outside. Folding the load into a tier verdict makes "loading" and "slow" indistinguishable, which is exactly how a cold-start was once read as a model-size floor and nearly answered by raising the budget. \`warm_state\` is \`warm\` (loaded, and \`load_ms\` is what the load cost), \`failed\` (the request errored — the first real query pays the load), or \`skipped\` with a named \`warm_reason\`: \`no-curl\`, \`endpoint-unreachable\`, \`no-candidate-present\`. The budget is NOT raised to accommodate a cold model; \`TILLANDSIAS_SYNTH_BUDGET_MS\` remains the operator escape hatch for a genuinely slow lane.
-- **Host lane** — machine-readable (order 1863-eckw — branch on this, do not parse the prose): \`host_lane=${_lane_state} socket=${TILLANDSIAS_CONTROL_SOCKET:-none}\`
-  - \`publish_local\`, \`browser.open\`, the \`service_*\` tools and the host toolchains (\`flutter\`) all go over this one socket. \`ready\` means they can work. \`stale\` means the socket file exists but nothing on the host accepts on it: the process that served this lane is gone, every one of those tools fails, and an MCP server reported as failed at startup stays failed. Quit nothing; tell the operator \`host_lane=stale\`, and a running tray re-serves the lane within a second, after which a new session of the agent reconnects. \`absent\`/\`unset\` mean this forge was launched with no lane at all.
-- **Diagnose** — run \`tillandsias-doctor\` (or \`tillandsias-doctor --json\`) when a tool, the router or \`flutter\` fails: one call reports the lane socket, every MCP server with its reason, the router direct and through the proxy, the flutter toolchain, the cheatsheets and free space (order 1874-6p63). There is no in-forge renderer; previews open in the host browser.
-- **Disk** — machine-readable (order 1878-2cwt — branch on this, do not parse the prose): \`${_disk_line}\`
-  - L0 is this forge's source tmpfs; the threshold is a quarter of it. \`refused:disk-low\` means a new worktree would fill it: run \`tillandsias-plan disk-preflight --repo <checkout> --target /home/forge/src --l0\`, which removes only clean, pushed worktrees, oldest first, and refuses when that is not enough. \`would_evict\` counts the worktrees it would remove now.
-- **Git guards** — machine-readable (order 969-nhh7 — branch on this, do not parse the prose): \`${_hook_line}\`
-  - \`pre_push=present\` means this checkout has the composed pre-push gate, so a push with no \`./build.sh --check\` stamp is REFUSED. \`pre_push=absent\` means it is not: push CI no longer exists on any working branch, so the local gate is the ONLY automated trunk protection, and without it nothing but your own discipline is checking what reaches the trunk. Run \`scripts/install-hooks.sh\` if you see \`absent\`, and treat every push until then as unguarded. This line exists because a forge carried exactly two hooks — neither a guard — for long enough that a cycle ran the gate, got a REFUSAL, and pushed anyway with nothing to stop it; the gap was found by accident while checking something else, and an unobservable guard is indistinguishable from a missing one.
-- **Experts** — \`experts: ${_experts_status}\`. An expert is a CITED RETRIEVAL SURFACE behind an MCP tool, not a model; the plan expert runs NO inference. Query it through the \`forge-plan\` MCP server (\`plan_answer\`, \`plan_next\`, \`methodology_ask\`, \`spec_answer\`, \`plan_check\`, \`plan_status\`, \`plan_ready\`, \`plan_blocked_by\`, \`plan_closure\`, \`plan_burndown\`; \`expert_capability\` when any answer is \`unsupported\`) instead of grepping \`plan/index.yaml\`.
-  - Machine-readable (branch on this, do not parse the prose): \`experts_state=${_experts_state} experts_reason=${_experts_reason} experts_elapsed=${_experts_elapsed}\`
-  - Machine-readable CAPABILITY SKEW (order 569 — branch on this, do not parse the prose): \`${_cap_line}\`
-  - \`experts_state=ready\` only means THE BUILD FINISHED. It has never meant the binary can answer — a forge seeded from a base without the expert sources builds a pre-expert binary and reports \`ready\` truthfully while every \`plan_answer\` returns \`confidence=unsupported\` (order 531). The line above is the honest one. Read it as three answers: \`now=\` is what you can use in THIS session; \`after_relaunch=\` is what the MOUNTED CHECKOUT would give you on the next forge run (so it already includes your uncommitted edits to the expert crate); \`blocked_capabilities=\` is the direct answer to "is my current work blocked pending a relaunch".
-  - \`skew\` is the field to branch on, and two of its values demand OPPOSITE actions: \`pending-build\` means the build is still running and the capability WILL appear in this session — wait and retry; \`relaunch-required\` means no build will deliver it here, so retrying is FUTILE and you must relaunch the forge (or rebuild by hand). \`relaunch-regresses\` means the running binary has MORE than the checkout and a relaunch would REMOVE capability. \`none\` means nothing is to be gained by waiting or relaunching. \`now=stale-binary\` means a binary is installed but predates the capability manifest, so its abilities are unknowable — treat everything as blocked.
-  - ${_cap_advice}
-  - \`experts_state\` is \`ready\` only once \`tillandsias-plan\` is built and installed on PATH. \`building\` carries elapsed seconds and is TRANSIENT — retry the MCP tool. \`degraded\` always names a reason from a closed set: \`no-plan-crate\` (this project has no plan expert — expected off-tillandsias), \`no-checkout\`, \`no-cargo\`, \`build-failed\`, \`build-timeout\`, \`binary-missing\`, \`install-failed\`, \`stale-source\` (the binary built + installed but its compiled \`capabilities\` surface lacks \`answer\` — the checkout predates the expert crate; order 531), \`not-built\`. There is no indeterminate "may still be building" state.
-  - Experts are OPTIONAL: the build is backgrounded right after the project clone and never gates this session. Details: \`/tmp/forge-lifecycle.log\`.
-- **Generic Project Index** — \`project-expert: ${_project_experts_status}\`. Query via the \`project-info\` MCP server (\`project_answer\`, \`project_metadata\`, \`project_structure\`).
-  - Machine-readable (branch on this, do not parse the prose): \`project_expert_state=${_project_experts_state} project_expert_reason=${_project_experts_reason} project_expert_elapsed=${_project_experts_elapsed}\`
-  - \`project-expert\` is \`ready\` when the generic project index is built into tmpfs (\`$FORGE_EXPERTS_STATE_DIR/project-index/index.json\`).
-  - Machine-readable ENGINE-vs-CHECKOUT skew (order 619-pfsj — branch on this, do not parse the prose): \`${_pe_line}\`
-  - \`project-expert: ready\` above describes the tmpfs INDEX, not the engine. The answer engine (\`project-info.sh\`) is IMAGE-BAKED, so unlike the launch-built plan engine no relaunch rebuilds it: \`state=ready\` means the baked engine matches the mounted checkout's answer contract (or the checkout carries none — \`expected=-\`); \`state=skewed\` means this image's engine and the checkout disagree (\`missing_in_engine=\`/\`engine_only=\` name the difference) and only an image rebuild heals it; \`state=stale-engine\` means the engine predates the capability manifest and its abilities are unknowable; \`state=absent\` means no engine is installed.
-  - ${_pe_advice}
-  - With no local inference endpoint, \`project_answer\` still answers the deterministic subset (type, status, commands, layout, actions; plan-backed answers on Tillandsias) and refuses synthesis questions TYPED: \`unsupported: synthesis question — missing_capability=local-inference inference_state=... inference_reason=...\` — branch on \`missing_capability=\`, never parse the prose.
-- **Vault**: secrets are available at \`http://vault:8200\`; token is injected automatically.
-
-You never need to configure git remotes, tokens, SSH keys, proxy settings, or CA certs.
-
-## Plan entry points
-
-Ask, don't grep — answers come back cited, the files are thousands of lines:
-
-- **Current Direction**: \`plan_answer "what is the current Direction?"\` (forge-plan MCP)
-- **What's next**: \`plan_next\` (forge-plan MCP)
-- **Conversational status**: Local Experts mode (the \`local-experts\` agent → grounded \`expert-serve\`) — citations or a typed \`unsupported:\` refusal, never raw-model prose.
-- Fallback when experts are degraded/unsupported (see \`experts_state\` above): read \`plan/index.yaml\` / \`plan/loop_status.md\` directly and RECORD the outage (\`mcp_first_read_path\`).
-
-Pick up work using the \`/meta-orchestration\` skill or \`/advance-work-from-plan\`.
-
-### THIS CHECKOUT IS EPHEMERAL — a finding you do not PUSH is a finding you destroyed
-
-This workspace is a \`git clone\` into the container. When the forge tears down it
-goes with it, and nothing warns you. Writing a fragment to \`plan/index.d/\` and
-validating it with \`tillandsias-plan check\` proves it is WELL-FORMED, not that it
-survives — those are different claims, and the second one is the only one that
-matters to the host that launched you.
-
-On 2026-08-15 a review agent here found four real defects, minted three order
-tokens, wrote three valid fragments, confirmed the ledger accepted them
-(857 packets), and exited. Every fragment was destroyed. They reached the ledger
-only because a human-readable summary happened to be on stdout and the launching
-host re-filed them BY HAND. Unattended, all four findings would have been lost
-while the launcher returned zero (order 741-3y48).
-
-So: **commit and push every finding before you exit.** Git push routes through
-the enclave mirror and needs no configuration. Then prove it:
-
-\`\`\`bash
-scripts/check-forge-findings-persisted.sh   # ok:no-findings | ok:findings-persisted | unpersisted:<why>
-\`\`\`
-
-It is a GATE, not advice — a non-zero exit means work already done is about to be
-thrown away, which is unrecoverable once this container stops. It covers
-\`plan/index.d/\`, \`plan/loop_status.d/\`, \`plan/issues/\` and
-\`plan/mo-full-attestations.d/\`, and it catches the case \`git status\` cannot: a
-COMMITTED fragment that was never pushed looks identical to a pushed one.
-A cycle that legitimately files nothing prints \`ok:no-findings\` and is silent.
-
-If you genuinely cannot push, say so loudly in your final output and reproduce
-each finding there in full, so the launching host can re-file it. Do not exit
-quietly.
-
-## Skills
-
-Available skills are under \`.claude/skills/\` (Claude Code), \`.codex/skills/\` (Codex), \`.gemini/skills/\` (Antigravity), or \`.opencode/skills/\` (OpenCode).
-Skills come from two places: the project checkout (the directories above, current with the branch you cloned) and, for every project, the generic ones such as \`/project-discipline\`, which agent-profile.sh links from \`/opt/skills\` into your user skill directory (\`~/.claude/skills/\` and siblings). \`/opt/skills\` is frozen at image build; to change a skill, edit the checkout copy, never \`/opt/skills\`.
-Key skills: \`/forge-quick-intro\`, \`meta-orchestration\`, \`advance-work-from-plan\`, \`merge-to-main-and-release\`.
-
-## Tooling actually present here — check this before reaching for something
-
-Do NOT assume a tool exists because a skill or doc names it. This forge is a
-Fedora base, not your host, and the difference has bitten agents repeatedly.
-
-**Present:** \`jq\` \`yq\` \`git\` \`gh\` \`cargo\` \`rustc\` \`node\` \`go\` \`rust-analyzer\` \`lua\` (5.4, with \`lfs\` and \`lpeg\`)
-
-**For scripted edits, use the Lua helpers, not a python3 heredoc** (\`tellme about lua\`):
-\`lua-edit FILE OLD NEW [OLD NEW ...]\` applies every pair or none: it refuses, changing
-nothing, unless each OLD occurs exactly once. \`lua-conflict FILE ours|theirs|both [HUNK]\`
-resolves merge-conflict hunks; \`git add\` the file after.
-**Size heavy jobs from this forge's budget, not the host's** (2067-dwqd): \`nproc\` can
-report more CPUs than this forge may use, and memory.high THROTTLES instead of killing,
-so an oversized job freezes the forge. \`forge-guard budget\` prints the real CPUs and
-memory headroom; \`forge-guard run [--need-mb N] [--threads N] -- CMD\` queues heavy jobs
-one at a time, refuses when the memory is not there, caps thread pools, and kills the
-job tree under sustained memory pressure. \`forge-guard wait --pid P|--file F\` replaces
-\`pgrep -f\` wait loops (which match themselves).
-**ABSENT:** \`ruby\` — several skills still show \`ruby -ryaml\` for YAML validation.
-It is not here. Use \`yq\` instead (verified: it accepts valid YAML and exits
-non-zero on invalid).
-
-\`\`\`bash
-yq . <file> >/dev/null || echo "INVALID YAML: <file>"
-\`\`\`
-
-**\`python3\` is present and is FORBIDDEN for committed automation**
-(\`methodology.yaml\` → \`tlatoani_hard_no_python\`). Its presence is not permission.
-This is the trap worth naming: the sanctioned validator (\`ruby\`) is missing, the
-compiled one (\`tillandsias-policy\`) is built per-lane and may not exist yet, and
-the forbidden one is sitting right there on PATH. Reach for \`yq\`.
-
-**On-demand tools** (\`tmux\`, \`lazygit\`, \`gum\`, \`fd\`, \`rg\`, …): typing the command
-triggers a userspace Homebrew install through a shim, gated on an allowlist. That
-install is NOT free — it verifies a Sigstore attestation per bottle and is
-time-bounded, so it can fail with "this tool is unavailable". That is a normal
-outcome, not a broken forge: prefer what is already present, and treat an
-on-demand tool as a convenience rather than a dependency.
-
-## Code navigation — LSP is available (order 399)
-
-\`rust-analyzer\` ships in this forge. OpenCode's built-in LSP picks it up
-from PATH — prefer structural queries (go-to-definition, references,
-symbol search) over grepping source when resolving code questions.
-
-## Web servers — you are in a FORGE container (read before starting one)
-
-Two flows; pick by intent:
-
-1. **Dev server (iterating)**: run it in here, but bind \`0.0.0.0\` on the
-   framework's conventional port — NEVER \`localhost\`/\`127.0.0.1\` (that is
-   this container's own loopback; the router cannot reach it and the
-   enclave blocks direct ingress — the server will look dead). Hand the
-   user \`http://<service>.${project_name}.localhost/\` (no port). Full
-   conventions: the web-services instruction / \`tellme about web\`.
-2. **Hosting/publishing** ("host/serve/publish this project"): do NOT run
-   a server in here. Delegate to the host over the MCP tools
-    (\`host-browser\` server): \`publish_local {"category":"WEB",\
-    "runtime":"auto"}\` selects the managed static or local-Wrangler
-    preview against this lane's live worktree (add \`"app_dir":"<subdir>"\`
-    for an app in a subdirectory with its own wrangler config); \`service_status\`,
-    \`service_reload {"category":"WEB"}\`, and \`service_stop\` manage it.
-    The host attributes the project and lane from your session. Publishing is
-    local-only: Wrangler local preview never deploys, logs in, or accepts
-    remote bindings/commands from an agent.
-CONTEXT_EOF
+    # 2710-q7tg: the context body is lua/startup-context.md.tmpl, rendered by
+    # startup-context.lua (`render`) from these values; it was a heredoc here.
+    # Without a runner the file still exists and says why it is short.
+    if ! \
+        _accel_envelope="${_accel_envelope:-}" \
+        agent_name="${agent_name:-}" \
+        _base_detail="${_base_detail:-}" \
+        _base_head="${_base_head:-}" \
+        _base_state="${_base_state:-}" \
+        branch="${branch:-}" \
+        _cap_advice="${_cap_advice:-}" \
+        _cap_line="${_cap_line:-}" \
+        _disk_line="${_disk_line:-}" \
+        _experts_elapsed="${_experts_elapsed:-}" \
+        _expert_sources="${_expert_sources:-}" \
+        _experts_reason="${_experts_reason:-}" \
+        _experts_state="${_experts_state:-}" \
+        _experts_status="${_experts_status:-}" \
+        FORGE_EXPERTS_STATE_DIR="${FORGE_EXPERTS_STATE_DIR:-}" \
+        _hook_line="${_hook_line:-}" \
+        _inference_count="${_inference_count:-}" \
+        _inference_reason="${_inference_reason:-}" \
+        _inference_state="${_inference_state:-}" \
+        _inference_status="${_inference_status:-}" \
+        _inference_warm="${_inference_warm:-}" \
+        _lane_state="${_lane_state:-}" \
+        _ledger_lag_h="${_ledger_lag_h:-}" \
+        _ledger_newest="${_ledger_newest:-}" \
+        _model_warm_line="${_model_warm_line:-}" \
+        _pe_advice="${_pe_advice:-}" \
+        _pe_line="${_pe_line:-}" \
+        _project_experts_elapsed="${_project_experts_elapsed:-}" \
+        _project_experts_reason="${_project_experts_reason:-}" \
+        _project_experts_state="${_project_experts_state:-}" \
+        _project_experts_status="${_project_experts_status:-}" \
+        project_name="${project_name:-}" \
+        _push_branch_line="${_push_branch_line:-}" \
+        _push_branch_machine="${_push_branch_machine:-}" \
+        _push_line="${_push_line:-}" \
+        _push_machine="${_push_machine:-}" \
+        _seed="${_seed:-}" \
+        TILLANDSIAS_CONTROL_SOCKET="${TILLANDSIAS_CONTROL_SOCKET:-}" \
+        TILLANDSIAS_INFERENCE_TIER="${TILLANDSIAS_INFERENCE_TIER:-}" \
+        version="${version:-}" \
+        _startup_ctx render > "$ctx_file"; then
+        printf '# Forge Startup Context\n\nNOT RENDERED: no runner for lua/startup-context.lua (note:startup-context). Project: %s, branch: %s, version: %s.\n' "$project_name" "$branch" "$version" > "$ctx_file"
+    fi
 
     # ── Checkout-sourced addendum (order 743-y5wh) ───────────────────────────
     # Everything above is IMAGE content: this function is baked into
@@ -6099,7 +5863,7 @@ CONTEXT_EOF
             printf '\n'
             printf '## Checkout addendum — NOT authoritative for machine-readable lines\n'
             printf 'The generator lines ABOVE this header (base_state, inference_state, expert_capability, project_engine) are authoritative. Tail-grep consumers stop at this header.\n\n'
-            head -c "$addendum_max_bytes" "$addendum"
+            _ctx_head_bytes "$addendum_max_bytes" "$addendum"
             printf '\n'
         } >>"$ctx_file" 2>/dev/null || true
         trace_lifecycle "startup-context" "appended checkout addendum from $addendum (<=${addendum_max_bytes}B) under boundary header"
@@ -6129,7 +5893,7 @@ CONTEXT_EOF
 
     # Ensure the file is gitignored (idempotent append).
     local gitignore="$project_dir/.gitignore"
-    if [[ -f "$gitignore" ]] && ! grep -qxF '.forge-startup-context.md' "$gitignore"; then
+    if _ctx_line_missing "$gitignore" '.forge-startup-context.md'; then
         echo '.forge-startup-context.md' >> "$gitignore"
     fi
 
@@ -6141,7 +5905,7 @@ CONTEXT_EOF
 
     local observed_tokens=""
     for t in GH_TOKEN GITHUB_TOKEN HOMEBREW_GITHUB_API_TOKEN; do
-        if env | grep -q "^${t}="; then
+        if _ctx_exported "$t"; then
             if [[ -z "$observed_tokens" ]]; then
                 observed_tokens="$t"
             else
@@ -6153,7 +5917,7 @@ CONTEXT_EOF
 
     local observed_accel="unknown"
     if [[ -n "${TILLANDSIAS_ACCEL_ENVELOPE:-}" ]]; then
-        observed_accel=$(echo "$TILLANDSIAS_ACCEL_ENVELOPE" | sed -n 's/.*accel_class=\([^ ]*\).*/\1/p')
+        observed_accel="$(_ctx_accel_class "$TILLANDSIAS_ACCEL_ENVELOPE")"
         [[ -z "$observed_accel" ]] && observed_accel="unknown"
     fi
 

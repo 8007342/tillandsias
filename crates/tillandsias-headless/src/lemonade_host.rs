@@ -194,8 +194,50 @@ pub(crate) fn decide_host_mode_cached(
         }
     }
     let mode = decide_host_mode(env, probe);
+    // 2694-wkz5: a state change (on/off, version) rewrites CAP; the same
+    // answer again does not.
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    if crate::capability::host_mode_changed(slot.as_ref().map(|(_, m)| m), &mode) {
+        crate::capability::request_refresh();
+        // 2713-injn: the same change is the relay's disarm/re-arm event.
+        host_mode_sender().send_replace(Some(mode.clone()));
+    }
     *slot = Some((now, mode.clone()));
     mode
+}
+
+/// 2713-injn: every host-mode state change, published by
+/// [`decide_host_mode_cached`]. The relay disarms and re-arms on these events
+/// instead of polling.
+#[cfg_attr(
+    any(
+        not(feature = "host-services"),
+        not(target_os = "linux"),
+        feature = "listen-vsock"
+    ),
+    allow(dead_code)
+)]
+fn host_mode_sender() -> &'static tokio::sync::watch::Sender<Option<HostMode>> {
+    static TX: std::sync::OnceLock<tokio::sync::watch::Sender<Option<HostMode>>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| tokio::sync::watch::Sender::new(None))
+}
+
+/// Subscribe to host-mode change events (2713-injn).
+#[cfg_attr(
+    any(
+        not(feature = "host-services"),
+        not(target_os = "linux"),
+        feature = "listen-vsock"
+    ),
+    allow(dead_code)
+)]
+pub(crate) fn host_mode_events() -> tokio::sync::watch::Receiver<Option<HostMode>> {
+    host_mode_sender().subscribe()
 }
 
 /// The cached decision with the real env, clock and probe. Used by

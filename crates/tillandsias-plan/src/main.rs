@@ -11565,7 +11565,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             };
             // ORDER 1458-8y85. A DELIBERATE --replace of long-form prose writes
             // an acknowledgement into its own bytes: the sha256 of the exact
-            // folded value it read and replaced. check-append-vs-origin-fold.sh
+            // folded value it read and replaced. check-append-vs-origin-fold.lua
             // (1261-bn7v) admits the drop only when that hash equals ORIGIN's
             // current fold of the field, so "I read these lines and drop them"
             // is distinguishable from "I never saw them" (a peer's newer append

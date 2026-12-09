@@ -1,11 +1,9 @@
 # The .sh deciders allowed to exist (1384-bxhk). May only SHRINK.
-scripts/check-append-vs-origin-fold.sh
 scripts/check-archive-answerability.sh
 scripts/check-arrival-routing.sh
 scripts/check-build-cache-sweep.sh
 scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
-scripts/check-dead-env-branches.sh
 scripts/check-enclave-service-health.sh
 scripts/check-forge-findings-persisted.sh
 scripts/check-groundtruth-regime-invariance.sh
@@ -25,10 +23,8 @@ scripts/check-scorable-obligation-added.sh
 scripts/check-script-exec-bits.sh
 scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
-scripts/test-change-class.sh
 scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
-scripts/test-fragment-status-loss.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-host-tools.sh
@@ -39,10 +35,8 @@ scripts/test-nix-toolbox.sh
 scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-only-lane-structural.sh
-scripts/test-preflight-fixtures-default-target.sh
 scripts/test-relay-preflight.sh
 scripts/test-salvage-net.sh
-scripts/test-sigpipe-verdict-pipelines.sh
 scripts/test-tool-materialize.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-version-monotonic.sh

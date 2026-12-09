@@ -609,19 +609,22 @@ mod tests {
     /// `<project>.<service>.localhost` and the agent got "no route".
     #[test]
     fn forge_guidance_hosts_parse_with_the_router_rule() {
-        const CONTEXT: &str = include_str!("../../../images/default/lib-common.sh");
+        const CONTEXT: &str = include_str!("../../../images/default/lua/startup-context.md.tmpl");
         const WEB_SERVICES: &str = include_str!(
             "../../../images/default/config-overlay/opencode/instructions/web-services.md"
         );
         let start = CONTEXT
             .find("## Web servers")
             .expect("the startup context's Web servers block");
-        let block = &CONTEXT[start..start + CONTEXT[start..].find("CONTEXT_EOF").unwrap()];
+        let end = CONTEXT[start + 1..]
+            .find("\n## ")
+            .map_or(CONTEXT.len(), |i| start + 1 + i);
+        let block = &CONTEXT[start..end];
         let known_projects = ["lakanoa", "java", "thinking-service", "my-api", "demo"];
         let mut checked = 0;
         let mut wrong = Vec::new();
         for (source, text) in [
-            ("lib-common.sh Web servers", block),
+            ("startup-context.md.tmpl Web servers", block),
             ("web-services.md", WEB_SERVICES),
         ] {
             for (line, host) in guidance_hosts(text) {

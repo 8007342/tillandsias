@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-decision-span-on-delegate-path
+    order: 2724-v2qd
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [linux, node, lua, local-models]
+    size: S
+    related: [2722-eyvg, 2711-dsgn, 2700-jake, 2699-thhe]
+    title: |
+      The router's /v1/delegate path emits one router.decision span per delegated call (lane=delegate)
+    context: |
+      PR #2178 (order 2722-eyvg, memo) added the curated kind router.decision (crates/tillandsias-metrics/src/curated.rs
+      ROUTER_DECISION) and emitDecision() in images/default/opencode-router.mjs. It emits one span per local chat turn,
+      but the /v1/delegate path (2700-jake) emits none, so delegated work is invisible to the lane A trace of openspec
+      change router-adaptive-runtime-and-ab-testing (#2146). Depends on #2178 landing in linux-next. Suggested owner:
+      yolanda (delegate owner); left unclaimed.
+    exit_criteria:
+      - 'every delegated call through /v1/delegate emits exactly one router.decision span with lane=delegate, after the response finishes'
+      - 'the existing router.decision allowlist is honoured: no text fields; admit() accepts the span'
+      - 'an arm in scripts/lua/test-router-decision-span.lua (or a sibling fixture) covers the delegate span, gated in build.sh'
+    verifiable_closure: 'cargo test -p tillandsias-metrics; tillandsias-plan script run scripts/lua/test-router-decision-span.lua'
+    next_action: after #2178 lands, call emitDecision() once from the /v1/delegate completion path with lane=delegate; add the fixture arm.
+events:
+  - packet_id: router-decision-span-on-delegate-path
+    event: {type: note, ts: "2026-12-09T11:05:49Z", host: memo, summary: "filed as follow-up to 2722-eyvg (#2178): /v1/delegate emits no router.decision span. Depends on #2178 landing. Suggested owner yolanda; unclaimed."}

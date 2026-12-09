@@ -250,11 +250,9 @@ mod tests {
         let small = rec("macos");
         assert_eq!(small.profile, "macos");
         assert!(small.capabilities.local_chat);
-        assert_eq!(small.roles["FAST"], vec!["Bonsai-8B-Q1_0".to_string()]);
-        assert_eq!(
-            small.roles["CODE"],
-            vec!["Ternary-Bonsai-8B-PQ2_0".to_string()]
-        );
+        // 2714-v64k: the id this Lemonade lists; CODE goes to cloud (measured).
+        assert_eq!(small.roles["FAST"], vec!["Bonsai-8B-gguf".to_string()]);
+        assert!(small.roles.get("CODE").is_none_or(|c| c.is_empty()));
         assert_eq!(small.max_loaded["lemonade"], 2);
         let large = rec("macos-large");
         assert_eq!(large.profile, "macos-large");

@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora, review of #2179).
+packets:
+  - packet_id: the-land-queue-caches-bound-litmus-verdicts-by-test-and-bound-input-digest
+    order: "2725-mghs"
+    status: ready
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, land-queue, gate]
+    estimated_hours: 4
+    depends_on: [the-land-gate-runs-the-pre-build-litmus-bound-to-the-files-a-candidate-changes]
+    title: "The land queue caches each bound litmus verdict by (test, digest of its bound inputs), so an unchanged-input test is not re-run on every candidate"
+    context: |
+      2723-zfsa (#2179) runs every pre-build litmus that covers a candidate's paths after a green gate.
+      Measured 2026-12-09: #2161's paths select 17 tests, 427s per candidate. Most of those tests'
+      inputs are unchanged from the last candidate that ran them. litmus-decide already caches by an
+      input digest. The same shape keyed on (test, digest of the files the test declares or names)
+      would skip the re-runs.
+    exit_criteria:
+      - "A second candidate whose bound inputs for a test are byte-identical to a green run reuses that verdict, and the queue log names it cached."
+      - "A changed bound input re-runs the test (negative control), and a red is never cached as green."
+      - "Per-candidate litmus seconds drop on a back-to-back pair touching the same files."
+    unscoreable: "unpinnable-until-the-guard-exists: a check-bound-prebuild-litmus arm that runs twice on one digest and asserts one run; pre-fix result: two runs."
+    next_action: "Unclaimed; after #2179 lands."
+    provenance: "macuahuitl-fedora, review of #2179, 2026-12-09."
+    events:
+      - type: filed
+        ts: "2026-12-09T11:31:58Z"
+        host: lenovinha
+        summary: "filed ready"

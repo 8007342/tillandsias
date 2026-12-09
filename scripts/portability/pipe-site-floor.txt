@@ -325,13 +325,11 @@ scripts scripts/bump-version.sh 1
 scripts scripts/capture.sh 3
 scripts scripts/centicolon-grade.sh 2
 scripts scripts/change-class.sh 3
-scripts scripts/check-append-vs-origin-fold.sh 15
 scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-arrival-routing.sh 3
 scripts scripts/check-build-cache-sweep.sh 3
 scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
-scripts scripts/check-dead-env-branches.sh 39
 scripts scripts/check-enclave-service-health.sh 16
 scripts scripts/check-forge-findings-persisted.sh 3
 scripts scripts/check-groundtruth-regime-invariance.sh 3
@@ -432,7 +430,6 @@ scripts scripts/summarize-pubspec.sh 7
 scripts scripts/summarize-pyproject.sh 3
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
-scripts scripts/test-fragment-status-loss.sh 7
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-image-build-convergence.sh 2
@@ -443,7 +440,6 @@ scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
 scripts scripts/test-plan-only-lane-structural.sh 8
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-salvage-net.sh 8
-scripts scripts/test-sigpipe-verdict-pipelines.sh 3
 scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25

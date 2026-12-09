@@ -34,7 +34,7 @@ preconditions:
 
 critical_path:
   - step: "the startup context names the tooling actually present"
-    command: "grep -Fq 'Tooling actually present here' images/default/lib-common.sh && echo 'ok: affordances declared'"
+    command: "grep -Fq 'Tooling actually present here' images/default/lua/startup-context.md.tmpl && echo 'ok: affordances declared'"
     timeout_ms: 5000
     expected_behavior: "ok: affordances declared"
 
@@ -46,17 +46,17 @@ critical_path:
     # baked affordances doc, so assert that line: no window, and it fails the
     # moment the claim changes.
     # NEGATIVE CONTROL (verified 2026-08-29): renaming the absent tool fails it.
-    command: "grep -qF '**ABSENT:** \\`ruby\\`' images/default/lib-common.sh && echo 'ok: ruby absence stated'"
+    command: "grep -qF '**ABSENT:** `ruby`' images/default/lua/startup-context.md.tmpl && echo 'ok: ruby absence stated'"
     timeout_ms: 5000
     expected_behavior: "ok: ruby absence stated"
 
   - step: "it warns that python3's PRESENCE IS NOT PERMISSION"
-    command: "grep -Fq 'presence is not permission' images/default/lib-common.sh && echo 'ok: python trap named'"
+    command: "grep -Fq 'presence is not permission' images/default/lua/startup-context.md.tmpl && echo 'ok: python trap named'"
     timeout_ms: 5000
     expected_behavior: "ok: python trap named"
 
   - step: "it points at yq as the available YAML validator"
-    command: "grep -Fq 'yq . <file>' images/default/lib-common.sh && echo 'ok: yq offered'"
+    command: "grep -Fq 'yq . <file>' images/default/lua/startup-context.md.tmpl && echo 'ok: yq offered'"
     timeout_ms: 5000
     expected_behavior: "ok: yq offered"
 

@@ -14,7 +14,7 @@ inputs:
   - plan/index.yaml
   - plan/index.d/**
   - scripts/lua/check-fragment-status-loss.lua
-  - scripts/test-fragment-status-loss.sh
+  - scripts/lua/test-fragment-status-loss.lua
   - scripts/plan-binary-probe.sh
   - scripts/with-wsl2-builder.sh
   - images/default/lib-common.sh
@@ -108,9 +108,10 @@ critical_path:
   # per-packet path must still refuse. It is proven non-vacuous: sabotaging the
   # comparison turns it red on both mutation scenarios.
   - step: "MUTATION CONTROL: every status-loss class is still refused after batching"
-    command: "bash scripts/test-fragment-status-loss.sh >/tmp/fragment-status-loss-fixture.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then echo \"FAIL: fixture rc=$rc\"; grep '^FAIL:' /tmp/fragment-status-loss-fixture.log; exit 1; fi; tail -1 /tmp/fragment-status-loss-fixture.log"
-    timeout_ms: 120000
-    expected_behavior: "ok: all fragment-status-loss scenarios passed"
+    # Lua since 2717-7v6d: the .sh's 33 checks plus a guard mutant (34).
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-status-loss.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:fragment-status-loss-fixture:34 arms"
 
   # The batched read is a PERFORMANCE path and must never become a coverage
   # boundary: an unusable batch has to fall back, loudly, to per-packet lookups

@@ -182,6 +182,33 @@ rc, o = judge(true)
 check("WAIVED: the trailer is read and printed, and landing passes",
     rc == 0 and has_line(o, "carried:shell-to-lua:waived:too-big:scripts/check-y.sh:200"), "rc=" .. rc .. " out=[" .. o .. "]")
 
+-- 3b. (2720-4w7t) A FREE-TEXT reason is accepted at the same strength as a conventional
+-- one: the same change waived each way lands with the same rc and the same verdict
+-- shape. The preferred blocked-by form must never be the only way through, or a guard
+-- pulls agents into naming a row that blocks nothing.
+local function waived_with(ref, reason)
+    change(ref)
+    write("scripts/check-x.sh", n_lines("x", 10) .. "echo edited " .. ref .. "\n")
+    G({ "commit", "-qam", "edit a shell decider" })
+    G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua " .. reason })
+    return judge(true)
+end
+local FREE = "macOS pool exhausted; remaining items ported or allowlisted"
+local rcf, of = waived_with("work/1239-free", FREE)
+local rcb, ob = waived_with("work/1240-blkd", "blocked-by:9999-blkd")
+check("WAIVED-FREE: a free-text reason lands exactly as blocked-by does (same rc, waived:<reason>)",
+    rcf == 0 and rcb == 0 and has_line(of, "carried:shell-to-lua:waived:" .. FREE)
+        and has_line(ob, "carried:shell-to-lua:waived:blocked-by:9999-blkd"),
+    "free rc=" .. rcf .. " [" .. of .. "] / blocked-by rc=" .. rcb .. " [" .. ob .. "]")
+-- 3c. The remedy never offers blocked-by without saying it must be true.
+change("work/1241-hint")
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo edited hint\n")
+G({ "commit", "-qam", "edit a shell decider" })
+local _, _, eh = judge(false)
+check("HINT: the remedy names blocked-by only with 'ONLY if that row really blocks this work' and offers free text",
+    eh:find("ONLY if that row really blocks this work", 1, true) ~= nil and eh:find("free-text reason", 1, true) ~= nil,
+    "err=[" .. eh:sub(1, 600) .. "]")
+
 -- 4. PAID
 change("work/1235-efgh")
 G({ "rm", "-q", "scripts/check-y.sh" })
