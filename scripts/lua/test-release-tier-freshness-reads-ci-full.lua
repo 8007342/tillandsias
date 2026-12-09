@@ -20,7 +20,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("release-tier-ci-full")
 local SH, PLAN, ROOT = fixture.posix_shell(), fixture.plan_binary(), fixture.repo_root()
-local GUARD, RECORDER = "scripts/lua/check-release-tier-freshness.lua", "scripts/record-ci-phase-result.sh"
+local GUARD, RECORDER = "scripts/lua/check-release-tier-freshness.lua", "scripts/lua/record-ci-phase-result.lua"
 -- Exit 3 with a named skip, as the .sh did (step 355's STEP_SKIP_EXIT): nothing was examined, and it says so.
 local function skip(why) out.line("skip:release-tier-ci-full:" .. why); T:cleanup(); verdict.emit("skip:release-tier-ci-full:" .. why, 3) end
 if not fs.exists(GUARD) then skip(GUARD .. " is absent — nothing to exercise") end
@@ -35,7 +35,7 @@ local function base(idx)
 end
 local function idx(name) return D.abs .. "/" .. name end
 local function record(index, id, phase, check, status)
-    return T:run{ SH, RECORDER, id, phase, check, status, cwd = ROOT, env = base(index), env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }.code
+    return T:run{ PLAN, "script", "run", RECORDER, "--", id, phase, check, status, cwd = ROOT, env = base(index), env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }.code
 end
 local function guard(index)
     local r = T:run{ PLAN, "script", "run", GUARD, cwd = ROOT, env = base(index), env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
