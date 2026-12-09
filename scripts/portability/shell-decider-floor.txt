@@ -1,5 +1,4 @@
 # The .sh deciders allowed to exist (1384-bxhk). May only SHRINK.
-scripts/check-append-vs-origin-fold.sh
 scripts/check-archive-answerability.sh
 scripts/check-arrival-routing.sh
 scripts/check-build-cache-sweep.sh
