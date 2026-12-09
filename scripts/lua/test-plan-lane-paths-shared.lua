@@ -88,4 +88,31 @@ T:arm("5 REQUEUE push-did-not-land names the hook's first refusal line",
     q:find('first refusal: $_prc_why', 1, true) ~= nil and q:find('First refusal line: \\`$_prc_why\\`', 1, true) ~= nil
     and q:find('PLAN_LANE_PATHS_FILE="$_SELF_DIR/plan-lane-paths.txt"', 1, true) ~= nil, "land-queue.sh lost the refusal headline or stopped reading the path set")
 
+-- 6 (2715-4i3k): the HOOK reads the same file. Its predicate, extracted from the
+-- hook, answers like the queue's over the same cases, and the hook routes a path
+-- the file does not admit away from every plan arm.
+-- 7 FALLBACK: with no path-set file (a fixture copying the hook alone) the predicate
+-- defers to the hook's own arms: it admits every case, and the arms decide.
+fs.write(S.rel .. "/hook-admit.sh", 'REPO_ROOT="$1"; PLAN_LANE_PATHS_FILE="$2"; shift 2\n'
+    .. 'eval "$(sed -n "/^_plan_lane_path_admitted() {/,/^}/p" "$REPO_ROOT/scripts/hooks/pre-push-local-gate.sh")"\n'
+    .. 'for p in "$@"; do if _plan_lane_path_admitted "$p"; then echo "IN $p"; else echo "OUT $p"; fi; done\n')
+local CASES = { "plan/benchmarks/x.yaml", "plan/index.d/x.yaml", "plan/index.d/a/x.yaml", "plan/issues/a/x.md",
+    "plan/issues/a/b/x.md", "plan/inbox/codex.md", "plan/index.yaml" }
+local function admit(script, file)
+    local argv = { SH, S.abs .. "/" .. script, ROOT }
+    if file then argv[#argv + 1] = file end
+    for _, c in ipairs(CASES) do argv[#argv + 1] = c end
+    argv.cwd = ROOT
+    return T:run(argv).stdout or ""
+end
+local hq = admit("hook-admit.sh", ROOT .. "/scripts/plan-lane-paths.txt")
+local qq = admit("admit.sh")
+T:arm("6 HOOK the hook's predicate answers like the queue's on every case, and routes an unadmitted path off the plan arms",
+    hq ~= "" and hq == qq and hq:find("OUT plan/benchmarks/x.yaml", 1, true) ~= nil
+    and hook:find('_plan_lane_path_admitted "$path" || _lane_arm_path="outside-plan-lane:$path"', 1, true) ~= nil
+    and hook:find('case "$_lane_arm_path" in', 1, true) ~= nil, "hook=[" .. hq .. "] queue=[" .. qq .. "]")
+local none = admit("hook-admit.sh", S.abs .. "/no-such-file.txt")
+T:arm("7 FALLBACK with no path-set file the predicate admits every case and the hook's arms decide",
+    none ~= "" and none:find("OUT ", 1, true) == nil, none)
+
 T:finish()
