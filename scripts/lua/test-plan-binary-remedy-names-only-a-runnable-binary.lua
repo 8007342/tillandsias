@@ -58,6 +58,7 @@ LG({ "config", "core.hooksPath", ".git/hooks" })
 proc.run{ argv = { "mkdir", "-p", WC .. "/scripts/hooks", WC .. "/plan/index.d", WC .. "/crates/tillandsias-plan/src",
     WC .. "/target/release", WC .. "/target/debug", WC .. "/scripts/lua" } }
 proc.run{ argv = { "cp", "scripts/hooks/pre-push-local-gate.sh", WC .. "/scripts/hooks/" } }
+proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
 for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" } } end
 end

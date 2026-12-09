@@ -73,6 +73,7 @@ git({ "config", "core.hooksPath", ".git/hooks" })
 git({ "config", "core.autocrlf", "false" })
 proc.run{ argv = { "mkdir", "-p", WC .. "/scripts/hooks", WC .. "/plan/index.d" } }
 proc.run{ argv = { "cp", GUARD, WC .. "/scripts/hooks/pre-push-local-gate.sh" } }
+proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
 for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" .. f } } end
 end

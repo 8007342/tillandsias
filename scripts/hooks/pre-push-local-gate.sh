@@ -860,15 +860,15 @@ _append_fold_guard() {
 # ORDER 2715-4i3k: the plan-only lane's PATH SET is data, scripts/plan-lane-paths.txt
 # (<dir> <suffix> <nest> per arm), the one land-queue.sh reads too (2712-eqbm). A
 # path the file does not admit never reaches a plan arm below; the arms keep only
-# their per-path STATUS rules. With NO file (a fixture that copies the hook alone)
-# the arms decide by themselves, exactly as before 2715-4i3k; the file only narrows.
+# their per-path STATUS rules. With NO file the lane admits nothing (2716-dqxz):
+# a hook running without its set says so once and takes the full gate.
 # Same predicate as land-queue.sh's; litmus:plan-lane-paths-shared drives both.
 _plan_lane_path_admitted() {
     local p="$1" dir suf nest rest f="${PLAN_LANE_PATHS_FILE:-$REPO_ROOT/scripts/plan-lane-paths.txt}"
     if [ ! -f "$f" ]; then
-        # named, once per push, so a hook running without its set cannot hide drift
-        [ -n "${_PLAN_LANE_ABSENT_NOTED:-}" ] || { echo "note:plan-lane:paths-file-absent — using built-in set ($f)" >&2; _PLAN_LANE_ABSENT_NOTED=1; }
-        return 0
+        # 2716-dqxz: fail closed, named once per push
+        [ -n "${_PLAN_LANE_ABSENT_NOTED:-}" ] || { echo "plan-only lane: not applicable — paths-file-absent: $f is missing, so no path is plan-only (full gate required)" >&2; _PLAN_LANE_ABSENT_NOTED=1; }
+        return 1
     fi
     while read -r dir suf nest; do
         case "$dir" in ''|'#'*) continue ;; esac

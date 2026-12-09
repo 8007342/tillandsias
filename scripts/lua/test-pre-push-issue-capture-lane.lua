@@ -82,6 +82,7 @@ G({ "remote", "add", "origin", W .. "/bare.git" })
 G({ "config", "core.hooksPath", ".git/hooks" })
 mkdirs("scripts/hooks", "plan/issues", "plan/index.d")
 proc.run{ argv = { "cp", "scripts/hooks/pre-push-local-gate.sh", WC .. "/scripts/hooks/pre-push-local-gate.sh" } }
+proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
 proc.run{ argv = { "cp", "scripts/check-issue-citation-convention.sh", WC .. "/scripts/check-issue-citation-convention.sh" } }
 for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" .. f } } end

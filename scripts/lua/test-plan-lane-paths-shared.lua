@@ -91,8 +91,8 @@ T:arm("5 REQUEUE push-did-not-land names the hook's first refusal line",
 -- 6 (2715-4i3k): the HOOK reads the same file. Its predicate, extracted from the
 -- hook, answers like the queue's over the same cases, and the hook routes a path
 -- the file does not admit away from every plan arm.
--- 7 FALLBACK: with no path-set file (a fixture copying the hook alone) the predicate
--- defers to the hook's own arms (admits every case) and names it ONCE on stderr.
+-- 7 CONTROL (2716-dqxz): with no path-set file the hook admits NOTHING and names
+-- the refusal ONCE on stderr (paths-file-absent; the lane takes the full gate).
 fs.write(S.rel .. "/hook-admit.sh", 'REPO_ROOT="$1"; PLAN_LANE_PATHS_FILE="$2"; shift 2\n'
     .. 'eval "$(sed -n "/^_plan_lane_path_admitted() {/,/^}/p" "$REPO_ROOT/scripts/hooks/pre-push-local-gate.sh")"\n'
     .. 'for p in "$@"; do if _plan_lane_path_admitted "$p"; then echo "IN $p"; else echo "OUT $p"; fi; done\n')
@@ -113,8 +113,8 @@ T:arm("6 HOOK the hook's predicate answers like the queue's on every case, and r
     and hook:find('_plan_lane_path_admitted "$path" || _lane_arm_path="outside-plan-lane:$path"', 1, true) ~= nil
     and hook:find('case "$_lane_arm_path" in', 1, true) ~= nil, "hook=[" .. hq .. "] queue=[" .. qq .. "]")
 local none, nerr = admit("hook-admit.sh", S.abs .. "/no-such-file.txt")
-local _, nn = nerr:gsub("note:plan%-lane:paths%-file%-absent", "")
-T:arm("7 FALLBACK with no path-set file the hook's arms decide, and it says so once: note:plan-lane:paths-file-absent",
-    none ~= "" and none:find("OUT ", 1, true) == nil and nn == 1, none .. " stderr=[" .. nerr .. "]")
+local _, nn = nerr:gsub("paths%-file%-absent", "")
+T:arm("7 CONTROL with no path-set file the hook admits nothing and names paths-file-absent once",
+    none ~= "" and none:find("IN ", 1, true) == nil and nn == 1, none .. " stderr=[" .. nerr .. "]")
 
 T:finish()

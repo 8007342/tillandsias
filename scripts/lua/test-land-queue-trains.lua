@@ -214,7 +214,7 @@ arm("ARM 51: against a proof, a changed declared input RUNS, a docs-only change 
 -- ordinary branch are not (premise: this repo has no gate stamp).
 local C53 = TMP .. "/arm53"
 L:must("set -e\nC=" .. q(C53) .. "\nmkdir -p \"$C/w/scripts/hooks\"\ngit init -q --bare \"$C/r.git\"\ncp " .. q(L.ROOT .. "/scripts/hooks/pre-push-local-gate.sh")
-    .. " \"$C/w/scripts/hooks/\"; cp " .. q(L.ROOT .. "/scripts/gate-stamp.sh") .. " \"$C/w/scripts/\"\n"
+    .. " \"$C/w/scripts/hooks/\"; cp " .. q(L.ROOT .. "/scripts/gate-stamp.sh") .. " \"$C/w/scripts/\"; cp " .. q(L.ROOT .. "/scripts/plan-lane-paths.txt") .. " \"$C/w/scripts/\"\n"
     .. "git -C \"$C/w\" init -q; git -C \"$C/w\" config user.email t@l; git -C \"$C/w\" config user.name t; git -C \"$C/w\" config commit.gpgsign false\n"
     .. "git -C \"$C/w\" add -A; git -C \"$C/w\" commit -qm base\ngit -C \"$C/w\" push -q \"$C/r.git\" HEAD:refs/heads/linux-next 2>/dev/null\n"
     .. "printf '#!/bin/sh\\nexec bash scripts/hooks/pre-push-local-gate.sh \"$@\"\\n' > \"$C/w/.git/hooks/pre-push\"; chmod +x \"$C/w/.git/hooks/pre-push\"")
