@@ -224,6 +224,22 @@ else
 fi
 
 # ── WIRING layer (the real build.sh in this checkout) ────────────────────────
+# OPT-IN (#2188 eviction, run287). The wiring layer drives four real build.sh
+# runs in a throwaway worktree, each re-staging the musl sidecar and policy
+# binary for the new path: ~4.5 min. Run bare (as a changed-fixture decider
+# like preflight-fixtures-default-target does, with its 300 s deadline) the
+# unit layer above answers alone and says so by name; the size:long litmus
+# step litmus:release-gates-run-locally sets TILLANDSIAS_MEMO_WIRING=1 and
+# pins all 16.
+if [ "${TILLANDSIAS_MEMO_WIRING:-0}" != 1 ]; then
+    echo "skip:gate-stamp-memoization:wiring-opt-in — set TILLANDSIAS_MEMO_WIRING=1 for the build.sh wiring arms (litmus:release-gates-run-locally does)"
+    if [ "$fail" -eq 0 ]; then
+        echo "ok:gate-stamp-memoization-fixture:$pass:unit-only"
+        exit 0
+    fi
+    echo "fail: gate-stamp-memoization fixture had failures" >&2
+    exit 1
+fi
 # ORDER 2319-fmgy. The litmus runner puts its podman wrapper first on PATH, and
 # toolbox calls podman. The first build.sh below touches the crate sources
 # (1599-egzz), the wrapper then refuses its own prebuilt as stale (1270-5mz8),

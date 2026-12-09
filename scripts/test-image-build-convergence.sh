@@ -75,6 +75,15 @@ if [[ -s "$tmp/live.diff" ]] && ! git -C "$WT" apply --whitespace=nowarn "$tmp/l
     echo "FAIL: could not carry the checkout's uncommitted diff into the worktree" >&2
     git -C "$LIVE_ROOT" worktree remove --force "$WT" >/dev/null 2>&1; rm -rf "$tmp"; exit 1
 fi
+# The throwaway worktree has no target/, so build-image.sh's plan-binary
+# resolve would find nothing there and print a skip: line (#2188 eviction,
+# preflight-fixtures-default-target). Resolve it in the live checkout, made
+# absolute, and hand it down.
+if [[ -z "${TILLANDSIAS_PLAN_BIN:-}" ]]; then
+    _live_plan="$(cd "$LIVE_ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _live_plan=""
+    case "$_live_plan" in ./*) _live_plan="$LIVE_ROOT/${_live_plan#./}" ;; esac
+    [[ -n "$_live_plan" ]] && export TILLANDSIAS_PLAN_BIN="$_live_plan"
+fi
 ROOT="$WT"
 CONTAINERFILE="$ROOT/${CONTAINERFILE#"$LIVE_ROOT/"}"
 original_version="$tmp/VERSION.orig"
