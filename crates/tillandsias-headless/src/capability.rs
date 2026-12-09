@@ -241,7 +241,7 @@ pub(crate) fn next_epoch(
 }
 
 /// True when a consumer must treat the record as retrieve-only.
-#[allow(dead_code)] // consumers land with A2
+#[allow(dead_code)] // the forge-side consumer applies it; the host serves stale records as-is
 pub(crate) fn is_stale(r: &CapabilityRecord, now: chrono::DateTime<chrono::Utc>) -> bool {
     match chrono::DateTime::parse_from_rfc3339(&r.observed_at) {
         Ok(t) => (now - t.with_timezone(&chrono::Utc)).num_seconds() > r.max_age_secs as i64,
@@ -310,12 +310,158 @@ pub(crate) fn tray_write_capability() {
         observed_at: &now,
     });
     let path = cache_path(std::env::var("XDG_RUNTIME_DIR").ok());
-    match write_record(&path, rec) {
-        Ok(r) => {
+    match write_and_publish(&path, rec) {
+        Ok((r, _)) => {
             tracing::info!(path = %path.display(), epoch = r.epoch, profile = %r.profile, "capability record written")
         }
         Err(e) => tracing::warn!(path = %path.display(), %e, "capability record not written"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// A2 (order 2693-zfgk): CAP served as the MCP resource `forge-plan://capability`
+// on every forge's MCP lane socket, plus the `cap_changed` event.
+//
+// The forge reaches it only through its lane's unix socket
+// ($XDG_RUNTIME_DIR/tillandsias/mcp/<project>-<instance>/mcp.sock, mounted
+// into the forge). No TCP, no loopback address.
+//
+// Per-forge CAP: for now every forge is served the host record unchanged; the
+// per-forge adjustment the design allows is not made yet.
+//
+// cap_changed: an MCP `notifications/resources/updated` for the URI, sent to
+// every connection that sent `resources/subscribe` for it, ONLY when the epoch
+// increases. The epoch moves only on static changes, so warmth never sends it.
+// ---------------------------------------------------------------------------
+
+/// The resource's URI.
+pub(crate) const RESOURCE_URI: &str = "forge-plan://capability";
+
+/// Fields that describe live residency or warmth. Never served (A3 owns them).
+const LIVE_FIELDS: &[&str] = &["residency", "resident", "warmth", "warm", "loaded"];
+
+/// The `resources/list` entry.
+pub(crate) fn resource_descriptor() -> serde_json::Value {
+    serde_json::json!({
+        "uri": RESOURCE_URI,
+        "name": "capability",
+        "mimeType": "application/json",
+        "description": "This forge's capability record (CAP): static JSON naming the profile, \
+            accelerator, roles, models (ctx, synth_refusal_floor, fat), max_loaded, versions and \
+            capabilities. Cache it by `epoch`; subscribe for `notifications/resources/updated` \
+            (sent only when the epoch increases). STALE RULE: when now - `observed_at` exceeds \
+            `max_age_secs`, treat local lanes as retrieve-only (no local chat, no local experts) \
+            until a fresh record arrives. A stale record is still served. Holds no residency or \
+            warmth.",
+    })
+}
+
+/// The record as served: parsed through [`CapabilityRecord`] so only its
+/// declared static fields survive, then stripped of any live field.
+pub(crate) fn served_json(body: &str) -> Result<serde_json::Value, String> {
+    let rec: CapabilityRecord =
+        serde_json::from_str(body).map_err(|e| format!("capability record unreadable: {e}"))?;
+    let mut v = serde_json::to_value(rec).map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object_mut() {
+        for f in LIVE_FIELDS {
+            o.remove(*f);
+        }
+    }
+    Ok(v)
+}
+
+/// The `resources/read` result for the cache at `path`, or the JSON-RPC error
+/// body when there is no record yet.
+pub(crate) fn read_resource(path: &Path) -> serde_json::Value {
+    let served = std::fs::read_to_string(path)
+        .map_err(|e| format!("no capability record at {}: {e}", path.display()))
+        .and_then(|b| served_json(&b));
+    match served {
+        Ok(v) => serde_json::json!({ "result": { "contents": [{
+            "uri": RESOURCE_URI,
+            "mimeType": "application/json",
+            "text": v.to_string(),
+        }]}}),
+        Err(e) => serde_json::json!({ "error": { "code": -32002, "message": e } }),
+    }
+}
+
+/// The `cap_changed` event line.
+pub(crate) fn updated_notification() -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/resources/updated",
+        "params": { "uri": RESOURCE_URI },
+    })
+}
+
+/// A subscribed connection's writer (the lane's one shared writer).
+pub(crate) type Subscriber = std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>;
+
+static SUBSCRIBERS: std::sync::OnceLock<std::sync::Mutex<Vec<(u64, Subscriber)>>> =
+    std::sync::OnceLock::new();
+static NEXT_SUB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn subscribers() -> &'static std::sync::Mutex<Vec<(u64, Subscriber)>> {
+    SUBSCRIBERS.get_or_init(Default::default)
+}
+
+/// Removes its subscription when dropped (the connection closed).
+pub(crate) struct Subscription(u64);
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        subscribers()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// Subscribe a lane connection to `cap_changed`.
+pub(crate) fn subscribe(writer: Subscriber) -> Subscription {
+    let id = NEXT_SUB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    subscribers()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push((id, writer));
+    Subscription(id)
+}
+
+/// Send `cap_changed` to every subscriber. Returns how many it reached.
+pub(crate) fn notify_updated() -> usize {
+    let line = format!("{}\n", updated_notification());
+    let targets: Vec<Subscriber> = subscribers()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .map(|(_, w)| w.clone())
+        .collect();
+    targets
+        .iter()
+        .filter(|w| {
+            let mut s = w.lock().unwrap_or_else(|p| p.into_inner());
+            std::io::Write::write_all(&mut *s, line.as_bytes()).is_ok()
+        })
+        .count()
+}
+
+/// [`write_record`], then `cap_changed` iff the epoch increased over the
+/// record that was there before. Returns the record and whether it notified.
+pub(crate) fn write_and_publish(
+    path: &Path,
+    new: CapabilityRecord,
+) -> Result<(CapabilityRecord, bool), String> {
+    let prev_epoch = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<CapabilityRecord>(&s).ok())
+        .map(|r| r.epoch);
+    let rec = write_record(path, new)?;
+    let bumped = prev_epoch.is_none_or(|p| rec.epoch > p);
+    if bumped {
+        notify_updated();
+    }
+    Ok((rec, bumped))
 }
 
 #[cfg(test)]
@@ -514,5 +660,122 @@ mod tests {
             }
             assert_eq!(std::fs::read_to_string(&p).unwrap(), body, "{name} drifted");
         }
+    }
+
+    // ---- A2 (2693-zfgk): the resource and cap_changed, over a fake unix socket.
+
+    /// cap_changed fans out to a process-wide subscriber list; serialise the
+    /// tests that write records so one test never reads another's event.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn fake_lane() -> (Subscriber, std::os::unix::net::UnixStream) {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        (std::sync::Arc::new(std::sync::Mutex::new(ours)), theirs)
+    }
+
+    /// Every complete line waiting on the forge's end of the fake socket.
+    fn drain(s: &mut std::os::unix::net::UnixStream) -> Vec<serde_json::Value> {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        let _ = s.read_to_end(&mut raw); // WouldBlock ends it; bytes read are kept
+        String::from_utf8(raw)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn resource_read_serves_cap_json_without_residency() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut v = serde_json::to_value(host("linux", Some("10.0.0"))).unwrap();
+        v["residency"] = serde_json::json!({"qwen": "loaded"});
+        v["warmth"] = serde_json::json!("hot");
+        std::fs::write(&path, v.to_string()).unwrap();
+        let r = read_resource(&path);
+        let c = &r["result"]["contents"][0];
+        assert_eq!(c["uri"], RESOURCE_URI);
+        assert_eq!(c["mimeType"], "application/json");
+        let cap: serde_json::Value = serde_json::from_str(c["text"].as_str().unwrap()).unwrap();
+        serde_json::from_value::<CapabilityRecord>(cap.clone()).expect("valid CAP");
+        for f in LIVE_FIELDS {
+            assert!(cap.get(*f).is_none(), "{f} must never be served");
+        }
+        assert_eq!(cap["schema_version"], SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn resource_read_without_a_record_is_a_typed_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = read_resource(&dir.path().join(FILE_NAME));
+        assert_eq!(r["error"]["code"], -32002);
+    }
+
+    #[test]
+    fn stale_record_is_still_served_with_max_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut rec = host("linux", None);
+        rec.observed_at = "2020-01-01T00:00:00Z".into();
+        std::fs::write(&path, serde_json::to_string(&rec).unwrap()).unwrap();
+        assert!(is_stale(&rec, chrono::Utc::now()));
+        let r = read_resource(&path);
+        let cap: serde_json::Value =
+            serde_json::from_str(r["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(cap["max_age_secs"], DEFAULT_MAX_AGE_SECS);
+        assert_eq!(cap["observed_at"], "2020-01-01T00:00:00Z");
+        assert!(
+            resource_descriptor()["description"]
+                .as_str()
+                .unwrap()
+                .contains("retrieve-only")
+        );
+    }
+
+    #[test]
+    fn epoch_bump_sends_exactly_one_updated_notification() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write_record(&path, host("linux", None)).unwrap();
+        let (w, mut forge) = fake_lane();
+        let _sub = subscribe(w);
+        let (rec, bumped) = write_and_publish(&path, host("linux", Some("10.0.0"))).unwrap();
+        assert!(bumped);
+        assert_eq!(rec.epoch, 2);
+        let lines = drain(&mut forge);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["method"], "notifications/resources/updated");
+        assert_eq!(lines[0]["params"]["uri"], RESOURCE_URI);
+    }
+
+    #[test]
+    fn unchanged_rewrite_sends_no_notification() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write_record(&path, host("linux", None)).unwrap();
+        let (w, mut forge) = fake_lane();
+        let _sub = subscribe(w);
+        let mut later = host("linux", None);
+        later.observed_at = "2026-12-07T01:00:00Z".into();
+        let (rec, bumped) = write_and_publish(&path, later).unwrap();
+        assert!(!bumped);
+        assert_eq!(rec.epoch, 1);
+        assert!(drain(&mut forge).is_empty());
+    }
+
+    #[test]
+    fn dropped_subscription_gets_nothing() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write_record(&path, host("linux", None)).unwrap();
+        let (w, mut forge) = fake_lane();
+        drop(subscribe(w));
+        write_and_publish(&path, host("windows", None)).unwrap();
+        assert!(drain(&mut forge).is_empty());
     }
 }

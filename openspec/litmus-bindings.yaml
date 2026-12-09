@@ -765,6 +765,7 @@ specs:
   - litmus:local-models-experts-context
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
+  - litmus:capability-resource-served
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
   - litmus:router-meter-dump
