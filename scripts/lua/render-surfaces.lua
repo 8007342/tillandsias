@@ -45,18 +45,12 @@ if OUT == "" then
     verdict.emit("refused:render-surfaces:no-out", 2, "  why: set RENDER_OUT to the directory the surfaces are written to")
 end
 
--- ISO-8601 UTC -> unix seconds, without the host timezone (os.time is local).
-local function iso_secs(s)
-    local y, mo, d, h, mi, se = tostring(s):match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-    if not y then return nil end
-    y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
-    if mo <= 2 then y = y - 1 end
-    local era = math.floor(y / 400)
-    local yoe = y - era * 400
-    local doy = math.floor((153 * (mo + (mo > 2 and -3 or 9)) + 2) / 5) + d - 1
-    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-    local days = era * 146097 + doe - 719468
-    return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(se)
+-- The CAP trust rule and the media lines live in ONE module the forge start
+-- step (config-overlay/mcp/forge-media-guidance.lua) loads too (2711-iykj).
+local okm, msrc = pcall(fs.read, OVERLAY .. "/mcp/forge-media-lines.lua")
+local MEDIA = okm and msrc and load(msrc, "=forge-media-lines", "t")()
+if not MEDIA then
+    verdict.emit("could-not-run:render-surfaces:no-media-module", 3, "  why: " .. OVERLAY .. "/mcp/forge-media-lines.lua is missing")
 end
 
 local function read_json(path)
@@ -70,20 +64,11 @@ end
 -- ── the record, and the reason it is or is not trusted ──
 local cap, why = nil, "no-record"
 if CAP_PATH ~= "" then cap, why = read_json(CAP_PATH) end
-local mode = "live"
+local mode
 if not cap then
     mode = "retrieve-only:" .. why
-elseif cap.schema_version ~= 1 then
-    mode, cap = "retrieve-only:schema-" .. tostring(cap.schema_version), nil
 else
-    local seen, age = iso_secs(cap.observed_at), tonumber(cap.max_age_secs)
-    local now = iso_secs(env.get("RENDER_NOW") or time.iso_utc())
-    if not seen or not age or not now then
-        mode, cap = "retrieve-only:bad-observed_at", nil
-    elseif now - seen > age then
-        mode = string.format("retrieve-only:stale-%ds", now - seen)
-        cap = nil
-    end
+    cap, mode = MEDIA.trusted(cap, env.get("RENDER_NOW") or time.iso_utc())
 end
 local caps = (cap and cap.capabilities) or {}
 local local_chat = caps.local_chat == true
@@ -148,45 +133,10 @@ local function yn(b) return b and "yes" or "no" end
 local capline = string.format("capability: mode=%s profile=%s tier=%s local_chat=%s local_experts=%s vision=%s delegate=%s cloud=%s",
     mode, tostring(cap and cap.profile or "unknown"), tostring(cap and cap.accel and cap.accel.tier or "unknown"),
     yn(local_chat), yn(local_experts), yn(vision), yn(delegate), yn(cap == nil or caps.cloud ~= false))
-local agents_md = "<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
-    .. core:gsub("\n*$", "\n") .. "\n" .. capline .. "\n<!-- tillandsias:forge-core END -->\n"
-
 -- ── media lines (2711-iykj): one per present capability, none when absent ──
--- Wording is a DRAFT pending the operator's OK. Each line names at most
--- MEDIA_MAX_MODELS models so the first-turn block stays inside its budget.
-local MEDIA_MAX_MODELS = 3
-local media = (cap and type(cap.media) == "table") and cap.media or {}
-local afford = {}
-for _, a in ipairs(type(media.affordances) == "table" and media.affordances or {}) do afford[a] = true end
-local function models(kind)
-    local l = type(media[kind]) == "table" and media[kind] or {}
-    local names = {}
-    for i, id in ipairs(l) do
-        if i > MEDIA_MAX_MODELS then names[#names + 1] = "+" .. (#l - MEDIA_MAX_MODELS) .. " more" break end
-        names[#names + 1] = tostring(id)
-    end
-    return names
-end
-local MEDIA_KINDS = {
-    { "image", "make images", "POST /api/v1/images/generations" },
-    { "tts", "speak text aloud (TTS)", "POST /api/v1/audio/speech" },
-    { "transcribe", "transcribe audio (STT)", "POST /api/v1/audio/transcriptions" },
-    { "music", "make music and sound effects", nil },
-}
-local media_lines = {}
-for _, k in ipairs(MEDIA_KINDS) do
-    local kind, verb, route = k[1], k[2], k[3]
-    local names = models(kind)
-    if cap and caps[kind] == true and #names > 0 then
-        local line = "media: you can " .. verb .. " with " .. table.concat(names, ", ")
-        if route and afford["relay-media"] then line = line .. " via " .. route .. " on the lemonade relay" end
-        media_lines[#media_lines + 1] = line
-    end
-end
-if cap and afford.studio then media_lines[#media_lines + 1] = "media: Studio image pipelines (ComfyUI-style) are available" end
-if cap and afford.blender then media_lines[#media_lines + 1] = "media: headless Blender (blender -b) is available for 3D renders" end
+local media_lines = MEDIA.lines(cap)
 local media_block = #media_lines > 0 and (table.concat(media_lines, "\n") .. "\n") or ""
-agents_md = "<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
+local agents_md ="<!-- tillandsias:forge-core BEGIN (render-surfaces.lua; do not edit) -->\n"
     .. core:gsub("\n*$", "\n") .. "\n" .. capline .. "\n" .. media_block .. "<!-- tillandsias:forge-core END -->\n"
 local core_out = core:gsub("\n*$", "\n") .. (media_block ~= "" and ("\n" .. media_block) or "")
 

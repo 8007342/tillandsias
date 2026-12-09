@@ -328,11 +328,14 @@ elseif cmd == "about" then
     local topic = argv[2]
     local full = argv[3] == "--full" or argv[3] == "-f"
 
-    -- Media awareness (2711-iykj): the same `media:` lines render-surfaces.lua
-    -- wrote into AGENTS.md and the core prompt, from the capability record.
-    -- An empty or missing list means this forge has no local media tool.
+    -- Media awareness (2711-iykj): the same `media:` lines the forge-start
+    -- step (config-overlay/mcp/forge-media-guidance.lua, run by agent-profile.sh)
+    -- wrote into the agents' guidance, from the capability record. An empty or
+    -- missing list means this forge has no local media tool.
     if topic == "media" then
-        local path = env("TILLANDSIAS_MEDIA_CAPABILITIES") or "/home/forge/.config-overlay/media-capabilities.txt"
+        local dir = env("TILLANDSIAS_FORGE_GUIDANCE_DIR")
+            or ((env("HOME") or "/home/forge") .. "/.cache/tillandsias/forge-guidance")
+        local path = dir .. "/media-capabilities.txt"
         local body = sh("cat " .. q(path) .. " 2>/dev/null || true")
         if body:match("%S") then
             out(body)

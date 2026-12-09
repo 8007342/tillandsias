@@ -387,6 +387,26 @@ pub(crate) fn cache_path(xdg: Option<String>) -> PathBuf {
         .join(FILE_NAME)
 }
 
+/// The forge env var that carries the record into a forge at launch
+/// (2711-iykj). The forge-start step
+/// (images/default/config-overlay/mcp/forge-media-guidance.lua) reads it.
+pub(crate) const FORGE_ENV: &str = "TILLANDSIAS_CAPABILITY_JSON";
+
+/// The record as one compact JSON line for [`FORGE_ENV`], or `None` when the
+/// body is not a capability record (a forge then gets no record, which its
+/// start step reads as retrieve-only, never as a guess).
+pub(crate) fn forge_env_value(body: &str) -> Option<String> {
+    let rec: CapabilityRecord = serde_json::from_str(body).ok()?;
+    serde_json::to_string(&rec).ok()
+}
+
+/// `(FORGE_ENV, record)` from the tray's cache, when there is one.
+pub(crate) fn forge_env() -> Option<(&'static str, String)> {
+    let path = cache_path(std::env::var("XDG_RUNTIME_DIR").ok());
+    let body = std::fs::read_to_string(path).ok()?;
+    forge_env_value(&body).map(|v| (FORGE_ENV, v))
+}
+
 /// Reads the previous record (if any), bumps the epoch, and writes the new
 /// one atomically (temp file + rename) with mode 0444. Returns what it wrote.
 pub(crate) fn write_record(path: &Path, new: CapabilityRecord) -> Result<CapabilityRecord, String> {
@@ -410,8 +430,24 @@ pub(crate) fn write_record(path: &Path, new: CapabilityRecord) -> Result<Capabil
     Ok(rec)
 }
 
-/// The tray's run at startup on a Linux host (blocking; call from
-/// `spawn_blocking`). Reads the one profile selector, the cached accel probe
+/// The tray's capability thread (2711-iykj): rewrites the record every half
+/// `max_age_secs`, so a forge launched hours after the tray started still
+/// gets a FRESH record (the stale rule would otherwise make it
+/// retrieve-only, and its agents would deny the media tools it has). The
+/// epoch only moves when something other than `observed_at` changed.
+#[cfg(all(
+    target_os = "linux",
+    feature = "host-services",
+    not(feature = "listen-vsock")
+))]
+pub(crate) fn tray_refresh_loop() {
+    loop {
+        tray_write_capability();
+        std::thread::sleep(std::time::Duration::from_secs(DEFAULT_MAX_AGE_SECS / 2));
+    }
+}
+
+/// One write of the record on a Linux host (blocking). Reads the one profile selector, the cached accel probe
 /// and the Lemonade host-mode decision; with host mode on it also asks that
 /// same Lemonade for its model catalog (media awareness, 2711-iykj). It
 /// contacts nothing else and downloads nothing.
@@ -729,6 +765,18 @@ mod tests {
         });
         assert_eq!(r.media.image, vec!["img-a".to_string()]);
         assert!(r.capabilities.image);
+    }
+
+    #[test]
+    fn forge_env_carries_a_record_and_nothing_else() {
+        let rec = host_media(Some("9.1.2"), &["relay-media"]);
+        let pretty = serde_json::to_string_pretty(&rec).unwrap();
+        let v = forge_env_value(&pretty).expect("a record passes");
+        assert!(!v.contains('\n'), "one env line");
+        let back: CapabilityRecord = serde_json::from_str(&v).unwrap();
+        assert_eq!(back, rec);
+        assert_eq!(forge_env_value("{\"not\":\"a record\"}"), None);
+        assert_eq!(forge_env_value("garbage"), None);
     }
 
     #[test]

@@ -177,7 +177,7 @@ local TELLME = fs.read("images/default/cli/tellme") or ""
 local SH = fixture.posix_shell()
 local function tellme_media(list)
     local buf, stop = {}, {}
-    local e = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_MEDIA_CAPABILITIES = root .. "/" .. list }
+    local e = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_FORGE_GUIDANCE_DIR = root .. "/" .. list }
     local sink = { write = function(self, ...) for _, v in ipairs({ ... }) do buf[#buf + 1] = v end return self end,
         flush = function(self) return self end }
     local world = { string = string, table = table, math = math, ipairs = ipairs, pairs = pairs, select = select,
@@ -195,9 +195,9 @@ local function tellme_media(list)
     if not ok and got ~= stop then return "error: " .. tostring(got), nil end
     return table.concat(buf), stop.code
 end
-local tm, tc = tellme_media(med.out .. "/media-capabilities.txt")
+local tm, tc = tellme_media(med.out)
 check("media: tellme about media prints every media line", tc == 0 and tm == med_txt and med_txt ~= "", tm)
-local tn, tnc = tellme_media(cpu.out .. "/media-capabilities.txt")
+local tn, tnc = tellme_media(cpu.out)
 check("cpu: tellme about media lists none", tnc == 0 and not tn:find("media:", 1, true) and tn:find("no local media tool", 1, true) ~= nil, tn)
 
 for _, tag in ipairs({ "npu", "cpu", "stale", "none" }) do

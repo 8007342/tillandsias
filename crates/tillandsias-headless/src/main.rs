@@ -12011,6 +12011,12 @@ fn build_opencode_forge_args(
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
+    // 2711-iykj: the capability record, so the forge's start step can tell
+    // its agents which media tools exist.
+    #[cfg(target_os = "linux")]
+    if let Some((name, value)) = capability::forge_env() {
+        args.extend(["--env".into(), format!("{name}={value}")]);
+    }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
     if let Some(profile) = host_profile::host_profile() {
         args.extend([
@@ -23338,6 +23344,11 @@ fn build_forge_agent_run_args_with_vault(
     {
         spec = spec.env(name, value);
     }
+    // 2711-iykj: the capability record (see build_opencode_forge_args).
+    #[cfg(target_os = "linux")]
+    if let Some((name, value)) = capability::forge_env() {
+        spec = spec.env(name, value);
+    }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
     if let Some(profile) = host_profile::host_profile() {
         spec = spec.env(host_profile::PROFILE_ENV, profile);
@@ -24910,12 +24921,15 @@ async fn run_headless_async(
     // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
     // Reads the profile selector, the cached accel probe and the host-mode
     // decision; written atomically, 0444. Served as forge-plan://capability (A2).
+    // 2711-iykj: rewritten every half max_age so a forge's launch copy is fresh.
     #[cfg(all(
         target_os = "linux",
         feature = "host-services",
         not(feature = "listen-vsock")
     ))]
-    tokio::task::spawn_blocking(capability::tray_write_capability);
+    let _ = std::thread::Builder::new()
+        .name("capability".into())
+        .spawn(capability::tray_refresh_loop);
 
     // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
     // unless host mode is on (opt-in plus a loopback /health answer).

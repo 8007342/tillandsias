@@ -98,11 +98,46 @@ link_forge_generic_skills || true
 # there never reached a Claude or Codex agent elsewhere. ONE file, linked as
 # each harness's USER-level instructions, which every harness loads beneath a
 # project's own CLAUDE.md / AGENTS.md. Never overwrite a file already there.
+# ORDER 2711-iykj — media awareness. Before the guidance is linked, render it
+# with one `media:` line per media tool the capability record lists (the tray
+# passes the record as TILLANDSIAS_CAPABILITY_JSON at launch). The rendered
+# copy becomes TILLANDSIAS_FORGE_GUIDANCE, so the links below, and copilot's
+# instructions, point at it; `tellme about media` reads media-capabilities.txt
+# beside it. No record, no plan binary or a failed render leaves the shipped
+# guidance in place. Never fails: this file is sourced under set -e.
+TILLANDSIAS_FORGE_GUIDANCE_DIR="${TILLANDSIAS_FORGE_GUIDANCE_DIR:-${HOME:-/home/forge}/.cache/tillandsias/forge-guidance}"
+export TILLANDSIAS_FORGE_GUIDANCE_DIR
+render_forge_media_guidance() {
+    local overlay="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-${HOME:-/home/forge}/.config-overlay}"
+    local out="$TILLANDSIAS_FORGE_GUIDANCE_DIR" plan="${TILLANDSIAS_FORGE_PLAN_BIN:-tillandsias-plan}"
+    [ -f "$overlay/mcp/forge-media-guidance.lua" ] || return 0
+    command -v "$plan" >/dev/null 2>&1 || return 0
+    mkdir -p "$out" 2>/dev/null || return 0
+    # The Lua runner confines fs.* to a root; HOME holds both the overlay and
+    # the output in a forge, so it is the root (an overlay outside HOME just
+    # fails the render, and the shipped guidance stays).
+    TILLANDSIAS_REPO_ROOT="${HOME:-/home/forge}" FORGE_MEDIA_OUT="$out" FORGE_MEDIA_OVERLAY="$overlay" \
+        "$plan" script run "$overlay/mcp/forge-media-guidance.lua" >/dev/null 2>&1 || return 0
+    [ -s "$out/forge-agent-guidance.md" ] || return 0
+    TILLANDSIAS_FORGE_GUIDANCE="$out/forge-agent-guidance.md"
+    export TILLANDSIAS_FORGE_GUIDANCE
+    return 0
+}
+render_forge_media_guidance || true
+
 link_forge_agent_guidance() {
     local src="${TILLANDSIAS_FORGE_GUIDANCE:-${HOME:-/home/forge}/.config-overlay/mcp/forge-agent-guidance.md}"
     local home="${HOME:-/home/forge}" target
     [ -f "$src" ] || return 0
     for target in "$home/.claude/CLAUDE.md" "$home/.codex/AGENTS.md" "$home/.gemini/GEMINI.md" "$home/.config/opencode/AGENTS.md"; do
+        # 2711-iykj: a link THIS function made to the other guidance copy
+        # (shipped vs media-rendered) is re-pointed; anything else is kept.
+        if [ -L "$target" ] && [ "$(readlink "$target")" != "$src" ]; then
+            case "$(readlink "$target")" in
+                "${HOME:-/home/forge}/.config-overlay/mcp/forge-agent-guidance.md" | "$TILLANDSIAS_FORGE_GUIDANCE_DIR/forge-agent-guidance.md")
+                    rm -f "$target" ;;
+            esac
+        fi
         [ -e "$target" ] || [ -L "$target" ] && continue
         mkdir -p "${target%/*}" 2>/dev/null && ln -s "$src" "$target" 2>/dev/null
     done

@@ -6994,6 +6994,13 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Probe evidence-capture guard passed"
 
+    _step "Checking the forge start tells its agents which media tools exist (2711-iykj)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-media-guidance.lua" 2>&1; then
+        _error "a forge with a media model in its capability record no longer lists it in the agents' AGENTS.md, or lists one it lacks (2711-iykj) — the local models will again say they cannot make images"
+        exit 1
+    fi
+    _info "Forge media guidance fixture passed"
+
     _step "Checking a gate stamp cannot be written unearned (940-f77j)..."
     # 2234-gmmc: the fixture is Lua. No runnable plan binary is a failed check.
     _gsme_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _gsme_plan=""
