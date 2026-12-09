@@ -2240,7 +2240,8 @@ start_expert_serve_fail_soft() {
         local corpus_sh corpus_root
         corpus_sh="${FORGE_EXPERT_CORPUS_SH:-/usr/local/lib/tillandsias/forge-expert-corpus.sh}"
         if [ -r "$corpus_sh" ]; then
-            corpus_root="$(bash "$corpus_sh" root "$project_dir" 2>/dev/null | tail -n 1)"
+            corpus_root="$(bash "$corpus_sh" root "$project_dir" 2>/dev/null)" || true
+            corpus_root="${corpus_root##*$'\n'}"  # last line (2738-x9yj: tail -n 1 before)
             [ -d "$corpus_root" ] && project_dir="$corpus_root"
         fi
     fi
@@ -3175,7 +3176,8 @@ harness_record_last_good() {
     # $1 = binary, $2 = npm package. Probe first; record only working installs.
     local ver
     harness_probe "$1" || return 1
-    ver="$(npm ls -g --depth=0 "$2" 2>/dev/null | grep -oE '@[0-9][^ ]*' | tail -1 | tr -d '@')"
+    ver="$(npm ls -g --depth=0 "$2" 2>/dev/null | grep -oE '@[0-9][^ ]*')" || true
+    ver="${ver##*$'\n'}"; ver="${ver//@/}"  # last match, no @ (2738-x9yj: tail -1 and tr -d before)
     [ -n "$ver" ] && echo "$ver" > "$(harness_last_good_file "$1")" 2>/dev/null
     return 0
 }
@@ -4192,7 +4194,7 @@ ensure_openspec_pinned() {
     mkdir -p "$HOME/.cache/tillandsias-project" 2>/dev/null || true
     printf '%s\n' "$pin" >"$(openspec_pin_marker)" 2>/dev/null || true
     if [ -n "${OS_BIN:-}" ] && [ -x "$OS_BIN" ]; then
-        have="$("$OS_BIN" --version 2>/dev/null | tail -n 1)"
+        have="$("$OS_BIN" --version 2>/dev/null)" || true; have="${have##*$'\n'}"  # last line (2738-x9yj)
         if [ "$have" = "$pin" ]; then
             trace_lifecycle "openspec" "pinned $pin already installed"
             return 0
@@ -4210,7 +4212,7 @@ ensure_openspec_pinned() {
     done
     if npm install -g --no-audit --no-fund "@fission-ai/openspec@$pin" >/dev/null 2>&1; then
         OS_BIN="${NPM_CONFIG_PREFIX:-/usr/local}/bin/openspec"
-        have="$("$OS_BIN" --version 2>/dev/null | tail -n 1)"
+        have="$("$OS_BIN" --version 2>/dev/null)" || true; have="${have##*$'\n'}"  # last line (2738-x9yj)
     else
         have=""
     fi
@@ -4863,7 +4865,7 @@ populate_hot_paths() {
 
         if [ -f "$img_path" ]; then
             # Same relative path exists in forge baked layer -> SHADOW.
-            reason="$(_read_frontmatter_field "$src_path" override_reason | head -n1)"
+            reason="$(_read_frontmatter_field "$src_path" override_reason)" || true; reason="${reason%%$'\n'*}"  # first line (2738-x9yj: head -n1 before)
             echo "[cheatsheet override] ${rel} → project version (reason: ${reason:-<no override_reason set>})"
             if [ -n "$shadows" ]; then
                 _inject_override_callout "$src_path" "$dest_path"
