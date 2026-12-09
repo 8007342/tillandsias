@@ -16,7 +16,7 @@
 # that let the reconciliation find this fixture unbound by grep.
 STEP_DESC="Checking the inference models mkdir fails loud where it happens, naming ownership (1183-j9dk)"
 STEP_LUA="scripts/lua/test-inference-mkdir-fatal-1183-j9dk.lua"
-STEP_ERROR="the inference entrypoint's models-mkdir guard regressed (1183-j9dk) — a container that cannot create \${OLLAMA_MODELS}.tools may again warn and fall through to a fatal tar four lines later, naming a missing directory instead of the ownership that caused it; see the verdict line above"
+STEP_ERROR="the inference entrypoint's models-mkdir guard regressed (1183-j9dk) — a container that cannot create \${LEMONADE_ROOT} in the models volume may again warn and fall through to a fatal tar four lines later, naming a missing directory instead of the ownership that caused it; see the verdict line above"
 STEP_OK="Inference models-mkdir fail-loud check passed"
 
 # ORDER 1183-j9dk. Exit 3 means THIS HOST COULD NOT CONSTRUCT THE PRECONDITION,

@@ -5,7 +5,7 @@
 # the ONLY shared tier-row source (SLOT-7, req-id e52fc9d8). Both engine slots
 # resolve it through their adapters (models.ollama.tsv, models.llama-server.tsv)
 # via the POSIX resolver tiers.sh. The inference entrypoint no longer carries
-# the ladder or the pull list inline, and the forge's tillandsias-models reads
+# the ladder or the pull list inline (since 2719-psdf it pulls no tier model), and the forge's tillandsias-models reads
 # byte-identical copies (images/default/cli/tiers/) because its build context
 # cannot reach images/inference.
 #
@@ -45,7 +45,10 @@ critical_path:
 
   - step: "no tier row is written inline in the inference entrypoint any more"
     # The ladder and the pulls are resolved from the table; a reintroduced literal fails here.
-    command: "set -u; inline() { n=$(grep -c -E 'ollama pull qwen|TIER=\"T[02-5]\"|VRAM_GB\" -ge|RAM_GB\" -ge' \"$1\" || true); echo \"$n\"; }; n=$(inline images/inference/entrypoint.sh); [ \"$n\" = 0 ] && grep -Fq '. \"$TIERS_SH\"' images/inference/entrypoint.sh && grep -Fq 'COPY tiers/ /usr/local/share/tillandsias/tiers/' images/inference/Containerfile && echo 'ok: no inline tier rows; entrypoint sources the shipped resolver' || { echo \"FAIL: $n inline tier row(s) in images/inference/entrypoint.sh, or the resolver is not wired\"; exit 1; }"
+    # 2719-psdf: the entrypoint no longer pulls tier models at all (lemond is the only
+    # server and provisions its own), so it sources no resolver; the table stays the
+    # forge CLI's source.
+    command: "set -u; inline() { n=$(grep -c -E 'ollama pull qwen|TIER=\"T[02-5]\"|VRAM_GB\" -ge|RAM_GB\" -ge' \"$1\" || true); echo \"$n\"; }; n=$(inline images/inference/entrypoint.sh); [ \"$n\" = 0 ] && echo 'ok: no inline tier rows; the entrypoint pulls no tier model (2719-psdf: Lemonade provisions its own)' || { echo \"FAIL: $n inline tier row(s) in images/inference/entrypoint.sh\"; exit 1; }"
     timeout_ms: 5000
     expected_behavior: "ok: no inline tier rows"
 
@@ -62,12 +65,6 @@ critical_path:
     command: "set -u; for c in '40 0 T5' '32 0 T5' '31 0 T4' '16 0 T4' '15 0 T3' '8 0 T3' '0 32 T3' '7 31 T2' '4 0 T2' '0 16 T2' '3 15 T1' '0 0 T1'; do set -- $c; got=$(sh images/inference/tiers/tiers.sh classify $1 $2); [ \"$got\" = \"$3\" ] || { echo \"FAIL: vram=$1 ram=$2 -> $got, want $3\"; exit 1; }; done; echo 'ok: ladder parity (12 boundary points), T0 never selected'"
     timeout_ms: 8000
     expected_behavior: "ok: ladder parity"
-
-  - step: "the entrypoint's DEFAULT_MODELS literal is the T0 baseline the table names"
-    # The literal stays (order 168, pinned by litmus:zen-default-with-ollama-shape); it must equal the table's T0 row through the ollama adapter.
-    command: "set -u; t0=$(sh images/inference/tiers/tiers.sh models T0); tag=$(sh images/inference/tiers/tiers.sh artifact ollama \"$t0\"); want=\"DEFAULT_MODELS=\\\"\\${TILLANDSIAS_DEFAULT_MODELS:-$tag}\\\"\"; grep -Fq \"$want\" images/inference/entrypoint.sh || { echo \"FAIL: DEFAULT_MODELS default is not $tag\"; exit 1; }; T=$(mktemp -d \"${TMPDIR:-/tmp}/tier-default.XXXXXX\"); sed 's/TILLANDSIAS_DEFAULT_MODELS:-qwen2.5:0.5b/TILLANDSIAS_DEFAULT_MODELS:-llama3.2:3b/' images/inference/entrypoint.sh > \"$T/ep\"; if grep -Fq \"$want\" \"$T/ep\"; then rm -rf \"$T\"; echo 'BROKEN: negative control - a changed default still matched'; exit 1; fi; rm -rf \"$T\"; echo \"ok: DEFAULT_MODELS default ($tag) is the table's T0 ($t0); negative control: a changed default is caught\""
-    timeout_ms: 5000
-    expected_behavior: "ok: DEFAULT_MODELS default"
 
   - step: "the resolver and the table are POSIX sh / plain data, no python"
     command: "sh -n images/inference/tiers/tiers.sh || { echo 'FAIL: tiers.sh is not POSIX sh'; exit 1; }; code=$(grep -vE '^[[:space:]]*#' images/inference/tiers/tiers.sh); if grep -qE '(^|[^a-zA-Z])python[0-9]?([^a-zA-Z]|$)' <<<\"$code\"; then echo 'FAIL: tiers.sh invokes python'; exit 1; fi; echo 'ok: POSIX resolver, data table'"

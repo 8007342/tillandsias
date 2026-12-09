@@ -61,7 +61,7 @@ api_up() { curl -fsS --max-time 3 "$ENDPOINT/api/version" >/dev/null 2>&1; }
 # WHICH LANE IS ANSWERING? (order 1249-xngp, and this script needed it itself.)
 # An API on 11434 proves an engine is up; it does NOT prove the engine is the
 # bare-metal one this script exists to provide. FOUND THE HARD WAY on macuahuitl:
-# a containerised ollama is visible to the HOST as an `ollama serve` process, so
+# a containerised ollama is visible to the HOST as an ollama daemon process, so
 # pgrep reports a bare-metal engine that does not exist — its cgroup reads
 # `libpod-<id>`. A port probe plus a pgrep therefore BOTH say "bare metal is
 # running" when only a container is. Ask podman, which is the only source that
@@ -74,7 +74,8 @@ container_holds_port() {
     # an enclave DNS name), so also accept a running ollama whose cgroup is a
     # libpod slice — the discriminator that actually settled this on macuahuitl.
     local _p
-    for _p in $(pgrep -f 'ollama serve' 2>/dev/null); do
+    # -x on the process name, not -f on argv: argv would match this script.
+    for _p in $(pgrep -x ollama 2>/dev/null); do
         grep -q 'libpod-' "/proc/$_p/cgroup" 2>/dev/null && return 0
     done
     return 1

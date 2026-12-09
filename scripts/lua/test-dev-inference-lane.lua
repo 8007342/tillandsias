@@ -151,7 +151,7 @@ d, a = case_dir("macdown")
 local e
 rc, o, e = run_ensure(a, "macos-native")
 arm("5 MACOS-DOWN no engine on macOS is refused with the remedy",
-    rc == 1 and o == "blocked:no-engine:macos-native" and e:find("ollama serve", 1, true) ~= nil, rc .. " " .. o)
+    rc == 1 and o == "blocked:no-engine:macos-native" and e:find("host-native ollama", 1, true) ~= nil, rc .. " " .. o)
 
 -- 6 PROBE
 d, a = case_dir("probe")

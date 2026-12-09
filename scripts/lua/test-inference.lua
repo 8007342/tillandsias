@@ -10,7 +10,7 @@
 -- The cache holds multi-GB model blobs, so redirecting it would force a full
 -- re-download on every run and the test would stop being run at all. A
 -- simultaneous app run touching the same cache can race this test; accepted
--- because ollama's blob store is content-addressed and read-mostly.
+-- because the model store is content-addressed and read-mostly.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-inference.lua [-- <image>]
 -- Verdict: ok:inference-diagnostic:healthy | blocked:inference-diagnostic:<why>
@@ -53,9 +53,8 @@ proc.run({ argv = { "mkdir", "-p", cache }, timeout_ms = 10000 })
 out.line("[diagnostic] Launching container with model cache at: " .. cache)
 local r = podman({ "run", "--detach", "--name", NAME, "--hostname", "inference",
     "--cap-drop=ALL", "--security-opt=no-new-privileges", "--userns=keep-id",
-    "--env", "OLLAMA_DEBUG=1",
     "-v", cache .. ":/home/ollama/.ollama/models:rw",
-    image, "/usr/bin/ollama", "serve" }, 120000)
+    image }, 120000)
 if r.code ~= 0 then
     out.line("[diagnostic] ERROR: failed to start inference container: " .. text.trim((r.stderr or "") .. (r.stdout or "")))
     cleanup()
@@ -68,12 +67,15 @@ if podman({ "wait", "--condition=healthy", NAME }, 300000).code ~= 0 then
     fail("unhealthy")
 end
 
-out.line("[diagnostic] Verifying /api/version inside the container...")
-if podman({ "exec", NAME, "sh", "-lc", "curl -fsS http://127.0.0.1:11434/api/version >/dev/null" }, 60000).code ~= 0 then
+-- 2719-psdf: lemond is the only server; :11434 is its Ollama-compatible routes
+-- behind the image's caddy shim, so both are asked.
+out.line("[diagnostic] Verifying Lemonade /api/v1/health and :11434 /api/version inside the container...")
+if podman({ "exec", NAME, "curl", "-fsS", "-o", "/dev/null", "http://localhost:13305/api/v1/health" }, 60000).code ~= 0
+    or podman({ "exec", NAME, "curl", "-fsS", "-o", "/dev/null", "http://localhost:11434/api/version" }, 60000).code ~= 0 then
     out.line("[diagnostic] ERROR: inference API probe failed")
     fail("api-probe-failed")
 end
 
-out.line("[diagnostic] Inference container is healthy and serving /api/version")
+out.line("[diagnostic] Inference container is healthy: Lemonade answers on :13305 and :11434")
 cleanup()
 verdict.emit("ok:inference-diagnostic:healthy", 0)

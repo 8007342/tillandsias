@@ -15,4 +15,4 @@ STEP_SECOND_REGIME="macbookair 2026-11-25 darwin ok:inference-engine-pinned-and-
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="images/inference/entrypoint.sh openspec/specs/inference-container/spec.md scripts/install.sh scripts/lua/test-inference-engine-pinned-and-npu-honest.lua"
+STEP_READS="images/inference/entrypoint.sh images/inference/lemonade-lane.sh openspec/specs/inference-container/spec.md scripts/install.sh scripts/lua/test-inference-engine-pinned-and-npu-honest.lua"

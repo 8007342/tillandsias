@@ -1,6 +1,6 @@
 -- @trace order:2555-xx2m, order:2557-9tjn, spec:inference-container
 --
--- test-inference-lemonade-enclave-only.lua — the Lemonade beside ollama in the inference
+-- test-inference-lemonade-enclave-only.lua — the Lemonade Server of the inference
 -- image is pinned and verified, reached by its enclave name only, never published to the
 -- host, and locked to one GPU runtime. STATIC over the Containerfile, the lane script and
 -- the launcher; no download, no container.
@@ -9,7 +9,9 @@
 --   3 verified before unpacking, at first run (2589-lmfr), never at image creation
 --               4 forges get the enclave NAME, never an IP
 --   5 the launcher publishes no Lemonade port to the host
---   6 the lane pins one backend and locks fetching (2557)   7 opt-out exists
+--   6 the lane pins one backend and locks fetching (2557)
+--   7 no opt-out of its own: lemond is the only server (2719-psdf); a host
+--     without local inference sets TILLANDSIAS_NO_LOCAL_INFERENCE instead
 --   8 CONTROL the spec still has the enclave-only requirement
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-inference-lemonade-enclave-only.lua
@@ -57,7 +59,7 @@ T:arm("6b the lane locks fetching another backend", text.contains(LANE, "no_fetc
 T:arm("6e the lane bounds the context (auto would reserve ~30 GB)", LANE:find('"ctx_size=${TILLANDSIAS_LEMONADE_CTX:-', 1, true) ~= nil, "no ctx_size bound")
 T:arm("6c the lane keeps several models resident", LANE:find("max_loaded_models=", 1, true) ~= nil, "no max_loaded_models")
 T:arm("6d ROCm is never the automatic choice", not LANE:find("echo rocm", 1, true), "the auto path can pick rocm")
-T:arm("7 TILLANDSIAS_LEMONADE=0 turns the lane off", text.contains(LANE, '"${TILLANDSIAS_LEMONADE:-1}" = "0"'), "no opt-out")
+T:arm("7 the lane has no opt-out of its own (2719-psdf: lemond is the only server)", not text.contains(LANE, "TILLANDSIAS_LEMONADE:-1"), "TILLANDSIAS_LEMONADE=0 would leave the container serving nothing")
 
 local spec = "openspec/changes/enclave-lemonade-linux/specs/inference-container/spec.md"
 local live = "openspec/specs/inference-container/spec.md"

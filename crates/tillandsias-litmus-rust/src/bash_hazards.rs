@@ -391,7 +391,10 @@ mod tests {
 
     #[test]
     fn pgrep_needs_a_literal_not_a_variable() {
-        assert_eq!(shapes("pgrep -f 'ollama serve'\n"), vec!["pgrep-f-literal"]);
+        assert_eq!(
+            shapes("pgrep -f 'llama-server --port'\n"),
+            vec!["pgrep-f-literal"]
+        );
         assert!(shapes("pgrep -f -- \"$1\"\n").is_empty());
     }
 

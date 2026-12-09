@@ -7506,12 +7506,12 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Stranded-sweep predicate fixture passed"
 
-    _step "Checking the inference pull-failure classifier (525)..."
-    if ! _run_lua_decider "scripts/lua/test-inference-pull-failure-classification.lua" 2>&1; then
-        _error "a TLS-trust pull failure stopped being distinguishable from an empty cache (525) — see the failing case above"
+    _step "Checking the inference image runs Lemonade alone (2719-psdf)..."
+    if ! _run_lua_decider "scripts/lua/test-inference-lemonade-only.lua" 2>&1; then
+        _error "the inference image grew a second server, an ollama install or OLLAMA_* env, or stopped supervising lemond (2719-psdf) — see the failing arm above"
         exit 1
     fi
-    _info "Inference pull-failure classifier passed"
+    _info "Inference Lemonade-only fixture passed"
 
     _step "Checking backgrounded entrypoint jobs redirect stderr (702-6jza D4)..."
     # PORTED to Lua (1526-gv3t): scripts/lua/check-backgrounded-jobs-redirect-stderr.lua.

@@ -674,44 +674,22 @@ fn default_lemonade() -> Arc<dyn LemonadeEngine> {
     Arc::new(Absent)
 }
 
-/// Production: the inference container's ollama, asked from inside it (the
-/// enclave network is internal; the same path accel_probe uses for /api/ps).
-pub struct ContainerOllama;
+/// Production since 2719-psdf: there is no ollama daemon. The inference
+/// container runs Lemonade alone, whose residents the arbiter reads through
+/// [`lemonade()`]. Asking :11434 instead would reach lemond's Ollama-compatible
+/// routes and list Lemonade's residents a second time, as "ollama" ones a forge
+/// may unload, which relay ruling (b) forbids. So the ollama engine is absent:
+/// `ps` cannot answer and nothing is unloaded through it.
+pub struct NoOllama;
 
-impl LlmEngine for ContainerOllama {
+impl LlmEngine for NoOllama {
     fn ps(&self) -> Option<String> {
-        let c = crate::accel_probe::resolve_inference_container()?;
-        crate::accel_probe::inference_container_exec(
-            &c,
-            &[
-                "curl",
-                "-fsS",
-                "--max-time",
-                "2",
-                "http://127.0.0.1:11434/api/ps",
-            ],
-        )
+        None
     }
     fn unload(&self, model: &str) -> Result<(), String> {
-        let c = crate::accel_probe::resolve_inference_container()
-            .ok_or("inference_unreachable: no inference container")?;
-        let body = serde_json::json!({ "model": model, "keep_alive": 0 }).to_string();
-        crate::accel_probe::inference_container_exec(
-            &c,
-            &[
-                "curl",
-                "-fsS",
-                "--max-time",
-                "30",
-                "-X",
-                "POST",
-                "-d",
-                &body,
-                "http://127.0.0.1:11434/api/generate",
-            ],
-        )
-        .map(|_| ())
-        .ok_or_else(|| format!("unload_failed: ollama refused keep_alive=0 for {model}"))
+        Err(format!(
+            "inference_unreachable: no ollama engine; why: the inference container runs Lemonade only (2719-psdf), so {model} is not an ollama resident; remedy: unload Lemonade models with gpu.unload_model from the host"
+        ))
     }
 }
 
@@ -815,7 +793,7 @@ pub fn arbiter() -> Arc<Arbiter> {
         return a;
     }
     Arc::new(Arbiter {
-        llm: Arc::new(ContainerOllama),
+        llm: Arc::new(NoOllama),
         meter: Arc::new(HostVram),
         policy: Policy::Evict,
         settle: Duration::from_secs(10),

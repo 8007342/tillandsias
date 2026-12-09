@@ -312,12 +312,10 @@ log_step "Starting inference container (non-blocking)..."
         --security-opt=label=disable \
         --userns=keep-id \
         --pids-limit=1024 \
-        --env "OLLAMA_DEBUG=1" \
         "${inference_env_args[@]}" \
         -v "$HOME/.cache/tillandsias/models:/home/ollama/.ollama/models:rw" \
         --mount "type=bind,source=$CERTS_DIR/intermediate.crt,target=/etc/tillandsias/ca.crt,readonly=true" \
-        "$INFERENCE_IMAGE" \
-        /usr/bin/ollama serve >/tmp/inference-start.log 2>&1; then
+        "$INFERENCE_IMAGE" >/tmp/inference-start.log 2>&1; then
         log_error "Failed to start inference container"
         exit 1
     fi

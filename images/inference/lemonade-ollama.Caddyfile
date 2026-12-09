@@ -1,0 +1,31 @@
+# @trace spec:inference-container, order:2719-psdf
+# The :11434 compatibility address. The ollama daemon used to own it; lemond is
+# now the inference container's only server, and it answers the Ollama API
+# (/api/version, /api/tags, /api/chat, /api/generate, /api/embed, /api/ps, ...)
+# on its own port beside its /api/v1 routes. This proxy holds no model and makes
+# no decision: every request goes to lemond verbatim, and a dead lemond is a 502,
+# so the launcher's /api/version readiness probe answers only while lemond does.
+# The dial timeout makes a dead lemond a fast 502. There is no header or read
+# timeout: a non-streamed /api/generate sends its headers only when it is done.
+{
+	admin off
+	auto_https off
+	persist_config off
+	log {
+		output stderr
+		level WARN
+	}
+}
+
+:11434 {
+	# Readers of the old address that spoke OpenAI there (http://inference:11434/v1,
+	# the forge's ollama provider) reach lemond's OpenAI routes, which live
+	# under /api/v1.
+	@openai path /v1/*
+	rewrite @openai /api{path}
+	reverse_proxy localhost:{$LEMONADE_PORT} {
+		transport http {
+			dial_timeout 250ms
+		}
+	}
+}

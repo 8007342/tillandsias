@@ -730,17 +730,12 @@ specs:
   - litmus:enclave-isolation
   - litmus:inference-readiness-probe-shape
   - litmus:dev-inference-ensure-refusals-carry-affordance
-  - litmus:inference-deferred-model-pulls
   - litmus:configure-ollama-refusals-carry-affordance
   - litmus:inference-container-implementation-shape
-  - litmus:inference-firstrun-default-models-shape
   - litmus:inference-tier-probe-shape
   - litmus:npu-vendor-tier-line
   - litmus:inference-gpu-device-args
   - litmus:inference-engine-slot-boundary-shape
-  - litmus:inference-model-preload-policy
-  - litmus:inference-model-warm-timing
-  - litmus:inference-engine-payload-and-tuning
   coverage_ratio: 85
   last_verified: '2026-07-29'
 - spec_id: inference-engine-slots
@@ -748,7 +743,6 @@ specs:
   litmus_tests:
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-tier-table-migration
-  - litmus:inference-llama-server-lane-shape
   - litmus:inference-engine-parity-shape
   - litmus:inference-policy-router-implementation
   - litmus:enclave-isolation

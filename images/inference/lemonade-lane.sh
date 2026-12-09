@@ -1,18 +1,22 @@
 #!/bin/sh
 # @trace order:2555-xx2m, spec:inference-container
 #
-# lemonade-lane.sh — start Lemonade Server beside ollama in the inference
-# container. Sourced by entrypoint.sh after ollama is up and before
-# tillandsias_supervise, so supervise.sh forwards SIGTERM to lemond as one of
-# the container's background jobs.
+# lemonade-lane.sh — start Lemonade Server, the inference container's ONE
+# supervised server (2719-psdf). Sourced by entrypoint.sh, which then supervises
+# $LEMONADE_PID: supervise.sh waits on lemond and forwards SIGTERM to it and to
+# every background job (the provisioner and the :11434 compatibility shim).
 #
 # ADDRESS. lemond listens on every interface OF THIS CONTAINER, which sits on the
 # internal enclave network only and publishes no port. Forges reach it by name:
 #     http://inference:13305/api/v1
 # The host never reaches it over TCP; the tray uses `podman exec` (a socket
-# channel), exactly as it does for ollama.
+# channel).
 #
-# STATE lives in the model volume, beside ollama's, so a container rebuild
+# :11434, the address the ollama daemon used to own, stays answered: caddy
+# reverse-proxies it to lemond's Ollama-compatible /api/* routes
+# (tillandsias_ollama_compat_shim). caddy serves no model; it is the address.
+#
+# STATE lives in the model volume, so a container rebuild
 # keeps downloaded backends and weights:
 #     $LEMONADE_ROOT/cache   lemond's cache dir (backends under bin/)
 #     $LEMONADE_ROOT/config  lemond's config.json
@@ -26,13 +30,16 @@
 # store, so here config/ is created fresh inside it. Weights are reused in
 # place, never copied.
 #
-# OPT-OUT: TILLANDSIAS_LEMONADE=0 leaves the lane off; ollama is unaffected.
+# NO OPT-OUT of its own: lemond is the only server here. A host that wants no
+# local inference sets TILLANDSIAS_NO_LOCAL_INFERENCE, and the launcher does not
+# create this container at all.
 #
-# FAILURE never takes ollama down: a lane that cannot start logs one line and
-# returns, and the container keeps serving inference:11434.
+# FAILURE is fatal: a lane that cannot install or start lemond logs one line with
+# its reason= and returns non-zero, and entrypoint.sh exits so the next launch
+# retries (the launcher's readiness wait reports DEGRADED meanwhile).
 
 # ENGINE, pinned and verified at FIRST RUN (order 2589-lmfr), the same way the
-# entrypoint installs ollama: the image is microdnf-only at creation
+# entrypoint used to install ollama: the image is microdnf-only at creation
 # (litmus default-image-containerfile-shape), so the "embeddable" Lemonade
 # tarball is fetched here, checked against its pinned SHA-256 BEFORE it is
 # unpacked, and kept in the model volume so later starts skip the download.
@@ -43,7 +50,7 @@ case "$(uname -m)" in
     aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="9cf51f6ac84ef3c4616fa5ebf5a11744e0d670fb127fbab4501f4c8498e87dcf" ;;
     *)               LEMONADE_ARCH="";      LEMONADE_SHA256="" ;;
 esac
-LEMONADE_TOOLS="${LEMONADE_TOOLS:-${OLLAMA_MODELS:-/home/ollama/.ollama/models/}.tools/lemonade/$LEMONADE_VERSION}"
+LEMONADE_TOOLS="${LEMONADE_TOOLS:-${MODELS_DIR:-/home/ollama/.ollama/models/}.tools/lemonade/$LEMONADE_VERSION}"
 LEMONADE_BIN="${LEMONADE_BIN:-$LEMONADE_TOOLS/lemond}"
 LEMONADE_PORT="${LEMONADE_PORT:-13305}"
 LEMONADE_ROOT="${LEMONADE_ROOT:-/home/ollama/.ollama/models/.lemonade}"
@@ -64,7 +71,7 @@ tillandsias_lemonade_install() {
     _tli_name="lemonade-embeddable-${LEMONADE_VERSION}-ubuntu-${LEMONADE_ARCH}"
     if ! curl -fsSL --retry 2 -o "$_tli_tmp/lemonade.tar.gz" \
         "https://github.com/lemonade-sdk/lemonade/releases/download/v${LEMONADE_VERSION}/${_tli_name}.tar.gz"; then
-        echo "[inference] lemonade: not started — download of $LEMONADE_VERSION failed (ollama is unaffected)" >&2
+        echo "[inference] lemonade: not started — download of $LEMONADE_VERSION failed reason=engine-download-failed" >&2
         rm -rf "$_tli_tmp"; return 1
     fi
     _tli_got="$(sha256sum "$_tli_tmp/lemonade.tar.gz" 2>/dev/null | cut -d" " -f1)"
@@ -83,25 +90,38 @@ tillandsias_lemonade_install() {
 }
 
 tillandsias_lemonade_lane() {
-    if [ "${TILLANDSIAS_LEMONADE:-1}" = "0" ]; then
-        echo "[inference] lemonade: off (TILLANDSIAS_LEMONADE=0)" >&2
-        return 0
-    fi
     if ! mkdir -p "$LEMONADE_ROOT/cache" "$LEMONADE_ROOT/config" "$LEMONADE_ROOT/hf" 2>/dev/null; then
-        echo "[inference] lemonade: not started — cannot create $LEMONADE_ROOT in the model volume" >&2
-        return 0
+        echo "[inference] lemonade: not started — cannot create $LEMONADE_ROOT in the model volume reason=models-volume-unwritable" >&2
+        return 1
     fi
-    # In the background, so a first-run download never delays ollama. The
-    # subshell execs lemond, so the job supervise.sh signals IS lemond.
+    # In the FOREGROUND (2719-psdf): with no other server in the container, a
+    # first-run download delays readiness instead of racing it. Later starts
+    # find the verified engine in the model volume and skip the fetch.
+    tillandsias_lemonade_install || return 1
+    tillandsias_lemonade_provision &
+    echo "[inference] lemonade: starting — forges reach http://inference:${LEMONADE_PORT}/api/v1" >&2
+    # The subshell execs lemond, so the PID supervise.sh waits on IS lemond.
     (
-        tillandsias_lemonade_install || exit 0
-        tillandsias_lemonade_provision &
-        echo "[inference] lemonade: starting — forges reach http://inference:${LEMONADE_PORT}/api/v1" >&2
         HF_HOME="$LEMONADE_ROOT/hf" exec "$LEMONADE_BIN" \
             --host 0.0.0.0 --port "$LEMONADE_PORT" --no-broadcast --log-file disabled \
             "$LEMONADE_ROOT/cache" "$LEMONADE_ROOT/config"
     ) &
     LEMONADE_PID=$!
+}
+
+# :11434 (2719-psdf): the address the ollama daemon used to own, kept for every
+# reader of it (forge discovery, embeddings, the launcher's readiness probe).
+# caddy reverse-proxies it to lemond's Ollama-compatible /api/* routes; it holds
+# no model and makes no decision. A shim that cannot start is logged, not fatal:
+# Lemonade's own API on :13305 is unaffected.
+LEMONADE_COMPAT_SHIM="${LEMONADE_COMPAT_SHIM:-/usr/local/share/tillandsias/lemonade-ollama.Caddyfile}"
+tillandsias_ollama_compat_shim() {
+    if ! command -v caddy >/dev/null 2>&1 || [ ! -r "$LEMONADE_COMPAT_SHIM" ]; then
+        echo "[inference] lemonade: :11434 shim not started — caddy or $LEMONADE_COMPAT_SHIM missing reason=shim-missing (Lemonade still answers :${LEMONADE_PORT})" >&2
+        return 0
+    fi
+    LEMONADE_PORT="$LEMONADE_PORT" caddy run --adapter caddyfile --config "$LEMONADE_COMPAT_SHIM" &
+    echo "[inference] lemonade: :11434 answers through lemond's Ollama-compatible routes" >&2
 }
 
 # The ONE llama.cpp backend this container uses (order 2557-9tjn): alternating
@@ -127,7 +147,7 @@ tillandsias_lemonade_backend() {
 }
 
 # Configure lemond, install its backend and pull the default models. Runs in
-# the background: a slow or failed download never delays ollama or the
+# the background: a slow or failed download never delays lemond or the
 # container's health, and each step logs its own outcome.
 tillandsias_lemonade_provision() {
     _tlp_cli="${LEMONADE_BIN%/*}/lemonade"

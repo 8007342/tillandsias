@@ -724,8 +724,9 @@ fn main() {
     // Order 482c: hidden harness mode for the engine-parity smoke. `ensure`
     // runs the launch path's own inference ensure plus its soft readiness
     // report; `teardown` runs the shutdown path's shared-stack cleanup. Both
-    // act on whatever podman store the environment names, so the harness
-    // (scripts/inference-engine-parity-smoke.sh) points it at an isolated one.
+    // act on whatever podman store the environment names, so a harness points
+    // it at an isolated one (the 482c parity harness was retired with the
+    // ollama engine, 2719-psdf; the mode stays for any isolated-store smoke).
     // Not operator surface; absent from --help like --internal-ensure-image.
     if let Some(i) = user_args
         .iter()
@@ -7894,19 +7895,6 @@ fn wsl2_vulkan_opt_in_tier(
     }
 }
 
-/// The Ollama payload may contain cuda_v12 and cuda_v13 together when the
-/// entrypoint cannot identify the driver major. Resolve the same fact on the
-/// host so the launch arguments can pin one runner deterministically.
-// @trace spec:inference-engine-slots
-fn detected_cuda_major() -> Option<u32> {
-    std::process::Command::new("nvidia-smi")
-        .arg("-q")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| engine_slots::parse_cuda_major(&String::from_utf8_lossy(&output.stdout)))
-}
-
 /// Order 392: can rootless podman actually deliver the NVIDIA GPU to a
 /// container? Requires a CDI spec (`nvidia-ctk cdi generate`). Hardware
 /// without CDI is reported loudly with the exact remedy instead of
@@ -7935,13 +7923,12 @@ fn nvidia_cdi_available() -> bool {
     })
 }
 
-/// Order 392: deterministic inference readiness probe. Polls the ollama API
-/// from inside the `tillandsias-inference` container (where `127.0.0.1:11434`
-/// is reachable regardless of enclave DNS) until `/api/version` answers. This
-/// replaces the old non-blocking, indeterminate "may still be starting" posture
-/// so a forge agent never boots before the endpoint is live. Models may still
-/// be pulling in the background — the API is ready the instant `ollama serve`
-/// is listening, which is all an agent needs to query it.
+/// Order 392: deterministic inference readiness probe. Polls `/api/version` on
+/// :11434 from inside the `tillandsias-inference` container (reachable
+/// regardless of enclave DNS) until it answers. Since 2719-psdf that address is
+/// Lemonade's Ollama-compatible routes behind the container's caddy shim, so an
+/// answer means lemond itself is serving (a dead lemond is a 502). Models may
+/// still be pulling in the background; the API is all an agent needs.
 ///
 /// Returns `Ok(())` once ready, or `Err` after a bounded wait with a truthful
 /// reason (container not running, ollama not yet up, or API error).
@@ -7957,7 +7944,7 @@ fn inference_disable_flag(value: Option<&str>) -> bool {
 
 /// Operator kill switch for the local-inference container on low-end hosts
 /// (filed from the 2026-08-08 Intel N100 field host: the ~2.1GB ollama
-/// self-install + resident `ollama serve` are unaffordable there). When
+/// self-install + resident ollama daemon are unaffordable there). When
 /// `TILLANDSIAS_NO_LOCAL_INFERENCE` is set (any value except "0"), lane
 /// launches skip creating `tillandsias-inference` and the readiness wait
 /// short-circuits. Safe by construction: local ollama is a future
@@ -8106,39 +8093,35 @@ async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<
     }
     Err(format!(
         "inference did not become ready within {MAX_ATTEMPTS}s. Last probe: {last}. \
-         Inspect `podman logs tillandsias-inference` for ollama startup errors \
-         (common: ollama binary self-install failed, or model cache volume missing)."
+         Inspect `podman logs tillandsias-inference` for the `lemonade:` lines \
+         (common: the Lemonade engine download or its sha256 check failed, or the \
+         model cache volume is not writable)."
     ))
 }
 
 /// Wait for inference readiness WITHOUT gating the caller on it (order 392:
-/// best-effort). A slot that never becomes ready logs one DEGRADED line naming
-/// the selected engine and the caller continues (SLOT-8 "Readiness failure is
-/// soft"). Returns whether the slot answered.
+/// best-effort). A container that never becomes ready logs one DEGRADED line
+/// naming the engine and the caller continues (SLOT-8 "Readiness failure is
+/// soft"). Returns whether it answered.
 /// @trace spec:inference-engine-slots
 async fn report_inference_readiness(client: &PodmanClient, debug: bool) -> bool {
     match wait_for_inference_ready(client, debug).await {
         Ok(()) => true,
         Err(e) => {
-            let (engine, _) = engine_slots::selected_engine_kind(
-                std::env::var("TILLANDSIAS_INFERENCE_ENGINE")
-                    .ok()
-                    .as_deref(),
-            );
-            eprintln!("{}", inference_degraded_line(engine, &e));
+            eprintln!("{}", inference_degraded_line(&e));
             false
         }
     }
 }
 
-/// The SLOT-8 DEGRADED line for a slot that never became ready: names the
-/// engine and the last probe failure, and says the launch continues.
-fn inference_degraded_line(engine: engine_slots::EngineKind, reason: &str) -> String {
+/// The SLOT-8 DEGRADED line for a container that never became ready: names the
+/// engine (Lemonade, the only one since 2719-psdf) and the last probe failure,
+/// and says the launch continues.
+fn inference_degraded_line(reason: &str) -> String {
     format!(
         "[tillandsias] [forge-launch] DEGRADED: local inference not ready \
-         (engine={}): {reason}; continuing — local models are optional (harnesses \
-         use cloud models).",
-        engine.as_str()
+         (engine=lemonade): {reason}; continuing — local models are optional (harnesses \
+         use cloud models)."
     )
 }
 
@@ -8912,10 +8895,11 @@ fn build_inference_run_args(
         "--security-opt=no-new-privileges".into(),
         "--security-opt=label=disable".into(),
         "--userns=keep-id".into(),
-        // 811-28eh: the pids cgroup counts THREADS, and an ollama tree is
-        // threads — daemon 29 + one llama-server runner per resident model at
-        // 31-67 each (measured macuahuitl 2026-09-02, RTX A5000, two embedding
-        // clients: 131-139 with two runners). At 128 the runner's std::thread
+        // 811-28eh: the pids cgroup counts THREADS, and an inference tree is
+        // threads — the server + one llama-server runner per resident model at
+        // 31-67 each (measured under ollama on macuahuitl 2026-09-02, RTX A5000,
+        // two embedding clients: 131-139 with two runners; lemond runs the same
+        // llama-server per model, 2719-psdf). At 128 the runner's std::thread
         // creation got EAGAIN and it aborted ("what(): Resource temporarily
         // unavailable"), the daemon relayed the dead runner as HTTP 400
         // (tokenize/detokenize "connection reset"), and a daemon that cannot
@@ -8924,22 +8908,10 @@ fn build_inference_run_args(
         // ~8x the measured peak with headroom for five resident runners; the
         // forge's 4096 (959-fpc5) is for a different tree shape.
         "--pids-limit=1024".into(),
-        "--env".into(),
-        "OLLAMA_DEBUG=1".into(),
     ];
-    // Order 527: no OLLAMA_KEEP_ALIVE here. It was a bare `24h` that pinned
-    // every model a departed forge had loaded for a day while any other lane
-    // kept this LaneScoped container up. The residency policy is tier-derived
-    // inside the container (images/inference/engine-tuning.sh, which documents
-    // the rationale); the launcher only forwards an operator override.
-    if let Ok(keep_alive) = std::env::var("TILLANDSIAS_INFERENCE_KEEP_ALIVE")
-        && !keep_alive.is_empty()
-    {
-        args.extend([
-            "--env".into(),
-            format!("TILLANDSIAS_INFERENCE_KEEP_ALIVE={keep_alive}"),
-        ]);
-    }
+    // 2719-psdf: no OLLAMA_* env. lemond is the container's only server; its
+    // residency (max_loaded_models, ctx_size) is set by
+    // images/inference/lemonade-lane.sh from the tier.
 
     // Order 392: tier-appropriate GPU delivery. Hardware truth comes from
     // detect_inference_tier(); deliverability is gated separately (CDI for
@@ -9010,61 +8982,10 @@ fn build_inference_run_args(
             format!("TILLANDSIAS_INFERENCE_TIER={effective_tier}"),
         ]);
     }
-    let cuda_major = (effective_tier == "gpu-cuda")
-        .then(detected_cuda_major)
-        .flatten();
-    for (name, value) in engine_slots::pin_backend_environment(effective_tier, cuda_major) {
-        args.extend(["--env".into(), format!("{name}={value}")]);
-    }
-    // ORDER 793-a8e7 S3 (1647-fb52): the decode floor the container pins small
-    // models below (images/inference/decode-floor-pin.sh). Only on the opt-in
-    // lane, so every other tier's wiring is byte-identical; there the
-    // container restores any earlier pin instead.
-    if effective_tier == "gpu-vulkan"
-        && let Some((floor, source)) = accel_probe::engine_decode_floor(
-            effective_tier,
-            accel_probe::decode_crossover_b(&accel_probe::load_or_probe(effective_tier)),
-        )
-    {
-        args.extend([
-            "--env".into(),
-            format!("TILLANDSIAS_DECODE_FLOOR_B={floor}"),
-            "--env".into(),
-            format!("TILLANDSIAS_DECODE_FLOOR_SOURCE={source}"),
-        ]);
-    }
-    // Order 482b: the engine slot (ollama by default, SLOT-3). The llama-server
-    // slot is delivered the render nodes this user can open — on any tier,
-    // because its Vulkan lane needs no vendor stack (SLOT-4) — and an
-    // inaccessible node is reported, never chmod-ed (SLOT-5).
-    let (engine, engine_note) = engine_slots::selected_engine_kind(
-        std::env::var("TILLANDSIAS_INFERENCE_ENGINE")
-            .ok()
-            .as_deref(),
-    );
-    if let Some(note) = engine_note {
-        eprintln!("[tillandsias] WARNING: {note}");
-    }
-    let (usable_nodes, unusable_nodes) =
-        if engine == engine_slots::EngineKind::LlamaServer && !gpu_withheld {
-            engine_slots::usable_render_nodes(Path::new("/dev/dri"))
-        } else {
-            (Vec::new(), Vec::new())
-        };
-    for node in &unusable_nodes {
-        eprintln!(
-            "[tillandsias] llama-server slot: render node {} is not readable+writable by this user — not delivered; the slot runs on CPU unless another node is usable (SLOT-5)",
-            node.display()
-        );
-    }
-    args.extend(engine_slots::llama_server_run_args(
-        engine,
-        std::env::var("TILLANDSIAS_INFERENCE_LLAMA_BACKEND")
-            .ok()
-            .as_deref(),
-        effective_tier,
-        &usable_nodes,
-    ));
+    // 2719-psdf: the ollama backend pins (OLLAMA_LLM_LIBRARY, OLLAMA_VULKAN,
+    // the decode floor) and the TILLANDSIAS_INFERENCE_ENGINE slot are gone with
+    // the ollama daemon. Lemonade pins its ONE llama.cpp backend inside the
+    // container from the tier above (tillandsias_lemonade_backend).
     args.extend(proxy_env_args_for("inference"));
     // Order 524: this env pair MUST be built before the mount/image tail.
     // It used to be spliced in afterwards with two `args.insert(args.len() - 2,
@@ -9107,11 +9028,11 @@ fn build_inference_run_args(
             certs_dir.join("intermediate.crt").display()
         ),
         // Order 524: no container command follows the image. The previous
-        // `/usr/bin/ollama serve` was dead weight AND a latent failure: the
+        // `/usr/bin/ollama` command was dead weight AND a latent failure: the
         // image is ENTRYPOINT-only (images/inference/Containerfile) and
         // entrypoint.sh never reads "$@", so those two words were silently
         // discarded — and `/usr/bin/ollama` does not exist in the image at all
-        // (ollama self-installs into `${OLLAMA_MODELS}.tools/`), so the day the
+        // (ollama self-installed into the model volume), so the day the
         // image switched ENTRYPOINT to CMD the container would have exec-failed.
         image.into(),
     ]);
@@ -27002,7 +26923,7 @@ mod tests {
     /// because the failure mode is an ADDED site, not a changed one.
     ///
     /// The switch exists for a measured reason: on the Intel N100 field host the
-    /// ~2.1GB ollama self-install plus a resident `ollama serve` are
+    /// ~2.1GB ollama self-install plus a resident ollama daemon are
     /// unaffordable, and nothing consumes local inference yet. A fifth lane that
     /// starts the container without the guard would silently restore that cost
     /// on exactly the hosts the switch was built for, and no unit test of
@@ -27858,6 +27779,30 @@ mod tests {
     }
 
     #[test]
+    fn inference_run_args_configure_lemonade_only() {
+        // 2719-psdf: lemond is the inference container's only server. The
+        // launcher passes no ollama env and no engine-slot choice, and still
+        // names the container `inference` on the enclave.
+        let args = build_inference_run_args(Path::new("/tmp/tilland-test-certs"), "i:v1", false);
+        let stale: Vec<&String> = args
+            .iter()
+            .filter(|a| {
+                a.starts_with("OLLAMA_")
+                    || a.starts_with("TILLANDSIAS_INFERENCE_ENGINE=")
+                    || a.starts_with("TILLANDSIAS_INFERENCE_LLAMA_BACKEND=")
+                    || a.starts_with("TILLANDSIAS_DECODE_FLOOR")
+            })
+            .collect();
+        assert!(stale.is_empty(), "ollama-era env in the launch: {stale:?}");
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--network-alias" && w[1] == "inference"),
+            "{args:?}"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("i:v1"));
+    }
+
+    #[test]
     fn inference_run_args_place_every_flag_before_the_image() {
         // Order 524. The generated arg VECTOR is the only observable form of the
         // podman boundary, so it has to be asserted directly — reading the code
@@ -27928,34 +27873,24 @@ mod tests {
     }
 
     #[test]
-    fn inference_run_args_pin_no_keep_alive_and_forward_the_override() {
+    fn inference_run_args_pin_no_keep_alive_even_with_the_old_override() {
         // Order 527: the launcher used to pin OLLAMA_KEEP_ALIVE=24h, holding a
-        // departed forge's models in VRAM for a day. Residency is now decided by
-        // the tier policy in images/inference/engine-tuning.sh; the launcher may
-        // only forward the operator's TILLANDSIAS_INFERENCE_KEEP_ALIVE.
+        // departed forge's models in VRAM for a day. 2719-psdf: the container
+        // runs Lemonade alone, whose residency is lemonade-lane.sh's
+        // max_loaded_models, so the old TILLANDSIAS_INFERENCE_KEEP_ALIVE
+        // override has no reader and is no longer forwarded either.
         let _guard = env_lock();
         let restore = TestEnvRestore::capture(&["TILLANDSIAS_INFERENCE_KEEP_ALIVE"]);
         let certs = Path::new("/tmp/tilland-test-certs");
         let image = "localhost/tillandsias-inference:test";
-
-        restore.set("TILLANDSIAS_INFERENCE_KEEP_ALIVE", "");
-        let args = build_inference_run_args(certs, image, false);
-        assert!(
-            !args.iter().any(|a| a.contains("KEEP_ALIVE")),
-            "no keep-alive may be pinned without an override; args: {args:?}"
-        );
-
-        restore.set("TILLANDSIAS_INFERENCE_KEEP_ALIVE", "2m");
-        let args = build_inference_run_args(certs, image, false);
-        let at = args
-            .iter()
-            .position(|a| a == "TILLANDSIAS_INFERENCE_KEEP_ALIVE=2m")
-            .unwrap_or_else(|| panic!("override must be forwarded; args: {args:?}"));
-        assert_eq!(args.get(at - 1).map(String::as_str), Some("--env"));
-        assert!(
-            !args.iter().any(|a| a.starts_with("OLLAMA_KEEP_ALIVE=")),
-            "the launcher must not translate the override into an ollama literal; args: {args:?}"
-        );
+        for value in ["", "2m"] {
+            restore.set("TILLANDSIAS_INFERENCE_KEEP_ALIVE", value);
+            let args = build_inference_run_args(certs, image, false);
+            assert!(
+                !args.iter().any(|a| a.contains("KEEP_ALIVE")),
+                "no keep-alive reaches the Lemonade container ({value:?}); args: {args:?}"
+            );
+        }
         drop(restore);
     }
 
@@ -28169,42 +28104,6 @@ mod tests {
         );
     }
 
-    /// ORDER 793-a8e7 S3 (1647-fb52): the floor follows the measured crossover,
-    /// and only an unmeasured host gets the provisional 3, labelled as such.
-    #[test]
-    fn decode_floor_follows_the_crossover_and_labels_the_provisional_default() {
-        use accel_probe::{DecodeCrossover, engine_decode_floor};
-        let on = |c| engine_decode_floor("gpu-vulkan", c);
-        assert_eq!(
-            on(DecodeCrossover::AtOrAbove(1.5)),
-            Some(("1.5".to_string(), "measured"))
-        );
-        assert_eq!(
-            on(DecodeCrossover::AtOrAbove(7.0)),
-            Some(("7".to_string(), "measured"))
-        );
-        assert_eq!(
-            on(DecodeCrossover::CpuWinsThroughout),
-            Some(("all".to_string(), "cpu-wins"))
-        );
-        assert_eq!(
-            on(DecodeCrossover::Unmeasured),
-            Some(("3".to_string(), "provisional"))
-        );
-        // Off the opt-in lane nothing enforces a floor, so nothing is passed:
-        // build_inference_run_args emits the env only when this is Some, which
-        // is the gate (asserted on the value, not the launcher's text).
-        for tier in ["cpu", "gpu-cuda", "gpu-rocm", "unmeasured"] {
-            for c in [
-                DecodeCrossover::Unmeasured,
-                DecodeCrossover::CpuWinsThroughout,
-                DecodeCrossover::AtOrAbove(3.0),
-            ] {
-                assert_eq!(engine_decode_floor(tier, c), None, "{tier} {c:?}");
-            }
-        }
-    }
-
     /// ORDER 793-a8e7: the WSL2 Vulkan lane is an explicit opt-in. Without it
     /// the tier is returned unchanged, which is what keeps every existing
     /// host's inference wiring byte-identical (the measured 0.5B decode
@@ -28252,13 +28151,6 @@ mod tests {
                 tier
             );
         }
-        // THE LIFTED TIER IS ONE THE REST OF THE ENCLAVE ALREADY SPEAKS: the
-        // engine pins the vulkan library for it.
-        let pinned = engine_slots::pin_backend_environment("gpu-vulkan", None);
-        assert!(
-            pinned.contains(&("OLLAMA_LLM_LIBRARY".to_string(), "vulkan".to_string())),
-            "{pinned:?}"
-        );
     }
 
     /// ORDER 793-zumy: the WSL2 dxg delivery, pinned as a pure function so
@@ -28326,21 +28218,6 @@ mod tests {
             window.contains("Path::new(\"/dev/dxg\").exists()")
                 && window.contains("Path::new(WSL_HOST_TREE).exists()"),
             "both halves must be read from the filesystem at the call site"
-        );
-    }
-
-    #[test]
-    // @trace spec:inference-engine-slots
-    fn inference_run_args_apply_the_selected_backend_pin() {
-        let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"));
-        let window = source_window(source, "fn build_inference_run_args(");
-        assert!(
-            window.contains("engine_slots::pin_backend_environment(effective_tier, cuda_major)"),
-            "the backend pin must be emitted by the production podman argument builder"
-        );
-        assert!(
-            window.contains("detected_cuda_major"),
-            "CUDA runner selection must be based on the detected UMD major"
         );
     }
 
@@ -33986,29 +33863,25 @@ mod tests {
         );
     }
 
-    /// Order 482c / SLOT-8 "Readiness failure is soft": a never-ready slot logs
-    /// one DEGRADED line naming the selected engine and the probe failure. The
-    /// "never gates launch" half is structural; litmus:inference-engine-parity-shape
-    /// pins it with a seeded hard-gate regression.
+    /// Order 482c / SLOT-8 "Readiness failure is soft": a never-ready container
+    /// logs one DEGRADED line naming the engine (Lemonade, 2719-psdf) and the
+    /// probe failure. The "never gates launch" half is structural;
+    /// litmus:inference-engine-parity-shape pins it with a seeded hard-gate
+    /// regression.
     #[test]
     fn inference_degraded_line_names_engine_and_reason() {
-        for (engine, name) in [
-            (engine_slots::EngineKind::Ollama, "engine=ollama"),
-            (engine_slots::EngineKind::LlamaServer, "engine=llama-server"),
-        ] {
-            let line = inference_degraded_line(engine, "probe failed: exit 7");
-            assert!(
-                line.contains("DEGRADED: local inference not ready"),
-                "{line}"
-            );
-            assert!(line.contains(name), "{line}");
-            assert!(line.contains("probe failed: exit 7"), "{line}");
-            assert!(line.contains("continuing"), "{line}");
-            assert!(
-                !line.contains("WARNING"),
-                "SLOT-8 wants DEGRADED, not WARNING: {line}"
-            );
-        }
+        let line = inference_degraded_line("probe failed: exit 7");
+        assert!(
+            line.contains("DEGRADED: local inference not ready"),
+            "{line}"
+        );
+        assert!(line.contains("engine=lemonade"), "{line}");
+        assert!(line.contains("probe failed: exit 7"), "{line}");
+        assert!(line.contains("continuing"), "{line}");
+        assert!(
+            !line.contains("WARNING"),
+            "SLOT-8 wants DEGRADED, not WARNING: {line}"
+        );
     }
 
     /// Order 443 fixture 1 (second-forge ensure leaves shared containers

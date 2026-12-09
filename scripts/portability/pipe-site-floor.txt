@@ -150,13 +150,8 @@ litmus openspec/litmus-tests/litmus-host-expert-refresh-gate-shape.yaml 1
 litmus openspec/litmus-tests/litmus-host-guest-no-cfg-transport-selection.yaml 2
 litmus openspec/litmus-tests/litmus-image-build-convergence-shape.yaml 1
 litmus openspec/litmus-tests/litmus-inference-container-implementation-shape.yaml 6
-litmus openspec/litmus-tests/litmus-inference-deferred-model-pulls.yaml 4
-litmus openspec/litmus-tests/litmus-inference-engine-payload-and-tuning.yaml 13
 litmus openspec/litmus-tests/litmus-inference-engine-slot-boundary-shape.yaml 15
-litmus openspec/litmus-tests/litmus-inference-firstrun-default-models-shape.yaml 1
 litmus openspec/litmus-tests/litmus-inference-gpu-device-args.yaml 7
-litmus openspec/litmus-tests/litmus-inference-model-preload-policy.yaml 15
-litmus openspec/litmus-tests/litmus-inference-model-warm-timing.yaml 3
 litmus openspec/litmus-tests/litmus-inference-policy-router-invariants-shape.yaml 13
 litmus openspec/litmus-tests/litmus-inference-tier-probe-shape.yaml 1
 litmus openspec/litmus-tests/litmus-init-command-shape.yaml 3

@@ -216,8 +216,9 @@ local last_two = (code[#code - 1] or "") .. " ; " .. (code[#code] or "")
 if not dest then
     arm("entrypoint: the Containerfile copies supervise.sh into the image", false, "no COPY supervise.sh line")
 else
-    arm("entrypoint: ends by sourcing " .. dest .. " and supervising ollama",
-        last_two == ". " .. dest .. ' ; tillandsias_supervise "$OLLAMA_PID"', last_two)
+    -- 2719-psdf: lemond is the supervised engine.
+    arm("entrypoint: ends by sourcing " .. dest .. " and supervising lemond",
+        last_two == ". " .. dest .. ' ; tillandsias_supervise "$LEMONADE_PID"', last_two)
 end
 
 proc.run({ argv = { "rm", "-rf", ROOT .. "/" .. REL }, timeout_ms = 30000 })

@@ -511,13 +511,14 @@ pub fn proxy_profile() -> ContainerProfile {
     }
 }
 
-/// Inference container — local LLM inference via ollama.
+/// Inference container — local LLM inference via Lemonade Server.
 ///
-/// Runs an ollama server inside the enclave network. Forge containers connect
-/// to it via `OLLAMA_HOST=http://inference:11434`. The model cache is mounted
+/// Runs Lemonade (lemond) inside the enclave network, its one server since
+/// 2719-psdf. Forge containers reach `http://inference:13305/api/v1`, or its
+/// Ollama-compatible routes at `http://inference:11434`. The model cache is mounted
 /// dynamically at launch time from `~/.cache/tillandsias/models/`.
 ///
-/// The inference container needs proxy env vars so ollama can download models
+/// The inference container needs proxy env vars so lemond can download models
 /// through the enclave proxy. No secrets are needed.
 ///
 /// @trace spec:inference-container

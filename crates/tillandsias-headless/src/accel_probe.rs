@@ -5578,8 +5578,9 @@ struct RoutingSummary {
 }
 
 /// ORDER 1647-fb52 (793-a8e7 S3): the decode floor the opt-in lane's inference
-/// container pins models below (images/inference/decode-floor-pin.sh), and its
-/// source. `None` off the opt-in lane: nothing enforces a per-model floor there.
+/// container pinned models below (images/inference/decode-floor-pin.sh, retired
+/// with the ollama daemon in 2719-psdf: nothing in the container enforces it
+/// now, and the envelope still reports it), and its source. `None` off the opt-in lane: nothing enforces a per-model floor there.
 ///
 /// ollama cannot split a model by phase (measured on yolanda 2026-10-12: with
 /// num_gpu=0 prefill falls to CPU speed), so the per-phase policy is applied per

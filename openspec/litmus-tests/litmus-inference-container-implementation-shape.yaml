@@ -110,35 +110,17 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: models-rw and ca-crt mounted"
 
-  - step: "Req 5 tier classification log: entrypoint emits single `tier=` line at boot"
-    # Spec § Req 5 mandates one `tier=` line summarizing the
-    # selected pull tier. Entrypoint line 106 is the impl site.
-    command: "grep -F '[inference] tier=' images/inference/entrypoint.sh"
-    timeout_ms: 3000
-    expected_behavior: "[inference] tier="
-
   - step: "Req 5 tier table: the RAM/VRAM thresholds for T2/T3/T4/T5 hold, through the shared tier table (order 482d)"
     # Spec § Req 5 tier table mandates the GPU/RAM thresholds. Since order
     # 482d the ladder is DATA (images/inference/tiers/tier-table.tsv), not
     # inline TIER= branches, so the thresholds are pinned at their boundary
-    # points through the resolver the entrypoint itself calls. A regression
+    # points through the resolver (the forge CLI's; since 2719-psdf the
+    # inference entrypoint classifies nothing, Lemonade picks its backend). A regression
     # silently lowering one (e.g. T3 at GPU 4GB instead of 8GB) still
     # surfaces here.
-    command: "set -u; for c in '32 0 T5' '31 0 T4' '16 0 T4' '15 0 T3' '8 0 T3' '0 32 T3' '7 31 T2' '4 0 T2' '0 16 T2' '3 15 T1'; do set -- $c; got=$(sh images/inference/tiers/tiers.sh classify $1 $2); [ \"$got\" = \"$3\" ] || { echo \"FAIL: vram=$1 ram=$2 classified $got, spec threshold says $3\"; exit 1; }; done; grep -Fq 'tillandsias_tier_classify \"$VRAM_GB\" \"$RAM_GB\"' images/inference/entrypoint.sh || { echo 'FAIL: entrypoint does not classify through the tier table'; exit 1; }; echo 'ok: T2-T5 thresholds (vram 4/8/16/32 GB, ram 16/32 GB) hold through the tier table the entrypoint classifies with'"
+    command: "set -u; for c in '32 0 T5' '31 0 T4' '16 0 T4' '15 0 T3' '8 0 T3' '0 32 T3' '7 31 T2' '4 0 T2' '0 16 T2' '3 15 T1'; do set -- $c; got=$(sh images/inference/tiers/tiers.sh classify $1 $2); [ \"$got\" = \"$3\" ] || { echo \"FAIL: vram=$1 ram=$2 classified $got, spec threshold says $3\"; exit 1; }; done; echo 'ok: T2-T5 thresholds (vram 4/8/16/32 GB, ram 16/32 GB) hold through the tier table'"
     timeout_ms: 8000
     expected_behavior: "ok: T2-T5 thresholds"
-
-  - step: "Req 4 pull-failure-non-fatal: entrypoint logs a non-fatal pull FAILED then continues (Squid EOF tolerance)"
-    # Spec § Req 4 § Scenario `Squid manifest-pull EOF is non-fatal` mandates pull
-    # failures log + continue, not abort. The default small-model set (order 183)
-    # is now pulled in a loop (`if ollama pull "$_model"; then ok; else "pull
-    # FAILED … non-fatal" >&2; fi`) instead of hardcoded T0/T1 blocks — pin the
-    # non-fatal FAILED handler in that (or the tier) loop rather than a specific
-    # T0/T1 label count.
-    # @trace plan/issues/inference-firstrun-small-models-impl-2026-07-04.md
-    command: "grep -qF 'pull FAILED' images/inference/entrypoint.sh && grep -qF 'non-fatal' images/inference/entrypoint.sh && echo 'ok: non-fatal pull-failure handler present' || { echo 'FAIL: no non-fatal pull-failure handler'; exit 1; }"
-    timeout_ms: 3000
-    expected_behavior: "ok:"
 
   - step: "Req 1 + Req 4 proxy: build_inference_run_args sets HTTP_PROXY/HTTPS_PROXY + NO_PROXY"
     # Spec § Req 1 mandates proxy for model downloads; Req 4
@@ -174,26 +156,6 @@ critical_path:
     expected_behavior: "ok: Fedora CA path active, Debian CA path absent from active code"
     assert_output_contains: "ok: Fedora CA path active, Debian CA path absent from active code"
 
-  - step: "Req OLLAMA_BINDIR nesting pin (order 313 residual): .tools nests inside the mounted OLLAMA_MODELS volume, not a sibling"
-    # order 313's ledger outcome (plan/index.yaml) claims OLLAMA_BINDIR
-    # ("${OLLAMA_MODELS}.tools") "is a SIBLING of the mounted models
-    # volume, i.e. container-local" — persistence lost on container
-    # recreation. That claim is STALE at HEAD: OLLAMA_MODELS carries a
-    # TRAILING SLASH, so bash concatenation produces
-    # /home/ollama/.ollama/models/.tools/ollama — a SUBDIRECTORY of the
-    # bind-mounted models dir (crates/tillandsias-headless/src/main.rs
-    # build_inference_run_args: .../models:rw), not a sibling. Already
-    # true at HEAD (git log -p shows the trailing slash present since the
-    # line was introduced) and independently corroborated by litmus:
-    # inference-deferred-model-pulls (asserts $CACHE_DIR/.tools/ollama/
-    # ollama post-populate, the same host dir bind-mounted as
-    # OLLAMA_MODELS). Nothing to fix — pin the exact two lines (trailing
-    # slash literal included) so a future edit that drops the trailing
-    # slash (reintroducing a REAL sibling-dir bug) fails this litmus.
-    command: "grep -qF 'OLLAMA_MODELS=/home/ollama/.ollama/models/' images/inference/entrypoint.sh && grep -qF 'OLLAMA_BINDIR=\"${OLLAMA_MODELS}.tools/ollama\"' images/inference/entrypoint.sh && echo 'ok: OLLAMA_BINDIR nests inside the mounted OLLAMA_MODELS volume'"
-    timeout_ms: 3000
-    expected_behavior: "ok: OLLAMA_BINDIR nests inside the mounted OLLAMA_MODELS volume"
-    assert_output_contains: "ok: OLLAMA_BINDIR nests inside the mounted OLLAMA_MODELS volume"
 
 observability:
   traces:

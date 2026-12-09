@@ -178,7 +178,7 @@ pub enum ContainerType {
     /// Named `tillandsias-<project>-git-service` — no genus allocation.
     /// @trace spec:git-mirror-service, spec:persistent-git-service
     GitService,
-    /// Local LLM inference service — ollama server.
+    /// Local LLM inference service — Lemonade Server (2719-psdf; was ollama).
     /// Named `tillandsias-inference` — shared, not project-specific.
     /// @trace spec:inference-container, spec:inference-host-side-pull
     Inference,
