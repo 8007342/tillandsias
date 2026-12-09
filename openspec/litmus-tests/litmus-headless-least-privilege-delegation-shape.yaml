@@ -48,7 +48,9 @@ critical_path:
     # The delegated-client shape that ships post-delegation. Idempotent user
     # socket start; CONTAINER_HOST implies remote mode. This succeeding under
     # NNP is the property whose absence produced the 308 exit-125 loop.
-    command: "command -v systemd-run >/dev/null || { echo 'FAIL: systemd-run unavailable'; exit 1; }; systemctl --user is-active podman.socket >/dev/null 2>&1 || systemctl --user start podman.socket || { echo 'FAIL: cannot start user podman.socket'; exit 1; }; out=$(systemd-run --user --wait --pipe -p NoNewPrivileges=yes --setenv=CONTAINER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock podman info --format '{{.Version.Version}}' 2>&1) && echo \"ok: delegated client works ($(printf '%s' \"$out\" | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' | head -1))\" || { echo \"FAIL: delegated client refused: $out\"; exit 1; }"
+    # No systemd-run (darwin, Windows hosts) is an absent PRECONDITION, not a
+    # failed property: a named skip, the 2707-pvj3 pattern (2731-sgiu).
+    command: "command -v systemd-run >/dev/null || { echo 'skip:headless-least-privilege-delegation:could-not-run:no-systemd-run'; exit 0; }; systemctl --user is-active podman.socket >/dev/null 2>&1 || systemctl --user start podman.socket || { echo 'FAIL: cannot start user podman.socket'; exit 1; }; out=$(systemd-run --user --wait --pipe -p NoNewPrivileges=yes --setenv=CONTAINER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock podman info --format '{{.Version.Version}}' 2>&1) && echo \"ok: delegated client works ($(printf '%s' \"$out\" | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' | head -1))\" || { echo \"FAIL: delegated client refused: $out\"; exit 1; }"
     timeout_ms: 30000
     expected_behavior: "ok: delegated client works"
 

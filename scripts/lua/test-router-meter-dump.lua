@@ -113,7 +113,7 @@ run("u", base + 2, { "OPENCODE_ROUTER_CLOUD_FILE=" .. ABS .. "/dump-u/none.txt" 
 local function rd(n) local ok, s = pcall(fs.read, REL .. "/" .. n); return ok and s or "" end
 local function hdr(n, h) return (rd(n .. ".hdr"):lower():match("\n" .. (h:gsub("%-", "%%-")) .. ": ([^\r\n]*)")) end
 local function listdir(d)
-    local r = proc.run({ argv = { SH, "-s", d }, stdin = 'export PATH="/usr/bin:/bin:$PATH"; cd "$1" && for f in *; do [ -e "$f" ] && printf "%s %s\n" "$(stat -c %a "$f" 2>/dev/null || echo ?)" "$f"; done; uname -s\n', timeout_ms = 30000 })
+    local r = proc.run({ argv = { SH, "-s", d }, stdin = 'export PATH="/usr/bin:/bin:$PATH"; cd "$1" && for f in *; do [ -e "$f" ] && printf "%s %s\n" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null || echo ?)" "$f"; done; uname -s\n', timeout_ms = 30000 })
     local files, uname = {}, ""
     for line in (r.stdout or ""):gmatch("[^\n]+") do
         local mode, f = line:match("^(%S+) (.+)$")
@@ -140,6 +140,15 @@ if uname:match("MINGW") or uname:match("MSYS") or uname:match("CYGWIN") then
     out.line("skip: 4 MODE — " .. uname .. " has no POSIX file modes (named, not passed)")
 else
     arm("4 MODE the dump is 0600", #dfiles == 1 and dfiles[1].mode == "600", "mode=" .. tostring(dfiles[1] and dfiles[1].mode))
+    -- 4b CONTROL (2731-zf49): the probe reads a real mode on this OS. A planted
+    -- 0644 file must read 644; GNU-only `stat -c` read "?" on darwin, which no
+    -- dump mode could ever match.
+    fs.mkdir(REL .. "/mode-ctl")
+    fs.write(REL .. "/mode-ctl/planted", "x")
+    proc.run{ argv = { "chmod", "0644", ABS .. "/mode-ctl/planted" } }
+    local cfiles = listdir(ABS .. "/mode-ctl")
+    arm("4b CONTROL a planted 0644 file reads 644, so a non-0600 dump is refused",
+        #cfiles == 1 and cfiles[1].mode == "644", "mode=" .. tostring(cfiles[1] and cfiles[1].mode))
 end
 local ufiles = listdir(ABS .. "/dump-u")
 arm("5 UNSET unset: nothing written (the dir stays empty) though local turns ran",

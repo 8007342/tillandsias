@@ -51,7 +51,7 @@ do
     end
 end
 if proc.run{ argv = { "flock", "--version" }, timeout_ms = 5000 }.code ~= 0 then
-    T:refuse("no-flock", "flock(1) (util-linux) is required for fixture 2b")
+    T:skip("could-not-run:no-flock")  -- flock(1) (util-linux) is a precondition of fixture 2b, not a failed property (2731-sgiu)
 end
 
 -- Scratch OUTSIDE the operator's home (order 2000-camv): the binary refuses a

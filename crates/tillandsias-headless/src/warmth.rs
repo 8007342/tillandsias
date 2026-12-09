@@ -131,6 +131,56 @@ pub(crate) struct Outcome {
     pub evicted: Vec<String>,
     pub events: usize,
     pub logged: bool,
+    /// (model, param_set) for each load admitted under a durable host
+    /// tuning's `Some(id)` (2727-w6xp); empty when the role map's default ran.
+    pub param_sets: Vec<(String, String)>,
+}
+
+/// 2727-w6xp (task C.4): a live durable HOST tuning, resolved to the
+/// role-map model it applies to (the model whose default param_set is the
+/// verdict's control).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HostTuning {
+    pub model: String,
+    pub param_set: String,
+}
+
+/// `param_set id -> model` from the profile's `param_sets` (order 2722-eyvg).
+pub(crate) fn role_map_param_sets(
+    json: &str,
+    profile: &str,
+) -> std::collections::BTreeMap<String, String> {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|v| v.get("profiles")?.get(profile)?.get("param_sets").cloned())
+        .and_then(|p| p.as_object().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, f)| Some((id, f.get("model")?.as_str()?.to_string())))
+        .collect()
+}
+
+/// The host layer of the durable store, if the loader admits it (verdict_id
+/// present, not expired, verdict record unedited and `promote`, param_set its
+/// treatment) and its verdict's control is a role-map default of this
+/// profile. HOST scope only, and NO experiment arms: which session-randomised
+/// arm a host-wide load should run is an open operator question, so warmth
+/// never reads the experiments registry or `TILLANDSIAS_ROUTER_EXPERIMENTS`
+/// (it does not call `pinned_param_sets`, which adds enabled arms).
+pub(crate) fn host_tuning(
+    store: &tillandsias_metrics::tuning_store::Store,
+    defaults: &std::collections::BTreeMap<String, String>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<HostTuning> {
+    use tillandsias_metrics::tuning_store::Layer;
+    let t = store.load_layer(&Layer::Host, now).ok()?;
+    let verdict = store.read_verdict(&t.verdict_id).ok()?;
+    let control = verdict.get("control_param_set")?.as_str()?;
+    let model = defaults.get(control)?.clone();
+    Some(HostTuning {
+        model,
+        param_set: t.param_set,
+    })
 }
 
 pub(crate) struct Warmth {
@@ -144,6 +194,8 @@ pub(crate) struct Warmth {
     pressured: bool,
     on_battery: bool,
     last_project: Option<String>,
+    /// The live durable host tuning (2727-w6xp), refreshed per trigger.
+    host_tuning: Option<HostTuning>,
 }
 
 #[derive(Debug, Clone)]
@@ -205,7 +257,28 @@ impl Warmth {
             pressured: false,
             on_battery: false,
             last_project: None,
+            host_tuning: None,
         }
+    }
+
+    pub(crate) fn set_host_tuning(&mut self, t: Option<HostTuning>) {
+        self.host_tuning = t;
+    }
+
+    /// The param_set a load of `model` runs under a live host tuning.
+    fn tuned_param_set(&self, model: &str) -> Option<String> {
+        self.host_tuning
+            .as_ref()
+            .filter(|t| t.model == model)
+            .map(|t| t.param_set.clone())
+    }
+
+    /// Pins for the param_set gate: the host tuning's set only.
+    fn host_pins(&self) -> std::collections::BTreeSet<String> {
+        self.host_tuning
+            .iter()
+            .map(|t| t.param_set.clone())
+            .collect()
     }
 
     /// Pins that hold: none when `max_loaded < 2`.
@@ -527,17 +600,20 @@ impl Warmth {
                     busy: r.busy,
                 })
                 .collect();
-            // 2727-w6xp: through the param_set gate. Warmth loads only the
-            // role map's default (`None`), which needs no pin; a verdict-
-            // pinned set goes through the same call with `Some(id)`.
+            // 2727-w6xp (task C.4): through the param_set gate. A live
+            // durable HOST tuning for this model goes in as `Some(id)` with
+            // the host pin set; otherwise the role map's default (`None`),
+            // which needs no pin, exactly as before.
+            let tuned = self.tuned_param_set(&id);
+            let pins = self.host_pins();
             let advice = match admission
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .advise_param_set(
                     LANE,
                     &id,
-                    None,
-                    &std::collections::BTreeSet::new(),
+                    tuned.as_deref(),
+                    &pins,
                     &pool,
                     pool_max,
                     &slots,
@@ -588,6 +664,9 @@ impl Warmth {
                 Ok(()) => {
                     let load_ms = started.elapsed().as_millis() as u64;
                     out.loaded.push(id.clone());
+                    if let Some(ps) = tuned {
+                        out.param_sets.push((id.clone(), ps));
+                    }
                     self.last_active.insert(id.clone(), now);
                     res.push(Resident {
                         name: id.clone(),
@@ -731,12 +810,22 @@ pub(crate) fn run_host() {
     spawn_power_watch(tx);
     let admin = rp::HostAdmin::host_default();
     let mut w = Warmth::new(set, policy);
+    let defaults = role_map_param_sets(rp::ROLE_MAP_JSON, &profile);
+    let store = crate::router_tunings::live_store_root()
+        .and_then(|r| tillandsias_metrics::tuning_store::Store::open(&r).ok());
     loop {
         let t = match rx.recv_timeout(RECONCILE_EVERY) {
             Ok(t) => t,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Trigger::Reconcile,
             Err(_) => return,
         };
+        // Re-read per trigger (event-driven; the reconcile is the only timer),
+        // so an expired or edited host tuning stops pinning on the next one.
+        w.set_host_tuning(
+            store
+                .as_ref()
+                .and_then(|s| host_tuning(s, &defaults, chrono::Utc::now())),
+        );
         w.handle(
             t,
             &admin,

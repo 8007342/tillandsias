@@ -19,6 +19,7 @@ preconditions:
 
 critical_path:
   - step: "the Lua fixture exists and its shell predecessor is gone"
+    # missing-path-ok: scripts/test-pre-push-trailer-states-what-it-saw.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-pre-push-trailer-states-what-it-saw.lua && ! test -e scripts/test-pre-push-trailer-states-what-it-saw.sh && echo 'ok: parse'"
     timeout_ms: 2000
     expected_behavior: "ok: parse"

@@ -24,6 +24,7 @@ preconditions:
 
 critical_path:
   - step: "the probe is a Lua door script and the .sh is gone"
+    # missing-path-ok: scripts/forge-liveness-probe.sh absence assertion: test ! -e proves the Lua port retired the shell probe
     command: "test -f scripts/lua/forge-liveness-probe.lua && test ! -e scripts/forge-liveness-probe.sh && echo 'ok: ported'"
     timeout_ms: 1000
     expected_behavior: "ok: ported"
