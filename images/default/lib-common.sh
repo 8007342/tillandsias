@@ -267,7 +267,8 @@ _forge_now_us() {
     if [ -n "$t" ]; then
         echo "${t//[.,]/}"
     else
-        local _s; printf -v _s '%(%s)T' -1; echo "$((_s * 1000000))"
+        # bash < 5 only (no EPOCHREALTIME), so no printf %(..)T either (bash 4.2): keep the fork (2726-g4dr)
+        echo "$(($(date +%s) * 1000000))"
     fi
 }
 

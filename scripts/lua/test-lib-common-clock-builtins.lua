@@ -8,13 +8,14 @@
 -- on the same stamp files. The pre-port text is lib-common.sh at the parent of
 -- the commit that ported record_update_check (HEAD while uncommitted).
 --
---   1 PREMISE   the pre-port lib forks date/cut at 15 sites in the touched
+--   1 PREMISE   the pre-port lib forks date/cut at 14 sites in the touched
 --               functions and the port at none (else new is compared to new)
 --   2 STAMP     record_update_check, old and new: one digit line each, within
 --               2 s of each other
 --   3 VERDICT   needs_update_check, old and new, over 6 stamp files (absent,
 --               now, a day minus 1 s, a day plus 1 s, 0, far future): same rc
---   4 MICROS    _forge_now_us without EPOCHREALTIME: both end in 000000 and
+--   4 MICROS    _forge_now_us without EPOCHREALTIME (kept on date: the bash<5
+--               branch has no printf %(..)T): both end in 000000 and
 --               agree to the second (±2 s)
 --   5 HASH      ${h:0:12} equals `printf %s "$h" | cut -c1-12` over 5 strings
 --   6 MUTANT    a port reading '%(%S)T' (seconds of the minute) disagrees
@@ -71,8 +72,8 @@ local function forks(body)
 end
 -- the TOUCHED bodies also hold sites this port left alone; count the delta
 local old_n, new_n = forks(cut_all(PRE, TOUCHED)), forks(cut_all(NOW, TOUCHED))
-T:arm("1 PREMISE pre-port " .. pre_ref .. " forks date/cut 15 more times than the port",
-    old_n - new_n == 15, "old=" .. old_n .. " new=" .. new_n)
+T:arm("1 PREMISE pre-port " .. pre_ref .. " forks date/cut 14 more times than the port",
+    old_n - new_n == 14, "old=" .. old_n .. " new=" .. new_n)
 
 local FNS = { "_forge_now_us", "needs_update_check", "record_update_check" }
 local OLD, NEW = cut_all(PRE, FNS), cut_all(NOW, FNS)
