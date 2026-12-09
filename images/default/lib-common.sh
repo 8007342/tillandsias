@@ -4987,147 +4987,59 @@ _regen_runtime_index() {
     local index="/opt/cheatsheets/INDEX.md"
     [ -f "$index" ] || return 0
 
-    local pull_cache="${TILLANDSIAS_PULL_CACHE:-}"
-    local section_header_pulled="## pulled"
-    local appended=0
-
-    # Pass 1: project-committed and other runtime-merged entries under
-    # /opt/cheatsheets/. Skip files whose relative path is already listed in
-    # the index; the image-baked entries are present from the cp -a above.
-    # The host-side renderer drops the category prefix on lines under a
-    # `## <category>` section (the section header carries the category), so a
-    # path like `languages/python.md` shows up in the index as `- python.md`
-    # under `## languages`. We dedup against EITHER the relative path (for
-    # one-level-deeper subdirs like `languages/java/rxjava-event-driven.md`,
-    # which renders as `- java/rxjava-event-driven.md`) OR the bare basename.
-    local f rel base no_cat badge desc tier shadows committed
-    while IFS= read -r -d '' f; do
-        rel="${f#/opt/cheatsheets/}"
-        case "$rel" in
-            INDEX.md|TEMPLATE.md|*/INDEX.md) continue ;;
-        esac
-        base="$(basename "$rel")"
-        # The host renderer drops the category prefix: `languages/python.md`
-        # under `## languages` shows as `- python.md`, and one-level-deeper
-        # `languages/java/rxjava-event-driven.md` shows as `- java/rxjava-...md`.
-        # Dedup by trying the full rel, the first-component-stripped form,
-        # and the bare basename.
-        no_cat="${rel#*/}"
-        if grep -qE -- "^- ${rel}([[:space:]]|$)" "$index" 2>/dev/null \
-           || grep -qE -- "^- ${no_cat}([[:space:]]|$)" "$index" 2>/dev/null \
-           || grep -qE -- "^- ${base}([[:space:]]|$)" "$index" 2>/dev/null; then
-            continue
-        fi
-
-        tier="$(_read_frontmatter_field "$f" tier | head -n1)"
-        shadows="$(_read_frontmatter_field "$f" shadows_forge_default | head -n1)"
-        committed="$(_read_frontmatter_field "$f" committed_for_project | head -n1)"
-
-        if [ -n "$shadows" ]; then
-            badge="[bundled, project-committed]"
-        elif [ "$committed" = "true" ] || [ "$tier" = "pull-on-demand" ]; then
-            badge="[pull-on-demand: project-committed]"
-        else
-            badge="[project-committed]"
-        fi
-
-        # Best-effort description: first body line matching `**Use when**:` or
-        # the title H1 fallback. Empty description is acceptable — agent can
-        # cat the file for content; INDEX is for discovery.
-        desc="$(awk '
-            /^---$/ { in_fm = !in_fm; next }
-            in_fm { next }
-            /^\*\*Use when\*\*:/ {
-                sub(/^\*\*Use when\*\*:[[:space:]]*/, "")
-                print
-                exit
-            }
-        ' "$f" 2>/dev/null | head -n1)"
-        [ -z "$desc" ] && desc="$(awk '/^# / { sub(/^# /, ""); print; exit }' "$f" 2>/dev/null)"
-
-        if [ -n "$desc" ]; then
-            printf -- '- %s %s — %s\n' "$rel" "$badge" "$desc" >> "$index"
-        else
-            printf -- '- %s %s\n' "$rel" "$badge" >> "$index"
-        fi
-        appended=1
-    done < <(find /opt/cheatsheets -type f -name '*.md' -print0 2>/dev/null)
-
-    # Pass 2: pulled materializations under the per-project pull cache. These
-    # mirror URL-host structure (<host>/<path>) and have no frontmatter — emit
-    # the bare path with [pulled] under a dedicated `## pulled` section.
-    if [ -n "$pull_cache" ] && [ -d "$pull_cache" ]; then
-        local pull_rows
-        pull_rows="$(find "$pull_cache" -type f -name '*.md' 2>/dev/null \
-                     | sort 2>/dev/null)"
-        if [ -n "$pull_rows" ]; then
-            # Add the section header once if not already present.
-            if ! grep -qF -- "$section_header_pulled" "$index" 2>/dev/null; then
-                printf '\n%s\n\n' "$section_header_pulled" >> "$index"
-            fi
-            local p rel_pull
-            while IFS= read -r p; do
-                [ -f "$p" ] || continue
-                rel_pull="${p#${pull_cache}/}"
-                if grep -qF -- "- ${rel_pull} " "$index" 2>/dev/null; then
-                    continue
-                fi
-                printf -- '- %s [pulled]\n' "$rel_pull" >> "$index"
-                appended=1
-            done <<< "$pull_rows"
-        fi
-    fi
-
-    if [ "$appended" = "1" ]; then
+    # Pass 1: project-committed and other runtime-merged entries under the
+    # cheatsheets root that INDEX.md does not list yet (deduplicated by the
+    # relative path, the category-stripped form and the bare basename, the way
+    # the host renderer drops the category prefix), each with its tier badge
+    # and a best-effort description. Pass 2: pulled materializations under the
+    # per-project pull cache, as `[pulled]` rows under one `## pulled` header.
+    # Both are startup-context.lua's `index-append` (2710-q7tg), which prints
+    # the lines and writes nothing; this function appends them.
+    local rows
+    rows="$(STARTUP_CTX_ROOT="${index%/INDEX.md}" STARTUP_CTX_INDEX="$index" \
+        STARTUP_CTX_PULL="${TILLANDSIAS_PULL_CACHE:-}" _startup_ctx index-append)" || {
+        trace_lifecycle "hot-paths" "runtime INDEX.md not augmented: no startup-context runner (see note:startup-context)"
+        return 0
+    }
+    if [ -n "$rows" ]; then
+        printf '%s\n' "$rows" >> "$index"
         trace_lifecycle "hot-paths" "runtime INDEX.md augmented with project-committed/pulled entries"
     fi
     return 0
 }
 
+# _startup_ctx <mode> [args...] — run lua/startup-context.lua (beside this file
+# in a checkout, /usr/local/lib/tillandsias/lua/ in the image) on the plan
+# binary's helper runner (2710-q7tg, paying forge-helper-shell). The caller
+# passes the files it names as STARTUP_CTX_* in the environment. Non-zero, with
+# one stderr line naming why, when there is no runner, no module, or it failed:
+# a missing render is NAMED, never silently empty.
+_startup_ctx() {
+    local run lua="" c
+    run="$(command -v tillandsias-plan 2>/dev/null || true)"
+    [ -n "$run" ] || run="${FORGE_EXPERTS_BIN_DIR:-$HOME/.local/bin}/tillandsias-plan"
+    if [ ! -x "$run" ]; then
+        printf 'note:startup-context:no-runner:%s (no tillandsias-plan to run lua/startup-context.lua)\n' "$1" >&2
+        return 1
+    fi
+    for c in "${BASH_SOURCE[0]%/*}/lua/startup-context.lua" /usr/local/lib/tillandsias/lua/startup-context.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    if [ -z "$lua" ]; then
+        printf 'note:startup-context:no-module:%s\n' "$1" >&2
+        return 1
+    fi
+    "$run" script run --helper "$lua" -- "$@" 2>/dev/null
+}
+
 # @trace spec:cheatsheets-license-tiered (task 6.2 helper)
-# Read a single scalar (or first line of a `|` block scalar) from YAML
-# frontmatter at the head of FILE. Echoes empty string on miss. Bash-only
-# parser; mirrors the discipline in scripts/check-cheatsheet-tiers.sh but
-# narrower (single-key lookup, no full document parse).
+# Read a single scalar (or every line of a `|` block scalar) from YAML
+# frontmatter at the head of FILE. Echoes empty string on miss. The parser is
+# startup-context.lua's `field` (2710-q7tg); before that it was an awk here.
 _read_frontmatter_field() {
     local file="$1" key="$2"
     [ -f "$file" ] || { echo ""; return 0; }
-    awk -v key="$key" '
-        BEGIN { in_fm = 0; depth = 0; cur_key = ""; multiline = 0 }
-        NR == 1 {
-            if ($0 == "---") { in_fm = 1; next }
-            else { exit }
-        }
-        in_fm && $0 == "---" { exit }
-        in_fm {
-            if (multiline) {
-                # Collect indented continuation lines for the matched key.
-                if (match($0, /^[ \t]+/)) {
-                    line = $0
-                    sub(/^[ \t]+/, "", line)
-                    print line
-                    next
-                } else {
-                    exit
-                }
-            }
-            # Match top-level "key: value" (no indent).
-            if (match($0, /^[A-Za-z_][A-Za-z0-9_]*[ \t]*:/)) {
-                k = $0
-                sub(/[ \t]*:.*$/, "", k)
-                if (k == key) {
-                    v = $0
-                    sub(/^[^:]*:[ \t]*/, "", v)
-                    if (v == "|" || v == ">" || v == "|-" || v == "|+" || v == ">-" || v == ">+") {
-                        multiline = 1
-                        next
-                    }
-                    print v
-                    exit
-                }
-            }
-        }
-    ' "$file" 2>/dev/null
+    STARTUP_CTX_SRC="$file" _startup_ctx field "$key" || true
 }
 
 # @trace spec:cheatsheets-license-tiered (task 6.4)
@@ -5139,57 +5051,12 @@ _read_frontmatter_field() {
 # AFTER the YAML frontmatter (if present), BEFORE the first content line.
 _inject_override_callout() {
     local src="$1" dest="$2"
-    local sh re co fb
-    sh="$(_read_frontmatter_field "$src" shadows_forge_default)"
-    re="$(_read_frontmatter_field "$src" override_reason)"
-    co="$(_read_frontmatter_field "$src" override_consequences)"
-    fb="$(_read_frontmatter_field "$src" override_fallback)"
-
-    # Build the callout. Multi-line scalars get folded into single lines for
-    # quote-block readability (the cheatsheet body still has the full text).
-    local callout
-    callout="$(cat <<EOF
-> [!OVERRIDE]
-> **shadows_forge_default**: ${sh}
->
-> **override_reason**: $(printf '%s' "$re" | tr '\n' ' ' | sed 's/[[:space:]]\+$//')
-> **override_consequences**: $(printf '%s' "$co" | tr '\n' ' ' | sed 's/[[:space:]]\+$//')
-> **override_fallback**: $(printf '%s' "$fb" | tr '\n' ' ' | sed 's/[[:space:]]\+$//')
-
-EOF
-)"
-
-    # Split the source: frontmatter (---\n...\n---\n) + body. If no frontmatter
-    # is present, prepend the callout directly. Use awk for a single pass.
-    awk -v callout="$callout" '
-        BEGIN { state = "pre"; emitted = 0 }
-        state == "pre" {
-            if (NR == 1 && $0 == "---") { print; state = "fm"; next }
-            # No frontmatter — emit callout first, then everything.
-            print callout
-            print
-            state = "body"
-            emitted = 1
-            next
-        }
-        state == "fm" {
-            print
-            if ($0 == "---") { state = "after-fm" }
-            next
-        }
-        state == "after-fm" {
-            print callout
-            print
-            state = "body"
-            emitted = 1
-            next
-        }
-        state == "body" { print }
-        END {
-            # If the file was just frontmatter with no body, still emit callout.
-            if (state == "after-fm" && !emitted) { print callout }
-        }
-    ' "$src" > "$dest" 2>/dev/null || cp -af "$src" "$dest" 2>/dev/null || true
+    # The callout and the split around frontmatter are startup-context.lua's
+    # `callout` (2710-q7tg). Without a runner the cheatsheet is copied as is,
+    # the same fallback the awk had, and _startup_ctx names why on stderr.
+    if ! STARTUP_CTX_SRC="$src" _startup_ctx callout > "$dest"; then
+        cp -af "$src" "$dest" 2>/dev/null || true
+    fi
 }
 
 # ── Pull cache LRU eviction ─────────────────────────────────
@@ -5523,11 +5390,13 @@ write_expert_context_pack() {
     fi
     if timeout 10 "$bin" expert-context-pack --root "$project_dir" --out "$out" >/dev/null 2>&1; then
         export TILLANDSIAS_EXPERT_CONTEXT_PACK="$out"
-        local gitignore="$project_dir/.gitignore"
-        if [[ -f "$gitignore" ]] && ! grep -qxF '.forge-expert-context.md' "$gitignore"; then
+        local gitignore="$project_dir/.gitignore" size
+        # 2710-q7tg: the line check and the byte count are startup-context.lua's.
+        if [[ -f "$gitignore" ]] && [[ "$(STARTUP_CTX_GITIGNORE="$gitignore" _startup_ctx gitignore-missing '.forge-expert-context.md')" == missing ]]; then
             echo '.forge-expert-context.md' >> "$gitignore"
         fi
-        trace_lifecycle "expert-context-pack" "written to $out ($(wc -c < "$out" 2>/dev/null | tr -d ' ') bytes)" || true
+        size="$(STARTUP_CTX_SRC="$out" _startup_ctx size)" || size="?"
+        trace_lifecycle "expert-context-pack" "written to $out (${size} bytes)" || true
     else
         trace_lifecycle "expert-context-pack" "skipped (generator-failed or pre-1815 binary): prompts carry no pack" || true
     fi
