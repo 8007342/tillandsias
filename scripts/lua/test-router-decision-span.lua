@@ -17,11 +17,21 @@
 --   6 FILE     no socket, OPENCODE_ROUTER_DECISION_FILE set: one NDJSON line
 --   7 UNSET    neither set: nothing is written though the turn ran
 --   8 FITFAIL  a turn no model can hold: outcome fit_fail, model "-", still a span
+--   9 TUNED    2727-w6xp C.1: TILLANDSIAS_ROUTER_TUNINGS_DIR holding the shared
+--              fixture (scripts/lua/testdata/router-tunings, the one
+--              tuning_store_tests.rs loads): tune_host and tune_project are the
+--              loader's pinned layer digest
+--  10 EXPIRED  the same tuning past its expires_at: both layers "-"
+--  11 FORGED   the verdict record edited (no longer hashes to its id), and a
+--              tuning without verdict_id: "-"
+--  12 NOTUNE   the env emptied: no tune_host/tune_project key at all
+--  13 NOWRITE  after every tuned run the mounted dir holds exactly the files it
+--              was given, byte for byte (the router reads, never writes)
 --
 -- Env toggles are pinned per run: every router run is started through `env`
 -- with OPENCODE_ROUTER_HOST_PROFILE, OPENCODE_ROUTER_ROLES_FILE,
--- OPENCODE_ROUTER_METRICS_SOCKET and OPENCODE_ROUTER_DECISION_FILE set or
--- emptied explicitly, so a caller's environment cannot change an arm.
+-- OPENCODE_ROUTER_METRICS_SOCKET, OPENCODE_ROUTER_DECISION_FILE and
+-- TILLANDSIAS_ROUTER_TUNINGS_DIR set or emptied explicitly, so a caller's environment cannot change an arm.
 -- node is needed (every arm is live); none: could-not-run. build.sh runs this
 -- through the tillandsias-builder toolbox when the host has no node.
 -- Usage: tillandsias-plan script run scripts/lua/test-router-decision-span.lua
@@ -123,9 +133,10 @@ local function decisions(s)
     end
     return t
 end
-local function env(sock, file, roles_file)
+local function env(sock, file, roles_file, tunings)
     return { "OPENCODE_ROUTER_HOST_PROFILE=linux-cuda", "OPENCODE_ROUTER_ROLES_FILE=" .. (roles_file or ROOT .. "/" .. ROLES),
-        "OPENCODE_ROUTER_METRICS_SOCKET=" .. (sock or ""), "OPENCODE_ROUTER_DECISION_FILE=" .. (file or "") }
+        "OPENCODE_ROUTER_METRICS_SOCKET=" .. (sock or ""), "OPENCODE_ROUTER_DECISION_FILE=" .. (file or ""),
+        "TILLANDSIAS_ROUTER_TUNINGS_DIR=" .. (tunings or "") }
 end
 
 local SECRET = "SYNTHETIC-PROMPT-TEXT fix the parser"
@@ -192,6 +203,68 @@ local xd = decisions(rd("tray-x.log"))
 arm("8 FITFAIL a turn no model holds: outcome fit_fail, model -",
     #xd == 1 and xd[1].outcome == "fit_fail" and xd[1].model == "-" and xd[1].param_set == "-",
     "log=" .. rd("tray-x.log") .. " err=" .. rd("x.err"))
+
+-- 2727-w6xp C.1: the durable tunings the tray binds read-only into a forge.
+local TFIX = "scripts/lua/testdata/router-tunings"
+local expect = json.parse(fs.read(TFIX .. "/expect.json"))
+local VID = expect.verdict_id
+local HOST_RAW = fs.read(TFIX .. "/host.json")
+local VERDICT_RAW = fs.read(TFIX .. "/verdicts/" .. VID .. ".json")
+local written = {}
+local function tunings(name, host, verdict)
+    local d = REL .. "/" .. name
+    fs.mkdir(d .. "/verdicts")
+    fs.write(d .. "/host.json", host); fs.write(d .. "/project.json", host)
+    fs.write(d .. "/verdicts/" .. VID .. ".json", verdict)
+    written[#written + 1] = { d, host, verdict }
+    return ROOT .. "/" .. d
+end
+local function tuned(name, n, dir)
+    run(name, n, TURN, env(ABS .. "/" .. name .. ".sock", nil, nil, dir))
+    return decisions(rd("tray-" .. name .. ".log"))[1] or {}
+end
+
+local tv = tuned("tv", 6, tunings("tun-valid", HOST_RAW, VERDICT_RAW))
+arm("9 TUNED a valid host and project tuning give the loader's pinned digest",
+    tv.tune_host == expect.host_digest and tv.tune_project == expect.host_digest,
+    "tune_host=" .. tostring(tv.tune_host) .. " tune_project=" .. tostring(tv.tune_project)
+        .. " want=" .. expect.host_digest .. " err=" .. rd("tv.err"))
+
+local EXPIRED = HOST_RAW:gsub('"expires_at": "2099%-01%-01T00:00:00Z"', '"expires_at": "2020-01-01T00:00:00Z"')
+local te = tuned("te", 7, tunings("tun-expired", EXPIRED, VERDICT_RAW))
+arm("10 EXPIRED a tuning past its expires_at counts as absent",
+    EXPIRED ~= HOST_RAW and te.tune_host == "-" and te.tune_project == "-",
+    "tune_host=" .. tostring(te.tune_host) .. " err=" .. rd("te.err"))
+
+local FORGED = VERDICT_RAW:gsub('"diff": %-12%.25', '"diff": -12.5')
+local tf = tuned("tf", 8, tunings("tun-forged", HOST_RAW, FORGED))
+local NOID = HOST_RAW:gsub('%s*"verdict_id": "[0-9a-f]+",', "")
+local tn = tuned("tn", 9, tunings("tun-noid", NOID, VERDICT_RAW))
+arm("11 FORGED an edited verdict record, or a tuning without verdict_id, counts as absent",
+    FORGED ~= VERDICT_RAW and NOID ~= HOST_RAW and tf.tune_host == "-" and tf.tune_project == "-"
+        and tn.tune_host == "-",
+    "forged=" .. tostring(tf.tune_host) .. " noid=" .. tostring(tn.tune_host))
+
+arm("12 NOTUNE the env emptied: the span carries no durable layer key",
+    #sd == 1 and ev.tune_host == nil and ev.tune_project == nil,
+    "tune_host=" .. tostring(ev.tune_host))
+
+local intact, why = #written == 4, "runs=" .. #written
+for _, w in ipairs(written) do
+    local ls = proc.run({ argv = { "ls", "-A", ROOT .. "/" .. w[1], ROOT .. "/" .. w[1] .. "/verdicts" } })
+    local names = {}
+    for l in (ls.stdout or ""):gmatch("[^\n]+") do
+        if l ~= "" and not l:find(":$") then names[#names + 1] = l end
+    end
+    table.sort(names)
+    local list = table.concat(names, ",")
+    local want = table.concat({ VID .. ".json", "host.json", "project.json", "verdicts" }, ",")
+    if ls.code ~= 0 or list ~= want or rd(w[1]:sub(#REL + 2) .. "/host.json") ~= w[2]
+        or rd(w[1]:sub(#REL + 2) .. "/verdicts/" .. VID .. ".json") ~= w[3] then
+        intact, why = false, w[1] .. " holds " .. list
+    end
+end
+arm("13 NOWRITE the tunings dir holds exactly what it was given after every run", intact, why)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

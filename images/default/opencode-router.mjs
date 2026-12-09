@@ -194,6 +194,88 @@ function emitDelegateOutcome(role, model, status, startedAt, hinted) {
   if (hinted && hostSample) ev.mem_free_mb = Math.floor(hostSample.free / 1048576);
   sendCurated(path, ev);
 }
+// Durable tunings (2727-w6xp C.1): the tray binds this host's layer, THIS
+// project's layer and the verdict record each names, read-only, under
+// TILLANDSIAS_ROUTER_TUNINGS_DIR. The router only reads them, with the
+// tuning_store loader's rules: verdict_id and a future expires_at present,
+// the named verdict record hashes to its id, is `promote`, and its
+// treatment_param_set is the tuning's param_set. Anything else is absent
+// ("-"). A layer's digest is the first 12 hex of sha256 over its canonical
+// JSON, as tuning_store::layer_digest computes it. Read per span (tiny files),
+// so a re-promotion is live; never written, never created.
+// Canonical JSON keeping number literals as written (serde's own text).
+function canonicalJson(text, dropTop) {
+  let i = 0;
+  const ws = () => { while (i < text.length && " \t\r\n".includes(text[i])) i++; };
+  const str = () => {
+    const s = i++;
+    while (text[i] !== '"') { if (text[i] === "\\") i++; if (i >= text.length) throw new Error("eof"); i++; }
+    i++;
+    return JSON.stringify(JSON.parse(text.slice(s, i)));
+  };
+  const val = (depth = 0) => {
+    ws();
+    const c = text[i];
+    if (c === "{") {
+      i++; let kv = []; ws();
+      if (text[i] === "}") { i++; return "{}"; }
+      for (;;) {
+        ws(); if (text[i] !== '"') throw new Error("key");
+        const k = str(); ws(); if (text[i++] !== ":") throw new Error("colon");
+        kv.push([JSON.parse(k), k, val(depth + 1)]); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i++] !== "}") throw new Error("object");
+        break;
+      }
+      if (new Set(kv.map(e => e[0])).size !== kv.length) throw new Error("dup");
+      if (depth === 0 && dropTop) kv = kv.filter(e => e[0] !== dropTop);
+      kv.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      return `{${kv.map(e => `${e[1]}:${e[2]}`).join(",")}}`;
+    }
+    if (c === "[") {
+      i++; const xs = []; ws();
+      if (text[i] === "]") { i++; return "[]"; }
+      for (;;) {
+        xs.push(val(depth + 1)); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i++] !== "]") throw new Error("array");
+        break;
+      }
+      return `[${xs.join(",")}]`;
+    }
+    if (c === '"') return str();
+    const m = /^(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+    if (!m) throw new Error("value");
+    i += m[0].length;
+    return m[0];
+  };
+  const out = val(); ws();
+  if (i !== text.length) throw new Error("trailing");
+  return out;
+}
+const sha12 = s => createHash("sha256").update(s).digest("hex").slice(0, 12);
+function tuningDigest(name, now = Date.now()) {
+  const dir = (process.env.TILLANDSIAS_ROUTER_TUNINGS_DIR || "").trim();
+  if (!dir) return undefined;
+  try {
+    const raw = readFileSync(`${dir}/${name}.json`, "utf8");
+    const t = JSON.parse(raw);
+    const id = t?.verdict_id;
+    if (typeof id !== "string" || !/^[0-9a-f]{12}$/.test(id)) return "-";
+    const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+    const exp = typeof t.expires_at === "string" && RFC3339.test(t.expires_at) ? Date.parse(t.expires_at) : NaN;
+    if (!Number.isFinite(exp) || exp <= now) return "-";
+    const vraw = readFileSync(`${dir}/verdicts/${id}.json`, "utf8");
+    const v = JSON.parse(vraw);
+    if (v?.verdict_id !== id || v.verdict !== "promote") return "-";
+    // Re-hash the record without its id, keeping its number literals.
+    if (sha12(canonicalJson(vraw, "verdict_id")) !== id) return "-";
+    if (typeof t.param_set !== "string" || t.param_set !== v.treatment_param_set) return "-";
+    return sha12(canonicalJson(raw));
+  } catch {
+    return "-";
+  }
+}
 // router.decision (2722-eyvg): one span per local chat turn, OpenTelemetry
 // semantics on a flat curated event: ids, the choice, the meter, the param_set
 // in effect, warmth, timings (ms) and an outcome. Counts, bools, enums and
@@ -227,6 +309,7 @@ function decisionEvent(span) {
     param_set: ps ? ps.id : "-", params_source: ps ? "declared" : "unknown",
     np: count(f.np), ctx: count(f.ctx_size), kv_unified: ps ? f.kv_unified === 1 : undefined,
     batch: count(f.b), ubatch: count(f.ub), warm: span.warm,
+    tune_project: tuningDigest("project"), tune_host: tuningDigest("host"),
     queue_wait: count(span.queueWait), ttft: count(span.ttft), total: count(total) ?? 0,
     tok_out: count(span.tokOut), tok_s_x100: span.tokOut && gen > 0 ? count(span.tokOut * 100000 / gen) : undefined,
     outcome: span.outcome };

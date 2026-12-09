@@ -191,6 +191,7 @@ mod one_shot;
 mod provider_limit_relay;
 #[cfg(any(feature = "tray", feature = "listen-vsock"))]
 pub mod remote_projects;
+mod router_tunings;
 // 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
 mod inference_freshness;
 mod runtime_assets;
@@ -12040,6 +12041,10 @@ fn build_opencode_forge_args(
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        args.extend(router_tunings::forge_args(&root, project_name));
+    }
     // Project source routing. Both branches mount under
     // `/home/forge/src/…` conventions (not flat at `/home/forge/src`) so the
     // in-container tree matches the entrypoint clone path and
@@ -23433,6 +23438,20 @@ fn build_forge_agent_run_args_with_vault(
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         spec = spec.env(name, value);
+    }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        let binds = router_tunings::binds(&root, project_name);
+        if !binds.is_empty() {
+            for (src, target) in binds {
+                spec = spec.volume(
+                    src.display().to_string(),
+                    target,
+                    MountMode::Custom("ro,z".into()),
+                );
+            }
+            spec = spec.env(router_tunings::ENV, router_tunings::MOUNT_DIR);
+        }
     }
     if let Some(checkout) = host_checkout {
         if let Some(seed) = read_host_project_current_branch(checkout) {
