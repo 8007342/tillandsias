@@ -27,6 +27,10 @@ critical_path:
     command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; \"$PB\" script run scripts/lua/test-startup-context-small-reads.lua 2>&1"
     timeout_ms: 60000
     expected_behavior: "ok:startup-context-small-reads:3 arms"
+  - step: "the startup-context template renders what the heredoc it replaced rendered"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-startup-context-template.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:startup-context-template:5 arms"
 
 observability:
   traces:

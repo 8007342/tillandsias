@@ -78,6 +78,19 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: detached-fails-closed"
 
+  - step: "a checkout with NO tillandsias-plan reachable fails closed and names the missing runner (1962-2upv)"
+    # THE DESIGN 2100-vkpg PICKED (665868237): the guard is Lua with no shell
+    # shim, so a foreign checkout without the plan binary gets no ok: from it.
+    # What it gets instead is the caller's resolution failing closed with
+    # "FAIL: no runnable tillandsias-plan", exit 1, never a silent pass. This step
+    # builds that checkout (scratch repo, empty HOME, PATH=/usr/bin:/bin, env -i so
+    # no TILLANDSIAS_PLAN_BIN/SCRIPT_RUNNER_BIN reaches it) and asserts exactly that.
+    # It goes red if resolution ever finds a binary nobody installed there, or if
+    # the caller's line stops failing closed.
+    command: "R=\"$PWD\"; d=$(mktemp -d); git init -q -b linux-next \"$d/repo\"; printf '%s\\n' 'PB=$(. \"$1\" && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }' 'echo \"found:$PB\"' > \"$d/resolve.sh\"; out=$( cd \"$d/repo\" && env -i HOME=\"$d\" PATH=/usr/bin:/bin bash \"$d/resolve.sh\" \"$R/scripts/plan-binary-probe.sh\" 2>/dev/null ); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'FAIL: no runnable tillandsias-plan' ] && echo 'ok: no-runner-fails-closed' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    timeout_ms: 5000
+    expected_behavior: "ok: no-runner-fails-closed"
+
   - step: "the probe emits exactly one well-formed verdict line"
     command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; case \"$PB\" in ./*) PB=\"$PWD/${PB#./}\" ;; esac; L=\"$PWD/scripts/lua/check-committable-branch.lua\";  d=$(mktemp -d); git init -q -b main \"$d/repo\"; git -C \"$d/repo\" config user.name litmus-fixture; git -C \"$d/repo\" config user.email litmus-fixture@invalid; n=$( cd \"$d/repo\" && env -u PROJECT_ROOT -u TILLANDSIAS_REPO_ROOT \"$PB\" script run \"$L\" | grep -cE '^(ok:branch-[A-Za-z0-9._/-]+|blocked:(committable-cycle-on-main|detached-head|not-a-git-repo|no-git-identity))$' ); rm -rf \"$d\"; [ \"$n\" = \"1\" ] && echo \"ok: well-formed verdict ($n line)\" || { echo \"FAIL: $n lines\"; exit 1; }"
     timeout_ms: 5000
