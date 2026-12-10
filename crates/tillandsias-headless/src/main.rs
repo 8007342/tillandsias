@@ -224,6 +224,13 @@ mod ca_key_store;
 #[cfg(feature = "vault")]
 // @trace spec:tillandsias-vault — Phase 6 default bootstrap (was Phase 3 opt-in).
 mod vault_bootstrap;
+// ORDER 1488-m96k: without the vault feature, the vault-free half of the
+// module (container probes, runtime-secret paths, naming helpers) is still
+// reachable under the same path, so generic callers need no cfg of their own.
+#[cfg(not(feature = "vault"))]
+#[path = "vault_absent.rs"]
+mod vault_bootstrap;
+mod vault_shared;
 // Order 1927-q6fk: the agent hands the host's delivery to lane processes over
 // a guest-local socket, never a file.
 #[cfg(all(target_os = "linux", feature = "vault"))]
@@ -5213,6 +5220,7 @@ fn keep_previous_ca(certs_dir: &Path, old: &[u8]) {
 /// so the window is one generation. It widens nothing: the previous CA was
 /// trusted until the mint, and the mint is a repair (key lost, mismatched or
 /// expiring), never a revocation; --reset-guest removes the whole directory.
+#[cfg(feature = "vault")]
 pub(crate) fn host_vault_trust_pem(certs_dir: &Path) -> Result<Vec<u8>, String> {
     let mut pem = std::fs::read(certs_dir.join("intermediate.crt"))
         .map_err(|e| format!("read Vault CA certificate: {e}"))?;
@@ -5236,6 +5244,7 @@ pub(crate) fn host_vault_trust_pem(certs_dir: &Path) -> Result<Vec<u8>, String> 
 /// 8 h expiry). A present, unexpired certificate is returned as it is; only a
 /// missing or expired one falls through to [`ensure_ca_bundle`], where there
 /// is no chain to break.
+#[cfg(feature = "vault")]
 pub(crate) fn ca_trust_dir(debug: bool) -> Result<PathBuf, String> {
     let certs_dir = PathBuf::from(ca_dir());
     if ca_trust_is_usable(&certs_dir.join("intermediate.crt")) {
@@ -5244,6 +5253,7 @@ pub(crate) fn ca_trust_dir(debug: bool) -> Result<PathBuf, String> {
     ensure_ca_bundle(debug)
 }
 
+#[cfg(any(test, feature = "vault"))]
 fn ca_trust_is_usable(crt: &Path) -> bool {
     crt.is_file() && cert_valid_for(crt, 0)
 }
@@ -16757,7 +16767,7 @@ fn run_provider_login(config: &ProviderLoginConfig, debug: bool) -> Result<(), S
         refuse_unhardened_launch(&argv, &container)?;
         let mut run = podman_command();
         run.args(&argv);
-        run_command_silent(run, debug)?;
+        run_podman_command_silent(run, debug)?;
     }
 
     let required = ["tillandsias-vault", container.as_str()];
@@ -16881,96 +16891,103 @@ fn run_provider_login(config: &ProviderLoginConfig, debug: bool) -> Result<(), S
             }
         }
     }
-    #[cfg(not(feature = "vault"))]
+    // ORDER 1488-m96k: the store, the tray notice and the success line are
+    // Vault-only; without Vault the login ends in the same refusal as before,
+    // with no unreachable tail.
+    #[cfg(feature = "vault")]
     {
-        return Err(format!(
-            "vault feature not compiled; cannot store {provider_name} token"
-        ));
-    }
-
-    // ORDER 1486-y67a. The Vault write is verified (a failure returned above,
-    // so no sentinel is written for a login that did not land). Tell the
-    // resident control server NOW: the tray used to learn of the login only
-    // after the operator answered identity prompts (removed, 1668-8jmq),
-    // ~13 s after the token was safe (measured 2026-09-29).
-    let mut username: Option<String> = None;
-    if matches!(config.provider, ProviderId::GitHub) {
-        finish_github_login_steps(
-            Ok(()),
-            || {
-                #[cfg(feature = "listen-vsock")]
-                {
-                    let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
-                }
-            },
-            || {
-                // ONE `gh api user` (7rzd's derivation, replacing the old
-                // `--jq .login`): it gives the username and fills the App-user
-                // cache the forge identity reads. A failed fetch clears the
-                // cache, so a previous account's identity can never reach a
-                // forge. Order 1668-8jmq: there is no identity prompt; every
-                // forge takes its git identity from this cache.
-                let mut user_cmd = podman_command();
-                user_cmd.args([
-                    "exec",
-                    &container,
-                    "gh",
-                    "api",
-                    "user",
-                    "--jq",
-                    APP_USER_TSV_JQ,
-                ]);
-                match podman_command_output(user_cmd, debug)
-                    .ok()
-                    .and_then(|out| parse_app_user(out.trim()))
-                {
-                    Some(user) => {
-                        cache_app_user(&user, debug);
-                        username = Some(user.login);
+        // ORDER 1486-y67a. The Vault write is verified (a failure returned above,
+        // so no sentinel is written for a login that did not land). Tell the
+        // resident control server NOW: the tray used to learn of the login only
+        // after the operator answered identity prompts (removed, 1668-8jmq),
+        // ~13 s after the token was safe (measured 2026-09-29).
+        let mut username: Option<String> = None;
+        if matches!(config.provider, ProviderId::GitHub) {
+            finish_github_login_steps(
+                Ok(()),
+                || {
+                    #[cfg(feature = "listen-vsock")]
+                    {
+                        let _ =
+                            std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
                     }
-                    None => {
-                        if let Some(path) = app_user_cache_path() {
-                            let _ = std::fs::remove_file(path);
+                },
+                || {
+                    // ONE `gh api user` (7rzd's derivation, replacing the old
+                    // `--jq .login`): it gives the username and fills the App-user
+                    // cache the forge identity reads. A failed fetch clears the
+                    // cache, so a previous account's identity can never reach a
+                    // forge. Order 1668-8jmq: there is no identity prompt; every
+                    // forge takes its git identity from this cache.
+                    let mut user_cmd = podman_command();
+                    user_cmd.args([
+                        "exec",
+                        &container,
+                        "gh",
+                        "api",
+                        "user",
+                        "--jq",
+                        APP_USER_TSV_JQ,
+                    ]);
+                    match podman_command_output(user_cmd, debug)
+                        .ok()
+                        .and_then(|out| parse_app_user(out.trim()))
+                    {
+                        Some(user) => {
+                            cache_app_user(&user, debug);
+                            username = Some(user.login);
+                        }
+                        None => {
+                            if let Some(path) = app_user_cache_path() {
+                                let _ = std::fs::remove_file(path);
+                            }
                         }
                     }
-                }
-                Ok(())
-            },
-        )?;
+                    Ok(())
+                },
+            )?;
+        }
+
+        drop(cleanup);
+
+        info!(
+            accountability = true,
+            category = "secrets",
+            spec = "secret-rotation",
+            operation = format!("{}_auth_complete", config.provider.id_str()),
+            secret_name = config.provider.vault_secret_name(),
+            "{provider_name} authentication and secret rotation completed successfully"
+        );
+
+        // Order 276: signal the resident control server (separate process) that a
+        // login just completed so it re-probes NOW instead of on the 60s presence
+        // cadence — the attended-smoke operator re-ran a login that had already
+        // succeeded because the tray stayed visually logged-out (F-D). The
+        // resident server only exists in listen-vsock builds (the in-guest
+        // binary); host builds without the feature have no probe to nudge.
+        // Other providers keep the end-of-flow nudge; GitHub already wrote it
+        // right after vault_verify (1486-y67a).
+        #[cfg(feature = "listen-vsock")]
+        if !matches!(config.provider, ProviderId::GitHub) {
+            let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
+        }
+        if let Some(username) = username.filter(|value| !value.is_empty()) {
+            println!("[tillandsias] {provider_name} authentication complete for {username}");
+        } else {
+            println!("[tillandsias] {provider_name} authentication complete");
+        }
+
+        std::thread::sleep(std::time::Duration::from_secs(5));
+
+        Ok(())
     }
-
-    drop(cleanup);
-
-    info!(
-        accountability = true,
-        category = "secrets",
-        spec = "secret-rotation",
-        operation = format!("{}_auth_complete", config.provider.id_str()),
-        secret_name = config.provider.vault_secret_name(),
-        "{provider_name} authentication and secret rotation completed successfully"
-    );
-
-    // Order 276: signal the resident control server (separate process) that a
-    // login just completed so it re-probes NOW instead of on the 60s presence
-    // cadence — the attended-smoke operator re-ran a login that had already
-    // succeeded because the tray stayed visually logged-out (F-D). The
-    // resident server only exists in listen-vsock builds (the in-guest
-    // binary); host builds without the feature have no probe to nudge.
-    // Other providers keep the end-of-flow nudge; GitHub already wrote it
-    // right after vault_verify (1486-y67a).
-    #[cfg(feature = "listen-vsock")]
-    if !matches!(config.provider, ProviderId::GitHub) {
-        let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
+    #[cfg(not(feature = "vault"))]
+    {
+        drop(cleanup);
+        Err(format!(
+            "vault feature not compiled; cannot store {provider_name} token"
+        ))
     }
-    if let Some(username) = username.filter(|value| !value.is_empty()) {
-        println!("[tillandsias] {provider_name} authentication complete for {username}");
-    } else {
-        println!("[tillandsias] {provider_name} authentication complete");
-    }
-
-    std::thread::sleep(std::time::Duration::from_secs(5));
-
-    Ok(())
 }
 
 fn check_auth_required_services(required: &[&str], debug: bool) -> Result<(), String> {
@@ -17084,10 +17101,12 @@ pub(crate) fn app_user_cache_path() -> Option<PathBuf> {
 }
 
 /// The jq projection 7rzd's probe uses for the App user: `id<TAB>login<TAB>name`.
+#[cfg(feature = "vault")]
 pub(crate) const APP_USER_TSV_JQ: &str = r#"[(.id|tostring), .login, (.name // "")] | @tsv"#;
 
 /// Write the App user to the host cache (the same line probe_github_username
 /// writes), so the forge identity and the prompt defaults agree.
+#[cfg(feature = "vault")]
 pub(crate) fn cache_app_user(user: &AppUser, debug: bool) {
     if let Some(path) = app_user_cache_path() {
         let line = format!(
@@ -17110,6 +17129,7 @@ pub(crate) fn cache_app_user(user: &AppUser, debug: bool) {
 /// The order after a verified Vault write (1486-y67a): the login-transition
 /// signal FIRST, then everything that may wait on the operator. A failed
 /// verification signals nothing and runs nothing.
+#[cfg(any(test, feature = "vault"))]
 pub(crate) fn finish_github_login_steps(
     vault_verified: Result<(), String>,
     signal_login: impl FnOnce(),
@@ -20632,6 +20652,7 @@ fn build_project_browser_spec_on(
 /// used", a red that Linux clippy cannot see.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(test, feature = "vault"))]
 pub(crate) enum TrayNotify {
     /// The tray acked `GithubLoginStored`.
     Acked,
@@ -20671,7 +20692,7 @@ fn tray_control_socket_path() -> PathBuf {
 /// wait ends on an event instead of a Vault poll. BEST-EFFORT BY CONTRACT: a
 /// login with no tray running must still succeed and exit 0, so every failure
 /// here is a `NoTray` note, never an error the caller could propagate.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 pub(crate) fn notify_tray_github_login_stored(socket_path: &Path) -> TrayNotify {
     notify_tray_login_stored(socket_path, |ts_unix| ControlMessage::GithubLoginStored {
         seq: 1,
@@ -20681,7 +20702,7 @@ pub(crate) fn notify_tray_github_login_stored(socket_path: &Path) -> TrayNotify 
 
 /// Order 1719-83po: tell the Linux tray the Cloudflare bundle is stored, so it
 /// hides "Cloudflare Login" on an event. Same best-effort contract.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 pub(crate) fn notify_tray_cloudflare_login_stored(socket_path: &Path) -> TrayNotify {
     notify_tray_login_stored(socket_path, |ts_unix| {
         ControlMessage::CloudflareLoginStored { seq: 1, ts_unix }
@@ -20690,7 +20711,7 @@ pub(crate) fn notify_tray_cloudflare_login_stored(socket_path: &Path) -> TrayNot
 
 /// The one CLI-to-tray "login stored" wake (679-rp9m), parameterised by the
 /// message so GitHub and Cloudflare share the framing, timeouts and ack check.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 fn notify_tray_login_stored(
     socket_path: &Path,
     body: impl FnOnce(u64) -> ControlMessage,
@@ -33756,7 +33777,7 @@ mod tests {
             .find("check_auth_required_services(&[\"tillandsias-vault\", \"tillandsias-proxy\"], debug)?")
             .expect("github login must health-check the core services");
         let helper_idx = login_window
-            .find("run_command_silent(run, debug)?;")
+            .find("run_podman_command_silent(run, debug)?;")
             .expect("github login must start the helper container before prompts");
         let helper_preflight_idx = login_window
             .find("let required = [\"tillandsias-vault\", container.as_str()]")
@@ -38826,6 +38847,7 @@ esac
 
     /// Every unencrypted PEM private key under `root`, and every symlink that
     /// leaves it, one line each.
+    #[cfg(feature = "vault")]
     fn plaintext_keys_and_escaping_links(root: &Path) -> Vec<String> {
         let mut found = Vec::new();
         let mut stack = vec![root.to_path_buf()];
