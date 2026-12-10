@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: embed-endpoint-and-model-from-one-source
+    event: {type: note, ts: "2026-12-10T17:54:41Z", host: memo, summary: "live-verified by the coordinator on v56.12.10.1 (macuahuitl, tlatoani.net forge, Qwen3-Embedding-4B index): embed_endpoint=reachable, ok:embed-pair:lemonade, no nomic 404; experts_retrieve over MCP returns hits. The spec_answer half is a separate bug (tillandsias-plan ask needs plan/index.yaml, stderr swallowed by forge-plan.sh) and is being fixed in memo's Local-Experts-out-of-box PR."}
