@@ -3859,6 +3859,38 @@ pub async fn clear_git_mirror_agent_lockout(debug: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Order 2568-yu6q. The NON-secret `(role, accessor)` of AppRole material this
+/// process minted under `secret_name`, so the mirror create path can record it
+/// on the container and a later rotation (possibly in another process) can
+/// destroy it once the replacement Agent holds a token.
+pub fn auto_auth_accessor_for(secret_name: &str) -> Option<(String, String)> {
+    let registry = approle_auto_auth_registry().lock().ok()?;
+    registry
+        .get(secret_name)
+        .map(|r| (r.role.clone(), r.secret_id_accessor.clone()))
+}
+
+/// Order 2568-yu6q. Destroy one superseded SecretID by accessor, and drop any
+/// in-process registration for it so the shutdown drain does not try twice.
+/// Errors name the role only; the accessor is not echoed.
+pub async fn destroy_superseded_auto_auth_accessor(
+    role: &str,
+    secret_id_accessor: &str,
+    debug: bool,
+) -> Result<(), String> {
+    let base_url = vault_api_base_url();
+    let root_token = read_and_handover_root_token(debug)?;
+    let client = vault_client(&base_url, &root_token, debug)?;
+    client
+        .destroy_approle_secret_id_accessor(role, secret_id_accessor)
+        .await
+        .map_err(|e| format!("destroy superseded AppRole accessor for role {role} failed: {e}"))?;
+    if let Ok(mut registry) = approle_auto_auth_registry().lock() {
+        registry.retain(|_, r| r.secret_id_accessor != secret_id_accessor);
+    }
+    Ok(())
+}
+
 /// ORDER 1313-prin. Mint a host's AppRole document to a PLAIN FILE, 0600.
 ///
 /// The container path above writes a podman secret, which a host process
