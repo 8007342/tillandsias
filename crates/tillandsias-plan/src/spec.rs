@@ -2915,6 +2915,79 @@ mod tests {
         );
     }
 
+    /// ORDER 2757-29dd. Qwen3-Embedding-4B has its own measured row, calibrated
+    /// on openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl
+    /// (memo, CPU, Q8_0, with the query instruction; 52 questions over two
+    /// corpora plus doris's live case). Every row must land where it is
+    /// labelled; the on-topic recall bound is 24 of 26 (the two named false
+    /// refusals stay in the data); doris's 0.46 is refused by both floors.
+    #[test]
+    fn qwen3_embedding_4b_floor() {
+        const MODEL: &str = "Qwen3-Embedding-4B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert_eq!(src.label(), "table:qwen3-embedding-4b");
+        // the ollama tag names the same row
+        assert_eq!(
+            floor_from_table("qwen3-embedding:4b").1.label(),
+            "table:qwen3-embedding-4b"
+        );
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off) = (Vec::new(), 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            if accepted != (v["expect"] == "accept") {
+                wrong.push(format!("{} best={best} floor={floor}", v["id"]));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => {
+                    off += 1;
+                    assert!(!accepted, "off-topic {} accepted at {best}", v["id"]);
+                }
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert!(
+            on >= 26 && off >= 27,
+            "the labelled set shrank: on={on} off={off}"
+        );
+        // recall bound: at most two labelled on-topic rows refused
+        assert!(on_ok + 2 >= on, "on-topic accepted {on_ok}/{on}");
+        // doris's live case, by its number
+        assert!(0.46 < floor && 0.46 < per_hit, "4b floors accept 0.46");
+    }
+
+    /// Negative control for the 4b row: the 0.6b, nomic and default floors
+    /// are unchanged, and neither Qwen3 size matches the other's row.
+    #[test]
+    fn qwen3_embedding_4b_row_leaves_the_other_floors_alone() {
+        let (f06, s06) = floor_from_table("Qwen3-Embedding-0.6B-GGUF");
+        assert_eq!(
+            (f06, s06.label().as_str()),
+            (0.48, "table:qwen3-embedding-0.6b")
+        );
+        assert_eq!(
+            floor_from_table("qwen3-embedding:0.6b").1.label(),
+            "table:qwen3-embedding-0.6b"
+        );
+        assert_eq!(floor_from_table("nomic-embed-text").0, 0.62);
+        let (fd, sd) = floor_from_table("Qwen3-Embedding-8B-GGUF");
+        assert_eq!(
+            (fd, sd.label().as_str()),
+            (DEFAULT_REFUSAL_FLOOR, "default-unmeasured")
+        );
+        assert_eq!(DEFAULT_REFUSAL_FLOOR, 0.62);
+    }
+
     /// ORDER 821-73es. The sourdough shape: k real chunks, none similar
     /// enough. The decision is out-of-coverage carrying the best score, never
     /// a kept set of irrelevant-but-real citations.
