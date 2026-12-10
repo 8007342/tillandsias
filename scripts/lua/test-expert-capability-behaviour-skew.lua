@@ -19,10 +19,31 @@ local fixture = require "common.fixture"
 local T = fixture.new("expert-capability-behaviour-skew")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
-local BIN = fixture.plan_binary()
-if BIN == "" then T:skip("no-plan-binary") end
+local PROBED = fixture.plan_binary()
+if PROBED == "" then T:skip("no-plan-binary") end
 local W = T:scratch()
 local CRATE = ROOT .. "/crates/tillandsias-plan"
+-- 2762-4w2e: run on a SNAPSHOT of the probed binary. The probe resolves
+-- CARGO_TARGET_DIR first, and worktrees that share one target share that file:
+-- a concurrent gate in another worktree rebuilt it from ITS sources mid-run, so
+-- case 1 asked another checkout's binary about this checkout and read
+-- rebuild-required (memo, 2026-12-10, four times; 8/8 alone right after). The
+-- snapshot cannot change under the run, and if it is not this checkout's build
+-- to begin with, that is a precondition this fixture names and refuses, never a
+-- red case 1.
+T:must{ "cp", PROBED, W.abs .. "/plan" }
+local BIN = W.abs .. "/plan"
+do
+    local id = text.trim((T:run{ BIN, "build-id", timeout_ms = 30000 }.stdout or "")):match("^[^\n]*") or ""
+    local here = text.trim(T:run{ BIN, "source-revision", CRATE, timeout_ms = 60000 }.stdout or "")
+    -- Both print `<version>+<revision>`; compared whole, exactly as the helper does.
+    here = here:match("^[^\n]*") or ""
+    if id:find("+", 1, true) and here ~= "" and id ~= here then
+        T:refuse("binary-not-from-this-checkout", PROBED .. " was built from sources " .. id
+            .. ", this checkout's crates/tillandsias-plan is " .. here
+            .. " — a shared CARGO_TARGET_DIR rebuilt by a concurrent gate in another worktree, or a stale build; remedy: build this checkout's tillandsias-plan (or give each worktree its own CARGO_TARGET_DIR) and re-run")
+    end
+end
 
 fs.write(W.rel .. "/skew.sh", '. "$1"\nif [ "$2" = advice ]; then tillandsias_expert_capability_advice "$3"; exit 0; fi\n'
     .. 'tillandsias_expert_capability "$3" "$4" >/dev/null 2>&1\nprintf %s "${TILLANDSIAS_EXPERT_CAP_SKEW:-<unset>}"\n')
