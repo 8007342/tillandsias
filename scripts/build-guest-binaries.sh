@@ -417,6 +417,8 @@ build_with_nix() {
     rm -rf "$ROOT/.nix-output/result-hx" "$ROOT/.nix-output/result-ha"
 }
 
+_afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
+
 # ORDER 2690-ac8s (2690-3msj contract): a guest EMBEDS the forge image sources,
 # so the router sidecar and the plan binary must be staged FOR ITS ARCH before
 # it compiles. images/default/policy-bin/ and images/router/ hold ONE binary
@@ -440,6 +442,8 @@ stage_guest_embeds() {
         echo "skip:forge-image:no-plan-binary ($triple; TILLANDSIAS_FORGE_PLAN_OPTIONAL=1; its forges have no tillandsias-plan)" >&2
     else
         echo "refused:forge-image:no-plan-binary: scripts/build-forge-plan-bin.sh did not stage $plan_bin for $triple; nothing was compiled for it (set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 to build a forge without it)" >&2
+        _afford "the forge image embeds tillandsias-plan; without it every plan-backed forge helper is missing" \
+            "build it with scripts/build-forge-plan-bin.sh (it falls back to the builder toolbox), then rerun"
         return 1
     fi
 }
