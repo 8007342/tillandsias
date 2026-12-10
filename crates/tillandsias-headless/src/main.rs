@@ -41256,6 +41256,7 @@ esac
         };
         let before = ROUTER_RELOAD_REFUSED.load(Ordering::SeqCst);
         let graceful = caddy_reload_routes(false).await;
+        #[cfg(feature = "host-services")]
         let strict = crate::local_web_preview::strict_reload_for_test();
         let after = ROUTER_RELOAD_REFUSED.load(Ordering::SeqCst);
         {
@@ -41273,14 +41274,22 @@ esac
             }
         }
         assert!(graceful.is_ok());
-        let err = strict.expect_err("strict reload is refused unseamed");
+        #[cfg(feature = "host-services")]
+        {
+            let err = strict.expect_err("strict reload is refused unseamed");
+            assert!(
+                err.starts_with("refused:test-router-reload-unseamed"),
+                "{err}"
+            );
+        }
+        let want = if cfg!(feature = "host-services") {
+            2
+        } else {
+            1
+        };
         assert!(
-            err.starts_with("refused:test-router-reload-unseamed"),
-            "{err}"
-        );
-        assert!(
-            after >= before + 2,
-            "both reloads refused before any spawn: {before} -> {after}"
+            after >= before + want,
+            "every reload refused before any spawn: {before} -> {after}"
         );
         assert!(
             seamed.is_none(),
