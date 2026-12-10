@@ -66,6 +66,9 @@ local PINNED_TESTS = {
     "withheld_embed_models_leave_the_approved_set",
     -- 2587-rbsy: /health is forwarded read-only; /load, /unload, /pull, /delete stay 403
     "get_health_is_forwarded_read_only",
+    -- 2753-ndx6: the router's reads have their own bounded gate
+    "a_lane_at_its_cap_can_still_read_models_and_health",
+    "a_lanes_reads_are_bounded_and_never_lend_a_slot",
     -- 2683-g4e6 ruling (b): the chat guard loads only role models, bounded
     "an_unresident_model_outside_the_role_set_is_refused_and_never_loaded",
     "an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding",
