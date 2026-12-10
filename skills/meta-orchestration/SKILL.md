@@ -1347,9 +1347,9 @@ and an unattested cycle reads `unattested:no-surface-claim`, never `ok:`.
 Immediately after the health probe, look at your own tool surface and say so:
 
 ```bash
-scripts/check-mcp-surface.sh attest exposed      # mcp__* tools resolved this session
-scripts/check-mcp-surface.sh attest unexposed    # they did not — every read is a fallback
-scripts/check-mcp-surface.sh check               # the joined verdict
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- attest exposed      # mcp__* tools resolved this session
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- attest unexposed    # they did not — every read is a fallback
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- check               # the joined verdict
 ```
 
 `check` joins the measured handshake with the attested surface and prints
