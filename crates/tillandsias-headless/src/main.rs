@@ -9306,6 +9306,26 @@ fn lemonade_store_mount_arg() -> Option<String> {
     Some(format!("{store}:{LEMONADE_ROOT_IN_CONTAINER}:rw"))
 }
 
+/// The fallback runtime base when neither `$XDG_RUNTIME_DIR` nor
+/// `/run/user/<uid>` exists (macOS, and a bare Linux shell). In tests it is a
+/// per-process scratch path removed at exit: on darwin every test that wrote
+/// the router Caddyfile, a push-event or control socket left
+/// `$TMPDIR/tillandsias-embedded` behind, which check-test-tmp-leftovers
+/// (2408-rkvd) refused, so `./build.sh --check` could not pass on a Mac.
+pub(crate) fn embedded_fallback_base() -> PathBuf {
+    #[cfg(test)]
+    {
+        tillandsias_core::test_scratch::path(format!(
+            "tillandsias-embedded-test-{}",
+            std::process::id()
+        ))
+    }
+    #[cfg(not(test))]
+    {
+        std::env::temp_dir().join("tillandsias-embedded")
+    }
+}
+
 /// Path on host to the dynamic Caddyfile written by the headless runtime,
 /// bind-mounted into the router container at `/run/router/dynamic.Caddyfile`.
 ///
@@ -9314,7 +9334,7 @@ fn router_dynamic_caddyfile_host_path() -> PathBuf {
     let base = if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
         PathBuf::from(xdg).join("tillandsias")
     } else {
-        std::env::temp_dir().join("tillandsias-embedded")
+        embedded_fallback_base()
     };
     base.join("router")
 }
@@ -9480,12 +9500,12 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
             if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
                 run_user
             } else {
-                std::env::temp_dir().join("tillandsias-embedded")
+                embedded_fallback_base()
             }
         }
         #[cfg(not(unix))]
         {
-            std::env::temp_dir().join("tillandsias-embedded")
+            embedded_fallback_base()
         }
     };
     base.join("tillandsias")
