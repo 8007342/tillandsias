@@ -42162,7 +42162,9 @@ esac
         let healer = MockHealer::new(false);
         let mut healed = true; // already healed
         let result = try_overlay_self_heal(
-            "Error: overlay ... no such file or directory",
+            // 2740-73v6: the real signature (one line naming storage/overlay);
+            // the old "overlay ... no such file" placeholder no longer classifies.
+            "Error: creating read-write layer: Stat /var/lib/containers/storage/overlay/abc123/diff: no such file or directory",
             &mut healed,
             &healer,
             false,
@@ -42176,7 +42178,9 @@ esac
         let healer = MockHealer::new(true); // reset will fail
         let mut healed = false;
         let result = try_overlay_self_heal(
-            "Error: overlay ... no such file or directory",
+            // 2740-73v6: the real signature (one line naming storage/overlay);
+            // the old "overlay ... no such file" placeholder no longer classifies.
+            "Error: creating read-write layer: Stat /var/lib/containers/storage/overlay/abc123/diff: no such file or directory",
             &mut healed,
             &healer,
             false,
