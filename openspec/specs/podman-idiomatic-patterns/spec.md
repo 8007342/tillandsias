@@ -337,7 +337,7 @@ the system defaults."
 #### Scenario: Registries file is owned too
 - **WHEN** Tillandsias resolves an unqualified image name
 - **THEN** the short-name policy SHALL come from `<config>/containers/registries.conf`
-- **AND** the developer copy that `scripts/lua/setup-podman-registries.lua` places
+- **AND** the developer copy that `scripts/setup-podman-registries.sh` places
   in `~/.config/containers/registries.conf` SHALL no longer be required for
   the user runtime (it remains a developer convenience).
 

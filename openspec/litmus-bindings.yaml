@@ -2,12 +2,6 @@ version: '1.0'
 description: Tillandsias Spec-to-Litmus Test Bindings Registry
 generated: '2026-05-03T12:36:39.186138'
 specs:
-- spec_id: podman-registries-config
-  status: active
-  litmus_tests:
-  - litmus:podman-registries-deploy-parity
-  coverage_ratio: 50
-  last_verified: '2026-12-09'
 - spec_id: observatorium-dashboard
   status: active
   litmus_tests:

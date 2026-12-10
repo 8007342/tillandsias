@@ -108,7 +108,7 @@ podman run "$proxy_image"
 ### Requirement: The user runtime reads a Tillandsias-owned registries.conf
 <!-- req-id: 8af978f8 -->
 
-The user runtime SHALL NOT depend on `scripts/lua/setup-podman-registries.lua`
+The user runtime SHALL NOT depend on `scripts/setup-podman-registries.sh`
 having copied a file into `~/.config/containers/`. The registries policy this
 spec describes (no unqualified-search registries, `short-name-mode = "enforcing"`
 or the equivalent that never prompts) SHALL be written by the runtime to
