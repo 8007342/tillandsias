@@ -19,6 +19,7 @@ Batch 2 is done: test-listed-read-blocks-batch2.lua (gate step 961, #1692), red 
 Batch 3 is done: test-listed-read-blocks-batch3.lua (gate step 941), red 8/8 first. common.listed_read now names a repeated unreadable path once. check-guest-unit-hardening:30 moved to A (it fails safe). check-no-base64-script-injection also blocks when its git grep fails on an unreadable file, which it used to swallow as no candidates.
 Batch 4 is done: test-listed-read-blocks-batch4.lua (gate step 943), red 9/9 first.
 Batch 5 is done: test-listed-read-blocks-batch5.lua (gate step 944), red 10/10 first. litmus-decide file-grep also stops dropping a --path that neither reads nor lists.
+The B-fixture batch is done: the ten census arms read through common.listed_read.reader (test-listed-read-reader.lua, gate step 945). Over the real tree with one chmod 000 probe in scripts/lua, all ten said ok on trunk and all ten block naming it with the fix.
 
 ## Batches (8–10 checkers per PR, each red first on a planted unreadable listed file)
 
