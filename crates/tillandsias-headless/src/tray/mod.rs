@@ -1462,6 +1462,18 @@ fn handle_control_connection(
     }
 }
 
+/// Bind the control socket and restrict it to the owning user (0o600).
+/// ORDER 1944-trsp: never unlinks a socket someone still answers on.
+/// @trace spec:tray-host-control-socket, order:2752-8twk
+fn bind_owner_only_control_socket(
+    socket_path: &std::path::Path,
+) -> Result<std::os::unix::net::UnixListener, String> {
+    let listener = crate::tray_presence::bind_control_socket(socket_path)?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
+        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
+    Ok(listener)
+}
+
 /// Start the tray-owned control socket used by the router sidecar and one-shot
 /// CLI publishers.
 ///
@@ -1480,16 +1492,13 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create control socket directory: {err}"))?;
     }
-    // ORDER 1944-trsp: never unlinks a socket someone still answers on.
-    let listener = crate::tray_presence::bind_control_socket(&socket_path)?;
+    let listener = bind_owner_only_control_socket(&socket_path)?;
     {
         use std::os::unix::fs::MetadataExt as _;
         if let Ok(m) = fs::symlink_metadata(&socket_path) {
             let _ = crate::BOUND_CONTROL_SOCKET.set((m.dev(), m.ino()));
         }
     }
-    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
-        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
     // ORDER 2007-rtky: older clients still dial the pre-2007 path.
     crate::link_legacy_control_socket();
 
@@ -4446,6 +4455,21 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
 
 #[cfg(test)]
 mod tests {
+    /// 2752-8twk: the control socket is owner-only by behaviour, not by a
+    /// source grep (the litmus step that grepped for it was dropped in #2222).
+    #[test]
+    fn the_control_socket_is_bound_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("control.sock");
+        let _listener = super::bind_owner_only_control_socket(&sock).expect("bind");
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "control socket must be owner-only, got {mode:o}"
+        );
+    }
+
     use super::*;
 
     /// ORDER 2746-fc6i: the mirror auth repair rides the EXISTING lane tick.

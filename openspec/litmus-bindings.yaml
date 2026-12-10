@@ -1250,8 +1250,11 @@ specs:
   coverage_ratio: 100
   last_verified: '2026-10-19'
 - spec_id: tray-host-control-socket
-  status: obsolete
-  tombstone: "Superseded by orders 123-128 normalization."
+  status: active
+  litmus_tests:
+  - litmus:control-dispatch-shape
+  - litmus:tray-host-control-socket-unix-shape
+  coverage_ratio: 100
 - spec_id: tray-icon-lifecycle
   status: active
   litmus_tests:
