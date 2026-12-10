@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: local-models-context-by-capability
+    event: {type: note, ts: "2026-12-10T20:14:16Z", host: memo, summary: "research report (work/research-local-context, plan/issues/research-local-model-context-2026-12-10.md; unverified source-reading): Qwen3-4B KV at 64k is ~4.8 GiB vs ~1 GiB for Qwen4, so shrink the 4B (16k) first. The report recommends 64k/slot for speed; the coordinator keeps 128k as the test target, cost measured. Confirm before relying on it."}
+  - packet_id: opencode-auto-compaction-threshold
+    event: {type: note, ts: "2026-12-10T20:14:16Z", host: memo, summary: "research report: compact at ~57k of 64k (later 50k), scaled to slice 2's ctx; leave compaction.prune off (it breaks the prefix cache). limit.output is set in 2765-6kud to avoid the 32k default reserve. Confirm before relying on it."}
+  - packet_id: router-context-watch
+    event: {type: note, ts: "2026-12-10T20:14:16Z", host: memo, summary: "research report: pin one model per session; watch timings.cache_n, since an upstream checkpoint bug on hybrid models is open (llama.cpp issue 24055). The live 2026-12-10 session showed good cache reads."}
+  - packet_id: context-practice-spec-and-cheatsheet
+    event: {type: unblocked, ts: "2026-12-10T20:14:16Z", host: memo, summary: "research report arrived: origin work/research-local-context, plan/issues/research-local-model-context-2026-12-10.md, with a provenance table. Source-reading and arithmetic only; re-verify each claim cited."}
