@@ -1,0 +1,33 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2763-q2jq, order:2677-iicq, order:2575-lmxd
+#
+# Local Experts work out of the box in every forge lane (operator direction
+# 2026-12-10). Red before 2763-q2jq: arm h (lemon-coder, lemon-delegate lacked
+# forge-plan_experts_retrieve).
+name: litmus:local-experts-every-lane
+spec: forge-environment-discoverability
+phase: pre-build
+description: For each lane overlay (claude, antigravity, copilot, opencode, codex) as the forge installs it, forge-plan is registered at an image path the Containerfile fills; the real forge-plan MCP driven over stdio lists experts_retrieve; over a committed fixture index and a stub embed endpoint reached by name, an on-topic question returns a cited relevant hit and an off-topic one returns no_relevant_hit with why/remedy; spec_answer answers with a citation in a project with no plan/ (the MCP runs in a non-Tillandsias fixture project); every lane directory is covered (floor 5); negative controls (overlay without forge-plan, MCP without experts_retrieve, router agents without the tool) fail; lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve on.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (plan-binary-probe.sh), bash, jq and python3; no network beyond localhost
+
+critical_path:
+  - step: "per-lane registration, tools/list, on-topic and off-topic retrieve, coverage, negative controls, router tools"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-experts-every-lane.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:local-experts-every-lane:30 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "30 arms: 0 STALE, a-e for each of 5 lanes, then COVERAGE, NEG-REG, NEG-TOOL, ROUTER"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "local-experts-every-lane"
+
+rollback:
+  on_failure: "read the FAIL lines; each names the lane and the arm (a registered, b listed, c on-topic, d off-topic)"
+  command: "grep -n forge-plan images/default/config-overlay/*/*.json images/default/config-overlay/codex/register-experts.sh"
