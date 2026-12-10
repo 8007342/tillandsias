@@ -95,8 +95,9 @@ async fn ensure_profile_image(profile: &Profile, debug: bool) -> Result<(), Stri
         // The build keeps running under its image lock; a retry finds the image.
         Err(_) => {
             return Err(format!(
-                "runtime_not_ready: image still building on the host after {} s (timeout); retry publish_local",
-                IMAGE_ENSURE_BUDGET.as_secs()
+                "runtime_not_ready: image still building on the host after {} s (timeout); retry publish_local: {}",
+                IMAGE_ENSURE_BUDGET.as_secs(),
+                tillandsias_browser_mcp::server::wait_advice(60, "publish_local")
             ));
         }
     }
