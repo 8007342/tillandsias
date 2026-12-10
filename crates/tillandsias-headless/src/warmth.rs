@@ -145,6 +145,108 @@ pub(crate) struct HostTuning {
     pub param_set: String,
 }
 
+/// 2737-a5zp: param_set field -> llama.cpp flag, in the order the args are
+/// written (the lane's style); `kv_unified` is a switch. `model`, `backend`
+/// and `ctx_size` are not args (`ctx_size` is its own /load field).
+const ARG_FLAGS: [(&str, &str); 9] = [
+    ("b", "-b"),
+    ("ub", "-ub"),
+    ("fa", "-fa"),
+    ("ctk", "-ctk"),
+    ("ctv", "-ctv"),
+    ("np", "--parallel"),
+    ("kv_unified", "--kv-unified"),
+    ("n_cpu_moe", "--n-cpu-moe"),
+    ("spec_type", "--spec-type"),
+];
+
+fn param_set_refusal(code: &str, id: &str, why: &str, remedy: &str) -> String {
+    format!("refused:warmth:{code}:{id}\n  why: {why}\n  remedy: {remedy}")
+}
+
+/// 2737-a5zp: the /load body for `model` under the pinned treatment `id`.
+/// The declaration is VERIFIED, not trusted: it must exist in the profile's
+/// `param_sets`, name `model`, re-derive to `id` under the param_set digest
+/// rule (`tillandsias_metrics::param_set::id`), and hold only fields warmth
+/// can express. Any refusal says why/remedy; the caller then loads the
+/// role-map default.
+pub(crate) fn treatment_load_body(
+    sets: &serde_json::Map<String, serde_json::Value>,
+    id: &str,
+    model: &str,
+    pinned: Option<bool>,
+) -> Result<String, String> {
+    let fields = sets.get(id).and_then(|f| f.as_object()).ok_or_else(|| {
+        param_set_refusal(
+            "unknown-param-set",
+            id,
+            &format!("the role map profile declares no param_set {id}, so its args are unknown"),
+            "declare the treatment's fields under profiles.<profile>.param_sets keyed by its id (images/default/local-models-roles.json), or let the tuning expire",
+        )
+    })?;
+    match tillandsias_metrics::param_set::id(fields) {
+        Ok(d) if d == id => {}
+        got => {
+            return Err(param_set_refusal(
+                "param-set-tampered",
+                id,
+                &format!(
+                    "the declared fields re-derive to {}, not {id}; a declaration whose key is not the digest of its fields is not trusted",
+                    got.unwrap_or_else(|e| e.to_string())
+                ),
+                "restore the fields the verdict was measured with, or re-key the entry and re-run the experiment; scripts/lua/check-lane-param-sets.lua names stale keys",
+            ));
+        }
+    }
+    if fields.get("model").and_then(|m| m.as_str()) != Some(model) {
+        return Err(param_set_refusal(
+            "param-set-model-mismatch",
+            id,
+            &format!("param_set {id} does not declare model {model}"),
+            "pin a param_set declared for this model",
+        ));
+    }
+    let mut args: Vec<String> = Vec::new();
+    for k in fields.keys() {
+        if k.starts_with('_') || matches!(k.as_str(), "model" | "backend" | "ctx_size") {
+            continue;
+        }
+        if !ARG_FLAGS.iter().any(|(f, _)| f == k) {
+            return Err(param_set_refusal(
+                "param-set-unsupported-field",
+                id,
+                &format!("field `{k}` has no llama.cpp flag warmth can send"),
+                "add the field to warmth's ARG_FLAGS (and check-lane-param-sets FLAGS) first",
+            ));
+        }
+    }
+    for (field, flag) in ARG_FLAGS {
+        match fields.get(field) {
+            None => {}
+            Some(_) if field == "kv_unified" => {
+                if fields[field].as_u64() == Some(1) {
+                    args.push(flag.to_string());
+                }
+            }
+            Some(serde_json::Value::Number(n)) => {
+                args.push(format!("{flag} {n}"));
+            }
+            Some(serde_json::Value::String(s)) => {
+                args.push(format!("{flag} {s}"));
+            }
+            Some(_) => {}
+        }
+    }
+    let mut v = serde_json::json!({ "model_name": model, "llamacpp_args": args.join(" ") });
+    if let Some(c) = fields.get("ctx_size").and_then(|c| c.as_u64()) {
+        v["ctx_size"] = serde_json::json!(c);
+    }
+    if let Some(p) = pinned {
+        v["pinned"] = serde_json::Value::Bool(p);
+    }
+    Ok(v.to_string())
+}
+
 /// `param_set id -> model` from the profile's `param_sets` (order 2722-eyvg).
 pub(crate) fn role_map_param_sets(
     json: &str,
@@ -604,7 +706,27 @@ impl Warmth {
             // durable HOST tuning for this model goes in as `Some(id)` with
             // the host pin set; otherwise the role map's default (`None`),
             // which needs no pin, exactly as before.
-            let tuned = self.tuned_param_set(&id);
+            // 2737-a5zp: the body is built here, before the advice. A pinned
+            // treatment whose declaration is unknown or does not re-derive is
+            // refused (why/remedy) and the default runs as `None`.
+            let pinned = (self.pin_ok && self.pins().contains(&id)).then_some(true);
+            let (tuned, body) = match self.tuned_param_set(&id) {
+                None => (None, load_body_with(&id, &self.set, pinned)),
+                Some(ps) => match treatment_load_body(&self.policy.param_sets, &ps, &id, pinned) {
+                    Ok(b) => (Some(ps), b),
+                    Err(reason) => {
+                        emit(
+                            sink,
+                            &mut out,
+                            WarmthEvent::Refused {
+                                model: id.clone(),
+                                reason,
+                            },
+                        );
+                        (None, load_body_with(&id, &self.set, pinned))
+                    }
+                },
+            };
             let pins = self.host_pins();
             let advice = match admission
                 .lock()
@@ -658,9 +780,8 @@ impl Warmth {
                 // the last guard before a /load.
                 break;
             }
-            let pinned = (self.pin_ok && self.pins().contains(&id)).then_some(true);
             let started = Instant::now();
-            match admin.load(&load_body_with(&id, &self.set, pinned)) {
+            match admin.load(&body) {
                 Ok(()) => {
                     let load_ms = started.elapsed().as_millis() as u64;
                     out.loaded.push(id.clone());

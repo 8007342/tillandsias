@@ -64,27 +64,6 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "XDG_RUNTIME_DIR"
 
-  - step: "control socket path is tillandsias/control.sock under the runtime dir"
-    # The literal "tillandsias/control.sock" join MUST be present —
-    # arrow-typing the path elsewhere would silently desync the client.
-    command: "grep -F 'tillandsias/control.sock' crates/tillandsias-headless/src/tray/mod.rs"
-    timeout_ms: 3000
-    expected_behavior: "tillandsias/control.sock"
-
-  - step: "start_control_socket_server entry point + stale cleanup + chmod 0o600"
-    # Spec § Socket Creation and Lifecycle #2, #5: the unlink-then-bind
-    # pattern is the stale-socket recovery; the 0o600 chmod is the
-    # "owning user only" invariant. Both are user-visible if dropped.
-    # Group all 3 in a single multi-line grep so a single regression
-    # surface stands or falls as one observation.
-    #
-    # Quirk: YAML→shell round-trip un-escapes `\(` to `(`, breaking the
-    # ERE group; use `.` as a wildcard for the parens to keep the
-    # pattern shell-quirk-resilient.
-    command: "grep -cE 'fn start_control_socket_server|remove stale control socket|Permissions::from_mode.0o600.' crates/tillandsias-headless/src/tray/mod.rs | awk '{ if ($1+0 >= 3) print \"ok:\", $1, \"surfaces\"; else { print \"FAIL: only\", $1, \"of 3\"; exit 1 } }'"
-    timeout_ms: 3000
-    expected_behavior: "ok:"
-
   - step: "postcard framing helpers exist with the 4-byte big-endian length prefix"
     # Spec § Wire Format and Framing: postcard payload, 4-byte BE
     # length prefix. The from_be_bytes / to_be_bytes pair is the

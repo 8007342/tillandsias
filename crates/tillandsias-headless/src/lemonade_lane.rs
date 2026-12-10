@@ -126,6 +126,12 @@ pub(crate) fn forge_lemonade_url() -> Option<&'static str> {
 /// Lemonade (host mode: the opt-in plus a loopback `/health` answer). Always
 /// false off Linux and on a VM guest, which use the tray's relay instead.
 pub(crate) fn host_relay_live() -> bool {
+    // 2697-2ysz: a test drives the real forge-arg builders in host mode (or
+    // out of it) on this thread without a live Lemonade.
+    #[cfg(test)]
+    if let Some(on) = TEST_HOST_RELAY.with(std::cell::Cell::get) {
+        return on;
+    }
     #[cfg(all(
         target_os = "linux",
         feature = "host-services",
@@ -144,6 +150,27 @@ pub(crate) fn host_relay_live() -> bool {
     )))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HOST_RELAY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// 2697-2ysz: forces [`host_relay_live`] on this thread until the guard drops.
+#[cfg(test)]
+pub(crate) struct HostRelayForTest(Option<bool>);
+
+#[cfg(test)]
+pub(crate) fn force_host_relay_for_test(on: bool) -> HostRelayForTest {
+    HostRelayForTest(TEST_HOST_RELAY.with(|c| c.replace(Some(on))))
+}
+
+#[cfg(test)]
+impl Drop for HostRelayForTest {
+    fn drop(&mut self) {
+        TEST_HOST_RELAY.with(|c| c.set(self.0));
     }
 }
 

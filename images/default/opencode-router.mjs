@@ -99,7 +99,7 @@ function loadProfile() {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
-        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {} };
+        context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0, param_sets: p.param_sets || {} };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
@@ -302,7 +302,7 @@ function decisionEvent(span) {
   const gen = span.ttft !== undefined ? total - span.ttft : 0;
   const ev = { v: 1, kind: "router.decision", session: SESSION_ID, trace: span.trace,
     harness: curatedToken(process.env.OPENCODE_ROUTER_HARNESS || "opencode"), profile: curatedToken(PROFILE.name),
-    lane: "chat", role: curatedToken(span.role), model: curatedToken(span.model), candidates: count(span.candidates) ?? 0,
+    lane: span.lane || "chat", role: curatedToken(span.role), model: curatedToken(span.model), candidates: count(span.candidates) ?? 0,
     rejected_fit: count(span.rejectedFit), pinned_role: Boolean(span.pinned),
     tokens: count(span.metered?.tokens), budget: span.metered ? count(Number(CONTEXT_BUDGET) || 0) : undefined,
     over: span.metered ? Boolean(span.metered.over) : undefined,
@@ -509,7 +509,9 @@ async function admitted(model, signal) {
 // GET <base>/health gives all_models_loaded[] (model_name, type, status,
 // is_busy) and max_models (per type). Windows reaches it through the relay's read-only
 // GET /api/v1/health; Linux reaches lemond directly at inference:13305.
-// Null when /health does not answer: the request is then sent as before.
+// Null when /health does not answer (a 429, a timeout, a bad body): residency is
+// UNKNOWN, so nothing is sent that could load a model (2753-ndx6). The read is
+// retried on the busy back-off, then the turn is busy.
 // An empty list soon after a non-empty one (a failed load empties it) is NOT
 // free capacity, and an entry whose status is not "ready" is a load in flight:
 // both read as busy until /health settles.
@@ -543,7 +545,7 @@ async function residency(signal) {
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
-    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
+    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 })).filter(m => m.id);
     const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
@@ -561,7 +563,7 @@ async function residency(signal) {
 // evicts: it is loaded, or its pool has a free slot. A pool with no bound
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
-  if (!h) return true;
+  if (!h) return false;
   if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
@@ -571,12 +573,18 @@ function admits(h, model, catalog) {
   return inPool.length < bound;
 }
 // Wait for a free slot in the model's pool through the busy back-off (2, 4,
-// 8, 16 s); throw Busy after the schedule. Never sends the request itself.
-async function awaitSlot(model, catalog, signal) {
+// 8, 16 s); throw Busy after the schedule. An unreadable /health waits the same
+// way and is named as such. Never sends the request itself. Returns the model
+// to send: `model`, or what instead(h) names from a readable residency.
+async function awaitSlot(model, catalog, signal, instead = () => null) {
   for (let attempt = 0; ; attempt++) {
-    if (admits(await residency(signal), model, catalog)) return;
+    const h = lastHealth = await residency(signal);
+    if (admits(h, model, catalog)) return model;
+    const other = h && instead(h);
+    if (other) return other;
     if (attempt >= BACKOFF_S.length) {
-      throw new Busy(`the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`);
+      throw new Busy(h ? `the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`
+        : `could not read which models are loaded from ${upstream}/health, so ${model.id} may not be; loading it could evict another model`);
     }
     await sleep(BACKOFF_S[attempt] * backoffUnit(), signal);
   }
@@ -587,14 +595,10 @@ async function awaitSlot(model, catalog, signal) {
 let lastHealth = null;
 async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
-  const h = await residency(signal);
-  lastHealth = h;
-  if (admits(h, selected, catalog)) return selected;
-  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
-  const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
-  if (hit) return hit;
-  await awaitSlot(selected, catalog, signal);
-  return selected;
+  return awaitSlot(selected, catalog, signal, h => {
+    const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
+    return resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
+  });
 }
 async function inventory(signal) {
   let r;
@@ -610,6 +614,16 @@ async function inventory(signal) {
   const chat = catalog.filter(m => m.downloaded && m.labels?.includes("chat") &&
     !m.recipe?.startsWith("collection.") && m.recipe !== "cloud" && !m.labels.includes("single-turn"));
   chat.catalog = catalog;
+  // The context that counts is the one the host loads a model with: what it is
+  // loaded with now, else the profile's chat_ctx_size for a role model. /models
+  // prints Lemonade's default for an idle model, whatever the host would load.
+  const h = await residency(signal);
+  const hosted = new Set([...Object.values(PROFILE.roles).flat(), ...PROFILE.preload]);
+  for (const m of chat) {
+    const now = h?.loaded.find(l => l.id === m.id)?.ctx;
+    if (now > 0) m.context_length = now;
+    else if (PROFILE.chat_ctx_size && hosted.has(m.id)) m.context_length = PROFILE.chat_ctx_size;
+  }
   return chat;
 }
 function contentText(content) {
@@ -924,9 +938,17 @@ function delegateHints(model, health, healthAt) {
   }
   return hints.filter(h => h.source && h.sampled_at);
 }
-async function delegate(res, payload, controller) {
+// 2724-v2qd: `span` is the call's router.decision (lane=delegate), emitted by
+// the caller once the response is written. Outcome: ok on a 2xx answer; busy
+// on the busy refusals; fit_fail when the call cannot be placed (no role, a
+// stale or bad excerpt, no task, nothing resident); upstream_err otherwise.
+async function delegate(res, payload, controller, span) {
   const role = String(payload?.role ?? "");
   const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
+  if (role) span.role = role;
+  span.pinned = true;
+  span.candidates = candidates.length;
+  span.outcome = "fit_fail";
   if (!candidates.length) return refuseDelegate(res, 422, "no-role", role || "-");
   const task = typeof payload?.task === "string" ? payload.task : "";
   if (!task) return fail(res, 400, "delegate needs a non-empty task string.");
@@ -937,6 +959,7 @@ async function delegate(res, payload, controller) {
     try { e = await expandExcerpt(id, controller.signal); }
     catch (err) {
       if (controller.signal.aborted) throw err;
+      span.outcome = "upstream_err";
       return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${err.cause?.code || err.message}).`);
     }
     if (e.status === 409 || e.v?.stale === true) return refuseDelegate(res, 409, "stale", id);
@@ -947,7 +970,7 @@ async function delegate(res, payload, controller) {
   const h = await residency(controller.signal);
   const healthAt = new Date().toISOString();
   // The first candidate that is resident and serving; none: the first is named.
-  if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
+  if (!h) { span.outcome = "busy"; return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" }); }
   const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
   if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
   const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
@@ -955,6 +978,10 @@ async function delegate(res, payload, controller) {
   const max = Number(payload?.max_output_tokens);
   if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
   const metered = meter(body, model);
+  span.model = model;
+  span.warm = true; // resident-only: the call is never sent to an unloaded model
+  span.metered = metered;
+  span.outcome = "upstream_err";
   const startedAt = Date.now();
   let r;
   try {
@@ -966,7 +993,13 @@ async function delegate(res, payload, controller) {
     return fail(res, 502, unreachable(err.cause?.code || err.message));
   }
   const text = await r.text();
+  span.ttft = Date.now() - startedAt; // non-streamed: the whole answer is the first byte
+  const used = text.match(/"completion_tokens"\s*:\s*(\d+)/g);
+  if (used) span.tokOut = Number(used[used.length - 1].match(/(\d+)$/)[1]);
   emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
+  if (r.status === 503 || r.status === 429) span.outcome = "busy";
+  else if (r.status === 403 && /not-resident/.test(text)) span.outcome = "fit_fail";
+  else if (r.ok) span.outcome = "ok";
   if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
   if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",
@@ -1015,7 +1048,18 @@ async function handle(req, res) {
         if (raw.length > 1024 * 1024) return fail(res, 413, "Request is too large.");
       }
       // Never serialised: concurrent delegations meet the relay's per-model cap.
-      return await delegate(res, JSON.parse(raw), controller);
+      // 2724-v2qd: exactly one router.decision (lane=delegate) per call, sent
+      // from finally, after the response is written. Counts and tokens only.
+      const span = newSpan();
+      span.lane = "delegate";
+      try {
+        return await delegate(res, JSON.parse(raw), controller, span);
+      } catch (e) {
+        span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
+        throw e;
+      } finally {
+        emitDecision(span);
+      }
     } catch (e) {
       if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
       return;

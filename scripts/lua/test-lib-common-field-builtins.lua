@@ -12,7 +12,8 @@
 --   1 PREMISE   the pre-port functions fork awk/sed/grep at these sites and
 --               the ported ones do not (else the comparison is new against new)
 --   2 SEED      resolve_forge_seed_branch over 13 discipline files: same line
---   3 GENUS     export_project_env over 12 config.toml files: same exports
+--   3 GENUS     export_project_env over 12 config.toml files: the pinned genus
+--               (judged against GENUS_WANT, not the host-run pre-port text, 2739-6x83)
 --               and traces
 --   4 DF        forge_src_budget_report over 6 df outputs: same rc and text
 --   5 CLAUDE    claude_record_refresh_current / claude_refresh_is_current over
@@ -147,11 +148,34 @@ local GENUS = {
     'genus = ""\ngenus = "b"\n', 'name = "genus = \\"q\\""\n', 'genus = "a" = "b"\n', 'genus = "z"',
     'genus = "a"\n\n', 'genusx = "no"\n', 'genus\t=\t"t"\n', 'genus = "a"\ngenus = ""\n',
 }
-arm_parity("3 GENUS export_project_env agrees over " .. #GENUS .. " config.toml files", GENUS, function(lib, g)
+-- The genus each case exports, as the pre-port grep|sed computed it under GNU
+-- sed (where old and port agreed, measured on yoga 2026-12-09). The port is
+-- judged against these, not against the pre-port text run on THIS host: under
+-- BSD sed (darwin) the pre-port substitution never matches and the raw TOML
+-- line comes back (macbookair-macos, 8 of 12 cases), and comparing to it
+-- would pin that bug (2739-6x83). A pre-port mismatch is a note, not a fail.
+local GENUS_WANT = { "aeranthos", "x", "genus = bare", "a\nb", "\nb", "fallback", "b", "z", "a", "fallback", "t", "a" }
+local function genus_run(lib, g)
     return sh(lib, 'mkdir -p "@D@/p/.tillandsias" && printf "%s" "$G" >"@D@/p/.tillandsias/config.toml"\n'
         .. 'PROJECT_DIR="@D@/p" export_project_env; echo "rc=$? genus=[${TILLANDSIAS_PROJECT_GENUS-unset}]"\n',
         { G = g, TILLANDSIAS_PROJECT = "fallback" })
-end)
+end
+do
+    local bad, old_off = {}, {}
+    for i, g in ipairs(GENUS) do
+        local want = "trace:project-env:TILLANDSIAS_PROJECT_PATH=<D>/p\ntrace:project-env:TILLANDSIAS_PROJECT_GENUS="
+            .. GENUS_WANT[i] .. "\nrc=0 genus=[" .. GENUS_WANT[i] .. "]\n|err="
+        local n = genus_run(NEW, g)
+        if n ~= want then bad[#bad + 1] = "#" .. i .. " want=[" .. want .. "] new=[" .. n .. "]" end
+        if genus_run(OLD, g) ~= want then old_off[#old_off + 1] = "#" .. i end
+    end
+    if #old_off > 0 then
+        out.line("note: 3 GENUS the pre-port grep|sed misses the pinned genus on this host for "
+            .. table.concat(old_off, " ") .. " (BSD sed?); the port is judged against the pinned values only")
+    end
+    T:arm("3 GENUS export_project_env exports the pinned genus over " .. #GENUS .. " config.toml files",
+        #bad == 0 and #GENUS_WANT == #GENUS, table.concat(bad, " || "))
+end
 
 -- 4 DF
 local H = "Filesystem Size Used Avail Use% Mounted on\\n"

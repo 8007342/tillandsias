@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: check-claims-across-branches-reports-claimed-elsewhere-for-a-sibling-whose-fold-is-merely-older-than-trunk-s-a-branch-that-is-an-ancestor-of-trunk-cannot-hold-a-claim-trunk-lacks
+    field: status
+    value: obsoleted
+    ts: "2026-12-10T18:58:35Z"
+    host: lenovinha
+
+events:
+  - packet_id: check-claims-across-branches-reports-claimed-elsewhere-for-a-sibling-whose-fold-is-merely-older-than-trunk-s-a-branch-that-is-an-ancestor-of-trunk-cannot-hold-a-claim-trunk-lacks
+    event:
+      type: completed
+      ts: "2026-12-10T18:58:35Z"
+      host: lenovinha
+      summary: |-
+        status 'obsoleted' with evidence_refs: ded3445e8 + test-claims-across-branches.lua ok 25 arms incl 13-15 on trunk 2026-12-10
+  - packet_id: check-claims-across-branches-reports-claimed-elsewhere-for-a-sibling-whose-fold-is-merely-older-than-trunk-s-a-branch-that-is-an-ancestor-of-trunk-cannot-hold-a-claim-trunk-lacks
+    event:
+      type: note
+      ts: "2026-12-10T18:58:35Z"
+      host: lenovinha
+      summary: |-
+        superseded: 1948-xbaf (ded3445e8) skips a sibling that is an ancestor of HEAD; the Lua port keeps it (arms 13 ancestor, 14 batch, 15 diverged still reported)

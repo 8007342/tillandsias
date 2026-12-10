@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# macos-tray-polls-a-dead-vm-for-an-hour-with-no-failure-and-no-relaunch.priority was ALREADY 'p1', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: macos-tray-polls-a-dead-vm-for-an-hour-with-no-failure-and-no-relaunch
+    event:
+      type: note
+      ts: "2026-12-10T09:04:26Z"
+      host: macos
+      summary: |-
+        coordinator 2026-12-10: recurs on a fresh in-place install of v56.12.10.1 (darwin smoke): first boot powered off cleanly at cloud-init end (console.log 53.8s 'The system will power off now!'), tray logged 'VM stopped ... marked failed' at 08:25:54Z instead of booting again; every new mac user hits it. Evidence ~/tillandsias-evidence/v56.12.10.1-vm-stopped-securing-vault/ on tlatoanis-macbook-air

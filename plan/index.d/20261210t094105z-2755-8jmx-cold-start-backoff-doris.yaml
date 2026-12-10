@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-cold-start-reply-tells-an-agent-how-to-wait
+    order: 2755-8jmx
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [mcp, browser, local-models, forge]
+    size: M
+    related: [1776-pr0g, 1776-brk3]
+    title: |
+      A cold-start reply tells an agent how to wait, and holds one that does not
+    context: |
+      Operator, 2026-12-10: "our affordances for cold start should mention defensive things throughout our tooling like
+      recomending exponential backoff for cold starts everywhere".
+      doris 2026-12-10 09:11:34-09:14:16Z: a local model called browser.open 20-odd times, every 5-6 s, through one
+      162 s engine build. Every reply asked for a flat 10 s, and the first 70 s named no step, because a base image
+      builds into its dependent's log.
+      DONE in the first slice (work/2755-8jmx): browser.open, toolchain.prepare and publish_local's image timeout.
+      LEFT: studio.start, image.generate, model load (the relay's 503 text), experts index, cloudflare deploy; and a
+      check that a new "still preparing" reply carries the shared advice.
+    exit_criteria:
+      - 'the 2026-12-10 session shape makes at most six browser.open calls through a 162 s build'
+      - 'a preparing reply names the current step, or says step unknown and why'
+      - 'every cold-start reply uses the shared advice, and a check finds one that does not'
+    verifiable_closure: 'cargo test a_caller_that_ignores_the_wait_makes_at_most_six_calls_through_a_build and a_base_building_in_its_dependents_log_reports_its_step pass'
+    unscoreable: 'unpinnable-until-the-guard-exists: the check over every cold-start reply is the last slice'
+    next_action: >-
+      Land the first slice on work/2755-8jmx (doris has it), then take the LEFT list.
+events:
+  - packet_id: a-cold-start-reply-tells-an-agent-how-to-wait
+    event: {type: note, ts: "2026-12-10T09:41:05Z", host: doris-forge, summary: "claimed by doris at the coordinator's direction; first slice on work/2755-8jmx"}

@@ -958,53 +958,67 @@ _fp_experts_advice() {
 # in a $(...) subshell and a shell variable would die with it. Call it
 # DIRECTLY (not in a substitution): like resolve_embed_endpoint, it exports.
 FP_EMBED_CACHE="${FP_EMBED_CACHE:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/tillandsias-mcp-embed.$$}"
-mcp_embed_endpoint() {
-    [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ] && return 0
-    local now kind ts ep lib
+# ORDER 2749-mune: the cache holds a PAIR (endpoint + model) for one index
+# model, and the pair comes from lib-embed-endpoint.sh resolve_embed_pair — the
+# same resolver the capability line and the expert lane use. Measured on
+# macuahuitl v56.12.9.1: this server carried TILLANDSIAS_EMBED_MODEL=
+# nomic-embed-text and Lemonade answered "Model not found: nomic-embed-text";
+# an inherited endpoint was used as-is without asking whether it serves the
+# model. Now every endpoint, inherited or derived, must LIST the model.
+# Cache line: `ok <ts> <want> <endpoint> <model>` | `fail <ts> <want> <verdict>`.
+mcp_embed_pair() {
+    local dir="${1:-}" now kind ts want cwant ep model lib
     now="$(date +%s)"
-    if [ -r "$FP_EMBED_CACHE" ] && IFS=' ' read -r kind ts ep < "$FP_EMBED_CACHE"; then
-        case "$kind:$ts" in
-            ok:*) export TILLANDSIAS_EMBED_ENDPOINT="$ep"; return 0 ;;
-            fail:*[!0-9]*|fail:) ;;
-            fail:*) [ $((now - ts)) -lt "${FP_EMBED_REPROBE_SECS:-30}" ] && return 1 ;;
-        esac
-    fi
-    if ! command -v resolve_embed_endpoint >/dev/null 2>&1; then
+    if ! command -v resolve_embed_pair >/dev/null 2>&1; then
         for lib in "${BASH_SOURCE[0]%/*}/../../lib-embed-endpoint.sh" \
                    "/usr/local/lib/tillandsias/lib-embed-endpoint.sh"; do
             # shellcheck source=/dev/null
             [ -r "$lib" ] && { . "$lib"; break; }
         done
     fi
-    if command -v resolve_embed_endpoint >/dev/null 2>&1 \
-        && resolve_embed_endpoint >/dev/null 2>&1 \
-        && [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
-        printf 'ok %s %s\n' "$now" "$TILLANDSIAS_EMBED_ENDPOINT" > "$FP_EMBED_CACHE" 2>/dev/null || true
+    command -v resolve_embed_pair >/dev/null 2>&1 || {
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="skip:embed-pair:resolver-missing"
+        return 1
+    }
+    want="$(embed_index_model "$dir" 2>/dev/null)" || want=""
+    want="${want:--}"
+    if [ -r "$FP_EMBED_CACHE" ] && IFS=' ' read -r kind ts cwant ep model < "$FP_EMBED_CACHE" \
+        && [ "$cwant" = "$want" ]; then
+        case "$kind:$ts" in
+            ok:*) export TILLANDSIAS_EMBED_ENDPOINT="$ep" TILLANDSIAS_EMBED_MODEL="$model"; return 0 ;;
+            fail:*[!0-9]* | fail:) ;;
+            fail:*)
+                if [ $((now - ts)) -lt "${FP_EMBED_REPROBE_SECS:-30}" ]; then
+                    TILLANDSIAS_EMBED_ENDPOINT_VERDICT="$ep"
+                    return 1
+                fi
+                ;;
+        esac
+    fi
+    if resolve_embed_pair "$dir" >/dev/null 2>&1; then
+        printf 'ok %s %s %s %s\n' "$now" "$want" "$TILLANDSIAS_EMBED_ENDPOINT" "$TILLANDSIAS_EMBED_MODEL" > "$FP_EMBED_CACHE" 2>/dev/null || true
         return 0
     fi
-    printf 'fail %s -\n' "$now" > "$FP_EMBED_CACHE" 2>/dev/null || true
+    printf 'fail %s %s %s\n' "$now" "$want" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}" > "$FP_EMBED_CACHE" 2>/dev/null || true
     return 1
 }
 
-# ORDER 2681-apqb. The query must be embedded by the model that BUILT the
-# index; another model's vectors live in a different space, and the answer
-# degrades without any error. So the index's own .model wins whenever there is
-# one. TILLANDSIAS_EMBED_MODEL cannot be trusted to name it: lib-dev-env.sh and
-# lib-common.sh fill it with a default at launch. With no index, that value (or
-# the historical default) is used.
-resolve_embed_model() {
-    local dir="${1:-}" cur m=""
-    if [ -n "$dir" ] && [ -r "$dir/.model" ]; then
-        # SPEC_INDEX_DIR is normally the resolved entry itself.
-        IFS= read -r m < "$dir/.model" || true
-    elif [ -n "$dir" ] && [ -r "$dir/current" ]; then
-        IFS= read -r cur < "$dir/current" || true
-        case "$cur" in
-            /*) [ -r "$cur/.model" ] && IFS= read -r m < "$cur/.model" ;;
-            ?*) [ -r "$dir/$cur/.model" ] && IFS= read -r m < "$dir/$cur/.model" ;;
-        esac
-    fi
-    printf '%s\n' "${m:-${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}}"  # ollama name; the -v1-GGUF LM-Studio name 404s on the enclave (919-vvyv D1)
+# ORDER 2693-masq: the shell fallback embeds the query with the same prefix
+# as spec_index::query_prefix_for — Qwen3-Embedding takes its instruction,
+# a nomic index built with a document prefix takes `search_query: `, anything
+# else is bare. Keyed on the index's model, never on the host.
+_fp_query_prefix() {
+    local m="${1:-}"
+    case "${m,,}" in
+        *qwen3-embedding*)
+            printf 'Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage\nQuery: ' ;;
+        *)
+            local p=""
+            { read -r p < "${SPEC_INDEX_DIR:-/nonexistent}/.prefix"; } 2>/dev/null || true
+            [ -z "$p" ] || printf 'search_query: '
+            ;;
+    esac
+    return 0
 }
 
 spec_answer_envelope() {
@@ -1012,17 +1026,30 @@ spec_answer_envelope() {
     SPEC_INDEX_DIR="$(_tillandsias_spec_index_paths | sed -n 2p)"
     local question="$1"
     [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)"
-    local embed_ep
-    mcp_embed_endpoint || true
-    embed_ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
+    local embed_ep embed_model pair_refusal=""
+    # ORDER 2749-mune: endpoint and model as ONE decision. On failure nothing
+    # is handed over: an endpoint that does not list the model would only 404.
+    if mcp_embed_pair "$SPEC_INDEX_DIR"; then
+        embed_ep="$TILLANDSIAS_EMBED_ENDPOINT"
+        embed_model="$TILLANDSIAS_EMBED_MODEL"
+    else
+        unset TILLANDSIAS_EMBED_ENDPOINT
+        embed_ep=""
+        embed_model="$(embed_index_model "$SPEC_INDEX_DIR" 2>/dev/null)" || embed_model=""
+        if [ -n "$embed_model" ]; then export TILLANDSIAS_EMBED_MODEL="$embed_model"; else unset TILLANDSIAS_EMBED_MODEL; fi
+        case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in
+            model-not-served:*)
+                pair_refusal="no reachable embedding endpoint serves the index's model ${embed_model:-?} (${TILLANDSIAS_EMBED_ENDPOINT_VERDICT}) — why: a query embedded by another model, or sent to a backend without it, cannot retrieve; remedy: load ${embed_model:-the index model} on the inference service, or rebuild the spec index with a model it serves" ;;
+        esac
+    fi
     local synth_ep="${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-$embed_ep}"
-    local embed_model
-    embed_model="$(resolve_embed_model "$SPEC_INDEX_DIR")"
-    # The binary below reads the model from its environment: hand it the index's.
-    export TILLANDSIAS_EMBED_MODEL="$embed_model"
     local synth_model="${TILLANDSIAS_SPEC_EXPERT_MODEL:-}"
     if [ -z "$question" ]; then
         unsupported_envelope "no question was supplied"
+        return 0
+    fi
+    if [ -n "$pair_refusal" ]; then
+        unsupported_envelope "$pair_refusal"
         return 0
     fi
     if [ -z "$PLAN_BIN" ]; then
@@ -1107,7 +1134,7 @@ spec_answer_envelope() {
     qv="$work/query-vec.json"; top="$work/top.json"; synth="$work/synth.txt"; env="$work/env.json"
     # 1) embed the query (fail-soft)
     if ! curl -fsS "$embed_ep/embeddings" -H 'Content-Type: application/json' \
-        -d "$(jq -nc --arg m "$embed_model" --arg q "$question" '{model:$m, input:$q}')" 2>/dev/null \
+        -d "$(jq -nc --arg m "$embed_model" --arg q "$(_fp_query_prefix "$embed_model")$question" '{model:$m, input:$q}')" 2>/dev/null \
         | jq -c '.data[0].embedding' > "$qv" 2>/dev/null || [ ! -s "$qv" ]; then
         rm -rf "$work"
         # NAME THE /v1-VS-ROOT DISTINCTION (the macbook's finding, 718-ja7g).
@@ -1474,7 +1501,7 @@ while IFS= read -r line; do
                 {"name":"methodology_path","description":"METHODOLOGY EXPERT (L0). Look up a YAML path in methodology.yaml and methodology/**/*.yaml and return the matched block plus a resolvable file:line, in the same CITED envelope as plan_answer. Query by full dotted path (methodology.runtime_language_policy.tlatoani_hard_no_python.rule), by path suffix (forge_cycle_budget.rule), or with * wildcards. An unknown path returns confidence=unsupported with zero citations — never the nearest key, never a guess.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"e.g. \"forge_cycle_budget.rule\", \"bar_raise_governance.authority\", \"multi_host_development.pull_merge_cadence.pre_push_gate.rule\""}},"required":["path"]}},
                 {"name":"methodology_ask","description":"METHODOLOGY EXPERT (L0). Route a canonical discipline question to its YAML path and answer it in the CITED envelope. Deterministic routing only: a question matching no route, or two routes, is refused as confidence=unsupported and the refusal lists the routed forms so you can re-ask methodology_path directly.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"may a forge cycle drain two packets?\", \"may I embed a script in base64?\", \"who may raise the scan bar?\", \"what happens to a dead mechanism with a live intent?\", \"which branch does macOS checkpoint to?\""}},"required":["question"]}},
                 {"name":"spec_answer","description":"FAT SPEC EXPERT (L1 RAG, orders 547/548). Answer a cross-cutting question about the whole spec corpus (openspec/specs + cheatsheets + methodology, ~950k tokens — too big for any context) as the same CITED envelope {answer, citations[], freshness, confidence=retrieved}. Retrieves the top spec sections (cosine over a local embedding index), synthesizes prose grounded ONLY in them, and keeps ONLY citations the answer actually used — verify with `tillandsias-plan verify-answer`. Use for JOIN-across-specs questions the deterministic plan/methodology experts refuse; those single-node lookups still go to plan_answer/methodology_ask. Fail-soft: returns confidence=unsupported (never a guess) when the index or an inference endpoint is unavailable, or when nothing retrieved scores above the coverage floor (out-of-corpus refusal, orders 821-73es/920-pxg6; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR / TILLANDSIAS_RETRIEVE_MIN_SCORE tune it).","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"how does the forge stay isolated from the host and control outbound network access?\", \"which specs govern async inference launch?\", \"how do the browser isolation specs interact with the enclave CA?\""}},"required":["question"]}},
-                {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane, order 2677-iicq). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. confidence=unsupported means nothing cleared the refusal floor, and the scores are listed anyway: the floor is weak for some embedders, so judge relevance from the scores yourself. Use this first to gain context instead of grepping; read the cited span before acting on it.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"where does expert-serve decide when to shut down?\", \"how does the selector drop packets held on a sibling branch?\""}},"required":["question"]}},
+                {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane, order 2677-iicq). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. relevance.verdict=no_relevant_hit means nothing cleared the index embedder's refusal floor (coverage names the floor and its source): the excerpts are listed anyway as the nearest chunks, not answers; do not cite them, follow relevance.remedy and fall back to search_code/grep_code. A hit is trustworthy only when above_floor is true. Use this first to gain context instead of grepping; read the cited span before acting on it.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"where does expert-serve decide when to shut down?\", \"how does the selector drop packets held on a sibling branch?\""}},"required":["question"]}},
                 {"name":"plan_decompose","description":"ADVERSARIAL DECOMPOSITION (order 920-pxg6). Decompose a natural-language query into adversarial prompt variants for concurrent hallucination-reducing dispatch. Returns a JSON array of {prompt, kind} pairs. Consumer is unaware this happens — transparent black box.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"The natural-language query to decompose, e.g. \"how does the plan expert work\""}},"required":["query"]}},
                 {"name":"plan_collect","description":"COLLECTION DEDUP (order 920-pxg6). Collect and deduplicate validated adversarial inference responses (first-wins seen-set dedup). Reads a JSON array of response objects from stdin, returns the collected envelope. All validated responses survive — no confidence threshold, no merging.","inputSchema":{"type":"object","properties":{"responses":{"type":"array","description":"Array of validated response objects with answer, citations, confidence, query_kind, source_prompt, why, affordances, why_not fields"}},"required":["responses"]}},
                 {"name":"expert_capability","description":"ORDER 569. Answer three questions about this session's expert WITHOUT reading source: what can I use RIGHT NOW, what would be available if this forge were RELAUNCHED (i.e. what the mounted checkout's sources provide), and is my current work therefore BLOCKED pending a relaunch. Returns the pinned machine line `expert_capability: now=<csv|none|stale-binary> after_relaunch=<csv|none> skew=<none|pending-build|relaunch-required|relaunch-regresses> blocked_capabilities=<csv|-> lost_on_relaunch=<csv|->` plus the one-sentence action. Read `skew` first: `pending-build` means WAIT AND RETRY (the async launch build will deliver it in this session); `relaunch-required` means retrying is FUTILE and you must relaunch the forge or rebuild by hand. Call this whenever an expert tool returns confidence=unsupported — it distinguishes 'the plan has no answer' from 'this binary cannot answer'.","inputSchema":{"type":"object","properties":{}}},

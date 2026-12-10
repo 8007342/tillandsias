@@ -17,6 +17,11 @@ preconditions:
   - workspace contains scripts/lua/test-forge-seed-branch-resolution.lua
   - workspace contains scripts/lua/test-lib-common-field-builtins.lua
   - workspace contains scripts/lua/test-lib-common-tail-builtins.lua
+  - workspace contains scripts/lua/test-lib-common-line-builtins.lua
+  - workspace contains scripts/lua/test-lib-common-pick-builtins.lua
+  - workspace contains scripts/lua/test-lib-common-auth-builtins.lua
+  - workspace contains scripts/lua/test-lib-common-tally-builtins.lua
+  - workspace contains scripts/lua/test-lib-common-case-builtins.lua
 
 critical_path:
   - step: "two mirrors with different HEADs seed the same named branch; each fallback named; explicit seed wins; nothing-resolvable is loud and never fatal; host-mount untouched"
@@ -35,6 +40,26 @@ critical_path:
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-tail-builtins.lua 2>&1"
     timeout_ms: 120000
     expected_behavior: "ok:lib-common-tail-builtins:6 arms"
+  - step: "2738-x9yj: lib-common.sh's tail/head line picks, now bash-3.2 parameter expansions, agree with the pipelines they replaced, keep running under set -e when the producer fails, and a no-|| true mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-line-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-line-builtins:6 arms"
+  - step: "2742-wqdc: nine cat file reads and claude_restore_cached_launcher's tail -1, now bash-3.2 $(<f) reads and an expansion, agree with what they replaced, read silently, keeps running under set -e, and a no-|| true mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-pick-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-pick-builtins:6 arms"
+  - step: "2747-uhab: eight opencode-auth, pull-cache and room-recorder forks, now bash-3.2 builtins (printf -v, case, =~ line scan, grep -i, read, $(<f)), agree with what they replaced, and a quoted-regex mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-auth-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-auth-builtins:7 arms"
+  - step: "2748-zf5g: six species, hostname, harness-tail, cache-evict and hot-paths forks, now bash-3.2 builtins, agree with what they replaced, and an off-by-one tail mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-tally-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-tally-builtins:7 arms"
+  - step: "2751-de95: eight CA-trust, mirror-probe, harness-contract, avx2 and opencode-auth forks, now bash-3.2 builtins (read loop, nocasematch =~, case, $(<f)), agree with what they replaced, and a case-sensitive mutant is caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lib-common-case-builtins.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lib-common-case-builtins:7 arms"
 
 observability:
   traces:

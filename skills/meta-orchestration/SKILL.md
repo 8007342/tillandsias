@@ -1752,7 +1752,7 @@ example of capture → reduce → promote.
 
 `.cache/convergence/check-logs.jsonl` holds a per-run verdict for every check,
 going back weeks. It is the authoritative record of what failed and when.
-`scripts/convergence-log-path.sh` prints its path and honours
+`scripts/lua/convergence-log-path.lua` (via `tillandsias-plan script run`) prints `ok:check-log-index:<path>` and honours
 `TILLANDSIAS_CHECK_LOG_INDEX`. It lived at `target/convergence/check-logs.jsonl`
 until order 888-vgs8: Finalization 9c's `cargo clean` removes `target/`
 wholesale, so the sweep this skill mandates was erasing the history this
@@ -1766,7 +1766,7 @@ may pass, and then the failure is gone.
 
 ```bash
 jq -r 'select(.status != "pass") | "\(.ci_run_id)\t\(.check_id)\t\(.status)"' \
-  "$(scripts/convergence-log-path.sh)" | tail -20
+  "$(P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary); r=$("$P" script run scripts/lua/convergence-log-path.lua); echo "${r#ok:check-log-index:}")" | tail -20
 ```
 
 `scripts/local-ci.sh` also prints a `Failed checks:` block naming each failure.
@@ -2654,7 +2654,7 @@ Before exit:
    full rebuild's cost is paid in the idle gap rather than inside the cycle:
 
    ```bash
-   scripts/check-build-cache-sweep.sh   # exit 0 = NOT due; skip the body
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua   # exit 0 = NOT due; skip the body
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
@@ -2671,7 +2671,7 @@ Before exit:
    prune it), then stamp what actually ran:
 
    ```bash
-   scripts/check-build-cache-sweep.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua -- stamp --host <host> \
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
@@ -2683,7 +2683,7 @@ Before exit:
    The convergence check log — the file "When the Gate Fails" above orders
    you to read FIRST — is NOT in `target/` since order 888-vgs8: it lives at
    `.cache/convergence/check-logs.jsonl`, resolved by
-   `scripts/convergence-log-path.sh`, so this sweep no longer erases the
+   `scripts/lua/convergence-log-path.lua`, so this sweep no longer erases the
    failure history. The per-check logs under `target/convergence/check-logs/`
    do go with it, as they always did; they are overwritten every run anyway.
 

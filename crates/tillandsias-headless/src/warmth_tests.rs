@@ -20,6 +20,8 @@ struct Fake {
     llm_max: i64,
     loads: RefCell<Vec<String>>,
     unloads: RefCell<Vec<String>>,
+    /// Every /load body, verbatim (2737-a5zp).
+    bodies: RefCell<Vec<String>>,
 }
 
 fn kind(id: &str) -> &'static str {
@@ -39,6 +41,7 @@ impl Fake {
             llm_max,
             loads: RefCell::new(Vec::new()),
             unloads: RefCell::new(Vec::new()),
+            bodies: RefCell::new(Vec::new()),
         }
     }
     fn names(&self) -> Vec<String> {
@@ -78,6 +81,7 @@ impl PreloadAdmin for Fake {
     fn load(&self, body: &str) -> Result<(), String> {
         let m = model_of(body);
         self.loads.borrow_mut().push(m.clone());
+        self.bodies.borrow_mut().push(body.to_string());
         self.resident
             .borrow_mut()
             .push((m.clone(), kind(&m).to_string(), false));
@@ -1083,7 +1087,10 @@ mod host_tuning_arms {
         assert_eq!(w.host_pins().into_iter().collect::<Vec<_>>(), vec![TRT]);
         let out = run(&mut w);
         assert!(out.loaded.contains(&RTR.to_string()), "{:?}", out.loaded);
-        assert_eq!(out.param_sets, vec![(RTR.to_string(), TRT.to_string())]);
+        // 2737-a5zp: TRT is pinned, but this map declares no fields for it,
+        // so the load is refused as unknown and the default runs (None). The
+        // declared-treatment path is `treatment_load_body`'s arms.
+        assert!(out.param_sets.is_empty(), "{:?}", out.param_sets);
     }
 
     /// Negative control for the gate itself: `Some(id)` with an empty pin set
@@ -1172,5 +1179,148 @@ mod host_tuning_arms {
         w.set_host_tuning(host_tuning(&s, &defaults(), now()));
         let out = run(&mut w);
         assert!(out.param_sets.is_empty());
+    }
+}
+
+// 2737-a5zp: a promoted tuning reaches the /load body -----------------------
+
+mod treatment_load_body {
+    use super::*;
+    use crate::lemonade_role_preload::load_body_with;
+    use serde_json::{Value, json};
+
+    /// The treatment's declared fields (llama.cpp args + ctx for `rtr`).
+    fn treatment() -> serde_json::Map<String, Value> {
+        json!({"model":"rtr","backend":"llamacpp:cuda","ctx_size":4096,
+               "b":1024,"ub":256,"np":2,"kv_unified":1})
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    fn trt_id() -> String {
+        tillandsias_metrics::param_set::id(&treatment()).unwrap()
+    }
+
+    /// A role map declaring `fields` under `key` as a treatment of `rtr`.
+    fn map_with(key: &str, fields: &serde_json::Map<String, Value>) -> String {
+        let mut f = fields.clone();
+        f.insert("_treatment".into(), json!(true));
+        let sets = json!({ key: f });
+        map(&[RTR], 3, &format!(r#","param_sets":{sets}"#))
+    }
+
+    fn run(json: &str, tuned: Option<&str>) -> (Fake, VecSink, Warmth) {
+        let mut w = warmth(json);
+        w.set_host_tuning(tuned.map(|p| HostTuning {
+            model: RTR.into(),
+            param_set: p.into(),
+        }));
+        let fake = Fake::new(&[], &ALL, 8);
+        let sink = VecSink::default();
+        w.handle(
+            Trigger::ForgeOpen("p".into()),
+            &fake,
+            &adm(),
+            &CALM,
+            &sink,
+            Instant::now(),
+        );
+        (fake, sink, w)
+    }
+
+    fn rtr_body(fake: &Fake) -> Value {
+        let b = fake
+            .bodies
+            .borrow()
+            .iter()
+            .find(|b| model_of(b) == RTR)
+            .cloned()
+            .expect("rtr was loaded");
+        serde_json::from_str(&b).unwrap()
+    }
+
+    fn refusals(sink: &VecSink) -> Vec<String> {
+        sink.0
+            .borrow()
+            .iter()
+            .filter_map(|e| match e {
+                WarmthEvent::Refused { reason, .. } => Some(reason.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pinned_treatment_args_reach_the_load_body() {
+        let id = trt_id();
+        let (fake, sink, _) = run(&map_with(&id, &treatment()), Some(&id));
+        let b = rtr_body(&fake);
+        assert_eq!(b["ctx_size"], json!(4096), "{b}");
+        assert_eq!(
+            b["llamacpp_args"],
+            json!("-b 1024 -ub 256 --parallel 2 --kv-unified"),
+            "{b}"
+        );
+        assert!(refusals(&sink).is_empty(), "{:?}", refusals(&sink));
+    }
+
+    #[test]
+    fn no_pin_leaves_the_load_body_byte_identical() {
+        let id = trt_id();
+        let json = map_with(&id, &treatment());
+        let (fake, _, _) = run(&json, None);
+        let want = load_body_with(RTR, &preload_set(&json, "t").unwrap(), None);
+        let got = fake
+            .bodies
+            .borrow()
+            .iter()
+            .find(|b| model_of(b) == RTR)
+            .cloned()
+            .unwrap();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_tampered_declaration_is_refused_and_the_default_loads() {
+        let id = trt_id();
+        let mut edited = treatment();
+        edited.insert("np".into(), json!(3)); // the key no longer re-derives
+        let json = map_with(&id, &edited);
+        let (fake, sink, _) = run(&json, Some(&id));
+        let r = refusals(&sink);
+        assert!(
+            r.iter().any(
+                |s| s.starts_with(&format!("refused:warmth:param-set-tampered:{id}"))
+                    && s.contains("\n  why: ")
+                    && s.contains("\n  remedy: ")
+            ),
+            "{r:?}"
+        );
+        let want = load_body_with(RTR, &preload_set(&json, "t").unwrap(), None);
+        assert_eq!(
+            rtr_body(&fake),
+            serde_json::from_str::<Value>(&want).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_unknown_id_is_refused_and_the_default_loads() {
+        let json = map_with(&trt_id(), &treatment());
+        let (fake, sink, _) = run(&json, Some("ffffffffffff"));
+        let r = refusals(&sink);
+        assert!(
+            r.iter().any(
+                |s| s.starts_with("refused:warmth:unknown-param-set:ffffffffffff")
+                    && s.contains("\n  why: ")
+                    && s.contains("\n  remedy: ")
+            ),
+            "{r:?}"
+        );
+        let want = load_body_with(RTR, &preload_set(&json, "t").unwrap(), None);
+        assert_eq!(
+            rtr_body(&fake),
+            serde_json::from_str::<Value>(&want).unwrap()
+        );
     }
 }

@@ -736,7 +736,7 @@ Bind to tests in `openspec/litmus-bindings.yaml`:
 ## Litmus Chain
 
 Smallest actionable boundaries:
-`scripts/test-opencode-vault-auth-content.sh`,
+`scripts/lua/test-opencode-vault-auth-content.lua`,
 `scripts/test-git-mirror-vault-agent-auto-auth.sh`, and
 `cargo test -p tillandsias-vault-client`. Linux
 default-flow boundary: `cargo test -p tillandsias-headless --features vault`

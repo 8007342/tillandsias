@@ -1,0 +1,47 @@
+packets:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    order: 2753-2wq9
+    status: ready
+    kind: spec-drift
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [openspec, certificate-authority]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a spec text correction; the closure is a delta under openspec/changes that rewrites the requirements named here, citing the rulings"
+    owned_files: [openspec/specs/reverse-proxy-internal/spec.md]
+    title: |
+      openspec/specs/reverse-proxy-internal/spec.md still says the CA is ephemeral (tmpfs-based, zero persistence, a new CA per restart), against 1118-fqfk and 2609-gt7x
+    context: |
+      Lines 11 and 47-67 ("SSL termination with ephemeral CA", "new certificate MUST be issued by the (new) ephemeral CA")
+      and the related-specs line 346. The live contract elsewhere: tillandsias-vault/spec.md (1118-fqfk) keeps the CA
+      CERTIFICATE on durable disk under images/default/ca-path.txt's root and the CA KEY only in the 0700 tmpfs
+      $XDG_RUNTIME_DIR/tillandsias/keys, with a keyring copy sealed to the certificate; proxy-container/spec.md (2609-gt7x,
+      operator ruling 2026-12-05) gives the proxy no CA material at all. The reverse-proxy-internal-shape litmus already
+      notes the spec's HTTPS-on-443 text diverges from the router's plain-HTTP :8080. Found while tombstoning
+      litmus:ca-ephemeral (2752-8ci7), which asserted the stale text.
+    exit_criteria:
+      - no live spec says the enclave CA is regenerated or deleted on shutdown; reverse-proxy-internal cites tillandsias-vault for CA lifetime
+  - packet_id: forge-teardown-leaves-no-container-or-bind-source-checked-from-host
+    order: 2753-6bg3
+    status: ready
+    kind: test-gap
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, podman-orchestration]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a new e2e litmus; the closure is it bound under podman-orchestration with a passing Linux run and a negative arm"
+    owned_files: [openspec/litmus-tests/litmus-forge-teardown-leaves-nothing-on-host.yaml]
+    title: |
+      Pin from the host what litmus:mount-cleanup meant: after a forge lane's teardown no tillandsias container of that lane remains (podman ps -a) and no host-side bind source it created is left behind
+    context: |
+      litmus:mount-cleanup read the host `mount` table, where rootless podman binds never appear (yoga 2026-12-10: 8
+      containers up, 0 lines), so it could not pass and was retired (2752-8ci7). teardown-liveness-shared-scope-agreement
+      and shared-containers-survive-per-project-cleanup pin WHICH containers teardown removes, by argv at a fake podman;
+      nothing checks the real host after a real teardown. Judge it from the host: podman ps -a by the lane's label, and the
+      lane's bind SOURCES (podman inspect before teardown) that the launcher created, not the project checkout.
+    exit_criteria:
+      - an e2e litmus launches a forge lane, records its containers and created bind sources, tears it down, and finds none left; a negative arm leaves one and is caught

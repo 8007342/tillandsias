@@ -1119,17 +1119,58 @@ fn spawn_lane_adoption() {
             });
         // 2070-mtf9: name every lane an older launcher still serves, at
         // startup and then each minute, once per lane and build.
+        // 2746-fc6i: the same tick runs the mirror auth repair.
         #[cfg(feature = "host-services")]
         let _ = std::thread::Builder::new()
             .name("lane-freshness".into())
             .spawn(|| {
                 let mut seen = std::collections::HashSet::new();
-                loop {
-                    crate::report_stale_lanes(&mut seen);
-                    std::thread::sleep(std::time::Duration::from_secs(60));
-                }
+                run_lane_freshness(
+                    || crate::report_stale_lanes(&mut seen),
+                    |log| crate::tray_tick_mirror_auth_repair(log, false),
+                    |every| {
+                        std::thread::sleep(every);
+                        true
+                    },
+                );
             });
     });
+}
+
+/// The lane-freshness tick (2070-mtf9): once a minute, never faster.
+#[cfg(feature = "host-services")]
+const LANE_FRESHNESS_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The mirror auth repair's period: every
+/// `MIRROR_REPAIR_EVERY_N_TICKS`th lane tick (coordinator ruling on #2227).
+/// Only the period pin reads it; the loop counts ticks, it does not wait this.
+#[cfg(all(test, feature = "host-services"))]
+const MIRROR_REPAIR_PERIOD: std::time::Duration = std::time::Duration::from_secs(
+    LANE_FRESHNESS_TICK.as_secs() * crate::mirror_auth_repair::MIRROR_REPAIR_EVERY_N_TICKS,
+);
+
+/// The lane-freshness loop: each tick reports stale lanes and (2746-fc6i)
+/// hands the mirror auth repair its tick, which it counts and acts on every
+/// `MIRROR_REPAIR_PERIOD`, then waits [`LANE_FRESHNESS_TICK`] through
+/// `wait` (false stops; tests only). The repair has no timer of its own: it
+/// rides this tick, so a deferral under live lanes is retried within a
+/// minute of the lanes exiting.
+///
+/// @trace order:2070-mtf9, order:2746-fc6i
+#[cfg(feature = "host-services")]
+fn run_lane_freshness(
+    mut report_stale: impl FnMut(),
+    mut mirror_auth: impl FnMut(&mut crate::mirror_auth_repair::TickLog),
+    mut wait: impl FnMut(std::time::Duration) -> bool,
+) {
+    let mut log = crate::mirror_auth_repair::TickLog::default();
+    loop {
+        report_stale();
+        mirror_auth(&mut log);
+        if !wait(LANE_FRESHNESS_TICK) {
+            return;
+        }
+    }
 }
 
 /// The lanes a tray binds at startup: the `default` lane only (776-jcf3: no
@@ -1421,6 +1462,18 @@ fn handle_control_connection(
     }
 }
 
+/// Bind the control socket and restrict it to the owning user (0o600).
+/// ORDER 1944-trsp: never unlinks a socket someone still answers on.
+/// @trace spec:tray-host-control-socket, order:2752-8twk
+fn bind_owner_only_control_socket(
+    socket_path: &std::path::Path,
+) -> Result<std::os::unix::net::UnixListener, String> {
+    let listener = crate::tray_presence::bind_control_socket(socket_path)?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
+        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
+    Ok(listener)
+}
+
 /// Start the tray-owned control socket used by the router sidecar and one-shot
 /// CLI publishers.
 ///
@@ -1439,16 +1492,13 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create control socket directory: {err}"))?;
     }
-    // ORDER 1944-trsp: never unlinks a socket someone still answers on.
-    let listener = crate::tray_presence::bind_control_socket(&socket_path)?;
+    let listener = bind_owner_only_control_socket(&socket_path)?;
     {
         use std::os::unix::fs::MetadataExt as _;
         if let Ok(m) = fs::symlink_metadata(&socket_path) {
             let _ = crate::BOUND_CONTROL_SOCKET.set((m.dev(), m.ino()));
         }
     }
-    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
-        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
     // ORDER 2007-rtky: older clients still dial the pre-2007 path.
     crate::link_legacy_control_socket();
 
@@ -4405,7 +4455,73 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
 
 #[cfg(test)]
 mod tests {
+    /// 2752-8twk: the control socket is owner-only by behaviour, not by a
+    /// source grep (the litmus step that grepped for it was dropped in #2222).
+    #[test]
+    fn the_control_socket_is_bound_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("control.sock");
+        let _listener = super::bind_owner_only_control_socket(&sock).expect("bind");
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "control socket must be owner-only, got {mode:o}"
+        );
+    }
+
     use super::*;
+
+    /// ORDER 2746-fc6i: the mirror auth repair rides the EXISTING lane tick.
+    /// Behavioural: the loop's only wait is the 60 s lane-freshness tick (no
+    /// new timer), and a capped mirror is repaired on a tick with no
+    /// `--ensure-enclave`. Negative control: without the hook, nothing repairs.
+    /// Coordinator ruling on #2227: the repair runs on minutes, never on
+    /// each 60 s tick. Negative control: a 60 s period fails the same rule.
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn mirror_repair_period_is_at_least_five_minutes() {
+        let on_minutes = |p: std::time::Duration| p >= std::time::Duration::from_secs(300);
+        assert!(on_minutes(MIRROR_REPAIR_PERIOD), "{MIRROR_REPAIR_PERIOD:?}");
+        assert!(
+            !on_minutes(LANE_FRESHNESS_TICK),
+            "negative control: a 60 s period must fail"
+        );
+    }
+
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn lane_tick_runs_the_mirror_auth_repair_with_no_timer_of_its_own() {
+        use crate::mirror_auth_repair::{test_support::Host, tray_tick};
+        let drive = |hooked: bool| {
+            let mut host = Host::capped();
+            host.lanes = vec![vec!["tillandsias-forge-a".into()]];
+            let (mut stale, mut waits) = (0, Vec::new());
+            run_lane_freshness(
+                || stale += 1,
+                |log| {
+                    if hooked {
+                        tray_tick(&mut host, log);
+                    }
+                },
+                |every| {
+                    waits.push(every);
+                    waits.len() < 10
+                },
+            );
+            (stale, waits, host.recreated)
+        };
+        let (stale, waits, recreated) = drive(true);
+        assert_eq!(stale, 10, "one stale-lane report per tick");
+        assert_eq!(waits, vec![std::time::Duration::from_secs(60); 10]);
+        assert_eq!(
+            recreated, 1,
+            "deferred under a live lane at tick 5, repaired at tick 10"
+        );
+        let (_, waits, recreated) = drive(false);
+        assert_eq!(waits.len(), 10);
+        assert_eq!(recreated, 0, "negative control: no hook, no repair");
+    }
 
     /// 1798-nwpg: a tray spawned as a CLI launch's companion leaves the
     /// reserved lane unbound; with nothing reserved it binds the default lane.

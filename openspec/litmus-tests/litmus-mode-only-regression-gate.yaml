@@ -23,7 +23,8 @@ spec: ci-release
 phase: pre-build
 description: >
   Pin that a mode-only regression cannot cross the gate: gate-stamp.sh
-  fingerprints st_mode so a chmod goes stale, and check-script-exec-bits.sh
+  fingerprints st_mode so a chmod goes stale, and check-script-exec-bits (Lua
+  since 2754-yygq)
   reads the WORKTREE as well as the index so the refusal lands before staging.
   The fixture carries a mutation control proving the index-only guard misses the
   incident tree, and negative controls for the clean tree and for shebang-less
@@ -33,13 +34,13 @@ size: instant
 
 preconditions:
   - workspace contains scripts/gate-stamp.sh
-  - workspace contains scripts/check-script-exec-bits.sh
+  - workspace contains scripts/lua/check-script-exec-bits.lua
   - workspace contains scripts/lua/test-mode-only-regression-887-bz88.lua
   - git and bash are available in PATH
 
 critical_path:
   - step: "guards and fixture parse and the fixture is executable"
-    command: "bash -n scripts/gate-stamp.sh && bash -n scripts/check-script-exec-bits.sh && test -f scripts/lua/test-mode-only-regression-887-bz88.lua && echo 'ok: parses'"
+    command: "bash -n scripts/gate-stamp.sh && test -f scripts/lua/check-script-exec-bits.lua && test -f scripts/lua/test-mode-only-regression-887-bz88.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
@@ -114,7 +115,7 @@ critical_path:
     success_pattern: "^(ok: clean tree still memoises|skip:1036-e5w9c:no-warm-stamp )"
 
 evidence:
-  artifact: "scripts/gate-stamp.sh + scripts/check-script-exec-bits.sh + scripts/lua/test-mode-only-regression-887-bz88.lua"
+  artifact: "scripts/gate-stamp.sh + scripts/lua/check-script-exec-bits.lua + scripts/lua/test-mode-only-regression-887-bz88.lua"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-25 — fixture 9/9 green. End-to-end on a
     scratch clone with a local bare remote and the real pre-push hook installed:

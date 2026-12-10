@@ -1,11 +1,16 @@
--- @env PATH
--- @trace order:1470-v67y, spec:methodology-accountability
+-- @env PATH HOME TILLANDSIAS_AFFORDANCE_RUNNER
+-- @trace order:1470-v67y, order:2754-yygq, spec:methodology-accountability
 --
--- test-refusal-affordance-added.lua — fixture for scripts/check-refusal-affordance-added.sh
--- (1470-v67y, the guard and per-site audit for 1247-amcu). PORTED from
--- scripts/test-refusal-affordance-added.sh, same 8 arms; history in
--- `git log -- scripts/test-refusal-affordance-added.sh`. Each arm builds a scratch
--- repo whose origin/linux-next is the base, copies the guard in, and runs it there:
+-- test-refusal-affordance-added.lua — fixture for scripts/lua/check-refusal-affordance-added.lua
+-- (1470-v67y, the guard and per-site audit for 1247-amcu), ported from
+-- scripts/check-refusal-affordance-added.sh by 2754-yygq. Each arm builds a scratch
+-- repo whose origin/linux-next is the base, with BOTH guards committed in it, and
+-- runs the Lua guard there.
+--
+-- PARITY (2754-yygq): every run ALSO runs the pre-port .sh on the same repo (read
+-- from the checkout while it exists, else from the parent of the commit that
+-- deleted it). Arm 9 requires the two to agree, every time, on exit code and on
+-- stdout (less the Lua --audit's closing ok: line, which the .sh never printed).
 --
 --   1 an ADDED bare `echo "refused:…"` is REFUSED, naming file:line
 --   2 the same verdict followed by `_afford "<why>" "<remedy>"` is admitted
@@ -16,32 +21,60 @@
 --   7 NEGATIVE CONTROL: a verdict already in the base is not re-litigated, and a
 --     fixture file (scripts/test-*.sh) is skipped
 --   8 --audit counts PER SITE: covered=1 bare=2 for one file, naming file:line
+--   9 PARITY over arms 1-8 plus two LINE-BOUNDARY cases a joined-window regex
+--     would admit and grep refuses: an empty `affordance-ok:` and a bare `_afford`,
+--     each at a line end with a word on the next line
 --
 -- The gate's frozen diff base (a sha of the gated checkout) is not these repos'
--- base, so it is never handed to the guard (1592-idmu).
+-- base, so it is never handed to either guard (1592-idmu).
 --
 -- Verdict: ok:refusal-affordance-added-fixture:<n> arms | violation:refusal-affordance-added-fixture:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("refusal-affordance-added-fixture")
 local SH = fixture.posix_shell()
-local GUARD = fs.read("scripts/check-refusal-affordance-added.sh")
-local UNSET = { "TILLANDSIAS_GATE_DIFF_BASE", "TILLANDSIAS_GATE_DIFF_BASE_ROOT" }
+local PB = env.get("TILLANDSIAS_AFFORDANCE_RUNNER")
+if PB == nil or PB == "" then PB = fixture.plan_binary() end
+if PB == "" then verdict.emit("could-not-run:refusal-affordance-added-fixture:no-plan-binary", 3) end
+local LUA_PATH, SH_PATH = "scripts/lua/check-refusal-affordance-added.lua", "scripts/check-refusal-affordance-added.sh"
+local GUARD = fs.read(LUA_PATH)
+local OLD
+if fs.exists(SH_PATH) then OLD = fs.read(SH_PATH) else
+    local del = text.trim(T:run{ "git", "log", "-n", "1", "--format=%H", "--diff-filter=D", "--", SH_PATH }.stdout or "")
+    local r = del ~= "" and T:run{ "git", "show", del .. "^:" .. SH_PATH } or { code = 1 }
+    if r.code ~= 0 then T:skip("no-pre-port-sh (shallow clone?)") end
+    OLD = r.stdout
+end
+local UNSET = { "TILLANDSIAS_GATE_DIFF_BASE", "TILLANDSIAS_GATE_DIFF_BASE_ROOT", "TILLANDSIAS_AFFORDANCE_BASE" }
 
 local function put(R, body) fs.write(R.rel .. "/scripts/x.sh", body .. "\n") end
 local function repo(name, base)
     local R = T:git_repo(name)
-    fs.mkdir(R.rel .. "/scripts")
-    fs.write(R.rel .. "/scripts/check-refusal-affordance-added.sh", GUARD)
+    fs.mkdir(R.rel .. "/scripts/lua")
+    fs.write(R.rel .. "/" .. LUA_PATH, GUARD)
+    fs.write(R.rel .. "/" .. SH_PATH, OLD)
     put(R, base or "#!/bin/bash")
     T:must{ "git", "-C", R.abs, "add", "-A" }
     T:must{ "git", "-C", R.abs, "commit", "-q", "-m", "base" }
     T:must{ "git", "-C", R.abs, "update-ref", "refs/remotes/origin/linux-next", "HEAD" }
     return R
 end
+local ENV = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME") }
+local parity, mismatches = 0, {}
+local function strip_audit_ok(s)
+    return (s:gsub("ok:refusal%-affordance%-audit:%d+ sites\n?$", ""))
+end
 local function run(R, ...)
-    local r = T:run{ SH, "scripts/check-refusal-affordance-added.sh", ..., cwd = R.abs,
-        env = { PATH = env.get("PATH") or "/usr/bin:/bin" }, env_unset = UNSET }
+    local argv = { PB, "script", "run", R.abs .. "/" .. LUA_PATH }
+    if select("#", ...) > 0 then argv[#argv + 1] = "--"; for _, a in ipairs({ ... }) do argv[#argv + 1] = a end end
+    argv.cwd, argv.env, argv.env_unset = R.abs, ENV, UNSET
+    local r = T:run(argv)
+    local o = T:run{ SH, SH_PATH, ..., cwd = R.abs, env = ENV, env_unset = UNSET }
+    parity = parity + 1
+    if strip_audit_ok(r.stdout or "") ~= (o.stdout or "") or r.code ~= o.code then
+        mismatches[#mismatches + 1] = R.rel .. ": lua rc=" .. tostring(r.code) .. " [" .. (r.stdout or "") .. "] sh rc="
+            .. tostring(o.code) .. " [" .. (o.stdout or "") .. "]"
+    end
     return (r.stdout or "") .. (r.stderr or ""), r.code
 end
 local function has(o, line) for l in (o .. "\n"):gmatch("([^\n]*)\n") do if l == line then return true end end return false end
@@ -117,5 +150,17 @@ end
 T:arm("8 --audit counts per site (covered=1 bare=2), naming file:line",
     count(o, "covered scripts/x.sh:") == 1 and count(o, "bare scripts/x.sh:") == 2 and summary
         and has(o, "covered scripts/x.sh:3 refused:a:covered") and has(o, "bare scripts/x.sh:11 refused:b:bare"), o)
+
+
+-- 9 — PARITY, plus two line-boundary cases (each must be REFUSED by both).
+R = repo("nine")
+put(R, '#!/bin/bash\n# affordance-ok:\nreason_on_next_line\necho "blocked:queue-empty"')
+local _, rc9a = run(R)
+R = repo("ten")
+put(R, '#!/bin/bash\necho "refused:thing:no-x" >&2\nnot_a_helper_afford\nnext')
+local _, rc9b = run(R)
+T:arm("9 PARITY the Lua guard and the .sh agree on " .. parity .. " runs (rc and stdout), and both refuse the two line-boundary cases",
+    #mismatches == 0 and parity >= 11 and rc9a == 1 and rc9b == 1,
+    table.concat(mismatches, "\n") .. " rc9a=" .. tostring(rc9a) .. " rc9b=" .. tostring(rc9b))
 
 T:finish()

@@ -52,7 +52,8 @@ local function fail(why)
     verdict.emit("violation:runtime-secret-mounts:" .. which, 1)
 end
 
-local ok_v, vb = pcall(fs.read, src .. "/vault_bootstrap.rs")
+-- 1488-m96k: the helpers moved, verbatim, from vault_bootstrap.rs to vault_shared.rs.
+local ok_v, vb = pcall(fs.read, src .. "/vault_shared.rs")
 local ok_m, main = pcall(fs.read, src .. "/main.rs")
 if not (ok_v and ok_m) then
     verdict.emit("could-not-run:runtime-secret-mounts:no-source:" .. src, 2)

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: init-dependent-build-from-a-vanished-base-canonical
+    field: status
+    value: completed
+    ts: "2026-12-10T01:22:33Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: init-dependent-build-from-a-vanished-base-canonical
+    event:
+      type: completed
+      ts: "2026-12-10T01:22:33Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        status 'completed' with evidence_refs: b18027f14 land(2205) on linux-next; run288 macuahuitl: dependency_canonical_tests::a_vanished_canonical_is_retagged_from_its_alias PASS 7.670s (executed)
+  - packet_id: init-dependent-build-from-a-vanished-base-canonical
+    event:
+      type: note
+      ts: "2026-12-10T01:22:33Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        landed via #2205, which carried #2201's commits; the store-wide remover is fixed under 2738-8yf8

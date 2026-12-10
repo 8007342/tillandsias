@@ -468,12 +468,21 @@ run_phase cheatsheet_tier_check
 # would only retype. No-ops silently unless the commit touches cheatsheets/,
 # and never blocks — see the script for the full rationale.
 _cheatsheet_image_sync() {
-    local sync="${REPO_ROOT}/scripts/sync-image-cheatsheets-for-commit.sh"
+    # 2741-u47a: the guard is scripts/lua/sync-image-cheatsheets-for-commit.lua.
+    local sync="${REPO_ROOT}/scripts/lua/sync-image-cheatsheets-for-commit.lua" plan
     [[ -r "$sync" ]] || return 0
+    plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || plan=""
+    if [[ -z "$plan" ]]; then
+        # Said, never silent: a commit that edits cheatsheets/ without the
+        # derived copy is the failure this guard exists to prevent.
+        git -C "$REPO_ROOT" diff --cached --quiet -- cheatsheets/ 2>/dev/null || \
+            echo "[cheatsheets] WARNING: no plan binary, so images/default/cheatsheets/ was NOT re-synced; run scripts/stage-image-cheatsheets.sh --stage && git add -f images/default/cheatsheets" >&2
+        return 0
+    fi
     # stdout is the machine verdict token and is not for the committer; stderr
     # carries the loud human warning and MUST reach them — swallowing it would
     # reproduce exactly the silence this guard exists to remove.
-    bash "$sync" >/dev/null || true
+    "$plan" script run "$sync" >/dev/null || true
 }
 run_phase _cheatsheet_image_sync
 

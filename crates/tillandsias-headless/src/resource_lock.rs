@@ -148,6 +148,7 @@ pub fn acquire(
 
 /// Shared-mode acquire (order 235): concurrent shared holders coexist; an
 /// exclusive holder excludes them all and vice versa.
+#[cfg(any(test, feature = "vault"))]
 pub fn acquire_shared(
     resource: &str,
     timeout: Duration,

@@ -287,11 +287,15 @@ CHECK_LOG_DIR="$SIGNATURE_DIR/check-logs"
 # target/ wholesale, failure history included, while the sweep's verdict named
 # bytes and a marker date and never the file. The one path rule — the override
 # above, else <checkout>/.cache/convergence/check-logs.jsonl, with a legacy
-# target/ index adopted once by copy — is scripts/convergence-log-path.sh, and
+# target/ index adopted once by copy — is scripts/lua/convergence-log-path.lua, and
 # every writer and reader asks it so none can disagree about where the record
 # is. No fallback here: answering the old path would silently resume writing
 # into the directory the sweep empties.
-CHECK_LOG_INDEX="$("$REPO_ROOT/scripts/convergence-log-path.sh")" || { echo "could-not-run:local-ci:scripts/convergence-log-path.sh did not answer" >&2; exit 3; }
+# 2741-u47a: the rule is scripts/lua/convergence-log-path.lua.
+_cli_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _cli_plan=""
+[ -n "$_cli_plan" ] || { echo "could-not-run:local-ci:no plan binary to resolve the check-log index" >&2; exit 3; }
+CHECK_LOG_INDEX="$("$_cli_plan" script run "$REPO_ROOT/scripts/lua/convergence-log-path.lua" -- --root "$REPO_ROOT")" || { echo "could-not-run:local-ci:scripts/lua/convergence-log-path.lua did not answer" >&2; exit 3; }
+CHECK_LOG_INDEX="${CHECK_LOG_INDEX#ok:check-log-index:}"
 VERSION_VALUE="$(cat VERSION 2>/dev/null || echo "0.0.0.0")"
 SOURCE_COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
 # ORDER 1185-9qx6 — THE RUN ID IS THE CORRELATION KEY, SO IT MUST BE SHAREABLE.

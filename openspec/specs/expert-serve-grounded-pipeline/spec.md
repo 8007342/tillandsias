@@ -201,3 +201,32 @@ rule, through the one module `images/default/lua/plan-image-bin.lua`.
 #### Scenario: an unchanged checkout
 - **WHEN** a forge starts on a checkout whose plan crate is unchanged since the image's commit
 - **THEN** the lifecycle log shows `experts | ready (image)` and `expert-serve | starting`, and cargo is never invoked
+
+### Requirement: R9 — retrieve says whether any hit is relevant, on a floor measured for the index's embedder
+<!-- req-id: f6b0bbc2 -->
+`experts-retrieve` SHALL embed the query with the query instruction of the
+model named by the index's `.model` marker (Qwen3-Embedding takes
+`Instruct: …\nQuery: `; documents stay unprefixed), and SHALL judge each
+hit's `above_floor` and the answer's coverage on the floors of that model's
+`spec::EMBEDDER_FLOORS` row, whose numbers cite a committed labelled
+measurement (order 2693-masq:
+`openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl`,
+n=16, and `floor-calibration-qwen3-embedding-0.6b-n52.jsonl`, n=52; the 0.6b
+floor 0.55 is PROVISIONAL: it was chosen on the set it is scored on and a
+held-out set must confirm it).
+When nothing clears the refusal floor, the answer SHALL carry
+`relevance.verdict = no_relevant_hit` with a `why` (best score, floor and
+its source) and a `remedy` (do not cite; fall back deliberately to code
+search), while still listing every scored excerpt.
+
+#### Scenario: doris's off-topic link-page hit
+- **WHEN** a Qwen3-Embedding index answers a ComfyUI-studio question with `openspec/specs/link-page/spec.md` at 0.46
+- **THEN** that hit is `above_floor: false`, coverage is under the `table:qwen3-embedding-0.6b` floor, and `relevance` says `no_relevant_hit` with why and remedy
+
+#### Scenario: an on-topic hit keeps its recall
+- **WHEN** the same index answers an on-topic question at 0.589
+- **THEN** the hit is `above_floor: true` and `relevance.verdict` is `relevant`
+
+#### Scenario: the 0.6b floor holds on the larger labelled set
+- **WHEN** the n=52 labelled set (two corpora, off-topic near misses) is scored at the `table:qwen3-embedding-0.6b` floor (0.55, provisional)
+- **THEN** at least 23 of 26 on-topic rows are accepted, at least 25 of 26 off-topic rows are refused, doris's 0.46 is refused, and every named false refusal or false accept is recorded in the data
