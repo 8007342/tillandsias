@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: ca-mint-lock-test-fails-only-under-parallel-test-threads
+    order: 2755-qxiv
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [rust, tray, ca, tests]
+    related: [2746-fc6i]
+    title: "the_ca_mint_lock_is_not_held_across_podman fails only under parallel test threads"
+    context: |
+      crates/tillandsias-headless/src/main.rs test the_ca_mint_lock_is_not_held_across_podman
+      failed in three separate memo runs on 2026-12-10 while building 2746-fc6i (#2227):
+      cargo test -p tillandsias-headless --features tray,listen-vsock at --test-threads=4,
+      each time the only failure (1851/1852 passed). It passes alone, passes in the
+      default-features run, and passes at 1 thread (how ./build.sh --check runs it).
+      A lock test that fails only under parallelism is either a test sharing global state
+      (env, a static, a fake podman, a shared tmp path) or a real race in the CA mint lock.
+      The lock guards the CA mint, so which one it is matters.
+    next_action: >-
+      Reproduce with --test-threads=4 in a loop under --features tray,listen-vsock; find
+      what the test shares with its neighbours or whether the lock really is held across
+      podman under contention; fix the cause, not the symptom (no #[ignore], no retry).
+    exit_criteria:
+      - "20 consecutive runs of the headless suite with --features tray,listen-vsock --test-threads=4 pass the_ca_mint_lock_is_not_held_across_podman."
+      - "The cause is named in the PR: shared test state fixed, or the real lock race fixed (with a test that fails on the race)."
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock the_ca_mint_lock_is_not_held_across_podman -- --test-threads=4 (x20)"
+    unscoreable: "fixture-scored: 20 consecutive 4-thread runs of the_ca_mint_lock_is_not_held_across_podman"
+    notes: |
+      size: S
+      observed: 3 failures, 4 threads, features tray+listen-vsock; passes alone and at 1 thread
+      refs: PR #2227 (where it surfaced; not caused by it)
+    events:
+    - {type: filed, ts: "2026-12-10T09:30:52Z", host: memo, summary: "filed at the coordinator's request: flaky only under parallel threads; p2, not taken now (2693-masq first)"}
