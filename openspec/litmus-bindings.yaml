@@ -1030,6 +1030,7 @@ specs:
   - litmus:teardown-liveness-shared-scope-agreement
   - litmus:gate-podman-mode-is-configuration-not-inference
   - litmus:image-ensure-disk-preflight
+  - litmus:forge-teardown-leaves-nothing-on-host
   coverage_ratio: 100
   last_verified: '2026-08-17'
 - spec_id: podman-container-spec

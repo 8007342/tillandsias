@@ -1,0 +1,41 @@
+# @trace spec:podman-orchestration, order:2753-6bg3
+name: litmus:forge-teardown-leaves-nothing-on-host
+spec: podman-orchestration
+phase: runtime
+size: e2e
+severity: high
+description: >
+  What litmus:mount-cleanup meant, judged from the host (2753-6bg3, filed by yoga;
+  mount-cleanup read the host mount table, where rootless podman binds never appear,
+  and was retired by 2752-8ci7). A real lane is launched, its own shell proves its
+  launch record is mounted, and it exits through the product's normal path. Then
+  nothing lane-scoped may remain on the host: no container of the lane, no launch
+  record, no push-event socket of a dead process. A negative arm plants a record and
+  a dead-pid socket, and the same judge must name both. --stop-all is a fourth,
+  opt-in arm (TILLANDSIAS_TEARDOWN_STOP_ALL=1), because it stops the whole enclave.
+  NOT HERMETIC: a lane now launches only from the cloud, so this needs network and
+  the public octocat/Hello-World repository.
+
+preconditions:
+  - podman is available and the enclave images for this build exist or can be built
+  - network access to github.com (the lane clones octocat/Hello-World)
+  - no live lane of Hello-World on this host (the fixture refuses with could-not-run)
+
+critical_path:
+  - step: "a real lane exit leaves no container, launch record or dead push-event socket of the lane, and the judge catches planted ones"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-teardown-leaves-nothing.lua 2>&1"
+    timeout_ms: 1800000
+    success_pattern: "ok:forge-teardown-leaves-nothing:[34]"
+    failure_pattern: "violation:forge-teardown-leaves-nothing"
+
+observability:
+  traces:
+    - "@trace spec:podman-orchestration"
+  expected_log: "ok:forge-teardown-leaves-nothing"
+  log_fields:
+    spec: "podman-orchestration"
+    test: "forge-teardown-leaves-nothing-on-host"
+
+rollback:
+  on_failure: "a lane exit left per-launch state on the host; the fixture prints each leftover as after-lane-exit:<kind>:<path or name>"
+  command: "grep -n '2753-6bg3' crates/tillandsias-headless/src/main.rs crates/tillandsias-headless/src/lane_events.rs"
