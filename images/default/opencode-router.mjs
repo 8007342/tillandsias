@@ -99,7 +99,8 @@ function loadProfile() {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
-        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {} };
+        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {},
+        llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [] };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
@@ -405,11 +406,49 @@ function roleModels(role) {
 function roleModel(role) {
   return roleModels(role)[0];
 }
+// Two gates (2753-q6mt). serial(): one turn at a time selects a model, or sends
+// a request that makes Lemonade load one. takeSlot(): as many answers run on a
+// model as it has slots. A turn waits for a slot OUTSIDE serial(), so a long
+// answer never holds up another turn's selection.
 let queue = Promise.resolve();
 function serial(task) {
   const next = queue.then(task, task);
   queue = next.catch(() => {});
   return next;
+}
+// A model's slots: the --parallel / -np of its llamacpp_args in the role map
+// profile, at most MAX_SLOTS (the relay's per-lane bound). One without an entry,
+// and always one for a fat model.
+const MAX_SLOTS = 4;
+function slotsOf(id) {
+  if ((PROFILE.fat || []).includes(id)) return 1;
+  const np = Number(String(PROFILE.llamacpp_args?.[id] ?? "").match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]);
+  return np >= 1 ? Math.min(np, MAX_SLOTS) : 1;
+}
+const slotGates = new Map();
+// Resolves to a release function (call it once), first come first served. A
+// turn aborted while it waits leaves the line.
+function takeSlot(id, signal) {
+  let gate = slotGates.get(id);
+  if (!gate) slotGates.set(id, gate = { free: slotsOf(id), waiting: [] });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const next = gate.waiting.shift();
+    if (next) next(); else gate.free++;
+  };
+  if (signal.aborted) return Promise.reject(signal.reason);
+  if (gate.free > 0) { gate.free--; return Promise.resolve(release); }
+  return new Promise((resolve, reject) => {
+    const leave = () => {
+      gate.waiting.splice(gate.waiting.indexOf(enter), 1);
+      reject(signal.reason);
+    };
+    const enter = () => { signal.removeEventListener("abort", leave); resolve(release); };
+    gate.waiting.push(enter);
+    signal.addEventListener("abort", leave, { once: true });
+  });
 }
 function fail(res, status, message) {
   if (res.headersSent) return res.destroy();
@@ -709,14 +748,26 @@ async function route(req, res, payload, controller) {
   }
 }
 async function routeTurn(res, payload, controller, span) {
+  const queued = Date.now();
+  // Null: selection already answered the turn (unreachable, no fit, over budget).
+  const turn = await serial(() => selectTurn(res, payload, controller, span));
+  if (!turn) return;
+  const release = await takeSlot(turn.selected.id, controller.signal);
+  try {
+    return await sendTurn(res, payload, controller, span, turn, queued);
+  } finally {
+    release();
+  }
+}
+async function selectTurn(res, payload, controller, span) {
   let models;
   try {
     models = await inventory(controller.signal);
   } catch (e) {
-    if (e instanceof Unreachable) return explain(res, payload, unreachable(e.message));
+    if (e instanceof Unreachable) return void explain(res, payload, unreachable(e.message));
     throw e;
   }
-  if (!models.length) return explain(res, payload, "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
+  if (!models.length) return void explain(res, payload, "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
   const images = hasImages(payload.messages);
   const tools = Array.isArray(payload.tools) && payload.tools.length > 0;
   const text = [...payload.messages].reverse().find(m => m.role === "user");
@@ -734,31 +785,43 @@ async function routeTurn(res, payload, controller, span) {
     // so a ctx_size shortfall is not mistaken for a missing capability.
     const need = Math.ceil(chars / 3) + 2048;
     const widest = Math.max(0, ...models.map(m => Number(m.context_length) || 0));
-    return explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
+    return void explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
   }
-  const queued = Date.now();
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
   span.model = selected.id;
-  if (lastHealth) span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
   const metered = meter(payload, selected.id);
   span.metered = metered;
   dumpFirstTurn(payload, selected.id, metered);
   emitFirstTurn(selected.id, metered);
   if (metered.over && metered.calibrated) {
     span.outcome = "fit_fail";
-    return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
+    return void explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
       `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +
       "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
   }
   await admitted(selected.id, controller.signal);
-  span.queueWait = Date.now() - queued;
+  return { selected, models, task, metered };
+}
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered }, queued) {
   const body = { ...payload, model: selected.id };
-  const sent = Date.now();
-  let response;
-  try {
-    response = await upstreamFetch(`${upstream}/chat/completions`, {
+  let sent;
+  const send = () => {
+    sent = Date.now();
+    span.queueWait = sent - queued;
+    return upstreamFetch(`${upstream}/chat/completions`, {
       method: "POST", headers: jsonHeaders, body: JSON.stringify(body)
     }, controller.signal);
+  };
+  let response;
+  try {
+    // The model may have been evicted while this turn waited for its slot, so
+    // residency is read again. A send that will load holds serial() until
+    // Lemonade answers: no other turn selects or loads meanwhile.
+    response = await serial(async () => {
+      await awaitSlot(selected, models.catalog ?? models, controller.signal);
+      span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
+      return span.warm ? null : await send();
+    }) ?? await send();
   } catch (e) {
     if (controller.signal.aborted || e instanceof Busy) throw e;
     return explain(res, payload, unreachable(e.cause?.code || e.message));
@@ -1071,7 +1134,8 @@ async function handle(req, res) {
     }
     const payload = JSON.parse(raw);
     if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
-    await serial(() => isRoute ? routeOnly(res, payload, controller) : route(req, res, payload, controller));
+    // A chat turn takes serial() itself, for selection and loading only.
+    await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
   }
