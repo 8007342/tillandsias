@@ -28,7 +28,6 @@ local CARRIED = {
     ["litmus-ca-ephemeral.yaml"] = true,
     ["litmus-control-dispatch-shape.yaml"] = true,
     ["litmus-cross-platform-terminal-attach.yaml"] = true,
-    ["litmus-macos-tray-menu-renders.yaml"] = true,
     ["litmus-mount-cleanup.yaml"] = true,
     ["litmus-publish-local-e2e.yaml"] = true,
     ["litmus-token-file-cleanup.yaml"] = true,
@@ -36,7 +35,6 @@ local CARRIED = {
     ["litmus-vault-auto-unseal-no-prompt.yaml"] = true,
     ["litmus-vm-provisioning-idempotent.yaml"] = true,
     ["litmus-vm-shutdown-drains-forges.yaml"] = true,
-    ["litmus-windows-tray-menu-renders.yaml"] = true,
 }
 
 
