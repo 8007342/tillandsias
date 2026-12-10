@@ -194,6 +194,7 @@ pub mod remote_projects;
 mod router_tunings;
 // 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
 mod inference_freshness;
+mod mirror_auth_repair;
 mod runtime_assets;
 #[cfg(target_os = "linux")]
 mod swap_cmd;
@@ -14990,6 +14991,9 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
         vault_bootstrap::ensure_vault_running(debug)?;
     }
     ensure_proxy_running(debug)?;
+    // 2568-ut8k: a mirror whose Vault Agent is unauthenticated is not an
+    // ensured enclave. Repair it, or say why not, BEFORE the ok line.
+    ensure_mirrors_authenticated(debug)?;
     let proxy = if crate::vault_bootstrap::container_running("tillandsias-proxy") {
         "running"
     } else {
@@ -14999,6 +15003,187 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
     let inference = ensure_inference_current(debug)?;
     println!("ok:inference-ensured:{inference}");
     Ok(())
+}
+
+/// ORDER 2568-ut8k: the mirror half of `--ensure-enclave`. Every running
+/// `tillandsias-git-*` mirror's newest `refs/tillandsias/upstream-auth/*`
+/// verdict is read; an `agent-unauthenticated` one is repaired tray-side
+/// (lockout cleared, mirror recreated with fresh AppRole material, volume
+/// kept). Nothing is recorded between runs, so a deferred repair is simply
+/// retried by the next `--ensure-enclave`. Returns Err (and the caller prints
+/// no `ok:enclave-ensured`) while any mirror stays unrepaired.
+///
+/// @trace order:2568-ut8k
+fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
+    if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
+        return Ok(());
+    }
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let mirrors: Vec<String> = match rt.block_on(client.list_containers("tillandsias-git-")) {
+        Ok(list) => list
+            .into_iter()
+            .filter(|c| c.state == "running")
+            .map(|c| c.name)
+            .collect(),
+        Err(e) => {
+            // An outage, not a verdict: say so and let the next run retry.
+            return Err(format!(
+                "deferred:mirror-auth-repair:*:outage\n  why: podman did not list the git \
+                 mirrors ({}).\n  remedy: nothing to do by hand: the next \
+                 `tillandsias --ensure-enclave` retries.",
+                mirror_auth_repair::redact_secrets(&e.to_string())
+            ));
+        }
+    };
+    let mut unrepaired = Vec::new();
+    for container in mirrors {
+        let Some(project) = container.strip_prefix("tillandsias-git-") else {
+            continue;
+        };
+        let project = project.to_string();
+        let refs = rt
+            .block_on(client.execute(
+                OperationKind::Container,
+                &[
+                    "exec".into(),
+                    container.clone(),
+                    "git".into(),
+                    "-C".into(),
+                    format!("/srv/git/{project}"),
+                    "for-each-ref".into(),
+                    "--format=%(refname)".into(),
+                    mirror_auth_repair::UPSTREAM_AUTH_REF_PREFIX.into(),
+                ],
+            ))
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let mut ops = MirrorAuthRepairOps {
+            client: &client,
+            rt: &rt,
+            debug,
+        };
+        let outcome = mirror_auth_repair::repair_mirror(&project, &refs, &mut ops);
+        let line = outcome.line(&project);
+        if outcome.is_unrepaired() {
+            eprintln!("[tillandsias] {line}");
+            unrepaired.push(line);
+        } else if outcome != mirror_auth_repair::Outcome::Healthy {
+            println!("{line}");
+        } else if debug {
+            eprintln!("[tillandsias] {line}");
+        }
+    }
+    if unrepaired.is_empty() {
+        Ok(())
+    } else {
+        Err(unrepaired.join("\n"))
+    }
+}
+
+/// The real side of `mirror_auth_repair::RepairOps`. Only the tray's own
+/// Vault root credential and the launch path's own mint are used; the GitHub
+/// credential is never read (source pin in mirror_auth_repair tests).
+struct MirrorAuthRepairOps<'a> {
+    client: &'a PodmanClient,
+    rt: &'a RuntimeOrHandle,
+    debug: bool,
+}
+
+impl mirror_auth_repair::RepairOps for MirrorAuthRepairOps<'_> {
+    fn live_lanes(&mut self) -> Result<Vec<String>, mirror_auth_repair::StepError> {
+        self.rt
+            .block_on(self.client.list_containers("tillandsias-"))
+            .map(|list| {
+                list.into_iter()
+                    .filter(|c| is_active_lane_container(&c.name, &c.state))
+                    .map(|c| c.name)
+                    .collect()
+            })
+            .map_err(|e| {
+                mirror_auth_repair::StepError::from_message(format!(
+                    "container listing failed (podman not running?): {e}"
+                ))
+            })
+    }
+
+    fn clear_lockout(&mut self) -> Result<(), mirror_auth_repair::StepError> {
+        #[cfg(feature = "vault")]
+        {
+            self.rt
+                .block_on(vault_bootstrap::clear_git_mirror_agent_lockout(self.debug))
+                .map_err(mirror_auth_repair::StepError::from_message)
+        }
+        #[cfg(not(feature = "vault"))]
+        {
+            Err(mirror_auth_repair::StepError::from_message(
+                "built without the vault feature",
+            ))
+        }
+    }
+
+    fn recreate_mirror(&mut self, project: &str) -> Result<(), mirror_auth_repair::StepError> {
+        let container = format!("tillandsias-git-{project}");
+        let read = |args: &[&str]| -> Option<String> {
+            let mut argv: Vec<String> = vec![
+                "exec".into(),
+                container.clone(),
+                "git".into(),
+                "-C".into(),
+                format!("/srv/git/{project}"),
+            ];
+            argv.extend(args.iter().map(|a| a.to_string()));
+            self.rt
+                .block_on(self.client.execute(OperationKind::Container, &argv))
+                .ok()
+                .filter(|o| o.success())
+                .map(|o| o.stdout.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        // Recover what the launch path needs from the running mirror itself,
+        // before it goes: the upstream it relays to and the branch HEAD names.
+        let remote = read(&["config", "--get", "remote.origin.url"]);
+        let branch = read(&["symbolic-ref", "--short", "HEAD"]);
+        let version = VERSION.trim();
+        let root = resolve_runtime_asset_root(version, self.debug)
+            .map_err(mirror_auth_repair::StepError::from_message)?;
+        ensure_versioned_images(&root, &["git"], version, self.debug)
+            .map_err(mirror_auth_repair::StepError::from_message)?;
+        let certs_dir = PathBuf::from(ca_dir());
+        let debug = self.debug;
+        self.rt
+            .block_on(async {
+                let _bringup = acquire_mirror_bringup_lock(project, debug).await?;
+                let removed = self
+                    .client
+                    .execute(
+                        OperationKind::Container,
+                        &["rm".into(), "--force".into(), container.clone()],
+                    )
+                    .await
+                    .map_err(|e| format!("podman rm {container} failed: {e}"))?;
+                if !removed.success() {
+                    return Err(format!(
+                        "podman rm {container} failed: {}",
+                        removed.stderr.trim()
+                    ));
+                }
+                ensure_shared_git_and_inference_for_launch(
+                    self.client,
+                    project,
+                    &certs_dir,
+                    version,
+                    remote.as_deref(),
+                    branch.as_deref(),
+                    debug,
+                )
+                .await
+                .map(|_| ())
+            })
+            .map_err(mirror_auth_repair::StepError::from_message)
+    }
 }
 
 /// ORDER 2656-qc8s: the inference half of `--ensure-enclave`. An EXITED
