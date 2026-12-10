@@ -5080,6 +5080,19 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Clippy (listen-vsock) passed"
     fi
 
+    # ORDER 1488-m96k: the headless crate WITHOUT its default features (no
+    # vault). No pass built this set, so it drifted from 35 to 64 errors
+    # unseen (2026-09-15 to 2026-12-10). Same inputs and class gate as above.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-no-default-features $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-no-default-features $_CARGO_CLIPPY_INPUTS
+    else
+    _step "Running clippy (strict, headless without default features)..."
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --no-default-features -- -D warnings 2>&1
+    _info "Clippy (no default features) passed"
+    fi
+
     # ORDER 835-kjuv: this step was `cargo run -q -p tillandsias-plan -- check`,
     # a cold DEBUG build of a binary cycle-preflight had already built in
     # release — 1050 s of a 1072 s gate on yoga, to run a check that costs

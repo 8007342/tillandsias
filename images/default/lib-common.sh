@@ -36,8 +36,16 @@ init_runtime_ca_trust() {
 
     temporary_bundle="$(mktemp "${trust_bundle}.XXXXXX")"
     if [ -r "$runtime_ca" ]; then
-        if ! grep -q '^-----BEGIN CERTIFICATE-----$' "$runtime_ca" || \
-            ! grep -q '^-----END CERTIFICATE-----$' "$runtime_ca"; then
+        # Each marker on a whole line of its own, as `grep -q '^…$'` judged
+        # it (2751-de95: two grep forks before; bash-3.2 read loop).
+        local _ca_line _ca_begin=1 _ca_end=1
+        while IFS= read -r _ca_line || [ -n "$_ca_line" ]; do
+            case "$_ca_line" in
+                '-----BEGIN CERTIFICATE-----') _ca_begin=0 ;;
+                '-----END CERTIFICATE-----') _ca_end=0 ;;
+            esac
+        done <"$runtime_ca" || _ca_begin=1   # unreadable: grep's rc 2, refused
+        if [ "$_ca_begin" -ne 0 ] || [ "$_ca_end" -ne 0 ]; then
             rm -f "$temporary_bundle"
             echo "[trust] ERROR: runtime proxy CA is not a PEM certificate" >&2
             return 1
@@ -860,7 +868,14 @@ probe_mirror_reachable() {
     if [[ $lsrc -eq 0 && -n "$lsout" ]]; then
         return 0                       # resolvable AND serving refs
     fi
-    if grep -qi "unable to look up\|Name or service not known\|Could not resolve" <<<"$lsout"; then
+    # Case-blind, as `grep -qi` judged it: no alternative can span a line, so
+    # one [[ =~ ]] over the whole text agrees (2751-de95; bash-3.2 nocasematch).
+    local _dns=1 _nc=1 _dns_re='unable to look up|Name or service not known|Could not resolve'
+    shopt -q nocasematch && _nc=0
+    shopt -s nocasematch
+    [[ $lsout =~ $_dns_re ]] && _dns=0
+    [ "$_nc" -eq 0 ] || shopt -u nocasematch
+    if [ "$_dns" -eq 0 ]; then
         class="alias-unresolvable"
     elif [[ $lsrc -eq 0 ]]; then
         class="serving-but-no-refs"
@@ -3099,9 +3114,16 @@ opencode_actual_auth_ok() {
         OPENCODE_DB=:memory: \
         timeout 30 "$bin_path" auth list 2>&1
     )" || status=1
-    normalized_output="$(printf '%s' "$probe_output" \
-        | sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' \
-        | tr '[:upper:]' '[:lower:]')"
+    # CSI colour sequences stripped (was `sed 's/ESC\[[0-9;]*[[:alpha:]]//g'`),
+    # removed from the right until none is left; case is no longer folded
+    # here (was `tr '[:upper:]' '[:lower:]'`): both scans below match under
+    # nocasematch instead (2751-de95; bash-3.2 forms only).
+    local _csi_re=$'^(.*)\033\\[[0-9;]*[[:alpha:]](.*)$' _nc=1
+    normalized_output="$probe_output"
+    while [[ $normalized_output =~ $_csi_re ]]; do
+        normalized_output="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    done
+    shopt -q nocasematch && _nc=0
     auth_file="$probe_root/data/opencode/auth.json"
     real_auth_file="$(opencode_auth_file_path)"
     if [ -e "$auth_file" ] || [ -L "$auth_file" ] \
@@ -3110,6 +3132,7 @@ opencode_actual_auth_ok() {
     fi
     # Any LINE matching the ERE, as `grep -Eq` judged it (bash-3.2 =~).
     local line re="(^|[^0-9])${expected_count} credentials?([^0-9]|\$)" seen=1
+    shopt -s nocasematch
     if [ "$status" -eq 0 ]; then
         while IFS= read -r line || [ -n "$line" ]; do
             if [[ $line =~ $re ]]; then seen=0; break; fi
@@ -3118,13 +3141,15 @@ opencode_actual_auth_ok() {
     fi
     if [ "$status" -eq 0 ]; then
         while IFS= read -r provider; do
-            # The output is already lowercased; -i stands in for the provider's tr.
-            if ! grep -qiF -- "$provider" <<<"$normalized_output"; then
+            # Case-blind substring, as `grep -qiF` judged it (a provider
+            # holds no newline).
+            if [[ $normalized_output != *"$provider"* ]]; then
                 status=1
                 break
             fi
         done <<<"$providers"
     fi
+    [ "$_nc" -eq 0 ] || shopt -u nocasematch
     rm -rf -- "$probe_root"
     if [ "$status" -ne 0 ] || [ -e "$probe_root" ]; then
         trace_lifecycle "credentials" "opencode: injected Vault credential failed the no-auth.json contract"
@@ -3169,7 +3194,9 @@ harness_contract_ok() {
     [ -n "$help_out" ] || return 0
 
     for f in $flags; do
-        printf '%s' "$help_out" | grep -qF -- "$f" || missing="$missing $f"
+        # A flag holds no newline, so a substring test agrees with grep -qF
+        # (2751-de95).
+        case "$help_out" in *"$f"*) ;; *) missing="$missing $f" ;; esac
     done
     if [ -n "$missing" ]; then
         trace_lifecycle "harness" "$bin CONTRACT BROKEN — flags we pass are absent upstream:$missing"
@@ -3537,7 +3564,11 @@ harness_release_asset() {
     case "$arch" in
         x86_64)
             # 2063-nfag: copilot ships one x64 build (no -baseline variant).
-            if [ "$bin" = copilot ] || grep -qw avx2 "${TILLANDSIAS_CPUINFO:-/proc/cpuinfo}" 2>/dev/null; then
+            # avx2 as a whole word, as `grep -qw` judged it (2751-de95).
+            local _ci="" _avx2=1 _w='(^|[^[:alnum:]_])avx2([^[:alnum:]_]|$)'
+            { _ci="$(<"${TILLANDSIAS_CPUINFO:-/proc/cpuinfo}")"; } 2>/dev/null || _ci=""
+            [[ $_ci =~ $_w ]] && _avx2=0
+            if [ "$bin" = copilot ] || [ "$_avx2" -eq 0 ]; then
                 echo "$bin-linux-x64.tar.gz"
             else
                 echo "$bin-linux-x64-baseline.tar.gz"
