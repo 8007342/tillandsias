@@ -411,7 +411,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
             # 2706-pxc6: a Lua decider since its port.
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-litmus-pin-claims.lua" ;;
-        check-script-exec-bits) _cap bash "$SELF_DIR/check-script-exec-bits.sh" ;;
+        check-script-exec-bits)
+            # 2754-yygq: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-script-exec-bits.lua" ;;
         check-added-fragments-parse)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_FRAGMENT_PARSE_BASE="$BASE" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-added-fragments-parse.lua" ;;
@@ -423,7 +426,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
             # 2632-fmvu: a Lua decider since its port.
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_ADDED_TEST_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-added-test-is-referenced.lua" ;;
-        check-refusal-affordance-added) DEC_OUT="$(TILLANDSIAS_AFFORDANCE_BASE="$BASE" bash "$SELF_DIR/check-refusal-affordance-added.sh" 2>&1)"; return $? ;;
+        check-refusal-affordance-added)
+            # 2754-yygq: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_AFFORDANCE_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-refusal-affordance-added.lua" ;;
         check-rust-source-pin-added)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_RUST_PIN_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-rust-source-pin-added.lua" ;;
