@@ -1522,6 +1522,7 @@ specs:
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:embed-pair-one-source
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-accuracy

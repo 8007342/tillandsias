@@ -20,7 +20,9 @@
 --   5 a dead base: call 1 probes it and is handed no endpoint
 --   6 a call inside the 2 s re-probe window does not re-derive
 --   7 a call after the window derives again
---   8 TILLANDSIAS_EMBED_ENDPOINT configured: used as is, nothing derived
+--   8 TILLANDSIAS_EMBED_ENDPOINT configured and listing the index model: used,
+--     nothing else probed (2749-mune: an endpoint must LIST the model; the stub
+--     curl answers a /models body naming stub-embed-2681)
 --
 -- Mutants watched red on yoga 2026-12-07: the cached-success branch removed
 -- fails arm 4; the per-call derivation removed fails arms 2, 4, 5 and 7.
@@ -41,7 +43,8 @@ fs.write(W.rel .. "/bin/curl", table.concat({
     "#!/bin/sh",
     "for a in \"$@\"; do case \"$a\" in http*) printf '%s\\n' \"$a\" >> '" .. A .. "/curl.log';; esac; done",
     "[ -e '" .. A .. "/alive-down' ] && exit 7",
-    "for a in \"$@\"; do case \"$a\" in http://alive.invalid/*) exit 0;; esac; done",
+    -- 2749-mune: an endpoint counts only when its /models LISTS the index model.
+    "for a in \"$@\"; do case \"$a\" in http://alive.invalid/*|http://configured.invalid/*) printf '%s\\n' '{\"data\":[{\"id\":\"stub-embed-2681\"}]}'; exit 0;; esac; done",
     "exit 7", "" }, "\n"))
 fs.write(W.rel .. "/bin/plan", table.concat({
     "#!/bin/sh",
@@ -134,7 +137,7 @@ T:arm("7 a call after the window derives again",
 
 -- Configured.
 probes, asks = scenario("set", { { 0, "configured" } }, "export TILLANDSIAS_EMBED_ENDPOINT=http://configured.invalid/v1")
-T:arm("8 configured: TILLANDSIAS_EMBED_ENDPOINT wins and the call derives nothing",
+T:arm("8 configured: TILLANDSIAS_EMBED_ENDPOINT that lists the model wins and nothing else is probed",
     count(probes[1], "alive.invalid") == 0 and (asks[1] or ""):find("endpoint=http://configured.invalid/v1", 1, true) ~= nil,
     show(probes[1]) .. " / " .. (asks[1] or ""))
 T:finish{}
