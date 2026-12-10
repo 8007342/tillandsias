@@ -767,6 +767,8 @@ specs:
   - litmus:local-models-role-map
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:local-experts-lemonade-backend
+  - litmus:forge-opencode-router-mode
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:capability-resource-served
