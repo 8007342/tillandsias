@@ -39,7 +39,6 @@
 1 scripts/manage-cache.sh
 1 scripts/nix-build-container.sh
 2 scripts/nix-toolbox.sh
-1 scripts/record-ci-phase-result.sh
 3 scripts/record-expert-accuracy.sh
 1 scripts/run-litmus-test.sh
 8 scripts/spec-index-ensure.sh
