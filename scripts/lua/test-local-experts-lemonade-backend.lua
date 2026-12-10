@@ -36,8 +36,12 @@
 --              (TILLANDSIAS_LEMONADE_URL + TILLANDSIAS_LEMONADE_TRANSPORT=relay,
 --              no TILLANDSIAS_HOST_OS) selects Lemonade and the relay branch:
 --              embed endpoint set, no forge /load
---  17 LAUNCHER both headless forge builders inject that env, gated on the
---              relay being armed (a Linux host never arms it)
+--  17 LAUNCHER both headless forge builders inject that env, gated on
+--              relay_env_live(): a tray armed the relay OR this Linux host is
+--              in host mode (2609-kncz moved the gate off bare armed();
+--              linux_relay_tests.rs forbids the old call). The arm also pins
+--              that relay_env_live() still includes armed(), so the Windows
+--              case it was written for cannot silently drop out.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -47,6 +51,12 @@ local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
 local LIB = ROOT .. "/images/default/lib-embed-endpoint.sh"
+-- 2750-vpij: the library reads role maps and /models answers with node, so
+-- without node arms 1, 2, 8, 11 and 14-16 measure node's absence, not the
+-- backend. Say could-not-run instead of reporting seven false failures (the
+-- test-router-delegate.lua gate).
+local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 15000 })
+if node.code ~= 0 then verdict.could_not_run(NAME, "node not on PATH (lib-embed-endpoint.sh reads JSON with node)") end
 
 local passed, failed = 0, {}
 local function arm(name, cond, got)
@@ -223,10 +233,14 @@ arm("16 LAUNCHED relay env without HOST_OS: Lemonade backend, embed endpoint set
         and lp.raw:find("ok:lemonade-embed-prepare:relay:host-preloaded", 1, true) ~= nil,
     lw.raw .. "|" .. lp.raw .. lp.log)
 local hm = rd("crates/tillandsias-headless/src/main.rs") or ""
-local _, calls = hm:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::armed%(%)%)", "")
+local _, calls = hm:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::relay_env_live%(%)%)", "")
+local _, stale = hm:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::armed%(%)%)", "")
 local ll_src = rd("crates/tillandsias-headless/src/lemonade_lane.rs") or ""
-arm("17 LAUNCHER both forge builders inject the relay env when armed",
-    calls >= 2 and ll_src:find('"TILLANDSIAS_LEMONADE_TRANSPORT"', 1, true) ~= nil, tostring(calls))
+local live_fn = ll_src:match("fn relay_env_live%(%)%s*%->%s*bool%s*(%b{})") or ""
+arm("17 LAUNCHER both forge builders inject the relay env when the relay is live (armed or Linux host mode)",
+    calls >= 2 and stale == 0 and live_fn:find("armed()", 1, true) ~= nil
+        and ll_src:find('"TILLANDSIAS_LEMONADE_TRANSPORT"', 1, true) ~= nil,
+    "relay_env_live calls=" .. calls .. " armed() calls=" .. stale .. " relay_env_live body=" .. live_fn)
 local s_prep = lc:find("lemonade_embed_prepare >>/tmp/forge-lifecycle.log", 1, true)
 local s_idx = lc:find("ensure_forge_spec_index >>/tmp/forge-lifecycle.log", 1, true)
 arm("13 ORDER prepare runs after the backend, before the spec index",

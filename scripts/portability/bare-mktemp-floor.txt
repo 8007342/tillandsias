@@ -2,9 +2,7 @@
 # they ignore TMPDIR, so the preflight door's per-guard TMPDIR sweep never sees them.
 # May only DESCEND: give the site a "${TMPDIR:-/tmp}/<name>.XXXXXX" template and lower its line.
 scripts/build-macos-tray.sh 1
-scripts/check-append-vs-origin-fold.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-dead-env-branches.sh 1
 scripts/check-forge-findings-persisted.sh 1
 scripts/check-mcp-expert-health.sh 1
 scripts/check-mcp-live-build.sh 1
@@ -18,7 +16,6 @@ scripts/e2e-preflight.sh 1
 scripts/fleet-activity.sh 1
 scripts/forge-validate.sh 1
 scripts/freshness-inventory.sh 3
-scripts/generate-evidence-bundle.sh 1
 scripts/generate-repo-key.sh 1
 scripts/hardware-fingerprint.sh 1
 scripts/hooks/pre-push-local-gate.sh 2
@@ -32,15 +29,11 @@ scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
 scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
-scripts/test-fragment-status-loss.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
 scripts/test-image-build-convergence.sh 1
 scripts/test-opencode-vault-auth-content.sh 1
-scripts/test-plan-binary-probe.sh 1
-scripts/test-preflight-fixtures-default-target.sh 1
 scripts/test-salvage-net.sh 1
-scripts/test-sigpipe-verdict-pipelines.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
 scripts/update-convergence-dashboard.sh 2

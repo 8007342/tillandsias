@@ -1226,6 +1226,12 @@ mod tests {
     /// unload; the engine OOMed into exit 139 with a resident LLM).
     #[test]
     fn an_image_job_evicts_a_resident_llm_and_runs() {
+        // 2719-rwu6: the arbiter also reads the lemonade seam, which the
+        // lemonade tests install under this lock (1/20 at 32 threads saw a
+        // stub Lemonade here and no LLM eviction). Same order as the others.
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _g = crate::imagegen_tool::SEAM_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -1395,6 +1401,13 @@ mod tests {
     fn a_crowding_llm_releases_the_resident_image_engine_on_gpu_status() {
         use crate::imagegen_warm::test_seam;
         let _l = test_seam::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // 2719-rwu6: a studio job releases the warm image engine
+        // (studio_tool: "a studio job takes the GPU"), and the studio tests
+        // run jobs under their own seam lock, not this one; 1/20 at 32 threads
+        // saw the resident engine vanish between install and status().
+        let _s = crate::studio_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let arbiter = |ollama: &StubOllama| Arbiter {
             llm: Arc::new(HttpOllama(ollama.addr.clone())),
             meter: Arc::new(Device(ollama.resident.clone())),
@@ -1520,12 +1533,15 @@ mod tests {
 
     /// 2609-kncz: a fake host lemond on a temp port, bound and reached by the
     /// name `localhost`. Serves /api/v1/health and /api/v1/unload; records calls.
+    // Only the Linux HostLemonade tests construct it (2709-rphq).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     struct FakeLemond {
         port: u16,
         models: Arc<Mutex<Vec<String>>>,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     impl FakeLemond {
         fn start(models: &[&str]) -> Self {
             use std::io::{Read, Write};
@@ -1597,11 +1613,15 @@ mod tests {
             }
         }
 
+        // HostLemonade is a Linux-host type; on darwin this module compiles only
+        // with listen-vsock (the guest), where it does not exist (2709-rphq).
+        #[cfg(target_os = "linux")]
         fn engine(&self) -> Arc<HostLemonade> {
             Arc::new(HostLemonade::at("localhost", self.port))
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn host_lemonade_engine_talks_to_lemond_by_name() {
         let fake = FakeLemond::start(&["Qwen3-Embedding-0.6B-GGUF"]);
@@ -1622,6 +1642,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn host_lemonade_serves_each_gpu_tool_and_keeps_unload_host_only() {
         let _l = crate::imagegen_warm::test_seam::LOCK

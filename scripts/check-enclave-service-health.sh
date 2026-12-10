@@ -464,18 +464,23 @@ if [ -n "$details" ]; then
     # later is classified without editing this text. Vault and proxy are named
     # here because they are what --ensure-enclave ensures — that list belongs to
     # the command, and if it grows this line should shrink.
-    _covered_re='^tillandsias-(vault|proxy)$'
+    #
+    # ORDER 2656-qc8s: --ensure-enclave now also recreates an EXITED (or
+    # other-build) tillandsias-inference through the launch path, so a dead
+    # inference container is covered. An ABSENT one is still the forge launch's
+    # job; absent services are reported by the declared-but-missing block above.
+    _covered_re='^tillandsias-(vault|proxy|inference)$'
     _uncovered="$(printf '%s' "$details" \
         | sed -n 's/.*:service=\([^:]*\):.*/\1/p' \
         | sort -u | grep -vE "$_covered_re" || true)"
     if [ -n "$_uncovered" ]; then
         echo "  NOT COVERED BY THAT REMEDY (1219-dcma) — 'tillandsias --ensure-enclave' ensures" >&2
-        echo "  VAULT and PROXY only. It will exit 0 and print ok:enclave-ensured without touching:" >&2
+        echo "  VAULT and PROXY only, plus an exited tillandsias-inference (2656-qc8s). It will exit 0 and print ok:enclave-ensured without touching:" >&2
         printf '%s\n' "$_uncovered" | sed 's/^/      /' >&2
-        echo "  For tillandsias-inference the path that ensures it is the FORGE LAUNCH" >&2
+        echo "  An ABSENT tillandsias-inference is still started only by a FORGE LAUNCH" >&2
         echo "  ('tillandsias <project> --opencode' or --codex), which waits for the inference" >&2
-        echo "  API to answer before proceeding; running --ensure-enclave will not start it." >&2
-        echo "  Read 'podman logs tillandsias-inference' first: rc=137 is SIGKILL and READS like" >&2
+        echo "  API to answer before proceeding." >&2
+        echo "  Read 'podman logs <service>' first: rc=137 is SIGKILL and READS like" >&2
         echo "  an OOM, but check 'journalctl -k' for an actual out-of-memory record before" >&2
         echo "  believing that — on lenovinha the kernel had none and the kill came from outside." >&2
     fi

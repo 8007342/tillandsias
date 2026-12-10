@@ -167,6 +167,13 @@ else
         'const m = id => ({ id, downloaded: true, recipe: "llamacpp", size: 4, labels: ["chat", "tool-calling"] });',
         'http.createServer(async (req, res) => {',
         '  let raw = ""; for await (const p of req) raw += p;',
+        -- 2750-vpij: since 2587-rbsy the router GETs <base>/health (lemond's
+        -- residency report) before it routes. A fake that JSON.parse()d that
+        -- empty GET body crashed, and every later request was ECONNREFUSED.
+        -- Answer it in lemond's shape (nothing loaded, llm pool unbounded), and
+        -- 404 any other GET instead of dying.
+        '  if (req.method === "GET" && req.url.endsWith("/health")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ status: "ok", all_models_loaded: [], max_models: { llm: -1 } })); }',
+        '  if (req.method === "GET" && !req.url.endsWith("/models")) { res.writeHead(404, { "content-type": "application/json" }); return res.end("{}"); }',
         '  res.writeHead(200, { "content-type": "application/json" });',
         '  if (req.url.endsWith("/models")) return res.end(JSON.stringify({ data: all.map(m) }));',
         '  const b = JSON.parse(raw);',

@@ -1,0 +1,33 @@
+# @trace spec:ci-release
+# @trace order:1577-g96z, order:2720-4w7t
+#
+# The carried-obligation guard's fixture: due, silent, waived, paid and the rest,
+# and (2720-4w7t) a free-text waiver accepted at the same strength as blocked-by,
+# with a remedy that names blocked-by only if that row really blocks the work.
+name: litmus:carried-obligations-fixture
+spec: ci-release
+phase: pre-build
+description: the carried-obligation guard refuses silence at landing, reads waivers and payments, accepts a free-text waiver exactly as a blocked-by one, and its remedy names blocked-by only if true
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); git; scratch repositories under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "the carried-obligation fixture passes, free-text and hint arms included"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; \"$P\" script run scripts/lua/test-carried-obligations.lua -- --plan \"$P\" 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:carried-obligations-fixture:42"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "forty-two arms"
+  log_fields:
+    spec: "ci-release"
+    test: "carried-obligations-fixture"
+
+rollback:
+  on_failure: "read the FAIL lines; the remedy text is the `reasons too-big` log.raw line in scripts/lua/check-carried-obligations.lua"
+  command: "grep -n 'ONLY if that row really blocks' scripts/lua/check-carried-obligations.lua"

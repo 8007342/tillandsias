@@ -18,6 +18,8 @@ sha2.workspace = true
 tillandsias-control-wire = { path = "../tillandsias-control-wire" }
 tillandsias-core = { path = "../tillandsias-core" }
 tillandsias-host-shell = { path = "../tillandsias-host-shell" }
+# 2714-v64k: the shared forge -> host Lemonade relay core (with the Windows tray and Linux headless).
+tillandsias-lemonade-relay = { path = "../tillandsias-lemonade-relay" }
 tillandsias-secure-channel = { workspace = true }
 tillandsias-vm-layer = { path = "../tillandsias-vm-layer", features = ["recipe", "download"] }
 tokio = { workspace = true, features = ["full"] }

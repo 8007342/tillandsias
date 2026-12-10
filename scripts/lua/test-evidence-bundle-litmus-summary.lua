@@ -1,4 +1,5 @@
--- @trace spec:dev-build, order:1596-ivhr
+-- @trace spec:dev-build, order:1596-ivhr, order:2708-itkj
+-- @env TILLANDSIAS_PLAN_BIN
 --
 -- test-evidence-bundle-litmus-summary.lua — PORTED from
 -- test-evidence-bundle-litmus-summary.sh (1596-ivhr). The evidence bundle's
@@ -12,8 +13,14 @@
 --   3 READERS   the .sh's retired FAIL: line has no reader in scripts/, the
 --               gate steps or the litmus specs; the count searched is printed
 --
--- Both parser arms ask scripts/generate-evidence-bundle.sh itself, through its
--- --litmus-count-fixture=<log:log:...> mode, as the .sh did.
+--   4 MUTANT    a generator that never reads the `FIELD: n` summary counts the
+--               prose FAIL token, so arm 1's logs report a failure
+--   5 DASHBOARD the evidence keys of an existing dashboard are rewritten in place,
+--               its other keys and their order untouched (2708-itkj)
+--
+-- The parser arms ask scripts/lua/generate-evidence-bundle.lua itself (the .sh
+-- until 2708-itkj), through its --litmus-count-fixture=<log:log:...> mode; its
+-- first stdout line is the count, the runner's verdict line follows it.
 --
 -- Terminal line, unchanged because the litmus expects it byte for byte:
 -- ok: evidence bundle litmus summary parser, or
@@ -25,20 +32,23 @@ local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel"
 local REL = "target/plan-scratch/evidence-bundle-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local S = ROOT .. "/" .. REL
 fs.mkdir(REL)
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
+local SUBJECT = ROOT .. "/scripts/lua/generate-evidence-bundle.lua"
 local passed, failed = 0, 0
 local function ok(m) out.line("ok   " .. m); passed = passed + 1 end
 local function bad(m) out.line("FAIL " .. m); failed = failed + 1 end
 local function has(s, sub) return s:find(sub, 1, true) ~= nil end
 
 -- The parser's answer for the named phase logs.
-local function counts(logs)
+local function counts(logs, subject)
     local paths = {}
     for _, name in ipairs(logs.order) do
         fs.write(REL .. "/" .. name, logs[name])
         paths[#paths + 1] = S .. "/" .. name
     end
-    local r = proc.run({ argv = { "bash", ROOT .. "/scripts/generate-evidence-bundle.sh", "--litmus-count-fixture=" .. table.concat(paths, ":") }, timeout_ms = 60000 })
-    return text.trim(r.stdout or ""), (r.status == "exited" and r.code or -1)
+    local r = proc.run({ argv = { PLAN, "script", "run", subject or SUBJECT, "--", "--litmus-count-fixture=" .. table.concat(paths, ":") }, timeout_ms = 60000 })
+    return text.lines(text.trim(r.stdout or ""))[1] or "", (r.status == "exited" and r.code or -1)
 end
 
 local got, rc = counts({
@@ -75,6 +85,45 @@ if #hits == 0 and searched > 100 then
     ok("the retired FAIL: line has 0 readers (" .. searched .. " files searched: scripts/, gate steps, litmus specs)")
 else
     bad("readers of the retired FAIL: line: " .. #hits .. " in " .. searched .. " files: " .. table.concat(hits, ", "))
+end
+
+-- 4 MUTANT
+local ARM1 = {
+    order = { "pre.log", "post.log", "runtime.log" },
+    ["pre.log"] = "running pre-build litmus\nPASS:  129\nFAIL:  0\nnote: previous implementation counted this explanatory FAIL token incorrectly\n",
+    ["post.log"] = "running post-build litmus\nPASS:  6\nFAIL:  0\n",
+    ["runtime.log"] = "running runtime litmus\nPASS:  5\nFAIL:  0\n",
+}
+local src = fs.read("scripts/lua/generate-evidence-bundle.lua") or ""
+local mut = src:gsub("return sum_field%(status, body%) or count_status%(status, body%)", "return count_status(status, body)", 1)
+fs.write(REL .. "/mutant.lua", mut)
+got, rc = counts(ARM1, S .. "/mutant.lua")
+if mut ~= src and got ~= "passed=140 failed=0" then ok("MUTANT a generator ignoring the summary miscounts arm 1: " .. got)
+else bad("MUTANT not caught (applied=" .. tostring(mut ~= src) .. "): " .. got) end
+
+-- 5 DASHBOARD: the reuse path, against synthetic CI logs in a scratch output dir.
+local DASH = S .. "/dash.json"
+fs.write(REL .. "/dash.json", '{\n  "zeta": 1,\n  "evidence_bundle_path": "old",\n  "alpha": [1, 2]\n}\n')
+local W = { "/tmp/test-check.log", "/tmp/litmus-pre-build.log", "/tmp/litmus-post-build.log" }
+local present = {}
+for _, f in ipairs(W) do present[f] = proc.run({ argv = { "test", "-e", f } }).code == 0 end
+if present[W[1]] or present[W[2]] or present[W[3]] then
+    out.line("skip DASHBOARD: real CI phase logs are present in /tmp; this arm does not overwrite them")
+else
+    proc.run({ argv = { "tee", W[1] }, stdin = "test result: ok. 1 passed\n" })
+    proc.run({ argv = { "tee", W[2] }, stdin = "PASS:  1\nFAIL:  0\n" })
+    proc.run({ argv = { "tee", W[3] }, stdin = "PASS:  1\nFAIL:  0\n" })
+    local r = proc.run({ argv = { PLAN, "script", "run", SUBJECT, "--", "--reuse-ci-results", S .. "/out" },
+        env = { DASHBOARD_FILE = DASH }, timeout_ms = 1800000 })
+    for _, f in ipairs(W) do proc.run({ argv = { "rm", "-f", f } }) end
+    local d = fs.read(REL .. "/dash.json") or ""
+    local okp, v = pcall(json.parse, d)
+    local zi, pi, ai = d:find('"zeta"', 1, true), d:find('"evidence_bundle_path"', 1, true), d:find('"alpha"', 1, true)
+    if r.code == 0 and okp and type(v) == "table" and type(v.evidence_bundle_path) == "string"
+        and v.evidence_bundle_path:find("/out/evidence%-bundle%-") and type(v.evidence_bundle_generated) == "string"
+        and v.zeta == 1 and zi and pi and ai and zi < pi and pi < ai then
+        ok("DASHBOARD the evidence keys are rewritten in place, other keys and their order kept")
+    else bad("DASHBOARD rc=" .. tostring(r.code) .. " " .. d:sub(1, 300)) end
 end
 
 proc.run({ argv = { "rm", "-rf", S } })

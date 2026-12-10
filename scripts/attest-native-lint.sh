@@ -4,7 +4,7 @@
 # attest-native-lint.sh — lint the cfg-gated platform crates NATIVELY, and only
 # on success record that as a `Native-Lint:` trailer on an empty commit.
 #
-# The ONLY writer of the attestation scripts/check-native-lint-attested.sh
+# The ONLY writer of the attestation scripts/lua/check-native-lint-attested.lua
 # requires at relay time (1235-rfub). Hand-writing the trailer is possible, and
 # is exactly the claim-without-a-run the ruling warned about; this script
 # exists so nobody has to. It binds the attestation to the LINTED CONTENT (the
@@ -31,7 +31,7 @@
 # branch, and needs no new commit on a PR. `--push` also pushes the ref(s) to
 # origin. `--at <commit>` lints THAT commit's content (single checkout: switch
 # --detach, lint, switch back), which is how a darwin host services a land-queue
-# HOLD naming a merged subtree (check-native-lint-attested.sh --hold).
+# HOLD naming a merged subtree (check-native-lint-attested.lua --hold).
 #   ok:attest-native-lint:ref:<pkg>=<tree>[ ...]        ref(s) written (and pushed)
 #   ok:attest-native-lint:ref-exists:<pkg>=<tree>       already attested; no clippy run
 set -uo pipefail
@@ -117,7 +117,18 @@ ref_valid() { # ref_valid <path> <tree>
 }
 
 trailers=(); done_list=""; refs=(); exists_list=""
-for entry in $(bash scripts/check-native-lint-attested.sh --list); do
+# The gated-crate list has ONE source, the checker (Lua since 2710-7mu4). No
+# plan binary means no list, and that refuses: an empty list would attest nothing.
+_plan="$(. scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _plan=""
+_gated="$([ -n "$_plan" ] && "$_plan" script run scripts/lua/check-native-lint-attested.lua -- --list 2>/dev/null)" || _gated=""
+_gated="$(printf '%s\n' "$_gated" | grep '^crates/')" || _gated=""
+if [ -z "$_gated" ]; then
+    echo "could-not-run:attest-native-lint:no-gated-crate-list"
+    echo "  why: the gated crates are listed by scripts/lua/check-native-lint-attested.lua, and no plan binary ran it" >&2
+    echo "  remedy: build one (cargo build --release -p tillandsias-plan) or set TILLANDSIAS_PLAN_BIN, then re-run" >&2
+    exit 3
+fi
+for entry in $_gated; do
     path="${entry%%:*}"; rest="${entry#*:}"; pkg="${rest%%:*}"; want="${rest#*:}"
     [ "$want" = "$platform" ] || continue
     tree="$(git rev-parse --verify --quiet "HEAD:$path")" || continue

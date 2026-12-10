@@ -19,9 +19,10 @@
 //!
 //! The first kind is `ctx.first_turn`: the router's `x-context-*` values for a
 //! session's first local turn (images/default/opencode-router.mjs). Further
-//! kinds (experts_feedback, 2689-fwzu) extend [`schema_for`].
+//! kinds (experts_feedback, 2689-fwzu) extend [`schema_for`]; `router.decision`
+//! (2722-eyvg) is the router's per-turn span.
 //!
-//! @trace order:2699-thhe, order:2689-fwzu
+//! @trace order:2699-thhe, order:2689-fwzu, order:2722-eyvg
 
 use serde_json::{Map, Value};
 
@@ -59,6 +60,8 @@ enum Ty {
     Bool,
     /// a short identifier string (see the module rules)
     Token,
+    /// a token that must be one of a closed set of values
+    OneOf(&'static [&'static str]),
 }
 
 struct Field {
@@ -100,9 +103,100 @@ const CTX_FIRST_TURN: &[Field] = &[
     opt("over", Ty::Bool),
 ];
 
+/// `router.delegate_outcome` (2708-6y8m): one delegated call under a named
+/// router experiment. The outcome only: status, latency and whether hints were
+/// sent. No task, excerpt or answer text.
+const ROUTER_DELEGATE_OUTCOME: &[Field] = &[
+    req("v", Ty::Count),
+    req("kind", Ty::Token),
+    req("session", Ty::Token),
+    req("experiment", Ty::Token),
+    req("profile", Ty::Token),
+    req("role", Ty::Token),
+    req("model", Ty::Token),
+    req("status", Ty::Count),
+    req("latency_ms", Ty::Count),
+    req("hints", Ty::Bool),
+    opt("mem_free_mb", Ty::Count),
+];
+
+/// Closed outcome set of a `router.decision` span.
+pub const ROUTER_DECISION_OUTCOMES: [&str; 7] = [
+    "ok",
+    "busy",
+    "fit_fail",
+    "upstream_err",
+    "timeout",
+    "cancelled",
+    "fallback",
+];
+/// Closed lane set of a `router.decision` span (`media` reserved for the
+/// media/tool lane, which joins later).
+pub const ROUTER_DECISION_LANES: [&str; 6] =
+    ["chat", "expert", "delegate", "embed", "media", "cloud"];
+/// Where a span's runtime parameters came from.
+pub const ROUTER_DECISION_PARAMS_SOURCES: [&str; 3] = ["reported", "declared", "unknown"];
+
+/// `router.decision` (2722-eyvg, lane A of openspec change
+/// router-adaptive-runtime-and-ab-testing): one span per routing decision.
+/// OpenTelemetry semantics on a flat event: ids, the choice, the context
+/// meter, the `param_set` digest in effect, warmth and timings (ms), and an
+/// outcome. Counts, bools, enums and tokens only, never prompt or answer text.
+const ROUTER_DECISION: &[Field] = &[
+    req("v", Ty::Count),
+    req("kind", Ty::Token),
+    // ids
+    req("session", Ty::Token),
+    req("trace", Ty::Token),
+    opt("span", Ty::Token),
+    opt("parent", Ty::Token),
+    req("harness", Ty::Token),
+    req("profile", Ty::Token),
+    opt("host_class", Ty::Token),
+    // choice
+    req("lane", Ty::OneOf(&ROUTER_DECISION_LANES)),
+    req("role", Ty::Token),
+    req("model", Ty::Token),
+    opt("model_digest", Ty::Token),
+    req("candidates", Ty::Count),
+    opt("rejected_fit", Ty::Count),
+    opt("rejected_busy", Ty::Count),
+    opt("pinned_role", Ty::Bool),
+    // context meter
+    opt("tokens", Ty::Count),
+    opt("budget", Ty::Count),
+    opt("over", Ty::Bool),
+    // params in effect (`-` when the model has no declared param_set)
+    req("param_set", Ty::Token),
+    req("params_source", Ty::OneOf(&ROUTER_DECISION_PARAMS_SOURCES)),
+    opt("np", Ty::Count),
+    opt("ctx", Ty::Count),
+    opt("kv_unified", Ty::Bool),
+    opt("batch", Ty::Count),
+    opt("ubatch", Ty::Count),
+    // tuning layers and experiment (lanes B/C)
+    opt("tune_session", Ty::Token),
+    opt("tune_project", Ty::Token),
+    opt("tune_host", Ty::Token),
+    opt("exp", Ty::Token),
+    opt("arm", Ty::Token),
+    // warmth
+    opt("warm", Ty::Bool),
+    opt("cold_load_ms", Ty::Count),
+    // timings (ms) and throughput
+    opt("queue_wait", Ty::Count),
+    opt("ttft", Ty::Count),
+    req("total", Ty::Count),
+    opt("tok_out", Ty::Count),
+    opt("tok_s_x100", Ty::Count),
+    req("outcome", Ty::OneOf(&ROUTER_DECISION_OUTCOMES)),
+];
+
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
     match kind {
         "ctx.first_turn" => Some(CTX_FIRST_TURN),
+        "router.delegate_outcome" => Some(ROUTER_DELEGATE_OUTCOME),
+        "router.decision" => Some(ROUTER_DECISION),
         _ => None,
     }
 }
@@ -122,6 +216,7 @@ pub enum Refusal {
     WrongType(String),
     TokenTooLong(String),
     TokenCharset(String),
+    NotInSet(String),
 }
 
 impl std::fmt::Display for Refusal {
@@ -138,6 +233,7 @@ impl std::fmt::Display for Refusal {
             Refusal::WrongType(n) => format!("wrong-type:{n}"),
             Refusal::TokenTooLong(n) => format!("token-too-long:{n}"),
             Refusal::TokenCharset(n) => format!("token-charset:{n}"),
+            Refusal::NotInSet(n) => format!("not-in-set:{n}"),
         };
         write!(f, "refused:curated-event:{r}")
     }
@@ -209,6 +305,11 @@ pub fn admit(raw: &str) -> Result<CuratedEvent, Refusal> {
                     return Err(Refusal::TokenCharset(f.name.to_string()));
                 }
             }
+            (Ty::OneOf(set), Value::String(s)) => {
+                if !set.contains(&s.as_str()) {
+                    return Err(Refusal::NotInSet(f.name.to_string()));
+                }
+            }
             _ => return Err(Refusal::WrongType(f.name.to_string())),
         }
     }
@@ -218,6 +319,123 @@ pub fn admit(raw: &str) -> Result<CuratedEvent, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2708-6y8m: a router experiment outcome is admitted with counts, a bool
+    /// and tokens; a text field under it is refused by name, and a missing
+    /// latency is refused as missing.
+    #[test]
+    fn a_router_delegate_outcome_is_admitted_and_carries_no_text() {
+        let ok = serde_json::json!({
+            "v": 1, "kind": "router.delegate_outcome", "session": "s-1a2b",
+            "experiment": "hints-v1", "profile": "windows", "role": "CODE",
+            "model": "Qwen3-4B-GGUF", "status": 200, "latency_ms": 812,
+            "hints": true, "mem_free_mb": 20480
+        });
+        let ev = admit(&ok.to_string()).expect("admitted");
+        assert_eq!(ev.kind, "router.delegate_outcome");
+        let mut leak = ok.clone();
+        leak["task"] = "secret prompt".into();
+        assert!(admit(&leak.to_string()).is_err(), "a text field is refused");
+        let mut short = ok.clone();
+        short.as_object_mut().unwrap().remove("latency_ms");
+        assert_eq!(
+            admit(&short.to_string()).unwrap_err().to_string(),
+            "refused:curated-event:missing:latency_ms"
+        );
+    }
+
+    /// A full `router.decision` span as the router sends it (2722-eyvg).
+    fn decision() -> Value {
+        serde_json::json!({
+            "v": 1, "kind": "router.decision", "session": "s-0123456789ab",
+            "trace": "t-0123456789ab", "span": "p-0123456789ab", "parent": "p-ba9876543210",
+            "harness": "opencode", "profile": "linux-cuda", "host_class": "gpu-cuda",
+            "lane": "chat", "role": "CODE", "model": "Qwen4-35B-A3B-GGUF",
+            "model_digest": "sha256:0123456789abcdef", "candidates": 3,
+            "rejected_fit": 1, "rejected_busy": 0, "pinned_role": true,
+            "tokens": 42311, "budget": 65536, "over": false,
+            "param_set": "0123456789ab", "params_source": "declared",
+            "np": 4, "ctx": 65536, "kv_unified": true, "batch": 2048, "ubatch": 512,
+            "tune_session": "-", "tune_project": "-", "tune_host": "-",
+            "exp": "np4-kvu-qwen3-4b", "arm": "treatment",
+            "warm": true, "cold_load_ms": 0, "queue_wait": 12, "ttft": 204,
+            "total": 9120, "tok_out": 256, "tok_s_x100": 2980, "outcome": "ok"
+        })
+    }
+
+    /// A1/A2: a full span is admitted; `prompt` (or any text-named field) is
+    /// refused as text-field; an unknown field and an off-set enum are refused.
+    #[test]
+    fn a_router_decision_is_admitted_and_text_is_refused() {
+        let ev = admit(&decision().to_string()).expect("admitted");
+        assert_eq!(ev.kind, "router.decision");
+        let mut leak = decision();
+        leak["prompt"] = "fix the bug in main.rs".into();
+        assert_eq!(
+            refusal(&leak.to_string()),
+            "refused:curated-event:text-field:prompt"
+        );
+        let mut unknown = decision();
+        unknown["reason"] = "x".into();
+        assert_eq!(
+            refusal(&unknown.to_string()),
+            "refused:curated-event:unknown-field:reason"
+        );
+        let mut prose = decision();
+        prose["model"] = "the model said hello".into();
+        assert_eq!(
+            refusal(&prose.to_string()),
+            "refused:curated-event:token-charset:model"
+        );
+        let mut off = decision();
+        off["outcome"] = "great".into();
+        assert_eq!(
+            refusal(&off.to_string()),
+            "refused:curated-event:not-in-set:outcome"
+        );
+        let mut lane = decision();
+        lane["lane"] = "chat2".into();
+        assert_eq!(
+            refusal(&lane.to_string()),
+            "refused:curated-event:not-in-set:lane"
+        );
+        let mut short = decision();
+        short.as_object_mut().unwrap().remove("param_set");
+        assert_eq!(
+            refusal(&short.to_string()),
+            "refused:curated-event:missing:param_set"
+        );
+    }
+
+    /// The minimal span (a fit failure: no ttft, no params) is admitted.
+    #[test]
+    fn a_minimal_router_decision_is_admitted() {
+        let ev = serde_json::json!({
+            "v": 1, "kind": "router.decision", "session": "s-1", "trace": "t-1",
+            "harness": "opencode", "profile": "linux", "lane": "chat", "role": "THINK",
+            "model": "-", "candidates": 0, "param_set": "-", "params_source": "unknown",
+            "total": 3, "outcome": "fit_fail"
+        });
+        assert!(admit(&ev.to_string()).is_ok());
+    }
+
+    /// Size pin: every field present, with the longest model id the token rule
+    /// allows, still fits one event.
+    #[test]
+    fn a_full_router_decision_fits_the_event_size() {
+        let mut ev = decision();
+        ev["model"] = "M".repeat(MAX_TOKEN_LEN).into();
+        ev["model_digest"] = "d".repeat(MAX_TOKEN_LEN).into();
+        let raw = ev.to_string();
+        assert!(raw.len() < MAX_EVENT_BYTES, "{} bytes", raw.len());
+        assert!(admit(&raw).is_ok());
+        let fields = ROUTER_DECISION.len();
+        assert_eq!(
+            ev.as_object().unwrap().len(),
+            fields,
+            "the fixture names every field"
+        );
+    }
 
     fn good() -> Value {
         serde_json::json!({

@@ -150,6 +150,10 @@ tillandsias_expert_capability() {
     # A runner counts only when its answer is in the grammar: the binary under
     # test may itself be a stale or stub binary that answers `script run` with a
     # usage dump, and the next candidate must then be tried.
+    if [ -n "$_tec_lua" ] && [ -z "${TILLANDSIAS_PLAN_BIN:-}" ] && ! command -v tillandsias-plan >/dev/null 2>&1 \
+        && ! command -v "$_tec_bin" >/dev/null 2>&1; then
+        { printf 'refused:no-plan-binary:tillandsias_expert_capability — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "tillandsias-plan" >&2; printf '[lifecycle] tillandsias_expert_capability | refused:no-plan-binary:tillandsias_expert_capability — %s is not on PATH (2690-3msj)\n' "tillandsias-plan" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }
+    fi
     if [ -n "$_tec_lua" ]; then
         for _tec_run in "${TILLANDSIAS_PLAN_BIN:-}" tillandsias-plan "$_tec_bin"; do
             [ -n "$_tec_run" ] && command -v "$_tec_run" >/dev/null 2>&1 || continue
@@ -344,9 +348,49 @@ _tillandsias_expert_embed_state() {
     fi
 }
 
+# _tillandsias_expert_embed_resolve — ORDER 2749-mune. PROBE, never just read
+# the environment. Measured on macuahuitl v56.12.9.1: this line printed
+# embed_endpoint=unset while expert-serve was serving, because the entrypoint's
+# env was never derived (the source-time probe ran cold). It now resolves the
+# endpoint AND model through the one resolver every consumer uses
+# (lib-embed-endpoint.sh resolve_embed_pair), against the spec index this line
+# reports, and says reachable or unreachable truthfully. `unset` remains only
+# for a shell where the resolver itself is missing. Called DIRECTLY, never in
+# $(...): its exports are what the rest of the entrypoint should use.
+_tillandsias_expert_embed_resolve() {
+    TILLANDSIAS_EMBED_REMEDY=""
+    if ! declare -F resolve_embed_pair >/dev/null 2>&1; then
+        for _tec_lib in "${BASH_SOURCE[0]%/*}/lib-embed-endpoint.sh" \
+                        /usr/local/lib/tillandsias/lib-embed-endpoint.sh; do
+            # shellcheck source=lib-embed-endpoint.sh
+            [ -r "$_tec_lib" ] && { . "$_tec_lib"; break; }
+        done
+    fi
+    if ! declare -F resolve_embed_pair >/dev/null 2>&1; then
+        TILLANDSIAS_EXPERT_CAP_EMBED="$(_tillandsias_expert_embed_state)"
+        return 0
+    fi
+    # Inside the forge-plan MCP this line is refreshed PER CALL; its cached
+    # wrapper (mcp_embed_pair) keeps the MCP's re-probe window instead of
+    # probing on every tool call. Same resolver underneath either way.
+    _tec_resolver=resolve_embed_pair
+    declare -F mcp_embed_pair >/dev/null 2>&1 && _tec_resolver=mcp_embed_pair
+    if "$_tec_resolver" "$(_tillandsias_spec_index_paths | sed -n 2p)" >/dev/null 2>&1; then
+        TILLANDSIAS_EXPERT_CAP_EMBED="reachable"
+        TILLANDSIAS_EMBED_REMEDY="none"
+    else
+        TILLANDSIAS_EXPERT_CAP_EMBED="unreachable"
+        case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in
+            model-not-served:*) TILLANDSIAS_EMBED_REMEDY="load-the-index-model-on-the-inference-service-or-rebuild-the-spec-index" ;;
+            skip:*no-curl*) TILLANDSIAS_EMBED_REMEDY="install-curl-in-this-image" ;;
+            *) TILLANDSIAS_EMBED_REMEDY="start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT" ;;
+        esac
+    fi
+}
+
 _tillandsias_expert_capability_emit() {
     TILLANDSIAS_EXPERT_CAP_SPEC_INDEX="$(_tillandsias_expert_spec_index_state)"
-    TILLANDSIAS_EXPERT_CAP_EMBED="$(_tillandsias_expert_embed_state)"
+    _tillandsias_expert_embed_resolve
     # ORDER 919-vvyv exit criterion 4. embed_endpoint= says whether an endpoint
     # ANSWERS; it cannot say which model the answer path will ask it for, and a
     # mismatch between the model the corpus was embedded with and the model the
@@ -363,7 +407,7 @@ _tillandsias_expert_capability_emit() {
     # ORDER 1747-e9d6: embed_verdict= says WHY embed_endpoint is unset (the
     # resolve_embed_endpoint verdict: unreachable:, no-curl:, ok:...), not only
     # that it is. Appended last, like the fields above.
-    TILLANDSIAS_EXPERT_CAPABILITY_LINE="expert_capability: now=${TILLANDSIAS_EXPERT_CAP_NOW} after_relaunch=${TILLANDSIAS_EXPERT_CAP_AFTER} skew=${TILLANDSIAS_EXPERT_CAP_SKEW} blocked_capabilities=${TILLANDSIAS_EXPERT_CAP_BLOCKED} lost_on_relaunch=${TILLANDSIAS_EXPERT_CAP_LOST} spec_index=${TILLANDSIAS_EXPERT_CAP_SPEC_INDEX} embed_endpoint=${TILLANDSIAS_EXPERT_CAP_EMBED} embed_model=${TILLANDSIAS_EXPERT_CAP_EMBED_MODEL} embed_verdict=${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}${TILLANDSIAS_EXPERT_CAP_PROBE:+ probe=${TILLANDSIAS_EXPERT_CAP_PROBE}}"
+    TILLANDSIAS_EXPERT_CAPABILITY_LINE="expert_capability: now=${TILLANDSIAS_EXPERT_CAP_NOW} after_relaunch=${TILLANDSIAS_EXPERT_CAP_AFTER} skew=${TILLANDSIAS_EXPERT_CAP_SKEW} blocked_capabilities=${TILLANDSIAS_EXPERT_CAP_BLOCKED} lost_on_relaunch=${TILLANDSIAS_EXPERT_CAP_LOST} spec_index=${TILLANDSIAS_EXPERT_CAP_SPEC_INDEX} embed_endpoint=${TILLANDSIAS_EXPERT_CAP_EMBED} embed_model=${TILLANDSIAS_EXPERT_CAP_EMBED_MODEL} embed_verdict=${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}${TILLANDSIAS_EMBED_REMEDY:+ embed_remedy=${TILLANDSIAS_EMBED_REMEDY}}${TILLANDSIAS_EXPERT_CAP_PROBE:+ probe=${TILLANDSIAS_EXPERT_CAP_PROBE}}"
 }
 
 # tillandsias_expert_capability_advice — the one-sentence action for the verdict.

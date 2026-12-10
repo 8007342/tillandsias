@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: eight-pre-build-litmus-tests-are-red-on-clean-trunk-before-the-release-cut
+    field: next_action
+    value: 'Re-run on origin/linux-next 5858c6e34 by lenovinha 2026-12-09T11:46:49Z, each with run-litmus-test.sh <spec> --test litmus:<name> --phase pre-build --compact. PASS: default-image-containerfile-shape, forge-opencode-is-pinned, init-command-shape, mcp-expert-health-probe-shape, forge-secret-capability-contract. NO-TESTS-EXECUTED under --phase pre-build (not pre-build tests): forge-lua-tooling, router-key-home-absent. Still FAIL: local-models-role-map (a Local Models test, outside lenovinha''s lane). Remaining: local-models-role-map, and the build-cache-sweep-trigger budget criterion (not re-measured).'
+    ts: "2026-12-09T11:46:49Z"
+    host: linux
+
+events:
+  - packet_id: eight-pre-build-litmus-tests-are-red-on-clean-trunk-before-the-release-cut
+    event:
+      type: note
+      ts: "2026-12-09T11:46:49Z"
+      host: linux
+      summary: |-
+        audit of the eight on current trunk

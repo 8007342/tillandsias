@@ -35,6 +35,7 @@
 
 #![deny(missing_debug_implementations)]
 
+pub mod ab_verdict;
 mod container;
 pub mod curated;
 pub mod curated_digest;
@@ -44,8 +45,10 @@ mod error;
 pub mod memory_stall;
 mod models;
 mod mount_io;
+pub mod param_set;
 pub mod prometheus_exporter;
 mod sampler;
+pub mod tuning_store;
 
 pub use container::{ContainerMetric, sample_containers, sample_containers_from_ps_json};
 pub use dashboard::{DashboardSnapshot, emit_dashboard_metric};

@@ -1,0 +1,23 @@
+packets:
+  - packet_id: macos-local-chat-profile-bonsai-on-16gb
+    order: 2709-rphq
+    status: in_progress
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [local-models, inference, macos, role-map]
+    estimated_hours: 4
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:macos-local-chat-profile"
+    owned_files: [images/default/local-models-roles.json, crates/tillandsias-headless/src/host_profile.rs]
+    title: |
+      Offer local chat on macOS: a `macos` role-map profile (Bonsai-led, sized for 16 GB) and `macos-large` (48 GB or more, treated like doris/memo), selected on darwin by unified memory and reported by CAP
+    context: |
+      Coordinator, relaying an operator ruling (2026-12-08): offer local chat on macOS now, starting with Bonsai on 16 GB; 64 GB Macs like doris and memo. Code only in this row. Bonsai roles follow the MEASURED small_model_capability block (yoga's x86 iGPU, confirmed by yoga 2026-12-08): Bonsai-8B-Q1_0 FAST/DELEGATE (no code edits), Ternary-Bonsai-8B-PQ2_0 CODE/THINK (requires the PrismML fork). Both are unmeasured on darwin.
+    next_action: |
+      LIVE, waiting on the operator's own OK, which a relayed ruling does not give: before any pull, show the operator the exact models and sizes (Bonsai-8B Q1_0 ~1.2 GB, Ternary-Bonsai-8B PQ2_0, Qwen3-Embedding-0.6B) and the licence of each, then pull on this 16 GB Mac. Run scripts/lua/bench-small-models.lua on Metal: does upstream llama.cpp run Q1_0 natively on Metal, or only the PrismML fork; does PQ2_0 load at all. Confirm the model ids Lemonade lists match this profile's names, and measure residency at chat_ctx_size 65536. Then record the darwin rows. FOLLOW-UP (not in this row): the macOS tray must export OPENCODE_ROUTER_HOST_PROFILE (macos / macos-large from the host's RAM) into the guest, whose headless is a VM guest that exports nothing; until then a macOS forge still takes the shell fallback.
+    exit_criteria:
+      - local-models-roles.json carries `macos` and `macos-large`, and every selectable profile exists in it
+      - host_profile.rs selects macos for a 16 GB Mac and macos-large for a 64 GB Mac (48 GB boundary; unknown memory stays small)
+      - CAP reports both tiers (cap_reports_both_mac_tiers, Linux gate)

@@ -117,6 +117,28 @@ _SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # and release-preflight (1255-s4im).
 # shellcheck source=lib-freeze-paths.sh
 . "$_SELF_DIR/lib-freeze-paths.sh"
+# ORDER 2712-eqbm: the plan-only lane's path set, the one the push hook admits, is
+# DATA in scripts/plan-lane-paths.txt (<dir> <suffix> <nest> per arm), read here
+# with a builtin while-read. <path> -> 0 when the lane admits it by path alone.
+PLAN_LANE_PATHS_FILE="$_SELF_DIR/plan-lane-paths.txt"
+plan_lane_path_admitted() {
+    local p="$1" dir suf nest rest
+    [ -f "$PLAN_LANE_PATHS_FILE" ] || return 1          # no set: nothing is plan-only
+    while read -r dir suf nest; do
+        case "$dir" in ''|'#'*) continue ;; esac
+        case "$p" in "$dir"*) ;; *) continue ;; esac
+        rest="${p#"$dir"}"
+        case "$rest" in *"$suf") ;; *) continue ;; esac
+        [ "${rest##*/}" != "$suf" ] || continue         # the hook's glob is ?*<suffix>
+        case "$nest" in
+            0) case "$rest" in */*) continue ;; esac ;;
+            1) case "$rest" in */*/*) continue ;; esac ;;
+            *) continue ;;
+        esac
+        return 0
+    done < "$PLAN_LANE_PATHS_FILE"
+    return 1
+}
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
     echo "fail:land-queue:not-a-git-repo — run this from the checkout you are landing into" >&2
@@ -181,6 +203,9 @@ PLAN_LANE_CHECK="${TILLANDSIAS_LAND_QUEUE_PLAN_LANE_CHECK-\"\$PLAN\" check}"
 # preamble stages it, so a fresh queue checkout would otherwise never pass).
 # Set either to the empty string to disable (the fixture's default).
 HOST_DOOR="${TILLANDSIAS_LAND_QUEUE_HOST_DOOR-\"\$PLAN\" script run scripts/lua/land-queue-host-door.lua}"
+# ORDER 2723-zfsa: the pre-build litmus bound to a candidate's changed paths, run
+# after a green gate. Empty disables it (fixtures that gate a scratch repo).
+BOUND_LITMUS="${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS-\"\$PLAN\" script run --timeout 40m scripts/lua/check-bound-prebuild-litmus.lua}"
 SIDECAR_STAGE="${TILLANDSIAS_LAND_QUEUE_SIDECAR_STAGE-[ -e images/router/tillandsias-router-sidecar ] || bash scripts/build-sidecar.sh}"
 # ORDER 2118-tpmy: before an evicted:<test> red evicts, the bare trunk is gated
 # once; the same failing test there is hold:trunk-red:<test>: the queue holds
@@ -389,9 +414,18 @@ plan_refresh_key() {
 
 delta_plan_only() {
     local _c
-    _delta_classes="$(git diff --name-only "$1" "$2" 2>/dev/null \
-                      | bash "$_SELF_DIR/gate-stamp.sh" classify 2>/dev/null)"
+    local _paths _p
+    _paths="$(git diff --name-only "$1" "$2" 2>/dev/null)"
+    _delta_classes="$(printf '%s\n' "$_paths" | bash "$_SELF_DIR/gate-stamp.sh" classify 2>/dev/null)"
     [ -n "$_delta_classes" ] || return 1
+    # ORDER 2712-eqbm: plan-ledger is every path under plan/, but the push hook's
+    # lane admits only scripts/plan-lane-paths.txt's set. A path outside it (plan/benchmarks/)
+    # takes the full gate, or the push is refused for want of a stamp, forever.
+    while IFS= read -r _p; do
+        [ -n "$_p" ] || continue
+        plan_lane_path_admitted "$_p" || { _delta_classes="$_delta_classes
+plan-outside-lane"; return 1; }
+    done <<< "$_paths"
     while IFS= read -r _c; do
         [ -n "$_c" ] || continue
         [ "$_c" = "plan-ledger" ] || return 1
@@ -828,7 +862,7 @@ fi
 
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
 # ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
-# check-native-lint-attested.sh's ref_host reads refs/attest/native-lint/<tree>
+# check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
 # from THIS clone only, and nothing fetched that namespace: #1740 and #1741 were
 # evicted three times on attestations already on origin (2026-11-29). The smoke
 # namespace (refs/attest/smoke/*, read by the promote gate) is fetched with it.
@@ -960,6 +994,27 @@ TINY_LINES="${TILLANDSIAS_LAND_QUEUE_TINY_LINES:-150}"
 [[ "$TINY_LINES" =~ ^[0-9]{1,6}$ ]] || { say "train:tiny-lines-unreadable:'$TINY_LINES' — using 150"; TINY_LINES=150; }
 TINY_LINES=$((10#$TINY_LINES))
 _tiny_wait=" "   # deferred tiny PRs: picked (in _seen) but still train-eligible this run
+# ORDER 2714-tx5w: two ways a tiny PR used to wait forever, silently (run279:
+# #2139, #2149, #2154 deferred every run). (1) A tiny PR that CONFLICTS WITH THE
+# TRUNK can never join a train (try_batch's merge fails) and was deferred before
+# its own merge was ever tried, so the conflict eviction never told its author.
+# try_batch now names it train:conflict and records it here; the one-at-a-time
+# path does not defer it, so the ordinary conflict handling reaches the author.
+# (2) A tiny PR with no partner for TINY_MAX_DEFERS runs gates solo (tiny-stale):
+# the count of runs that deferred it lives in TINY_DEFER_LOG, under the log root.
+_train_conflict=" "
+TINY_MAX_DEFERS="${TILLANDSIAS_LAND_QUEUE_TINY_MAX_DEFERS:-6}"
+[[ "$TINY_MAX_DEFERS" =~ ^[0-9]{1,4}$ ]] || { say "train:tiny-max-defers-unreadable:'$TINY_MAX_DEFERS' — using 6"; TINY_MAX_DEFERS=6; }
+TINY_MAX_DEFERS=$((10#$TINY_MAX_DEFERS))
+TINY_DEFER_LOG="${TILLANDSIAS_LAND_QUEUE_TINY_DEFER_LOG:-$_LOGROOT/tiny-deferrals.tsv}"
+tiny_defers() { # <num> <head-sha> -> how many earlier runs deferred this PR (any head)
+    [ -f "$TINY_DEFER_LOG" ] || { echo 0; return; }
+    awk -F'\t' -v n="$1" '$1 == n { c++ } END { print c + 0 }' "$TINY_DEFER_LOG" 2>/dev/null || echo 0
+}
+tiny_defer_record() { # <num> <head-sha>: one line per run that deferred it
+    mkdir -p "$(dirname "$TINY_DEFER_LOG")" 2>/dev/null
+    printf '%s\t%s\t%s\n' "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$TINY_DEFER_LOG" 2>/dev/null || true
+}
 tiny_reason() { # <merge-base> <head> -> prints lines=<n> or port=<stem> and rc 0 when tiny
     local _ns _l=0 _a _d _f _st _dels="" _port=""
     _ns="$(git diff --numstat "$1" "$2" -- . ':(exclude)plan/' 2>/dev/null)" || return 1
@@ -1212,6 +1267,15 @@ try_batch() {
         else
             git merge --abort >/dev/null 2>&1 || true
             git reset -q --hard "$pre"
+            # 2714-tx5w: named, never silent. Against the TRUNK alone it can never
+            # ride a train, so the one-at-a-time path takes it (and its conflict
+            # handling tells the author); against an earlier member only, it waits.
+            if git merge-tree --write-tree "$base" "$hs" >/dev/null 2>&1; then
+                say "train:conflict:#$n with-member — conflicts with an earlier member of this round; waits for another round"
+            else
+                say "train:conflict:#$n with-trunk — conflicts with ${base:0:9} itself; goes one at a time so the conflict reaches its author"
+                _train_conflict="$_train_conflict$n "
+            fi
         fi
     done <<< "$_cands"
     ids="${ids%,}"
@@ -1237,11 +1301,13 @@ try_batch() {
         [ "$rc" -eq 0 ] || { abandon "carried-rc-$rc"; return 0; }
     fi
     # native lint (a recorded unlinted debt is a per-member decision: abandon)
-    if [ -f "$_SELF_DIR/check-native-lint-attested.sh" ]; then
+    if [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ]; then
         out="$(env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
-            bash "$_SELF_DIR/check-native-lint-attested.sh" --base "$base" < /dev/null 2>/dev/null)"; rc=$?
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>/dev/null)"; rc=$?
         [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc"; return 0; }
         case "$out" in *override:native-lint:*) abandon native-lint-debt; return 0 ;; esac
+    else
+        say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — the native-lint gate did NOT run for this train (2710-7mu4)"
     fi
     # host door
     if [ -n "$HOST_DOOR" ]; then
@@ -1291,6 +1357,24 @@ try_batch() {
         train_log "$ids" "$base" "$union" "red:rc=$rc${_td:+:$_td}" "$gs"
         git checkout -q --detach "$base" 2>/dev/null
         return 0
+    fi
+    # 2723-zfsa: the pre-build litmus bound to the union's changed paths. A red
+    # evicts nobody here (a train cannot say which member broke it): every member
+    # goes one at a time, where its own run names and evicts the culprit.
+    if [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
+        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$_RUNDIR/train-bound-litmus.log" 2>&1
+        _tbv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_RUNDIR/train-bound-litmus.log" | tail -n 1)"
+        sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids/p" "$_RUNDIR/train-bound-litmus.log"
+        case "$_tbv" in
+            violation:*)
+                say "train:red:bound-litmus:${_tbv#violation:bound-prebuild-litmus:} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-bound-litmus.log)"
+                for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
+                train_log "$ids" "$base" "$union" "red:bound-litmus" "$gs"
+                git checkout -q --detach "$base" 2>/dev/null
+                return 0 ;;
+            ok:*) say "bound-litmus-train: $ids ${_tbv#ok:bound-prebuild-litmus:}" ;;
+            *) say "could-not-run:bound-litmus-train: $ids ${_tbv:-no verdict} — the train is not held (log: $_RUNDIR/train-bound-litmus.log)" ;;
+        esac
     fi
     # The tree that ships is the tree that gated: re-read the trunk.
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
@@ -1418,12 +1502,19 @@ while { [ "$_pass" -ne 1 ] || ! trains_due || run_trains; :; } && next_candidate
     # 2684-gycw: a tiny PR (see TINY_LINES) never buys a gate of its own; it waits
     # for a train round that gives it a partner, this run or a later one.
     if [ "$_pass" -eq 1 ] && [ "$TINY_LINES" -gt 0 ] && [ "$BATCH_K" -ge 2 ] 2>/dev/null \
-       && ! case "$_urgent$_train_tried" in *" $num "*) true ;; *) false ;; esac \
+       && ! case "$_urgent$_train_tried$_train_conflict" in *" $num "*) true ;; *) false ;; esac \
        && _tiny="$(tiny_reason "$(git merge-base "$base_sha" "$head_sha" 2>/dev/null)" "$head_sha")"; then
-        say "deferred:tiny-awaiting-train:#$num $_tiny threshold=$TINY_LINES — gated only in a train (operator 2026-12-07); bundle it with related work, or put p0/p1 in the title if it is urgent"
-        _tiny_wait="$_tiny_wait$num "
-        skipped=$((skipped + 1))
-        continue
+        _tdef="$(tiny_defers "$num")"
+        if [ "$TINY_MAX_DEFERS" -gt 0 ] && [ "$_tdef" -ge "$TINY_MAX_DEFERS" ]; then
+            # 2714-tx5w: the staleness valve — nothing starves waiting for a partner.
+            say "tiny-stale:#$num $_tiny deferred=$_tdef max=$TINY_MAX_DEFERS — no train took it in $_tdef runs; gated solo"
+        else
+            tiny_defer_record "$num" "$head_sha"
+            say "deferred:tiny-awaiting-train:#$num $_tiny threshold=$TINY_LINES deferred=$((_tdef + 1))/$TINY_MAX_DEFERS — gated only in a train (operator 2026-12-07); bundle it with related work, or put p0/p1 in the title if it is urgent"
+            _tiny_wait="$_tiny_wait$num "
+            skipped=$((skipped + 1))
+            continue
+        fi
     fi
     say "land-queue: #$num $head tier=full base=${base_sha:0:9} head=${head_sha:0:9}"
 
@@ -1625,10 +1716,10 @@ The queue continued with the next candidate.$(evict_marker "$num" "$head_sha" "$
     # would excuse every candidate in the run. The per-candidate override is a
     # `Native-Lint-Unattested: <reason>` trailer on the work ref, and the debt
     # is repeated on the land commit so a first-parent log tallies it.
-    if [ -f "$_SELF_DIR/check-native-lint-attested.sh" ]; then
+    if [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ]; then
         _nlout="$(mktemp "${TMPDIR:-/tmp}/land-queue-native-lint.XXXXXX")"; _nlerr="$(mktemp "${TMPDIR:-/tmp}/land-queue-native-lint.XXXXXX")"
         env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
-            bash "$_SELF_DIR/check-native-lint-attested.sh" --base "$base_sha" \
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base_sha" \
             < /dev/null > "$_nlout" 2> "$_nlerr"
         _nlrc=$?
         _nlverdict="$(head -n 1 "$_nlout")"
@@ -1668,6 +1759,11 @@ $_nlwhy
             merge_sha="$(git rev-parse HEAD)"
             say "debt:land-queue:$num:native-lint-unattested:$(printf '%s' "$_nldebt" | head -n 1) — lands UNLINTED on the candidate's named reason"
         fi
+    else
+        # ORDER 2710-7mu4: a missing checker is LOUD, never a silent pass. The
+        # rename to scripts/lua/ is when a wrong path would otherwise skip the
+        # gate with nothing red (macuahuitl review of #2144).
+        say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — #$num was NOT native-lint checked"
     fi
 
     # ── GATE THE MERGE RESULT ────────────────────────────────────────────────
@@ -1913,6 +2009,41 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
     fi
     rm -f "$_glog"
 
+    # ── ORDER 2723-zfsa: THE PRE-BUILD LITMUS BOUND TO WHAT THIS CANDIDATE CHANGED ──
+    # ./build.sh --check runs no litmus (748-tkjx), so a change that broke a
+    # pre-build litmus landed green and the red surfaced only at the release cut:
+    # 16 at once on v56.12.9.1 (2026-12-09). check-bound-prebuild-litmus.lua runs
+    # exactly the tests litmus-covering-specs.sh maps the candidate's paths to;
+    # a candidate touching no covered path runs none. A red evicts with the test
+    # named; could-not-run is this host's state and evicts nobody. The plan-only
+    # lane is exempt (ledger data, no bound litmus). Empty
+    # TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS disables it (fixtures).
+    if [ "$_lane" != plan-only ] && [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
+        _lq_phase "$num" "$head" bound-litmus
+        _blog="$_RUNDIR/pr-$num-bound-litmus.log"
+        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
+        _brc=$?
+        _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
+        sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num/p" "$_blog"
+        case "$_bv" in
+            violation:*)
+                say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — log kept at $_blog"
+                pr_comment "$num" "The land queue evicted this candidate: the gate was green, but a pre-build litmus bound to the files it changes is red (2723-zfsa).
+
+\`$_bv\`
+
+\`\`\`
+$(grep -E '^(RED:|      )' "$_blog" | head -n 40)
+\`\`\`
+
+Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-build\`. Log kept on the landing host at \`$_blog\`.$(evict_marker "$num" "$head_sha" "$base_sha" bound-litmus-red)"
+                evicted=$((evicted + 1))
+                continue ;;
+            ok:*) say "bound-litmus:#$num ${_bv#ok:bound-prebuild-litmus:}"; rm -f "$_blog" ;;
+            *) say "could-not-run:bound-litmus:#$num rc=$_brc ${_bv:-no verdict} — not evicted; log kept at $_blog" ;;
+        esac
+    fi
+
     # ── THE TREE THAT SHIPS MUST BE THE TREE THAT GATED ──────────────────────
     # Read the target AGAIN. If it moved while we gated, the green verdict above
     # is about a tree nobody is pushing.
@@ -2014,9 +2145,12 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
         landed=$((landed + 1))
         continue
     fi
-    say "requeue:land-queue:$num:push-did-not-land:rc=$_prc — the remote does not have ${merge_sha:0:9}"
+    # ORDER 2712-eqbm: the hook's FIRST refusal line names the cause; the tail may not.
+    _prefuse="$(printf '%s\n' "$_pout" | grep -m1 -E '(^|: )(refused|violation|blocked|fail):|not applicable')"
+    _prc_why="${_prefuse:-no refusal line in the push output}"
+    say "requeue:land-queue:$num:push-did-not-land:rc=$_prc — the remote does not have ${merge_sha:0:9}; first refusal: $_prc_why"
     printf '%s\n' "$_pout" | tail -n 20 | sed 's/^/  push-output: /'
-    pr_comment "$num" "Re-queued, not landed: the push of \`${merge_sha:0:9}\` to \`$TRUNK\` was refused (rc=$_prc) after a green gate. The push command said:
+    pr_comment "$num" "Re-queued, not landed: the push of \`${merge_sha:0:9}\` to \`$TRUNK\` was refused (rc=$_prc) after a green gate. First refusal line: \`$_prc_why\`. The push command said:
 
 \`\`\`
 $(printf '%s\n' "$_pout" | tail -n 20)

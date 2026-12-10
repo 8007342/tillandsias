@@ -6194,6 +6194,17 @@ fn main() {
     if let Some(canonical) = mcp_tool_alias(&args[0]) {
         args[0] = canonical;
     }
+    // ORDER 2690-3msj. `--version` / `-V`: the conventional liveness probe the
+    // forge image build and its litmus run (`tillandsias-plan --version`).
+    // Touches nothing; prints the same identity as `build-id`.
+    if args[0] == "--version" || args[0] == "-V" {
+        println!(
+            "tillandsias-plan {}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
     let subcommand = args.first().cloned().unwrap_or_else(|| "none".to_string());
 
     // ORDER 569. `capabilities` runs FIRST and touches nothing — no ledger, no
@@ -11554,7 +11565,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             };
             // ORDER 1458-8y85. A DELIBERATE --replace of long-form prose writes
             // an acknowledgement into its own bytes: the sha256 of the exact
-            // folded value it read and replaced. check-append-vs-origin-fold.sh
+            // folded value it read and replaced. check-append-vs-origin-fold.lua
             // (1261-bn7v) admits the drop only when that hash equals ORIGIN's
             // current fold of the field, so "I read these lines and drop them"
             // is distinguishable from "I never saw them" (a peer's newer append

@@ -58,6 +58,7 @@ for _, d in ipairs({ "/scripts/hooks", "/scripts/lua", "/target/release", "/lib/
 run({ "git", "init", "-q", W })
 run({ "cp", ROOT .. "/" .. FIXTURE, W .. "/scripts/lua/" })
 run({ "cp", ROOT .. "/scripts/hooks/pre-push-local-gate.sh", W .. "/scripts/hooks/" })
+run({ "cp", ROOT .. "/scripts/plan-lane-paths.txt", W .. "/scripts/plan-lane-paths.txt" })  -- 2716-dqxz
 -- The fixture requires common.fixture -> common.verdict, resolved under the
 -- scratch checkout's lib/lua (2253-j2at).
 run({ "cp", "-R", ROOT .. "/lib/lua/common", W .. "/lib/lua/" })

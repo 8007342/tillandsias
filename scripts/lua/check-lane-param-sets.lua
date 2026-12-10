@@ -1,0 +1,265 @@
+-- @env
+-- @trace order:2722-eyvg, spec:inference-policy-router
+--
+-- check-lane-param-sets.lua — do the inference lane and the role map agree on
+-- what each resident model runs with? (lane A, exit criterion A3, of openspec
+-- change router-adaptive-runtime-and-ab-testing)
+--
+-- images/inference/lemonade-lane.sh carries the CUDA resident list
+-- (TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT: model|ctx_size|llamacpp_args);
+-- images/default/local-models-roles.json carries profiles.linux-cuda.param_sets,
+-- keyed by id. The router names that id in every router.decision span, so a
+-- lane arg that changes without the role map would be attributed to the wrong
+-- param_set. This check fails when:
+--   - a param_set's key is not the id of its own fields (a stale key);
+--   - a resident line's args map to fields that are no param_set's fields;
+--   - a resident arg is not in FLAGS below (a new arg must be named first);
+--   - a preloaded model has no param_set, or a param_set has no resident line;
+--   - a chat model's ctx_size is not the profile's chat_ctx_size.
+-- It reads no environment: the file pair is the whole input.
+--
+-- canonical form and id (shared with crates/tillandsias-metrics/src/param_set.rs
+-- and the router; vectors in scripts/lua/testdata/param-set/vectors.json): one
+-- key=value line per field, keys in ascending byte order, joined by LF, no
+-- trailing LF, integers in decimal; id = first 12 hex of sha256 over it.
+--
+-- Negative controls run first, on in-memory copies of the real pair: each
+-- mutation must be caught, or the check proves nothing and says so.
+--
+-- Usage: tillandsias-plan script run scripts/lua/check-lane-param-sets.lua
+-- Verdict: ok:lane-param-sets:<n> resident | violation:lane-param-sets:<n>-problems
+
+local NAME = "lane-param-sets"
+local LANE = "images/inference/lemonade-lane.sh"
+local ROLES = "images/default/local-models-roles.json"
+local VECTORS = "scripts/lua/testdata/param-set/vectors.json"
+local PROFILE = "linux-cuda"
+local BACKEND = "llamacpp:cuda"
+
+-- llamacpp arg -> param_set field; true = takes a value, false = a switch (1).
+local FLAGS = {
+    ["-b"] = { "b", true }, ["--batch-size"] = { "b", true },
+    ["-ub"] = { "ub", true }, ["--ubatch-size"] = { "ub", true },
+    ["-fa"] = { "fa", true }, ["--flash-attn"] = { "fa", true },
+    ["-ctk"] = { "ctk", true }, ["--cache-type-k"] = { "ctk", true },
+    ["-ctv"] = { "ctv", true }, ["--cache-type-v"] = { "ctv", true },
+    ["-np"] = { "np", true }, ["--parallel"] = { "np", true },
+    ["-kvu"] = { "kv_unified", false }, ["--kv-unified"] = { "kv_unified", false },
+    ["--n-cpu-moe"] = { "n_cpu_moe", true }, ["-ncmoe"] = { "n_cpu_moe", true },
+    ["--spec-type"] = { "spec_type", true },
+}
+
+local function read(path)
+    local ok, s = pcall(fs.read, path)
+    if not ok or not s or s == "" then verdict.could_not_run(NAME, path .. " unreadable") end
+    return s
+end
+
+-- A JSON number that is a whole number, written in decimal; else the string.
+local function val(v)
+    if type(v) == "number" then
+        if v >= 0 and v == math.floor(v) then return string.format("%d", v) end
+        return nil
+    end
+    if type(v) == "string" and v ~= "" and not v:find("[=\r\n]") then return v end
+    return nil
+end
+
+local function canonical(fields)
+    local keys = {}
+    for k in pairs(fields) do
+        if k:sub(1, 1) ~= "_" then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    local lines = {}
+    for _, k in ipairs(keys) do
+        if not k:match("^[a-z0-9_]+$") then return nil, "bad key " .. k end
+        local s = val(fields[k])
+        if not s then return nil, "bad value for " .. k end
+        lines[#lines + 1] = k .. "=" .. s
+    end
+    if #lines == 0 then return nil, "empty" end
+    return table.concat(lines, "\n")
+end
+
+local function id_of(fields)
+    local c, why = canonical(fields)
+    if not c then return nil, why end
+    return hash.sha256(c):sub(1, 12), c
+end
+
+-- The resident lines of the lane's default list.
+local function lane_lines(lane_text)
+    local body = lane_text:match("TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='([^']*)'")
+    if not body then return nil end
+    local out = {}
+    for line in body:gmatch("[^\n]+") do
+        local model, ctx, args = line:match("^([^|]+)|([^|]+)|(.*)$")
+        out[#out + 1] = { raw = line, model = model, ctx = ctx, args = args }
+    end
+    return out
+end
+
+-- Fields a resident line declares, or nil + why.
+local function lane_fields(l)
+    if not l.model then return nil, "line is not model|ctx_size|args: " .. l.raw end
+    local f = { model = l.model, backend = BACKEND, ctx_size = tonumber(l.ctx) or l.ctx }
+    local toks = {}
+    for t in l.args:gmatch("%S+") do toks[#toks + 1] = t end
+    local i = 1
+    while i <= #toks do
+        local spec = FLAGS[toks[i]]
+        if not spec then return nil, "unknown llamacpp arg " .. toks[i] .. " on " .. l.model end
+        if spec[2] then
+            local v = toks[i + 1]
+            if not v then return nil, toks[i] .. " has no value on " .. l.model end
+            f[spec[1]] = tonumber(v) or v
+            i = i + 2
+        else
+            f[spec[1]] = 1
+            i = i + 1
+        end
+    end
+    return f
+end
+
+local function chat_models(profile)
+    local chat = {}
+    for role, ids in pairs(profile.roles or {}) do
+        if role ~= "EMBED" then for _, m in ipairs(ids) do chat[m] = true end end
+    end
+    return chat
+end
+
+-- Every disagreement between one lane text and one decoded role map.
+local function check(lane_text, roles)
+    local problems = {}
+    local function bad(s) problems[#problems + 1] = s end
+    local profile = roles.profiles and roles.profiles[PROFILE]
+    if not profile then bad("role map has no " .. PROFILE .. " profile"); return problems, 0 end
+    local sets = profile.param_sets or {}
+    local by_model = {}
+    for key, fields in pairs(sets) do
+        local id, why = id_of(fields)
+        if not id then bad("param_set " .. key .. ": " .. why)
+        elseif id ~= key then bad("param_set " .. key .. " is keyed stale: its fields hash to " .. id) end
+        if fields.model and fields._treatment ~= true then by_model[fields.model] = id end
+    end
+    -- 2737-a5zp: a `_treatment: true` entry is an alternative warmth may load
+    -- under a promoted tuning. Its key is verified like any other; it needs no
+    -- resident line, but its model must have a default param_set.
+    for key, fields in pairs(sets) do
+        if fields._treatment == true and not by_model[fields.model or ""] then
+            bad("treatment param_set " .. key .. " names " .. tostring(fields.model) .. ", which has no default param_set")
+        end
+    end
+    local lines = lane_lines(lane_text)
+    if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='...'"); return problems, 0 end
+    local resident = {}
+    local chat = chat_models(profile)
+    for _, l in ipairs(lines) do
+        local f, why = lane_fields(l)
+        if not f then bad(why) else
+            resident[f.model] = true
+            local id = id_of(f)
+            local want = by_model[f.model]
+            if not want then bad(f.model .. " is resident in the lane but has no param_set")
+            elseif id ~= want then
+                bad(f.model .. ": lane args hash to " .. tostring(id) .. ", role map param_set is " .. want)
+            end
+            if chat[f.model] and tonumber(profile.chat_ctx_size) ~= tonumber(f.ctx_size) then
+                bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is not chat_ctx_size " .. tostring(profile.chat_ctx_size))
+            end
+        end
+    end
+    for _, m in ipairs(profile.preload or {}) do
+        if not by_model[m] then bad("preloaded " .. m .. " has no param_set") end
+        if not resident[m] then bad("preloaded " .. m .. " has no resident line in the lane") end
+    end
+    for m in pairs(by_model) do
+        if not resident[m] then bad("param_set for " .. m .. " has no resident line in the lane") end
+    end
+    return problems, #lines
+end
+
+local lane_text = read(LANE)
+local roles_text = read(ROLES)
+local function roles() return json.parse(roles_text) end
+
+-- Shared vectors first: this file's canonical form is the router's and Rust's.
+local vec = json.parse(read(VECTORS))
+local nvec = 0
+for _, c in ipairs(vec.vectors or {}) do
+    local id, can = id_of(c.fields)
+    if can ~= c.canonical or id ~= c.id then
+        verdict.emit("violation:" .. NAME .. ":vector-" .. tostring(c.id) .. "-differs (got " .. tostring(id) .. ")", 1)
+    end
+    nvec = nvec + 1
+end
+if nvec < 2 then verdict.could_not_run(NAME, VECTORS .. " holds fewer than two vectors") end
+
+-- Negative controls: each mutation of the real pair must be caught.
+-- A lane mutation edits only the resident list, never the comments above it.
+local function in_body(l, pat, rep)
+    local pre, body, post = l:match("^(.-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT=')([^']*)('.*)$")
+    if not body then return l end
+    return pre .. (body:gsub(pat, rep, 1)) .. post
+end
+local controls = {
+    { "lane --parallel 4 -> 1 on the 4B", function(l, r)
+        return in_body(l, "(Qwen3%-4B%-Instruct%-2507%-GGUF|[^\n]-)%-%-parallel 4", "%1--parallel 1"), r end },
+    { "lane --n-cpu-moe 36 -> 99", function(l, r) return in_body(l, "%-%-n%-cpu%-moe 36", "--n-cpu-moe 99"), r end },
+    { "lane gains an unknown arg", function(l, r) return in_body(l, "%-%-kv%-unified$", "--kv-unified --mlock"), r end },
+    { "a stale role-map key", function(l, r)
+        local p = r.profiles[PROFILE]
+        for _, f in pairs(p.param_sets) do f.np = 2; break end
+        return l, r end },
+    { "a preloaded model without a param_set", function(l, r)
+        local p = r.profiles[PROFILE]
+        for k, f in pairs(p.param_sets) do if f.model == "Qwen4-35B-A3B-GGUF" then p.param_sets[k] = nil end end
+        return l, r end },
+    { "chat_ctx_size disagrees with the lane", function(l, r)
+        r.profiles[PROFILE].chat_ctx_size = 32768; return l, r end },
+    { "a treatment keyed by a stale id (2737-a5zp)", function(l, r)
+        r.profiles[PROFILE].param_sets["000000000000"] =
+            { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }
+        return l, r end },
+    { "a treatment for a model with no default (2737-a5zp)", function(l, r)
+        local f = { _treatment = true, model = "No-Such-Model", backend = BACKEND, ctx_size = 4096, np = 2 }
+        r.profiles[PROFILE].param_sets[id_of(f)] = f
+        return l, r end },
+}
+local ncontrol = 0
+for _, c in ipairs(controls) do
+    local l, r = c[2](lane_text, roles())
+    if c[1]:sub(1, 4) == "lane" and l == lane_text then
+        verdict.could_not_run(NAME, "negative control did not apply: " .. c[1])
+    end
+    local probs = check(l, r)
+    if #probs == 0 then
+        verdict.emit("violation:" .. NAME .. ":negative-control-passed:" .. c[1]:gsub("%s", "-"), 1)
+    end
+    ncontrol = ncontrol + 1
+end
+
+-- Positive control (2737-a5zp): a correctly keyed treatment for a resident
+-- model adds no problem, so the treatment rule does not refuse everything.
+do
+    local r = roles()
+    local f = { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }
+    r.profiles[PROFILE].param_sets[id_of(f)] = f
+    local probs = check(lane_text, r)
+    if #probs > 0 then
+        verdict.emit("violation:" .. NAME .. ":positive-control-refused:valid-treatment:" .. probs[1]:gsub("%s", "-"), 1)
+    end
+end
+
+local problems, n = check(lane_text, roles())
+if #problems > 0 then
+    for _, p in ipairs(problems) do out.line("FAIL: " .. p) end
+    out.line("why: the router names a param_set id in every router.decision span; a lane arg that disagrees with the role map is attributed to the wrong parameters")
+    out.line("remedy: change " .. LANE .. " and " .. ROLES .. " profiles." .. PROFILE .. ".param_sets together, and key each param_set by the id this check prints")
+    verdict.emit("violation:" .. NAME .. ":" .. #problems .. "-problems", 1)
+end
+out.line("ok: " .. nvec .. " shared vectors, " .. ncontrol .. " negative controls caught")
+verdict.emit("ok:" .. NAME .. ":" .. n .. " resident", 0)

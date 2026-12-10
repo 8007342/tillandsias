@@ -23,7 +23,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("release-tier-freshness")
 local SH, PLAN = fixture.posix_shell(), fixture.plan_binary()
-local GUARD, RES = "scripts/lua/check-release-tier-freshness.lua", "scripts/convergence-log-path.sh"
+local GUARD, RES = "scripts/lua/check-release-tier-freshness.lua", "scripts/lua/convergence-log-path.lua"
 if not fs.exists(GUARD) then T:refuse("subject-missing") end
 if PLAN == "" then T:refuse("no-plan-binary") end
 local src = fs.read(GUARD):gsub("\r\n", "\n")
@@ -102,11 +102,11 @@ check("12 an index of only phase-only runs reports never, not fresh", 1, "never:
 -- 13. THE WRITER HONOURS THE SAME OVERRIDE THE READER DOES: local-ci.sh takes its index from the resolver (source
 -- text: running it would run the tier), and the resolver answers the override verbatim (executed).
 local own = R.abs .. "/own-index.jsonl"
-local res = T:run{ SH, R.abs .. "/" .. RES, cwd = R.abs, env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_CHECK_LOG_INDEX = own },
+local res = T:run{ PLAN, "script", "run", R.abs .. "/" .. RES, cwd = R.abs, env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_CHECK_LOG_INDEX = own },
     env_unset = { "TILLANDSIAS_*" } }
 T:arm("13 local-ci.sh resolves its index through the resolver, which answers the override verbatim",
-    text.contains(fs.read("scripts/local-ci.sh"), 'CHECK_LOG_INDEX="$("$REPO_ROOT/scripts/convergence-log-path.sh")"')
-        and text.trim((res.stdout or ""):gsub("\r", "")) == own, tostring(res.stdout) .. tostring(res.stderr))
+    text.contains(fs.read("scripts/local-ci.sh"), '"$REPO_ROOT/scripts/lua/convergence-log-path.lua" -- --root "$REPO_ROOT"')
+        and text.trim((res.stdout or ""):gsub("\r", "")) == "ok:check-log-index:" .. own, tostring(res.stdout) .. tostring(res.stderr))
 
 -- MUTANTS. Each edit must land exactly once (a no-op mutant reads exactly like a passing test).
 local function mutant(label, from, to, idx, o, want_rc, want_tok)

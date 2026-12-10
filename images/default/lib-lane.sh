@@ -21,7 +21,12 @@ lane_socket_state() {
     # listener takes the connection, stale when it is refused. With no runner
     # or no module the lane cannot be judged: unknown, never ready.
     local run="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" lua="" c out
-    command -v "$run" >/dev/null 2>&1 || { echo unknown; return 0; }
+    if ! command -v "$run" >/dev/null 2>&1; then
+        printf 'refused:no-plan-binary:lane_socket_state — %s is not on PATH, so the lane cannot be judged (2690-3msj)\n' "$run" >&2
+        printf '  why: the lane probe runs lua/lane.lua on the plan binary; without it the state is unknown, never ready\n  remedy: the forge image must ship /usr/local/bin/tillandsias-plan (or set TILLANDSIAS_PLAN_BIN)\n' >&2
+        echo unknown
+        return 0
+    fi
     for c in "${BASH_SOURCE[0]%/*}/lua/lane.lua" /usr/local/lib/tillandsias/lua/lane.lua; do
         if [[ -r "$c" ]]; then lua="$c"; break; fi
     done

@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-plan-binary-probe-and-awk-float-fixtures-to-lua
+    order: 2710-nyjs
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, fixture]
+    estimated_hours: 3
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:plan-binary-probe-fixture"
+    owned_files: [scripts/test-plan-binary-probe.sh, scripts/lua/test-plan-binary-probe.lua, scripts/test-awk-float-lc-numeric.sh]
+    title: |
+      Port the shell fixtures test-plan-binary-probe.sh and test-awk-float-lc-numeric.sh to Lua (coordinator-approved bundle); their subjects (plan-binary-probe.sh, the awk producers) stay shell
+    context: |
+      test-plan-binary-probe ported 2026-12-08 on tlatoanis-macbook-air: the same six cases as the .sh pass (7-8 skip by name off MSYS), plus a mutant arm. Only its children run without a plan binary, so by the coordinator's rule the fixture may be Lua. test-awk-float-lc-numeric is next; its signal fixture TERMs the .sh and must be reshaped with it.
+    exit_criteria:
+      - both .sh are deleted and every caller runs the .lua
+      - each fixture keeps its cases and gains a mutant arm

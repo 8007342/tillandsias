@@ -1,20 +1,20 @@
 {
   "schema": 1,
-  "_doc": "Per-host role map for the in-forge OpenCode router (images/default/opencode-router.mjs, order 2574-lmrc). DATA, not code: each role is an ordered list of Lemonade model ids; the router uses the first one Lemonade lists as downloaded that fits the turn, then falls back to capability scoring. OPENCODE_ROUTER_MODEL_<ROLE> overrides a role on one host; OPENCODE_ROUTER_ROLES_FILE replaces this file; OPENCODE_ROUTER_HOST_PROFILE picks the profile (windows when the forge reaches Lemonade through the tray relay, linux-cuda when the forge's TILLANDSIAS_INFERENCE_TIER is gpu-cuda, else linux). max_resident bounds how many models the router lets Lemonade hold: a pick that is not loaded is never sent when that would load past the bound (it picks a loaded model or answers busy). preload is the set the HOST loads (ruling b: the forge's relay denies /load and /unload). chat_ctx_size is the ctx_size the host sends with every chat-role model it loads: lemond's default -1 sizes a chat model to its maximum context (Qwen3-4B to ~194k tokens, ~30 GB, OOM-killed; order 2611-m2w7); embedding models keep their pinned args. Role choices are justified in cheatsheets/runtime/lemonade-role-model-benchmark.md.",
+  "_doc": "Per-host role map for the in-forge OpenCode router (images/default/opencode-router.mjs, order 2574-lmrc). DATA, not code: each role is an ordered list of Lemonade model ids; the router uses the first one Lemonade lists as downloaded that fits the turn, then falls back to capability scoring. OPENCODE_ROUTER_MODEL_<ROLE> overrides a role on one host; OPENCODE_ROUTER_ROLES_FILE replaces this file; OPENCODE_ROUTER_HOST_PROFILE picks the profile (windows when the forge reaches Lemonade through the tray relay, linux-cuda when the forge's TILLANDSIAS_INFERENCE_TIER is gpu-cuda, macos / macos-large on darwin by unified memory (order 2709-rphq), else linux). max_resident bounds how many models the router lets Lemonade hold: a pick that is not loaded is never sent when that would load past the bound (it picks a loaded model or answers busy). preload is the set the HOST loads (ruling b: the forge's relay denies /load and /unload). chat_ctx_size is the ctx_size the host sends with every chat-role model it loads: lemond's default -1 sizes a chat model to its maximum context (Qwen3-4B to ~194k tokens, ~30 GB, OOM-killed; order 2611-m2w7); embedding models keep their pinned args. Role choices are justified in cheatsheets/runtime/lemonade-role-model-benchmark.md. param_sets (order 2722-eyvg) declares every runtime parameter a preloaded model runs with, keyed by its id: the first 12 hex of sha256 over the canonical form (one key=value line per field, keys in ascending byte order, joined by LF, integers in decimal; crates/tillandsias-metrics/src/param_set.rs). The router names that id in every router.decision span; scripts/lua/check-lane-param-sets.lua fails when images/inference/lemonade-lane.sh resident args, or a key, disagree with these fields, so a changed arg is a new id.",
   "profiles": {
     "windows": {
-      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder.",
+      "_why": "doris-class host: Ryzen AI (XDNA2 NPU + Radeon 890M), 64 GB. ROUTER: gemma4-it-e4b-FLM is the fastest NPU classifier measured (0.61 s TTFT, cls_acc 0.9, 10 turns in 8.2 s; qwen3.5-9b-FLM 18.3 s and qwen3.6-moe-35b-a3b-FLM 35.2 s), so classification runs at low energy on the NPU and leaves the iGPU to the coders; ryzenai-llm NPU models (2-4 tok/s) are never the router. When no FLM model is listed it falls back to Qwen3-4B-Instruct-2507-GGUF (0.07 s TTFT, cls_acc 0.8). gpt-oss-20b is never the router (its reasoning tokens eat the 8-token budget). CODE/THINK: the big Qwen MoE models. Preload ~28 GB of 64 GB: router (NPU), embedder, the tiny delegator and the 35B coder. THINK also admits Qwen3.8-27B-ThinkingCoder as a fat swap-in (operator 2026-12-08: no hand pins, the large models swap through Lemonade auto_evict; ChatGuard had refused it not-a-role).",
       "max_resident": 5,
       "chat_ctx_size": 65536,
       "_llamacpp_args_why": "order 2708-mmnv, measured on doris 2026-12-08 at ctx 32768: Qwen3-4B-Instruct-2507-GGUF with --parallel 4 --kv-unified served 57.0 tok/s aggregate at 4 concurrent (p50 4.24 s) vs 21.7 at --parallel 1, single-request p50 2.80 s vs 3.12 s; -np 2 gave 37.6. --kv-unified keeps one shared KV pool so each slot is not cut to ctx/4. The embedder stays at its pinned EMBED_LLAMACPP_ARGS (-np 2 measured no gain, GPU-bound at ~16 inputs/s); the fat models stay at one request in flight.",
       "llamacpp_args": {"Qwen3-4B-Instruct-2507-GGUF": "--parallel 4 --kv-unified"},
-      "fat": ["Qwen3.6-35B-A3B-MTP-GGUF"],
+      "fat": ["Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder"],
       "roles": {
         "ROUTER": ["gemma4-it-e4b-FLM", "Qwen3-4B-Instruct-2507-GGUF"],
         "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3.5-4B-MTP-GGUF"],
         "FAST": ["Qwen3.5-4B-MTP-GGUF", "Qwen3-4B-Instruct-2507-GGUF"],
         "CODE": ["Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
-        "THINK": ["Qwen3.6-35B-A3B-MTP-GGUF", "qwen3.6-moe-35b-a3b-FLM"],
+        "THINK": ["Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.8-27B-ThinkingCoder", "qwen3.6-moe-35b-a3b-FLM"],
         "VISION": ["gemma4-it-e4b-FLM", "Qwen3.5-4B-MTP-GGUF"],
         "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
         "IMAGE": ["SD-Turbo", "Flux-2-Klein-4B"],
@@ -46,8 +46,8 @@
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     },
     "linux-cuda": {
-      "_why": "macuahuitl-class host: a discrete NVIDIA card (RTX A5000, 24 GB VRAM) delivered by CDI on the gpu-cuda tier, 62 GB RAM; the inference container's one llama.cpp backend is cuda and the operator's existing Lemonade store is mounted in place (TILLANDSIAS_LEMONADE_STORE). ROUTER/DELEGATE/FAST: Qwen3-4B-Instruct-2507-GGUF (never gpt-oss). CODE/THINK: Qwen4-35B-A3B-GGUF, falling back to Qwen3.6-35B-A3B-MTP-GGUF. EMBED: Qwen3-Embedding-4B-GGUF. chat_ctx_size 65536 (order 2657-2i7f): OpenCode's first turn in a forge measured 25,246 chars of messages + 95,638 chars of tool schemas (125 tools) = ~42.3k tokens by the router's chars/3+2048 rule, so at 32768 no model fitted and the Router tab refused every turn. Residency (images/inference/lemonade-lane.sh tillandsias_lemonade_cuda_residency saves per-model options and preloads; measured nvidia-smi deltas 2026-12-06): Qwen3-Embedding-4B ctx 8192 -ub 2048 = 5.8 GB; Qwen3-4B-Instruct ctx 65536 -ub 512 q8_0 KV = 7.9 GB; Qwen4-35B-A3B ctx 65536 --n-cpu-moe 99 (experts in RAM) q8_0 KV = 5.6 GB VRAM at 32.5 tok/s decode; total 20.6 of 24.5 GB with the desktop's 1.4 GB. The default -ub 2048 at ctx 32768 cost 7.6 GB for the 4B alone and three such models OOMed a fourth load. max_resident 4 = these three plus one swap-in.",
-      "max_resident": 4,
+      "_why": "macuahuitl-class host: a discrete NVIDIA card (RTX A5000, 24 GB VRAM) delivered by CDI on the gpu-cuda tier, 62 GB RAM; the inference container's one llama.cpp backend is cuda and the operator's existing Lemonade store is mounted in place (TILLANDSIAS_LEMONADE_STORE). ROUTER/DELEGATE/FAST: Qwen3-4B-Instruct-2507-GGUF (never gpt-oss). CODE/THINK: Qwen4-35B-A3B-GGUF, falling back to Qwen3.6-35B-A3B-MTP-GGUF. EMBED: Qwen3-Embedding-4B-GGUF. chat_ctx_size 65536 (order 2657-2i7f): OpenCode's first turn in a forge measured 25,246 chars of messages + 95,638 chars of tool schemas (125 tools) = ~42.3k tokens by the router's chars/3+2048 rule, so at 32768 no model fitted and the Router tab refused every turn. Residency (images/inference/lemonade-lane.sh tillandsias_lemonade_cuda_residency saves per-model options and preloads; macuahuitl bring-up 2026-12-09, Lemonade 2026.50.5 CUDA, ~1030-token prompt, 256 tokens out, one run each): every resident model runs --parallel 4 --kv-unified (four slots sharing one ctx_size KV pool). Qwen3-4B-Instruct ctx 65536 -ub 512 q8_0 KV = 149 tok/s single, 341 tok/s aggregate at 4 streams (TTFT 0.20 s / 0.35 s); Qwen4-35B-A3B ctx 65536 --n-cpu-moe 36 q8_0 KV = 29.8 / 11.3 tok/s per stream, 22.2 / 34.7 tok/s aggregate; Qwen3-Embedding-4B ctx 8192 -ub 2048 gains nothing from -np (GPU-bound, ~26 texts/s). VRAM 23.4 of 24.5 GB with all three resident (per-model nvidia-smi deltas at these args are not yet split out; at --parallel 1 and --n-cpu-moe 99 on 2026-12-06 they were embedder 5.8 GB, 4B 7.9 GB, Qwen4 5.6 GB), so there is no room for a swap-in: max_resident 3 = exactly these three.",
+      "max_resident": 3,
       "chat_ctx_size": 65536,
       "roles": {
         "ROUTER": ["Qwen3-4B-Instruct-2507-GGUF"],
@@ -63,7 +63,55 @@
         "MUSIC": ["ACE-Step-Music"]
       },
       "preload": ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-Embedding-4B-GGUF", "Qwen4-35B-A3B-GGUF"],
+      "param_sets": {
+        "716356666a25": {"model": "Qwen3-Embedding-4B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 8192, "b": 2048, "ub": 2048, "np": 4, "kv_unified": 1},
+        "88d93c6a3ea5": {"model": "Qwen3-4B-Instruct-2507-GGUF", "backend": "llamacpp:cuda", "ctx_size": 65536, "b": 2048, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "np": 4, "kv_unified": 1},
+        "cede9094a223": {"model": "Qwen4-35B-A3B-GGUF", "backend": "llamacpp:cuda", "ctx_size": 65536, "b": 2048, "ub": 512, "n_cpu_moe": 36, "fa": "on", "ctk": "q8_0", "ctv": "q8_0", "spec_type": "draft-mtp", "np": 4, "kv_unified": 1}
+      },
       "pin": ["Qwen3-Embedding-4B-GGUF"],
+      "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
+    },
+    "macos": {
+      "_why": "Apple Silicon, small tier (unified memory under 48 GB; this profile is sized for 16 GB), order 2709-rphq, operator ruling relayed 2026-12-08: offer local chat on macOS now, starting with Bonsai. Model choice follows the MEASURED small_model_capability block, not the model's name: Bonsai-8B-Q1_0 holds FAST and DELEGATE (4/5 on yoga's x86 iGPU; it got the measured bug fix wrong, so no code edits), and CODE/THINK name Ternary-Bonsai-8B-PQ2_0 (5/5 on yoga's x86 iGPU, single-function edits), which loads only on the llama.cpp PrismML fork. Both scores are yoga's, NOT darwin's: these rows are unmeasured on a Mac until scripts/lua/bench-small-models.lua runs there; where that backend is absent the CAP renderer makes no CODE claim and the router falls back to capability scoring. ROUTER is left empty: no small model here is measured for it beyond Qwen3-1.7B, and a third resident model does not fit beside the embedder and Bonsai on 16 GB. UNMEASURED ON THIS HOST until the operator approves the pull: whether upstream llama.cpp runs Q1_0 natively on Metal (memo measured upstream on Vulkan), the ids Lemonade lists for these models once pulled (they must match the names here), and chat_ctx_size, set to 65536 because OpenCode's first forge turn measured ~42.3k tokens (linux-cuda note) and an 8B model's q8_0 KV cache at 65536 is about 4.7 GB on top of ~1.2 GB of Q1_0 weights. MEASURED ON DARWIN 2026-12-09 (order 2714-v64k, tlatoanis-macbook-air, 16 GB, Lemonade 2026.48.3 on Metal): this Lemonade lists the Bonsai 8B as Bonsai-8B-gguf (checkpoint prism-ml/Bonsai-8B-gguf:Q1_0), so the roles use that id; it loads in 3 s and runs at 79 tok/s (TTFT 0.15 s), but its answer to a one-line shell task was wrong, and so was Qwen3.5-4B-GGUF's (35 tok/s). Ternary-Bonsai-8B-PQ2_0 is not in this Lemonade's registry. So CODE and THINK are empty on purpose and go to cloud, like the linux profile; Bonsai keeps FAST and DELEGATE. Lemonade caps residents PER CATEGORY (llm 1, embedding 1): the embedder plus one chat model is the two this profile holds.",
+      "max_resident": 2,
+      "chat_ctx_size": 65536,
+      "roles": {
+        "ROUTER": [],
+        "DELEGATE": ["Bonsai-8B-gguf"],
+        "FAST": ["Bonsai-8B-gguf"],
+        "CODE": [],
+        "THINK": [],
+        "VISION": [],
+        "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
+        "IMAGE": [],
+        "TTS": [],
+        "TRANSCRIBE": [],
+        "MUSIC": []
+      },
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Bonsai-8B-gguf"],
+      "pin": ["Qwen3-Embedding-0.6B-GGUF"],
+      "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
+    },
+    "macos-large": {
+      "_why": "Apple Silicon, large tier (48 GB or more of unified memory; sized for 64 GB), order 2709-rphq: treated like the doris/memo class, per the operator ruling relayed 2026-12-08. ROUTER/DELEGATE/FAST: Qwen3-4B-Instruct-2507-GGUF (the fleet's measured router; never gpt-oss). CODE/THINK: Qwen3.6-35B-A3B-MTP-GGUF, the coder doris and memo measured, with Ternary-Bonsai-8B-PQ2_0 as the small fallback where the PrismML fork is present. EMBED: Qwen3-Embedding-0.6B-GGUF. UNMEASURED ON A MAC: residency and decode speed under Metal; the first live run on a 64 GB Mac records them here.",
+      "max_resident": 4,
+      "chat_ctx_size": 65536,
+      "fat": ["Qwen3.6-35B-A3B-MTP-GGUF"],
+      "roles": {
+        "ROUTER": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "DELEGATE": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "FAST": ["Qwen3-4B-Instruct-2507-GGUF"],
+        "CODE": ["Qwen3.6-35B-A3B-MTP-GGUF", "Ternary-Bonsai-8B-PQ2_0"],
+        "THINK": ["Qwen3.6-35B-A3B-MTP-GGUF", "Ternary-Bonsai-8B-PQ2_0"],
+        "VISION": [],
+        "EMBED": ["Qwen3-Embedding-0.6B-GGUF"],
+        "IMAGE": [],
+        "TTS": [],
+        "TRANSCRIBE": [],
+        "MUSIC": []
+      },
+      "preload": ["Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"],
+      "pin": ["Qwen3-Embedding-0.6B-GGUF"],
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     }
   },

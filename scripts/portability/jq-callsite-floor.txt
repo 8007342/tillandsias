@@ -31,8 +31,6 @@
 1 scripts/check-yaml-reader-availability.sh
 4 scripts/cycle-metrics.sh
 2 scripts/dev-inference-ensure.sh
-4 scripts/generate-dashboard.sh
-3 scripts/generate-evidence-bundle.sh
 2 scripts/hooks/post-commit-expert-refresh.sh
 3 scripts/host-capability-probe.sh
 2 scripts/install-macos.sh
@@ -41,7 +39,6 @@
 1 scripts/manage-cache.sh
 1 scripts/nix-build-container.sh
 2 scripts/nix-toolbox.sh
-1 scripts/record-ci-phase-result.sh
 3 scripts/record-expert-accuracy.sh
 1 scripts/run-litmus-test.sh
 8 scripts/spec-index-ensure.sh

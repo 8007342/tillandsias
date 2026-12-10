@@ -182,6 +182,33 @@ rc, o = judge(true)
 check("WAIVED: the trailer is read and printed, and landing passes",
     rc == 0 and has_line(o, "carried:shell-to-lua:waived:too-big:scripts/check-y.sh:200"), "rc=" .. rc .. " out=[" .. o .. "]")
 
+-- 3b. (2720-4w7t) A FREE-TEXT reason is accepted at the same strength as a conventional
+-- one: the same change waived each way lands with the same rc and the same verdict
+-- shape. The preferred blocked-by form must never be the only way through, or a guard
+-- pulls agents into naming a row that blocks nothing.
+local function waived_with(ref, reason)
+    change(ref)
+    write("scripts/check-x.sh", n_lines("x", 10) .. "echo edited " .. ref .. "\n")
+    G({ "commit", "-qam", "edit a shell decider" })
+    G({ "commit", "-q", "--allow-empty", "-m", "waive", "-m", "Carried-Waiver: shell-to-lua " .. reason })
+    return judge(true)
+end
+local FREE = "macOS pool exhausted; remaining items ported or allowlisted"
+local rcf, of = waived_with("work/1239-free", FREE)
+local rcb, ob = waived_with("work/1240-blkd", "blocked-by:9999-blkd")
+check("WAIVED-FREE: a free-text reason lands exactly as blocked-by does (same rc, waived:<reason>)",
+    rcf == 0 and rcb == 0 and has_line(of, "carried:shell-to-lua:waived:" .. FREE)
+        and has_line(ob, "carried:shell-to-lua:waived:blocked-by:9999-blkd"),
+    "free rc=" .. rcf .. " [" .. of .. "] / blocked-by rc=" .. rcb .. " [" .. ob .. "]")
+-- 3c. The remedy never offers blocked-by without saying it must be true.
+change("work/1241-hint")
+write("scripts/check-x.sh", n_lines("x", 10) .. "echo edited hint\n")
+G({ "commit", "-qam", "edit a shell decider" })
+local _, _, eh = judge(false)
+check("HINT: the remedy names blocked-by only with 'ONLY if that row really blocks this work' and offers free text",
+    eh:find("ONLY if that row really blocks this work", 1, true) ~= nil and eh:find("free-text reason", 1, true) ~= nil,
+    "err=[" .. eh:sub(1, 600) .. "]")
+
 -- 4. PAID
 change("work/1235-efgh")
 G({ "rm", "-q", "scripts/check-y.sh" })
@@ -653,6 +680,25 @@ G({ "commit", "-qam", "a helper edit that adds a cut" })
 rc, o = judge(true, "helperbase")
 check("HELPER ADVISORY: a helper edit that pays nothing is due but, advisory, still lands (exit 0)",
     rc == 0 and grep(o, [[^carried:forge-helper-shell:due:]]) ~= nil and not text.contains(o, "violation:"),
+    "rc=" .. rc .. " out=[" .. o .. "]")
+-- 2748-zf5g: a command after a reserved word is still a fork. Before the fix
+-- every line below read as zero (the segment's first word was the keyword),
+-- so `if ! grep` hid a grep and a port that moved a fork behind one booked a
+-- drain that never happened. Eight forks, one per form, plus an echo argument
+-- that must stay uncounted: 3 (lib-a) + 8 = 11.
+G({ "checkout", "-q", "-B", "work/1010-rsvd", "helperbase" })
+write("images/default/lib-b.sh", table.concat({
+    "if ! grep -q x <<<\"$y\"; then cat f; fi",
+    "elif tail -n1 f; then :",
+    "while sort f; do cut -f1 f; done",
+    "until uniq f; do :; done",
+    "else wc -l f",
+    "time head -1 f",
+    "if echo grep; then :; fi", "" }, "\n"))
+G({ "add", "-A" }); G({ "commit", "-qm", "helper forks behind reserved words" })
+rc, o = judge(false, "work/1010-rsvd")
+check("HELPER RESERVED: a fork after if/!/elif/while/until/then/do/else/time counts (8), an echo argument does not (2748-zf5g)",
+    rc == 0 and text.contains(o, "forge-helper-shell:11"),
     "rc=" .. rc .. " out=[" .. o .. "]")
 G({ "checkout", "-q", "base" })
 

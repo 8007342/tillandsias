@@ -336,3 +336,134 @@ lemonade_embed_prepare() {
     fi
     return 0
 }
+
+# ── resolve_embed_pair — ORDER 2749-mune ─────────────────────────────────────
+# THE one source of the embedding ENDPOINT *and* MODEL for every consumer: the
+# entrypoint's capability line (lib-expert-capability.sh), the forge-plan MCP's
+# spec_answer and the expert lane before expert-serve starts.
+#
+# MEASURED live on macuahuitl, forge v56.12.9.1 (Local Models): expert-serve was
+# wired to inference:13305/api/v1 with Qwen3-Embedding-4B-GGUF (the index's
+# .model) while the capability line printed embed_endpoint=unset (it only READ
+# an env value the cold source-time probe never set), resolve_embed_endpoint
+# derived the ollama inference:11434 (another backend), and the MCP carried
+# nomic-embed-text, which Lemonade answered "Model not found ... 404". Three
+# consumers, three answers. An endpoint chosen without its model is half a
+# decision; this function makes the whole one.
+#
+# Rules:
+#   - The model is the index's .model whenever an index exists (a query
+#     embedded by another model lives in another vector space).
+#   - The endpoint is the FIRST reachable candidate whose GET <base>/models
+#     LISTS that model: the inherited TILLANDSIAS_EMBED_ENDPOINT, then the
+#     Lemonade URL the launcher announced, then the ollama-shaped default
+#     (resolve_embed_endpoint's rule). An endpoint that does not list the model
+#     is skipped, so an ollama name never reaches Lemonade or the reverse.
+#   - No index: the model comes from the SAME backend as the endpoint
+#     (Lemonade: an operator's non-ollama TILLANDSIAS_EMBED_MODEL, else the role
+#     map's EMBED, else the benchmark default; ollama: an operator's non-GGUF
+#     name, else nomic-embed-text), and must be listed there too.
+#   - Exports TILLANDSIAS_EMBED_ENDPOINT + TILLANDSIAS_EMBED_MODEL only on
+#     success (rc 0). On failure nothing is exported and the verdict says why:
+#       unreachable:embed-pair:<cand>=unreachable,...
+#       model-not-served:embed-pair:<model>:<cand>=lists-other-models,...
+#     TILLANDSIAS_EMBED_REMEDY names the fix.
+#   - CALL IT DIRECTLY, never in $(...): its exports must reach the caller.
+#   - No jq (check-jq-callsite-ratchet.sh): the /models body is matched for the
+#     exact `"id":"<model>"` token, compact or spaced; ollama's `:latest` tag
+#     counts as the bare name.
+_embed_models_lists() {
+    local body="$1" m="$2" t
+    for t in "$m" "$m:latest"; do
+        case "$body" in
+            *"\"id\":\"$t\""* | *"\"id\": \"$t\""*) return 0 ;;
+        esac
+    done
+    return 1
+}
+_embed_backend_kind() {
+    case "$1" in
+        */api/v1) printf 'lemonade\n' ;;
+        *) printf 'ollama\n' ;;
+    esac
+}
+# Prints the index's .model (entry dir, or root with a `current` pointer).
+embed_index_model() {
+    local dir="${1:-}" cur m=""
+    [ -n "$dir" ] || return 1
+    if [ -r "$dir/.model" ]; then
+        IFS= read -r m < "$dir/.model" || true
+    elif [ -r "$dir/current" ]; then
+        IFS= read -r cur < "$dir/current" || true
+        case "$cur" in
+            /*) [ -r "$cur/.model" ] && { IFS= read -r m < "$cur/.model" || true; } ;;
+            ?*) [ -r "$dir/$cur/.model" ] && { IFS= read -r m < "$dir/$cur/.model" || true; } ;;
+        esac
+    fi
+    [ -n "$m" ] || return 1
+    printf '%s\n' "$m"
+}
+_embed_default_model() {
+    local kind="$1" m="${TILLANDSIAS_EMBED_MODEL:-}"
+    if [ "$kind" = lemonade ]; then
+        case "$m" in
+            "" | nomic-embed-text | *:*) m="" ;;
+        esac
+        [ -n "$m" ] || m="$(role_map_embed_model 2>/dev/null)" || m=""
+        printf '%s\n' "${m:-$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT}"
+    else
+        case "$m" in
+            *-GGUF | *-gguf) m="" ;;
+        esac
+        printf '%s\n' "${m:-nomic-embed-text}"
+    fi
+}
+resolve_embed_pair() {
+    local want="" c kind body model tried="" served_elsewhere=0 seen=" " ollama
+    want="$(embed_index_model "${1:-}")" || want=""
+    if [ -n "${OLLAMA_HOST:-}" ]; then
+        ollama="${OLLAMA_HOST%/}"
+    elif [ "${TILLANDSIAS_HOST_KIND:-}" = forge ]; then
+        ollama="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://inference:11434}"
+    else
+        ollama="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://localhost:11434}"
+    fi
+    ollama="${ollama%/}"
+    case "$ollama" in */v1) : ;; *) ollama="$ollama/v1" ;; esac
+    if ! command -v curl >/dev/null 2>&1; then
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="skip:embed-pair:no-curl"
+        TILLANDSIAS_EMBED_REMEDY="install-curl-in-this-image"
+        printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+        return 1
+    fi
+    for c in "${TILLANDSIAS_EMBED_ENDPOINT:-}" "${TILLANDSIAS_LEMONADE_URL:-}" "$ollama"; do
+        c="${c%/}"
+        [ -n "$c" ] || continue
+        case "$seen" in *" $c "*) continue ;; esac
+        seen="$seen$c "
+        if ! body="$(curl -fsS -m 3 "$c/models" 2>/dev/null)"; then
+            tried="${tried:+$tried,}$c=unreachable"
+            continue
+        fi
+        kind="$(_embed_backend_kind "$c")"
+        model="${want:-$(_embed_default_model "$kind")}"
+        if _embed_models_lists "$body" "$model"; then
+            export TILLANDSIAS_EMBED_ENDPOINT="$c" TILLANDSIAS_EMBED_MODEL="$model"
+            TILLANDSIAS_EMBED_ENDPOINT_VERDICT="ok:embed-pair:$kind:$c:$model"
+            TILLANDSIAS_EMBED_REMEDY="none"
+            printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+            return 0
+        fi
+        served_elsewhere=1
+        tried="${tried:+$tried,}$c=does-not-list-$model"
+    done
+    if [ "$served_elsewhere" = 1 ]; then
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:${want:-backend-default}:$tried"
+        TILLANDSIAS_EMBED_REMEDY="load-the-index-model-on-the-inference-service-or-rebuild-the-spec-index"
+    else
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="unreachable:embed-pair:$tried"
+        TILLANDSIAS_EMBED_REMEDY="start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT"
+    fi
+    printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+    return 1
+}

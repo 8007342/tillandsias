@@ -726,6 +726,16 @@ fn the_chat_policy_comes_from_the_windows_profile() {
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
 }
 
+/// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
+/// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
+#[test]
+fn the_windows_chat_policy_admits_the_27b_thinker_as_a_fat_swap_in() {
+    let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
+    let m = "Qwen3.8-27B-ThinkingCoder";
+    assert!(p.roles.contains(m), "{:?}", p.roles);
+    assert!(p.fat.contains(m), "{:?}", p.fat);
+}
+
 // ── Per-model llamacpp_args (order 2708-mmnv) ───────────────────────────────
 // doris 2026-12-08: the 4B at --parallel 4 --kv-unified served 57.0 tok/s
 // aggregate at 4 concurrent vs 21.7 at --parallel 1. The value is policy in

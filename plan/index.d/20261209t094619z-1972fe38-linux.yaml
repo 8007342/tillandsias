@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: plan-lane-paths-file-absent-fails-closed-and-the-hook-drops-its-built-in-set
+    field: status
+    value: completed
+    ts: "2026-12-09T09:46:19Z"
+    host: linux
+
+events:
+  - packet_id: plan-lane-paths-file-absent-fails-closed-and-the-hook-drops-its-built-in-set
+    event:
+      type: completed
+      ts: "2026-12-09T09:46:19Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 557a4491790cd6292bca44b2e0aa6a9d9a181e05 (PR #2161 merge) + test-plan-lane-paths-shared and the 34 hook fixtures green; gate-changed --check-declared ok
+  - packet_id: plan-lane-paths-file-absent-fails-closed-and-the-hook-drops-its-built-in-set
+    event:
+      type: note
+      ts: "2026-12-09T09:46:19Z"
+      host: linux
+      summary: |-
+        closed after merge: a hook with no plan-lane-paths.txt fails closed (paths-file-absent, full gate required)
