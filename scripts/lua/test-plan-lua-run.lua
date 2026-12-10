@@ -23,7 +23,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("plan-lua-run")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local SHL = require "common.shell"
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
 if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN end
@@ -37,8 +37,12 @@ T:must{ "chmod", "+x", STUB }
 local function sh(root, body, extra)
     local e = { PATH = env.get("PATH"), HOME = env.get("HOME") or W.abs }
     for k, v in pairs(extra or {}) do e[k] = v end
-    local r = T:run{ SH, "-s", cwd = root, env = e, timeout_ms = 300000,
-        stdin = ". " .. ROOT .. "/scripts/plan-binary-probe.sh\n" .. body .. "\n" }
+    -- common.shell (2775-rq38): the body runs as a file with empty stdin. strict = false:
+    -- the probe and local-ci.sh's block are written for plain bash, and the subject
+    -- is THEIR behaviour. Measured: under strict, arms E and F print nothing (the
+    -- block's empty greps end it under -e).
+    local r = SHL.run("plan-lua-run", ". " .. ROOT .. "/scripts/plan-binary-probe.sh\n" .. body .. "\n",
+        { cwd = root, env = e, timeout_ms = 300000, strict = false })
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
 
