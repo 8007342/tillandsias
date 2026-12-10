@@ -4,7 +4,6 @@ scripts/check-arrival-routing.sh
 scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
 scripts/check-enclave-service-health.sh
-scripts/check-forge-findings-persisted.sh
 scripts/check-groundtruth-regime-invariance.sh
 scripts/check-host-tools.sh
 scripts/check-issue-citation-convention.sh

@@ -74,7 +74,7 @@ critical_path:
   - step: "the forge startup context warns in-forge agents their checkout is ephemeral and names the gate"
     # Wiring is the whole point: the gate only helps if the agent inside the
     # container knows to run it before exiting.
-    command: "grep -q 'check-forge-findings-persisted.sh' images/default/lua/startup-context.md.tmpl && grep -q 'THIS CHECKOUT IS EPHEMERAL' images/default/lua/startup-context.md.tmpl && echo 'ok: startup-context-wired'"
+    command: "grep -q 'check-forge-findings-persisted.lua' images/default/lua/startup-context.md.tmpl && grep -q 'THIS CHECKOUT IS EPHEMERAL' images/default/lua/startup-context.md.tmpl && echo 'ok: startup-context-wired'"
     timeout_ms: 3000
     expected_behavior: "ok: startup-context-wired"
 

@@ -2559,7 +2559,7 @@ Before exit:
    Then prove the cycle's FINDINGS survive it (order 741-3y48):
 
    ```bash
-   scripts/check-forge-findings-persisted.sh
+   tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua
    ```
 
    A GATE, not advisory — non-zero means work already done is about to be thrown
