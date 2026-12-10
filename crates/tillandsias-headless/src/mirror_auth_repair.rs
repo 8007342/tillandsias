@@ -300,7 +300,7 @@ impl TickLog {
 #[cfg(any(test, feature = "tray"))]
 pub(crate) fn tray_tick<O: MirrorPassOps>(ops: &mut O, log: &mut TickLog) -> Vec<String> {
     log.ticks += 1;
-    if log.ticks % MIRROR_REPAIR_EVERY_N_TICKS != 0 {
+    if !log.ticks.is_multiple_of(MIRROR_REPAIR_EVERY_N_TICKS) {
         return Vec::new();
     }
     let outcomes = match repair_pass(ops) {

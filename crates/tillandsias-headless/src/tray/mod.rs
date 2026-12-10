@@ -1143,14 +1143,15 @@ const LANE_FRESHNESS_TICK: std::time::Duration = std::time::Duration::from_secs(
 
 /// The mirror auth repair's period: every
 /// `MIRROR_REPAIR_EVERY_N_TICKS`th lane tick (coordinator ruling on #2227).
-#[cfg(feature = "host-services")]
+/// Only the period pin reads it; the loop counts ticks, it does not wait this.
+#[cfg(all(test, feature = "host-services"))]
 const MIRROR_REPAIR_PERIOD: std::time::Duration = std::time::Duration::from_secs(
     LANE_FRESHNESS_TICK.as_secs() * crate::mirror_auth_repair::MIRROR_REPAIR_EVERY_N_TICKS,
 );
 
 /// The lane-freshness loop: each tick reports stale lanes and (2746-fc6i)
 /// hands the mirror auth repair its tick, which it counts and acts on every
-/// [`MIRROR_REPAIR_PERIOD`], then waits [`LANE_FRESHNESS_TICK`] through
+/// `MIRROR_REPAIR_PERIOD`, then waits [`LANE_FRESHNESS_TICK`] through
 /// `wait` (false stops; tests only). The repair has no timer of its own: it
 /// rides this tick, so a deferral under live lanes is retried within a
 /// minute of the lanes exiting.
