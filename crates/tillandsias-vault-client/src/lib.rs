@@ -34,6 +34,10 @@ use zeroize::Zeroize;
 /// an unlimited credential when the in-process accessor registry is lost.
 pub const APPROLE_AGENT_SECRET_ID_TTL: &str = "48h";
 
+/// [`APPROLE_AGENT_SECRET_ID_TTL`] in seconds, for host-side age arithmetic
+/// (order 2568-yu6q rotates a running mirror before this clock runs out).
+pub const APPROLE_AGENT_SECRET_ID_TTL_SECS: u64 = 48 * 3600;
+
 /// Launch-scoped AppRole material for a long-running Vault Agent.
 ///
 /// The role ID is not confidential by itself, but it is kept private with the
