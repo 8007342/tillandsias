@@ -1,0 +1,40 @@
+# @trace spec:podman-registries-config
+# @trace order:2741-u47a
+#
+# The developer registries.conf deploy (scripts/lua/setup-podman-registries.lua,
+# the Lua port of the retired scripts/setup-podman-registries.sh) behaves as
+# the shell original did, side by side in scratch config homes with a stub
+# podman: no change and no backup when identical, ONE .prev when it differs,
+# identical legacy backups pruned and divergent ones kept, a missing source
+# refused with exit 1; a port that skips the rollback copy fails. Hermetic:
+# nothing reaches the real ~/.config/containers or a real podman.
+name: litmus:podman-registries-deploy-parity
+spec: podman-registries-config
+phase: pre-build
+size: quick
+severity: medium
+description: >
+  setup-podman-registries.lua leaves the shell original's config tree and exit
+  status in four scenarios, refuses a missing source like it, and a mutant that
+  drops the rollback copy is caught.
+
+preconditions:
+  - the plan binary (resolve_plan_binary); git history holding the pre-port original
+
+critical_path:
+  - step: "the Lua deploy matches the retired shell original, scenario by scenario, and the no-rollback mutant fails"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-setup-podman-registries-parity.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:podman-registries-parity:3 arms"
+
+observability:
+  traces:
+    - "@trace spec:podman-registries-config"
+  expected_log: "three arms: parity over four scenarios, the missing-source refusal, the no-rollback mutant"
+  log_fields:
+    spec: "podman-registries-config"
+    test: "podman-registries-deploy-parity"
+
+rollback:
+  on_failure: "read the FAIL line: it names the scenario and both config trees; the port is scripts/lua/setup-podman-registries.lua"
+  command: "grep -n 'prev\\|backup' scripts/lua/setup-podman-registries.lua"

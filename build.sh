@@ -2823,9 +2823,11 @@ if _forge_check_only_without_host_podman_setup; then
 elif _check_only_dispatch; then
     _info "Skipping host Podman registry setup for check-only dispatch (765-uti9)"
 elif [[ "$FLAG_INSTALL" != true ]]; then
-    "$SCRIPT_DIR/scripts/setup-podman-registries.sh" || {
+    # 2741-u47a: scripts/lua/setup-podman-registries.lua (the retired .sh's port).
+    _reg_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _reg_plan=""
+    if [[ -z "$_reg_plan" ]] || ! "$_reg_plan" script run "$SCRIPT_DIR/scripts/lua/setup-podman-registries.lua" -- --root "$SCRIPT_DIR"; then
         _warn "Failed to setup podman registries (non-fatal, build may continue)"
-    }
+    fi
 else
     _info "Skipping registries config for portable install (binary is self-contained)"
 fi
