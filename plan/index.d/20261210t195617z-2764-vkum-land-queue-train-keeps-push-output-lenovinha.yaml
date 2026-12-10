@@ -1,0 +1,22 @@
+packets:
+  - packet_id: land-queue-train-push-keeps-its-output-and-evicts-only-the-member-a-refusal-names
+    order: 2764-vkum
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:land-queue-host-door-names-its-cause"
+    owned_files: [scripts/land-queue.sh, scripts/lua/test-land-queue-trains.lua]
+    title: |
+      The land queue's train push sends its output to /dev/null, so a hook refusal and a lost race both read train:push-did-not-land, and a refusal that names the file one member deletes (blocked:stale-base-revert) splits every member instead of evicting that one
+    context: |
+      Reported by the coordinator (macuahuitl-fedora) on 2026-12-10, run294. #1175 gated green, but its push was refused by blocked:stale-base-revert for a file a merge commit dropped. That refusal sank two green 4-PR trains, each split into four single gates. The single-PR path has kept its push output since 1839-fuvg; the train path never did.
+    exit_criteria:
+      - a refused train push prints the push output and the first refusal line, so a hook refusal reads differently from a lost race
+      - when the refusal names files, only the member whose head deletes one leaves the train; the others ride one more train and land on it
+      - a refusal that names no member's file still sends every member one at a time, as before
+      - a train arm is red with the fix reverted and green with it
