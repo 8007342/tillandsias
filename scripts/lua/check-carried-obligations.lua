@@ -456,21 +456,26 @@ local function snapshot()
     end
     return SNAPSHOT
 end
-
 -- ORDER 2754-h4s3. A REF WHOSE PR IS CLOSED TAKES NOTHING. taken-by keyed on
 -- the ref alone, so a branch kept after its PR was closed (draft #1334,
 -- work/2221-rfaa, closed with a tombstone naming its successor; deleting a
 -- remote ref needs the operator) blocked the port it once carried for ever,
--- and the successor could only pass with a conflict waiver. Asked ONLY for a
--- ref that would otherwise take an item, once per ref: `gh pr view <ref>`.
--- CLOSED or MERGED: the ref takes nothing (stderr says
--- `taken-by-skipped:<ref>:pr-<state>`). OPEN (a draft included): it takes, as
--- before. No PR, no gh, offline, any error: today's behaviour, it takes — an
--- unknown never frees an item. TILLANDSIAS_CARRIED_GH names the gh to run (the
--- fixture's stub); the default is `gh` from PATH.
-local pr_state_cache = {}
-local function pr_state(name)
-    if pr_state_cache[name] ~= nil then return pr_state_cache[name] end
+-- and the successor could only pass with a conflict waiver. ONE call per run,
+-- made only when some ref would take an item, naming only those refs: a
+-- GraphQL query with one `pullRequests(headRefName:)` alias per ref.
+-- Measured on yoga 2026-12-10: per-ref `gh pr view` cost ~13 s a run; `gh pr
+-- list --state all` read all 2233 PRs in 10.6 s; `--search head:work/` stops
+-- at the search API's 1000-result cap (silently partial); the aliased query
+-- answered in 0.54 s. A ref with any OPEN PR (a draft included) takes, as
+-- before; one whose PRs are all CLOSED/MERGED takes nothing (stderr:
+-- `taken-by-skipped:<ref>:pr-<state>`). No PR, no gh, offline, any error:
+-- today's behaviour, it takes — an unknown never frees an item. gh hangs on a
+-- locked login keyring, so the call has a hard 10 s timeout; on timeout or
+-- error every ref takes and stderr says `taken-by-pr-state-unknown:<cause>`.
+-- TILLANDSIAS_CARRIED_GH names the gh to run (the fixture's stub).
+-- Returns ref -> "OPEN" | "CLOSED" | "MERGED" | "" (no PR), or nil (unknown).
+local function pr_states_for(names)
+    if #names == 0 then return {} end
     local gh = env.get("TILLANDSIAS_CARRIED_GH")
     if gh == nil or gh == "" then gh = "gh" end
     local genv = {}
@@ -478,21 +483,41 @@ local function pr_state(name)
         local v = env.get(k)
         if v and v ~= "" then genv[k] = v end
     end
-    local ok, r = pcall(proc.run, { argv = { gh, "pr", "view", name, "--json", "state", "--jq", ".state" },
-        env = genv, timeout_ms = 20000 })
-    local st = ""
-    if ok and r and r.status == "exited" and r.code == 0 then st = text.trim(r.stdout or "") end
-    pr_state_cache[name] = st
-    return st
-end
-local function pr_frees(name)
-    local st = pr_state(name)
-    if st == "CLOSED" or st == "MERGED" then
-        log.raw("  taken-by-skipped:" .. name .. ":pr-" .. st:lower() .. " (2754-h4s3) snapshot=" .. snapshot() .. "\n")
-        return true
+    local parts = {}
+    for i, n in ipairs(names) do
+        -- refs are git ref names: no quote or backslash can occur in them.
+        parts[#parts + 1] = string.format('r%d:pullRequests(headRefName:"%s",first:20){nodes{state}}', i, n)
     end
-    return false
+    local q = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+        .. table.concat(parts, " ") .. "}}"
+    local ok, r = pcall(proc.run, { argv = { gh, "api", "graphql",
+        "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" .. q,
+        "--jq", '.data.repository | to_entries[] | "\\(.key) \\([.value.nodes[].state] | join(","))"' },
+        env = genv, timeout_ms = 10000 })
+    local cause
+    if not ok or not r then cause = "gh-not-runnable"
+    elseif r.status ~= "exited" then cause = "gh-" .. tostring(r.status)
+    elseif r.code ~= 0 then cause = "gh-exit-" .. tostring(r.code)
+    end
+    if cause then
+        log.raw("  taken-by-pr-state-unknown:" .. cause .. " (2754-h4s3: every ref takes, as before)\n")
+        return nil
+    end
+    local states = {}
+    for _, l in ipairs(lines(r.stdout or "")) do
+        local i, sts = l:match("^r(%d+) ?(.*)$")
+        local n = i and names[tonumber(i)]
+        if n then
+            local st = ""
+            for s in (sts or ""):gmatch("%u+") do
+                if s == "OPEN" then st = "OPEN" elseif st == "" or st == "MERGED" then st = s end
+            end
+            states[n] = st
+        end
+    end
+    return states
 end
+
 
 -- Items another open work ref already deletes (ported or retired there): one
 -- `git diff --name-only --diff-filter=D merge-base..tip` per origin/work/*
@@ -525,6 +550,7 @@ local function taken_items()
         diverged[(d:gsub("^refs/remotes/origin%-diverged/", ""))] = true
     end
     -- END-1607-DIVERGED
+    local pending = {} -- 2754-h4s3: { ref, items } in ref order, judged after the loop
     local _, refs = git({ "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/work/" })
     for _, ref in ipairs(lines(refs)) do
         -- BEGIN-1607-SKIP
@@ -558,18 +584,29 @@ local function taken_items()
                 for _, f in ipairs(lines(own_del)) do by_ref[f] = true end
                 local takes = {}
                 for _, f in ipairs(lines(del)) do
-                    if by_ref[f] and not taken_cache[f] then takes[#takes + 1] = f end
+                    if by_ref[f] then takes[#takes + 1] = f end
                 end
-                -- 2754-h4s3: asked only when this ref would take something.
+                -- 2754-h4s3: held until every ref is read, then one PR query.
                 local rname = (ref:gsub("^origin/", ""))  -- not `name`: the 1607 cut removes it
-                if #takes > 0 and not pr_frees(rname) then
-                    for _, f in ipairs(takes) do taken_cache[f] = rname end
-                end
+                if #takes > 0 then pending[#pending + 1] = { ref = rname, items = takes } end
             end
         end
         -- BEGIN-1607-SKIP-END
         end
         -- END-1607-SKIP-END
+    end
+    local names = {}
+    for _, p in ipairs(pending) do names[#names + 1] = p.ref end
+    local states = pr_states_for(names) or {}
+    for _, p in ipairs(pending) do
+        local st = states[p.ref] or ""
+        if st == "CLOSED" or st == "MERGED" then
+            log.raw("  taken-by-skipped:" .. p.ref .. ":pr-" .. st:lower() .. " (2754-h4s3) snapshot=" .. snapshot() .. "\n")
+        else
+            for _, f in ipairs(p.items) do
+                if not taken_cache[f] then taken_cache[f] = p.ref end
+            end
+        end
     end
     return taken_cache
 end

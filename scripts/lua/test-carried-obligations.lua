@@ -151,7 +151,10 @@ write(".gitignore", ".cache/\n/remote.git/\n/late/\n/pre-*-guard.lua\n")
 G({ "init", "-q", "-b", "base" })
 G({ "add", "-A" }); G({ "commit", "-qm", "base" })
 fs.mkdir(REL .. "/.cache")
-fs.write(REL .. "/.cache/gh-stub", '#!/bin/sh\n[ -f "$(dirname "$0")/gh-state" ] || exit 1\ncat "$(dirname "$0")/gh-state"\n')
+-- The stub answers the guard's one GraphQL query: for the alias the query
+-- gives work/9999-take it prints `<alias> <STATE>`; no state file = no PR
+-- (`<alias> `, exit 0); gh-hang = a locked keyring (sleeps past the timeout).
+fs.write(REL .. "/.cache/gh-stub", '#!/bin/sh\nd=$(dirname "$0")\n[ -f "$d/gh-hang" ] && exec sleep 60\na=$(printf "%s" "$*" | sed -n \'s/.*[{ ]\\(r[0-9]*\\):pullRequests(headRefName:"work\\/9999-take".*/\\1/p\')\n[ -n "$a" ] || exit 0\nprintf "%s %s\\n" "$a" "$(cat "$d/gh-state" 2>/dev/null)"\nexit 0\n')
 proc.run({ argv = { "chmod", "+x", R .. "/.cache/gh-stub" }, timeout_ms = 10000 })
 GH_STUB = R .. "/.cache/gh-stub"
 
@@ -307,11 +310,28 @@ check("PR OPEN DRAFT: a ref whose PR is open (a draft included) still takes its 
 pr_state_is(nil)
 rc, o, e = judge(false)
 offered = o:match("due:(%S+)")
-check("PR NONE: a ref with no PR (gh exits non-zero) keeps today's behaviour and takes it (2754-h4s3)",
+check("PR NONE: a ref with no PR (absent from the list) keeps today's behaviour and takes it (2754-h4s3)",
     rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
         and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
         and not e:find("taken-by-skipped", 1, true),
     "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+-- 9f. GH HANGS (a locked login keyring): the PR says CLOSED, but gh never
+-- answers; the guard gives up at its 10 s limit, names the skip, and every
+-- ref takes as before. Bounded: the run must end well before the stub's 60 s.
+pr_state_is("CLOSED")
+fs.write(REL .. "/.cache/gh-hang", "1\n")
+local t0 = time.now_ms()
+rc, o, e = judge(false)
+local took = time.now_ms() - t0
+proc.run({ argv = { "rm", "-f", R .. "/.cache/gh-hang" }, timeout_ms = 10000 })
+pr_state_is(nil)
+offered = o:match("due:(%S+)")
+check("PR GH TIMEOUT: a hanging gh is cut off, named (taken-by-pr-state-unknown), and the ref still takes (2754-h4s3)",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("taken-by-pr-state-unknown:gh-", 1, true) ~= nil
+        and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
+        and took < 45000,
+    "rc=" .. rc .. " took=" .. took .. "ms offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 G({ "update-ref", "-d", "refs/remotes/origin/work/9999-take" })
 
 -- 9b. BLOCKED (2470-jqnv): an item an OPEN plan row blocks is skipped, and is
