@@ -1,4 +1,4 @@
-# @trace order:856-s56y — rendered by scripts/install-cycle-timer.sh
+# @trace order:856-s56y — rendered by scripts/lua/install-cycle-timer.lua
 # (@TOKEN@ placeholders); do not copy this .in file into systemd directly.
 [Unit]
 Description=Tillandsias unattended cycle (one fresh agent session per fire)

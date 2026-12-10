@@ -42,7 +42,7 @@
 import http from "node:http";
 import { lookup } from "node:dns/promises";
 import { Readable } from "node:stream";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { freemem, totalmem } from "node:os";
@@ -99,13 +99,39 @@ function loadProfile() {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
-        context_budget: Number(p.context_budget) || 0 };
+        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {} };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
   return { name: "default", roles: {}, max_resident: 0, preload: [], context_budget: 0 };
 }
 const PROFILE = loadProfile();
+// param_set (2722-eyvg, lane A of router-adaptive-runtime-and-ab-testing): every
+// runtime parameter a resident model runs with, declared in the role map's
+// profiles.<p>.param_sets. Its id is computed HERE from the fields, never read
+// from the key: one key=value line per field, keys in ascending byte order,
+// joined by LF, integers in decimal; id = first 12 hex of sha256. The Rust twin
+// is crates/tillandsias-metrics/src/param_set.rs; scripts/lua/check-lane-param-sets.lua
+// holds the keys and images/inference/lemonade-lane.sh to the same ids.
+function paramSetId(fields) {
+  const lines = [];
+  for (const k of Object.keys(fields).filter(k => !k.startsWith("_")).sort()) {
+    const v = fields[k];
+    if (!/^[a-z0-9_]+$/.test(k)) return null;
+    if (Number.isInteger(v) && v >= 0) lines.push(`${k}=${v}`);
+    else if (typeof v === "string" && v && !/[=\r\n]/.test(v)) lines.push(`${k}=${v}`);
+    else return null;
+  }
+  return lines.length ? createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 12) : null;
+}
+const PARAM_SETS = new Map();
+for (const [key, fields] of Object.entries(PROFILE.param_sets || {})) {
+  const id = paramSetId(fields || {});
+  if (!id || !fields.model) continue;
+  if (id !== key) console.error(`Lemonade router: param_set ${key} in the ${PROFILE.name} profile hashes to ${id}; spans name ${id}. ` +
+    "Re-key it (scripts/lua/check-lane-param-sets.lua prints the ids).");
+  PARAM_SETS.set(fields.model, { id, fields });
+}
 // Context meter (2691-pmru, B-W1 of context-metered-local-experts-router). Every
 // local turn is measured on the body the router forwards and answered with eight
 // x-context-* headers, the contract shared with the B0 meter (2685-8mn5).
@@ -167,6 +193,158 @@ function emitDelegateOutcome(role, model, status, startedAt, hinted) {
     status: Math.max(0, Math.floor(status)), latency_ms: Math.max(0, Date.now() - startedAt), hints: Boolean(hinted) };
   if (hinted && hostSample) ev.mem_free_mb = Math.floor(hostSample.free / 1048576);
   sendCurated(path, ev);
+}
+// Durable tunings (2727-w6xp C.1): the tray binds this host's layer, THIS
+// project's layer and the verdict record each names, read-only, under
+// TILLANDSIAS_ROUTER_TUNINGS_DIR. The router only reads them, with the
+// tuning_store loader's rules: verdict_id and a future expires_at present,
+// the named verdict record hashes to its id, is `promote`, and its
+// treatment_param_set is the tuning's param_set. Anything else is absent
+// ("-"). A layer's digest is the first 12 hex of sha256 over its canonical
+// JSON, as tuning_store::layer_digest computes it. Read per span (tiny files),
+// so a re-promotion is live; never written, never created.
+// Canonical JSON keeping number literals as written (serde's own text).
+function canonicalJson(text, dropTop) {
+  let i = 0;
+  const ws = () => { while (i < text.length && " \t\r\n".includes(text[i])) i++; };
+  const str = () => {
+    const s = i++;
+    while (text[i] !== '"') { if (text[i] === "\\") i++; if (i >= text.length) throw new Error("eof"); i++; }
+    i++;
+    return JSON.stringify(JSON.parse(text.slice(s, i)));
+  };
+  const val = (depth = 0) => {
+    ws();
+    const c = text[i];
+    if (c === "{") {
+      i++; let kv = []; ws();
+      if (text[i] === "}") { i++; return "{}"; }
+      for (;;) {
+        ws(); if (text[i] !== '"') throw new Error("key");
+        const k = str(); ws(); if (text[i++] !== ":") throw new Error("colon");
+        kv.push([JSON.parse(k), k, val(depth + 1)]); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i++] !== "}") throw new Error("object");
+        break;
+      }
+      if (new Set(kv.map(e => e[0])).size !== kv.length) throw new Error("dup");
+      if (depth === 0 && dropTop) kv = kv.filter(e => e[0] !== dropTop);
+      kv.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      return `{${kv.map(e => `${e[1]}:${e[2]}`).join(",")}}`;
+    }
+    if (c === "[") {
+      i++; const xs = []; ws();
+      if (text[i] === "]") { i++; return "[]"; }
+      for (;;) {
+        xs.push(val(depth + 1)); ws();
+        if (text[i] === ",") { i++; continue; }
+        if (text[i++] !== "]") throw new Error("array");
+        break;
+      }
+      return `[${xs.join(",")}]`;
+    }
+    if (c === '"') return str();
+    const m = /^(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+    if (!m) throw new Error("value");
+    i += m[0].length;
+    return m[0];
+  };
+  const out = val(); ws();
+  if (i !== text.length) throw new Error("trailing");
+  return out;
+}
+const sha12 = s => createHash("sha256").update(s).digest("hex").slice(0, 12);
+function tuningDigest(name, now = Date.now()) {
+  const dir = (process.env.TILLANDSIAS_ROUTER_TUNINGS_DIR || "").trim();
+  if (!dir) return undefined;
+  try {
+    const raw = readFileSync(`${dir}/${name}.json`, "utf8");
+    const t = JSON.parse(raw);
+    const id = t?.verdict_id;
+    if (typeof id !== "string" || !/^[0-9a-f]{12}$/.test(id)) return "-";
+    const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+    const exp = typeof t.expires_at === "string" && RFC3339.test(t.expires_at) ? Date.parse(t.expires_at) : NaN;
+    if (!Number.isFinite(exp) || exp <= now) return "-";
+    const vraw = readFileSync(`${dir}/verdicts/${id}.json`, "utf8");
+    const v = JSON.parse(vraw);
+    if (v?.verdict_id !== id || v.verdict !== "promote") return "-";
+    // Re-hash the record without its id, keeping its number literals.
+    if (sha12(canonicalJson(vraw, "verdict_id")) !== id) return "-";
+    if (typeof t.param_set !== "string" || t.param_set !== v.treatment_param_set) return "-";
+    return sha12(canonicalJson(raw));
+  } catch {
+    return "-";
+  }
+}
+// router.decision (2722-eyvg): one span per local chat turn, OpenTelemetry
+// semantics on a flat curated event: ids, the choice, the meter, the param_set
+// in effect, warmth, timings (ms) and an outcome. Counts, bools, enums and
+// tokens only; never prompt, answer or tool text. Sent after the response is
+// finished, fire-and-forget: to OPENCODE_ROUTER_METRICS_SOCKET when set, else
+// appended to OPENCODE_ROUTER_DECISION_FILE (local NDJSON, mode 0600) when set,
+// else nowhere. Its keys must stay inside ROUTER_DECISION in
+// crates/tillandsias-metrics/src/curated.rs, which refuses anything else.
+const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "parent", "harness", "profile", "host_class",
+  "lane", "role", "model", "model_digest", "candidates", "rejected_fit", "rejected_busy", "pinned_role",
+  "tokens", "budget", "over", "param_set", "params_source", "np", "ctx", "kv_unified", "batch", "ubatch",
+  "tune_session", "tune_project", "tune_host", "exp", "arm", "warm", "cold_load_ms",
+  "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome"]);
+const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
+function newSpan() {
+  return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
+    pinned: false, outcome: "upstream_err" };
+}
+const count = n => Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+function decisionEvent(span) {
+  const ps = PARAM_SETS.get(span.model);
+  const f = ps?.fields ?? {};
+  const total = Date.now() - span.t0;
+  const gen = span.ttft !== undefined ? total - span.ttft : 0;
+  const ev = { v: 1, kind: "router.decision", session: SESSION_ID, trace: span.trace,
+    harness: curatedToken(process.env.OPENCODE_ROUTER_HARNESS || "opencode"), profile: curatedToken(PROFILE.name),
+    lane: span.lane || "chat", role: curatedToken(span.role), model: curatedToken(span.model), candidates: count(span.candidates) ?? 0,
+    rejected_fit: count(span.rejectedFit), pinned_role: Boolean(span.pinned),
+    tokens: count(span.metered?.tokens), budget: span.metered ? count(Number(CONTEXT_BUDGET) || 0) : undefined,
+    over: span.metered ? Boolean(span.metered.over) : undefined,
+    param_set: ps ? ps.id : "-", params_source: ps ? "declared" : "unknown",
+    np: count(f.np), ctx: count(f.ctx_size), kv_unified: ps ? f.kv_unified === 1 : undefined,
+    batch: count(f.b), ubatch: count(f.ub), warm: span.warm,
+    tune_project: tuningDigest("project"), tune_host: tuningDigest("host"),
+    queue_wait: count(span.queueWait), ttft: count(span.ttft), total: count(total) ?? 0,
+    tok_out: count(span.tokOut), tok_s_x100: span.tokOut && gen > 0 ? count(span.tokOut * 100000 / gen) : undefined,
+    outcome: span.outcome };
+  for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
+  return ev;
+}
+// The router's own admission, before anything leaves: a key off the allowlist
+// or a text-named key is refused here, named, and nothing is sent.
+function decisionRefusal(ev) {
+  for (const k of Object.keys(ev)) {
+    if (TEXT_FIELDS.test(k)) return `text-field:${curatedToken(k)}`;
+    if (!DECISION_FIELDS.has(k)) return `unknown-field:${curatedToken(k)}`;
+    const v = ev[k];
+    if (typeof v === "string" && (!v || v.length > 128 || /[^A-Za-z0-9._:/+-]/.test(v))) return `token-charset:${k}`;
+    if (v !== null && typeof v === "object") return `wrong-type:${k}`;
+  }
+  return null;
+}
+function emitDecision(span) {
+  const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
+  const file = process.env.OPENCODE_ROUTER_DECISION_FILE;
+  if (!path && !file) return;
+  const ev = decisionEvent(span);
+  const why = decisionRefusal(ev);
+  if (why) {
+    console.error(`Lemonade router: router.decision not sent (refused:curated-event:${why}). ` +
+      "Why: a span carries counts, ids and enums only. Remedy: keep decisionEvent() inside DECISION_FIELDS and ROUTER_DECISION in curated.rs.");
+    return;
+  }
+  if (path) return sendCurated(path, ev);
+  try {
+    appendFileSync(file, JSON.stringify(ev) + "\n", { mode: 0o600 });
+  } catch (e) {
+    console.error(`Lemonade router: router.decision not written to ${file} (${e.code || e.message})`);
+  }
 }
 function emitFirstTurn(model, metered) {
   const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
@@ -406,9 +584,11 @@ async function awaitSlot(model, catalog, signal) {
 // Residency bound: a pick that is not loaded, in a full pool, would evict.
 // Keep to a loaded model that fits instead; with none, wait for a slot, then
 // busy.
+let lastHealth = null;
 async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
   const h = await residency(signal);
+  lastHealth = h;
   if (admits(h, selected, catalog)) return selected;
   const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
   const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
@@ -510,14 +690,21 @@ function pick(models, task, images, tools, chars, pinnedRole = null) {
 const PINNED = { fast: "FAST", code: "CODE", think: "THINK", delegate: "DELEGATE", vision: "VISION" };
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
+  const span = newSpan();
   try {
-    return await routeTurn(res, payload, controller);
+    return await routeTurn(res, payload, controller, span);
   } catch (e) {
-    if (e instanceof Busy) return explain(res, payload, busyText(e.message));
+    if (e instanceof Busy) {
+      span.outcome = "busy";
+      return explain(res, payload, busyText(e.message));
+    }
+    span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
     throw e;
+  } finally {
+    emitDecision(span);
   }
 }
-async function routeTurn(res, payload, controller) {
+async function routeTurn(res, payload, controller, span) {
   let models;
   try {
     models = await inventory(controller.signal);
@@ -532,25 +719,37 @@ async function routeTurn(res, payload, controller) {
   const chars = JSON.stringify(payload.messages).length + JSON.stringify(payload.tools ?? []).length;
   const pinned = PINNED[String(payload.model || "").replace(/^lemonade-router\//, "")] ?? null;
   const task = pinned ?? await classify(models, contentText(text?.content), controller.signal);
+  span.pinned = pinned !== null;
+  span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
+  span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, chars)(m)).length;
+  span.rejectedFit = models.length - span.candidates;
   let selected = pick(models, task, images, tools, chars, pinned);
   if (!selected) {
+    span.outcome = "fit_fail";
     // Loud and specific: name the measured need and the largest loaded context,
     // so a ctx_size shortfall is not mistaken for a missing capability.
     const need = Math.ceil(chars / 3) + 2048;
     const widest = Math.max(0, ...models.map(m => Number(m.context_length) || 0));
     return explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
   }
+  const queued = Date.now();
   selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
+  span.model = selected.id;
+  if (lastHealth) span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
   const metered = meter(payload, selected.id);
+  span.metered = metered;
   dumpFirstTurn(payload, selected.id, metered);
   emitFirstTurn(selected.id, metered);
   if (metered.over && metered.calibrated) {
+    span.outcome = "fit_fail";
     return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
       `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +
       "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
   }
   await admitted(selected.id, controller.signal);
+  span.queueWait = Date.now() - queued;
   const body = { ...payload, model: selected.id };
+  const sent = Date.now();
   let response;
   try {
     response = await upstreamFetch(`${upstream}/chat/completions`, {
@@ -560,6 +759,7 @@ async function routeTurn(res, payload, controller) {
     if (controller.signal.aborted || e instanceof Busy) throw e;
     return explain(res, payload, unreachable(e.cause?.code || e.message));
   }
+  span.outcome = response.ok ? "ok" : "upstream_err";
   res.writeHead(response.status, {
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,
@@ -570,8 +770,21 @@ async function routeTurn(res, payload, controller) {
     "cache-control": "no-store"
   });
   if (!response.body) return res.end();
+  // TTFT and output tokens for the span: the first byte's time, and the
+  // completion_tokens COUNT from the usage block at the tail. No text is kept
+  // past this listener beyond a 4 KiB rolling tail that is only matched for a number.
+  let tail = "";
   await new Promise((resolve, reject) => {
     const source = Readable.fromWeb(response.body);
+    source.on("data", c => {
+      if (span.ttft === undefined) span.ttft = Date.now() - sent;
+      tail = (tail + c).slice(-4096);
+    });
+    source.on("end", () => {
+      const m = tail.match(/"completion_tokens"\s*:\s*(\d+)/g);
+      if (m) span.tokOut = Number(m[m.length - 1].match(/(\d+)$/)[1]);
+      tail = "";
+    });
     source.on("error", reject);
     res.on("error", reject);
     res.on("finish", resolve);
@@ -711,9 +924,17 @@ function delegateHints(model, health, healthAt) {
   }
   return hints.filter(h => h.source && h.sampled_at);
 }
-async function delegate(res, payload, controller) {
+// 2724-v2qd: `span` is the call's router.decision (lane=delegate), emitted by
+// the caller once the response is written. Outcome: ok on a 2xx answer; busy
+// on the busy refusals; fit_fail when the call cannot be placed (no role, a
+// stale or bad excerpt, no task, nothing resident); upstream_err otherwise.
+async function delegate(res, payload, controller, span) {
   const role = String(payload?.role ?? "");
   const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
+  if (role) span.role = role;
+  span.pinned = true;
+  span.candidates = candidates.length;
+  span.outcome = "fit_fail";
   if (!candidates.length) return refuseDelegate(res, 422, "no-role", role || "-");
   const task = typeof payload?.task === "string" ? payload.task : "";
   if (!task) return fail(res, 400, "delegate needs a non-empty task string.");
@@ -724,6 +945,7 @@ async function delegate(res, payload, controller) {
     try { e = await expandExcerpt(id, controller.signal); }
     catch (err) {
       if (controller.signal.aborted) throw err;
+      span.outcome = "upstream_err";
       return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${err.cause?.code || err.message}).`);
     }
     if (e.status === 409 || e.v?.stale === true) return refuseDelegate(res, 409, "stale", id);
@@ -734,7 +956,7 @@ async function delegate(res, payload, controller) {
   const h = await residency(controller.signal);
   const healthAt = new Date().toISOString();
   // The first candidate that is resident and serving; none: the first is named.
-  if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
+  if (!h) { span.outcome = "busy"; return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" }); }
   const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
   if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
   const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
@@ -742,6 +964,10 @@ async function delegate(res, payload, controller) {
   const max = Number(payload?.max_output_tokens);
   if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
   const metered = meter(body, model);
+  span.model = model;
+  span.warm = true; // resident-only: the call is never sent to an unloaded model
+  span.metered = metered;
+  span.outcome = "upstream_err";
   const startedAt = Date.now();
   let r;
   try {
@@ -753,7 +979,13 @@ async function delegate(res, payload, controller) {
     return fail(res, 502, unreachable(err.cause?.code || err.message));
   }
   const text = await r.text();
+  span.ttft = Date.now() - startedAt; // non-streamed: the whole answer is the first byte
+  const used = text.match(/"completion_tokens"\s*:\s*(\d+)/g);
+  if (used) span.tokOut = Number(used[used.length - 1].match(/(\d+)$/)[1]);
   emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
+  if (r.status === 503 || r.status === 429) span.outcome = "busy";
+  else if (r.status === 403 && /not-resident/.test(text)) span.outcome = "fit_fail";
+  else if (r.ok) span.outcome = "ok";
   if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
   if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",
@@ -802,7 +1034,18 @@ async function handle(req, res) {
         if (raw.length > 1024 * 1024) return fail(res, 413, "Request is too large.");
       }
       // Never serialised: concurrent delegations meet the relay's per-model cap.
-      return await delegate(res, JSON.parse(raw), controller);
+      // 2724-v2qd: exactly one router.decision (lane=delegate) per call, sent
+      // from finally, after the response is written. Counts and tokens only.
+      const span = newSpan();
+      span.lane = "delegate";
+      try {
+        return await delegate(res, JSON.parse(raw), controller, span);
+      } catch (e) {
+        span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
+        throw e;
+      } finally {
+        emitDecision(span);
+      }
     } catch (e) {
       if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
       return;

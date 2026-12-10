@@ -1,0 +1,25 @@
+packets:
+  - packet_id: carried-taken-by-skips-refs-whose-pr-is-closed
+    order: 2754-h4s3
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [carried-obligations, gate]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a guard change; the closure is a fixture with the three arms named below on the branch, red against the current taken_items()"
+    owned_files: [scripts/lua/check-carried-obligations.lua, scripts/lua/test-carried-obligations.lua]
+    title: |
+      check-carried-obligations taken_items() counts a .sh as taken by any unmerged origin/work/* ref, even one whose PR is closed or tombstoned, so a kept, abandoned branch blocks that port forever
+    context: |
+      Measured on 2754-yygq (2026-12-10): draft #1334 (work/2221-rfaa) was closed with a tombstone naming 2754-yygq as its
+      successor, and the guard still answered refused:carried:paid-but-taken-by:work/2221-rfaa:scripts/check-refusal-affordance-added.sh.
+      taken_items() (lines 466-531) walks refs/remotes/origin/work/* and never reads PR state; deleting the ref needs the
+      operator, so the only clear was a conflict waiver. Coordinator (macuahuitl) ruling: skip a ref whose PR is closed or
+      tombstoned. Folded into yoga's next debt bundle.
+    exit_criteria:
+      - a ref whose PR is closed (or tombstoned) does not take an item
+      - a ref whose PR is an open draft still takes it
+      - a ref with no PR at all keeps today's behaviour (takes it)

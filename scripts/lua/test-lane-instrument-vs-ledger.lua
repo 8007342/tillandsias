@@ -1,5 +1,5 @@
 -- @trace order:1060-6fx7, order:2208-vxb6
--- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/check-issue-citation-convention.sh lib/lua/common/ crates/tillandsias-plan/ README.md plan/index.yaml
+-- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/check-issue-citation-convention.sh lib/lua/common/ crates/tillandsias-plan/ README.md plan/index.yaml scripts/plan-lane-paths.txt
 --
 -- test-lane-instrument-vs-ledger.lua — PORTED from
 -- test-lane-instrument-vs-ledger.sh (2208-vxb6), same arms, same lines.
@@ -73,6 +73,7 @@ git({ "config", "core.hooksPath", ".git/hooks" })
 git({ "config", "core.autocrlf", "false" })
 proc.run{ argv = { "mkdir", "-p", WC .. "/scripts/hooks", WC .. "/plan/index.d" } }
 proc.run{ argv = { "cp", GUARD, WC .. "/scripts/hooks/pre-push-local-gate.sh" } }
+proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
 for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" .. f } } end
 end

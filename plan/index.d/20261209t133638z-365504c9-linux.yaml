@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-models-release-litmus-drift-v56-12-9-1
+    field: status
+    value: completed
+    ts: "2026-12-09T13:36:38Z"
+    host: linux
+
+events:
+  - packet_id: local-models-release-litmus-drift-v56-12-9-1
+    event:
+      type: completed
+      ts: "2026-12-09T13:36:38Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2174 merged at d1d82221e0feba58427a582a321203204468b8cd (land-train with #2175,#2181). local-models-role-map, inference-model-preload-policy and expert-serve-endpoint-shape pins follow their code and pass at --phase pre-build.

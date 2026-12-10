@@ -1,5 +1,5 @@
 -- @trace order:1316-bnzt, order:2152-lqrf, order:2153-trn1, order:2174-dail, order:2398-zvug, order:2416-57a6, spec:ci-release
--- inputs: build.sh Cargo.toml .gitattributes images/default/lib-common.sh methodology/cheatsheets.yaml methodology/convergence.yaml methodology/multi-host-development.yaml methodology.yaml openspec/litmus-bindings.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md rust-toolchain.toml scripts/allocate-gate-step-prefix.sh scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/build-macos-tray.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/check-credential-channel.sh scripts/check-host-tools.sh scripts/check-issue-citation-convention.sh scripts/check-litmus-pin-claims.sh scripts/check-mo-full-attestations.sh scripts/lua/check-native-lint-attested.lua scripts/check-no-competing-gate.sh scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/check-scorable-obligation-added.sh scripts/check-script-exec-bits.sh scripts/cycle-preflight.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/gate-steps.d/README.md scripts/hooks/pre-push-linux-next-merged.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-dispatch-reap.sh scripts/lib-env-forward.sh scripts/lib-freeze-paths.sh scripts/litmus-covering-specs.sh scripts/local-ci.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-cross-target-build.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-oom-postmortem.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-unrunnable-platform-arms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/land-queue-host-door.lua scripts/lua/probe-remote-reachable.lua scripts/lua/shadow-intake.lua scripts/lua/test-archiver-ruby-could-not-run.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/test-gate-step-append-no-conflict.lua scripts/lua/test-gate-step-inputs.lua scripts/lua/test-land-auth-retry.lua scripts/lua/test-land-push-bounded.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/lua/test-toolbox-refusal-wsl-exception.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/run-litmus-test.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/test-gate-stamp-memoization.sh scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/
+-- inputs: build.sh Cargo.toml .gitattributes images/default/lib-common.sh methodology/cheatsheets.yaml methodology/convergence.yaml methodology/multi-host-development.yaml methodology.yaml openspec/litmus-bindings.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md rust-toolchain.toml scripts/allocate-gate-step-prefix.sh scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/build-macos-tray.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/check-credential-channel.sh scripts/check-host-tools.sh scripts/check-issue-citation-convention.sh scripts/check-litmus-pin-claims.sh scripts/check-mo-full-attestations.sh scripts/lua/check-native-lint-attested.lua scripts/check-no-competing-gate.sh scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/check-scorable-obligation-added.sh scripts/check-script-exec-bits.sh scripts/cycle-preflight.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/gate-steps.d/README.md scripts/hooks/pre-push-linux-next-merged.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-dispatch-reap.sh scripts/lib-env-forward.sh scripts/lib-freeze-paths.sh scripts/litmus-covering-specs.sh scripts/local-ci.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-cross-target-build.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-oom-postmortem.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-unrunnable-platform-arms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/land-queue-host-door.lua scripts/lua/probe-remote-reachable.lua scripts/lua/shadow-intake.lua scripts/lua/test-archiver-ruby-could-not-run.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/test-gate-step-append-no-conflict.lua scripts/lua/test-gate-step-inputs.lua scripts/lua/test-land-auth-retry.lua scripts/lua/test-land-push-bounded.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/lua/test-toolbox-refusal-wsl-exception.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/run-litmus-test.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/test-gate-stamp-memoization.sh scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/ scripts/plan-lane-paths.txt
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-trains.lua — scripts/land-queue.sh, arms 40-63 of the former
@@ -214,7 +214,7 @@ arm("ARM 51: against a proof, a changed declared input RUNS, a docs-only change 
 -- ordinary branch are not (premise: this repo has no gate stamp).
 local C53 = TMP .. "/arm53"
 L:must("set -e\nC=" .. q(C53) .. "\nmkdir -p \"$C/w/scripts/hooks\"\ngit init -q --bare \"$C/r.git\"\ncp " .. q(L.ROOT .. "/scripts/hooks/pre-push-local-gate.sh")
-    .. " \"$C/w/scripts/hooks/\"; cp " .. q(L.ROOT .. "/scripts/gate-stamp.sh") .. " \"$C/w/scripts/\"\n"
+    .. " \"$C/w/scripts/hooks/\"; cp " .. q(L.ROOT .. "/scripts/gate-stamp.sh") .. " \"$C/w/scripts/\"; cp " .. q(L.ROOT .. "/scripts/plan-lane-paths.txt") .. " \"$C/w/scripts/\"\n"
     .. "git -C \"$C/w\" init -q; git -C \"$C/w\" config user.email t@l; git -C \"$C/w\" config user.name t; git -C \"$C/w\" config commit.gpgsign false\n"
     .. "git -C \"$C/w\" add -A; git -C \"$C/w\" commit -qm base\ngit -C \"$C/w\" push -q \"$C/r.git\" HEAD:refs/heads/linux-next 2>/dev/null\n"
     .. "printf '#!/bin/sh\\nexec bash scripts/hooks/pre-push-local-gate.sh \"$@\"\\n' > \"$C/w/.git/hooks/pre-push\"; chmod +x \"$C/w/.git/hooks/pre-push\"")
@@ -748,6 +748,62 @@ out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "6", TINY_LINES = "150" })
 arm("ARM 66f: a deferred tiny PR rides the next round with a later tiny one, after a big one lands solo",
     line(out, "^deferred:tiny%-awaiting%-train:#78 ") and line(out, "^land:79 ") and not line(out, "^land:79 .*train=")
     and landed(out, "^train: 2 members #78,#80") == 1 and landed(out, "^land:(%d+) .*train=") == 2 and gates(S) == 2,
+    "gates=" .. gates(S) .. " " .. out)
+-- ──────────────────────────────────────────────────────────── ARM 66g-i
+-- ORDER 2714-tx5w (run279: #2139, #2149, #2154 deferred every run, never trained).
+-- (g) a tiny PR that CONFLICTS WITH THE TRUNK is named by the train round and is
+-- NOT deferred: the one-at-a-time path takes it, so its conflict is evicted with
+-- the comment that reaches the author. PRE-FIX: deferred:tiny-awaiting-train, silent.
+S = L:scaffold("arm66g")
+L:candidate(S, "1681-aaaa", "a66g.txt", "A")
+L:candidate(S, "1682-bbbb", "b66g.txt", "B")
+L:must("set -e\nW=" .. q(S.WORK) .. "\nprintf 'TRUNK\\n' > \"$W/a66g.txt\"; git -C \"$W\" add -A; git -C \"$W\" commit -q -m trunk-a66g; git -C \"$W\" push -q origin linux-next")
+L:prs(S, { { 81, "work/1681-aaaa", false, "fix(1681-aaaa): conflicts" }, { 82, "work/1682-bbbb", false, "fix(1682-bbbb): clean" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66g: a tiny PR conflicting with the trunk is named train:conflict with-trunk and evicted, never deferred",
+    line(out, "^train:conflict:#81 with%-trunk ") and line(out, "^evict:land%-queue:81:conflict:")
+    and not line(out, "^deferred:tiny%-awaiting%-train:#81 "), "gates=" .. gates(S) .. " " .. out)
+-- (h) the staleness valve: with TINY_MAX_DEFERS=1 a lone tiny PR is deferred on
+-- its first run and gated solo, named tiny-stale, on its second (same log root).
+-- CONTROL: the first run gates nothing.
+S = L:scaffold("arm66h")
+L:candidate(S, "1683-aaaa", "a66h.txt", "A")
+L:prs(S, { { 83, "work/1683-aaaa", false, "fix(1683-aaaa): lonely" } })
+L:gate(S, GATED)
+local STALE = { BATCH_K = "3", HEAVY_MAX = "6", TINY_LINES = "150", extra = { TILLANDSIAS_LAND_QUEUE_TINY_MAX_DEFERS = "1" } }
+local out1 = L:run_queue(S, STALE)
+local g1 = gates(S)
+out = L:run_queue(S, STALE)
+arm("ARM 66h: a tiny PR deferred on TINY_MAX_DEFERS runs is gated solo next run, named tiny-stale",
+    line(out1, "^deferred:tiny%-awaiting%-train:#83 .*deferred=1/1 ") and g1 == 0
+    and line(out, "^tiny%-stale:#83 .*deferred=1 max=1 ") and line(out, "^land:83 ") and gates(S) == 1,
+    "g1=" .. g1 .. " gates=" .. gates(S) .. "\n" .. out1 .. "\n---\n" .. out)
+-- (i) a tiny-only train forms from the members that merge, while one that
+-- conflicts only with an earlier MEMBER (same file) is named with-member and waits.
+S = L:scaffold("arm66i")
+L:candidate(S, "1684-aaaa", "s66i.txt", "A")
+L:candidate(S, "1685-bbbb", "s66i.txt", "B")
+L:candidate(S, "1686-cccc", "c66i.txt", "C")
+L:prs(S, { { 84, "work/1684-aaaa", false, "fix: a" }, { 85, "work/1685-bbbb", false, "fix: b" }, { 86, "work/1686-cccc", false, "fix: c" } })
+L:gate(S, GATED)
+out = L:run_queue(S, TINY)
+arm("ARM 66i: tiny-only PRs sharing no file train together; a member-only conflict is named with-member, not with-trunk",
+    landed(out, "^train: 2 members #84,#86") == 1 and line(out, "^train:conflict:#85 with%-member ")
+    and not line(out, "^train:conflict:#85 with%-trunk "), "gates=" .. gates(S) .. " " .. out)
+
+-- ARM 67 (2723-zfsa): a green train whose bound pre-build litmus is red does not
+-- land as a train; nobody is evicted BY the train, every member goes one at a
+-- time, and the solo path (whose own bound run is the same stub) evicts each.
+S = L:scaffold("arm67")
+prs_n(S, cands(S, { { "1671-aaaa", "a67.txt" }, { "1672-bbbb", "b67.txt" } }))
+L:gate(S, GATED)
+local stub67 = S.dir .. "/bound-litmus.sh"
+L:must("printf '%s' " .. q("echo 'violation:bound-prebuild-litmus:1-red:litmus:x'\nexit 1\n") .. " > " .. q(stub67))
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = "bash " .. stub67 })
+arm("ARM 67: a green train with a RED bound litmus lands nothing as a train and sends both members one at a time, where each is evicted naming the test",
+    line(out, "^train:red:bound%-litmus:1%-red:litmus:x") and landed(out, "^land:6%d .*train=") == 0
+    and line(out, "^evict:land%-queue:61:bound%-litmus%-red:") and line(out, "^evict:land%-queue:62:bound%-litmus%-red:"),
     "gates=" .. gates(S) .. " " .. out)
 
 T:finish()

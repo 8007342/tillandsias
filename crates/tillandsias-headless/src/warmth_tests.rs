@@ -20,6 +20,8 @@ struct Fake {
     llm_max: i64,
     loads: RefCell<Vec<String>>,
     unloads: RefCell<Vec<String>>,
+    /// Every /load body, verbatim (2737-a5zp).
+    bodies: RefCell<Vec<String>>,
 }
 
 fn kind(id: &str) -> &'static str {
@@ -39,6 +41,7 @@ impl Fake {
             llm_max,
             loads: RefCell::new(Vec::new()),
             unloads: RefCell::new(Vec::new()),
+            bodies: RefCell::new(Vec::new()),
         }
     }
     fn names(&self) -> Vec<String> {
@@ -78,6 +81,7 @@ impl PreloadAdmin for Fake {
     fn load(&self, body: &str) -> Result<(), String> {
         let m = model_of(body);
         self.loads.borrow_mut().push(m.clone());
+        self.bodies.borrow_mut().push(body.to_string());
         self.resident
             .borrow_mut()
             .push((m.clone(), kind(&m).to_string(), false));
@@ -965,5 +969,358 @@ fn pin_no_save_options_in_the_source() {
         include_str!("lemonade_role_preload.rs"),
     ] {
         assert!(!src.contains("\"save_options\""));
+    }
+}
+
+/// 2727-w6xp: warmth feeds a span's cold_load_ms: every `warmth.loaded`
+/// event carries the measured `/load` time on the warmth stream.
+#[test]
+fn h_warmth_loaded_events_carry_the_measured_load_time() {
+    let mut w = warmth(&map(&[EMB, RTR], 3, PINNED));
+    let fake = Fake::new(&[], &ALL, 8);
+    let sink = VecSink::default();
+    w.handle(
+        Trigger::ForgeOpen("p".into()),
+        &fake,
+        &adm(),
+        &CALM,
+        &sink,
+        Instant::now(),
+    );
+    let loads: Vec<u64> = sink
+        .0
+        .borrow()
+        .iter()
+        .filter_map(|e| match e {
+            WarmthEvent::Loaded { load_ms, .. } => Some(*load_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(!loads.is_empty(), "forge open loads the preload set");
+    assert!(
+        loads.iter().all(|ms| *ms < 60_000),
+        "a fake load is fast: {loads:?}"
+    );
+}
+
+// 2727-w6xp (task C.4): the first caller of the param_set gate -------------
+
+mod host_tuning_arms {
+    use super::*;
+    use chrono::TimeZone as _;
+    use serde_json::{Value, json};
+    use tillandsias_metrics::ab_verdict::{Experiment, verdict_id};
+    use tillandsias_metrics::tuning_store::{Store, pinned_param_sets};
+
+    const CTL: &str = "aaaaaaaaaaaa";
+    const TRT: &str = "bbbbbbbbbbbb";
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::Utc
+            .with_ymd_and_hms(2026, 12, 20, 12, 0, 0)
+            .unwrap()
+    }
+
+    /// The role map with `rtr`'s default param_set = the verdict's control.
+    fn tuned_map() -> String {
+        map(
+            &[RTR],
+            3,
+            &format!(r#","param_sets":{{"{CTL}":{{"model":"rtr","np":1}}}}"#),
+        )
+    }
+
+    fn verdict(expires: &str) -> Value {
+        let mut v = json!({"v":1,"kind":"router.verdict","exp":"np4-kvu-qwen3-4b",
+            "verdict":"promote","reason":"ci-better","metric":"tok_s","seed":7,
+            "resamples":10000,"sessions_control":30,"sessions_treatment":30,"spans":120,
+            "contaminated":0,"days":8,"control_param_set":CTL,"treatment_param_set":TRT,
+            "scope":"host","computed_at":"2026-12-10T12:00:00Z","expires_at":expires});
+        v["verdict_id"] = json!(verdict_id(&v));
+        v
+    }
+
+    /// A store holding a host tuning promoted from `verdict(expires)`.
+    fn store(expires: &str) -> (tempfile::TempDir, Store, String) {
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::open(&t.path().join("router")).unwrap();
+        let v = verdict(expires);
+        s.write_verdict(&v).unwrap();
+        let id = v["verdict_id"].as_str().unwrap().to_string();
+        // promote while it is live; expiry is judged again at load time
+        let at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .unwrap();
+        s.promote(&id, at).unwrap();
+        (t, s, id)
+    }
+
+    fn defaults() -> std::collections::BTreeMap<String, String> {
+        role_map_param_sets(&tuned_map(), "t")
+    }
+
+    fn run(w: &mut Warmth) -> Outcome {
+        let fake = Fake::new(&[], &ALL, 8);
+        w.handle(
+            Trigger::ForgeOpen("p".into()),
+            &fake,
+            &adm(),
+            &CALM,
+            &VecSink::default(),
+            Instant::now(),
+        )
+    }
+
+    #[test]
+    fn a_a_valid_host_tuning_is_pinned_and_admitted() {
+        let (_t, s, _) = store("2027-01-19T12:00:00Z");
+        let ht = host_tuning(&s, &defaults(), now());
+        assert_eq!(
+            ht,
+            Some(HostTuning {
+                model: RTR.into(),
+                param_set: TRT.into()
+            })
+        );
+        let mut w = warmth(&tuned_map());
+        w.set_host_tuning(ht);
+        assert_eq!(w.host_pins().into_iter().collect::<Vec<_>>(), vec![TRT]);
+        let out = run(&mut w);
+        assert!(out.loaded.contains(&RTR.to_string()), "{:?}", out.loaded);
+        // 2737-a5zp: TRT is pinned, but this map declares no fields for it,
+        // so the load is refused as unknown and the default runs (None). The
+        // declared-treatment path is `treatment_load_body`'s arms.
+        assert!(out.param_sets.is_empty(), "{:?}", out.param_sets);
+    }
+
+    /// Negative control for the gate itself: `Some(id)` with an empty pin set
+    /// is refused with why/remedy and nothing loads.
+    #[test]
+    fn a_negative_control_an_unpinned_set_is_refused_by_the_gate() {
+        let r = adm()
+            .lock()
+            .unwrap()
+            .advise_param_set(
+                LANE,
+                RTR,
+                Some(TRT),
+                &Default::default(),
+                "standard/llm",
+                1,
+                &[],
+                now_instant(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(r.starts_with(&format!("refused:load-admission:unpinned-param-set:{TRT}")));
+        assert!(r.contains("\n  why: ") && r.contains("\n  remedy: "));
+    }
+
+    fn now_instant() -> Instant {
+        Instant::now()
+    }
+
+    #[test]
+    fn b_an_expired_verdict_is_never_pinned() {
+        let (_t, s, _) = store("2026-12-15T12:00:00Z");
+        assert_eq!(host_tuning(&s, &defaults(), now()), None);
+    }
+
+    #[test]
+    fn c_an_edited_verdict_is_never_pinned() {
+        let (t, s, id) = store("2027-01-19T12:00:00Z");
+        let p = t.path().join("router/verdicts").join(format!("{id}.json"));
+        let body = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace("\"seed\": 7", "\"seed\": 8");
+        std::fs::write(&p, body).unwrap();
+        assert_eq!(host_tuning(&s, &defaults(), now()), None);
+    }
+
+    #[test]
+    fn d_no_tuning_leaves_the_role_map_default_unchanged() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::open(&t.path().join("router")).unwrap();
+        assert_eq!(host_tuning(&s, &defaults(), now()), None);
+        let mut w = warmth(&tuned_map());
+        w.set_host_tuning(None);
+        assert!(w.host_pins().is_empty());
+        let out = run(&mut w);
+        assert!(out.loaded.contains(&RTR.to_string()), "{:?}", out.loaded);
+        assert!(out.param_sets.is_empty(), "the default runs as None");
+        // a tuning for another model leaves this one on its default too
+        w.set_host_tuning(Some(HostTuning {
+            model: "code".into(),
+            param_set: TRT.into(),
+        }));
+        assert_eq!(w.tuned_param_set(RTR), None);
+    }
+
+    #[test]
+    fn e_a_set_experiments_flag_does_not_make_warmth_pin_an_arm() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Store::open(&t.path().join("router")).unwrap();
+        let e = Experiment::from_json(&json!({"id":"exp2","metric":"tok_s",
+            "arms":{"control":{"param_set":CTL},"treatment":{"param_set":TRT}}}))
+        .unwrap();
+        std::fs::write(
+            t.path().join("router/experiments.json"),
+            json!({"experiments":[{"id":"exp2","metric":"tok_s",
+                "arms":{"control":{"param_set":CTL},"treatment":{"param_set":TRT}}}]})
+            .to_string(),
+        )
+        .unwrap();
+        // the flag enables the arm for the store's pin set ...
+        let on = pinned_param_sets(&s, &[e], Some("exp2"), now());
+        assert!(on.contains(TRT), "positive control: the flag pins the arm");
+        // ... but warmth's host-only resolver never pins it
+        assert_eq!(host_tuning(&s, &defaults(), now()), None);
+        let mut w = warmth(&tuned_map());
+        w.set_host_tuning(host_tuning(&s, &defaults(), now()));
+        let out = run(&mut w);
+        assert!(out.param_sets.is_empty());
+    }
+}
+
+// 2737-a5zp: a promoted tuning reaches the /load body -----------------------
+
+mod treatment_load_body {
+    use super::*;
+    use crate::lemonade_role_preload::load_body_with;
+    use serde_json::{Value, json};
+
+    /// The treatment's declared fields (llama.cpp args + ctx for `rtr`).
+    fn treatment() -> serde_json::Map<String, Value> {
+        json!({"model":"rtr","backend":"llamacpp:cuda","ctx_size":4096,
+               "b":1024,"ub":256,"np":2,"kv_unified":1})
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    fn trt_id() -> String {
+        tillandsias_metrics::param_set::id(&treatment()).unwrap()
+    }
+
+    /// A role map declaring `fields` under `key` as a treatment of `rtr`.
+    fn map_with(key: &str, fields: &serde_json::Map<String, Value>) -> String {
+        let mut f = fields.clone();
+        f.insert("_treatment".into(), json!(true));
+        let sets = json!({ key: f });
+        map(&[RTR], 3, &format!(r#","param_sets":{sets}"#))
+    }
+
+    fn run(json: &str, tuned: Option<&str>) -> (Fake, VecSink, Warmth) {
+        let mut w = warmth(json);
+        w.set_host_tuning(tuned.map(|p| HostTuning {
+            model: RTR.into(),
+            param_set: p.into(),
+        }));
+        let fake = Fake::new(&[], &ALL, 8);
+        let sink = VecSink::default();
+        w.handle(
+            Trigger::ForgeOpen("p".into()),
+            &fake,
+            &adm(),
+            &CALM,
+            &sink,
+            Instant::now(),
+        );
+        (fake, sink, w)
+    }
+
+    fn rtr_body(fake: &Fake) -> Value {
+        let b = fake
+            .bodies
+            .borrow()
+            .iter()
+            .find(|b| model_of(b) == RTR)
+            .cloned()
+            .expect("rtr was loaded");
+        serde_json::from_str(&b).unwrap()
+    }
+
+    fn refusals(sink: &VecSink) -> Vec<String> {
+        sink.0
+            .borrow()
+            .iter()
+            .filter_map(|e| match e {
+                WarmthEvent::Refused { reason, .. } => Some(reason.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pinned_treatment_args_reach_the_load_body() {
+        let id = trt_id();
+        let (fake, sink, _) = run(&map_with(&id, &treatment()), Some(&id));
+        let b = rtr_body(&fake);
+        assert_eq!(b["ctx_size"], json!(4096), "{b}");
+        assert_eq!(
+            b["llamacpp_args"],
+            json!("-b 1024 -ub 256 --parallel 2 --kv-unified"),
+            "{b}"
+        );
+        assert!(refusals(&sink).is_empty(), "{:?}", refusals(&sink));
+    }
+
+    #[test]
+    fn no_pin_leaves_the_load_body_byte_identical() {
+        let id = trt_id();
+        let json = map_with(&id, &treatment());
+        let (fake, _, _) = run(&json, None);
+        let want = load_body_with(RTR, &preload_set(&json, "t").unwrap(), None);
+        let got = fake
+            .bodies
+            .borrow()
+            .iter()
+            .find(|b| model_of(b) == RTR)
+            .cloned()
+            .unwrap();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_tampered_declaration_is_refused_and_the_default_loads() {
+        let id = trt_id();
+        let mut edited = treatment();
+        edited.insert("np".into(), json!(3)); // the key no longer re-derives
+        let json = map_with(&id, &edited);
+        let (fake, sink, _) = run(&json, Some(&id));
+        let r = refusals(&sink);
+        assert!(
+            r.iter().any(
+                |s| s.starts_with(&format!("refused:warmth:param-set-tampered:{id}"))
+                    && s.contains("\n  why: ")
+                    && s.contains("\n  remedy: ")
+            ),
+            "{r:?}"
+        );
+        let want = load_body_with(RTR, &preload_set(&json, "t").unwrap(), None);
+        assert_eq!(
+            rtr_body(&fake),
+            serde_json::from_str::<Value>(&want).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_unknown_id_is_refused_and_the_default_loads() {
+        let json = map_with(&trt_id(), &treatment());
+        let (fake, sink, _) = run(&json, Some("ffffffffffff"));
+        let r = refusals(&sink);
+        assert!(
+            r.iter().any(
+                |s| s.starts_with("refused:warmth:unknown-param-set:ffffffffffff")
+                    && s.contains("\n  why: ")
+                    && s.contains("\n  remedy: ")
+            ),
+            "{r:?}"
+        );
+        let want = load_body_with(RTR, &preload_set(&json, "t").unwrap(), None);
+        assert_eq!(
+            rtr_body(&fake),
+            serde_json::from_str::<Value>(&want).unwrap()
+        );
     }
 }

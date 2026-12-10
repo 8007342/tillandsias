@@ -237,22 +237,102 @@ fn host_mode_forges_get_the_relay_pair_and_no_host_address() {
         Some("relay")
     );
     let url = get("TILLANDSIAS_LEMONADE_URL").expect("relay url");
-    for (_, v) in &env {
-        assert!(!v.contains("localhost"), "the host's name leaked: {v}");
-        assert!(!v.contains(UPSTREAM_SPEC), "the upstream leaked: {v}");
+    // 2718-nexe: the URL is exactly the forwarder's address. The forwarder
+    // shares the forge's netns, so the forge's `localhost` is the forwarder,
+    // never the host; the host's UPSTREAM_SPEC is textually the same name and
+    // port, so the leak guard is "the URL is the forwarder's address and no
+    // other value names a host", not a substring ban on `localhost`.
+    let port = crate::lemonade_lane::FORGE_LOOPBACK_PORT;
+    let host = crate::lemonade_lane::FORGE_LOOPBACK_HOST;
+    assert_eq!(url, format!("http://{host}:{port}/api/v1"));
+    for (k, v) in &env {
+        assert!(!v.contains("127.0.0.1"), "a numeric loopback leaked: {v}");
         assert!(!v.contains("inference:"), "{v}");
+        if *k != "TILLANDSIAS_LEMONADE_URL" {
+            assert!(!v.contains("localhost"), "the host's name leaked: {v}");
+            assert!(!v.contains(UPSTREAM_SPEC), "the upstream leaked: {v}");
+        }
     }
-    // The forge's own loopback port, the existing cross-platform contract.
-    let port = crate::lemonade_lane::FORGE_LOOPBACK_PORT.to_string();
-    assert!(url.contains(&format!(":{port}/api/v1")), "{url}");
-    // Both launch paths ask the host-mode-aware switch.
-    let main = include_str!("main.rs");
-    assert_eq!(
-        main.matches("lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())")
-            .count(),
-        2
+    // 2697-2ysz: both real forge-arg builders, in host mode, carry the relay
+    // pair and name no host; out of host mode (the negative control) they
+    // carry neither. Asserted on the argv podman receives, not on main.rs.
+    let want_url = format!("TILLANDSIAS_LEMONADE_URL={url}");
+    let relay = "TILLANDSIAS_LEMONADE_TRANSPORT=relay";
+    assert!(
+        !crate::lemonade_lane::armed(),
+        "why: the relay-armed marker is present on this host, so the control arm cannot \
+         switch host mode off; remedy: run on a host whose tray has not armed the relay"
     );
-    assert!(!main.contains("lemonade_relay_forge_env(crate::lemonade_lane::armed())"));
+    for on in [true, false] {
+        let _host = crate::lemonade_lane::force_host_relay_for_test(on);
+        for (name, argv) in forge_argvs() {
+            let has = |a: &str| argv.iter().any(|x| x == a);
+            assert_eq!(has(relay), on, "{name} host_mode={on}: {argv:?}");
+            assert_eq!(has(&want_url), on, "{name} host_mode={on}: {argv:?}");
+            if on {
+                // Every Lemonade value the forge gets is exactly the relay pair:
+                // no enclave URL, no numeric loopback, no host upstream.
+                let lemonade: Vec<&String> = argv
+                    .iter()
+                    .filter(|a| a.starts_with("TILLANDSIAS_LEMONADE_"))
+                    .collect();
+                assert_eq!(lemonade.len(), 2, "{name}: {lemonade:?}");
+                for a in lemonade {
+                    assert!(!a.contains("127.0.0.1"), "{name}: numeric loopback: {a}");
+                    assert!(!a.contains("inference:"), "{name}: enclave url: {a}");
+                    // The forge URL is textually the upstream's name and port
+                    // (2718-nexe); any OTHER value naming it is a leak.
+                    if *a != want_url {
+                        assert!(!a.contains(UPSTREAM_SPEC), "{name}: upstream leaked: {a}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Both forge-arg builders that carry the Lemonade env, as podman gets them.
+fn forge_argvs() -> Vec<(&'static str, Vec<String>)> {
+    let _env = crate::test_support::env_lock();
+    let p = std::path::PathBuf::from("/tmp/project");
+    let ca = std::path::PathBuf::from("/tmp/ca");
+    vec![
+        (
+            "opencode",
+            crate::build_opencode_forge_args(
+                &p,
+                Some(&p),
+                None,
+                "proj",
+                None,
+                None,
+                &ca,
+                "1.2.3",
+                crate::ForgeMode::Cli,
+                None,
+                false,
+                false,
+            ),
+        ),
+        (
+            "agent",
+            crate::build_forge_agent_run_args_with_vault(
+                &p,
+                Some(&p),
+                None,
+                "proj",
+                None,
+                &ca,
+                "1.2.3",
+                crate::ForgeAgentMode::Claude,
+                false,
+                None,
+                None,
+                false,
+                &crate::test_cache_root(),
+            ),
+        ),
+    ]
 }
 
 #[test]
@@ -682,4 +762,73 @@ async fn a_non_fat_model_is_not_capped() {
     let (first, second) = two_in_flight("model-a").await;
     assert!(first.starts_with("HTTP/1.1 200"), "{first}");
     assert!(second.starts_with("HTTP/1.1 200"), "{second}");
+}
+
+// ---- 2713-injn: the disarm is event-driven, with no timer.
+
+#[tokio::test]
+async fn disarm_fires_from_the_host_mode_event_alone_and_requests_one_refresh() {
+    let (tx, mut rx) = tokio::sync::watch::channel(None::<HostMode>);
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let r = refreshes.clone();
+    let waiter = tokio::spawn(async move {
+        let mut armed = true;
+        let why = wait_for_disarm(&mut rx, &mut armed, || {
+            r.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        (why, armed, rx)
+    });
+    // No event yet: nothing fires, however long it waits (no timer re-reads).
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished());
+    tx.send_replace(Some(HostMode::On("10.0.0".into())));
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished(), "host mode on does not disarm");
+    tx.send_replace(Some(HostMode::Off("lemond stopped".into())));
+    let (why, armed, mut rx) = tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("the Off event alone disarms")
+        .unwrap();
+    assert_eq!(why.as_deref(), Some("lemond stopped"));
+    assert!(!armed);
+    assert_eq!(
+        refreshes.load(Ordering::SeqCst),
+        1,
+        "one CAP rewrite request"
+    );
+
+    // Re-arm also waits on the event: On brings it back.
+    tx.send_replace(Some(HostMode::Off("still down".into())));
+    let rearm = tokio::spawn(async move { wait_for_host_mode_on(&mut rx).await });
+    tokio::task::yield_now().await;
+    assert!(!rearm.is_finished(), "Off again does not re-arm");
+    tx.send_replace(Some(HostMode::On("10.0.1".into())));
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), rearm)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_closed_event_source_ends_the_wait_without_disarming() {
+    let (tx, mut rx) = tokio::sync::watch::channel(None::<HostMode>);
+    drop(tx);
+    let mut armed = true;
+    assert_eq!(
+        wait_for_disarm(&mut rx, &mut armed, || panic!("no refresh")).await,
+        None
+    );
+    assert!(armed);
+}
+
+/// Rule 2026-10-28: nothing on the host-mode path polls faster than minutes.
+/// The relay has no timer (the arms above fire on the event alone); the only
+/// periodic re-decision is the CAP watcher's tick.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_only_host_mode_recheck_period_is_minutes() {
+    assert!(crate::capability::REFRESH_TICK >= Duration::from_secs(60));
 }

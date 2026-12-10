@@ -1,0 +1,24 @@
+packets:
+  - packet_id: port-forge-mcp-config-overlays-to-lua
+    order: 2720-b9aj
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, shell-to-lua, debt, agent-config]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, images/default/lua/agent-config-seed.lua, scripts/lua/test-mcp-config-overlay.lua, openspec/litmus-tests/litmus-forge-project-trust-seeds-shape.yaml, openspec/litmus-tests/litmus-forge-experts-discoverability-shape.yaml]
+    title: |
+      Port the jq merge in lib-common.sh's apply_claude_config_overlay, apply_antigravity_config_overlay and apply_copilot_config_overlay to an mcp-merge mode of images/default/lua/agent-config-seed.lua (nine jq forks; forge-helper-shell 214 -> 211 measured at the branch head)
+    context: |
+      Follows 2719-rjry (merged #2165). Coordinator direction 2026-12-08 (macuahuitl-fedora): drive shell-to-Lua in bundles; leave
+      _require_release_harness, the hook installers and the git calls alone. The three overlay functions were one body copied three times,
+      each forking jq to validate the overlay, validate the file and merge with `*`. They now share _apply_mcp_overlay, which keeps the
+      presence check, the traces and the write. The counter falls by 3, not 9, because it does not read past a leading `if`.
+    exit_criteria:
+      - the three functions fork no jq and the forge-helper-shell counter falls
+      - a fixture runs all three side by side with the pre-port jq shell on the same inputs (parity, nested servers included), and a mutant arm shows it would notice a one-level merge
+      - with no helper runner the overlay fails without writing and names why

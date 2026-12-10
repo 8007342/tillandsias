@@ -175,7 +175,12 @@ specs:
   - litmus:local-ci-landed-guards
   - litmus:pre-push-smoke-attest-exemption
   - litmus:land-queue-attest-fetch
+  - litmus:carried-obligations-fixture
+  - litmus:fixture-default-target-fixture
+  - litmus:plan-lane-paths-shared
+  - litmus:change-class-fixture
   - litmus:append-vs-origin-fold
+  - litmus:dead-env-branches-fixture
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
@@ -187,6 +192,7 @@ specs:
   - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:install-cycle-timer-parity
   - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
   - litmus:precondition-absent-is-a-skip-not-a-red
@@ -332,11 +338,8 @@ specs:
   last_verified: '2026-05-16'
 - spec_id: clickable-trace-index
   status: active
-  litmus_tests:
-  - litmus:build-trace-index-dispatch-coverage
-  - litmus:clickable-trace-index-generation
-  - litmus:clickable-trace-index-observatorium-skeleton
-  coverage_ratio: 67
+  litmus_tests: []
+  coverage_ratio: 0
   last_verified: '2026-05-12'
 - spec_id: cross-platform
   status: deprecated
@@ -665,6 +668,7 @@ specs:
   - litmus:git-mirror-yaml-gate-accepts-plain-dates
   - litmus:git-mirror-relay-verified-ack
   - litmus:git-mirror-vault-agent-auto-auth
+  - litmus:mirror-agent-relogin-cap
   - litmus:forge-gitconfig-bidirectional-quarantine
   - litmus:forge-standard-gitconfig-path
   - litmus:forge-config-trust-cross-platform-parity
@@ -763,16 +767,21 @@ specs:
   - litmus:local-models-role-map
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:local-experts-lemonade-backend
+  - litmus:forge-opencode-router-mode
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
+  - litmus:capability-relay-disarm
   - litmus:router-experts-passthrough
   - litmus:router-context-meter
   - litmus:router-meter-dump
   - litmus:router-delegate
   - litmus:router-runtime-hints
   - litmus:router-curated-emit
+  - litmus:router-decision-span
+  - litmus:router-ab-verdict
   - litmus:context-budget
   - litmus:macos-local-chat-profile
   coverage_ratio: 100
@@ -972,7 +981,6 @@ specs:
   status: active
   litmus_tests:
   - litmus:nix-builder-shape
-  - litmus:nix-cache-size-signal
   - litmus:nix-capability-probe
   coverage_ratio: 100
   last_verified: '2026-08-28'
@@ -1158,6 +1166,7 @@ specs:
 - spec_id: spec-traceability
   status: active
   litmus_tests:
+  - litmus:order-citations-trace-line-window
   - litmus:litmus-timeout-retry-shape
   - litmus:plan-next-names-a-stale-ledger-and-hides-rows-siblings-hold
   - litmus:no-fixture-writes-live-ledger-shape
@@ -1241,8 +1250,11 @@ specs:
   coverage_ratio: 100
   last_verified: '2026-10-19'
 - spec_id: tray-host-control-socket
-  status: obsolete
-  tombstone: "Superseded by orders 123-128 normalization."
+  status: active
+  litmus_tests:
+  - litmus:control-dispatch-shape
+  - litmus:tray-host-control-socket-unix-shape
+  coverage_ratio: 100
 - spec_id: tray-icon-lifecycle
   status: active
   litmus_tests:
@@ -1511,6 +1523,7 @@ specs:
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:embed-pair-one-source
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-accuracy

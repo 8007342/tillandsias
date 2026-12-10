@@ -1,4 +1,4 @@
--- @trace order:1309-fhxb, order:2399-lrg3
+-- @trace order:1309-fhxb, order:2399-lrg3, order:2730-zzzk
 -- @env PATH HOME
 --
 -- test-litmus-terminal-verdict.lua — a named skip and a declared advisory are TERMINAL
@@ -87,5 +87,36 @@ T:arm("not-run is TESTS_SKIPPED minus the verdict skips — the two labels count
     text.contains(RUNNER, "TESTS_SKIPPED:-0} - ${TESTS_VERDICT_SKIPPED:-0}"))
 T:arm("a test with some passing and some skipped steps stays PASSED (the rule keys on NO passing step)",
     text.contains(RUNNER, '_t_pass" -eq 0 &&'))
+
+-- ORDER 2730-zzzk: rc 3 with a could-not-run: line is [COULD-NOT-RUN], never [FAIL]
+-- (macbookair's darwin triage: four tests printed [FAIL] for it). step_could_not_run is
+-- loaded from the real runner, as step_terminal_verdict is above.
+fs.write(W.rel .. "/cnr.sh", table.concat({
+    'eval "$(awk \'/^step_could_not_run\\(\\) \\{/,/^\\}/\' "$1")"',
+    'declare -f step_could_not_run >/dev/null || { echo "LOAD-FAILED"; exit 3; }',
+    'step_could_not_run "$3" "$4" "$(cat "$2")"', "" }, "\n"))
+local function cnr(rc, assert_exit, input)
+    n = n + 1
+    fs.write(W.rel .. "/in-" .. n, input)
+    local r = T:run{ SH, W.abs .. "/cnr.sh", ROOT .. "/scripts/run-litmus-test.sh", W.abs .. "/in-" .. n, rc, assert_exit,
+        cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000 }
+    local o = text.trim(r.stdout or "")
+    if o == "LOAD-FAILED" then T:refuse("no-cnr-recogniser", "could not load step_could_not_run from the runner") end
+    return o
+end
+local CNR = "could-not-run:podman-pull:registry-unreachable"
+T:arm("rc 3 with a could-not-run: line is could-not-run, naming the line (2730-zzzk)",
+    cnr("3", "", "pulling...\n" .. CNR .. "\n") == CNR, cnr("3", "", CNR .. "\n"))
+T:arm("NEGATIVE CONTROL: rc 3 without a could-not-run: line is not could-not-run (it FAILs)",
+    cnr("3", "", "error: something broke\n") == "")
+T:arm("NEGATIVE CONTROL: rc 1 with a could-not-run: line is not could-not-run (only rc 3 is the grammar)",
+    cnr("1", "", CNR .. "\n") == "")
+T:arm("NEGATIVE CONTROL: a violation: beside a could-not-run: still FAILs",
+    cnr("3", "", "violation:real-defect\n" .. CNR .. "\n") == "")
+T:arm("NEGATIVE CONTROL: a step declaring assert_exit is judged by its own assertion",
+    cnr("3", "0", CNR .. "\n") == "")
+T:arm("the runner prints [COULD-NOT-RUN], counts it with skipped (not failed) and names it on a Could-Not-Run line",
+    text.contains(RUNNER, '[COULD-NOT-RUN]') and text.contains(RUNNER, 'STEPS_COULD_NOT_RUN+1)); _t_skip=$((_t_skip+1))')
+    and text.contains(RUNNER, "%bCould-Not-Run%b: %s"))
 
 T:finish()

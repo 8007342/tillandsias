@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-ab-verdict-and-durable-tuning-store
+    field: status
+    value: completed
+    ts: "2026-12-09T20:53:24Z"
+    host: linux
+
+events:
+  - packet_id: router-ab-verdict-and-durable-tuning-store
+    event:
+      type: completed
+      ts: "2026-12-09T20:53:24Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2199 merged 846b40ccee01e39fa4049baec029bb7adc989821: warmth pins durable host tunings through advise_param_set (C.4 caller); lanes C/C.1 landed in #2181/#2185

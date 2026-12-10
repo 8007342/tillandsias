@@ -31,12 +31,12 @@ critical_path:
     expected_behavior: "ok: warmth extends the preload"
 
   - step: "exactly one /load call site, and it follows the load_admission advice"
-    command: "awk '/\\.advise\\(/{a=NR} /admin\\.load\\(/{n++; l=NR} END{exit !(n==1 && a>0 && a<l)}' crates/tillandsias-headless/src/warmth.rs && echo 'ok: every load is admitted first'"
+    command: "awk '/\\.advise(_param_set)?\\(/{a=NR} /admin\\.load\\(/{n++; l=NR} END{exit !(n==1 && a>0 && a<l)}' crates/tillandsias-headless/src/warmth.rs && echo 'ok: every load is admitted first'"
     timeout_ms: 3000
     expected_behavior: "ok: every load is admitted first"
 
   - step: "NEGATIVE CONTROL: a /load added before the admission call is REFUSED by the same guard"
-    command: "d=$(mktemp -d); sed '/pub(crate) fn handle(/i\\    fn bad(admin: \\&dyn PreloadAdmin) { let _ = admin.load(\"x\"); }' crates/tillandsias-headless/src/warmth.rs > \"$d/warmth.rs\"; if awk '/\\.advise\\(/{a=NR} /admin\\.load\\(/{n++; l=NR} END{exit !(n==1 && a>0 && a<l)}' \"$d/warmth.rs\"; then r=fail; else r=ok; fi; rm -rf \"$d\"; [ \"$r\" = ok ] && echo 'ok: an unadmitted load is refused'"
+    command: "d=$(mktemp -d); sed '/pub(crate) fn handle(/i\\    fn bad(admin: \\&dyn PreloadAdmin) { let _ = admin.load(\"x\"); }' crates/tillandsias-headless/src/warmth.rs > \"$d/warmth.rs\"; if awk '/\\.advise(_param_set)?\\(/{a=NR} /admin\\.load\\(/{n++; l=NR} END{exit !(n==1 && a>0 && a<l)}' \"$d/warmth.rs\"; then r=fail; else r=ok; fi; rm -rf \"$d\"; [ \"$r\" = ok ] && echo 'ok: an unadmitted load is refused'"
     timeout_ms: 3000
     expected_behavior: "ok: an unadmitted load is refused"
 

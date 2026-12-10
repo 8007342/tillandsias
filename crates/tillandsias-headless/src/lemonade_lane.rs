@@ -15,14 +15,14 @@
 //!   2. binds a unix socket under /run/tillandsias/lemonade/<forge>/ (tmpfs,
 //!      0700), which only this process accepts on;
 //!   3. starts `tillandsias-lemonade-fwd-<forge>` with `--network
-//!      container:<forge>`: socat on 127.0.0.1:13305 INSIDE the forge's own
+//!      container:<forge>`: socat on localhost:13305 INSIDE the forge's own
 //!      network namespace, relaying to that socket, which is mounted into this
 //!      forwarder only.
 //!
 //! A sibling forge has its own loopback and never sees the socket, so it
 //! cannot reach another forge's listener. The credential is held by neither
 //! the forge nor the forwarder: this process attaches it at pairing time.
-//! Forges address the relay as `http://127.0.0.1:13305` (already NO_PROXY).
+//! Forges address the relay as `http://localhost:13305` (already NO_PROXY).
 //!
 //! DORMANT until a tray has dialed: [`armed`] turns true on the first tray
 //! connection that passes the handshake, which only a tray started with
@@ -50,6 +50,11 @@ pub(crate) const LANE_ROOT: &str = "/run/tillandsias/lemonade";
 const FORWARDER_MOUNT: &str = "/relay";
 /// The port forges connect to, on their own loopback.
 pub(crate) const FORGE_LOOPBACK_PORT: u16 = 13305;
+/// The name forges use for the relay, and the name the forwarder binds. The
+/// forwarder shares the forge's netns, so this is the forge's own loopback.
+/// The listener is IPv4 (`TCP4-LISTEN`); a client that tries `::1` first is
+/// refused and falls back to the IPv4 address. Names, never a numeric literal.
+pub(crate) const FORGE_LOOPBACK_HOST: &str = "localhost";
 
 static ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -121,6 +126,12 @@ pub(crate) fn forge_lemonade_url() -> Option<&'static str> {
 /// Lemonade (host mode: the opt-in plus a loopback `/health` answer). Always
 /// false off Linux and on a VM guest, which use the tray's relay instead.
 pub(crate) fn host_relay_live() -> bool {
+    // 2697-2ysz: a test drives the real forge-arg builders in host mode (or
+    // out of it) on this thread without a live Lemonade.
+    #[cfg(test)]
+    if let Some(on) = TEST_HOST_RELAY.with(std::cell::Cell::get) {
+        return on;
+    }
     #[cfg(all(
         target_os = "linux",
         feature = "host-services",
@@ -139,6 +150,27 @@ pub(crate) fn host_relay_live() -> bool {
     )))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HOST_RELAY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// 2697-2ysz: forces [`host_relay_live`] on this thread until the guard drops.
+#[cfg(test)]
+pub(crate) struct HostRelayForTest(Option<bool>);
+
+#[cfg(test)]
+pub(crate) fn force_host_relay_for_test(on: bool) -> HostRelayForTest {
+    HostRelayForTest(TEST_HOST_RELAY.with(|c| c.replace(Some(on))))
+}
+
+#[cfg(test)]
+impl Drop for HostRelayForTest {
+    fn drop(&mut self) {
+        TEST_HOST_RELAY.with(|c| c.set(self.0));
     }
 }
 
@@ -168,7 +200,7 @@ pub(crate) fn lemonade_relay_forge_env(armed: bool) -> Vec<(&'static str, String
     vec![
         (
             "TILLANDSIAS_LEMONADE_URL",
-            format!("http://127.0.0.1:{FORGE_LOOPBACK_PORT}/api/v1"),
+            format!("http://{FORGE_LOOPBACK_HOST}:{FORGE_LOOPBACK_PORT}/api/v1"),
         ),
         ("TILLANDSIAS_LEMONADE_TRANSPORT", "relay".to_string()),
     ]
@@ -280,7 +312,7 @@ pub(crate) fn lane_dir(forge: &str) -> std::path::PathBuf {
 /// `podman run` args for one forge's forwarder.
 ///
 /// `--network container:<forge>` puts the listener in the forge's own netns,
-/// bound to 127.0.0.1, so no other container can reach it. No alias, no
+/// bound to its loopback by name ([`FORGE_LOOPBACK_HOST`]), so no other container can reach it. No alias, no
 /// published port, no vsock (so no custom seccomp: the default profile and
 /// the full hardening envelope apply).
 pub(crate) fn build_forwarder_args(image: &str, forge: &str, dir: &std::path::Path) -> Vec<String> {
@@ -304,7 +336,7 @@ pub(crate) fn build_forwarder_args(image: &str, forge: &str, dir: &std::path::Pa
         "--entrypoint".into(),
         "socat".into(),
         image.into(),
-        format!("TCP-LISTEN:{FORGE_LOOPBACK_PORT},bind=127.0.0.1,fork,reuseaddr"),
+        format!("TCP4-LISTEN:{FORGE_LOOPBACK_PORT},bind={FORGE_LOOPBACK_HOST},fork,reuseaddr"),
         format!("UNIX-CONNECT:{FORWARDER_MOUNT}/relay.sock"),
     ]
 }
@@ -589,7 +621,7 @@ mod runtime {
             .await
         {
             Ok(_) => eprintln!(
-                "[tillandsias] lemonade lane armed for {forge}: 127.0.0.1:{FORGE_LOOPBACK_PORT} \
+                "[tillandsias] lemonade lane armed for {forge}: {FORGE_LOOPBACK_HOST}:{FORGE_LOOPBACK_PORT} \
                  in its own netns, credential minted"
             ),
             Err(e) => eprintln!("[tillandsias] lemonade forwarder for {forge} failed: {e}"),
@@ -700,7 +732,7 @@ mod tests {
         assert_eq!(args[net + 1], "container:tillandsias-p-forge");
         assert!(!args.iter().any(|a| a == "--network-alias"), "{args:?}");
         assert!(!args.iter().any(|a| a.starts_with("-p") || a == "--publish"));
-        assert!(args.contains(&"TCP-LISTEN:13305,bind=127.0.0.1,fork,reuseaddr".to_string()));
+        assert!(args.contains(&"TCP4-LISTEN:13305,bind=localhost,fork,reuseaddr".to_string()));
         assert!(args.contains(&"UNIX-CONNECT:/relay/relay.sock".to_string()));
         // No credential anywhere in the forwarder's argv or env.
         assert!(
@@ -923,8 +955,38 @@ mod tests {
         let env = lemonade_relay_forge_env(true);
         assert!(env.contains(&(
             "TILLANDSIAS_LEMONADE_URL",
-            "http://127.0.0.1:13305/api/v1".to_string()
+            "http://localhost:13305/api/v1".to_string()
         )));
         assert!(env.contains(&("TILLANDSIAS_LEMONADE_TRANSPORT", "relay".to_string())));
+    }
+
+    /// 2718-nexe: the forge env names its relay host and never carries a
+    /// numeric loopback literal, and that name is the one the forwarder binds
+    /// (the forwarder shares the forge's netns, so the forge's `localhost` is
+    /// the forwarder's listener).
+    #[test]
+    fn forge_relay_url_names_the_host_the_forwarder_binds() {
+        let env = lemonade_relay_forge_env(true);
+        let url = &env
+            .iter()
+            .find(|(k, _)| *k == "TILLANDSIAS_LEMONADE_URL")
+            .expect("armed env carries the relay URL")
+            .1;
+        assert!(
+            !url.contains("127.0.0.1") && !url.contains("[::1]"),
+            "{url}"
+        );
+        let host = url
+            .strip_prefix("http://")
+            .and_then(|r| r.split(':').next())
+            .expect("http://<host>:<port>");
+        assert_eq!(host, FORGE_LOOPBACK_HOST);
+        let args = build_forwarder_args("img:v1", "f", std::path::Path::new("/x"));
+        let listen = args
+            .iter()
+            .find(|a| a.contains("-LISTEN:"))
+            .expect("socat listen address");
+        assert!(listen.contains(&format!("bind={host},")), "{listen}");
+        assert!(!listen.contains("127.0.0.1"), "{listen}");
     }
 }

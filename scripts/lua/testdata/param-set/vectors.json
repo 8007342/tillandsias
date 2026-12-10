@@ -1,0 +1,11 @@
+{
+  "_doc": "Shared param_set vectors (order 2722-eyvg): canonical form = one key=value line per field, keys in ascending byte order, joined by LF, no trailing LF, integers in decimal; id = first 12 hex of sha256 over it. Held by crates/tillandsias-metrics/src/param_set.rs, scripts/lua/check-lane-param-sets.lua and paramSetId() in images/default/opencode-router.mjs (via scripts/lua/test-router-decision-span.lua).",
+  "vectors": [
+    {"fields": {"model": "m", "np": 4, "ctx_size": 65536},
+     "canonical": "ctx_size=65536\nmodel=m\nnp=4", "id": "10da6d0551ef"},
+    {"fields": {"backend": "llamacpp:cuda", "b": 2048, "np": 4, "kv_unified": 1, "model": "Qwen3-4B-Instruct-2507-GGUF", "ctx_size": 65536, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0"},
+     "canonical": "b=2048\nbackend=llamacpp:cuda\nctk=q8_0\nctv=q8_0\nctx_size=65536\nfa=on\nkv_unified=1\nmodel=Qwen3-4B-Instruct-2507-GGUF\nnp=4\nub=512", "id": "88d93c6a3ea5"},
+    {"fields": {"backend": "llamacpp:cuda", "b": 2048, "np": 1, "kv_unified": 1, "model": "Qwen3-4B-Instruct-2507-GGUF", "ctx_size": 65536, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0"},
+     "canonical": "b=2048\nbackend=llamacpp:cuda\nctk=q8_0\nctv=q8_0\nctx_size=65536\nfa=on\nkv_unified=1\nmodel=Qwen3-4B-Instruct-2507-GGUF\nnp=1\nub=512", "id": "2c4b763fafa0"}
+  ]
+}

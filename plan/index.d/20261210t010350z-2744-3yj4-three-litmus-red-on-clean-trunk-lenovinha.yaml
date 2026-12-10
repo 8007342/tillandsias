@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora triage of #2210's scoped run).
+packets:
+  - packet_id: three-litmus-red-on-clean-trunk-from-checkout-path-and-stale-image
+    order: "2744-3yj4"
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, fixture]
+    estimated_hours: 2
+    title: "Three litmus FAIL on clean origin/linux-next on lenovinha for host-regime reasons; each must say could-not-run or not depend on the checkout path"
+    context: |
+      Measured 2026-12-10 on lenovinha, on a clean origin/linux-next worktree and on work/2743-hqkg alike.
+      1. litmus:check-log-survives-the-cache-sweep step 2: "FAIL: <wt>/.cache/convergence/check-logs.jsonl is inside target/".
+         The checkout itself is a worktree under the main checkout's target/work/ (the sanctioned worktree location),
+         so every path in it is "inside target/". Defect: the check must judge the path relative to the checkout root, not
+         the absolute path.
+      2. litmus:forge-image-ships-plan-bin step 1: the local forge image (built 2026-12-06) runs a tillandsias-plan whose
+         --version reads plan/index.yaml and fails; the current binary prints its version with no repo. Host regime: a stale
+         image. The step should answer could-not-run naming the stale image (image older than the binary source) instead of FAIL.
+      3. litmus:fleet-msg-same-host: "no wake socket at <wt>/target/plan-scratch/s.../run/tillandsias/msg.sock (path must be
+         shorter than SUN_LEN)". A deep checkout path pushes the socket past 108 bytes. Defect: the fixture must put its
+         runtime dir somewhere short (a mktemp under $XDG_RUNTIME_DIR or /tmp), not under the checkout.
+    exit_criteria:
+      - "check-log-survives-the-cache-sweep passes from a worktree under <checkout>/target/work/."
+      - "forge-image-ships-plan-bin answers could-not-run (named) against an image older than its plan-binary source, and still FAILs a fresh image with no binary."
+      - "fleet-msg-same-host passes from a checkout whose path is over 80 bytes."
+    unscoreable: "the three litmus themselves; pre-fix: all three FAIL on clean trunk on lenovinha from target/work/wt-24mz."
+    next_action: "Ready; lenovinha will take it next pass."
+    provenance: "macuahuitl-fedora, 2026-12-10, after #2210's diff-scoped run."
+    events:
+      - type: filed
+        ts: "2026-12-10T01:03:50Z"
+        host: lenovinha
+        summary: "filed ready"

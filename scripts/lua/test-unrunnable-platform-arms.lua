@@ -55,6 +55,17 @@ local c5, o5 = guard{ "--spec-source", d.rel .. "/does-not-exist.sh", "--platfor
 T:arm("5 an absent source reports skipped:no-spec-source", o5:match("^skipped:unrunnable%-platform%-arms:no%-spec%-source") ~= nil, o5)
 local c6, o6 = guard{ "--base", "refs/heads/definitely-no-such-ref", "--platform", "linux" }
 T:arm("6 an unresolvable base reports skipped:no-diff-base", o6:match("^skipped:unrunnable%-platform%-arms:no%-diff%-base") ~= nil, o6)
+-- 12/13 (2717-7v6d): the SPEC is DATA (scripts/host-tools-spec.txt). A data file is
+-- read whole; the same rows as a data file parse exactly as the heredoc did, and the
+-- shipped default source yields rows (not skipped:no-rows).
+fs.write(d.rel .. "/spec.txt", "# a comment row is ignored\n"
+    .. "timeout|binary|gate|macos|" .. PROVER .. "|x|why|remedy\n"
+    .. "rg|binary|gate|linux|lua/check-ripgrep-available.lua|x|why|remedy\n"
+    .. "cargo|binary|gate|macos,linux,windows|-|x|why|remedy\n")
+local c12, o12 = guard{ "--spec-source", d.rel .. "/spec.txt", "--platform", "linux", "--base", "HEAD" }
+T:arm("12 a data spec file parses like the heredoc (same rows, same verdict)", c12 == 0 and o12 == o1, "data [" .. o12 .. "] heredoc [" .. o1 .. "]")
+local c13, o13 = guard{ "--platform", "linux", "--base", "HEAD" }
+T:arm("13 the shipped default source (scripts/host-tools-spec.txt) yields rows", c13 == 0 and not o13:match("^skipped:"), "rc=" .. tostring(c13) .. " " .. o13)
 T:arm("7 every verdict above exits 0", c1 == 0 and c3 == 0 and c4 == 0 and c5 == 0 and c6 == 0,
     table.concat({ tostring(c1), tostring(c3), tostring(c4), tostring(c5), tostring(c6) }, " "))
 

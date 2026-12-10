@@ -857,6 +857,35 @@ _append_fold_guard() {
     return 0
 }
 
+# ORDER 2715-4i3k: the plan-only lane's PATH SET is data, scripts/plan-lane-paths.txt
+# (<dir> <suffix> <nest> per arm), the one land-queue.sh reads too (2712-eqbm). A
+# path the file does not admit never reaches a plan arm below; the arms keep only
+# their per-path STATUS rules. With NO file the lane admits nothing (2716-dqxz):
+# a hook running without its set says so once and takes the full gate.
+# Same predicate as land-queue.sh's; litmus:plan-lane-paths-shared drives both.
+_plan_lane_path_admitted() {
+    local p="$1" dir suf nest rest f="${PLAN_LANE_PATHS_FILE:-$REPO_ROOT/scripts/plan-lane-paths.txt}"
+    if [ ! -f "$f" ]; then
+        # 2716-dqxz: fail closed, named once per push
+        [ -n "${_PLAN_LANE_ABSENT_NOTED:-}" ] || { echo "plan-only lane: not applicable — paths-file-absent: $f is missing, so no path is plan-only (full gate required)" >&2; _PLAN_LANE_ABSENT_NOTED=1; }
+        return 1
+    fi
+    while read -r dir suf nest; do
+        case "$dir" in ''|'#'*) continue ;; esac
+        case "$p" in "$dir"*) ;; *) continue ;; esac
+        rest="${p#"$dir"}"
+        case "$rest" in *"$suf") ;; *) continue ;; esac
+        [ "${rest##*/}" != "$suf" ] || continue
+        case "$nest" in
+            0) case "$rest" in */*) continue ;; esac ;;
+            1) case "$rest" in */*/*) continue ;; esac ;;
+            *) continue ;;
+        esac
+        return 0
+    done < "$f"
+    return 1
+}
+
 attempt_plan_only_lane() {
     local -a files=() srcs=() bases=() issue_bases=()
     local att_seen=0
@@ -900,7 +929,10 @@ attempt_plan_only_lane() {
         local status path issue_base=""
         while IFS=$'\t' read -r status path; do
             [[ -n "$status" ]] || continue
-            case "$path" in
+            # 2715-4i3k: outside the shared path set, no plan arm is consulted.
+            local _lane_arm_path="$path"
+            _plan_lane_path_admitted "$path" || _lane_arm_path="outside-plan-lane:$path"
+            case "$_lane_arm_path" in
                 plan/mo-full-attestations.d/?*.md)
                     # Order 767-iukh: the Finalization bookkeeping commit
                     # (mo-full-attest.sh record) APPENDS to an existing

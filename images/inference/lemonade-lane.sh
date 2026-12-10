@@ -195,19 +195,24 @@ tillandsias_lemonade_provision() {
 # POST /api/v1/models/<id>/options (lemond 2026.50.5 writes them to
 # config/recipe_options.json, merged flag-by-flag over the server-wide args),
 # then loaded once: ruling (b), the HOST side preloads, the forge never /loads.
-# Measured on macuahuitl (RTX A5000, 2026-12-06, nvidia-smi deltas):
-#   Qwen3-Embedding-4B  ctx 8192, -ub 2048          5.8 GB
-#   Qwen3-4B-Instruct   ctx 65536, -ub 512, q8 KV   7.9 GB  (OpenCode's first
-#       turn is ~121k chars = ~42k tokens by the router's chars/3 rule; 32k
-#       fitted nothing)
-#   Qwen4-35B-A3B       ctx 65536, --n-cpu-moe 99   5.6 GB VRAM, experts in RAM,
-#       32.5 tok/s decode with draft-mtp
-#   total 20.6 GB of 24.5 GB with the desktop's 1.4 GB.
+# Measured on macuahuitl (RTX A5000 24 GB, 62 GB RAM, Lemonade 2026.50.5 CUDA,
+# 2026-12-09 bring-up; ~1030-token prompt, 256 tokens out, one run each):
+#   --parallel 4 --kv-unified on all three: four slots share ONE KV pool of
+#       ctx_size, so a single OpenCode turn still gets the whole 65536 window
+#       and concurrent forge agents stop queueing behind each other.
+#   Qwen3-4B-Instruct   ctx 65536, -ub 512, q8 KV   149 tok/s single stream,
+#       341 tok/s aggregate at 4 streams (TTFT 0.20 s / 0.35 s)
+#   Qwen4-35B-A3B       ctx 65536, --n-cpu-moe 36   29.8 / 11.3 tok/s per
+#       stream, 22.2 / 34.7 tok/s aggregate; 36 keeps more experts on the
+#       card than 99 (all in RAM) while still fitting beside the other two
+#   Qwen3-Embedding-4B  ctx 8192, -ub 2048          no gain from -np (GPU-bound,
+#       ~26 texts/s); --parallel 4 kept for uniform concurrency
+#   total 23.4 GB of 24.5 GB VRAM with all three resident.
 # Each line: <model>|<ctx_size>|<llamacpp_args>. TILLANDSIAS_LEMONADE_CUDA_RESIDENT
 # replaces the list ("" = save and load nothing). Fail-soft per model.
-TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 1
-Qwen3-4B-Instruct-2507-GGUF|65536|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1
-Qwen4-35B-A3B-GGUF|65536|-b 2048 -ub 512 --n-cpu-moe 99 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 1'
+TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='Qwen3-Embedding-4B-GGUF|8192|-b 2048 -ub 2048 --parallel 4 --kv-unified
+Qwen3-4B-Instruct-2507-GGUF|65536|-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 4 --kv-unified
+Qwen4-35B-A3B-GGUF|65536|-b 2048 -ub 512 --n-cpu-moe 36 -fa on -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --parallel 4 --kv-unified'
 tillandsias_lemonade_cuda_residency() {
     _tlr_base="http://127.0.0.1:$LEMONADE_PORT/api/v1"
     printf '%s\n' "${TILLANDSIAS_LEMONADE_CUDA_RESIDENT-$TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT}" |

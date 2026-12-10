@@ -9,7 +9,7 @@
 --
 --   1 EMPTY     forge, no config: both keys land, true, and the files are valid JSON
 --   2 KEEPS     forge, unrelated keys survive
---   3 FALSE     forge, an explicit false stays false (additive; and jq's // reads it as absent)
+--   3 FALSE     forge, an explicit false stays false (additive: PRESENCE, not truthiness, decides)
 --   4 NOOP      not a forge: nothing is created
 --   5 UNTOUCHED not a forge: existing files keep their bytes
 --   6 RESTORE   the approvals restore merges vault UNDER local, so it cannot undo the seed
@@ -19,11 +19,13 @@
 -- Verdict: ok:claude-forge-bypass-preaccepted:<n> arms | violation:...
 
 local fixture = require "common.fixture"
+local world = require "common.agent_seed_world"
 local T = fixture.new("claude-forge-bypass-preaccepted")
 local SH = fixture.posix_shell()
-local fn = ("\n" .. fs.read("images/default/lib-common.sh")):match("\n(seed_claude_bypass_consent%(%).-\n}\n)")
-if not fn then T:refuse("no-subject", "seed_claude_bypass_consent() is not in images/default/lib-common.sh") end
-if not fixture.which("jq") then T:skip("no-jq") end
+-- 2719-rjry: the seed's JSON edit is lua/agent-config-seed.lua on the plan
+-- binary's helper runner; the world carries the wrappers and the module.
+local W = world.build(T, { "seed_claude_bypass_consent" })
+if W.plan == "" then T:skip("no-plan-binary") end
 local ACCEPT, SKIP = "bypassPermissionsModeAccepted", "skipDangerousModePermissionPrompt"
 
 local function seed(kind, cfg, set)
@@ -31,8 +33,9 @@ local function seed(kind, cfg, set)
     if cfg then fs.write(d.rel .. "/.claude.json", cfg) end
     if set then fs.mkdir(d.rel .. "/.claude"); fs.write(d.rel .. "/.claude/settings.json", set) end
     local r = T:run{ SH, "-s", "--", kind or "", cwd = d.abs, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000,
+        env = { PATH = W.bin .. ":" .. (env.get("PATH") or "/usr/bin:/bin") },
         stdin = 'export HOME="$PWD"; unset CLAUDE_CONFIG_FILE CLAUDE_SETTINGS_FILE\n[ -z "$1" ] || export TILLANDSIAS_HOST_KIND="$1"\n'
-            .. "trace_lifecycle() { :; }\n" .. fn .. "seed_claude_bypass_consent </dev/null\n" }
+            .. ". '" .. W.lib .. "'\nseed_claude_bypass_consent </dev/null\n" }
     local function read(f) return fs.exists(d.rel .. "/" .. f) and fs.read(d.rel .. "/" .. f) or nil end
     local function parse(s) local ok, v = pcall(json.parse, s or ""); return ok and type(v) == "table" and v or {} end
     local w = { rc = r.code, cfg = read(".claude.json"), set = read(".claude/settings.json"), dir = fs.exists(d.rel .. "/.claude") }

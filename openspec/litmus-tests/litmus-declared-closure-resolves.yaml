@@ -40,6 +40,7 @@ critical_path:
     expected_behavior: "ok: guards-wired"
 
   - step: "CORPUS SELECTOR (885-92iu criterion 1): pointed at a directory with no shell or C sources the pin checker reports 0, not a count of prose lines that merely mention a .sh path"
+    # missing-path-ok: scripts/foo.sh negative control: a prose line naming a fake .sh in a scratch notes.md must not be counted
     command: ". scripts/plan-binary-probe.sh; b=\"$(resolve_plan_binary)\" || b=; [ -n \"$b\" ] || { echo 'ok: skipped-no-plan-binary'; exit 0; }; d=$(mktemp -d); mkdir -p \"$d/sub\"; printf 'see scripts/foo.sh: it claims litmus:totally-invented-name\\n' > \"$d/sub/notes.md\"; out=$(TILLANDSIAS_PIN_SCAN_DIR=\"$d\" \"$b\" script run scripts/lua/check-litmus-pin-claims.lua 2>/dev/null); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 0 ] && [ \"$out\" = 'ok:litmus-pin-claims:0 checked' ] && echo 'ok: corpus-by-filename' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: corpus-by-filename"

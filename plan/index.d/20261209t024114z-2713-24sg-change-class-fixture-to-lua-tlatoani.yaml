@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-test-change-class-to-lua
+    order: 2713-24sg
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, fixture]
+    estimated_hours: 2
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:change-class-fixture"
+    owned_files: [scripts/test-change-class.sh, scripts/lua/test-change-class.lua, scripts/gate-steps.d/997-2373-zter-change-class.step]
+    title: |
+      Port the shell fixture test-change-class.sh to Lua; its subject scripts/change-class.sh stays shell (the gate sources it)
+    context: |
+      Ported 2026-12-09 on tlatoanis-macbook-air. All 28 arms of the .sh pass as Lua (the four fail-closed paths with their controls, the selector's skip/no-skip twins, path narrowing), and a new mutant arm runs a scaffold whose change-class.sh never checks the last-FULL bound, which answers LIGHT for ARM 6's stale tree: 29/29. Gate step 997 runs the .lua (STEP_LUA) and passes.
+    exit_criteria:
+      - the .sh is deleted and gate step 997 runs the .lua
+      - the fixture keeps its arms and gains a mutant arm
