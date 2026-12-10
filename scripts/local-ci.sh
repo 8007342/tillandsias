@@ -1037,19 +1037,20 @@ fi
 # advisory until 829-dkuc burns the list down.
 if [[ -f "scripts/lua/check-dead-env-branches.lua" ]]; then
     log_section "DEAD ENV BRANCH advisory (non-gating)"
-    # Lua since 2712-rx5c; no plan binary leaves no verdict line (advisory).
-    _dead_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _dead_plan=""
-    case "$_dead_plan" in ""|/*) ;; *) _dead_plan="$REPO_ROOT/${_dead_plan#./}" ;; esac
-    _dead_report=""
-    [[ -n "$_dead_plan" ]] && _dead_report="$("$_dead_plan" script run scripts/lua/check-dead-env-branches.lua 2>/dev/null || true)"
+    # Lua since 2712-rx5c. 2770-4fk6 (pilot of plan_lua_run): a runner that
+    # never ran is could-not-run, not "advisory-clean". This block used to
+    # archive "pass" whether or not the detector produced a verdict.
+    _dead_report="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && plan_lua_run scripts/lua/check-dead-env-branches.lua 2>/dev/null)"
     _dead_verdict="$(printf '%s\n' "$_dead_report" | grep -E '^dead-env-branches:' | tail -1)"
+    _dead_host="$(printf '%s\n' "$_dead_report" | grep -E '^could-not-run:lua-host:' | tail -1)"
     if [[ -n "$_dead_verdict" ]]; then
         log_info "${_dead_verdict}"
         log_info "Advisory: a variable nothing sets makes its branch unreachable (829-dkuc). Burndown, not a gate."
+        archive_check_log "dead-env-branches-advisory" "pass" /dev/null
     else
-        log_info "dead-env-branch detector produced no verdict line (treated as advisory-clean)."
+        log_info "dead-env-branch detector gave no verdict: ${_dead_host:-it ran and printed no dead-env-branches: line} (advisory, archived could-not-run)"
+        archive_check_log "dead-env-branches-advisory" "could-not-run" /dev/null
     fi
-    archive_check_log "dead-env-branches-advisory" "pass" /dev/null
 else
     log_skip "dead-env-branch detector not found (advisory step skipped)"
     archive_check_log "dead-env-branches-advisory" "skipped"
