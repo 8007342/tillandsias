@@ -4510,33 +4510,76 @@ mod tests {
     /// must reset the watcher. Pinned by source, like the drain below, because
     /// the poll cannot run without AppKit and a signed VM; the verdict itself is
     /// tested in tillandsias-vm-layer (guest_stopped_verdict).
-    #[test]
-    fn the_status_poll_boots_a_kernel_reboot_before_declaring_the_vm_dead() {
-        let src = include_str!("action_host.rs");
+    /// The ordering check, separate so the negative controls below can prove
+    /// it rejects each broken wiring rather than passing on anything.
+    fn kernel_reboot_wiring(src: &str) -> Result<(), &'static str> {
         let body = src
             .split("let mut dead_vm = DeadVmWatch::default();")
             .nth(1)
-            .expect("the poll loop's watcher");
+            .ok_or("no poll-loop watcher")?;
         let ask = body
             .find(".reboot_if_kernel_reboot_requested(")
-            .expect("the poll never answers a guest-requested kernel reboot");
+            .ok_or("the poll never answers a guest-requested kernel reboot")?;
         let observe = body
             .find("dead_vm.observe(vz_state_is_dead(vz_state)")
-            .expect("the dead-VM watcher");
-        assert!(
-            ask < observe,
-            "the kernel-reboot answer must come before the dead declaration"
-        );
+            .ok_or("no dead-VM watcher")?;
+        if ask > observe {
+            return Err("the kernel-reboot answer comes after the dead declaration");
+        }
         let answered = &body[ask..observe];
-        assert!(
-            answered.contains("dead_vm = DeadVmWatch::default();")
-                && answered.contains("kernel_rebooted = true;"),
-            "a reboot must reset the watcher and spend the one reboot"
-        );
-        assert!(
-            body[..ask].contains("&& !kernel_rebooted"),
-            "only one kernel reboot per session"
-        );
+        if !answered.contains("dead_vm = DeadVmWatch::default();") {
+            return Err("a reboot does not reset the watcher");
+        }
+        if !answered.contains("kernel_rebooted = true;") {
+            return Err("a reboot does not spend the session's one reboot");
+        }
+        if !body[..ask].contains("&& !kernel_rebooted") {
+            return Err("more than one kernel reboot per session");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_poll_boots_a_kernel_reboot_before_declaring_the_vm_dead() {
+        let src = include_str!("action_host.rs");
+        assert_eq!(kernel_reboot_wiring(src), Ok(()));
+        // Negative controls: each broken wiring is refused, so the check above
+        // measures the wiring and not just the presence of this file.
+        // Mutate only the poll loop's span: after the watcher's declaration,
+        // before the declaring observe.
+        let decl = "let mut dead_vm = DeadVmWatch::default();";
+        let start = src.find(decl).expect("the poll-loop watcher") + decl.len();
+        let end = start
+            + src[start..]
+                .find("dead_vm.observe(vz_state_is_dead(vz_state)")
+                .expect("the dead-VM watcher");
+        for (from, to) in [
+            (
+                "dead_vm = DeadVmWatch::default();\n",
+                "/* watcher not reset */\n",
+            ),
+            ("kernel_rebooted = true;", "/* reboot not spent */"),
+            ("&& !kernel_rebooted", "&& true"),
+            (
+                ".reboot_if_kernel_reboot_requested(",
+                ".reboot_answer_removed(",
+            ),
+        ] {
+            let mutant = format!(
+                "{}{}{}",
+                &src[..start],
+                src[start..end].replacen(from, to, 1),
+                &src[end..]
+            );
+            assert_ne!(
+                mutant, src,
+                "mutant `{from}` did not apply, so it tests nothing"
+            );
+            assert!(
+                kernel_reboot_wiring(&mutant).is_err(),
+                "the check accepted a wiring without `{from}`"
+            );
+        }
     }
 
     /// ORDER 1498-fn96. Quit's no-reply timeout must name the stage that
