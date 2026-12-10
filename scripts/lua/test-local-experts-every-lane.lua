@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_LEL_SKEW_CHECKOUT
 -- @trace order:2763-q2jq, order:2677-iicq, order:2575-lmxd, order:2693-masq, spec:forge-environment-discoverability
 --
 -- test-local-experts-every-lane.lua — Local Experts work out of the box in
@@ -17,6 +17,10 @@
 --       CLI (CODEX_BIN), and the `mcp add forge-plan -- <command>` it issues is
 --       read back.
 -- Then, per lane:
+--   0 STALE       before any arm, the binary is probed for skew against this
+--       checkout (lib-expert-capability.sh); a mismatch is could-not-run:
+--       local-experts-every-lane:stale-plan-binary, and a child run against a
+--       perturbed checkout copy must give exactly that (negative control)
 --   a REGISTERED  forge-plan is registered, its command is under the image's
 --       /home/forge/.config-overlay/, a Containerfile COPY puts the overlay
 --       source there and it is executable; the lane's own overlay is installed
@@ -56,6 +60,7 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-every-lane.lua
 -- Verdict: ok:local-experts-every-lane:<n> arms | violation:local-experts-every-lane:<n>-failed
+--        | could-not-run:local-experts-every-lane:stale-plan-binary
 --        | refused:local-experts-every-lane:no-plan-binary | could-not-run:local-experts-every-lane:<why>
 
 local fixture = require "common.fixture"
@@ -66,6 +71,44 @@ if PLAN == "" then
     out.line("why: the forge-plan MCP and the config-merge helper both run on tillandsias-plan; remedy: cargo build --release -p tillandsias-plan (toolbox run -c tillandsias-builder)")
     T:refuse("no-plan-binary", "no tillandsias-plan resolved by scripts/plan-binary-probe.sh")
 end
+-- 2763-q2jq follow-up (macbookair's first macOS run): a stale release binary
+-- built on another branch failed the 5 spec_answer arms as if the code were
+-- broken. Probe it first with the house skew probe (lib-expert-capability.sh:
+-- the binary's build-id against source-revision crates/tillandsias-plan) and
+-- refuse by name on a mismatch. TILLANDSIAS_LEL_SKEW_CHECKOUT points the probe
+-- at another checkout; arm 0 uses it as the negative control.
+local function has(s, n) return (s or ""):find(n, 1, true) ~= nil end
+local SKEW_CHECKOUT = env.get("TILLANDSIAS_LEL_SKEW_CHECKOUT")
+local function skew_of(checkout)
+    local W0 = T:scratch("skew")
+    fs.write(W0.rel .. "/skew.sh", '. "$1"\ntillandsias_expert_capability "$2" "$3" >/dev/null 2>&1\nprintf %s "${TILLANDSIAS_EXPERT_CAP_SKEW:-<unset>}"\n')
+    local r = T:run{ SH, W0.abs .. "/skew.sh", ROOT .. "/images/default/lib-expert-capability.sh", PLAN, checkout,
+        env_unset = { "TILLANDSIAS_EXPERT_*" }, timeout_ms = 60000 }
+    return text.trim(r.stdout or "")
+end
+local SKEW = skew_of(SKEW_CHECKOUT or ROOT)
+if SKEW ~= "none" then
+    out.line("why: " .. PLAN .. " was not built from this checkout's crates/tillandsias-plan (skew: " .. SKEW
+        .. "), so its answers would test other code; remedy: cargo build --release -p tillandsias-plan (toolbox run -c tillandsias-builder), then rerun")
+    T:cleanup()
+    verdict.could_not_run(NAME .. ":stale-plan-binary", "rebuild: cargo build --release -p tillandsias-plan")
+end
+if SKEW_CHECKOUT then T:finish{} end -- the negative control's child never reaches the arms
+
+-- 0 negative control: the same binary against a checkout whose crate source
+-- differs must refuse as stale-plan-binary, with no arm run.
+local NW = T:scratch("skewneg")
+T:must{ "mkdir", "-p", NW.abs .. "/checkout/crates" }
+T:must{ "cp", "-R", ROOT .. "/crates/tillandsias-plan", NW.abs .. "/checkout/crates/tillandsias-plan" }
+local mrel = NW.rel .. "/checkout/crates/tillandsias-plan/src/main.rs"
+fs.write(mrel, fs.read(mrel) .. "\n// 2763-q2jq stale-binary negative control\n")
+local child = T:run{ PLAN, "script", "run", "scripts/lua/test-local-experts-every-lane.lua", cwd = ROOT, timeout_ms = 120000,
+    env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_LEL_SKEW_CHECKOUT = NW.abs .. "/checkout" } }
+local cout = child.stdout or ""
+T:arm("0 STALE a binary built from other sources refuses could-not-run:" .. NAME .. ":stale-plan-binary, no arm fails",
+    child.code == 3 and has(cout, "could-not-run:" .. NAME .. ":stale-plan-binary") and not has(cout, "FAIL:"),
+    "rc=" .. tostring(child.code) .. " " .. cout:sub(-200))
+
 for _, tool in ipairs({ "jq", "python3" }) do
     if not fixture.which(tool) then
         T:cleanup()
@@ -88,7 +131,6 @@ end
 local CF = fs.read("images/default/Containerfile")
 local CODEX_EP = fs.read("images/default/entrypoint-forge-codex.sh")
 local LIBC = fs.read("images/default/lib-common.sh")
-local function has(s, n) return (s or ""):find(n, 1, true) ~= nil end
 local function pj(s) local ok, v = pcall(json.parse, s or ""); if ok and type(v) == "table" then return v end end
 
 local LANES = {

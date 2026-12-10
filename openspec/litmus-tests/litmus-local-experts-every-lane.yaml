@@ -18,12 +18,12 @@ critical_path:
   - step: "per-lane registration, tools/list, on-topic and off-topic retrieve, coverage, negative controls, router tools"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-experts-every-lane.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:local-experts-every-lane:29 arms"
+    expected_behavior: "ok:local-experts-every-lane:30 arms"
 
 observability:
   traces:
     - "@trace spec:forge-environment-discoverability"
-  expected_log: "29 arms: a-e for each of 5 lanes, then COVERAGE, NEG-REG, NEG-TOOL, ROUTER"
+  expected_log: "30 arms: 0 STALE, a-e for each of 5 lanes, then COVERAGE, NEG-REG, NEG-TOOL, ROUTER"
   log_fields:
     spec: "forge-environment-discoverability"
     test: "local-experts-every-lane"
