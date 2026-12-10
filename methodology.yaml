@@ -464,7 +464,7 @@ on_demand_experts:
       cycle, not beginning, so the reclaim happens after the cycle's work and
       the cost (a fuller next-build) is paid during the idle gap. Ephemeral
       forges are EXEMPT — their target/ dies with the container.
-      Implemented by scripts/check-build-cache-sweep.sh (verdict grammar
+      Implemented by scripts/lua/check-build-cache-sweep.lua (verdict grammar
       ok:build-cache-sweep-not-due / due:build-cache-sweep / skip:forge-exempt,
       exit 0 when NOT due) and pinned by litmus:build-cache-sweep-trigger.
       CORRECTED 2026-08-25 (order 709-in2f): this rule previously ended
