@@ -31911,7 +31911,13 @@ mod tests {
             .args(["info", "--format", "{{.Host.Arch}}"])
             .output_bounded(OperationKind::Availability.default_budget());
         if !info.as_ref().is_ok_and(|o| o.status.success()) {
-            eprintln!("skip: no reachable podman here (podman info failed)");
+            // 2764-gub9: under the gate TILLANDSIAS_PODMAN_BIN is the recording
+            // stub, so this lands here by design. It creates no named resource
+            // (one anonymous --rm container), so opting in is safe.
+            eprintln!(
+                "could-not-run: forge_quarantine_tmpfs_options_are_accepted_by_podman — no reachable \
+                 podman (podman info failed); opt in with TILLANDSIAS_PODMAN_BIN=$(command -v podman)"
+            );
             return;
         }
         let images = podman_cmd_sync()

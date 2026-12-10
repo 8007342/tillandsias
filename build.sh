@@ -3884,6 +3884,43 @@ if [ -n "$GATE_STEP_ONLY" ]; then echo "error: --gate-step needs --gate-steps <r
 # cargo test path the gate always had. Either way one line names the regime,
 # so a host that silently fell back is visible in its gate log, never a guess.
 # TILLANDSIAS_GATE_NEXTEST=0 forces cargo test (a named, deliberate choice).
+# ORDER 2764-gub9 — NO TEST RUN UNDER THE GATE REACHES A REAL PODMAN.
+# Unseamed, the headless suite ran `volume create`/`volume rm` of fixed
+# tillandsias-{audio,imagegen}-* names and `exec tillandsias-router
+# router-reload.sh` against the host's real podman (recorded 2026-12-10 on
+# tlatoanis-macbook-air: 328 calls). Every test pass now runs with
+# TILLANDSIAS_PODMAN_BIN at a stub that records `<test>\t<argv>` and fails the
+# call, and with the 880-tdwn tripwire armed, so a test that clears the
+# variable panics rather than falling through to PATH. The stub never execs
+# anything. scripts/lua/check-podman-test-stub-hits.lua then holds the set of
+# tests that reach it to the shrink-only scripts/podman-test-stub-allowlist.txt.
+_PODMAN_STUB_DIR="$SCRIPT_DIR/target/podman-test-stub"
+_podman_stub_arm() {  # $1 = pass name; sets _PODMAN_STUB_BIN and _PODMAN_STUB_LOG
+    mkdir -p "$_PODMAN_STUB_DIR" || return 1
+    _PODMAN_STUB_BIN="$_PODMAN_STUB_DIR/podman"
+    _PODMAN_STUB_LOG="$_PODMAN_STUB_DIR/hits-$1.tsv"
+    : >"$_PODMAN_STUB_LOG" || return 1
+    cat >"$_PODMAN_STUB_BIN" <<'STUB' || return 1
+#!/bin/sh
+# Written by build.sh (2764-gub9). Records the calling test and the argv, never execs.
+t=$(ps -o args= -p "$PPID" 2>/dev/null | sed -n 's/.*--exact \([^ ]*\).*/\1/p')
+printf '%s\t%s\n' "${t:-unknown}" "$*" >>"${TILLANDSIAS_PODMAN_STUB_LOG:-/dev/null}"
+echo "refused:podman-test-stub: a test reached podman ($*); the gate never runs a real podman (2764-gub9)" >&2
+echo "  why: the gate points TILLANDSIAS_PODMAN_BIN here so no test touches the host's podman store" >&2
+echo "  remedy: give the test a fake under crate::runtime_assets::podman_seam_lock, or tolerate this failure" >&2
+exit 125
+STUB
+    chmod +x "$_PODMAN_STUB_BIN"
+}
+_podman_stub_check() {  # $1 = the pass's hit log; red if a test off the list reached podman
+    local _base="$_PODMAN_STUB_DIR/base-list.txt" _base_arg=""
+    if git -C "$SCRIPT_DIR" show origin/linux-next:scripts/podman-test-stub-allowlist.txt >"$_base" 2>/dev/null; then
+        _base_arg="${_base#"$SCRIPT_DIR"/}"
+    fi
+    _run_lua_decider "scripts/lua/check-podman-test-stub-hits.lua" "${1#"$SCRIPT_DIR"/}" \
+        scripts/podman-test-stub-allowlist.txt ${_base_arg:+"$_base_arg"} 2>&1
+}
+
 _TEST_RUNNER=""
 _test_runner_is_nextest() {
     if [ -z "$_TEST_RUNNER" ]; then
@@ -6010,18 +6047,24 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # fails tests that assert the temp dir is outside the repository), and must leave it empty:
     # leftover test dirs filled /tmp's inodes on 2026-11-26 and the land queue evicted 19 PRs.
     _ws_tmp="$(mktemp -d /tmp/tillandsias-gate-tests.XXXXXX)" || { _error "could not make the test run's temp dir under /tmp (2408-rkvd)"; exit 1; }
+    _podman_stub_arm workspace || {
+        _error "refused:podman-test-stub:not-armed — could not write the podman stub under $_PODMAN_STUB_DIR (2764-gub9)"
+        _afford "without the stub the tests would reach the host's real podman store" \
+            "make $_PODMAN_STUB_DIR writable (it is under target/), then re-run"
+        exit 1
+    }
     if _test_runner_is_nextest; then
         _ws_nx_log="$SCRIPT_DIR/target/test-nextest-workspace-gate.log"
-        TMPDIR="$_ws_tmp" _run cargo nextest run --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
+        TMPDIR="$_ws_tmp" TILLANDSIAS_PODMAN_BIN="$_PODMAN_STUB_BIN" TILLANDSIAS_PODMAN_REFUSE_REAL=1 TILLANDSIAS_PODMAN_STUB_LOG="$_PODMAN_STUB_LOG" _run cargo nextest run --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
             >"$_ws_nx_log" 2>&1 || _ws_test_rc=$?
         cat "$_ws_nx_log"
         _nextest_transcript "$_ws_nx_log" >"$_WS_TEST_TRANSCRIPT" || { _error "could not convert the nextest log $_ws_nx_log (2243-urcy)"; exit 1; }
         _ws_doc_rc=0
-        TMPDIR="$_ws_tmp" _run cargo test --workspace --doc --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
+        TMPDIR="$_ws_tmp" TILLANDSIAS_PODMAN_BIN="$_PODMAN_STUB_BIN" TILLANDSIAS_PODMAN_REFUSE_REAL=1 TILLANDSIAS_PODMAN_STUB_LOG="$_PODMAN_STUB_LOG" _run cargo test --workspace --doc --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
             2>&1 | tee -a "$_WS_TEST_TRANSCRIPT" || _ws_doc_rc="${PIPESTATUS[0]}"
         [ "$_ws_test_rc" -eq 0 ] && _ws_test_rc="$_ws_doc_rc"
     else
-    TMPDIR="$_ws_tmp" _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
+    TMPDIR="$_ws_tmp" TILLANDSIAS_PODMAN_BIN="$_PODMAN_STUB_BIN" TILLANDSIAS_PODMAN_REFUSE_REAL=1 TILLANDSIAS_PODMAN_STUB_LOG="$_PODMAN_STUB_LOG" _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
         2>&1 |
         tee "$_WS_TEST_TRANSCRIPT" || _ws_test_rc="${PIPESTATUS[0]}"
     fi
@@ -6030,6 +6073,10 @@ if [[ "$FLAG_CHECK" == true ]]; then
     rm -rf -- "${_ws_tmp:?}"
     if [ "$_ws_tmp_rc" -ne 0 ]; then
         _error "the workspace tests left entries in their temp dir (the REFUSED lines above name them) — 2408-rkvd"
+        exit 1
+    fi
+    if ! _podman_stub_check "$_PODMAN_STUB_LOG"; then
+        _error "a workspace test reached podman off the shrink-only list (the REFUSED lines above name it) — 2764-gub9"
         exit 1
     fi
     if ! _ws_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_WS_TEST_TRANSCRIPT")"; then
@@ -6141,13 +6188,19 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # ORDER 2408-rkvd: this pass compiles mod tray, which the --workspace pass cannot see, so
     # it gets its own temp dir under /tmp and the same leftovers check.
     _fg_tmp="$(mktemp -d /tmp/tillandsias-gate-fg-tests.XXXXXX)" || { _error "could not make the feature-gated run's temp dir under /tmp (2408-rkvd)"; exit 1; }
+    _podman_stub_arm tray || {
+        _error "refused:podman-test-stub:not-armed — could not write the podman stub under $_PODMAN_STUB_DIR (2764-gub9)"
+        _afford "without the stub the tests would reach the host's real podman store" \
+            "make $_PODMAN_STUB_DIR writable (it is under target/), then re-run"
+        exit 1
+    }
     if _test_runner_is_nextest; then
-    TMPDIR="$_fg_tmp" _run cargo nextest run -p tillandsias-headless --bin tillandsias \
+    TMPDIR="$_fg_tmp" TILLANDSIAS_PODMAN_BIN="$_PODMAN_STUB_BIN" TILLANDSIAS_PODMAN_REFUSE_REAL=1 TILLANDSIAS_PODMAN_STUB_LOG="$_PODMAN_STUB_LOG" _run cargo nextest run -p tillandsias-headless --bin tillandsias \
         --features tray,listen-vsock --no-fail-fast \
         --manifest-path "$SCRIPT_DIR/Cargo.toml" ${_fg_filter[@]+-- "${_fg_filter[@]}"} 2>&1 |
         tee "$_fg_transcript" || _fg_rc="${PIPESTATUS[0]}"
     else
-    TMPDIR="$_fg_tmp" _run cargo test -p tillandsias-headless --bin tillandsias \
+    TMPDIR="$_fg_tmp" TILLANDSIAS_PODMAN_BIN="$_PODMAN_STUB_BIN" TILLANDSIAS_PODMAN_REFUSE_REAL=1 TILLANDSIAS_PODMAN_STUB_LOG="$_PODMAN_STUB_LOG" _run cargo test -p tillandsias-headless --bin tillandsias \
         --features tray,listen-vsock --no-fail-fast \
         --manifest-path "$SCRIPT_DIR/Cargo.toml" -- --test-threads=1 ${_fg_filter[@]+"${_fg_filter[@]}"} 2>&1 |
         tee "$_fg_transcript" || _fg_rc="${PIPESTATUS[0]}"
@@ -6157,6 +6210,10 @@ if [[ "$FLAG_CHECK" == true ]]; then
     rm -rf -- "${_fg_tmp:?}"
     if [ "$_fg_tmp_rc" -ne 0 ]; then
         _error "the tray/listen-vsock tests left entries in their temp dir (the REFUSED lines above name them) — 2408-rkvd"
+        exit 1
+    fi
+    if ! _podman_stub_check "$_PODMAN_STUB_LOG"; then
+        _error "a tray/listen-vsock test reached podman off the shrink-only list (the REFUSED lines above name them) — 2764-gub9"
         exit 1
     fi
     if [[ $_fg_rc -ne 0 ]]; then
