@@ -81,8 +81,15 @@ for _, f in ipairs{ "audit-guard-activation.sh", "check-cheatsheet-refs.sh", "te
 end
 
 -- false-accusation arms: each was a REAL false positive in an earlier cut.
-T:arm("NEGATIVE CONTROL: same-line fallback chains not flagged", not has(OUT, "diagnose-macos-provision.sh:159"),
-    "flagged a correct same-line BSD-first fallback chain")
+-- Subject moved from the retired diagnose-macos-provision.sh:159 (2758-8dkc). The
+-- arm first proves the line still carries the chain, so a drift cannot turn the
+-- control into an absence check that passes on anything.
+local CHAIN_FILE, CHAIN_LINE = "scripts/claim-ledger-node.sh", 168
+local chain_src = text.lines(fs.read(CHAIN_FILE))[CHAIN_LINE] or ""
+T:arm("NEGATIVE CONTROL: the control's subject line still carries a same-line stat fallback chain",
+    chain_src:find("stat -c", 1, true) and chain_src:find("|| stat -f", 1, true), CHAIN_FILE .. ":" .. CHAIN_LINE .. " moved: " .. chain_src)
+T:arm("NEGATIVE CONTROL: same-line fallback chains not flagged", not has(OUT, "claim-ledger-node.sh:" .. CHAIN_LINE),
+    "flagged a correct same-line GNU-first fallback chain")
 -- Anchored on file:line, not the bare name: every stat -c hit's ADVICE names litmus-stdlib.sh.
 T:arm("NEGATIVE CONTROL: fallbacks across a line continuation not flagged",
     not matches(OUT, "litmus%-stdlib%.sh:%d+"), "flagged the repo's own GNU/BSD absorption layer")

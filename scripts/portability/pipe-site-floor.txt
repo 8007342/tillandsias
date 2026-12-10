@@ -360,7 +360,6 @@ scripts scripts/delegate-outcome.sh 3
 scripts scripts/derive-host-identity.sh 13
 scripts scripts/dev-host-experts.sh 2
 scripts scripts/dev-inference-ensure.sh 16
-scripts scripts/diagnose-macos-provision.sh 3
 scripts scripts/drain-queue.sh 8
 scripts scripts/e2e-preflight.sh 9
 scripts scripts/e2e-step2-linux.sh 6
