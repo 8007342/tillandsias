@@ -70,6 +70,8 @@ use tracing::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 
 mod bringup_progress;
+#[cfg(target_os = "linux")]
+mod capability;
 /// ORDER 626-w3fn (b). User-facing bring-up progress, on the DEFAULT path.
 /// UNCONDITIONAL: the packet's whole point is that this reaches users without
 /// --debug and on every platform, so it must not sit behind a feature gate.
@@ -77,11 +79,16 @@ mod bringup_progress;
 mod dev_overlay;
 mod egress;
 mod fs_stall;
-#[cfg(target_os = "linux")]
+// 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
+mod host_profile;
 mod lemonade_host;
+mod linux_relay;
 // 2609-kncz (task 4.2): host-mode preload of the `linux` role set.
 #[cfg(all(target_os = "linux", feature = "host-services"))]
 mod lemonade_role_preload;
+// 2689-b2tf (row A3): warmth keeps the role models warm on the Linux host.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+mod warmth;
 // 1984-pexe: this binary's path, robust to an upgrade replacing it on disk.
 mod bringup_timer;
 mod device_poll_view;
@@ -172,6 +179,9 @@ mod oom_posture;
 mod memory_stall_watch;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
+// 2699-thhe A4: the curated metrics socket and its one digest writer.
+#[cfg(all(unix, feature = "tray"))]
+mod curated_socket;
 // RAM-only source-volume identity is needed by default CLI launchers too.
 mod launch_images;
 mod local_projects;
@@ -181,6 +191,10 @@ mod one_shot;
 mod provider_limit_relay;
 #[cfg(any(feature = "tray", feature = "listen-vsock"))]
 pub mod remote_projects;
+mod router_tunings;
+// 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
+mod inference_freshness;
+mod mirror_auth_repair;
 mod runtime_assets;
 #[cfg(target_os = "linux")]
 mod swap_cmd;
@@ -211,6 +225,13 @@ mod ca_key_store;
 #[cfg(feature = "vault")]
 // @trace spec:tillandsias-vault — Phase 6 default bootstrap (was Phase 3 opt-in).
 mod vault_bootstrap;
+// ORDER 1488-m96k: without the vault feature, the vault-free half of the
+// module (container probes, runtime-secret paths, naming helpers) is still
+// reachable under the same path, so generic callers need no cfg of their own.
+#[cfg(not(feature = "vault"))]
+#[path = "vault_absent.rs"]
+mod vault_bootstrap;
+mod vault_shared;
 // Order 1927-q6fk: the agent hands the host's delivery to lane processes over
 // a guest-local socket, never a file.
 #[cfg(all(target_os = "linux", feature = "vault"))]
@@ -571,6 +592,35 @@ fn main() {
     // touches no container. Also listed in known_flags below (five sites).
     if user_args.iter().any(|a| a == "--msg-serve") {
         std::process::exit(msg_serve::run_cli(&user_args));
+    }
+
+    // Order 2699-thhe (A4): `metrics-rollup <YYYY-Www> [--out <path>]`, the
+    // explicit command that turns a week of the tray's curated digest
+    // (<state>/metrics-digest, written only by the tray) into counts. It is
+    // the only curated-metrics artifact meant for the repo. Read-only on the
+    // digest; dispatched early, it touches nothing else.
+    if user_args.first().map(String::as_str) == Some("metrics-rollup") {
+        let state = tillandsias_core::config::state_dir();
+        // 2727-w6xp: the week's A/B verdicts ride along, counts-only.
+        std::process::exit(tillandsias_metrics::curated_rollup::run_cli_with(
+            &user_args[1..],
+            &state.join("metrics-digest"),
+            Some(&state.join("router").join("verdicts")),
+        ));
+    }
+
+    // Order 2727-w6xp (lane C of router-adaptive-runtime-and-ab-testing):
+    // `metrics-verdict <exp> [--seed N] [--expiry-days N] [--promote]`. Reads
+    // only the local digest and <state>/router/experiments.json, records the
+    // verdict under <state>/router/verdicts, and with --promote writes the
+    // durable tuning ONLY from a live promote verdict. No network, no repo.
+    if user_args.first().map(String::as_str) == Some("metrics-verdict") {
+        let state = tillandsias_core::config::state_dir();
+        std::process::exit(tillandsias_metrics::ab_verdict::run_cli(
+            &user_args[1..],
+            &state.join("metrics-digest"),
+            &state.join("router"),
+        ));
     }
 
     // Order 1643-q3at: `devices resolve <query...>` / `devices list`. The
@@ -2255,7 +2305,7 @@ fn print_usage(version: &str) {
     );
     println!("  --status-check Verify services are online through a representative stack smoke");
     println!(
-        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy; --init only builds images"
+        "  --ensure-enclave Bring the application-lifetime enclave services (network, Vault, egress proxy) up idempotently without launching a lane — the restore path after a reboot or a stopped proxy — and recreate an exited or other-build tillandsias-inference (a running current one is untouched); --init only builds images"
     );
     println!(
         "  --sync <project> [<branch>] Fetch upstream into this host's mirror for <project> and print the mirror's sync state for <branch> (default linux-next) — the on-demand half of the state the mirror also publishes on a cadence; ask this BEFORE spending a push on a stale mirror. Exits non-zero unless the answer is heads-current"
@@ -3066,6 +3116,17 @@ fn image_build_inputs(
             .ok_or_else(|| "forge identity requires forge-base identity".to_string())?;
         build_args.insert("BASE_IMAGE".to_string(), base.canonical_tag.clone());
         dependency_digests.insert("forge-base".to_string(), base.source_digest.clone());
+        // ORDER 2690-3msj: the Containerfile refuses a build context with no
+        // policy-bin/tillandsias-plan (refused:forge-image:no-plan-binary).
+        // Its one opt-out is forwarded only when the operator set it, and it
+        // is part of the image identity, so an opted-out image never passes
+        // for a full one.
+        if std::env::var("TILLANDSIAS_FORGE_PLAN_OPTIONAL").is_ok_and(|v| v == "1") {
+            build_args.insert(
+                "TILLANDSIAS_FORGE_PLAN_OPTIONAL".to_string(),
+                "1".to_string(),
+            );
+        }
     } else if runtime_assets::studio_image_id(image_name).is_some() {
         let forge = identities
             .get("forge")
@@ -3241,6 +3302,85 @@ async fn alias_matches_image(
         == Some(canonical_image_id)
 }
 
+/// ORDER 2737-ube3: what to do about a dependency whose canonical tag a
+/// dependent is about to build FROM. Pure, so each branch is tested directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DependencyRepair {
+    /// The canonical tag is there: build as before.
+    Present,
+    /// The canonical is gone, but the version alias holds an image labelled
+    /// with the same source digest: put the canonical back on it.
+    RetagFromAlias,
+    /// Nothing usable is left: rebuild the dependency first.
+    Rebuild,
+}
+
+fn dependency_repair(
+    canonical_exists: bool,
+    alias_source_digest: Option<&str>,
+    want_source_digest: &str,
+) -> DependencyRepair {
+    if canonical_exists {
+        DependencyRepair::Present
+    } else if alias_source_digest == Some(want_source_digest) {
+        DependencyRepair::RetagFromAlias
+    } else {
+        DependencyRepair::Rebuild
+    }
+}
+
+/// Make `dep`'s canonical tag present before a dependent builds FROM it
+/// (order 2737-ube3): re-tag from the version alias when it is the same
+/// content, else rebuild `dep` and re-apply its aliases. Loud either way.
+fn ensure_dependency_canonical(
+    rt: &RuntimeOrHandle,
+    client: &PodmanClient,
+    root: &Path,
+    dep: &str,
+    dep_identity: &ImageBuildIdentity,
+    identities: &HashMap<String, ImageBuildIdentity>,
+    debug: bool,
+) -> Result<(), String> {
+    let exists = rt.block_on(client.image_exists(&dep_identity.canonical_tag));
+    let alias_digest = if exists {
+        None
+    } else {
+        rt.block_on(client.image_inspect(&dep_identity.version_alias))
+            .ok()
+            .and_then(|json| image_inspect_metadata(&json).ok())
+            .and_then(|(_, digest)| digest)
+    };
+    match dependency_repair(exists, alias_digest.as_deref(), &dep_identity.source_digest) {
+        DependencyRepair::Present => Ok(()),
+        DependencyRepair::RetagFromAlias => {
+            eprintln!(
+                "[tillandsias] image {dep}: canonical tag {} vanished after it was built; \
+                 re-tagging it from {} (same source digest) (2737-ube3)",
+                dep_identity.canonical_tag, dep_identity.version_alias
+            );
+            rt.block_on(client.image_tag(&dep_identity.version_alias, &dep_identity.canonical_tag))
+                .map_err(|e| format!("re-tag {dep} canonical from its alias: {e}"))
+        }
+        DependencyRepair::Rebuild => {
+            eprintln!(
+                "[tillandsias] image {dep}: canonical tag {} is missing and no alias holds \
+                 the same content; rebuilding {dep} before its dependent (2737-ube3)",
+                dep_identity.canonical_tag
+            );
+            let (dep_args, _) = image_build_inputs(dep, identities)?;
+            build_image_with_logging(
+                root,
+                dep,
+                dep_identity,
+                &dep_args,
+                &init_log_file(dep, debug),
+                debug,
+            )?;
+            rt.block_on(apply_image_aliases(client, dep_identity))
+        }
+    }
+}
+
 async fn apply_image_aliases(
     client: &PodmanClient,
     identity: &ImageBuildIdentity,
@@ -3369,6 +3509,9 @@ fn write_forge_launch_record(container: &str, project: &str, version: &str) -> O
         // operator's runtime dir.
         return Some(path);
     }
+    // 2689-b2tf: a forge opening is a warmth trigger (a no-op unless warmth runs).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    warmth::notify(warmth::Trigger::ForgeOpen(project.to_string()));
     let write = || -> std::io::Result<()> {
         let dir = path.parent().expect("the record has a parent dir");
         fs::create_dir_all(dir)?;
@@ -4448,29 +4591,74 @@ fn format_on_demand_image_build_error(image_tag: &str, error: &str) -> String {
 /// or directory`. A blanket retry would mask non-corruption failures, so the
 /// classifier checks for BOTH the overlay path AND the missing-file signal.
 fn is_overlay_corruption_error(error: &str) -> bool {
-    let lower = error.to_lowercase();
-    lower.contains("overlay") && lower.contains("no such file")
+    // ORDER 2740-73v6: ONE line must name podman's overlay STORAGE path and
+    // say the file is missing. The error is the build's last 20 stderr lines
+    // joined, and the old whole-text test matched "overlay" on one line plus
+    // "no such file" on another (a RUN step's missing file beside a storage
+    // warning), which on macuahuitl (2026-12-09) turned an ordinary build
+    // failure on a just-reset store into a whole-store wipe.
+    error.lines().any(|line| {
+        let l = line.to_lowercase();
+        l.contains("storage/overlay") && l.contains("no such file")
+    })
 }
 
-/// Trait seam for `podman system reset --force` so the one-shot self-heal can
-/// be unit-tested without touching real podman state.
+/// Trait seam for the one-shot overlay self-heal's removal, so it can be
+/// unit-tested without touching real podman state.
+///
+/// ORDER 2738-8yf8: this USED to be `podman system reset --force`. On
+/// macuahuitl (2026-12-09) the installer's own init hit it mid-build and the
+/// reset removed EVERY image on the operator's store (fedora-toolbox, alpine,
+/// caddy ...) plus the base this init had just built; the retry then pulled a
+/// tag that was gone (exit 125, `overlay_heal_retry_failed`). The heal now
+/// removes only Tillandsias' own image references; a store still corrupt after
+/// that is named to the operator with the reset as THEIR choice.
 trait OverlayHeal {
-    fn podman_system_reset_force(&self) -> Result<(), String>;
+    fn remove_tillandsias_images(&self) -> Result<(), String>;
 }
 
-struct RealSystemReset;
+/// The Tillandsias image references in a `podman images --format
+/// '{{.Repository}}:{{.Tag}}'` listing (order 2738-8yf8). Pure, so the scope is
+/// tested directly: never another repository, never a `<none>` reference.
+fn tillandsias_image_refs(listing: &str) -> Vec<String> {
+    let mut refs: Vec<String> = listing
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("<none>"))
+        .filter(|l| {
+            let repo = l.rsplit_once(':').map_or(*l, |(r, _)| r);
+            let name = repo.rsplit('/').next().unwrap_or(repo);
+            name.starts_with("tillandsias-")
+        })
+        .map(str::to_string)
+        .collect();
+    refs.dedup();
+    refs
+}
 
-impl OverlayHeal for RealSystemReset {
-    fn podman_system_reset_force(&self) -> Result<(), String> {
-        let status = podman_command()
-            .args(["system", "reset", "--force"])
-            .status_bounded(tillandsias_podman::OperationKind::Container.default_budget())
-            .map_err(|e| format!("Failed to spawn podman system reset: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("podman system reset --force exited with {status}"))
+/// The operator-facing remedy when the store is still corrupt after the scoped
+/// heal (order 2738-8yf8): the whole-store reset is named, never run.
+const OVERLAY_HEAL_REMEDY: &str = "podman's image storage may be corrupt. Tillandsias removed only its \
+     own images and the build still failed. To repair the store run `podman system reset` yourself \
+     (it deletes ALL your podman images and containers, not only Tillandsias'), then `tillandsias --init`.";
+
+struct RealScopedHeal;
+
+impl OverlayHeal for RealScopedHeal {
+    fn remove_tillandsias_images(&self) -> Result<(), String> {
+        let listing = podman_command()
+            .args(["images", "--format", "{{.Repository}}:{{.Tag}}"])
+            .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+            .map_err(|e| format!("Failed to list podman images: {e}"))?;
+        let refs = tillandsias_image_refs(&String::from_utf8_lossy(&listing.stdout));
+        for r in &refs {
+            // By reference: an image that also carries someone else's tag
+            // keeps it (rmi of a tag untags when other tags remain).
+            let _ = podman_command()
+                .args(["rmi", "-f", r])
+                .status_bounded(tillandsias_podman::OperationKind::Image.default_budget());
         }
+        Ok(())
     }
 }
 
@@ -4494,16 +4682,17 @@ fn try_overlay_self_heal<H: OverlayHeal>(
             "Overlay corruption self-heal already attempted; second build also failed: {error}"
         ));
     }
-    if debug {
-        eprintln!(
-            "[tillandsias] overlay corruption detected; running one-shot podman system reset --force"
-        );
-    }
-    // Set healed BEFORE the reset: even if reset fails, the flag prevents
-    // infinite retry loops. A failed reset + failed retry both mean the
+    // 2738-8yf8: always said, never only under --debug: the installer runs
+    // without it, and a silent heal is how macuahuitl's wipe went unseen.
+    let _ = debug;
+    eprintln!(
+        "[tillandsias] image storage error; removing Tillandsias' own images once and rebuilding"
+    );
+    // Set healed BEFORE the removal: even if it fails, the flag prevents
+    // infinite retry loops. A failed heal + failed retry both mean the
     // operator must intervene; the healed flag ensures we stop.
     *healed = true;
-    healer.podman_system_reset_force()?;
+    healer.remove_tillandsias_images()?;
     Ok(true)
 }
 
@@ -5040,6 +5229,7 @@ fn keep_previous_ca(certs_dir: &Path, old: &[u8]) {
 /// so the window is one generation. It widens nothing: the previous CA was
 /// trusted until the mint, and the mint is a repair (key lost, mismatched or
 /// expiring), never a revocation; --reset-guest removes the whole directory.
+#[cfg(feature = "vault")]
 pub(crate) fn host_vault_trust_pem(certs_dir: &Path) -> Result<Vec<u8>, String> {
     let mut pem = std::fs::read(certs_dir.join("intermediate.crt"))
         .map_err(|e| format!("read Vault CA certificate: {e}"))?;
@@ -5063,6 +5253,7 @@ pub(crate) fn host_vault_trust_pem(certs_dir: &Path) -> Result<Vec<u8>, String> 
 /// 8 h expiry). A present, unexpired certificate is returned as it is; only a
 /// missing or expired one falls through to [`ensure_ca_bundle`], where there
 /// is no chain to break.
+#[cfg(feature = "vault")]
 pub(crate) fn ca_trust_dir(debug: bool) -> Result<PathBuf, String> {
     let certs_dir = PathBuf::from(ca_dir());
     if ca_trust_is_usable(&certs_dir.join("intermediate.crt")) {
@@ -5071,6 +5262,7 @@ pub(crate) fn ca_trust_dir(debug: bool) -> Result<PathBuf, String> {
     ensure_ca_bundle(debug)
 }
 
+#[cfg(any(test, feature = "vault"))]
 fn ca_trust_is_usable(crt: &Path) -> bool {
     crt.is_file() && cert_valid_for(crt, 0)
 }
@@ -7948,14 +8140,60 @@ fn vm_guest_inference_env(listen_vsock: bool) -> Option<(&'static str, &'static 
 }
 
 fn local_inference_disabled() -> bool {
-    inference_disable_flag(
+    local_inference_disabled_for(
         std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
             .ok()
             .as_deref(),
-    ) || lemonade_lane::marker_present(
-        Path::new(lemonade_lane::STATE_DIR),
-        lemonade_lane::VM_GUEST_MARKER,
+        lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+        lemonade_lane::host_relay_live,
     )
+}
+
+/// [`local_inference_disabled`] over its inputs: the env switch, the VM guest
+/// marker, and the host-mode probe (evaluated only when nothing else disabled
+/// it, so host mode may probe).
+fn local_inference_disabled_for(
+    flag: Option<&str>,
+    vm_guest_marker: bool,
+    host_relay_live: impl FnOnce() -> bool,
+) -> bool {
+    inference_container_skipped(
+        inference_disable_flag(flag) || vm_guest_marker,
+        host_relay_live,
+    )
+}
+
+/// Why the inference container is skipped, for the log lines: Linux host
+/// mode names itself; every other case is the env switch or VM guest marker.
+fn inference_skip_reason() -> &'static str {
+    inference_skip_reason_for(
+        inference_disable_flag(
+            std::env::var("TILLANDSIAS_NO_LOCAL_INFERENCE")
+                .ok()
+                .as_deref(),
+        ) || lemonade_lane::marker_present(
+            Path::new(lemonade_lane::STATE_DIR),
+            lemonade_lane::VM_GUEST_MARKER,
+        ),
+    )
+}
+
+fn inference_skip_reason_for(disabled_by_env_or_guest: bool) -> &'static str {
+    if disabled_by_env_or_guest {
+        "TILLANDSIAS_NO_LOCAL_INFERENCE"
+    } else {
+        "Lemonade host mode: forges use the host's Lemonade through the relay"
+    }
+}
+
+/// ORDER 2609-kncz (task 2.4): in Linux host mode forges reach the host's
+/// Lemonade through the relay, so the inference container leaves the launch
+/// plan (not built by a lane launch, not started, no readiness wait).
+fn inference_container_skipped(disabled: bool, host_mode: impl FnOnce() -> bool) -> bool {
+    disabled || host_mode()
 }
 
 async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<(), String> {
@@ -7964,7 +8202,8 @@ async fn wait_for_inference_ready(client: &PodmanClient, debug: bool) -> Result<
         if debug {
             eprintln!(
                 "[tillandsias] [forge-launch] local inference disabled \
-                 (TILLANDSIAS_NO_LOCAL_INFERENCE); skipping readiness wait"
+                 ({}); skipping readiness wait",
+                inference_skip_reason()
             );
         }
         return Ok(());
@@ -9246,6 +9485,91 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
         }
     };
     base.join("tillandsias")
+}
+
+/// 2703-fjbp: the tray's curated metrics socket lives ALONE in this
+/// subdirectory of `$XDG_RUNTIME_DIR/tillandsias/`, so a forge can be given
+/// the subdirectory without the runtime dir's secrets (the unseal key sits
+/// one level up). The directory, not the socket file, is mounted: a file bind
+/// would go stale when the tray restarts and re-binds.
+pub(crate) const CURATED_METRICS_DIR_NAME: &str = "curated-metrics";
+/// 2703-fjbp: the socket's file name inside that directory.
+pub(crate) const CURATED_METRICS_SOCKET_FILE: &str = "curated.sock";
+/// 2703-fjbp: the in-forge directory the socket directory is mounted at.
+const FORGE_CURATED_METRICS_DIR: &str = "/run/host/tillandsias-metrics";
+
+/// 2703-fjbp: resolve the opt-in curated-metrics mount. `Ok(None)` unless
+/// `TILLANDSIAS_CURATED_METRICS=1`; `Ok(Some(dir))` when the tray's socket
+/// directory exists; `Err("refused:curated-metrics:<reason>")` otherwise. The
+/// host path is only ever a mount source, never a forge env value.
+fn curated_metrics_host_dir(
+    opt_in: Option<&str>,
+    xdg_runtime_dir: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    if opt_in != Some("1") {
+        return Ok(None);
+    }
+    let Some(xdg) = xdg_runtime_dir.filter(|v| !v.is_empty()) else {
+        return Err("refused:curated-metrics:no-runtime-dir".into());
+    };
+    let dir = PathBuf::from(xdg)
+        .join("tillandsias")
+        .join(CURATED_METRICS_DIR_NAME);
+    if !dir.is_dir() {
+        return Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into());
+    }
+    Ok(Some(dir))
+}
+
+/// 2703-fjbp: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn curated_metrics_host_dir_from_env() -> Option<PathBuf> {
+    let opt_in = std::env::var("TILLANDSIAS_CURATED_METRICS").ok();
+    let xdg = std::env::var("XDG_RUNTIME_DIR").ok();
+    match curated_metrics_host_dir(opt_in.as_deref(), xdg.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no curated metrics mount");
+            None
+        }
+    }
+}
+
+/// 2703-fjbp: the forge env value naming the in-forge socket.
+fn forge_curated_metrics_socket() -> String {
+    format!("{FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}")
+}
+
+/// 2695-4snr: the in-forge directory the router's first-turn meter dump lands in.
+const FORGE_METER_DUMP_DIR: &str = "/run/host/tillandsias-meter";
+
+/// 2695-4snr: resolve the host's opt-in `OPENCODE_ROUTER_METER_DUMP` value.
+/// `Ok(None)` when unset or empty (nothing mounted, nothing set); `Ok(Some(dir))`
+/// for an absolute, existing directory; `Err("refused:meter-dump:<reason>")`
+/// otherwise. The host path is only ever a mount source, never a forge env value.
+fn meter_dump_host_dir(raw: Option<&str>) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = raw.filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("refused:meter-dump:not-absolute".into());
+    }
+    if !path.is_dir() {
+        return Err("refused:meter-dump:not-an-existing-directory".into());
+    }
+    Ok(Some(path))
+}
+
+/// 2695-4snr: read the host env and report a refusal; `Some(dir)` only when mountable.
+fn meter_dump_host_dir_from_env() -> Option<PathBuf> {
+    let raw = std::env::var("OPENCODE_ROUTER_METER_DUMP").ok();
+    match meter_dump_host_dir(raw.as_deref()) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            eprintln!("[tillandsias] [forge-launch] {reason}: no meter mount");
+            None
+        }
+    }
 }
 
 /// Host directory holding the NDJSON MCP tool socket (`mcp.sock`) for a lane
@@ -11838,13 +12162,24 @@ fn build_opencode_forge_args(
     }
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         args.extend(["--env".into(), format!("{name}={value}")]);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        args.extend([
+            "--env".into(),
+            format!("{}={profile}", host_profile::PROFILE_ENV),
+        ]);
     }
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
+    }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        args.extend(router_tunings::forge_args(&root, project_name));
     }
     // Project source routing. Both branches mount under
     // `/home/forge/src/…` conventions (not flat at `/home/forge/src`) so the
@@ -12011,6 +12346,33 @@ fn build_opencode_forge_args(
             "--env".into(),
             "TILLANDSIAS_CONTROL_SOCKET=/run/host/tillandsias-mcp/mcp.sock".into(),
         ]);
+        // 2695-4snr: opt-in router meter dump, read-write, in-forge path only.
+        if let Some(dir) = meter_dump_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_METER_DUMP_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!("OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"),
+            ]);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            args.extend([
+                "--mount".into(),
+                format!(
+                    "type=bind,source={},target={FORGE_CURATED_METRICS_DIR}",
+                    dir.display()
+                ),
+                "--env".into(),
+                format!(
+                    "OPENCODE_ROUTER_METRICS_SOCKET={}",
+                    forge_curated_metrics_socket()
+                ),
+            ]);
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -13145,6 +13507,33 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
             }
         }
 
+        // ORDER 2737-ube3: the base this image builds FROM must still carry its
+        // canonical tag. On macuahuitl (2026-12-09) chromium-core's canonical
+        // was gone one second after this same init built and aliased it, and
+        // the framework build then pulled it from a registry (exit 125). Re-tag
+        // it from its version alias when that image is the same content, else
+        // rebuild it; never build FROM a tag that is not there.
+        if let Some(dep) = image_dependency(image)
+            && let Some(dep_identity) = identities.get(dep).cloned()
+            && let Err(e) = ensure_dependency_canonical(
+                &rt,
+                &client,
+                &root,
+                dep,
+                &dep_identity,
+                &identities,
+                debug,
+            )
+        {
+            let failed =
+                image_build_event("image.build.failed", &build_id, image, &identity, &decision)
+                    .with_outcome("failure", 0, 1)
+                    .with_redacted_error("dependency_canonical_missing", &e);
+            emit_image_build_event(&failed, debug);
+            state.mark_failed(image);
+            failed_images.push((image.to_string(), e));
+            continue;
+        }
         let log_file = init_log_file(image, debug);
         let build_started = Instant::now();
         let started = image_build_event(
@@ -13163,21 +13552,56 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
             // Order 281: overlay corruption self-heal — a killed-build leaves
             // a dangling layer ref. One-shot podman system reset --force, then
             // retry exactly once. Non-overlay failures are NOT retried.
-            match try_overlay_self_heal(&e, &mut overlay_healed, &RealSystemReset, debug) {
+            match try_overlay_self_heal(&e, &mut overlay_healed, &RealScopedHeal, debug) {
                 Ok(true) => {
+                    // 2738-8yf8: the heal is an event of its own, carrying the
+                    // error that triggered it (redacted for secrets only), so a
+                    // misclassified "overlay corruption" is visible afterwards.
+                    let healed = image_build_event(
+                        "image.build.healed",
+                        &build_id,
+                        image,
+                        &identity,
+                        &decision,
+                    )
+                    .with_outcome("healed", duration_ms, 1)
+                    .with_redacted_error("overlay_heal_original_error", &e);
+                    emit_image_build_event(&healed, debug);
                     if debug {
                         eprintln!(
                             "[tillandsias] overlay heal succeeded; retrying build of {image}"
                         );
                     }
-                    let retry_result = build_image_with_logging(
-                        &root,
-                        image,
-                        &identity,
-                        &build_args,
-                        &log_file,
-                        debug,
-                    );
+                    // 2737-ube3 / 2738-8yf8: the heal's `podman system reset
+                    // --force` also removed every image this init already
+                    // built, the base this one builds FROM included. Put the
+                    // base back (it rebuilds) before the retry, or the retry
+                    // pulls a tag that is gone (exit 125, macuahuitl
+                    // 2026-12-09).
+                    let retry_result = match image_dependency(image)
+                        .and_then(|dep| identities.get(dep).cloned().map(|d| (dep, d)))
+                    {
+                        Some((dep, dep_identity)) => ensure_dependency_canonical(
+                            &rt,
+                            &client,
+                            &root,
+                            dep,
+                            &dep_identity,
+                            &identities,
+                            debug,
+                        ),
+                        None => Ok(()),
+                    }
+                    .and_then(|()| {
+                        build_image_with_logging(
+                            &root,
+                            image,
+                            &identity,
+                            &build_args,
+                            &log_file,
+                            debug,
+                        )
+                    });
                     let retry_duration_ms = build_started.elapsed().as_millis() as u64;
                     if let Err(retry_e) = retry_result {
                         if debug {
@@ -13194,7 +13618,10 @@ fn run_init(debug: bool, force: bool) -> Result<(), String> {
                         .with_redacted_error("overlay_heal_retry_failed", &retry_e);
                         emit_image_build_event(&failed, debug);
                         state.mark_failed(image);
-                        failed_images.push((image.to_string(), retry_e));
+                        failed_images.push((
+                            image.to_string(),
+                            format!("{retry_e}\n{OVERLAY_HEAL_REMEDY}"),
+                        ));
                     } else {
                         let alias_result = rt.block_on(apply_image_aliases(&client, &identity));
                         if let Err(alias_e) = alias_result {
@@ -14212,7 +14639,11 @@ fn run_reset_state(debug: bool) -> Result<(), String> {
     // "keep my state" affordance the same ruling forbade.
     if !destructive_reset_allowed() {
         eprintln!("{RESET_SKIPPED_LINE}");
-        return run_init(debug, false);
+        return reprovision_with_retry(
+            || run_init(debug, false),
+            REPROVISION_RETRY_BACKOFF,
+            std::thread::sleep,
+        );
     }
 
     // THROUGH THE SHARED LAYER. The first draft built the process command
@@ -14236,7 +14667,42 @@ fn run_reset_state(debug: bool) -> Result<(), String> {
     // No credential clearer and no store deletion: the store is a host
     // directory the podman reset cannot reach.
     eprintln!("[tillandsias] --reset-state: local state reset \u{2713} — reprovisioning ...");
-    run_init(debug, false)
+    reprovision_with_retry(
+        || run_init(debug, false),
+        REPROVISION_RETRY_BACKOFF,
+        std::thread::sleep,
+    )
+}
+
+/// ORDER 2740-at6b: how long the reset's reprovision waits before its one retry.
+#[cfg(target_os = "linux")]
+const REPROVISION_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// ORDER 2740-at6b, per the 2026-10-25 retry ruling (automatic backoff retries,
+/// then fail): the reprovision after a reset gets ONE retry after a backoff
+/// before the installer tells the user to re-run it. On macuahuitl
+/// (2026-12-09) a single failed build ended the install and a plain `--init`
+/// right after went green. A missing podman binary is not retried: it cannot
+/// change in ten seconds. Pure over its seams, so both outcomes are tested.
+#[cfg(any(target_os = "linux", test))]
+fn reprovision_with_retry(
+    mut init: impl FnMut() -> Result<(), String>,
+    backoff: std::time::Duration,
+    sleep: impl Fn(std::time::Duration),
+) -> Result<(), String> {
+    let first = match init() {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    if first.starts_with("cannot spawn ") {
+        return Err(first);
+    }
+    eprintln!(
+        "[tillandsias] setup: a build step failed; trying once more in {} s",
+        backoff.as_secs()
+    );
+    sleep(backoff);
+    init().map_err(|second| format!("{second}\n(first attempt: {first})"))
 }
 
 /// The two announced sets for a Linux SOFT reset, per disposition (order
@@ -14582,13 +15048,245 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
         vault_bootstrap::ensure_vault_running(debug)?;
     }
     ensure_proxy_running(debug)?;
+    // 2568-ut8k: a mirror whose Vault Agent is unauthenticated is not an
+    // ensured enclave. Repair it, or say why not, BEFORE the ok line.
+    ensure_mirrors_authenticated(debug)?;
     let proxy = if crate::vault_bootstrap::container_running("tillandsias-proxy") {
         "running"
     } else {
         "not-running"
     };
     println!("ok:enclave-ensured:proxy={proxy}");
+    let inference = ensure_inference_current(debug)?;
+    println!("ok:inference-ensured:{inference}");
     Ok(())
+}
+
+/// ORDER 2568-ut8k: the mirror half of `--ensure-enclave`. Every running
+/// `tillandsias-git-*` mirror's newest `refs/tillandsias/upstream-auth/*`
+/// verdict is read; an `agent-unauthenticated` one is repaired tray-side
+/// (lockout cleared, mirror recreated with fresh AppRole material, volume
+/// kept). Nothing is recorded between runs, so a deferred repair is simply
+/// retried by the next `--ensure-enclave`. Returns Err (and the caller prints
+/// no `ok:enclave-ensured`) while any mirror stays unrepaired.
+///
+/// @trace order:2568-ut8k
+fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
+    if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
+        return Ok(());
+    }
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let mirrors: Vec<String> = match rt.block_on(client.list_containers("tillandsias-git-")) {
+        Ok(list) => list
+            .into_iter()
+            .filter(|c| c.state == "running")
+            .map(|c| c.name)
+            .collect(),
+        Err(e) => {
+            // An outage, not a verdict: say so and let the next run retry.
+            return Err(format!(
+                "deferred:mirror-auth-repair:*:outage\n  why: podman did not list the git \
+                 mirrors ({}).\n  remedy: nothing to do by hand: the next \
+                 `tillandsias --ensure-enclave` retries.",
+                mirror_auth_repair::redact_secrets(&e.to_string())
+            ));
+        }
+    };
+    let mut unrepaired = Vec::new();
+    for container in mirrors {
+        let Some(project) = container.strip_prefix("tillandsias-git-") else {
+            continue;
+        };
+        let project = project.to_string();
+        let refs = rt
+            .block_on(client.execute(
+                OperationKind::Container,
+                &[
+                    "exec".into(),
+                    container.clone(),
+                    "git".into(),
+                    "-C".into(),
+                    format!("/srv/git/{project}"),
+                    "for-each-ref".into(),
+                    "--format=%(refname)".into(),
+                    mirror_auth_repair::UPSTREAM_AUTH_REF_PREFIX.into(),
+                ],
+            ))
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let mut ops = MirrorAuthRepairOps {
+            client: &client,
+            rt: &rt,
+            debug,
+        };
+        let outcome = mirror_auth_repair::repair_mirror(&project, &refs, &mut ops);
+        let line = outcome.line(&project);
+        if outcome.is_unrepaired() {
+            eprintln!("[tillandsias] {line}");
+            unrepaired.push(line);
+        } else if outcome != mirror_auth_repair::Outcome::Healthy {
+            println!("{line}");
+        } else if debug {
+            eprintln!("[tillandsias] {line}");
+        }
+    }
+    if unrepaired.is_empty() {
+        Ok(())
+    } else {
+        Err(unrepaired.join("\n"))
+    }
+}
+
+/// The real side of `mirror_auth_repair::RepairOps`. Only the tray's own
+/// Vault root credential and the launch path's own mint are used; the GitHub
+/// credential is never read (source pin in mirror_auth_repair tests).
+struct MirrorAuthRepairOps<'a> {
+    client: &'a PodmanClient,
+    rt: &'a RuntimeOrHandle,
+    debug: bool,
+}
+
+impl mirror_auth_repair::RepairOps for MirrorAuthRepairOps<'_> {
+    fn live_lanes(&mut self) -> Result<Vec<String>, mirror_auth_repair::StepError> {
+        self.rt
+            .block_on(self.client.list_containers("tillandsias-"))
+            .map(|list| {
+                list.into_iter()
+                    .filter(|c| is_active_lane_container(&c.name, &c.state))
+                    .map(|c| c.name)
+                    .collect()
+            })
+            .map_err(|e| {
+                mirror_auth_repair::StepError::from_message(format!(
+                    "container listing failed (podman not running?): {e}"
+                ))
+            })
+    }
+
+    fn clear_lockout(&mut self) -> Result<(), mirror_auth_repair::StepError> {
+        #[cfg(feature = "vault")]
+        {
+            self.rt
+                .block_on(vault_bootstrap::clear_git_mirror_agent_lockout(self.debug))
+                .map_err(mirror_auth_repair::StepError::from_message)
+        }
+        #[cfg(not(feature = "vault"))]
+        {
+            Err(mirror_auth_repair::StepError::from_message(
+                "built without the vault feature",
+            ))
+        }
+    }
+
+    fn recreate_mirror(&mut self, project: &str) -> Result<(), mirror_auth_repair::StepError> {
+        let container = format!("tillandsias-git-{project}");
+        let read = |args: &[&str]| -> Option<String> {
+            let mut argv: Vec<String> = vec![
+                "exec".into(),
+                container.clone(),
+                "git".into(),
+                "-C".into(),
+                format!("/srv/git/{project}"),
+            ];
+            argv.extend(args.iter().map(|a| a.to_string()));
+            self.rt
+                .block_on(self.client.execute(OperationKind::Container, &argv))
+                .ok()
+                .filter(|o| o.success())
+                .map(|o| o.stdout.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        // Recover what the launch path needs from the running mirror itself,
+        // before it goes: the upstream it relays to and the branch HEAD names.
+        let remote = read(&["config", "--get", "remote.origin.url"]);
+        let branch = read(&["symbolic-ref", "--short", "HEAD"]);
+        let version = VERSION.trim();
+        let root = resolve_runtime_asset_root(version, self.debug)
+            .map_err(mirror_auth_repair::StepError::from_message)?;
+        ensure_versioned_images(&root, &["git"], version, self.debug)
+            .map_err(mirror_auth_repair::StepError::from_message)?;
+        let certs_dir = PathBuf::from(ca_dir());
+        let debug = self.debug;
+        self.rt
+            .block_on(async {
+                let _bringup = acquire_mirror_bringup_lock(project, debug).await?;
+                let removed = self
+                    .client
+                    .execute(
+                        OperationKind::Container,
+                        &["rm".into(), "--force".into(), container.clone()],
+                    )
+                    .await
+                    .map_err(|e| format!("podman rm {container} failed: {e}"))?;
+                if !removed.success() {
+                    return Err(format!(
+                        "podman rm {container} failed: {}",
+                        removed.stderr.trim()
+                    ));
+                }
+                ensure_shared_git_and_inference_for_launch(
+                    self.client,
+                    project,
+                    &certs_dir,
+                    version,
+                    remote.as_deref(),
+                    branch.as_deref(),
+                    debug,
+                )
+                .await
+                .map(|_| ())
+            })
+            .map_err(mirror_auth_repair::StepError::from_message)
+    }
+}
+
+/// ORDER 2656-qc8s: the inference half of `--ensure-enclave`. An EXITED
+/// container (macuahuitl 2026-12-08: Exited(143) for 46 h, because only a
+/// forge launch recreated it) or one running ANOTHER build's image is removed
+/// and recreated through the same start path a forge launch uses; a running
+/// current container is untouched, and an absent one stays the forge launch's
+/// job, as before. One inspect per ensure, never a timer. See
+/// `inference_freshness` for the decision.
+///
+/// @trace order:2656-qc8s
+fn ensure_inference_current(debug: bool) -> Result<&'static str, String> {
+    if local_inference_disabled() {
+        return Ok("disabled");
+    }
+    let version = VERSION.trim();
+    let want = versioned_image_tag("inference", version);
+    let (state, removed) = inference_freshness::retire_stale_inference(&want);
+    if !state.needs_recreate() {
+        return Ok(state.token());
+    }
+    eprintln!(
+        "[tillandsias] tillandsias-inference is {} ({state:?}); recreating it as {want}",
+        state.token()
+    );
+    if !removed {
+        return Err(format!(
+            "refused:inference-ensure:remove-failed:{}\n  \
+             why: tillandsias-inference is {} and podman did not remove it, so a recreate \
+             would reuse the stale container.\n  \
+             remedy: read `podman inspect tillandsias-inference` and `podman logs \
+             tillandsias-inference`, remove it with `podman rm --force tillandsias-inference`, \
+             then re-run `tillandsias --ensure-enclave`.",
+            state.token(),
+            state.token()
+        ));
+    }
+    let root = resolve_runtime_asset_root(version, debug)?;
+    ensure_versioned_images(&root, &["inference"], version, debug)?;
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let certs_dir = PathBuf::from(ca_dir());
+    rt.block_on(ensure_inference_for_launch(
+        &client, &certs_dir, version, debug,
+    ))?;
+    Ok("recreated")
 }
 
 /// The STATE token out of the publisher's `sync-state:<state>:<epoch>` line.
@@ -15047,8 +15745,9 @@ fn run_status_check(debug: bool) -> Result<(), String> {
 
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 status-check runs without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 status-check runs without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -16300,7 +16999,7 @@ fn run_provider_login(config: &ProviderLoginConfig, debug: bool) -> Result<(), S
         refuse_unhardened_launch(&argv, &container)?;
         let mut run = podman_command();
         run.args(&argv);
-        run_command_silent(run, debug)?;
+        run_podman_command_silent(run, debug)?;
     }
 
     let required = ["tillandsias-vault", container.as_str()];
@@ -16424,96 +17123,103 @@ fn run_provider_login(config: &ProviderLoginConfig, debug: bool) -> Result<(), S
             }
         }
     }
-    #[cfg(not(feature = "vault"))]
+    // ORDER 1488-m96k: the store, the tray notice and the success line are
+    // Vault-only; without Vault the login ends in the same refusal as before,
+    // with no unreachable tail.
+    #[cfg(feature = "vault")]
     {
-        return Err(format!(
-            "vault feature not compiled; cannot store {provider_name} token"
-        ));
-    }
-
-    // ORDER 1486-y67a. The Vault write is verified (a failure returned above,
-    // so no sentinel is written for a login that did not land). Tell the
-    // resident control server NOW: the tray used to learn of the login only
-    // after the operator answered identity prompts (removed, 1668-8jmq),
-    // ~13 s after the token was safe (measured 2026-09-29).
-    let mut username: Option<String> = None;
-    if matches!(config.provider, ProviderId::GitHub) {
-        finish_github_login_steps(
-            Ok(()),
-            || {
-                #[cfg(feature = "listen-vsock")]
-                {
-                    let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
-                }
-            },
-            || {
-                // ONE `gh api user` (7rzd's derivation, replacing the old
-                // `--jq .login`): it gives the username and fills the App-user
-                // cache the forge identity reads. A failed fetch clears the
-                // cache, so a previous account's identity can never reach a
-                // forge. Order 1668-8jmq: there is no identity prompt; every
-                // forge takes its git identity from this cache.
-                let mut user_cmd = podman_command();
-                user_cmd.args([
-                    "exec",
-                    &container,
-                    "gh",
-                    "api",
-                    "user",
-                    "--jq",
-                    APP_USER_TSV_JQ,
-                ]);
-                match podman_command_output(user_cmd, debug)
-                    .ok()
-                    .and_then(|out| parse_app_user(out.trim()))
-                {
-                    Some(user) => {
-                        cache_app_user(&user, debug);
-                        username = Some(user.login);
+        // ORDER 1486-y67a. The Vault write is verified (a failure returned above,
+        // so no sentinel is written for a login that did not land). Tell the
+        // resident control server NOW: the tray used to learn of the login only
+        // after the operator answered identity prompts (removed, 1668-8jmq),
+        // ~13 s after the token was safe (measured 2026-09-29).
+        let mut username: Option<String> = None;
+        if matches!(config.provider, ProviderId::GitHub) {
+            finish_github_login_steps(
+                Ok(()),
+                || {
+                    #[cfg(feature = "listen-vsock")]
+                    {
+                        let _ =
+                            std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
                     }
-                    None => {
-                        if let Some(path) = app_user_cache_path() {
-                            let _ = std::fs::remove_file(path);
+                },
+                || {
+                    // ONE `gh api user` (7rzd's derivation, replacing the old
+                    // `--jq .login`): it gives the username and fills the App-user
+                    // cache the forge identity reads. A failed fetch clears the
+                    // cache, so a previous account's identity can never reach a
+                    // forge. Order 1668-8jmq: there is no identity prompt; every
+                    // forge takes its git identity from this cache.
+                    let mut user_cmd = podman_command();
+                    user_cmd.args([
+                        "exec",
+                        &container,
+                        "gh",
+                        "api",
+                        "user",
+                        "--jq",
+                        APP_USER_TSV_JQ,
+                    ]);
+                    match podman_command_output(user_cmd, debug)
+                        .ok()
+                        .and_then(|out| parse_app_user(out.trim()))
+                    {
+                        Some(user) => {
+                            cache_app_user(&user, debug);
+                            username = Some(user.login);
+                        }
+                        None => {
+                            if let Some(path) = app_user_cache_path() {
+                                let _ = std::fs::remove_file(path);
+                            }
                         }
                     }
-                }
-                Ok(())
-            },
-        )?;
+                    Ok(())
+                },
+            )?;
+        }
+
+        drop(cleanup);
+
+        info!(
+            accountability = true,
+            category = "secrets",
+            spec = "secret-rotation",
+            operation = format!("{}_auth_complete", config.provider.id_str()),
+            secret_name = config.provider.vault_secret_name(),
+            "{provider_name} authentication and secret rotation completed successfully"
+        );
+
+        // Order 276: signal the resident control server (separate process) that a
+        // login just completed so it re-probes NOW instead of on the 60s presence
+        // cadence — the attended-smoke operator re-ran a login that had already
+        // succeeded because the tray stayed visually logged-out (F-D). The
+        // resident server only exists in listen-vsock builds (the in-guest
+        // binary); host builds without the feature have no probe to nudge.
+        // Other providers keep the end-of-flow nudge; GitHub already wrote it
+        // right after vault_verify (1486-y67a).
+        #[cfg(feature = "listen-vsock")]
+        if !matches!(config.provider, ProviderId::GitHub) {
+            let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
+        }
+        if let Some(username) = username.filter(|value| !value.is_empty()) {
+            println!("[tillandsias] {provider_name} authentication complete for {username}");
+        } else {
+            println!("[tillandsias] {provider_name} authentication complete");
+        }
+
+        std::thread::sleep(std::time::Duration::from_secs(5));
+
+        Ok(())
     }
-
-    drop(cleanup);
-
-    info!(
-        accountability = true,
-        category = "secrets",
-        spec = "secret-rotation",
-        operation = format!("{}_auth_complete", config.provider.id_str()),
-        secret_name = config.provider.vault_secret_name(),
-        "{provider_name} authentication and secret rotation completed successfully"
-    );
-
-    // Order 276: signal the resident control server (separate process) that a
-    // login just completed so it re-probes NOW instead of on the 60s presence
-    // cadence — the attended-smoke operator re-ran a login that had already
-    // succeeded because the tray stayed visually logged-out (F-D). The
-    // resident server only exists in listen-vsock builds (the in-guest
-    // binary); host builds without the feature have no probe to nudge.
-    // Other providers keep the end-of-flow nudge; GitHub already wrote it
-    // right after vault_verify (1486-y67a).
-    #[cfg(feature = "listen-vsock")]
-    if !matches!(config.provider, ProviderId::GitHub) {
-        let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
+    #[cfg(not(feature = "vault"))]
+    {
+        drop(cleanup);
+        Err(format!(
+            "vault feature not compiled; cannot store {provider_name} token"
+        ))
     }
-    if let Some(username) = username.filter(|value| !value.is_empty()) {
-        println!("[tillandsias] {provider_name} authentication complete for {username}");
-    } else {
-        println!("[tillandsias] {provider_name} authentication complete");
-    }
-
-    std::thread::sleep(std::time::Duration::from_secs(5));
-
-    Ok(())
 }
 
 fn check_auth_required_services(required: &[&str], debug: bool) -> Result<(), String> {
@@ -16627,10 +17333,12 @@ pub(crate) fn app_user_cache_path() -> Option<PathBuf> {
 }
 
 /// The jq projection 7rzd's probe uses for the App user: `id<TAB>login<TAB>name`.
+#[cfg(feature = "vault")]
 pub(crate) const APP_USER_TSV_JQ: &str = r#"[(.id|tostring), .login, (.name // "")] | @tsv"#;
 
 /// Write the App user to the host cache (the same line probe_github_username
 /// writes), so the forge identity and the prompt defaults agree.
+#[cfg(feature = "vault")]
 pub(crate) fn cache_app_user(user: &AppUser, debug: bool) {
     if let Some(path) = app_user_cache_path() {
         let line = format!(
@@ -16653,6 +17361,7 @@ pub(crate) fn cache_app_user(user: &AppUser, debug: bool) {
 /// The order after a verified Vault write (1486-y67a): the login-transition
 /// signal FIRST, then everything that may wait on the operator. A failed
 /// verification signals nothing and runs nothing.
+#[cfg(any(test, feature = "vault"))]
 pub(crate) fn finish_github_login_steps(
     vault_verified: Result<(), String>,
     signal_login: impl FnOnce(),
@@ -19250,8 +19959,9 @@ fn run_opencode_mode(
         }
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -20174,6 +20884,7 @@ fn build_project_browser_spec_on(
 /// used", a red that Linux clippy cannot see.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(test, feature = "vault"))]
 pub(crate) enum TrayNotify {
     /// The tray acked `GithubLoginStored`.
     Acked,
@@ -20213,7 +20924,7 @@ fn tray_control_socket_path() -> PathBuf {
 /// wait ends on an event instead of a Vault poll. BEST-EFFORT BY CONTRACT: a
 /// login with no tray running must still succeed and exit 0, so every failure
 /// here is a `NoTray` note, never an error the caller could propagate.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 pub(crate) fn notify_tray_github_login_stored(socket_path: &Path) -> TrayNotify {
     notify_tray_login_stored(socket_path, |ts_unix| ControlMessage::GithubLoginStored {
         seq: 1,
@@ -20223,7 +20934,7 @@ pub(crate) fn notify_tray_github_login_stored(socket_path: &Path) -> TrayNotify 
 
 /// Order 1719-83po: tell the Linux tray the Cloudflare bundle is stored, so it
 /// hides "Cloudflare Login" on an event. Same best-effort contract.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 pub(crate) fn notify_tray_cloudflare_login_stored(socket_path: &Path) -> TrayNotify {
     notify_tray_login_stored(socket_path, |ts_unix| {
         ControlMessage::CloudflareLoginStored { seq: 1, ts_unix }
@@ -20232,7 +20943,7 @@ pub(crate) fn notify_tray_cloudflare_login_stored(socket_path: &Path) -> TrayNot
 
 /// The one CLI-to-tray "login stored" wake (679-rp9m), parameterised by the
 /// message so GitHub and Cloudflare share the framing, timeouts and ack check.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 fn notify_tray_login_stored(
     socket_path: &Path,
     body: impl FnOnce(u64) -> ControlMessage,
@@ -21197,8 +21908,9 @@ pub(crate) fn run_opencode_web_mode(
         )?;
         if local_inference_disabled() {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 OpenCode Web lane launches without tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 OpenCode Web lane launches without tillandsias-inference",
+                inference_skip_reason()
             );
         } else if try_start_vsock_forwarder(&client, debug).await {
             // Host-native lane took it. The forwarder claims the `inference`
@@ -21421,6 +22133,33 @@ pub(crate) enum ForgeAgentMode {
 }
 
 impl ForgeAgentMode {
+    /// Every mode, once. `all_is_exhaustive` fails to compile-match when a
+    /// variant is added without joining this list (2708-939w).
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+    pub(crate) const ALL: [ForgeAgentMode; 7] = [
+        ForgeAgentMode::Claude,
+        ForgeAgentMode::Codex,
+        ForgeAgentMode::OpenCode,
+        ForgeAgentMode::Antigravity,
+        ForgeAgentMode::Copilot,
+        ForgeAgentMode::LocalModels,
+        ForgeAgentMode::Maintenance,
+    ];
+
+    #[cfg(test)]
+    fn all_is_exhaustive(self) -> usize {
+        // A new variant is a compile error here until it is placed in ALL.
+        match self {
+            ForgeAgentMode::Claude => 0,
+            ForgeAgentMode::Codex => 1,
+            ForgeAgentMode::OpenCode => 2,
+            ForgeAgentMode::Antigravity => 3,
+            ForgeAgentMode::Copilot => 4,
+            ForgeAgentMode::LocalModels => 5,
+            ForgeAgentMode::Maintenance => 6,
+        }
+    }
+
     fn entrypoint(self) -> &'static str {
         match self {
             ForgeAgentMode::Claude => "/usr/local/bin/entrypoint-forge-claude.sh",
@@ -22186,8 +22925,9 @@ async fn ensure_inference_for_launch(
     if local_inference_disabled() {
         if debug {
             eprintln!(
-                "[tillandsias] local inference disabled (TILLANDSIAS_NO_LOCAL_INFERENCE); \
-                 not starting tillandsias-inference"
+                "[tillandsias] local inference disabled ({}); \
+                 not starting tillandsias-inference",
+                inference_skip_reason()
             );
         }
     } else if crate::vault_bootstrap::container_running("tillandsias-inference") {
@@ -23100,9 +23840,13 @@ fn build_forge_agent_run_args_with_vault(
         .entrypoint(mode.entrypoint());
     // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
     for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::armed())
+        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
     {
         spec = spec.env(name, value);
+    }
+    // 2609-kncz: the one role-map profile selector (not on a VM guest).
+    if let Some(profile) = host_profile::host_profile() {
+        spec = spec.env(host_profile::PROFILE_ENV, profile);
     }
     // Order 437: clone-only (default) selects the mirror network-clone
     // transport via the GIT_SERVICE presence flag; the opt-in host-mount path
@@ -23129,6 +23873,20 @@ fn build_forge_agent_run_args_with_vault(
     // 1957-msjs: another host's live provider usage limit, folded offline.
     if let Some((name, value)) = provider_limit_relay::launch_env() {
         spec = spec.env(name, value);
+    }
+    // 2727-w6xp C.1: this host's and this project's durable tunings, read-only.
+    if let Some(root) = router_tunings::live_store_root() {
+        let binds = router_tunings::binds(&root, project_name);
+        if !binds.is_empty() {
+            for (src, target) in binds {
+                spec = spec.volume(
+                    src.display().to_string(),
+                    target,
+                    MountMode::Custom("ro,z".into()),
+                );
+            }
+            spec = spec.env(router_tunings::ENV, router_tunings::MOUNT_DIR);
+        }
     }
     if let Some(checkout) = host_checkout {
         if let Some(seed) = read_host_project_current_branch(checkout) {
@@ -23285,6 +24043,21 @@ fn build_forge_agent_run_args_with_vault(
                 "TILLANDSIAS_CONTROL_SOCKET",
                 "/run/host/tillandsias-mcp/mcp.sock",
             );
+        // 2695-4snr: opt-in router meter dump, read-write, in-forge path only.
+        if let Some(dir) = meter_dump_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_METER_DUMP_DIR, false)
+                .env("OPENCODE_ROUTER_METER_DUMP", FORGE_METER_DUMP_DIR);
+        }
+        // 2703-fjbp: opt-in curated metrics socket dir, in-forge path only.
+        if let Some(dir) = curated_metrics_host_dir_from_env() {
+            spec = spec
+                .bind_mount(dir.display().to_string(), FORGE_CURATED_METRICS_DIR, false)
+                .env(
+                    "OPENCODE_ROUTER_METRICS_SOCKET",
+                    forge_curated_metrics_socket(),
+                );
+        }
         // 1874-kkrc: image.generate's scratch VOLUME, fresh per forge, removed at teardown.
         #[cfg(feature = "host-services")]
         if let Some(volume) = imagegen_tool::forge_scratch_volume(
@@ -24647,6 +25420,35 @@ async fn run_headless_async(
     // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
+
+    // 2689-b2tf (row A3): warmth, same gates as the preload; its own thread
+    // (it blocks on a channel with the 15-minute reconcile as its only timer).
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    let _ = std::thread::Builder::new()
+        .name("warmth".into())
+        .spawn(warmth::run_host);
+    // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
+    // Reads the profile selector, the cached accel probe and the host-mode
+    // decision; written atomically, 0444. Served as forge-plan://capability (A2).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    // 2694-wkz5: then rewritten on Lemonade/relay state changes and a slow tick.
+    std::thread::Builder::new()
+        .name("capability-watch".into())
+        .spawn(capability::tray_watch_capability)
+        .ok();
+
+    // 2609-kncz (task 2.2): the Linux host end of the Lemonade relay. Dark
+    // unless host mode is on (opt-in plus a loopback /health answer).
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    tokio::spawn(linux_relay::run_if_host_mode());
 
     // Wave 21a Gap ON-009: Check and refresh GitHub token if expired
     // Wave 21b Gap ON-010 retired (2399-vzkf): run_dependency_check, #[allow(dead_code)] and never called, ran /opt/cheatsheets/dependency-resolver.sh, a path the image never wrote; both are gone.
@@ -26308,6 +27110,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn forge_agent_mode_all_lists_every_variant_once() {
+        for (i, m) in ForgeAgentMode::ALL.into_iter().enumerate() {
+            assert_eq!(m.all_is_exhaustive(), i, "{m:?}");
+        }
+    }
     use std::path::PathBuf;
     use tillandsias_podman::{CommandFailure, CommandOutput, FakeBackend, RetryClass};
 
@@ -26625,8 +27434,12 @@ mod tests {
     ///
     /// LOCK ORDER: seam-users take this guard FIRST, before env_lock,
     /// consistently — a consistent order cannot deadlock.
-    fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn podman_seam_lock() -> crate::runtime_assets::PodmanSeamLock {
         crate::runtime_assets::podman_seam_lock()
+    }
+
+    pub(super) fn podman_seam_lock_for_dependency_tests() -> crate::runtime_assets::PodmanSeamLock {
+        podman_seam_lock()
     }
 
     fn podman_false_seam() -> PodmanFalseSeam {
@@ -26643,7 +27456,7 @@ mod tests {
         }
     }
     struct PodmanFalseSeam {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }
@@ -33196,7 +34009,7 @@ mod tests {
             .find("check_auth_required_services(&[\"tillandsias-vault\", \"tillandsias-proxy\"], debug)?")
             .expect("github login must health-check the core services");
         let helper_idx = login_window
-            .find("run_command_silent(run, debug)?;")
+            .find("run_podman_command_silent(run, debug)?;")
             .expect("github login must start the helper container before prompts");
         let helper_preflight_idx = login_window
             .find("let required = [\"tillandsias-vault\", container.as_str()]")
@@ -38266,6 +39079,7 @@ esac
 
     /// Every unencrypted PEM private key under `root`, and every symlink that
     /// leaves it, one line each.
+    #[cfg(feature = "vault")]
     fn plaintext_keys_and_escaping_links(root: &Path) -> Vec<String> {
         let mut found = Vec::new();
         let mut stack = vec![root.to_path_buf()];
@@ -40947,6 +41761,193 @@ esac
     /// never the full control socket directory or control.sock.
     ///
     /// @trace spec:mcp-tool-socket
+    // 2695-4snr arms (a)-(d): the opt-in meter dump mount and env.
+    fn meter_args(value: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore =
+            TestEnvRestore::capture(&["TILLANDSIAS_FORGE_INSTANCE", "OPENCODE_ROUTER_METER_DUMP"]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match value {
+            Some(v) => restore.set("OPENCODE_ROUTER_METER_DUMP", v),
+            None => restore.remove("OPENCODE_ROUTER_METER_DUMP"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    #[test]
+    fn meter_dump_unset_adds_no_env_and_no_mount() {
+        let args = meter_args(None);
+        assert!(!args.contains("OPENCODE_ROUTER_METER_DUMP"), "{args}");
+        assert!(!args.contains(FORGE_METER_DUMP_DIR), "{args}");
+        assert_eq!(meter_dump_host_dir(None), Ok(None));
+        assert_eq!(meter_dump_host_dir(Some("")), Ok(None));
+    }
+
+    #[test]
+    fn meter_dump_existing_dir_mounts_rw_and_sets_in_forge_path_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().to_str().unwrap().to_string();
+        let args = meter_args(Some(&host));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METER_DUMP={FORGE_METER_DUMP_DIR}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_METER_DUMP_DIR},relabel=shared "
+            )),
+            "meter mount missing: {args}"
+        );
+        assert!(
+            !args.contains(&format!(
+                "source={host},target={FORGE_METER_DUMP_DIR},readonly"
+            )),
+            "meter mount must be read-write: {args}"
+        );
+        // (d) the host path string never rides in the forge env.
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METER_DUMP={host}")),
+            "{args}"
+        );
+    }
+
+    // 2703-fjbp: the opt-in curated metrics mount, on #2111's pattern.
+    fn curated_args(opt_in: Option<&str>, xdg: Option<&str>) -> String {
+        let _env = env_lock();
+        let restore = TestEnvRestore::capture(&[
+            "TILLANDSIAS_FORGE_INSTANCE",
+            "TILLANDSIAS_CURATED_METRICS",
+            "XDG_RUNTIME_DIR",
+        ]);
+        restore.remove("TILLANDSIAS_FORGE_INSTANCE");
+        match opt_in {
+            Some(v) => restore.set("TILLANDSIAS_CURATED_METRICS", v),
+            None => restore.remove("TILLANDSIAS_CURATED_METRICS"),
+        }
+        match xdg {
+            Some(v) => restore.set("XDG_RUNTIME_DIR", v),
+            None => restore.remove("XDG_RUNTIME_DIR"),
+        }
+        build_forge_agent_run_args_with_vault(
+            &PathBuf::from("/tmp/project"),
+            Some(&PathBuf::from("/tmp/project")),
+            None,
+            "testproj",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            ForgeAgentMode::OpenCode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+        .join(" ")
+    }
+
+    fn curated_runtime() -> (tempfile::TempDir, String, String) {
+        let rt = tempfile::tempdir().unwrap();
+        let dir = rt.path().join("tillandsias").join(CURATED_METRICS_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let xdg = rt.path().to_str().unwrap().to_string();
+        let host = dir.to_str().unwrap().to_string();
+        (rt, xdg, host)
+    }
+
+    #[test]
+    fn curated_metrics_opted_in_mounts_the_socket_dir_at_the_in_forge_path_only() {
+        let (_rt, xdg, host) = curated_runtime();
+        let args = curated_args(Some("1"), Some(&xdg));
+        assert!(
+            args.contains(&format!(
+                "OPENCODE_ROUTER_METRICS_SOCKET={FORGE_CURATED_METRICS_DIR}/{CURATED_METRICS_SOCKET_FILE}"
+            )),
+            "{args}"
+        );
+        assert!(
+            args.contains(&format!(
+                "source={host},target={FORGE_CURATED_METRICS_DIR},"
+            )),
+            "curated mount missing: {args}"
+        );
+        // the host path never rides in the forge env, and the runtime dir that
+        // holds the unseal key is never itself a mount source
+        assert!(
+            !args.contains(&format!("OPENCODE_ROUTER_METRICS_SOCKET={host}")),
+            "{args}"
+        );
+        assert!(
+            !args.contains(&format!("source={xdg}/tillandsias,")),
+            "the runtime dir must not be mounted: {args}"
+        );
+    }
+
+    #[test]
+    fn curated_metrics_not_opted_in_adds_no_env_and_no_mount() {
+        let (_rt, xdg, _host) = curated_runtime();
+        for opt in [None, Some(""), Some("0"), Some("yes")] {
+            let args = curated_args(opt, Some(&xdg));
+            assert!(
+                !args.contains("OPENCODE_ROUTER_METRICS_SOCKET"),
+                "{opt:?}: {args}"
+            );
+            assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{opt:?}: {args}");
+        }
+        assert_eq!(curated_metrics_host_dir(None, Some(&xdg)), Ok(None));
+    }
+
+    #[test]
+    fn curated_metrics_without_a_serving_tray_is_refused_without_mount() {
+        let empty = tempfile::tempdir().unwrap();
+        let xdg = empty.path().to_str().unwrap();
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), Some(xdg)),
+            Err("refused:curated-metrics:no-socket-dir:tray-not-serving".into())
+        );
+        assert_eq!(
+            curated_metrics_host_dir(Some("1"), None),
+            Err("refused:curated-metrics:no-runtime-dir".into())
+        );
+        let args = curated_args(Some("1"), Some(xdg));
+        assert!(!args.contains(FORGE_CURATED_METRICS_DIR), "{args}");
+        assert!(!args.contains("OPENCODE_ROUTER_METRICS_SOCKET"), "{args}");
+    }
+
+    #[test]
+    fn meter_dump_relative_or_missing_path_is_refused_without_mount() {
+        assert_eq!(
+            meter_dump_host_dir(Some("relative/dir")),
+            Err("refused:meter-dump:not-absolute".into())
+        );
+        assert_eq!(
+            meter_dump_host_dir(Some("/nonexistent/tillandsias-meter-2694")),
+            Err("refused:meter-dump:not-an-existing-directory".into())
+        );
+        for bad in ["relative/dir", "/nonexistent/tillandsias-meter-2694"] {
+            let args = meter_args(Some(bad));
+            assert!(!args.contains(FORGE_METER_DUMP_DIR), "{args}");
+            assert!(!args.contains("OPENCODE_ROUTER_METER_DUMP"), "{args}");
+        }
+    }
+
     #[test]
     fn forge_container_spec_mounts_only_per_lane_mcp_dir() {
         // @trace order1537-75tv: this reader derives its lane from process env.
@@ -41285,6 +42286,27 @@ esac
         assert!(!is_overlay_corruption_error(
             "Error: no such file or directory: /tmp/something"
         ));
+        // 2740-73v6: the build's stderr tail, a RUN step's missing file on one
+        // line and a storage warning naming overlay on another, is an ordinary
+        // build failure (red on the whole-text classifier).
+        assert!(!is_overlay_corruption_error(
+            "Build exited with status 1; podman's last stderr lines:\n  \
+             STEP 7/20: RUN /usr/local/bin/setup.sh\n  \
+             /bin/sh: /usr/local/bin/setup.sh: No such file or directory\n  \
+             time=\"2026-12-09T19:34:19Z\" level=warning msg=\"overlay: using native diff\""
+        ));
+        // A missing build-context file (COPY) is not corruption either, even
+        // when the context path happens to say overlay.
+        assert!(!is_overlay_corruption_error(
+            "Error: building at STEP \"COPY launch.sh /usr/local/bin/\": checking on sources under \
+             \"/home/u/overlay-work/images/chromium\": copier: stat: \"/launch.sh\": no such file or directory"
+        ));
+        // The real signature still is, inside a multi-line tail too.
+        assert!(is_overlay_corruption_error(
+            "Build exited with status 125; podman's last stderr lines:\n  \
+             STEP 1/9: FROM localhost/tillandsias-chromium-core:sha256-ae2\n  \
+             Error: creating read-write layer: Stat /home/u/.local/share/containers/storage/overlay/abc/diff: no such file or directory"
+        ));
     }
 
     /// Mock healer that records calls and can be configured to fail.
@@ -41303,7 +42325,7 @@ esac
     }
 
     impl OverlayHeal for MockHealer {
-        fn podman_system_reset_force(&self) -> Result<(), String> {
+        fn remove_tillandsias_images(&self) -> Result<(), String> {
             let n = self.call_count.get() + 1;
             self.call_count.set(n);
             if self.fail {
@@ -41347,7 +42369,9 @@ esac
         let healer = MockHealer::new(false);
         let mut healed = true; // already healed
         let result = try_overlay_self_heal(
-            "Error: overlay ... no such file or directory",
+            // 2740-73v6: the real signature (one line naming storage/overlay);
+            // the old "overlay ... no such file" placeholder no longer classifies.
+            "Error: creating read-write layer: Stat /var/lib/containers/storage/overlay/abc123/diff: no such file or directory",
             &mut healed,
             &healer,
             false,
@@ -41361,7 +42385,9 @@ esac
         let healer = MockHealer::new(true); // reset will fail
         let mut healed = false;
         let result = try_overlay_self_heal(
-            "Error: overlay ... no such file or directory",
+            // 2740-73v6: the real signature (one line naming storage/overlay);
+            // the old "overlay ... no such file" placeholder no longer classifies.
+            "Error: creating read-write layer: Stat /var/lib/containers/storage/overlay/abc123/diff: no such file or directory",
             &mut healed,
             &healer,
             false,
@@ -42642,5 +43668,340 @@ mod keep_id_warm_tests {
                 "NEGATIVE CONTROL: shifting answer {answer:?} must create nothing"
             );
         }
+    }
+}
+
+/// ORDER 2737-ube3: a dependent never builds FROM a base whose canonical tag
+/// is gone (chromium-framework, exit 125 pulling chromium-core:sha256-…,
+/// macuahuitl 2026-12-09).
+#[cfg(test)]
+mod dependency_canonical_tests {
+    use super::*;
+
+    #[test]
+    fn dependency_repair_takes_each_branch() {
+        assert_eq!(
+            dependency_repair(true, None, "sha256-a"),
+            DependencyRepair::Present
+        );
+        assert_eq!(
+            dependency_repair(false, Some("sha256-a"), "sha256-a"),
+            DependencyRepair::RetagFromAlias
+        );
+        // An alias on OTHER content must not be re-tagged as this identity.
+        assert_eq!(
+            dependency_repair(false, Some("sha256-b"), "sha256-a"),
+            DependencyRepair::Rebuild
+        );
+        assert_eq!(
+            dependency_repair(false, None, "sha256-a"),
+            DependencyRepair::Rebuild
+        );
+    }
+
+    /// run_init asks before EVERY dependent build, and before the build
+    /// itself: red on the code that built FROM the tag unchecked.
+    #[test]
+    fn run_init_verifies_the_dependency_before_building_from_it() {
+        let src = include_str!("main.rs");
+        let init = &src[src
+            .find("fn run_init(debug: bool, force: bool)")
+            .expect("run_init")..];
+        let init = &init[..init.find("\n}\n").expect("end")];
+        let check = init
+            .find("ensure_dependency_canonical(")
+            .expect("run_init re-verifies a dependency's canonical tag (2737-ube3)");
+        let build = init
+            .find("build_image_with_logging(&root, image, &identity, &build_args")
+            .expect("run_init's build");
+        assert!(check < build, "the check precedes the build FROM it");
+        assert!(
+            init[..check].contains("image_dependency(image)"),
+            "the check is keyed on the image's declared dependency"
+        );
+        // The overlay heal's `system reset --force` removes the base too, so
+        // its retry must re-check as well (2738-8yf8).
+        let call = init
+            .find("try_overlay_self_heal(&e, &mut overlay_healed")
+            .expect("run_init's heal call");
+        let heal = &init[call..];
+        let heal = &heal[heal
+            .find("Ok(true) =>")
+            .expect("run_init's overlay-heal arm")..];
+        let retry = heal
+            .find("build_image_with_logging(")
+            .expect("the heal's retry build");
+        assert!(
+            heal[..retry].contains("ensure_dependency_canonical("),
+            "the heal retry re-checks the dependency before building FROM it"
+        );
+    }
+
+    /// LIVE, on a host with a reachable podman: build a scratch base, remove its
+    /// canonical tag (the vanished-tag state), and the repair puts it back from
+    /// the version alias, the same image, without a rebuild.
+    #[test]
+    fn a_vanished_canonical_is_retagged_from_its_alias() {
+        let _lock = tests::podman_seam_lock_for_dependency_tests();
+        let info = podman_cmd_sync()
+            .args(["info", "--format", "{{.Host.Arch}}"])
+            .output_bounded(OperationKind::Availability.default_budget());
+        if !info.as_ref().is_ok_and(|o| o.status.success()) {
+            eprintln!("skip: no reachable podman here (could-not-run:no-podman-engine)");
+            return;
+        }
+        let pid = std::process::id();
+        let digest = format!("sha256-depfix{pid}");
+        let repo = format!("localhost/tillandsias-depfix-test-{pid}");
+        let identity = ImageBuildIdentity {
+            source_digest: digest.clone(),
+            canonical_tag: format!("{repo}:{digest}"),
+            version_alias: format!("{repo}:v0"),
+            latest_alias: format!("{repo}:latest"),
+            labels: BTreeMap::new(),
+        };
+        // Read at runtime (check-manifest-dir-env, 1590-j20f).
+        let manifest_dir = std::path::PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        );
+        let scratch = manifest_dir
+            .join("../../target/depfix-test")
+            .join(pid.to_string());
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::write(scratch.join("f.txt"), format!("2737-ube3 {pid}")).unwrap();
+        std::fs::write(
+            scratch.join("Containerfile"),
+            "FROM scratch\nCOPY f.txt /\n",
+        )
+        .unwrap();
+        let built = podman_cmd_sync()
+            .args(["build", "-q", "-t", &identity.canonical_tag])
+            .args(["--label", &format!("{SOURCE_DIGEST_LABEL}={digest}")])
+            .arg(&scratch)
+            .output_bounded(OperationKind::Image.default_budget());
+        let _ = std::fs::remove_dir_all(&scratch);
+        if !built.as_ref().is_ok_and(|o| o.status.success()) {
+            eprintln!("skip: cannot build a scratch image here");
+            return;
+        }
+        let rt = podman_runtime().expect("runtime");
+        let client = PodmanClient::new();
+        rt.block_on(apply_image_aliases(&client, &identity))
+            .expect("aliases");
+        // The vanished-tag state: aliases kept, canonical gone.
+        // Remove ONLY the canonical name: `podman untag <image>` with no name
+        // list strips EVERY name, aliases included (run288 on macuahuitl: the
+        // repair then rebuilt an unregistered scratch type).
+        let _ = podman_cmd_sync()
+            .args(["untag", &identity.canonical_tag, &identity.canonical_tag])
+            .output_bounded(OperationKind::Image.default_budget());
+        let gone = !rt.block_on(client.image_exists(&identity.canonical_tag));
+        let alias_kept = rt.block_on(client.image_exists(&identity.version_alias));
+        let repaired = ensure_dependency_canonical(
+            &rt,
+            &client,
+            &manifest_dir,
+            "depfix",
+            &identity,
+            &HashMap::new(),
+            false,
+        );
+        let back = rt.block_on(client.image_exists(&identity.canonical_tag));
+        // Only what this test created, by name.
+        for t in [
+            &identity.canonical_tag,
+            &identity.version_alias,
+            &identity.latest_alias,
+        ] {
+            let _ = podman_cmd_sync()
+                .args(["rmi", "-f", t])
+                .output_bounded(OperationKind::Image.default_budget());
+        }
+        assert!(gone, "the premise: the canonical tag was removed");
+        assert!(
+            alias_kept,
+            "the premise: only the canonical went; the alias still holds the image"
+        );
+        assert!(repaired.is_ok(), "{repaired:?}");
+        assert!(back, "the canonical tag is back, re-tagged from the alias");
+    }
+}
+
+/// ORDER 2738-8yf8: the overlay self-heal ran `podman system reset --force`
+/// inside the installer's init and removed every image on the operator's store
+/// (macuahuitl 2026-12-09, `overlay_heal_retry_failed`). Each arm is red on
+/// the pre-fix code.
+#[cfg(test)]
+mod overlay_heal_scope_tests {
+    use super::*;
+
+    fn src_fn<'a>(src: &'a str, sig: &str) -> &'a str {
+        let at = src.find(sig).unwrap_or_else(|| panic!("{sig} present"));
+        let body = &src[at..];
+        &body[..body.find("\n}\n").expect("fn end")]
+    }
+
+    /// (a) the heal touches only Tillandsias references: never alpine, a
+    /// toolbox, caddy or a dangling `<none>`.
+    #[test]
+    fn the_heal_scope_is_tillandsias_images_only() {
+        let listing = "docker.io/library/alpine:3.22\n\
+                       registry.fedoraproject.org/fedora-toolbox:45\n\
+                       docker.io/library/caddy:2\n\
+                       localhost/tillandsias-chromium-core:sha256-ae2ac12c\n\
+                       localhost/tillandsias-chromium-core:v56.12.9.1\n\
+                       localhost/tillandsias-proxy:latest\n\
+                       <none>:<none>\n\
+                       localhost/not-tillandsias-x:1\n";
+        assert_eq!(
+            tillandsias_image_refs(listing),
+            vec![
+                "localhost/tillandsias-chromium-core:sha256-ae2ac12c".to_string(),
+                "localhost/tillandsias-chromium-core:v56.12.9.1".to_string(),
+                "localhost/tillandsias-proxy:latest".to_string(),
+            ]
+        );
+    }
+
+    /// (a) the real healer issues no whole-store verb.
+    #[test]
+    fn the_real_heal_never_resets_or_prunes_the_store() {
+        let src = include_str!("main.rs");
+        let heal = src_fn(src, "impl OverlayHeal for RealScopedHeal {");
+        for verb in [
+            "\"system\"",
+            "\"prune\"",
+            "\"reset\"",
+            "\"-a\"",
+            "\"--all\"",
+        ] {
+            assert!(!heal.contains(verb), "the heal issues {verb}");
+        }
+    }
+
+    /// (c) the heal is said without --debug and recorded as its own event with
+    /// the error that triggered it, before the retry builds.
+    #[test]
+    fn the_heal_is_announced_and_recorded_without_debug() {
+        let src = include_str!("main.rs");
+        let heal = src_fn(src, "fn try_overlay_self_heal<H: OverlayHeal>(");
+        let note = heal.find("eprintln!(").expect("the heal prints a note");
+        let before = &heal[..note];
+        let last_if = before.rfind("if debug {");
+        let last_close = before.rfind('}');
+        assert!(
+            last_if.is_none() || last_close > last_if,
+            "the heal's note is not gated on --debug"
+        );
+        let init = src_fn(src, "fn run_init(debug: bool, force: bool)");
+        let call = init
+            .find("try_overlay_self_heal(&e, &mut overlay_healed")
+            .expect("run_init's heal call");
+        let arm = &init[call..];
+        let arm = &arm[arm.find("Ok(true) =>").expect("heal arm")..];
+        let event = arm
+            .find("\"image.build.healed\"")
+            .expect("run_init records the heal as an event");
+        let retry = arm.find("build_image_with_logging(").expect("retry");
+        assert!(event < retry, "the heal event precedes the retry");
+        assert!(
+            arm[event..retry].contains("overlay_heal_original_error"),
+            "the event carries the triggering error"
+        );
+    }
+
+    /// (a) a failed retry hands the operator the store remedy, naming the
+    /// whole-store reset as THEIR choice.
+    #[test]
+    fn a_failed_heal_retry_names_the_store_remedy() {
+        assert!(OVERLAY_HEAL_REMEDY.contains("podman system reset"));
+        assert!(OVERLAY_HEAL_REMEDY.contains("ALL your podman images"));
+        let src = include_str!("main.rs");
+        let init = src_fn(src, "fn run_init(debug: bool, force: bool)");
+        assert!(
+            // source-pin-ok: run_init needs a live podman store; its text is the only
+            // reachable evidence that a failed heal retry carries the remedy.
+            init.contains("{OVERLAY_HEAL_REMEDY}"),
+            "the retry failure carries it"
+        );
+    }
+}
+
+/// ORDER 2740-at6b: the reset's reprovision retries once after a backoff.
+#[cfg(test)]
+mod reprovision_retry_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_transient_first_failure_then_success_is_ready() {
+        let calls = Cell::new(0);
+        let slept = RefCell::new(Vec::new());
+        let r = reprovision_with_retry(
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    Err("Failed to build 1 required image(s): chromium-framework".into())
+                } else {
+                    Ok(())
+                }
+            },
+            std::time::Duration::from_secs(10),
+            |d| slept.borrow_mut().push(d),
+        );
+        assert_eq!(r, Ok(()));
+        assert_eq!(calls.get(), 2, "one retry");
+        assert_eq!(*slept.borrow(), vec![std::time::Duration::from_secs(10)]);
+    }
+
+    #[test]
+    fn two_failures_fail_naming_both_and_never_a_third_try() {
+        let calls = Cell::new(0);
+        let r = reprovision_with_retry(
+            || {
+                calls.set(calls.get() + 1);
+                Err(format!("attempt {}", calls.get()))
+            },
+            std::time::Duration::ZERO,
+            |_| {},
+        );
+        assert_eq!(calls.get(), 2);
+        let e = r.unwrap_err();
+        assert!(
+            e.contains("attempt 2") && e.contains("first attempt: attempt 1"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_missing_podman_is_not_retried() {
+        let calls = Cell::new(0);
+        let r = reprovision_with_retry(
+            || {
+                calls.set(calls.get() + 1);
+                Err("cannot spawn 'podman' — not found on PATH".into())
+            },
+            std::time::Duration::from_secs(10),
+            |_| panic!("no backoff for a missing binary"),
+        );
+        assert!(r.is_err());
+        assert_eq!(calls.get(), 1);
+    }
+
+    /// Both reprovision exits of the Linux reset go through the retry (the
+    /// reset itself needs a live store, so its text is the reachable evidence).
+    #[test]
+    fn the_reset_reprovisions_through_the_retry() {
+        let src = include_str!("main.rs");
+        let at = src.find("fn run_reset_state(debug: bool)").expect("reset");
+        let body = &src[at..];
+        let body = &body[..body.find("\n}\n").expect("end")];
+        // source-pin-ok: run_reset_state needs a live podman store; its text is
+        // the only reachable evidence both reprovision exits retry.
+        assert_eq!(body.matches("reprovision_with_retry(").count(), 2);
+        assert!(
+            !body.contains("run_init(debug, false)\n"),
+            "no bare reprovision"
+        );
     }
 }

@@ -364,9 +364,7 @@ impl Satisfier for RealSatisfier {
                 }
                 #[cfg(not(feature = "vault"))]
                 {
-                    return Err(
-                        "Vault prerequisite required but `vault` feature is disabled".to_string(),
-                    );
+                    Err("Vault prerequisite required but `vault` feature is disabled".to_string())
                 }
             }
             Service::Proxy => crate::bringup_timer::timed("proxy-ready", || {

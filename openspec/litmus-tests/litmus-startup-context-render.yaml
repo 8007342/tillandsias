@@ -1,0 +1,45 @@
+# @trace spec:cheatsheets-license-tiered
+# @trace order:2710-q7tg
+#
+# 2710-q7tg ported the text bodies of lib-common.sh's _read_frontmatter_field,
+# _inject_override_callout, _regen_runtime_index and write_expert_context_pack
+# to images/default/lua/startup-context.lua. The fixture pins the outputs
+# (golden arms), runs the pre-port shell bodies beside the new ones on the same
+# cheatsheet tree (parity), shows a forge with no plan binary writes nothing to
+# INDEX.md and names why, and proves a broken module copy is caught (mutant).
+name: litmus:startup-context-render
+spec: cheatsheets-license-tiered
+phase: pre-build
+description: The forge's cheatsheet frontmatter, override callouts and runtime INDEX render the same from the Lua port as from the shell it replaced
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary), bash, git; offline
+  - "the parity arm needs the pre-port lib-common.sh in this clone's history; a shallow clone says so and skips that one arm"
+
+critical_path:
+  - step: "the port renders fields, callouts and INDEX rows as the shell did, and fails soft without a runner"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-startup-context-render.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:startup-context-render:7 arms"
+  - step: "inject_startup_context's builtin reads agree with the commands they replaced"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; \"$PB\" script run scripts/lua/test-startup-context-small-reads.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:startup-context-small-reads:3 arms"
+  - step: "the startup-context template renders what the heredoc it replaced rendered"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-startup-context-template.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:startup-context-template:5 arms"
+
+observability:
+  traces:
+    - "@trace order:2710-q7tg"
+  expected_log: "seven arms: field, callout, index, small, parity, norunner, mutant"
+  log_fields:
+    spec: "cheatsheets-license-tiered"
+    test: "startup-context-render"
+
+rollback:
+  on_failure: "read the FAIL lines; the bodies are in images/default/lua/startup-context.lua, the callers in images/default/lib-common.sh (_startup_ctx)"
+  command: "grep -n '_startup_ctx' images/default/lib-common.sh"

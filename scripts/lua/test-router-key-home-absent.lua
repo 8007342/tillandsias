@@ -7,7 +7,9 @@
 --   2 INSIDE  /run/host/tillandsias holds no keys/, secrets/ or ca-key-pass entry
 --   3 SOCKET  /run/host/tillandsias/control.sock is present (the router still works)
 -- Reads names only (podman inspect, ls); never reads a file's contents.
--- could-not-run when no router container is running on this host.
+-- A named skip (2707-whr2) when no router container runs, or when no tray serves
+-- the control socket on the host; could-not-run when exec into a running router
+-- fails. control.sock exists only while a tray runs, and the router outlives it.
 -- Pre-fix: arms 1 and 2 FAIL, the router bound the whole runtime dir rw.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-key-home-absent.lua
@@ -29,7 +31,9 @@ end
 
 local c, o = podman({ "inspect", "-f", "{{.State.Running}}", "tillandsias-router" })
 if c ~= 0 or text.trim(o) ~= "true" then
-    verdict.could_not_run("router-key-home-absent", "no running tillandsias-router on this host")
+    -- 2707-whr2: an absent precondition is a NAMED SKIP (last line, exit 0), which
+    -- run-litmus-test.sh scores as skip; could-not-run (exit 3) is scored FAIL.
+    verdict.emit("skip:router-key-home-absent:no-running-router", 0)
 end
 
 local failed, passed = {}, 0
@@ -58,11 +62,32 @@ end
 arm("1 MOUNTS no bind of the runtime dir or its ancestors; host dir is control/",
     #bad == 0 and host_src == RT .. "/control", "bad=" .. table.concat(bad, ",") .. " host=" .. tostring(host_src))
 
-local _, ls = podman({ "exec", "tillandsias-router", "ls", "-A", "/run/host/tillandsias" })
+local lsr = proc.run({ argv = { "podman", "exec", "tillandsias-router", "ls", "-A", "/run/host/tillandsias" }, env = base_env(), timeout_ms = 60000 })
+-- 2707-whr2: an exec that failed lists nothing, and "nothing" would pass arm 2
+-- vacuously and fail arm 3 for a reason that is not the router's.
+if lsr.code ~= 0 then
+    verdict.could_not_run("router-key-home-absent", "podman exec ls in tillandsias-router failed (rc=" .. tostring(lsr.code) .. "): " .. text.trim(lsr.stderr or ""))
+end
+local ls = lsr.stdout or ""
 local names = {}
 for n in ls:gmatch("[^\n]+") do names[n] = true end
 arm("2 INSIDE no keys/, secrets/ or ca-key-pass under /run/host/tillandsias",
     not names["keys"] and not names["secrets"] and not names["ca-key-pass"], ls)
+
+-- 2707-whr2: control.sock exists only while a TRAY serves it, and the router
+-- container outlives the tray. So arm 3's premise is read on the HOST: with no
+-- socket there, arm 3 cannot be decided (could-not-run, after arms 1 and 2 have
+-- had their say). With the host socket present, the router must see it: that
+-- FAIL is the real one, a bind of the wrong directory.
+local host_sock = RT .. "/control/control.sock"
+local st = proc.run({ argv = { "test", "-S", host_sock }, env = base_env(), timeout_ms = 10000 })
+if st.code ~= 0 then
+    if #failed > 0 then
+        verdict.emit("violation:router-key-home-absent:" .. table.concat(failed, ","), 1, passed .. " passed")
+    end
+    out.line("note: arm 3 needs a tray serving " .. host_sock .. "; arms 1-2 passed")
+    verdict.emit("skip:router-key-home-absent:no-tray-serving-control-socket", 0)
+end
 arm("3 SOCKET control.sock is present", names["control.sock"] == true, ls)
 
 if #failed > 0 then

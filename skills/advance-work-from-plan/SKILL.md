@@ -977,6 +977,27 @@ ask), push the work ref and send the coordinator its SHA: the relay lane lands
 it exactly as the queue would. Close by order only after the merge is on
 `origin/linux-next`.
 
+**MAKE THE PR GREEDY (operator ruling 2026-12-07, 2684-gycw).** The gate is
+the cost: the queue measured about 4.5 landings an hour, mostly solo gates.
+So:
+
+- **Bundle by shared readers, domain or gate step.** Items that touch the
+  same callers, subsystem or gate step go in ONE PR.
+- **One commit per item, with its own fixture arm.** Add a mutant where the
+  item is a decider.
+- **The PR title names every item**, e.g. `port(2681-k2gh): a + b to Lua
+  (bundle of 2)`.
+- **A tiny PR lands by train only.** Tiny means under 150 changed lines
+  outside `plan/`, or a single-script port. Alone, the queue prints
+  `deferred:tiny-awaiting-train` and never gates it. That is a wait, not a
+  red, and not a reason to close it.
+- **p0/p1 fixes go solo.** Put `p0` or `p1` in the title; the queue exempts
+  them from the tiny rule.
+- **After an eviction, split out only the failing commit.** Keep the rest of
+  the bundle queued.
+
+Canonical: `methodology/multi-host-development.yaml` → `landing_queue.greedy_prs`.
+
 3.  **Durable Ledger Update**: Write a one-line outcome to your host's work-queue ledger (`plan/issues/<host>-next-work-queue-*.md`):
     ```
     - 2026-MM-DDTHH:MMZ  <commit-sha>  <one-line summary>

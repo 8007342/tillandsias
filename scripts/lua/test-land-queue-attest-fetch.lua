@@ -1,11 +1,11 @@
 -- @trace order:2471-8ifv, spec:ci-release
--- inputs: scripts/land-queue.sh scripts/check-native-lint-attested.sh lib/lua/common/land_queue_fixture.lua
+-- inputs: scripts/land-queue.sh scripts/lua/check-native-lint-attested.lua lib/lua/common/land_queue_fixture.lua
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-attest-fetch.lua — scripts/land-queue.sh fetches the attestation namespaces
 -- (refs/attest/native-lint/* and refs/attest/smoke/*) from its remote before it gates anything.
 --
--- WHY (2471-8ifv). check-native-lint-attested.sh's ref_host reads refs/attest/native-lint/<tree>
+-- WHY (2471-8ifv). check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
 -- from the LANDER's clone only, and the queue fetched only its trunk and the daily namespaces. So
 -- an attestation another host had pushed was invisible to the lander: #1740 and #1741 were evicted
 -- three times on attestations already on origin (coordinator, 2026-11-29).
@@ -78,5 +78,25 @@ out = L:run_queue(S)
 local ev = caps(out, "^evict:land%-queue:1:([%w%-]+)")[1] or ""
 T:arm("3 CONTROL a candidate touching the gated crate with no attestation anywhere is still evicted native-lint",
     ev:match("^native%-lint") ~= nil and caps(out, "^land:(%d+) ")[1] == nil, "evict=[" .. ev .. "] " .. out:sub(-800))
+
+-- ──────────────────────────────────────────────────────────── ARM 4
+-- 2710-7mu4: the queue runs the checker only if the file is there. A queue
+-- whose checker is missing (a wrong path after a rename) must SAY so. The
+-- queue is copied with its scripts/ minus the checker; the real one is untouched.
+S = L:scaffold("arm4")
+L:candidate(S, "4001-aaaa", CRATE .. "/x.txt", "macos change, checker missing")
+L:prs(S, { { 1, "work/4001-aaaa" } })
+L:gate(S, "exit 0\n")
+local qs = T:scratch("queue-no-checker")
+proc.run{ argv = { "cp", "-R", L.ROOT .. "/scripts", qs.abs .. "/scripts" }, timeout_ms = 120000 }
+proc.run{ argv = { "rm", "-f", qs.abs .. "/scripts/lua/check-native-lint-attested.lua" }, timeout_ms = 10000 }
+local real_queue = L.QUEUE
+local gone = not fs.exists(qs.rel .. "/scripts/lua/check-native-lint-attested.lua")
+L.QUEUE = qs.abs .. "/scripts/land-queue.sh"
+-- The copy has no target/, so it is handed the same plan binary the real queue resolves.
+out = L:run_queue(S, { extra = { TILLANDSIAS_PLAN_BIN = fixture.plan_binary() } })
+L.QUEUE = real_queue
+T:arm("4 NO-CHECKER a queue whose native-lint checker is missing says skip:native-lint:no-checker",
+    gone and has(out, "skip:native-lint:no-checker:"), "checker gone=" .. tostring(gone) .. " " .. out:sub(-800))
 
 T:finish()

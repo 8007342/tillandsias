@@ -155,7 +155,7 @@ pub fn floor_from_table(embed_model: &str) -> (f32, FloorSource) {
 
 // ── ORDER 1820-m2kq: margin + lexical-overlap refusal, calibrated ───────────
 //
-// CALIBRATION (scripts/refusal-calibration/measure-margin-bands.sh, macuahuitl
+// CALIBRATION (scripts/lua/measure-margin-bands.lua, then .sh; macuahuitl
 // 2026-10-23, nomic-embed-text no prefix, live index generation at commit
 // 2c19c076 — 32,251 chunks, k=8, relabelled-561 ground truth in=458 near=33
 // far=70). Band means: margin (best − median of top-8) in 0.042 / near 0.030 /
@@ -824,7 +824,56 @@ pub fn chunk_corpus(root: &Path) -> Vec<Chunk> {
             }
         }
     }
+    for file in project_doc_files(root) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = to_repo_relative(root, &file);
+        if is_pruned(&rel) {
+            continue;
+        }
+        for mut c in chunk_markdown(&rel, PROJECT_KIND, &text) {
+            c.id = next_id;
+            next_id += 1;
+            chunks.push(c);
+        }
+    }
     chunks
+}
+
+/// @trace order:2692-afz3. The kind of the project's OWN prose: the root's
+/// top-level `*.md` (README.md first among them) and `docs/**/*.md`. Without
+/// it a small project's index was its bundled cheatsheets plus a few specs.
+/// Measured on doris 2026-12-08 (tlatoani.net): 6 project chunks against 3,183
+/// cheatsheet chunks, and README.md, which held the answer, was never
+/// chunked at all.
+pub const PROJECT_KIND: &str = "project";
+
+/// The project's own markdown, outside every CORPUS_ROOTS root: top-level
+/// `*.md` (not recursive, so a vendored tree is never swept in) and
+/// `docs/**/*.md` except `docs/cheatsheets`, which is already the cheatsheet
+/// root (indexing it twice would seat duplicate chunks at every rank).
+/// Sorted, so chunk ids stay stable for a given tree.
+pub fn project_doc_files(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().is_some_and(|x| x == "md") {
+                out.push(p);
+            }
+        }
+    }
+    let docs = root.join("docs");
+    if docs.is_dir() {
+        for p in walk_files(&docs, &["md"], &[]) {
+            if !p.starts_with(root.join("docs").join("cheatsheets")) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Walk the corpus under `root` and return only chunks whose domain matches
@@ -836,9 +885,11 @@ pub fn chunk_corpus_filtered(root: &Path, domain: Option<&str>) -> Vec<Chunk> {
         Some(d) => all
             .into_iter()
             .filter(|c| {
-                CORPUS_DOMAINS
-                    .iter()
-                    .any(|(r, dom)| *dom == d && c.path.starts_with(r))
+                // project chunks live under no root, so they match by kind
+                (d == PROJECT_KIND && c.kind == PROJECT_KIND)
+                    || CORPUS_DOMAINS
+                        .iter()
+                        .any(|(r, dom)| *dom == d && c.path.starts_with(r))
             })
             .collect(),
     }
@@ -2251,6 +2302,23 @@ pub fn hybrid_top_k(
             chosen.push(*i);
         }
     }
+    // PROSE QUESTIONS KEEP THE DENSE HEAD IN DENSE ORDER (order 2698-yrdh).
+    // The head was protected in MEMBERSHIP only: re-sorting the chosen set
+    // by fused rank let BM25 push the dense #1 down. Measured on the
+    // qr-project-docs groundtruth (yoga 2026-12-08): "How long does the site
+    // keep visitor logs?" put docs/privacy.md at dense #1 on both nomic
+    // (0.627) and Qwen3-Embedding (0.597), and the fused re-sort dropped it
+    // to rank 4 (recall@3 4/5 with lexical on, 5/5 off). The re-sort exists
+    // so that an EXACT IDENTIFIER both channels agree on leads, which is
+    // what BM25 recovers and a small embedder blurs. So it applies to
+    // identifier questions only; a prose question shows the protected head
+    // as dense ranked it, then the lexical picks.
+    if !query_has_identifier(query_text) {
+        return chosen
+            .into_iter()
+            .map(|i| (i, cos.get(&i).copied().unwrap_or(0.0)))
+            .collect();
+    }
     // Present the chosen set in FUSED order, so an exact-identifier hit that
     // both channels agree on leads.
     let rank_of: HashMap<usize, usize> = fused
@@ -2639,6 +2707,63 @@ mod tests {
                 panic!("a 0.80 best is covered, got OutOfCoverage {{ best: {best} }}")
             }
         }
+    }
+
+    /// 2692-afz3: a small project's own prose is in the corpus. README.md and
+    /// other top-level *.md, and docs/**/*.md, are chunked as `project`; a
+    /// nested tree outside docs/ is not swept in, and docs/cheatsheets stays
+    /// the cheatsheet root only (never indexed twice).
+    #[test]
+    fn chunk_corpus_indexes_the_projects_own_docs_as_project() {
+        let root = std::env::temp_dir().join(format!("tp-project-docs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let w = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        w(
+            "README.md",
+            "# QR dialog\n\nThe QR dialog encodes the page URL.\n",
+        );
+        w("NOTES.md", "# Notes\n\nproject notes\n");
+        w("docs/guide.md", "# Guide\n\nhow to use it\n");
+        w("docs/cheatsheets/jq.md", "# jq\n\njq filters\n");
+        w("public/vendor/lib.md", "# vendored\n\nnot ours\n");
+        w("cheatsheets/utils/yq.md", "# yq\n\nyq filters\n");
+        let chunks = chunk_corpus(&root);
+        let kind_of = |p: &str| -> Vec<String> {
+            chunks
+                .iter()
+                .filter(|c| c.path == p)
+                .map(|c| c.kind.clone())
+                .collect()
+        };
+        assert!(
+            kind_of("README.md").iter().all(|k| k == PROJECT_KIND)
+                && !kind_of("README.md").is_empty()
+        );
+        assert!(!kind_of("NOTES.md").is_empty());
+        assert!(!kind_of("docs/guide.md").is_empty());
+        assert_eq!(
+            kind_of("docs/cheatsheets/jq.md"),
+            vec!["cheatsheet".to_string()],
+            "indexed once, as cheatsheet"
+        );
+        assert!(
+            kind_of("public/vendor/lib.md").is_empty(),
+            "nested trees are not swept in"
+        );
+        assert_eq!(
+            kind_of("cheatsheets/utils/yq.md"),
+            vec!["cheatsheet".to_string()]
+        );
+        let filtered = chunk_corpus_filtered(&root, Some(PROJECT_KIND));
+        assert!(
+            filtered.iter().any(|c| c.path == "README.md"),
+            "the project domain filter finds it"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // ── 2685-ggf3: the per-embedder refusal-floor table ──────────────────
@@ -3657,13 +3782,80 @@ mod hybrid_rrf_and_chunk_breadcrumbs {
         assert!(bm.legacy_chunks());
         let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &[0, 1, 2], 2);
         assert_eq!(hybrid, top_k(&[1.0, 0.0], &vectors, 2));
-        // The same corpus chunked by this order's chunker fuses: the chunk BM25
-        // prefers leads.
+        // The same corpus chunked by this order's chunker FUSES: the chunk BM25
+        // prefers is IN the set. Until 2698-yrdh this asserted it also LEADS
+        // (hybrid[0] == 1). Disproof: that re-sort is what demoted a prose
+        // question's dense #1 to rank 4 on qr-project-docs (docs/privacy.md,
+        // nomic 0.627 and Qwen3-Embedding 0.597; recall@3 4/5 with lexical on,
+        // 5/5 off). Price: none measured on 1822-dmwz's own set. spec-rung1
+        // grades the citation SET, which ordering cannot change, and grades
+        // 5/5 before and after (and with lexical off). So membership keeps the
+        // fusion 1822-dmwz measured, and a prose question leads with the
+        // dense #1.
         chunks[2].text = format!("{BREADCRUMB_MARK}methodology/m.yaml > rule\nrule: keep it terse");
         let bm = Bm25::from_chunks(&chunks);
         assert!(!bm.legacy_chunks());
         let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &[0, 1, 2], 2);
-        assert_eq!(hybrid[0].0, 1, "{hybrid:?}");
+        let ids: Vec<usize> = hybrid.iter().map(|h| h.0).collect();
+        assert_eq!(
+            ids,
+            vec![0, 1],
+            "dense #1 leads, BM25's pick fused in behind it: {hybrid:?}"
+        );
+    }
+
+    /// 2698-yrdh: the measured shape. A prose question whose dense #1 BM25
+    /// ranks low keeps it at rank 1 while BM25's favourite still enters the
+    /// set. An identifier question keeps the fused order, which is the case
+    /// the re-sort exists for.
+    #[test]
+    fn a_prose_dense_first_is_not_demoted_by_the_fused_resort() {
+        let chunks = vec![
+            chunk(
+                0,
+                "docs/privacy.md",
+                "request records are deleted after seven days",
+            ),
+            chunk(
+                1,
+                "README.md",
+                "the site keeps visitor logs of every visit to the site",
+            ),
+            chunk(2, "docs/config.md", "the site deploys the public folder"),
+            chunk(3, "docs/theme.md", "colours and the avatar"),
+            chunk(4, "docs/links.md", "the list of links"),
+        ];
+        let mut chunks = chunks;
+        // a new-chunker index, so the lexical channel fuses for prose
+        chunks[4].text = format!("{BREADCRUMB_MARK}docs/links.md > Links\nthe list of links");
+        let bm = Bm25::from_chunks(&chunks);
+        assert!(!bm.legacy_chunks());
+        // dense: privacy best, then config, theme, links; the README is LAST
+        let vectors = vec![
+            vec![1.0f32, 0.0],
+            vec![0.0, 1.0],
+            vec![0.9, 0.436],
+            vec![0.8, 0.6],
+            vec![0.7, 0.714],
+        ];
+        let all: Vec<usize> = (0..5).collect();
+        let q = "how long does the site keep visitor logs";
+        assert!(!query_has_identifier(q));
+        let lex = bm.rank(q, Some(&all), 5);
+        assert_eq!(
+            lex.first().map(|t| t.0),
+            Some(1),
+            "premise: BM25 prefers the README: {lex:?}"
+        );
+        let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &all, 4);
+        assert_eq!(
+            hybrid[0].0, 0,
+            "the dense #1 must stay first for a prose question: {hybrid:?}"
+        );
+        assert!(
+            hybrid.iter().any(|h| h.0 == 1),
+            "BM25's pick is still fused into the set: {hybrid:?}"
+        );
     }
 
     #[test]

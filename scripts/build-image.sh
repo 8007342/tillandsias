@@ -260,6 +260,17 @@ if [[ "$IMAGE_NAME" == "router" ]]; then
     bash "$ROOT/scripts/build-sidecar.sh"
 fi
 
+# 2690-3msj: the forge image COPYs images/default/policy-bin/tillandsias-plan
+# and its Containerfile refuses (refused:forge-image:no-plan-binary) when it is
+# absent. Stage it here, loud on failure (build-forge-plan-bin.sh exits 6 with
+# refused:forge-plan-bin:<why>), unless TILLANDSIAS_FORGE_PLAN_OPTIONAL=1.
+if [[ "$IMAGE_NAME" == "forge" ]]; then
+    echo "[build-image] Staging forge tillandsias-plan (build artifact — not committed)..."
+    # TILLANDSIAS_FORGE_PLAN_STAGER: a fixture seam (test-build-image-installed-
+    # version-alias.lua stubs it); unset, the real stager runs.
+    bash "${TILLANDSIAS_FORGE_PLAN_STAGER:-$ROOT/scripts/build-forge-plan-bin.sh}"
+fi
+
 # ---------------------------------------------------------------------------
 # Step 1: Aggressive stale-state cleanup + staleness detection
 # ---------------------------------------------------------------------------
@@ -455,6 +466,11 @@ fi
 
 # Build args: pass a resolved chromium-core image reference for framework images
 BUILD_ARGS=()
+# 2690-3msj: the forge Containerfile's only opt-out from the staged-decider
+# refusal; forwarded only when set, so the default build refuses.
+if [[ "$IMAGE_NAME" == "forge" && "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" == 1 ]]; then
+    BUILD_ARGS+=(--build-arg "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1")
+fi
 if [[ "$IMAGE_NAME" == "chromium-framework" ]]; then
     resolve_chromium_core_image() {
         local candidate
@@ -919,9 +935,22 @@ echo "{\
 
 # Generate simple dashboard if it doesn't exist or update it
 DASHBOARD_FILE="$ROOT/plan/metrics-dashboard.md"
-if [[ -f "$ROOT/scripts/generate-dashboard.sh" ]]; then
-    "$ROOT/scripts/generate-dashboard.sh" "$METRICS_FILE" "$DASHBOARD_FILE" || true
+# >>> generate-dashboard (2708-itkj; extracted and run by scripts/lua/test-generate-dashboard.lua)
+# The generator is Lua since its port. It never fails the build, but it is never
+# SILENT either: with no runnable plan binary it says, by name, that the
+# dashboard was not regenerated. plan/metrics-dashboard.md is a committed repo
+# file, not an image input, so a skipped regeneration cannot ship a stale
+# dashboard inside an image; the committed history is kept (766-7zqf).
+if [[ -f "$ROOT/scripts/lua/generate-dashboard.lua" ]]; then
+    _gd_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _gd_plan=""
+    case "$_gd_plan" in ./*) _gd_plan="$ROOT/${_gd_plan#./}" ;; esac
+    if [[ -n "$_gd_plan" ]]; then
+        "$_gd_plan" script run "$ROOT/scripts/lua/generate-dashboard.lua" -- "$METRICS_FILE" "$DASHBOARD_FILE" || true
+    else
+        echo "skip:generate-dashboard:no-plan-binary — $DASHBOARD_FILE was not regenerated (build with cargo build --release -p tillandsias-plan)" >&2
+    fi
 fi
+# <<< generate-dashboard
 
 # Explicit success exit (podman build may return non-zero even on success)
 exit 0

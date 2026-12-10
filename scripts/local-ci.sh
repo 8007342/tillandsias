@@ -287,11 +287,15 @@ CHECK_LOG_DIR="$SIGNATURE_DIR/check-logs"
 # target/ wholesale, failure history included, while the sweep's verdict named
 # bytes and a marker date and never the file. The one path rule — the override
 # above, else <checkout>/.cache/convergence/check-logs.jsonl, with a legacy
-# target/ index adopted once by copy — is scripts/convergence-log-path.sh, and
+# target/ index adopted once by copy — is scripts/lua/convergence-log-path.lua, and
 # every writer and reader asks it so none can disagree about where the record
 # is. No fallback here: answering the old path would silently resume writing
 # into the directory the sweep empties.
-CHECK_LOG_INDEX="$("$REPO_ROOT/scripts/convergence-log-path.sh")" || { echo "could-not-run:local-ci:scripts/convergence-log-path.sh did not answer" >&2; exit 3; }
+# 2741-u47a: the rule is scripts/lua/convergence-log-path.lua.
+_cli_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _cli_plan=""
+[ -n "$_cli_plan" ] || { echo "could-not-run:local-ci:no plan binary to resolve the check-log index" >&2; exit 3; }
+CHECK_LOG_INDEX="$("$_cli_plan" script run "$REPO_ROOT/scripts/lua/convergence-log-path.lua" -- --root "$REPO_ROOT")" || { echo "could-not-run:local-ci:scripts/lua/convergence-log-path.lua did not answer" >&2; exit 3; }
+CHECK_LOG_INDEX="${CHECK_LOG_INDEX#ok:check-log-index:}"
 VERSION_VALUE="$(cat VERSION 2>/dev/null || echo "0.0.0.0")"
 SOURCE_COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
 # ORDER 1185-9qx6 — THE RUN ID IS THE CORRELATION KEY, SO IT MUST BE SHAREABLE.
@@ -1014,7 +1018,7 @@ fi
 # ============================================================================
 # CHECK 0b: DEAD ENV BRANCHES advisory (order 829-dkuc, wired 865-j3kd)
 # ============================================================================
-# Advisory ONLY, and the distinction matters. check-dead-env-branches.sh names
+# Advisory ONLY, and the distinction matters. check-dead-env-branches.lua names
 # TILLANDSIAS_* variables that live code READS and nothing ASSIGNS or DOCUMENTS
 # — a branch guarded by a variable nothing sets is unreachable code wearing a
 # feature flag's costume. It currently reports dead=14, which is a BURNDOWN
@@ -1031,9 +1035,13 @@ fi
 #
 # Gating it would trade one release blocker for another, which is why this is
 # advisory until 829-dkuc burns the list down.
-if [[ -x "scripts/check-dead-env-branches.sh" ]]; then
+if [[ -f "scripts/lua/check-dead-env-branches.lua" ]]; then
     log_section "DEAD ENV BRANCH advisory (non-gating)"
-    _dead_report="$(scripts/check-dead-env-branches.sh 2>/dev/null || true)"
+    # Lua since 2712-rx5c; no plan binary leaves no verdict line (advisory).
+    _dead_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _dead_plan=""
+    case "$_dead_plan" in ""|/*) ;; *) _dead_plan="$REPO_ROOT/${_dead_plan#./}" ;; esac
+    _dead_report=""
+    [[ -n "$_dead_plan" ]] && _dead_report="$("$_dead_plan" script run scripts/lua/check-dead-env-branches.lua 2>/dev/null || true)"
     _dead_verdict="$(printf '%s\n' "$_dead_report" | grep -E '^dead-env-branches:' | tail -1)"
     if [[ -n "$_dead_verdict" ]]; then
         log_info "${_dead_verdict}"

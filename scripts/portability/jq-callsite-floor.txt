@@ -1,5 +1,5 @@
 # jq call-site floor (1375-tsfu): "<count> <path>", sorted by path.
-# Rewritten DOWN ONLY by scripts/check-jq-callsite-ratchet.sh --ratchet.
+# Rewritten DOWN ONLY by scripts/lua/check-jq-callsite-ratchet.lua --ratchet.
 2 openspec/litmus-tests/litmus-build-test-timing-telemetry-shape.yaml
 3 openspec/litmus-tests/litmus-citation-frame-and-caller-relation.yaml
 3 openspec/litmus-tests/litmus-cycle-batch-triage-shape.yaml
@@ -31,8 +31,6 @@
 1 scripts/check-yaml-reader-availability.sh
 4 scripts/cycle-metrics.sh
 2 scripts/dev-inference-ensure.sh
-4 scripts/generate-dashboard.sh
-3 scripts/generate-evidence-bundle.sh
 2 scripts/hooks/post-commit-expert-refresh.sh
 3 scripts/host-capability-probe.sh
 2 scripts/install-macos.sh
@@ -41,11 +39,7 @@
 1 scripts/manage-cache.sh
 1 scripts/nix-build-container.sh
 2 scripts/nix-toolbox.sh
-1 scripts/record-ci-phase-result.sh
 3 scripts/record-expert-accuracy.sh
-10 scripts/refusal-calibration/inject-negatives.sh
-9 scripts/refusal-calibration/measure-bands.sh
-12 scripts/refusal-calibration/measure-recall-at-k.sh
 1 scripts/run-litmus-test.sh
 8 scripts/spec-index-ensure.sh
 1 scripts/test-opencode-vault-auth-content.sh

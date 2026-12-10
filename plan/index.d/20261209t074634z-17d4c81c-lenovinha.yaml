@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: once-check-cheatsheet-refs-is-lua-decide-whether-check-ripgrep-available-and-the-rg-row-of-check-host-tools-spec-are-still-a-host-gate-prerequisite
+    field: status
+    value: in_progress
+    ts: "2026-12-09T07:46:34Z"
+    host: lenovinha
+
+events:
+  - packet_id: once-check-cheatsheet-refs-is-lua-decide-whether-check-ripgrep-available-and-the-rg-row-of-check-host-tools-spec-are-still-a-host-gate-prerequisite
+    event:
+      type: note
+      ts: "2026-12-09T07:46:34Z"
+      host: lenovinha
+      summary: |-
+        claimed for cycle 2026-12-09T07:46:34Z by lenovinha claude: rg census finds no gate-side user; retiring check-ripgrep-available.lua and the rg SPEC row

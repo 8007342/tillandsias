@@ -1,7 +1,8 @@
 -- @env PATH HOME
--- @trace order:2440-8893, order:2437-v9vv, order:2174-dail
+-- @trace order:1488-m96k, order:2440-8893, order:2437-v9vv, order:2174-dail
 --
--- test-cargo-clippy-class-gated.lua — both clippy passes (strict; strict + listen-vsock) skip against
+-- test-cargo-clippy-class-gated.lua — the clippy passes (strict; strict + listen-vsock; strict headless
+-- --no-default-features, 1488-m96k) skip against
 -- a fresh full proof when nothing that COMPILES IN changed, and run when something does.
 --
 -- WHY (2440-8893). Clippy ran on every land, scripts-only included (82 s + 48 s on macuahuitl's
@@ -25,6 +26,8 @@ local src = fs.read("build.sh"):gsub("\r", "")
 for _, w in ipairs{
     { "cargo-clippy-strict", '_step "Running clippy (strict; includes the workspace type-check)' },
     { "cargo-clippy-listen-vsock", '_step "Running clippy (strict + listen-vsock)' },
+    -- 1488-m96k: the headless crate without default features (no vault).
+    { "cargo-clippy-no-default-features", '_step "Running clippy (strict, headless without default features)' },
 } do
     local g = src:find("if _class_may_skip " .. w[1] .. " $_CARGO_CLIPPY_INPUTS; then", 1, true)
     local s = src:find(w[2], 1, true)

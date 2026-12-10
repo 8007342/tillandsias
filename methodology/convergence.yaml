@@ -589,7 +589,7 @@ carried_obligations:
     A carried obligation is a named, counted migration backlog that ordinary
     work burns down one small item at a time. It is the middle rung between a
     ratchet that only stops growth (check-shell-ratchet.lua,
-    check-jq-callsite-ratchet.sh: standing debt is never reddened, 1130-i6xj)
+    scripts/lua/check-jq-callsite-ratchet.lua: standing debt is never reddened, 1130-i6xj)
     and a gate that refuses the debt outright. Neither end retires a backlog of
     hundreds of items: the first leaves it flat (the shell-decider floor stood
     at 664 from 2026-10-02 across 23 integrations, 11 of which edited gate
@@ -628,11 +628,15 @@ carried_obligations:
     One commit trailer on any commit in the change,
     `Carried-Waiver: <backlog> <reason>`, one line, reason free text at the
     gentle stage. Conventional reasons, so the tally can group them:
-    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>`,
-    `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
+    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>` ONLY if
+    that row really blocks this work (2720-4w7t: a preferred form pulled an
+    agent into naming a live row that blocked nothing; a false reason is a
+    false record), `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
     it), `uncounted-item:<path>` (the change DID port or retire a shell decider,
     but one outside the counter's population, e.g. an `audit-` script, so the
-    counter cannot see the payment; 1577-57u3 is the counter fix). Waivers are
+    counter cannot see the payment; 1577-57u3 is the counter fix), or
+    otherwise a FREE-TEXT reason that states the real situation, which counts
+    exactly as the conventional ones do at the gentle stage. Waivers are
     COUNTED, NOT JUDGED: no reviewer weighs a reason, the
     landing records it, and the stall trigger reads the counts. A PR-body line
     is not the record: the land queue reads only number, headRefName and

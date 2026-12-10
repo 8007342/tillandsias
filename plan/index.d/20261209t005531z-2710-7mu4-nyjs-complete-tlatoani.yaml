@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: port-check-native-lint-attested-to-lua
+    field: status
+    value: completed
+    ts: "2026-12-09T00:55:31Z"
+    host: tlatoanis-macbook-air
+  - packet_id: port-plan-binary-probe-and-awk-float-fixtures-to-lua
+    field: status
+    value: completed
+    ts: "2026-12-09T00:55:31Z"
+    host: tlatoanis-macbook-air
+events:
+  - packet_id: port-check-native-lint-attested-to-lua
+    event: {type: completed, ts: "2026-12-09T00:55:31Z", host: tlatoanis-macbook-air, sha: 1f8653f48, summary: "Landed via #2144 in land-train 1f8653f48 (run276). scripts/lua/check-native-lint-attested.lua replaces the .sh; land-queue.sh (both sites, loud skip:native-lint:no-checker), land-on-platform-branch.sh and attest-native-lint.sh run it. Fixtures: native-lint-attested 11/11 with a mutant arm, native-lint-hold 7/7, land-queue-attest-fetch 5/5, land-queue-eviction 38/38. Closes the land-queue.sh ownership."}
+  - packet_id: port-plan-binary-probe-and-awk-float-fixtures-to-lua
+    event: {type: completed, ts: "2026-12-09T00:55:31Z", host: tlatoanis-macbook-air, sha: 1f8653f48, summary: "Landed via #2141 in land-train 1f8653f48 (run276). test-plan-binary-probe.lua and test-awk-float-lc-numeric.lua replace the two .sh fixtures, each with a mutant arm; the signal fixture (step 455) TERMs the Lua subject, 5/5."}

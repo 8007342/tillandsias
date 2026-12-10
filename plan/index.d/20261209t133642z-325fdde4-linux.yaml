@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-ab-verdict-and-durable-tuning-store
+    field: next_action
+    value: '#2181 landed at d1d82221e0feba58427a582a321203204468b8cd; remaining: C.1 forge read-only mount of the tuning store; C.4 caller pending lane B/D.'
+    ts: "2026-12-09T13:36:42Z"
+    host: linux
+    replaces_sha256: "44019da4bd92a13fe2419654bb4c6c0efb436cf8d715c4ac94067e9435f21896"

@@ -1,5 +1,5 @@
 -- @trace order:1316-bnzt, order:1765-q7rg, order:1839-fuvg, order:2398-zvug, spec:ci-release
--- inputs: methodology/convergence.yaml methodology/multi-host-development.yaml scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/check-native-lint-attested.sh scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
+-- inputs: methodology/convergence.yaml methodology/multi-host-development.yaml scripts/agent-identity.sh scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/lua/check-native-lint-attested.lua scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-eviction.lua — scripts/land-queue.sh, arms 14-35 of the
@@ -378,6 +378,16 @@ arm("ARM 32f: a red-twice red the trunk shares holds the queue and evicts nobody
 o, g = rt("arm32g", "1327-aaaa", 27, "if [ -e rt.txt ]; then " .. RT .. "; echo 'FAIL scripts/test-other.sh: x'; exit 1; fi")
 arm("ARM 32g (control): a red-twice beside another untouched red still re-runs once (3 gates)",
     g == 3 and has(o, "re-running the gate once"), "gates=" .. g .. " " .. o)
+-- ARM 32h (2682-dpf7): the gate's red-script: line names the red step; a FAIL
+-- line that QUOTES another script (test-shell-ratchet's FLOORS arm names
+-- scripts/agent-identity.sh) must not become the culprit. #2061 was reported
+-- under agent-identity.sh that way. Mutant: drop the red-script read and the
+-- sorted grep's first path (scripts/agent-identity.sh) is named again.
+o, g = rt("arm32h", "1328-aaaa", 28, "if [ -e rt.txt ]; then "
+    .. "echo 'FAIL: FLOORS: raising scripts/agent-identity.sh floor is refused'; "
+    .. "echo 'red-script:scripts/test-hs.sh'; exit 1; fi")
+arm("ARM 32h: a red-script: line names the red step, not a script quoted inside a FAIL line (3 gates)",
+    g == 3 and line(o, "^evicted:scripts/test%-hs%.sh ") and not has(o, "agent-identity"), "gates=" .. g .. " " .. o)
 
 -- ──────────────────────────────────────────────────────────── ARM 33
 -- Operator ruling 2026-11-20: A PLAN-LEDGER-ONLY PR LANDS ON THE PLAN-LANE
@@ -446,5 +456,21 @@ L:write(S.GATE_LOG, "")
 ob = L:run_queue(S)
 arm("ARM 35b: at the same trunk base the trunk red is remembered: no trunk gate is spent again (2 gates)",
     line(ob, "^hold:trunk%-red:scripts/test%-other%.sh ") and gates(S) == 2 and not line(ob, "^evict"), "gates=" .. gates(S) .. " " .. ob)
+
+-- ── ARM 36 — A CITATION PENDING ON ANOTHER OPEN PR IS NOT AN EVICTION (2704-s7k5).
+-- The gate's citations decider answered blocked:citation-pending:<order>:<ref>:
+-- the queue says deferred:citation-pending, posts no comment, and gates the
+-- candidate again on the next run, before any untouched-red re-run (one gate
+-- per run, although the log also carries an untouched FAIL line).
+S = L:scaffold("citepend")
+L:candidate(S, "1890-aaaa", "a.txt", "A")
+L:prs(S, { { 90, "work/1890-aaaa" } })
+L:gate(S, 'echo gated >> @GATE_LOG@\necho "blocked:citation-pending:2686-wvip:work/2686-wvip"\necho "FAIL scripts/test-other.sh: untouched"\nexit 1\n')
+oa = L:run_queue(S)
+ob = L:run_queue(S)
+arm("ARM 36: blocked:citation-pending is deferred:citation-pending, comments and evicts nobody, and is gated again next run",
+    line(oa, "^deferred:citation%-pending:#90 2686%-wvip:work/2686%-wvip ") and not line(oa, "^evict")
+    and not has(L:read(S.GH_COMMENTS), "land-queue:evicted") and gates(S) == 2,
+    "gates=" .. gates(S) .. " " .. oa .. "\n---\n" .. ob)
 
 T:finish()

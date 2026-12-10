@@ -6472,7 +6472,7 @@ mod tests {
         }
     }
     struct PodmanSeamGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
+        _lock: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         prev: Option<std::ffi::OsString>,
     }

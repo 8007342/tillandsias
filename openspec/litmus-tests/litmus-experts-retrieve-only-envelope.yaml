@@ -9,7 +9,8 @@ description: >
   experts-retrieve`, and the forge-plan MCP's experts_retrieve tool all return
   one object, {confidence, results[{path, line_start, line_end, key, kind,
   score, above_floor, excerpt}], freshness, rag_source_commit}, excerpts at most
-  6000 chars, a typed `unsupported:` under the refusal floor WITH the scores
+  6000 chars, under the refusal floor still `retrieved` with every score and a
+  `coverage` verdict (2685-ggf3 replaced the earlier typed refusal) WITH the scores
   still listed (2677-2pps: the nomic floor accepts 9 of 10 out-of-corpus
   questions, so the caller judges from the numbers), and zero chat calls.
   Measured on yoga CPU-only before this: a grounded answer took ~3 s, every one
@@ -23,8 +24,8 @@ preconditions:
   - workspace contains scripts/lua/test-experts-retrieve-warm-subsecond.lua
 
 critical_path:
-  - step: "the retrieve envelope, zero chat calls, typed refusal with scores, and the excerpt budget are pinned in the crate"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::retrieve_returns_scored_excerpts_and_makes_no_chat_call --require-ok pipeline::tests::retrieve_under_the_floor_is_typed_unsupported_and_keeps_the_scores --require-ok pipeline::tests::retrieve_excerpts_stay_inside_the_budget --require-ok expert_serve::tests::models_json_lists_the_five_domains_and_retrieve"
+  - step: "the retrieve envelope, zero chat calls, below-floor coverage with scores, and the excerpt budget are pinned in the crate"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok pipeline::tests::retrieve_returns_scored_excerpts_and_makes_no_chat_call --require-ok pipeline::tests::retrieve_under_the_floor_still_retrieves_and_reports_coverage --require-ok pipeline::tests::retrieve_excerpts_stay_inside_the_budget --require-ok expert_serve::tests::models_json_lists_the_five_domains_and_retrieve"
     timeout_ms: 600000
     expected_behavior: "ok:"
 

@@ -1752,7 +1752,7 @@ example of capture → reduce → promote.
 
 `.cache/convergence/check-logs.jsonl` holds a per-run verdict for every check,
 going back weeks. It is the authoritative record of what failed and when.
-`scripts/convergence-log-path.sh` prints its path and honours
+`scripts/lua/convergence-log-path.lua` (via `tillandsias-plan script run`) prints `ok:check-log-index:<path>` and honours
 `TILLANDSIAS_CHECK_LOG_INDEX`. It lived at `target/convergence/check-logs.jsonl`
 until order 888-vgs8: Finalization 9c's `cargo clean` removes `target/`
 wholesale, so the sweep this skill mandates was erasing the history this
@@ -1766,7 +1766,7 @@ may pass, and then the failure is gone.
 
 ```bash
 jq -r 'select(.status != "pass") | "\(.ci_run_id)\t\(.check_id)\t\(.status)"' \
-  "$(scripts/convergence-log-path.sh)" | tail -20
+  "$(P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary); r=$("$P" script run scripts/lua/convergence-log-path.lua); echo "${r#ok:check-log-index:}")" | tail -20
 ```
 
 `scripts/local-ci.sh` also prints a `Failed checks:` block naming each failure.
@@ -2108,7 +2108,7 @@ Rules:
   is no build.sh install path to look for.
 - Published-release e2e uses `/smoke-curl-install-and-test-e2e`.
 - Destructive substrate reset is expected setup on Tillandsias smoke hosts.
-  `podman system reset --force` is a precondition for Linux idempotence tests,
+  The scoped substrate wipe (`scripts/lua/tillandsias-substrate-reset.lua`, 2679-v7nr) is a precondition for Linux idempotence tests,
   not a blocker. Do not pause, ask for confirmation, or skip the e2e gate for
   fear of wiping Podman when `TILLANDSIAS_DESTRUCTIVE_RESET_OK` is unset or `1`.
   Only treat reset as blocked when the environment explicitly sets
@@ -2683,7 +2683,7 @@ Before exit:
    The convergence check log — the file "When the Gate Fails" above orders
    you to read FIRST — is NOT in `target/` since order 888-vgs8: it lives at
    `.cache/convergence/check-logs.jsonl`, resolved by
-   `scripts/convergence-log-path.sh`, so this sweep no longer erases the
+   `scripts/lua/convergence-log-path.lua`, so this sweep no longer erases the
    failure history. The per-check logs under `target/convergence/check-logs/`
    do go with it, as they always did; they are overwritten every run anyway.
 

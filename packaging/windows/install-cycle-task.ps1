@@ -4,7 +4,7 @@
 # Tillandsias cycles: one Task Scheduler task that runs
 # scripts/tillandsias-cycle-driver.sh through Git Bash, at logon (or boot) and
 # then every -Interval. The Windows half of 856-s56y; the Linux half is
-# scripts/install-cycle-timer.sh (systemd user timer) and is the reference.
+# scripts/lua/install-cycle-timer.lua (systemd user timer) and is the reference.
 #
 # Git Bash, not PowerShell's `bash`: PowerShell's bash alias is an isolated WSL
 # session without the host's git credentials (meta-orchestration skill,

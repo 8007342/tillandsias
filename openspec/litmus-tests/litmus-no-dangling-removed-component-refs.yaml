@@ -1,13 +1,19 @@
-command: bash
-args:
-  - -c
-  - |
-    # Assert no live 'zeroclaw' references outside of historical records
-    # Historical records are allowed (plan/archive, changelogs)
-    count=$(grep -ir "zeroclaw" --exclude-dir=".git" --exclude-dir="target" --exclude-dir="archive" --exclude="loop_status.md" --exclude="index.yaml" --exclude="stale-reference-cleanup-audit-*.md" --exclude="litmus-no-dangling-removed-component-refs.yaml" --exclude="litmus-simplified-tray-ux-leaf-action-shape.yaml" . | wc -l)
-    if [ "$count" -gt 0 ]; then
-      echo "Found live zeroclaw refs:"
-      grep -ir "zeroclaw" --exclude-dir=".git" --exclude-dir="target" --exclude-dir="archive" --exclude="loop_status.md" --exclude="index.yaml" --exclude="stale-reference-cleanup-audit-*.md" --exclude="litmus-no-dangling-removed-component-refs.yaml" --exclude="litmus-simplified-tray-ux-leaf-action-shape.yaml" .
-      exit 1
-    fi
-    exit 0
+# @trace spec:default-image
+# @tombstone superseded:litmus:default-image-containerfile-shape
+# This file was never a runnable litmus: a bare `command: bash -c` block with no
+# name:, spec: or steps, so no binding could name it and its grep ran nowhere
+# (2737-n8n7). Its live property, that no removed ZeroClaw/NanoClaw component
+# is still reachable from a build or image selector, is pinned by the step
+# "Req Retired image selectors" in litmus:default-image-containerfile-shape
+# (scripts/build-image.sh and scripts/hash-image-sources.sh grep clean).
+# Remaining mentions are historical records and a fixture project name.
+phase: retired
+status: retired
+name: litmus:no-dangling-removed-component-refs
+spec: default-image
+description: >
+  RETIRED. Asserted no live zeroclaw references outside historical records; the
+  property lives in litmus:default-image-containerfile-shape's retired-image-
+  selectors step.
+severity: low
+size: instant

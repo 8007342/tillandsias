@@ -95,6 +95,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "policy",
     "expert-context-pack",
     "expert-serve",
+    "experts-expand",
     "experts-retrieve",
     "expire-claims",
     "plan-events",
@@ -431,6 +432,10 @@ const USAGE: &str = concat!(
     "                                     the project's own identity, discipline and\n",
     "                                     CLAUDE.md/AGENTS.md excerpts. Leads every synthesis\n",
     "                                     prompt byte-identically (prefix-cache reuse).\n",
+    "           experts-expand [--index-dir D] <excerpt-id>\n",
+    "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
+    "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
+    "                                     typed stale: refusal when the index has moved on.\n",
     "           experts-retrieve [--root D] [--index-dir D] <question...>\n",
     "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
     "                                     cloud agent: top-k {path, lines, key, kind, score,\n",
@@ -6189,6 +6194,17 @@ fn main() {
     if let Some(canonical) = mcp_tool_alias(&args[0]) {
         args[0] = canonical;
     }
+    // ORDER 2690-3msj. `--version` / `-V`: the conventional liveness probe the
+    // forge image build and its litmus run (`tillandsias-plan --version`).
+    // Touches nothing; prints the same identity as `build-id`.
+    if args[0] == "--version" || args[0] == "-V" {
+        println!(
+            "tillandsias-plan {}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
     let subcommand = args.first().cloned().unwrap_or_else(|| "none".to_string());
 
     // ORDER 569. `capabilities` runs FIRST and touches nothing — no ledger, no
@@ -6589,6 +6605,50 @@ fn main() {
             "{}",
             tillandsias_plan::pipeline::run_retrieve(&entry, &cfg, &query)
         );
+        return;
+    }
+
+    // ORDER 2685-jvp6: expand an excerpt id from experts-retrieve to its full
+    // chunk text, refusing (typed `stale:`) when the index has moved on.
+    if args[0] == "experts-expand" {
+        let mut index_dir: Option<String> = None;
+        let mut id: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--index-dir" => {
+                    i += 1;
+                    index_dir = args.get(i).cloned();
+                }
+                "--" => {}
+                w => id = Some(w.to_string()),
+            }
+            i += 1;
+        }
+        let Some(id) = id else {
+            eprintln!("usage: tillandsias-plan experts-expand [--index-dir <dir>] <excerpt-id>");
+            std::process::exit(2);
+        };
+        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+            Some(d) => PathBuf::from(d),
+            None => {
+                println!(
+                    "{}",
+                    serde_json::json!({"confidence": "unsupported", "answer": "unsupported: no usable spec index", "id": id, "stale": false})
+                );
+                return;
+            }
+        };
+        match tillandsias_plan::spec_index::SpecIndexEntry::load_dir(&dir) {
+            Ok(entry) => println!(
+                "{}",
+                tillandsias_plan::pipeline::expand_excerpt(&entry, &id)
+            ),
+            Err(e) => println!(
+                "{}",
+                serde_json::json!({"confidence": "unsupported", "answer": format!("unsupported: {e}"), "id": id, "stale": false})
+            ),
+        }
         return;
     }
 
@@ -7078,7 +7138,7 @@ fn main() {
                 // index (ONE index load, not one per question), and emit the
                 // signals plus the verdict of the floor-only rule and the
                 // current (env/default) rule, one TSV row per question.
-                // scripts/refusal-calibration/measure-margin-bands.sh drives
+                // scripts/lua/measure-margin-bands.lua drives
                 // it and reduces the rows to confusion counts.
                 let (Some(dir), Some(qf)) = (index_dir, questions) else {
                     eprintln!(
@@ -9843,6 +9903,14 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             } {
                 println!("evicted:{}", p.display());
             }
+            // ORDER 2675-4mm8: a worktree holding another was kept; name both.
+            if let dp::Outcome::Ok { kept_nested, .. } | dp::Outcome::DiskLow { kept_nested, .. } =
+                &out
+            {
+                for (parent, child) in kept_nested {
+                    println!("kept:nested:{}:holds:{}", parent.display(), child.display());
+                }
+            }
             println!("{}", dp::verdict(&target, &out));
             std::process::exit(if matches!(out, dp::Outcome::Ok { .. }) {
                 0
@@ -11497,7 +11565,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             };
             // ORDER 1458-8y85. A DELIBERATE --replace of long-form prose writes
             // an acknowledgement into its own bytes: the sha256 of the exact
-            // folded value it read and replaced. check-append-vs-origin-fold.sh
+            // folded value it read and replaced. check-append-vs-origin-fold.lua
             // (1261-bn7v) admits the drop only when that hash equals ORIGIN's
             // current fold of the field, so "I read these lines and drop them"
             // is distinguishable from "I never saw them" (a peer's newer append

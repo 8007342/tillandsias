@@ -14,7 +14,7 @@
 -- only the non-ok TOKENS changed, because a Lua decider must end on a verdict
 -- prefix and `due:` / `unavailable:` are not ones:
 --   ok:cycle-scheduler:next=<ts|pending-current-cycle>:last=<ts|never>:lastrc=<n|none>   exit 0  (unchanged)
---   blocked:cycle-scheduler:not-installed     exit 1  (was due:not-installed)  run scripts/install-cycle-timer.sh
+--   blocked:cycle-scheduler:not-installed     exit 1  (was due:not-installed)  tillandsias-plan script run scripts/lua/install-cycle-timer.lua
 --   blocked:cycle-scheduler:timer-inactive    exit 1  (was due:timer-inactive) systemctl --user start
 --   blocked:cycle-scheduler:linger-off        exit 1  (was due:linger-off)     loginctl enable-linger
 --   could-not-run:cycle-scheduler:no-systemd-user  exit 2  (was unavailable:no-systemd-user)

@@ -57,6 +57,7 @@ preconditions:
 
 critical_path:
   - step: "the fixture parses and carries its exec bit"
+    # missing-path-ok: scripts/test-installer-probes-by-attempt-not-by-help.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-installer-probes-by-attempt-not-by-help.lua && ! test -e scripts/test-installer-probes-by-attempt-not-by-help.sh && echo 'ok: installer-probe-fixture-parses'"
     timeout_ms: 10000
     expected_behavior: "ok: installer-probe-fixture-parses"

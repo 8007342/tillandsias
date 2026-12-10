@@ -54,6 +54,8 @@ tillandsias_mcp_build_id() {
     _mbi_sum=""
     if command -v "$_mbi_plan" >/dev/null 2>&1; then
         _mbi_sum="$("$_mbi_plan" hash sha256 "$_mbi_file" 2>/dev/null)" || _mbi_sum=""
+    else
+        { printf 'refused:no-plan-binary:tillandsias_mcp_build_id — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "$_mbi_plan" >&2; printf '[lifecycle] tillandsias_mcp_build_id | refused:no-plan-binary:tillandsias_mcp_build_id — %s is not on PATH (2690-3msj)\n' "$_mbi_plan" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }
     fi
     case "$_mbi_sum" in
         '' | *[!0-9a-f]*) printf 'unknown\n'; return 0 ;;

@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: git-mirror-approle-rotated-before-secretid-ttl
+    field: status
+    value: ready
+    ts: "2026-12-10T02:58:35Z"
+    host: memo
+events:
+  - packet_id: git-mirror-approle-rotated-before-secretid-ttl
+    event: {type: released, ts: "2026-12-10T02:58:35Z", host: memo, summary: "released by memo: pre-empted by a p1 live bug (coordinator). Uncompiled WIP kept as local branch work/2568-yu6q on memo (commit d2cd34572, not pushed): pure rotation_decision (injected clock, due at ttl-max_ttl), issued-at/accessor container labels, retire_superseded destroys old accessors only after the new token sink is observed, wired into the reuse path of ensure_shared_git_and_inference_for_launch with sibling deferral."}

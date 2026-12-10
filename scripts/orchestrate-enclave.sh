@@ -440,7 +440,7 @@ podman rm -f "$FORGE_CONTAINER" 2>/dev/null || true
 
 # ORDER 1170-e5im: the forge launch below used to sit inside the
 # STATUS_CHECK_MODE guard above -- a variable
-# scripts/check-dead-env-branches.sh reports READ (line 65) and never
+# the dead-env-branch detector (now scripts/lua/check-dead-env-branches.lua) reported READ and never
 # ASSIGNED anywhere in this tree, so the guard was never true on a real
 # invocation and this launch never ran. It must run unconditionally; see
 # scripts/lua/test-orchestrate-enclave.lua, whose mutation-control arm rewraps

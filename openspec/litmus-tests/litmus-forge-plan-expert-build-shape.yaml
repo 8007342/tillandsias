@@ -157,7 +157,7 @@ critical_path:
   - step: "inject_startup_context emits the pinned experts state line + machine-readable tokens"
     # Extends the existing inference READY/NOT-READY grammar rather than
     # replacing it: the inference line must survive alongside the experts line.
-    command: "grep -q 'experts: ${_experts_status}' images/default/lib-common.sh && grep -q 'experts_state=${_experts_state} experts_reason=${_experts_reason} experts_elapsed=${_experts_elapsed}' images/default/lib-common.sh && grep -q 'inference_state=${_inference_state}' images/default/lib-common.sh && echo 'ok: experts-line-extends-inference-grammar'"
+    command: "grep -q 'experts: ${_experts_status}' images/default/lua/startup-context.md.tmpl && grep -q 'experts_state=${_experts_state} experts_reason=${_experts_reason} experts_elapsed=${_experts_elapsed}' images/default/lua/startup-context.md.tmpl && grep -q 'inference_state=${_inference_state}' images/default/lua/startup-context.md.tmpl && echo 'ok: experts-line-extends-inference-grammar'"
     timeout_ms: 5000
     expected_behavior: "ok: experts-line-extends-inference-grammar"
 

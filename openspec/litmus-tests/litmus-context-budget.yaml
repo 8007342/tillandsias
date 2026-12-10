@@ -1,0 +1,40 @@
+# @trace spec:inference-policy-router
+# @trace order:2685-8mn5
+#
+# C1 of context-metered-local-experts-router: the tool-schema budget ratchet.
+# Every groundtruth dump under openspec/groundtruth/context/ stays at or under
+# the floor in budget.json (95.6k schema chars), names its provenance, and a
+# real dump is recounted the way the router counts. The 30k target is the
+# exit criterion and is reported as a distance, not gated.
+name: litmus:context-budget
+spec: inference-policy-router
+phase: pre-build
+description: check-context-budget.lua refuses tool-schema growth past the floor (violation, exit 1), refuses dumps with no provenance or a real dump with no body or a drifted count (exit 3), and reports the distance to the 30k target; the fixture's growth arm is red and a mutant without the floor compare is caught.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: at-floor ok, one char over is red, provenance and recount refusals, mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-context-budget.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:context-budget-fixture:7 arms"
+
+  - step: "the shipped groundtruth passes and names its distance to the target"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-context-budget.lua 2>&1"
+    timeout_ms: 30000
+    expected_behavior: "to-target="
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "context budget: no dump exceeds the floor; distance to the 30k target reported"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "context-budget"
+
+rollback:
+  on_failure: "read the violation line: a dump grew past budget.json's floor (shrink the schemas, never raise the floor), or a dump lacks provenance/body"
+  command: "cat openspec/groundtruth/context/budget.json"

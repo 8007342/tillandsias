@@ -1,7 +1,7 @@
 -- @env PATH
--- @trace order:1055-6yp8, order:1238-u84w
+-- @trace order:1055-6yp8, order:1238-u84w, order:2676-dawr
 --
--- test-skill-canonicalization-remedy.lua — check-skill-canonicalization.sh must
+-- test-skill-canonicalization-remedy.lua — check-skill-canonicalization.lua must
 -- judge what is COMMITTED, and its printed REMEDY must not damage a correct tree.
 -- PORTED from scripts/test-skill-canonicalization-remedy.sh, same 13 assertions;
 -- the full measured history (yolanda 2026-09-04: 75 false offenders on a
@@ -24,8 +24,9 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("skill-canonicalization-remedy")
-local SH = fixture.posix_shell()
-local CHECK = fs.read("scripts/check-skill-canonicalization.sh")
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary", "the check is a .lua on the plan runner (2676-dawr)") end
+local CHECK = fs.read("scripts/lua/check-skill-canonicalization.lua")
 local ENV = { PATH = env.get("PATH") or "/usr/bin:/bin" }
 
 local function git(R, ...) return T:run{ "git", "-C", R.abs, ..., env = ENV } end
@@ -41,8 +42,8 @@ local function stage_link(R, path, target)
 end
 local function build(tag)
     local R = T:git_repo(tag)
-    for _, d in ipairs({ "/scripts", "/skills", "/skills/hello-world", "/.claude", "/.claude/skills" }) do fs.mkdir(R.rel .. d) end
-    fs.write(R.rel .. "/scripts/check-skill-canonicalization.sh", CHECK)
+    for _, d in ipairs({ "/scripts", "/scripts/lua", "/skills", "/skills/hello-world", "/.claude", "/.claude/skills" }) do fs.mkdir(R.rel .. d) end
+    fs.write(R.rel .. "/scripts/lua/check-skill-canonicalization.lua", CHECK)
     fs.write(R.rel .. "/skills/hello-world/SKILL.md", "a canonical skill\n")
     gitv(R, { "config", "core.symlinks", "false" })
     stage_link(R, ".claude/skills/hello-world", "../../skills/hello-world")
@@ -52,7 +53,7 @@ local function build(tag)
     return R
 end
 local function check(R)
-    local r = T:run{ SH, "scripts/check-skill-canonicalization.sh", cwd = R.abs, env = ENV }
+    local r = T:run{ PLAN, "script", "run", "scripts/lua/check-skill-canonicalization.lua", cwd = R.abs, env = ENV }
     return text.trim(r.stdout or ""), r.code
 end
 local function add_exclusive(R, body)
@@ -61,7 +62,12 @@ local function add_exclusive(R, body)
     gitv(R, { "add", ".claude/skills/only-here" })
     gitv(R, { "commit", "-qm", "exclusive" })
 end
-local function starts(s, p) return s:sub(1, #p) == p end
+-- The Lua check prints its offenders and remedy ABOVE the verdict, so a
+-- verdict is read as a LINE of the output, not as its first bytes (2676-dawr).
+local function starts(s, p)
+    for _, l in ipairs(text.lines(s)) do if l:sub(1, #p) == p then return true end end
+    return false
+end
 
 -- 1 and 2.
 local R1 = build("correct")

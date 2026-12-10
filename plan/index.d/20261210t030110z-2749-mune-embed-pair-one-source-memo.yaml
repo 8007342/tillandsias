@@ -1,0 +1,39 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+- packet_id: embed-endpoint-and-model-from-one-source
+  order: 2749-mune
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  owner_host: linux
+  pickup_role: linux
+  capability_tags: [forge, experts, lemonade, shell]
+  related: [967-xq5e, 2681-apqb, 2557-qemb, 712-r5x8]
+  title: "Local Experts: the capability line says embed_endpoint=unset and the MCP pairs an ollama model with the Lemonade endpoint"
+  context: |
+    Live on macuahuitl, forge v56.12.9.1 (Local Models/OpenCode): the agent reported "Local Experts retrieval
+    is failing - embed_endpoint=unset". expert-serve was wired right (inference:13305/api/v1 +
+    Qwen3-Embedding-4B-GGUF, the index's .model). The entrypoint capability line read an env value nothing
+    derived (cold source-time probe) and printed unset; resolve_embed_endpoint derives inference:11434 (ollama),
+    a different backend from expert-serve; forge-plan.sh had TILLANDSIAS_EMBED_MODEL=nomic-embed-text and
+    Lemonade logged 404 Model not found: nomic-embed-text on /api/v1/embeddings.
+  next_action: >-
+    One resolver in lib-embed-endpoint.sh (resolve_embed_pair) names endpoint AND model for the capability line,
+    the forge-plan MCP and the expert lane: the model is the index's .model whenever an index exists, the endpoint
+    is the first reachable candidate whose /models lists it, never an ollama name on Lemonade; the capability line
+    probes and reports reachable/unreachable with why/remedy, never unset.
+  exit_criteria:
+    - "RED FIRST on linux-next: fixture arms fail before the fix."
+    - "A forge env with the Lemonade endpoint wired reports embed_endpoint=reachable (stub by name)."
+    - "spec_answer never hands the plan binary a model the endpoint's /models does not list (nomic negative control)."
+    - "No index: endpoint and model come from the same backend."
+    - "A down endpoint reports embed_endpoint=unreachable with a remedy, never unset."
+  verifiable_closure: "scripts/lua/test-embed-pair-one-source.lua; live: forge image rebuild + release on a Local Models host"
+  unscoreable: "fixture-scored: scripts/lua/test-embed-pair-one-source.lua; live arm needs a released forge image"
+  notes: |
+    size: M
+    implementer_tier: opus
+  events:
+  - {type: filed, ts: "2026-12-10T03:01:10Z", host: memo, summary: "filed from the coordinator's p1 live-bug brief (macuahuitl v56.12.9.1)"}
+  - {type: claimed, ts: "2026-12-10T03:01:10Z", host: memo, summary: "claimed by memo on work/2749-mune"}

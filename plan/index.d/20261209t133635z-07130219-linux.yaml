@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lemonade-relay-disarm-event-requests-a-capability-rewrite
+    field: status
+    value: completed
+    ts: "2026-12-09T13:36:35Z"
+    host: linux
+
+events:
+  - packet_id: lemonade-relay-disarm-event-requests-a-capability-rewrite
+    event:
+      type: completed
+      ts: "2026-12-09T13:36:35Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2156 merged at c58997065c11c15295299129c0d9a761c41971a9. linux_relay disarms on the host-mode-off event and calls capability::request_refresh once; capability::tests::relay_disarm_bumps_the_epoch_exactly_once and litmus:capability-relay-disarm pin it.

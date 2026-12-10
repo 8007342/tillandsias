@@ -45,6 +45,7 @@ critical_path:
     expected_behavior: "ok: reader-scan-clean"
 
   - step: "GATE (negative control): the SAME scan FAILS when a new unprotected direct reader appears"
+    # missing-path-ok: scripts/.probe-new-direct-reader.sh negative control: the step plants this reader, proves the scan refuses it, then removes it
     command: "W=$(mktemp -d); printf '%s\\n' '#!/usr/bin/env bash' 'result=$(yq -o=json . plan/index.yaml)' 'echo \"$result\"' > \"$W/new-reader.sh\"; cp \"$W/new-reader.sh\" scripts/.probe-new-direct-reader.sh; P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; out=$(\"$P\" script run scripts/lua/check-plan-ledger-readers.lua 2>&1); rc=$?; rm -f scripts/.probe-new-direct-reader.sh; cd /; rm -rf \"$W\"; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'unprotected direct reader' && echo 'ok: scan-fails-on-new-direct-reader'"
     timeout_ms: 30000
     expected_behavior: "ok: scan-fails-on-new-direct-reader"
