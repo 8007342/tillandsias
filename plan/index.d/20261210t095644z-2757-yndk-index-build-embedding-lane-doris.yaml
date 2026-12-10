@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    order: 2757-yndk
+    status: ready
+    kind: research
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [relay, embeddings, local-experts, lemonade]
+    size: S
+    related: [2753-q6mt, 2456-lrly]
+    title: |
+      An experts index build meets the relay's per-lane limit: decide whether it gets its own
+    context: |
+      doris 2026-12-10T09:51:27-09:51:37Z: while a fresh forge built its experts index, the lemonade relay refused
+      three /api/v1/embeddings requests with lane-concurrency-cap (429). A chat benchmark was running in the same lane.
+      Embeddings keep two requests per lane; 2753-q6mt raises only chat on a model that declares slots.
+      NOT KNOWN: whether the indexer retried the refused inputs, or the index is missing them. The embedder gains
+      nothing from concurrency on this host (about 16 inputs/s flat, lemonade-parallelism-benchmark.md), so a wider cap
+      may not be the answer; a build that keeps to one or two requests and backs off may be.
+    exit_criteria:
+      - 'it is stated, with evidence, whether a refused embedding is retried or lost from the index'
+      - 'a decision between an own lane, a wider cap, and an indexer that stays inside the cap, with the reason'
+    verifiable_closure: 'the decision and its evidence are recorded on this row; a fix, if any, is its own row'
+    unscoreable: 'a decision from evidence: no test defines it until the decision is made'
+    next_action: >-
+      Read how the index build handles a 429, then build an index with chat load in the same forge and count refused
+      against indexed chunks.
+events:
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    event: {type: note, ts: "2026-12-10T09:56:44Z", host: doris-forge, summary: "filed by doris at the coordinator's direction, split from 2753-q6mt"}
