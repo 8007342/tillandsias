@@ -462,7 +462,8 @@ TILLANDSIA_SPECIES=(
 forge_tillandsia_species() {
     local f="$HOME/.cache/tillandsias/tillandsia-species"
     if [ -s "$f" ]; then
-        cat "$f"
+        # Its one caller is $(...), which strips trailing newlines either way.
+        printf '%s\n' "$(<"$f")"
         return 0
     fi
     local s="${TILLANDSIA_SPECIES[RANDOM % ${#TILLANDSIA_SPECIES[@]}]}"
@@ -3221,7 +3222,8 @@ ensure_forge_harnesses() {
     # A holder in another container, or a dead pid here, cannot be refreshing:
     # reclaim at once. A lock with no holder file (pre-1971 leak, or a writer
     # that died between mkdir and the write) is reclaimed after a minute.
-    local self_host="${HOSTNAME:-$(cat /etc/hostname 2>/dev/null)}"
+    local self_host="${HOSTNAME:-}"
+    [ -n "$self_host" ] || { self_host="$(</etc/hostname)"; } 2>/dev/null || self_host=""
     if ! mkdir "$npm_lock" 2>/dev/null; then
         local holder="" h_host="" h_pid="" stale=""
         { holder="$(<"$npm_lock/holder")"; } 2>/dev/null || holder=""
@@ -3769,9 +3771,18 @@ harness_missing_fatal() {
     # TILLANDSIAS_DEBUG, and the container is removed when this exits. So the
     # banner carries them itself, or the real error is lost with the container
     # (yolanda, v56.12.3.1 smoke: zero harness lines anywhere).
-    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null | tail -n 12)" || got=""
+    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null)" || got=""
     if [ -n "$got" ]; then
-        printf '%s\n' "$got" | sed 's/^/  /' >&2
+        # The last 12 lines, each indented two spaces: what `| tail -n 12`
+        # then `| sed 's/^/  /'` printed (2748-zf5g; bash-3.2 array loop).
+        local -a _hl=()
+        local _l _i
+        while IFS= read -r _l; do _hl[${#_hl[@]}]="$_l"; done <<<"$got"
+        _i=$(( ${#_hl[@]} > 12 ? ${#_hl[@]} - 12 : 0 ))
+        while [ "$_i" -lt "${#_hl[@]}" ]; do
+            printf '  %s\n' "${_hl[_i]}" >&2
+            _i=$((_i + 1))
+        done
     else
         echo "  (no 'harness' lifecycle line was recorded in $lc)" >&2
     fi
@@ -4831,8 +4842,9 @@ populate_hot_paths() {
                 trace_lifecycle "hot-paths" "FAILED: cp reported success but /opt/cheatsheets/INDEX.md is absent (source=/opt/cheatsheets-image, dest=/opt/cheatsheets, cp=0)"
             fi
         else
-            local _cp_status=$?
-            trace_lifecycle "hot-paths" "FAILED: cp /opt/cheatsheets-image/. -> /opt/cheatsheets/ (cp=${_cp_status}): $(tail -n 1 /tmp/tillandsias-hot-paths-cp.err 2>/dev/null || true)"
+            local _cp_status=$? _cp_err
+            { _cp_err="$(</tmp/tillandsias-hot-paths-cp.err)"; } 2>/dev/null || _cp_err=""
+            trace_lifecycle "hot-paths" "FAILED: cp /opt/cheatsheets-image/. -> /opt/cheatsheets/ (cp=${_cp_status}): ${_cp_err##*$'\n'}"
             unset _cp_status
         fi
     else
@@ -5065,11 +5077,12 @@ _pull_cache_evict_lru_if_over_cap() {
     # one at a time until back under cap. Use mtime as the LRU proxy
     # (atime updates are typically disabled with `noatime`).
     local victims
-    victims="$(find "$cache_root" -type f -printf '%T@\t%p\n' 2>/dev/null | sort -n | cut -f2-)"
+    victims="$(find "$cache_root" -type f -printf '%T@\t%p\n' 2>/dev/null | sort -n)"
     [ -n "$victims" ] || return 0
 
     local f
     while IFS= read -r f; do
+        f="${f#*$'\t'}"   # cut -f2-: drop the mtime field (2748-zf5g)
         [ -f "$f" ] || continue
         rm -f "$f" 2>/dev/null || true
         # Re-measure after each eviction; cheap on small caches, prevents
