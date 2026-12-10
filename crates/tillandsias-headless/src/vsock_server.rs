@@ -1779,6 +1779,19 @@ async fn serve_ready_stream(
                     break 'connection;
                 }
             }
+            ControlMessage::LemonadeHostState { reason, .. } => {
+                // ORDER 2764-kezp: why the host's Lemonade is not relayed;
+                // forges launched from now on carry it as their typed reason.
+                crate::lemonade_lane::note_host_reason(&reason);
+                let ack = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::IssueAck { seq_acked: env.seq },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &ack, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
             ControlMessage::MetricsSnapshotRequest { seq } => {
                 // Order 333: per-container cgroup counters + per-mount I/O,
                 // sampled in the GUEST and returned over the control wire so

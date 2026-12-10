@@ -219,14 +219,42 @@ pub(crate) const LEMONADE_UNAVAILABLE_ENV: &str = "TILLANDSIAS_LEMONADE_UNAVAILA
 pub(crate) fn forge_lemonade_env_for(
     relay_live: bool,
     vm_guest: bool,
+    host_reason: Option<&str>,
 ) -> Vec<(&'static str, String)> {
     if relay_live {
         return lemonade_relay_forge_env(true);
     }
     if vm_guest {
-        return vec![(LEMONADE_UNAVAILABLE_ENV, "relay-off".to_string())];
+        // The tray's word on its host (LemonadeHostState), else relay-off:
+        // with no relay armed, that much is known without asking.
+        let reason = host_reason.unwrap_or("relay-off");
+        return vec![(LEMONADE_UNAVAILABLE_ENV, reason.to_string())];
     }
     Vec::new()
+}
+
+/// The reasons a tray may report (2764-kezp); lib-embed-endpoint.sh maps each
+/// to a remedy. Anything else is ignored, so a forge never carries free text
+/// from the wire.
+pub(crate) const HOST_REASONS: [&str; 3] = [
+    "relay-off",
+    "lemonade-not-running",
+    "lemonade-not-installed",
+];
+
+static HOST_REASON: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Record the tray's `LemonadeHostState` reason; an unknown value is ignored.
+pub(crate) fn note_host_reason(reason: &str) {
+    if let Some(known) = HOST_REASONS.iter().find(|r| **r == reason) {
+        *HOST_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some(known);
+    } else {
+        eprintln!("[tillandsias] lemonade host state: ignored unknown reason {reason:?}");
+    }
+}
+
+fn host_reason() -> Option<&'static str> {
+    *HOST_REASON.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// [`forge_lemonade_env_for`] over this process's state.
@@ -234,6 +262,7 @@ pub(crate) fn forge_lemonade_env() -> Vec<(&'static str, String)> {
     forge_lemonade_env_for(
         relay_env_live(),
         marker_present(std::path::Path::new(STATE_DIR), VM_GUEST_MARKER),
+        host_reason(),
     )
 }
 
@@ -854,15 +883,35 @@ mod tests {
     #[test]
     fn a_vm_guest_without_the_relay_tells_its_forge_relay_off() {
         assert_eq!(
-            forge_lemonade_env_for(false, true),
+            forge_lemonade_env_for(false, true, None),
             vec![(LEMONADE_UNAVAILABLE_ENV, "relay-off".to_string())]
         );
-        let live = forge_lemonade_env_for(true, true);
+        let live = forge_lemonade_env_for(true, true, Some("lemonade-not-running"));
         assert_eq!(live, lemonade_relay_forge_env(true));
         assert!(live.iter().all(|(k, _)| *k != LEMONADE_UNAVAILABLE_ENV));
         assert!(
-            forge_lemonade_env_for(false, false).is_empty(),
+            forge_lemonade_env_for(false, false, Some("lemonade-not-running")).is_empty(),
             "a Linux host's forge env is unchanged"
+        );
+    }
+
+    /// 2764-kezp: the tray's reported reason reaches the forge; an unknown
+    /// value from the wire is ignored and never reaches a forge's env.
+    #[test]
+    fn the_trays_host_reason_reaches_the_forge_and_free_text_does_not() {
+        for r in HOST_REASONS {
+            assert_eq!(
+                forge_lemonade_env_for(false, true, Some(r)),
+                vec![(LEMONADE_UNAVAILABLE_ENV, r.to_string())]
+            );
+        }
+        note_host_reason("lemonade-not-installed");
+        assert_eq!(host_reason(), Some("lemonade-not-installed"));
+        note_host_reason("$(rm -rf /)");
+        assert_eq!(
+            host_reason(),
+            Some("lemonade-not-installed"),
+            "an unknown value changes nothing"
         );
     }
 

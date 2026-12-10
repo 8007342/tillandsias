@@ -50,6 +50,45 @@ pub(crate) fn profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String
     }
 }
 
+/// ORDER 2764-kezp: why this Mac's Lemonade is not relayed, for the guest to
+/// hand its forges as `TILLANDSIAS_LEMONADE_UNAVAILABLE`. Something answering
+/// on Lemonade's loopback port means only the relay is off; otherwise an
+/// installed-looking Lemonade is not running, and none found is not installed.
+pub(crate) fn host_reason_for(answers: bool, installed: bool) -> &'static str {
+    if answers {
+        "relay-off"
+    } else if installed {
+        "lemonade-not-running"
+    } else {
+        "lemonade-not-installed"
+    }
+}
+
+/// Whether Lemonade looks installed: a `lemonade-server` or `lemonade` binary
+/// in a `PATH` directory, or an app bundle in `/Applications` whose name
+/// starts with "Lemonade". A file-system look, nothing is spawned. It is a
+/// heuristic: an install elsewhere reads as not installed, whose remedy
+/// (install it) is then wrong only for an operator who already knows better.
+pub(crate) fn lemonade_installed_in(
+    path_var: Option<&str>,
+    applications: &std::path::Path,
+) -> bool {
+    let on_path = path_var.is_some_and(|p| {
+        std::env::split_paths(p).any(|d| {
+            ["lemonade-server", "lemonade"]
+                .iter()
+                .any(|b| d.join(b).is_file())
+        })
+    });
+    on_path
+        || std::fs::read_dir(applications).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                n.starts_with("lemonade") && n.ends_with(".app")
+            })
+        })
+}
+
 #[cfg(target_os = "macos")]
 fn host_ram_gb() -> Option<f64> {
     // Absolute stock path: the tray spawns only stock-macOS binaries by full
@@ -171,12 +210,63 @@ pub(crate) mod vz {
         Ok(RELAY.get_or_init(|| built).clone())
     }
 
+    /// ORDER 2764-kezp: probe this Mac's Lemonade (a loopback connect, no
+    /// request sent) and send the guest `LemonadeHostState`.
+    async fn report_host_state(vz: Arc<VzRuntime>) -> io::Result<()> {
+        let answers = tokio::time::timeout(
+            Duration::from_secs(1),
+            tokio::net::TcpStream::connect(RelayConfig::tray_default().upstream),
+        )
+        .await
+        .is_ok_and(|r| r.is_ok());
+        let installed = answers
+            || super::lemonade_installed_in(
+                std::env::var("PATH").ok().as_deref(),
+                std::path::Path::new("/Applications"),
+            );
+        let reason = super::host_reason_for(answers, installed);
+        let stream = crate::action_host::open_control_wire_stream(
+            &vz,
+            CONTROL_WIRE_VSOCK_PORT,
+            DIAL_TIMEOUT,
+        )
+        .await
+        .map_err(io::Error::other)?;
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(stream),
+            Transport::Vsock {
+                cid: crate::action_host::TILLANDSIAS_GUEST_CID,
+                port: CONTROL_WIRE_VSOCK_PORT,
+            },
+        );
+        client
+            .handshake()
+            .await
+            .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
+        let seq = client.allocate_seq();
+        client
+            .request(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq,
+                body: ControlMessage::LemonadeHostState {
+                    seq,
+                    reason: reason.to_string(),
+                },
+            })
+            .await
+            .map_err(|e| io::Error::other(format!("LemonadeHostState: {e}")))?;
+        tracing::info!(%reason, "lemonade relay off: told the guest why");
+        Ok(())
+    }
+
     /// Fetch the guest's lanes and boot id, then (re)arm the dialer for that
     /// boot. Called on every guest Ready transition, which is how a VM restart
     /// reaches the tray. The opt-in gate is its first statement.
     pub(crate) async fn announce(vz: Arc<VzRuntime>) -> io::Result<()> {
         if !relay_opted_in() {
-            return Ok(());
+            // 2764-kezp: dark, but never silent. Tell the guest why, so a
+            // forge's embed refusal names this host's real state.
+            return report_host_state(vz).await;
         }
         let relay = relay(&vz).map_err(io::Error::other)?;
         let snap = ControlWireLanes { vz: vz.clone() }.fetch().await?;
@@ -209,6 +299,29 @@ pub(crate) mod vz {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2764-kezp: the three host states, and the install look.
+    #[test]
+    fn the_host_reason_names_the_macs_lemonade_state() {
+        assert_eq!(host_reason_for(true, false), "relay-off");
+        assert_eq!(host_reason_for(false, true), "lemonade-not-running");
+        assert_eq!(host_reason_for(false, false), "lemonade-not-installed");
+        let root = tempfile::tempdir().unwrap();
+        let (bin, apps) = (root.path().join("bin"), root.path().join("Applications"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        let path = bin.to_string_lossy().to_string();
+        assert!(!lemonade_installed_in(Some(&path), &apps), "nothing there");
+        assert!(!lemonade_installed_in(None, &root.path().join("missing")));
+        std::fs::create_dir(apps.join("Lemonade Server.app")).unwrap();
+        assert!(lemonade_installed_in(None, &apps), "an app bundle");
+        std::fs::remove_dir(apps.join("Lemonade Server.app")).unwrap();
+        std::fs::write(bin.join("lemonade-server"), b"").unwrap();
+        assert!(
+            lemonade_installed_in(Some(&path), &apps),
+            "a binary on PATH"
+        );
+    }
 
     #[test]
     fn an_explicit_profile_wins_and_memory_picks_the_mac_tier() {
