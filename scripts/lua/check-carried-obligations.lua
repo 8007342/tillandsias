@@ -1,5 +1,5 @@
 -- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
--- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CARRIED_GH PATH HOME GH_CONFIG_DIR XDG_CONFIG_HOME
 --
 -- check-carried-obligations.lua — what does THIS change owe each carried
 -- obligation backlog? The rule is methodology/convergence.yaml
@@ -457,6 +457,43 @@ local function snapshot()
     return SNAPSHOT
 end
 
+-- ORDER 2754-h4s3. A REF WHOSE PR IS CLOSED TAKES NOTHING. taken-by keyed on
+-- the ref alone, so a branch kept after its PR was closed (draft #1334,
+-- work/2221-rfaa, closed with a tombstone naming its successor; deleting a
+-- remote ref needs the operator) blocked the port it once carried for ever,
+-- and the successor could only pass with a conflict waiver. Asked ONLY for a
+-- ref that would otherwise take an item, once per ref: `gh pr view <ref>`.
+-- CLOSED or MERGED: the ref takes nothing (stderr says
+-- `taken-by-skipped:<ref>:pr-<state>`). OPEN (a draft included): it takes, as
+-- before. No PR, no gh, offline, any error: today's behaviour, it takes — an
+-- unknown never frees an item. TILLANDSIAS_CARRIED_GH names the gh to run (the
+-- fixture's stub); the default is `gh` from PATH.
+local pr_state_cache = {}
+local function pr_state(name)
+    if pr_state_cache[name] ~= nil then return pr_state_cache[name] end
+    local gh = env.get("TILLANDSIAS_CARRIED_GH")
+    if gh == nil or gh == "" then gh = "gh" end
+    local genv = {}
+    for _, k in ipairs({ "PATH", "HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME" }) do
+        local v = env.get(k)
+        if v and v ~= "" then genv[k] = v end
+    end
+    local ok, r = pcall(proc.run, { argv = { gh, "pr", "view", name, "--json", "state", "--jq", ".state" },
+        env = genv, timeout_ms = 20000 })
+    local st = ""
+    if ok and r and r.status == "exited" and r.code == 0 then st = text.trim(r.stdout or "") end
+    pr_state_cache[name] = st
+    return st
+end
+local function pr_frees(name)
+    local st = pr_state(name)
+    if st == "CLOSED" or st == "MERGED" then
+        log.raw("  taken-by-skipped:" .. name .. ":pr-" .. st:lower() .. " (2754-h4s3) snapshot=" .. snapshot() .. "\n")
+        return true
+    end
+    return false
+end
+
 -- Items another open work ref already deletes (ported or retired there): one
 -- `git diff --name-only --diff-filter=D merge-base..tip` per origin/work/*
 -- ref not yet contained in BASE. Measured 2026-10-10: two hosts ported the
@@ -519,8 +556,14 @@ local function taken_items()
                 local _, own_del = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
                 local by_ref = {}
                 for _, f in ipairs(lines(own_del)) do by_ref[f] = true end
+                local takes = {}
                 for _, f in ipairs(lines(del)) do
-                    if by_ref[f] and not taken_cache[f] then taken_cache[f] = ref:gsub("^origin/", "") end
+                    if by_ref[f] and not taken_cache[f] then takes[#takes + 1] = f end
+                end
+                -- 2754-h4s3: asked only when this ref would take something.
+                local rname = (ref:gsub("^origin/", ""))  -- not `name`: the 1607 cut removes it
+                if #takes > 0 and not pr_frees(rname) then
+                    for _, f in ipairs(takes) do taken_cache[f] = rname end
                 end
             end
         end

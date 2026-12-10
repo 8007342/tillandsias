@@ -79,9 +79,14 @@ if not PLAN or PLAN == "" then
     verdict.could_not_run("carried-obligations-fixture", "no plan binary named (--plan, TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
 end
 
+-- 2754-h4s3: every guard run asks a STUB gh for a ref's PR state, never the
+-- real one (hermetic; it answers the state the arm wrote, and exits 1 — no
+-- PR — when there is none). Set once the scratch repo exists (GH_STUB below).
+local GH_STUB
 local function run(argv, opts)
     local spec = { argv = argv, timeout_ms = 120000 }
     for k, v in pairs(opts or {}) do spec[k] = v end
+    if GH_STUB and spec.env and spec.env.TILLANDSIAS_REPO_ROOT then spec.env.TILLANDSIAS_CARRIED_GH = GH_STUB end
     return proc.run(spec)
 end
 local top = run({ "git", "rev-parse", "--show-toplevel" })
@@ -145,6 +150,10 @@ write("crates/a.rs", "fn main() {}\n")
 write(".gitignore", ".cache/\n/remote.git/\n/late/\n/pre-*-guard.lua\n")
 G({ "init", "-q", "-b", "base" })
 G({ "add", "-A" }); G({ "commit", "-qm", "base" })
+fs.mkdir(REL .. "/.cache")
+fs.write(REL .. "/.cache/gh-stub", '#!/bin/sh\n[ -f "$(dirname "$0")/gh-state" ] || exit 1\ncat "$(dirname "$0")/gh-state"\n')
+proc.run({ argv = { "chmod", "+x", R .. "/.cache/gh-stub" }, timeout_ms = 10000 })
+GH_STUB = R .. "/.cache/gh-stub"
 
 local function change(ref) G({ "checkout", "-q", "base" }); G({ "checkout", "-q", "-B", ref, "base" }) end
 local function judge(landing, base_ref, mode)
@@ -272,6 +281,36 @@ check("TAKEN: the item another open work ref deletes is skipped with taken-by on
     rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
         and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
         and not e:find("    scripts/check-y.sh (", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+
+-- 9c-9e. PR STATE (2754-h4s3): the same taking ref, judged by its PR's state
+-- through the stub gh. CLOSED frees the item; an OPEN draft still takes it; no
+-- PR at all (the stub exits 1, as gh does) keeps today's behaviour.
+local function pr_state_is(st)
+    if st then fs.write(REL .. "/.cache/gh-state", st .. "\n")
+    else proc.run({ argv = { "rm", "-f", R .. "/.cache/gh-state" }, timeout_ms = 10000 }) end
+end
+pr_state_is("CLOSED")
+rc, o, e = judge(false)
+offered = o:match("due:(%S+)")
+check("PR CLOSED: a ref whose PR is closed takes nothing; its item is offered and the skip is named (2754-h4s3)",
+    rc == 0 and offered == "scripts/check-y.sh" and e:find("taken-by-skipped:work/9999-take:pr-closed", 1, true) ~= nil
+        and not e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true),
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+pr_state_is("OPEN")
+rc, o, e = judge(false)
+offered = o:match("due:(%S+)")
+check("PR OPEN DRAFT: a ref whose PR is open (a draft included) still takes its item (2754-h4s3)",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil,
+    "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
+pr_state_is(nil)
+rc, o, e = judge(false)
+offered = o:match("due:(%S+)")
+check("PR NONE: a ref with no PR (gh exits non-zero) keeps today's behaviour and takes it (2754-h4s3)",
+    rc == 0 and offered ~= nil and offered ~= "scripts/check-y.sh"
+        and e:find("taken-by:work/9999-take scripts/check-y.sh", 1, true) ~= nil
+        and not e:find("taken-by-skipped", 1, true),
     "rc=" .. rc .. " offered=[" .. tostring(offered) .. "] err=[" .. e .. "]")
 G({ "update-ref", "-d", "refs/remotes/origin/work/9999-take" })
 
