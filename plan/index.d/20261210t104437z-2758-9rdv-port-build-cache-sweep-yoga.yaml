@@ -1,0 +1,21 @@
+packets:
+  - packet_id: port-check-build-cache-sweep-to-lua
+    order: 2758-9rdv
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the shell-to-lua counter falling by one with a fixture running the pre-port .sh beside the Lua"
+    owned_files: [scripts/lua/check-build-cache-sweep.lua, scripts/lua/test-build-cache-sweep.lua, openspec/litmus-tests/litmus-build-cache-sweep-trigger.yaml]
+    title: |
+      Port scripts/check-build-cache-sweep.sh to scripts/lua with a side-by-side parity fixture, keeping litmus:build-cache-sweep-trigger and Finalization 9c working
+    context: |
+      Fleet-pass debt item (2026-12-10). Smaller unclaimed items were skipped, each for a named reason (busybox-only sh,
+      Windows-only, full nix build per run, release.yml upload gate, kill-safety pinned by two fixtures); see the commit.
+    exit_criteria:
+      - the .sh deleted; the litmus, the meta-orchestration skill and methodology build_cache_hygiene name the Lua
+      - a fixture runs the pre-port .sh beside the Lua over the litmus's scenarios and requires the same exit, stdout and marker
