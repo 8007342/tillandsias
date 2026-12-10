@@ -64,12 +64,14 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "XDG_RUNTIME_DIR"
 
-  - step: "control socket path is tillandsias/control.sock under the runtime dir"
-    # The literal "tillandsias/control.sock" join MUST be present —
-    # arrow-typing the path elsewhere would silently desync the client.
-    command: "grep -F 'tillandsias/control.sock' crates/tillandsias-headless/src/tray/mod.rs"
+  - step: "tray resolves the control socket through the one shared control_socket_file"
+    # The tray and the CLI must agree on one path, or the client silently
+    # desyncs. Since 1944-trsp / 2007-rtky the path is built once in main.rs
+    # (control_socket_dir().join("control.sock"), under the runtime subdir)
+    # and the tray delegates to it; the old literal join in tray/mod.rs is gone.
+    command: "grep -F 'crate::control_socket_file()' crates/tillandsias-headless/src/tray/mod.rs && grep -F 'control_socket_dir().join(\"control.sock\")' crates/tillandsias-headless/src/main.rs"
     timeout_ms: 3000
-    expected_behavior: "tillandsias/control.sock"
+    expected_behavior: "control_socket_file"
 
   - step: "start_control_socket_server entry point + stale cleanup + chmod 0o600"
     # Spec § Socket Creation and Lifecycle #2, #5: the unlink-then-bind
@@ -81,9 +83,13 @@ critical_path:
     # Quirk: YAML→shell round-trip un-escapes `\(` to `(`, breaking the
     # ERE group; use `.` as a wildcard for the parens to keep the
     # pattern shell-quirk-resilient.
-    command: "grep -cE 'fn start_control_socket_server|remove stale control socket|Permissions::from_mode.0o600.' crates/tillandsias-headless/src/tray/mod.rs | awk '{ if ($1+0 >= 3) print \"ok:\", $1, \"surfaces\"; else { print \"FAIL: only\", $1, \"of 3\"; exit 1 } }'"
+    #
+    # 2737-n8n7: the stale-socket unlink moved into
+    # tray_presence::bind_control_socket (it now probes for a live server
+    # before unlinking), so the three surfaces span two files. No pipe.
+    command: "grep -F 'fn start_control_socket_server' crates/tillandsias-headless/src/tray/mod.rs && grep -F 'tray_presence::bind_control_socket(' crates/tillandsias-headless/src/tray/mod.rs && grep -F 'Permissions::from_mode(0o600)' crates/tillandsias-headless/src/tray/mod.rs && grep -F 'remove stale control socket' crates/tillandsias-headless/src/tray_presence.rs"
     timeout_ms: 3000
-    expected_behavior: "ok:"
+    expected_behavior: "remove stale control socket"
 
   - step: "postcard framing helpers exist with the 4-byte big-endian length prefix"
     # Spec § Wire Format and Framing: postcard payload, 4-byte BE
