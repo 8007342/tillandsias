@@ -1505,6 +1505,31 @@ fn without_a_profile_ctx_the_load_names_the_model_only() {
     assert_eq!(v["ctx_size"], 65536);
 }
 
+// ─── 2708-mmnv: a role model's profile llamacpp_args ride its guard load ──
+
+#[tokio::test]
+async fn a_guard_load_carries_the_models_profile_llamacpp_args_and_others_carry_none() {
+    let mut p = chat_policy();
+    p.llamacpp_args.insert(
+        "Qwen3-4B-Instruct-2507-GGUF".into(),
+        "--parallel 4 --kv-unified".into(),
+    );
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), p);
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+    let loads = admin.loads.lock().unwrap().clone();
+    let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(v["llamacpp_args"], "--parallel 4 --kv-unified");
+    assert_eq!(v["ctx_size"], 32768);
+    assert!(v.get("save_options").is_none(), "never persisted");
+
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+    let v: serde_json::Value = serde_json::from_str(&admin.loads.lock().unwrap()[0]).unwrap();
+    assert!(v.get("llamacpp_args").is_none(), "no entry, no args: {v}");
+}
+
 // ─── 2700-jake (B-W2): a delegated call is resident-only, cap 1 per fat model ─
 
 const FAT: &str = "Qwen3.6-35B-A3B-MTP-GGUF";
