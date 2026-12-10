@@ -1528,6 +1528,7 @@ specs:
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-accuracy
   - litmus:experts-project-docs-rank-first
+  - litmus:experts-qwen3-floor-calibrated
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:forge-experts-image-binary
   coverage_ratio: 100

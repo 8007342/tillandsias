@@ -101,16 +101,40 @@ pub struct EmbedderFloor {
     /// `nomic-embed-text`, `nomic-embed-text:v1.5` and a GGUF file name match.
     pub model: &'static str,
     pub refusal: f32,
+    /// ORDER 2693-masq. The per-hit relevance floor (`above_floor`) measured
+    /// for this embedder; `None` keeps [`retrieve_min_score`]. An explicit
+    /// TILLANDSIAS_RETRIEVE_MIN_SCORE still wins.
+    pub min_score: Option<f32>,
     pub measured: &'static str,
 }
 
-pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[EmbedderFloor {
-    model: "nomic-embed-text",
-    refusal: 0.62,
-    measured: "darwin 2026-08-29 n=30: covered best 0.65-0.87, off-topic 0.48-0.60; \
-               macuahuitl 2026-10-23 relabelled-561 (scripts/refusal-calibration): \
-               in answered 450/458, near refused 4/33, far refused 59/70",
-}];
+pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[
+    EmbedderFloor {
+        model: "nomic-embed-text",
+        refusal: 0.62,
+        min_score: None,
+        measured: "darwin 2026-08-29 n=30: covered best 0.65-0.87, off-topic 0.48-0.60; \
+                   macuahuitl 2026-10-23 relabelled-561 (scripts/refusal-calibration): \
+                   in answered 450/458, near refused 4/33, far refused 59/70",
+    },
+    // ORDER 2693-masq. Qwen3-Embedding queries carry the instruction
+    // (spec_index::query_prefix_for), which separates on- from off-topic
+    // but sits lower than nomic: 0.62 refused on-topic answers at 0.505-0.60,
+    // while the 0.45 per-hit floor marked doris's off-topic 0.46 relevant.
+    // 0.48 sits between the live off-topic 0.46 and the lowest measured
+    // on-topic top-1 that should answer (0.505). Data:
+    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl.
+    EmbedderFloor {
+        model: "qwen3-embedding-0.6b",
+        refusal: 0.48,
+        min_score: Some(0.48),
+        measured: "memo CPU 2026-12-10 Qwen3-Embedding-0.6B Q8_0, qr-project-docs, with instruction: \
+                   on-topic best 0.46-0.78 (7/8 >= 0.59), off-topic best 0.29-0.40 (8/8); \
+                   without instruction off-topic reached 0.47; doris 2026-12-08 on-topic top-1 \
+                   0.505-0.756; doris live 2026-12-10 off-topic 0.46 (link-page spec). \
+                   At 0.48: on accepted 11/12, off refused 9/9",
+    },
+];
 
 /// Where a refusal floor came from: an override, a measured table row, or
 /// the unmeasured default.
@@ -146,7 +170,9 @@ pub fn refusal_floor_for(embed_model: &str) -> (f32, FloorSource) {
 
 /// The table half of [`refusal_floor_for`], without the env override.
 pub fn floor_from_table(embed_model: &str) -> (f32, FloorSource) {
-    let m = embed_model.to_ascii_lowercase();
+    // `qwen3-embedding:0.6b` (an ollama tag) matches the same row as
+    // `Qwen3-Embedding-0.6B-GGUF`.
+    let m = embed_model.to_ascii_lowercase().replace(':', "-");
     match EMBEDDER_FLOORS.iter().find(|r| m.contains(r.model)) {
         Some(row) => (row.refusal, FloorSource::Table(row)),
         None => (DEFAULT_REFUSAL_FLOOR, FloorSource::Unmeasured),
@@ -260,10 +286,22 @@ impl RefusalThresholds {
     /// (2685-ggf3), and where that floor came from.
     pub fn for_embedder(embed_model: &str) -> (Self, FloorSource) {
         let (refusal, source) = refusal_floor_for(embed_model);
+        let env = Self::from_env();
+        // 2693-masq: the per-hit floor follows the embedder's row too, unless
+        // TILLANDSIAS_RETRIEVE_MIN_SCORE names one explicitly.
+        let explicit_min = std::env::var("TILLANDSIAS_RETRIEVE_MIN_SCORE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .is_some();
+        let min_score = match floor_from_table(embed_model).1 {
+            FloorSource::Table(row) if !explicit_min => row.min_score.unwrap_or(env.min_score),
+            _ => env.min_score,
+        };
         (
             RefusalThresholds {
+                min_score,
                 refusal,
-                ..Self::from_env()
+                ..env
             },
             source,
         )
@@ -2781,7 +2819,7 @@ mod tests {
             assert_eq!(floor, 0.62, "{id}");
             assert_eq!(src.label(), "table:nomic-embed-text", "{id}");
         }
-        let (floor, src) = floor_from_table("Qwen3-Embedding-0.6B");
+        let (floor, src) = floor_from_table("bge-m3");
         assert_eq!(floor, DEFAULT_REFUSAL_FLOOR);
         assert_eq!(src, FloorSource::Unmeasured);
         assert_eq!(src.label(), "default-unmeasured");
@@ -2846,11 +2884,17 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
-        assert!(on >= 10 && off >= 8, "the labelled set shrank: on={on} off={off}");
+        assert!(
+            on >= 10 && off >= 8,
+            "the labelled set shrank: on={on} off={off}"
+        );
         // recall arm: at most one labelled on-topic row is refused
         assert!(on_ok + 1 >= on, "on-topic accepted {on_ok}/{on}");
         // the live case, by its number
-        assert!(0.46 < per_hit, "per-hit floor {per_hit} still marks 0.46 relevant");
+        assert!(
+            0.46 < per_hit,
+            "per-hit floor {per_hit} still marks 0.46 relevant"
+        );
         assert!(0.46 < floor, "coverage floor {floor} still accepts 0.46");
     }
 
@@ -2860,7 +2904,9 @@ mod tests {
     fn qwen3_calibration_leaves_nomic_and_the_default_per_hit_floor_alone() {
         assert_eq!(floor_from_table("nomic-embed-text").0, 0.62);
         assert_eq!(
-            RefusalThresholds::for_embedder("nomic-embed-text").0.min_score,
+            RefusalThresholds::for_embedder("nomic-embed-text")
+                .0
+                .min_score,
             retrieve_min_score()
         );
         assert_eq!(

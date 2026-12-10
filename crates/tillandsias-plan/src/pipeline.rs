@@ -1450,7 +1450,9 @@ pub fn run_retrieve(
     // `coverage`, with which floor was applied and where it came from;
     // only synthesis (run_grounded) is gated by it.
     let best = top.iter().map(|(_, s)| *s).fold(f32::MIN, f32::max);
-    let coverage = match spec::apply_refusal_rule(scored, Some(query), &thresholds) {
+    let decision = spec::apply_refusal_rule(scored, Some(query), &thresholds);
+    let relevance = retrieve_relevance(&decision, &embed_model, &thresholds, &floor_source);
+    let coverage = match decision {
         spec::FloorDecision::Keep(_) => serde_json::json!({
             "above_refusal_floor": true,
             "rule": serde_json::Value::Null,
@@ -1471,11 +1473,38 @@ pub fn run_retrieve(
         "query": query,
         "results": results,
         "coverage": coverage,
+        "relevance": relevance,
         "coverage_by_domain": coverage_by_domain,
         "freshness": fresh,
         "rag_source_commit": freshness.source_commit(),
     })
 }
+/// ORDER 2693-masq. The retrieve envelope's one-word verdict for the caller,
+/// with why and remedy when nothing is relevant. Retrieve still returns every
+/// scored excerpt (2685-ggf3); this says whether to TRUST them. doris's live
+/// case: an off-topic hit at 0.46 was marked above_floor and the agent had to
+/// discover by hand that it answered nothing.
+fn retrieve_relevance(
+    decision: &spec::FloorDecision,
+    embed_model: &str,
+    thresholds: &spec::RefusalThresholds,
+    source: &spec::FloorSource,
+) -> serde_json::Value {
+    match decision {
+        spec::FloorDecision::Keep(_) => serde_json::json!({ "verdict": "relevant" }),
+        spec::FloorDecision::OutOfCoverage { best, rule } => serde_json::json!({
+            "verdict": "no_relevant_hit",
+            "why": format!(
+                "no excerpt is relevant enough to trust: best score {best:.2} is under {embed_model}'s refusal floor {:.2} ({}; rule {}), so the excerpts are the nearest chunks, not answers",
+                thresholds.refusal,
+                source.label(),
+                rule.as_str()
+            ),
+            "remedy": "do not cite these excerpts; fall back deliberately to search_code/grep_code and read the files, or ask again in the project's own terms (TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR overrides the floor)",
+        }),
+    }
+}
+
 // ── ORDER 2685-jvp6 (B3, ids half): excerpt ids bound to the source commit ──
 //
 // A retrieve result's lines are true only at the commit the index was built
@@ -2311,7 +2340,9 @@ mod tests {
 
     /// An /embeddings listener that answers `vector` and records every
     /// request body, so a test can see exactly what text was embedded.
-    fn recording_embedding_stub(vector: &'static str) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    fn recording_embedding_stub(
+        vector: &'static str,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = seen.clone();
@@ -2367,15 +2398,24 @@ mod tests {
         let cfg = cfg_with(Some(embed), synth, root.clone());
         let v = run_retrieve(&entry, &cfg, "how is the ComfyUI studio set up");
         let results = v["results"].as_array().expect("results array");
-        assert_eq!(results[0]["path"], "openspec/specs/link-page/spec.md", "{v}");
+        assert_eq!(
+            results[0]["path"], "openspec/specs/link-page/spec.md",
+            "{v}"
+        );
         let score = results[0]["score"].as_f64().unwrap();
         assert!((score - 0.46).abs() < 0.01, "{v}");
         assert_eq!(results[0]["above_floor"], false, "{v}");
         assert_eq!(v["coverage"]["above_refusal_floor"], false, "{v}");
-        assert_eq!(v["coverage"]["floor_source"], "table:qwen3-embedding", "{v}");
+        assert_eq!(
+            v["coverage"]["floor_source"], "table:qwen3-embedding-0.6b",
+            "{v}"
+        );
         let rel = &v["relevance"];
         assert_eq!(rel["verdict"], "no_relevant_hit", "{v}");
-        assert!(rel["why"].as_str().is_some_and(|s| s.contains("0.46")), "{v}");
+        assert!(
+            rel["why"].as_str().is_some_and(|s| s.contains("0.46")),
+            "{v}"
+        );
         assert!(rel["remedy"].as_str().is_some_and(|s| !s.is_empty()), "{v}");
         // the query carried the Qwen3 instruction, chosen by the index's
         // .model (cfg names a stub embedder), and nothing else was embedded
