@@ -23,7 +23,7 @@ preconditions:
 
 critical_path:
   - step: "a real lane exit leaves no container, launch record or dead push-event socket of the lane, and the judge catches planted ones"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-teardown-leaves-nothing.lua 2>&1"
+    command: "TILLANDSIAS_TEARDOWN_LIVE=1 \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-teardown-leaves-nothing.lua 2>&1"
     timeout_ms: 1800000
     success_pattern: "ok:forge-teardown-leaves-nothing:[34]"
     failure_pattern: "violation:forge-teardown-leaves-nothing"

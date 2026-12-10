@@ -1,4 +1,4 @@
--- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_TEARDOWN_BIN TILLANDSIAS_TEARDOWN_STOP_ALL
+-- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_TEARDOWN_BIN TILLANDSIAS_TEARDOWN_STOP_ALL TILLANDSIAS_TEARDOWN_LIVE
 -- @trace spec:podman-orchestration, order:2753-6bg3
 --
 -- test-forge-teardown-leaves-nothing.lua: what litmus:mount-cleanup meant, judged
@@ -32,6 +32,17 @@
 --
 -- Verdict: ok:forge-teardown-leaves-nothing:<arms>  | violation:forge-teardown-leaves-nothing:<what>
 --          | could-not-run:forge-teardown-leaves-nothing:<why>
+
+-- OPT-IN, LIKE EVERY FIXTURE THAT ACTS ON THE HOST'S REAL ENCLAVE. Run without
+-- TILLANDSIAS_TEARDOWN_LIVE=1 it touches nothing and says so (exit 3, a note to every
+-- guard). Its litmus step sets the variable. Without this, the preflight guard that runs
+-- every added fixture (preflight-fixtures-default-target, run294) launched a real lane,
+-- and the tray companion that lane starts, twice, beside the operator's live forge.
+if env.get("TILLANDSIAS_TEARDOWN_LIVE") ~= "1" then
+    print("not-run:forge-teardown-leaves-nothing — launches a real lane; run it through "
+        .. "litmus:forge-teardown-leaves-nothing-on-host, or with TILLANDSIAS_TEARDOWN_LIVE=1 on a host with no live forge")
+    verdict.emit("could-not-run:forge-teardown-leaves-nothing:opt-in:TILLANDSIAS_TEARDOWN_LIVE=1", 3) return
+end
 
 local REPO = "octocat/Hello-World"
 local P = "Hello-World"
