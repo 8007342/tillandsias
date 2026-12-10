@@ -117,6 +117,9 @@ pub(crate) struct WarmthPolicy {
     pub roles: Vec<(String, String)>,
     /// Which fields fell back to the design's defaults (logged by warmth).
     pub defaulted: Vec<&'static str>,
+    /// The profile's declared `param_sets` (id -> fields), verbatim; warmth
+    /// re-derives each id before using one (2737-a5zp).
+    pub param_sets: serde_json::Map<String, serde_json::Value>,
 }
 
 impl WarmthPolicy {
@@ -178,6 +181,11 @@ pub(crate) fn warmth_policy(json: &str, profile: &str) -> Result<WarmthPolicy, S
         evict_order,
         roles,
         defaulted,
+        param_sets: p
+            .get("param_sets")
+            .and_then(|s| s.as_object())
+            .cloned()
+            .unwrap_or_default(),
     })
 }
 
