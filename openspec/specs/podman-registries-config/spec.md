@@ -2,6 +2,10 @@
 
 **Trace**: `@trace spec:podman-registries-config`
 
+## Status
+
+active
+
 ## Intent
 
 Eliminate TTY prompts and image resolution ambiguity by configuring podman's registry search behavior. Local Tillandsias images use bare names without registry prefixes; external images use fully-qualified names. The `registries.conf` file enforces this discipline.
