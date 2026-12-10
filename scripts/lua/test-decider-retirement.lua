@@ -81,7 +81,7 @@ end
 -- preflight-fixtures-default-target.sh: it judges the no-runner regime;
 -- 2710-q7tg adds provider-limit-relay.sh: the tray spawns it with no plan resolver;
 -- 2717-7v6d adds three fixtures that drive a real gate, a self-TERM trap, or nix.)
-for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh", "scripts/verify.sh",
+for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/ensure_toolbox.sh", "scripts/check-yaml-reader-availability.sh", "scripts/check-issue-citation-convention.sh", "scripts/check-gate-memory-floor.sh", "scripts/verify-version-monotonic.sh", "scripts/setup-podman-registries.sh", "scripts/verify.sh",
     "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh",
     "scripts/test-gate-stamp-memoization.sh", "scripts/test-pending-capability-row-does-not-wedge.sh",
     "scripts/test-nix-cache-service.sh", "scripts/check-host-tools.sh" } do want[#want + 1] = f end

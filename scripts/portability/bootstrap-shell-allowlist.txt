@@ -108,6 +108,9 @@ scripts/test-nix-cache-service.sh
 #   checker could not run in the one case it exists for (2717-7v6d). Its table
 #   is data (scripts/host-tools-spec.txt) that every reader loads.
 scripts/check-host-tools.sh
+# A plain ./build.sh (dev build) runs it before the first compile, so no plan
+# binary exists yet to run a Lua port (2743-hqkg, macuahuitl ruling 2026-12-09).
+scripts/setup-podman-registries.sh
 # Shipped as a release asset (release.yml installs it beside the binaries):
 # end users verify a download with it, with no plan binary, under bash 3.2 on
 # macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
