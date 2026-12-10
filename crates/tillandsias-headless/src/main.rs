@@ -23652,9 +23652,12 @@ fn cleanup_forge_ram_workspace(project: &str, debug: bool) -> Result<(), String>
     }
     // A tray serves every instance of a project on one socket: keep it while
     // any forge of the project (another instance) still runs.
-    let project_forge = format!("tillandsias-{project}-forge");
-    if !names.lines().any(|n| n.starts_with(&project_forge)) {
-        lane_events::sweep_sockets(project, lane_events::pid_alive);
+    #[cfg(feature = "host-services")]
+    {
+        let project_forge = format!("tillandsias-{project}-forge");
+        if !names.lines().any(|n| n.starts_with(&project_forge)) {
+            lane_events::sweep_sockets(project, lane_events::pid_alive);
+        }
     }
     #[cfg(feature = "host-services")]
     local_web_preview::cleanup_departed_lane(project, instance, debug)?;
