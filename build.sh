@@ -5630,6 +5630,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Capability-row truth fixture passed"
+    _step "Checking headless integration tests reach production code (1138-qvjf)..."
+    if ! _run_lua_decider "scripts/lua/check-integration-tests-reach-production.lua" 2>&1; then
+        _error "a headless integration test reaches nothing outside its own file — it can only test its own mocks (1138-qvjf)"
+        exit 1
+    fi
 
     # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
