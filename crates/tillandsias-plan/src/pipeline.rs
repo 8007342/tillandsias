@@ -1416,6 +1416,7 @@ pub fn run_retrieve(
         &thresholds,
         domain.is_some(),
     );
+    let (top, ordering) = above_floor_first(top, thresholds.min_score);
     let mut left = RETRIEVE_EXCERPT_BUDGET;
     let results: Vec<serde_json::Value> = top
         .iter()
@@ -1430,6 +1431,7 @@ pub fn run_retrieve(
                 "id": excerpt_id(freshness.source_commit(), c),
                 "key": c.key,
                 "kind": c.kind,
+                "tier": if c.kind == "cheatsheet" { "cheatsheet" } else { "project" },
                 "score": score,
                 "above_floor": *score >= thresholds.min_score,
                 "excerpt": ex,
@@ -1472,6 +1474,7 @@ pub fn run_retrieve(
         "confidence": "retrieved",
         "query": query,
         "results": results,
+        "ordering": ordering,
         "coverage": coverage,
         "relevance": relevance,
         "coverage_by_domain": coverage_by_domain,
@@ -1479,6 +1482,32 @@ pub fn run_retrieve(
         "rag_source_commit": freshness.source_commit(),
     })
 }
+/// ORDER 2761-kb3f. The order a retrieve answer lists its hits in. The tiers
+/// (`tiered_top_k`) decide WHICH chunks are returned; once any of them clears
+/// the per-hit floor, the caller reads them above-floor first, by score
+/// descending across tiers, then the below-floor ones, also by score. doris's
+/// live replay (2026-12-10) listed four below-floor project hits before the
+/// 0.657 cheatsheet hit, so an agent reading from the top met four unusable
+/// results first. Below-floor hits are KEPT, after, marked `above_floor:
+/// false`: retrieve never drops a scored excerpt (2685-ggf3), coverage and
+/// relevance are read off the same set, and an agent judging excerpts itself
+/// may still want the nearest chunks. When nothing clears the floor the tier
+/// order is kept unchanged. Scores and floors are never touched.
+pub(crate) fn above_floor_first(
+    mut top: Vec<(usize, f32)>,
+    min_score: f32,
+) -> (Vec<(usize, f32)>, &'static str) {
+    if !top.iter().any(|(_, s)| *s >= min_score) {
+        return (top, "tier");
+    }
+    top.sort_by(|a, b| {
+        (b.1 >= min_score)
+            .cmp(&(a.1 >= min_score))
+            .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    (top, "above_floor_first_by_score")
+}
+
 /// ORDER 2693-masq. The retrieve envelope's one-word verdict for the caller,
 /// with why and remedy when nothing is relevant. Retrieve still returns every
 /// scored excerpt (2685-ggf3); this says whether to TRUST them. doris's live
@@ -2133,12 +2162,16 @@ mod tests {
         SpecIndexEntry::load_dir(dir).expect("fixture entry reloads")
     }
 
-    /// doris's case, red before this order: the cheatsheet is the closer
-    /// cosine (1.0 vs 0.30, both chunks name the words), and the project's
-    /// README must still come first. The project tier is under the floor, so
-    /// the cheatsheet is consulted and follows it.
+    /// doris's case (2692-afz3): the cheatsheet is the closer cosine (1.0 vs
+    /// 0.30, both chunks name the words). The project tier is under the
+    /// floor, so the cheatsheet is consulted and BOTH are returned (the
+    /// README surfaces at all, which is what 2692-afz3 fixed). Since
+    /// 2761-kb3f the above-floor cheatsheet hit is LISTED first and the
+    /// below-floor README after it: an agent reading from the top must meet
+    /// a usable hit first. A project tier that clears the floor still answers
+    /// alone (a_covered_project_answers_alone).
     #[test]
-    fn project_ranks_before_a_closer_cheatsheet_and_coverage_is_per_domain() {
+    fn a_below_floor_project_hit_follows_an_above_floor_cheatsheet_and_coverage_is_per_domain() {
         let root = fixture_root("tier-under");
         let mut readme = chunk(0, "qr dialog", "project", "README.md");
         readme.text = "the qr dialog encodes the page url".to_string();
@@ -2153,12 +2186,16 @@ mod tests {
         let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
         let v = run_retrieve(&entry, &cfg, "what does the qr dialog encode");
         let r = v["results"].as_array().expect("results");
-        assert_eq!(r[0]["path"], "README.md", "project first: {v}");
-        assert_eq!(r[1]["path"], "cheatsheets/utils/jq.md", "{v}");
-        assert!(
-            r[1]["score"].as_f64() > r[0]["score"].as_f64(),
-            "the cheatsheet IS closer: {v}"
+        assert_eq!(r.len(), 2, "both tiers are returned: {v}");
+        assert_eq!(
+            r[0]["path"], "cheatsheets/utils/jq.md",
+            "above floor first: {v}"
         );
+        assert_eq!(r[0]["above_floor"], true, "{v}");
+        assert_eq!(r[0]["tier"], "cheatsheet", "{v}");
+        assert_eq!(r[1]["path"], "README.md", "{v}");
+        assert_eq!(r[1]["above_floor"], false, "{v}");
+        assert_eq!(r[1]["tier"], "project", "{v}");
         let cov = &v["coverage_by_domain"];
         assert_eq!(cov["tiered"], true, "{v}");
         assert_eq!(cov["project"]["above_refusal_floor"], false, "{v}");
@@ -2452,6 +2489,160 @@ mod tests {
         assert_eq!(v["results"][0]["above_floor"], true, "{v}");
         assert_eq!(v["coverage"]["above_refusal_floor"], true, "{v}");
         assert_eq!(v["relevance"]["verdict"], "relevant", "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2761-kb3f: above-floor hits are listed first ─────────────────
+
+    /// A Qwen3-Embedding index of `(kind, path, score)` chunks, each at cosine
+    /// `score` from the stub's query vector [1,0].
+    fn qwen3_scored_entry(dir: &Path, hits: &[(&str, &str, f32)]) -> SpecIndexEntry {
+        let chunks: Vec<Chunk> = hits
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, path, _))| {
+                let mut c = chunk(i, &format!("k{i}"), kind, path);
+                c.text = format!("comfyui studio setup notes {i}");
+                c
+            })
+            .collect();
+        let vectors: Vec<String> = hits
+            .iter()
+            .map(|(_, _, s)| format!("[{s},{}]", (1.0 - s * s).sqrt()))
+            .collect();
+        let refs: Vec<&str> = vectors.iter().map(String::as_str).collect();
+        let _ = entry_with_vectors(dir, chunks, &refs);
+        std::fs::write(dir.join(".model"), "Qwen3-Embedding-0.6B-GGUF\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("qwen3 entry reloads")
+    }
+
+    fn assert_no_below_floor_hit_precedes_an_above_floor_one(v: &serde_json::Value) {
+        let mut seen_below = false;
+        for r in v["results"].as_array().expect("results") {
+            let above = r["above_floor"].as_bool().expect("above_floor");
+            assert!(
+                !(above && seen_below),
+                "a below-floor hit precedes {r}: {v}"
+            );
+            seen_below |= !above;
+        }
+    }
+
+    /// doris's live replay (2026-12-10, tlatoani.net, Qwen3-Embedding-0.6B,
+    /// floor 0.55): the project tier was under the floor, so four project
+    /// hits (0.464, 0.434, 0.413, 0.429) were listed before the cheatsheet
+    /// hits (0.657, 0.593, 0.619 above the floor, 0.480 below). Red on
+    /// linux-next 1b9cd0af4: result 1 was the 0.464 project hit.
+    #[test]
+    fn experts_retrieve_lists_above_floor_first() {
+        let root = fixture_root("kb3f-doris-shape");
+        let entry = qwen3_scored_entry(
+            &root.join("entry"),
+            &[
+                ("project", "README.md", 0.464),
+                ("project", "docs/a.md", 0.434),
+                ("project", "docs/b.md", 0.413),
+                ("project", "docs/c.md", 0.429),
+                ("cheatsheet", "cheatsheets/x/comfyui.md", 0.657),
+                ("cheatsheet", "cheatsheets/x/b.md", 0.593),
+                ("cheatsheet", "cheatsheets/x/c.md", 0.619),
+                ("cheatsheet", "cheatsheets/x/d.md", 0.480),
+            ],
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the comfyui studio setup");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r.len(), 8, "below-floor hits are kept, after: {v}");
+        assert_eq!(r[0]["path"], "cheatsheets/x/comfyui.md", "{v}");
+        assert!(
+            (r[0]["score"].as_f64().unwrap() - 0.657).abs() < 0.001,
+            "{v}"
+        );
+        assert_eq!(r[0]["above_floor"], true, "{v}");
+        assert_no_below_floor_hit_precedes_an_above_floor_one(&v);
+        let scores: Vec<f64> = r.iter().map(|h| h["score"].as_f64().unwrap()).collect();
+        assert!(scores[..3].windows(2).all(|w| w[0] >= w[1]), "{v}");
+        assert!(scores[3..].windows(2).all(|w| w[0] >= w[1]), "{v}");
+        let tiers: Vec<&str> = r.iter().map(|h| h["tier"].as_str().unwrap_or("")).collect();
+        assert_eq!(tiers.iter().filter(|t| **t == "project").count(), 4, "{v}");
+        assert_eq!(v["relevance"]["verdict"], "relevant", "{v}");
+        assert_eq!(v["ordering"], "above_floor_first_by_score", "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// No hit clears the floor: the verdict, why and remedy are what 2693-masq
+    /// made them, and the tier order is left as it was.
+    #[test]
+    fn experts_retrieve_with_no_hit_above_the_floor_keeps_no_relevant_hit() {
+        let root = fixture_root("kb3f-none-above");
+        let entry = qwen3_scored_entry(
+            &root.join("entry"),
+            &[
+                ("project", "README.md", 0.40),
+                ("project", "docs/a.md", 0.38),
+                ("cheatsheet", "cheatsheets/x/a.md", 0.46),
+                ("cheatsheet", "cheatsheets/x/b.md", 0.44),
+            ],
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the comfyui studio setup");
+        let r = v["results"].as_array().expect("results");
+        assert!(r.iter().all(|h| h["above_floor"] == false), "{v}");
+        assert_eq!(r[0]["path"], "README.md", "tier order kept: {v}");
+        assert_eq!(v["ordering"], "tier", "{v}");
+        let rel = &v["relevance"];
+        assert_eq!(rel["verdict"], "no_relevant_hit", "{v}");
+        assert!(
+            rel["why"].as_str().is_some_and(|s| s.contains("0.46")),
+            "{v}"
+        );
+        assert_eq!(
+            rel["remedy"],
+            "do not cite these excerpts; fall back deliberately to search_code/grep_code and read the files, or ask again in the project's own terms (TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR overrides the floor)",
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every hit clears the floor: they are listed by score across tiers and
+    /// each keeps its tier label.
+    #[test]
+    fn experts_retrieve_with_every_hit_above_the_floor_orders_by_score() {
+        let mut top = vec![(0, 0.60_f32), (1, 0.58), (2, 0.90), (3, 0.70)];
+        let (sorted, how) = above_floor_first(std::mem::take(&mut top), 0.55);
+        assert_eq!(how, "above_floor_first_by_score");
+        assert_eq!(sorted, vec![(2, 0.90), (3, 0.70), (0, 0.60), (1, 0.58)]);
+
+        let root = fixture_root("kb3f-all-above");
+        let entry = qwen3_scored_entry(
+            &root.join("entry"),
+            &[
+                ("project", "README.md", 0.60),
+                ("project", "docs/a.md", 0.58),
+                ("cheatsheet", "cheatsheets/x/a.md", 0.90),
+                ("cheatsheet", "cheatsheets/x/b.md", 0.70),
+            ],
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the comfyui studio setup");
+        let r = v["results"].as_array().expect("results");
+        assert!(r.iter().all(|h| h["above_floor"] == true), "{v}");
+        let scores: Vec<f64> = r.iter().map(|h| h["score"].as_f64().unwrap()).collect();
+        assert!(scores.windows(2).all(|w| w[0] >= w[1]), "by score: {v}");
+        for h in r {
+            let want = if h["kind"] == "cheatsheet" {
+                "cheatsheet"
+            } else {
+                "project"
+            };
+            assert_eq!(h["tier"], want, "{h}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

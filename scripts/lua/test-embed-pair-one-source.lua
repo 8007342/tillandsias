@@ -25,6 +25,12 @@
 --     the stub lists nomic nowhere on Lemonade)
 --   5 MCP, no index, ollama only: endpoint and model from the same backend
 --   6 MCP, nothing serves the index model: no endpoint is paired with it
+--   7 (2764-kezp) a VM guest's typed reason, nothing answering: each of
+--     relay-off / lemonade-not-running / lemonade-not-installed gives
+--     unreachable:embed-pair:host-lemonade-<reason> and its own host remedy,
+--     never the ollama remedy (three arms)
+--   8 negative control: the reason unset (a Linux host) leaves the verdict
+--     and the ollama remedy byte-identical to before
 --
 -- Verdict: ok:embed-pair-one-source:<n> arms | violation:embed-pair-one-source:<n>-failed
 
@@ -71,7 +77,7 @@ end
 -- ollama-shaped default pinned to a name, the index resolved without podman.
 local BASE = {
     "unset TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_MODEL TILLANDSIAS_EMBED_ENDPOINT_VERDICT OLLAMA_HOST",
-    "unset TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_LEMONADE_URL TILLANDSIAS_HOST_OS TILLANDSIAS_PLAN_BIN",
+    "unset TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_LEMONADE_URL TILLANDSIAS_LEMONADE_UNAVAILABLE TILLANDSIAS_HOST_OS TILLANDSIAS_PLAN_BIN",
     "unset OPENCODE_ROUTER_HOST_PROFILE TILLANDSIAS_INFERENCE_TIER FORGE_SPEC_INDEX_DIR",
     "export PATH='" .. A .. "/bin':\"$PATH\"",
     "export TILLANDSIAS_HOST_KIND=forge TILLANDSIAS_INFERENCE_ENDPOINT=http://ollama.invalid",
@@ -179,4 +185,36 @@ else
     T:arm("6 MCP: no endpoint is paired with a model it does not serve",
         log:find("endpoint=" .. OLLAMA_V1 .. " model=Qwen3-Embedding-4B-GGUF", 1, true) == nil, log)
 end
+
+-- 7, 8: resolve_embed_pair directly, nothing answering anywhere.
+local LIB = ROOT .. "/images/default/lib-embed-endpoint.sh"
+local function pair(tag, extra)
+    local lines = { "#!/usr/bin/env bash" }
+    for _, l in ipairs(BASE) do lines[#lines + 1] = l end
+    for _, l in ipairs(extra) do lines[#lines + 1] = l end
+    lines[#lines + 1] = ": "
+    lines[#lines + 1] = ". '" .. LIB .. "'"
+    lines[#lines + 1] = "resolve_embed_pair '' >/dev/null 2>&1"
+    lines[#lines + 1] = "printf 'verdict=%s remedy=%s\\n' \"$TILLANDSIAS_EMBED_ENDPOINT_VERDICT\" \"$TILLANDSIAS_EMBED_REMEDY\""
+    fs.write(W.rel .. "/pair-" .. tag .. ".sh", table.concat(lines, "\n") .. "\n")
+    local r = T:run{ SH, A .. "/pair-" .. tag .. ".sh", cwd = ROOT, timeout_ms = 60000 }
+    return text.trim(r.stdout or "")
+end
+models("lemonade.invalid", nil)
+models("ollama.invalid", nil)
+local OLLAMA_REMEDY = "start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT"
+for _, c in ipairs{
+    { "relay-off", "TILLANDSIAS_LEMONADE_RELAY=1" },
+    { "lemonade-not-running", "start-lemonade-server-on-the-host" },
+    { "lemonade-not-installed", "install-lemonade-server-on-the-host" },
+} do
+    local out = pair(c[1], { "export TILLANDSIAS_LEMONADE_UNAVAILABLE=" .. c[1] })
+    T:arm("7 " .. c[1] .. ": a typed host reason and its own remedy, not the ollama one",
+        out:find("verdict=unreachable:embed-pair:host-lemonade-" .. c[1] .. ":", 1, true) ~= nil
+            and out:find(c[2], 1, true) ~= nil
+            and out:find(OLLAMA_REMEDY, 1, true) == nil, out)
+end
+local out = pair("linux", { "unset TILLANDSIAS_LEMONADE_UNAVAILABLE" })
+T:arm("8 negative control: no reason set, the verdict and remedy are unchanged",
+    out == "verdict=unreachable:embed-pair:" .. OLLAMA_V1 .. "=unreachable remedy=" .. OLLAMA_REMEDY, out)
 T:finish{}

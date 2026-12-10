@@ -3130,6 +3130,11 @@ const INFERENCE_CONTAINER_CANDIDATES: [&str; 2] =
 /// diligence.
 pub(crate) fn resolve_inference_container() -> Option<String> {
     let exists = |name: &str| -> bool {
+        // 2755-qxiv: off the podman seam a test thread never reaches a binary.
+        #[cfg(test)]
+        if !crate::runtime_assets::holds_podman_seam() {
+            return false;
+        }
         tillandsias_podman::podman_cmd_sync()
             .args(["container", "exists", name])
             .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
@@ -3175,6 +3180,13 @@ fn inference_container_override(raw: Option<&str>) -> Option<String> {
 /// readiness probe already learned. Any non-success exit reads as "could not
 /// ask" - `None`, not an empty answer.
 pub(crate) fn inference_container_exec(container: &str, args: &[&str]) -> Option<String> {
+    // 2755-qxiv: off the podman seam a test thread never reaches a binary
+    // (the 2696-sz78 rule). build_opencode_forge_args probes from argv tests
+    // that hold no lock, and TILLANDSIAS_PODMAN_BIN may be another test's stub.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return None;
+    }
     let mut cmd = tillandsias_podman::podman_cmd_sync();
     cmd.args(["exec", container]);
     cmd.args(args);
@@ -4723,6 +4735,13 @@ fn enumerate_engines() -> Vec<EngineRecord> {
 /// (order 850-bif2). `podman` absent or failing reads as "no image" — an
 /// engine we cannot prove is an engine we do not claim.
 fn inference_image_present() -> bool {
+    // 2755-qxiv: off the podman seam a test thread never reaches a binary
+    // (the 2696-sz78 rule). build_opencode_forge_args probes from argv tests
+    // that hold no lock, and TILLANDSIAS_PODMAN_BIN may be another test's stub.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return false;
+    }
     tillandsias_podman::podman_cmd_sync()
         .args(["images", "--format", "{{.Repository}}"])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())

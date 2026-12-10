@@ -161,6 +161,9 @@ pub fn decide_route(msg: &ControlMessage, transport: TransportKind) -> DispatchO
         // 2456-lrly: the tray asks for the live Lemonade lanes, vsock only.
         (LemonadeLanesRequest { .. }, Vsock) => Handle,
         (LemonadeLanesRequest { .. }, UnixSocket) => Unsupported,
+        // 2764-kezp: the tray says why its host's Lemonade is not relayed.
+        (LemonadeHostState { .. }, Vsock) => Handle,
+        (LemonadeHostState { .. }, UnixSocket) => Unsupported,
 
         // HostClockSync (1503-qrgz) is vsock-only and host->guest: only the
         // host knows its wall clock survived a sleep the VM did not run through.
