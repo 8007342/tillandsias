@@ -88,7 +88,7 @@ local function capability(tag, extra)
     lines[#lines + 1] = "tillandsias_expert_capability '' '' 2>/dev/null"
     lines[#lines + 1] = "printf '%s\\n' \"$TILLANDSIAS_EXPERT_CAPABILITY_LINE\""
     fs.write(W.rel .. "/cap-" .. tag .. ".sh", table.concat(lines, "\n") .. "\n")
-    local r = T:run{ "bash", A .. "/cap-" .. tag .. ".sh", cwd = ROOT, timeout_ms = 60000 }
+    local r = T:run{ SH, A .. "/cap-" .. tag .. ".sh", cwd = ROOT, timeout_ms = 60000 }
     return " " .. (r.stdout or ""):gsub("\n", " ") .. " "
 end
 
