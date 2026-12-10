@@ -30,7 +30,6 @@ local CARRIED = {
     ["litmus-cross-platform-terminal-attach.yaml"] = true,
     ["litmus-mount-cleanup.yaml"] = true,
     ["litmus-publish-local-e2e.yaml"] = true,
-    ["litmus-token-file-cleanup.yaml"] = true,
     ["litmus-tray-host-control-socket-unix-shape.yaml"] = true,
     ["litmus-vault-auto-unseal-no-prompt.yaml"] = true,
     ["litmus-vm-provisioning-idempotent.yaml"] = true,
