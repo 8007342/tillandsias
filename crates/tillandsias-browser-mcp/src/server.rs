@@ -147,6 +147,20 @@ pub struct BrowserMcpServer {
 /// [`LaunchError::Preparing`] `retry_after_s`).
 pub const PREPARING_RETRY_AFTER_S: u64 = 10;
 
+/// 2755-8jmx: the wait a "preparing" reply asks for after `asked` earlier ones:
+/// 10, 20, 40, then 60 seconds.
+pub fn preparing_retry_after_s(asked: u32) -> u64 {
+    (PREPARING_RETRY_AFTER_S << asked.min(6)).min(60)
+}
+
+/// 2755-8jmx: how to wait, for every reply that says something is still
+/// starting. An agent with no advice retries every few seconds.
+pub fn wait_advice(wait_s: u64, tool: &str) -> String {
+    format!(
+        "wait at least {wait_s} s before calling {tool} again, double the wait each time it is still preparing, and do other work meanwhile"
+    )
+}
+
 impl BrowserMcpServer {
     /// Create a new MCP server with the given config.
     /// @trace spec:host-browser-mcp
@@ -443,7 +457,7 @@ impl BrowserMcpServer {
         let tools = json!([
             {
                 "name": "browser.open",
-                "description": "Open a browser window for a project-local URL. The reply's headless field says whether a human can see it: headless: true means NO human can see the window, and only agents drive it (over CDP in dev mode). The window stays open after this session ends, until browser.close or the user closes it. On the first window of an engine the host builds its image (several minutes): the reply is then {state: \"preparing\", step, total, notice, retry_after_s} with no window_id; call browser.open again after retry_after_s until it opens, and that reply's notice says the engine was prepared.",
+                "description": "Open a browser window for a project-local URL. The reply's headless field says whether a human can see it: headless: true means NO human can see the window, and only agents drive it (over CDP in dev mode). The window stays open after this session ends, until browser.close or the user closes it. On the first window of an engine the host builds its image (several minutes): the reply is then {state: \"preparing\", step, total, notice, retry_after_s} with no window_id; wait at least retry_after_s before calling browser.open again (it grows each time; a call made while it builds is held up to 25 s), do other work meanwhile, and that reply's notice says the engine was prepared.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
