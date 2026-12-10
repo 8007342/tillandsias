@@ -308,7 +308,8 @@ fn preparing_reply(toolchain: &str, elapsed: u64) -> Value {
         "toolchain": toolchain,
         "elapsed_s": elapsed,
         "retry_after_s": PREPARING_RETRY_AFTER_S,
-        "message": format!("Preparing {toolchain} (one time, a few minutes): building the shared toolchain image"),
+        "message": format!("Preparing {toolchain} (one time, a few minutes): building the shared toolchain image; {}",
+            tillandsias_browser_mcp::server::wait_advice(PREPARING_RETRY_AFTER_S, "toolchain.prepare")),
     });
     // 1776-pr0g: the one parser every on-demand image uses.
     if let Some((step, total, what)) = crate::image_build_progress::image_build_progress(toolchain)
@@ -316,6 +317,8 @@ fn preparing_reply(toolchain: &str, elapsed: u64) -> Value {
         answer["step"] = json!(step);
         answer["total"] = json!(total);
         answer["doing"] = json!(what);
+    } else {
+        answer["doing"] = json!(crate::image_build_progress::STEP_UNKNOWN);
     }
     answer
 }
@@ -647,7 +650,7 @@ pub(crate) fn serve_exec(
         Ok(true) => {}
         Ok(false) => {
             return fail(format!(
-                "runtime_not_ready: the {} image is not prepared yet; call toolchain_prepare until it is ready",
+                "runtime_not_ready: the {} image is not prepared yet; call toolchain_prepare until it is ready, waiting its retry_after_s between calls and doubling that each time",
                 req.toolchain
             ));
         }

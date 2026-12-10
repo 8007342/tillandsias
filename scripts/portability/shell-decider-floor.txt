@@ -1,7 +1,6 @@
 # The .sh deciders allowed to exist (1384-bxhk). May only SHRINK.
 scripts/check-archive-answerability.sh
 scripts/check-arrival-routing.sh
-scripts/check-build-cache-sweep.sh
 scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
 scripts/check-enclave-service-health.sh
@@ -30,7 +29,6 @@ scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
-scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-relay-preflight.sh
