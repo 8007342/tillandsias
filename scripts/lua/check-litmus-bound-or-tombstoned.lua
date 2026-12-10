@@ -27,13 +27,9 @@ local MIN_FILES = 650
 local CARRIED = {
     ["litmus-ca-ephemeral.yaml"] = true,
     ["litmus-control-dispatch-shape.yaml"] = true,
-    ["litmus-cross-platform-terminal-attach.yaml"] = true,
     ["litmus-mount-cleanup.yaml"] = true,
     ["litmus-publish-local-e2e.yaml"] = true,
     ["litmus-tray-host-control-socket-unix-shape.yaml"] = true,
-    ["litmus-vault-auto-unseal-no-prompt.yaml"] = true,
-    ["litmus-vm-provisioning-idempotent.yaml"] = true,
-    ["litmus-vm-shutdown-drains-forges.yaml"] = true,
 }
 
 

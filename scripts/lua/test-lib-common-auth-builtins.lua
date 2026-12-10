@@ -50,7 +50,10 @@ local PRE, NOW = pr.stdout, fs.read(LIB)
 -- The premise measures THIS bundle: its pre-port parent against the commit
 -- that finished it (TIP_LITERAL's), not the live file, which later bundles
 -- keep shrinking (2747-uhab broke a whole-file premise that read NOW).
-local tip = text.trim(T:run{ "git", "log", "-n", "1", "--format=%H", "-S" .. TIP_LITERAL, "--", LIB, cwd = ROOT }.stdout or "")
+-- The OLDEST commit changing the literal is the one that added it; 2751-de95
+-- removed it again, and a newest-first -n 1 picked that removal.
+local tips = text.lines(text.trim(T:run{ "git", "log", "--format=%H", "-S" .. TIP_LITERAL, "--", LIB, cwd = ROOT }.stdout or ""))
+local tip = tips[#tips] or ""
 if tip ~= "" then
     local tr = T:run{ "git", "show", tip .. ":" .. LIB, cwd = ROOT }
     if tr.code == 0 then NOW = tr.stdout end
