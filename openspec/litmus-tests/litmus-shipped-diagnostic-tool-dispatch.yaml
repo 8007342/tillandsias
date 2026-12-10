@@ -18,24 +18,25 @@ name: litmus:shipped-diagnostic-tool-dispatch
 spec: ci-release
 phase: pre-build
 description: >
-  Pin scripts/tray-diagnose.sh and scripts/diagnose-macos-provision.sh: with no
-  JSON processor reachable they still emit the tray's raw answer, exit 3 rather
-  than 1, state that the tray is not at fault, and never tell an end user to
-  install a developer tool; with a parser present nothing degrades; neither
-  calls jq bare; both take the documented toolbox fallback and stay bash 3.2
-  clean for macOS.
+  Pin scripts/tray-diagnose.sh: with no JSON processor reachable it still emits
+  the tray's raw answer, exits 3 rather than 1, states that the tray is not at
+  fault, and never tells an end user to install a developer tool; with a parser
+  present nothing degrades; it calls no jq bare, takes the documented toolbox
+  fallback and stays bash 3.2 clean for macOS. The no-brew property also covers
+  the shipped installers (install.sh, install-macos.sh, uninstall.sh,
+  verify.sh), which took the place of the retired diagnose-macos-provision.sh
+  (2758-8dkc).
 severity: high
 size: instant
 
 preconditions:
   - workspace contains scripts/tray-diagnose.sh
-  - workspace contains scripts/diagnose-macos-provision.sh
   - workspace contains scripts/lua/test-shipped-diagnostic-tool-dispatch.lua
   - bash and coreutils are available in PATH
 
 critical_path:
-  - step: "both diagnostics parse, and the Lua fixture is present"
-    command: "bash -n scripts/tray-diagnose.sh && bash -n scripts/diagnose-macos-provision.sh && test -f scripts/lua/test-shipped-diagnostic-tool-dispatch.lua && echo 'ok: parses'"
+  - step: "the diagnostic parses, and the Lua fixture is present"
+    command: "bash -n scripts/tray-diagnose.sh && test -f scripts/lua/test-shipped-diagnostic-tool-dispatch.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
@@ -45,9 +46,9 @@ critical_path:
     expected_behavior: "ok:shipped-diagnostic-tool-dispatch:all"
 
   - step: "neither shipped diagnostic tells an end user to brew install a developer tool (executable lines only — the old grep matched the removal COMMENT and was born red, 956-llei)"
-    command: ". scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" script run scripts/lua/check-no-end-user-brew-instruction.lua -- scripts/tray-diagnose.sh scripts/diagnose-macos-provision.sh"
+    command: ". scripts/plan-binary-probe.sh; \"$(resolve_plan_binary)\" script run scripts/lua/check-no-end-user-brew-instruction.lua -- scripts/tray-diagnose.sh scripts/install.sh scripts/install-macos.sh scripts/uninstall.sh scripts/verify.sh"
     timeout_ms: 5000
-    expected_behavior: "ok:no-end-user-brew-instruction:2"
+    expected_behavior: "ok:no-end-user-brew-instruction:5"
 
   - step: "the brew-instruction guard has teeth: current tree passes, a live instruction fails with file:line, a trailing comment passes (mutation pair; the retired .sh terminal lines have no reader)"
     command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-no-end-user-brew-instruction.lua 2>&1"
@@ -55,7 +56,7 @@ critical_path:
     expected_behavior: "ok:no-end-user-brew-instruction-fixture:4"
 
 evidence:
-  artifact: "scripts/tray-diagnose.sh + scripts/diagnose-macos-provision.sh + scripts/lua/test-shipped-diagnostic-tool-dispatch.lua"
+  artifact: "scripts/tray-diagnose.sh + scripts/lua/test-shipped-diagnostic-tool-dispatch.lua"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-26 — all arms green. The fixture's
     first draft did NOT reproduce its own condition: PATH kept /usr/bin, so jq

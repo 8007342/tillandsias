@@ -57,8 +57,8 @@ Each one reads as an oversight to whoever finishes the sweep, so each is guarded
   Converting it breaks the installer for every user.
 - **Bootstrap wrappers.** `with-tillandsias-builder.sh` *creates* the toolbox. It
   cannot use the toolbox to decide how to make the toolbox.
-- **Shipped diagnostics.** `tray-diagnose.sh`, `diagnose-macos-provision.sh` run
-  on end-user machines. A diagnostic that fails to source its helper fails at the
+- **Shipped diagnostics.** `tray-diagnose.sh` runs on end-user machines
+  (`diagnose-macos-provision.sh` was retired by 2758-8dkc). A diagnostic that fails to source its helper fails at the
   moment its output is needed, **with a failure that looks like the thing it was
   sent to investigate**. Two justified copies beat one fragile abstraction.
 

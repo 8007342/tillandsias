@@ -115,3 +115,8 @@ scripts/setup-podman-registries.sh
 # end users verify a download with it, with no plan binary, under bash 3.2 on
 # macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
 scripts/verify.sh
+
+# The macOS release job runs it on a GitHub macOS runner that never builds a
+# plan binary (release.yml "Build styled DMG" step), so a Lua port could not run there
+# (2758-8dkc, macuahuitl ruling 2026-12-10).
+scripts/build-macos-dmg.sh

@@ -44,8 +44,10 @@ local function guard(files, repo_root)
     return text.trim(r.stdout or ""), (r.status == "exited" and r.code or -1)
 end
 
-local o, rc = guard({ "scripts/tray-diagnose.sh", "scripts/diagnose-macos-provision.sh" })
-if rc == 0 and o == "ok:no-end-user-brew-instruction:2" then ok("current tree passes: " .. o)
+-- The shipped end-user scripts (2758-8dkc: diagnose-macos-provision.sh retired,
+-- the release-asset installers took its place in the population).
+local o, rc = guard({ "scripts/tray-diagnose.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/uninstall.sh", "scripts/verify.sh" })
+if rc == 0 and o == "ok:no-end-user-brew-instruction:5" then ok("current tree passes: " .. o)
 else bad("current tree passes (rc=" .. rc .. ": " .. o .. ")") end
 
 local base = fs.read("scripts/tray-diagnose.sh")

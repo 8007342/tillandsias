@@ -148,10 +148,13 @@ end
 T:arm("no caller carries the fixed-depth source path", #back == 0, #back .. " site(s): " .. table.concat(back, " "):sub(1, 300))
 
 local shipped = {}
-for _, f in ipairs{ "scripts/tray-diagnose.sh", "scripts/diagnose-macos-provision.sh" } do
+-- Everything that ships as a release asset must run without a sibling lib:
+-- the diagnostic and the curl-piped installers (2758-8dkc retired
+-- diagnose-macos-provision.sh and moved this property onto the installers).
+for _, f in ipairs{ "scripts/tray-diagnose.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/uninstall.sh", "scripts/verify.sh" } do
     if #hits(f, SOURCES) > 0 then shipped[#shipped + 1] = f .. " SOURCES the shared lib" end
-    if not text.contains(src(f), "toolbox run --container tillandsias-builder jq") then shipped[#shipped + 1] = f .. " lost its inline dispatch" end
 end
+if not text.contains(src("scripts/tray-diagnose.sh"), "toolbox run --container tillandsias-builder jq") then shipped[#shipped + 1] = "scripts/tray-diagnose.sh lost its inline dispatch" end
 T:arm("shipped diagnostics keep self-contained inline dispatch (deliberate, guarded)", #shipped == 0, table.concat(shipped, "; "))
 local fallback = {}
 for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh" } do

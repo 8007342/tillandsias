@@ -365,7 +365,7 @@ _has_evidence=1
 # volume and watching it resolve, which cannot fail and therefore measured
 # nothing. Independently re-checked before this comment was rewritten — there is
 # no `Application Support/Tillandsias` anywhere in the tree; every site is
-# lowercase (status_item.rs:367, diagnose.rs:71, diagnose-macos-enclave.sh:43,
+# lowercase (status_item.rs:367, diagnose.rs:71,
 # and the rest). The general caveat above stands on its own; a release gate must
 # not cite a retracted finding as if it were evidence, which is the same
 # category error as the junk-matching this gate was fixed for.

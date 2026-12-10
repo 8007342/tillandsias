@@ -62,7 +62,7 @@ critical_path:
     # line, before any comment). NEGATIVE CONTROL, verified 2026-08-29 on a
     # mutated copy: inserting `. "$(dirname "$0")/lib/tool-dispatch.sh"` into
     # tray-diagnose.sh is detected; the explanatory comments are not.
-    command: "if grep -lE '^[[:space:]]*(\\.|source)[[:space:]]+[^#]*lib/tool-dispatch\\.sh' scripts/tray-diagnose.sh scripts/diagnose-macos-provision.sh 2>/dev/null | grep -q .; then echo 'FAIL: a shipped diagnostic now sources a sibling lib'; else echo 'ok: shipped diagnostics self-contained'; fi"
+    command: "if grep -lE '^[[:space:]]*(\\.|source)[[:space:]]+[^#]*lib/tool-dispatch\\.sh' scripts/tray-diagnose.sh scripts/install.sh scripts/install-macos.sh scripts/uninstall.sh scripts/verify.sh 2>/dev/null | grep -q .; then echo 'FAIL: a shipped diagnostic now sources a sibling lib'; else echo 'ok: shipped diagnostics self-contained'; fi"
     timeout_ms: 5000
     expected_behavior: "ok: shipped diagnostics self-contained"
 
