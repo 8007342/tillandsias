@@ -1,2 +1,2 @@
-{"id":0,"path":"docs/zorblax-relay.md","line_start":1,"line_end":4,"kind":"spec","key":"Zorblax relay","content_hash":"0","text":"# Zorblax relay\n\nThe zorblax relay forwards each frame to the quill station by name and never by address.\n"}
-{"id":1,"path":"docs/quill-station.md","line_start":1,"line_end":3,"kind":"cheatsheet","key":"Quill station","content_hash":"1","text":"# Quill station\n\nThe quill station counts frames it receives from the relay."}
+{"id":0,"path":"docs/zorblax-relay.txt","line_start":1,"line_end":4,"kind":"spec","key":"Zorblax relay","content_hash":"0","text":"# Zorblax relay\n\nThe zorblax relay forwards each frame to the quill station by name and never by address.\n"}
+{"id":1,"path":"docs/quill-station.txt","line_start":1,"line_end":3,"kind":"cheatsheet","key":"Quill station","content_hash":"1","text":"# Quill station\n\nThe quill station counts frames it receives from the relay."}

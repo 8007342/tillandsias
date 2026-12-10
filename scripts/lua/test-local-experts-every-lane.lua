@@ -76,7 +76,7 @@ end
 local IMG = "/home/forge/.config-overlay"
 local SRC_REL = "images/default/config-overlay"
 local DATA = ROOT .. "/scripts/lua/testdata/local-experts-every-lane"
-local SPEC_PATH = "docs/zorblax-relay.md" -- the fixture's on-topic chunk
+local SPEC_PATH = "docs/zorblax-relay.txt" -- the fixture's on-topic chunk
 -- A project that is NOT Tillandsias: no plan/, no openspec/, no methodology/
 -- (2763-q2jq: spec_answer died on the missing plan/index.yaml in every such project).
 local PROJ = DATA .. "/project"
