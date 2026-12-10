@@ -1,0 +1,21 @@
+packets:
+  - packet_id: port-test-opencode-vault-auth-content-to-lua
+    order: 2756-ktwv
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, debt]
+    estimated_hours: 2
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the shell-to-lua counter falling by one with a parity arm running the pre-port .sh beside the Lua"
+    owned_files: [scripts/lua/test-opencode-vault-auth-content.lua, openspec/litmus-tests/litmus-opencode-vault-auth-content.yaml]
+    title: |
+      Port scripts/test-opencode-vault-auth-content.sh to scripts/lua, with mutants and a parity arm, keeping litmus:opencode-vault-auth-content green
+    context: |
+      Fleet-pass debt item (2026-12-10): rows 156 (needs four-verifier criterion 1; both children completed), 594-b4qq and
+      157 (completed) skipped. The smallest unclaimed shell-to-lua item: the three smaller are on open PRs #1331/#2057/#2232.
+    exit_criteria:
+      - the .sh deleted; the litmus step, its rollback command and the tillandsias-vault spec's litmus chain run the Lua
+      - a PARITY arm runs the pre-port .sh beside the Lua on the same tree and requires the same verdict
