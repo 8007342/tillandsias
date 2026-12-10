@@ -69,7 +69,9 @@ start_src_room_recorder() {
     command -v tillandsias-room >/dev/null 2>&1 || return 0
     [ -d /home/forge/src ] || return 0
     local pidfile=/tmp/tillandsias-room-recorder.pid
-    if [ -r "$pidfile" ] && kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    local pid
+    { pid="$(<"$pidfile")"; } 2>/dev/null || pid=""
+    if [ -r "$pidfile" ] && kill -0 "$pid" 2>/dev/null; then
         return 0
     fi
     (
@@ -2944,9 +2946,9 @@ opencode_auth_contract_ok() {
     local probe_status=0
     probe_root="$(mktemp -d /tmp/tillandsias-opencode-auth-probe.XXXXXX)" || return 1
     probe_key="tillandsias-probe-${RANDOM:-0}-$$-$(date +%s%N 2>/dev/null || date +%s)"
-    probe_content="$(printf '%s' "$probe_key" \
-        | jq -Rsc '{"tillandsias-contract-probe":{type:"api",key:.}}')" \
-        || probe_status=1
+    # The key is [A-Za-z0-9-] by construction, so it needs no JSON escaping;
+    # this is byte-for-byte what `jq -Rsc '{...:{type:"api",key:.}}'` printed.
+    printf -v probe_content '{"tillandsias-contract-probe":{"type":"api","key":"%s"}}' "$probe_key"
     if [ "$probe_status" -eq 0 ]; then
         probe_output="$(
             XDG_DATA_HOME="$probe_root/data" \
@@ -2961,13 +2963,17 @@ opencode_auth_contract_ok() {
         && { [ -e "$auth_file" ] || [ -L "$auth_file" ]; }; then
         probe_status=1
     fi
-    if [ "$probe_status" -eq 0 ] \
-        && ! printf '%s' "$probe_output" | grep -qF "tillandsias-contract-probe"; then
-        probe_status=1
-    fi
-    if [ "$probe_status" -eq 0 ] \
-        && ! printf '%s' "$probe_output" | grep -Eq '(^|[^0-9])1 credentials?([^0-9]|$)'; then
-        probe_status=1
+    case "$probe_output" in
+        *tillandsias-contract-probe*) ;;
+        *) probe_status=1 ;;
+    esac
+    # Any LINE matching the ERE, as `grep -Eq` judged it (bash-3.2 =~).
+    local line re='(^|[^0-9])1 credentials?([^0-9]|$)' seen=1
+    if [ "$probe_status" -eq 0 ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ $line =~ $re ]]; then seen=0; break; fi
+        done <<<"$probe_output"
+        [ "$seen" -eq 0 ] || probe_status=1
     fi
     if [ "$probe_status" -eq 0 ] \
         && grep -R -a -F -f <(printf '%s' "$probe_key") \
@@ -3090,15 +3096,19 @@ opencode_actual_auth_ok() {
         || [ -e "$real_auth_file" ] || [ -L "$real_auth_file" ]; then
         status=1
     fi
-    if [ "$status" -eq 0 ] \
-        && ! printf '%s' "$normalized_output" \
-            | grep -Eq "(^|[^0-9])${expected_count} credentials?([^0-9]|$)"; then
-        status=1
+    # Any LINE matching the ERE, as `grep -Eq` judged it (bash-3.2 =~).
+    local line re="(^|[^0-9])${expected_count} credentials?([^0-9]|\$)" seen=1
+    if [ "$status" -eq 0 ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ $line =~ $re ]]; then seen=0; break; fi
+        done <<<"$normalized_output"
+        [ "$seen" -eq 0 ] || status=1
     fi
     if [ "$status" -eq 0 ]; then
         while IFS= read -r provider; do
+            # The output is already lowercased; -i stands in for the provider's tr.
             if ! printf '%s' "$normalized_output" \
-                | grep -qF -- "$(printf '%s' "$provider" | tr '[:upper:]' '[:lower:]')"; then
+                | grep -qiF -- "$provider"; then
                 status=1
                 break
             fi
@@ -5044,7 +5054,8 @@ _pull_cache_evict_lru_if_over_cap() {
     [ "$cap_mb" -gt 0 ] || return 0
 
     local current_mb
-    current_mb="$(du -sm "$cache_root" 2>/dev/null | awk '{print $1}')"
+    current_mb=""
+    { read -r current_mb _ || :; } < <(du -sm "$cache_root" 2>/dev/null)
     case "$current_mb" in
         ''|*[!0-9]*) return 0 ;;
     esac
@@ -5065,7 +5076,8 @@ _pull_cache_evict_lru_if_over_cap() {
         # Re-measure after each eviction; cheap on small caches, prevents
         # over-evicting when a single victim is large enough to bring us
         # back under cap.
-        current_mb="$(du -sm "$cache_root" 2>/dev/null | awk '{print $1}')"
+        current_mb=""
+        { read -r current_mb _ || :; } < <(du -sm "$cache_root" 2>/dev/null)
         case "$current_mb" in
             ''|*[!0-9]*) break ;;
         esac
