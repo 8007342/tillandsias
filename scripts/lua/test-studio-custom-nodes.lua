@@ -47,6 +47,12 @@ if c0 ~= 0 or v0 ~= "ok:studio-custom-nodes:6-arms" then
     verdict.emit("violation:studio-custom-nodes:arm0-pull-noise-on-stderr-decided-the-verdict:" .. tostring(v0), 1)
 end
 
+-- 2731-sgiu: a podman client with no reachable engine (a darwin host) is an
+-- absent precondition; the pull below would only fail on it.
+if not proc.run{ argv = { "podman", "info", "--format", "{{.Host.Arch}}" }, timeout_ms = 20000 }.ok then
+    verdict.skip("studio-custom-nodes", "could-not-run:no-podman-engine")
+end
+
 local pull = proc.run{ argv = { "podman", "pull", "-q", image }, timeout_ms = 600000 }
 if not pull.ok then
     verdict.emit("could-not-run:studio-custom-nodes:podman-pull:" .. (pull.status or "?"), 2)

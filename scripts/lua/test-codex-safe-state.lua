@@ -102,6 +102,12 @@ rc=0; "$SESSION" -- "$WORK/codex-child" >/dev/null 2>&1 </dev/null || rc=$?
 yes 10-exit-status same "$rc" 7; yes 10-checkpoint grep -Fq wrapper-checkpoint "$R2/files/models_cache.json"
 echo end
 ]==]
+-- 2731-sgiu: codex-safe-state.sh is a forge (Linux) helper that resolves paths
+-- with GNU `realpath -m`; on a host whose realpath lacks -m (darwin) every arm
+-- would fail on the tool, not the property. Name the precondition instead.
+if not proc.run{ argv = { "realpath", "-m", "/nonexistent/x" }, timeout_ms = 5000 }.ok then
+    T:skip("could-not-run:no-gnu-realpath-m")
+end
 -- `arm <name>` is a pass and `NOT <name>` a failure, for a name that says what must not happen too.
 local r = proc.run{ argv = { SH, "-s", "--", w.abs, ROOT }, cwd = w.abs, stdin = SCRIPT, env = { PATH = env.get("PATH"), HOME = w.abs }, env_unset = { "TILLANDSIAS_*", "CODEX_*" }, timeout_ms = 120000 }
 local o, n = "\n" .. (r.stdout or ""):gsub("\r", ""), 0

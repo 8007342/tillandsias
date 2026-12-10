@@ -711,6 +711,8 @@ STEPS_SKIPPED=0
 # 2093-gfak: quarantined tests, named in the summary (never counted as passes).
 QUARANTINED=()
 STEPS_ADVISORY=0
+STEPS_COULD_NOT_RUN=0
+COULD_NOT_RUN=()
 TESTS_ADVISORY=0
 TESTS_VERDICT_SKIPPED=0
 # ORDER 1187-iij8. A SECOND DIMENSION ON THE SAME REDS, never a fourth bucket.
@@ -1382,6 +1384,27 @@ step_terminal_verdict() { # <output> -> prints skip|advisory|"" on stdout
         skip:[a-z0-9]*)     printf 'skip' ;;
         advisory:[a-z0-9]*) printf 'advisory' ;;
     esac
+    return 0
+}
+
+# ORDER 2730-zzzk. <exit_code> <assert_exit> <output> -> prints the step's
+# could-not-run: line, or nothing. rc 3 with that line is the house grammar for
+# "nothing was decided" (a missing tool, an unreachable resource): not a
+# verdict on the tree, so not [FAIL] and not in failed=. macbookair's darwin
+# triage found four tests printing [FAIL] for it, which reddened hosts that
+# lack a tool and defeated 2723-zfsa's no-evict-on-could-not-run rule.
+# Not could-not-run: any other rc, rc 3 without the line, a failure verdict
+# beside it (it outranks, as in step_terminal_verdict), or a step declaring
+# assert_exit (its own assertion judges it).
+step_could_not_run() {
+    local rc="$1" assert="$2" out="$3"
+    [[ "$rc" == "3" && -z "$assert" ]] || return 0
+    if grep -qE '^(violation|refused|blocked):' <<<"$out" || grep -qE '^FAIL' <<<"$out"; then
+        return 0
+    fi
+    local l last=""
+    while IFS= read -r l; do [[ "$l" == could-not-run:* ]] && last="$l"; done <<<"$out"
+    [[ -n "$last" ]] && printf '%s\n' "$last"
     return 0
 }
 
@@ -2319,6 +2342,14 @@ run_litmus_test_file() {
         # then the step asserted something and it was false, and no line the
         # script printed afterwards may overrule that. This is the ruling's
         # "a non-zero exit where the step declares assert_exit 0 still FAILS".
+        # ORDER 2730-zzzk: rc 3 with a could-not-run: line is [COULD-NOT-RUN], never [FAIL] (step_could_not_run).
+        _cnr_line="$(step_could_not_run "$exit_code" "$step_assert_exit" "$step_output")"
+        if [[ -n "$_cnr_line" ]]; then
+            STEPS_COULD_NOT_RUN=$((STEPS_COULD_NOT_RUN+1)); _t_skip=$((_t_skip+1))
+            printf ' %b[COULD-NOT-RUN]%b rc=3 %s\n' "${YELLOW}" "${NC}" "$_cnr_line" >&2
+            COULD_NOT_RUN+=("$test_name ${_cnr_line}")
+            continue
+        fi
         step_verdict="$(step_terminal_verdict "$step_output")"
         if [[ -n "$step_verdict" && -n "$step_assert_exit" && "$exit_code" != "$step_assert_exit" ]]; then
             step_verdict=""
@@ -2469,6 +2500,7 @@ run_litmus_test_file() {
     # A test with SOME passing and SOME skipped steps is PASSED: a property held,
     # and a question beside it was not asked. The `Step Verdicts:` line is where a
     # reader sees which — that is why it is printed even when every test passes.
+
     if [[ "$_t_pass" -eq 0 && "$_t_skip" -gt 0 ]]; then
         return 2
     fi
@@ -2795,6 +2827,14 @@ print_summary() {
         local _q
         for _q in ${QUARANTINED[@]+"${QUARANTINED[@]}"}; do
             printf '%bQuarantined%b: %s\n' "${YELLOW}" "${NC}" "$_q" >&2
+        done
+    fi
+    # 2730-zzzk: each could-not-run step, by test and verdict line. Its test is
+    # counted with skipped (no question was asked), never with failed.
+    if [[ ${#COULD_NOT_RUN[@]} -gt 0 ]]; then
+        local _c
+        for _c in ${COULD_NOT_RUN[@]+"${COULD_NOT_RUN[@]}"}; do
+            printf '%bCould-Not-Run%b: %s\n' "${YELLOW}" "${NC}" "$_c" >&2
         done
     fi
     printf '%bTest Verdicts%b: passed=%d advisory=%d skipped=%d not-run=%d failed=%d\n' "${BOLD}" "${NC}" \

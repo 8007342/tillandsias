@@ -55,12 +55,14 @@ critical_path:
     expected_behavior: "ok: cross-harness"
 
   - step: "the MCP-first read rule is declared in methodology, not only in a skill"
-    command: "yq -e '.distributed_work.mcp_first_read_path.rule' methodology/distributed-work.yaml >/dev/null 2>&1 && yq -e '.distributed_work.mcp_first_read_path.filesystem_fallback.verification' methodology/distributed-work.yaml >/dev/null 2>&1 && echo 'ok: rule declared'"
+    # 2731-sgiu: read through the plan binary's yaml-get (empty for a missing
+    # key), not yq, which a darwin host does not have (rc 127 in the sweep).
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; r=$(\"$P\" yaml-get methodology/distributed-work.yaml distributed_work.mcp_first_read_path.rule 2>/dev/null); v=$(\"$P\" yaml-get methodology/distributed-work.yaml distributed_work.mcp_first_read_path.filesystem_fallback.verification 2>/dev/null); [ -n \"$r\" ] && [ -n \"$v\" ] && echo 'ok: rule declared'"
     timeout_ms: 5000
     expected_behavior: "ok: rule declared"
 
   - step: "all three fallback reasons are named, so 'fell back' is never unexplained"
-    command: "for k in unavailable verification not_exposed; do yq -e \".distributed_work.mcp_first_read_path.filesystem_fallback.$k\" methodology/distributed-work.yaml >/dev/null 2>&1 || { echo \"FAIL: fallback reason '$k' missing\"; exit 1; }; done; echo 'ok: three reasons'"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; for k in unavailable verification not_exposed; do [ -n \"$(\"$P\" yaml-get methodology/distributed-work.yaml distributed_work.mcp_first_read_path.filesystem_fallback.$k 2>/dev/null)\" ] || { echo \"FAIL: fallback reason '$k' missing\"; exit 1; }; done; echo 'ok: three reasons'"
     timeout_ms: 5000
     expected_behavior: "ok: three reasons"
 

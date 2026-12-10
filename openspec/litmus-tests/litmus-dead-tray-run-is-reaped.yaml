@@ -23,7 +23,9 @@ critical_path:
     timeout_ms: 30000
     expected_behavior: "ok:litmus-count-floors:9/9"
   - step: "Req: a dead run is detected (gone pid, reused pid, other boot) and a live one is left alone; its labelled containers are stopped before any is removed, then its volumes; a tray-run forge carries the run label"
-    command: "cargo test -q -p tillandsias-headless --bin tillandsias --features tray,listen-vsock -- dead_run opencode_lane_builder_labels_the_launching_tray_run 2>&1"
+    # 2731-sgiu: dead_run arms are cfg(target_os = "linux"), so off Linux the floor
+    # would count zero tests: a named precondition, not a failure.
+    command: "[ \"$(uname -s)\" = Linux ] || { echo 'skip:dead-tray-run-is-reaped:could-not-run:linux-only-tests'; exit 0; }; cargo test -q -p tillandsias-headless --bin tillandsias --features tray,listen-vsock -- dead_run opencode_lane_builder_labels_the_launching_tray_run 2>&1"
     timeout_ms: 600000
     # A FLOOR, not an exact count (1929-gfxy's sweep): the filter matches
     # every dead_run test, so a new one must not turn a green run red.
@@ -31,7 +33,10 @@ critical_path:
   - step: "Req: the inference entrypoint passes SIGTERM on to the engine and every background job, as a child and as PID 1, and a bare wait (the old line) does not"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-supervise.lua 2>&1"
     timeout_ms: 60000
-    success_pattern: "ok:inference-supervise:7 arms"
+    # 2731-sgiu: 4 arms count only WITH the named could-not-run for the PID-1
+    # regime (no user+pid namespace, darwin); a Linux host with unshare must
+    # still show all 7.
+    success_pattern: "ok:inference-supervise:(7 arms$|4 arms pid1-regime:could-not-run:no-user-pid-namespace$)"
 observability:
   traces:
     - "@trace spec:graceful-shutdown"
