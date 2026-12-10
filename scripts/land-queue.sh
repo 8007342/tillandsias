@@ -333,6 +333,29 @@ pr_comment() {
 # the trunk base it merged onto and why. The PR's comments are remote state the
 # queue already writes and trusts, so a later run can ask "did I already reject
 # exactly this head?" without a local cache that another host would not have.
+# ORDER 2767-nvvz (R3): A PUSH THE HOOK WILL REFUSE IS REFUSED BEFORE THE GATE.
+# stale_revert_door <merged commit> <trunk tip it merged onto> runs the same
+# pre-push-no-stale-base-revert.sh the push will run: 0 clean; 1 blocked, with
+# _srv_files the files it names; 3 the check itself could not answer (_srv_why).
+# Measured in run294: #1175 gated green and was refused at push run after run,
+# about 8,700 s of gates for an answer this check gives in a second. A 3 is
+# could-not-run, never an eviction: the candidate is gated as before and the
+# push hook still judges it.
+_srv_files=""; _srv_why=""
+stale_revert_door() {
+    local _hook=scripts/hooks/pre-push-no-stale-base-revert.sh _out _rc
+    _srv_files=""; _srv_why=""
+    [ -f "$_hook" ] || { _srv_why="hook-absent:$_hook"; return 3; }
+    _out="$(printf 'refs/heads/%s %s refs/heads/%s %s\n' "$TRUNK" "$1" "$TRUNK" "$2" | bash "$_hook" "$REMOTE" x 2>&1)"; _rc=$?
+    case "$_rc" in
+        0) case "$_out" in *ok:no-stale-base-revert:*) return 0 ;; esac ;;
+        1) case "$_out" in *blocked:stale-base-revert:*)
+               _srv_files="$(printf '%s\n' "$_out" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/s/^    \([^ ].*\)$/\1/p' | tr '\n' ' ' | sed 's/ *$//')"
+               return 1 ;; esac ;;
+    esac
+    _srv_why="hook-rc=$_rc:$(printf '%s\n' "$_out" | tail -n 1)"
+    return 3
+}
 #   <!-- land-queue:evicted pr=<n> head=<sha> base=<sha> reason=<token> -->
 # reason is gate-failed | preflight-failed | flaky | carried-<kind>:<backlog>
 # | conflict:<path>,<path>,...  (no spaces, so the line splits on them).
@@ -1287,6 +1310,18 @@ try_batch() {
         pre="$(git rev-parse HEAD)"
         if git -c user.name=land-queue -c user.email=land-queue@localhost \
                 merge --no-ff -q --no-edit -m "train: #$n $h" "$hs" >/dev/null 2>&1; then
+            # ORDER 2767-nvvz (R3): a member whose merge reverts untouched files would
+            # sink the whole train at push (#1175, run294). It leaves before the gate;
+            # its own door then evicts it, naming the files, without a gate.
+            stale_revert_door "$(git rev-parse HEAD)" "$pre"; _srv_rc=$?
+            if [ "$_srv_rc" -eq 1 ]; then
+                say "train:skip:#$n stale-base-revert:${_srv_files// /,} — leaves the train; its own door evicts it before any gate"
+                git reset -q --hard "$pre"
+                _train_drop="$_train_drop$n "
+                continue
+            elif [ "$_srv_rc" -eq 3 ]; then
+                say "could-not-run:land-queue:train:#$n:stale-base-revert-door:$_srv_why — accepted as before; the push hook still judges it"
+            fi
             if ! _lq_alloc_steps "$n" "$base" "$pre"; then
                 say "train:skip:#$n $_lq_alloc_verdict — goes one at a time"
                 git reset -q --hard "$pre"
@@ -1664,6 +1699,25 @@ Renumber the step in \`scripts/gate-steps.d/\` to a free prefix and push; the qu
         continue
     fi
     merge_sha="$(git rev-parse HEAD)"
+    # ORDER 2767-nvvz (R3): the stale-base-revert answer the push would get, asked
+    # before any gate. Blocked evicts with the files named; could-not-run gates as before.
+    stale_revert_door "$(git rev-parse HEAD)" "$base_sha"; _srv_rc=$?
+    if [ "$_srv_rc" -eq 1 ]; then
+        say "evict:land-queue:$num:stale-base-revert:${_srv_files// /,} — merging it onto ${base_sha:0:9} deletes file(s) none of its commits touched; the push would be refused, so no gate is spent"
+        echo "  why: its branch carries a stale base, so the merge reverts what landed under it (2767-nvvz)"
+        echo "  remedy: merge $TRUNK into $head, restore or deliberately delete those files in an ordinary commit, then push"
+        pr_comment "$num" "Evicted from the landing queue before its gate: merged onto \`$TRUNK\` at \`${base_sha:0:9}\`, this PR deletes file(s) none of its own commits touched, which the pre-push stale-base-revert guard refuses:
+
+\`\`\`
+$(printf '%s\n' $_srv_files)
+\`\`\`
+
+Merge \`$TRUNK\` into \`$head\`; if a deletion is meant, make it in an ordinary commit of its own. The queue will pick it up again.$(evict_marker "$num" "$head_sha" "$base_sha" "stale-base-revert")"
+        evicted=$((evicted + 1))
+        continue
+    elif [ "$_srv_rc" -eq 3 ]; then
+        say "could-not-run:land-queue:$num:stale-base-revert-door:$_srv_why — the check could not answer; gating as before, and the push hook still judges it"
+    fi
 
     # ── A FROZEN TARGET HOLDS CODE (1255-s4im) ───────────────────────────────
     # Asked BEFORE the gate, so no gate is spent on a landing the freeze would

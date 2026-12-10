@@ -853,4 +853,64 @@ arm("ARM 69d: a single PR whose checkout moved during a green gate is requeued, 
     line(out, "^could%-not%-run:host:checkout%-moved:#63:") and not line(out, "^land:63 ") and not line(out, "^evict:")
         and L:rev(S.REMOTE, "linux-next") == t69d, out)
 
+-- ──────────────────────────────────────────────────────────── ARM 70
+-- ORDER 2767-nvvz (R3): A PUSH THE HOOK WILL REFUSE IS REFUSED BEFORE THE GATE. #1175
+-- (run294) gated green run after run and was refused at push by
+-- blocked:stale-base-revert. The stale base is built the way #1175 got it: trunk adds
+-- keep.txt, and the candidate merges trunk with -s ours, so its history holds trunk's
+-- commit while its tree lacks the file. The real hook is committed into the scaffold's
+-- trunk, because the door runs the hook of the tree it merged. Mutant (both door calls
+-- removed, run by hand on 2026-12-10): 70a gates and requeues at push; 70b's train sinks.
+local function hook_on_trunk(S0)
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK), 'git -C "$W" checkout -q linux-next', 'mkdir -p "$W/scripts/hooks"',
+        "cp " .. q(L.ROOT .. "/scripts/hooks/pre-push-no-stale-base-revert.sh") .. ' "$W/scripts/hooks/"',
+        'git -C "$W" add -A && git -C "$W" commit -q -m hook && git -C "$W" push -q origin linux-next' }, "\n"))
+end
+local function stale(S0, order)
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK),
+        'git -C "$W" checkout -q -B ' .. q("work/" .. order) .. " origin/linux-next~1",
+        "printf s > \"$W/" .. order .. ".txt\"", 'git -C "$W" add -A', 'git -C "$W" commit -q -m ' .. q("work(" .. order .. ")"),
+        'git -C "$W" merge -q -s ours --no-edit origin/linux-next', 'git -C "$W" push -q origin ' .. q("work/" .. order),
+        'git -C "$W" checkout -q linux-next' }, "\n"))
+end
+local function keep_on_trunk(S0)
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK), 'git -C "$W" checkout -q linux-next', 'printf k > "$W/keep.txt"',
+        'git -C "$W" add -A && git -C "$W" commit -q -m keep && git -C "$W" push -q origin linux-next && git -C "$W" fetch -q origin' }, "\n"))
+end
+-- 70a: a single stale-base candidate is evicted before any gate, the file named.
+S = L:scaffold("arm70a")
+hook_on_trunk(S); keep_on_trunk(S)
+stale(S, "1701-aaaa")
+prs_n(S, { { 71, "work/1701-aaaa" } })
+L:gate(S, GATED)
+out = L:run_queue(S)
+arm("ARM 70a: a candidate whose merge reverts an untouched file is evicted naming it, and no gate is spent (2767-nvvz)",
+    line(out, "^evict:land%-queue:71:stale%-base%-revert:keep%.txt ") and gates(S) == 0 and not line(out, "^land:71 "),
+    "gates=" .. gates(S) .. " " .. out)
+-- 70b: in a train, the stale member leaves at accept, the rest land on one gate, and it is evicted without one.
+S = L:scaffold("arm70b")
+hook_on_trunk(S); keep_on_trunk(S)
+L:candidate(S, "1702-aaaa", "a70.txt", "A")
+stale(S, "1703-bbbb")
+L:candidate(S, "1704-cccc", "c70.txt", "C")
+prs_n(S, { { 72, "work/1702-aaaa" }, { 73, "work/1703-bbbb" }, { 74, "work/1704-cccc" } })
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 70b: a stale member leaves the train at accept; the rest land on one gate and it is evicted without one",
+    line(out, "^train:skip:#73 stale%-base%-revert:keep%.txt ") and landed(out, "^train: 2 members #72,#74") == 1
+        and line(out, "^land:72 .*train=") and line(out, "^land:74 .*train=")
+        and line(out, "^evict:land%-queue:73:stale%-base%-revert:keep%.txt ") and gates(S) == 1,
+    "gates=" .. gates(S) .. " " .. out)
+-- 70c CONTROL: with no hook in the tree the door cannot answer; it says could-not-run and the
+-- candidate is gated as before (never evicted on a check that did not run).
+S = L:scaffold("arm70c")
+keep_on_trunk(S)
+stale(S, "1705-aaaa")
+prs_n(S, { { 75, "work/1705-aaaa" } })
+L:gate(S, GATED)
+out = L:run_queue(S)
+arm("ARM 70c (control): a door that cannot answer is could-not-run; the candidate is gated, not evicted",
+    line(out, "^could%-not%-run:land%-queue:75:stale%-base%-revert%-door:hook%-absent:") and gates(S) == 1
+        and not line(out, "^evict:land%-queue:75:stale"), "gates=" .. gates(S) .. " " .. out)
+
 T:finish()
