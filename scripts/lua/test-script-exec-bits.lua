@@ -1,9 +1,10 @@
--- @env PATH HOME
--- @trace order:731-d89b, order:758-jw6v, order:770-dyqr, order:754-kptj, order:851-gpb5, order:1321-2ixp, spec:ci-release
+-- @env PATH HOME TILLANDSIAS_EXEC_BITS_RUNNER
+-- @trace order:731-d89b, order:758-jw6v, order:770-dyqr, order:754-kptj, order:851-gpb5, order:1321-2ixp, order:2754-yygq, spec:ci-release
 --
--- test-script-exec-bits.lua — fixture for scripts/check-script-exec-bits.sh. Ported from
--- scripts/test-script-exec-bits.sh; same scenarios, same lines, same pinned PASS line and
--- verdict token (litmus:script-exec-bit-shape steps 2 and 5 match them).
+-- test-script-exec-bits.lua — fixture for scripts/lua/check-script-exec-bits.lua, ported from
+-- scripts/check-script-exec-bits.sh + scripts/lib/exec-bits-filter.awk by 2754-yygq. Same
+-- scenarios, same lines, same pinned PASS line and verdict token (litmus:script-exec-bit-shape
+-- steps 2 and 5 match them).
 --
 -- THE CONTRACT (from the checker's own header):
 --   * a tracked-100644 script with a shebang, invoked BY PATH, is REFUSED
@@ -12,40 +13,67 @@
 --   * a script with no shebang is not a candidate at all
 --   * a 100755 script invoked by path is fine
 --
--- Exercised in both directions, one THROWAWAY repo per scenario in the fixture kit's scratch dir
--- (758-jw6v: an optimisation verified only against a passing tree is verified against the one case
--- that cannot detect a broken checker). The mode is set in the index AND on disk (887-bz88).
--- The scenario count is DERIVED from what ran, never a literal (1321-2ixp).
+-- One THROWAWAY repo per scenario (758-jw6v). The mode is set in the index AND on disk
+-- (887-bz88). The scenario count is DERIVED from what ran, never a literal (1321-2ixp).
+--
+-- PARITY (2754-yygq): every scenario also runs the pre-port .sh and its awk filter (read
+-- from the checkout while they exist, else from the parent of the commit that deleted
+-- them) on the same repo; `lua-sh-parity` requires rc and stdout to agree every time.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-script-exec-bits.lua
 -- Verdict: ok:script-exec-bits-fixture:<n> | violation:script-exec-bits-fixture:<f>-failed
---          (after the .sh's own "FAIL: <f> scenario(s): <names>" line)
+--          (after the "FAIL: <f> scenario(s): <names>" line)
 
 local fixture = require "common.fixture"
 local T = fixture.new("script-exec-bits")
 local BASH = fixture.which("bash")
-local CHECK_SRC = fs.read("scripts/check-script-exec-bits.sh")
-local AWK_SRC = fs.read("scripts/lib/exec-bits-filter.awk")
+local PB = env.get("TILLANDSIAS_EXEC_BITS_RUNNER")
+if PB == nil or PB == "" then PB = fixture.plan_binary() end
+if PB == "" then verdict.emit("could-not-run:script-exec-bits-fixture:no-plan-binary", 3) end
+local LUA_PATH = "scripts/lua/check-script-exec-bits.lua"
+local CHECK_SRC = fs.read(LUA_PATH)
+local SH_PATH, AWK_PATH = "scripts/check-script-exec-bits.sh", "scripts/lib/exec-bits-filter.awk"
+local function pre_port(p)
+    if fs.exists(p) then return fs.read(p) end
+    local del = text.trim(T:run{ "git", "log", "-n", "1", "--format=%H", "--diff-filter=D", "--", p }.stdout or "")
+    local r = del ~= "" and T:run{ "git", "show", del .. "^:" .. p } or { code = 1 }
+    if r.code ~= 0 then T:skip("no-pre-port:" .. p .. " (shallow clone?)") end
+    return r.stdout
+end
+local OLD_SH, OLD_AWK = pre_port(SH_PATH), pre_port(AWK_PATH)
 
 local ran, failures = {}, {}
+local mismatches, compared = {}, 0
 local n = 0
 
 local function new_repo(name)
     n = n + 1
     local d = T:scratch(name)
-    fs.mkdir(d.rel .. "/scripts")
+    fs.mkdir(d.rel .. "/scripts/lua")
+    fs.mkdir(d.rel .. "/scripts/lib")
     T:must{ "git", "init", "-q", "-b", "main", d.abs }
     T:must{ "git", "-C", d.abs, "config", "user.email", "f@example.invalid" }
     T:must{ "git", "-C", d.abs, "config", "user.name", "fixture" }
-    fs.write(d.rel .. "/scripts/check-script-exec-bits.sh", CHECK_SRC)
+    fs.write(d.rel .. "/" .. LUA_PATH, CHECK_SRC)
+    -- the pre-port pair, for parity; committed like any other file, so both
+    -- checkers judge the same tree (the .sh is a 100644 shebang script nobody
+    -- invokes by path, as the guard copy always was)
+    fs.write(d.rel .. "/" .. SH_PATH, OLD_SH)
+    fs.write(d.rel .. "/" .. AWK_PATH, OLD_AWK)
     fs.write(d.rel .. "/scripts/target.sh", "#!/usr/bin/env bash\necho target\n")
     return d
 end
 local function check(d)
-    local r = T:run{ BASH, "scripts/check-script-exec-bits.sh", cwd = d.abs, timeout_ms = 60000 }
+    local r = T:run{ PB, "script", "run", d.abs .. "/" .. LUA_PATH, cwd = d.abs, timeout_ms = 60000,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME") } }
+    local o = T:run{ BASH, SH_PATH, cwd = d.abs, timeout_ms = 60000 }
+    compared = compared + 1
+    if r.code ~= o.code or (r.stdout or "") ~= (o.stdout or "") then
+        mismatches[#mismatches + 1] = d.rel .. ": lua rc=" .. tostring(r.code) .. " [" .. text.trim(r.stdout or "")
+            .. "] sh rc=" .. tostring(o.code) .. " [" .. text.trim(o.stdout or "") .. "]"
+    end
     return r.code, (r.stdout or ""):gsub("\n+$", "")
 end
-
 -- scenario(name, want_rc, want, caller_body, mode, caller_path)
 local function scenario(name, want_rc, want, body, mode, caller_path)
     mode = mode or "100644"
@@ -53,10 +81,6 @@ local function scenario(name, want_rc, want, body, mode, caller_path)
     local d = new_repo(name)
     local dir = caller_path:match("^(.*)/[^/]*$")
     if dir then fs.mkdir(d.rel .. "/" .. dir) end
-    -- The checker's helper file (758-jw6v): copying the script but not its dependency would
-    -- exercise the missing-dependency path and call it a pass.
-    fs.mkdir(d.rel .. "/scripts/lib")
-    fs.write(d.rel .. "/scripts/lib/exec-bits-filter.awk", AWK_SRC)
     if caller_path:match("%.ya?ml$") then
         fs.write(d.rel .. "/" .. caller_path, body .. "\n")
     else
@@ -111,29 +135,32 @@ scenario("litmus-command-envprefix-refused", 1, REFUSED, '    command: "LITMUS_P
 -- NARROWNESS CONTROL (pins the outcome, not the mechanism: see the .sh's honest note in git history).
 scenario("litmus-command-dotslash-interpreter-ok", 0, OK, '    command: "bash ./scripts/target.sh"', "100644", LIT)
 
--- 7. The checker must REFUSE when its filter helper is absent.
+
+-- 887-bz88: executable in the INDEX, not in the WORKTREE (a temp-file rewrite drops
+-- the bit before staging): refused, naming chmod +x, not update-index.
 do
-    local d = new_repo("missing-helper")
+    local d = new_repo("worktree-only-nonexec")
     fs.write(d.rel .. "/scripts/caller.sh", "#!/usr/bin/env bash\nscripts/target.sh\n")
     T:must{ "git", "-C", d.abs, "add", "-A" }
-    T:must{ "git", "-C", d.abs, "update-index", "--chmod=-x", "scripts/target.sh" }
+    T:must{ "git", "-C", d.abs, "update-index", "--chmod=+x", "scripts/target.sh" }
+    T:must{ "chmod", "-x", d.abs .. "/scripts/target.sh" }
     local rc, o = check(d)
-    ran[#ran + 1] = "missing-helper-refuses"
-    if rc == 2 and o:find("violation:script-not-executable:0", 1, true) then
-        out.line("PASS  missing-helper-refuses")
+    ran[#ran + 1] = "worktree-only-nonexec-refused"
+    if rc == 1 and o:find(REFUSED, 1, true) then
+        out.line("PASS  worktree-only-nonexec-refused")
     else
-        out.line("FAIL  missing-helper-refuses: want rc=2 with a violation line, got rc=" .. tostring(rc) .. " [" .. o .. "]")
-        failures[#failures + 1] = "missing-helper-refuses"
+        out.line("FAIL  worktree-only-nonexec-refused: want rc=1 [" .. REFUSED .. "], got rc=" .. tostring(rc) .. " [" .. o .. "]")
+        failures[#failures + 1] = "worktree-only-nonexec-refused"
     end
 end
 
--- portable-xargs (851-gpb5): GNU-only `xargs -r` must not come back.
-ran[#ran + 1] = "portable-xargs"
-if CHECK_SRC:find("xargs -r", 1, true) then
-    out.line("FAIL  portable-xargs: GNU-only 'xargs -r' reappeared in the checker")
-    failures[#failures + 1] = "portable-xargs"
+-- PARITY over every scenario above.
+ran[#ran + 1] = "lua-sh-parity"
+if #mismatches == 0 and compared >= 16 then
+    out.line("PASS  lua-sh-parity (" .. compared .. " scenarios, rc and stdout identical)")
 else
-    out.line("PASS  portable-xargs")
+    out.line("FAIL  lua-sh-parity: compared=" .. compared .. " " .. table.concat(mismatches, " | "))
+    failures[#failures + 1] = "lua-sh-parity"
 end
 
 T:cleanup()

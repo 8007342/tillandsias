@@ -1,15 +1,15 @@
--- @env PATH HOME
--- @trace order:731-d89b, order:1116-vps5
+-- @env PATH HOME TILLANDSIAS_EXEC_BITS_RUNNER
+-- @trace order:731-d89b, order:1116-vps5, order:2754-yygq
 --
--- test-exec-bits-guard-end-to-end.lua — drive the WHOLE check-script-exec-bits.sh
--- guard against a real non-executable script in a scratch repo, not its regex
--- in isolation. Lua port of the .sh fixture.
+-- test-exec-bits-guard-end-to-end.lua — drive the WHOLE scripts/lua/check-script-exec-bits.lua
+-- guard (ported from the .sh by 2754-yygq) against a real non-executable script
+-- in a scratch repo, not its regex in isolation. Lua port of the .sh fixture.
 --
 -- WHY. Closing 1116-vps5 widened the guard's grep SWEEP and left its awk FILTER
 -- narrow, so the new hits were discarded and nothing changed; three arms that
--- compared REGEXES passed over it. The guard and its filter are COPIED into the
--- scratch repo: the guard resolves REPO_ROOT from its own path, so running the
--- checkout's copy from a scratch dir scans the REAL tree, and the positive
+-- compared REGEXES passed over it. The guard is COPIED into the scratch repo
+-- and run there with the scratch repo as cwd: running it against the checkout
+-- would scan the REAL tree, and the positive
 -- control then passes when it has to fail.
 --   0 HARNESS   victim.sh is tracked 100644
 --   1 REFUSE    a non-executable script invoked by path is refused
@@ -25,10 +25,13 @@ local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
 
-local ok_g, GUARD = pcall(fs.read, "scripts/check-script-exec-bits.sh")
-local ok_f, FILTER = pcall(fs.read, "scripts/lib/exec-bits-filter.awk")
-if not ok_g or not GUARD or not ok_f or not FILTER then
-    verdict.could_not_run(NAME, "missing scripts/check-script-exec-bits.sh or scripts/lib/exec-bits-filter.awk")
+local LUA_PATH = "scripts/lua/check-script-exec-bits.lua"
+local ok_g, GUARD = pcall(fs.read, LUA_PATH)
+local PB = env.get("TILLANDSIAS_EXEC_BITS_RUNNER")
+if PB == nil or PB == "" then PB = fixture.plan_binary() end
+if not PB or PB == "" then verdict.could_not_run(NAME, "no plan binary resolves to run " .. LUA_PATH) end
+if not ok_g or not GUARD then
+    verdict.could_not_run(NAME, "missing " .. LUA_PATH)
 end
 
 local passed, failed = 0, {}
@@ -39,9 +42,8 @@ end
 
 local REL = "target/plan-scratch/exec-bits-e2e-" .. tostring(time.now_ms())
 local W = ROOT .. "/" .. REL
-fs.mkdir(REL .. "/scripts/lib")
-fs.write(REL .. "/scripts/check-script-exec-bits.sh", GUARD)
-fs.write(REL .. "/scripts/lib/exec-bits-filter.awk", FILTER)
+fs.mkdir(REL .. "/scripts/lua")
+fs.write(REL .. "/" .. LUA_PATH, GUARD)
 
 local function git(...)
     local r = proc.run({ argv = { "git", "-C", W, ... }, timeout_ms = 30000 })
@@ -56,7 +58,7 @@ git("config", "user.email", "t@e"); git("config", "user.name", "t")
 -- A script invoked in a form the guard SEES (bare, at line start), left NON-EXECUTABLE.
 fs.write(REL .. "/scripts/victim.sh", "#!/usr/bin/env bash\necho hi\n")
 fs.write(REL .. "/scripts/caller.sh", "#!/usr/bin/env bash\nscripts/victim.sh\n")
-sh("chmod", "+x", W .. "/scripts/caller.sh", W .. "/scripts/check-script-exec-bits.sh")
+sh("chmod", "+x", W .. "/scripts/caller.sh")
 sh("chmod", "-x", W .. "/scripts/victim.sh")
 git("add", "-A")
 git("update-index", "--chmod=-x", "scripts/victim.sh")
@@ -70,9 +72,8 @@ if mode ~= "100644" then
 end
 arm("0 harness: victim.sh is tracked NON-executable (100644)", true, "")
 
-local SH = fixture.posix_shell()
 local function guard()
-    local r = proc.run({ argv = { SH, "scripts/check-script-exec-bits.sh" }, cwd = W, timeout_ms = 60000,
+    local r = proc.run({ argv = { PB, "script", "run", W .. "/" .. LUA_PATH }, cwd = W, timeout_ms = 60000,
         env = { PATH = env.get("PATH"), HOME = env.get("HOME") } })
     local o = text.trim((r.stdout or "") .. "\n" .. (r.stderr or ""))
     local ls2 = text.lines(o)
