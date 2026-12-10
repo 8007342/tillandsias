@@ -1,5 +1,5 @@
 #!/bin/sh
-# @trace spec:inference-container, order:1859-v5iv
+# @trace spec:inference-container, order:1859-v5iv, order:1135-8t3a
 #
 # supervise.sh — the inference entrypoint's last step: wait on the engine, and
 # on SIGTERM or SIGINT pass the signal on to the engine and every other
@@ -17,6 +17,11 @@
 # includes the engine), waits for them, and exits with the engine's status.
 # An engine that ends on its own exits the container with its own status.
 #
+# SET -E. entrypoint.sh runs under `set -e`, and a wait cut short by a trapped
+# signal returns 143: a bare `wait` there exited the shell at 143 before the
+# signal was forwarded (1135-8t3a, measured with podman stop: 0.1s, 143, no
+# forward). Every wait is therefore `|| _tsv_rc=$?`, which set -e exempts.
+#
 # Sourced by entrypoint.sh; runnable with a stub engine for the fixture
 # (scripts/lua/test-inference-supervise.lua).
 
@@ -32,13 +37,13 @@ tillandsias_supervise() {
             echo "[inference] SIG$_tsv_sig received: stopping the engine and background jobs" >&2
             # shellcheck disable=SC2046 # one pid per word
             kill -TERM $(jobs -p) 2>/dev/null
-            wait "$_tsv_main"
-            _tsv_rc=$?
-            wait
+            _tsv_rc=0
+            wait "$_tsv_main" || _tsv_rc=$?
+            wait || :
             exit "$_tsv_rc"
         fi
-        wait "$_tsv_main"
-        _tsv_rc=$?
+        _tsv_rc=0
+        wait "$_tsv_main" || _tsv_rc=$?
         [ -n "$_tsv_sig" ] && continue
         exit "$_tsv_rc"
     done
