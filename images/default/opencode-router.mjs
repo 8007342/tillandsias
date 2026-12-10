@@ -302,7 +302,7 @@ function decisionEvent(span) {
   const gen = span.ttft !== undefined ? total - span.ttft : 0;
   const ev = { v: 1, kind: "router.decision", session: SESSION_ID, trace: span.trace,
     harness: curatedToken(process.env.OPENCODE_ROUTER_HARNESS || "opencode"), profile: curatedToken(PROFILE.name),
-    lane: "chat", role: curatedToken(span.role), model: curatedToken(span.model), candidates: count(span.candidates) ?? 0,
+    lane: span.lane || "chat", role: curatedToken(span.role), model: curatedToken(span.model), candidates: count(span.candidates) ?? 0,
     rejected_fit: count(span.rejectedFit), pinned_role: Boolean(span.pinned),
     tokens: count(span.metered?.tokens), budget: span.metered ? count(Number(CONTEXT_BUDGET) || 0) : undefined,
     over: span.metered ? Boolean(span.metered.over) : undefined,
@@ -924,9 +924,17 @@ function delegateHints(model, health, healthAt) {
   }
   return hints.filter(h => h.source && h.sampled_at);
 }
-async function delegate(res, payload, controller) {
+// 2724-v2qd: `span` is the call's router.decision (lane=delegate), emitted by
+// the caller once the response is written. Outcome: ok on a 2xx answer; busy
+// on the busy refusals; fit_fail when the call cannot be placed (no role, a
+// stale or bad excerpt, no task, nothing resident); upstream_err otherwise.
+async function delegate(res, payload, controller, span) {
   const role = String(payload?.role ?? "");
   const candidates = DELEGATE_ROLES.includes(role) ? delegateModels(role) : [];
+  if (role) span.role = role;
+  span.pinned = true;
+  span.candidates = candidates.length;
+  span.outcome = "fit_fail";
   if (!candidates.length) return refuseDelegate(res, 422, "no-role", role || "-");
   const task = typeof payload?.task === "string" ? payload.task : "";
   if (!task) return fail(res, 400, "delegate needs a non-empty task string.");
@@ -937,6 +945,7 @@ async function delegate(res, payload, controller) {
     try { e = await expandExcerpt(id, controller.signal); }
     catch (err) {
       if (controller.signal.aborted) throw err;
+      span.outcome = "upstream_err";
       return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${err.cause?.code || err.message}).`);
     }
     if (e.status === 409 || e.v?.stale === true) return refuseDelegate(res, 409, "stale", id);
@@ -947,7 +956,7 @@ async function delegate(res, payload, controller) {
   const h = await residency(controller.signal);
   const healthAt = new Date().toISOString();
   // The first candidate that is resident and serving; none: the first is named.
-  if (!h) return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" });
+  if (!h) { span.outcome = "busy"; return refuseDelegate(res, 503, "busy", candidates[0], { "retry-after": "5" }); }
   const model = candidates.find(c => h.loaded.some(l => l.id === c && serving(l)));
   if (!model) return refuseDelegate(res, 409, "not-resident", `${role}:${candidates[0]}`);
   const messages = [{ role: "user", content: (excerpts.length ? `Excerpts:\n\n${excerpts.join("\n\n")}\n\nTask:\n` : "") + task }];
@@ -955,6 +964,10 @@ async function delegate(res, payload, controller) {
   const max = Number(payload?.max_output_tokens);
   if (Number.isFinite(max) && max > 0) body.max_tokens = Math.floor(max);
   const metered = meter(body, model);
+  span.model = model;
+  span.warm = true; // resident-only: the call is never sent to an unloaded model
+  span.metered = metered;
+  span.outcome = "upstream_err";
   const startedAt = Date.now();
   let r;
   try {
@@ -966,7 +979,13 @@ async function delegate(res, payload, controller) {
     return fail(res, 502, unreachable(err.cause?.code || err.message));
   }
   const text = await r.text();
+  span.ttft = Date.now() - startedAt; // non-streamed: the whole answer is the first byte
+  const used = text.match(/"completion_tokens"\s*:\s*(\d+)/g);
+  if (used) span.tokOut = Number(used[used.length - 1].match(/(\d+)$/)[1]);
   emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
+  if (r.status === 503 || r.status === 429) span.outcome = "busy";
+  else if (r.status === 403 && /not-resident/.test(text)) span.outcome = "fit_fail";
+  else if (r.ok) span.outcome = "ok";
   if (r.status === 503 || r.status === 429) return refuseDelegate(res, 503, "busy", model, { "retry-after": r.headers.get("retry-after") || "5", ...metered.headers });
   if (r.status === 403 && /not-resident/.test(text)) return refuseDelegate(res, 409, "not-resident", `${role}:${model}`, metered.headers);
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store",
@@ -1015,7 +1034,18 @@ async function handle(req, res) {
         if (raw.length > 1024 * 1024) return fail(res, 413, "Request is too large.");
       }
       // Never serialised: concurrent delegations meet the relay's per-model cap.
-      return await delegate(res, JSON.parse(raw), controller);
+      // 2724-v2qd: exactly one router.decision (lane=delegate) per call, sent
+      // from finally, after the response is written. Counts and tokens only.
+      const span = newSpan();
+      span.lane = "delegate";
+      try {
+        return await delegate(res, JSON.parse(raw), controller, span);
+      } catch (e) {
+        span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
+        throw e;
+      } finally {
+        emitDecision(span);
+      }
     } catch (e) {
       if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
       return;
