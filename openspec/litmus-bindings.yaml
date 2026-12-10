@@ -192,6 +192,7 @@ specs:
   - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:install-cycle-timer-parity
   - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
   - litmus:precondition-absent-is-a-skip-not-a-red
@@ -1521,6 +1522,7 @@ specs:
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:embed-pair-one-source
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-accuracy

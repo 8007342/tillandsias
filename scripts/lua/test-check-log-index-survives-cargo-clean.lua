@@ -16,11 +16,11 @@
 local fixture = require "common.fixture"
 local T = fixture.new("check-log-index-survives-cargo-clean")
 local SH = fixture.posix_shell()
-local RES, READER = "scripts/convergence-log-path.sh", "scripts/lua/check-release-tier-freshness.lua"
+local RES, READER = "scripts/lua/convergence-log-path.lua", "scripts/lua/check-release-tier-freshness.lua"
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local OLD, NEW = "/target/convergence/check-logs.jsonl", "/.cache/convergence/check-logs.jsonl"
-T:arm("0 the resolver is executable", T:run{ "test", "-x", fixture.repo_root() .. "/" .. RES }.code == 0, RES)
+T:arm("0 the resolver exists", fs.exists(RES), RES)
 local RUN = "local-ci-" .. text.trim(T:must{ "date", "-u", "+%Y%m%dT%H%M%SZ" }.stdout)
 local function rec(id) return '{"ci_run_id":"' .. RUN .. '","ci_phase":"all","check_id":"' .. id .. '","status":"pass","source_log":"","archived_log":"a","sha256":"x","duration_ms":1}\n' end
 local function tree(...)
@@ -39,7 +39,9 @@ local function run(t, script, e)
     -- The reader is Lua since 2409-qbgu: it runs on the plan binary, the resolver on the shell.
     local argv = script:find("%.lua$") and { PLAN, "script", "run", t.abs .. "/" .. script } or { SH, script }
     local r = proc.run{ argv = argv, cwd = t.abs, env = env_, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
-    return { rc = r.code, out = text.trim(r.stdout or ""), err = text.trim(r.stderr or "") }
+    -- 2741-u47a: the Lua resolver's one stdout line is ok:check-log-index:<path>.
+    local out_ = (text.trim(r.stdout or ""):gsub("^ok:check%-log%-index:", ""))
+    return { rc = r.code, out = out_, err = text.trim(r.stderr or "") }
 end
 local function lines(t, f)
     if not fs.exists(t.rel .. f) then return "absent" end
@@ -81,15 +83,27 @@ y = run(t, READER)
 local want = "ok:release-tier-fresh:" .. RUN .. ":"
 T:arm("6a the reader answers from adopted history", x.rc == 0 and text.contains(x.out, want), x.out .. x.err)
 T:arm("6b and still answers after the sweep", y.rc == 0 and text.contains(y.out, want), y.out .. y.err)
-local missing, left = {}, {}
-for _, f in ipairs{ "scripts/local-ci.sh", "scripts/record-ci-phase-result.sh", READER } do
-    local code = {}
-    for l in (fs.read(f) .. "\n"):gmatch("([^\n]*)\n") do
-        if not l:match("^%s*#") and not l:match("^%s*%-%-") then code[#code + 1] = l end
-    end
-    code = table.concat(code, "\n")
-    if not text.contains(code, "convergence-log-path.sh") then missing[#missing + 1] = f end
-    if text.contains(code, "target/convergence/check-logs.jsonl") then left[#left + 1] = f end
+-- 7 (2741-u47a). local-ci.sh resolves through the Lua resolver and keeps no target/ default; the
+-- recorder and the reader carry the resolver INLINE (a scratch checkout has no lib/), so each copy must
+-- equal the resolver's own, byte for byte: a drifted copy is a second path rule.
+local function resolver_fn(f)
+    local src = fs.read(f) or ""
+    local a = src:find("local function count_lines(s)", 1, true)
+    local b = a and src:find("\nend\n", (src:find("local function resolve_check_log_index(root)", a, true) or a), true)
+    return (a and b) and src:sub(a, b + 4) or ""
 end
-T:arm("7 the consumers resolve through it and keep no target/ default", #missing + #left == 0, "missing: " .. table.concat(missing, " ") .. " left: " .. table.concat(left, " "))
+local own = resolver_fn(RES)
+local drift = {}
+for _, f in ipairs{ "scripts/lua/record-ci-phase-result.lua", READER } do
+    if own == "" or resolver_fn(f) ~= own then drift[#drift + 1] = f end
+end
+local lci = {}
+for l in (fs.read("scripts/local-ci.sh") .. "\n"):gmatch("([^\n]*)\n") do
+    if not l:match("^%s*#") then lci[#lci + 1] = l end
+end
+lci = table.concat(lci, "\n")
+local ok7 = #drift == 0 and text.contains(lci, "scripts/lua/convergence-log-path.lua")
+    and not text.contains(lci, "target/convergence/check-logs.jsonl")
+T:arm("7 the consumers resolve through one rule and keep no target/ default", ok7,
+    "drift: " .. table.concat(drift, " ") .. " local-ci-uses-lua=" .. tostring(text.contains(lci, "scripts/lua/convergence-log-path.lua")))
 T:finish()

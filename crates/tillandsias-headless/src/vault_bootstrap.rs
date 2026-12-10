@@ -3676,6 +3676,27 @@ pub async fn mint_approle_auto_auth_for_container(
     Ok(secret_name)
 }
 
+/// ORDER 2568-ut8k. Clear Vault's user lockout on the git-mirror Agent's
+/// AppRole with the tray's own root credential, before a repaired mirror is
+/// recreated with fresh SecretID material. Errors are returned as text for
+/// `mirror_auth_repair::classify_failure`; they carry no secret (the client
+/// keeps the role_id and accessor out of its errors).
+///
+/// @trace order:2568-ut8k
+#[cfg(feature = "vault")]
+pub async fn clear_git_mirror_agent_lockout(debug: bool) -> Result<(), String> {
+    if !container_running(VAULT_CONTAINER_NAME) {
+        return Err("Vault container is not running".into());
+    }
+    let base_url = vault_api_base_url();
+    let root_token = read_and_handover_root_token(debug)?;
+    let client = vault_client(&base_url, &root_token, debug)?;
+    client
+        .unlock_approle_role(GIT_MIRROR_AGENT_ROLE)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// ORDER 1313-prin. Mint a host's AppRole document to a PLAIN FILE, 0600.
 ///
 /// The container path above writes a podman secret, which a host process
