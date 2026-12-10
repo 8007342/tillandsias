@@ -134,6 +134,23 @@ pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[
                    0.505-0.756; doris live 2026-12-10 off-topic 0.46 (link-page spec). \
                    At 0.48: on accepted 11/12, off refused 9/9",
     },
+    // ORDER 2757-29dd. Qwen3-Embedding-4B sits higher than 0.6B: its
+    // off-topic near misses reach 0.51 (a Kubernetes question against the
+    // proxy spec), so 0.48 would accept four of them. 0.52 refuses every
+    // off-topic row and keeps 24/26 on-topic; the overlap is 0.50-0.51 (an
+    // on-topic preview-deploy answer at 0.5008 under the 0.5093 near miss).
+    // Distinct from 0.6b: neither id is a substring of the other. Data:
+    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl.
+    EmbedderFloor {
+        model: "qwen3-embedding-4b",
+        refusal: 0.52,
+        min_score: Some(0.52),
+        measured: "memo CPU 2026-12-10 Qwen3-Embedding-4B Q8_0, with instruction, n=52 over \
+                   qr-project-docs + 6 tillandsias specs: on-topic best 0.32, 0.50, then \
+                   0.57-0.78 (26); off-topic best 0.26-0.51 (26); doris live off-topic 0.46. \
+                   At 0.52: on accepted 24/26 (refused: preview-deploy 0.5008, jq cheatsheet \
+                   not returned 0.32), off refused 27/27",
+    },
 ];
 
 /// Where a refusal floor came from: an override, a measured table row, or

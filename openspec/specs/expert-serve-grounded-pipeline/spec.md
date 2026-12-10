@@ -223,3 +223,7 @@ search), while still listing every scored excerpt.
 #### Scenario: an on-topic hit keeps its recall
 - **WHEN** the same index answers an on-topic question at 0.589
 - **THEN** the hit is `above_floor: true` and `relevance.verdict` is `relevant`
+
+#### Scenario: a Qwen3-Embedding-4B index has its own measured row
+- **WHEN** the index's `.model` is `Qwen3-Embedding-4B-GGUF` (or the ollama tag `qwen3-embedding:4b`)
+- **THEN** the floors come from `table:qwen3-embedding-4b` (0.52, order 2757-29dd, `openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl`), not from the 0.6b row nor `default-unmeasured`, and doris's off-topic 0.46 is refused
