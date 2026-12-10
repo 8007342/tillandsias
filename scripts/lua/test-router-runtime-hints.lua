@@ -13,7 +13,9 @@
 --   5 CADENCE   HINT_SAMPLE_MS (comments stripped) is >= 60000: no sub-minute sampler
 --   6 EXPERIMENT OPENCODE_ROUTER_EXPERIMENT + the metrics socket: exactly one
 --               router.delegate_outcome line per delegated call, no task text
---   7 EXP-OFF   the socket set without an experiment name: nothing is sent
+--               (2724-v2qd: the socket also carries one router.decision span
+--               lane=delegate per call; it is counted by kind, never as an outcome)
+--   7 EXP-OFF   the socket set without an experiment name: no delegate_outcome is sent
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-runtime-hints.lua
 -- Verdict: ok:router-runtime-hints:<n> arms | violation:router-runtime-hints:<n>-failed
@@ -134,16 +136,30 @@ for _ in code:gmatch("setInterval%(sampleHost, HINT_SAMPLE_MS%)") do intervals =
 arm("5 CADENCE the host sampler runs every HINT_SAMPLE_MS >= 60000, once",
     ms ~= nil and ms >= 60000 and intervals == 1, "ms=" .. tostring(ms) .. " intervals=" .. intervals)
 
-local exp = lines("tray-exp.log")
-local ev = nil
-if #exp == 1 then local ok, v = pcall(json.parse, exp[1]); if ok then ev = v end end
+-- Lines of one kind only: the socket also carries router.decision spans (2724-v2qd).
+local function of_kind(all, kind)
+    local t = {}
+    for _, l in ipairs(all) do
+        local ok, v = pcall(json.parse, l)
+        if ok and type(v) == "table" and v.kind == kind then t[#t + 1] = v end
+    end
+    return t
+end
+local exp_all = lines("tray-exp.log")
+local exp = of_kind(exp_all, "router.delegate_outcome")
+local ev = (#exp == 1) and exp[1] or nil
+-- The decision spans are delegate-lane and carry no task text either; a span of any
+-- other kind on this socket would be an unexpected emit, so the total is pinned too.
+local exp_spans = of_kind(exp_all, "router.decision")
+local spans_ok = #exp_all == #exp + #exp_spans
+for _, sp in ipairs(exp_spans) do if sp.lane ~= "delegate" then spans_ok = false end end
 arm("6 EXPERIMENT one router.delegate_outcome per delegated call, no task text",
     ev ~= nil and ev.kind == "router.delegate_outcome" and ev.experiment == "hints-v1" and ev.role == "CODE"
         and ev.status == 200 and type(ev.latency_ms) == "number" and ev.hints == true
-        and not rd("tray-exp.log"):find("hint-task", 1, true),
-    "lines=" .. #exp .. " " .. rd("tray-exp.log"):sub(1, 300) .. " err=" .. (rd("router.err"):gsub("Lemonade router listening[^\n]*\n", "")):sub(1, 400))
-arm("7 EXP-OFF the socket without an experiment name receives nothing",
-    #lines("tray.log") == #exp and #exp == 1, "tray=" .. rd("tray.log"):sub(1, 300) .. " trayerr=" .. rd("tray.err"):gsub("%s+", " "):sub(1, 500))
+        and spans_ok and not rd("tray-exp.log"):find("hint-task", 1, true),
+    "outcomes=" .. #exp .. " spans=" .. #exp_spans .. " lines=" .. #exp_all .. " " .. rd("tray-exp.log"):sub(1, 300) .. " err=" .. (rd("router.err"):gsub("Lemonade router listening[^\n]*\n", "")):sub(1, 400))
+arm("7 EXP-OFF the socket without an experiment name receives no delegate_outcome",
+    #of_kind(lines("tray.log"), "router.delegate_outcome") == #exp and #exp == 1, "tray=" .. rd("tray.log"):sub(1, 300) .. " trayerr=" .. rd("tray.err"):gsub("%s+", " "):sub(1, 500))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

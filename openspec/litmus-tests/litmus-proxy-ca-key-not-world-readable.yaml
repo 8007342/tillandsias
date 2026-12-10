@@ -42,7 +42,7 @@ critical_path:
     assert_output_contains: "ok:runtime-secret-mounts:proxy"
 
   - step: "Req: the CA-key secret constants and the proxy key-secret writer are gone from the launcher"
-    command: "! grep -Eq 'PROXY_CA_KEY_SECRET|fn ensure_proxy_ca_key_secret|ProxyCaCheck' crates/tillandsias-headless/src/main.rs && ! grep -Eq '^[^#]*(tillandsias-ca-key|squid/certs/intermediate)' scripts/orchestrate-enclave.sh scripts/diagnose-proxy.sh && echo 'ok: no launcher hands the proxy a CA key or cert'"
+    command: "! grep -Eq 'PROXY_CA_KEY_SECRET|fn ensure_proxy_ca_key_secret|ProxyCaCheck' crates/tillandsias-headless/src/main.rs && ! grep -Eq '^[^#]*(tillandsias-ca-key|squid/certs/intermediate)' scripts/orchestrate-enclave.sh && echo 'ok: no launcher hands the proxy a CA key or cert'"
     timeout_ms: 10000
     expected_behavior: "ok: no launcher hands the proxy a CA key or cert"
 

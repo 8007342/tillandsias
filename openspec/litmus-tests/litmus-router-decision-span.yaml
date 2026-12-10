@@ -1,5 +1,6 @@
 # @trace spec:inference-policy-router
 # @trace order:2722-eyvg
+# @trace order:2724-v2qd
 #
 # Lane A of openspec change router-adaptive-runtime-and-ab-testing (#2146),
 # exit criteria A1 and A3 (A2, text refused at admission, is the cargo test
@@ -35,7 +36,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms SPAN, TWIN, KEYS, NOTEXT, PARAM, FILE, UNSET, FITFAIL, TUNED, EXPIRED, FORGED, NOTUNE, NOWRITE"
+  expected_log: "arms SPAN, TWIN, KEYS, NOTEXT, PARAM, FILE, UNSET, FITFAIL, TUNED, EXPIRED, FORGED, NOTUNE, NOWRITE, DELEGATE, DREFUSE"
   log_fields:
     spec: "inference-policy-router"
     test: "router-decision-span"
