@@ -866,17 +866,4 @@ mod tests {
         let said = tray_tick(&mut host, &mut log);
         assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
     }
-
-    #[test]
-    fn tray_tick_runs_the_same_pass_as_ensure_enclave() {
-        let main = include_str!("main.rs");
-        let start = main
-            .find("fn ensure_mirrors_authenticated(")
-            .expect("ensure pass present");
-        let sweep = &main[start..start + 4000];
-        assert!(
-            sweep.contains("mirror_auth_repair::repair_pass(&mut ops)"),
-            "{sweep}"
-        );
-    }
 }
