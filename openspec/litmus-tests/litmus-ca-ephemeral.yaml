@@ -1,3 +1,6 @@
+# @tombstone superseded:durable-ca-path — 975-rsgm/998-qrwu moved the CA OFF /tmp to the durable ${HOME}/.local/state/tillandsias/ca on purpose, so "deleted on shutdown, no persistence" is the reversed design, and the proxy holds no /tmp/tillandsias-ca-* (measured on yoga 2026-12-10 with the enclave up: 0 in the proxy, 0 on the host). Its live guard moved to litmus:ca-bind-current (2752-8ci7).
+phase: retired
+status: retired
 name: litmus:ca-ephemeral
 spec: certificate-authority
 description: Verify CA certs deleted on tray shutdown, no persistence
