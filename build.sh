@@ -5630,6 +5630,16 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Capability-row truth fixture passed"
+    _step "Checking common.proc types process outcomes and its pilot refuses a git that cannot run (2768-ys8s)..."
+    if ! _run_lua_decider "scripts/lua/test-common-proc-outcome.lua" 2>&1; then
+        _error "common.proc or its pilot (check-added-test-is-referenced.lua) reads a process that never ran as an answer (2768-ys8s)"
+        exit 1
+    fi
+    _step "Checking no new decider calls proc.run without reading its outcome (2768-ys8s, shrink-only)..."
+    if ! _run_lua_decider "scripts/lua/check-proc-outcome-ratchet.lua" 2>&1; then
+        _error "proc-outcome ratchet: a new decider ignores proc.run's outcome, or the floor lists a fixed one (scripts/portability/proc-outcome-unread-floor.txt)"
+        exit 1
+    fi
 
     # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
