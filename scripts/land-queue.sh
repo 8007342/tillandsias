@@ -745,6 +745,22 @@ not_run_line() {
 # daily_full_run — gate the trunk tip with the selector OFF and publish the result.
 # Returns 0 (green proof published), 1 (red published), 3 (could not run). Used by
 # --daily-full and, since 2432-ik2d, by an idle run whose newest proof is stale.
+# ORDER 2767-zw6p (R1): A VERDICT IS PUBLISHED ONLY FOR THE TREE THAT WAS GATED.
+# still_gated <sha captured just before the gate> <what>: 0 when HEAD is still that
+# commit. Measured 12-09 and 12-10 (reflog): seconds after daily_full_run detached,
+# another session switched this checkout to its own branch; the gate ran a 12-07
+# tree and the queue published that red as a verdict about trunk. A switch onto a
+# GREEN tree would have published a green proof for a commit never gated. So a
+# moved checkout is could-not-run: nothing is published, pushed, evicted or
+# diagnosed, because the verdict describes neither commit. Never a pass.
+still_gated() {
+    local _now; _now="$(git rev-parse -q --verify HEAD 2>/dev/null)"
+    [ -n "$1" ] && [ "$_now" = "$1" ] && return 0
+    say "could-not-run:host:checkout-moved:$2:gated=${1:0:9}:now=${_now:0:9} — HEAD is not the commit the gate started on, so its verdict describes neither; nothing is published"
+    echo "  why: another process switched or reset this checkout while the gate ran (2767-zw6p)"
+    echo "  remedy: give the queue a checkout no session switches (its own worktree), then run again"
+    return 1
+}
 daily_full_run() {
     git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; return 3; }
     _dsha="$(git rev-parse "$REMOTE/$TRUNK")"
@@ -756,6 +772,7 @@ daily_full_run() {
       export TILLANDSIAS_SALVAGE_AUDIT_LIVE=1 TILLANDSIAS_FRONT_DOOR_LIVE=1; eval "$GATE" ) \
         < /dev/null > "$_RUNDIR/daily-full-gate.log" 2>&1
     _drc=$?
+    if ! still_gated "$_dsha" daily-full; then return 3; fi
     _dns="$DAILY_NS"; [ "$_drc" -eq 0 ] || _dns="$DAILY_RED_NS"
     _dref="$_dns/$(date -u +%s)"
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -1335,7 +1352,13 @@ try_batch() {
     t0=$SECONDS
     gate_env_for "$base"
     _lq_phase "${nums[0]}" train train-gate "$ids"
+    _tgh="$(git rev-parse HEAD)"
     ( _gate_clean_env; eval "$GATE" ) < /dev/null > "$_RUNDIR/train-gate.log" 2>&1; rc=$?
+    if ! still_gated "$_tgh" "train-$ids"; then
+        train_log "$ids" "$base" "$union" "could-not-run:checkout-moved" "$((SECONDS - t0))"
+        for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
+        return 0
+    fi
     gs=$((SECONDS - t0))
     if [ "$rc" -ne 0 ]; then
         _td=""
@@ -1870,8 +1893,10 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
     _sh_base="$base_sha"
     _gcmd="$GATE"
     [ "$_lane" = plan-only ] && _gcmd="$PLAN_LANE_CHECK"
+    _sgh="$(git rev-parse HEAD)"
     ( _gate_clean_env; eval "$_gcmd" ) < /dev/null > "$_glog" 2>&1
     _grc=$?
+    if ! still_gated "$_sgh" "#$num"; then requeued=$((requeued + 1)); continue; fi
     _lq_mark "$num" gate
     _lq_phase "$num" "$head" post-gate+push
     grep -o 'skip:class-selector:[^ ]*' "$_glog" > "$_RUNDIR/pr-$num-skips" 2>/dev/null || : > "$_RUNDIR/pr-$num-skips"  # 2174-dail: the gate log is removed on a green land
