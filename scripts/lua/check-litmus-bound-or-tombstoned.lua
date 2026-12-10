@@ -25,9 +25,7 @@ local MIN_FILES = 650
 -- only SHRINKS: an entry whose file now passes, or no longer exists, is itself
 -- a violation, so a fix must delete its line here.
 local CARRIED = {
-    ["litmus-control-dispatch-shape.yaml"] = true,
     ["litmus-publish-local-e2e.yaml"] = true,
-    ["litmus-tray-host-control-socket-unix-shape.yaml"] = true,
 }
 
 

@@ -222,6 +222,10 @@ compile_error!(
 );
 
 mod ca_key_store;
+// Order 2568-yu6q: rotate a running mirror's AppRole material before its
+// 48h SecretID dies under a reused mirror.
+#[cfg(feature = "vault")]
+mod mirror_approle_rotation;
 #[cfg(feature = "vault")]
 // @trace spec:tillandsias-vault — Phase 6 default bootstrap (was Phase 3 opt-in).
 mod vault_bootstrap;
@@ -15067,44 +15071,109 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
 /// verdict is read; an `agent-unauthenticated` one is repaired tray-side
 /// (lockout cleared, mirror recreated with fresh AppRole material, volume
 /// kept). Nothing is recorded between runs, so a deferred repair is simply
-/// retried by the next `--ensure-enclave`. Returns Err (and the caller prints
-/// no `ok:enclave-ensured`) while any mirror stays unrepaired.
+/// retried by the next `--ensure-enclave` (or, since 2746-fc6i, the tray's
+/// next lane tick, which runs the same `mirror_auth_repair::repair_pass`).
+/// Returns Err (and the caller prints no `ok:enclave-ensured`) while any
+/// mirror stays unrepaired.
 ///
-/// @trace order:2568-ut8k
+/// @trace order:2568-ut8k, order:2746-fc6i
 fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
     if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
         return Ok(());
     }
     let rt = podman_runtime()?;
     let client = PodmanClient::new();
-    let mirrors: Vec<String> = match rt.block_on(client.list_containers("tillandsias-git-")) {
-        Ok(list) => list
-            .into_iter()
-            .filter(|c| c.state == "running")
-            .map(|c| c.name)
-            .collect(),
-        Err(e) => {
-            // An outage, not a verdict: say so and let the next run retry.
-            return Err(format!(
-                "deferred:mirror-auth-repair:*:outage\n  why: podman did not list the git \
-                 mirrors ({}).\n  remedy: nothing to do by hand: the next \
-                 `tillandsias --ensure-enclave` retries.",
-                mirror_auth_repair::redact_secrets(&e.to_string())
-            ));
-        }
+    let mut ops = MirrorAuthRepairOps {
+        client: &client,
+        rt: &rt,
+        debug,
     };
+    // An outage listing the mirrors is not a verdict: say so, the next run retries.
+    let outcomes = mirror_auth_repair::repair_pass(&mut ops)?;
     let mut unrepaired = Vec::new();
-    for container in mirrors {
-        let Some(project) = container.strip_prefix("tillandsias-git-") else {
-            continue;
-        };
-        let project = project.to_string();
-        let refs = rt
-            .block_on(client.execute(
+    for (project, outcome) in outcomes {
+        let line = outcome.line(&project);
+        if outcome.is_unrepaired() {
+            eprintln!("[tillandsias] {line}");
+            unrepaired.push(line);
+        } else if outcome != mirror_auth_repair::Outcome::Healthy {
+            println!("{line}");
+        } else if debug {
+            eprintln!("[tillandsias] {line}");
+        }
+        // 2568-yu6q: a healthy mirror's material still ages out at 48h.
+        #[cfg(feature = "vault")]
+        if outcome == mirror_auth_repair::Outcome::Healthy
+            && let Err(line) = rotate_mirror_material_if_due(
+                &mut ops,
+                &format!("tillandsias-git-{project}"),
+                &project,
+            )
+        {
+            unrepaired.push(line);
+        }
+    }
+    if unrepaired.is_empty() {
+        Ok(())
+    } else {
+        Err(unrepaired.join("\n"))
+    }
+}
+
+/// ORDER 2746-fc6i: the mirror auth repair on the tray's EXISTING lane tick
+/// (`tray::spawn_lane_adoption`'s lane-freshness loop; the pass runs every 5th 60 s tick). No
+/// timer of its own. The decision is `--ensure-enclave`'s own
+/// (`mirror_auth_repair::repair_pass`, behind the no-live-lanes rule); the
+/// tick only logs each mirror's deferral or refusal once per state change.
+/// Rotation (2568-yu6q) stays with `--ensure-enclave` for now.
+///
+/// @trace order:2746-fc6i
+#[cfg(feature = "tray")]
+pub(crate) fn tray_tick_mirror_auth_repair(log: &mut mirror_auth_repair::TickLog, debug: bool) {
+    if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
+        return;
+    }
+    let Ok(rt) = podman_runtime() else {
+        return;
+    };
+    let client = PodmanClient::new();
+    let mut ops = MirrorAuthRepairOps {
+        client: &client,
+        rt: &rt,
+        debug,
+    };
+    for line in mirror_auth_repair::tray_tick(&mut ops, log) {
+        tracing::warn!(spec = "git-mirror-service", order = "2746-fc6i", "{line}");
+        eprintln!("[tillandsias] {line}");
+    }
+}
+
+/// ORDER 2746-fc6i: the mirror listing and verdict read shared by
+/// `--ensure-enclave` and the tray tick.
+impl mirror_auth_repair::MirrorPassOps for MirrorAuthRepairOps<'_> {
+    fn running_mirrors(&mut self) -> Result<Vec<String>, mirror_auth_repair::StepError> {
+        self.rt
+            .block_on(self.client.list_containers("tillandsias-git-"))
+            .map(|list| {
+                list.into_iter()
+                    .filter(|c| c.state == "running")
+                    .filter_map(|c| c.name.strip_prefix("tillandsias-git-").map(str::to_string))
+                    .collect()
+            })
+            .map_err(|e| {
+                mirror_auth_repair::StepError::from_message(format!(
+                    "podman did not list the git mirrors: {e}"
+                ))
+            })
+    }
+
+    fn verdict_refs(&mut self, project: &str) -> String {
+        self.rt
+            .block_on(self.client.execute(
                 OperationKind::Container,
                 &[
                     "exec".into(),
-                    container.clone(),
+                    format!("tillandsias-git-{project}"),
                     "git".into(),
                     "-C".into(),
                     format!("/srv/git/{project}"),
@@ -15116,27 +15185,7 @@ fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
             .ok()
             .filter(|o| o.success())
             .map(|o| o.stdout)
-            .unwrap_or_default();
-        let mut ops = MirrorAuthRepairOps {
-            client: &client,
-            rt: &rt,
-            debug,
-        };
-        let outcome = mirror_auth_repair::repair_mirror(&project, &refs, &mut ops);
-        let line = outcome.line(&project);
-        if outcome.is_unrepaired() {
-            eprintln!("[tillandsias] {line}");
-            unrepaired.push(line);
-        } else if outcome != mirror_auth_repair::Outcome::Healthy {
-            println!("{line}");
-        } else if debug {
-            eprintln!("[tillandsias] {line}");
-        }
-    }
-    if unrepaired.is_empty() {
-        Ok(())
-    } else {
-        Err(unrepaired.join("\n"))
+            .unwrap_or_default()
     }
 }
 
@@ -15240,6 +15289,96 @@ impl mirror_auth_repair::RepairOps for MirrorAuthRepairOps<'_> {
                 .map(|_| ())
             })
             .map_err(mirror_auth_repair::StepError::from_message)
+    }
+}
+
+/// Order 2568-yu6q: the real side of `mirror_approle_rotation::RotationOps`,
+/// sharing the lane listing and the volume-keeping recreate with the
+/// 2568-ut8k auth repair.
+#[cfg(feature = "vault")]
+impl mirror_approle_rotation::RotationOps for MirrorAuthRepairOps<'_> {
+    fn live_lanes(&mut self) -> Result<Vec<String>, mirror_auth_repair::StepError> {
+        mirror_auth_repair::RepairOps::live_lanes(self)
+    }
+
+    fn recreate_mirror(&mut self, project: &str) -> Result<(), mirror_auth_repair::StepError> {
+        mirror_auth_repair::RepairOps::recreate_mirror(self, project)
+    }
+
+    fn retire(
+        &mut self,
+        project: &str,
+        superseded: Vec<(String, String)>,
+    ) -> mirror_approle_rotation::RetireOutcome {
+        let container = format!("tillandsias-git-{project}");
+        self.rt.block_on(retire_rotated_mirror_material(
+            self.client,
+            &container,
+            superseded,
+            self.debug,
+        ))
+    }
+}
+
+/// Order 2568-yu6q: the rotation half of the mirror pass of
+/// `--ensure-enclave`. Reads the issued-at label (or `Created`) of a mirror
+/// the auth repair found healthy and rotates it when due. Deferred is printed
+/// and not fatal (the mirror still works; due-at leaves a full token lifetime
+/// of margin); only an operator-needed refusal is returned as `Err`.
+#[cfg(feature = "vault")]
+fn rotate_mirror_material_if_due(
+    ops: &mut MirrorAuthRepairOps<'_>,
+    container: &str,
+    project: &str,
+) -> Result<(), String> {
+    use mirror_approle_rotation::{RotationOutcome, parse_material_record, rotate_mirror};
+    let record = ops
+        .rt
+        .block_on(ops.client.execute(
+            OperationKind::Inspect,
+            &[
+                "inspect".into(),
+                "--format".into(),
+                mirror_approle_rotation::material_inspect_format(),
+                container.to_string(),
+            ],
+        ))
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| parse_material_record(&o.stdout))
+        .unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let outcome = rotate_mirror(
+        project,
+        &record,
+        now,
+        tillandsias_vault_client::APPROLE_AGENT_SECRET_ID_TTL_SECS,
+        vault_bootstrap::APPROLE_TOKEN_MAX_TTL_SECS,
+        ops,
+    );
+    let line = outcome.line(project);
+    match outcome {
+        RotationOutcome::NotDue(_) => {
+            if ops.debug {
+                eprintln!("[tillandsias] {line}");
+            }
+            Ok(())
+        }
+        RotationOutcome::Rotated(_) => {
+            println!("{line}");
+            Ok(())
+        }
+        RotationOutcome::Deferred(_) => {
+            eprintln!("[tillandsias] {line}");
+            Ok(())
+        }
+        RotationOutcome::Refused(_) => {
+            eprintln!("[tillandsias] {line}");
+            Err(line)
+        }
     }
 }
 
@@ -22636,6 +22775,127 @@ async fn acquire_mirror_bringup_lock(
     .map_err(|e| format!("mirror bring-up lock task failed: {e}"))?
 }
 
+/// Order 2568-yu6q. `Some(superseded accessors)` when the running mirror's
+/// AppRole material is due for rotation AND no live sibling lane depends on the
+/// mirror; `None` otherwise (fresh, unreadable, or deferred under a sibling).
+///
+/// Deferral under a sibling is loud but not fatal: the mirror still works, and
+/// due-at (`ttl - max_ttl`) leaves a full token lifetime of margin before the
+/// Agent could fail a re-login. Order 443 forbids recreating under a sibling.
+#[cfg(feature = "vault")]
+async fn mirror_material_rotation_plan(
+    client: &PodmanClient,
+    git_container_name: &str,
+    debug: bool,
+) -> Option<Vec<(String, String)>> {
+    use mirror_approle_rotation::{RotationDecision, parse_material_record, rotation_decision};
+    let out = client
+        .execute(
+            OperationKind::Inspect,
+            &[
+                "inspect".into(),
+                "--format".into(),
+                mirror_approle_rotation::material_inspect_format(),
+                git_container_name.to_string(),
+            ],
+        )
+        .await
+        .ok()
+        .filter(|o| o.success())?;
+    let record = parse_material_record(&out.stdout);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    let ttl = tillandsias_vault_client::APPROLE_AGENT_SECRET_ID_TTL_SECS;
+    let max_ttl = crate::vault_bootstrap::APPROLE_TOKEN_MAX_TTL_SECS;
+    let decision = rotation_decision(record.issued_at_unix, now, ttl, max_ttl);
+    let RotationDecision::Rotate { age_secs } = decision else {
+        if debug {
+            eprintln!(
+                "[tillandsias] [forge-launch] mirror {git_container_name} AppRole material: {decision:?} (order 2568-yu6q)"
+            );
+        }
+        return None;
+    };
+    let siblings: Vec<String> = match client.list_containers("tillandsias-").await {
+        Ok(containers) => containers
+            .into_iter()
+            .filter(|c| is_active_lane_container(&c.name, &c.state))
+            .map(|c| c.name)
+            .collect(),
+        Err(e) => vec![format!("<container listing failed: {e}>")],
+    };
+    if !siblings.is_empty() {
+        eprintln!(
+            "[tillandsias] [forge-launch] WARNING: mirror-approle-rotation-deferred: \
+             {git_container_name}'s Vault AppRole material is {}h old (rotation due at {}h) \
+             but live lanes {siblings:?} depend on the mirror, so it is not recreated under \
+             them (order 443). Why: its SecretID expires at {}h and Vault Agent cannot \
+             re-login after that. Remedy: let the sibling lanes finish; the next launch or \
+             `tillandsias --ensure-enclave` with no live lane rotates it (order 2568-yu6q).",
+            age_secs / 3600,
+            ttl.saturating_sub(max_ttl) / 3600,
+            ttl / 3600,
+        );
+        return None;
+    }
+    eprintln!(
+        "[tillandsias] [forge-launch] mirror-approle-rotation: {git_container_name}'s Vault \
+         AppRole material is {}h old; recreating it with fresh material before the SecretID \
+         expires (named volume kept; order 2568-yu6q)",
+        age_secs / 3600
+    );
+    Some(record.accessors)
+}
+
+/// Order 2568-yu6q. After a rotation recreate, destroy the superseded
+/// accessors only once the NEW Agent has written its token sink. One check, no
+/// polling: the mirror's entrypoint waits for the Agent's first token before it
+/// signals ready, so an absent sink here means "not observed" and the old
+/// material is kept (bounded by its 48h server TTL), never destroyed blind.
+#[cfg(feature = "vault")]
+async fn retire_rotated_mirror_material(
+    client: &PodmanClient,
+    git_container_name: &str,
+    superseded: Vec<(String, String)>,
+    debug: bool,
+) -> mirror_approle_rotation::RetireOutcome {
+    use mirror_approle_rotation::{RetireOutcome, retire_superseded};
+    let observed = client
+        .execute(
+            OperationKind::Container,
+            &[
+                "exec".into(),
+                git_container_name.to_string(),
+                "test".into(),
+                "-s".into(),
+                "/tmp/tillandsias-vault-token".into(),
+            ],
+        )
+        .await
+        .map(|o| o.success())
+        .unwrap_or(false);
+    let outcome = retire_superseded(observed, superseded, |role, accessor| async move {
+        crate::vault_bootstrap::destroy_superseded_auto_auth_accessor(&role, &accessor, debug).await
+    })
+    .await;
+    match &outcome {
+        RetireOutcome::Destroyed(n) => {
+            if debug {
+                eprintln!(
+                    "[tillandsias] mirror-approle-rotation: destroyed {n} superseded accessor(s)"
+                );
+            }
+        }
+        other => eprintln!(
+            "[tillandsias] mirror-approle-rotation: superseded material not fully \
+             retired ({other:?}); the 48h server-side SecretID TTL bounds what was kept"
+        ),
+    }
+    outcome
+}
+
 /// Ensure the project's git mirror and the shared inference container for a
 /// forge launch, per the operator's order-443 per-component concurrency rule:
 /// the STATEFUL mirror is ensure-if-running (never replace a healthy one a
@@ -22675,6 +22935,18 @@ async fn ensure_shared_git_and_inference_for_launch(
         Reuse(Option<String>),
         Create,
     }
+    // Order 2568-yu6q: accessors of the material a rotated mirror was running
+    // with, destroyed only after the replacement's Agent holds a token.
+    #[cfg(feature = "vault")]
+    let mut rotation_superseded: Vec<(String, String)> = Vec::new();
+    #[cfg(feature = "vault")]
+    let rotation_due = if git_mirror_running {
+        mirror_material_rotation_plan(client, &git_container_name, debug).await
+    } else {
+        None
+    };
+    #[cfg(not(feature = "vault"))]
+    let rotation_due: Option<Vec<(String, String)>> = None;
     let plan: MirrorPlan = if git_mirror_running {
         // ONE inspect feeds both the order-606-bvnp D13 identity recovery and
         // the order-666-qbjd upgrade-skew check — a second read could diverge.
@@ -22732,6 +23004,14 @@ async fn ensure_shared_git_and_inference_for_launch(
                      tillandsias-mirror-{project_name}."
                 ));
             }
+        } else if let Some(superseded) = rotation_due {
+            #[cfg(feature = "vault")]
+            {
+                rotation_superseded = superseded;
+            }
+            #[cfg(not(feature = "vault"))]
+            let _ = superseded;
+            MirrorPlan::Create
         } else {
             if debug {
                 eprintln!(
@@ -22863,24 +23143,64 @@ async fn ensure_shared_git_and_inference_for_launch(
             } else {
                 None
             };
+            #[allow(unused_mut)]
+            let mut git_run_args = build_git_run_args(
+                project_name,
+                Some(&forge_launch_mirror_id),
+                certs_dir,
+                &versioned_image_tag("git", version),
+                project_remote_url,
+                project_default_branch,
+                git_vault_secret.as_deref(),
+                git_signer_secret.as_deref(),
+            );
+            // Order 2568-yu6q: record WHEN this material was issued and its
+            // non-secret accessors on the container, so a later ensure (in any
+            // process) can rotate it before the 48h SecretID TTL runs out.
+            #[cfg(feature = "vault")]
+            {
+                let accessors: Vec<(String, String)> = [&git_vault_secret, &git_signer_secret]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| crate::vault_bootstrap::auto_auth_accessor_for(name))
+                    .collect();
+                let issued_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let mut labels = vec![
+                    "--label".to_string(),
+                    format!("{}={issued_at}", mirror_approle_rotation::ISSUED_AT_LABEL),
+                ];
+                if !accessors.is_empty() {
+                    labels.push("--label".to_string());
+                    labels.push(format!(
+                        "{}={}",
+                        mirror_approle_rotation::ACCESSORS_LABEL,
+                        mirror_approle_rotation::render_accessors(&accessors)
+                    ));
+                }
+                git_run_args.splice(0..0, labels);
+            }
             client
                 .run_container_observed(
                     "forge-launch-git",
                     &git_container_name,
-                    &build_git_run_args(
-                        project_name,
-                        Some(&forge_launch_mirror_id),
-                        certs_dir,
-                        &versioned_image_tag("git", version),
-                        project_remote_url,
-                        project_default_branch,
-                        git_vault_secret.as_deref(),
-                        git_signer_secret.as_deref(),
-                    ),
+                    &git_run_args,
                     debug,
                 )
                 .await
                 .map_err(|e| format!("[forge-launch] failed to start git: {e}"))?;
+            #[cfg(feature = "vault")]
+            if !rotation_superseded.is_empty() {
+                retire_rotated_mirror_material(
+                    client,
+                    &git_container_name,
+                    std::mem::take(&mut rotation_superseded),
+                    debug,
+                )
+                .await;
+            }
             Some(forge_launch_mirror_id)
         }
     };
