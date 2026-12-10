@@ -278,7 +278,7 @@ nothing parses unless the litmus launcher runs; an operator-prompt or `./repeat`
 cycle emits it into the void. `record` closes that: it runs the SAME
 verification and appends the verified line to the per-host ledger under
 `plan/mo-full-attestations.d/<host>.md`, a committed, machine-parseable log the
-local gate (`scripts/check-mo-full-attestations.sh`, wired into
+local gate (`scripts/lua/check-mo-full-attestations.lua`, wired into
 `./build.sh --check`) re-verifies. Automation consumes the ledger, never the
 transcript. The ledger line attests the cycle's WORK head; committing the
 ledger moves the head, so the terminal marker is re-derived at the head that
@@ -2630,7 +2630,7 @@ Before exit:
    emit a marker — treat it as a blocker (a missing marker is itself the loud
    failure). The ledger line and the emitted line differ by exactly the
    bookkeeping commit; both are real commits the local gate
-   (`scripts/check-mo-full-attestations.sh`) verifies exist and are reachable.
+   (`scripts/lua/check-mo-full-attestations.lua`) verifies exist and are reachable.
    This gives EVERY full-mode lane the same convergence verification the
    litmus launcher's `check` applies to its one lane, and leaves a durable
    record that outlives the transcript. The marker is the machine attestation
