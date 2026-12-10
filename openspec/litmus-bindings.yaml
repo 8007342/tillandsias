@@ -526,6 +526,7 @@ specs:
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape
   - litmus:spec-index-ensure-refusals-carry-affordance
+  - litmus:local-experts-every-lane
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:lane-observed-startup-log
   - litmus:plan-status-detail
