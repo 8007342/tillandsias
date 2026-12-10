@@ -218,6 +218,15 @@ When nothing clears the refusal floor, the answer SHALL carry
 `relevance.verdict = no_relevant_hit` with a `why` (best score, floor and
 its source) and a `remedy` (do not cite; fall back deliberately to code
 search), while still listing every scored excerpt.
+When any hit clears the per-hit floor, `results` SHALL list the above-floor
+hits first, by score descending across tiers, and the below-floor hits after
+them (kept, `above_floor: false`); each hit SHALL carry its `tier` (`project`
+or `cheatsheet`) and the answer its `ordering`. Scores and floors are not
+changed by the ordering (order 2761-kb3f).
+
+#### Scenario: above-floor hits are listed first across tiers
+- **WHEN** the project tier is under the floor with hits at 0.464, 0.434, 0.413 and 0.429, and the cheatsheet tier holds 0.657, 0.593, 0.619 and 0.480 (doris's 2026-12-10 replay, Qwen3-Embedding-0.6B, floor 0.55)
+- **THEN** result 1 is the 0.657 cheatsheet hit, no below-floor hit precedes an above-floor one, and all eight hits keep their tier
 
 #### Scenario: doris's off-topic link-page hit
 - **WHEN** a Qwen3-Embedding index answers a ComfyUI-studio question with `openspec/specs/link-page/spec.md` at 0.46
