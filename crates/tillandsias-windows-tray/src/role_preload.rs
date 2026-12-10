@@ -46,6 +46,8 @@ pub struct PreloadSet {
     pub chat: Vec<String>,
     /// `ctx_size` sent with every chat-model load (order 2611-m2w7).
     pub chat_ctx_size: u64,
+    /// Per-model llama.cpp args from the profile (order 2708-mmnv).
+    pub llamacpp_args: std::collections::BTreeMap<String, String>,
 }
 
 /// Roles whose models answer chat turns, so load with the context bound.
@@ -97,6 +99,13 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
+        llamacpp_args: p
+            .get("llamacpp_args")
+            .and_then(|m| m.as_object())
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| v.as_str().map(|a| (k.clone(), a.to_string())))
+            .collect(),
     })
 }
 
@@ -117,11 +126,13 @@ pub fn chat_policy(
         .filter_map(|m| m.as_str().map(str::to_string))
         .collect();
     let ctx = u32::try_from(set.chat_ctx_size).map_err(|e| e.to_string())?;
-    Ok(tillandsias_lemonade_relay::ChatPolicy::from_profile(
+    let mut policy = tillandsias_lemonade_relay::ChatPolicy::from_profile(
         set.chat.into_iter().collect(),
         Some(ctx),
         fat,
-    ))
+    );
+    policy.llamacpp_args = set.llamacpp_args;
+    Ok(policy)
 }
 
 /// Every id Lemonade reports `downloaded: true`.
@@ -243,7 +254,11 @@ fn load_body(id: &str, set: &PreloadSet) -> String {
     if id == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&id) {
         embed_load_body(id)
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size }).to_string()
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size });
+        if let Some(a) = set.llamacpp_args.get(id) {
+            v["llamacpp_args"] = a.as_str().into();
+        }
+        v.to_string()
     } else {
         serde_json::json!({ "model_name": id }).to_string()
     }
