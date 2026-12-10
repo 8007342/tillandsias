@@ -1423,7 +1423,7 @@ try_batch() {
         _tref="$(printf '%s\n' "$_tout" | grep -m1 -E '(^|: )(refused|violation|blocked|fail):|not applicable')"
         # The files a refusal names, as the stale-base guard prints them: four
         # spaces of indent under "Files that would be reverted".
-        _tfiles="$(printf '%s\n' "$_tout" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/{s/^    \([^ ].*\)$/\1/p}')"
+        _tfiles="$(printf '%s\n' "$_tout" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/{s/^    \([^ ].*\)$/\1/p;}')"
         if [ -n "$_tfiles" ]; then
             i=0
             for n in "${nums[@]}"; do
@@ -1439,7 +1439,7 @@ try_batch() {
         if [ -n "$_tcul" ] && [ "$(printf '%s' "$_tcul" | wc -w)" -lt "${#nums[@]}" ]; then
             say "train:push-refused:$_tcf — ${_tref:-the push was refused}; the member deleting it leaves the train and its own gate and push judge it; the rest ride one more train"
             _train_drop="$_train_drop$_tcul"; _train_again=1
-            train_log "$ids" "$base" "$union" "green:push-refused:culprit=$(printf '%s' "${_tcul% }" | sed 's/ /,#/g; s/^/#/')" "$gs"
+            train_log "$ids" "$base" "$union" "green:push-culprit=$(printf '%s' "${_tcul% }" | sed 's/ /,#/g; s/^/#/')" "$gs"
         else
             say "train:push-did-not-land:rc=$_trc — nothing landed; first refusal: ${_tref:-no refusal line in the push output}; members $ids go one at a time"
             train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
