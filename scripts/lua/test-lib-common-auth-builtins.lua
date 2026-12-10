@@ -39,6 +39,7 @@ local T = fixture.new("lib-common-auth-builtins")
 local SH = fixture.which("bash") or fixture.posix_shell()
 local ROOT = fixture.repo_root()
 local LIB = "images/default/lib-common.sh"
+local TIP_LITERAL = 'grep -qiF -- "$provider" <<<'
 
 local added = text.trim(T:run{ "git", "log", "-n", "1", "--format=%H",
     "-Sprintf -v probe_content", "--", LIB, cwd = ROOT }.stdout or "")
@@ -46,6 +47,14 @@ local pre_ref = added ~= "" and (added .. "^") or "HEAD"
 local pr = T:run{ "git", "show", pre_ref .. ":" .. LIB, cwd = ROOT }
 if pr.code ~= 0 then T:skip("no-pre-port-lib:" .. pre_ref .. " (shallow clone?)") end
 local PRE, NOW = pr.stdout, fs.read(LIB)
+-- The premise measures THIS bundle: its pre-port parent against the commit
+-- that finished it (TIP_LITERAL's), not the live file, which later bundles
+-- keep shrinking (2747-uhab broke a whole-file premise that read NOW).
+local tip = text.trim(T:run{ "git", "log", "-n", "1", "--format=%H", "-S" .. TIP_LITERAL, "--", LIB, cwd = ROOT }.stdout or "")
+if tip ~= "" then
+    local tr = T:run{ "git", "show", tip .. ":" .. LIB, cwd = ROOT }
+    if tr.code == 0 then NOW = tr.stdout end
+end
 
 local COUNTED = { jq = true, grep = true, tr = true, awk = true, cat = true }
 local function forks(body)
