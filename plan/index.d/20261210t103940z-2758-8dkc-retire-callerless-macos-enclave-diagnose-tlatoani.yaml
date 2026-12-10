@@ -10,6 +10,8 @@ packets:
     estimated_hours: 0.5
     observed_by: tlatoanis-macbook-air
     verifiable_closure: "test ! -e scripts/diagnose-macos-enclave.sh"
+    unscoreable: |
+      a deletion: no litmus can pin the absence of a caller-less script beyond the verifiable_closure file test
     title: |
       Retire the caller-less scripts/diagnose-macos-enclave.sh
     context: |
