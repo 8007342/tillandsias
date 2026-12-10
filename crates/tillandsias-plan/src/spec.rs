@@ -2802,6 +2802,73 @@ mod tests {
         }
     }
 
+    /// ORDER 2693-masq. The Qwen3-Embedding floor is calibrated on the
+    /// labelled scores in openspec/groundtruth/local-experts/
+    /// floor-calibration-qwen3-embedding.jsonl (memo, CPU, with the query
+    /// instruction; doris's row numbers; doris's live case). Every row must
+    /// land where it is labelled: off-topic refused, on-topic accepted, and
+    /// the one recorded false refusal stays named in the data, not hidden.
+    /// The live case — a link-page spec hit at 0.46 answering a ComfyUI
+    /// question, marked above_floor under the old per-hit floor 0.45 — must
+    /// be refused by BOTH the coverage floor and the per-hit floor.
+    #[test]
+    fn qwen3_embedding_floor_refuses_the_live_off_topic_hit_and_keeps_recall() {
+        const MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert!(
+            matches!(src, FloorSource::Table(_)),
+            "{MODEL} must have a measured EMBEDDER_FLOORS row, got {}",
+            src.label()
+        );
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off) = (Vec::new(), 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            let want = v["expect"] == "accept";
+            if accepted != want {
+                wrong.push(format!(
+                    "{} best={best} floor={floor} per_hit={per_hit} expect={}",
+                    v["id"], v["expect"]
+                ));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => off += 1,
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert!(on >= 10 && off >= 8, "the labelled set shrank: on={on} off={off}");
+        // recall arm: at most one labelled on-topic row is refused
+        assert!(on_ok + 1 >= on, "on-topic accepted {on_ok}/{on}");
+        // the live case, by its number
+        assert!(0.46 < per_hit, "per-hit floor {per_hit} still marks 0.46 relevant");
+        assert!(0.46 < floor, "coverage floor {floor} still accepts 0.46");
+    }
+
+    /// Negative control for the pinned literals above: the nomic row and the
+    /// default per-hit floor are not moved by the Qwen3 calibration.
+    #[test]
+    fn qwen3_calibration_leaves_nomic_and_the_default_per_hit_floor_alone() {
+        assert_eq!(floor_from_table("nomic-embed-text").0, 0.62);
+        assert_eq!(
+            RefusalThresholds::for_embedder("nomic-embed-text").0.min_score,
+            retrieve_min_score()
+        );
+        assert_eq!(
+            RefusalThresholds::for_embedder("bge-m3").0.min_score,
+            retrieve_min_score()
+        );
+    }
+
     /// ORDER 821-73es. The sourdough shape: k real chunks, none similar
     /// enough. The decision is out-of-coverage carrying the best score, never
     /// a kept set of irrelevant-but-real citations.
