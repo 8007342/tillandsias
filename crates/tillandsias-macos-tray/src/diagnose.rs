@@ -3087,6 +3087,14 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
                 }
             };
         eprintln!("[opencode] control wire ready; launching forge in guest…");
+        // 2714-v64k: announce the host Lemonade relay to this boot BEFORE the
+        // forge launches, so the forge is created with TILLANDSIAS_LEMONADE_URL.
+        // The GUI announces on its status stream's Ready transition; this CLI
+        // lane never runs that stream, so without this call its forge got an
+        // empty URL (v56.12.10.1 darwin smoke). A no-op unless opted in.
+        if let Err(e) = crate::lemonade_relay::vz::announce(vz.clone()).await {
+            eprintln!("[opencode] lemonade relay announce: {e}");
+        }
 
         let headless_cmd =
             with_measurement_lane_stop(opencode_guest_command(&cloud, prompt.as_deref()), &|k| {
@@ -3290,6 +3298,30 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// 2714-v64k: the CLI --opencode lane announces the Lemonade relay
+    /// after Ready and before it launches the forge (the GUI path does it on
+    /// its status stream, which this lane never runs).
+    #[test]
+    fn opencode_main_announces_the_lemonade_relay_before_the_forge_launch() {
+        let src = include_str!("diagnose.rs");
+        let body = src
+            .split("pub fn opencode_main(")
+            .nth(1)
+            .and_then(|b| b.split("\npub fn ").next())
+            .expect("opencode_main body");
+        let ready = body.find(".wait_phase_ready(").expect("waits for Ready");
+        let announce = body
+            .find("lemonade_relay::vz::announce(")
+            .expect("opencode_main must announce the lemonade relay");
+        let launch = body
+            .find("opencode_guest_command(")
+            .expect("launches the forge");
+        assert!(
+            ready < announce && announce < launch,
+            "announce must sit between Ready and the forge launch"
+        );
+    }
+
     use tillandsias_control_wire::secure_wire_mode::{SecureWireMode, parse_secure_wire_mode};
 
     use super::headless_service_line;
