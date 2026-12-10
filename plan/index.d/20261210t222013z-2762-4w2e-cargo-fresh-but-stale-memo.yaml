@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: expert-capability-skew-step-flakes-under-concurrent-gates
+    event: {type: note, ts: "2026-12-10T22:20:13Z", host: memo, summary: "NEW EVIDENCE, a likely root cause: on memo's main clone (2026-12-10 ~22:15Z), after a pull, `cargo build --release -p tillandsias-plan` finished in 0.12 s (cargo judged it fresh) while check-plan-binary-current.sh reported stale:validator-surface (built-from 1117e459ee9783cb vs checkout cb45dc1cd0a5dbb1). Touching crates/tillandsias-plan/build.rs and src/main.rs forced a rebuild that matched. So the validator-surface hash covers bytes cargo doesn't track (a missing rerun-if-changed in build.rs, or an include outside the crate's tracked inputs), and a rebuild can leave a stale binary that cargo calls current. Next: diff the surface's input list against build.rs's rerun-if-changed set."}
