@@ -3513,6 +3513,11 @@ fn apply_vm_status(
         let mut guard = menu_state.lock().unwrap();
         let new_login_runtime_ready =
             matches!(phase, tillandsias_control_wire::VmPhase::Ready) && podman_ready;
+        // 2760-ehdr: wake any --exec-guest call the relay is holding.
+        crate::guest_exec_relay::note_guest_ready(matches!(
+            phase,
+            tillandsias_control_wire::VmPhase::Ready
+        ));
         if guard.podman_ready != podman_ready
             || guard.login_runtime_ready != new_login_runtime_ready
         {
