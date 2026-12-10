@@ -115,3 +115,10 @@ scripts/setup-podman-registries.sh
 # end users verify a download with it, with no plan binary, under bash 3.2 on
 # macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
 scripts/verify.sh
+# ...nor the competing-gate detector, for two reasons: with-tillandsias-builder.sh
+# runs it before every cargo dispatch, including the one that BUILDS the plan
+# binary, so a Lua port would depend on what it gates; and its positive control
+# reads its OWN environ for the wrapper's TILLANDSIAS_WRAPPER_MARK/_TOKEN, which
+# the runner's scrubbed child env and credential-name refusal cannot carry
+# (coordinator ruling 2026-12-10, 2761-h4fg; no shell-fallback port).
+scripts/check-no-competing-gate.sh

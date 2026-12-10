@@ -3,10 +3,8 @@
 # May only DESCEND: give the site a "${TMPDIR:-/tmp}/<name>.XXXXXX" template and lower its line.
 scripts/build-macos-tray.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-forge-findings-persisted.sh 1
 scripts/check-mcp-expert-health.sh 1
 scripts/check-mcp-live-build.sh 1
-scripts/check-mcp-surface.sh 1
 scripts/check-mo-full-attestations.sh 1
 scripts/check-plan-binary-current.sh 1
 scripts/check-release-asset-integrity.sh 1

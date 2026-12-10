@@ -30,7 +30,7 @@ preconditions:
 
 critical_path:
   - step: "the addendum file exists and carries the findings-persistence gate"
-    command: "test -f images/default/startup-context-addendum.md && grep -q 'check-forge-findings-persisted.sh' images/default/startup-context-addendum.md && grep -qi 'did not PUSH' images/default/startup-context-addendum.md && echo 'ok: addendum-carries-gate'"
+    command: "test -f images/default/startup-context-addendum.md && grep -q 'check-forge-findings-persisted.lua' images/default/startup-context-addendum.md && grep -qi 'did not PUSH' images/default/startup-context-addendum.md && echo 'ok: addendum-carries-gate'"
     timeout_ms: 3000
     expected_behavior: "ok: addendum-carries-gate"
 
@@ -75,7 +75,7 @@ critical_path:
   - step: "appending an addendum to a generated context yields a file carrying the gate (functional)"
     # Exercises the append semantics themselves against real files, so the pin is
     # not purely structural.
-    command: "d=$(mktemp -d); printf '# Forge Startup Context\\n\\n## Plan entry points\\n' > \"$d/ctx.md\"; { printf '\\n'; cat images/default/startup-context-addendum.md; } >> \"$d/ctx.md\"; grep -q 'check-forge-findings-persisted.sh' \"$d/ctx.md\" && grep -q 'Forge Startup Context' \"$d/ctx.md\" && echo 'ok: append-preserves-both' || { echo FAIL; rm -rf \"$d\"; exit 1; }; rm -rf \"$d\""
+    command: "d=$(mktemp -d); printf '# Forge Startup Context\\n\\n## Plan entry points\\n' > \"$d/ctx.md\"; { printf '\\n'; cat images/default/startup-context-addendum.md; } >> \"$d/ctx.md\"; grep -q 'check-forge-findings-persisted.lua' \"$d/ctx.md\" && grep -q 'Forge Startup Context' \"$d/ctx.md\" && echo 'ok: append-preserves-both' || { echo FAIL; rm -rf \"$d\"; exit 1; }; rm -rf \"$d\""
     timeout_ms: 8000
     expected_behavior: "ok: append-preserves-both"
 
@@ -130,7 +130,7 @@ critical_path:
   - step: "AGENTS.md states the rule at CHECKOUT level (live without an image rebuild)"
     # The surface that cannot be stale. An agent whose only bootstrap is the
     # checkout must still meet the gate.
-    command: "grep -q 'check-forge-findings-persisted.sh' AGENTS.md && grep -qi 'did not PUSH is a finding you destroyed' AGENTS.md && echo 'ok: agents-md-states-rule'"
+    command: "grep -q 'check-forge-findings-persisted.lua' AGENTS.md && grep -qi 'did not PUSH is a finding you destroyed' AGENTS.md && echo 'ok: agents-md-states-rule'"
     timeout_ms: 3000
     expected_behavior: "ok: agents-md-states-rule"
 

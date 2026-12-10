@@ -7620,8 +7620,8 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking the forge findings-persistence fixture (1063-nraf, 741-3y48; 283ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-forge-findings-persisted.sh" fixture 2>&1; then
-        _error "scripts/check-forge-findings-persisted.sh fixture failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    if ! _run_lua_decider "scripts/lua/test-forge-findings-persisted.lua" 2>&1; then
+        _error "scripts/lua/test-forge-findings-persisted.lua failed (the .sh fixture, ported in 2761-h4fg) — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the git credential helper fixture (1063-nraf; 28ms)..."
