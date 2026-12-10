@@ -1064,14 +1064,26 @@ spec_answer_envelope() {
     if [ -z "$(capability_gap "ask")" ]; then
         # The spec expert's own model override wins; unset leaves the
         # pipeline's TILLANDSIAS_INFERENCE_MODEL default in charge.
+        # ORDER 2763-q2jq: stderr is CAPTURED, not discarded. A failing `ask`
+        # used to surface as "exited non-zero — experts state: degraded(...)",
+        # which blamed the experts state for whatever the binary had said
+        # (live: "read plan/index.yaml" in a project with no plan/).
+        local ask_err ask_out ask_rc=0
+        ask_err="$(mktemp "${TMPDIR:-/tmp}/forge-plan-ask.XXXXXX")" || ask_err=/dev/null
         if [ -n "${TILLANDSIAS_SPEC_EXPERT_MODEL:-}" ]; then
-            TILLANDSIAS_INFERENCE_MODEL="$TILLANDSIAS_SPEC_EXPERT_MODEL" \
-                "$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
-                || unsupported_envelope "tillandsias-plan ask exited non-zero — experts state: $(experts_state_line)"
+            ask_out="$(TILLANDSIAS_INFERENCE_MODEL="$TILLANDSIAS_SPEC_EXPERT_MODEL" \
+                "$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>"$ask_err")" || ask_rc=$?
         else
-            "$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
-                || unsupported_envelope "tillandsias-plan ask exited non-zero — experts state: $(experts_state_line)"
+            ask_out="$("$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>"$ask_err")" || ask_rc=$?
         fi
+        if [ "$ask_rc" -eq 0 ] && [ -n "$ask_out" ]; then
+            printf '%s\n' "$ask_out"
+        else
+            local ask_msg=""
+            [ "$ask_err" = /dev/null ] || ask_msg="$(grep -v '^warning:' "$ask_err" | tail -n 3 | tr '\n' ' ')"
+            unsupported_envelope "tillandsias-plan ask exited $ask_rc: ${ask_msg:-no stderr} — why: the spec expert binary failed before answering, so this is that error, not a missing index; remedy: fix what the error names (a stale binary: rebuild tillandsias-plan; then experts_retrieve still answers from the index) — experts state: $(experts_state_line)"
+        fi
+        [ "$ask_err" = /dev/null ] || rm -f "$ask_err"
         return 0
     fi
     # ORDER 569. spec-retrieve/spec-envelope arrived with order 547; anything

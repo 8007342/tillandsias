@@ -105,7 +105,12 @@
       "model": "lemonade-router/auto",
       "mode": "subagent",
       "description": "Local subagent on the best downloaded Lemonade model (in-forge router). May call sibling local lemon-* subagents and answers its parent; never calls a cloud agent.",
-      "prompt": "You are lemon-router, a local subagent on the best local model for the turn. Before you write or change code, get targeted project context: task the lemon-experts subagent with a precise question (the spec, function or convention you need), or call forge-plan_spec_answer / forge-plan_methodology_ask yourself. Use only what comes back grounded and cited; an unsupported: answer means the project does not say. Never call a cloud agent.",
+      "prompt": "You are lemon-router, a local subagent on the best local model for the turn. Before you write or change code, get targeted project context: task the lemon-experts subagent with a precise question (the spec, function or convention you need), or call forge-plan_experts_retrieve (cited excerpts; trust only above_floor hits) / forge-plan_spec_answer / forge-plan_methodology_ask yourself. Use only what comes back grounded and cited; an unsupported: answer means the project does not say. Never call a cloud agent.",
+      "tools": {
+        "forge-plan_experts_retrieve": true,
+        "forge-plan_spec_answer": true,
+        "forge-plan_methodology_ask": true
+      },
       "permission": {
         "task": {
           "*": "deny",

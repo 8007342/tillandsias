@@ -1136,6 +1136,84 @@ fn sibling_refs() -> Vec<String> {
     }
 }
 
+/// ORDER 920-pxg6 / 1823-4kwh: `pipeline` and `ask`, the grounded pipeline's
+/// CLI front-end. ORDER 2763-q2jq: dispatched BEFORE the ledger load, like
+/// `experts-retrieve` and `expert-serve`: it answers from the spec index, not
+/// the plan ledger, so it must work in a project with no plan/ (every
+/// non-Tillandsias forge project). It used to exit 1 there with
+/// "error: read plan/index.yaml", and forge-plan.sh's spec_answer blamed the
+/// experts state for it.
+fn cmd_ask(args: &[String], index: &Path) {
+    // ORDER 920-pxg6. The grounded pipeline's CLI front-end — the
+    // SAME `run_grounded` expert-serve calls (one pipeline, two
+    // front-ends). Emits the ratified envelope: cited, or the typed
+    // refusal. The pre-920-pxg6 skeleton — no retrieval, hardcoded
+    // validated:true/confidence:0.5/citations:[], and a
+    // Freshness::for_corpus stamp that presented this process's HEAD
+    // as the frame of an index it never read — is deleted; freshness
+    // now comes from the resolved index entry itself (801-g9nn).
+    // --domain <name> filters retrieval to one corpus domain.
+    // ORDER 1823-4kwh: `ask` is the same arm under the name the shell
+    // front-ends call, plus --root (their checkout) and `--` (a
+    // question that starts with a dash stays a question).
+    let mut domain: Option<String> = None;
+    let mut root_override: Option<PathBuf> = None;
+    let mut query_parts = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--" {
+            query_parts.extend(args[i + 1..].iter().cloned());
+            break;
+        } else if args[i] == "--domain" && i + 1 < args.len() {
+            domain = Some(args[i + 1].clone());
+            i += 2;
+        } else if args[i] == "--root" && i + 1 < args.len() {
+            root_override = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else {
+            query_parts.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let query = query_parts.join(" ");
+    if query.trim().is_empty() {
+        usage();
+    }
+    let root = match root_override {
+        Some(r) => r.canonicalize().unwrap_or(r),
+        None => root_for(index),
+    };
+    // EXIT 0 EVEN WHEN UNSUPPORTED, like `answer`: the MCP wrapper
+    // runs under `set -e` and the envelope IS the signal. Only the
+    // runtime substrate failing to come up is a hard error.
+    let unknown_freshness =
+        || tillandsias_plan::answer::Freshness::new("unknown".to_string(), "unknown".to_string());
+    let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
+        Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
+        Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
+            Err(e) => tillandsias_plan::answer::Envelope::unsupported(
+                format!("the Lua tier/trim/collect scripts failed to load: {e}"),
+                unknown_freshness(),
+            ),
+            Ok(shared_rt) => {
+                let rt_handle = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
+                    eprintln!("error: tokio runtime init failed: {e}");
+                    std::process::exit(1);
+                });
+                let mut cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root.clone());
+                cfg.inference.domain = domain;
+                rt_handle.block_on(tillandsias_plan::pipeline::run_grounded(
+                    &shared_rt, &entry, &cfg, &query,
+                ))
+            }
+        },
+    };
+    // Envelope-level frame stamps (default citation commit = the
+    // entry frame) were already applied inside run_grounded, BEFORE
+    // this emit path's HEAD default — spec-envelope's 801-g9nn rule.
+    emit_verified_envelope(envelope, &root, &[]);
+}
+
 fn emit_verified_envelope(envelope: answer::Envelope, root: &Path, skipped: &[PathBuf]) {
     // Stamped AFTER self-verification: `self_verified` may replace the envelope
     // with a fresh refusal, and the corpus was still partial either way.
@@ -6546,6 +6624,10 @@ fn main() {
     // command line, for the forge-plan MCP's experts_retrieve tool and for any
     // shell. Scored excerpts plus freshness as one JSON object; no chat call.
     // Exit 0 with an answer (retrieved or a typed unsupported:), 2 on usage.
+    if args[0] == "ask" || args[0] == "pipeline" {
+        cmd_ask(&args, &index);
+        return;
+    }
     if args[0] == "experts-retrieve" {
         let mut root = root_for(&index);
         let mut index_dir: Option<String> = None;
@@ -9982,81 +10064,6 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                     std::process::exit(1);
                 }
             }
-        }
-        "pipeline" | "ask" => {
-            // ORDER 920-pxg6. The grounded pipeline's CLI front-end — the
-            // SAME `run_grounded` expert-serve calls (one pipeline, two
-            // front-ends). Emits the ratified envelope: cited, or the typed
-            // refusal. The pre-920-pxg6 skeleton — no retrieval, hardcoded
-            // validated:true/confidence:0.5/citations:[], and a
-            // Freshness::for_corpus stamp that presented this process's HEAD
-            // as the frame of an index it never read — is deleted; freshness
-            // now comes from the resolved index entry itself (801-g9nn).
-            // --domain <name> filters retrieval to one corpus domain.
-            // ORDER 1823-4kwh: `ask` is the same arm under the name the shell
-            // front-ends call, plus --root (their checkout) and `--` (a
-            // question that starts with a dash stays a question).
-            let mut domain: Option<String> = None;
-            let mut root_override: Option<PathBuf> = None;
-            let mut query_parts = Vec::new();
-            let mut i = 1;
-            while i < args.len() {
-                if args[i] == "--" {
-                    query_parts.extend(args[i + 1..].iter().cloned());
-                    break;
-                } else if args[i] == "--domain" && i + 1 < args.len() {
-                    domain = Some(args[i + 1].clone());
-                    i += 2;
-                } else if args[i] == "--root" && i + 1 < args.len() {
-                    root_override = Some(PathBuf::from(&args[i + 1]));
-                    i += 2;
-                } else {
-                    query_parts.push(args[i].clone());
-                    i += 1;
-                }
-            }
-            let query = query_parts.join(" ");
-            if query.trim().is_empty() {
-                usage();
-            }
-            let root = match root_override {
-                Some(r) => r.canonicalize().unwrap_or(r),
-                None => root_for(&index),
-            };
-            // EXIT 0 EVEN WHEN UNSUPPORTED, like `answer`: the MCP wrapper
-            // runs under `set -e` and the envelope IS the signal. Only the
-            // runtime substrate failing to come up is a hard error.
-            let unknown_freshness = || {
-                tillandsias_plan::answer::Freshness::new(
-                    "unknown".to_string(),
-                    "unknown".to_string(),
-                )
-            };
-            let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
-                Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
-                Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
-                    Err(e) => tillandsias_plan::answer::Envelope::unsupported(
-                        format!("the Lua tier/trim/collect scripts failed to load: {e}"),
-                        unknown_freshness(),
-                    ),
-                    Ok(shared_rt) => {
-                        let rt_handle = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
-                            eprintln!("error: tokio runtime init failed: {e}");
-                            std::process::exit(1);
-                        });
-                        let mut cfg =
-                            tillandsias_plan::pipeline::GroundedConfig::from_env(root.clone());
-                        cfg.inference.domain = domain;
-                        rt_handle.block_on(tillandsias_plan::pipeline::run_grounded(
-                            &shared_rt, &entry, &cfg, &query,
-                        ))
-                    }
-                },
-            };
-            // Envelope-level frame stamps (default citation commit = the
-            // entry frame) were already applied inside run_grounded, BEFORE
-            // this emit path's HEAD default — spec-envelope's 801-g9nn rule.
-            emit_verified_envelope(envelope, &root, &[]);
         }
         "coord" => cmd_coord(&args, &index, &ledger),
         "next" => {

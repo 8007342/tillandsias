@@ -31,15 +31,21 @@
 --       above_floor, an excerpt naming it
 --   d OFF-TOPIC   an unrelated question answers verdict no_relevant_hit with a
 --       why and a remedy, and no hit above_floor
+--   e SPEC_ANSWER spec_answer answers the on-topic question with a citation of
+--       the fixture file, in a project with NO plan/ (coordinator's live
+--       finding on v56.12.10.1: `ask` died on plan/index.yaml and forge-plan.sh
+--       hid it behind "exited non-zero — experts state: degraded")
+-- The MCP runs in scripts/lua/testdata/local-experts-every-lane/project, a
+-- project that is not Tillandsias (no plan/, openspec/ or methodology/).
 -- And across lanes:
---   e COVERAGE    every lane directory under images/default/config-overlay
+--   f COVERAGE    every lane directory under images/default/config-overlay
 --       (all but mcp/) is one this check knows, and the population is at
 --       least 5 (claude, codex, opencode, antigravity, copilot)
---   f NEG-REG     negative control: an overlay copy with forge-plan removed
+--   g NEG-REG     negative control: an overlay copy with forge-plan removed
 --       from every lane fails (a) for every lane
---   g NEG-TOOL    negative control: a forge-plan.sh copy whose tools/list does
+--   h NEG-TOOL    negative control: a forge-plan.sh copy whose tools/list does
 --       not name experts_retrieve fails (b)
---   h ROUTER      lemon-coder and lemon-delegate have forge-plan_experts_retrieve
+--   i ROUTER      lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve
 --       on (2763-q2jq item 2), and a copy without it fails the predicate
 --
 -- A lane that cannot register an MCP server would be a FAIL naming the lane,
@@ -70,7 +76,15 @@ end
 local IMG = "/home/forge/.config-overlay"
 local SRC_REL = "images/default/config-overlay"
 local DATA = ROOT .. "/scripts/lua/testdata/local-experts-every-lane"
-local SPEC_PATH = "openspec/specs/zorblax-relay/spec.md" -- the fixture's on-topic chunk
+local SPEC_PATH = "docs/zorblax-relay.md" -- the fixture's on-topic chunk
+-- A project that is NOT Tillandsias: no plan/, no openspec/, no methodology/
+-- (2763-q2jq: spec_answer died on the missing plan/index.yaml in every such project).
+local PROJ = DATA .. "/project"
+for _, d in ipairs({ "plan", "openspec", "methodology" }) do
+    if T:run{ "test", "-e", PROJ .. "/" .. d }.code == 0 then
+        T:refuse("fixture-not-foreign", "why: the fixture project has " .. d .. "/, so it would not catch a Tillandsias-only assumption; remedy: remove " .. PROJ .. "/" .. d)
+    end
+end
 local CF = fs.read("images/default/Containerfile")
 local CODEX_EP = fs.read("images/default/entrypoint-forge-codex.sh")
 local LIBC = fs.read("images/default/lib-common.sh")
@@ -184,6 +198,12 @@ local port = fs.exists(portf) and text.trim(fs.read(portf)) or ""
 if port == "" then stub:kill(); T:refuse("stub-down", "why: embed-stub.py wrote no port within 10 s; remedy: run python3 -I " .. DATA .. "/embed-stub.py <file> and read its error") end
 local ENDPOINT = "http://localhost:" .. port .. "/v1"
 
+-- The index in the forge's published layout (<root>/current names the entry),
+-- the rung forge-plan.sh's spec_answer resolves (FORGE_SPEC_INDEX_ROOT).
+T:must{ "mkdir", "-p", W.abs .. "/idxroot" }
+T:must{ "cp", "-R", DATA .. "/index", W.abs .. "/idxroot/fx" }
+fs.write(W.rel .. "/idxroot/current", "fx\n")
+
 -- drive(mcp_abs) -> responses by id: {[2]=tools/list, [3]=on-topic, [4]=off-topic}
 local n_drive = 0
 local function drive(mcp_abs)
@@ -195,16 +215,18 @@ local function drive(mcp_abs)
     local q = function(s) return { name = "experts_retrieve", arguments = { question = s } } end
     fs.write(W.rel .. "/drive-" .. n_drive .. ".sh", table.concat({
         "#!/bin/sh",
-        "unset TILLANDSIAS_EMBED_MODEL OLLAMA_HOST TILLANDSIAS_LEMONADE_URL TILLANDSIAS_LEMONADE_TRANSPORT TILLANDSIAS_INFERENCE_ENDPOINT FORGE_SPEC_INDEX_DIR FORGE_SPEC_INDEX_ROOT",
+        "unset TILLANDSIAS_EMBED_MODEL OLLAMA_HOST TILLANDSIAS_LEMONADE_URL TILLANDSIAS_LEMONADE_TRANSPORT FORGE_SPEC_INDEX_DIR TILLANDSIAS_SPEC_EXPERT_MODEL",
         "export TILLANDSIAS_PLAN_BIN='" .. PLAN .. "'",
         "export TILLANDSIAS_EMBED_ENDPOINT='" .. ENDPOINT .. "'",
-        "export TILLANDSIAS_SPEC_INDEX_DIR='" .. DATA .. "/index' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
-        "export TILLANDSIAS_REPO_ROOT='" .. ROOT .. "'",
+        "export FORGE_SPEC_INDEX_ROOT='" .. W.abs .. "/idxroot' TILLANDSIAS_SPEC_INDEX_DIR='" .. W.abs .. "/idxroot/fx' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
+        "export TILLANDSIAS_REPO_ROOT='" .. PROJ .. "' TILLANDSIAS_INFERENCE_ENDPOINT='" .. ENDPOINT:gsub("/v1$", "") .. "'",
+        "cd '" .. PROJ .. "' || exit 3",
         "{",
         req(1, "initialize", { protocolVersion = "2024-11-05", capabilities = {}, clientInfo = { name = "litmus", version = "0" } }),
         req(2, "tools/list", {}),
         req(3, "tools/call", q("how does the zorblax relay forward frames")),
         req(4, "tools/call", q("what is a good recipe for sourdough bread")),
+        req(5, "tools/call", { name = "spec_answer", arguments = { question = "how does the zorblax relay forward frames" } }),
         "} | bash '" .. mcp_abs .. "' > '" .. outf .. "' 2>/dev/null",
         "" }, "\n"))
     T:run{ SH, W.abs .. "/drive-" .. n_drive .. ".sh", cwd = ROOT, env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, timeout_ms = 120000 }
@@ -253,6 +275,13 @@ for _, lane in ipairs(LANES) do
     T:arm(lane.name .. " d OFF-TOPIC verdict no_relevant_hit with why and remedy, nothing above_floor",
         rv.verdict == "no_relevant_hit" and tostring(rv.why or "") ~= "" and tostring(rv.remedy or "") ~= "" and not any_above,
         json.encode(off):sub(1, 240))
+    local sa = envelope(d[5])
+    local cite = (sa.citations or {})[1] or {}
+    local sans = tostring(sa.answer or "")
+    T:arm(lane.name .. " e SPEC_ANSWER answers in a project with no plan/: cited, not an exit-non-zero blame",
+        sa.confidence ~= nil and sa.confidence ~= "unsupported" and cite.path == SPEC_PATH
+            and not has(sans, "exited") and not has(sans, "plan/index.yaml"),
+        json.encode(sa):sub(1, 300))
 end
 
 -- e coverage
@@ -268,7 +297,7 @@ for _, e in ipairs(text.lines(dirs.stdout or "")) do
         if not known[n] then unknown[#unknown + 1] = n end
     end
 end
-T:arm("e COVERAGE every lane directory is checked and the population is at least 5",
+T:arm("f COVERAGE every lane directory is checked and the population is at least 5",
     #unknown == 0 and #LANES >= 5 and listed >= 5,
     "lanes=" .. #LANES .. " dirs=" .. listed .. " unchecked=" .. table.concat(unknown, ","))
 
@@ -291,7 +320,7 @@ local wrongly = {}
 for _, lane in ipairs(LANES) do
     if check_registered(lane, NEG) ~= nil then wrongly[#wrongly + 1] = lane.name end
 end
-T:arm("f NEG-REG an overlay copy without forge-plan fails (a) in every lane", #wrongly == 0,
+T:arm("g NEG-REG an overlay copy without forge-plan fails (a) in every lane", #wrongly == 0,
     "still registered: " .. table.concat(wrongly, ","))
 
 -- g negative control: a forge-plan.sh whose tools/list does not name experts_retrieve
@@ -299,7 +328,7 @@ local sh = fs.read(NEG_REL .. "/mcp/forge-plan.sh")
 local renamed, nsub = sh:gsub('"name":"experts_retrieve"', '"name":"experts_retrieve_withdrawn"')
 fs.write(NEG_REL .. "/mcp/forge-plan.sh", renamed)
 local gd = drive(NEG .. "/mcp/forge-plan.sh")
-T:arm("g NEG-TOOL a forge-plan.sh that does not list experts_retrieve fails (b)",
+T:arm("h NEG-TOOL a forge-plan.sh that does not list experts_retrieve fails (b)",
     nsub == 1 and gd[2] ~= nil and tool_listed(gd[2], "experts_retrieve") == nil,
     "substitutions=" .. nsub .. " listed=" .. tostring(tool_listed(gd[2], "experts_retrieve") ~= nil))
 
@@ -307,7 +336,7 @@ T:arm("g NEG-TOOL a forge-plan.sh that does not list experts_retrieve fails (b)"
 local function router_ok(cfg)
     local bad = {}
     local ag = (cfg or {}).agent or {}
-    for _, n in ipairs({ "lemon-coder", "lemon-delegate" }) do
+    for _, n in ipairs({ "lemon-coder", "lemon-delegate", "lemon-router" }) do
         if (((ag[n] or {}).tools) or {})["forge-plan_experts_retrieve"] ~= true then bad[#bad + 1] = n end
     end
     if type(((cfg or {}).mcp or {})["forge-plan"]) ~= "table" then bad[#bad + 1] = "mcp:forge-plan" end
@@ -315,12 +344,12 @@ local function router_ok(cfg)
 end
 local rok, rwhy = router_ok(opencode_cfg)
 local negcfg = pj(fs.read(SRC_REL .. "/opencode/config.json")) or {}
-for _, n in ipairs({ "lemon-coder", "lemon-delegate" }) do
+for _, n in ipairs({ "lemon-coder", "lemon-delegate", "lemon-router" }) do
     local tl = (((negcfg.agent or {})[n] or {}).tools) or {}
     tl["forge-plan_experts_retrieve"] = nil
 end
 local nok = router_ok(negcfg)
-T:arm("h ROUTER lemon-coder and lemon-delegate have forge-plan_experts_retrieve on (and a copy without it fails)",
+T:arm("i ROUTER lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve on (and a copy without it fails)",
     rok and er_tool ~= nil and not nok, rwhy)
 
 -- What the tool definition costs a Local Router turn (2763-q2jq item 2; the
