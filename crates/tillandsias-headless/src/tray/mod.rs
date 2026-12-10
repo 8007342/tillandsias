@@ -1119,17 +1119,49 @@ fn spawn_lane_adoption() {
             });
         // 2070-mtf9: name every lane an older launcher still serves, at
         // startup and then each minute, once per lane and build.
+        // 2746-fc6i: the same tick runs the mirror auth repair.
         #[cfg(feature = "host-services")]
         let _ = std::thread::Builder::new()
             .name("lane-freshness".into())
             .spawn(|| {
                 let mut seen = std::collections::HashSet::new();
-                loop {
-                    crate::report_stale_lanes(&mut seen);
-                    std::thread::sleep(std::time::Duration::from_secs(60));
-                }
+                run_lane_freshness(
+                    || crate::report_stale_lanes(&mut seen),
+                    |log| crate::tray_tick_mirror_auth_repair(log, false),
+                    |every| {
+                        std::thread::sleep(every);
+                        true
+                    },
+                );
             });
     });
+}
+
+/// The lane-freshness tick (2070-mtf9): once a minute, never faster.
+#[cfg(feature = "host-services")]
+const LANE_FRESHNESS_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The lane-freshness loop: each tick reports stale lanes and (2746-fc6i)
+/// runs the mirror auth repair, then waits [`LANE_FRESHNESS_TICK`] through
+/// `wait` (false stops; tests only). The repair has no timer of its own: it
+/// rides this tick, so a deferral under live lanes is retried within a
+/// minute of the lanes exiting.
+///
+/// @trace order:2070-mtf9, order:2746-fc6i
+#[cfg(feature = "host-services")]
+fn run_lane_freshness(
+    mut report_stale: impl FnMut(),
+    mut mirror_auth: impl FnMut(&mut crate::mirror_auth_repair::TickLog),
+    mut wait: impl FnMut(std::time::Duration) -> bool,
+) {
+    let mut log = crate::mirror_auth_repair::TickLog::default();
+    loop {
+        report_stale();
+        mirror_auth(&mut log);
+        if !wait(LANE_FRESHNESS_TICK) {
+            return;
+        }
+    }
 }
 
 /// The lanes a tray binds at startup: the `default` lane only (776-jcf3: no
@@ -4406,6 +4438,44 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ORDER 2746-fc6i: the mirror auth repair rides the EXISTING lane tick.
+    /// Behavioural: the loop's only wait is the 60 s lane-freshness tick (no
+    /// new timer), and a capped mirror is repaired on a tick with no
+    /// `--ensure-enclave`. Negative control: without the hook, nothing repairs.
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn lane_tick_runs_the_mirror_auth_repair_with_no_timer_of_its_own() {
+        use crate::mirror_auth_repair::{test_support::Host, tray_tick};
+        let drive = |hooked: bool| {
+            let mut host = Host::capped();
+            host.lanes = vec![vec!["tillandsias-forge-a".into()]];
+            let (mut stale, mut waits) = (0, Vec::new());
+            run_lane_freshness(
+                || stale += 1,
+                |log| {
+                    if hooked {
+                        tray_tick(&mut host, log);
+                    }
+                },
+                |every| {
+                    waits.push(every);
+                    waits.len() < 3
+                },
+            );
+            (stale, waits, host.recreated)
+        };
+        let (stale, waits, recreated) = drive(true);
+        assert_eq!(stale, 3, "one stale-lane report per tick");
+        assert_eq!(waits, vec![std::time::Duration::from_secs(60); 3]);
+        assert_eq!(
+            recreated, 1,
+            "deferred under a live lane, repaired a tick later"
+        );
+        let (_, waits, recreated) = drive(false);
+        assert_eq!(waits.len(), 3);
+        assert_eq!(recreated, 0, "negative control: no hook, no repair");
+    }
 
     /// 1798-nwpg: a tray spawned as a CLI launch's companion leaves the
     /// reserved lane unbound; with nothing reserved it binds the default lane.

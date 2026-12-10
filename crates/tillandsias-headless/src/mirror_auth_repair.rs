@@ -15,14 +15,16 @@
 //! Vault client token is what is dead, not the GitHub credential (828-k3mq).
 //!
 //! A TRANSIENT OUTAGE NEVER BECOMES A PERMANENT STOP. No outcome is
-//! recorded anywhere: every `--ensure-enclave` reads the verdict afresh, so a
-//! deferred repair is retried on the next run. Failures are classified:
+//! recorded anywhere: every `--ensure-enclave`, and since 2746-fc6i every tray
+//! lane tick, reads the verdict afresh, so a deferred repair is retried on the
+//! next run. The tray only remembers what it last LOGGED, to say a repeating
+//! deferral or refusal once per state change (`TickLog`). Failures are classified:
 //! an outage (Vault down, sealed, a network error, a busy keyring) and an
 //! unrecognised failure DEFER; an auth refusal from Vault or a tray holding no
 //! Vault credential REFUSE with why/remedy, because only the operator can fix
 //! those. Every detail that reaches output passes through [`redact_secrets`].
 //!
-//! @trace order:2568-ut8k, spec:git-mirror-service, spec:tillandsias-vault
+//! @trace order:2568-ut8k, order:2746-fc6i, spec:git-mirror-service, spec:tillandsias-vault
 
 /// The verdict namespace the mirror's probe publishes
 /// (`images/git/probe-upstream-auth.sh`).
@@ -222,6 +224,93 @@ pub(crate) fn repair_mirror(project: &str, refs: &str, ops: &mut dyn RepairOps) 
     Outcome::Repaired
 }
 
+/// ORDER 2746-fc6i: what a whole-host mirror pass reads beyond [`RepairOps`].
+/// One implementation in `main.rs`, shared by `--ensure-enclave` and the tray
+/// tick, so the two cannot drift.
+pub(crate) trait MirrorPassOps: RepairOps {
+    /// Project names of the RUNNING `tillandsias-git-*` mirrors.
+    fn running_mirrors(&mut self) -> Result<Vec<String>, StepError>;
+    /// The mirror's verdict-ref listing; empty when unreadable (no repair).
+    fn verdict_refs(&mut self, project: &str) -> String;
+}
+
+/// ORDER 2746-fc6i: the one decision both callers run. Every running mirror's
+/// verdict is read and [`repair_mirror`] decides (no live lanes, or defer).
+/// `Err` is the deferred line for a mirror listing that did not answer.
+pub(crate) fn repair_pass<O: MirrorPassOps>(ops: &mut O) -> Result<Vec<(String, Outcome)>, String> {
+    let projects = ops.running_mirrors().map_err(|e| {
+        format!(
+            "deferred:mirror-auth-repair:*:outage\n  why: {} ({}).\n  remedy: {RETRY_REMEDY}.",
+            "podman did not list the git mirrors",
+            redact_secrets(&e.detail)
+        )
+    })?;
+    Ok(projects
+        .into_iter()
+        .map(|project| {
+            let refs = ops.verdict_refs(&project);
+            let outcome = repair_mirror(&project, &refs, ops);
+            (project, outcome)
+        })
+        .collect())
+}
+
+/// Who retries a deferred repair, in every remedy line.
+const RETRY_REMEDY: &str = "nothing to do by hand: the tray's next lane tick (each minute) or \
+     the next `tillandsias --ensure-enclave` retries";
+
+/// ORDER 2746-fc6i: the tray tick's memory of what it last SAID per mirror,
+/// so a deferral or refusal that repeats every tick is logged once per state
+/// change. It is not a decision input: every tick decides afresh, so nothing
+/// here can turn an outage into a permanent stop.
+#[cfg(any(test, feature = "tray"))]
+#[derive(Debug, Default)]
+pub(crate) struct TickLog {
+    last: std::collections::HashMap<String, String>,
+}
+
+#[cfg(any(test, feature = "tray"))]
+impl TickLog {
+    /// `Some(line)` when its state (the first line) differs from the last said.
+    fn note(&mut self, key: &str, line: String) -> Option<String> {
+        let state = line.lines().next().unwrap_or_default().to_string();
+        if self.last.get(key) == Some(&state) {
+            return None;
+        }
+        self.last.insert(key.to_string(), state);
+        Some(line)
+    }
+}
+
+/// ORDER 2746-fc6i: one tray tick of the mirror auth repair. Runs
+/// [`repair_pass`] (the `--ensure-enclave` decision) and returns the lines to
+/// log: a repair always, a deferral or refusal only when its state changed.
+#[cfg(any(test, feature = "tray"))]
+pub(crate) fn tray_tick<O: MirrorPassOps>(ops: &mut O, log: &mut TickLog) -> Vec<String> {
+    let outcomes = match repair_pass(ops) {
+        Ok(outcomes) => outcomes,
+        Err(line) => return log.note("*", line).into_iter().collect(),
+    };
+    log.last
+        .retain(|key, _| outcomes.iter().any(|(project, _)| project == key));
+    let mut said = Vec::new();
+    for (project, outcome) in outcomes {
+        match outcome {
+            Outcome::Healthy => {
+                log.last.remove(&project);
+            }
+            Outcome::Repaired => {
+                log.last.remove(&project);
+                said.push(outcome.line(&project));
+            }
+            Outcome::Deferred(line) | Outcome::Refused(line) => {
+                said.extend(log.note(&project, line))
+            }
+        }
+    }
+    said
+}
+
 fn failure_outcome(project: &str, e: &StepError) -> Outcome {
     let class = e.class;
     let detail = redact_secrets(&e.detail);
@@ -229,18 +318,21 @@ fn failure_outcome(project: &str, e: &StepError) -> Outcome {
         FailureClass::Outage => (
             "the mirror's Vault Agent is unauthenticated and the repair hit an outage \
              (Vault or podman did not answer)",
-            "nothing to do by hand: the next `tillandsias --ensure-enclave` retries the repair; \
-             if it repeats, check `podman ps` for tillandsias-vault",
+            "nothing to do by hand: the tray's next lane tick (each minute) or the next \
+             `tillandsias --ensure-enclave` retries the repair; if it repeats, check \
+             `podman ps` for tillandsias-vault",
         ),
         FailureClass::LanesLive => (
             "the mirror's Vault Agent is unauthenticated, but live lanes use the mirror and \
              recreating it would cut their clones (order 443)",
-            "finish or stop the lanes; the next `tillandsias --ensure-enclave` repairs the mirror",
+            "finish or stop the lanes; the tray's next lane tick after they exit (or the next \
+             `tillandsias --ensure-enclave`) repairs the mirror",
         ),
         FailureClass::Unrecognised => (
             "the mirror's Vault Agent is unauthenticated and the repair failed in a way not \
              recognised (logged redacted above)",
-            "the next `tillandsias --ensure-enclave` retries; if it repeats, report this line",
+            "the tray's next lane tick or the next `tillandsias --ensure-enclave` retries; if it \
+             repeats, report this line",
         ),
         FailureClass::AuthRefused => (
             "the mirror's Vault Agent is unauthenticated and Vault refused the tray's own \
@@ -327,6 +419,75 @@ fn contains_uuid(w: &str) -> bool {
             _ => c.is_ascii_hexdigit(),
         })
     })
+}
+
+/// ORDER 2746-fc6i: a scripted host for the tray-tick tests (here and in
+/// `tray`). Fake material only.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) const UNAUTH: &str =
+        "refs/tillandsias/upstream-auth/agent-unauthenticated/1764600000\n";
+    pub(crate) const AUTHORIZED: &str = "refs/tillandsias/upstream-auth/authorized/1764600900\n";
+
+    /// One mirror, `escriba`. Each scripted queue is consumed one call at a
+    /// time; an empty queue answers the healthy default. A recreate makes the
+    /// verdict `authorized`, as the fresh Agent's probe would.
+    #[derive(Debug, Default)]
+    pub(crate) struct Host {
+        pub listing_err: Vec<StepError>,
+        pub lanes: Vec<Vec<String>>,
+        pub clear_err: Vec<StepError>,
+        pub refs: Option<&'static str>,
+        pub recreated: usize,
+        pub repair_calls: usize,
+    }
+
+    impl Host {
+        pub(crate) fn capped() -> Self {
+            Self {
+                refs: Some(UNAUTH),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl RepairOps for Host {
+        fn live_lanes(&mut self) -> Result<Vec<String>, StepError> {
+            self.repair_calls += 1;
+            Ok(if self.lanes.is_empty() {
+                Vec::new()
+            } else {
+                self.lanes.remove(0)
+            })
+        }
+        fn clear_lockout(&mut self) -> Result<(), StepError> {
+            if self.clear_err.is_empty() {
+                Ok(())
+            } else {
+                Err(self.clear_err.remove(0))
+            }
+        }
+        fn recreate_mirror(&mut self, _project: &str) -> Result<(), StepError> {
+            self.recreated += 1;
+            self.refs = Some(AUTHORIZED);
+            Ok(())
+        }
+    }
+
+    impl MirrorPassOps for Host {
+        fn running_mirrors(&mut self) -> Result<Vec<String>, StepError> {
+            if self.listing_err.is_empty() {
+                Ok(vec!["escriba".to_string()])
+            } else {
+                Err(self.listing_err.remove(0))
+            }
+        }
+        fn verdict_refs(&mut self, _project: &str) -> String {
+            self.refs.unwrap_or_default().to_string()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -604,6 +765,118 @@ mod tests {
         assert!(
             sweep.contains("Err(unrepaired.join("),
             "unrepaired mirrors must fail the run"
+        );
+    }
+
+    // ---- ORDER 2746-fc6i: the tray tick runs the same repair ----
+
+    use super::test_support::Host;
+
+    fn outage() -> StepError {
+        StepError::from_message("vault network error: connection refused")
+    }
+
+    /// The row's verifiable closure: a capped mirror is repaired by the tray
+    /// tick, with no `--ensure-enclave` anywhere in the path.
+    #[test]
+    fn tray_tick_repairs_unauthenticated_mirror() {
+        let mut host = Host::capped();
+        let mut log = TickLog::default();
+        let said = tray_tick(&mut host, &mut log);
+        assert_eq!(host.recreated, 1, "the tick recreated the capped mirror");
+        assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
+        // Control: the next tick sees a healthy verdict and touches nothing.
+        let said = tray_tick(&mut host, &mut log);
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(host.recreated, 1);
+        assert_eq!(
+            host.repair_calls, 1,
+            "a healthy mirror is not even lane-checked"
+        );
+    }
+
+    #[test]
+    fn tray_tick_defers_under_live_lanes_then_repairs_once_they_exit() {
+        let mut host = Host::capped();
+        host.lanes = vec![
+            vec!["tillandsias-forge-a".into()],
+            vec!["tillandsias-forge-a".into()],
+        ];
+        let mut log = TickLog::default();
+        let first = tray_tick(&mut host, &mut log);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].starts_with("deferred:mirror-auth-repair:escriba:lanes-live"));
+        assert!(first[0].contains("\n  why: ") && first[0].contains("\n  remedy: "));
+        // Same state next tick: retried, not re-logged, nothing recreated.
+        assert!(tray_tick(&mut host, &mut log).is_empty());
+        assert_eq!((host.recreated, host.repair_calls), (0, 2));
+        // Lanes gone: the following tick repairs.
+        let said = tray_tick(&mut host, &mut log);
+        assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
+        assert_eq!(host.recreated, 1);
+    }
+
+    #[test]
+    fn tray_tick_outage_is_deferred_and_retried() {
+        let mut host = Host::capped();
+        host.clear_err = vec![outage(), outage()];
+        host.listing_err = vec![StepError::from_message("podman not running")];
+        let mut log = TickLog::default();
+        let said = tray_tick(&mut host, &mut log);
+        assert!(
+            said[0].starts_with("deferred:mirror-auth-repair:*:outage"),
+            "{said:?}"
+        );
+        let said = tray_tick(&mut host, &mut log);
+        assert!(
+            said[0].starts_with("deferred:mirror-auth-repair:escriba:outage"),
+            "{said:?}"
+        );
+        assert!(
+            tray_tick(&mut host, &mut log).is_empty(),
+            "same outage: said once"
+        );
+        assert_eq!(host.recreated, 0);
+        let said = tray_tick(&mut host, &mut log);
+        assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
+    }
+
+    #[test]
+    fn tray_tick_auth_refusal_is_refused_and_logged_once() {
+        let mut host = Host::capped();
+        host.clear_err = (0..5)
+            .map(|_| StepError::from_message(format!("vault unauthorized: token {FAKE_TOKEN}")))
+            .collect();
+        let mut log = TickLog::default();
+        let mut said = Vec::new();
+        for _ in 0..5 {
+            said.extend(tray_tick(&mut host, &mut log));
+        }
+        assert_eq!(said.len(), 1, "logged once across five ticks: {said:?}");
+        let line = &said[0];
+        assert!(line.starts_with("refused:mirror-auth-repair:escriba:auth-refused"));
+        assert!(line.contains("\n  remedy: operator:") && line.contains("do NOT run GitHub Login"));
+        assert!(!line.contains(FAKE_TOKEN), "{line}");
+        assert_eq!(
+            host.repair_calls, 5,
+            "never a permanent stop: every tick re-decides"
+        );
+        assert_eq!(host.recreated, 0);
+        // Refusal cleared by the operator: the next tick repairs.
+        let said = tray_tick(&mut host, &mut log);
+        assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
+    }
+
+    #[test]
+    fn tray_tick_runs_the_same_pass_as_ensure_enclave() {
+        let main = include_str!("main.rs");
+        let start = main
+            .find("fn ensure_mirrors_authenticated(")
+            .expect("ensure pass present");
+        let sweep = &main[start..start + 4000];
+        assert!(
+            sweep.contains("mirror_auth_repair::repair_pass(&mut ops)"),
+            "{sweep}"
         );
     }
 }

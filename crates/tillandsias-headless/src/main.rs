@@ -15071,62 +15071,27 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
 /// verdict is read; an `agent-unauthenticated` one is repaired tray-side
 /// (lockout cleared, mirror recreated with fresh AppRole material, volume
 /// kept). Nothing is recorded between runs, so a deferred repair is simply
-/// retried by the next `--ensure-enclave`. Returns Err (and the caller prints
-/// no `ok:enclave-ensured`) while any mirror stays unrepaired.
+/// retried by the next `--ensure-enclave` (or, since 2746-fc6i, the tray's
+/// next lane tick, which runs the same `mirror_auth_repair::repair_pass`).
+/// Returns Err (and the caller prints no `ok:enclave-ensured`) while any
+/// mirror stays unrepaired.
 ///
-/// @trace order:2568-ut8k
+/// @trace order:2568-ut8k, order:2746-fc6i
 fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
     if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
         return Ok(());
     }
     let rt = podman_runtime()?;
     let client = PodmanClient::new();
-    let mirrors: Vec<String> = match rt.block_on(client.list_containers("tillandsias-git-")) {
-        Ok(list) => list
-            .into_iter()
-            .filter(|c| c.state == "running")
-            .map(|c| c.name)
-            .collect(),
-        Err(e) => {
-            // An outage, not a verdict: say so and let the next run retry.
-            return Err(format!(
-                "deferred:mirror-auth-repair:*:outage\n  why: podman did not list the git \
-                 mirrors ({}).\n  remedy: nothing to do by hand: the next \
-                 `tillandsias --ensure-enclave` retries.",
-                mirror_auth_repair::redact_secrets(&e.to_string())
-            ));
-        }
+    let mut ops = MirrorAuthRepairOps {
+        client: &client,
+        rt: &rt,
+        debug,
     };
+    // An outage listing the mirrors is not a verdict: say so, the next run retries.
+    let outcomes = mirror_auth_repair::repair_pass(&mut ops)?;
     let mut unrepaired = Vec::new();
-    for container in mirrors {
-        let Some(project) = container.strip_prefix("tillandsias-git-") else {
-            continue;
-        };
-        let project = project.to_string();
-        let refs = rt
-            .block_on(client.execute(
-                OperationKind::Container,
-                &[
-                    "exec".into(),
-                    container.clone(),
-                    "git".into(),
-                    "-C".into(),
-                    format!("/srv/git/{project}"),
-                    "for-each-ref".into(),
-                    "--format=%(refname)".into(),
-                    mirror_auth_repair::UPSTREAM_AUTH_REF_PREFIX.into(),
-                ],
-            ))
-            .ok()
-            .filter(|o| o.success())
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-        let mut ops = MirrorAuthRepairOps {
-            client: &client,
-            rt: &rt,
-            debug,
-        };
-        let outcome = mirror_auth_repair::repair_mirror(&project, &refs, &mut ops);
+    for (project, outcome) in outcomes {
         let line = outcome.line(&project);
         if outcome.is_unrepaired() {
             eprintln!("[tillandsias] {line}");
@@ -15139,7 +15104,11 @@ fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
         // 2568-yu6q: a healthy mirror's material still ages out at 48h.
         #[cfg(feature = "vault")]
         if outcome == mirror_auth_repair::Outcome::Healthy
-            && let Err(line) = rotate_mirror_material_if_due(&mut ops, &container, &project)
+            && let Err(line) = rotate_mirror_material_if_due(
+                &mut ops,
+                &format!("tillandsias-git-{project}"),
+                &project,
+            )
         {
             unrepaired.push(line);
         }
@@ -15148,6 +15117,75 @@ fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
         Ok(())
     } else {
         Err(unrepaired.join("\n"))
+    }
+}
+
+/// ORDER 2746-fc6i: the mirror auth repair on the tray's EXISTING lane tick
+/// (`tray::spawn_lane_adoption`'s lane-freshness loop, once a minute). No
+/// timer of its own. The decision is `--ensure-enclave`'s own
+/// (`mirror_auth_repair::repair_pass`, behind the no-live-lanes rule); the
+/// tick only logs each mirror's deferral or refusal once per state change.
+/// Rotation (2568-yu6q) stays with `--ensure-enclave` for now.
+///
+/// @trace order:2746-fc6i
+#[cfg(feature = "tray")]
+pub(crate) fn tray_tick_mirror_auth_repair(log: &mut mirror_auth_repair::TickLog, debug: bool) {
+    if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
+        return;
+    }
+    let Ok(rt) = podman_runtime() else {
+        return;
+    };
+    let client = PodmanClient::new();
+    let mut ops = MirrorAuthRepairOps {
+        client: &client,
+        rt: &rt,
+        debug,
+    };
+    for line in mirror_auth_repair::tray_tick(&mut ops, log) {
+        tracing::warn!(spec = "git-mirror-service", order = "2746-fc6i", "{line}");
+        eprintln!("[tillandsias] {line}");
+    }
+}
+
+/// ORDER 2746-fc6i: the mirror listing and verdict read shared by
+/// `--ensure-enclave` and the tray tick.
+impl mirror_auth_repair::MirrorPassOps for MirrorAuthRepairOps<'_> {
+    fn running_mirrors(&mut self) -> Result<Vec<String>, mirror_auth_repair::StepError> {
+        self.rt
+            .block_on(self.client.list_containers("tillandsias-git-"))
+            .map(|list| {
+                list.into_iter()
+                    .filter(|c| c.state == "running")
+                    .filter_map(|c| c.name.strip_prefix("tillandsias-git-").map(str::to_string))
+                    .collect()
+            })
+            .map_err(|e| {
+                mirror_auth_repair::StepError::from_message(format!(
+                    "podman did not list the git mirrors: {e}"
+                ))
+            })
+    }
+
+    fn verdict_refs(&mut self, project: &str) -> String {
+        self.rt
+            .block_on(self.client.execute(
+                OperationKind::Container,
+                &[
+                    "exec".into(),
+                    format!("tillandsias-git-{project}"),
+                    "git".into(),
+                    "-C".into(),
+                    format!("/srv/git/{project}"),
+                    "for-each-ref".into(),
+                    "--format=%(refname)".into(),
+                    mirror_auth_repair::UPSTREAM_AUTH_REF_PREFIX.into(),
+                ],
+            ))
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout)
+            .unwrap_or_default()
     }
 }
 
