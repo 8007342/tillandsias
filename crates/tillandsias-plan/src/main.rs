@@ -7162,10 +7162,16 @@ fn main() {
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                 };
-                let model = std::env::var("TILLANDSIAS_EMBED_MODEL")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| marker(".model"))
+                // 2693-masq: the index's .model names the embedder (as
+                // run_retrieve and resolve_embed_pair do, #2217): the query
+                // prefix and the floor must belong to the model that wrote
+                // the vectors. The env only fills in for a markerless index.
+                let model = marker(".model")
+                    .or_else(|| {
+                        std::env::var("TILLANDSIAS_EMBED_MODEL")
+                            .ok()
+                            .filter(|s| !s.is_empty())
+                    })
                     .unwrap_or_else(|| "nomic-embed-text".to_string());
                 let query_prefix = tillandsias_plan::spec_index::query_prefix_for(
                     &model,
