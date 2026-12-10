@@ -15121,7 +15121,7 @@ fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
 }
 
 /// ORDER 2746-fc6i: the mirror auth repair on the tray's EXISTING lane tick
-/// (`tray::spawn_lane_adoption`'s lane-freshness loop, once a minute). No
+/// (`tray::spawn_lane_adoption`'s lane-freshness loop; the pass runs every 5th 60 s tick). No
 /// timer of its own. The decision is `--ensure-enclave`'s own
 /// (`mirror_auth_repair::repair_pass`, behind the no-live-lanes rule); the
 /// tick only logs each mirror's deferral or refusal once per state change.

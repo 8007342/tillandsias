@@ -1141,8 +1141,16 @@ fn spawn_lane_adoption() {
 #[cfg(feature = "host-services")]
 const LANE_FRESHNESS_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The mirror auth repair's period: every
+/// `MIRROR_REPAIR_EVERY_N_TICKS`th lane tick (coordinator ruling on #2227).
+#[cfg(feature = "host-services")]
+const MIRROR_REPAIR_PERIOD: std::time::Duration = std::time::Duration::from_secs(
+    LANE_FRESHNESS_TICK.as_secs() * crate::mirror_auth_repair::MIRROR_REPAIR_EVERY_N_TICKS,
+);
+
 /// The lane-freshness loop: each tick reports stale lanes and (2746-fc6i)
-/// runs the mirror auth repair, then waits [`LANE_FRESHNESS_TICK`] through
+/// hands the mirror auth repair its tick, which it counts and acts on every
+/// [`MIRROR_REPAIR_PERIOD`], then waits [`LANE_FRESHNESS_TICK`] through
 /// `wait` (false stops; tests only). The repair has no timer of its own: it
 /// rides this tick, so a deferral under live lanes is retried within a
 /// minute of the lanes exiting.
@@ -4443,6 +4451,19 @@ mod tests {
     /// Behavioural: the loop's only wait is the 60 s lane-freshness tick (no
     /// new timer), and a capped mirror is repaired on a tick with no
     /// `--ensure-enclave`. Negative control: without the hook, nothing repairs.
+    /// Coordinator ruling on #2227: the repair runs on minutes, never on
+    /// each 60 s tick. Negative control: a 60 s period fails the same rule.
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn mirror_repair_period_is_at_least_five_minutes() {
+        let on_minutes = |p: std::time::Duration| p >= std::time::Duration::from_secs(300);
+        assert!(on_minutes(MIRROR_REPAIR_PERIOD), "{MIRROR_REPAIR_PERIOD:?}");
+        assert!(
+            !on_minutes(LANE_FRESHNESS_TICK),
+            "negative control: a 60 s period must fail"
+        );
+    }
+
     #[cfg(feature = "host-services")]
     #[test]
     fn lane_tick_runs_the_mirror_auth_repair_with_no_timer_of_its_own() {
@@ -4460,20 +4481,20 @@ mod tests {
                 },
                 |every| {
                     waits.push(every);
-                    waits.len() < 3
+                    waits.len() < 10
                 },
             );
             (stale, waits, host.recreated)
         };
         let (stale, waits, recreated) = drive(true);
-        assert_eq!(stale, 3, "one stale-lane report per tick");
-        assert_eq!(waits, vec![std::time::Duration::from_secs(60); 3]);
+        assert_eq!(stale, 10, "one stale-lane report per tick");
+        assert_eq!(waits, vec![std::time::Duration::from_secs(60); 10]);
         assert_eq!(
             recreated, 1,
-            "deferred under a live lane, repaired a tick later"
+            "deferred under a live lane at tick 5, repaired at tick 10"
         );
         let (_, waits, recreated) = drive(false);
-        assert_eq!(waits.len(), 3);
+        assert_eq!(waits.len(), 10);
         assert_eq!(recreated, 0, "negative control: no hook, no repair");
     }
 

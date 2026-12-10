@@ -256,7 +256,7 @@ pub(crate) fn repair_pass<O: MirrorPassOps>(ops: &mut O) -> Result<Vec<(String, 
 }
 
 /// Who retries a deferred repair, in every remedy line.
-const RETRY_REMEDY: &str = "nothing to do by hand: the tray's next lane tick (each minute) or \
+const RETRY_REMEDY: &str = "nothing to do by hand: the tray's next repair tick (every 5 minutes) or \
      the next `tillandsias --ensure-enclave` retries";
 
 /// ORDER 2746-fc6i: the tray tick's memory of what it last SAID per mirror,
@@ -267,7 +267,18 @@ const RETRY_REMEDY: &str = "nothing to do by hand: the tray's next lane tick (ea
 #[derive(Debug, Default)]
 pub(crate) struct TickLog {
     last: std::collections::HashMap<String, String>,
+    /// Lane ticks seen; the repair runs on every
+    /// [`MIRROR_REPAIR_EVERY_N_TICKS`]th one.
+    ticks: u64,
 }
+
+/// ORDER 2746-fc6i (coordinator ruling on #2227): the repair is not real-time
+/// work, so it runs on every 5th lane-freshness tick (5 x 60 s = 5 min), not
+/// on each one. The count lives in the tick's own state; there is no timer.
+/// When rotation (2568-yu6q) joins the tick it must take the same approach: a
+/// named every-N-ticks constant whose derived period is pinned at minutes.
+#[cfg(any(test, feature = "tray"))]
+pub(crate) const MIRROR_REPAIR_EVERY_N_TICKS: u64 = 5;
 
 #[cfg(any(test, feature = "tray"))]
 impl TickLog {
@@ -283,10 +294,15 @@ impl TickLog {
 }
 
 /// ORDER 2746-fc6i: one tray tick of the mirror auth repair. Runs
-/// [`repair_pass`] (the `--ensure-enclave` decision) and returns the lines to
+/// [`repair_pass`] (the `--ensure-enclave` decision) on every
+/// [`MIRROR_REPAIR_EVERY_N_TICKS`]th call, and returns the lines to
 /// log: a repair always, a deferral or refusal only when its state changed.
 #[cfg(any(test, feature = "tray"))]
 pub(crate) fn tray_tick<O: MirrorPassOps>(ops: &mut O, log: &mut TickLog) -> Vec<String> {
+    log.ticks += 1;
+    if log.ticks % MIRROR_REPAIR_EVERY_N_TICKS != 0 {
+        return Vec::new();
+    }
     let outcomes = match repair_pass(ops) {
         Ok(outcomes) => outcomes,
         Err(line) => return log.note("*", line).into_iter().collect(),
@@ -318,20 +334,20 @@ fn failure_outcome(project: &str, e: &StepError) -> Outcome {
         FailureClass::Outage => (
             "the mirror's Vault Agent is unauthenticated and the repair hit an outage \
              (Vault or podman did not answer)",
-            "nothing to do by hand: the tray's next lane tick (each minute) or the next \
+            "nothing to do by hand: the tray's next repair tick (every 5 minutes) or the next \
              `tillandsias --ensure-enclave` retries the repair; if it repeats, check \
              `podman ps` for tillandsias-vault",
         ),
         FailureClass::LanesLive => (
             "the mirror's Vault Agent is unauthenticated, but live lanes use the mirror and \
              recreating it would cut their clones (order 443)",
-            "finish or stop the lanes; the tray's next lane tick after they exit (or the next \
+            "finish or stop the lanes; the tray's next repair tick after they exit (or the next \
              `tillandsias --ensure-enclave`) repairs the mirror",
         ),
         FailureClass::Unrecognised => (
             "the mirror's Vault Agent is unauthenticated and the repair failed in a way not \
              recognised (logged redacted above)",
-            "the tray's next lane tick or the next `tillandsias --ensure-enclave` retries; if it \
+            "the tray's next repair tick or the next `tillandsias --ensure-enclave` retries; if it \
              repeats, report this line",
         ),
         FailureClass::AuthRefused => (
@@ -770,6 +786,36 @@ mod tests {
 
     // ---- ORDER 2746-fc6i: the tray tick runs the same repair ----
 
+    /// Ticks 1..N-1 of a period: nothing runs. Then tick N: the pass.
+    fn due_tick(host: &mut Host, log: &mut TickLog) -> Vec<String> {
+        for _ in 1..MIRROR_REPAIR_EVERY_N_TICKS {
+            let calls = (host.repair_calls, host.recreated);
+            assert!(
+                tray_tick(host, log).is_empty(),
+                "an off tick said something"
+            );
+            assert_eq!(
+                (host.repair_calls, host.recreated),
+                calls,
+                "an off tick ran the pass"
+            );
+        }
+        tray_tick(host, log)
+    }
+
+    #[test]
+    fn tray_tick_skips_ticks_one_to_four_and_repairs_on_tick_five() {
+        let mut host = Host::capped();
+        let mut log = TickLog::default();
+        for tick in 1..=4 {
+            assert!(tray_tick(&mut host, &mut log).is_empty(), "tick {tick}");
+            assert_eq!(host.recreated, 0, "tick {tick} repaired");
+        }
+        let said = tray_tick(&mut host, &mut log);
+        assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
+        assert_eq!(host.recreated, 1, "tick 5 repairs");
+    }
+
     use super::test_support::Host;
 
     fn outage() -> StepError {
@@ -782,11 +828,11 @@ mod tests {
     fn tray_tick_repairs_unauthenticated_mirror() {
         let mut host = Host::capped();
         let mut log = TickLog::default();
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert_eq!(host.recreated, 1, "the tick recreated the capped mirror");
         assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
         // Control: the next tick sees a healthy verdict and touches nothing.
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert!(said.is_empty(), "{said:?}");
         assert_eq!(host.recreated, 1);
         assert_eq!(
@@ -803,15 +849,15 @@ mod tests {
             vec!["tillandsias-forge-a".into()],
         ];
         let mut log = TickLog::default();
-        let first = tray_tick(&mut host, &mut log);
+        let first = due_tick(&mut host, &mut log);
         assert_eq!(first.len(), 1, "{first:?}");
         assert!(first[0].starts_with("deferred:mirror-auth-repair:escriba:lanes-live"));
         assert!(first[0].contains("\n  why: ") && first[0].contains("\n  remedy: "));
         // Same state next tick: retried, not re-logged, nothing recreated.
-        assert!(tray_tick(&mut host, &mut log).is_empty());
+        assert!(due_tick(&mut host, &mut log).is_empty());
         assert_eq!((host.recreated, host.repair_calls), (0, 2));
         // Lanes gone: the following tick repairs.
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
         assert_eq!(host.recreated, 1);
     }
@@ -822,22 +868,22 @@ mod tests {
         host.clear_err = vec![outage(), outage()];
         host.listing_err = vec![StepError::from_message("podman not running")];
         let mut log = TickLog::default();
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert!(
             said[0].starts_with("deferred:mirror-auth-repair:*:outage"),
             "{said:?}"
         );
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert!(
             said[0].starts_with("deferred:mirror-auth-repair:escriba:outage"),
             "{said:?}"
         );
         assert!(
-            tray_tick(&mut host, &mut log).is_empty(),
+            due_tick(&mut host, &mut log).is_empty(),
             "same outage: said once"
         );
         assert_eq!(host.recreated, 0);
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
     }
 
@@ -850,7 +896,7 @@ mod tests {
         let mut log = TickLog::default();
         let mut said = Vec::new();
         for _ in 0..5 {
-            said.extend(tray_tick(&mut host, &mut log));
+            said.extend(due_tick(&mut host, &mut log));
         }
         assert_eq!(said.len(), 1, "logged once across five ticks: {said:?}");
         let line = &said[0];
@@ -863,7 +909,7 @@ mod tests {
         );
         assert_eq!(host.recreated, 0);
         // Refusal cleared by the operator: the next tick repairs.
-        let said = tray_tick(&mut host, &mut log);
+        let said = due_tick(&mut host, &mut log);
         assert_eq!(said, vec!["ok:mirror-auth-repaired:escriba".to_string()]);
     }
 }
