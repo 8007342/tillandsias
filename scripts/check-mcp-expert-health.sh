@@ -149,7 +149,7 @@ fi
 #
 # That is not a gap to harden: hardening this probe measures the fresh instance
 # harder. It is closed next door, by the same MEASURED/ATTESTED split 801-m9tk
-# used for the tool surface — see scripts/check-mcp-live-build.sh. Read all
+# used for the tool surface — see scripts/lua/check-mcp-live-build.lua. Read all
 # three verdicts together; they answer three orthogonal questions (does the
 # registered command serve MCP / did this session get the tools / is the server
 # it reaches running current code).

@@ -122,3 +122,13 @@ scripts/verify.sh
 # the runner's scrubbed child env and credential-name refusal cannot carry
 # (coordinator ruling 2026-12-10, 2761-h4fg; no shell-fallback port).
 scripts/check-no-competing-gate.sh
+# ...nor the judge of the plan binary's own currency: a Lua port is HOSTED by
+# the plan binary, so a stale, broken or absent binary (the case
+# check-plan-binary-current.sh exists to report) could not run it to say so
+# (coordinator ruling 2026-12-10, 2763-gz9t).
+scripts/check-plan-binary-current.sh
+# ...nor the release-asset integrity check, WHILE four of the five release.yml
+# jobs that run it build no plan binary (only the linux job does). That is the
+# condition that reopens it: once every asset job has a plan binary, port it
+# (coordinator ruling 2026-12-10, 2763-gz9t).
+scripts/check-release-asset-integrity.sh
