@@ -269,6 +269,11 @@ local HELPER_SHELL_SET = {}
 for _, c in ipairs(HELPER_SHELL_CMDS) do HELPER_SHELL_SET[c] = true end
 local HELPER_DEFAULT_POPULATION = { "images/default/lib-*.sh", "images/default/config-overlay/mcp/mcp-usage-log.sh" }
 
+local RESERVED_BEFORE_COMMAND = {
+    ["if"] = true, ["elif"] = true, ["while"] = true, ["until"] = true,
+    ["then"] = true, ["do"] = true, ["else"] = true, ["time"] = true,
+}
+
 -- The external commands at command positions on one code line, in order.
 local function helper_shell_outs(line)
     if line:match("^%s*#") then return {} end
@@ -278,13 +283,19 @@ local function helper_shell_outs(line)
     local l = line:gsub("%$%(", "\n"):gsub("`", "\n"):gsub("&&", "\n"):gsub("||", "\n")
         :gsub("|", "\n"):gsub(";", "\n")
     for seg in (l .. "\n"):gmatch("([^\n]*)\n") do
-        -- skip leading assignments, `command`, `exec`, `!`, `(`, `{`
+        -- skip leading assignments, `command`, `exec`, `!`, `(`, `{`, and the
+        -- reserved words a command can follow (2748-zf5g: `if ! grep` hid
+        -- its grep, so a port moving a fork behind one booked a false drain)
         local rest = seg
         while true do
             local nxt = rest:match("^%s*[%(%{!]%s*(.*)$")
                 or rest:match("^%s*[%a_][%w_]*=%S*%s+(.*)$")
                 or rest:match("^%s*command%s+(.*)$")
                 or rest:match("^%s*exec%s+(.*)$")
+            if not nxt then
+                local kw, after = rest:match("^%s*(%a+)%s+(.*)$")
+                if kw and RESERVED_BEFORE_COMMAND[kw] then nxt = after end
+            end
             if not nxt or nxt == rest then break end
             rest = nxt
         end

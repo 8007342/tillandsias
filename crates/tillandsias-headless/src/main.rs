@@ -194,6 +194,7 @@ pub mod remote_projects;
 mod router_tunings;
 // 2656-qc8s: --ensure-enclave retires an exited or stale inference container.
 mod inference_freshness;
+mod mirror_auth_repair;
 mod runtime_assets;
 #[cfg(target_os = "linux")]
 mod swap_cmd;
@@ -224,6 +225,13 @@ mod ca_key_store;
 #[cfg(feature = "vault")]
 // @trace spec:tillandsias-vault — Phase 6 default bootstrap (was Phase 3 opt-in).
 mod vault_bootstrap;
+// ORDER 1488-m96k: without the vault feature, the vault-free half of the
+// module (container probes, runtime-secret paths, naming helpers) is still
+// reachable under the same path, so generic callers need no cfg of their own.
+#[cfg(not(feature = "vault"))]
+#[path = "vault_absent.rs"]
+mod vault_bootstrap;
+mod vault_shared;
 // Order 1927-q6fk: the agent hands the host's delivery to lane processes over
 // a guest-local socket, never a file.
 #[cfg(all(target_os = "linux", feature = "vault"))]
@@ -4583,8 +4591,16 @@ fn format_on_demand_image_build_error(image_tag: &str, error: &str) -> String {
 /// or directory`. A blanket retry would mask non-corruption failures, so the
 /// classifier checks for BOTH the overlay path AND the missing-file signal.
 fn is_overlay_corruption_error(error: &str) -> bool {
-    let lower = error.to_lowercase();
-    lower.contains("overlay") && lower.contains("no such file")
+    // ORDER 2740-73v6: ONE line must name podman's overlay STORAGE path and
+    // say the file is missing. The error is the build's last 20 stderr lines
+    // joined, and the old whole-text test matched "overlay" on one line plus
+    // "no such file" on another (a RUN step's missing file beside a storage
+    // warning), which on macuahuitl (2026-12-09) turned an ordinary build
+    // failure on a just-reset store into a whole-store wipe.
+    error.lines().any(|line| {
+        let l = line.to_lowercase();
+        l.contains("storage/overlay") && l.contains("no such file")
+    })
 }
 
 /// Trait seam for the one-shot overlay self-heal's removal, so it can be
@@ -5213,6 +5229,7 @@ fn keep_previous_ca(certs_dir: &Path, old: &[u8]) {
 /// so the window is one generation. It widens nothing: the previous CA was
 /// trusted until the mint, and the mint is a repair (key lost, mismatched or
 /// expiring), never a revocation; --reset-guest removes the whole directory.
+#[cfg(feature = "vault")]
 pub(crate) fn host_vault_trust_pem(certs_dir: &Path) -> Result<Vec<u8>, String> {
     let mut pem = std::fs::read(certs_dir.join("intermediate.crt"))
         .map_err(|e| format!("read Vault CA certificate: {e}"))?;
@@ -5236,6 +5253,7 @@ pub(crate) fn host_vault_trust_pem(certs_dir: &Path) -> Result<Vec<u8>, String> 
 /// 8 h expiry). A present, unexpired certificate is returned as it is; only a
 /// missing or expired one falls through to [`ensure_ca_bundle`], where there
 /// is no chain to break.
+#[cfg(feature = "vault")]
 pub(crate) fn ca_trust_dir(debug: bool) -> Result<PathBuf, String> {
     let certs_dir = PathBuf::from(ca_dir());
     if ca_trust_is_usable(&certs_dir.join("intermediate.crt")) {
@@ -5244,6 +5262,7 @@ pub(crate) fn ca_trust_dir(debug: bool) -> Result<PathBuf, String> {
     ensure_ca_bundle(debug)
 }
 
+#[cfg(any(test, feature = "vault"))]
 fn ca_trust_is_usable(crt: &Path) -> bool {
     crt.is_file() && cert_valid_for(crt, 0)
 }
@@ -14620,7 +14639,11 @@ fn run_reset_state(debug: bool) -> Result<(), String> {
     // "keep my state" affordance the same ruling forbade.
     if !destructive_reset_allowed() {
         eprintln!("{RESET_SKIPPED_LINE}");
-        return run_init(debug, false);
+        return reprovision_with_retry(
+            || run_init(debug, false),
+            REPROVISION_RETRY_BACKOFF,
+            std::thread::sleep,
+        );
     }
 
     // THROUGH THE SHARED LAYER. The first draft built the process command
@@ -14644,7 +14667,42 @@ fn run_reset_state(debug: bool) -> Result<(), String> {
     // No credential clearer and no store deletion: the store is a host
     // directory the podman reset cannot reach.
     eprintln!("[tillandsias] --reset-state: local state reset \u{2713} — reprovisioning ...");
-    run_init(debug, false)
+    reprovision_with_retry(
+        || run_init(debug, false),
+        REPROVISION_RETRY_BACKOFF,
+        std::thread::sleep,
+    )
+}
+
+/// ORDER 2740-at6b: how long the reset's reprovision waits before its one retry.
+#[cfg(target_os = "linux")]
+const REPROVISION_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// ORDER 2740-at6b, per the 2026-10-25 retry ruling (automatic backoff retries,
+/// then fail): the reprovision after a reset gets ONE retry after a backoff
+/// before the installer tells the user to re-run it. On macuahuitl
+/// (2026-12-09) a single failed build ended the install and a plain `--init`
+/// right after went green. A missing podman binary is not retried: it cannot
+/// change in ten seconds. Pure over its seams, so both outcomes are tested.
+#[cfg(any(target_os = "linux", test))]
+fn reprovision_with_retry(
+    mut init: impl FnMut() -> Result<(), String>,
+    backoff: std::time::Duration,
+    sleep: impl Fn(std::time::Duration),
+) -> Result<(), String> {
+    let first = match init() {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    if first.starts_with("cannot spawn ") {
+        return Err(first);
+    }
+    eprintln!(
+        "[tillandsias] setup: a build step failed; trying once more in {} s",
+        backoff.as_secs()
+    );
+    sleep(backoff);
+    init().map_err(|second| format!("{second}\n(first attempt: {first})"))
 }
 
 /// The two announced sets for a Linux SOFT reset, per disposition (order
@@ -14990,6 +15048,9 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
         vault_bootstrap::ensure_vault_running(debug)?;
     }
     ensure_proxy_running(debug)?;
+    // 2568-ut8k: a mirror whose Vault Agent is unauthenticated is not an
+    // ensured enclave. Repair it, or say why not, BEFORE the ok line.
+    ensure_mirrors_authenticated(debug)?;
     let proxy = if crate::vault_bootstrap::container_running("tillandsias-proxy") {
         "running"
     } else {
@@ -14999,6 +15060,187 @@ fn run_ensure_enclave(debug: bool) -> Result<(), String> {
     let inference = ensure_inference_current(debug)?;
     println!("ok:inference-ensured:{inference}");
     Ok(())
+}
+
+/// ORDER 2568-ut8k: the mirror half of `--ensure-enclave`. Every running
+/// `tillandsias-git-*` mirror's newest `refs/tillandsias/upstream-auth/*`
+/// verdict is read; an `agent-unauthenticated` one is repaired tray-side
+/// (lockout cleared, mirror recreated with fresh AppRole material, volume
+/// kept). Nothing is recorded between runs, so a deferred repair is simply
+/// retried by the next `--ensure-enclave`. Returns Err (and the caller prints
+/// no `ok:enclave-ensured`) while any mirror stays unrepaired.
+///
+/// @trace order:2568-ut8k
+fn ensure_mirrors_authenticated(debug: bool) -> Result<(), String> {
+    if std::env::var_os("LITMUS_PODMAN_MODE").is_some() {
+        return Ok(());
+    }
+    let rt = podman_runtime()?;
+    let client = PodmanClient::new();
+    let mirrors: Vec<String> = match rt.block_on(client.list_containers("tillandsias-git-")) {
+        Ok(list) => list
+            .into_iter()
+            .filter(|c| c.state == "running")
+            .map(|c| c.name)
+            .collect(),
+        Err(e) => {
+            // An outage, not a verdict: say so and let the next run retry.
+            return Err(format!(
+                "deferred:mirror-auth-repair:*:outage\n  why: podman did not list the git \
+                 mirrors ({}).\n  remedy: nothing to do by hand: the next \
+                 `tillandsias --ensure-enclave` retries.",
+                mirror_auth_repair::redact_secrets(&e.to_string())
+            ));
+        }
+    };
+    let mut unrepaired = Vec::new();
+    for container in mirrors {
+        let Some(project) = container.strip_prefix("tillandsias-git-") else {
+            continue;
+        };
+        let project = project.to_string();
+        let refs = rt
+            .block_on(client.execute(
+                OperationKind::Container,
+                &[
+                    "exec".into(),
+                    container.clone(),
+                    "git".into(),
+                    "-C".into(),
+                    format!("/srv/git/{project}"),
+                    "for-each-ref".into(),
+                    "--format=%(refname)".into(),
+                    mirror_auth_repair::UPSTREAM_AUTH_REF_PREFIX.into(),
+                ],
+            ))
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let mut ops = MirrorAuthRepairOps {
+            client: &client,
+            rt: &rt,
+            debug,
+        };
+        let outcome = mirror_auth_repair::repair_mirror(&project, &refs, &mut ops);
+        let line = outcome.line(&project);
+        if outcome.is_unrepaired() {
+            eprintln!("[tillandsias] {line}");
+            unrepaired.push(line);
+        } else if outcome != mirror_auth_repair::Outcome::Healthy {
+            println!("{line}");
+        } else if debug {
+            eprintln!("[tillandsias] {line}");
+        }
+    }
+    if unrepaired.is_empty() {
+        Ok(())
+    } else {
+        Err(unrepaired.join("\n"))
+    }
+}
+
+/// The real side of `mirror_auth_repair::RepairOps`. Only the tray's own
+/// Vault root credential and the launch path's own mint are used; the GitHub
+/// credential is never read (source pin in mirror_auth_repair tests).
+struct MirrorAuthRepairOps<'a> {
+    client: &'a PodmanClient,
+    rt: &'a RuntimeOrHandle,
+    debug: bool,
+}
+
+impl mirror_auth_repair::RepairOps for MirrorAuthRepairOps<'_> {
+    fn live_lanes(&mut self) -> Result<Vec<String>, mirror_auth_repair::StepError> {
+        self.rt
+            .block_on(self.client.list_containers("tillandsias-"))
+            .map(|list| {
+                list.into_iter()
+                    .filter(|c| is_active_lane_container(&c.name, &c.state))
+                    .map(|c| c.name)
+                    .collect()
+            })
+            .map_err(|e| {
+                mirror_auth_repair::StepError::from_message(format!(
+                    "container listing failed (podman not running?): {e}"
+                ))
+            })
+    }
+
+    fn clear_lockout(&mut self) -> Result<(), mirror_auth_repair::StepError> {
+        #[cfg(feature = "vault")]
+        {
+            self.rt
+                .block_on(vault_bootstrap::clear_git_mirror_agent_lockout(self.debug))
+                .map_err(mirror_auth_repair::StepError::from_message)
+        }
+        #[cfg(not(feature = "vault"))]
+        {
+            Err(mirror_auth_repair::StepError::from_message(
+                "built without the vault feature",
+            ))
+        }
+    }
+
+    fn recreate_mirror(&mut self, project: &str) -> Result<(), mirror_auth_repair::StepError> {
+        let container = format!("tillandsias-git-{project}");
+        let read = |args: &[&str]| -> Option<String> {
+            let mut argv: Vec<String> = vec![
+                "exec".into(),
+                container.clone(),
+                "git".into(),
+                "-C".into(),
+                format!("/srv/git/{project}"),
+            ];
+            argv.extend(args.iter().map(|a| a.to_string()));
+            self.rt
+                .block_on(self.client.execute(OperationKind::Container, &argv))
+                .ok()
+                .filter(|o| o.success())
+                .map(|o| o.stdout.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        // Recover what the launch path needs from the running mirror itself,
+        // before it goes: the upstream it relays to and the branch HEAD names.
+        let remote = read(&["config", "--get", "remote.origin.url"]);
+        let branch = read(&["symbolic-ref", "--short", "HEAD"]);
+        let version = VERSION.trim();
+        let root = resolve_runtime_asset_root(version, self.debug)
+            .map_err(mirror_auth_repair::StepError::from_message)?;
+        ensure_versioned_images(&root, &["git"], version, self.debug)
+            .map_err(mirror_auth_repair::StepError::from_message)?;
+        let certs_dir = PathBuf::from(ca_dir());
+        let debug = self.debug;
+        self.rt
+            .block_on(async {
+                let _bringup = acquire_mirror_bringup_lock(project, debug).await?;
+                let removed = self
+                    .client
+                    .execute(
+                        OperationKind::Container,
+                        &["rm".into(), "--force".into(), container.clone()],
+                    )
+                    .await
+                    .map_err(|e| format!("podman rm {container} failed: {e}"))?;
+                if !removed.success() {
+                    return Err(format!(
+                        "podman rm {container} failed: {}",
+                        removed.stderr.trim()
+                    ));
+                }
+                ensure_shared_git_and_inference_for_launch(
+                    self.client,
+                    project,
+                    &certs_dir,
+                    version,
+                    remote.as_deref(),
+                    branch.as_deref(),
+                    debug,
+                )
+                .await
+                .map(|_| ())
+            })
+            .map_err(mirror_auth_repair::StepError::from_message)
+    }
 }
 
 /// ORDER 2656-qc8s: the inference half of `--ensure-enclave`. An EXITED
@@ -16757,7 +16999,7 @@ fn run_provider_login(config: &ProviderLoginConfig, debug: bool) -> Result<(), S
         refuse_unhardened_launch(&argv, &container)?;
         let mut run = podman_command();
         run.args(&argv);
-        run_command_silent(run, debug)?;
+        run_podman_command_silent(run, debug)?;
     }
 
     let required = ["tillandsias-vault", container.as_str()];
@@ -16881,96 +17123,103 @@ fn run_provider_login(config: &ProviderLoginConfig, debug: bool) -> Result<(), S
             }
         }
     }
-    #[cfg(not(feature = "vault"))]
+    // ORDER 1488-m96k: the store, the tray notice and the success line are
+    // Vault-only; without Vault the login ends in the same refusal as before,
+    // with no unreachable tail.
+    #[cfg(feature = "vault")]
     {
-        return Err(format!(
-            "vault feature not compiled; cannot store {provider_name} token"
-        ));
-    }
-
-    // ORDER 1486-y67a. The Vault write is verified (a failure returned above,
-    // so no sentinel is written for a login that did not land). Tell the
-    // resident control server NOW: the tray used to learn of the login only
-    // after the operator answered identity prompts (removed, 1668-8jmq),
-    // ~13 s after the token was safe (measured 2026-09-29).
-    let mut username: Option<String> = None;
-    if matches!(config.provider, ProviderId::GitHub) {
-        finish_github_login_steps(
-            Ok(()),
-            || {
-                #[cfg(feature = "listen-vsock")]
-                {
-                    let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
-                }
-            },
-            || {
-                // ONE `gh api user` (7rzd's derivation, replacing the old
-                // `--jq .login`): it gives the username and fills the App-user
-                // cache the forge identity reads. A failed fetch clears the
-                // cache, so a previous account's identity can never reach a
-                // forge. Order 1668-8jmq: there is no identity prompt; every
-                // forge takes its git identity from this cache.
-                let mut user_cmd = podman_command();
-                user_cmd.args([
-                    "exec",
-                    &container,
-                    "gh",
-                    "api",
-                    "user",
-                    "--jq",
-                    APP_USER_TSV_JQ,
-                ]);
-                match podman_command_output(user_cmd, debug)
-                    .ok()
-                    .and_then(|out| parse_app_user(out.trim()))
-                {
-                    Some(user) => {
-                        cache_app_user(&user, debug);
-                        username = Some(user.login);
+        // ORDER 1486-y67a. The Vault write is verified (a failure returned above,
+        // so no sentinel is written for a login that did not land). Tell the
+        // resident control server NOW: the tray used to learn of the login only
+        // after the operator answered identity prompts (removed, 1668-8jmq),
+        // ~13 s after the token was safe (measured 2026-09-29).
+        let mut username: Option<String> = None;
+        if matches!(config.provider, ProviderId::GitHub) {
+            finish_github_login_steps(
+                Ok(()),
+                || {
+                    #[cfg(feature = "listen-vsock")]
+                    {
+                        let _ =
+                            std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
                     }
-                    None => {
-                        if let Some(path) = app_user_cache_path() {
-                            let _ = std::fs::remove_file(path);
+                },
+                || {
+                    // ONE `gh api user` (7rzd's derivation, replacing the old
+                    // `--jq .login`): it gives the username and fills the App-user
+                    // cache the forge identity reads. A failed fetch clears the
+                    // cache, so a previous account's identity can never reach a
+                    // forge. Order 1668-8jmq: there is no identity prompt; every
+                    // forge takes its git identity from this cache.
+                    let mut user_cmd = podman_command();
+                    user_cmd.args([
+                        "exec",
+                        &container,
+                        "gh",
+                        "api",
+                        "user",
+                        "--jq",
+                        APP_USER_TSV_JQ,
+                    ]);
+                    match podman_command_output(user_cmd, debug)
+                        .ok()
+                        .and_then(|out| parse_app_user(out.trim()))
+                    {
+                        Some(user) => {
+                            cache_app_user(&user, debug);
+                            username = Some(user.login);
+                        }
+                        None => {
+                            if let Some(path) = app_user_cache_path() {
+                                let _ = std::fs::remove_file(path);
+                            }
                         }
                     }
-                }
-                Ok(())
-            },
-        )?;
+                    Ok(())
+                },
+            )?;
+        }
+
+        drop(cleanup);
+
+        info!(
+            accountability = true,
+            category = "secrets",
+            spec = "secret-rotation",
+            operation = format!("{}_auth_complete", config.provider.id_str()),
+            secret_name = config.provider.vault_secret_name(),
+            "{provider_name} authentication and secret rotation completed successfully"
+        );
+
+        // Order 276: signal the resident control server (separate process) that a
+        // login just completed so it re-probes NOW instead of on the 60s presence
+        // cadence — the attended-smoke operator re-ran a login that had already
+        // succeeded because the tray stayed visually logged-out (F-D). The
+        // resident server only exists in listen-vsock builds (the in-guest
+        // binary); host builds without the feature have no probe to nudge.
+        // Other providers keep the end-of-flow nudge; GitHub already wrote it
+        // right after vault_verify (1486-y67a).
+        #[cfg(feature = "listen-vsock")]
+        if !matches!(config.provider, ProviderId::GitHub) {
+            let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
+        }
+        if let Some(username) = username.filter(|value| !value.is_empty()) {
+            println!("[tillandsias] {provider_name} authentication complete for {username}");
+        } else {
+            println!("[tillandsias] {provider_name} authentication complete");
+        }
+
+        std::thread::sleep(std::time::Duration::from_secs(5));
+
+        Ok(())
     }
-
-    drop(cleanup);
-
-    info!(
-        accountability = true,
-        category = "secrets",
-        spec = "secret-rotation",
-        operation = format!("{}_auth_complete", config.provider.id_str()),
-        secret_name = config.provider.vault_secret_name(),
-        "{provider_name} authentication and secret rotation completed successfully"
-    );
-
-    // Order 276: signal the resident control server (separate process) that a
-    // login just completed so it re-probes NOW instead of on the 60s presence
-    // cadence — the attended-smoke operator re-ran a login that had already
-    // succeeded because the tray stayed visually logged-out (F-D). The
-    // resident server only exists in listen-vsock builds (the in-guest
-    // binary); host builds without the feature have no probe to nudge.
-    // Other providers keep the end-of-flow nudge; GitHub already wrote it
-    // right after vault_verify (1486-y67a).
-    #[cfg(feature = "listen-vsock")]
-    if !matches!(config.provider, ProviderId::GitHub) {
-        let _ = std::fs::write(vsock_server::login_transition_sentinel_path(), b"1");
+    #[cfg(not(feature = "vault"))]
+    {
+        drop(cleanup);
+        Err(format!(
+            "vault feature not compiled; cannot store {provider_name} token"
+        ))
     }
-    if let Some(username) = username.filter(|value| !value.is_empty()) {
-        println!("[tillandsias] {provider_name} authentication complete for {username}");
-    } else {
-        println!("[tillandsias] {provider_name} authentication complete");
-    }
-
-    std::thread::sleep(std::time::Duration::from_secs(5));
-
-    Ok(())
 }
 
 fn check_auth_required_services(required: &[&str], debug: bool) -> Result<(), String> {
@@ -17084,10 +17333,12 @@ pub(crate) fn app_user_cache_path() -> Option<PathBuf> {
 }
 
 /// The jq projection 7rzd's probe uses for the App user: `id<TAB>login<TAB>name`.
+#[cfg(feature = "vault")]
 pub(crate) const APP_USER_TSV_JQ: &str = r#"[(.id|tostring), .login, (.name // "")] | @tsv"#;
 
 /// Write the App user to the host cache (the same line probe_github_username
 /// writes), so the forge identity and the prompt defaults agree.
+#[cfg(feature = "vault")]
 pub(crate) fn cache_app_user(user: &AppUser, debug: bool) {
     if let Some(path) = app_user_cache_path() {
         let line = format!(
@@ -17110,6 +17361,7 @@ pub(crate) fn cache_app_user(user: &AppUser, debug: bool) {
 /// The order after a verified Vault write (1486-y67a): the login-transition
 /// signal FIRST, then everything that may wait on the operator. A failed
 /// verification signals nothing and runs nothing.
+#[cfg(any(test, feature = "vault"))]
 pub(crate) fn finish_github_login_steps(
     vault_verified: Result<(), String>,
     signal_login: impl FnOnce(),
@@ -20632,6 +20884,7 @@ fn build_project_browser_spec_on(
 /// used", a red that Linux clippy cannot see.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(test, feature = "vault"))]
 pub(crate) enum TrayNotify {
     /// The tray acked `GithubLoginStored`.
     Acked,
@@ -20671,7 +20924,7 @@ fn tray_control_socket_path() -> PathBuf {
 /// wait ends on an event instead of a Vault poll. BEST-EFFORT BY CONTRACT: a
 /// login with no tray running must still succeed and exit 0, so every failure
 /// here is a `NoTray` note, never an error the caller could propagate.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 pub(crate) fn notify_tray_github_login_stored(socket_path: &Path) -> TrayNotify {
     notify_tray_login_stored(socket_path, |ts_unix| ControlMessage::GithubLoginStored {
         seq: 1,
@@ -20681,7 +20934,7 @@ pub(crate) fn notify_tray_github_login_stored(socket_path: &Path) -> TrayNotify 
 
 /// Order 1719-83po: tell the Linux tray the Cloudflare bundle is stored, so it
 /// hides "Cloudflare Login" on an event. Same best-effort contract.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 pub(crate) fn notify_tray_cloudflare_login_stored(socket_path: &Path) -> TrayNotify {
     notify_tray_login_stored(socket_path, |ts_unix| {
         ControlMessage::CloudflareLoginStored { seq: 1, ts_unix }
@@ -20690,7 +20943,7 @@ pub(crate) fn notify_tray_cloudflare_login_stored(socket_path: &Path) -> TrayNot
 
 /// The one CLI-to-tray "login stored" wake (679-rp9m), parameterised by the
 /// message so GitHub and Cloudflare share the framing, timeouts and ack check.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "vault")))]
 fn notify_tray_login_stored(
     socket_path: &Path,
     body: impl FnOnce(u64) -> ControlMessage,
@@ -33756,7 +34009,7 @@ mod tests {
             .find("check_auth_required_services(&[\"tillandsias-vault\", \"tillandsias-proxy\"], debug)?")
             .expect("github login must health-check the core services");
         let helper_idx = login_window
-            .find("run_command_silent(run, debug)?;")
+            .find("run_podman_command_silent(run, debug)?;")
             .expect("github login must start the helper container before prompts");
         let helper_preflight_idx = login_window
             .find("let required = [\"tillandsias-vault\", container.as_str()]")
@@ -38826,6 +39079,7 @@ esac
 
     /// Every unencrypted PEM private key under `root`, and every symlink that
     /// leaves it, one line each.
+    #[cfg(feature = "vault")]
     fn plaintext_keys_and_escaping_links(root: &Path) -> Vec<String> {
         let mut found = Vec::new();
         let mut stack = vec![root.to_path_buf()];
@@ -42032,6 +42286,27 @@ esac
         assert!(!is_overlay_corruption_error(
             "Error: no such file or directory: /tmp/something"
         ));
+        // 2740-73v6: the build's stderr tail, a RUN step's missing file on one
+        // line and a storage warning naming overlay on another, is an ordinary
+        // build failure (red on the whole-text classifier).
+        assert!(!is_overlay_corruption_error(
+            "Build exited with status 1; podman's last stderr lines:\n  \
+             STEP 7/20: RUN /usr/local/bin/setup.sh\n  \
+             /bin/sh: /usr/local/bin/setup.sh: No such file or directory\n  \
+             time=\"2026-12-09T19:34:19Z\" level=warning msg=\"overlay: using native diff\""
+        ));
+        // A missing build-context file (COPY) is not corruption either, even
+        // when the context path happens to say overlay.
+        assert!(!is_overlay_corruption_error(
+            "Error: building at STEP \"COPY launch.sh /usr/local/bin/\": checking on sources under \
+             \"/home/u/overlay-work/images/chromium\": copier: stat: \"/launch.sh\": no such file or directory"
+        ));
+        // The real signature still is, inside a multi-line tail too.
+        assert!(is_overlay_corruption_error(
+            "Build exited with status 125; podman's last stderr lines:\n  \
+             STEP 1/9: FROM localhost/tillandsias-chromium-core:sha256-ae2\n  \
+             Error: creating read-write layer: Stat /home/u/.local/share/containers/storage/overlay/abc/diff: no such file or directory"
+        ));
     }
 
     /// Mock healer that records calls and can be configured to fail.
@@ -42094,7 +42369,9 @@ esac
         let healer = MockHealer::new(false);
         let mut healed = true; // already healed
         let result = try_overlay_self_heal(
-            "Error: overlay ... no such file or directory",
+            // 2740-73v6: the real signature (one line naming storage/overlay);
+            // the old "overlay ... no such file" placeholder no longer classifies.
+            "Error: creating read-write layer: Stat /var/lib/containers/storage/overlay/abc123/diff: no such file or directory",
             &mut healed,
             &healer,
             false,
@@ -42108,7 +42385,9 @@ esac
         let healer = MockHealer::new(true); // reset will fail
         let mut healed = false;
         let result = try_overlay_self_heal(
-            "Error: overlay ... no such file or directory",
+            // 2740-73v6: the real signature (one line naming storage/overlay);
+            // the old "overlay ... no such file" placeholder no longer classifies.
+            "Error: creating read-write layer: Stat /var/lib/containers/storage/overlay/abc123/diff: no such file or directory",
             &mut healed,
             &healer,
             false,
@@ -43644,6 +43923,85 @@ mod overlay_heal_scope_tests {
             // reachable evidence that a failed heal retry carries the remedy.
             init.contains("{OVERLAY_HEAL_REMEDY}"),
             "the retry failure carries it"
+        );
+    }
+}
+
+/// ORDER 2740-at6b: the reset's reprovision retries once after a backoff.
+#[cfg(test)]
+mod reprovision_retry_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_transient_first_failure_then_success_is_ready() {
+        let calls = Cell::new(0);
+        let slept = RefCell::new(Vec::new());
+        let r = reprovision_with_retry(
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    Err("Failed to build 1 required image(s): chromium-framework".into())
+                } else {
+                    Ok(())
+                }
+            },
+            std::time::Duration::from_secs(10),
+            |d| slept.borrow_mut().push(d),
+        );
+        assert_eq!(r, Ok(()));
+        assert_eq!(calls.get(), 2, "one retry");
+        assert_eq!(*slept.borrow(), vec![std::time::Duration::from_secs(10)]);
+    }
+
+    #[test]
+    fn two_failures_fail_naming_both_and_never_a_third_try() {
+        let calls = Cell::new(0);
+        let r = reprovision_with_retry(
+            || {
+                calls.set(calls.get() + 1);
+                Err(format!("attempt {}", calls.get()))
+            },
+            std::time::Duration::ZERO,
+            |_| {},
+        );
+        assert_eq!(calls.get(), 2);
+        let e = r.unwrap_err();
+        assert!(
+            e.contains("attempt 2") && e.contains("first attempt: attempt 1"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_missing_podman_is_not_retried() {
+        let calls = Cell::new(0);
+        let r = reprovision_with_retry(
+            || {
+                calls.set(calls.get() + 1);
+                Err("cannot spawn 'podman' — not found on PATH".into())
+            },
+            std::time::Duration::from_secs(10),
+            |_| panic!("no backoff for a missing binary"),
+        );
+        assert!(r.is_err());
+        assert_eq!(calls.get(), 1);
+    }
+
+    /// Both reprovision exits of the Linux reset go through the retry (the
+    /// reset itself needs a live store, so its text is the reachable evidence).
+    #[test]
+    fn the_reset_reprovisions_through_the_retry() {
+        let src = include_str!("main.rs");
+        let at = src.find("fn run_reset_state(debug: bool)").expect("reset");
+        let body = &src[at..];
+        let body = &body[..body.find("\n}\n").expect("end")];
+        // source-pin-ok: run_reset_state needs a live podman store; its text is
+        // the only reachable evidence both reprovision exits retry.
+        assert_eq!(body.matches("reprovision_with_retry(").count(), 2);
+        assert!(
+            !body.contains("run_init(debug, false)\n"),
+            "no bare reprovision"
         );
     }
 }

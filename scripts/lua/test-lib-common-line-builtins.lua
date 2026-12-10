@@ -38,6 +38,13 @@ local pre_ref = added ~= "" and (added .. "^") or "HEAD"
 local pr = T:run{ "git", "show", pre_ref .. ":" .. LIB, cwd = ROOT }
 if pr.code ~= 0 then T:skip("no-pre-port-lib:" .. pre_ref .. " (shallow clone?)") end
 local PRE, NOW = pr.stdout, fs.read(LIB)
+-- Measure THIS bundle (2738-x9yj): the pre-port parent against the commit that
+-- added the port, not the live file, which later bundles keep shrinking
+-- (2748-zf5g removed populate_hot_paths' other tail and broke a NOW premise).
+if added ~= "" then
+    local tr = T:run{ "git", "show", added .. ":" .. LIB, cwd = ROOT }
+    if tr.code == 0 then NOW = tr.stdout end
+end
 
 local TOUCHED = { "start_expert_serve_fail_soft", "harness_record_last_good", "ensure_openspec_pinned", "populate_hot_paths" }
 local function cut(lib, name)

@@ -192,6 +192,7 @@ specs:
   - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:install-cycle-timer-parity
   - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
   - litmus:precondition-absent-is-a-skip-not-a-red
@@ -337,11 +338,8 @@ specs:
   last_verified: '2026-05-16'
 - spec_id: clickable-trace-index
   status: active
-  litmus_tests:
-  - litmus:build-trace-index-dispatch-coverage
-  - litmus:clickable-trace-index-generation
-  - litmus:clickable-trace-index-observatorium-skeleton
-  coverage_ratio: 67
+  litmus_tests: []
+  coverage_ratio: 0
   last_verified: '2026-05-12'
 - spec_id: cross-platform
   status: deprecated
@@ -769,6 +767,8 @@ specs:
   - litmus:local-models-role-map
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
+  - litmus:local-experts-lemonade-backend
+  - litmus:forge-opencode-router-mode
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:capability-resource-served
@@ -981,7 +981,6 @@ specs:
   status: active
   litmus_tests:
   - litmus:nix-builder-shape
-  - litmus:nix-cache-size-signal
   - litmus:nix-capability-probe
   coverage_ratio: 100
   last_verified: '2026-08-28'
@@ -1521,6 +1520,7 @@ specs:
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
   - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:embed-pair-one-source
   - litmus:experts-retrieve-only-envelope
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-accuracy

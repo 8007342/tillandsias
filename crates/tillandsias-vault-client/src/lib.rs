@@ -473,6 +473,66 @@ impl VaultClient {
         }
     }
 
+    /// ORDER 2568-ut8k. Clear Vault's user lockout for an AppRole, so a
+    /// mirror recreated with fresh SecretID material can log in at once
+    /// instead of waiting out the lockout window.
+    ///
+    /// Vault keys the lockout on the alias (the AppRole's role_id) under the
+    /// approle auth mount's accessor, so a fresh SecretID alone is refused
+    /// while the role is locked. Unlocking a role that is not locked is a
+    /// no-op success, so callers may call this unconditionally. Neither the
+    /// role_id nor the mount accessor is returned or logged.
+    pub async fn unlock_approle_role(&self, role: &str) -> Result<(), VaultError> {
+        let auth = self.get_json("sys/auth").await?;
+        let accessor = auth
+            .pointer("/data/approle~1/accessor")
+            .or_else(|| auth.pointer("/approle~1/accessor"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| VaultError::Other("sys/auth lists no approle/ mount accessor".into()))?
+            .to_string();
+        let role_doc = self
+            .get_json(&format!("auth/approle/role/{role}/role-id"))
+            .await?;
+        let role_id = role_doc
+            .pointer("/data/role_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| VaultError::Other(format!("role {role} has no role_id")))?
+            .to_string();
+        let url = self.url(&format!("sys/locked-users/{accessor}/unlock/{role_id}"));
+        let resp = self
+            .client
+            .post(&url)
+            .header("X-Vault-Token", &self.token)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            // The body may echo the alias; keep only the status.
+            let _ = resp.text().await;
+            Err(Self::map_status(status, String::from("unlock refused")))
+        }
+    }
+
+    async fn get_json(&self, path: &str) -> Result<Value, VaultError> {
+        let resp = self
+            .client
+            .get(self.url(path))
+            .header("X-Vault-Token", &self.token)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            resp.json::<Value>()
+                .await
+                .map_err(|e| VaultError::Other(format!("decode {path}: {e}")))
+        } else {
+            let body = resp.text().await.unwrap_or_default();
+            Err(Self::map_status(status, body))
+        }
+    }
+
     /// Write an HCL policy at the given name. Idempotent — Vault overwrites
     /// the policy body on every call. Used by the tray's vault bootstrap
     /// path to load each `Policy::hcl()` body without shelling out to the

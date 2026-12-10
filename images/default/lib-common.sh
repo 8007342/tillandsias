@@ -36,8 +36,16 @@ init_runtime_ca_trust() {
 
     temporary_bundle="$(mktemp "${trust_bundle}.XXXXXX")"
     if [ -r "$runtime_ca" ]; then
-        if ! grep -q '^-----BEGIN CERTIFICATE-----$' "$runtime_ca" || \
-            ! grep -q '^-----END CERTIFICATE-----$' "$runtime_ca"; then
+        # Each marker on a whole line of its own, as `grep -q '^…$'` judged
+        # it (2751-de95: two grep forks before; bash-3.2 read loop).
+        local _ca_line _ca_begin=1 _ca_end=1
+        while IFS= read -r _ca_line || [ -n "$_ca_line" ]; do
+            case "$_ca_line" in
+                '-----BEGIN CERTIFICATE-----') _ca_begin=0 ;;
+                '-----END CERTIFICATE-----') _ca_end=0 ;;
+            esac
+        done <"$runtime_ca" || _ca_begin=1   # unreadable: grep's rc 2, refused
+        if [ "$_ca_begin" -ne 0 ] || [ "$_ca_end" -ne 0 ]; then
             rm -f "$temporary_bundle"
             echo "[trust] ERROR: runtime proxy CA is not a PEM certificate" >&2
             return 1
@@ -69,7 +77,9 @@ start_src_room_recorder() {
     command -v tillandsias-room >/dev/null 2>&1 || return 0
     [ -d /home/forge/src ] || return 0
     local pidfile=/tmp/tillandsias-room-recorder.pid
-    if [ -r "$pidfile" ] && kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    local pid
+    { pid="$(<"$pidfile")"; } 2>/dev/null || pid=""
+    if [ -r "$pidfile" ] && kill -0 "$pid" 2>/dev/null; then
         return 0
     fi
     (
@@ -460,7 +470,8 @@ TILLANDSIA_SPECIES=(
 forge_tillandsia_species() {
     local f="$HOME/.cache/tillandsias/tillandsia-species"
     if [ -s "$f" ]; then
-        cat "$f"
+        # Its one caller is $(...), which strips trailing newlines either way.
+        printf '%s\n' "$(<"$f")"
         return 0
     fi
     local s="${TILLANDSIA_SPECIES[RANDOM % ${#TILLANDSIA_SPECIES[@]}]}"
@@ -857,7 +868,14 @@ probe_mirror_reachable() {
     if [[ $lsrc -eq 0 && -n "$lsout" ]]; then
         return 0                       # resolvable AND serving refs
     fi
-    if grep -qi "unable to look up\|Name or service not known\|Could not resolve" <<<"$lsout"; then
+    # Case-blind, as `grep -qi` judged it: no alternative can span a line, so
+    # one [[ =~ ]] over the whole text agrees (2751-de95; bash-3.2 nocasematch).
+    local _dns=1 _nc=1 _dns_re='unable to look up|Name or service not known|Could not resolve'
+    shopt -q nocasematch && _nc=0
+    shopt -s nocasematch
+    [[ $lsout =~ $_dns_re ]] && _dns=0
+    [ "$_nc" -eq 0 ] || shopt -u nocasematch
+    if [ "$_dns" -eq 0 ]; then
         class="alias-unresolvable"
     elif [[ $lsrc -eq 0 ]]; then
         class="serving-but-no-refs"
@@ -1881,6 +1899,17 @@ start_forge_experts_async() {
         # batch args before anything embeds. Fail-soft; no-op off lemonade.
         if declare -F lemonade_embed_prepare >/dev/null; then
             lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
+        fi
+        # ORDER 2749-mune: expert-serve takes its endpoint+model from the SAME
+        # resolver as the capability line and the forge-plan MCP. Only a
+        # resolved pair replaces what the backend step chose; a miss is logged
+        # with its verdict and leaves that choice in place (fail-soft).
+        if declare -F resolve_embed_pair >/dev/null; then
+            _lc_idx=""
+            declare -F _tillandsias_spec_index_paths >/dev/null && _lc_idx="$(_tillandsias_spec_index_paths | sed -n 2p)"
+            resolve_embed_pair "$_lc_idx" >>/tmp/forge-lifecycle.log 2>&1 || true
+            trace_lifecycle "embed-pair" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
+            unset _lc_idx
         fi
         # The lemonade-backend skip lives inside warm_tier_model_fail_soft, so
         # the lane keeps its warm-before-serve order (test-warm-tier-model arm 6).
@@ -2944,9 +2973,9 @@ opencode_auth_contract_ok() {
     local probe_status=0
     probe_root="$(mktemp -d /tmp/tillandsias-opencode-auth-probe.XXXXXX)" || return 1
     probe_key="tillandsias-probe-${RANDOM:-0}-$$-$(date +%s%N 2>/dev/null || date +%s)"
-    probe_content="$(printf '%s' "$probe_key" \
-        | jq -Rsc '{"tillandsias-contract-probe":{type:"api",key:.}}')" \
-        || probe_status=1
+    # The key is [A-Za-z0-9-] by construction, so it needs no JSON escaping;
+    # this is byte-for-byte what `jq -Rsc '{...:{type:"api",key:.}}'` printed.
+    printf -v probe_content '{"tillandsias-contract-probe":{"type":"api","key":"%s"}}' "$probe_key"
     if [ "$probe_status" -eq 0 ]; then
         probe_output="$(
             XDG_DATA_HOME="$probe_root/data" \
@@ -2961,13 +2990,17 @@ opencode_auth_contract_ok() {
         && { [ -e "$auth_file" ] || [ -L "$auth_file" ]; }; then
         probe_status=1
     fi
-    if [ "$probe_status" -eq 0 ] \
-        && ! printf '%s' "$probe_output" | grep -qF "tillandsias-contract-probe"; then
-        probe_status=1
-    fi
-    if [ "$probe_status" -eq 0 ] \
-        && ! printf '%s' "$probe_output" | grep -Eq '(^|[^0-9])1 credentials?([^0-9]|$)'; then
-        probe_status=1
+    case "$probe_output" in
+        *tillandsias-contract-probe*) ;;
+        *) probe_status=1 ;;
+    esac
+    # Any LINE matching the ERE, as `grep -Eq` judged it (bash-3.2 =~).
+    local line re='(^|[^0-9])1 credentials?([^0-9]|$)' seen=1
+    if [ "$probe_status" -eq 0 ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ $line =~ $re ]]; then seen=0; break; fi
+        done <<<"$probe_output"
+        [ "$seen" -eq 0 ] || probe_status=1
     fi
     if [ "$probe_status" -eq 0 ] \
         && grep -R -a -F -f <(printf '%s' "$probe_key") \
@@ -3081,29 +3114,42 @@ opencode_actual_auth_ok() {
         OPENCODE_DB=:memory: \
         timeout 30 "$bin_path" auth list 2>&1
     )" || status=1
-    normalized_output="$(printf '%s' "$probe_output" \
-        | sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' \
-        | tr '[:upper:]' '[:lower:]')"
+    # CSI colour sequences stripped (was `sed 's/ESC\[[0-9;]*[[:alpha:]]//g'`),
+    # removed from the right until none is left; case is no longer folded
+    # here (was `tr '[:upper:]' '[:lower:]'`): both scans below match under
+    # nocasematch instead (2751-de95; bash-3.2 forms only).
+    local _csi_re=$'^(.*)\033\\[[0-9;]*[[:alpha:]](.*)$' _nc=1
+    normalized_output="$probe_output"
+    while [[ $normalized_output =~ $_csi_re ]]; do
+        normalized_output="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    done
+    shopt -q nocasematch && _nc=0
     auth_file="$probe_root/data/opencode/auth.json"
     real_auth_file="$(opencode_auth_file_path)"
     if [ -e "$auth_file" ] || [ -L "$auth_file" ] \
         || [ -e "$real_auth_file" ] || [ -L "$real_auth_file" ]; then
         status=1
     fi
-    if [ "$status" -eq 0 ] \
-        && ! printf '%s' "$normalized_output" \
-            | grep -Eq "(^|[^0-9])${expected_count} credentials?([^0-9]|$)"; then
-        status=1
+    # Any LINE matching the ERE, as `grep -Eq` judged it (bash-3.2 =~).
+    local line re="(^|[^0-9])${expected_count} credentials?([^0-9]|\$)" seen=1
+    shopt -s nocasematch
+    if [ "$status" -eq 0 ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ $line =~ $re ]]; then seen=0; break; fi
+        done <<<"$normalized_output"
+        [ "$seen" -eq 0 ] || status=1
     fi
     if [ "$status" -eq 0 ]; then
         while IFS= read -r provider; do
-            if ! printf '%s' "$normalized_output" \
-                | grep -qF -- "$(printf '%s' "$provider" | tr '[:upper:]' '[:lower:]')"; then
+            # Case-blind substring, as `grep -qiF` judged it (a provider
+            # holds no newline).
+            if [[ $normalized_output != *"$provider"* ]]; then
                 status=1
                 break
             fi
         done <<<"$providers"
     fi
+    [ "$_nc" -eq 0 ] || shopt -u nocasematch
     rm -rf -- "$probe_root"
     if [ "$status" -ne 0 ] || [ -e "$probe_root" ]; then
         trace_lifecycle "credentials" "opencode: injected Vault credential failed the no-auth.json contract"
@@ -3148,7 +3194,9 @@ harness_contract_ok() {
     [ -n "$help_out" ] || return 0
 
     for f in $flags; do
-        printf '%s' "$help_out" | grep -qF -- "$f" || missing="$missing $f"
+        # A flag holds no newline, so a substring test agrees with grep -qF
+        # (2751-de95).
+        case "$help_out" in *"$f"*) ;; *) missing="$missing $f" ;; esac
     done
     if [ -n "$missing" ]; then
         trace_lifecycle "harness" "$bin CONTRACT BROKEN — flags we pass are absent upstream:$missing"
@@ -3212,7 +3260,8 @@ ensure_forge_harnesses() {
     # A holder in another container, or a dead pid here, cannot be refreshing:
     # reclaim at once. A lock with no holder file (pre-1971 leak, or a writer
     # that died between mkdir and the write) is reclaimed after a minute.
-    local self_host="${HOSTNAME:-$(cat /etc/hostname 2>/dev/null)}"
+    local self_host="${HOSTNAME:-}"
+    [ -n "$self_host" ] || { self_host="$(</etc/hostname)"; } 2>/dev/null || self_host=""
     if ! mkdir "$npm_lock" 2>/dev/null; then
         local holder="" h_host="" h_pid="" stale=""
         { holder="$(<"$npm_lock/holder")"; } 2>/dev/null || holder=""
@@ -3515,7 +3564,11 @@ harness_release_asset() {
     case "$arch" in
         x86_64)
             # 2063-nfag: copilot ships one x64 build (no -baseline variant).
-            if [ "$bin" = copilot ] || grep -qw avx2 "${TILLANDSIAS_CPUINFO:-/proc/cpuinfo}" 2>/dev/null; then
+            # avx2 as a whole word, as `grep -qw` judged it (2751-de95).
+            local _ci="" _avx2=1 _w='(^|[^[:alnum:]_])avx2([^[:alnum:]_]|$)'
+            { _ci="$(<"${TILLANDSIAS_CPUINFO:-/proc/cpuinfo}")"; } 2>/dev/null || _ci=""
+            [[ $_ci =~ $_w ]] && _avx2=0
+            if [ "$bin" = copilot ] || [ "$_avx2" -eq 0 ]; then
                 echo "$bin-linux-x64.tar.gz"
             else
                 echo "$bin-linux-x64-baseline.tar.gz"
@@ -3760,9 +3813,18 @@ harness_missing_fatal() {
     # TILLANDSIAS_DEBUG, and the container is removed when this exits. So the
     # banner carries them itself, or the real error is lost with the container
     # (yolanda, v56.12.3.1 smoke: zero harness lines anywhere).
-    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null | tail -n 12)" || got=""
+    got="$(grep -F '[lifecycle] harness |' "$lc" 2>/dev/null)" || got=""
     if [ -n "$got" ]; then
-        printf '%s\n' "$got" | sed 's/^/  /' >&2
+        # The last 12 lines, each indented two spaces: what `| tail -n 12`
+        # then `| sed 's/^/  /'` printed (2748-zf5g; bash-3.2 array loop).
+        local -a _hl=()
+        local _l _i
+        while IFS= read -r _l; do _hl[${#_hl[@]}]="$_l"; done <<<"$got"
+        _i=$(( ${#_hl[@]} > 12 ? ${#_hl[@]} - 12 : 0 ))
+        while [ "$_i" -lt "${#_hl[@]}" ]; do
+            printf '  %s\n' "${_hl[_i]}" >&2
+            _i=$((_i + 1))
+        done
     else
         echo "  (no 'harness' lifecycle line was recorded in $lc)" >&2
     fi
@@ -4822,8 +4884,9 @@ populate_hot_paths() {
                 trace_lifecycle "hot-paths" "FAILED: cp reported success but /opt/cheatsheets/INDEX.md is absent (source=/opt/cheatsheets-image, dest=/opt/cheatsheets, cp=0)"
             fi
         else
-            local _cp_status=$?
-            trace_lifecycle "hot-paths" "FAILED: cp /opt/cheatsheets-image/. -> /opt/cheatsheets/ (cp=${_cp_status}): $(tail -n 1 /tmp/tillandsias-hot-paths-cp.err 2>/dev/null || true)"
+            local _cp_status=$? _cp_err
+            { _cp_err="$(</tmp/tillandsias-hot-paths-cp.err)"; } 2>/dev/null || _cp_err=""
+            trace_lifecycle "hot-paths" "FAILED: cp /opt/cheatsheets-image/. -> /opt/cheatsheets/ (cp=${_cp_status}): ${_cp_err##*$'\n'}"
             unset _cp_status
         fi
     else
@@ -5044,7 +5107,8 @@ _pull_cache_evict_lru_if_over_cap() {
     [ "$cap_mb" -gt 0 ] || return 0
 
     local current_mb
-    current_mb="$(du -sm "$cache_root" 2>/dev/null | awk '{print $1}')"
+    current_mb=""
+    { read -r current_mb _ || :; } < <(du -sm "$cache_root" 2>/dev/null)
     case "$current_mb" in
         ''|*[!0-9]*) return 0 ;;
     esac
@@ -5055,17 +5119,19 @@ _pull_cache_evict_lru_if_over_cap() {
     # one at a time until back under cap. Use mtime as the LRU proxy
     # (atime updates are typically disabled with `noatime`).
     local victims
-    victims="$(find "$cache_root" -type f -printf '%T@\t%p\n' 2>/dev/null | sort -n | cut -f2-)"
+    victims="$(find "$cache_root" -type f -printf '%T@\t%p\n' 2>/dev/null | sort -n)"
     [ -n "$victims" ] || return 0
 
     local f
     while IFS= read -r f; do
+        f="${f#*$'\t'}"   # cut -f2-: drop the mtime field (2748-zf5g)
         [ -f "$f" ] || continue
         rm -f "$f" 2>/dev/null || true
         # Re-measure after each eviction; cheap on small caches, prevents
         # over-evicting when a single victim is large enough to bring us
         # back under cap.
-        current_mb="$(du -sm "$cache_root" 2>/dev/null | awk '{print $1}')"
+        current_mb=""
+        { read -r current_mb _ || :; } < <(du -sm "$cache_root" 2>/dev/null)
         case "$current_mb" in
             ''|*[!0-9]*) break ;;
         esac

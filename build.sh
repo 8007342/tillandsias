@@ -3983,17 +3983,19 @@ _run_litmus_phase() {
 # part of the run id exported at the top of the ci-full dispatch, so
 # check-release-tier-freshness.lua can see a full tier was exercised.
 #
-# BEST-EFFORT BY CONSTRUCTION: a missing jq or an unwritable target/ costs a
+# BEST-EFFORT BY CONSTRUCTION: a missing plan binary or an unwritable index costs a
 # record and never the gate that earned it. The inverse — failing a green
 # ci-full because its bookkeeping failed — would make the guard's own fix a
 # reason to bypass the tier, which is the shape 758-jw6v warns about.
 _record_ci_phase() {
     local phase="$1" check_id="$2" status="$3" log="${4:-}"
     [[ -n "${TILLANDSIAS_CI_RUN_ID:-}" ]] || return 0
-    [[ -x "$SCRIPT_DIR/scripts/record-ci-phase-result.sh" ]] || return 0
-    local out
-    if out="$("$SCRIPT_DIR/scripts/record-ci-phase-result.sh" \
-        "$TILLANDSIAS_CI_RUN_ID" "$phase" "$check_id" "$status" "$log" 2>&1)"; then
+    # 2741-u47a: the recorder is scripts/lua/record-ci-phase-result.lua (no jq).
+    local out plan
+    plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || return 0
+    [[ -n "$plan" ]] || return 0
+    if out="$("$plan" script run "$SCRIPT_DIR/scripts/lua/record-ci-phase-result.lua" -- \
+        "$TILLANDSIAS_CI_RUN_ID" "$phase" "$check_id" "$status" "$log" "" --root "$SCRIPT_DIR" 2>&1)"; then
         _info "$out"
     else
         _warn "Could not record the $phase phase in the check-log index: $out"
@@ -4272,7 +4274,7 @@ if [[ "$FLAG_CI" == true ]] || [[ "$FLAG_CI_FULL" == true ]]; then
         # ORDER 1185-9qx6 — NAME THIS RUN, so the phases that run OUTSIDE
         # local-ci.sh can be recorded as part of it. The pre-build gate below is
         # the only phase local-ci.sh (the sole writer of the convergence check
-        # log, scripts/convergence-log-path.sh) sees; the post-build status smoke
+        # log, common.check_log_index) sees; the post-build status smoke
         # and the runtime residual litmus run from this script through
         # run-litmus-test.sh and wrote no record at all. That is why
         # check-release-tier-freshness.lua read `never:release-tier` after a GREEN
@@ -5076,6 +5078,19 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _step "Running clippy (strict + listen-vsock)..."
     _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock -- -D warnings 2>&1
     _info "Clippy (listen-vsock) passed"
+    fi
+
+    # ORDER 1488-m96k: the headless crate WITHOUT its default features (no
+    # vault). No pass built this set, so it drifted from 35 to 64 errors
+    # unseen (2026-09-15 to 2026-12-10). Same inputs and class gate as above.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-no-default-features $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-no-default-features $_CARGO_CLIPPY_INPUTS
+    else
+    _step "Running clippy (strict, headless without default features)..."
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --no-default-features -- -D warnings 2>&1
+    _info "Clippy (no default features) passed"
     fi
 
     # ORDER 835-kjuv: this step was `cargo run -q -p tillandsias-plan -- check`,

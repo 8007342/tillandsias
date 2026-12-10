@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2722-eyvg, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2724-v2qd, spec:inference-policy-router
 --
 -- test-router-decision-span.lua — router.decision (lane A of openspec change
 -- router-adaptive-runtime-and-ab-testing, exit criteria A1 and A3): the real
@@ -27,11 +27,18 @@
 --  12 NOTUNE   the env emptied: no tune_host/tune_project key at all
 --  13 NOWRITE  after every tuned run the mounted dir holds exactly the files it
 --              was given, byte for byte (the router reads, never writes)
+--  14 DELEGATE 2724-v2qd: one POST /v1/delegate (role CODE): exactly one
+--              router.decision, lane=delegate, role CODE, the resident model,
+--              outcome ok, tok_out 7, keys inside the allowlist, every string a
+--              token and no task text on the socket; the answer is still served
+--  15 DREFUSE  a delegated call refused for an unknown role still emits exactly
+--              one span: lane=delegate, outcome fit_fail, model "-"
 --
 -- Env toggles are pinned per run: every router run is started through `env`
 -- with OPENCODE_ROUTER_HOST_PROFILE, OPENCODE_ROUTER_ROLES_FILE,
--- OPENCODE_ROUTER_METRICS_SOCKET, OPENCODE_ROUTER_DECISION_FILE and
--- TILLANDSIAS_ROUTER_TUNINGS_DIR set or emptied explicitly, so a caller's environment cannot change an arm.
+-- OPENCODE_ROUTER_METRICS_SOCKET, OPENCODE_ROUTER_DECISION_FILE,
+-- TILLANDSIAS_ROUTER_TUNINGS_DIR, OPENCODE_ROUTER_MODEL_CODE and
+-- OPENCODE_ROUTER_HINTS set or emptied explicitly, so a caller's environment cannot change an arm.
 -- node is needed (every arm is live); none: could-not-run. build.sh runs this
 -- through the tillandsias-builder toolbox when the host has no node.
 -- Usage: tillandsias-plan script run scripts/lua/test-router-decision-span.lua
@@ -107,20 +114,20 @@ local base = 20000 + (time.now_ms() % 15000)
 -- moment for the fire-and-forget span to land.
 local DRIVER = table.concat({
     'export PATH="/usr/bin:/bin:$PATH"',
-    'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; shift 6',
+    'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; path="$7"; shift 7',
     'node "$d/lemonade.mjs" "$lp" 2>/dev/null & l=$!',
     'node "$d/tray.mjs" "$d/$name.sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
     'sleep 0.5',
     'env "$@" OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://localhost:$lp/api/v1" TILLANDSIAS_EXPERT_SERVE_PORT=1 OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" OPENCODE_ROUTER_FORECAST_URL= OPENCODE_ROUTER_EXPERIMENT= node "$router" 2>"$d/$name.err" & r=$!',
     'for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
-    '"$curl" -sS -m 20 -D "$d/$name.hdr" -o "$d/$name.body" -H "content-type: application/json" --data-binary "@$d/$name.req" "http://localhost:$rp/v1/chat/completions"',
+    '"$curl" -sS -m 20 -D "$d/$name.hdr" -o "$d/$name.body" -H "content-type: application/json" --data-binary "@$d/$name.req" "http://localhost:$rp$path"',
     'sleep 0.5',
     'kill "$r" "$l" "$t" 2>/dev/null; wait "$r" "$l" "$t" 2>/dev/null; exit 0',
 }, "\n") .. "\n"
-local function run(name, n, req, envs)
+local function run(name, n, req, envs, path)
     fs.write(REL .. "/" .. name .. ".req", req)
     local argv = { SH, "-s", ABS, ROOT .. "/images/default/opencode-router.mjs", curl, name,
-        tostring(base + 2 * n), tostring(base + 2 * n + 1) }
+        tostring(base + 2 * n), tostring(base + 2 * n + 1), path or "/v1/chat/completions" }
     for _, e in ipairs(envs) do argv[#argv + 1] = e end
     proc.run({ argv = argv, stdin = DRIVER, timeout_ms = 120000 })
 end
@@ -136,7 +143,7 @@ end
 local function env(sock, file, roles_file, tunings)
     return { "OPENCODE_ROUTER_HOST_PROFILE=linux-cuda", "OPENCODE_ROUTER_ROLES_FILE=" .. (roles_file or ROOT .. "/" .. ROLES),
         "OPENCODE_ROUTER_METRICS_SOCKET=" .. (sock or ""), "OPENCODE_ROUTER_DECISION_FILE=" .. (file or ""),
-        "TILLANDSIAS_ROUTER_TUNINGS_DIR=" .. (tunings or "") }
+        "TILLANDSIAS_ROUTER_TUNINGS_DIR=" .. (tunings or ""), "OPENCODE_ROUTER_MODEL_CODE=", "OPENCODE_ROUTER_HINTS=" }
 end
 
 local SECRET = "SYNTHETIC-PROMPT-TEXT fix the parser"
@@ -265,6 +272,35 @@ for _, w in ipairs(written) do
     end
 end
 arm("13 NOWRITE the tunings dir holds exactly what it was given after every run", intact, why)
+
+-- 2724-v2qd: the /v1/delegate path. The CODE role is pinned to the stub's
+-- resident model (a later `env` assignment wins over env()'s emptied one); no
+-- excerpt ids, so no expert-serve is needed.
+local DSECRET = "SYNTHETIC-DELEGATE-TASK refactor the lexer"
+local function delegated(name, n, role)
+    local e = env(ABS .. "/" .. name .. ".sock")
+    e[#e + 1] = "OPENCODE_ROUTER_MODEL_CODE=" .. MODEL
+    run(name, n, json.encode({ role = role, task = DSECRET, max_output_tokens = 64 }), e, "/v1/delegate")
+    local log = rd("tray-" .. name .. ".log")
+    return decisions(log), log
+end
+local dd, dlog = delegated("dl", 10, "CODE")
+local de = dd[1] or {}
+local dstray, dtok = {}, #dd == 1
+for k, v in pairs(de) do
+    if not ALLOW[k] then dstray[#dstray + 1] = k end
+    if type(v) == "string" and (#v == 0 or #v > 128 or v:find("[^%w%._:/%+%-]")) then dtok = false end
+end
+arm("14 DELEGATE one /v1/delegate call: one router.decision, lane=delegate, allowlisted, no text",
+    #dd == 1 and de.lane == "delegate" and de.role == "CODE" and de.model == MODEL and de.outcome == "ok"
+        and tonumber(de.tok_out) == 7 and #dstray == 0 and dtok
+        and not dlog:find("SYNTHETIC", 1, true) and not dlog:find("lexer", 1, true)
+        and rd("dl.body"):find("served", 1, true) ~= nil,
+    "spans=" .. #dd .. " stray=" .. table.concat(dstray, ",") .. " log=" .. dlog .. " err=" .. rd("dl.err"))
+local rd2, rlog = delegated("dr", 11, "NOPE")
+arm("15 DREFUSE a refused delegated call (unknown role) still emits exactly one span, outcome fit_fail",
+    #rd2 == 1 and rd2[1].lane == "delegate" and rd2[1].outcome == "fit_fail" and rd2[1].model == "-",
+    "spans=" .. #rd2 .. " log=" .. rlog .. " err=" .. rd("dr.err"))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

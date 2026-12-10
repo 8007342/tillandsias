@@ -29,19 +29,50 @@ local function sh(script)
     return proc.run({ argv = { SH, "-s" }, stdin = script, timeout_ms = 60000 })
 end
 
--- 888-vgs8: the one path rule, override included, is scripts/convergence-log-path.sh; resolving through it adopts a
+-- 888-vgs8: the one path rule, override included, is the resolver inlined below (scripts/lua/convergence-log-path.lua, 2741-u47a); resolving through it adopts a
 -- legacy target/ index once, by copy, which is what keeps the answer true across the move.
-local r = sh("scripts/convergence-log-path.sh\n")
-local INDEX = text.trim(r.stdout or "")
-if r.code ~= 0 or INDEX == "" then
-    verdict.emit("could-not-run:release-tier:scripts/convergence-log-path.sh did not answer", 3)
+-- 888-vgs8 / 2741-u47a: where the check log lives. Inlined (not a lib/ require)
+-- because fixtures run this script inside scratch checkouts that carry no lib/.
+-- TILLANDSIAS_CHECK_LOG_INDEX wins verbatim; else <root>/.cache/convergence/
+-- check-logs.jsonl, adopting a legacy target/ index ONCE by copy.
+local function count_lines(s)
+    local n = 0
+    for _ in (s or ""):gmatch("[^\n]*\n") do n = n + 1 end
+    if s and #s > 0 and s:sub(-1) ~= "\n" then n = n + 1 end
+    return n
 end
+
+local function resolve_check_log_index(root)
+    local override = env.get("TILLANDSIAS_CHECK_LOG_INDEX")
+    if override and override ~= "" then return override, nil end
+    local index = root .. "/.cache/convergence/check-logs.jsonl"
+    local legacy = root .. "/target/convergence/check-logs.jsonl"
+    if not fs.exists(index) and fs.exists(legacy) then
+        local body = fs.read(legacy)
+        local ok = body ~= nil and pcall(fs.mkdir, root .. "/.cache/convergence")
+            and pcall(fs.write, index, body)
+        if ok then
+            return index, "note:check-log-index:adopted-legacy:" .. count_lines(body)
+        end
+        -- The path is still the right one, and the next writer creates it.
+        return index, "warn:check-log-index:adopt-failed:" .. legacy .. " -> " .. index
+    end
+    return index, nil
+end
+
+local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 10000 })
+local ROOT = text.trim(top.stdout or "")
+if top.code ~= 0 or ROOT == "" then
+    verdict.emit("could-not-run:release-tier:checkout root unreachable", 3)
+end
+local INDEX, adopt_note = resolve_check_log_index(ROOT)
+if adopt_note then log.raw(adopt_note .. "\n") end
 local MAX_AGE = tonumber(env.get("TILLANDSIAS_RELEASE_TIER_MAX_AGE_DAYS") or "") or 7
 
 -- The index may live anywhere the override names (a fixture's temp dir), outside the fs door: read it through the
 -- shell. 10: absent, 11: present but empty.
 local q = "'" .. INDEX:gsub("'", "'\\''") .. "'"
-r = sh("f=" .. q .. '\n[ -f "$f" ] || exit 10\n[ -s "$f" ] || exit 11\ncat "$f"\n')
+local r = sh("f=" .. q .. '\n[ -f "$f" ] || exit 10\n[ -s "$f" ] || exit 11\ncat "$f"\n')
 if r.code == 10 then
     log.raw("  This is an answer, not a failure to get one: nothing has ever written a\n"
         .. "  release-tier record on this host. Run scripts/local-ci.sh (or ./build.sh\n"
