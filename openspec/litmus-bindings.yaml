@@ -670,6 +670,7 @@ specs:
   - litmus:git-mirror-yaml-gate-accepts-plain-dates
   - litmus:git-mirror-relay-verified-ack
   - litmus:git-mirror-vault-agent-auto-auth
+  - litmus:mirror-agent-relogin-cap
   - litmus:forge-gitconfig-bidirectional-quarantine
   - litmus:forge-standard-gitconfig-path
   - litmus:forge-config-trust-cross-platform-parity

@@ -2240,7 +2240,8 @@ start_expert_serve_fail_soft() {
         local corpus_sh corpus_root
         corpus_sh="${FORGE_EXPERT_CORPUS_SH:-/usr/local/lib/tillandsias/forge-expert-corpus.sh}"
         if [ -r "$corpus_sh" ]; then
-            corpus_root="$(bash "$corpus_sh" root "$project_dir" 2>/dev/null | tail -n 1)"
+            corpus_root="$(bash "$corpus_sh" root "$project_dir" 2>/dev/null)" || true
+            corpus_root="${corpus_root##*$'\n'}"  # last line (2738-x9yj: tail -n 1 before)
             [ -d "$corpus_root" ] && project_dir="$corpus_root"
         fi
     fi
@@ -2507,7 +2508,7 @@ cache_is_stale() {
     fi
 
     local cache_version
-    cache_version="$(cat "$cache_version_file" 2>/dev/null || echo "")"
+    { cache_version="$(<"$cache_version_file")"; } 2>/dev/null || cache_version=""
     [ -z "$cache_version" ] && return 0
 
     # Compare versions. If they differ, cache is stale.
@@ -2669,7 +2670,9 @@ install_prebuilt() {
         # shellcheck disable=SC2329 # invoked indirectly by trap
         _prebuilt_lock_cleanup() {
             [ -n "$tmp" ] && rm -rf "$tmp"
-            if [ "$(cat "$tool_lock/owner.pid" 2>/dev/null || true)" = "$lock_owner" ]; then
+            local _owner
+            { _owner="$(<"$tool_lock/owner.pid")"; } 2>/dev/null || _owner=""
+            if [ "$_owner" = "$lock_owner" ]; then
                 rm -f "$tool_lock/owner.pid" 2>/dev/null || true
                 rmdir "$tool_lock" 2>/dev/null || true
             fi
@@ -2730,8 +2733,9 @@ ensure_dart_sdk() {
     local sdk_bin="$PROJECT_CACHE/dart/dart-sdk/bin/dart"
     # The SDK persists in the project cache, so a pin bump must REPLACE an older
     # one; the SDK's own version file says which it is (1788-qlwq slice 13).
-    if [ -x "$sdk_bin" ] &&
-        [ "$(cat "$PROJECT_CACHE/dart/dart-sdk/version" 2>/dev/null)" = "$DART_SDK_VERSION" ]; then
+    local sdk_ver
+    { sdk_ver="$(<"$PROJECT_CACHE/dart/dart-sdk/version")"; } 2>/dev/null || sdk_ver=""
+    if [ -x "$sdk_bin" ] && [ "$sdk_ver" = "$DART_SDK_VERSION" ]; then
         return 0
     fi
     mkdir -p "$PROJECT_CACHE/dart" 2>/dev/null || true
@@ -3175,7 +3179,8 @@ harness_record_last_good() {
     # $1 = binary, $2 = npm package. Probe first; record only working installs.
     local ver
     harness_probe "$1" || return 1
-    ver="$(npm ls -g --depth=0 "$2" 2>/dev/null | grep -oE '@[0-9][^ ]*' | tail -1 | tr -d '@')"
+    ver="$(npm ls -g --depth=0 "$2" 2>/dev/null | grep -oE '@[0-9][^ ]*')" || true
+    ver="${ver##*$'\n'}"; ver="${ver//@/}"  # last match, no @ (2738-x9yj: tail -1 and tr -d before)
     [ -n "$ver" ] && echo "$ver" > "$(harness_last_good_file "$1")" 2>/dev/null
     return 0
 }
@@ -3210,7 +3215,7 @@ ensure_forge_harnesses() {
     local self_host="${HOSTNAME:-$(cat /etc/hostname 2>/dev/null)}"
     if ! mkdir "$npm_lock" 2>/dev/null; then
         local holder="" h_host="" h_pid="" stale=""
-        holder="$(cat "$npm_lock/holder" 2>/dev/null)" || holder=""
+        { holder="$(<"$npm_lock/holder")"; } 2>/dev/null || holder=""
         h_host="${holder%% *}"
         h_pid="${holder##* }"
         if [ -z "$holder" ]; then
@@ -3304,7 +3309,7 @@ ensure_forge_harnesses() {
         # recorded last-good version when we have one; otherwise leave the
         # broken install in place and trace loudly (the entrypoint's
         # require path surfaces it with the real error).
-        lg="$(cat "$(harness_last_good_file "$bin")" 2>/dev/null || true)"
+        { lg="$(<"$(harness_last_good_file "$bin")")"; } 2>/dev/null || lg=""
         if [ -n "$lg" ]; then
             trace_lifecycle "harness" "$pkg@latest FAILED health probe — rolling back to last-good $lg"
             if "$npm_bin" install -g --no-audit --no-fund "$pkg@$lg" >/dev/null 2>&1 && harness_probe "$bin"; then
@@ -3382,7 +3387,7 @@ needs_update_check() {
     fi
     local now last_check age
     now="$(date +%s)"
-    last_check="$(cat "$stamp_file" 2>/dev/null || echo 0)"
+    { last_check="$(<"$stamp_file")"; } 2>/dev/null || last_check=0
     age=$(( now - last_check ))
     # 86400 seconds = 24 hours
     [ "$age" -ge 86400 ]
@@ -3886,7 +3891,8 @@ claude_restore_cached_launcher() {
     # hosts) produces the same basename list as GNU find in the Linux image.
     version="$(find "$share/versions" -mindepth 1 -maxdepth 1 -type f \
         -perm -u+x 2>/dev/null | awk -F/ '{print $NF}' \
-        | LC_ALL=C sort -V | tail -1)"
+        | LC_ALL=C sort -V)" || true
+    version="${version##*$'\n'}"
     [ -n "$version" ] || return 1
     ln -sfn "$HOME/.local/share/claude/versions/$version" "$launcher" 2>/dev/null
     [ -x "$launcher" ]
@@ -3898,7 +3904,7 @@ claude_record_curl_last_good() {
     last_good="$(claude_last_good_path)"
     version_file="$(claude_last_good_version_file)"
     read -r version _ <<<"$(claude_version "$bin")"  # first field (2721-dr8r: awk before)
-    recorded="$(cat "$version_file" 2>/dev/null || true)"
+    { recorded="$(<"$version_file")"; } 2>/dev/null || recorded=""
     if [ -x "$last_good" ] && [ -n "$version" ] && [ "$version" = "$recorded" ]; then
         return 0
     fi
@@ -3959,7 +3965,9 @@ claude_run_locked_refresh() (
         fi
         [ -n "$tmp" ] && rm -f "$tmp" 2>/dev/null || true
         [ -n "$errlog" ] && rm -f "$errlog" 2>/dev/null || true
-        if [ "$(cat "$owner_file" 2>/dev/null || true)" = "$lock_owner" ]; then
+        local _owner
+        { _owner="$(<"$owner_file")"; } 2>/dev/null || _owner=""
+        if [ "$_owner" = "$lock_owner" ]; then
             rm -f "$owner_file" 2>/dev/null || true
             rmdir "$refresh_lock" 2>/dev/null || true
         fi
@@ -4192,7 +4200,7 @@ ensure_openspec_pinned() {
     mkdir -p "$HOME/.cache/tillandsias-project" 2>/dev/null || true
     printf '%s\n' "$pin" >"$(openspec_pin_marker)" 2>/dev/null || true
     if [ -n "${OS_BIN:-}" ] && [ -x "$OS_BIN" ]; then
-        have="$("$OS_BIN" --version 2>/dev/null | tail -n 1)"
+        have="$("$OS_BIN" --version 2>/dev/null)" || true; have="${have##*$'\n'}"  # last line (2738-x9yj)
         if [ "$have" = "$pin" ]; then
             trace_lifecycle "openspec" "pinned $pin already installed"
             return 0
@@ -4210,7 +4218,7 @@ ensure_openspec_pinned() {
     done
     if npm install -g --no-audit --no-fund "@fission-ai/openspec@$pin" >/dev/null 2>&1; then
         OS_BIN="${NPM_CONFIG_PREFIX:-/usr/local}/bin/openspec"
-        have="$("$OS_BIN" --version 2>/dev/null | tail -n 1)"
+        have="$("$OS_BIN" --version 2>/dev/null)" || true; have="${have##*$'\n'}"  # last line (2738-x9yj)
     else
         have=""
     fi
@@ -4297,7 +4305,7 @@ require_antigravity() {
     if command -v agy >/dev/null 2>&1; then
         local _now _last
         _now="$(date +%s)"
-        _last="$(cat "$_stamp" 2>/dev/null || echo 0)"
+        { _last="$(<"$_stamp")"; } 2>/dev/null || _last=0
         case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
         if [ $(( _now - _last )) -lt "$_refresh" ]; then
             trace_lifecycle "tools" "agy cached (refreshed $(( _now - _last ))s ago, next after ${_refresh}s)"
@@ -4863,7 +4871,7 @@ populate_hot_paths() {
 
         if [ -f "$img_path" ]; then
             # Same relative path exists in forge baked layer -> SHADOW.
-            reason="$(_read_frontmatter_field "$src_path" override_reason | head -n1)"
+            reason="$(_read_frontmatter_field "$src_path" override_reason)" || true; reason="${reason%%$'\n'*}"  # first line (2738-x9yj: head -n1 before)
             echo "[cheatsheet override] ${rel} → project version (reason: ${reason:-<no override_reason set>})"
             if [ -n "$shadows" ]; then
                 _inject_override_callout "$src_path" "$dest_path"

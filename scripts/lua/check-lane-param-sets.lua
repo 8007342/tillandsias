@@ -143,7 +143,15 @@ local function check(lane_text, roles)
         local id, why = id_of(fields)
         if not id then bad("param_set " .. key .. ": " .. why)
         elseif id ~= key then bad("param_set " .. key .. " is keyed stale: its fields hash to " .. id) end
-        if fields.model then by_model[fields.model] = id end
+        if fields.model and fields._treatment ~= true then by_model[fields.model] = id end
+    end
+    -- 2737-a5zp: a `_treatment: true` entry is an alternative warmth may load
+    -- under a promoted tuning. Its key is verified like any other; it needs no
+    -- resident line, but its model must have a default param_set.
+    for key, fields in pairs(sets) do
+        if fields._treatment == true and not by_model[fields.model or ""] then
+            bad("treatment param_set " .. key .. " names " .. tostring(fields.model) .. ", which has no default param_set")
+        end
     end
     local lines = lane_lines(lane_text)
     if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='...'"); return problems, 0 end
@@ -212,6 +220,14 @@ local controls = {
         return l, r end },
     { "chat_ctx_size disagrees with the lane", function(l, r)
         r.profiles[PROFILE].chat_ctx_size = 32768; return l, r end },
+    { "a treatment keyed by a stale id (2737-a5zp)", function(l, r)
+        r.profiles[PROFILE].param_sets["000000000000"] =
+            { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }
+        return l, r end },
+    { "a treatment for a model with no default (2737-a5zp)", function(l, r)
+        local f = { _treatment = true, model = "No-Such-Model", backend = BACKEND, ctx_size = 4096, np = 2 }
+        r.profiles[PROFILE].param_sets[id_of(f)] = f
+        return l, r end },
 }
 local ncontrol = 0
 for _, c in ipairs(controls) do
@@ -224,6 +240,18 @@ for _, c in ipairs(controls) do
         verdict.emit("violation:" .. NAME .. ":negative-control-passed:" .. c[1]:gsub("%s", "-"), 1)
     end
     ncontrol = ncontrol + 1
+end
+
+-- Positive control (2737-a5zp): a correctly keyed treatment for a resident
+-- model adds no problem, so the treatment rule does not refuse everything.
+do
+    local r = roles()
+    local f = { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }
+    r.profiles[PROFILE].param_sets[id_of(f)] = f
+    local probs = check(lane_text, r)
+    if #probs > 0 then
+        verdict.emit("violation:" .. NAME .. ":positive-control-refused:valid-treatment:" .. probs[1]:gsub("%s", "-"), 1)
+    end
 end
 
 local problems, n = check(lane_text, roles())
