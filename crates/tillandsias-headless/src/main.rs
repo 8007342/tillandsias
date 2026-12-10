@@ -23642,6 +23642,22 @@ fn cleanup_forge_ram_workspace(project: &str, debug: bool) -> Result<(), String>
     if names.lines().any(|name| expected.iter().any(|n| n == name)) {
         return Ok(());
     }
+    // 2753-6bg3: the per-launch host files go with the forge. The launch
+    // record is bind-mounted read-only into one container and read by nothing
+    // after it exits; the push-event socket is named by this process's pid.
+    // Both were left on the host after every lane exit.
+    for name in &expected {
+        let _ = fs::remove_file(forge_launch_record_source(name));
+    }
+    // A tray serves every instance of a project on one socket: keep it while
+    // any forge of the project (another instance) still runs.
+    #[cfg(feature = "host-services")]
+    {
+        let project_forge = format!("tillandsias-{project}-forge");
+        if !names.lines().any(|n| n.starts_with(&project_forge)) {
+            lane_events::sweep_sockets(project, lane_events::pid_alive);
+        }
+    }
     #[cfg(feature = "host-services")]
     local_web_preview::cleanup_departed_lane(project, instance, debug)?;
     // 1969-cfyt: the studio goes with the forge, before the volume it mounts.
