@@ -548,6 +548,7 @@ async fn a_lane_at_its_concurrency_cap_is_refused() {
         .verify(f.cred.lane(), &f.cred.token_hex_for_test())
         .expect("minted lane verifies");
     let _held = gate
+        .inflight
         .clone()
         .try_acquire_many_owned(PER_LANE_CONCURRENCY)
         .unwrap();
@@ -560,6 +561,68 @@ async fn a_lane_at_its_concurrency_cap_is_refused() {
     assert_eq!(status(&reply), 429, "{}", text(&reply));
     assert!(text(&reply).contains("refused:lemonade-relay:lane-concurrency-cap"));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+/// 2753-ndx6: the reads' own gate is bounded, and it is no way round the
+/// answers' cap: reads never lend a permit to a request with a body.
+#[tokio::test]
+async fn a_lanes_reads_are_bounded_and_never_lend_a_slot() {
+    let f = fixture().await;
+    let gate = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .expect("minted lane verifies");
+    let _reads = gate
+        .reads
+        .clone()
+        .try_acquire_many_owned(PER_LANE_READS)
+        .unwrap();
+    let get = b"GET /api/v1/models HTTP/1.1\r\nHost: x\r\n\r\n";
+    let reply = exchange(&f.relay, with_preamble(&f.cred, get)).await;
+    assert_eq!(status(&reply), 429, "{}", text(&reply));
+    // Full reads do not take an answer's slot either.
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let post = post_json("/api/v1/chat/completions", &body, "");
+    let reply = exchange(&f.relay, with_preamble(&f.cred, &post)).await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    // A permit is returned when the reply ends, not kept.
+    drop(_reads);
+    for _ in 0..PER_LANE_READS + 1 {
+        let reply = exchange(&f.relay, with_preamble(&f.cred, get)).await;
+        assert_eq!(status(&reply), 200, "{}", text(&reply));
+    }
+    assert_eq!(
+        gate.connections.available_permits(),
+        (PER_LANE_CONCURRENCY + PER_LANE_READS) as usize
+    );
+}
+
+/// 2753-ndx6: the router's own reads run no model, so a lane whose answers
+/// fill its cap can still be asked what is loaded. Refusing that read hid
+/// residency from the router exactly when the pool was busiest.
+#[tokio::test]
+async fn a_lane_at_its_cap_can_still_read_models_and_health() {
+    let f = fixture().await;
+    let gate = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .expect("minted lane verifies");
+    let _held = gate
+        .inflight
+        .clone()
+        .try_acquire_many_owned(PER_LANE_CONCURRENCY)
+        .unwrap();
+    for route in ["/api/v1/models", "/api/v1/health"] {
+        let raw = format!("GET {route} HTTP/1.1\r\nHost: x\r\n\r\n");
+        let reply = exchange(&f.relay, with_preamble(&f.cred, raw.as_bytes())).await;
+        assert!(
+            !text(&reply).contains("lane-concurrency-cap"),
+            "{route}: {}",
+            text(&reply)
+        );
+    }
 }
 
 #[test]

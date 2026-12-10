@@ -210,7 +210,10 @@ model named by the index's `.model` marker (Qwen3-Embedding takes
 hit's `above_floor` and the answer's coverage on the floors of that model's
 `spec::EMBEDDER_FLOORS` row, whose numbers cite a committed labelled
 measurement (order 2693-masq:
-`openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl`).
+`openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl`,
+n=16, and `floor-calibration-qwen3-embedding-0.6b-n52.jsonl`, n=52; the 0.6b
+floor 0.55 is PROVISIONAL: it was chosen on the set it is scored on and a
+held-out set must confirm it).
 When nothing clears the refusal floor, the answer SHALL carry
 `relevance.verdict = no_relevant_hit` with a `why` (best score, floor and
 its source) and a `remedy` (do not cite; fall back deliberately to code
@@ -224,6 +227,10 @@ search), while still listing every scored excerpt.
 - **WHEN** the same index answers an on-topic question at 0.589
 - **THEN** the hit is `above_floor: true` and `relevance.verdict` is `relevant`
 
+#### Scenario: the 0.6b floor holds on the larger labelled set
+- **WHEN** the n=52 labelled set (two corpora, off-topic near misses) is scored at the `table:qwen3-embedding-0.6b` floor (0.55, provisional)
+- **THEN** at least 23 of 26 on-topic rows are accepted, at least 25 of 26 off-topic rows are refused, doris's 0.46 is refused, and every named false refusal or false accept is recorded in the data
+
 #### Scenario: a Qwen3-Embedding-4B index has its own measured row
 - **WHEN** the index's `.model` is `Qwen3-Embedding-4B-GGUF` (or the ollama tag `qwen3-embedding:4b`)
-- **THEN** the floors come from `table:qwen3-embedding-4b` (0.52, order 2757-29dd, `openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl`), not from the 0.6b row nor `default-unmeasured`, and doris's off-topic 0.46 is refused
+- **THEN** the floors come from `table:qwen3-embedding-4b` (0.52, provisional: chosen on the scored set, order 2757-29dd, `openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl`), not from the 0.6b row nor `default-unmeasured`, and doris's off-topic 0.46 is refused

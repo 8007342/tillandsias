@@ -509,7 +509,9 @@ async function admitted(model, signal) {
 // GET <base>/health gives all_models_loaded[] (model_name, type, status,
 // is_busy) and max_models (per type). Windows reaches it through the relay's read-only
 // GET /api/v1/health; Linux reaches lemond directly at inference:13305.
-// Null when /health does not answer: the request is then sent as before.
+// Null when /health does not answer (a 429, a timeout, a bad body): residency is
+// UNKNOWN, so nothing is sent that could load a model (2753-ndx6). The read is
+// retried on the busy back-off, then the turn is busy.
 // An empty list soon after a non-empty one (a failed load empties it) is NOT
 // free capacity, and an entry whose status is not "ready" is a load in flight:
 // both read as busy until /health settles.
@@ -561,7 +563,7 @@ async function residency(signal) {
 // evicts: it is loaded, or its pool has a free slot. A pool with no bound
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
-  if (!h) return true;
+  if (!h) return false;
   if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
@@ -571,12 +573,18 @@ function admits(h, model, catalog) {
   return inPool.length < bound;
 }
 // Wait for a free slot in the model's pool through the busy back-off (2, 4,
-// 8, 16 s); throw Busy after the schedule. Never sends the request itself.
-async function awaitSlot(model, catalog, signal) {
+// 8, 16 s); throw Busy after the schedule. An unreadable /health waits the same
+// way and is named as such. Never sends the request itself. Returns the model
+// to send: `model`, or what instead(h) names from a readable residency.
+async function awaitSlot(model, catalog, signal, instead = () => null) {
   for (let attempt = 0; ; attempt++) {
-    if (admits(await residency(signal), model, catalog)) return;
+    const h = lastHealth = await residency(signal);
+    if (admits(h, model, catalog)) return model;
+    const other = h && instead(h);
+    if (other) return other;
     if (attempt >= BACKOFF_S.length) {
-      throw new Busy(`the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`);
+      throw new Busy(h ? `the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`
+        : `could not read which models are loaded from ${upstream}/health, so ${model.id} may not be; loading it could evict another model`);
     }
     await sleep(BACKOFF_S[attempt] * backoffUnit(), signal);
   }
@@ -587,14 +595,10 @@ async function awaitSlot(model, catalog, signal) {
 let lastHealth = null;
 async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
-  const h = await residency(signal);
-  lastHealth = h;
-  if (admits(h, selected, catalog)) return selected;
-  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
-  const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
-  if (hit) return hit;
-  await awaitSlot(selected, catalog, signal);
-  return selected;
+  return awaitSlot(selected, catalog, signal, h => {
+    const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
+    return resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
+  });
 }
 async function inventory(signal) {
   let r;

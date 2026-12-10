@@ -17,10 +17,8 @@ scripts/check-nix-builder-e2e.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh
-scripts/check-refusal-affordance-added.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-scorable-obligation-added.sh
-scripts/check-script-exec-bits.sh
 scripts/check-test-baseline.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-check-credential-channel.sh

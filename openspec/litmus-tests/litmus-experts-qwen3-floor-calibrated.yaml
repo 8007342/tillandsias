@@ -7,7 +7,7 @@ description: >
   Qwen3-Embedding-0.6B): experts_retrieve's top hit for a ComfyUI-studio
   question was openspec/specs/link-page/spec.md at 0.46, marked above_floor
   under the 0.45 per-hit floor, and the agent browsed files by hand. The
-  Qwen3 row of spec::EMBEDDER_FLOORS (0.48 coverage and per-hit) is
+  Qwen3 row of spec::EMBEDDER_FLOORS (0.55 coverage and per-hit, PROVISIONAL: chosen on the scored n=52 set, needs a held-out set) is
   calibrated on the committed labelled set; the live hit is refused with
   relevance.verdict=no_relevant_hit plus why/remedy, on-topic hits still
   pass, and the query carries the instruction chosen by the index's .model.
@@ -19,11 +19,12 @@ size: instant
 preconditions:
   - workspace contains crates/tillandsias-plan/src/spec.rs
   - workspace contains openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl
+  - workspace contains openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl
   - workspace contains openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl
 
 critical_path:
   - step: "the labelled set lands on the right side of the Qwen3 floor; the live hit is refused with why/remedy; an on-topic hit passes; nomic and the default per-hit floor are unmoved (negative control)"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok spec::tests::qwen3_embedding_floor_refuses_the_live_off_topic_hit_and_keeps_recall --require-ok spec::tests::qwen3_calibration_leaves_nomic_and_the_default_per_hit_floor_alone --require-ok spec::tests::qwen3_embedding_4b_floor --require-ok spec::tests::qwen3_embedding_4b_row_leaves_the_other_floors_alone --require-ok pipeline::tests::retrieve_refuses_the_live_off_topic_qwen3_hit_with_why_and_remedy --require-ok pipeline::tests::retrieve_keeps_an_on_topic_qwen3_hit_above_the_new_floor --require-ok spec_index::tests::query_prefix_follows_the_index_model"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/litmus-decide.lua -- cargo-test --package tillandsias-plan --require-ok spec::tests::qwen3_embedding_floor_refuses_the_live_off_topic_hit_and_keeps_recall --require-ok spec::tests::qwen3_calibration_leaves_nomic_and_the_default_per_hit_floor_alone --require-ok spec::tests::qwen3_embedding_06b_floor_on_the_n52_set --require-ok spec::tests::qwen3_embedding_4b_floor --require-ok spec::tests::qwen3_embedding_4b_row_leaves_the_other_floors_alone --require-ok pipeline::tests::retrieve_refuses_the_live_off_topic_qwen3_hit_with_why_and_remedy --require-ok pipeline::tests::retrieve_keeps_an_on_topic_qwen3_hit_above_the_new_floor --require-ok spec_index::tests::query_prefix_follows_the_index_model"
     timeout_ms: 600000
     expected_behavior: "ok:"
 
