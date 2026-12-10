@@ -99,7 +99,7 @@ function loadProfile() {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
-        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {} };
+        context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0, param_sets: p.param_sets || {} };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
@@ -545,7 +545,7 @@ async function residency(signal) {
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
-    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
+    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 })).filter(m => m.id);
     const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
@@ -614,6 +614,16 @@ async function inventory(signal) {
   const chat = catalog.filter(m => m.downloaded && m.labels?.includes("chat") &&
     !m.recipe?.startsWith("collection.") && m.recipe !== "cloud" && !m.labels.includes("single-turn"));
   chat.catalog = catalog;
+  // The context that counts is the one the host loads a model with: what it is
+  // loaded with now, else the profile's chat_ctx_size for a role model. /models
+  // prints Lemonade's default for an idle model, whatever the host would load.
+  const h = await residency(signal);
+  const hosted = new Set([...Object.values(PROFILE.roles).flat(), ...PROFILE.preload]);
+  for (const m of chat) {
+    const now = h?.loaded.find(l => l.id === m.id)?.ctx;
+    if (now > 0) m.context_length = now;
+    else if (PROFILE.chat_ctx_size && hosted.has(m.id)) m.context_length = PROFILE.chat_ctx_size;
+  }
   return chat;
 }
 function contentText(content) {
