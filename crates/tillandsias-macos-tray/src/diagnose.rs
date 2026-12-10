@@ -2091,6 +2091,25 @@ fn report_exec(result: Result<tillandsias_vm_layer::vsock_exec::ExecOutput, Stri
     }
 }
 
+/// 2760-ehdr: the error line for a relayed `--exec-guest` whose relay closed
+/// before the guest sent a byte. The tray drops the connection when it cannot
+/// open a guest stream, which is what a still-booting VM looks like from
+/// here, so the line carries the 2755-8jmx wait advice instead of a bare
+/// error an agent retries every few seconds. After any output it is an
+/// ordinary failure, with no advice.
+pub(crate) fn relay_exec_error_line(e: &str, got_output: bool) -> String {
+    let error = serde_json::Value::String(format!("exec: {e}"));
+    if got_output {
+        return format!("{{\"error\":{error}}}");
+    }
+    let wait_s = CONVERGING_RETRY_AFTER_S;
+    let advice = serde_json::Value::String(format!(
+        "the tray closed the relay before the guest answered; the VM may still be starting. {}",
+        tillandsias_browser_mcp::server::wait_advice(wait_s, "--exec-guest")
+    ));
+    format!("{{\"error\":{error},\"retry_after_s\":{wait_s},\"wait_advice\":{advice}}}")
+}
+
 /// Order 1897-y7j2: `--exec-guest` while a tray owns the VM. The command goes
 /// through the tray's guest-exec relay (`guest_exec_relay`) over the tray's
 /// own secure channel, so the same exec protocol and the same guest allowlist
@@ -2120,7 +2139,9 @@ pub fn exec_guest_via_tray(argv: Vec<String>, required_cap: Option<&'static str>
         };
         let argv_ref: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
         eprintln!("[exec-guest] running through the tray: {argv_ref:?}");
+        let got_output = std::cell::Cell::new(false);
         let on_chunk = |chunk: &[u8]| {
+            got_output.set(true);
             use std::io::Write;
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(chunk);
@@ -2147,7 +2168,13 @@ pub fn exec_guest_via_tray(argv: Vec<String>, required_cap: Option<&'static str>
                 .await
             }
         };
-        Some(report_exec(result))
+        match result {
+            Err(e) => {
+                eprintln!("{}", relay_exec_error_line(&e, got_output.get()));
+                Some(1)
+            }
+            ok => Some(report_exec(ok)),
+        }
     })
 }
 
@@ -4237,6 +4264,29 @@ mod tests {
     /// because the two-state name had become a lie: converging is now its own
     /// verdict. `litmus:exit-code-provisioned-zero-degraded-two-symmetric`
     /// accepts either name on either side precisely so this rename is legal.
+    /// 2760-ehdr: a relayed --exec-guest whose relay closed before any guest
+    /// output says how long to wait; a failure after output does not.
+    #[test]
+    fn a_relay_closed_before_the_guest_answered_advises_a_wait() {
+        let line = super::relay_exec_error_line("early eof \"x\"", false);
+        let v: serde_json::Value = serde_json::from_str(&line).expect(&line);
+        assert_eq!(v["error"], "exec: early eof \"x\"");
+        assert_eq!(v["retry_after_s"], 10);
+        assert!(
+            v["wait_advice"]
+                .as_str()
+                .unwrap()
+                .contains("wait at least 10 s before calling --exec-guest again"),
+            "{line}"
+        );
+        let after: serde_json::Value =
+            serde_json::from_str(&super::relay_exec_error_line("broken pipe", true)).unwrap();
+        assert!(
+            after.get("wait_advice").is_none() && after.get("retry_after_s").is_none(),
+            "{after}"
+        );
+    }
+
     /// 2760-ehdr: a converging verdict says how long to wait, in --json
     /// too; healthy and degraded verdicts carry no advice.
     #[test]
