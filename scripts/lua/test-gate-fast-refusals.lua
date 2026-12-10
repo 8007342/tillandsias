@@ -27,9 +27,9 @@ local ROOT = fixture.repo_root()
 -- it was check-litmus-pin-claims.sh until 2706-pxc6 ported that to Lua.
 local VICTIM = "scripts/check-issue-citation-convention.sh"
 if not fs.exists(VICTIM) then T:skip("victim-absent:" .. VICTIM) end
-local HOISTED = { "check-scorable-obligation-added", "check-issue-citation-convention", "check-script-exec-bits" }
+local HOISTED = { "check-scorable-obligation-added", "check-issue-citation-convention" }
 -- Hoisted Lua guards: _run_lua_decider refuses with no binary, so they can fail on a cold tree.
-local HOISTED_LUA = { "check-litmus-pin-claims" }
+local HOISTED_LUA = { "check-litmus-pin-claims", "check-script-exec-bits" }  -- exec-bits: Lua since 2754-yygq
 
 local all = {}
 for l in (fs.read("build.sh") .. "\n"):gmatch("([^\n]*)\n") do all[#all + 1] = l end
