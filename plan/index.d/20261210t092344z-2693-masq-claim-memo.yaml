@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-qwen3-query-instruction-and-floor-recalibration
+    field: status
+    value: in_progress
+    ts: "2026-12-10T09:23:44Z"
+    host: memo
+events:
+  - packet_id: experts-qwen3-query-instruction-and-floor-recalibration
+    event: {type: claimed, ts: "2026-12-10T09:23:44Z", host: memo, summary: "claimed by memo on work/2693-masq: Qwen3-Embedding query instruction selected by the index's .model, recalibrated refusal floor from a labelled fixture (doris's link-page live case refused), why/remedy on refusal"}
