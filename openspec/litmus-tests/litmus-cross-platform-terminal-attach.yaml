@@ -1,8 +1,13 @@
 # @trace spec:vm-idiomatic-layer
+# @tombstone retired:host-shell-cargo-examples-never-existed
+# Never runnable (2357-42x9): its commands were cargo examples tillandsias-host-shell
+# never had. Attach is pinned per platform by unit tests, e.g. the 21 in
+# crates/tillandsias-macos-tray/src/terminal_attach.rs (2737-n8n7).
 name: litmus:cross-platform-terminal-attach
 spec: vm-idiomatic-layer, windows-native-tray, macos-native-tray
 # RETIRED (2357-42x9, 2026-11-25): its commands are cargo examples of tillandsias-host-shell, which has none; it ran in no phase.
 phase: retired
+status: retired
 description: >
   Trigger "Attach Here" on a forge from the host tray. The host must spawn
   a terminal (Windows Terminal / Terminal.app / iTerm2) hosting
