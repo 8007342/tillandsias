@@ -1,7 +1,7 @@
 packets:
   - packet_id: retire-callerless-macos-enclave-diagnose
     order: 2758-8dkc
-    status: completed
+    status: ready
     kind: debt
     priority: p3
     desired_release: v0.5
