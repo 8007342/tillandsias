@@ -1,0 +1,380 @@
+//! The forge -> host Lemonade relay on macOS (order 2714-v64k, under 391 beside
+//! 2709-rphq). Same design as the Windows tray (2456-lrly) and the Linux host
+//! relay (2609-kncz): the platform-neutral core is `tillandsias-lemonade-relay`;
+//! this module keeps only the macOS half, which is the VZ vsock in place of
+//! hvsocket.
+//!
+//! - OPT-IN: `TILLANDSIAS_LEMONADE_RELAY=1`, read on the host. Without it the
+//!   tray never announces and never dials, so the guest never arms a lane,
+//!   mints a credential or starts a forwarder (#1747 lands dark).
+//! - On every guest Ready the tray asks the guest for its lanes and boot id
+//!   (`LemonadeLanesRequest` over a fresh authenticated control-wire stream),
+//!   then (re)arms the dialer, which keeps parked connections to the guest's
+//!   relay port (`LEMONADE_RELAY_VSOCK_PORT`) and serves each one against host
+//!   Lemonade on loopback.
+//! - The forge never sees the host: it talks to the guest's per-forge
+//!   forwarder, and every connection carries a lane credential the core checks
+//!   (routes, models, caps; /load and /unload are a named refusal).
+//! - Guards: the embed guard (2560-erpl) and the chat guard (2683-g4e6, fat
+//!   models one at a time) over host Lemonade, with the chat policy taken from
+//!   this host's role-map profile (`macos`, or `macos-large` at 48 GB and up,
+//!   or an explicit `OPENCODE_ROUTER_HOST_PROFILE`).
+//!
+//! @trace order:2714-v64k, order:2709-rphq, order:2456-lrly, order:2609-kncz, order:2683-g4e6
+
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub use tillandsias_lemonade_relay::*;
+
+/// The role map, embedded as data (the same file the guest's router reads).
+pub(crate) const ROLE_MAP_JSON: &str =
+    include_str!("../../../images/default/local-models-roles.json");
+
+/// Unified memory (GiB) from which a Mac takes `macos-large`; the same bound
+/// as the headless selector (`host_profile::MACOS_LARGE_MIN_GB`).
+pub(crate) const MACOS_LARGE_MIN_GB: f64 = 48.0;
+
+/// The role-map profile for this Mac: an explicit, non-blank
+/// `OPENCODE_ROUTER_HOST_PROFILE` wins; else by unified memory, the small
+/// profile when the size is unknown (the one that cannot over-commit).
+pub(crate) fn profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String {
+    if let Some(p) = explicit.map(str::trim).filter(|p| !p.is_empty()) {
+        return p.to_string();
+    }
+    if ram_gb.is_some_and(|g| g >= MACOS_LARGE_MIN_GB) {
+        "macos-large".to_string()
+    } else {
+        "macos".to_string()
+    }
+}
+
+/// ORDER 2764-kezp: why this Mac's Lemonade is not relayed, for the guest to
+/// hand its forges as `TILLANDSIAS_LEMONADE_UNAVAILABLE`. Something answering
+/// on Lemonade's loopback port means only the relay is off; otherwise an
+/// installed-looking Lemonade is not running, and none found is not installed.
+pub(crate) fn host_reason_for(answers: bool, installed: bool) -> &'static str {
+    if answers {
+        "relay-off"
+    } else if installed {
+        "lemonade-not-running"
+    } else {
+        "lemonade-not-installed"
+    }
+}
+
+/// Whether Lemonade looks installed: a `lemonade-server` or `lemonade` binary
+/// in a `PATH` directory, or an app bundle in `/Applications` whose name
+/// starts with "Lemonade". A file-system look, nothing is spawned. It is a
+/// heuristic: an install elsewhere reads as not installed, whose remedy
+/// (install it) is then wrong only for an operator who already knows better.
+pub(crate) fn lemonade_installed_in(
+    path_var: Option<&str>,
+    applications: &std::path::Path,
+) -> bool {
+    let on_path = path_var.is_some_and(|p| {
+        std::env::split_paths(p).any(|d| {
+            ["lemonade-server", "lemonade"]
+                .iter()
+                .any(|b| d.join(b).is_file())
+        })
+    });
+    on_path
+        || std::fs::read_dir(applications).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                n.starts_with("lemonade") && n.ends_with(".app")
+            })
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn host_ram_gb() -> Option<f64> {
+    // Absolute stock path: the tray spawns only stock-macOS binaries by full
+    // path (litmus:macos-stock-binaries-only), never through PATH.
+    let out = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|b| *b > 0)
+        .map(|b| b as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod vz {
+    use super::*;
+    use tillandsias_control_wire::transport::{
+        CONTROL_WIRE_VSOCK_PORT, LEMONADE_RELAY_VSOCK_PORT, Transport,
+    };
+    use tillandsias_control_wire::{ControlEnvelope, ControlMessage, WIRE_VERSION};
+    use tillandsias_vm_layer::vz::VzRuntime;
+
+    const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// The guest's lanes, asked over a fresh authenticated control-wire
+    /// connection (the same open and handshake as every tray request).
+    pub(crate) struct ControlWireLanes {
+        pub(crate) vz: Arc<VzRuntime>,
+    }
+
+    impl LaneSource for ControlWireLanes {
+        fn fetch(&self) -> BoxFuture<'_, io::Result<LaneSnapshot>> {
+            Box::pin(async move {
+                let stream = crate::action_host::open_control_wire_stream(
+                    &self.vz,
+                    CONTROL_WIRE_VSOCK_PORT,
+                    DIAL_TIMEOUT,
+                )
+                .await
+                .map_err(io::Error::other)?;
+                let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+                    Box::new(stream),
+                    Transport::Vsock {
+                        cid: crate::action_host::TILLANDSIAS_GUEST_CID,
+                        port: CONTROL_WIRE_VSOCK_PORT,
+                    },
+                );
+                client
+                    .handshake()
+                    .await
+                    .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
+                let seq = client.allocate_seq();
+                let reply = client
+                    .request(&ControlEnvelope {
+                        wire_version: WIRE_VERSION,
+                        seq,
+                        body: ControlMessage::LemonadeLanesRequest { seq },
+                    })
+                    .await
+                    .map_err(|e| io::Error::other(format!("LemonadeLanesRequest: {e}")))?;
+                match reply.body {
+                    ControlMessage::LemonadeLanesReply { boot_id, lanes, .. } => Ok(LaneSnapshot {
+                        boot_id,
+                        lanes: lanes
+                            .into_iter()
+                            .filter_map(|l| lane_token(&l.token_hex).map(|t| (l.lane, t)))
+                            .collect(),
+                    }),
+                    other => Err(io::Error::other(format!(
+                        "expected LemonadeLanesReply, got {}",
+                        other.kind()
+                    ))),
+                }
+            })
+        }
+    }
+
+    static RELAY: std::sync::OnceLock<Arc<Relay>> = std::sync::OnceLock::new();
+    static DIALER: std::sync::OnceLock<Dialer> = std::sync::OnceLock::new();
+
+    /// The relay, built once: host Lemonade on loopback as upstream and
+    /// catalog, the embed and chat guards on the same upstream, and the chat
+    /// policy from this Mac's profile. An unusable upstream or role map is an
+    /// error the caller logs; nothing is dialed then.
+    fn relay(vz: &Arc<VzRuntime>) -> Result<Arc<Relay>, String> {
+        if let Some(r) = RELAY.get() {
+            return Ok(r.clone());
+        }
+        let config = RelayConfig::tray_default();
+        let up = config.upstream;
+        let profile = profile_for(
+            std::env::var("OPENCODE_ROUTER_HOST_PROFILE")
+                .ok()
+                .as_deref(),
+            host_ram_gb(),
+        );
+        let (policy, why) = chat::chat_policy_from(ROLE_MAP_JSON, &profile);
+        tracing::info!(%profile, roles = policy.roles.len(), ctx = ?policy.ctx_size, %why, "lemonade relay: chat policy");
+        let catalog = Arc::new(UpstreamCatalog {
+            upstream: up,
+            connect_timeout: config.connect_timeout,
+            read_timeout: Duration::from_secs(30),
+        });
+        let built = Arc::new(
+            Relay::new(config, Arc::new(LaneRegistry::default()), catalog)
+                .with_lane_source(Arc::new(ControlWireLanes { vz: vz.clone() }))
+                .with_embed_guard(Arc::new(embed::HttpEmbedAdmin::at(up)?))
+                .with_chat_guard(Arc::new(ChatGuard::new(
+                    Arc::new(embed::HttpEmbedAdmin::at(up)?),
+                    policy,
+                ))),
+        );
+        Ok(RELAY.get_or_init(|| built).clone())
+    }
+
+    /// ORDER 2764-kezp: probe this Mac's Lemonade (a loopback connect, no
+    /// request sent) and send the guest `LemonadeHostState`.
+    async fn report_host_state(vz: Arc<VzRuntime>) -> io::Result<()> {
+        let answers = tokio::time::timeout(
+            Duration::from_secs(1),
+            tokio::net::TcpStream::connect(RelayConfig::tray_default().upstream),
+        )
+        .await
+        .is_ok_and(|r| r.is_ok());
+        let installed = answers
+            || super::lemonade_installed_in(
+                std::env::var("PATH").ok().as_deref(),
+                std::path::Path::new("/Applications"),
+            );
+        let reason = super::host_reason_for(answers, installed);
+        let stream = crate::action_host::open_control_wire_stream(
+            &vz,
+            CONTROL_WIRE_VSOCK_PORT,
+            DIAL_TIMEOUT,
+        )
+        .await
+        .map_err(io::Error::other)?;
+        let mut client = tillandsias_host_shell::vsock_client::Client::from_stream(
+            Box::new(stream),
+            Transport::Vsock {
+                cid: crate::action_host::TILLANDSIAS_GUEST_CID,
+                port: CONTROL_WIRE_VSOCK_PORT,
+            },
+        );
+        client
+            .handshake()
+            .await
+            .map_err(|e| io::Error::other(format!("handshake: {e}")))?;
+        let seq = client.allocate_seq();
+        client
+            .request(&ControlEnvelope {
+                wire_version: WIRE_VERSION,
+                seq,
+                body: ControlMessage::LemonadeHostState {
+                    seq,
+                    reason: reason.to_string(),
+                },
+            })
+            .await
+            .map_err(|e| io::Error::other(format!("LemonadeHostState: {e}")))?;
+        tracing::info!(%reason, "lemonade relay off: told the guest why");
+        Ok(())
+    }
+
+    /// Fetch the guest's lanes and boot id, then (re)arm the dialer for that
+    /// boot. Called on every guest Ready transition, which is how a VM restart
+    /// reaches the tray. The opt-in gate is its first statement.
+    pub(crate) async fn announce(vz: Arc<VzRuntime>) -> io::Result<()> {
+        if !relay_opted_in() {
+            // 2764-kezp: dark, but never silent. Tell the guest why, so a
+            // forge's embed refusal names this host's real state.
+            return report_host_state(vz).await;
+        }
+        let relay = relay(&vz).map_err(io::Error::other)?;
+        let snap = ControlWireLanes { vz: vz.clone() }.fetch().await?;
+        relay.lanes().replace_all(snap.lanes);
+        let dial_vz = vz.clone();
+        let rearmed = DIALER.get_or_init(Dialer::default).arm(
+            &snap.boot_id,
+            relay,
+            PARKED_DIALS,
+            move || {
+                let vz = dial_vz.clone();
+                async move {
+                    crate::action_host::open_control_wire_stream(
+                        &vz,
+                        LEMONADE_RELAY_VSOCK_PORT,
+                        DIAL_TIMEOUT,
+                    )
+                    .await
+                    .map_err(io::Error::other)
+                }
+            },
+        );
+        if rearmed.is_some() {
+            tracing::info!(boot_id = %snap.boot_id, "lemonade relay dialing the guest");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2764-kezp: the three host states, and the install look.
+    #[test]
+    fn the_host_reason_names_the_macs_lemonade_state() {
+        assert_eq!(host_reason_for(true, false), "relay-off");
+        assert_eq!(host_reason_for(false, true), "lemonade-not-running");
+        assert_eq!(host_reason_for(false, false), "lemonade-not-installed");
+        let root = tempfile::tempdir().unwrap();
+        let (bin, apps) = (root.path().join("bin"), root.path().join("Applications"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        let path = bin.to_string_lossy().to_string();
+        assert!(!lemonade_installed_in(Some(&path), &apps), "nothing there");
+        assert!(!lemonade_installed_in(None, &root.path().join("missing")));
+        std::fs::create_dir(apps.join("Lemonade Server.app")).unwrap();
+        assert!(lemonade_installed_in(None, &apps), "an app bundle");
+        std::fs::remove_dir(apps.join("Lemonade Server.app")).unwrap();
+        std::fs::write(bin.join("lemonade-server"), b"").unwrap();
+        assert!(
+            lemonade_installed_in(Some(&path), &apps),
+            "a binary on PATH"
+        );
+    }
+
+    #[test]
+    fn an_explicit_profile_wins_and_memory_picks_the_mac_tier() {
+        assert_eq!(profile_for(Some("linux"), Some(64.0)), "linux");
+        assert_eq!(profile_for(Some("  "), Some(16.0)), "macos");
+        assert_eq!(profile_for(None, Some(16.0)), "macos");
+        assert_eq!(profile_for(None, Some(47.9)), "macos");
+        assert_eq!(profile_for(None, Some(48.0)), "macos-large");
+        // Unknown memory must not over-commit: the small profile.
+        assert_eq!(profile_for(None, None), "macos");
+    }
+
+    /// Both Mac profiles give the chat guard a non-empty role set from the
+    /// shipped map (an empty set means the guard loads nothing).
+    #[test]
+    fn both_mac_profiles_yield_a_chat_policy_from_the_shipped_map() {
+        for p in ["macos", "macos-large"] {
+            let (policy, why) = chat::chat_policy_from(ROLE_MAP_JSON, p);
+            assert!(!policy.roles.is_empty(), "{p}: {why}");
+        }
+        let (none, why) = chat::chat_policy_from(ROLE_MAP_JSON, "no-such-profile");
+        assert!(none.roles.is_empty(), "{why}");
+    }
+
+    /// The relay lands dark: unset or anything but an explicit yes is OFF, and
+    /// announce's first statement is the gate, the only path that arms the
+    /// dialer (the Windows tray's #1747 pin, for the macOS half).
+    #[test]
+    fn the_tray_is_dark_when_the_flag_is_unset() {
+        for off in [None, Some(""), Some("0"), Some("off"), Some("yes please")] {
+            assert!(!opted_in_from(off), "{off:?} must leave the relay dark");
+        }
+        for on in [Some("1"), Some("on"), Some("TRUE")] {
+            assert!(opted_in_from(on), "{on:?} opts in");
+        }
+        let src = include_str!("lemonade_relay.rs");
+        let src = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let at = code
+            .find("pub(crate) async fn announce(")
+            .expect("announce path");
+        let body = &code[at..];
+        let gate = body.find("relay_opted_in()").expect("the opt-in gate");
+        let arm = body.find(".arm(").expect("the dialer is armed in announce");
+        assert!(gate < arm, "the gate precedes arming the dialer");
+        assert_eq!(
+            code.matches(".arm(").count(),
+            1,
+            "the dialer is armed only from announce"
+        );
+    }
+}
