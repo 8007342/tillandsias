@@ -18,6 +18,7 @@ scripts/lua/check-forge-languages.lua
 scripts/lua/check-landing-provenance.lua
 scripts/lua/check-ledger-distillation.lua
 scripts/lua/check-lemonade-relay-policy.lua
+scripts/lua/check-mcp-live-build.lua
 scripts/lua/check-native-lint-attested.lua
 scripts/lua/check-no-tracked-binaries.lua
 scripts/lua/check-order-citations-resolve.lua
@@ -31,6 +32,7 @@ scripts/lua/check-skills-single-source.lua
 scripts/lua/check-spec-index-resolution-agreement.lua
 scripts/lua/check-stack-ledger-scoped.lua
 scripts/lua/check-terminology.lua
+scripts/lua/check-test-baseline.lua
 scripts/lua/check-tracked-files-unwritten.lua
 scripts/lua/check-windows-only-sources-verified.lua
 scripts/lua/check-windows-tray-diagnose-surface.lua
