@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: small-model-experts-benchmark-v1
+    event: {type: note, ts: "2026-12-10T22:17:57Z", host: memo, summary: "CAVEAT on the 22:14:46Z yoga round-2 note (qwen3:0.6b, qwen3:1.7b, qwen2.5:1.5b, about 22:00-22:15Z): taken under memory pressure from a concurrent benchmark; timings possibly inflated, accuracy unaffected (temp 0). Round 1 (qwen2.5:0.5b, Qwen3-4B, before about 21:58Z) predates the spike. yoga-silverblue confirmed no OOM kills at about 22:16Z (9.8 GB available) and will re-time round 2 alone with the guard after the forge's run."}
