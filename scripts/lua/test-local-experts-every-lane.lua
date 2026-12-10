@@ -66,7 +66,7 @@ if PLAN == "" then
     out.line("why: the forge-plan MCP and the config-merge helper both run on tillandsias-plan; remedy: cargo build --release -p tillandsias-plan (toolbox run -c tillandsias-builder)")
     T:refuse("no-plan-binary", "no tillandsias-plan resolved by scripts/plan-binary-probe.sh")
 end
-for _, tool in ipairs({ "bash", "jq", "python3" }) do
+for _, tool in ipairs({ "jq", "python3" }) do
     if not fixture.which(tool) then
         T:cleanup()
         verdict.could_not_run(NAME, tool .. " is not on this host's PATH (bash and jq run forge-plan.sh and register-experts.sh; python3 serves the stub embed endpoint); install it, or run where it is")
@@ -138,7 +138,7 @@ local function install(lane, src_abs)
         n_codex = n_codex + 1
         local home = W.abs .. "/codex-home-" .. n_codex
         T:must{ "mkdir", "-p", home }
-        local r = T:run{ "bash", path, cwd = ROOT, env = { PATH = env.get("PATH"), HOME = env.get("HOME"),
+        local r = T:run{ SH, path, cwd = ROOT, env = { PATH = env.get("PATH"), HOME = env.get("HOME"),
             CODEX_BIN = W.abs .. "/codex", CODEX_HOME = home, TILLANDSIAS_CONFIG_OVERLAY_ROOT = src_abs } }
         local log = fs.exists(W.rel .. "/codex-home-" .. n_codex .. "/add.log") and fs.read(W.rel .. "/codex-home-" .. n_codex .. "/add.log") or ""
         for _, l in ipairs(text.lines(log)) do
