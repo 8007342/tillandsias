@@ -206,6 +206,37 @@ pub(crate) fn lemonade_relay_forge_env(armed: bool) -> Vec<(&'static str, String
     ]
 }
 
+/// ORDER 2764-kezp: the variable that tells a forge WHY it has no Lemonade,
+/// read by images/default/lib-embed-endpoint.sh. Typed, for agents.
+pub(crate) const LEMONADE_UNAVAILABLE_ENV: &str = "TILLANDSIAS_LEMONADE_UNAVAILABLE";
+
+/// ORDER 2764-kezp: the whole Lemonade env a forge gets. With the relay live,
+/// the relay env (2562-lxwr). Without it, on a VM guest (macOS, Windows), the
+/// typed reason `relay-off`: the guest has no local inference of its own, so
+/// an un-armed relay is the whole story, and the forge's embed refusal must
+/// say so instead of naming an ollama service that does not exist there. A
+/// Linux host (no guest marker) gets nothing new.
+pub(crate) fn forge_lemonade_env_for(
+    relay_live: bool,
+    vm_guest: bool,
+) -> Vec<(&'static str, String)> {
+    if relay_live {
+        return lemonade_relay_forge_env(true);
+    }
+    if vm_guest {
+        return vec![(LEMONADE_UNAVAILABLE_ENV, "relay-off".to_string())];
+    }
+    Vec::new()
+}
+
+/// [`forge_lemonade_env_for`] over this process's state.
+pub(crate) fn forge_lemonade_env() -> Vec<(&'static str, String)> {
+    forge_lemonade_env_for(
+        relay_env_live(),
+        marker_present(std::path::Path::new(STATE_DIR), VM_GUEST_MARKER),
+    )
+}
+
 static ANNOUNCED: AtomicBool = AtomicBool::new(false);
 
 /// True once a tray has announced the relay (sent `LemonadeLanesRequest`).
@@ -816,6 +847,23 @@ mod tests {
         let exact = format!("tillandsias-{}-forge", "p".repeat(64 - 18));
         assert_eq!(exact.len(), 64);
         assert_eq!(classify_event("start", &exact, true), LaneEvent::Arm);
+    }
+
+    /// 2764-kezp: a VM guest with no armed relay tells its forge why; a live
+    /// relay gives the relay env and no reason; a Linux host is unchanged.
+    #[test]
+    fn a_vm_guest_without_the_relay_tells_its_forge_relay_off() {
+        assert_eq!(
+            forge_lemonade_env_for(false, true),
+            vec![(LEMONADE_UNAVAILABLE_ENV, "relay-off".to_string())]
+        );
+        let live = forge_lemonade_env_for(true, true);
+        assert_eq!(live, lemonade_relay_forge_env(true));
+        assert!(live.iter().all(|(k, _)| *k != LEMONADE_UNAVAILABLE_ENV));
+        assert!(
+            forge_lemonade_env_for(false, false).is_empty(),
+            "a Linux host's forge env is unchanged"
+        );
     }
 
     /// 2456-lrly round 3: a forge request nobody pairs within the queue

@@ -12164,10 +12164,9 @@ fn build_opencode_forge_args(
     if let Some(url) = lemonade_lane::forge_lemonade_url() {
         args.extend(["--env".into(), format!("TILLANDSIAS_LEMONADE_URL={url}")]);
     }
-    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
-    for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
-    {
+    // ORDER 2562-lxwr: the Lemonade relay env while the relay is armed;
+    // 2764-kezp: else, on a VM guest, the typed reason it is not.
+    for (name, value) in crate::lemonade_lane::forge_lemonade_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
@@ -24158,10 +24157,9 @@ fn build_forge_agent_run_args_with_vault(
         .tmpfs(FORGE_GH_QUARANTINE_TMPFS)
         .env("TILLANDSIAS_CHEATSHEETS", "/opt/cheatsheets")
         .entrypoint(mode.entrypoint());
-    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
-    for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
-    {
+    // ORDER 2562-lxwr: the Lemonade relay env while the relay is armed;
+    // 2764-kezp: else, on a VM guest, the typed reason it is not.
+    for (name, value) in crate::lemonade_lane::forge_lemonade_env() {
         spec = spec.env(name, value);
     }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
