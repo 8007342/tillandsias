@@ -100,6 +100,29 @@ for _, n in ipairs(lines(before)) do
     end
 end
 
+-- WHAT THIS RUN CREATED, AND ONLY THAT, IS REMOVED ON EVERY EXIT PATH (2753-6bg3, run294:
+-- a tillandsias-git-Hello-World mirror outlived the red train's run on macuahuitl). The
+-- snapshot is every container name before the launch, running or not; on exit, a
+-- lane-scoped name of P that was not in it is this run's own and is removed AFTER the
+-- judge has read it, so a leftover still fails arm 2. Nothing that predates the run, and
+-- nothing outside P's lane scope, is touched.
+local pre = {}
+do
+    local okp, names = run({ "podman", "ps", "-a", "--format", "{{.Names}}" })
+    if not okp then verdict.emit("could-not-run:" .. NAME .. ":podman-ps-snapshot", 3) return end
+    for _, n in ipairs(lines(names)) do pre[n] = true end
+end
+local function finish(line, code)
+    local _, names = run({ "podman", "ps", "-a", "--format", "{{.Names}}" })
+    for _, n in ipairs(lines(names or "")) do
+        if lane_scoped(n) and not pre[n] then
+            local rm_ok = run({ "podman", "rm", "-f", "--", n }, 60000)
+            print((rm_ok and "cleanup:removed:" or "cleanup:remove-failed:") .. n)
+        end
+    end
+    verdict.emit(line, code)
+end
+
 local BIN = env.get("TILLANDSIAS_TEARDOWN_BIN")
 if not BIN or BIN == "" then BIN = "tillandsias" end
 local fail = {}
@@ -108,11 +131,11 @@ local fail = {}
 local witness = "test -r /run/tillandsias/forge-launch && echo WITNESS-2753-RECORD-MOUNTED\nexit\n"
 local _, out, r = run({ BIN, "--cloud", REPO, "--bash" }, 1500000, witness)
 if r.status ~= "exited" then
-    verdict.emit("could-not-run:" .. NAME .. ":lane-" .. tostring(r.status), 3) return
+    finish("could-not-run:" .. NAME .. ":lane-" .. tostring(r.status), 3) return
 end
 if not out:find("WITNESS-2753-RECORD-MOUNTED", 1, true) then
     print(out:sub(-2000))
-    verdict.emit("could-not-run:" .. NAME .. ":lane-never-reached-its-shell:rc=" .. tostring(r.code), 3) return
+    finish("could-not-run:" .. NAME .. ":lane-never-reached-its-shell:rc=" .. tostring(r.code), 3) return
 end
 
 -- Arm 2: nothing lane-scoped is left. Container removal can trail the CLI's exit by a
@@ -123,7 +146,7 @@ for _ = 1, 10 do
     if left and #left == 0 then break end
     run({ "sleep", "2" }, 5000)
 end
-if not left then verdict.emit("could-not-run:" .. NAME .. ":judge-podman", 3) return end
+if not left then finish("could-not-run:" .. NAME .. ":judge-podman", 3) return end
 for _, l in ipairs(left) do fail[#fail + 1] = "after-lane-exit:" .. l end
 
 -- Arm 3: the judge sees planted leftovers (a record, and a socket of a pid that cannot run).
@@ -153,6 +176,6 @@ end
 
 if #fail > 0 then
     for _, f in ipairs(fail) do print(f) end
-    verdict.emit("violation:" .. NAME .. ":" .. #fail, 1) return
+    finish("violation:" .. NAME .. ":" .. #fail, 1) return
 end
-verdict.emit("ok:" .. NAME .. ":" .. arms, 0)
+finish("ok:" .. NAME .. ":" .. arms, 0)
