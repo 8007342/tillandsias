@@ -327,7 +327,6 @@ scripts scripts/centicolon-grade.sh 2
 scripts scripts/change-class.sh 3
 scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-arrival-routing.sh 3
-scripts scripts/check-build-cache-sweep.sh 3
 scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-enclave-service-health.sh 16

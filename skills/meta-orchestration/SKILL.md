@@ -2654,7 +2654,7 @@ Before exit:
    full rebuild's cost is paid in the idle gap rather than inside the cycle:
 
    ```bash
-   scripts/check-build-cache-sweep.sh   # exit 0 = NOT due; skip the body
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua   # exit 0 = NOT due; skip the body
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
@@ -2671,7 +2671,7 @@ Before exit:
    prune it), then stamp what actually ran:
 
    ```bash
-   scripts/check-build-cache-sweep.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua -- stamp --host <host> \
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
