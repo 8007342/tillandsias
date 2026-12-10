@@ -1,0 +1,100 @@
+-- @trace order:2775-rq38
+-- @env PATH HOME TMPDIR
+--
+-- test-common-shell.lua — lib/lua/common/shell.lua runs embedded shell as a
+-- FILE with empty stdin and `set -euo pipefail`, typed through common.proc;
+-- its pilot (check-no-python-scripts.lua) refuses a shell that could not run
+-- by name; and the raw-site ratchet only shrinks.
+--
+--   A  PREMISE: the raw `<shell> -s` form, body `cat >/dev/null; echo reached`,
+--      never reaches line 2 (cat eats the script). Proves the broken world exists.
+--   B  the same body through common.shell prints `reached`
+--   C  `false | true` is failed (strict); the same body with strict=false is ran
+--   D  args arrive verbatim (a space inside one); opts.stdin reaches the body
+--   E  the body file is removed after it runs; must() raises naming the outcome
+--   F  the pilot with no shell on PATH answers could-not-run:no-python-scripts:shell,
+--      never refused:no-runnable-tillandsias-policy (which blamed the binary)
+--   G-I the ratchet in a scratch root: ok / new refused / stale refused
+--
+-- GRAMMAR ok:common-shell:<n> arms | violation:common-shell:<n>-failed
+local fixture = require "common.fixture"
+local sh = require "common.shell"
+local T = fixture.new("common-shell")
+local ROOT = fixture.repo_root()
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN end
+local BODY = "cat >/dev/null\necho reached\n"
+
+-- A
+local raw = proc.run{ argv = { sh.posix_shell(), "-s" }, stdin = BODY, timeout_ms = 20000 }
+T:arm("A PREMISE the raw -s form loses line 2 to a stdin-reading child", not (raw.stdout or ""):find("reached", 1, true),
+    "raw stdout: " .. tostring(raw.stdout))
+-- B
+local b = sh.run("stdin-eater", BODY)
+T:arm("B through common.shell the body reaches line 2", b.outcome == "ran" and (b.stdout or ""):find("reached", 1, true) ~= nil,
+    "outcome=" .. tostring(b.outcome) .. " stdout=" .. tostring(b.stdout))
+-- C
+local c1 = sh.run("pipe", "false | true\necho after\n")
+local c2 = sh.run("pipe-lax", "false | true\necho after\n", { strict = false })
+T:arm("C a failing producer is failed under strict, ran without it",
+    c1.outcome == "failed" and not (c1.stdout or ""):find("after", 1, true) and c2.outcome == "ran",
+    "strict=" .. tostring(c1.outcome) .. " lax=" .. tostring(c2.outcome))
+-- D
+local d1 = sh.run("args", 'printf "<%s>" "$@"\n', { args = { "a b", "c" } })
+local d2 = sh.run("stdin", "cat\n", { stdin = "given\n" })
+T:arm("D args arrive verbatim and opts.stdin reaches the body",
+    d1.stdout == "<a b><c>" and d2.stdout == "given\n", "args=" .. tostring(d1.stdout) .. " stdin=" .. tostring(d2.stdout))
+-- E
+local files = scratch.list((scratch.root() and (function()
+    local leaf
+    for _, dname in ipairs(select(2, scratch.list(".")) or {}) do if dname:find("^common%-shell%-") then leaf = dname end end
+    return leaf
+end)()) or ".")
+local ok_must, err_must = pcall(sh.must, "boom", "exit 7\n")
+T:arm("E body files are removed; must() raises naming the outcome",
+    #(files or {}) == 0 and not ok_must and tostring(err_must):find("failed", 1, true) ~= nil,
+    "leftover files=" .. #(files or {}) .. " must err=" .. tostring(err_must))
+-- F: a PATH holding git and cargo (which the pilot runs before its probe) but
+-- no bash, so the probe's shell is what cannot start
+local W = T:scratch("noshell")
+fs.mkdir(W.rel .. "/bin")
+for _, tool in ipairs({ "git", "cargo", "rustc" }) do
+    local at = fixture.which(tool)
+    if at then T:must{ "ln", "-s", at, W.abs .. "/bin/" .. tool } end
+end
+local f = T:run{ PLAN, "script", "run", "scripts/lua/check-no-python-scripts.lua", cwd = ROOT, timeout_ms = 300000,
+    env = { PATH = W.abs .. "/bin", HOME = env.get("HOME") or W.abs, TILLANDSIAS_REPO_ROOT = ROOT } }
+local fo = (f.stdout or "") .. (f.stderr or "")
+T:arm("F the pilot with no shell on PATH answers could-not-run naming the shell",
+    f.code == 3 and fo:find("could-not-run:no-python-scripts:shell:", 1, true) ~= nil
+        and not fo:find("refused:no-runnable-tillandsias-policy", 1, true),
+    "rc=" .. tostring(f.code) .. " " .. fo:sub(-300))
+
+-- G-I: the ratchet in its own scratch root
+local R = T:scratch("ratchet")
+fs.mkdir(R.rel .. "/scripts"); fs.mkdir(R.rel .. "/scripts/lua"); fs.mkdir(R.rel .. "/scripts/portability")
+local RAW = 'local r = proc.run{ argv = { SH, "' .. '-s" }, stdin = "echo" }\n'
+fs.write(R.rel .. "/scripts/lua/test-old.lua", RAW)
+fs.write(R.rel .. "/scripts/lua/check-good.lua", "local sh = require 'common.shell'\n")
+fs.write(R.rel .. "/scripts/lua/check-curl.lua", 'local r = proc.run{ argv = { CURL, "' .. '-s", "x" } }\n')
+fs.write(R.rel .. "/scripts/portability/raw-shell-sites-floor.txt", "# floor\nscripts/lua/test-old.lua\n")
+local function ratchet()
+    local r = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/check-raw-shell-sites-ratchet.lua", cwd = R.abs,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME") or R.abs, TILLANDSIAS_REPO_ROOT = R.abs }, timeout_ms = 60000 }
+    return r.code, (r.stdout or "") .. (r.stderr or "")
+end
+local gc, go = ratchet()
+T:arm("G the floor as it stands is ok; a curl -s and an adopter are not listed",
+    gc == 0 and go:find("ok:raw-shell-sites-ratchet:1 listed", 1, true) ~= nil, "rc=" .. tostring(gc) .. " " .. go:sub(-300))
+fs.write(R.rel .. "/scripts/lua/check-new.lua", RAW)
+local hc, ho = ratchet()
+T:arm("H a NEW raw -s file is refused by name", hc == 1 and ho:find("1-new:0-stale", 1, true) ~= nil and ho:find("check-new.lua", 1, true) ~= nil,
+    "rc=" .. tostring(hc) .. " " .. ho:sub(-300))
+T:run{ "rm", "-f", R.abs .. "/scripts/lua/check-new.lua" }
+fs.write(R.rel .. "/scripts/lua/test-old.lua", "local sh = require 'common.shell'\n")
+local ic, io_ = ratchet()
+T:arm("I a FIXED file left in the floor is refused (stale)", ic == 1 and io_:find("0-new:1-stale", 1, true) ~= nil,
+    "rc=" .. tostring(ic) .. " " .. io_:sub(-300))
+
+T:finish()
