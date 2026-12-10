@@ -37,7 +37,9 @@ end
 local function oneline(s) return (s or ""):gsub("\n", "|") end
 
 -- ── ARM 1 ────────────────────────────────────────────────────────────────
-local audit = proc.run{ argv = { "bash", "scripts/check-refusal-affordance-added.sh", "--audit" },
+-- 2754-yygq: the audit is scripts/lua/check-refusal-affordance-added.lua since its port.
+local audit = proc.run{ argv = { require("common.fixture").plan_binary(), "script", "run",
+    "scripts/lua/check-refusal-affordance-added.lua", "--", "--audit" },
     timeout_ms = 120000 }.stdout or ""
 local bare = count_prefix(audit, "bare " .. RP .. ":")
 local covered = count_prefix(audit, "covered " .. RP .. ":")

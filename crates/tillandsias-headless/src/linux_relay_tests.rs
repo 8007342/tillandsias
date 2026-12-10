@@ -253,14 +253,86 @@ fn host_mode_forges_get_the_relay_pair_and_no_host_address() {
             assert!(!v.contains(UPSTREAM_SPEC), "the upstream leaked: {v}");
         }
     }
-    // Both launch paths ask the host-mode-aware switch.
-    let main = include_str!("main.rs");
-    assert_eq!(
-        main.matches("lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())")
-            .count(),
-        2
+    // 2697-2ysz: both real forge-arg builders, in host mode, carry the relay
+    // pair and name no host; out of host mode (the negative control) they
+    // carry neither. Asserted on the argv podman receives, not on main.rs.
+    let want_url = format!("TILLANDSIAS_LEMONADE_URL={url}");
+    let relay = "TILLANDSIAS_LEMONADE_TRANSPORT=relay";
+    assert!(
+        !crate::lemonade_lane::armed(),
+        "why: the relay-armed marker is present on this host, so the control arm cannot \
+         switch host mode off; remedy: run on a host whose tray has not armed the relay"
     );
-    assert!(!main.contains("lemonade_relay_forge_env(crate::lemonade_lane::armed())"));
+    for on in [true, false] {
+        let _host = crate::lemonade_lane::force_host_relay_for_test(on);
+        for (name, argv) in forge_argvs() {
+            let has = |a: &str| argv.iter().any(|x| x == a);
+            assert_eq!(has(relay), on, "{name} host_mode={on}: {argv:?}");
+            assert_eq!(has(&want_url), on, "{name} host_mode={on}: {argv:?}");
+            if on {
+                // Every Lemonade value the forge gets is exactly the relay pair:
+                // no enclave URL, no numeric loopback, no host upstream.
+                let lemonade: Vec<&String> = argv
+                    .iter()
+                    .filter(|a| a.starts_with("TILLANDSIAS_LEMONADE_"))
+                    .collect();
+                assert_eq!(lemonade.len(), 2, "{name}: {lemonade:?}");
+                for a in lemonade {
+                    assert!(!a.contains("127.0.0.1"), "{name}: numeric loopback: {a}");
+                    assert!(!a.contains("inference:"), "{name}: enclave url: {a}");
+                    // The forge URL is textually the upstream's name and port
+                    // (2718-nexe); any OTHER value naming it is a leak.
+                    if *a != want_url {
+                        assert!(!a.contains(UPSTREAM_SPEC), "{name}: upstream leaked: {a}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Both forge-arg builders that carry the Lemonade env, as podman gets them.
+fn forge_argvs() -> Vec<(&'static str, Vec<String>)> {
+    let _env = crate::test_support::env_lock();
+    let p = std::path::PathBuf::from("/tmp/project");
+    let ca = std::path::PathBuf::from("/tmp/ca");
+    vec![
+        (
+            "opencode",
+            crate::build_opencode_forge_args(
+                &p,
+                Some(&p),
+                None,
+                "proj",
+                None,
+                None,
+                &ca,
+                "1.2.3",
+                crate::ForgeMode::Cli,
+                None,
+                false,
+                false,
+            ),
+        ),
+        (
+            "agent",
+            crate::build_forge_agent_run_args_with_vault(
+                &p,
+                Some(&p),
+                None,
+                "proj",
+                None,
+                &ca,
+                "1.2.3",
+                crate::ForgeAgentMode::Claude,
+                false,
+                None,
+                None,
+                false,
+                &crate::test_cache_root(),
+            ),
+        ),
+    ]
 }
 
 #[test]
