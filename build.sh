@@ -4501,7 +4501,7 @@ if [[ "$FLAG_TEST" == true ]]; then
     _test_rc=0
     _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1 |
         tee "$_TEST_TRANSCRIPT" || _test_rc="${PIPESTATUS[0]}"
-    if ! _test_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_TEST_TRANSCRIPT")"; then
+    if ! _test_baseline_verdict="$(_run_lua_decider "scripts/lua/check-test-baseline.lua" --from "$_TEST_TRANSCRIPT")"; then
         _error "$_test_baseline_verdict"
         _error "the workspace failure set moved (cargo rc=$_test_rc) — see the named tests above; transcript: $_TEST_TRANSCRIPT"
         _error "if a failure is genuinely pre-existing, file its issue and add its key to scripts/test-known-red.txt"
@@ -6032,7 +6032,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "the workspace tests left entries in their temp dir (the REFUSED lines above name them) — 2408-rkvd"
         exit 1
     fi
-    if ! _ws_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_WS_TEST_TRANSCRIPT")"; then
+    if ! _ws_baseline_verdict="$(_run_lua_decider "scripts/lua/check-test-baseline.lua" --from "$_WS_TEST_TRANSCRIPT")"; then
         _error "$_ws_baseline_verdict"
         _error "the workspace suite's failure set moved (cargo rc=$_ws_test_rc) — transcript: $_WS_TEST_TRANSCRIPT"
         _error "a ledger change every shape gate calls clean can still break what the expert system can ANSWER"
