@@ -31,7 +31,6 @@ scripts/test-check-credential-channel.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
 scripts/test-image-build-convergence.sh 1
-scripts/test-opencode-vault-auth-content.sh 1
 scripts/test-salvage-net.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1

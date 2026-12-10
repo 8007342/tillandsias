@@ -29,7 +29,6 @@ scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
-scripts/test-opencode-vault-auth-content.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-relay-preflight.sh
