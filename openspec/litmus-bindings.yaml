@@ -338,11 +338,8 @@ specs:
   last_verified: '2026-05-16'
 - spec_id: clickable-trace-index
   status: active
-  litmus_tests:
-  - litmus:build-trace-index-dispatch-coverage
-  - litmus:clickable-trace-index-generation
-  - litmus:clickable-trace-index-observatorium-skeleton
-  coverage_ratio: 67
+  litmus_tests: []
+  coverage_ratio: 0
   last_verified: '2026-05-12'
 - spec_id: cross-platform
   status: deprecated
@@ -982,7 +979,6 @@ specs:
   status: active
   litmus_tests:
   - litmus:nix-builder-shape
-  - litmus:nix-cache-size-signal
   - litmus:nix-capability-probe
   coverage_ratio: 100
   last_verified: '2026-08-28'
