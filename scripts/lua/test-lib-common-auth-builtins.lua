@@ -7,18 +7,24 @@
 --   opencode_auth_contract_ok  jq probe JSON -> printf -v; grep -qF literal ->
 --                              case; grep -Eq credentials line -> =~ line scan
 --   opencode_actual_auth_ok    grep -Eq credentials line -> =~ line scan;
---                              tr-lowered provider -> grep -qiF
+--                              tr-lowered provider -> grep -qiF <<<output
 --   _pull_cache_evict_lru_if_over_cap  du -sm | awk '{print $1}' (x2) -> read
 --   start_src_room_recorder    $(cat pidfile) -> $(<pidfile)
 -- Only bash-3.2 forms: fixtures run lib-common.sh under darwin's /bin/bash 3.2.
 --
---   1 PREMISE  the file runs jq/grep/tr/awk/cat 8 fewer times than before
+-- COUNTER BLIND SPOT, stated so nobody books it as a port: the provider check
+-- became `if ! grep -qiF -- "$p" <<<"$out"` (a here-string, which the sigpipe
+-- guard asks for). That grep STILL FORKS, but neither this premise nor
+-- check-carried-obligations.lua reads a command after `if !`, so both count it
+-- gone. The counter falls by 9; real forks fall by 8.
+--
+--   1 PREMISE  the counter reads 9 fewer jq/grep/tr/awk/cat sites (8 real)
 --   2 JSON     printf -v builds the probe JSON jq -Rsc built (pinned bytes;
 --              side by side with jq when jq is on PATH)
 --   3 LINE-ERE the =~ line scan agrees with printf | grep -Eq over 10
 --              outputs x 2 counts
 --   4 LITERAL  case *x* agrees with grep -qF over the same outputs
---   5 PROVIDER grep -qiF on the lowercased output agrees with tr-lowered
+--   5 PROVIDER grep -qiF <<<lowercased output agrees with tr-lowered
 --              grep -qF over 5 providers x 3 outputs
 --   6 DU       read agrees with du -sm | awk '{print $1}' on a dir and a
 --              missing one
@@ -56,8 +62,8 @@ local function forks(body)
     return n
 end
 local old_n, new_n = forks(PRE), forks(NOW)
-T:arm("1 PREMISE pre-port " .. pre_ref .. " runs jq/grep/tr/awk/cat 8 more times than the port",
-    old_n - new_n == 8, "old=" .. old_n .. " new=" .. new_n)
+T:arm("1 PREMISE pre-port " .. pre_ref .. " reads 9 fewer jq/grep/tr/awk/cat sites (8 real forks) than the port",
+    old_n - new_n == 9, "old=" .. old_n .. " new=" .. new_n)
 
 local W = T:scratch("auth")
 local function sh(body)
@@ -126,7 +132,7 @@ for _, out in ipairs(NOUTS) do
     for _, p in ipairs(PROVS) do
         b5[#b5 + 1] = ("n=\"$(printf '%s')\"; p='%s'; "
             .. "printf '%%s' \"$n\" | grep -qF -- \"$(printf '%%s' \"$p\" | tr '[:upper:]' '[:lower:]')\" && g=0 || g=1; "
-            .. "printf '%%s' \"$n\" | grep -qiF -- \"$p\" && s=0 || s=1; "
+            .. "grep -qiF -- \"$p\" <<<\"$n\" && s=0 || s=1; "
             .. "[ \"$g\" = \"$s\" ] && echo same || echo \"diff:$p:g=$g:s=$s\""):format(out, p)
     end
 end

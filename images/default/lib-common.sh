@@ -3107,8 +3107,7 @@ opencode_actual_auth_ok() {
     if [ "$status" -eq 0 ]; then
         while IFS= read -r provider; do
             # The output is already lowercased; -i stands in for the provider's tr.
-            if ! printf '%s' "$normalized_output" \
-                | grep -qiF -- "$provider"; then
+            if ! grep -qiF -- "$provider" <<<"$normalized_output"; then
                 status=1
                 break
             fi
