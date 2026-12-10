@@ -3,9 +3,9 @@
 -- @trace order:677-33be, order:921-vtf4, order:776-cm74, order:2733-qi9z, order:611-kqpf, order:2765-38p7
 --
 -- test-image-build-convergence.lua — the Lua port of
--- scripts/test-image-build-convergence.sh (order 2765-38p7, PR 1 of 2: the .sh
--- stays, and test-image-build-convergence-parity.lua runs BOTH on the same
--- worlds so the two cannot drift while both exist).
+-- scripts/test-image-build-convergence.sh (order 2765-38p7; the .sh was deleted by
+-- 2766-sk43, and test-image-build-convergence-parity.lua still runs BOTH, the .sh
+-- read from the deleting commit's parent, so the two cannot have drifted).
 --
 -- Verifies the canonical shell image engine (scripts/build-image.sh) rebuilds
 -- only when the source digest or an explicit --force requires it, against a

@@ -25,7 +25,6 @@ scripts/test-claims-fleet-visible.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-git-mirror-vault-agent-auto-auth.sh
 scripts/test-host-tools.sh
-scripts/test-image-build-convergence.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
