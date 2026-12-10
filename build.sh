@@ -5630,6 +5630,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Capability-row truth fixture passed"
+    _step "Checking the MO-FULL attestation checker's Lua port agrees with the .sh (2764-phiz)..."
+    if ! _run_lua_decider "scripts/lua/test-check-mo-full-attestations.lua" 2>&1; then
+        _error "check-mo-full-attestations.lua and .sh disagree on a ledger, or one stopped refusing a bad one (2764-phiz)"
+        exit 1
+    fi
 
     # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
