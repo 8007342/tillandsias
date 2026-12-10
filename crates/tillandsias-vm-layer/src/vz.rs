@@ -4791,6 +4791,38 @@ impl VzRuntime {
         }
     }
 
+    /// Order 2641-m7qf: the same 2449-kxrb answer for a caller that is NOT in a
+    /// ready-wait. The tray's status poll watches the VM after "Auto-boot: VM
+    /// is running", and an in-place install's first boot re-runs provisioning,
+    /// finds the upgraded kernel and powers off on purpose (v56.12.10.1 darwin
+    /// smoke, console.log 53.8 s). Before this the poll saw only a dead VM and
+    /// marked it failed, so every new Mac user had to quit and reopen.
+    ///
+    /// Reads the VZ state on the VM's queue (`vz_state`), safe from a tokio
+    /// worker (1429-u2wd). `Ok(true)` booted it again; `Ok(false)` means it is
+    /// not stopped; `Err` names why a stop is not one to answer.
+    pub async fn reboot_if_kernel_reboot_requested(
+        &self,
+        already_rebooted: bool,
+        who: &str,
+    ) -> Result<bool, VmError> {
+        if self.vz_state()? != Some(0) {
+            return Ok(false);
+        }
+        match guest_stopped_verdict(&self.provision_state_text(), already_rebooted, who) {
+            GuestStopped::BootUpgradedKernel => {
+                eprintln!(
+                    "[tillandsias-vz] {who}: the guest powered off to boot its upgraded kernel \
+                     (2449-kxrb); starting it again (2641-m7qf)"
+                );
+                VmRuntime::stop(self, Duration::from_secs(10)).await?;
+                VmRuntime::start(self).await?;
+                Ok(true)
+            }
+            GuestStopped::Fail(msg) => Err(msg),
+        }
+    }
+
     /// Wait until the in-VM headless reports `VmPhase::Ready` (podman up,
     /// enclave network live) via a Hello/HelloAck + `VmStatusRequest` round-trip.
     ///

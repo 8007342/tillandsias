@@ -4168,6 +4168,8 @@ fn spawn_vm_status_poller(
         let mut tick: u32 = 0;
         // 2641-m7qf: how long the VZ machine has been dead while polls fail.
         let mut dead_vm = DeadVmWatch::default();
+        // 2641-m7qf: the one 2449-kxrb kernel reboot this session may answer.
+        let mut kernel_rebooted = false;
         // Cold-boot warmup gate: the host marks the VM "running" the instant the
         // VZ process spawns, but the in-guest vsock agent only binds once the
         // guest OS finishes booting (~10s+ later). The projects/github pollers
@@ -4301,7 +4303,29 @@ fn spawn_vm_status_poller(
                     // live. A guest that died BEFORE it first answered never
                     // leaves the cold-boot path below, so without this the tray
                     // polled a stopped VM for an hour and said nothing.
-                    let vz_state = vz.vz_state().unwrap_or(None);
+                    let mut vz_state = vz.vz_state().unwrap_or(None);
+                    // 2641-m7qf: a stop the guest ASKED for (2449-kxrb, the
+                    // in-place install's first boot found an upgraded kernel)
+                    // is answered by booting it again, once per tray session,
+                    // before the watcher may call it dead.
+                    if vz_state_is_dead(vz_state) && !kernel_rebooted {
+                        match vz
+                            .reboot_if_kernel_reboot_requested(false, "tray status poll")
+                            .await
+                        {
+                            Ok(true) => {
+                                kernel_rebooted = true;
+                                dead_vm = DeadVmWatch::default();
+                                vz_state = vz.vz_state().unwrap_or(None);
+                            }
+                            Ok(false) => {}
+                            Err(why) => {
+                                if !dead_vm.declared() {
+                                    eprintln!("[tillandsias-tray] {why}");
+                                }
+                            }
+                        }
+                    }
                     if !dead_vm.declared() {
                         eprintln!("[tillandsias-tray] vm-status poll: {e}");
                     }
@@ -4477,6 +4501,42 @@ mod tests {
             "{l}"
         );
         assert!(l.contains("2641-m7qf"), "{l}");
+    }
+
+    /// 2641-m7qf, v56.12.10.1 darwin smoke: the in-place install's first boot
+    /// powered off on purpose for its upgraded kernel (2449-kxrb) and the status
+    /// poll marked the VM failed. The poll must answer that stop (boot again,
+    /// once) BEFORE the dead-VM watcher sees the observation, and the answer
+    /// must reset the watcher. Pinned by source, like the drain below, because
+    /// the poll cannot run without AppKit and a signed VM; the verdict itself is
+    /// tested in tillandsias-vm-layer (guest_stopped_verdict).
+    #[test]
+    fn the_status_poll_boots_a_kernel_reboot_before_declaring_the_vm_dead() {
+        let src = include_str!("action_host.rs");
+        let body = src
+            .split("let mut dead_vm = DeadVmWatch::default();")
+            .nth(1)
+            .expect("the poll loop's watcher");
+        let ask = body
+            .find(".reboot_if_kernel_reboot_requested(")
+            .expect("the poll never answers a guest-requested kernel reboot");
+        let observe = body
+            .find("dead_vm.observe(vz_state_is_dead(vz_state)")
+            .expect("the dead-VM watcher");
+        assert!(
+            ask < observe,
+            "the kernel-reboot answer must come before the dead declaration"
+        );
+        let answered = &body[ask..observe];
+        assert!(
+            answered.contains("dead_vm = DeadVmWatch::default();")
+                && answered.contains("kernel_rebooted = true;"),
+            "a reboot must reset the watcher and spend the one reboot"
+        );
+        assert!(
+            body[..ask].contains("&& !kernel_rebooted"),
+            "only one kernel reboot per session"
+        );
     }
 
     /// ORDER 1498-fn96. Quit's no-reply timeout must name the stage that
