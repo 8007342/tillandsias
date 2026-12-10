@@ -35,7 +35,9 @@ critical_path:
     expected_behavior: "ok:check-log-index:"
 
   - step: "THIS checkout's check log resolves outside target/ — the real tree, not only the fixture's (resolving adopts a legacy target/ index on this host once, by copy)"
-    command: "p=$(env -u TILLANDSIAS_CHECK_LOG_INDEX \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/convergence-log-path.lua 2>/dev/null); p=${p#ok:check-log-index:}; case \"$p\" in */target/*) echo \"FAIL: $p is inside target/\" ;; */.cache/convergence/check-logs.jsonl) echo 'ok: live index is outside target' ;; *) echo \"FAIL: unexpected $p\" ;; esac"
+    # Judged RELATIVE to the checkout root (2744-3yj4): a worktree that itself
+    # lives under <main>/target/work/ put every absolute path "inside target/".
+    command: "p=$(env -u TILLANDSIAS_CHECK_LOG_INDEX \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/convergence-log-path.lua 2>/dev/null); p=${p#ok:check-log-index:}; r=$(git rev-parse --show-toplevel); rel=${p#\"$r\"/}; case \"$rel\" in target/*) echo \"FAIL: $p is inside target/\" ;; .cache/convergence/check-logs.jsonl) echo 'ok: live index is outside target' ;; *) echo \"FAIL: unexpected $p\" ;; esac"
     timeout_ms: 5000
     expected_behavior: "ok: live index is outside target"
 
