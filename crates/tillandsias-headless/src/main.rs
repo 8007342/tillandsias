@@ -16028,7 +16028,7 @@ fn podman_runtime_blocker(stderr: &str) -> bool {
 /// podman store on any host that has one (tlatoanis-macbook-air 2026-12-10: 328
 /// real calls, incl. rm of the -alpha/-proj/-testproj/-probe-project/
 /// -guestopencode/-guestagent lanes). A test that needs podman sets the seam.
-#[cfg(test)]
+#[cfg(all(test, feature = "host-services"))]
 pub(crate) fn refuse_unseamed_podman(args: &[&str]) -> Result<(), String> {
     if std::env::var_os("TILLANDSIAS_PODMAN_BIN").is_none() {
         return Err(format!(
