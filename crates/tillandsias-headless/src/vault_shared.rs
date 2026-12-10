@@ -434,3 +434,18 @@ pub(crate) fn vault_up_or_start_unless(
     );
     start().map_err(|_| "vault-start-failed".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Order 430 / 1488-m96k: Codex reads CODEX_API_KEY and ignores
+    /// OPENAI_API_KEY, so the OpenAI provider must hand it CODEX_API_KEY.
+    #[test]
+    fn the_openai_provider_hands_codex_codex_api_key() {
+        assert_eq!(ProviderId::Openai.env_var(), "CODEX_API_KEY");
+        assert_ne!(ProviderId::Openai.env_var(), "OPENAI_API_KEY");
+        assert_eq!(ProviderId::Anthropic.env_var(), "ANTHROPIC_API_KEY");
+        assert_eq!(ProviderId::Gemini.env_var(), "GEMINI_API_KEY");
+    }
+}

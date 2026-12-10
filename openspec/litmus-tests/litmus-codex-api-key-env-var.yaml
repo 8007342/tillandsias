@@ -26,14 +26,25 @@ description: >
   provider therefore OPENAI_API_KEY" reads as obviously correct.
 
 preconditions:
-  - workspace contains crates/tillandsias-headless/src/vault_bootstrap.rs
+  - workspace contains crates/tillandsias-headless/src/vault_shared.rs
   - workspace contains images/default/entrypoint-forge-codex.sh
 
 critical_path:
   - step: "the OpenAI provider maps to CODEX_API_KEY, not OPENAI_API_KEY"
-    command: "grep -Fq 'ProviderId::Openai => \"CODEX_API_KEY\"' crates/tillandsias-headless/src/vault_bootstrap.rs && ! grep -Fq 'ProviderId::Openai => \"OPENAI_API_KEY\"' crates/tillandsias-headless/src/vault_bootstrap.rs && echo 'ok: OpenAI provider maps to CODEX_API_KEY'"
+    # 1488-m96k: ProviderId moved verbatim into vault_shared.rs (compiled in
+    # every feature set). The behaviour is also held by `cargo test -p
+    # tillandsias-headless --bin tillandsias --
+    # vault_shared::tests::the_openai_provider_hands_codex_codex_api_key`.
+    command: "grep -Fq 'ProviderId::Openai => \"CODEX_API_KEY\"' crates/tillandsias-headless/src/vault_shared.rs && ! grep -Fq 'ProviderId::Openai => \"OPENAI_API_KEY\"' crates/tillandsias-headless/src/vault_shared.rs && echo 'ok: OpenAI provider maps to CODEX_API_KEY'"
     timeout_ms: 5000
     expected_behavior: "ok: OpenAI provider maps to CODEX_API_KEY"
+
+  - step: "NEGATIVE CONTROL: the same pin goes red on a copy mapped back to OPENAI_API_KEY"
+    # The predicate of step 1, run on a mutated copy under target/. If this
+    # ever accepts the mutated copy, step 1 has lost its teeth.
+    command: "pin() { grep -Fq 'ProviderId::Openai => \"CODEX_API_KEY\"' \"$1\" && ! grep -Fq 'ProviderId::Openai => \"OPENAI_API_KEY\"' \"$1\"; }; M=target/litmus-codex-api-key-negctl.rs; mkdir -p target; sed 's/ProviderId::Openai => \"CODEX_API_KEY\"/ProviderId::Openai => \"OPENAI_API_KEY\"/' crates/tillandsias-headless/src/vault_shared.rs > \"$M\"; pin crates/tillandsias-headless/src/vault_shared.rs || { echo 'FAIL: the real source no longer satisfies the pin'; exit 1; }; if pin \"$M\"; then echo 'FAIL: the pin accepts an OPENAI_API_KEY mapping'; exit 1; fi; echo 'ok: the pin rejects an OPENAI_API_KEY mapping'"
+    timeout_ms: 5000
+    expected_behavior: "ok: the pin rejects an OPENAI_API_KEY mapping"
 
   - step: "the Codex entrypoint gates its Vault OAuth restore on CODEX_API_KEY"
     command: "grep -Fq 'if [ -z \"${CODEX_API_KEY:-}\" ]; then' images/default/entrypoint-forge-codex.sh && ! grep -Fq 'if [ -z \"${OPENAI_API_KEY:-}\" ]; then' images/default/entrypoint-forge-codex.sh && echo 'ok: restore gated on CODEX_API_KEY'"
@@ -41,7 +52,7 @@ critical_path:
     expected_behavior: "ok: restore gated on CODEX_API_KEY"
 
   - step: "the empirical rationale is recorded next to the mapping so it is not reverted"
-    command: "grep -Fq 'order 430' crates/tillandsias-headless/src/vault_bootstrap.rs && echo 'ok: rationale recorded'"
+    command: "grep -Fq 'order 430' crates/tillandsias-headless/src/vault_shared.rs && echo 'ok: rationale recorded'"
     timeout_ms: 5000
     expected_behavior: "ok: rationale recorded"
 
@@ -60,4 +71,4 @@ rollback:
     empty CODEX_HOME, invoke `codex exec` with a bogus key under each variable
     and compare the error. Only a "key is used" error proves the variable is
     honoured.
-  command: "grep -n 'CODEX_API_KEY\\|OPENAI_API_KEY' crates/tillandsias-headless/src/vault_bootstrap.rs images/default/entrypoint-forge-codex.sh"
+  command: "grep -n 'CODEX_API_KEY\\|OPENAI_API_KEY' crates/tillandsias-headless/src/vault_shared.rs images/default/entrypoint-forge-codex.sh"

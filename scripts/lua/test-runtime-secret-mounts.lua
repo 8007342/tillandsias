@@ -17,11 +17,11 @@ local SRC = "crates/tillandsias-headless/src"
 local root = "target/runtime-secret-mounts-fixture"
 proc.run{ argv = { "rm", "-rf", root } }
 fs.mkdir(root)
-local main0, vb0 = fs.read(SRC .. "/main.rs"), fs.read(SRC .. "/vault_bootstrap.rs")
+local main0, vb0 = fs.read(SRC .. "/main.rs"), fs.read(SRC .. "/vault_shared.rs")
 
 local function plant(main, vb)
     fs.write(root .. "/main.rs", main)
-    fs.write(root .. "/vault_bootstrap.rs", vb)
+    fs.write(root .. "/vault_shared.rs", vb)
 end
 
 local function check(which)
