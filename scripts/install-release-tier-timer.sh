@@ -11,7 +11,7 @@
 # The recurring loop gates on `./build.sh --check`. The release gates on
 # `--ci-full`. Nothing in between ever runs the quick litmus tier, and
 # the convergence check log (.cache/convergence/check-logs.jsonl since
-# 888-vgs8; scripts/convergence-log-path.sh resolves it) is written only by
+# 888-vgs8; scripts/lua/convergence-log-path.lua resolves it) is written only by
 # scripts/local-ci.sh.
 # So a release-blocking failure can ONLY surface at release time — the worst
 # moment to discover it, and the reason a block is always a surprise.
