@@ -121,18 +121,23 @@ pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[
     // (spec_index::query_prefix_for), which separates on- from off-topic
     // but sits lower than nomic: 0.62 refused on-topic answers at 0.505-0.60,
     // while the 0.45 per-hit floor marked doris's off-topic 0.46 relevant.
-    // 0.48 sits between the live off-topic 0.46 and the lowest measured
-    // on-topic top-1 that should answer (0.505). Data:
-    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl.
+    // First set at 0.48 on n=16; on the larger n=52 set (two corpora, near
+    // misses) 0.48 accepted 8/26 off-topic questions, so it moved to 0.55
+    // (coordinator ruling b). PROVISIONAL: 0.55 was chosen on the same data
+    // it is scored on and needs a held-out set to confirm it. Data:
+    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl (n=16)
+    // and floor-calibration-qwen3-embedding-0.6b-n52.jsonl (n=52).
     EmbedderFloor {
         model: "qwen3-embedding-0.6b",
-        refusal: 0.48,
-        min_score: Some(0.48),
-        measured: "memo CPU 2026-12-10 Qwen3-Embedding-0.6B Q8_0, qr-project-docs, with instruction: \
-                   on-topic best 0.46-0.78 (7/8 >= 0.59), off-topic best 0.29-0.40 (8/8); \
-                   without instruction off-topic reached 0.47; doris 2026-12-08 on-topic top-1 \
-                   0.505-0.756; doris live 2026-12-10 off-topic 0.46 (link-page spec). \
-                   At 0.48: on accepted 11/12, off refused 9/9",
+        refusal: 0.55,
+        min_score: Some(0.55),
+        measured: "PROVISIONAL (chosen on the scored set; needs a held-out set). memo CPU \
+                   2026-12-10 Qwen3-Embedding-0.6B Q8_0, with instruction. n=16 (qr-project-docs \
+                   + doris's row numbers + doris live off-topic 0.46): on-topic best 0.46-0.78, \
+                   off-topic 0.29-0.46; at 0.55 on accepted 10/12, off refused 9/9 (0.48 gave \
+                   11/12, 9/9). n=52 (qr-project-docs + 6 tillandsias specs, near misses): on \
+                   best 0.31-0.78, off 0.26-0.57, overlap 0.46-0.58; 0.48: on 24/26 off refused \
+                   18/26; 0.55: 23/26, 25/26; 0.58: 22/26, 26/26",
     },
 ];
 
@@ -2885,17 +2890,63 @@ mod tests {
         }
         assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
         assert!(
-            on >= 10 && off >= 8,
+            on >= 12 && off >= 9,
             "the labelled set shrank: on={on} off={off}"
         );
-        // recall arm: at most one labelled on-topic row is refused
-        assert!(on_ok + 1 >= on, "on-topic accepted {on_ok}/{on}");
+        // recall arm at the provisional 0.55: n=16 keeps 10/12 on-topic
+        // (0.46 and doris's 0.505 are the named refusals)
+        assert!(on_ok + 2 >= on, "on-topic accepted {on_ok}/{on}");
         // the live case, by its number
         assert!(
             0.46 < per_hit,
             "per-hit floor {per_hit} still marks 0.46 relevant"
         );
         assert!(0.46 < floor, "coverage floor {floor} still accepts 0.46");
+    }
+
+    /// ORDER 2693-masq (ruling b). The 0.6b floor on the larger n=52 set
+    /// (floor-calibration-qwen3-embedding-0.6b-n52.jsonl: two corpora, near
+    /// misses). PROVISIONAL: 0.55 was chosen on this same set. Every row lands
+    /// where it is labelled, including the named false refusals and the one
+    /// false accept; recall is 23/26 on-topic, off-topic refused 25/26, and the
+    /// old 0.48 is shown to accept 8 off-topic rows on this set.
+    #[test]
+    fn qwen3_embedding_06b_floor_on_the_n52_set() {
+        const MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert_eq!(src.label(), "table:qwen3-embedding-0.6b");
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off, mut off_ref, mut off_at_048) =
+            (Vec::new(), 0, 0, 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            if accepted != (v["expect"] == "accept") {
+                wrong.push(format!("{} best={best} floor={floor}", v["id"]));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => {
+                    off += 1;
+                    off_ref += usize::from(!accepted);
+                    off_at_048 += usize::from(best >= 0.48);
+                }
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert_eq!((on, off), (26, 27), "the labelled set changed");
+        assert!(on_ok >= 23, "on-topic accepted {on_ok}/{on}");
+        assert!(off_ref >= 26, "off-topic refused {off_ref}/{off}");
+        assert_eq!(off_at_048, 8, "the old 0.48 accepted 8 off-topic rows here");
+        assert!(0.46 < floor && 0.46 < per_hit, "doris's 0.46 accepted");
     }
 
     /// Negative control for the pinned literals above: the nomic row and the
