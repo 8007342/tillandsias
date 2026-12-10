@@ -194,12 +194,14 @@ else
         out.line("skip: 10 PARITY cannot read " .. SH_REL .. " at " .. del:sub(1, 9) .. "^ (shallow clone?)")
     else
         -- It resolves the lib as <its dir>/../images/default/lib-common.sh, so
-        -- it runs from scripts/ in the checkout, as a scratch-named file.
-        local tmp_rel = "scripts/.parity-" .. W.leaf .. ".sh"
-        fs.write(tmp_rel, old.stdout)
-        local r = T:run{ SH, ROOT .. "/" .. tmp_rel, cwd = ROOT, timeout_ms = 120000,
+        -- it runs from a scratch tree of that shape (never the checkout:
+        -- check-checkout-writers), beside a copy of THIS tree's lib.
+        local P = T:scratch("parity")
+        for _, d in ipairs({ "/scripts", "/images", "/images/default" }) do fs.mkdir(P.rel .. d) end
+        fs.write(P.rel .. "/scripts/test-opencode-vault-auth-content.sh", old.stdout)
+        fs.write(P.rel .. "/images/default/lib-common.sh", lib_src)
+        local r = T:run{ SH, P.abs .. "/scripts/test-opencode-vault-auth-content.sh", cwd = P.abs, timeout_ms = 120000,
             env = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = home } }
-        T:run{ "rm", "-f", ROOT .. "/" .. tmp_rel }
         local sh_pass = r.code == 0 and (r.stdout or ""):find("PASS: OpenCode Vault auth content and no-file assertion", 1, true) ~= nil
         T:arm("10 PARITY the pre-port .sh (" .. del:sub(1, 9) .. "^) passes on this tree exactly when this file does",
             sh_pass == (#T.failed == 0), "sh rc=" .. tostring(r.code) .. " lua-failed=" .. #T.failed .. " err=" .. (r.stderr or ""):sub(1, 300))
