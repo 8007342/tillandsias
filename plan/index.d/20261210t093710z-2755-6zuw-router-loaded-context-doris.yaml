@@ -19,6 +19,7 @@ packets:
     exit_criteria:
       - 'a turn inside the loaded context keeps the warm model; one past it moves; the THINK route is unchanged'
     verifiable_closure: 'scripts/lua/test-router-loaded-context.lua passes; arms 1 and 2 are red without the fix'
+    unscoreable: 'unpinnable-until-the-guard-exists: the guard is scripts/lua/test-router-loaded-context.lua, a gate step in the same commit, not a litmus'
     next_action: >-
       Land the fix on work/2755-6zuw (doris has it).
 events:
