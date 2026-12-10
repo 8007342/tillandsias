@@ -11,50 +11,36 @@ name: litmus:mo-full-attestation-ledger-shape
 spec: meta-orchestration
 phase: pre-build
 description: >
-  Pin scripts/check-mo-full-attestations.sh: a ledger accumulates MANY
-  attestations across cycles (the 742-ye7w regression), while unpaired headings,
-  doubled markers, headerless markers, and LOCAL_SHA != REMOTE_SHA claims are all
-  still refused. Also pins that the gate is wired into ./build.sh --check.
+  Pin scripts/lua/check-mo-full-attestations.lua (ported from the .sh,
+  2764-phiz/2764-sbrf): a ledger accumulates MANY attestations across cycles
+  (the 742-ye7w regression), while unpaired headings, doubled markers,
+  headerless markers, and LOCAL_SHA != REMOTE_SHA claims are all still refused.
+  The scenarios run in scripts/lua/test-check-mo-full-attestations.lua, which
+  also holds the Lua to the deleted .sh's verdicts. Also pins the gate wiring.
 severity: high
 size: instant
 
 preconditions:
-  - workspace contains scripts/check-mo-full-attestations.sh
-  - workspace contains build.sh
-  - shell utilities (git, grep, bash, mktemp) are available in PATH
+  - workspace contains scripts/lua/check-mo-full-attestations.lua
+  - workspace contains scripts/lua/test-check-mo-full-attestations.lua
+  - a runnable tillandsias-plan with `script run`
 
 critical_path:
-  - step: "gate is executable, parses, and exposes its fixture mode"
-    command: "test -x scripts/check-mo-full-attestations.sh && bash -n scripts/check-mo-full-attestations.sh && grep -q 'fixture' scripts/check-mo-full-attestations.sh && echo 'ok: gate-defined'"
-    timeout_ms: 5000
-    expected_behavior: "ok: gate-defined"
-
-  - step: "all hermetic scenarios pass (multi-entry regression + five negative controls)"
-    command: "scripts/check-mo-full-attestations.sh fixture >/dev/null 2>&1 && echo 'ok: scenarios-pass' || { scripts/check-mo-full-attestations.sh fixture; exit 1; }"
-    timeout_ms: 60000
+  - step: "all scenarios pass (multi-entry regression, pairing negative controls, own-host reachability, parity with the .sh it replaced)"
+    command: "p=$(mf_plan_binary 2>/dev/null || echo target/release/tillandsias-plan); out=$(\"$p\" script run scripts/lua/test-check-mo-full-attestations.lua 2>&1); case \"$out\" in *ok:mo-full-attestations-parity:*) echo 'ok: scenarios-pass' ;; *) echo \"$out\" | tail -20; exit 1 ;; esac"
+    timeout_ms: 120000
     expected_behavior: "ok: scenarios-pass"
 
-  - step: "REGRESSION 742-ye7w: a ledger with THREE paired attestations is accepted"
-    # The whole point of a durable per-host ledger is that it accumulates. A gate
-    # that only accepts the first entry silently converts every host's second
-    # cycle into an unpushable one.
-    command: "d=$(mktemp -d); mkdir -p \"$d/repo/plan/mo-full-attestations.d\" \"$d/repo/scripts\"; ( cd \"$d/repo\" && git init -q . ) >/dev/null 2>&1; cp scripts/check-mo-full-attestations.sh \"$d/repo/scripts/\"; printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > \"$d/repo/scripts/mo-full-attest.sh\"; chmod +x \"$d/repo/scripts/mo-full-attest.sh\"; a=$(printf '%040d' 1); b=$(printf '%040d' 2); printf '# hdr\\n\\n## 2026-08-15T00:00:00Z fh\\nMO-FULL: COMPLETE %s linux-next %s\\n\\n## 2026-08-15T01:00:00Z fh\\nMO-FULL: COMPLETE %s linux-next %s\\n\\n## 2026-08-15T02:00:00Z fh\\nMO-FULL: BLOCKED %s linux-next %s\\n' \"$a\" \"$a\" \"$b\" \"$b\" \"$a\" \"$a\" > \"$d/repo/plan/mo-full-attestations.d/fh.md\"; out=$( cd \"$d/repo\" && bash scripts/check-mo-full-attestations.sh 2>&1 ); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 0 ] && echo 'ok: multi-entry-accepted' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
-    timeout_ms: 20000
-    expected_behavior: "ok: multi-entry-accepted"
-
-  - step: "NEGATIVE CONTROL: a trailing heading with no marker is still refused"
-    # Guards the fix from being 'fixed' by deleting the pairing rule outright.
-    command: "d=$(mktemp -d); mkdir -p \"$d/repo/plan/mo-full-attestations.d\" \"$d/repo/scripts\"; ( cd \"$d/repo\" && git init -q . ) >/dev/null 2>&1; cp scripts/check-mo-full-attestations.sh \"$d/repo/scripts/\"; printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > \"$d/repo/scripts/mo-full-attest.sh\"; chmod +x \"$d/repo/scripts/mo-full-attest.sh\"; a=$(printf '%040d' 1); printf '# hdr\\n\\n## 2026-08-15T00:00:00Z fh\\nMO-FULL: COMPLETE %s linux-next %s\\n\\n## 2026-08-15T01:00:00Z fh\\n' \"$a\" \"$a\" > \"$d/repo/plan/mo-full-attestations.d/fh.md\"; out=$( cd \"$d/repo\" && bash scripts/check-mo-full-attestations.sh 2>&1 ); rc=$?; rm -rf \"$d\"; [ \"$rc\" != 0 ] && echo 'ok: unpaired-heading-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
-    timeout_ms: 20000
-    expected_behavior: "ok: unpaired-heading-refused"
-
-  - step: "NEGATIVE CONTROL: an unpushed claim (LOCAL_SHA != REMOTE_SHA) is still refused"
-    command: "d=$(mktemp -d); mkdir -p \"$d/repo/plan/mo-full-attestations.d\" \"$d/repo/scripts\"; ( cd \"$d/repo\" && git init -q . ) >/dev/null 2>&1; cp scripts/check-mo-full-attestations.sh \"$d/repo/scripts/\"; printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > \"$d/repo/scripts/mo-full-attest.sh\"; chmod +x \"$d/repo/scripts/mo-full-attest.sh\"; a=$(printf '%040d' 1); b=$(printf '%040d' 2); printf '# hdr\\n\\n## 2026-08-15T00:00:00Z fh\\nMO-FULL: COMPLETE %s linux-next %s\\n' \"$a\" \"$b\" > \"$d/repo/plan/mo-full-attestations.d/fh.md\"; out=$( cd \"$d/repo\" && bash scripts/check-mo-full-attestations.sh 2>&1 ); rc=$?; rm -rf \"$d\"; [ \"$rc\" != 0 ] && echo 'ok: unpushed-claim-refused' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
-    timeout_ms: 20000
-    expected_behavior: "ok: unpushed-claim-refused"
+  - step: "the fixture still carries the three scenarios this litmus exists for"
+    # REGRESSION 742-ye7w (multi-entry accepted) and its two NEGATIVE CONTROLS
+    # (an unpaired heading, an unpushed claim): a fixture rewrite must not drop
+    # them while the step above stays green.
+    command: "f=scripts/lua/test-check-mo-full-attestations.lua; grep -q 'REGRESSION multi-entry-ledger-passes' $f && grep -q 'NEGATIVE unpaired-trailing-heading-refused' $f && grep -q 'NEGATIVE unpushed-claim-local-ne-remote-refused' $f && echo 'ok: scenarios-present'"
+    timeout_ms: 3000
+    expected_behavior: "ok: scenarios-present"
 
   - step: "the gate is wired into the local gate"
-    command: "grep -qE '^STEP_SCRIPT=\"scripts/check-mo-full-attestations\\.sh\"|_run bash \"[^\"]*/scripts/check-mo-full-attestations\\.sh\"' build.sh scripts/gate-steps.d/*.step && echo 'ok: wired-into-build-check'"
+    command: "grep -q '^STEP_LUA=\"scripts/lua/check-mo-full-attestations\\.lua\"' scripts/gate-steps.d/*.step && echo 'ok: wired-into-build-check'"
     timeout_ms: 3000
     expected_behavior: "ok: wired-into-build-check"
 
@@ -66,15 +52,15 @@ observability:
   log_fields:
     spec: "meta-orchestration"
     test: "mo-full-attestation-ledger-shape"
-    artifact: "scripts/check-mo-full-attestations.sh + build.sh"
+    artifact: "scripts/lua/check-mo-full-attestations.lua + scripts/gate-steps.d/848-check-mo-full-attestations.step"
 
 rollback:
   on_failure: >
-    The MO-FULL attestation ledger gate drifted. In the heading branch of
-    verify_file(), refuse only when the PREVIOUS heading got no marker
-    (`seen_heading -ne 0 && heading_marker -eq 0`) — testing `heading_marker
-    -ne 0` there is the 742-ye7w inversion and rejects every ledger with more
-    than one attestation, making each host's second cycle unpushable. Keep the
-    EOF pairing check, the doubled-marker check, the marker-before-heading
-    check, and the LOCAL_SHA == REMOTE_SHA check intact; keep the fixture mode.
-  command: "scripts/check-mo-full-attestations.sh fixture; grep -n 'seen_heading\\|heading_marker' scripts/check-mo-full-attestations.sh | head -20"
+    The MO-FULL attestation ledger gate drifted. In verify_file()'s heading
+    branch, refuse only when the PREVIOUS heading got no marker
+    (`seen_heading and not heading_marker`); testing `heading_marker` there is
+    the 742-ye7w inversion and rejects every ledger with more than one
+    attestation, making each host's second cycle unpushable. Keep the EOF
+    pairing check, the doubled-marker check, the marker-before-heading check,
+    and the LOCAL_SHA == REMOTE_SHA check intact.
+  command: "tillandsias-plan script run scripts/lua/test-check-mo-full-attestations.lua; grep -n 'seen_heading\\|heading_marker' scripts/lua/check-mo-full-attestations.lua | head -20"

@@ -11,7 +11,6 @@ scripts/check-issue-citation-convention.sh
 scripts/check-mcp-expert-health.sh
 scripts/check-mcp-live-build.sh
 scripts/check-mcp-surface.sh
-scripts/check-mo-full-attestations.sh
 scripts/check-nix-builder-e2e.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh

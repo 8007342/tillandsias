@@ -3,9 +3,9 @@
 -- @trace spec:meta-orchestration
 --
 -- check-mo-full-attestations.lua — the Lua port of
--- scripts/check-mo-full-attestations.sh (order 2764-phiz, PR 1 of 2: the .sh
--- stays, and test-check-mo-full-attestations.lua runs BOTH on the same good
--- and bad ledgers, so the two cannot drift while both exist).
+-- scripts/check-mo-full-attestations.sh (order 2764-phiz; the .sh was deleted by
+-- 2764-sbrf, and test-check-mo-full-attestations.lua still runs BOTH, the .sh
+-- read from the deleting commit's parent, on the same good and bad ledgers).
 --
 -- WHAT IT CHECKS (unchanged from the .sh; see its header for the history):
 --   * EVERY plan/mo-full-attestations.d/*.md, grammar:
@@ -160,7 +160,10 @@ if have_dir then
     for _, name in ipairs(names) do
         if name:match("%.md$") then
             local f = LEDGER .. "/" .. name
-            local body = fs.read(f)
+            -- fs.read RAISES on an unreadable file; caught, an unreadable README
+            -- is the named refusal below rather than a script error
+            local okr, body = pcall(fs.read, f)
+            if not okr then body = nil end
             if name == "README.md" then
                 if body == nil then
                     refuse(f, "exempt file could not be read, so no marker check ran on it")
@@ -170,7 +173,11 @@ if have_dir then
                 end
             else
                 files = files + 1
-                verify_file(f, body or "")
+                if body == nil then
+                    refuse(f, "ledger file could not be read, so no marker check ran on it")
+                else
+                    verify_file(f, body)
+                end
             end
         end
     end
