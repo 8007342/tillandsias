@@ -5534,6 +5534,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Test-baseline fixture passed"
+    _step "Checking blocking-counts --epic reproduces the selector's frontier (1081-gynk)..."
+    if ! _run_lua_decider "scripts/lua/test-blocking-counts-epic.lua" 2>&1; then
+        _error "blocking-counts --epic no longer reproduces the selector's frontier blocking= — a coordinator checking a figure cannot tell wrong from mis-asked (1081-gynk)"
+        exit 1
+    fi
 
     # Order 843-624y. Compaction is the ONE ledger operation that can destroy:
     # everything else here is append-only. Both compaction paths used to report
