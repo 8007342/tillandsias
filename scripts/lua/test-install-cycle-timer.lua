@@ -18,6 +18,8 @@
 --   M1 drop the @INTERVAL@ substitution   M2 linger "yes" read as "failed"
 --   M3 skip daemon-reload on install
 -- Verdict: ok:install-cycle-timer-parity:7-arms:3-mutants (0) | violation:install-cycle-timer-parity:<arm>:<why> (1)
+local fixture = require "common.fixture"
+local SH = fixture.posix_shell()
 local BIN = env.get("TILLANDSIAS_PLAN_BIN")
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms, e) return proc.run{ argv = argv, timeout_ms = ms or 60000, env = e } end
@@ -75,7 +77,7 @@ local function last(s) return text.trim(s or ""):match("([^\n]*)$") or "" end
 
 -- One implementation, one arm: verdict, exit code, units, call log.
 local function shell(cfg, args)
-    local a = { "bash", CO .. "/scripts/install-cycle-timer.sh" }
+    local a = { SH, CO .. "/scripts/install-cycle-timer.sh" }
     for _, x in ipairs(args) do a[#a + 1] = x end
     local r = run(a, 60000, ENV(cfg))
     return last(r.stdout), r.code, units(cfg), fs.read(S .. "/bin/calls") or ""
