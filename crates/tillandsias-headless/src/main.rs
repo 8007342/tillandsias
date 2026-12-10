@@ -39661,6 +39661,73 @@ esac
         assert!(!held.exists(), "podman ran while the mint lock was held");
     }
 
+    /// 2755-qxiv: the forge argv builder, called from a test thread that holds
+    /// no lock (as `the_live_forge_argv_satisfies_the_hardening_envelope`
+    /// does), never runs the podman stub another test has installed. Its accel
+    /// probe and lane volumes used to reach `TILLANDSIAS_PODMAN_BIN` while the
+    /// CA-mint test had it pointed at a stub, and that stub, seeing the mint
+    /// lock held, failed the mint test at --test-threads=4. Red before: the
+    /// stray builder's `container exists` / `images` calls land in this log.
+    #[test]
+    #[cfg(unix)]
+    fn an_unlocked_forge_argv_build_never_reaches_another_tests_podman_stub() {
+        use std::os::unix::fs::PermissionsExt;
+        let _pseam_lock = podman_seam_lock();
+        let _guard = env_lock();
+        // A fresh HOME: no capabilities cache, so the builder's accel probe runs.
+        let home = ScratchHome::new();
+        let log = home.path().join("calls");
+        let stub = home.path().join("podman-stub");
+        std::fs::write(
+            &stub,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+        // SAFETY: serialised by podman_seam_lock and env_lock.
+        unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", &stub) };
+        let stray = std::thread::spawn(|| {
+            build_opencode_forge_args(
+                std::path::Path::new("/tmp/probe-project"),
+                Some(std::path::Path::new("/tmp/probe-project")),
+                None,
+                "probe-project",
+                None,
+                None,
+                std::path::Path::new("/tmp/probe-certs"),
+                "0.0.0-test",
+                ForgeMode::Cli,
+                None,
+                false,
+                false,
+            )
+        })
+        .join();
+        let stray_calls = std::fs::read_to_string(&log).unwrap_or_default();
+        // The owning thread, holding the seam, still reaches its stub: the
+        // log is live, so an empty log above is a refusal, not a dead stub.
+        let owner = accel_probe::resolve_inference_container();
+        // SAFETY: as above.
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+            }
+        }
+        assert!(stray.is_ok(), "the builder completes off the seam");
+        assert_eq!(owner, None);
+        assert_eq!(
+            stray_calls, "",
+            "the unlocked builder ran the owning test's podman stub"
+        );
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            calls.starts_with("container exists "),
+            "the owning thread still reaches its stub: {calls:?}"
+        );
+    }
+
     /// 1898-hyhf exit criterion 1: with HOME and the runtime dir on scratch
     /// and the tmpfs key store inactive (as on macOS and Windows), the CA mint
     /// and the Vault leaf mint leave no unencrypted private key under HOME and
@@ -41200,23 +41267,39 @@ esac
         assert!(config.contains("reverse_proxy tillandsias-observatorium-demo:8080"));
     }
 
-    #[tokio::test]
-    async fn caddy_reload_routes_handles_connection_error_gracefully() {
+    #[test]
+    fn caddy_reload_routes_handles_connection_error_gracefully() {
+        // 2755-qxiv: on the podman seam, pointed at /bin/false. Unlocked, this
+        // exec'd into the host's real router, or into whatever stub another
+        // test had installed (it wrote `exec tillandsias-router` into one).
+        let _pseam = podman_false_seam();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         // Test that caddy_reload_routes gracefully handles connection failures
         // (e.g., router not yet ready). The admin API endpoint on localhost:2019
         // will be unreachable, but the function should log a warning and return Ok.
-        let result = caddy_reload_routes(false).await;
+        let result = rt.block_on(caddy_reload_routes(false));
 
         // Should succeed (not fail) even when the router is unreachable.
         assert!(result.is_ok());
     }
 
-    #[tokio::test]
-    async fn caddy_reload_routes_with_debug_enabled() {
+    #[test]
+    fn caddy_reload_routes_with_debug_enabled() {
+        // 2755-qxiv: on the podman seam, pointed at /bin/false. Unlocked, this
+        // exec'd into the host's real router, or into whatever stub another
+        // test had installed (it wrote `exec tillandsias-router` into one).
+        let _pseam = podman_false_seam();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         // Test that caddy_reload_routes works with debug flag enabled.
         // The function will attempt to reach localhost:2019, fail gracefully,
         // and emit debug output (captured via eprintln, visible in test output).
-        let result = caddy_reload_routes(true).await;
+        let result = rt.block_on(caddy_reload_routes(true));
 
         // Should still succeed even with debug output enabled.
         assert!(result.is_ok());
