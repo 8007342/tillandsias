@@ -773,6 +773,22 @@ daily_full_run() {
         < /dev/null > "$_RUNDIR/daily-full-gate.log" 2>&1
     _drc=$?
     if ! still_gated "$_dsha" daily-full; then return 3; fi
+    # ORDER 2767-4zdm (R2): A COULD-NOT-RUN IS NOT A RED. On 12-10 a step that could not
+    # read its own script answered could-not-run and the gate exited 1; it was published
+    # as a red about trunk. build.sh names every REFUSED step as red-script:<path> and
+    # never a could-not-run (ARM 63). So a failed gate with no red-script: line whose last
+    # verdict line is could-not-run: proved nothing about trunk: nothing is published.
+    # Any named refusal, and any other failure (a compile error has no verdict line), is red.
+    if [ "$_drc" -ne 0 ] && ! grep -q '^red-script:' "$_RUNDIR/daily-full-gate.log" 2>/dev/null; then
+        _dlast="$(grep -E '^(ok|refused|violation|could-not-run|blocked|fail):' "$_RUNDIR/daily-full-gate.log" 2>/dev/null | tail -n 1)"
+        case "$_dlast" in
+            could-not-run:*)
+                say "could-not-run:host:daily-full:${_dsha:0:9}:${_dlast#could-not-run:} — a step could not run, so this run says nothing about trunk; no proof is published (log $_RUNDIR/daily-full-gate.log)"
+                echo "  why: a could-not-run is neither a pass nor a red (2767-4zdm)"
+                echo "  remedy: make the named step runnable on this host, then run --daily-full again"
+                return 3 ;;
+        esac
+    fi
     _dns="$DAILY_NS"; [ "$_drc" -eq 0 ] || _dns="$DAILY_RED_NS"
     _dref="$_dns/$(date -u +%s)"
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -793,19 +809,27 @@ if [ "$DAILY_FULL" -eq 1 ]; then
 fi
 # ORDER 2432-ik2d: AN IDLE QUEUE CUTS A STALE PROOF. Only a manual --daily-full did,
 # and a day without one froze every scoped land (2429-u3rp) without a word. Crons are
-# operator-only, so the queue does it on an EMPTY run, never with work waiting, never
-# in a dry run, never when a red daily run is newer (that needs a person, not a retry),
+# operator-only, so the queue does it on every run before its first candidate (2767-4zdm;
+# it was on an EMPTY run only, never
+# with work waiting), never in a dry run, never when the newest red is about the current
+# tip (that needs a person, not a retry),
 # and never on main/release (daily_proof refuses those first). 0 turns it off.
 DAILY_AUTO="${TILLANDSIAS_LAND_QUEUE_DAILY_AUTO:-1}"
 daily_auto_cut() {
     [ "$DAILY_AUTO" = 1 ] && [ "$DRY_RUN" -ne 1 ] || return 0
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 0
-    if daily_proof "$(git rev-parse "$REMOTE/$TRUNK")"; then return 0; fi
+    local _tip; _tip="$(git rev-parse "$REMOTE/$TRUNK")"
+    if daily_proof "$_tip"; then return 0; fi
     case "$_daily_why" in
         no-daily-run|daily-run-stale:*|daily-run-not-on-*) ;;
+        # ORDER 2767-4zdm (R2): a red about ANOTHER commit is not a verdict about this
+        # tip. 12-09 and 12-10 were reds about trees never meant (see still_gated), and
+        # refusing to re-prove a trunk that has since moved kept scoped lands off 33 h.
+        # A red about THIS tip still needs a person.
+        daily-run-red:*) [ "${_daily_why#daily-run-red:}" != "$_tip" ] || { say "daily-full:auto:not-cut:$_daily_why — the newest red is about this very tip; that needs a person, not a retry"; return 0; } ;;
         *) say "daily-full:auto:not-cut:$_daily_why"; return 0 ;;
     esac
-    say "daily-full:auto:cutting:$_daily_why — the queue is idle, so it proves trunk now (scoped lands are FULL until a fresh green proof exists)"
+    say "daily-full:auto:cutting:$_daily_why — no valid proof, so the queue proves trunk ${_tip:0:9} before its first candidate (scoped lands are FULL until a fresh green proof exists)"
     daily_full_run
 }
 
@@ -877,6 +901,9 @@ if [ -z "$_cands" ]; then
     exit 0
 fi
 
+# ORDER 2767-4zdm (R2): THE PROOF IS CUT BEFORE THE FIRST CANDIDATE, not only on an empty
+# queue: with 27 candidates waiting and no valid proof, every land gated full for 33 h.
+daily_auto_cut || true
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
 # ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
 # check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
