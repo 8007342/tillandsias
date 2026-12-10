@@ -5635,6 +5635,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "common.shell or its pilot (check-no-python-scripts.lua) lets a stdin-reading child eat the script, or reads a missing shell as an answer (2775-rq38)"
         exit 1
     fi
+    _step "Checking common.git keeps git's answer apart from no answer, ignores a decoy GIT_DIR, and lands a push only by ls-remote (2777-8kch)..."
+    if ! _run_lua_decider "scripts/lua/test-common-git.lua" 2>&1; then
+        _error "common.git answered about the wrong repository, called a rejected push landed, or check-committable-branch read a missing git as a repo state (2777-8kch)"
+        exit 1
+    fi
     _step "Checking no new script hands a shell its script on stdin or as a string (2775-rq38, shrink-only)..."
     if ! _run_lua_decider "scripts/lua/check-raw-shell-sites-ratchet.lua" 2>&1; then
         _error "raw-shell-sites ratchet: a new raw <shell> -s/-c site, or the floor lists a fixed one (scripts/portability/raw-shell-sites-floor.txt)"
