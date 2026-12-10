@@ -1882,6 +1882,17 @@ start_forge_experts_async() {
         if declare -F lemonade_embed_prepare >/dev/null; then
             lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
         fi
+        # ORDER 2749-mune: expert-serve takes its endpoint+model from the SAME
+        # resolver as the capability line and the forge-plan MCP. Only a
+        # resolved pair replaces what the backend step chose; a miss is logged
+        # with its verdict and leaves that choice in place (fail-soft).
+        if declare -F resolve_embed_pair >/dev/null; then
+            _lc_idx=""
+            declare -F _tillandsias_spec_index_paths >/dev/null && _lc_idx="$(_tillandsias_spec_index_paths | sed -n 2p)"
+            resolve_embed_pair "$_lc_idx" >>/tmp/forge-lifecycle.log 2>&1 || true
+            trace_lifecycle "embed-pair" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
+            unset _lc_idx
+        fi
         # The lemonade-backend skip lives inside warm_tier_model_fail_soft, so
         # the lane keeps its warm-before-serve order (test-warm-tier-model arm 6).
         warm_tier_model_fail_soft >>/tmp/forge-lifecycle.log 2>&1 || true
