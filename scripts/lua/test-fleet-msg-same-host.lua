@@ -45,10 +45,13 @@ local w = T:short_scratch()
 local W, WR = w.abs, w.rel
 local H = "fixturehost"
 local S = W .. "/store"
-local WAKE = W .. "/run/tillandsias/msg.sock"
+-- The run dir holds the wake socket, so it lives under /tmp, not the checkout
+-- (2744-3yj4: a nested worktree pushed it past SUN_LEN).
+local RUN = T:short_tmp()
+local WAKE = RUN .. "/tillandsias/msg.sock"
 local LANES, LR = S .. "/lanes", WR .. "/store/lanes"
-T:must{ "mkdir", "-p", W .. "/home", W .. "/state", W .. "/run", W .. "/fleet" }
-T:must{ "chmod", "700", W .. "/run" }
+T:must{ "mkdir", "-p", W .. "/home", W .. "/state", W .. "/fleet" }
+T:must{ "chmod", "700", RUN }
 local BODY = "FYI:1506-q7ab:same-host fixture\n- scripts/test-fleet-msg-same-host.sh"
 local SECRET_BODY = "FYI:creds:leak\n- 1506-q7ab hvs." .. string.rep("a", 24)
 
@@ -76,7 +79,7 @@ local function m(lane, args, stdin, store)
     for _, v in ipairs(args) do a[#a + 1] = v end
     local r = proc.run{ argv = a, stdin = stdin and (stdin .. "\n") or "", timeout_ms = 60000,
         env_unset = { "TILLANDSIAS_*" },
-        env = { HOME = W .. "/home", XDG_STATE_HOME = W .. "/state", XDG_RUNTIME_DIR = W .. "/run",
+        env = { HOME = W .. "/home", XDG_STATE_HOME = W .. "/state", XDG_RUNTIME_DIR = RUN,
             TILLANDSIAS_MSG_ROOT = store or S, TILLANDSIAS_MSG_HOST = H, TILLANDSIAS_MSG_WAKE_SOCK = WAKE,
             TILLANDSIAS_MSG_FORGE_MOUNT = W .. "/no-forge-mount", TILLANDSIAS_MSG_FLEET_DIR = W .. "/fleet",
             TILLANDSIAS_MSG_LANE = lane } }
@@ -84,7 +87,7 @@ local function m(lane, args, stdin, store)
     return { out = o, err = (r.stderr or ""):gsub("\r", ""), rc = r.code }
 end
 local function mover_env(extra)
-    local e = { HOME = W .. "/home", XDG_STATE_HOME = W .. "/state", XDG_RUNTIME_DIR = W .. "/run",
+    local e = { HOME = W .. "/home", XDG_STATE_HOME = W .. "/state", XDG_RUNTIME_DIR = RUN,
         TILLANDSIAS_MSG_HOST = H, TILLANDSIAS_MSG_POLL_MS = "100", TILLANDSIAS_MSG_SWEEP_MS = "250" }
     for k, v in pairs(extra or {}) do e[k] = v end
     return e
@@ -206,7 +209,7 @@ T:must{ "mkdir", "-p", LANES .. "/c-default" }
 sleep(0.5)
 local recv = proc.spawn{ argv = { PLAN, "msg", "recv", "--wait", "20" }, stdin = "", timeout_ms = 60000,
     env_unset = { "TILLANDSIAS_*" },
-    env = { HOME = W .. "/home", XDG_STATE_HOME = W .. "/state", XDG_RUNTIME_DIR = W .. "/run",
+    env = { HOME = W .. "/home", XDG_STATE_HOME = W .. "/state", XDG_RUNTIME_DIR = RUN,
         TILLANDSIAS_MSG_ROOT = S, TILLANDSIAS_MSG_HOST = H, TILLANDSIAS_MSG_WAKE_SOCK = WAKE,
         TILLANDSIAS_MSG_FORGE_MOUNT = W .. "/no-forge-mount", TILLANDSIAS_MSG_FLEET_DIR = W .. "/fleet",
         TILLANDSIAS_MSG_LANE = "c-default" } }
