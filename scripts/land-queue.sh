@@ -826,6 +826,73 @@ Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-bui
     esac
     return 0
 }
+# ── ORDER 2767-kiah (R5) ────────────────────────────────────────────────────
+# citations_door: check-order-citations-resolve.lua on the merged candidate,
+# BEFORE the gate. ok -> 0. blocked:citation-pending (the cited order is filed
+# by another OPEN PR) -> 2: deferred, not evicted (2704-s7k5, now without a
+# gate). violation:order-citations-unresolvable -> 1: a real red, evicted with
+# the line. Anything else (a script error, a blocked instrument) -> 3:
+# could-not-run, gated as before, never a pass and never an eviction.
+# Sets _cit_line. TILLANDSIAS_LAND_QUEUE_CITATIONS overrides the command
+# (empty disables it, the fixtures' default).
+CITATIONS_DOOR="${TILLANDSIAS_LAND_QUEUE_CITATIONS-\"\$PLAN\" script run scripts/lua/check-order-citations-resolve.lua}"
+citations_door() {
+    _cit_line=""
+    [ -n "$CITATIONS_DOOR" ] || return 0
+    [ -n "${TILLANDSIAS_LAND_QUEUE_CITATIONS+x}" ] || [ -f scripts/lua/check-order-citations-resolve.lua ] || { _cit_line="no-checker"; return 3; }
+    local o
+    o="$( ( _gate_clean_env; eval "$CITATIONS_DOOR" ) < /dev/null 2>&1)"
+    _cit_line="$(printf '%s\n' "$o" | grep -m 1 -E '^(ok:order-citations-resolve|blocked:citation-pending:|violation:order-citations-unresolvable)')"
+    case "$_cit_line" in
+        ok:*) return 0 ;;
+        blocked:citation-pending:*) return 2 ;;
+        violation:*) _cit_detail="$(printf '%s\n' "$o" | grep -E '^[[:space:]]*(REFUSED|unresolvable|  )' | head -n 20)"; return 1 ;;
+        *) _cit_line="$(printf '%s\n' "$o" | grep -m 1 -E '^(blocked|refused|could-not-run|error|runtime error)' | cut -c1-200)"; return 3 ;;
+    esac
+}
+# member_native_lint <tree before this member>: check-native-lint-attested.lua
+# with --base <that tree>, so the verdict is about THIS member's diff alone.
+# 0 ok; 1 refused (_nl_reason names it); 4 a recorded unlinted-debt override
+# (a per-member decision); 3 held/could-not-run (_nl_reason names it). The
+# union check after accept stays as the backstop.
+member_native_lint() {
+    _nl_reason=""
+    local o rc
+    if [ -n "${TILLANDSIAS_LAND_QUEUE_MEMBER_LINT:-}" ]; then  # fixture seam: the command, given --base <tree>
+        o="$( ( eval "$TILLANDSIAS_LAND_QUEUE_MEMBER_LINT --base \"\$1\"" ) < /dev/null 2>&1)"; rc=$?
+    else
+        [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ] || { _nl_reason="no-checker"; return 3; }
+        o="$(env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$1" < /dev/null 2>&1)"; rc=$?
+    fi
+    case "$o" in *override:native-lint:*) _nl_reason="$(printf '%s\n' "$o" | grep -m 1 '^override:native-lint:')"; return 4 ;; esac
+    _nl_reason="$(printf '%s\n' "$o" | grep -E '^(ok|refused|blocked|violation):native-lint' | tail -n 1)"
+    [ -n "$_nl_reason" ] || _nl_reason="rc=$rc:$(printf '%s\n' "$o" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-160)"
+    case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 3 ;; esac
+}
+# train_red_by_diff <gate log>: the gate's red-script:<path> lines, each a path a
+# REFUSED step names. When one member's own diff (base..its head) touches every
+# such path and no other member touches any, that member is the culprit, named
+# without re-running a step (_td=culprit=#n). Otherwise _td stays empty and
+# train_diagnose judges as before. try_batch's base/nums/heads are in scope.
+train_red_by_diff() {
+    local paths p i hit who=""
+    paths="$(sed -n 's/^red-script:\(scripts\/[A-Za-z0-9_.\/-]*\)$/\1/p' "$1" 2>/dev/null | sort -u)"
+    [ -n "$paths" ] || return 0
+    for i in "${!nums[@]}"; do
+        hit=0
+        while IFS= read -r p; do
+            git diff --name-only "$base" "${heads[$i]}" -- "$p" 2>/dev/null | grep -q . && hit=$((hit + 1))
+        done <<< "$paths"
+        [ "$hit" -eq 0 ] && continue
+        [ -z "$who" ] || return 0               # two members touch a red path: not by diff
+        [ "$hit" -eq "$(printf '%s\n' "$paths" | grep -c .)" ] || return 0
+        who="$i"
+    done
+    [ -n "$who" ] || return 0
+    _td="culprit=#${nums[$who]}"; _td_drop="${nums[$who]} "
+    say "train:red-by-diff:#${nums[$who]} — its own diff is the only one touching $(printf '%s' "$paths" | tr '\n' ',' | sed 's/,$//')"
+}
 daily_full_run() {
     git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; return 3; }
     _dsha="$(git rev-parse "$REMOTE/$TRUNK")"
@@ -1412,6 +1479,25 @@ try_batch() {
             elif [ "$_srv_rc" -eq 3 ]; then
                 say "could-not-run:land-queue:train:#$n:stale-base-revert-door:$_srv_why — accepted as before; the push hook still judges it"
             fi
+            # ORDER 2767-kiah (R5): the citations door and native lint, PER MEMBER,
+            # each with its reason printed. Before this a pending citation reddened
+            # the whole train at the gate, and one member's unlinted crate abandoned
+            # it at accept with the reason sent to /dev/null. The union checks
+            # below stay as the backstop.
+            citations_door; _cit_rc=$?
+            if [ "$_cit_rc" -eq 2 ] || [ "$_cit_rc" -eq 1 ]; then
+                say "train:skip:#$n citations:$_cit_line — leaves the train; its own merge door judges it"
+                git reset -q --hard "$pre"; _train_drop="$_train_drop$n "; continue
+            elif [ "$_cit_rc" -eq 3 ]; then
+                say "could-not-run:land-queue:train:#$n:citations-door:${_cit_line:-no verdict} — accepted; the gate still runs the checker"
+            fi
+            member_native_lint "$pre"; _nl_rc=$?
+            if [ "$_nl_rc" -eq 1 ] || [ "$_nl_rc" -eq 4 ]; then
+                say "train:skip:#$n native-lint:$_nl_reason — leaves the train; goes one at a time"
+                git reset -q --hard "$pre"; _train_drop="$_train_drop$n "; continue
+            elif [ "$_nl_rc" -eq 3 ]; then
+                say "could-not-run:land-queue:train:#$n:native-lint:$_nl_reason — accepted; the union check is the backstop"
+            fi
             if ! _lq_alloc_steps "$n" "$base" "$pre"; then
                 say "train:skip:#$n $_lq_alloc_verdict — goes one at a time"
                 git reset -q --hard "$pre"
@@ -1472,8 +1558,8 @@ try_batch() {
     # native lint (a recorded unlinted debt is a per-member decision: abandon)
     if [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ]; then
         out="$(env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
-            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>/dev/null)"; rc=$?
-        [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc"; return 0; }
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>&1)"; rc=$?  # 2767-kiah: the reason is kept
+        [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc:$(printf '%s\n' "$out" | grep -E '^(refused|blocked|violation):native-lint' | tail -n 1)"; return 0; }
         case "$out" in *override:native-lint:*) abandon native-lint-debt; return 0 ;; esac
     else
         say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — the native-lint gate did NOT run for this train (2710-7mu4)"
@@ -1521,7 +1607,8 @@ try_batch() {
     gs=$((SECONDS - t0))
     if [ "$rc" -ne 0 ]; then
         _td=""
-        if [ "$rc" -eq 1 ] && [ "$_train_try" -eq 1 ] && [ "$TRAIN_DIAGNOSE" = 1 ]; then train_diagnose "$_RUNDIR/train-gate.log"; cp -f "$_RUNDIR/train-gate.log" "$_RUNDIR/train-gate-1.log" 2>/dev/null; fi
+        [ "$rc" -eq 1 ] && train_red_by_diff "$_RUNDIR/train-gate.log"  # 2767-kiah (R5)
+        if [ -z "$_td" ] && [ "$rc" -eq 1 ] && [ "$_train_try" -eq 1 ] && [ "$TRAIN_DIAGNOSE" = 1 ]; then train_diagnose "$_RUNDIR/train-gate.log"; cp -f "$_RUNDIR/train-gate.log" "$_RUNDIR/train-gate-1.log" 2>/dev/null; fi
         case "$_td" in
             trunk-red=*)
                 say "hold:trunk-red:${_td#trunk-red=} — trunk ${base:0:9} fails it too; no member of $ids is evicted; the queue holds until trunk is fixed (log: $_RUNDIR/train-gate.log)"
@@ -1831,6 +1918,28 @@ Merge \`$TRUNK\` into \`$head\`; if a deletion is meant, make it in an ordinary 
     elif [ "$_srv_rc" -eq 3 ]; then
         say "could-not-run:land-queue:$num:stale-base-revert-door:$_srv_why — the check could not answer; gating as before, and the push hook still judges it"
     fi
+
+    # ── ORDER 2767-kiah (R5): THE CITATIONS DOOR, BEFORE THE GATE ────────────
+    # A citation filed by another OPEN PR used to cost a full gate to learn it
+    # was pending (2704-s7k5 judges it after the gate). Asked here instead:
+    # pending defers, a real unresolvable citation evicts with the line, and a
+    # checker that cannot answer is could-not-run (gated as before).
+    citations_door; _cit_rc=$?
+    case "$_cit_rc" in
+        2)  say "deferred:citation-pending:#$num ${_cit_line#blocked:citation-pending:} — waits for the filing PR to land; not evicted, no gate spent"
+            continue ;;
+        1)  say "evict:land-queue:$num:citations:${_cit_line#violation:} — a cited order resolves to no packet; no gate spent"
+            pr_comment "$num" "Evicted from the landing queue before its gate: \`$_cit_line\` (check-order-citations-resolve.lua on the merge with \`$TRUNK\` at \`${base_sha:0:9}\`).
+
+\`\`\`
+${_cit_detail}
+\`\`\`
+
+Cite an order that exists (\`tillandsias-plan status <order>\`), then push again.$(evict_marker "$num" "$head_sha" "$base_sha" "citations")"
+            evicted=$((evicted + 1))
+            continue ;;
+        3)  say "could-not-run:land-queue:$num:citations-door:${_cit_line:-no verdict} — gating as before; the gate still runs the checker" ;;
+    esac
 
     # ── A FROZEN TARGET HOLDS CODE (1255-s4im) ───────────────────────────────
     # Asked BEFORE the gate, so no gate is spent on a landing the freeze would

@@ -995,4 +995,46 @@ arm("ARM 68b (control): a refusal naming no member's file sends every member one
     and has(out, "push-output: ") and landed(out, "^train: ") == 1 and not line(out, "^train:push%-refused:"),
     "gates=" .. gates(S) .. " " .. out)
 
+
+-- ──────────────────────────────────────────────────────────── ARM 72
+-- ORDER 2767-kiah (R5): A RED TRAIN NAMES ITS MEMBER BY DIFF, AND EACH MEMBER
+-- IS ASKED ITS OWN CITATIONS AND NATIVE-LINT QUESTIONS AT ACCEPT, WITH THE REASON.
+local function stub72(S0, name, body)
+    local p = S0.dir .. "/" .. name .. ".sh"
+    L:must("printf '%s' " .. q(body) .. " > " .. q(p))
+    return "bash " .. p
+end
+-- 72a: the gate refuses scripts/x72.sh, which only #82's diff touches.
+S = L:scaffold("arm72a")
+prs_n(S, cands(S, { { "1721-aaaa", "a72.txt", "A", 81 }, { "1722-bbbb", "scripts/x72.sh", "B", 82 } }))
+L:gate(S, "if [ -e scripts/x72.sh ]; then echo 'red-script:scripts/x72.sh'; exit 1; fi\necho gated >> @GATE_LOG@\nexit 0\n")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4" })
+arm("ARM 72a: a red train whose refused path only one member's diff touches names that member without re-running a step; the other lands",
+    line(out, "^train:red%-by%-diff:#82 ") and line(out, "^train:red:culprit=#82 ") and not line(out, "^train:step:")
+        and line(out, "^land:81 ") and line(out, "^evict:land%-queue:82:"), out)
+-- 72a CONTROL: both members touch the refused path -> not by diff; the old judgement runs.
+S = L:scaffold("arm72a2")
+prs_n(S, cands(S, { { "1723-aaaa", "scripts/y72.sh", "A", 83 }, { "1724-bbbb", "scripts/y72.sh", "B2", 84 } }))
+L:gate(S, "echo 'red-script:scripts/y72.sh'; exit 1\n")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4" })
+arm("ARM 72a (control): a refused path two members touch is not attributed by diff",
+    not line(out, "^train:red%-by%-diff:"), out)
+-- 72b: #86's tree carries a citation pending on another PR; it leaves at accept.
+S = L:scaffold("arm72b")
+prs_n(S, cands(S, { { "1725-aaaa", "a72b.txt", "A", 85 }, { "1726-bbbb", "c72.txt", "C", 86 }, { "1727-cccc", "e72.txt", "E", 87 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6", CITATIONS_CMD = stub72(S, "cit72",
+    "if [ -e c72.txt ]; then echo 'blocked:citation-pending:2999-zzzz:work/2999-zzzz'; exit 2; fi\necho 'ok:order-citations-resolve:1 checked, 0 declared'\nexit 0\n") })
+arm("ARM 72b: a member whose citation is pending leaves the train at accept with the reason; the rest land on one gate and it is deferred, not evicted",
+    line(out, "^train:skip:#86 citations:blocked:citation%-pending:2999%-zzzz") and line(out, "^land:85 .*train=") and line(out, "^land:87 .*train=")
+        and line(out, "^deferred:citation%-pending:#86 ") and not line(out, "^evict:land%-queue:86"), "gates=" .. gates(S) .. " " .. out)
+-- 72c: #89's own diff is refused by native lint; the reason is printed, it leaves, the rest land.
+S = L:scaffold("arm72c")
+prs_n(S, cands(S, { { "1728-aaaa", "a72c.txt", "A", 88 }, { "1729-bbbb", "d72.txt", "D", 89 }, { "1730-cccc", "f72.txt", "F", 90 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6", MEMBER_LINT_CMD = stub72(S, "lint72",
+    "if git diff --name-only \"$2\" HEAD | grep -q d72.txt; then echo 'refused:native-lint:unattested:crates/x:tree=abc'; exit 1; fi\necho 'ok:native-lint:not-in-scope'\nexit 0\n") })
+arm("ARM 72c: a member its own native lint refuses leaves the train at accept with the refusal printed; the rest land on one gate",
+    line(out, "^train:skip:#89 native%-lint:refused:native%-lint:unattested:crates/x") and line(out, "^land:88 .*train=")
+        and line(out, "^land:90 .*train=") and not line(out, "^train:abandoned:"), "gates=" .. gates(S) .. " " .. out)
 T:finish()
