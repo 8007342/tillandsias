@@ -1,0 +1,155 @@
+-- @env PATH HOME
+-- @trace order:2764-phiz, order:742-ye7w, order:651-2x5s
+--
+-- test-check-mo-full-attestations.lua — PARITY while both exist (order
+-- 2764-phiz, PR 1 of 2). Runs scripts/check-mo-full-attestations.sh and
+-- scripts/lua/check-mo-full-attestations.lua on the SAME scratch repo for every
+-- scenario and requires the same stdout verdict and exit code, plus the
+-- expected outcome. Reads the .sh from the worktree while it exists, else from
+-- the parent of the commit that deleted it, so PR 2 keeps the proof.
+--
+-- Scenarios: the .sh's own eleven `fixture` cases (742-ye7w), plus the
+-- OWN-HOST reachability arms its fixture never reached (it always used a
+-- non-ledger host): a real reachable commit, a fabricated sha, a branch with
+-- no ref, a commit not reachable from the branch it names. And one arm on the
+-- REAL tree, where the roster note is exercised too.
+--
+-- Verdict: ok:mo-full-attestations-parity:<n> arms | violation:...:<n>-failed
+
+local fixture = require "common.fixture"
+local T = fixture.new("mo-full-attestations-parity")
+local PLAN, ROOT = fixture.plan_binary(), fixture.repo_root()
+if PLAN == "" then T:refuse("no-plan-binary") end
+local SH = fixture.which("bash")
+if not SH then T:skip("no-bash (the .sh under parity is bash)") end
+local LUA = ROOT .. "/scripts/lua/check-mo-full-attestations.lua"
+local SH_REL = "scripts/check-mo-full-attestations.sh"
+
+local old_src, old_from = nil, "worktree"
+if fs.exists(SH_REL) then old_src = fs.read(SH_REL) else
+    local del = text.trim(T:run{ "git", "log", "-1", "--format=%H", "--diff-filter=D", "--", SH_REL, cwd = ROOT }.stdout or "")
+    if del == "" then T:skip("no .sh and no commit deleting it (shallow clone?)") end
+    local r = T:run{ "git", "show", del .. "^:" .. SH_REL, cwd = ROOT }
+    if r.code ~= 0 then T:skip("cannot read " .. SH_REL .. " at " .. del:sub(1, 9) .. "^") end
+    old_src, old_from = r.stdout, del:sub(1, 9) .. "^"
+end
+
+local W = T:scratch("mofull")
+local REPO = W.abs .. "/repo"
+local ENV = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs, GIT_CONFIG_NOSYSTEM = "1",
+    GIT_AUTHOR_NAME = "fixture", GIT_AUTHOR_EMAIL = "fixture@localhost",
+    GIT_COMMITTER_NAME = "fixture", GIT_COMMITTER_EMAIL = "fixture@localhost" }
+local function g(...)
+    local spec = { "git", ... }
+    spec.cwd, spec.env, spec.timeout_ms = REPO, ENV, 60000
+    local r = T:run(spec)
+    if r.code ~= 0 then T:refuse("setup-failed", "git " .. table.concat({ ... }, " ") .. ": " .. tostring(r.stderr)) end
+    return r
+end
+local function put(rel, body) fs.write(W.rel .. "/repo/" .. rel, body) end
+
+T:run{ "git", "init", "-q", "-b", "linux-next", REPO, env = ENV }
+fs.mkdir(W.rel .. "/repo/scripts"); fs.mkdir(W.rel .. "/repo/plan"); fs.mkdir(W.rel .. "/repo/plan/mo-full-attestations.d")
+put("scripts/check-mo-full-attestations.sh", old_src)
+put("seed.txt", "seed\n")
+g("add", "seed.txt"); g("commit", "-qm", "seed")
+local REAL = text.trim(g("rev-parse", "HEAD").stdout)
+g("switch", "-q", "-c", "side"); put("side.txt", "side\n"); g("add", "side.txt"); g("commit", "-qm", "side")
+local SIDE = text.trim(g("rev-parse", "HEAD").stdout)
+g("switch", "-q", "linux-next")
+
+local function host_stub(h) put("scripts/mo-full-attest.sh", "#!/bin/sh\necho " .. h .. "\n") end
+local function only_ledger(name, body)
+    for _, f in ipairs(fs.list(W.rel .. "/repo/plan/mo-full-attestations.d") or {}) do
+        T:run{ "rm", "-f", REPO .. "/plan/mo-full-attestations.d/" .. f, env = ENV }
+    end
+    put("plan/mo-full-attestations.d/" .. name, body)
+end
+
+local function both()
+    local e = {}
+    for k, v in pairs(ENV) do e[k] = v end
+    e.TILLANDSIAS_REPO_ROOT = REPO
+    local a = T:run{ SH, REPO .. "/scripts/check-mo-full-attestations.sh", cwd = REPO, env = e, timeout_ms = 60000 }
+    local b = T:run{ PLAN, "script", "run", LUA, cwd = REPO, env = e, timeout_ms = 60000 }
+    return { code = a.code, out = text.trim(a.stdout or "") }, { code = b.code, out = text.trim(b.stdout or "") }
+end
+local n = 0
+local function case(name, want_ok)
+    n = n + 1
+    local a, b = both()
+    local got_ok = b.code == 0 and b.out:sub(1, 23) == "ok:mo-full-attestations"
+    T:arm(n .. " " .. name .. ": " .. (want_ok and "passes" or "refused"), got_ok == want_ok, "lua rc=" .. tostring(b.code) .. " out=" .. b.out)
+    T:arm(n .. " " .. name .. " (parity with the .sh at " .. old_from .. ")", a.out == b.out and a.code == b.code,
+        "sh rc=" .. tostring(a.code) .. " [" .. a.out .. "] | lua rc=" .. tostring(b.code) .. " [" .. b.out .. "]")
+end
+
+local A, B = string.rep("0", 39) .. "1", string.rep("0", 39) .. "2"
+local HDR = "# MO-FULL attestation ledger\n"
+local H1, H2, H3 = "## 2026-08-20T10:00:00Z fixturehost\n", "## 2026-08-21T10:00:00Z fixturehost\n", "## 2026-08-22T10:00:00Z fixturehost\n"
+local function m(d, l, b, r) return "MO-FULL: " .. d .. " " .. l .. " " .. b .. " " .. r .. "\n" end
+
+-- the .sh's own eleven scenarios, a non-ledger host so the PARSER is exercised
+host_stub("fixture-nonledger-host")
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A))
+case("single-entry-passes", true)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A) .. H2 .. m("COMPLETE", B, "linux-next", B))
+case("REGRESSION multi-entry-ledger-passes", true)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A) .. H2 .. m("COMPLETE", B, "linux-next", B) .. H3 .. m("BLOCKED", A, "linux-next", A))
+case("three-entry-ledger-passes", true)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A) .. H2)
+case("NEGATIVE unpaired-trailing-heading-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. H2 .. m("COMPLETE", A, "linux-next", A))
+case("NEGATIVE heading-followed-by-heading-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A) .. m("COMPLETE", B, "linux-next", B))
+case("NEGATIVE two-markers-under-one-heading-refused", false)
+only_ledger("fixturehost.md", HDR .. m("COMPLETE", A, "linux-next", A) .. H1 .. m("COMPLETE", B, "linux-next", B))
+case("NEGATIVE marker-before-any-heading-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", B))
+case("NEGATIVE unpushed-claim-local-ne-remote-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A))
+put("plan/mo-full-attestations.d/README.md", "# prose\n  MO-FULL: <COMPLETE|BLOCKED> <LOCAL_SHA> <BRANCH> <REMOTE_SHA>\n")
+case("indented-grammar-example-in-readme-is-fine", true)
+put("plan/mo-full-attestations.d/README.md", "# prose\n" .. m("COMPLETE", A, "linux-next", A))
+case("NEGATIVE fabricated-marker-in-exempt-readme-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A))
+host_stub('""')
+case("NEGATIVE unresolvable-host-label-fails-closed", false)
+
+-- grammar edges the scenarios above leave implicit
+host_stub("fixture-nonledger-host")
+only_ledger("fixturehost.md", HDR .. H1 .. m("DONE", A, "linux-next", A))
+case("NEGATIVE unknown-disposition-refused", false)
+only_ledger("fixturehost.md", HDR .. "## yesterday fixturehost\n" .. m("COMPLETE", A, "linux-next", A))
+case("NEGATIVE malformed-heading-timestamp-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "-bad", A))
+case("NEGATIVE malformed-branch-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. "stray prose\n" .. m("COMPLETE", A, "linux-next", A))
+case("NEGATIVE unexpected-line-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A .. " trailing"))
+case("NEGATIVE extra-field-after-remote-sha-refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A):sub(1, -2))
+case("a last line with no newline is still read", true)
+
+-- OWN-HOST reachability (the .sh fixture never reached this branch)
+host_stub("fixturehost")
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", REAL, "linux-next", REAL))
+case("own-host real reachable commit passes", true)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", A, "linux-next", A))
+case("NEGATIVE own-host fabricated sha refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", REAL, "no-such-branch", REAL))
+case("NEGATIVE own-host branch with no ref refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", SIDE, "linux-next", SIDE))
+case("NEGATIVE own-host commit unreachable from its branch refused", false)
+only_ledger("fixturehost.md", HDR .. H1 .. m("COMPLETE", SIDE, "side", SIDE))
+case("own-host commit reachable from the branch it names passes", true)
+
+-- the REAL tree, roster note included
+local ra = T:run{ SH, ROOT .. "/" .. SH_REL, cwd = ROOT, env = ENV, timeout_ms = 120000 }
+local rb = T:run{ PLAN, "script", "run", LUA, cwd = ROOT, env = ENV, timeout_ms = 120000 }
+if fs.exists(SH_REL) then
+    T:arm("real tree: parity", text.trim(ra.stdout or "") == text.trim(rb.stdout or "") and ra.code == rb.code,
+        "sh [" .. text.trim(ra.stdout or "") .. "] | lua [" .. text.trim(rb.stdout or "") .. "]")
+end
+T:arm("real tree: the Lua passes the committed ledgers", rb.code == 0, text.trim(rb.stdout or ""))
+T:finish()

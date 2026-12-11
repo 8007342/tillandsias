@@ -145,7 +145,6 @@ litmus openspec/litmus-tests/litmus-harness-curl-install-shape.yaml 3
 litmus openspec/litmus-tests/litmus-headless-keepalive.yaml 1
 litmus openspec/litmus-tests/litmus-headless-least-privilege-delegation-shape.yaml 3
 litmus openspec/litmus-tests/litmus-host-browser-mcp-lane-socket-shape.yaml 7
-litmus openspec/litmus-tests/litmus-host-chromium-on-demand-shape.yaml 2
 litmus openspec/litmus-tests/litmus-host-expert-refresh-gate-shape.yaml 1
 litmus openspec/litmus-tests/litmus-host-guest-no-cfg-transport-selection.yaml 2
 litmus openspec/litmus-tests/litmus-image-build-convergence-shape.yaml 1
@@ -330,13 +329,10 @@ scripts scripts/check-arrival-routing.sh 3
 scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-enclave-service-health.sh 16
-scripts scripts/check-forge-findings-persisted.sh 3
 scripts scripts/check-groundtruth-regime-invariance.sh 3
 scripts scripts/check-host-tools.sh 105
 scripts scripts/check-issue-citation-convention.sh 8
 scripts scripts/check-mcp-expert-health.sh 46
-scripts scripts/check-mcp-surface.sh 4
-scripts scripts/check-mo-full-attestations.sh 4
 scripts scripts/check-nix-builder-e2e.sh 7
 scripts scripts/check-nix-deps-stability.sh 6
 scripts scripts/check-no-competing-gate.sh 6
@@ -374,7 +370,6 @@ scripts scripts/generate-repo-key.sh 6
 scripts scripts/hardware-fingerprint.sh 4
 scripts scripts/hash-image-sources.sh 3
 scripts scripts/host-capability-probe.sh 3
-scripts scripts/install-chromium.sh 21
 scripts scripts/install-hooks.sh 7
 scripts scripts/land-on-platform-branch.sh 10
 scripts scripts/land-queue.sh 1
@@ -419,7 +414,6 @@ scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
 scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-host-tools.sh 30
-scripts scripts/test-image-build-convergence.sh 2
 scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
