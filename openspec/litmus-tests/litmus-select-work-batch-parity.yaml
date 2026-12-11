@@ -1,0 +1,30 @@
+# @trace order:2789-ecby
+name: litmus:select-work-batch-parity
+spec: ci-release
+phase: pre-build
+description: scripts/lua/select-work-batch.lua picks the same batch as scripts/select-work-batch.sh over the live ledger and twelve recorded worlds (epics, ungrouped, urgent, low-end tier, model tier, tool caps, accelerators, routing, cross-branch holds, host-scoped rows, refusals); the one named intended difference is byte-order sorting where the .sh used the caller's locale
+severity: high
+size: long
+
+preconditions:
+  - workspace contains scripts/select-work-batch.sh, scripts/lua/select-work-batch.lua and scripts/lua/test-select-work-batch-parity.lua
+  - the en_US.utf8 locale is installed (arm 13; the .sh's locale collation is what that arm shows)
+
+critical_path:
+  - step: "fourteen arms: live ledger, twelve recorded worlds, the locale difference, a cksum mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run --timeout 15m scripts/lua/test-select-work-batch-parity.lua"
+    timeout_ms: 900000
+    expected_behavior: "ok:select-work-batch-parity:14 arms"
+
+observability:
+  traces:
+    - "@trace order:2789-ecby"
+  expected_log: "ok:select-work-batch-parity:14 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "select-work-batch-parity"
+    artifact: "scripts/lua/select-work-batch.lua + scripts/lua/test-select-work-batch-parity.lua"
+
+rollback:
+  on_failure: "read the arm named in the FAIL line; its --sh-- and --lua-- blocks show the two outputs side by side"
+  command: "cat scripts/lua/test-select-work-batch-parity.lua"
