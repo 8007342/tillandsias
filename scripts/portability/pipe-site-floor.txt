@@ -337,7 +337,6 @@ scripts scripts/check-nix-deps-stability.sh 6
 scripts scripts/check-no-competing-gate.sh 6
 scripts scripts/check-plan-binary-current.sh 5
 scripts scripts/check-release-asset-integrity.sh 11
-scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/claim-ledger-node.sh 6
 scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3

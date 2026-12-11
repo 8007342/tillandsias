@@ -886,6 +886,27 @@ _plan_lane_path_admitted() {
     return 1
 }
 
+# ORDER 2790-nnae (stage 2 of the check-scorable-obligation-added port): the
+# checker is Lua, run by the plan binary this host resolves. Sets _sc_out to
+# the checker's combined output and returns its exit code. A host with no
+# binary that knows `script run` cannot ask, and the check is a HARD refusal
+# (977-448j), so it fails CLOSED when this push adds a plan fragment and is a
+# no-op (skip:no-new-packets, the checker's own answer) when it adds none.
+_scorable_obligation_run() {
+    local _sc_pb=""
+    _sc_pb="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _sc_pb=""
+    if [[ -n "$_sc_pb" ]] && grep -qx script <<<"$("$_sc_pb" capabilities 2>/dev/null)"; then
+        _sc_out="$("$_sc_pb" script run scripts/lua/check-scorable-obligation-added.lua 2>&1)"
+        return $?
+    fi
+    if [[ -n "$(git diff --name-only --diff-filter=A "${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}...HEAD" -- plan/index.d/ 2>/dev/null)" ]]; then
+        _sc_out="could-not-run:scorable-obligation:no-plan-binary-with-script-run — this push adds plan fragments and the checker is Lua; rebuild: cargo build --release -p tillandsias-plan"
+        return 3
+    fi
+    _sc_out="skip:no-new-packets"
+    return 0
+}
+
 attempt_plan_only_lane() {
     local -a files=() srcs=() bases=() issue_bases=()
     local att_seen=0
@@ -1847,7 +1868,7 @@ attempt_plan_only_lane() {
     # ANYWHERE ELSE FOR A PLAN-ONLY PUSH, and that is structural rather than an
     # authoring mistake.
     #
-    # check-scorable-obligation-added.sh reads ONE input: newly added
+    # check-scorable-obligation-added.lua reads ONE input: newly added
     # plan/index.d/*.yaml. It lives in build.sh's fast-refusal block (line ~1699).
     # But gate-stamp.sh:343 deliberately EXCLUDES plan/index.d/*.yaml from the
     # stamp hash (930-i6x4, "append-only ledger traffic the plan fast lane
@@ -1886,15 +1907,15 @@ attempt_plan_only_lane() {
     # The skip is NOTED, not silent: LANE_NOTES is printed in the push record
     # below, so "the guard did not run" is visible rather than absent — which is
     # the distinction this whole packet is about.
-    if [[ -f scripts/check-scorable-obligation-added.sh ]]; then
-        if ! out="$(bash scripts/check-scorable-obligation-added.sh 2>&1)"; then
+    if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
+        if ! _scorable_obligation_run; then
             echo "plan-only lane: validation FAILED — check-scorable-obligation-added refused (977-448j):" >&2
-            echo "$out" | head -8 | sed 's/^/  /' >&2
+            echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
             echo "  A new packet must name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
             return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-scorable-obligation-added.sh absent — scorable-obligation check skipped")
+        LANE_NOTES+=("scripts/lua/check-scorable-obligation-added.lua absent — scorable-obligation check skipped")
     fi
 
     # Order 767-iukh: when the push touches the attestation ledger, the
@@ -2435,17 +2456,17 @@ enforce_release_freeze "$_freeze_remote"
 # costs a fork on every push and refuses only what it should. Absence is a NOTED
 # skip, not a refusal, for the reason recorded in the lane: the branch fires only
 # in synthetic repos, and build.sh's fast refusal invokes the checker directly.
-if [[ -f scripts/check-scorable-obligation-added.sh ]]; then
-    if ! _scorable_out="$(bash scripts/check-scorable-obligation-added.sh 2>&1)"; then
+if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
+    if ! _scorable_obligation_run; then
         echo "${RED}✗ a packet in this push has no scorable obligation (977-448j)${RST}" >&2
-        echo "$_scorable_out" | head -8 | sed 's/^/  /' >&2
+        echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
         echo "  Name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
         echo "  NOTE: a valid gate stamp does not cover this — the stamp excludes" >&2
         echo "  plan/index.d/*.yaml by design (930-i6x4), so it never re-ran the check." >&2
         exit 1
     fi
 else
-    echo "${YLW}note: scripts/check-scorable-obligation-added.sh absent — scorable-obligation check skipped${RST}" >&2
+    echo "${YLW}note: scripts/lua/check-scorable-obligation-added.lua absent — scorable-obligation check skipped${RST}" >&2
 fi
 
 

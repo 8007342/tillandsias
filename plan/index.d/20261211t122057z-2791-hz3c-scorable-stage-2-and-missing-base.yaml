@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: port-check-scorable-obligation-added-stage-1
+    event: {type: note, ts: "2026-12-11T12:20:57Z", host: yoga, summary: "stage 2 done on work/2790-nnae (PR #2315, coordinator go-ahead after doris proved the Lua byte-identical to the .sh on msys): build.sh, the pre-push hook (both sites, one helper that fails CLOSED when a push adds fragments and no plan binary has script run), relay-preflight and every fixture now run scripts/lua/check-scorable-obligation-added.lua; the .sh is deleted and its rationale carried verbatim into the Lua header. The parity fixture now pins the 17 agreed verdicts; the splitter test reads the Lua parser through --dump-records and keeps the pinned pre-fix awk as its control."}
+packets:
+  - packet_id: scorable-obligation-missing-base-reads-as-no-new-packets
+    order: 2791-hz3c
+    title: "check-scorable-obligation-added reads a mistyped or unfetched base as skip:no-new-packets"
+    status: ready
+    owner_host: any
+    pickup_role: any
+    release_target: shell-to-lua-debt
+    owned_files:
+      - scripts/lua/check-scorable-obligation-added.lua
+    unscoreable: "unpinnable-until-the-guard-exists: the fix ships with its own arm in scripts/lua/test-scorable-obligation-parity.lua (a base that does not resolve refuses by name); pin litmus:scorable-obligation-lua-parity once it does"
+    context: |
+      Measured by doris on msys 2026-12-11: with a base ref that does not exist, the .sh and
+      the Lua both print skip:no-new-packets and exit 0. The Lua kept it on purpose for byte
+      parity. Now the pre-push hook depends on the Lua, a base that does not resolve should
+      refuse by name (git rev-parse --verify <base>^{commit} first), never pass as "nothing new".
+    next_action: "in check-scorable-obligation-added.lua, verify BASE resolves before the diff; on failure emit refused:scorable-obligation:base-unresolvable:<base> exit 1; add the arm; repin the parity row 1"
