@@ -283,6 +283,17 @@ for path in ${paths_to_stage[@]+"${paths_to_stage[@]}"}; do
         continue
     fi
     if ! git add -A -- "$path" 2>"$tmp/err"; then
+        # ORDER 1303-vt3y. A deletion already staged in the real index (git rm)
+        # is copied into $tmp/index above, so the path is in neither the
+        # worktree nor this index and `git add -A -- <path>` fails "pathspec
+        # did not match". The deletion IS in the snapshot; calling it skipped
+        # told the operator the opposite of what the ref carried (measured on
+        # tlatoanis-macbook-air 2026-09-20). Only a path that still exists, or
+        # is still indexed, is genuinely unstageable.
+        if [ ! -e "$path" ] && [ ! -L "$path" ] \
+            && ! git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+            continue
+        fi
         echo "skip:salvage:unstageable:${path}"
         skipped=$((skipped + 1))
         continue
