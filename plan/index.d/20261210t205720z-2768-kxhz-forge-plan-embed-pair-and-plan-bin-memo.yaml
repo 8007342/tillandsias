@@ -1,0 +1,71 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-plan-experts-retrieve-resolves-embed-pair-and-plan-bin
+    order: 2768-kxhz
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, mcp, forge-plan]
+    related: [2763-q2jq, 2749-mune, 2766-76ha]
+    title: "forge-plan.sh's experts_retrieve resolves the embed pair before exec, and re-resolves PLAN_BIN instead of caching it for the session"
+    context: |
+      Repro from a forge on yoga (lane tillandsias-2, linux-next 76a99b0d1, 2026-12-10), reported
+      by that forge's agent:
+      (3) experts_retrieve execs without resolving an embed pair. A fresh MCP with the stock env
+      says "unsupported: no embedding endpoint"; the same plus
+      TILLANDSIAS_EMBED_ENDPOINT=http://inference:11434/v1 retrieves at 0.733 above the floor. It
+      worked in the coordinator's host session and in the operator's Local Models forge because
+      the endpoint was set in the env there. #2260's per-lane check sets the endpoint through its
+      stub, so it does not catch this.
+      (2) forge-plan.sh (~:508) resolves PLAN_BIN once. After an in-session install of a newer
+      binary, the long-running MCP still says "predates experts-retrieve" while reporting
+      "experts state: ready", and its remedy says relaunch-required/"retrying is futile" when
+      restarting the MCP server is enough.
+      (1) from the same report, expert-serve asking Lemonade for nomic, was image lag: the
+      installed 56.12.6.1 image predates 2749-mune's resolve_embed_pair. It is fixed by the
+      newer image, not by this row.
+    next_action: >-
+      In forge-plan.sh's experts_retrieve arm, call resolve_embed_pair (lib-embed-endpoint.sh)
+      before exec when TILLANDSIAS_EMBED_ENDPOINT is unset. Re-resolve PLAN_BIN per call, or
+      when the cached binary lacks a subcommand, and change the remedy to restarting the MCP
+      server. Add per-lane arms with the STOCK env (no endpoint set, a stub reached by name).
+    exit_criteria:
+      - "A fresh forge-plan MCP with no TILLANDSIAS_EMBED_ENDPOINT retrieves through the resolved pair."
+      - "After a newer plan binary is installed mid-session, experts_retrieve uses it without a relaunch."
+    verifiable_closure: "litmus:local-experts-every-lane gains stock-env and binary-swap arms that fail on linux-next and pass after"
+    unscoreable: "fixture-scored; yoga's forge offers an in-lane re-test"
+    notes: |
+      size: S
+      sequencing: after 2765-6kud (router slice 1)
+    events:
+    - {type: filed, ts: "2026-12-10T20:57:20Z", host: memo, summary: "filed from yoga's forge repro; checked against #2217 and #2260"}
+  - packet_id: expert-synthesis-timeout-is-cached
+    order: 2768-hdq8
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, synthesis, cache]
+    related: [2768-kxhz]
+    title: "a synthesis that misses the tier budget is cached, so identical repeats return the timeout text instantly"
+    context: |
+      yoga's forge (CPU-only, 2026-12-10): synthesis missed the tier budget at 4.1 s and fell
+      back to retrieval-only text, with both Lemonade Qwen3-4B and ollama qwen2.5:0.5b. An
+      identical repeat returned the same timeout text in 10-19 ms, so the degraded answer
+      appears to be cached. That 0.5b also missed suggests the budget, or a cold start, rather
+      than model size.
+    next_action: "never cache a timed-out or degraded synthesis; measure cold vs warm synthesis on a CPU-only host against the tier budget"
+    exit_criteria:
+      - "A timed-out synthesis isn't served from cache on repeat."
+    verifiable_closure: "a fixture with a slow stub synthesizer: the first call times out, the repeat call re-attempts"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      also_seen: "spec-index mounted ro logs blocked:spec-index:destination-unwritable with another machine's remedy (probably by design; the log reads as a failure). check-local-expert-health.lua needs `tillandsias-plan script run`, not plain lua."
+    events:
+    - {type: filed, ts: "2026-12-10T20:57:20Z", host: memo, summary: "filed from yoga's forge repro"}

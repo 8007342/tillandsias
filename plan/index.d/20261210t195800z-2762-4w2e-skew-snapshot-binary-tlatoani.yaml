@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's assignment.
+events:
+  - packet_id: expert-capability-skew-step-flakes-under-concurrent-gates
+    event:
+      type: claimed
+      ts: "2026-12-10T19:58:00Z"
+      host: tlatoanis-macbook-air
+      agent_id: macos-tlatoanis-macbook-air-claude-20261210t195800z
+      summary: "claimed on macuahuitl's assignment; work ref work/2762-4w2e"
+  - packet_id: expert-capability-skew-step-flakes-under-concurrent-gates
+    event:
+      type: note
+      ts: "2026-12-10T19:58:00Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        cause, from source: case 1 compares the probed binary's baked build-id with source-revision of THIS checkout's crate. scripts/plan-binary-probe.sh resolves CARGO_TARGET_DIR first, so worktrees sharing one target dir share target/release/tillandsias-plan, and a concurrent gate in another worktree rebuilds it from ITS sources mid-run: the step then asks another checkout's binary about this one and reads rebuild-required. That matches every symptom (concurrent-only, no crate change, 8/8 alone right after, matching ids afterwards). The state dir (/dev/shm/tillandsias-experts, also shared) was ruled out: it only decides pending-build vs relaunch-required, never rebuild-required. Fix: the fixture runs every arm on a snapshot copied into its scratch, so it cannot change mid-run, and refuses up front (refused:expert-capability-behaviour-skew:binary-not-from-this-checkout, naming both revisions and a shared CARGO_TARGET_DIR) when the snapshot is not this checkout's build. 8/8 here; the refusal is exercised by perturbing the crate. NOT yet measured: two concurrent worktree gates (this host runs one checkout); the verifiable_closure needs that run on a host with worktrees.

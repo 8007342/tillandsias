@@ -13,7 +13,7 @@
 --   7 a litmus whose every step named a skip is NOT-RUN by name, not "ran"; a passing control is ran (2638-u5pu)
 -- Each sabotage asserts it changed what it meant to (a no-op sabotage reads
 -- exactly like a passing check).
--- Verdict: ok:build-floor:7-arms (0) | violation:build-floor:<arm>:<why> (1)
+-- Verdict: ok:build-floor:8-arms (0) | violation:build-floor:<arm>:<why> (1)
 local BIN = env.get("TILLANDSIAS_PLAN_BIN")
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms) return proc.run{ argv = argv, timeout_ms = ms or 60000 } end
@@ -93,6 +93,25 @@ v, code = floor()
 if code ~= 1 or not v:find("litmus-missing:ghost-test", 1, true) then fail(5, "missing-litmus-not-red:" .. v) end
 reset()
 
+-- 5b the packet retires a litmus whose yaml THIS diff deletes: retired:<x>,
+-- not litmus-missing (2114-sdj6). The arm-5 commit above is the negative
+-- control: ghost-test is named and absent but deleted by nothing, and stays red.
+fs.mkdir(S .. "/openspec/litmus-tests")
+fs.write(S .. "/openspec/litmus-tests/litmus-old-thing.yaml", "name: litmus:old-thing\nsize: quick\n")
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "old litmus" })
+local B5 = text.trim(g({ "rev-parse", "HEAD" }).stdout or "")
+fs.write(S .. "/plan/index.d/r.yaml", "packets:\n  - order: 9999-test\n    context: retire litmus:old-thing\n")
+g({ "rm", "-q", "openspec/litmus-tests/litmus-old-thing.yaml" })
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "retire" })
+if fs.exists(S .. "/openspec/litmus-tests/litmus-old-thing.yaml") then fail("5b", "sabotage-changed-nothing") end
+local r5 = proc.run{ argv = { BIN, "script", "run", FLOOR }, timeout_ms = 180000,
+    env = { TILLANDSIAS_FLOOR_ROOT = S, TILLANDSIAS_FLOOR_BASE = B5, TILLANDSIAS_FLOOR_ORDER = "9999-test" } }
+local o5 = (r5.stdout or "") .. "\n" .. (r5.stderr or "")
+if r5.code ~= 0 or o5:find("litmus-missing:old-thing", 1, true) or not o5:find("retired:old-thing", 1, true) then
+    fail("5b", "deleted-litmus-not-retired:rc=" .. tostring(r5.code))
+end
+reset()
+
 -- 6 a row that QUOTES a verdict containing "-litmus:" names no litmus (2626-yzqe)
 fs.write(S .. "/plan/index.d/c.yaml", "packets:\n  - order: 9999-test\n    notes: \"reports ok:tool-materialize-litmus:arm-surfaced:5/5\"\n")
 if not (fs.read(S .. "/plan/index.d/c.yaml") or ""):find("-litmus:arm-surfaced", 1, true) then fail(6, "sabotage-changed-nothing") end
@@ -124,4 +143,4 @@ v, code = floor()
 if code ~= 0 or not v:find("litmus=1ran/0skipped/0not-run", 1, true) then fail(7, "control-pass-not-counted-ran:" .. v) end
 
 run({ "rm", "-rf", S })
-verdict.emit("ok:build-floor:7-arms", 0)
+verdict.emit("ok:build-floor:8-arms", 0)

@@ -206,6 +206,66 @@ pub(crate) fn lemonade_relay_forge_env(armed: bool) -> Vec<(&'static str, String
     ]
 }
 
+/// ORDER 2764-kezp: the variable that tells a forge WHY it has no Lemonade,
+/// read by images/default/lib-embed-endpoint.sh. Typed, for agents.
+pub(crate) const LEMONADE_UNAVAILABLE_ENV: &str = "TILLANDSIAS_LEMONADE_UNAVAILABLE";
+
+/// ORDER 2764-kezp: the whole Lemonade env a forge gets. With the relay live,
+/// the relay env (2562-lxwr). Without it, on a VM guest (macOS, Windows), the
+/// typed reason `relay-off`: the guest has no local inference of its own, so
+/// an un-armed relay is the whole story, and the forge's embed refusal must
+/// say so instead of naming an ollama service that does not exist there. A
+/// Linux host (no guest marker) gets nothing new.
+pub(crate) fn forge_lemonade_env_for(
+    relay_live: bool,
+    vm_guest: bool,
+    host_reason: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    if relay_live {
+        return lemonade_relay_forge_env(true);
+    }
+    if vm_guest {
+        // The tray's word on its host (LemonadeHostState), else relay-off:
+        // with no relay armed, that much is known without asking.
+        let reason = host_reason.unwrap_or("relay-off");
+        return vec![(LEMONADE_UNAVAILABLE_ENV, reason.to_string())];
+    }
+    Vec::new()
+}
+
+/// The reasons a tray may report (2764-kezp); lib-embed-endpoint.sh maps each
+/// to a remedy. Anything else is ignored, so a forge never carries free text
+/// from the wire.
+pub(crate) const HOST_REASONS: [&str; 3] = [
+    "relay-off",
+    "lemonade-not-running",
+    "lemonade-not-installed",
+];
+
+static HOST_REASON: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Record the tray's `LemonadeHostState` reason; an unknown value is ignored.
+pub(crate) fn note_host_reason(reason: &str) {
+    if let Some(known) = HOST_REASONS.iter().find(|r| **r == reason) {
+        *HOST_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some(known);
+    } else {
+        eprintln!("[tillandsias] lemonade host state: ignored unknown reason {reason:?}");
+    }
+}
+
+fn host_reason() -> Option<&'static str> {
+    *HOST_REASON.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// [`forge_lemonade_env_for`] over this process's state.
+pub(crate) fn forge_lemonade_env() -> Vec<(&'static str, String)> {
+    forge_lemonade_env_for(
+        relay_env_live(),
+        marker_present(std::path::Path::new(STATE_DIR), VM_GUEST_MARKER),
+        host_reason(),
+    )
+}
+
 static ANNOUNCED: AtomicBool = AtomicBool::new(false);
 
 /// True once a tray has announced the relay (sent `LemonadeLanesRequest`).
@@ -816,6 +876,43 @@ mod tests {
         let exact = format!("tillandsias-{}-forge", "p".repeat(64 - 18));
         assert_eq!(exact.len(), 64);
         assert_eq!(classify_event("start", &exact, true), LaneEvent::Arm);
+    }
+
+    /// 2764-kezp: a VM guest with no armed relay tells its forge why; a live
+    /// relay gives the relay env and no reason; a Linux host is unchanged.
+    #[test]
+    fn a_vm_guest_without_the_relay_tells_its_forge_relay_off() {
+        assert_eq!(
+            forge_lemonade_env_for(false, true, None),
+            vec![(LEMONADE_UNAVAILABLE_ENV, "relay-off".to_string())]
+        );
+        let live = forge_lemonade_env_for(true, true, Some("lemonade-not-running"));
+        assert_eq!(live, lemonade_relay_forge_env(true));
+        assert!(live.iter().all(|(k, _)| *k != LEMONADE_UNAVAILABLE_ENV));
+        assert!(
+            forge_lemonade_env_for(false, false, Some("lemonade-not-running")).is_empty(),
+            "a Linux host's forge env is unchanged"
+        );
+    }
+
+    /// 2764-kezp: the tray's reported reason reaches the forge; an unknown
+    /// value from the wire is ignored and never reaches a forge's env.
+    #[test]
+    fn the_trays_host_reason_reaches_the_forge_and_free_text_does_not() {
+        for r in HOST_REASONS {
+            assert_eq!(
+                forge_lemonade_env_for(false, true, Some(r)),
+                vec![(LEMONADE_UNAVAILABLE_ENV, r.to_string())]
+            );
+        }
+        note_host_reason("lemonade-not-installed");
+        assert_eq!(host_reason(), Some("lemonade-not-installed"));
+        note_host_reason("$(rm -rf /)");
+        assert_eq!(
+            host_reason(),
+            Some("lemonade-not-installed"),
+            "an unknown value changes nothing"
+        );
     }
 
     /// 2456-lrly round 3: a forge request nobody pairs within the queue

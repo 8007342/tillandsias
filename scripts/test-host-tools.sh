@@ -565,6 +565,29 @@ done
 #    A forge environment lacks openssl and does not need it (ensure_ca_bundle
 #    early-returns on forge). Assert check-host-tools does not require openssl
 #    when TILLANDSIAS_HOST_KIND=forge.
+# ORDER 1123-99jc. An installed rustup target is PRESENT even when rustup is
+# off PATH but in a standard prefix: the check must resolve rustup the way it
+# resolves cargo. A stub rustup in the prefix lists both musl targets; PATH is a
+# farm without rustup. Negative control: the same PATH with an empty prefix
+# reports them missing, so the positive arm is the resolution's doing.
+mkdir -p "$tmp/rprefix"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "target list --installed" ] && printf "aarch64-unknown-linux-musl\\nx86_64-unknown-linux-musl\\n"\nexit 0\n' > "$tmp/rprefix/rustup"
+chmod +x "$tmp/rprefix/rustup"
+farm "$tmp/norustup" rustup
+_rout="$(PATH="$tmp/norustup" TILLANDSIAS_HOST_TOOL_PREFIXES="$tmp/rprefix" "$CHECK" --platform macos 2>&1)"
+if grep -q <<<"$_rout" "MISSING (tray-build): aarch64-unknown-linux-musl" \
+    || grep -q <<<"$_rout" "MISSING (tray-build): x86_64-unknown-linux-musl"; then
+    check FAIL "1123-99jc: installed musl targets with rustup off PATH but in a prefix read as present" "out=[$_rout]"
+else
+    check ok "1123-99jc: installed musl targets with rustup off PATH but in a prefix read as present"
+fi
+_rneg="$(PATH="$tmp/norustup" TILLANDSIAS_HOST_TOOL_PREFIXES="$tmp/empty" "$CHECK" --platform macos 2>&1)"
+if grep -q <<<"$_rneg" "MISSING (tray-build): aarch64-unknown-linux-musl"; then
+    check ok "1123-99jc negative control: with no rustup anywhere the targets are missing"
+else
+    check FAIL "1123-99jc negative control: no rustup anywhere must report the targets missing" "out=[$_rneg]"
+fi
+
 _forge_out="$(TILLANDSIAS_HOST_KIND=forge "$CHECK" --platform linux 2>/dev/null)"
 if grep -q <<<"$_forge_out" "openssl"; then
     check FAIL "forge host kind does not require openssl" "out=[$_forge_out]"

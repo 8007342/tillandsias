@@ -2,7 +2,7 @@
 -- @trace order:2243-urcy
 --
 -- test-nextest-transcript-ratchet.lua — when the gate runs nextest, the
--- failure-set ratchet (scripts/check-test-baseline.sh) still catches a NEW
+-- failure-set ratchet (scripts/lua/check-test-baseline.lua) still catches a NEW
 -- failure. The gate rewrites nextest's log with scripts/lua/nextest-to-libtest.lua
 -- into the cargo test transcript the ratchet parses; a converter that dropped or
 -- mislabelled a FAIL would turn every new red into a green gate, silently.
@@ -62,7 +62,7 @@ local function convert(conv, src, dst)
     return r.code, r.stdout or ""
 end
 local function ratchet(transcript)
-    local r = proc.run({ argv = { "bash", root .. "/scripts/check-test-baseline.sh", "--from", root .. "/" .. transcript,
+    local r = proc.run({ argv = { PLAN, "script", "run", root .. "/scripts/lua/check-test-baseline.lua", "--", "--from", root .. "/" .. transcript,
         "--list", root .. "/" .. REL .. "/known-red.txt" }, env = E, timeout_ms = 60000 })
     return r.code, text.trim((r.stdout or "") .. (r.stderr or ""))
 end

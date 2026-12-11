@@ -173,6 +173,17 @@ mod tools {
     }
 
     fn podman_ok(args: &[&str]) -> Result<String, String> {
+        // 2755-qxiv: the forge-launch volume crossings refuse a test thread
+        // that does not hold the podman seam (the 2696-sz78 rule). An argv test
+        // reaches here through build_opencode_forge_args, and the process-wide
+        // TILLANDSIAS_PODMAN_BIN may be another test's stub at that moment.
+        #[cfg(test)]
+        if !crate::runtime_assets::holds_podman_seam() {
+            return Err(format!(
+                "podman {}: refused off the podman seam (test)",
+                args.join(" ")
+            ));
+        }
         let out = crate::podman_command()
             .args(args)
             .output_bounded(Duration::from_secs(30))
