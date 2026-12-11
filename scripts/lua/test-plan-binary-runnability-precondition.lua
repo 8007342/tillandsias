@@ -62,7 +62,10 @@ run({ "cp", ROOT .. "/scripts/plan-lane-paths.txt", W .. "/scripts/plan-lane-pat
 -- The fixture requires common.fixture -> common.verdict, resolved under the
 -- scratch checkout's lib/lua (2253-j2at).
 run({ "cp", "-R", ROOT .. "/lib/lua/common", W .. "/lib/lua/" })
-for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
+-- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+run({ "mkdir", "-p", W .. "/scripts/lua" })
+run({ "cp", ROOT .. "/scripts/lua/check-issue-citation-convention.lua", W .. "/scripts/lua/" })
+for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
     run({ "cp", ROOT .. "/scripts/" .. f, W .. "/scripts/" })
 end
 -- The unlinkable ELF in pirria's shape: present, executable, dead on exec (127).

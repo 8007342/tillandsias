@@ -4762,7 +4762,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 # Measured on yoga: 11ms. This arm exists to be cheap, and a
                 # guard that costs a hundredth of a second is not the thing that
                 # makes it expensive — the whole memoised-plan arm is seconds.
-                if ! _run bash "$SCRIPT_DIR/scripts/check-issue-citation-convention.sh" 2>&1; then
+                if ! _run_lua_decider "scripts/lua/check-issue-citation-convention.lua" 2>&1; then
                     _error "a plan/issues record does not cite its subject as the convention requires (1142-85zx) — see the verdict above"
                     exit 1
                 fi
@@ -5025,7 +5025,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-issue-citation-convention.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-issue-citation-convention.lua" 2>&1; then
         _error "a newly added plan/issues citation names a source LINE (881-29me) — see the verdict line above"
         exit 1
     fi

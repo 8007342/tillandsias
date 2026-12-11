@@ -115,7 +115,7 @@ cp "$HELPER" scripts/push-plan-fragments-to-trunk.sh
 # THE `|| true` IS WHY THIS WAS SILENT and is left deliberately, with a guard
 # after it instead: a missing source file is swallowed here, so the scratch ran
 # short and only the downstream arm noticed — by reporting nothing.
-for f in plan-binary-probe.sh gate-stamp.sh common.sh check-issue-citation-convention.sh \
+for f in plan-binary-probe.sh gate-stamp.sh common.sh \
          agent-identity.sh; do
     cp "$ROOT/scripts/$f" "scripts/$f" 2>/dev/null || true
     # ASSERT THE COPY LANDED. Without this the list is a wish: a renamed or
@@ -131,7 +131,8 @@ done
 # 2223-afpl: check-added-fragments-parse is Lua since its port.
 # 2710-dr38: check-append-vs-origin-fold is Lua since its port.
 # 2790-nnae: check-scorable-obligation-added is Lua since its port; it requires common.proc.
-for f in scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-added-fragments-parse.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-append-vs-origin-fold.lua scripts/lua/check-scorable-obligation-added.lua; do
+# 2800-fxsm: check-issue-citation-convention is Lua since its port.
+for f in scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-added-fragments-parse.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-append-vs-origin-fold.lua scripts/lua/check-scorable-obligation-added.lua scripts/lua/check-issue-citation-convention.lua; do
     cp "$ROOT/$f" "$f" 2>/dev/null || true
     [ -f "$f" ] || { echo "FAIL: fixture scratch is missing $f (source: $ROOT/$f)"; exit 2; }
 done

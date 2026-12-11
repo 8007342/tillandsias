@@ -182,7 +182,10 @@ local function make_wc(dir, extra)
     run({ "mkdir", "-p", wc .. "/scripts/hooks", wc .. "/plan/index.d" })
     cp(GUARD, wc .. "/" .. GUARD_REL)
     cp(ROOT .. "/scripts/plan-lane-paths.txt", wc .. "/scripts/plan-lane-paths.txt")  -- 2716-dqxz
-    for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
+    -- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+    run({ "mkdir", "-p", wc .. "/scripts/lua" })
+    cp(ROOT .. "/scripts/lua/check-issue-citation-convention.lua", wc .. "/scripts/lua/check-issue-citation-convention.lua")
+    for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
         if fs.exists("scripts/" .. f) then cp(ROOT .. "/scripts/" .. f, wc .. "/scripts/" .. f) end
     end
     if extra then extra(wc) end

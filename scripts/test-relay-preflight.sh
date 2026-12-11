@@ -49,7 +49,7 @@ case "$_pb" in ./*) _pb="$ROOT/${_pb#./}" ;; esac
 # The deciders relay-preflight.sh shells out to, by their OWN relative
 # location — copied into every scratch repo's scripts/ dir so they judge the
 # SCRATCH tree, never this checkout's.
-DECIDER_FILES="timing-log.sh plan-binary-probe.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh litmus-covering-specs.sh"
+DECIDER_FILES="timing-log.sh plan-binary-probe.sh preflight-fixtures-default-target.sh litmus-covering-specs.sh"
 
 # _seed <dir>: a fresh repo at <dir> with relay-preflight.sh and every decider
 # it calls, one base commit, branch "linux-next".
@@ -84,6 +84,9 @@ _seed() {
     cp "$ROOT/scripts/lua/check-no-python-scripts.lua" "$d/scripts/lua/"
     # 2223-afpl: check-added-fragments-parse is Lua since its port.
     cp "$ROOT/scripts/lua/check-added-fragments-parse.lua" "$d/scripts/lua/"
+    cp "$ROOT/scripts/lua/check-issue-citation-convention.lua" "$d/scripts/lua/"  # 2800-fxsm
+    # Arm 9 touches a check-*.sh to make a ref DUE; relay-preflight never runs this one.
+    cp "$ROOT/scripts/check-no-competing-gate.sh" "$d/scripts/"
     # 2242-rspn: check-rust-source-pin-added is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-rust-source-pin-added.lua" "$d/scripts/lua/"
     # 2632-fmvu: check-added-test-is-referenced is a Lua decider since its port.
@@ -388,12 +391,16 @@ scratch_git "$CLONE_H" "${GC[@]}" checkout -qb work/port
 # 1630-dwab ported that one to Lua; deleting a .lua pays nothing. It was then
 # check-jq-callsite-ratchet until 2701-gr4c ported that one too, then
 # check-litmus-pin-claims until 2706-pxc6, then check-script-exec-bits until
-# 2754-yygq, then check-scorable-obligation-added until 2790-nnae.
-scratch_git "$CLONE_H" "${GC[@]}" rm -q scripts/check-issue-citation-convention.sh
-sed -i.bak -e 's/ check-issue-citation-convention / /' -e '/^        check-issue-citation-convention) /d' "$CLONE_H/scripts/relay-preflight.sh"
+# 2754-yygq, then check-scorable-obligation-added until 2790-nnae, then
+# check-issue-citation-convention until 2800-fxsm. That left no .sh decider in
+# the CHECK area, so arm 8 now deletes preflight-fixtures-default-target.sh: outside
+# the check-/test-/verify-/guard- area it is not DUE, so the landing switch still
+# has no unrelated reason to refuse, and the merged-copy property is the same.
+scratch_git "$CLONE_H" "${GC[@]}" rm -q scripts/preflight-fixtures-default-target.sh
+sed -i.bak -e 's/ preflight-fixtures-default-target / /' -e '/^        preflight-fixtures-default-target) /d' "$CLONE_H/scripts/relay-preflight.sh"
 rm -f "$CLONE_H/scripts/relay-preflight.sh.bak"
 scratch_git "$CLONE_H" "${GC[@]}" add -A
-scratch_git "$CLONE_H" "${GC[@]}" commit -qm "port: retire check-issue-citation-convention and repoint the tool"
+scratch_git "$CLONE_H" "${GC[@]}" commit -qm "port: retire preflight-fixtures-default-target and repoint the tool"
 scratch_git "$CLONE_H" "${GC[@]}" checkout -q linux-next
 _run "$CLONE_H" work/port --base origin/linux-next
 if [ "$RC" = 0 ] && grep -q '^ok:relay-preflight:' <<<"$OUT" && grep -q '^item: reexec:merged-copy ok' <<<"$ERR" \
@@ -411,7 +418,7 @@ fi
 CLONE_W="$W/clone-w"
 _clone "$BASE_BARE" "$CLONE_W"
 scratch_git "$CLONE_W" "${GC[@]}" checkout -qb work/silent
-printf '\n# touched\n' >> "$CLONE_W/scripts/check-issue-citation-convention.sh"
+printf '\n# touched\n' >> "$CLONE_W/scripts/check-no-competing-gate.sh"  # an area .sh the seed carries (2800-fxsm)
 scratch_git "$CLONE_W" "${GC[@]}" add -A
 scratch_git "$CLONE_W" "${GC[@]}" commit -qm "touch a decider, pay nothing"
 scratch_git "$CLONE_W" "${GC[@]}" checkout -qb work/waived
