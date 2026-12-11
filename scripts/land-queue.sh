@@ -333,6 +333,29 @@ pr_comment() {
 # the trunk base it merged onto and why. The PR's comments are remote state the
 # queue already writes and trusts, so a later run can ask "did I already reject
 # exactly this head?" without a local cache that another host would not have.
+# ORDER 2767-nvvz (R3): A PUSH THE HOOK WILL REFUSE IS REFUSED BEFORE THE GATE.
+# stale_revert_door <merged commit> <trunk tip it merged onto> runs the same
+# pre-push-no-stale-base-revert.sh the push will run: 0 clean; 1 blocked, with
+# _srv_files the files it names; 3 the check itself could not answer (_srv_why).
+# Measured in run294: #1175 gated green and was refused at push run after run,
+# about 8,700 s of gates for an answer this check gives in a second. A 3 is
+# could-not-run, never an eviction: the candidate is gated as before and the
+# push hook still judges it.
+_srv_files=""; _srv_why=""
+stale_revert_door() {
+    local _hook=scripts/hooks/pre-push-no-stale-base-revert.sh _out _rc
+    _srv_files=""; _srv_why=""
+    [ -f "$_hook" ] || { _srv_why="hook-absent:$_hook"; return 3; }
+    _out="$(printf 'refs/heads/%s %s refs/heads/%s %s\n' "$TRUNK" "$1" "$TRUNK" "$2" | bash "$_hook" "$REMOTE" x 2>&1)"; _rc=$?
+    case "$_rc" in
+        0) case "$_out" in *ok:no-stale-base-revert:*) return 0 ;; esac ;;
+        1) case "$_out" in *blocked:stale-base-revert:*)
+               _srv_files="$(printf '%s\n' "$_out" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/s/^    \([^ ].*\)$/\1/p' | tr '\n' ' ' | sed 's/ *$//')"
+               return 1 ;; esac ;;
+    esac
+    _srv_why="hook-rc=$_rc:$(printf '%s\n' "$_out" | tail -n 1)"
+    return 3
+}
 #   <!-- land-queue:evicted pr=<n> head=<sha> base=<sha> reason=<token> -->
 # reason is gate-failed | preflight-failed | flaky | carried-<kind>:<backlog>
 # | conflict:<path>,<path>,...  (no spaces, so the line splits on them).
@@ -745,6 +768,131 @@ not_run_line() {
 # daily_full_run — gate the trunk tip with the selector OFF and publish the result.
 # Returns 0 (green proof published), 1 (red published), 3 (could not run). Used by
 # --daily-full and, since 2432-ik2d, by an idle run whose newest proof is stale.
+# ORDER 2767-zw6p (R1): A VERDICT IS PUBLISHED ONLY FOR THE TREE THAT WAS GATED.
+# still_gated <sha captured just before the gate> <what>: 0 when HEAD is still that
+# commit. Measured 12-09 and 12-10 (reflog): seconds after daily_full_run detached,
+# another session switched this checkout to its own branch; the gate ran a 12-07
+# tree and the queue published that red as a verdict about trunk. A switch onto a
+# GREEN tree would have published a green proof for a commit never gated. So a
+# moved checkout is could-not-run: nothing is published, pushed, evicted or
+# diagnosed, because the verdict describes neither commit. Never a pass.
+still_gated() {
+    local _now; _now="$(git rev-parse -q --verify HEAD 2>/dev/null)"
+    [ -n "$1" ] && [ "$_now" = "$1" ] && return 0
+    say "could-not-run:host:checkout-moved:$2:gated=${1:0:9}:now=${_now:0:9} — HEAD is not the commit the gate started on, so its verdict describes neither; nothing is published"
+    echo "  why: another process switched or reset this checkout while the gate ran (2767-zw6p)"
+    echo "  remedy: give the queue a checkout no session switches (its own worktree), then run again"
+    return 1
+}
+# ORDER 2767-tn3v (R4): BOUND LITMUS BEFORE THE GATE. Of the 644 pre-build tests
+# check-bound-prebuild-litmus.lua can select, 22 read a built binary, and only
+# target/release/tillandsias-plan or tillandsias-policy; the rest are tree-only
+# or run cargo themselves. So a candidate whose diff touches neither crate runs
+# its bound litmus BEFORE the ~20 min gate (a red costs minutes, not a gate);
+# one that touches them keeps the run after the gate, which builds them.
+# bound_litmus_needs_gate <base> <head>: 0 when the run must wait for the gate.
+bound_litmus_needs_gate() {
+    git diff --name-only "$1" "$2" 2>/dev/null | grep -qE '^crates/tillandsias-(plan|policy)/'
+}
+# bound_litmus_enabled: the same switch the post-gate run always used.
+bound_litmus_enabled() {
+    [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }
+}
+# single_bound_litmus <when>: the single-path run (2723-zfsa). Returns 1 when it
+# evicted the candidate, 0 otherwise (ok, or could-not-run, which never evicts).
+single_bound_litmus() {
+    _lq_phase "$num" "$head" "bound-litmus-$1"
+    _blog="$_RUNDIR/pr-$num-bound-litmus.log"
+    ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
+    _brc=$?
+    _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
+    sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num $1/p" "$_blog"
+    case "$_bv" in
+        violation:*)
+            say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — $1; log kept at $_blog"
+            pr_comment "$num" "The land queue evicted this candidate: a pre-build litmus bound to the files it changes is red, run $1 (2723-zfsa, 2767-tn3v).
+
+\`$_bv\`
+
+\`\`\`
+$(grep -E '^(RED:|      )' "$_blog" | head -n 40)
+\`\`\`
+
+Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-build\`. Log kept on the landing host at \`$_blog\`.$(evict_marker "$num" "$head_sha" "$base_sha" bound-litmus-red)"
+            evicted=$((evicted + 1))
+            return 1 ;;
+        ok:*) say "bound-litmus:#$num ${_bv#ok:bound-prebuild-litmus:} ($1)"; rm -f "$_blog" ;;
+        *) say "could-not-run:bound-litmus:#$num rc=$_brc ${_bv:-no verdict} ($1) — not evicted; log kept at $_blog" ;;
+    esac
+    return 0
+}
+# ── ORDER 2767-kiah (R5) ────────────────────────────────────────────────────
+# citations_door: check-order-citations-resolve.lua on the merged candidate,
+# BEFORE the gate. ok -> 0. blocked:citation-pending (the cited order is filed
+# by another OPEN PR) -> 2: deferred, not evicted (2704-s7k5, now without a
+# gate). violation:order-citations-unresolvable -> 1: a real red, evicted with
+# the line. Anything else (a script error, a blocked instrument) -> 3:
+# could-not-run, gated as before, never a pass and never an eviction.
+# Sets _cit_line. TILLANDSIAS_LAND_QUEUE_CITATIONS overrides the command
+# (empty disables it, the fixtures' default).
+CITATIONS_DOOR="${TILLANDSIAS_LAND_QUEUE_CITATIONS-\"\$PLAN\" script run scripts/lua/check-order-citations-resolve.lua}"
+citations_door() {
+    _cit_line=""
+    [ -n "$CITATIONS_DOOR" ] || return 0
+    [ -n "${TILLANDSIAS_LAND_QUEUE_CITATIONS+x}" ] || [ -f scripts/lua/check-order-citations-resolve.lua ] || { _cit_line="no-checker"; return 3; }
+    local o
+    o="$( ( _gate_clean_env; eval "$CITATIONS_DOOR" ) < /dev/null 2>&1)"
+    _cit_line="$(printf '%s\n' "$o" | grep -m 1 -E '^(ok:order-citations-resolve|blocked:citation-pending:|violation:order-citations-unresolvable)')"  # affordance-ok: check-order-citations-resolve.lua prints the why/remedy; the queue reads the token
+    case "$_cit_line" in
+        ok:*) return 0 ;;
+        blocked:citation-pending:*) return 2 ;;
+        violation:*) _cit_detail="$(printf '%s\n' "$o" | grep -E '^[[:space:]]*(REFUSED|unresolvable|  )' | head -n 20)"; return 1 ;;
+        *) _cit_line="$(printf '%s\n' "$o" | grep -m 1 -E '^(blocked|refused|could-not-run|error|runtime error)' | cut -c1-200)"; return 3 ;;
+    esac
+}
+# member_native_lint <tree before this member>: check-native-lint-attested.lua
+# with --base <that tree>, so the verdict is about THIS member's diff alone.
+# 0 ok; 1 refused (_nl_reason names it); 4 a recorded unlinted-debt override
+# (a per-member decision); 3 held/could-not-run (_nl_reason names it). The
+# union check after accept stays as the backstop.
+member_native_lint() {
+    _nl_reason=""
+    local o rc
+    if [ -n "${TILLANDSIAS_LAND_QUEUE_MEMBER_LINT:-}" ]; then  # fixture seam: the command, given --base <tree>
+        o="$( ( eval "$TILLANDSIAS_LAND_QUEUE_MEMBER_LINT --base \"\$1\"" ) < /dev/null 2>&1)"; rc=$?
+    else
+        [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ] || { _nl_reason="no-checker"; return 3; }
+        o="$(env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$1" < /dev/null 2>&1)"; rc=$?
+    fi
+    case "$o" in *override:native-lint:*) _nl_reason="$(printf '%s\n' "$o" | grep -m 1 '^override:native-lint:')"; return 4 ;; esac
+    _nl_reason="$(printf '%s\n' "$o" | grep -E '^(ok|refused|blocked|violation):native-lint' | tail -n 1)"
+    [ -n "$_nl_reason" ] || _nl_reason="rc=$rc:$(printf '%s\n' "$o" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-160)"
+    case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 3 ;; esac
+}
+# train_red_by_diff <gate log>: the gate's red-script:<path> lines, each a path a
+# REFUSED step names. When one member's own diff (base..its head) touches every
+# such path and no other member touches any, that member is the culprit, named
+# without re-running a step (_td=culprit=#n). Otherwise _td stays empty and
+# train_diagnose judges as before. try_batch's base/nums/heads are in scope.
+train_red_by_diff() {
+    local paths p i hit who=""
+    paths="$(sed -n 's/^red-script:\(scripts\/[A-Za-z0-9_.\/-]*\)$/\1/p' "$1" 2>/dev/null | sort -u)"
+    [ -n "$paths" ] || return 0
+    for i in "${!nums[@]}"; do
+        hit=0
+        while IFS= read -r p; do
+            _rbd="$(git diff --name-only "$base" "${heads[$i]}" -- "$p" 2>/dev/null)"; [ -n "$_rbd" ] && hit=$((hit + 1))
+        done <<< "$paths"
+        [ "$hit" -eq 0 ] && continue
+        [ -z "$who" ] || return 0               # two members touch a red path: not by diff
+        [ "$hit" -eq "$(printf '%s\n' "$paths" | grep -c .)" ] || return 0
+        who="$i"
+    done
+    [ -n "$who" ] || return 0
+    _td="culprit=#${nums[$who]}"; _td_drop="${nums[$who]} "
+    say "train:red-by-diff:#${nums[$who]} — its own diff is the only one touching $(printf '%s' "$paths" | tr '\n' ',' | sed 's/,$//')"
+}
 daily_full_run() {
     git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; return 3; }
     _dsha="$(git rev-parse "$REMOTE/$TRUNK")"
@@ -756,6 +904,23 @@ daily_full_run() {
       export TILLANDSIAS_SALVAGE_AUDIT_LIVE=1 TILLANDSIAS_FRONT_DOOR_LIVE=1; eval "$GATE" ) \
         < /dev/null > "$_RUNDIR/daily-full-gate.log" 2>&1
     _drc=$?
+    if ! still_gated "$_dsha" daily-full; then return 3; fi
+    # ORDER 2767-4zdm (R2): A COULD-NOT-RUN IS NOT A RED. On 12-10 a step that could not
+    # read its own script answered could-not-run and the gate exited 1; it was published
+    # as a red about trunk. build.sh names every REFUSED step as red-script:<path> and
+    # never a could-not-run (ARM 63). So a failed gate with no red-script: line whose last
+    # verdict line is could-not-run: proved nothing about trunk: nothing is published.
+    # Any named refusal, and any other failure (a compile error has no verdict line), is red.
+    if [ "$_drc" -ne 0 ] && ! grep -q '^red-script:' "$_RUNDIR/daily-full-gate.log" 2>/dev/null; then
+        _dlast="$(grep -E '^(ok|refused|violation|could-not-run|blocked|fail):' "$_RUNDIR/daily-full-gate.log" 2>/dev/null | tail -n 1)"
+        case "$_dlast" in
+            could-not-run:*)
+                say "could-not-run:host:daily-full:${_dsha:0:9}:${_dlast#could-not-run:} — a step could not run, so this run says nothing about trunk; no proof is published (log $_RUNDIR/daily-full-gate.log)"
+                echo "  why: a could-not-run is neither a pass nor a red (2767-4zdm)"
+                echo "  remedy: make the named step runnable on this host, then run --daily-full again"
+                return 3 ;;
+        esac
+    fi
     _dns="$DAILY_NS"; [ "$_drc" -eq 0 ] || _dns="$DAILY_RED_NS"
     _dref="$_dns/$(date -u +%s)"
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -776,19 +941,27 @@ if [ "$DAILY_FULL" -eq 1 ]; then
 fi
 # ORDER 2432-ik2d: AN IDLE QUEUE CUTS A STALE PROOF. Only a manual --daily-full did,
 # and a day without one froze every scoped land (2429-u3rp) without a word. Crons are
-# operator-only, so the queue does it on an EMPTY run, never with work waiting, never
-# in a dry run, never when a red daily run is newer (that needs a person, not a retry),
+# operator-only, so the queue does it on every run before its first candidate (2767-4zdm;
+# it was on an EMPTY run only, never
+# with work waiting), never in a dry run, never when the newest red is about the current
+# tip (that needs a person, not a retry),
 # and never on main/release (daily_proof refuses those first). 0 turns it off.
 DAILY_AUTO="${TILLANDSIAS_LAND_QUEUE_DAILY_AUTO:-1}"
 daily_auto_cut() {
     [ "$DAILY_AUTO" = 1 ] && [ "$DRY_RUN" -ne 1 ] || return 0
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 0
-    if daily_proof "$(git rev-parse "$REMOTE/$TRUNK")"; then return 0; fi
+    local _tip; _tip="$(git rev-parse "$REMOTE/$TRUNK")"
+    if daily_proof "$_tip"; then return 0; fi
     case "$_daily_why" in
         no-daily-run|daily-run-stale:*|daily-run-not-on-*) ;;
+        # ORDER 2767-4zdm (R2): a red about ANOTHER commit is not a verdict about this
+        # tip. 12-09 and 12-10 were reds about trees never meant (see still_gated), and
+        # refusing to re-prove a trunk that has since moved kept scoped lands off 33 h.
+        # A red about THIS tip still needs a person.
+        daily-run-red:*) [ "${_daily_why#daily-run-red:}" != "$_tip" ] || { say "daily-full:auto:not-cut:$_daily_why — the newest red is about this very tip; that needs a person, not a retry"; return 0; } ;;
         *) say "daily-full:auto:not-cut:$_daily_why"; return 0 ;;
     esac
-    say "daily-full:auto:cutting:$_daily_why — the queue is idle, so it proves trunk now (scoped lands are FULL until a fresh green proof exists)"
+    say "daily-full:auto:cutting:$_daily_why — no valid proof, so the queue proves trunk ${_tip:0:9} before its first candidate (scoped lands are FULL until a fresh green proof exists)"
     daily_full_run
 }
 
@@ -860,6 +1033,9 @@ if [ -z "$_cands" ]; then
     exit 0
 fi
 
+# ORDER 2767-4zdm (R2): THE PROOF IS CUT BEFORE THE FIRST CANDIDATE, not only on an empty
+# queue: with 27 candidates waiting and no valid proof, every land gated full for 33 h.
+daily_auto_cut || true
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
 # ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
 # check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
@@ -1219,6 +1395,54 @@ train_diagnose() {
     if [ "$red" -eq 0 ]; then _td=flaky
     else _td="culprit=#$(printf '%s' "${_td_drop% }" | sed 's/ /,#/g')"; fi
 }
+# train_bound_litmus <when>: the train's bound-litmus run (2723-zfsa) on the union.
+# try_batch's base/union/nums/ids/gs are in scope. Returns 0 to go on, 1 when the
+# train stops here (a red). ORDER 2767-tn3v (R4): A RED NAMES ITS MEMBER. The run
+# is repeated on the merge chain (base+#1, base+#1+#2, ...); the first chain
+# commit that is red names the culprit, which leaves the train (its own run will
+# evict it) while the rest ride one more train. A chain commit that cannot run,
+# or a red no chain commit reproduces, is unjudged: every member goes one at a
+# time, as before. A could-not-run never evicts and never holds the train.
+train_bound_litmus() {
+    local v i k="" cv tlog="$_RUNDIR/train-bound-litmus.log"
+    local -a chain=()
+    ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$tlog" 2>&1
+    v="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog" | tail -n 1)"
+    sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids $1/p" "$tlog"
+    case "$v" in
+        ok:*) say "bound-litmus-train: $ids ${v#ok:bound-prebuild-litmus:} ($1)"; return 0 ;;
+        violation:*) ;;
+        *) say "could-not-run:bound-litmus-train: $ids $1 ${v:-no verdict} — the train is not held (log: $tlog)"; return 0 ;;
+    esac
+    while IFS= read -r i; do chain+=("$i"); done < <(git rev-list --first-parent --reverse "$base..$union")
+    if [ "${#chain[@]}" -eq "${#nums[@]}" ]; then
+        for i in "${!chain[@]}"; do
+            if [ "$i" -eq $((${#chain[@]} - 1)) ]; then cv=red
+            else
+                git checkout -q --detach "${chain[$i]}" 2>/dev/null || { k=unjudged; break; }
+                ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\${chain[\$i]}\"" ) < /dev/null > "$tlog.member-$i" 2>&1
+                case "$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog.member-$i" | tail -n 1)" in
+                    violation:*) cv=red ;; ok:*) cv=green ;; *) cv=unjudged ;;
+                esac
+            fi
+            case "$cv" in red) k="$i"; break ;; unjudged) k=unjudged; break ;; esac
+        done
+        git checkout -q --detach "$union" 2>/dev/null
+    else
+        k=unjudged
+    fi
+    if [ -n "$k" ] && [ "$k" != unjudged ]; then
+        say "train:red:bound-litmus:${v#violation:bound-prebuild-litmus:}:culprit=#${nums[$k]} $1 — it leaves the train and its own run judges it; the rest ride one more train (log: $tlog)"
+        _train_drop="$_train_drop${nums[$k]} "; _train_again=1
+        train_log "$ids" "$base" "$union" "red:bound-litmus-culprit=#${nums[$k]}" "${gs:--}"
+    else
+        say "train:red:bound-litmus:${v#violation:bound-prebuild-litmus:}:unjudged $1 — nobody is evicted by a train; members $ids go one at a time (log: $tlog)"
+        for i in "${nums[@]}"; do _train_drop="$_train_drop$i "; done
+        train_log "$ids" "$base" "$union" "red:bound-litmus" "${gs:--}"
+    fi
+    git checkout -q --detach "$base" 2>/dev/null
+    return 1
+}
 try_batch() {
     [ "$BATCH_K" -ge 2 ] 2>/dev/null || return 0
     [ "$DRY_RUN" -eq 1 ] && return 0
@@ -1243,6 +1467,37 @@ try_batch() {
         pre="$(git rev-parse HEAD)"
         if git -c user.name=land-queue -c user.email=land-queue@localhost \
                 merge --no-ff -q --no-edit -m "train: #$n $h" "$hs" >/dev/null 2>&1; then
+            # ORDER 2767-nvvz (R3): a member whose merge reverts untouched files would
+            # sink the whole train at push (#1175, run294). It leaves before the gate;
+            # its own door then evicts it, naming the files, without a gate.
+            stale_revert_door "$(git rev-parse HEAD)" "$pre"; _srv_rc=$?
+            if [ "$_srv_rc" -eq 1 ]; then
+                say "train:skip:#$n stale-base-revert:${_srv_files// /,} — leaves the train; its own door evicts it before any gate"
+                git reset -q --hard "$pre"
+                _train_drop="$_train_drop$n "
+                continue
+            elif [ "$_srv_rc" -eq 3 ]; then
+                say "could-not-run:land-queue:train:#$n:stale-base-revert-door:$_srv_why — accepted as before; the push hook still judges it"
+            fi
+            # ORDER 2767-kiah (R5): the citations door and native lint, PER MEMBER,
+            # each with its reason printed. Before this a pending citation reddened
+            # the whole train at the gate, and one member's unlinted crate abandoned
+            # it at accept with the reason sent to /dev/null. The union checks
+            # below stay as the backstop.
+            citations_door; _cit_rc=$?
+            if [ "$_cit_rc" -eq 2 ] || [ "$_cit_rc" -eq 1 ]; then
+                say "train:skip:#$n citations:$_cit_line — leaves the train; its own merge door judges it"
+                git reset -q --hard "$pre"; _train_drop="$_train_drop$n "; continue
+            elif [ "$_cit_rc" -eq 3 ]; then
+                say "could-not-run:land-queue:train:#$n:citations-door:${_cit_line:-no verdict} — accepted; the gate still runs the checker"
+            fi
+            member_native_lint "$pre"; _nl_rc=$?
+            if [ "$_nl_rc" -eq 1 ] || [ "$_nl_rc" -eq 4 ]; then
+                say "train:skip:#$n native-lint:$_nl_reason — leaves the train; goes one at a time"
+                git reset -q --hard "$pre"; _train_drop="$_train_drop$n "; continue
+            elif [ "$_nl_rc" -eq 3 ]; then
+                say "could-not-run:land-queue:train:#$n:native-lint:$_nl_reason — accepted; the union check is the backstop"
+            fi
             if ! _lq_alloc_steps "$n" "$base" "$pre"; then
                 say "train:skip:#$n $_lq_alloc_verdict — goes one at a time"
                 git reset -q --hard "$pre"
@@ -1303,8 +1558,8 @@ try_batch() {
     # native lint (a recorded unlinted debt is a per-member decision: abandon)
     if [ -f "$_SELF_DIR/lua/check-native-lint-attested.lua" ]; then
         out="$(env -u TILLANDSIAS_NATIVE_LINT_UNATTESTED -u TILLANDSIAS_NATIVE_LINT_BASE \
-            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>/dev/null)"; rc=$?
-        [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc"; return 0; }
+            "$PLAN" script run "$_SELF_DIR/lua/check-native-lint-attested.lua" -- --base "$base" < /dev/null 2>&1)"; rc=$?  # 2767-kiah: the reason is kept
+        [ "$rc" -eq 0 ] || { abandon "native-lint-rc-$rc:$(printf '%s\n' "$out" | grep -E '^(refused|blocked|violation):native-lint' | tail -n 1)"; return 0; }
         case "$out" in *override:native-lint:*) abandon native-lint-debt; return 0 ;; esac
     else
         say "skip:native-lint:no-checker:$_SELF_DIR/lua/check-native-lint-attested.lua — the native-lint gate did NOT run for this train (2710-7mu4)"
@@ -1331,15 +1586,29 @@ try_batch() {
     if [ -n "$PREFLIGHT" ]; then
         ( _gate_clean_env; eval "$PREFLIGHT" ) < /dev/null > "$_RUNDIR/train-preflight.log" 2>&1 || { abandon preflight-red; return 0; }
     fi
+    # ORDER 2767-tn3v (R4): bound litmus before the one gate, unless a member
+    # changes crates/tillandsias-plan or tillandsias-policy (bound_litmus_needs_gate).
+    _tbl_when=off
+    if bound_litmus_enabled; then
+        if bound_litmus_needs_gate "$base" "$union"; then _tbl_when=after-gate
+        else train_bound_litmus before-gate || return 0; fi
+    fi
     # THE ONE GATE
     t0=$SECONDS
     gate_env_for "$base"
     _lq_phase "${nums[0]}" train train-gate "$ids"
+    _tgh="$(git rev-parse HEAD)"
     ( _gate_clean_env; eval "$GATE" ) < /dev/null > "$_RUNDIR/train-gate.log" 2>&1; rc=$?
+    if ! still_gated "$_tgh" "train-$ids"; then
+        train_log "$ids" "$base" "$union" "could-not-run:checkout-moved" "$((SECONDS - t0))"
+        for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
+        return 0
+    fi
     gs=$((SECONDS - t0))
     if [ "$rc" -ne 0 ]; then
         _td=""
-        if [ "$rc" -eq 1 ] && [ "$_train_try" -eq 1 ] && [ "$TRAIN_DIAGNOSE" = 1 ]; then train_diagnose "$_RUNDIR/train-gate.log"; cp -f "$_RUNDIR/train-gate.log" "$_RUNDIR/train-gate-1.log" 2>/dev/null; fi
+        [ "$rc" -eq 1 ] && train_red_by_diff "$_RUNDIR/train-gate.log"  # 2767-kiah (R5)
+        if [ -z "$_td" ] && [ "$rc" -eq 1 ] && [ "$_train_try" -eq 1 ] && [ "$TRAIN_DIAGNOSE" = 1 ]; then train_diagnose "$_RUNDIR/train-gate.log"; cp -f "$_RUNDIR/train-gate.log" "$_RUNDIR/train-gate-1.log" 2>/dev/null; fi
         case "$_td" in
             trunk-red=*)
                 say "hold:trunk-red:${_td#trunk-red=} — trunk ${base:0:9} fails it too; no member of $ids is evicted; the queue holds until trunk is fixed (log: $_RUNDIR/train-gate.log)"
@@ -1358,24 +1627,9 @@ try_batch() {
         git checkout -q --detach "$base" 2>/dev/null
         return 0
     fi
-    # 2723-zfsa: the pre-build litmus bound to the union's changed paths. A red
-    # evicts nobody here (a train cannot say which member broke it): every member
-    # goes one at a time, where its own run names and evicts the culprit.
-    if [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
-        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$_RUNDIR/train-bound-litmus.log" 2>&1
-        _tbv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_RUNDIR/train-bound-litmus.log" | tail -n 1)"
-        sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids/p" "$_RUNDIR/train-bound-litmus.log"
-        case "$_tbv" in
-            violation:*)
-                say "train:red:bound-litmus:${_tbv#violation:bound-prebuild-litmus:} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-bound-litmus.log)"
-                for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
-                train_log "$ids" "$base" "$union" "red:bound-litmus" "$gs"
-                git checkout -q --detach "$base" 2>/dev/null
-                return 0 ;;
-            ok:*) say "bound-litmus-train: $ids ${_tbv#ok:bound-prebuild-litmus:}" ;;
-            *) say "could-not-run:bound-litmus-train: $ids ${_tbv:-no verdict} — the train is not held (log: $_RUNDIR/train-bound-litmus.log)" ;;
-        esac
-    fi
+    # 2723-zfsa: the bound litmus, here only when a member changed a crate whose
+    # built binary a bound test reads; otherwise it ran before the gate (2767-tn3v).
+    if [ "$_tbl_when" = after-gate ]; then train_bound_litmus after-gate || return 0; fi
     # The tree that ships is the tree that gated: re-read the trunk.
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
     now="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)"
@@ -1409,11 +1663,42 @@ try_batch() {
             return 0
         fi
     fi
-    git push -q "$REMOTE" "$c:refs/heads/$TRUNK" >/dev/null 2>&1
+    # ORDER 2764-vkum: the train's push output is KEPT, as the single path's has
+    # been since 1839-fuvg. It went to /dev/null, so a hook refusal and a lost
+    # race both read train:push-did-not-land, and a refusal that named the file
+    # one member deletes (blocked:stale-base-revert, run294: #1175 sank two
+    # green 4-PR trains) split every member instead of the one that caused it.
+    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f
+    _tout="$(git push "$REMOTE" "$c:refs/heads/$TRUNK" 2>&1)"; _trc=$?
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
+    # A remote hook's lines arrive as "remote: <text>" padded with spaces; strip both.
+    _tout="$(printf '%s\n' "$_tout" | sed 's/[[:space:]]*$//; s/^remote: //')"
     if ! git merge-base --is-ancestor "$c" "$REMOTE/$TRUNK" 2>/dev/null; then
-        say "train:push-did-not-land — nothing landed; members $ids go one at a time"
-        train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
+        _tref="$(printf '%s\n' "$_tout" | grep -m1 -E '(^|: )(refused|violation|blocked|fail):|not applicable')"
+        # The files a refusal names, as the stale-base guard prints them: four
+        # spaces of indent under "Files that would be reverted".
+        _tfiles="$(printf '%s\n' "$_tout" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/{s/^    \([^ ].*\)$/\1/p;}')"
+        if [ -n "$_tfiles" ]; then
+            i=0
+            for n in "${nums[@]}"; do
+                while IFS= read -r f; do
+                    [ -n "$f" ] || continue
+                    if git cat-file -e "$base:$f" 2>/dev/null && ! git cat-file -e "${heads[$i]}:$f" 2>/dev/null; then
+                        _tcul="$_tcul$n "; _tcf="${_tcf:+$_tcf,}#$n:$f"; break
+                    fi
+                done <<< "$_tfiles"
+                i=$((i + 1))
+            done
+        fi
+        if [ -n "$_tcul" ] && [ "$(printf '%s' "$_tcul" | wc -w)" -lt "${#nums[@]}" ]; then
+            say "train:push-refused:$_tcf — ${_tref:-the push was refused}; the member deleting it leaves the train and its own gate and push judge it; the rest ride one more train"
+            _train_drop="$_train_drop$_tcul"; _train_again=1
+            train_log "$ids" "$base" "$union" "green:push-culprit=$(printf '%s' "${_tcul% }" | sed 's/ /,#/g; s/^/#/')" "$gs"
+        else
+            say "train:push-did-not-land:rc=$_trc — nothing landed; first refusal: ${_tref:-no refusal line in the push output}; members $ids go one at a time"
+            train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
+        fi
+        printf '%s\n' "$_tout" | tail -n 20 | sed 's/^/  push-output: /'
         git checkout -q --detach "$base" 2>/dev/null
         return 0
     fi
@@ -1614,6 +1899,47 @@ Renumber the step in \`scripts/gate-steps.d/\` to a free prefix and push; the qu
         continue
     fi
     merge_sha="$(git rev-parse HEAD)"
+    # ORDER 2767-nvvz (R3): the stale-base-revert answer the push would get, asked
+    # before any gate. Blocked evicts with the files named; could-not-run gates as before.
+    stale_revert_door "$(git rev-parse HEAD)" "$base_sha"; _srv_rc=$?
+    if [ "$_srv_rc" -eq 1 ]; then
+        say "evict:land-queue:$num:stale-base-revert:${_srv_files// /,} — merging it onto ${base_sha:0:9} deletes file(s) none of its commits touched; the push would be refused, so no gate is spent"
+        echo "  why: its branch carries a stale base, so the merge reverts what landed under it (2767-nvvz)"
+        echo "  remedy: merge $TRUNK into $head, restore or deliberately delete those files in an ordinary commit, then push"
+        pr_comment "$num" "Evicted from the landing queue before its gate: merged onto \`$TRUNK\` at \`${base_sha:0:9}\`, this PR deletes file(s) none of its own commits touched, which the pre-push stale-base-revert guard refuses:
+
+\`\`\`
+$(printf '%s\n' $_srv_files)
+\`\`\`
+
+Merge \`$TRUNK\` into \`$head\`; if a deletion is meant, make it in an ordinary commit of its own. The queue will pick it up again.$(evict_marker "$num" "$head_sha" "$base_sha" "stale-base-revert")"
+        evicted=$((evicted + 1))
+        continue
+    elif [ "$_srv_rc" -eq 3 ]; then
+        say "could-not-run:land-queue:$num:stale-base-revert-door:$_srv_why — the check could not answer; gating as before, and the push hook still judges it"
+    fi
+
+    # ── ORDER 2767-kiah (R5): THE CITATIONS DOOR, BEFORE THE GATE ────────────
+    # A citation filed by another OPEN PR used to cost a full gate to learn it
+    # was pending (2704-s7k5 judges it after the gate). Asked here instead:
+    # pending defers, a real unresolvable citation evicts with the line, and a
+    # checker that cannot answer is could-not-run (gated as before).
+    citations_door; _cit_rc=$?
+    case "$_cit_rc" in
+        2)  say "deferred:citation-pending:#$num ${_cit_line#blocked:citation-pending:} — waits for the filing PR to land; not evicted, no gate spent"
+            continue ;;
+        1)  say "evict:land-queue:$num:citations:${_cit_line#violation:} — a cited order resolves to no packet; no gate spent"
+            pr_comment "$num" "Evicted from the landing queue before its gate: \`$_cit_line\` (check-order-citations-resolve.lua on the merge with \`$TRUNK\` at \`${base_sha:0:9}\`).
+
+\`\`\`
+${_cit_detail}
+\`\`\`
+
+Cite an order that exists (\`tillandsias-plan status <order>\`), then push again.$(evict_marker "$num" "$head_sha" "$base_sha" "citations")"
+            evicted=$((evicted + 1))
+            continue ;;
+        3)  say "could-not-run:land-queue:$num:citations-door:${_cit_line:-no verdict} — gating as before; the gate still runs the checker" ;;
+    esac
 
     # ── A FROZEN TARGET HOLDS CODE (1255-s4im) ───────────────────────────────
     # Asked BEFORE the gate, so no gate is spent on a landing the freeze would
@@ -1836,6 +2162,17 @@ $_nlwhy
         rm -f "$_rlog"
     fi
     _lq_mark "$num" plan-refresh
+    # ORDER 2767-tn3v (R4): bound litmus before the gate, unless the candidate
+    # changes a crate whose built binary a bound test reads (bound_litmus_needs_gate).
+    _bl_when=after-gate
+    if [ "$_lane" != plan-only ] && bound_litmus_enabled; then
+        if bound_litmus_needs_gate "$base_sha" HEAD; then
+            say "bound-litmus-deferred:#$num:after-gate — the candidate changes crates/tillandsias-plan or tillandsias-policy, whose built binary bound tests read"
+        else
+            _bl_when=before-gate
+            single_bound_litmus before-gate || continue
+        fi
+    fi
     _lq_phase "$num" "$head" preflight
     # ── ORDER 1765-q7rg: THE PREFLIGHT DOOR BEFORE THE FULL GATE ─────────────
     # The tree-only deciders answer in about a minute; a decider-level red
@@ -1870,8 +2207,10 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
     _sh_base="$base_sha"
     _gcmd="$GATE"
     [ "$_lane" = plan-only ] && _gcmd="$PLAN_LANE_CHECK"
+    _sgh="$(git rev-parse HEAD)"
     ( _gate_clean_env; eval "$_gcmd" ) < /dev/null > "$_glog" 2>&1
     _grc=$?
+    if ! still_gated "$_sgh" "#$num"; then requeued=$((requeued + 1)); continue; fi
     _lq_mark "$num" gate
     _lq_phase "$num" "$head" post-gate+push
     grep -o 'skip:class-selector:[^ ]*' "$_glog" > "$_RUNDIR/pr-$num-skips" 2>/dev/null || : > "$_RUNDIR/pr-$num-skips"  # 2174-dail: the gate log is removed on a green land
@@ -2012,36 +2351,11 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
     # ── ORDER 2723-zfsa: THE PRE-BUILD LITMUS BOUND TO WHAT THIS CANDIDATE CHANGED ──
     # ./build.sh --check runs no litmus (748-tkjx), so a change that broke a
     # pre-build litmus landed green and the red surfaced only at the release cut:
-    # 16 at once on v56.12.9.1 (2026-12-09). check-bound-prebuild-litmus.lua runs
-    # exactly the tests litmus-covering-specs.sh maps the candidate's paths to;
-    # a candidate touching no covered path runs none. A red evicts with the test
-    # named; could-not-run is this host's state and evicts nobody. The plan-only
-    # lane is exempt (ledger data, no bound litmus). Empty
-    # TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS disables it (fixtures).
-    if [ "$_lane" != plan-only ] && [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
-        _lq_phase "$num" "$head" bound-litmus
-        _blog="$_RUNDIR/pr-$num-bound-litmus.log"
-        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
-        _brc=$?
-        _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
-        sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num/p" "$_blog"
-        case "$_bv" in
-            violation:*)
-                say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — log kept at $_blog"
-                pr_comment "$num" "The land queue evicted this candidate: the gate was green, but a pre-build litmus bound to the files it changes is red (2723-zfsa).
-
-\`$_bv\`
-
-\`\`\`
-$(grep -E '^(RED:|      )' "$_blog" | head -n 40)
-\`\`\`
-
-Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-build\`. Log kept on the landing host at \`$_blog\`.$(evict_marker "$num" "$head_sha" "$base_sha" bound-litmus-red)"
-                evicted=$((evicted + 1))
-                continue ;;
-            ok:*) say "bound-litmus:#$num ${_bv#ok:bound-prebuild-litmus:}"; rm -f "$_blog" ;;
-            *) say "could-not-run:bound-litmus:#$num rc=$_brc ${_bv:-no verdict} — not evicted; log kept at $_blog" ;;
-        esac
+    # 16 at once on v56.12.9.1 (2026-12-09). A candidate that touched the plan or
+    # policy crate runs it HERE, after the gate built them; every other one ran it
+    # before the gate (2767-tn3v, single_bound_litmus). The plan-only lane is exempt.
+    if [ "$_lane" != plan-only ] && [ "$_bl_when" = after-gate ] && bound_litmus_enabled; then
+        single_bound_litmus after-gate || continue
     fi
 
     # ── THE TREE THAT SHIPS MUST BE THE TREE THAT GATED ──────────────────────

@@ -42,6 +42,11 @@
 --              linux_relay_tests.rs forbids the old call). The arm also pins
 --              that relay_env_live() still includes armed(), so the Windows
 --              case it was written for cannot silently drop out.
+--              2782-cy8p: since 2764-kezp both builders call
+--              forge_lemonade_env(), which passes relay_env_live() into
+--              forge_lemonade_env_for(), whose relay_live branch returns
+--              lemonade_relay_forge_env(true). The arm pins that chain; a
+--              mutated copy with one builder's call removed must fail.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -233,14 +238,30 @@ arm("16 LAUNCHED relay env without HOST_OS: Lemonade backend, embed endpoint set
         and lp.raw:find("ok:lemonade-embed-prepare:relay:host-preloaded", 1, true) ~= nil,
     lw.raw .. "|" .. lp.raw .. lp.log)
 local hm = rd("crates/tillandsias-headless/src/main.rs") or ""
-local _, calls = hm:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::relay_env_live%(%)%)", "")
-local _, stale = hm:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::armed%(%)%)", "")
 local ll_src = rd("crates/tillandsias-headless/src/lemonade_lane.rs") or ""
 local live_fn = ll_src:match("fn relay_env_live%(%)%s*%->%s*bool%s*(%b{})") or ""
+local env_fn = ll_src:match("fn forge_lemonade_env%(%)%s*%->%s*[^{]-(%b{})") or ""
+local env_for = ll_src:match("fn forge_lemonade_env_for%((.-)\n}") or ""
+-- 2782-cy8p: the launcher chain. Each builder calls forge_lemonade_env();
+-- it feeds relay_env_live() into forge_lemonade_env_for(), whose live branch
+-- returns the relay env. No builder may call the relay env on bare armed().
+local function launcher_ok(main_src)
+    local _, c = main_src:gsub("crate::lemonade_lane::forge_lemonade_env%(%)", "")
+    local _, s = main_src:gsub("lemonade_relay_forge_env%(crate::lemonade_lane::armed%(%)%)", "")
+    return c >= 2 and s == 0, c, s
+end
+local ok17, calls, stale = launcher_ok(hm)
+-- NEGATIVE CONTROL: one builder's call removed must fail the same check.
+local mutated = hm:gsub("crate::lemonade_lane::forge_lemonade_env%(%)", "Vec::<(&str, String)>::new()", 1)
+local neg17 = launcher_ok(mutated)
 arm("17 LAUNCHER both forge builders inject the relay env when the relay is live (armed or Linux host mode)",
-    calls >= 2 and stale == 0 and live_fn:find("armed()", 1, true) ~= nil
+    ok17 and not neg17
+        and env_fn:find("relay_env_live()", 1, true) ~= nil
+        and env_for:find("lemonade_relay_forge_env(true)", 1, true) ~= nil
+        and live_fn:find("armed()", 1, true) ~= nil
         and ll_src:find('"TILLANDSIAS_LEMONADE_TRANSPORT"', 1, true) ~= nil,
-    "relay_env_live calls=" .. calls .. " armed() calls=" .. stale .. " relay_env_live body=" .. live_fn)
+    "forge_lemonade_env calls=" .. calls .. " bare armed() calls=" .. stale
+        .. " negative-control-passed=" .. tostring(neg17) .. " relay_env_live body=" .. live_fn)
 local s_prep = lc:find("lemonade_embed_prepare >>/tmp/forge-lifecycle.log", 1, true)
 local s_idx = lc:find("ensure_forge_spec_index >>/tmp/forge-lifecycle.log", 1, true)
 arm("13 ORDER prepare runs after the backend, before the spec index",

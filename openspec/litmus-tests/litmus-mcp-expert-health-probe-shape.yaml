@@ -173,10 +173,10 @@ critical_path:
   # handshake and the agent's tool surface are different facts; a subprocess can
   # measure only the first. The companion check joins the measured half with the
   # cycle's ATTESTED half so "healthy but unexposed" becomes sayable.
-  - step: "the surface companion check separates handshake-healthy from surface-exposed (9 scenarios, incl. the three-cycle defect and 4 negative controls)"
-    command: "bash scripts/check-mcp-surface.sh fixture 2>&1 | tail -1"
+  - step: "the surface companion check separates handshake-healthy from surface-exposed (the .sh fixture ported with side-by-side parity, 2761-h4fg)"
+    command: "tillandsias-plan script run scripts/lua/test-mcp-surface.lua 2>&1 | tail -1"
     timeout_ms: 30000
-    expected_behavior: "ok:mcp-surface-check-fixture:9"
+    expected_behavior: "ok:mcp-surface-fixture:21 arms"
 
   - step: "cycle-metrics expresses health=ok-unexposed distinctly from health=ok and health=down"
     # Handshake log says every expert is up. A FRESH `unexposed` attestation must
@@ -217,7 +217,7 @@ critical_path:
     expected_behavior: "ok: stale-claim-does-not-label"
 
   - step: "the meta-orchestration skill wires the surface check and names the unfalsifiable half"
-    command: "grep -q 'check-mcp-surface.sh' skills/meta-orchestration/SKILL.md && grep -q 'attested, not measured' skills/meta-orchestration/SKILL.md && echo 'ok: skill-wires-surface-check'"
+    command: "grep -q 'check-mcp-surface.lua' skills/meta-orchestration/SKILL.md && grep -q 'attested, not measured' skills/meta-orchestration/SKILL.md && echo 'ok: skill-wires-surface-check'"
     timeout_ms: 3000
     expected_behavior: "ok: skill-wires-surface-check"
 

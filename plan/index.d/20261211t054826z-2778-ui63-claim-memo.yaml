@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-runtime-measurement-and-rung-ladder
+    field: status
+    value: in_progress
+    ts: "2026-12-11T05:48:26Z"
+    host: memo
+events:
+  - packet_id: experts-runtime-measurement-and-rung-ladder
+    event: {type: claimed, ts: "2026-12-11T05:48:26Z", host: memo, summary: "claimed by memo on work/2778-ui63: host-side measurement record (RAM, VRAM per device, iGPU shared memory, NPU, Metal, loaded models with resident size) and a pure plan function to the ZC-4 rung ladder with typed reasons; main first, swap floor, re-derive on change; no host names (change local-experts-router-pipeline task 2.2, ZC-1/ZC-2/ZC-4/ZC-5)"}

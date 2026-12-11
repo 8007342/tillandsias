@@ -9,11 +9,13 @@
 --   1 PREMISE  the pre-port heredoc and the new render block were both found
 --   2 SET      every one of the 40 values set (with $, `, \ and a newline in
 --              them): the two renders agree line for line, Generated aside
+--   2b EDITS   each TEMPLATE_EDITS entry (a deliberate post-port template edit)
+--              applies to the old heredoc exactly once per render
 --   3 EMPTY    every value empty: the :- defaults and the :+ branch agree
 --   4 GENERATED the new Generated line is UTC to the minute
 --   5 NORUNNER without tillandsias-plan the file exists and names why
 --
--- Skips arms 2-3, and says so, when this clone's history lacks the pre-port file.
+-- Skips arms 2, 2b and 3, and says so, when this clone's history lacks the pre-port file.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-startup-context-template.lua
 
@@ -113,9 +115,33 @@ local function render_new(empty, path)
         .. new_call .. "\n", path)
     return fs.exists(ctx:sub(#ROOT + 2)) and fs.read(ctx:sub(#ROOT + 2)) or ""
 end
+-- DELIBERATE EDITS made to the template AFTER the port, which the pinned
+-- pre-port heredoc cannot know. Each is applied to the OLD heredoc as one exact
+-- literal substitution, and must apply EXACTLY ONCE (arm 2b): an entry that
+-- stops matching fails, rather than silently comparing nothing new. Every line
+-- not named here is still compared byte for byte. Add an entry only with the
+-- commit that edited the template.
+local TEMPLATE_EDITS = {
+    -- 9c79ff5a1 (2761-h4fg): the .sh was retired; the template names the Lua.
+    { "scripts/check-forge-findings-persisted.sh   #",
+      "tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua   #" },
+}
+local edits_applied = {}
+local function apply_template_edits(doc)
+    for i, e in ipairs(TEMPLATE_EDITS) do
+        local a, b = doc:find(e[1], 1, true)
+        local again = a and doc:find(e[1], b + 1, true)
+        if a and not again then
+            doc = doc:sub(1, a - 1) .. e[2] .. doc:sub(b + 1)
+            edits_applied[i] = (edits_applied[i] or 0) + 1
+        end
+    end
+    return doc
+end
 local function render_old(empty)
     local ctx = ABS .. "/old-" .. (empty and "empty" or "set") .. ".md"
     local doc = old_doc:gsub("%$%(date %-u %+%%Y%-%%m%-%%dT%%H:%%MZ%)", "GENERATED")
+    doc = apply_template_edits(doc)
     run(assigns(empty) .. "ctx_file=" .. ctx .. "\n" .. doc .. "\n", PATH0)
     return fs.exists(ctx:sub(#ROOT + 2)) and fs.read(ctx:sub(#ROOT + 2)) or ""
 end
@@ -141,9 +167,15 @@ if pre and old_doc ~= "" then
     local b3, n3 = diff(render_old(true), render_new(true, PATH_WITH))
     arm("3 EMPTY every value empty: :- defaults and :+ agree (" .. n3 .. " lines)", n3 > 150 and #b3 == 0,
         table.concat(b3, " ; "))
+    local unapplied = {}
+    for i, e in ipairs(TEMPLATE_EDITS) do
+        if edits_applied[i] ~= 2 then unapplied[#unapplied + 1] = e[1] .. " x" .. tostring(edits_applied[i] or 0) end
+    end
+    arm("2b EDITS each listed template edit matched the old heredoc exactly once per render",
+        #unapplied == 0, table.concat(unapplied, " ; "))
 else
     out.line("note: 2-3 skipped: this clone's history has no pre-port " .. LIB .. " (shallow?)")
-    passed = passed + 2
+    passed = passed + 3
 end
 
 local gen = new_set:match("%*%*Generated%*%*: (%S+)")

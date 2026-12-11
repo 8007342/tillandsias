@@ -79,8 +79,17 @@ use tokio::sync::Semaphore;
 pub const JSON_BODY_CAP: usize = 1024 * 1024;
 /// Body cap on audio and image routes.
 pub const MEDIA_BODY_CAP: usize = 32 * 1024 * 1024;
-/// Concurrent requests one lane may have in flight.
+/// Concurrent requests one lane may have in flight, for every model that does
+/// not declare more slots in the role map ([`chat::ChatPolicy::slots`]).
 pub const PER_LANE_CONCURRENCY: u32 = 2;
+/// The most answers one lane may have in flight, whatever any model declares
+/// (2753-q6mt, amending 2456-lrly): chat only, on a declared model.
+pub const MAX_LANE_SLOTS: u32 = 4;
+/// Concurrent body-less reads (GET /models, GET /health) one lane may have in
+/// flight, beside [`PER_LANE_CONCURRENCY`]. A read runs no model; counting it
+/// against the answers' cap hid residency from the forge router exactly when
+/// the pool was busiest (2753-ndx6). Bounded, so it is no way round the cap.
+pub const PER_LANE_READS: u32 = 2;
 /// The only upstream, as tray config. Never derived from guest input.
 pub const LEMONADE_UPSTREAM: &str = "127.0.0.1:13305";
 const PREAMBLE_MAGIC: &str = "LRLY1";
@@ -307,9 +316,51 @@ impl LaneCredential {
     }
 }
 
+/// One lane's in-flight gates. Clones share the same permits.
+#[derive(Clone)]
+pub struct LaneGates {
+    /// Every connection, from its preamble until its reply ends: the sum of the
+    /// two below, so a head that is still being read is bounded too.
+    connections: Arc<Semaphore>,
+    /// Requests that carry a body, whatever the model ([`MAX_LANE_SLOTS`]).
+    bodies: Arc<Semaphore>,
+    /// Of those, the ones on no declared model ([`PER_LANE_CONCURRENCY`]).
+    inflight: Arc<Semaphore>,
+    /// Of those, the ones on each declared model (its slots). Bounded: only a
+    /// model the host's role map declares ever gets an entry.
+    models: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    /// Body-less reads ([`PER_LANE_READS`]).
+    reads: Arc<Semaphore>,
+}
+
+impl Default for LaneGates {
+    fn default() -> Self {
+        let gate = |n: u32| Arc::new(Semaphore::new(n as usize));
+        Self {
+            connections: gate(MAX_LANE_SLOTS + PER_LANE_READS),
+            bodies: gate(MAX_LANE_SLOTS),
+            models: Arc::default(),
+            inflight: gate(PER_LANE_CONCURRENCY),
+            reads: gate(PER_LANE_READS),
+        }
+    }
+}
+
+impl LaneGates {
+    /// One of the lane's `slots` permits on a declared `model`.
+    fn model(&self, model: &str, slots: u32) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let mut m = self.models.lock().unwrap_or_else(|p| p.into_inner());
+        m.entry(model.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(slots as usize)))
+            .clone()
+            .try_acquire_owned()
+            .ok()
+    }
+}
+
 struct LaneEntry {
     token: [u8; 32],
-    inflight: Arc<Semaphore>,
+    gates: LaneGates,
 }
 
 /// In-memory lane credentials. Nothing here is ever written to disk.
@@ -326,11 +377,11 @@ impl LaneRegistry {
         let mut lanes = self.lanes.lock().unwrap_or_else(|p| p.into_inner());
         let mut next = HashMap::new();
         for (lane, token) in fresh {
-            let inflight = lanes
+            let gates = lanes
                 .get(&lane)
-                .map(|e| e.inflight.clone())
-                .unwrap_or_else(|| Arc::new(Semaphore::new(PER_LANE_CONCURRENCY as usize)));
-            next.insert(lane, LaneEntry { token, inflight });
+                .map(|e| e.gates.clone())
+                .unwrap_or_default();
+            next.insert(lane, LaneEntry { token, gates });
         }
         *lanes = next;
     }
@@ -341,11 +392,8 @@ impl LaneRegistry {
     pub fn mint(&self, lane: &str) -> LaneCredential {
         let token = random_token();
         let mut lanes = self.lanes.lock().unwrap_or_else(|p| p.into_inner());
-        let inflight = lanes
-            .get(lane)
-            .map(|e| e.inflight.clone())
-            .unwrap_or_else(|| Arc::new(Semaphore::new(PER_LANE_CONCURRENCY as usize)));
-        lanes.insert(lane.to_string(), LaneEntry { token, inflight });
+        let gates = lanes.get(lane).map(|e| e.gates.clone()).unwrap_or_default();
+        lanes.insert(lane.to_string(), LaneEntry { token, gates });
         LaneCredential {
             lane: lane.to_string(),
             token,
@@ -361,12 +409,12 @@ impl LaneRegistry {
             .remove(lane);
     }
 
-    /// The lane's in-flight gate when `token_hex` is its current token.
-    pub fn verify(&self, lane: &str, token_hex: &str) -> Option<Arc<Semaphore>> {
+    /// The lane's in-flight gates when `token_hex` is its current token.
+    pub fn verify(&self, lane: &str, token_hex: &str) -> Option<LaneGates> {
         let presented = unhex32(token_hex)?;
         let lanes = self.lanes.lock().unwrap_or_else(|p| p.into_inner());
         let entry = lanes.get(lane)?;
-        constant_time_eq(&entry.token, &presented).then(|| entry.inflight.clone())
+        constant_time_eq(&entry.token, &presented).then(|| entry.gates.clone())
     }
 }
 
@@ -885,6 +933,8 @@ struct Checked {
     /// The forge router's /v1/delegate marked this call (order 2700-jake):
     /// resident-only, never a load. The header itself is never forwarded.
     delegate: bool,
+    /// The lane permits this request holds until its reply ends.
+    _permits: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
 
 /// The header opencode-router.mjs sets on a /v1/delegate call (2700-jake).
@@ -1120,7 +1170,7 @@ impl Relay {
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
         // 1. Identity, before anything else and before any upstream byte.
-        let (lane, gate, mut buf) = match self.read_preamble(&mut guest, initial).await {
+        let (lane, gates, mut buf) = match self.read_preamble(&mut guest, initial).await {
             Some(v) => v,
             None => {
                 // Silent drop: no status, no reason.
@@ -1130,8 +1180,9 @@ impl Relay {
                 return;
             }
         };
-        // 2. Per-lane concurrency.
-        let Ok(_permit) = gate.try_acquire_owned() else {
+        // 2. Per-lane concurrency: the connection here, the request's own gate
+        // in read_and_check, once its route is known and before its body.
+        let Ok(_connection) = gates.connections.clone().try_acquire_owned() else {
             self.refuse(
                 &mut guest,
                 &lane,
@@ -1142,7 +1193,10 @@ impl Relay {
             return;
         };
         // 3. Parse + policy.
-        let checked = match self.read_and_check(&mut guest, &mut buf, &lane).await {
+        let checked = match self
+            .read_and_check(&mut guest, &mut buf, &lane, &gates)
+            .await
+        {
             Ok(c) => c,
             Err((route, refusal)) => {
                 self.refuse(&mut guest, &lane, &route, refusal).await;
@@ -1446,7 +1500,7 @@ impl Relay {
         &self,
         guest: &mut S,
         mut buf: Vec<u8>,
-    ) -> Option<(String, Arc<Semaphore>, Vec<u8>)> {
+    ) -> Option<(String, LaneGates, Vec<u8>)> {
         let mut chunk = [0u8; 256];
         let nl = tokio::time::timeout(self.config.preamble_timeout, async {
             loop {
@@ -1487,8 +1541,8 @@ impl Relay {
         // stopped forge's revocation) take effect on the next request rather
         // than lingering in the tray. Rate-limited inside.
         self.refresh_lanes().await;
-        let gate = self.lanes.verify(lane, token)?;
-        Some((lane.to_string(), gate, buf[nl + 1..].to_vec()))
+        let gates = self.lanes.verify(lane, token)?;
+        Some((lane.to_string(), gates, buf[nl + 1..].to_vec()))
     }
 
     /// Parse one request head with httparse, apply the route, framing and cap
@@ -1499,6 +1553,7 @@ impl Relay {
         guest: &mut S,
         buf: &mut Vec<u8>,
         lane: &str,
+        gates: &LaneGates,
     ) -> Result<Checked, (String, Refusal)> {
         let idle = self.config.idle_timeout;
         let mut chunk = vec![0u8; 64 * 1024];
@@ -1606,6 +1661,20 @@ impl Relay {
             .iter()
             .any(|v| v.eq_ignore_ascii_case("100-continue"));
 
+        // Per-lane concurrency, before a body byte is read. Only a chat body
+        // can name a declared model, so everything else takes its general
+        // permit here too; a chat body's second permit waits for its model.
+        let at_cap = || err(Refusal::new(429, "lane-concurrency-cap"));
+        let take = |g: &Arc<Semaphore>| g.clone().try_acquire_owned().map_err(|_| at_cap());
+        let chat = route.path == "/api/v1/chat/completions";
+        let mut permits = match route.body {
+            BodyKind::None => vec![take(&gates.reads)?],
+            BodyKind::Json | BodyKind::Media => vec![take(&gates.bodies)?],
+        };
+        if route.body != BodyKind::None && !chat {
+            permits.push(take(&gates.inflight)?);
+        }
+
         // Body: exactly Content-Length bytes; anything after is pipelining.
         let mut body = buf[head_len..].to_vec();
         if body.len() > content_length {
@@ -1653,6 +1722,14 @@ impl Relay {
             if !approved.contains(&model) {
                 return Err(err(Refusal::with(403, "model-not-approved", &model)));
             }
+            if chat {
+                let slots = self.chat_guard.as_ref().map_or(0, |g| g.slots(&model));
+                permits.push(if slots > PER_LANE_CONCURRENCY {
+                    gates.model(&model, slots).ok_or_else(at_cap)?
+                } else {
+                    take(&gates.inflight)?
+                });
+            }
             checked_model = Some(model);
         }
         Ok(Checked {
@@ -1662,6 +1739,7 @@ impl Relay {
             accept,
             body,
             delegate,
+            _permits: permits,
         })
     }
 }
@@ -1682,9 +1760,11 @@ pub fn opted_in_from(value: Option<&str>) -> bool {
 
 // ─── The dialer (platform-neutral) ───────────────────────────────────────────
 
-/// Parked tray connections kept open per VM boot. Two per lane is the lane
-/// cap; four covers two busy lanes without a dial on the request path.
-pub const PARKED_DIALS: usize = 4;
+/// Tray connections per VM boot, parked or serving: each worker serves its
+/// connection to the end, so this bounds every lane's requests TOGETHER. It
+/// covers two lanes at their bound, reads included (2753-q6mt): four let one
+/// lane's answers leave none for its own /health read.
+pub const PARKED_DIALS: usize = 2 * (MAX_LANE_SLOTS + PER_LANE_READS) as usize;
 /// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
 /// then 8 s; back to 1 s after a successful dial.
 #[derive(Debug)]
@@ -1822,7 +1902,9 @@ async fn dial_worker<D, F, S>(
 
 pub mod chat;
 pub mod embed;
-pub use chat::{AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body};
+pub use chat::{
+    AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body, chat_load_body_with_args,
+};
 
 #[cfg(test)]
 #[path = "tests.rs"]

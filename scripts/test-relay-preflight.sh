@@ -49,7 +49,7 @@ case "$_pb" in ./*) _pb="$ROOT/${_pb#./}" ;; esac
 # The deciders relay-preflight.sh shells out to, by their OWN relative
 # location — copied into every scratch repo's scripts/ dir so they judge the
 # SCRATCH tree, never this checkout's.
-DECIDER_FILES="timing-log.sh plan-binary-probe.sh check-script-exec-bits.sh check-scorable-obligation-added.sh check-refusal-affordance-added.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh litmus-covering-specs.sh"
+DECIDER_FILES="timing-log.sh plan-binary-probe.sh check-scorable-obligation-added.sh preflight-fixtures-default-target.sh check-issue-citation-convention.sh litmus-covering-specs.sh"
 
 # _seed <dir>: a fresh repo at <dir> with relay-preflight.sh and every decider
 # it calls, one base commit, branch "linux-next".
@@ -69,14 +69,14 @@ _seed() {
     for f in $DECIDER_FILES; do
         [ -f "$ROOT/scripts/$f" ] && cp "$ROOT/scripts/$f" "$d/scripts/$f"
     done
-    # check-script-exec-bits.sh's own filtering lives in a sibling awk file;
     # check-added-test-is-referenced.lua declares its reference surfaces in a
-    # sibling manifest. Both are data these deciders read, not code this
-    # script calls, so DECIDER_FILES (a list of .sh basenames) never covers
-    # them.
+    # sibling manifest: data the decider reads, not code this script calls,
+    # so DECIDER_FILES (a list of .sh basenames) never covers it.
     # 1384-ddua: check-bash-dialect is a Lua decider on the one runner.
     mkdir -p "$d/scripts/lua"
     cp "$ROOT/scripts/lua/check-bash-dialect.lua" "$d/scripts/lua/"
+    # 2754-yygq: the exec-bit and refusal-affordance deciders are Lua since their port.
+    cp "$ROOT/scripts/lua/check-script-exec-bits.lua" "$ROOT/scripts/lua/check-refusal-affordance-added.lua" "$d/scripts/lua/"
     # 1577-568c: the carried-obligation guard and the rule it reads.
     cp "$ROOT/scripts/lua/check-carried-obligations.lua" "$d/scripts/lua/"
     cp "$ROOT/scripts/lua/check-gate-step-regimes.lua" "$d/scripts/lua/"
@@ -88,6 +88,9 @@ _seed() {
     cp "$ROOT/scripts/lua/check-rust-source-pin-added.lua" "$d/scripts/lua/"
     # 2632-fmvu: check-added-test-is-referenced is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-added-test-is-referenced.lua" "$d/scripts/lua/"
+    # 2768-ys8s: it requires common.proc, resolved from this tree's lib/lua.
+    mkdir -p "$d/lib/lua/common"
+    cp "$ROOT/lib/lua/common/proc.lua" "$d/lib/lua/common/"
     # 2701-gr4c: check-jq-callsite-ratchet is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-jq-callsite-ratchet.lua" "$d/scripts/lua/"
     cp "$ROOT/scripts/lua/check-plan-binary-probe-usage.lua" "$d/scripts/lua/"
@@ -105,7 +108,6 @@ _seed() {
     # root (1443-w9hf); gitignored in the real checkout, so here too, or the
     # next run in the same clone reads dirty.
     printf '.cache/\n' > "$d/.gitignore"
-    [ -f "$ROOT/scripts/lib/exec-bits-filter.awk" ] && cp "$ROOT/scripts/lib/exec-bits-filter.awk" "$d/scripts/lib/"
     [ -f "$ROOT/scripts/test-reference-surfaces.manifest" ] && cp "$ROOT/scripts/test-reference-surfaces.manifest" "$d/scripts/"
     chmod +x "$d"/scripts/*.sh
     # trace-coverage.lua --gate (whole-tree: every @trace spec: token in the
@@ -383,12 +385,13 @@ scratch_git "$CLONE_H" "${GC[@]}" checkout -qb work/port
 # refuse this ref for an unrelated reason. It was check-no-python-scripts until
 # 1630-dwab ported that one to Lua; deleting a .lua pays nothing. It was then
 # check-jq-callsite-ratchet until 2701-gr4c ported that one too, then
-# check-litmus-pin-claims until 2706-pxc6.
-scratch_git "$CLONE_H" "${GC[@]}" rm -q scripts/check-script-exec-bits.sh
-sed -i.bak -e 's/ check-script-exec-bits / /' -e '/^        check-script-exec-bits) /d' "$CLONE_H/scripts/relay-preflight.sh"
+# check-litmus-pin-claims until 2706-pxc6, then check-script-exec-bits until
+# 2754-yygq.
+scratch_git "$CLONE_H" "${GC[@]}" rm -q scripts/check-scorable-obligation-added.sh
+sed -i.bak -e 's/ check-scorable-obligation-added / /' -e '/^        check-scorable-obligation-added) /d' "$CLONE_H/scripts/relay-preflight.sh"
 rm -f "$CLONE_H/scripts/relay-preflight.sh.bak"
 scratch_git "$CLONE_H" "${GC[@]}" add -A
-scratch_git "$CLONE_H" "${GC[@]}" commit -qm "port: retire check-script-exec-bits and repoint the tool"
+scratch_git "$CLONE_H" "${GC[@]}" commit -qm "port: retire check-scorable-obligation-added and repoint the tool"
 scratch_git "$CLONE_H" "${GC[@]}" checkout -q linux-next
 _run "$CLONE_H" work/port --base origin/linux-next
 if [ "$RC" = 0 ] && grep -q '^ok:relay-preflight:' <<<"$OUT" && grep -q '^item: reexec:merged-copy ok' <<<"$ERR" \
@@ -406,7 +409,7 @@ fi
 CLONE_W="$W/clone-w"
 _clone "$BASE_BARE" "$CLONE_W"
 scratch_git "$CLONE_W" "${GC[@]}" checkout -qb work/silent
-printf '\n# touched\n' >> "$CLONE_W/scripts/check-script-exec-bits.sh"
+printf '\n# touched\n' >> "$CLONE_W/scripts/check-scorable-obligation-added.sh"
 scratch_git "$CLONE_W" "${GC[@]}" add -A
 scratch_git "$CLONE_W" "${GC[@]}" commit -qm "touch a decider, pay nothing"
 scratch_git "$CLONE_W" "${GC[@]}" checkout -qb work/waived

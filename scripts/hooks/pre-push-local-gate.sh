@@ -46,7 +46,7 @@
 # as a modification. It qualifies only when the pushed blob is a byte-exact
 # append-only extension of the remote blob, every added line satisfies the
 # attestation grammar with LOCAL_SHA == REMOTE_SHA, and
-# check-mo-full-attestations.sh accepts the whole ledger. Anything else
+# scripts/lua/check-mo-full-attestations.lua accepts the whole ledger. Anything else
 # (rewrites, truncations, README.md, nested paths) falls to the full gate.
 #
 # BYPASS
@@ -940,7 +940,7 @@ attempt_plan_only_lane() {
                     # 'M' — the one modification with a build-free
                     # verifiable closure: append-only extension of the
                     # remote blob, marker grammar over the added lines, and
-                    # check-mo-full-attestations.sh (all below). Before this
+                    # check-mo-full-attestations.lua (all below). Before this
                     # branch, every full-mode cycle paid a full-gate re-run
                     # (~2.5 min measured) to push a 3-line bookkeeping
                     # commit whose content the dedicated checker already
@@ -1346,7 +1346,7 @@ attempt_plan_only_lane() {
     # RESOLVED IS NOT THE SAME AS CURRENT, and this lane was the one consumer
     # that never asked. It calls resolve_plan_binary and nothing on this path
     # called plan_binary_is_stale — while SIX other consumers
-    # (build.sh's fragment-events-land call site, check-mo-full-attestations.sh,
+    # (build.sh's fragment-events-land call site, check-mo-full-attestations.lua,
     # check-resumable-claim-dirt.sh, archive-plan-packets.sh and two fixtures)
     # call ensure_fresh_plan_binary. The lane standing in front of the trunk
     # skipped the freshness check that the scripts behind it all run.
@@ -1902,15 +1902,31 @@ attempt_plan_only_lane() {
     # (grammar on every file, commit reachability for this host's own file),
     # exactly as ./build.sh --check would have. Fail closed when it is
     # absent; fragment-only pushes are unaffected.
+    #
+    # PORTED to Lua (2764-phiz/2764-sbrf): scripts/lua/check-mo-full-attestations.lua
+    # through the one runner (`plan_bin`, resolved above). EVERY way the
+    # checker cannot be asked refuses with its own named reason, never a
+    # silent pass (coordinator ruling): the checker absent, no runner, a
+    # runner that resolved but does not run here, and a runner that predates
+    # `script run`. Pinned by scripts/lua/test-pre-push-mo-full-lane.lua.
     if [[ $att_seen -eq 1 ]]; then
-        if [[ -f scripts/check-mo-full-attestations.sh ]]; then
-            if ! out="$(bash scripts/check-mo-full-attestations.sh 2>&1)"; then
-                echo "plan-only lane: validation FAILED — check-mo-full-attestations refused (full gate required):" >&2
-                echo "$out" | head -6 | sed 's/^/  /' >&2
-                return 1
-            fi
-        else
-            echo "plan-only lane: not applicable — scripts/check-mo-full-attestations.sh absent while the push touches plan/mo-full-attestations.d/ (fail closed; full gate required)" >&2
+        if [[ ! -f scripts/lua/check-mo-full-attestations.lua ]]; then
+            echo "plan-only lane: not applicable — scripts/lua/check-mo-full-attestations.lua absent while the push touches plan/mo-full-attestations.d/ (fail closed; full gate required)" >&2
+            return 1
+        elif [[ -z "$plan_bin" && -n "$plan_not_runnable" ]]; then
+            echo "plan-only lane: validation COULD-NOT-RUN — check-mo-full-attestations: $plan_not_runnable resolved but does not run here (full gate required)" >&2
+            return 1
+        elif [[ -z "$plan_bin" ]]; then
+            echo "plan-only lane: validation COULD-NOT-RUN — check-mo-full-attestations: no tillandsias-plan resolves to run it (full gate required)" >&2
+            echo "  remedy: cargo build --release -p tillandsias-plan (or scripts/cycle-preflight.sh), then push again" >&2
+            return 1
+        elif ! grep -qx script <<<"$("$plan_bin" capabilities 2>/dev/null)"; then
+            echo "plan-only lane: validation COULD-NOT-RUN — check-mo-full-attestations: $plan_bin predates \`script run\`, so the check was not asked (full gate required)" >&2
+            echo "  remedy: cargo build --release -p tillandsias-plan (or scripts/cycle-preflight.sh), then push again" >&2
+            return 1
+        elif ! out="$("$plan_bin" script run scripts/lua/check-mo-full-attestations.lua 2>&1)"; then
+            echo "plan-only lane: validation FAILED — check-mo-full-attestations refused (full gate required):" >&2
+            echo "$out" | head -6 | sed 's/^/  /' >&2
             return 1
         fi
     fi
@@ -2473,6 +2489,14 @@ if [[ -f scripts/lua/check-added-test-is-referenced.lua ]]; then
             echo "${YLW}  ${_addedtest_out}${RST}" >&2
             printf '%s\n' "$_addedtest_detail" | head -8 | sed 's/^/  /' >&2
             echo "  Run it by hand and it will pass. That pass means nothing." >&2
+            ;;
+        1:refused:added-test-referenced:git-could-not-run)
+            # 2768-ys8s: git did not run (missing, timed out, killed), so the
+            # guard has NO answer. Before common.proc this printed ok.
+            TILLANDSIAS_HOOK_DECIDER="added-test-is-referenced" \
+            refuse "the added-test reference check could not run git, so it has no answer (2768-ys8s): ${_addedtest_out}" \
+                   "$(printf '%s' "$_addedtest_detail" | head -6)" \
+                   "Make git runnable for the hook (PATH, timeout), then push again."
             ;;
         3:could-not-run:*)
             echo "${YLW}note: ${_addedtest_out} — added-test reference check not asked (rebuild: cargo build --release -p tillandsias-plan)${RST}" >&2

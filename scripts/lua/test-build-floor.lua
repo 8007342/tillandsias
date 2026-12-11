@@ -13,7 +13,7 @@
 --   7 a litmus whose every step named a skip is NOT-RUN by name, not "ran"; a passing control is ran (2638-u5pu)
 -- Each sabotage asserts it changed what it meant to (a no-op sabotage reads
 -- exactly like a passing check).
--- Verdict: ok:build-floor:7-arms (0) | violation:build-floor:<arm>:<why> (1)
+-- Verdict: ok:build-floor:10-arms (0) | violation:build-floor:<arm>:<why> (1)
 local BIN = env.get("TILLANDSIAS_PLAN_BIN")
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms) return proc.run{ argv = argv, timeout_ms = ms or 60000 } end
@@ -38,6 +38,9 @@ g({ "init", "-q", "-b", "main" })
 fs.write(S .. "/Cargo.toml", '[package]\nname = "floorfx"\nversion = "0.1.0"\nedition = "2021"\n')
 fs.write(S .. "/src/main.rs", "fn main() {}\n")
 fs.write(S .. "/plan/index.d/a.yaml", "packets:\n  - order: 9999-test\n")
+-- 2781-9jud: the floor refuses a named litmus bound under no spec, so the scratch
+-- tree binds the ones the arms below run (a real diff adding a litmus binds it too).
+fs.write(S .. "/openspec/litmus-bindings.yaml", "specs:\n- spec_id: floorfx\n  litmus_tests:\n  - litmus:slow-thing\n  - litmus:display-thing\n")
 g({ "add", "-A" }); g({ "commit", "-q", "-m", "base" })
 local BASE = text.trim(g({ "rev-parse", "HEAD" }).stdout or "")
 
@@ -93,6 +96,25 @@ v, code = floor()
 if code ~= 1 or not v:find("litmus-missing:ghost-test", 1, true) then fail(5, "missing-litmus-not-red:" .. v) end
 reset()
 
+-- 5b the packet retires a litmus whose yaml THIS diff deletes: retired:<x>,
+-- not litmus-missing (2114-sdj6). The arm-5 commit above is the negative
+-- control: ghost-test is named and absent but deleted by nothing, and stays red.
+fs.mkdir(S .. "/openspec/litmus-tests")
+fs.write(S .. "/openspec/litmus-tests/litmus-old-thing.yaml", "name: litmus:old-thing\nsize: quick\n")
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "old litmus" })
+local B5 = text.trim(g({ "rev-parse", "HEAD" }).stdout or "")
+fs.write(S .. "/plan/index.d/r.yaml", "packets:\n  - order: 9999-test\n    context: retire litmus:old-thing\n")
+g({ "rm", "-q", "openspec/litmus-tests/litmus-old-thing.yaml" })
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "retire" })
+if fs.exists(S .. "/openspec/litmus-tests/litmus-old-thing.yaml") then fail("5b", "sabotage-changed-nothing") end
+local r5 = proc.run{ argv = { BIN, "script", "run", FLOOR }, timeout_ms = 180000,
+    env = { TILLANDSIAS_FLOOR_ROOT = S, TILLANDSIAS_FLOOR_BASE = B5, TILLANDSIAS_FLOOR_ORDER = "9999-test" } }
+local o5 = (r5.stdout or "") .. "\n" .. (r5.stderr or "")
+if r5.code ~= 0 or o5:find("litmus-missing:old-thing", 1, true) or not o5:find("retired:old-thing", 1, true) then
+    fail("5b", "deleted-litmus-not-retired:rc=" .. tostring(r5.code))
+end
+reset()
+
 -- 6 a row that QUOTES a verdict containing "-litmus:" names no litmus (2626-yzqe)
 fs.write(S .. "/plan/index.d/c.yaml", "packets:\n  - order: 9999-test\n    notes: \"reports ok:tool-materialize-litmus:arm-surfaced:5/5\"\n")
 if not (fs.read(S .. "/plan/index.d/c.yaml") or ""):find("-litmus:arm-surfaced", 1, true) then fail(6, "sabotage-changed-nothing") end
@@ -123,5 +145,33 @@ stub(1, 0)
 v, code = floor()
 if code ~= 0 or not v:find("litmus=1ran/0skipped/0not-run", 1, true) then fail(7, "control-pass-not-counted-ran:" .. v) end
 
+
+-- 8 (2781-9jud) a TOMBSTONED litmus the row names is retired:<x> and never run;
+-- one neither bound nor tombstoned is refused with its remedy. Arm 7's bound
+-- display-thing, run through the same stub, is the control that a bound one runs.
+fs.write(S .. "/openspec/litmus-tests/litmus-gone-thing.yaml", "# @tombstone retired by the fixture\nname: litmus:gone-thing\nstatus: retired\nsize: quick\n")
+fs.write(S .. "/openspec/litmus-tests/litmus-loose-thing.yaml", "name: litmus:loose-thing\nsize: quick\n")
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "tombstoned and loose litmus" })
+local B8 = text.trim(g({ "rev-parse", "HEAD" }).stdout or "")
+local function floor_at(base)
+    local r = proc.run{ argv = { BIN, "script", "run", FLOOR }, timeout_ms = 180000,
+        env = { TILLANDSIAS_FLOOR_ROOT = S, TILLANDSIAS_FLOOR_BASE = base, TILLANDSIAS_FLOOR_ORDER = "9999-test" } }
+    return text.trim(r.stdout or ""):match("([^\n]*)$") or "", r.code, (r.stdout or "") .. "\n" .. (r.stderr or "")
+end
+fs.write(S .. "/plan/index.d/t.yaml", "packets:\n  - order: 9999-test\n    verifiable_closure: litmus:gone-thing\n")
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "row names the tombstoned one" })
+local o8a
+v, code, o8a = floor_at(B8)
+if code ~= 0 or not o8a:find("retired:gone-thing", 1, true) or not v:find("litmus=0ran/", 1, true) then
+    fail("8a", "tombstoned-litmus-not-retired:" .. v)
+end
+g({ "reset", "-q", "--hard", B8 })
+fs.write(S .. "/plan/index.d/u.yaml", "packets:\n  - order: 9999-test\n    verifiable_closure: litmus:loose-thing\n")
+g({ "add", "-A" }); g({ "commit", "-q", "-m", "row names the loose one" })
+local o8b
+v, code, o8b = floor_at(B8)
+if code ~= 1 or not v:find("litmus-unbound:loose-thing", 1, true) or not o8b:find("remedy: bind it", 1, true) then
+    fail("8b", "unbound-litmus-not-refused:" .. v)
+end
 run({ "rm", "-rf", S })
-verdict.emit("ok:build-floor:7-arms", 0)
+verdict.emit("ok:build-floor:10-arms", 0)

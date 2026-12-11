@@ -395,11 +395,11 @@ _CLASS_SET_MEMO=""      # computed once per run; empty until first asked
 # by scripts/lua/scan-cargo-test-repo-roots.lua --list (headless + its path-dep
 # closure), and gate step 954 runs that scanner's --check so a new embedded or
 # read path cannot be missed here. Every uncertainty in the scan WIDENS this.
-_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
+_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
 # ORDER 2440-8893: what the two clippy passes COMPILE IN, in the selector's grammar, GENERATED by
 # scripts/lua/scan-cargo-test-repo-roots.lua --list --workspace --compile-only (include*! targets, build.rs
 # reads). Run-time reads are not clippy's input; step 954 --checks this list (a gap refuses).
-_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/fleet-activity.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
+_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/fleet-activity.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
 
 _class_set_once() {
     [ -n "$_CLASS_SET_MEMO" ] && return 0
@@ -1539,6 +1539,7 @@ _preflight_preconditions() {
 check-no-python-scripts.lua|policy-binary|compiles before it resolves (its first command is `cargo build -p tillandsias-policy`); runs only when that binary already exists
 check-no-competing-gate.sh|gate-context|answers about a RUNNING gate's dispatch, not about the tree; it has no subject outside one
 check-tracked-files-unwritten.lua|gate-context|compares against a snapshot the gate takes at its own start; outside a gate there is nothing to compare
+check-test-baseline.lua|gate-context|judges the transcript of the cargo test the gate itself runs (--from <transcript>); outside a gate there is no run to judge (2763-gz9t)
 PRECONDS
 }
 
@@ -4501,7 +4502,7 @@ if [[ "$FLAG_TEST" == true ]]; then
     _test_rc=0
     _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1 |
         tee "$_TEST_TRANSCRIPT" || _test_rc="${PIPESTATUS[0]}"
-    if ! _test_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_TEST_TRANSCRIPT")"; then
+    if ! _test_baseline_verdict="$(_run_lua_decider "scripts/lua/check-test-baseline.lua" --from "$_TEST_TRANSCRIPT")"; then
         _error "$_test_baseline_verdict"
         _error "the workspace failure set moved (cargo rc=$_test_rc) — see the named tests above; transcript: $_TEST_TRANSCRIPT"
         _error "if a failure is genuinely pre-existing, file its issue and add its key to scripts/test-known-red.txt"
@@ -4948,7 +4949,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-script-exec-bits.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-script-exec-bits.lua" 2>&1; then
         _error "a script is invoked by path but tracked non-executable (731-d89b) — see the verdict line above"
         exit 1
     fi
@@ -5533,6 +5534,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Test-baseline fixture passed"
+    _step "Checking blocking-counts --epic reproduces the selector's frontier (1081-gynk)..."
+    if ! _run_lua_decider "scripts/lua/test-blocking-counts-epic.lua" 2>&1; then
+        _error "blocking-counts --epic no longer reproduces the selector's frontier blocking= — a coordinator checking a figure cannot tell wrong from mis-asked (1081-gynk)"
+        exit 1
+    fi
 
     # Order 843-624y. Compaction is the ONE ledger operation that can destroy:
     # everything else here is append-only. Both compaction paths used to report
@@ -5630,6 +5636,56 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Capability-row truth fixture passed"
+    _step "Checking common.shell runs embedded shell as a file with empty stdin, strict, and its pilot names a shell that cannot run (2775-rq38)..."
+    if ! _run_lua_decider "scripts/lua/test-common-shell.lua" 2>&1; then
+        _error "common.shell or its pilot (check-no-python-scripts.lua) lets a stdin-reading child eat the script, or reads a missing shell as an answer (2775-rq38)"
+        exit 1
+    fi
+    _step "Checking no new script hands a shell its script on stdin or as a string (2775-rq38, shrink-only)..."
+    if ! _run_lua_decider "scripts/lua/check-raw-shell-sites-ratchet.lua" 2>&1; then
+        _error "raw-shell-sites ratchet: a new raw <shell> -s/-c site, or the floor lists a fixed one (scripts/portability/raw-shell-sites-floor.txt)"
+        exit 1
+    fi
+    _step "Checking common.proc types process outcomes and its pilot refuses a git that cannot run (2768-ys8s)..."
+    if ! _run_lua_decider "scripts/lua/test-common-proc-outcome.lua" 2>&1; then
+        _error "common.proc or its pilot (check-added-test-is-referenced.lua) reads a process that never ran as an answer (2768-ys8s)"
+        exit 1
+    fi
+    _step "Checking no new decider calls proc.run without reading its outcome (2768-ys8s, shrink-only)..."
+    if ! _run_lua_decider "scripts/lua/check-proc-outcome-ratchet.lua" 2>&1; then
+        _error "proc-outcome ratchet: a new decider ignores proc.run's outcome, or the floor lists a fixed one (scripts/portability/proc-outcome-unread-floor.txt)"
+        exit 1
+    fi
+    _step "Checking plan_lua_run refuses a host that cannot run Lua by name, and local-ci's pilot archives could-not-run (2770-4fk6)..."
+    if ! _run_lua_decider "scripts/lua/test-plan-lua-run.lua" 2>&1; then
+        _error "plan_lua_run (scripts/plan-binary-probe.sh) or local-ci.sh's dead-env pilot reads a runner that never ran as an answer (2770-4fk6)"
+        exit 1
+    fi
+    _step "Checking the capability probe resolves a debug-only build (1154-6big)..."
+    if ! _run_lua_decider "scripts/lua/test-resolve-probe-finds-a-debug-binary.lua" 2>&1; then
+        _error "host-capability-probe.sh no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
+        exit 1
+    fi
+    _step "Checking headless integration tests reach production code (1138-qvjf)..."
+    if ! _run_lua_decider "scripts/lua/check-integration-tests-reach-production.lua" 2>&1; then
+        _error "a headless integration test reaches nothing outside its own file — it can only test its own mocks (1138-qvjf)"
+        exit 1
+    fi
+    _step "Checking the MO-FULL attestation checker's Lua port agrees with the .sh (2764-phiz)..."
+    if ! _run_lua_decider "scripts/lua/test-check-mo-full-attestations.lua" 2>&1; then
+        _error "check-mo-full-attestations.lua and .sh disagree on a ledger, or one stopped refusing a bad one (2764-phiz)"
+        exit 1
+    fi
+    _step "Checking the pre-push lane refuses by name when the attestation checker cannot run (2764-sbrf)..."
+    if ! _run_lua_decider "scripts/lua/test-pre-push-mo-full-lane.lua" 2>&1; then
+        _error "the plan-only lane no longer refuses an attestation push by name when its Lua checker or runner is missing or stale (2764-sbrf)"
+        exit 1
+    fi
+    _step "Checking the image-build convergence test's Lua port agrees with the .sh (2765-38p7)..."
+    if ! _run_lua_decider "scripts/lua/test-image-build-convergence-parity.lua" 2>&1; then
+        _error "test-image-build-convergence .lua and .sh disagree on a world, or one stopped refusing a broken build-image.sh (2765-38p7)"
+        exit 1
+    fi
 
     # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
@@ -5637,7 +5693,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 2026-08-18, where 799-j4xd's fix was in the file and not in the server the
     # session actually reached. This fixture pins the join that can see it.
     _step "Checking the live MCP server build join (823-u3k9)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-mcp-live-build.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-mcp-live-build.lua" 2>&1; then
         _error "the live-build join broke — a stale MCP server can read healthy again"
         exit 1
     fi
@@ -6032,7 +6088,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "the workspace tests left entries in their temp dir (the REFUSED lines above name them) — 2408-rkvd"
         exit 1
     fi
-    if ! _ws_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_WS_TEST_TRANSCRIPT")"; then
+    if ! _ws_baseline_verdict="$(_run_lua_decider "scripts/lua/check-test-baseline.lua" --from "$_WS_TEST_TRANSCRIPT")"; then
         _error "$_ws_baseline_verdict"
         _error "the workspace suite's failure set moved (cargo rc=$_ws_test_rc) — transcript: $_WS_TEST_TRANSCRIPT"
         _error "a ledger change every shape gate calls clean can still break what the expert system can ANSWER"
@@ -6465,10 +6521,10 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # verdict (refused:/blocked:/violation:) that ships without its
     # affordance: why it refused and what clears it (operator ruling
     # 2026-09-17). Diff-scoped like the two above, so the ~500 bare standing
-    # sites (`check-refusal-affordance-added.sh --audit`, per site) are
+    # sites (`tillandsias-plan script run scripts/lua/check-refusal-affordance-added.lua -- --audit`, per site) are
     # converted by the 1247 slices rather than blocking every push.
     _step "Checking newly-added refusals carry an affordance (1470-v67y)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-refusal-affordance-added.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-refusal-affordance-added.lua" 2>&1; then
         _error "a newly-added refusal says neither why it refused nor what clears it (1247-amcu); the site and the remedy are printed above"
         exit 1
     fi
@@ -7620,8 +7676,8 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking the forge findings-persistence fixture (1063-nraf, 741-3y48; 283ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-forge-findings-persisted.sh" fixture 2>&1; then
-        _error "scripts/check-forge-findings-persisted.sh fixture failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    if ! _run_lua_decider "scripts/lua/test-forge-findings-persisted.lua" 2>&1; then
+        _error "scripts/lua/test-forge-findings-persisted.lua failed (the .sh fixture, ported in 2761-h4fg) — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the git credential helper fixture (1063-nraf; 28ms)..."

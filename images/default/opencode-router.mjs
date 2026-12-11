@@ -99,7 +99,8 @@ function loadProfile() {
     try {
       const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
-        context_budget: Number(p.context_budget) || 0, param_sets: p.param_sets || {} };
+        context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
+        param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [] };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
@@ -137,7 +138,8 @@ for (const [key, fields] of Object.entries(PROFILE.param_sets || {})) {
 // x-context-* headers, the contract shared with the B0 meter (2685-8mn5).
 // Tokens come from a per-model calibration (OPENCODE_ROUTER_CALIBRATION_FILE,
 // {"models":{"<id>":{"chars_per_token","tool_base_tokens","per_tool_tokens"}}})
-// when one exists, else the estimate ceil(chars/3). The estimate is wrong both
+// when one exists, else the estimate ceil(chars/3). (Which model a turn FITS is
+// counted separately, by countTurn below: order 2765-6kud.) The estimate is wrong both
 // ways (yoga, Qwen3-4B: tool turns under-counted 51%, prose over-counted 29-39%),
 // so over budget on an estimate is reported, never refused; over budget on a
 // calibrated count is refused with a typed answer. Budget: the profile's
@@ -405,11 +407,49 @@ function roleModels(role) {
 function roleModel(role) {
   return roleModels(role)[0];
 }
+// Two gates (2753-q6mt). serial(): one turn at a time selects a model, or sends
+// a request that makes Lemonade load one. takeSlot(): as many answers run on a
+// model as it has slots. A turn waits for a slot OUTSIDE serial(), so a long
+// answer never holds up another turn's selection.
 let queue = Promise.resolve();
 function serial(task) {
   const next = queue.then(task, task);
   queue = next.catch(() => {});
   return next;
+}
+// A model's slots: the --parallel / -np of its llamacpp_args in the role map
+// profile, at most MAX_SLOTS (the relay's per-lane bound). One without an entry,
+// and always one for a fat model.
+const MAX_SLOTS = 4;
+function slotsOf(id) {
+  if ((PROFILE.fat || []).includes(id)) return 1;
+  const np = Number(String(PROFILE.llamacpp_args?.[id] ?? "").match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]);
+  return np >= 1 ? Math.min(np, MAX_SLOTS) : 1;
+}
+const slotGates = new Map();
+// Resolves to a release function (call it once), first come first served. A
+// turn aborted while it waits leaves the line.
+function takeSlot(id, signal) {
+  let gate = slotGates.get(id);
+  if (!gate) slotGates.set(id, gate = { free: slotsOf(id), waiting: [] });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const next = gate.waiting.shift();
+    if (next) next(); else gate.free++;
+  };
+  if (signal.aborted) return Promise.reject(signal.reason);
+  if (gate.free > 0) { gate.free--; return Promise.resolve(release); }
+  return new Promise((resolve, reject) => {
+    const leave = () => {
+      gate.waiting.splice(gate.waiting.indexOf(enter), 1);
+      reject(signal.reason);
+    };
+    const enter = () => { signal.removeEventListener("abort", leave); resolve(release); };
+    gate.waiting.push(enter);
+    signal.addEventListener("abort", leave, { once: true });
+  });
 }
 function fail(res, status, message) {
   if (res.headersSent) return res.destroy();
@@ -509,7 +549,9 @@ async function admitted(model, signal) {
 // GET <base>/health gives all_models_loaded[] (model_name, type, status,
 // is_busy) and max_models (per type). Windows reaches it through the relay's read-only
 // GET /api/v1/health; Linux reaches lemond directly at inference:13305.
-// Null when /health does not answer: the request is then sent as before.
+// Null when /health does not answer (a 429, a timeout, a bad body): residency is
+// UNKNOWN, so nothing is sent that could load a model (2753-ndx6). The read is
+// retried on the busy back-off, then the turn is busy.
 // An empty list soon after a non-empty one (a failed load empties it) is NOT
 // free capacity, and an entry whose status is not "ready" is a load in flight:
 // both read as busy until /health settles.
@@ -543,7 +585,7 @@ async function residency(signal) {
     if (!r.ok) return null;
     const b = await r.json();
     if (!Array.isArray(b.all_models_loaded)) return null;
-    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status })).filter(m => m.id);
+    const loaded = b.all_models_loaded.map(m => ({ id: m.model_name ?? m.id, type: m.type, status: m.status, ctx: Number(m.recipe_options?.ctx_size) || 0 })).filter(m => m.id);
     const unsettled = loaded.some(l => !serving(l)) ||
       (!loaded.length && Date.now() - lastNonEmptyAt < SETTLE_MS);
     if (loaded.length) lastNonEmptyAt = Date.now();
@@ -561,7 +603,7 @@ async function residency(signal) {
 // evicts: it is loaded, or its pool has a free slot. A pool with no bound
 // (none in max_models, and no profile max_resident) is free.
 function admits(h, model, catalog) {
-  if (!h) return true;
+  if (!h) return false;
   if (h.loaded.some(l => l.id === model.id && serving(l))) return true;
   if (h.unsettled) return false;
   const pool = poolOf(model);
@@ -571,12 +613,18 @@ function admits(h, model, catalog) {
   return inPool.length < bound;
 }
 // Wait for a free slot in the model's pool through the busy back-off (2, 4,
-// 8, 16 s); throw Busy after the schedule. Never sends the request itself.
-async function awaitSlot(model, catalog, signal) {
+// 8, 16 s); throw Busy after the schedule. An unreadable /health waits the same
+// way and is named as such. Never sends the request itself. Returns the model
+// to send: `model`, or what instead(h) names from a readable residency.
+async function awaitSlot(model, catalog, signal, instead = () => null) {
   for (let attempt = 0; ; attempt++) {
-    if (admits(await residency(signal), model, catalog)) return;
+    const h = lastHealth = await residency(signal);
+    if (admits(h, model, catalog)) return model;
+    const other = h && instead(h);
+    if (other) return other;
     if (attempt >= BACKOFF_S.length) {
-      throw new Busy(`the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`);
+      throw new Busy(h ? `the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`
+        : `could not read which models are loaded from ${upstream}/health, so ${model.id} may not be; loading it could evict another model`);
     }
     await sleep(BACKOFF_S[attempt] * backoffUnit(), signal);
   }
@@ -587,15 +635,12 @@ async function awaitSlot(model, catalog, signal) {
 let lastHealth = null;
 async function pickResident(selected, models, fits, catalog, signal) {
   if (!selected) return selected;
-  const h = await residency(signal);
-  lastHealth = h;
-  if (admits(h, selected, catalog)) return selected;
-  const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
-  const hit = resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
-  if (hit) return hit;
-  await awaitSlot(selected, catalog, signal);
-  return selected;
+  return awaitSlot(selected, catalog, signal, h => {
+    const resident = models.filter(m => h.loaded.some(l => l.id === m.id && serving(l)) && fits(m));
+    return resident.find(m => m.labels.includes("tool-calling")) ?? resident[0];
+  });
 }
+let lastHealthForLimits = null;
 async function inventory(signal) {
   let r;
   try {
@@ -610,7 +655,36 @@ async function inventory(signal) {
   const chat = catalog.filter(m => m.downloaded && m.labels?.includes("chat") &&
     !m.recipe?.startsWith("collection.") && m.recipe !== "cloud" && !m.labels.includes("single-turn"));
   chat.catalog = catalog;
+  // The context that counts is the one the host loads a model with: what it is
+  // loaded with now, else the profile's chat_ctx_size for a role model. /models
+  // prints Lemonade's default for an idle model, whatever the host would load.
+  const h = lastHealthForLimits = await residency(signal);
+  const hosted = new Set([...Object.values(PROFILE.roles).flat(), ...PROFILE.preload]);
+  for (const m of chat) {
+    const now = h?.loaded.find(l => l.id === m.id)?.ctx;
+    if (now > 0) m.context_length = now;
+    else if (PROFILE.chat_ctx_size && hosted.has(m.id)) m.context_length = PROFILE.chat_ctx_size;
+  }
   return chat;
+}
+const outputLimit = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+async function limits(signal) {
+  let models = [];
+  try { models = await inventory(signal); } catch (e) { if (signal.aborted) throw e; }
+  const loaded = new Map((lastHealthForLimits?.loaded ?? []).map(l => [l.id, l.ctx]));
+  const hosted = new Set([...Object.values(PROFILE.roles).flat(), ...PROFILE.preload]);
+  const per = {};
+  for (const m of models) {
+    const ctx = Number(m.context_length) || 0;
+    if (ctx > 0) per[m.id] = { context: ctx, output: outputLimit(ctx),
+      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && PROFILE.chat_ctx_size ? "profile" : "models" };
+  }
+  const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
+  const pool = roleCtx.length ? roleCtx : Object.values(per);
+  let context = Math.max(0, ...pool.map(v => v.context));
+  let source = pool.find(v => v.context === context)?.source ?? "none";
+  if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
+  return { profile: PROFILE.name, context, output: context ? outputLimit(context) : 0, source, models: per };
 }
 function contentText(content) {
   if (typeof content === "string") return content;
@@ -658,12 +732,108 @@ async function classify(models, text, signal) {
     return "COMPLEX";
   }
 }
-function fitsFor(tools, chars) {
-  return m => (!tools || m.labels.includes("tool-calling")) &&
-    (!m.context_length || m.context_length >= Math.ceil(chars / 3) + 2048);
+// Turn size (order 2765-6kud). The operator's live session, 2026-12-10: the last
+// measured prompt was 42,999 tokens, ceil(chars/3)+2048 said ~70,216, and every
+// turn was refused against a 65536 context. So a turn is COUNTED, best first:
+//   tokenize  the server's /tokenize (upstream, reached by name), asked only when
+//             the estimate is near a context that matters, and never again once
+//             the server does not offer it: an exact count;
+//   session   chars per token from this session's own last usage.prompt_tokens
+//             against that request's chars: calibrated;
+//   estimate  ceil(chars/3): a bare estimate, wrong both ways (dense code or CJK
+//             under-counts, prose over-counts).
+// A count ranks the models. When no model fits, an exact count (or a calibrated
+// one more than 15% past the widest context) is refused with a typed answer
+// (refused:context-overflow, advising /compact); anything less certain is SENT to
+// the widest capable model and the server judges. A server context overflow comes
+// back as the same typed refusal, never a raw 400. A bare estimate never refuses.
+const OUTPUT_RESERVE = 2048;
+const estimateTokens = chars => Math.ceil(chars / 3);
+const sessionCal = new Map();
+let lastCal = null;
+let tokenizeOffered = null;
+function learnCalibration(model, chars, promptTokens) {
+  if (!(promptTokens > 0) || !(chars > 0)) return;
+  const cpt = chars / promptTokens;
+  sessionCal.set(model, cpt);
+  lastCal = { model, cpt };
 }
-function pick(models, task, images, tools, chars, pinnedRole = null) {
-  const fits = fitsFor(tools, chars);
+function turnText(payload) {
+  return (payload.messages || []).map(m => contentText(m.content) +
+    (m.tool_calls ? JSON.stringify(m.tool_calls) : "")).join("\n") + "\n" + JSON.stringify(payload.tools ?? []);
+}
+async function tokenize(payload, model, signal) {
+  if (tokenizeOffered === false) return 0;
+  try {
+    const r = await fetch(`${upstream}/tokenize`, { method: "POST", headers: jsonHeaders,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+      body: JSON.stringify({ model, content: turnText(payload) }) });
+    if (!r.ok) { tokenizeOffered = false; return 0; }
+    const b = await r.json();
+    const n = Array.isArray(b.tokens) ? b.tokens.length : Number(b.count ?? b.n_tokens) || 0;
+    tokenizeOffered = n > 0;
+    return n;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    tokenizeOffered = false;
+    return 0;
+  }
+}
+async function countTurn(payload, chars, models, signal) {
+  const est = estimateTokens(chars);
+  const ctxs = models.map(m => Number(m.context_length) || 0).filter(c => c > 0);
+  const near = ctxs.length && est * 2 + OUTPUT_RESERVE >= Math.min(...ctxs);
+  if (near) {
+    const widest = [...models].sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0))[0];
+    const n = await tokenize(payload, widest?.id, signal);
+    if (n > 0) return { tokens: n, source: "tokenize", exact: true, calibrated: true };
+  }
+  if (lastCal) {
+    const cpt = sessionCal.get(lastCal.model) ?? lastCal.cpt;
+    return { tokens: Math.ceil(chars / cpt), source: `session:${lastCal.model}`, exact: false, calibrated: true };
+  }
+  return { tokens: est, source: "est-chars/3", exact: false, calibrated: false };
+}
+// The widest model that meets the turn's image/tool needs, for a turn the count
+// cannot place: the server judges it.
+function widestCapable(models, images, tools) {
+  return models.filter(m => (!images || m.labels.includes("vision")) && (!tools || m.labels.includes("tool-calling")))
+    .sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0) || a.id.localeCompare(b.id))[0] ?? null;
+}
+// The typed refusal for a turn past the context, with why and remedy.
+function overflowText(tokens, source, ctx, model) {
+  return `Router LemonadeLocal refused this turn (refused:context-overflow). Why: the conversation is ${tokens ? `${tokens} tokens (${source})` : "longer than the context"}, ` +
+    `past the ${ctx || "loaded"}-token context ${model} is loaded with. Remedy: run /compact to summarise the session ` +
+    "(or start a new session), then ask again; on the host, a larger chat_ctx_size in local-models-roles.json also works.";
+}
+// The overflow reply is HTTP 400 with error.code "context_length_exceeded", the
+// OpenAI shape OpenCode parses as a context overflow and answers by compacting
+// (opencode v1.19.6 provider/error.ts parseAPICallError; session/processor.ts
+// sets needsCompaction). A prose answer with a normal stop gave it nothing to act on.
+function overflowReply(res, message, extra = {}) {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(400, { ...jsonHeaders, "cache-control": "no-store", "x-local-route-model": "none", "x-router-refusal": "context-overflow", ...extra });
+  res.end(JSON.stringify({ error: { message, type: "invalid_request_error", code: "context_length_exceeded", param: "messages" } }));
+}
+// llama-server: "request (N tokens) exceeds the available context size (C tokens)"
+// (exceed_context_size_error, 400) for one request, and "Context size has been
+// exceeded." when a --kv-unified pool shared by --parallel slots runs out: every
+// active slot then fails (server-context.cpp), and OpenCode matches neither the
+// second text nor a 500, so both become the same 400 here.
+const OVERFLOW = /context size has been exceeded|exceed[\s\S]{0,40}context|context[\s\S]{0,20}(length|size|window)|n_ctx|too many tokens|prompt is too long|maximum context/i;
+function overflowOf(status, text) {
+  if (status < 400 || status === 429 || status === 503 || !OVERFLOW.test(text)) return null;
+  let b = null;
+  try { b = JSON.parse(text); } catch {}
+  const e = b?.error ?? {};
+  return { promptTokens: Number(e.n_prompt_tokens) || 0, ctx: Number(e.n_ctx) || 0 };
+}
+function fitsFor(tools, need) {
+  return m => (!tools || m.labels.includes("tool-calling")) &&
+    (!m.context_length || m.context_length >= need);
+}
+function pick(models, task, images, tools, need, pinnedRole = null) {
+  const fits = fitsFor(tools, need);
   const role = pinnedRole ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
   for (const wanted of roleModels(role)) {
     const preferred = models.find(m => m.id === wanted && fits(m) && (!images || m.labels.includes("vision")));
@@ -705,14 +875,26 @@ async function route(req, res, payload, controller) {
   }
 }
 async function routeTurn(res, payload, controller, span) {
+  const queued = Date.now();
+  // Null: selection already answered the turn (unreachable, no fit, over budget).
+  const turn = await serial(() => selectTurn(res, payload, controller, span));
+  if (!turn) return;
+  const release = await takeSlot(turn.selected.id, controller.signal);
+  try {
+    return await sendTurn(res, payload, controller, span, turn, queued);
+  } finally {
+    release();
+  }
+}
+async function selectTurn(res, payload, controller, span) {
   let models;
   try {
     models = await inventory(controller.signal);
   } catch (e) {
-    if (e instanceof Unreachable) return explain(res, payload, unreachable(e.message));
+    if (e instanceof Unreachable) return void explain(res, payload, unreachable(e.message));
     throw e;
   }
-  if (!models.length) return explain(res, payload, "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
+  if (!models.length) return void explain(res, payload, "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
   const images = hasImages(payload.messages);
   const tools = Array.isArray(payload.tools) && payload.tools.length > 0;
   const text = [...payload.messages].reverse().find(m => m.role === "user");
@@ -721,43 +903,76 @@ async function routeTurn(res, payload, controller, span) {
   const task = pinned ?? await classify(models, contentText(text?.content), controller.signal);
   span.pinned = pinned !== null;
   span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
-  span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, chars)(m)).length;
+  const count = await countTurn(payload, chars, models, controller.signal);
+  const countHeaders = { "x-context-count-tokens": String(count.tokens), "x-context-count-source": count.source };
+  let need = count.tokens + OUTPUT_RESERVE;
+  span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, need)(m)).length;
   span.rejectedFit = models.length - span.candidates;
-  let selected = pick(models, task, images, tools, chars, pinned);
+  let selected = pick(models, task, images, tools, need, pinned);
   if (!selected) {
-    span.outcome = "fit_fail";
-    // Loud and specific: name the measured need and the largest loaded context,
-    // so a ctx_size shortfall is not mistaken for a missing capability.
-    const need = Math.ceil(chars / 3) + 2048;
-    const widest = Math.max(0, ...models.map(m => Number(m.context_length) || 0));
-    return explain(res, payload, `Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade advertises the image/tool capabilities and context length this turn needs (this turn needs ~${need} tokens; the largest context a model advertises is ${widest}). Raise that model's ctx_size on the host (chat_ctx_size in local-models-roles.json).`);
+    const widest = widestCapable(models, images, tools);
+    if (!widest) {
+      span.outcome = "fit_fail";
+      return void explain(res, payload, "Router LemonadeLocal cannot route: no downloaded local chat model in Lemonade has the image/tool capabilities this turn needs. Download one in Lemonade on the host, then ask again.");
+    }
+    const ctx = Number(widest.context_length) || 0;
+    if ((count.exact && count.tokens >= ctx) || (!count.exact && count.calibrated && count.tokens > ctx * 1.15)) {
+      span.outcome = "fit_fail";
+      return void overflowReply(res, overflowText(count.tokens, count.source, ctx, widest.id),
+        countHeaders);
+    }
+    // Uncertain: send it to the widest model and let the server judge.
+    selected = widest;
+    need = ctx;
   }
-  const queued = Date.now();
-  selected = await pickResident(selected, models, fitsFor(tools, chars), models.catalog ?? models, controller.signal);
+  selected = await pickResident(selected, models, fitsFor(tools, need), models.catalog ?? models, controller.signal);
   span.model = selected.id;
-  if (lastHealth) span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
   const metered = meter(payload, selected.id);
   span.metered = metered;
   dumpFirstTurn(payload, selected.id, metered);
   emitFirstTurn(selected.id, metered);
   if (metered.over && metered.calibrated) {
     span.outcome = "fit_fail";
-    return explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
+    return void explain(res, payload, `Router LemonadeLocal will not send this turn: it measures ${metered.tokens} tokens on ${selected.id} ` +
       `(${metered.source}), over the ${PROFILE.name} profile's first-turn budget of ${CONTEXT_BUDGET} tokens. ` +
       "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
   }
   await admitted(selected.id, controller.signal);
-  span.queueWait = Date.now() - queued;
+  return { selected, models, task, metered, countHeaders, chars };
+}
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars }, queued) {
   const body = { ...payload, model: selected.id };
-  const sent = Date.now();
-  let response;
-  try {
-    response = await upstreamFetch(`${upstream}/chat/completions`, {
+  let sent;
+  const send = () => {
+    sent = Date.now();
+    span.queueWait = sent - queued;
+    return upstreamFetch(`${upstream}/chat/completions`, {
       method: "POST", headers: jsonHeaders, body: JSON.stringify(body)
     }, controller.signal);
+  };
+  let response;
+  try {
+    // The model may have been evicted while this turn waited for its slot, so
+    // residency is read again. A send that will load holds serial() until
+    // Lemonade answers: no other turn selects or loads meanwhile.
+    response = await serial(async () => {
+      await awaitSlot(selected, models.catalog ?? models, controller.signal);
+      span.warm = lastHealth.loaded.some(l => l.id === selected.id && serving(l));
+      return span.warm ? null : await send();
+    }) ?? await send();
   } catch (e) {
     if (controller.signal.aborted || e instanceof Busy) throw e;
     return explain(res, payload, unreachable(e.cause?.code || e.message));
+  }
+  if (!response.ok) {
+    const errText = await response.text();
+    const over = overflowOf(response.status, errText);
+    if (over) {
+      span.outcome = "fit_fail";
+      return overflowReply(res, overflowText(over.promptTokens, "counted by the server", over.ctx || Number(selected.context_length) || 0, selected.id),
+        { ...countHeaders, ...metered.headers });
+    }
+    response = new Response(errText, { status: response.status, headers: response.headers });
   }
   span.outcome = response.ok ? "ok" : "upstream_err";
   res.writeHead(response.status, {
@@ -767,6 +982,7 @@ async function routeTurn(res, payload, controller, span) {
     "x-local-route-judge": judgeFor(models)?.id ?? "none",
     "x-local-route-profile": PROFILE.name,
     ...metered.headers,
+    ...countHeaders,
     "cache-control": "no-store"
   });
   if (!response.body) return res.end();
@@ -783,6 +999,8 @@ async function routeTurn(res, payload, controller, span) {
     source.on("end", () => {
       const m = tail.match(/"completion_tokens"\s*:\s*(\d+)/g);
       if (m) span.tokOut = Number(m[m.length - 1].match(/(\d+)$/)[1]);
+      const p = tail.match(/"prompt_tokens"\s*:\s*(\d+)/g);
+      if (p && response.ok) learnCalibration(selected.id, chars, Number(p[p.length - 1].match(/(\d+)$/)[1]));
       tail = "";
     });
     source.on("error", reject);
@@ -864,7 +1082,11 @@ async function routeOnly(res, payload, controller) {
   const text = [...messages].reverse().find(m => m.role === "user");
   const task = messages.length ? await classify(models, contentText(text?.content), controller.signal) : "COMPLEX";
   const chars = JSON.stringify(messages).length + JSON.stringify(payload?.tools ?? []).length;
-  const selected = pick(models, task, hasImages(messages), Array.isArray(payload?.tools) && payload.tools.length > 0, chars);
+  const routeTools = Array.isArray(payload?.tools) && payload.tools.length > 0;
+  const count = await countTurn({ messages, tools: payload?.tools }, chars, models, controller.signal);
+  let selected = pick(models, task, hasImages(messages), routeTools, count.tokens + OUTPUT_RESERVE);
+  // 2765-6kud: an uncertain count goes to the widest capable model; the server judges.
+  if (!selected && !count.exact) selected = widestCapable(models, hasImages(messages), routeTools);
   if (task === "COMPLEX" || !selected) return toCloud(task, selected ? "complex turn" : "no local model fits this turn", local);
   return answer({ target: "local", agent: "lemon-router", model: selected.id, class: task, reason: `${task} turn on a local model`, local });
 }
@@ -1003,6 +1225,18 @@ async function handle(req, res) {
       data: [...["auto", ...Object.keys(PINNED)].map(id => ({ id, object: "model", owned_by: "lemonade-router" })),
         ...EXPERT_DOMAINS.map(d => ({ id: EXPERTS_PREFIX + d, object: "model", owned_by: "tillandsias-experts" }))] }));
   }
+  // 2765-6kud: the context and output limits OpenCode needs to auto-compact,
+  // from what the host loads each chat model with (live /health ctx_size, else
+  // the profile's chat_ctx_size, else /models). Read by opencode_router_limits.
+  if (req.method === "GET" && req.url === "/v1/limits") {
+    const controller = new AbortController();
+    try {
+      return await serial(async () => {
+        res.writeHead(200, jsonHeaders);
+        res.end(JSON.stringify(await limits(controller.signal)));
+      });
+    } catch (e) { return fail(res, 502, `Local router error: ${e.message}`); }
+  }
   // 2574-lmrc: the effective role map, for the tray, a human or a test.
   if (req.method === "GET" && req.url === "/v1/roles") {
     const roles = Object.fromEntries(["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION", "EMBED", "IMAGE", "TTS", "TRANSCRIBE", "MUSIC"]
@@ -1067,7 +1301,8 @@ async function handle(req, res) {
     }
     const payload = JSON.parse(raw);
     if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
-    await serial(() => isRoute ? routeOnly(res, payload, controller) : route(req, res, payload, controller));
+    // A chat turn takes serial() itself, for selection and loading only.
+    await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
   }

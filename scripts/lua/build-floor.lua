@@ -49,6 +49,14 @@ for _, argv in ipairs({ git({ "diff", "--name-only", "--diff-filter=d", base }),
     end
 end
 log.raw("floor: " .. #changed .. " changed path(s) since " .. base:sub(1, 12))
+-- Paths this diff DELETES (2114-sdj6): a row that retires a litmus names it
+-- ("retire litmus:x"), and the same diff removes its yaml. That litmus is
+-- reported retired:<x>, never litmus-missing; one named but absent and NOT
+-- deleted by this diff stays a violation.
+local deleted = {}
+for _, l in ipairs(text.lines(out(run(git({ "diff", "--name-only", "--diff-filter=D", base }), 30000)))) do
+    if l ~= "" then deleted[l] = true end
+end
 
 local problems = {}
 
@@ -116,12 +124,32 @@ for _, p in ipairs(changed) do
 end
 local ran, skipped, skipped_names = 0, 0, {}
 local notrun, notrun_names = 0, {}
+local retired_names, tombstoned_names, unbound_names = {}, {}, {}
+-- ORDER 2781-9jud: a litmus TOMBSTONED in place (`# @tombstone <reason>` plus
+-- `status: retired`, the grammar of check-litmus-bound-or-tombstoned.lua) is
+-- skipped as retired:<name>. #2226 tombstoned ca-ephemeral and mount-cleanup
+-- keeping their yaml, so a row naming them ran them and #2240's floor went red.
+-- A name neither BOUND (a `- litmus:<name>` line in openspec/litmus-bindings.yaml)
+-- nor tombstoned is refused: no suite runs it, so a green here asserts nothing.
+local bindings = (fs.exists(at("openspec/litmus-bindings.yaml")) and fs.read(at("openspec/litmus-bindings.yaml")) or ""):gsub("\r", "")
+local function is_bound(n)
+    local esc = n:gsub("%p", "%%%0")
+    return bindings:find("\n%s*%-%s*[\"']?litmus:" .. esc .. "[\"']?%s*\n") ~= nil
+end
 for _, n in ipairs(names) do
     local file = "openspec/litmus-tests/litmus-" .. n .. ".yaml"
-    local y = fs.exists(at(file)) and fs.read(at(file)) or ""
+    local y = (fs.exists(at(file)) and fs.read(at(file)) or ""):gsub("\r", "")
     local size = y:match("\nsize:%s*(%w+)") or "?"
-    if y == "" then
+    local tomb = (y:match("^#%s*@tombstone%s+%S") or y:match("\n#%s*@tombstone%s+%S")) and y:match("\nstatus:%s*retired%s*\n")
+    if y == "" and deleted[file] then
+        retired_names[#retired_names + 1] = n
+    elseif y == "" then
         problems[#problems + 1] = "litmus-missing:" .. n
+    elseif tomb then
+        tombstoned_names[#tombstoned_names + 1] = n
+    elseif not is_bound(n) then
+        unbound_names[#unbound_names + 1] = n
+        problems[#problems + 1] = "litmus-unbound:" .. n
     elseif size == "long" or left() < 20000 then
         skipped = skipped + 1
         skipped_names[#skipped_names + 1] = n .. "(" .. (size == "long" and "size:long" or "budget") .. ")"
@@ -142,6 +170,13 @@ for _, n in ipairs(names) do
     end
 end
 if #skipped_names > 0 then log.raw("floor: skipped (the queue runs them): " .. table.concat(skipped_names, ", ")) end
+for _, n in ipairs(retired_names) do log.raw("retired:" .. n .. " — named by the packet, its yaml deleted by this diff") end
+for _, n in ipairs(tombstoned_names) do log.raw("retired:" .. n .. " — named by the packet, tombstoned in place (# @tombstone, status: retired); not run") end
+for _, n in ipairs(unbound_names) do
+    log.raw("refused:floor:litmus-unbound:" .. n)
+    log.raw("  why: litmus:" .. n .. " is bound under no spec in openspec/litmus-bindings.yaml and carries no @tombstone, so no suite runs it (2781-9jud)")
+    log.raw("  remedy: bind it under its spec in openspec/litmus-bindings.yaml, or tombstone it (# @tombstone <reason> and status: retired), or stop naming it in the row")
+end
 if #notrun_names > 0 then log.raw("floor: not-run, every step named a skip: " .. table.concat(notrun_names, ", ")) end
 log.raw("floor: litmus " .. ran .. " ran, " .. skipped .. " skipped, " .. notrun .. " not-run" .. (order ~= "" and (" (packet " .. order .. ")") or " (no work/<order> branch)"))
 

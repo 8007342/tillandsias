@@ -548,6 +548,7 @@ async fn a_lane_at_its_concurrency_cap_is_refused() {
         .verify(f.cred.lane(), &f.cred.token_hex_for_test())
         .expect("minted lane verifies");
     let _held = gate
+        .inflight
         .clone()
         .try_acquire_many_owned(PER_LANE_CONCURRENCY)
         .unwrap();
@@ -560,6 +561,183 @@ async fn a_lane_at_its_concurrency_cap_is_refused() {
     assert_eq!(status(&reply), 429, "{}", text(&reply));
     assert!(text(&reply).contains("refused:lemonade-relay:lane-concurrency-cap"));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+fn slots_policy(model: &str, args: &str) -> ChatPolicy {
+    let mut p = chat_policy();
+    p.llamacpp_args.insert(model.into(), args.into());
+    p
+}
+
+async fn slots_fixture(args: &str) -> Fixture {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![ROLE.to_string(), FAT.to_string()]));
+    let admin = FakeChatAdmin::new(&[ROLE, FAT], true);
+    let guard = Arc::new(ChatGuard::new(admin, slots_policy(ROLE, args)));
+    let relay = Arc::new(Relay::new(config, lanes, catalog).with_chat_guard(guard));
+    Fixture { relay, stub, cred }
+}
+
+/// 2753-q6mt: a model's slots come from its role-map args; two without any,
+/// one for a fat model whatever its args, and never past the bound.
+#[test]
+fn a_models_slots_are_its_declared_np_within_the_bound() {
+    for (args, want) in [
+        ("--parallel 4 --kv-unified", 4),
+        ("-np 3", 3),
+        ("--parallel=4", 4),
+        ("--parallel 64", MAX_LANE_SLOTS),
+        ("--parallel 1", PER_LANE_CONCURRENCY),
+        ("--parallel x", PER_LANE_CONCURRENCY),
+        ("-b 2048 -ub 4", PER_LANE_CONCURRENCY),
+    ] {
+        assert_eq!(slots_policy(ROLE, args).slots(ROLE), want, "{args}");
+    }
+    assert_eq!(chat_policy().slots(ROLE), PER_LANE_CONCURRENCY, "no entry");
+    assert_eq!(slots_policy(FAT, "--parallel 4").slots(FAT), 1, "fat");
+}
+
+/// 2753-q6mt: with the two general permits taken, a model that declares four
+/// slots is still served, up to four; one that declares none is refused.
+#[tokio::test]
+async fn a_declared_model_passes_the_general_cap_and_no_other_does() {
+    let chat = |cred: &LaneCredential, model: &str| delegated_chat(cred, model, false);
+    for (args, want) in [("--parallel 4", 200), ("", 429)] {
+        let f = slots_fixture(args).await;
+        let gates = f
+            .relay
+            .lanes()
+            .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+            .unwrap();
+        let _general = gates
+            .inflight
+            .clone()
+            .try_acquire_many_owned(PER_LANE_CONCURRENCY)
+            .unwrap();
+        let r = exchange(&f.relay, chat(&f.cred, ROLE)).await;
+        assert_eq!(status(&r), want, "{args}: {}", text(&r));
+        let r = exchange(&f.relay, chat(&f.cred, FAT)).await;
+        assert_eq!(status(&r), 429, "{args}: {}", text(&r));
+    }
+}
+
+/// 2753-q6mt: the declared model's own count is enforced (three here), and the
+/// lane as a whole never passes [`MAX_LANE_SLOTS`] bodies.
+#[tokio::test]
+async fn a_declared_model_is_capped_at_its_np_and_the_lane_at_the_bound() {
+    let f = slots_fixture("-np 3").await;
+    let gates = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .unwrap();
+    let held: Vec<_> = (0..3).map(|_| gates.model(ROLE, 3).unwrap()).collect();
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, false)).await;
+    assert_eq!(status(&r), 429, "a fourth on an np 3 model: {}", text(&r));
+    drop(held);
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, false)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    let _all = gates
+        .bodies
+        .clone()
+        .try_acquire_many_owned(MAX_LANE_SLOTS)
+        .unwrap();
+    let r = exchange(&f.relay, delegated_chat(&f.cred, ROLE, false)).await;
+    assert_eq!(status(&r), 429, "past the lane bound: {}", text(&r));
+}
+
+/// 2753-q6mt: the slots are for chat. A media body still takes a general
+/// permit before any of its bytes are read.
+#[tokio::test]
+async fn a_media_body_never_uses_a_models_slots() {
+    let f = slots_fixture("--parallel 4").await;
+    let gates = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .unwrap();
+    let _general = gates
+        .inflight
+        .clone()
+        .try_acquire_many_owned(PER_LANE_CONCURRENCY)
+        .unwrap();
+    let raw = b"POST /api/v1/audio/transcriptions HTTP/1.1\r\nHost: x\r\n\
+        Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 900000\r\n\r\n";
+    let r = exchange(&f.relay, with_preamble(&f.cred, raw)).await;
+    assert_eq!(status(&r), 429, "refused before its body: {}", text(&r));
+    let body = format!("{{\"model\":\"{ROLE}\",\"input\":\"x\"}}");
+    let r = exchange(
+        &f.relay,
+        with_preamble(&f.cred, &post_json("/api/v1/embeddings", &body, "")),
+    )
+    .await;
+    assert_eq!(status(&r), 429, "embeddings too: {}", text(&r));
+}
+
+/// 2753-ndx6: the reads' own gate is bounded, and it is no way round the
+/// answers' cap: reads never lend a permit to a request with a body.
+#[tokio::test]
+async fn a_lanes_reads_are_bounded_and_never_lend_a_slot() {
+    let f = fixture().await;
+    let gate = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .expect("minted lane verifies");
+    let _reads = gate
+        .reads
+        .clone()
+        .try_acquire_many_owned(PER_LANE_READS)
+        .unwrap();
+    let get = b"GET /api/v1/models HTTP/1.1\r\nHost: x\r\n\r\n";
+    let reply = exchange(&f.relay, with_preamble(&f.cred, get)).await;
+    assert_eq!(status(&reply), 429, "{}", text(&reply));
+    // Full reads do not take an answer's slot either.
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let post = post_json("/api/v1/chat/completions", &body, "");
+    let reply = exchange(&f.relay, with_preamble(&f.cred, &post)).await;
+    assert_eq!(status(&reply), 200, "{}", text(&reply));
+    // A permit is returned when the reply ends, not kept.
+    drop(_reads);
+    for _ in 0..PER_LANE_READS + 1 {
+        let reply = exchange(&f.relay, with_preamble(&f.cred, get)).await;
+        assert_eq!(status(&reply), 200, "{}", text(&reply));
+    }
+    assert_eq!(
+        gate.connections.available_permits(),
+        (MAX_LANE_SLOTS + PER_LANE_READS) as usize
+    );
+}
+
+/// 2753-ndx6: the router's own reads run no model, so a lane whose answers
+/// fill its cap can still be asked what is loaded. Refusing that read hid
+/// residency from the router exactly when the pool was busiest.
+#[tokio::test]
+async fn a_lane_at_its_cap_can_still_read_models_and_health() {
+    let f = fixture().await;
+    let gate = f
+        .relay
+        .lanes()
+        .verify(f.cred.lane(), &f.cred.token_hex_for_test())
+        .expect("minted lane verifies");
+    let _held = gate
+        .inflight
+        .clone()
+        .try_acquire_many_owned(PER_LANE_CONCURRENCY)
+        .unwrap();
+    for route in ["/api/v1/models", "/api/v1/health"] {
+        let raw = format!("GET {route} HTTP/1.1\r\nHost: x\r\n\r\n");
+        let reply = exchange(&f.relay, with_preamble(&f.cred, raw.as_bytes())).await;
+        assert!(
+            !text(&reply).contains("lane-concurrency-cap"),
+            "{route}: {}",
+            text(&reply)
+        );
+    }
 }
 
 #[test]
@@ -1440,6 +1618,31 @@ fn without_a_profile_ctx_the_load_names_the_model_only() {
     );
     let v: serde_json::Value = serde_json::from_str(&chat_load_body("Qwen4", Some(65536))).unwrap();
     assert_eq!(v["ctx_size"], 65536);
+}
+
+// ─── 2708-mmnv: a role model's profile llamacpp_args ride its guard load ──
+
+#[tokio::test]
+async fn a_guard_load_carries_the_models_profile_llamacpp_args_and_others_carry_none() {
+    let mut p = chat_policy();
+    p.llamacpp_args.insert(
+        "Qwen3-4B-Instruct-2507-GGUF".into(),
+        "--parallel 4 --kv-unified".into(),
+    );
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), p);
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+    let loads = admin.loads.lock().unwrap().clone();
+    let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
+    assert_eq!(v["llamacpp_args"], "--parallel 4 --kv-unified");
+    assert_eq!(v["ctx_size"], 32768);
+    assert!(v.get("save_options").is_none(), "never persisted");
+
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    assert!(guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok());
+    let v: serde_json::Value = serde_json::from_str(&admin.loads.lock().unwrap()[0]).unwrap();
+    assert!(v.get("llamacpp_args").is_none(), "no entry, no args: {v}");
 }
 
 // ─── 2700-jake (B-W2): a delegated call is resident-only, cap 1 per fat model ─

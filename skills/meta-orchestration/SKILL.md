@@ -278,7 +278,7 @@ nothing parses unless the litmus launcher runs; an operator-prompt or `./repeat`
 cycle emits it into the void. `record` closes that: it runs the SAME
 verification and appends the verified line to the per-host ledger under
 `plan/mo-full-attestations.d/<host>.md`, a committed, machine-parseable log the
-local gate (`scripts/check-mo-full-attestations.sh`, wired into
+local gate (`scripts/lua/check-mo-full-attestations.lua`, wired into
 `./build.sh --check`) re-verifies. Automation consumes the ledger, never the
 transcript. The ledger line attests the cycle's WORK head; committing the
 ledger moves the head, so the terminal marker is re-derived at the head that
@@ -1347,9 +1347,9 @@ and an unattested cycle reads `unattested:no-surface-claim`, never `ok:`.
 Immediately after the health probe, look at your own tool surface and say so:
 
 ```bash
-scripts/check-mcp-surface.sh attest exposed      # mcp__* tools resolved this session
-scripts/check-mcp-surface.sh attest unexposed    # they did not — every read is a fallback
-scripts/check-mcp-surface.sh check               # the joined verdict
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- attest exposed      # mcp__* tools resolved this session
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- attest unexposed    # they did not — every read is a fallback
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- check               # the joined verdict
 ```
 
 `check` joins the measured handshake with the attested surface and prints
@@ -1378,12 +1378,12 @@ live tool, read the build line out of its answer, attest it:
 ```bash
 # 1. mcp__forge-plan__expert_capability   (through YOUR tool surface, not a shell)
 # 2. read its `server_build: forge-plan=<id> source=<path>` line
-scripts/check-mcp-live-build.sh attest forge-plan=<id> --source <path>
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest forge-plan=<id> --source <path>
 # 3. mcp__project-info__project_info     (1414-mjdw: the other long-lived server)
 # 4. read its JSON "server_build": "project-info=<id> source=<path>" field
-scripts/check-mcp-live-build.sh attest project-info=<id> --source <path>
-scripts/check-mcp-live-build.sh check            # the WORST attested server
-scripts/check-mcp-live-build.sh check project-info   # one server by name
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest project-info=<id> --source <path>
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- check            # the WORST attested server
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- check project-info   # one server by name
 ```
 
 Each server keeps its own attestation line, so a current forge-plan never
@@ -2559,7 +2559,7 @@ Before exit:
    Then prove the cycle's FINDINGS survive it (order 741-3y48):
 
    ```bash
-   scripts/check-forge-findings-persisted.sh
+   tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua
    ```
 
    A GATE, not advisory — non-zero means work already done is about to be thrown
@@ -2630,7 +2630,7 @@ Before exit:
    emit a marker — treat it as a blocker (a missing marker is itself the loud
    failure). The ledger line and the emitted line differ by exactly the
    bookkeeping commit; both are real commits the local gate
-   (`scripts/check-mo-full-attestations.sh`) verifies exist and are reachable.
+   (`scripts/lua/check-mo-full-attestations.lua`) verifies exist and are reachable.
    This gives EVERY full-mode lane the same convergence verification the
    litmus launcher's `check` applies to its one lane, and leaves a durable
    record that outlives the transcript. The marker is the machine attestation
@@ -2654,7 +2654,7 @@ Before exit:
    full rebuild's cost is paid in the idle gap rather than inside the cycle:
 
    ```bash
-   scripts/check-build-cache-sweep.sh   # exit 0 = NOT due; skip the body
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua   # exit 0 = NOT due; skip the body
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
@@ -2671,7 +2671,7 @@ Before exit:
    prune it), then stamp what actually ran:
 
    ```bash
-   scripts/check-build-cache-sweep.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua -- stamp --host <host> \
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 

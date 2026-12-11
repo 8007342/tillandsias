@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-standalone-questions-concat-followups
+    field: status
+    value: in_progress
+    ts: "2026-12-11T04:54:03Z"
+    host: memo
+events:
+  - packet_id: experts-standalone-questions-concat-followups
+    event: {type: claimed, ts: "2026-12-11T04:54:03Z", host: memo, summary: "claimed by memo on work/2778-q569: standalone-question guidance in the Experts tool descriptions and lemon-experts; expert-serve concatenates a bare follow-up with the previous user turn before retrieval, no model rewrite (change local-experts-router-pipeline task 1.4, R14)"}

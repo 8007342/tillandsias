@@ -116,6 +116,12 @@ pub fn normalize_query(q: &str) -> String {
 ///
 /// @trace order:1819-njan
 fn is_deterministic(env: &Envelope) -> bool {
+    // ORDER 2768-hdq8 (R11): a timed-out, endpoint-failed or uncited-prose
+    // fallback is never cached, so an identical repeat re-attempts synthesis.
+    // Keyed on the typed field, never on the digest's text.
+    if env.degraded().is_some() {
+        return false;
+    }
     if env.confidence() != crate::answer::Confidence::Unsupported {
         return true;
     }
@@ -140,8 +146,8 @@ fn pack_digest(root: &std::path::Path) -> u64 {
 }
 
 /// Bounded LRU of finished envelopes, valid for exactly one [`IndexRevision`];
-/// a different revision clears it wholesale. Refusals are cached (they are
-/// answers).
+/// a different revision clears it wholesale. Deterministic refusals are cached
+/// (they are answers); degraded fallbacks are not (2768-hdq8, R11).
 struct AnswerCache {
     cap: usize,
     revision: Option<IndexRevision>,
@@ -358,7 +364,7 @@ pub fn retrieve_completion_json(id: u64, v: &serde_json::Value) -> serde_json::V
 /// process's HEAD; `tillandsias_envelope` carries the full ratified envelope
 /// so a caller can pipe it straight into `verify-answer`.
 pub fn completion_json(id: u64, model: &str, envelope: &Envelope) -> serde_json::Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "id": format!("expert-serve-{id}"),
         "object": "chat.completion",
         "created": epoch_now(),
@@ -371,7 +377,13 @@ pub fn completion_json(id: u64, model: &str, envelope: &Envelope) -> serde_json:
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         "rag_source_commit": envelope.freshness().source_commit(),
         "tillandsias_envelope": envelope,
-    })
+    });
+    // ORDER 2778-rds6 (R12): one answer, and metadata saying who answered,
+    // also at the top level so a caller need not open the envelope.
+    if let Some(by) = envelope.answered_by() {
+        v["answered_by"] = serde_json::json!(by);
+    }
+    v
 }
 
 /// The SSE stream body: role delta, one content delta carrying the whole
@@ -399,6 +411,9 @@ pub fn sse_body(id: u64, model: &str, envelope: &Envelope) -> String {
     );
     let mut stop = base(serde_json::json!({}), serde_json::json!("stop"));
     stop["rag_source_commit"] = serde_json::json!(envelope.freshness().source_commit());
+    if let Some(by) = envelope.answered_by() {
+        stop["answered_by"] = serde_json::json!(by);
+    }
     format!("data: {role}\n\ndata: {content}\n\ndata: {stop}\n\ndata: [DONE]\n\n")
 }
 
@@ -412,29 +427,86 @@ fn error_json(message: &str) -> String {
 /// The user text a chat request asks about: the LAST user message, with
 /// OpenAI's string and content-part forms both accepted.
 pub fn last_user_content(body: &serde_json::Value) -> Option<String> {
-    let messages = body.get("messages")?.as_array()?;
-    for m in messages.iter().rev() {
+    user_turns(body).pop()
+}
+
+/// Every non-empty user turn of a chat request, oldest first.
+fn user_turns(body: &serde_json::Value) -> Vec<String> {
+    let Some(messages) = body.get("messages").and_then(|m| m.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in messages {
         if m.get("role").and_then(|r| r.as_str()) != Some("user") {
             continue;
         }
-        match m.get("content") {
-            Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
-                return Some(s.trim().to_string());
-            }
-            Some(serde_json::Value::Array(parts)) => {
-                let text: String = parts
-                    .iter()
-                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if !text.trim().is_empty() {
-                    return Some(text.trim().to_string());
-                }
-            }
-            _ => {}
+        let text = match m.get("content") {
+            Some(serde_json::Value::String(s)) => s.trim().to_string(),
+            Some(serde_json::Value::Array(parts)) => parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_string(),
+            _ => String::new(),
+        };
+        if !text.is_empty() {
+            out.push(text);
         }
     }
-    None
+    out
+}
+
+/// The query a chat request retrieves on (R14, order 2778-q569). A request
+/// with more than one user turn whose last turn is a bare follow-up
+/// ([`is_bare_follow_up`]) retrieves on the previous user question and the
+/// follow-up concatenated; anything else retrieves on the last user turn
+/// unchanged. Deterministic: no model rewrites the query (session test
+/// 2766-76ha: a 1.7B rewrite added nothing over concatenation).
+pub fn retrieval_query(body: &serde_json::Value) -> Option<String> {
+    let mut turns = user_turns(body);
+    let last = turns.pop()?;
+    match turns.pop() {
+        Some(prev) if is_bare_follow_up(&last) => Some(format!("{prev}\n{last}")),
+        _ => Some(last),
+    }
+}
+
+/// Words that point back at an earlier turn instead of naming the thing.
+const ANAPHORA: &[&str] = &[
+    "it", "its", "that", "this", "those", "these", "they", "them", "their", "there", "same",
+    "above", "previous", "former", "latter",
+];
+
+/// Openers that continue an earlier question rather than stand alone.
+const CONTINUATIONS: &[&str] = &["and", "also", "but", "so", "then", "or"];
+
+/// True when `q` is a bare follow-up: it names no file, symbol, requirement
+/// or order (no token carrying `/ . _ : ( \``, a digit, an inner capital, or
+/// a hyphen), and it is short (four words or fewer), opens with a
+/// continuation word, or leans on an anaphoric word ([`ANAPHORA`]).
+pub fn is_bare_follow_up(q: &str) -> bool {
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.is_empty() {
+        return false;
+    }
+    let names_something = words.iter().any(|w| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '`' && c != '_');
+        w.chars().skip(1).any(|c| c.is_uppercase())
+            || w.chars()
+                .any(|c| c.is_ascii_digit() || "/._:(`-".contains(c))
+    });
+    if names_something {
+        return false;
+    }
+    let bare = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    words.len() <= 4
+        || CONTINUATIONS.contains(&bare(words[0]).as_str())
+        || words.iter().any(|w| ANAPHORA.contains(&bare(w).as_str()))
 }
 
 // ── the server ──────────────────────────────────────────────────────────────
@@ -543,7 +615,7 @@ async fn route(
                 .await;
             }
             let stream_requested = req.get("stream").and_then(|s| s.as_bool()).unwrap_or(false);
-            let Some(query) = last_user_content(&req) else {
+            let Some(query) = retrieval_query(&req) else {
                 return write_response(
                     stream,
                     400,
@@ -876,6 +948,75 @@ mod tests {
         );
     }
 
+    // ── R14 standalone questions / bare follow-ups (2778-q569) ─────────────
+    fn two_turns(first: &str, second: &str) -> serde_json::Value {
+        serde_json::json!({"model": "retrieve", "messages": [
+            {"role": "user", "content": first},
+            {"role": "assistant", "content": "an answer"},
+            {"role": "user", "content": second},
+        ]})
+    }
+
+    #[test]
+    fn bare_follow_up_retrieves_on_previous_question_and_follow_up() {
+        let req = two_turns(
+            "How does the router back off when busy?",
+            "and where is that set?",
+        );
+        assert_eq!(
+            retrieval_query(&req).as_deref(),
+            Some("How does the router back off when busy?\nand where is that set?")
+        );
+    }
+
+    #[test]
+    fn standalone_second_question_is_not_altered() {
+        let req = two_turns(
+            "How does the router back off when busy?",
+            "Where does expert_serve.rs decide when to shut down?",
+        );
+        assert_eq!(
+            retrieval_query(&req).as_deref(),
+            Some("Where does expert_serve.rs decide when to shut down?")
+        );
+    }
+
+    #[test]
+    fn single_turn_request_is_unchanged() {
+        let req = serde_json::json!({"messages": [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "and where is that set?"},
+        ]});
+        assert_eq!(
+            retrieval_query(&req).as_deref(),
+            Some("and where is that set?")
+        );
+        assert_eq!(retrieval_query(&serde_json::json!({"messages": []})), None);
+    }
+
+    #[test]
+    fn follow_up_heuristic_is_deterministic_on_fixtures() {
+        for q in [
+            "and where is that set?",
+            "what about it?",
+            "why?",
+            "how is this tested",
+            "also the default",
+        ] {
+            assert!(is_bare_follow_up(q), "{q:?} should be a bare follow-up");
+        }
+        for q in [
+            "How does the router back off when busy?",
+            "what does pipeline.rs do with it?",
+            "is that R14?",
+            "where is retrieve_query called",
+            "and what about crates/tillandsias-plan?",
+            "",
+        ] {
+            assert!(!is_bare_follow_up(q), "{q:?} should be standalone");
+        }
+    }
+
     // ── answer cache (1819-njan) ────────────────────────────────────────────
 
     fn cache_state(cap: usize) -> ServerState {
@@ -894,6 +1035,8 @@ mod tests {
                     },
                     root: std::env::temp_dir(),
                     synth_budget_override_ms: None,
+                    escalation: Default::default(),
+                    serving: Default::default(),
                 },
                 index_dir: None,
             },
@@ -1027,6 +1170,121 @@ mod tests {
         });
     }
 
+    /// ORDER 2768-hdq8 (R11): a stub synthesizer slow the first time, then
+    /// fast. The budget-missed first answer is the cited retrieval-only
+    /// digest, typed degraded; the identical repeat must call the stub again
+    /// and return the full answer, which is then served from cache.
+    #[test]
+    fn expert_serve_answer_cache_never_caches_a_degraded_synthesis() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let st = cache_state(8);
+            let r = rev("aaaa");
+            let budget = Duration::from_millis(50);
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            let q = "what governs the forge?";
+            let synth = || async {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                let delay = if n == 0 { 200 } else { 1 };
+                let stub = tokio::time::sleep(Duration::from_millis(delay));
+                match tokio::time::timeout(budget, stub).await {
+                    Ok(()) => sample_envelope(),
+                    Err(_) => {
+                        sample_envelope().with_degraded(crate::answer::Degraded::SynthesisTimedOut)
+                    }
+                }
+            };
+            let first = st.cached_answer(&r, "spec", q, synth).await;
+            assert_eq!(
+                first.degraded(),
+                Some(crate::answer::Degraded::SynthesisTimedOut)
+            );
+            let second = st.cached_answer(&r, "spec", q, synth).await;
+            assert_eq!(calls.load(Ordering::SeqCst), 2, "repeat must re-attempt");
+            assert_eq!(second.degraded(), None, "the repeat is the full answer");
+            let third = st.cached_answer(&r, "spec", q, synth).await;
+            assert_eq!(calls.load(Ordering::SeqCst), 2, "a full answer is cached");
+            assert_eq!(third, second);
+        });
+    }
+
+    /// ORDER 2778-rds6, R11 scenario "a degraded answer is not cached": the
+    /// verifier's fallbacks (every explanation rejected, or the model
+    /// refused) reuse #2292's typed field, so an identical repeat re-runs the
+    /// pipeline; the verified repeat is then cached and carries answered_by.
+    #[test]
+    fn expert_serve_answer_cache_never_caches_a_verifier_fallback() {
+        use crate::answer::{AnswerStage, Degraded};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            for reason in [Degraded::VerificationFailed, Degraded::ModelRefused] {
+                let st = cache_state(8);
+                let r = rev("aaaa");
+                let calls = std::sync::atomic::AtomicUsize::new(0);
+                let q = "which port does inference use?";
+                let synth = || async {
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    let by = |stage| crate::answer::AnsweredBy {
+                        stage,
+                        rung: None,
+                        model: None,
+                        device: Default::default(),
+                        engine: Default::default(),
+                        attempts: 2,
+                        verified: stage == AnswerStage::Explainer,
+                        skipped: Vec::new(),
+                        rejections: Vec::new(),
+                    };
+                    if n == 0 {
+                        sample_envelope()
+                            .with_degraded(reason)
+                            .with_answered_by(by(AnswerStage::Excerpts))
+                    } else {
+                        sample_envelope().with_answered_by(by(AnswerStage::Explainer))
+                    }
+                };
+                let first = st.cached_answer(&r, "spec", q, synth).await;
+                assert_eq!(first.degraded(), Some(reason));
+                let second = st.cached_answer(&r, "spec", q, synth).await;
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    2,
+                    "{reason:?}: repeat re-runs"
+                );
+                assert_eq!(
+                    second.answered_by().map(|b| b.stage),
+                    Some(AnswerStage::Explainer)
+                );
+                let third = st.cached_answer(&r, "spec", q, synth).await;
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    2,
+                    "a verified answer is cached"
+                );
+                assert_eq!(third, second);
+                let v = completion_json(1, "spec", &third);
+                assert_eq!(v["answered_by"]["stage"], "explainer");
+                assert_eq!(v["tillandsias_envelope"]["answered_by"]["verified"], true);
+            }
+        });
+    }
+
+    /// Control: a good answer is served from cache; the stub runs once.
+    #[test]
+    fn expert_serve_answer_cache_serves_a_good_answer_from_cache() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let st = cache_state(8);
+            let r = rev("aaaa");
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            for _ in 0..3 {
+                let env = ask(&st, &r, "spec", "what governs the forge?", &calls).await;
+                assert_eq!(env.degraded(), None);
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        });
+    }
+
     #[test]
     fn expert_serve_answer_cache_normalizes_queries() {
         assert_eq!(normalize_query("  Hello\n  World?! "), "hello world");
@@ -1103,6 +1361,8 @@ mod tests {
                 },
                 root: repo_root(),
                 synth_budget_override_ms: None,
+                escalation: Default::default(),
+                serving: Default::default(),
             },
             index_dir: Some(entry_dir.clone()),
         };
@@ -1203,6 +1463,8 @@ mod tests {
                 },
                 root: repo_root(),
                 synth_budget_override_ms: None,
+                escalation: Default::default(),
+                serving: Default::default(),
             },
             index_dir: Some(entry_dir.clone()),
         };

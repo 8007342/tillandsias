@@ -1,5 +1,5 @@
 -- @trace order:1316-bnzt, order:2152-lqrf, order:2153-trn1, order:2174-dail, order:2398-zvug, order:2416-57a6, spec:ci-release
--- inputs: build.sh Cargo.toml .gitattributes images/default/lib-common.sh methodology/cheatsheets.yaml methodology/convergence.yaml methodology/multi-host-development.yaml methodology.yaml openspec/litmus-bindings.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md rust-toolchain.toml scripts/allocate-gate-step-prefix.sh scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/build-macos-tray.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/check-credential-channel.sh scripts/check-host-tools.sh scripts/check-issue-citation-convention.sh scripts/check-litmus-pin-claims.sh scripts/check-mo-full-attestations.sh scripts/lua/check-native-lint-attested.lua scripts/check-no-competing-gate.sh scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/check-scorable-obligation-added.sh scripts/check-script-exec-bits.sh scripts/cycle-preflight.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/gate-steps.d/README.md scripts/hooks/pre-push-linux-next-merged.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-dispatch-reap.sh scripts/lib-env-forward.sh scripts/lib-freeze-paths.sh scripts/litmus-covering-specs.sh scripts/local-ci.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-cross-target-build.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-oom-postmortem.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-unrunnable-platform-arms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/land-queue-host-door.lua scripts/lua/probe-remote-reachable.lua scripts/lua/shadow-intake.lua scripts/lua/test-archiver-ruby-could-not-run.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/test-gate-step-append-no-conflict.lua scripts/lua/test-gate-step-inputs.lua scripts/lua/test-land-auth-retry.lua scripts/lua/test-land-push-bounded.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/lua/test-toolbox-refusal-wsl-exception.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/run-litmus-test.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/test-gate-stamp-memoization.sh scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/ scripts/plan-lane-paths.txt
+-- inputs: build.sh Cargo.toml .gitattributes images/default/lib-common.sh methodology/cheatsheets.yaml methodology/convergence.yaml methodology/multi-host-development.yaml methodology.yaml openspec/litmus-bindings.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md rust-toolchain.toml scripts/allocate-gate-step-prefix.sh scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/build-macos-tray.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/check-credential-channel.sh scripts/check-host-tools.sh scripts/check-issue-citation-convention.sh scripts/check-litmus-pin-claims.sh scripts/lua/check-native-lint-attested.lua scripts/check-no-competing-gate.sh scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/check-scorable-obligation-added.sh scripts/lua/check-script-exec-bits.lua scripts/cycle-preflight.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/gate-steps.d/README.md scripts/hooks/pre-push-linux-next-merged.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-no-stale-base-revert.sh scripts/hooks/pre-push-version-guard.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-dispatch-reap.sh scripts/lib-env-forward.sh scripts/lib-freeze-paths.sh scripts/litmus-covering-specs.sh scripts/local-ci.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-cross-target-build.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-oom-postmortem.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-unrunnable-platform-arms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/land-queue-host-door.lua scripts/lua/probe-remote-reachable.lua scripts/lua/shadow-intake.lua scripts/lua/test-archiver-ruby-could-not-run.lua scripts/lua/test-gate-stamp.lua scripts/lua/test-gate-stamp-portable-digest.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/test-gate-step-append-no-conflict.lua scripts/lua/test-gate-step-inputs.lua scripts/lua/test-land-auth-retry.lua scripts/lua/test-land-push-bounded.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/lua/test-mode-only-regression-887-bz88.lua scripts/lua/test-toolbox-refusal-wsl-exception.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/podman-neutralize-proxy.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/run-litmus-test.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/test-gate-stamp-memoization.sh scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-tillandsias-builder.sh scripts/with-wsl2-builder.sh VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/ scripts/plan-lane-paths.txt scripts/lua/check-mo-full-attestations.lua
 -- @env PATH HOME TMPDIR
 --
 -- test-land-queue-trains.lua — scripts/land-queue.sh, arms 40-63 of the former
@@ -806,4 +806,235 @@ arm("ARM 67: a green train with a RED bound litmus lands nothing as a train and 
     and line(out, "^evict:land%-queue:61:bound%-litmus%-red:") and line(out, "^evict:land%-queue:62:bound%-litmus%-red:"),
     "gates=" .. gates(S) .. " " .. out)
 
+-- ──────────────────────────────────────────────────────────── ARM 69
+-- ORDER 2767-zw6p (R1): A VERDICT IS PUBLISHED ONLY FOR THE TREE THAT WAS GATED. On
+-- 12-09 and 12-10 another session switched the queue checkout seconds after
+-- daily_full_run detached; the gate ran an old tree and its red was published as a
+-- verdict about trunk. Here the gate itself moves HEAD (a new empty commit on a new
+-- branch) and then exits. Mutant (still_gated always 0, run by hand on 2026-12-10):
+-- 69a pushes a daily-red ref, 69b a daily-full ref, 69c pushes the train.
+local MOVE = "git checkout -q -b moved-$$ && git -c user.email=m@m -c user.name=m -c commit.gpgsign=false commit -q --allow-empty -m moved\n"
+local function attest(S0, ns)
+    return text.trim(L:sh("git -C " .. q(S0.REMOTE) .. " for-each-ref --format='%(refname)' refs/attest/" .. ns .. "/"))
+end
+S = L:scaffold("arm69a")
+L:prs(S, "[]\n")
+L:gate(S, MOVE .. "exit 1\n")
+local o69a, r69a = L:run_queue(S, nil, "--daily-full")
+arm("ARM 69a: a daily gate whose checkout moved and went red exits 3 and publishes no daily-red ref (2767-zw6p)",
+    r69a == 3 and line(o69a, "^could%-not%-run:host:checkout%-moved:daily%-full:") and attest(S, "daily-red") == ""
+        and attest(S, "daily-full") == "", "rc=" .. tostring(r69a) .. " " .. o69a)
+S = L:scaffold("arm69b")
+L:prs(S, "[]\n")
+L:gate(S, MOVE .. "exit 0\n")
+local o69b, r69b = L:run_queue(S, nil, "--daily-full")
+arm("ARM 69b: a daily gate whose checkout moved and went GREEN publishes no daily-full ref: a moved tree is never a pass",
+    r69b == 3 and line(o69b, "^could%-not%-run:host:checkout%-moved:daily%-full:") and attest(S, "daily-full") == "",
+    "rc=" .. tostring(r69b) .. " " .. o69b)
+-- 69c: the first gate (the train's) moves HEAD and is green; later gates do not move.
+S = L:scaffold("arm69c")
+prs_n(S, cands(S, { { "1691-aaaa", "a69.txt" }, { "1692-bbbb", "b69.txt" } }))
+local mark69 = S.dir .. "/moved-once"
+L:gate(S, "echo gated >> @GATE_LOG@\nif [ ! -e " .. q(mark69) .. " ]; then : > " .. q(mark69) .. "; " .. MOVE .. "fi\nexit 0\n")
+local t69 = L:rev(S.REMOTE, "linux-next")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4" })
+arm("ARM 69c: a train whose checkout moved during its gate pushes nothing, evicts nobody, and its members go one at a time",
+    line(out, "^could%-not%-run:host:checkout%-moved:train%-") and landed(out, "^land:6[12] .*train=") == 0
+        and line(out, "^land:61 ") and line(out, "^land:62 ") and not line(out, "^evict:"),
+    "tip-before=" .. t69 .. " gates=" .. gates(S) .. " " .. out)
+-- 69d: a single PR whose gate moves HEAD and is green is requeued: not landed, not evicted.
+S = L:scaffold("arm69d")
+L:candidate(S, "1693-dddd", "d69.txt", "D")
+prs_n(S, { { 63, "work/1693-dddd" } })
+L:gate(S, "echo gated >> @GATE_LOG@\n" .. MOVE .. "exit 0\n")
+local t69d = L:rev(S.REMOTE, "linux-next")
+out = L:run_queue(S)
+arm("ARM 69d: a single PR whose checkout moved during a green gate is requeued, not landed and not evicted",
+    line(out, "^could%-not%-run:host:checkout%-moved:#63:") and not line(out, "^land:63 ") and not line(out, "^evict:")
+        and L:rev(S.REMOTE, "linux-next") == t69d, out)
+
+-- ──────────────────────────────────────────────────────────── ARM 70
+-- ORDER 2767-nvvz (R3): A PUSH THE HOOK WILL REFUSE IS REFUSED BEFORE THE GATE. #1175
+-- (run294) gated green run after run and was refused at push by
+-- blocked:stale-base-revert. The stale base is built the way #1175 got it: trunk adds
+-- keep.txt, and the candidate merges trunk with -s ours, so its history holds trunk's
+-- commit while its tree lacks the file. The real hook is committed into the scaffold's
+-- trunk, because the door runs the hook of the tree it merged. Mutant (both door calls
+-- removed, run by hand on 2026-12-10): 70a gates and requeues at push; 70b's train sinks.
+local function hook_on_trunk(S0)
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK), 'git -C "$W" checkout -q linux-next', 'mkdir -p "$W/scripts/hooks"',
+        "cp " .. q(L.ROOT .. "/scripts/hooks/pre-push-no-stale-base-revert.sh") .. ' "$W/scripts/hooks/"',
+        'git -C "$W" add -A && git -C "$W" commit -q -m hook && git -C "$W" push -q origin linux-next' }, "\n"))
+end
+local function stale(S0, order)
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK),
+        'git -C "$W" checkout -q -B ' .. q("work/" .. order) .. " origin/linux-next~1",
+        "printf s > \"$W/" .. order .. ".txt\"", 'git -C "$W" add -A', 'git -C "$W" commit -q -m ' .. q("work(" .. order .. ")"),
+        'git -C "$W" merge -q -s ours --no-edit origin/linux-next', 'git -C "$W" push -q origin ' .. q("work/" .. order),
+        'git -C "$W" checkout -q linux-next' }, "\n"))
+end
+local function keep_on_trunk(S0)
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK), 'git -C "$W" checkout -q linux-next', 'printf k > "$W/keep.txt"',
+        'git -C "$W" add -A && git -C "$W" commit -q -m keep && git -C "$W" push -q origin linux-next && git -C "$W" fetch -q origin' }, "\n"))
+end
+-- 70a: a single stale-base candidate is evicted before any gate, the file named.
+S = L:scaffold("arm70a")
+hook_on_trunk(S); keep_on_trunk(S)
+stale(S, "1701-aaaa")
+prs_n(S, { { 71, "work/1701-aaaa" } })
+L:gate(S, GATED)
+out = L:run_queue(S)
+arm("ARM 70a: a candidate whose merge reverts an untouched file is evicted naming it, and no gate is spent (2767-nvvz)",
+    line(out, "^evict:land%-queue:71:stale%-base%-revert:keep%.txt ") and gates(S) == 0 and not line(out, "^land:71 "),
+    "gates=" .. gates(S) .. " " .. out)
+-- 70b: in a train, the stale member leaves at accept, the rest land on one gate, and it is evicted without one.
+S = L:scaffold("arm70b")
+hook_on_trunk(S); keep_on_trunk(S)
+L:candidate(S, "1702-aaaa", "a70.txt", "A")
+stale(S, "1703-bbbb")
+L:candidate(S, "1704-cccc", "c70.txt", "C")
+prs_n(S, { { 72, "work/1702-aaaa" }, { 73, "work/1703-bbbb" }, { 74, "work/1704-cccc" } })
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 70b: a stale member leaves the train at accept; the rest land on one gate and it is evicted without one",
+    line(out, "^train:skip:#73 stale%-base%-revert:keep%.txt ") and landed(out, "^train: 2 members #72,#74") == 1
+        and line(out, "^land:72 .*train=") and line(out, "^land:74 .*train=")
+        and line(out, "^evict:land%-queue:73:stale%-base%-revert:keep%.txt ") and gates(S) == 1,
+    "gates=" .. gates(S) .. " " .. out)
+-- 70c CONTROL: with no hook in the tree the door cannot answer; it says could-not-run and the
+-- candidate is gated as before (never evicted on a check that did not run).
+S = L:scaffold("arm70c")
+keep_on_trunk(S)
+stale(S, "1705-aaaa")
+prs_n(S, { { 75, "work/1705-aaaa" } })
+L:gate(S, GATED)
+out = L:run_queue(S)
+arm("ARM 70c (control): a door that cannot answer is could-not-run; the candidate is gated, not evicted",
+    line(out, "^could%-not%-run:land%-queue:75:stale%-base%-revert%-door:hook%-absent:") and gates(S) == 1
+        and not line(out, "^evict:land%-queue:75:stale"), "gates=" .. gates(S) .. " " .. out)
+
+
+-- ──────────────────────────────────────────────────────────── ARM 71
+-- ORDER 2767-tn3v (R4): A TRAIN'S BOUND LITMUS RUNS BEFORE ITS GATE, AND A RED
+-- NAMES ITS MEMBER. Pre-fix the run came after the one gate, and a red sent every
+-- member one at a time (ARM 67) because the train could not say who broke it. The
+-- stub is red only on a tree holding b71.txt, so #72 is the culprit: it leaves,
+-- #71 rides on (alone, so solo) and lands, and no gate is spent on the red train.
+local function bl71(S0, body)
+    local p = S0.dir .. "/bound-litmus.sh"
+    L:must("printf '%s' " .. q(body) .. " > " .. q(p))
+    return "bash " .. p
+end
+S = L:scaffold("arm71a")
+prs_n(S, cands(S, { { "1711-aaaa", "a71.txt", "A", 71 }, { "1712-bbbb", "b71.txt", "B", 72 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S,
+    "if [ -e b71.txt ]; then echo 'violation:bound-prebuild-litmus:1-red:litmus:x'; exit 1; fi\necho 'ok:bound-prebuild-litmus:1 ran'\nexit 0\n") })
+arm("ARM 71a: a train's red bound litmus, run BEFORE its gate, names the member that broke it; that member is evicted and the other lands",
+    line(out, "^train:red:bound%-litmus:1%-red:litmus:x:culprit=#72 before%-gate") and line(out, "^land:71 ")
+        and line(out, "^evict:land%-queue:72:bound%-litmus%-red:") and gates(S) == 1,
+    "gates=" .. gates(S) .. " " .. out)
+-- 71b CONTROL: a bound litmus that cannot run never holds the train and never evicts.
+S = L:scaffold("arm71b")
+prs_n(S, cands(S, { { "1713-aaaa", "a71b.txt", "A", 73 }, { "1714-bbbb", "b71b.txt", "B", 74 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S,
+    "echo 'could-not-run:bound-prebuild-litmus:no base'\nexit 3\n") })
+arm("ARM 71b (control): a could-not-run bound litmus neither holds the train nor evicts; both land on one gate",
+    line(out, "^could%-not%-run:bound%-litmus%-train: #73,#74 before%-gate") and line(out, "^land:73 .*train=")
+        and line(out, "^land:74 .*train=") and gates(S) == 1, "gates=" .. gates(S) .. " " .. out)
+-- 71c: a member touching crates/tillandsias-plan defers the train's run to after the gate.
+S = L:scaffold("arm71c")
+prs_n(S, cands(S, { { "1715-aaaa", "crates/tillandsias-plan/a.rs", "A", 75 }, { "1716-bbbb", "b71c.txt", "B", 76 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S, "echo 'ok:bound-prebuild-litmus:2 ran'\nexit 0\n") })
+arm("ARM 71c: a train with a member changing crates/tillandsias-plan runs its bound litmus AFTER the gate, and lands",
+    line(out, "^bound%-litmus%-train: #75,#76 2 ran %(after%-gate%)") and line(out, "^land:75 .*train=") and gates(S) == 1,
+    "gates=" .. gates(S) .. " " .. out)
+-- ──────────────────────────────────────────────────────────── ARM 68
+-- ORDER 2764-vkum (run294): a green train's push refused by blocked:stale-base-revert,
+-- naming a file ONE member deletes, sent every member one at a time, and the refusal
+-- itself went to /dev/null. The remote's pre-receive here refuses, in the guard's own
+-- shape, any trunk tip without base.txt. #82 deletes it. The train names #82 and the
+-- file, prints the push output, and #81+#83 ride one more train and land on it; #82
+-- alone is refused with its refusal line. Mutant (the old /dev/null block, run by hand
+-- on 2026-12-10): train:push-did-not-land, no culprit, no second train, so this arm reds.
+local HOOK68 = "#!/bin/sh\nwhile read o n r; do\n  [ \"$r\" = refs/heads/linux-next ] || continue\n"
+    .. "  if ! git cat-file -e \"$n:base.txt\" 2>/dev/null; then\n"
+    .. "    echo 'blocked:stale-base-revert:refs/heads/linux-next:1 file(s)' >&2\n"
+    .. "    echo '  Files that would be reverted (first 20):' >&2\n    echo '    base.txt' >&2\n    echo '' >&2\n    exit 1\n  fi\ndone\nexit 0\n"
+local function arm68_scaffold(name)
+    local S0 = L:scaffold(name)
+    L:candidate(S0, "1681-aaaa", "a68.txt", "A")
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK),
+        'git -C "$W" checkout -q -B work/1682-bbbb origin/linux-next',
+        'git -C "$W" rm -q base.txt', 'printf b > "$W/b68.txt"', 'git -C "$W" add -A',
+        'git -C "$W" commit -q -m "work(1682-bbbb)"', 'git -C "$W" push -q origin work/1682-bbbb',
+        'git -C "$W" checkout -q linux-next' }, "\n"))
+    L:candidate(S0, "1683-cccc", "c68.txt", "C")
+    prs_n(S0, { { 81, "work/1681-aaaa" }, { 82, "work/1682-bbbb" }, { 83, "work/1683-cccc" } })
+    L:gate(S0, GATED)
+    return S0
+end
+S = arm68_scaffold("arm68")
+L:write(S.REMOTE .. "/hooks/pre-receive", HOOK68, true)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 68: a train push refused naming a file one member deletes evicts only that member; the rest land on one more train (2764-vkum)",
+    line(out, "^train:push%-refused:#82:base%.txt ") and has(out, "push-output: ")
+    and has(out, "blocked:stale-base-revert") and landed(out, "^train: 2 members #81,#83") == 1
+    and line(out, "^land:81 .*train=") and line(out, "^land:83 .*train=") and not line(out, "^land:82 ")
+    and line(out, "^requeue:land%-queue:82:push%-did%-not%-land:.*blocked:stale%-base%-revert"),
+    "gates=" .. gates(S) .. " " .. out)
+-- ARM 68b, CONTROL: a refusal that names no member's file still sends every member one
+-- at a time, and now says why (the first refusal line) beside the push output.
+S = arm68_scaffold("arm68b")
+L:write(S.REMOTE .. "/hooks/pre-receive", "#!/bin/sh\necho 'refused:fixture-hook:no-files-named' >&2\nexit 1\n", true)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 68b (control): a refusal naming no member's file sends every member one at a time and names its first refusal line",
+    line(out, "^train:push%-did%-not%-land:rc=%d+ .*first refusal: refused:fixture%-hook:no%-files%-named")
+    and has(out, "push-output: ") and landed(out, "^train: ") == 1 and not line(out, "^train:push%-refused:"),
+    "gates=" .. gates(S) .. " " .. out)
+
+
+-- ──────────────────────────────────────────────────────────── ARM 72
+-- ORDER 2767-kiah (R5): A RED TRAIN NAMES ITS MEMBER BY DIFF, AND EACH MEMBER
+-- IS ASKED ITS OWN CITATIONS AND NATIVE-LINT QUESTIONS AT ACCEPT, WITH THE REASON.
+local function stub72(S0, name, body)
+    local p = S0.dir .. "/" .. name .. ".sh"
+    L:must("printf '%s' " .. q(body) .. " > " .. q(p))
+    return "bash " .. p
+end
+-- 72a: the gate refuses scripts/x72.sh, which only #82's diff touches.
+S = L:scaffold("arm72a")
+prs_n(S, cands(S, { { "1721-aaaa", "a72.txt", "A", 81 }, { "1722-bbbb", "scripts/x72.sh", "B", 82 } }))
+L:gate(S, "if [ -e scripts/x72.sh ]; then echo 'red-script:scripts/x72.sh'; exit 1; fi\necho gated >> @GATE_LOG@\nexit 0\n")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4" })
+arm("ARM 72a: a red train whose refused path only one member's diff touches names that member without re-running a step; the other lands",
+    line(out, "^train:red%-by%-diff:#82 ") and line(out, "^train:red:culprit=#82 ") and not line(out, "^train:step:")
+        and line(out, "^land:81 ") and line(out, "^evict:land%-queue:82:"), out)
+-- 72a CONTROL: both members touch the refused path -> not by diff; the old judgement runs.
+S = L:scaffold("arm72a2")
+prs_n(S, cands(S, { { "1723-aaaa", "scripts/y72.sh", "A", 83 }, { "1724-bbbb", "scripts/y72.sh", "B2", 84 } }))
+L:gate(S, "echo 'red-script:scripts/y72.sh'; exit 1\n")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4" })
+arm("ARM 72a (control): a refused path two members touch is not attributed by diff",
+    not line(out, "^train:red%-by%-diff:"), out)
+-- 72b: #86's tree carries a citation pending on another PR; it leaves at accept.
+S = L:scaffold("arm72b")
+prs_n(S, cands(S, { { "1725-aaaa", "a72b.txt", "A", 85 }, { "1726-bbbb", "c72.txt", "C", 86 }, { "1727-cccc", "e72.txt", "E", 87 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6", CITATIONS_CMD = stub72(S, "cit72",
+    "if [ -e c72.txt ]; then echo 'blocked:citation-pending:2999-zzzz:work/2999-zzzz'; exit 2; fi\necho 'ok:order-citations-resolve:1 checked, 0 declared'\nexit 0\n") })
+arm("ARM 72b: a member whose citation is pending leaves the train at accept with the reason; the rest land on one gate and it is deferred, not evicted",
+    line(out, "^train:skip:#86 citations:blocked:citation%-pending:2999%-zzzz") and line(out, "^land:85 .*train=") and line(out, "^land:87 .*train=")
+        and line(out, "^deferred:citation%-pending:#86 ") and not line(out, "^evict:land%-queue:86"), "gates=" .. gates(S) .. " " .. out)
+-- 72c: #89's own diff is refused by native lint; the reason is printed, it leaves, the rest land.
+S = L:scaffold("arm72c")
+prs_n(S, cands(S, { { "1728-aaaa", "a72c.txt", "A", 88 }, { "1729-bbbb", "d72.txt", "D", 89 }, { "1730-cccc", "f72.txt", "F", 90 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6", MEMBER_LINT_CMD = stub72(S, "lint72",
+    "if git diff --name-only \"$2\" HEAD | grep -q d72.txt; then echo 'refused:native-lint:unattested:crates/x:tree=abc'; exit 1; fi\necho 'ok:native-lint:not-in-scope'\nexit 0\n") })
+arm("ARM 72c: a member its own native lint refuses leaves the train at accept with the refusal printed; the rest land on one gate",
+    line(out, "^train:skip:#89 native%-lint:refused:native%-lint:unattested:crates/x") and line(out, "^land:88 .*train=")
+        and line(out, "^land:90 .*train=") and not line(out, "^train:abandoned:"), "gates=" .. gates(S) .. " " .. out)
 T:finish()
