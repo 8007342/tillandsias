@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: the darwin gate is red on trunk (coordinator ruling 2026-12-11: take this first, p1).
+packets:
+  - packet_id: common-shell-fallback-is-refused-on-darwin-because-tmp-is-not-the-temp-root
+    order: 2801-i2bv
+    status: in_progress
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [lua, gate, macos, portability]
+    related: [2780-6qj5, 2775-rq38]
+    title: "p1: common.shell's fallback declares /tmp/plan-shell, which scratch.declare refuses on macOS (temp root /var/folders/...), so test-common-shell arm J reds every darwin ./build.sh --check"
+    context: |
+      Measured on tlatoanis-macbook-air 2026-12-11, trunk c0c45f0fd: ./build.sh --check stopped at the same step with JOBS=1 and JOBS=4 on test-common-shell arm J ("a consumer without TMPDIR, run from another repo, runs its body" -> refused:script-error). Reproduced: scratch.declare: refused — '/tmp/plan-shell' is not under $TMPDIR, <repo>/target or $CARGO_TARGET_DIR. common.shell reads TMPDIR only through env.get, which raises for an undeclared name (2780-6qj5), so it fell back to "/tmp"; scratch.declare judges against std::env::temp_dir(), which is /tmp on a Linux shell without TMPDIR and /var/folders/... on macOS.
+    next_action: "land the fix: scratch.declare_temp(leaf) in the plan binary and common.shell's fallback on it"
+    exit_criteria:
+      - "test-common-shell arms J and K pass on darwin and on Linux; K sets TMPDIR to a non-/tmp dir so Linux catches the class"
+      - "scratch.declare_temp refuses an absolute path, a separator, . and .., and a symlink planted at the leaf (unit test)"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-common-shell.lua"
+    unscoreable: "fixture-scored: test-common-shell.lua arms J and K plus the declare_temp unit test; no litmus binds this fixture yet"
+    notes: |
+      size: S
+      work ref: work/2801-i2bv.
+    events:
+    - {type: filed, ts: "2026-12-11T18:50:03Z", host: tlatoanis-macbook-air, summary: "filed from the darwin JOBS=1/4 gate comparison"}
+    - {type: claimed, ts: "2026-12-11T18:50:03Z", host: tlatoanis-macbook-air, agent_id: macos-tlatoanis-macbook-air-claude-20261211t185003z, summary: "claimed; work ref work/2801-i2bv"}

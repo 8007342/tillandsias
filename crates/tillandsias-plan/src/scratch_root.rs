@@ -272,6 +272,79 @@ fn try_flock(_f: &std::fs::File, _shared: bool) -> std::io::Result<bool> {
     Err(std::io::Error::other("scratch.lock is unix-only"))
 }
 
+/// The one declare: `p` relative to the repo or absolute, judged against
+/// [`allowed_bases`] before and after creation. `verb` names the caller in a
+/// refusal. Shared by `declare` and `declare_temp` (2801-i2bv).
+fn declare_at(st: &mut State, verb: &str, p: &str) -> LuaResult<String> {
+    let abs = if Path::new(p).is_absolute() {
+        PathBuf::from(p)
+    } else {
+        let repo = crate::lua_predicate::find_repo_root().map_err(LuaError::RuntimeError)?;
+        repo.join(p)
+    };
+    let Some(lex) = lexical(&abs) else {
+        return err(verb, format!("'{p}' climbs above the filesystem root"));
+    };
+    let bases = allowed_bases();
+    let under = |real: &Path| bases.iter().any(|b| real.starts_with(b));
+    // Judge where it WOULD land before creating anything.
+    let would = resolve_through_existing(&lex)
+        .or_else(|e| err(verb, format!("cannot resolve '{p}': {e}")))?;
+    if !under(&would) {
+        return err(
+            verb,
+            format!("'{p}' is not under $TMPDIR, <repo>/target or $CARGO_TARGET_DIR"),
+        );
+    }
+    std::fs::create_dir_all(&lex).or_else(|e| err(verb, format!("cannot create '{p}': {e}")))?;
+    let real = canon(&lex).or_else(|e| err(verb, format!("'{p}': {e}")))?;
+    if !under(&real) {
+        return err(verb, format!("'{p}' resolves outside the allowed bases"));
+    }
+    if let Some(prev) = &st.root
+        && *prev != real
+    {
+        return err(
+            verb,
+            format!("a scratch root is already declared ({})", prev.display()),
+        );
+    }
+    st.root = Some(real.clone());
+    Ok(real.display().to_string())
+}
+
+/// ORDER 2801-i2bv. `scratch.declare_temp(leaf)` declares `temp_dir()/<leaf>`:
+/// the temp root `declare` itself accepts, without the script having to read
+/// TMPDIR (env.get refuses an undeclared name). common.shell's fallback used
+/// `/tmp/plan-shell`, which is the temp root on Linux and NOT on macOS
+/// (`/var/folders/...`), so every consumer run from another repo died on darwin.
+/// `leaf` is one plain segment: no separator, no `.`/`..`, not absolute; and a
+/// symlink already planted at that leaf is refused, never followed.
+fn declare_temp_at(st: &mut State, leaf: &str) -> LuaResult<String> {
+    let plain = !leaf.is_empty()
+        && leaf != "."
+        && leaf != ".."
+        && leaf
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+    if !plain {
+        return err(
+            "declare_temp",
+            format!("'{leaf}' is not one plain path segment ([A-Za-z0-9._-], not . or ..)"),
+        );
+    }
+    let base = canon(&std::env::temp_dir())
+        .or_else(|e| err("declare_temp", format!("the temp dir: {e}")))?;
+    let path = base.join(leaf);
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return err(
+            "declare_temp",
+            format!("'{}' is a symlink; refusing to follow it", path.display()),
+        );
+    }
+    declare_at(st, "declare_temp", &path.display().to_string())
+}
+
 pub(crate) fn install(lua: &Lua) -> LuaResult<()> {
     let state = Arc::new(Mutex::new(State::default()));
     let t = lua.create_table()?;
@@ -281,46 +354,16 @@ pub(crate) fn install(lua: &Lua) -> LuaResult<()> {
         "declare",
         lua.create_function(move |_, p: String| {
             let mut st = s.lock().unwrap();
-            let abs = if Path::new(&p).is_absolute() {
-                PathBuf::from(&p)
-            } else {
-                let repo =
-                    crate::lua_predicate::find_repo_root().map_err(LuaError::RuntimeError)?;
-                repo.join(&p)
-            };
-            let Some(lex) = lexical(&abs) else {
-                return err("declare", format!("'{p}' climbs above the filesystem root"));
-            };
-            let bases = allowed_bases();
-            let under = |real: &Path| bases.iter().any(|b| real.starts_with(b));
-            // Judge where it WOULD land before creating anything.
-            let would = resolve_through_existing(&lex)
-                .or_else(|e| err("declare", format!("cannot resolve '{p}': {e}")))?;
-            if !under(&would) {
-                return err(
-                    "declare",
-                    format!("'{p}' is not under $TMPDIR, <repo>/target or $CARGO_TARGET_DIR"),
-                );
-            }
-            std::fs::create_dir_all(&lex)
-                .or_else(|e| err("declare", format!("cannot create '{p}': {e}")))?;
-            let real = canon(&lex).or_else(|e| err("declare", format!("'{p}': {e}")))?;
-            if !under(&real) {
-                return err(
-                    "declare",
-                    format!("'{p}' resolves outside the allowed bases"),
-                );
-            }
-            if let Some(prev) = &st.root
-                && *prev != real
-            {
-                return err(
-                    "declare",
-                    format!("a scratch root is already declared ({})", prev.display()),
-                );
-            }
-            st.root = Some(real.clone());
-            Ok(real.display().to_string())
+            declare_at(&mut st, "declare", &p)
+        })?,
+    )?;
+
+    let s = state.clone();
+    t.set(
+        "declare_temp",
+        lua.create_function(move |_, leaf: String| {
+            let mut st = s.lock().unwrap();
+            declare_temp_at(&mut st, &leaf)
         })?,
     )?;
 
@@ -543,6 +586,44 @@ pub(crate) fn install(lua: &Lua) -> LuaResult<()> {
 
 #[cfg(test)]
 mod tests {
+    /// 2801-i2bv: declare_temp takes one plain segment under temp_dir(),
+    /// refuses absolute paths, separators, `.`/`..`, and a planted symlink.
+    #[test]
+    fn declare_temp_lands_under_the_temp_dir_and_refuses_escapes() {
+        let leaf = format!("plan-declare-temp-{}", std::process::id());
+        for bad in ["", ".", "..", "/etc", "a/b", "../x", "a\\b"] {
+            let mut st = State::default();
+            let e = declare_temp_at(&mut st, bad).expect_err(bad).to_string();
+            assert!(e.contains("scratch.declare_temp: refused"), "{bad:?}: {e}");
+            assert!(st.root.is_none(), "{bad:?} declared nothing");
+        }
+        let mut st = State::default();
+        let got = declare_temp_at(&mut st, &leaf).expect("a plain leaf");
+        let base = std::env::temp_dir().canonicalize().unwrap();
+        assert!(
+            std::path::Path::new(&got).starts_with(&base),
+            "{got} under {}",
+            base.display()
+        );
+        let _ = std::fs::remove_dir_all(&got);
+        #[cfg(unix)]
+        {
+            let target = tempfile::tempdir().unwrap();
+            let link = base.join(format!("{leaf}-link"));
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(target.path(), &link).unwrap();
+            let mut st = State::default();
+            let e = declare_temp_at(&mut st, &format!("{leaf}-link")).expect_err("symlink");
+            let _ = std::fs::remove_file(&link);
+            assert!(
+                e.to_string()
+                    .contains("is a symlink; refusing to follow it"),
+                "{e}"
+            );
+            assert!(st.root.is_none());
+        }
+    }
+
     use super::*;
 
     #[test]

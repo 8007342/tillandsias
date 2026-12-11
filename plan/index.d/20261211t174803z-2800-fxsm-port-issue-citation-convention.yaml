@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-issue-citation-convention-to-lua
+    order: 2800-fxsm
+    title: "Port check-issue-citation-convention.sh to Lua: stage 1 beside the .sh, stage 2 switches its callers"
+    status: ready
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-issue-citation-convention.lua
+      - scripts/lua/test-issue-citation-convention-lua-parity.lua
+      - scripts/check-issue-citation-convention.sh
+    verifiable_closure: "litmus:issue-citation-convention-lua-parity"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-11). Parity 11/11 on Linux: same verdict, exit code and stderr as
+      the .sh. Controls: dropping the cite-ok opt-out reds arm 4, and adding md to the extensions reds arm 5. On the
+      REAL tree against origin/linux-next~200 the first draft said 908 where the .sh said 979, because proc.run caps a
+      capture at 8 MiB (marked truncated) and that diff is 9.6 MB. The decider now diffs one file at a time and
+      refuses (violation:issue-citation-diff-unreadable) if a capture is still truncated. After the fix the counts
+      match, 979 and 979, with identical hit sets. The hermetic fixture could not see this; no arm builds a diff over
+      8 MiB (kept out of the checkout's scratch).
+    next_action: "stage 2: after a darwin or msys host runs litmus:issue-citation-convention-lua-parity green, point the gate, pre-push-local-gate.sh and relay-preflight at the Lua, repoint the ~20 fixtures that copy the .sh into fake trees, delete the .sh"

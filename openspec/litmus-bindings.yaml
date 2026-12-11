@@ -900,6 +900,8 @@ specs:
   - litmus:cycle-flow-telemetry-shape
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
+  - litmus:cycle-metrics-experts-parity
+  - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
   - litmus:plan-compaction-format-preservation
@@ -929,6 +931,7 @@ specs:
   - litmus:e2e-eligibility-probe-shape
   - litmus:credential-channel-check-shape
   - litmus:proc-run-truncation-refuses
+  - litmus:issue-citation-convention-lua-parity
   - litmus:committable-branch-guard-shape
   - litmus:ledger-node-claim-shape
   - litmus:opencode-prompt-e2e-shape
@@ -1545,6 +1548,7 @@ specs:
   - litmus:experts-qwen3-floor-calibrated
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:forge-experts-image-binary
+  - litmus:experts-acceptance-a-frozen-set
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

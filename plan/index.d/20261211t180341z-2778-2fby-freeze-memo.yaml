@@ -1,0 +1,9 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: tiny-coder-with-experts-three-arm-eval
+    event:
+      type: note
+      ts: "2026-12-11T18:03:41Z"
+      host: memo
+      summary: |-
+        FROZEN (ruling 2778-66qw), no arm run yet: acceptance-(a) task set at commit 81cea15be on work/2778-2fby, benchmarks/experts-acceptance-a/manifest.yaml, set_sha256 260a7e8e76b309a9dafcc4bc670aeedf2e4061cc0b9cf29879c1f4d675b762dd (12 tasks: 8 convention where Experts should help, 4 controls; hidden Lua tests via `tillandsias-plan script run`). Margins, pre-committed: M1 experts_pass >= alone_pass + 2 (one flip of one greedy run cannot make a 2-task lead); M2 experts_pass >= ceil(0.8 * larger_pass) (Experts close most of the gap to the larger model); M3 experts_control_pass >= alone_control_pass - 1 (Experts must not hurt plain coding). PASS = M1 and M2 and M3; INCONCLUSIVE if larger_pass <= alone_pass or an arm has more than 3 non-timeout request errors (a rerun is a new freeze row); otherwise FAIL. '>=' counts equality as meeting the bar; a timeout (request 300 s, test 30 s) is a FAIL for that task, never rerun or excluded. Protocol: one run per arm, temperature 0, seed 0, same request bytes; guard rules from 2772-mp9f: one benchmark per host (lock), --memory cap, unload on exit, never the 780M, endpoint by name (router http://localhost:13306/v1). Verified by litmus:experts-acceptance-a-frozen-set (4 arms). Row stays in_progress until the three arms run.

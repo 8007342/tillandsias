@@ -1,0 +1,17 @@
+# @trace order:2800-fxsm, order:881-29me, spec:meta-orchestration
+name: litmus:issue-citation-convention-lua-parity
+spec: meta-orchestration
+phase: pre-build
+description: "Stage 1 of porting check-issue-citation-convention.sh: the Lua decider gives the same verdict, exit code and stderr as the .sh on every scenario"
+severity: medium
+size: instant
+inputs:
+  - scripts/lua/check-issue-citation-convention.lua
+  - scripts/check-issue-citation-convention.sh
+  - scripts/lua/test-issue-citation-convention-lua-parity.lua
+critical_path:
+  - step: "the .sh and the Lua agree on every scenario"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-issue-citation-convention-lua-parity.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:issue-citation-convention-lua-parity:"
+expected_log: "the Lua issue-citation decider matches the .sh"
