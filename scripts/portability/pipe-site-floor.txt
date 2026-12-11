@@ -337,7 +337,6 @@ scripts scripts/check-nix-deps-stability.sh 6
 scripts scripts/check-no-competing-gate.sh 6
 scripts scripts/check-plan-binary-current.sh 5
 scripts scripts/check-release-asset-integrity.sh 11
-scripts scripts/check-scorable-obligation-added.sh 21
 scripts scripts/claim-ledger-node.sh 6
 scripts scripts/clear-vault-host-credentials.sh 1
 scripts scripts/common.sh 3
@@ -412,7 +411,6 @@ scripts scripts/test-host-tools.sh 30
 scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
-scripts scripts/test-plan-only-lane-structural.sh 8
 scripts scripts/test-relay-preflight.sh 15
 scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1

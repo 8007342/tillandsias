@@ -116,7 +116,6 @@ cp "$HELPER" scripts/push-plan-fragments-to-trunk.sh
 # after it instead: a missing source file is swallowed here, so the scratch ran
 # short and only the downstream arm noticed — by reporting nothing.
 for f in plan-binary-probe.sh gate-stamp.sh common.sh check-issue-citation-convention.sh \
-         check-scorable-obligation-added.sh \
          agent-identity.sh; do
     cp "$ROOT/scripts/$f" "scripts/$f" 2>/dev/null || true
     # ASSERT THE COPY LANDED. Without this the list is a wish: a renamed or
@@ -131,7 +130,8 @@ done
 # than the bare-name loop above.
 # 2223-afpl: check-added-fragments-parse is Lua since its port.
 # 2710-dr38: check-append-vs-origin-fold is Lua since its port.
-for f in scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-added-fragments-parse.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-append-vs-origin-fold.lua; do
+# 2790-nnae: check-scorable-obligation-added is Lua since its port; it requires common.proc.
+for f in scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-added-fragments-parse.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-append-vs-origin-fold.lua scripts/lua/check-scorable-obligation-added.lua; do
     cp "$ROOT/$f" "$f" 2>/dev/null || true
     [ -f "$f" ] || { echo "FAIL: fixture scratch is missing $f (source: $ROOT/$f)"; exit 2; }
 done
@@ -140,6 +140,8 @@ done
 # (the runner's script-checkout fallback finds this scratch too, not $ROOT).
 mkdir -p lib/lua/common
 cp "$ROOT/lib/lua/common/listed_read.lua" lib/lua/common/listed_read.lua 2>/dev/null || true
+cp "$ROOT/lib/lua/common/proc.lua" lib/lua/common/proc.lua 2>/dev/null || true
+[ -f lib/lua/common/proc.lua ] || { echo "FAIL: fixture scratch is missing lib/lua/common/proc.lua (source: $ROOT/lib/lua/common/proc.lua)"; exit 2; }
 [ -f lib/lua/common/listed_read.lua ] || { echo "FAIL: fixture scratch is missing lib/lua/common/listed_read.lua (source: $ROOT/lib/lua/common/listed_read.lua)"; exit 2; }
 chmod +x scripts/*.sh scripts/hooks/*.sh 2>/dev/null || true
 cat > plan/index.yaml <<'EOF'

@@ -6,7 +6,6 @@ description: "Stage 1 of the shell-to-Lua port of check-scorable-obligation-adde
 severity: high
 size: instant
 inputs:
-  - scripts/check-scorable-obligation-added.sh
   - scripts/lua/check-scorable-obligation-added.lua
   - scripts/lua/test-scorable-obligation-parity.lua
   - lib/lua/common/proc.lua

@@ -125,6 +125,11 @@ local TEMPLATE_EDITS = {
     -- 9c79ff5a1 (2761-h4fg): the .sh was retired; the template names the Lua.
     { "scripts/check-forge-findings-persisted.sh   #",
       "tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua   #" },
+    -- 2799-px3k (FORGE-ROUTER-8): the host owns load and download, so the forge
+    -- no longer tells agents to pull a model themselves; it points at the
+    -- router's needs-download report and leaves the download to the operator.
+    { [[Use cloud models, or pull one yourself (\`curl http://inference:11434/api/pull -d '{"name":"qwen2.5:0.5b"}'\`).]],
+      [[Use cloud models meanwhile. Never download or load a model from the forge: the host owns load and download. A model the router wants and the host lacks is reported by the router as needs-download (with its size): see \`tillandsias --experts-plan\` on the host, and \`GET /v1/residency\` on the router for what is resident. The operator decides whether to download it.]] },
 }
 local edits_applied = {}
 local function apply_template_edits(doc)

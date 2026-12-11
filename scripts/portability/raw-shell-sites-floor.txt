@@ -177,7 +177,6 @@ scripts/lua/test-run-verb-agent-door.lua
 scripts/lua/test-salvage-audit.lua
 scripts/lua/test-salvage-preserves-exec-bits.lua
 scripts/lua/test-salvage-staged-deletion.lua
-scripts/lua/test-scorable-obligation-splitter.lua
 scripts/lua/test-sidecar-staleness-stamp.lua
 scripts/lua/test-sigpipe-verdict-measured.lua
 scripts/lua/test-sigpipe-verdict-pipelines.lua

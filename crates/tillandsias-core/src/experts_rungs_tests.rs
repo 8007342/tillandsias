@@ -1040,3 +1040,183 @@ mod measured {
         }
     }
 }
+
+// ------------------------------------------------- 2778-dy4p: FORGE-ROUTER-8
+
+/// An inventory that answered: the listed ids are missing, everything else is
+/// on disk.
+struct Missing(&'static [&'static str]);
+
+impl ModelInventory for Missing {
+    fn availability(&self, id: &str) -> Availability {
+        if self.0.contains(&id) {
+            Availability::NeedsDownload
+        } else {
+            Availability::OnDisk
+        }
+    }
+}
+
+const EXPLAIN_LARGE: [&str; 2] = ["Qwen3.5-2B-GGUF", "Qwen3-4B-Instruct-2507-GGUF"];
+
+#[test]
+fn a_missing_explainer_is_needs_download_with_its_size_and_the_rung_falls_back() {
+    // Control: with everything on disk this host answers at explain-large.
+    let all = derive(
+        &a5000_npu(),
+        &default_catalog(),
+        &UnprobedDefault,
+        &Missing(&[]),
+    )
+    .unwrap();
+    assert_eq!(all.active_rung, Rung::ExplainLarge);
+    assert!(all.needs_download.is_empty(), "{:?}", all.needs_download);
+
+    let p = derive(
+        &a5000_npu(),
+        &default_catalog(),
+        &UnprobedDefault,
+        &Missing(&EXPLAIN_LARGE),
+    )
+    .unwrap();
+    let large = p
+        .rungs
+        .iter()
+        .find(|r| r.rung == Rung::ExplainLarge)
+        .unwrap();
+    let want = default_catalog()
+        .into_iter()
+        .find(|c| c.id == "Qwen3.5-2B-GGUF")
+        .unwrap()
+        .download_bytes;
+    assert!(want > 0);
+    assert_eq!(large.reason, Some(Reason::NeedsDownload));
+    assert_eq!(large.model.as_deref(), Some("Qwen3.5-2B-GGUF"));
+    assert_eq!(large.download_bytes, Some(want));
+    assert_eq!(
+        p.needs_download,
+        vec![NeedsDownload {
+            role: "explain-large".into(),
+            model: "Qwen3.5-2B-GGUF".into(),
+            bytes: want,
+        }]
+    );
+    // The next rung down answers.
+    assert_eq!(p.active_rung, Rung::ExplainSmall);
+    // Nothing missing is loaded (and nothing is ever pulled: Action has no pull).
+    for a in &p.actions {
+        if let Action::Load { model, .. } = a {
+            assert!(!EXPLAIN_LARGE.contains(&model.as_str()), "{a:?}");
+        }
+    }
+    let json = serde_json::to_string(&p).unwrap();
+    assert!(!json.contains("\"pull"), "{json}");
+}
+
+fn with_licence(id: &str, licence: &str) -> Vec<Candidate> {
+    default_catalog()
+        .into_iter()
+        .map(|mut c| {
+            if c.id == id {
+                c.licence = licence.into();
+            }
+            c
+        })
+        .collect()
+}
+
+#[test]
+fn a_gated_model_is_never_a_candidate_even_when_it_is_the_best_fit() {
+    // Negative control: marked permissive, it is the explain-large pick.
+    let open = derive(
+        &a5000_npu(),
+        &with_licence("Qwen3.5-2B-GGUF", "open:apache-2.0"),
+        &UnprobedDefault,
+        &Missing(&[]),
+    )
+    .unwrap();
+    assert_eq!(
+        open.explainer.as_ref().map(|e| e.model.as_str()),
+        Some("Qwen3.5-2B-GGUF")
+    );
+    assert!(open.excluded.is_empty());
+
+    for licence in [
+        "gated:llama-community",
+        "gated:unverified",
+        "open:cc-by-nc-4.0",
+        "",
+    ] {
+        let p = derive(
+            &a5000_npu(),
+            &with_licence("Qwen3.5-2B-GGUF", licence),
+            &UnprobedDefault,
+            &Missing(&[]),
+        )
+        .unwrap();
+        let json = serde_json::to_string(&(
+            &p.main,
+            &p.embedder,
+            &p.explainer,
+            &p.rungs,
+            &p.actions,
+            &p.needs_download,
+        ))
+        .unwrap();
+        assert!(
+            !json.contains("Qwen3.5-2B-GGUF"),
+            "{licence}: the gated model appears as a candidate: {json}"
+        );
+        assert_eq!(
+            p.excluded,
+            vec![Excluded {
+                model: "Qwen3.5-2B-GGUF".into(),
+                licence: if licence.is_empty() {
+                    "unknown".into()
+                } else {
+                    licence.into()
+                },
+            }],
+            "{licence}"
+        );
+        // The rung is still served, by the next permissive candidate.
+        assert_eq!(p.active_rung, Rung::ExplainLarge, "{licence}");
+    }
+}
+
+#[test]
+fn a_rung_whose_only_candidates_are_gated_says_licence_not_accepted() {
+    let cat: Vec<Candidate> = default_catalog()
+        .into_iter()
+        .map(|mut c| {
+            if c.rung == Some(Rung::ExplainLarge) {
+                c.licence = "gated:research".into();
+            }
+            c
+        })
+        .collect();
+    let p = derive(&a5000_npu(), &cat, &UnprobedDefault, &Missing(&[])).unwrap();
+    let large = p
+        .rungs
+        .iter()
+        .find(|r| r.rung == Rung::ExplainLarge)
+        .unwrap();
+    assert_eq!(large.reason, Some(Reason::LicenceNotAccepted));
+    assert_eq!(large.model, None);
+    assert!(p.needs_download.is_empty());
+    assert_eq!(p.active_rung, Rung::ExplainSmall);
+}
+
+#[test]
+fn licence_classes_admit_only_open_permissive() {
+    assert!(licence_admits("open:apache-2.0"));
+    assert!(licence_admits("open:MIT"));
+    assert!(!licence_admits("gated:sai-nc-community"));
+    assert!(!licence_admits("open:cc-by-nc-4.0"));
+    assert!(!licence_admits("apache-2.0"));
+    assert!(!licence_admits(""));
+    for c in default_catalog() {
+        assert!(licence_admits(&c.licence), "{}", c.id);
+        assert!(c.download_bytes > 0, "{}", c.id);
+    }
+}

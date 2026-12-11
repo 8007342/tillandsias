@@ -23,7 +23,9 @@ local EXIT_FORM = "unpinnable-until-the-guard-exists"
 
 local d = T:git_repo()
 fs.mkdir(d.rel .. "/scripts"); fs.mkdir(d.rel .. "/plan/index.d")
-for _, f in ipairs{ "check-scorable-obligation-added.sh", "plan-binary-probe.sh" } do fs.write(d.rel .. "/scripts/" .. f, fs.read("scripts/" .. f)) end
+-- 2790-nnae: guard 1 is Lua; it needs its file and common.proc in the scratch tree.
+fs.mkdir(d.rel .. "/scripts/lua"); fs.mkdir(d.rel .. "/lib/lua/common")
+for _, f in ipairs{ "scripts/lua/check-scorable-obligation-added.lua", "lib/lua/common/proc.lua" } do fs.write(d.rel .. "/" .. f, fs.read(f)) end
 local stamp = text.trim(T:must{ "date", "-u", "+%Y%m%dt%H%M%Sz" }.stdout)
 local frag = "plan/index.d/" .. stamp .. "-9999-zzzz-closure-guard-probe.yaml"
 -- No obligation of any kind: the shape a new-test packet starts out in.
@@ -31,7 +33,7 @@ fs.write(d.rel .. "/" .. frag, "packets:\n  - packet_id: probe-a-packet-whose-de
     .. "    status: ready\n    title: probe row for the 1136-n8sh fixture, with no obligation on purpose\n")
 T:must{ "git", "-C", d.abs, "add", frag }
 local e = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN }
-local r = T:run{ SH, d.abs .. "/scripts/check-scorable-obligation-added.sh", "HEAD", cwd = d.abs, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+local r = T:run{ PLAN, "script", "run", "scripts/lua/check-scorable-obligation-added.lua", "--", "HEAD", cwd = d.abs, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
 local g1 = (r.stdout or "") .. (r.stderr or "")
 T:arm("1 guard 1 refuses a packet with no obligation", r.code == 1 and text.contains(g1, "scorable-obligation-missing"), tostring(r.code) .. " " .. g1)
 T:arm("2 guard 1 names the sanctioned exit", text.contains(g1, EXIT_FORM), g1)
