@@ -1367,7 +1367,7 @@ train_bound_litmus() {
     if [ -n "$k" ] && [ "$k" != unjudged ]; then
         say "train:red:bound-litmus:${v#violation:bound-prebuild-litmus:}:culprit=#${nums[$k]} $1 — it leaves the train and its own run judges it; the rest ride one more train (log: $tlog)"
         _train_drop="$_train_drop${nums[$k]} "; _train_again=1
-        train_log "$ids" "$base" "$union" "red:bound-litmus:culprit=#${nums[$k]}" "${gs:--}"
+        train_log "$ids" "$base" "$union" "red:bound-litmus-culprit=#${nums[$k]}" "${gs:--}"
     else
         say "train:red:bound-litmus:${v#violation:bound-prebuild-litmus:}:unjudged $1 — nobody is evicted by a train; members $ids go one at a time (log: $tlog)"
         for i in "${nums[@]}"; do _train_drop="$_train_drop$i "; done
