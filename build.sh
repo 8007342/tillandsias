@@ -3644,6 +3644,23 @@ _gs_one() {
     return 0
 }
 
+# _gs_derive_jobs <nproc> <meminfo path> <floor MB> — ORDER 2785-22yi. Prints
+# "<width> <why>": min(nproc - 1, MemAvailable_MB / floor - 1), clamped to 1..4.
+# Any input it cannot read gives width 1 and names what was missing.
+_gs_derive_jobs() {
+    local _n="$1" _mi="$2" _fl="$3" _kb _bc _bm _w
+    case "$_n" in ''|*[!0-9]*) echo "1 nproc-unreadable"; return 0 ;; esac
+    case "$_fl" in ''|*[!0-9]*|0) echo "1 floor-invalid:$_fl"; return 0 ;; esac
+    _kb="$(sed -n 's/^MemAvailable:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*kB.*/\1/p' "$_mi" 2>/dev/null | head -1)"
+    case "$_kb" in ''|*[!0-9]*) echo "1 memavailable-unreadable:$_mi"; return 0 ;; esac
+    _bc=$(( _n - 1 ))
+    _bm=$(( _kb / 1024 / _fl - 1 ))
+    _w=$_bc; [ "$_bm" -lt "$_w" ] && _w=$_bm
+    [ "$_w" -gt 4 ] && _w=4
+    [ "$_w" -lt 1 ] && _w=1
+    echo "$_w cores=$_n->$_bc mem=$(( _kb / 1024 ))MB/${_fl}MB->$_bm cap=4"
+}
+
 _run_gate_steps() {  # $1 = root
     local _gs_root="$1" _gs_plan=""
     _gate_fallback_begin
@@ -3652,8 +3669,16 @@ _run_gate_steps() {  # $1 = root
     # ORDER 2155-gpar (build speed): TILLANDSIAS_GATE_STEP_JOBS > 1 runs the steps
     # through a worker pool; 1 is the serial loop, unchanged.
     #
-    # ORDER 2785-22yi: on Linux the REAL gate (root = this checkout) now defaults
-    # to 4. Nothing in the repo set the variable, so a plain --check ran ~350
+    # ORDER 2785-22yi: on Linux the REAL gate (root = this checkout) now runs the
+    # pool as wide as THIS host allows, derived at run time (operator: no fixed
+    # limits), never more than 4 and never less than 1:
+    #   by cores   nproc - 1                  (one core for the dispatcher)
+    #   by memory  MemAvailable / floor - 1   (one floor for the gate itself;
+    #              floor = TILLANDSIAS_GATE_MEMORY_FLOOR_MB, the gate's own
+    #              minimum, 1024 by default, used as each worker's budget)
+    # A value it cannot read gives 1, the serial loop: an unknown host is never
+    # made wider. An explicit TILLANDSIAS_GATE_STEP_JOBS always wins.
+    # Nothing in the repo set the variable before, so a plain --check ran ~350
     # steps one at a time. Measured on yoga 2026-12-11, two forced full gates on
     # the same tree: serial 1604 s, jobs=4 981 s, rc 0 both, and the 348
     # pass/declared-skip verdict lines IDENTICAL (one skip message differs only
@@ -3663,7 +3688,13 @@ _run_gate_steps() {  # $1 = root
     # measured; a fixture driving a scratch root keeps 1 unless it asks; set
     # TILLANDSIAS_GATE_STEP_JOBS=1 to opt out.
     local _gs_jobs_default=1
-    if [ "$_gs_root" = "$SCRIPT_DIR" ] && [ "$(uname -s 2>/dev/null)" = "Linux" ]; then _gs_jobs_default=4; fi
+    if [ "$_gs_root" = "$SCRIPT_DIR" ] && [ "$(uname -s 2>/dev/null)" = "Linux" ] \
+        && [ -z "${TILLANDSIAS_GATE_STEP_JOBS:-}" ]; then
+        local _gs_derived
+        _gs_derived="$(_gs_derive_jobs "$(nproc 2>/dev/null)" /proc/meminfo "${TILLANDSIAS_GATE_MEMORY_FLOOR_MB:-1024}")"
+        _gs_jobs_default="${_gs_derived%% *}"
+        _info "gate-steps pool width: $_gs_jobs_default (derived: ${_gs_derived#* }; set TILLANDSIAS_GATE_STEP_JOBS to override)"
+    fi
     local _gs_jobs="${TILLANDSIAS_GATE_STEP_JOBS:-$_gs_jobs_default}" _gs_f
     case "$_gs_jobs" in ''|*[!0-9]*) _gs_jobs=1 ;; esac
     if [ "$_gs_jobs" -le 1 ]; then
