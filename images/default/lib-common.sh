@@ -1939,8 +1939,9 @@ start_forge_experts_async() {
         if declare -F local_experts_backend_env >/dev/null; then
             local_experts_backend_env >>/tmp/forge-lifecycle.log 2>&1 || true
         fi
-        # ORDER 2557-qemb: pick a downloaded embed model and /load it with the
-        # batch args before anything embeds. Fail-soft; no-op off lemonade.
+        # ORDER 2557-qemb: pick a downloaded embed model before anything
+        # embeds; 2799-px3k: the host loads it, this only checks. Fail-soft;
+        # no-op off lemonade.
         if declare -F lemonade_embed_prepare >/dev/null; then
             lemonade_embed_prepare >>/tmp/forge-lifecycle.log 2>&1 || true
         fi

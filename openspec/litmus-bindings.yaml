@@ -276,6 +276,7 @@ specs:
   - litmus:preflight-declarations-host-sed
   - litmus:preflight-front-door
   - litmus:preflight-runs-or-names-the-capability
+  - litmus:promote-stable-attest-evidence
   - litmus:promote-stable-enqueues-website-update
   - litmus:promote-stable-refusals-carry-affordance
   - litmus:relay-preflight-shape
