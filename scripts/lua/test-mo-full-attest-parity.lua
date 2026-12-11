@@ -110,6 +110,44 @@ local H2 = g({ "rev-parse", "HEAD" }, A.abs)
 local V2 = write("boundary2", H2 .. "\n")
 local s, l = both({ "self", "1" }, { MO_FULL_BOUNDARY_STAMP = V2, MO_FULL_DISPOSITION = "BLOCKED" })
 judge("self-unpushed-head", s, l, 2, "is not durably on origin/" .. BR, "refused:mo-full:not-on-remote")
+
+-- record (2779-h9hn stage 2a): each implementation writes its OWN ledger and
+-- stamp; both must exit alike and append the same marker line.
+g({ "checkout", "-q", "-B", "work/rec" }, A.abs)
+g({ "push", "-q", "-f", "origin", "HEAD:refs/heads/work/rec" }, A.abs)
+local RH = g({ "rev-parse", "HEAD" }, A.abs)
+local RB = write("rboundary", RH .. "\n")
+local function rec_run(which, ledger, stampf, boundary)
+    local e = envt{ MO_FULL_BOUNDARY_STAMP = boundary, MO_FULL_RECORD_STAMP = stampf, MO_FULL_HOST = "parity" }
+    local argv = which == "sh" and { BASH, ROOT .. "/scripts/mo-full-attest.sh", "record", ledger, "1" }
+        or { PLAN, "script", "run", ROOT .. "/scripts/lua/mo-full-attest.lua", "record", ledger, "1" }
+    return proc.run{ argv = argv, cwd = A.abs, env = e, timeout_ms = 120000 }
+end
+local function slurp(p) local r = proc.run{ argv = { "cat", p }, timeout_ms = 5000 }; return r.code == 0 and (r.stdout or "") or nil end
+local want = "MO-FULL: COMPLETE " .. RH .. " work/rec " .. RH
+local rs = rec_run("sh", W.abs .. "/ledger-sh.md", W.abs .. "/stamp-sh", RB)
+local rl = rec_run("lua", W.abs .. "/ledger-lua.md", W.abs .. "/stamp-lua", RB)
+local ls_, ll = slurp(W.abs .. "/ledger-sh.md") or "", slurp(W.abs .. "/ledger-lua.md") or ""
+T:arm("record-verified both rc 0, same marker line, a heading naming the host, the stamp names HEAD",
+    rs.code == 0 and rl.code == 0 and last_line(ls_, "MO-FULL") == want and last_line(ll, "MO-FULL") == want
+        and ll:find("\n## %d%d%d%d%-%d%d%-%d%dT[^\n]* parity\n") ~= nil and ls_:find(" parity\n", 1, true) ~= nil
+        and text.trim(slurp(W.abs .. "/stamp-lua") or "") == RH and text.trim(slurp(W.abs .. "/stamp-sh") or "") == RH
+        and last_line(rl.stdout) == "ok:mo-full:recorded:COMPLETE:" .. RH .. ":work/rec",
+    ".sh rc=" .. tostring(rs.code) .. " lua rc=" .. tostring(rl.code) .. " [" .. last_line(rl.stdout) .. "] lua ledger tail: " .. ll:sub(-160))
+local ns = rec_run("sh", W.abs .. "/ledger-sh2.md", W.abs .. "/stamp-sh2", W.abs .. "/absent-stamp")
+local nl = rec_run("lua", W.abs .. "/ledger-lua2.md", W.abs .. "/stamp-lua2", W.abs .. "/absent-stamp")
+T:arm("record-no-boundary both rc 1, no ledger written by either",
+    ns.code == 1 and nl.code == 1 and last_line(nl.stdout) == "refused:mo-full:no-boundary"
+        and slurp(W.abs .. "/ledger-sh2.md") == nil and slurp(W.abs .. "/ledger-lua2.md") == nil,
+    ".sh rc=" .. tostring(ns.code) .. " lua rc=" .. tostring(nl.code) .. " [" .. last_line(nl.stdout) .. "]")
+
+-- host: the override, and the default chain.
+for _, case in ipairs{ { "host-override", { MO_FULL_HOST = "Some-Label" } }, { "host-default", {} } } do
+    local hs, hl = both({ "host" }, case[2])
+    local sv = text.trim(hs.stdout or "")
+    T:arm(case[1] .. " both name the same label", hs.code == 0 and hl.code == 0 and sv ~= "" and last_line(hl.stdout) == "ok:mo-full:host:" .. sv,
+        ".sh [" .. sv .. "] lua [" .. last_line(hl.stdout) .. "]")
+end
 -- detached and main.
 g({ "checkout", "-q", "--detach" }, A.abs)
 s, l = both({ "self", "1" }, {})

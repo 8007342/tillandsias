@@ -1,5 +1,5 @@
 -- @trace order:2779-h9hn, order:614-2gqx, spec:meta-orchestration
--- @env PATH HOME PWD TMPDIR MO_FULL_REMOTE_PROBE MO_FULL_DISPOSITION MO_FULL_BOUNDARY_STAMP MO_FULL_RECORDING MO_FULL_RECORD_STAMP LITMUS_GIT_DELTA_TIMEOUT_S
+-- @env PATH HOME PWD TMPDIR MO_FULL_HOST TILLANDSIAS_ETC_HOSTNAME MO_FULL_REMOTE_PROBE MO_FULL_DISPOSITION MO_FULL_BOUNDARY_STAMP MO_FULL_RECORDING MO_FULL_RECORD_STAMP LITMUS_GIT_DELTA_TIMEOUT_S
 --
 -- mo-full-attest.lua — Lua port, stage 1, of scripts/mo-full-attest.sh's
 -- `check` and `self` subcommands, on common.git (2777-8kch). The .sh stays the
@@ -123,7 +123,7 @@ local function check_log(path, timeout_s)
         " on " .. branch .. ") after " .. timeout_s .. "s — commit not durably pushed or relay lost", 2)
 end
 
-local function self_attest(timeout_s)
+local function self_attest(timeout_s, recording)
     local disp = getenv("MO_FULL_DISPOSITION") or "COMPLETE"
     if disp ~= "COMPLETE" and disp ~= "BLOCKED" then
         fail("bad-disposition", "invalid MO_FULL_DISPOSITION '" .. disp .. "' (want COMPLETE or BLOCKED)")
@@ -150,7 +150,7 @@ local function self_attest(timeout_s)
         fail("stale-boundary", "startup boundary was verified at " .. verified .. " but HEAD is now " .. head ..
             " — re-run the guard's verify after the cycle's last commit; do NOT emit a marker")
     end
-    if disp == "COMPLETE" and not getenv("MO_FULL_RECORDING") then
+    if disp == "COMPLETE" and not recording and not getenv("MO_FULL_RECORDING") then
         local rstamp = getenv("MO_FULL_RECORD_STAMP") or ((gd or ".git") .. "/mo-full-recorded")
         local recorded = ((cat(rstamp) or ""):gsub("%s", ""))
         if recorded == "" then
@@ -163,6 +163,7 @@ local function self_attest(timeout_s)
     end
     local ok, actual = converge(branch, head, timeout_s)
     if ok then
+        if recording then return disp, head, branch, gd end
         say(disp .. " " .. head .. " " .. branch .. " " .. head)
         verdict.emit("ok:mo-full:marker:" .. disp .. ":" .. head .. ":" .. branch, 0)
     end
@@ -170,10 +171,73 @@ local function self_attest(timeout_s)
         ((actual ~= "" and actual) or "none") .. ") after " .. timeout_s .. "s — commit unpushed or relay lost; do NOT emit a marker", 2)
 end
 
+-- host: MO_FULL_HOST, else `forge` inside the forge, else the short node name,
+-- lowercased (scripts/agent-identity.sh tillandsias_node_name's chain).
+local function host_label()
+    local h = getenv("MO_FULL_HOST")
+    if h then return h end
+    local top = G.run({ "rev-parse", "--show-toplevel" }, { cwd = C, timeout_ms = 10000 })
+    local root = (top.outcome == "ran" and text.trim(top.stdout or "")) or C or "."
+    if proc.run{ argv = { "test", "-f", root .. "/.forge-startup-context.md" }, timeout_ms = 5000 }.code == 0 then return "forge" end
+    for _, argv in ipairs{ { "hostname", "-s" }, { "hostname" }, { "uname", "-n" } } do
+        local r = proc.run{ argv = argv, timeout_ms = 5000 }
+        local v = r.status == "exited" and r.code == 0 and text.trim(r.stdout or "") or ""
+        if v ~= "" then h = v; break end
+    end
+    if not h then h = text.trim(((cat(getenv("TILLANDSIAS_ETC_HOSTNAME") or "/etc/hostname") or "") .. "\n"):match("([^\n]*)\n") or "") end
+    return (h:match("^([^.]*)") or ""):lower(), root
+end
+
+local function append(path, body)
+    local d = path:match("^(.*)/[^/]*$")
+    if d and d ~= "" then proc.run{ argv = { "mkdir", "-p", d }, timeout_ms = 5000 } end
+    local r = proc.run{ argv = { "tee", "-a", path }, stdin = body, timeout_ms = 10000 }
+    return r.status == "exited" and r.code == 0
+end
+
+-- record: verify as self does (recording, so no ledger-record precondition),
+-- then append the marker to the per-host ledger, stamp the record, and mark
+-- the checkout lock attested. Never touches the ledger on failure: every
+-- failing path in self_attest exits before this returns.
+local function record_attest(ledger, timeout_s)
+    local host, root = host_label()
+    if host == "" then
+        fail("record-no-host", "record: cannot determine host label (no MO_FULL_HOST, no /etc/hostname hostname command)")
+    end
+    ledger = abs(ledger or ("plan/mo-full-attestations.d/" .. host .. ".md"))
+    local disp, head, branch, gd = self_attest(timeout_s, true)
+    local marker = "MO-FULL: " .. disp .. " " .. head .. " " .. branch .. " " .. head
+    local exists = proc.run{ argv = { "test", "-f", ledger }, timeout_ms = 5000 }.code == 0
+    local body = ""
+    if not exists then
+        body = "# MO-FULL attestation ledger — <host>.md (see methodology/mo-full-attestation.yaml)\n" ..
+            "# One verified marker per cycle, appended by: scripts/mo-full-attest.sh record\n" ..
+            "# Grammar: MO-FULL: <COMPLETE|BLOCKED> <LOCAL_SHA> <BRANCH> <REMOTE_SHA> (LOCAL_SHA == REMOTE_SHA)\n" ..
+            "# Verified at write time: startup boundary (717-3bvv) + remote convergence (614-2gqx).\n" ..
+            "# Gate: scripts/check-mo-full-attestations.sh (./build.sh --check).\n"
+    end
+    body = body .. "\n## " .. os.date("!%Y-%m-%dT%H:%M:%SZ") .. " " .. host .. "\n" .. marker .. "\n"
+    if not append(ledger, body) then fail("record-ledger-unwritable", "record: could not append to " .. ledger) end
+    local rstamp = getenv("MO_FULL_RECORD_STAMP") or ((gd or ".git") .. "/mo-full-recorded")
+    proc.run{ argv = { "tee", rstamp }, stdin = head .. "\n", timeout_ms = 5000 }
+    local lock = (root or ".") .. "/scripts/cycle-checkout-lock.sh"
+    if proc.run{ argv = { "test", "-x", lock }, timeout_ms = 5000 }.code == 0 then
+        proc.run{ argv = { lock, "mark-attested" }, cwd = root, timeout_ms = 30000 }
+    end
+    say(disp .. " " .. head .. " " .. branch .. " " .. head)
+    verdict.emit("ok:mo-full:recorded:" .. disp .. ":" .. head .. ":" .. branch, 0)
+end
+
 if cmd == "check" and args[2] then
     check_log(args[2], tonumber(args[3] or "") or DEFAULT_T)
 elseif cmd == "self" then
     self_attest(tonumber(args[2] or "") or DEFAULT_T)
+elseif cmd == "record" then
+    record_attest(args[2], tonumber(args[3] or "") or DEFAULT_T)
+elseif cmd == "host" then
+    local h = host_label()
+    if h == "" then verdict.emit("could-not-run:mo-full:host-label", 3) end
+    verdict.emit("ok:mo-full:host:" .. h, 0)
 end
-log.raw("usage: mo-full-attest.lua {check <log-file> [timeout-s]|self [timeout-s]} (record/host/fixture: scripts/mo-full-attest.sh)")
+log.raw("usage: mo-full-attest.lua {check <log-file> [timeout-s]|self [timeout-s]|record [ledger] [timeout-s]|host} (fixture: scripts/mo-full-attest.sh)")
 verdict.emit("refused:mo-full:usage", 1)
