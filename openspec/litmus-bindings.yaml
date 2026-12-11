@@ -228,6 +228,7 @@ specs:
   - litmus:litmus-binding-truth
   - litmus:github-actions-budget
   - litmus:ci-release-toolchain-shape
+  - litmus:smoke-in-place-linux-lane
   - litmus:cycle-metrics-fixtures-pin-logs-shape
   - litmus:runner-scratch-skips-sidecar-shape
   - litmus:seam-writer-canonical-lock-shape
