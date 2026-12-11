@@ -1,0 +1,11 @@
+# Gate step 2755-8jmx — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. A reply that says something is still starting tells the agent
+# how long to wait, and to wait longer each time. Red before 2755-8jmx's second
+# slice: the two "busy" replies (browser engine, toolchain) named no back-off.
+STEP_DESC="Checking every preparing reply says how to wait (2755-8jmx)"
+STEP_LUA="scripts/lua/test-cold-start-advice.lua"
+STEP_ERROR="a preparing reply does not say how to wait (2755-8jmx); see the file and line above"
+STEP_OK="every preparing reply says how to wait"
+STEP_READS="scripts/lua/test-cold-start-advice.lua"
+STEP_INPUTS="path:crates/*.rs"

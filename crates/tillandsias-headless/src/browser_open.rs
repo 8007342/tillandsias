@@ -822,9 +822,10 @@ fn preparing(
         return LaunchError::Preparing {
             engine,
             notice: format!(
-                "Preparing the {} engine (first use) — busy; call browser.open again in {} min",
+                "Preparing the {} engine (first use) — busy; call browser.open again in {} min; {}",
                 engine.label(),
-                wait.div_ceil(60)
+                wait.div_ceil(60),
+                wait_advice(wait, "browser.open")
             ),
             step: None,
             retry_after_s: wait,
@@ -847,6 +848,7 @@ fn preparing(
             wait_advice(retry, "browser.open")
         ),
     };
+    // cold-start-advice: both arms of `notice` above
     LaunchError::Preparing {
         engine,
         notice,
