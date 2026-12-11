@@ -31,12 +31,12 @@ size: instant
 preconditions:
   - workspace contains scripts/lib/tool-materialize.sh
   - workspace contains scripts/lib/no-tool-path.sh
-  - workspace contains scripts/test-tool-materialize.sh
+  - workspace contains scripts/lua/test-tool-materialize.lua
   - bash and coreutils are available in PATH
 
 critical_path:
-  - step: "libs and fixture parse, and the fixture is executable"
-    command: "bash -n scripts/lib/tool-materialize.sh && bash -n scripts/lib/no-tool-path.sh && bash -n scripts/test-tool-materialize.sh && test -x scripts/test-tool-materialize.sh && echo 'ok: parses'"
+  - step: "libs parse, and the fixture is the Lua one (the .sh retired in 2795-yr68)"
+    command: "bash -n scripts/lib/tool-materialize.sh && bash -n scripts/lib/no-tool-path.sh && test -f scripts/lua/test-tool-materialize.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
@@ -66,13 +66,13 @@ critical_path:
     # beside it cannot change the rule, which is the property that milestone
     # exists to establish. Naming the choice rather than silently following the
     # older mechanism.
-    command: "bash scripts/test-tool-materialize.sh 2>&1"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; \"$PB\" script run scripts/lua/test-tool-materialize.lua 2>&1"
     timeout_ms: 900000
     expected_behavior: "the fixture's whole output is captured and it ends in its verdict token"
     assert_output_contains: "ok:tool-materialize:all"
 
 evidence:
-  artifact: "scripts/lib/tool-materialize.sh + scripts/lib/no-tool-path.sh + scripts/test-tool-materialize.sh + the pilot scripts/loop-success-probe.sh"
+  artifact: "scripts/lib/tool-materialize.sh + scripts/lib/no-tool-path.sh + scripts/lua/test-tool-materialize.lua + the pilot scripts/loop-success-probe.sh"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-28 — 8/8 arms green.
 

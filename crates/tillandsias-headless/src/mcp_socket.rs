@@ -364,6 +364,16 @@ pub(crate) fn handle_mcp_jsonrpc(
     handle_mcp_jsonrpc_streaming(project_label, instance, req, browser, rt, &mut |_| {})
 }
 
+/// Launch this project's studio container (building its image on first use).
+fn studio_launch(rt: &tokio::runtime::Handle, project: &str, debug: bool) -> Result<(), String> {
+    let client = tillandsias_podman::PodmanClient::new();
+    let plan = crate::imagegen_studio::plan_explicit(&tillandsias_core::cache_root::cache_root());
+    let version = crate::VERSION.trim();
+    rt.block_on(crate::imagegen_studio::start(
+        &client, &plan, project, version, debug,
+    ))
+}
+
 /// [`handle_mcp_jsonrpc`] with a sink for lines sent BEFORE the response on
 /// the same stream: the MCP `notifications/progress` of a long tool
 /// (image.generate, 1874-kkrc). Events, not polling.
@@ -777,35 +787,29 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 }
                 // 1969-cfyt: the forge agent starts the studio on demand.
                 "studio.start" => {
-                    let version = crate::VERSION.trim();
-                    match crate::imagegen_studio::start_on_demand(
+                    let (project, handle) = (project_label.to_string(), rt.handle().clone());
+                    match crate::imagegen_studio::start_or_preparing(
+                        &crate::imagegen_studio::STARTS,
                         project_label,
-                        &|| crate::imagegen_studio::is_running(project_label),
-                        &mut || {
-                            let client = tillandsias_podman::PodmanClient::new();
-                            let plan = crate::imagegen_studio::plan_explicit(
-                                &tillandsias_core::cache_root::cache_root(),
-                            );
-                            rt.block_on(crate::imagegen_studio::start(
-                                &client,
-                                &plan,
-                                project_label,
-                                version,
-                                debug,
-                            ))
+                        crate::imagegen_studio::START_HOLD,
+                        move || {
+                            let mut result = crate::imagegen_studio::start_on_demand(
+                                &project,
+                                &|| crate::imagegen_studio::is_running(&project),
+                                &mut || studio_launch(&handle, &project, debug),
+                                &|| crate::imagegen_studio::probe_listening(&project),
+                            )?;
+                            // 1985-stdu: already running: connect this forge
+                            // and refresh the window route.
+                            if result["started"] == false {
+                                crate::imagegen_studio::reattach(&project, debug)?;
+                            }
+                            result["window_url"] =
+                                serde_json::json!(crate::imagegen_studio::window_url(&project));
+                            Ok(result)
                         },
-                        &|| crate::imagegen_studio::probe_listening(project_label),
-                    )
-                    .and_then(|mut result| {
-                        // 1985-stdu: already running: connect this forge
-                        // and refresh the window route.
-                        if result["started"] == false {
-                            crate::imagegen_studio::reattach(project_label, debug)?;
-                        }
-                        result["window_url"] =
-                            serde_json::json!(crate::imagegen_studio::window_url(project_label));
-                        Ok(result)
-                    }) {
+                        &|| crate::imagegen_studio::start_doing(project_label),
+                    ) {
                         Ok(result) => serde_json::json!({
                             "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                         }),
@@ -828,42 +832,38 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 }
                 // 1987-smnt: a fresh container reads the tray's current folder map.
                 "studio.restart" => {
-                    crate::imagegen_studio::stop(project_label);
-                    let version = crate::VERSION.trim();
-                    let client = tillandsias_podman::PodmanClient::new();
-                    let plan = crate::imagegen_studio::plan_explicit(
-                        &tillandsias_core::cache_root::cache_root(),
-                    );
-                    match rt
-                        .block_on(crate::imagegen_studio::start(
-                            &client,
-                            &plan,
-                            project_label,
-                            version,
-                            debug,
-                        ))
-                        .and_then(|()| {
-                            // 1990-stry: answer once ComfyUI listens again.
-                            crate::imagegen_studio::wait_until_listening(
-                                project_label,
-                                &|| crate::imagegen_studio::probe_listening(project_label),
-                                crate::imagegen_studio::LISTEN_BUDGET,
-                                crate::imagegen_studio::LISTEN_POLL,
-                            )
-                        })
-                        .map(|_| {
+                    let (project, handle) = (project_label.to_string(), rt.handle().clone());
+                    match crate::imagegen_studio::start_or_preparing(
+                        &crate::imagegen_studio::STARTS,
+                        project_label,
+                        crate::imagegen_studio::START_HOLD,
+                        move || {
+                            crate::imagegen_studio::stop(&project);
+                            studio_launch(&handle, &project, debug)
+                                // 1990-stry: answer once ComfyUI listens again.
+                                .and_then(|()| {
+                                    crate::imagegen_studio::wait_until_listening(
+                                        &project,
+                                        &|| crate::imagegen_studio::probe_listening(&project),
+                                        crate::imagegen_studio::LISTEN_BUDGET,
+                                        crate::imagegen_studio::LISTEN_POLL,
+                                    )
+                                })
+                                .map_err(|e| format!("studio_restart_failed: {e}"))?;
                             let mut v = crate::imagegen_studio::status_json(
-                                project_label,
-                                crate::imagegen_studio::is_running(project_label),
+                                &project,
+                                crate::imagegen_studio::is_running(&project),
                             );
                             v["restarted"] = serde_json::json!(true);
-                            v
-                        }) {
+                            Ok(v)
+                        },
+                        &|| crate::imagegen_studio::start_doing(project_label),
+                    ) {
                         Ok(result) => serde_json::json!({
                             "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                         }),
                         Err(e) => serde_json::json!({
-                            "error": { "code": -32000, "message": format!("studio_restart_failed: {e}") }
+                            "error": { "code": -32000, "message": e }
                         }),
                     }
                 }
