@@ -63,6 +63,7 @@ local ok2, rc2 = step({ PLAN, "script", "run", "scripts/lua/tillandsias-substrat
 if not ok2 then verdict.emit("violation:e2e-step2-linux:reset-verify:rc=" .. tostring(rc2), 1) end
 
 -- 3 the store is not the whole room (900-z3kv): best effort, reported
+-- native-argv: the Linux smoke's destroy path; it never runs on native Windows, and the clearer is a bash script
 local ok3, rc3 = step({ "bash", CLEAR }, "02-clear-credentials.log", 5 * MIN)
 if not ok3 then log.raw("e2e-step2-linux: credential clearer exited " .. tostring(rc3) .. " (best effort, not fatal)") end
 
