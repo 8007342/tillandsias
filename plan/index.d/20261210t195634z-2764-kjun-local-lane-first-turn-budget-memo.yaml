@@ -1,0 +1,38 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-lane-first-turn-prompt-budget
+    order: 2764-kjun
+    status: ready
+    kind: investigation
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-models, router, opencode, context-budget]
+    related: [2763-q2jq, 2711-iykj, 2717-yus2]
+    title: "measure what fills a Local Models lane's 31k-token first turn, per part, and propose a budget of tool servers and instruction files for local agents"
+    context: |
+      Live, 2026-12-10, coordinator on macuahuitl (tlatoani.net forge, Local Models lane,
+      Qwen4-35B on the A5000, land gate running alongside): the first coding turn sent a
+      31,635-token prompt and took 104 s to ingest (304 tok/s; 625 tok/s on an idle host),
+      then 32 tok/s output. The next turn (2,333 new tokens) took 8 s, so the prefix cache
+      works; the first turn is the pain. Suspected parts: MCP tool schemas, AGENTS.md, 8
+      instruction files, and the skills list.
+    next_action: >-
+      Capture the real first-turn request of a local-lane agent (opencode with the lemon-*
+      agents) in a forge, using the router's request log or a stub endpoint by name, and
+      count tokens per part: system prompt, each MCP server's tool schemas, AGENTS.md, each
+      instruction file, the skills list, and the agent prompt. Propose a local-lane budget:
+      which tool servers and instruction files local agents need, and their cost against
+      ingest at 304-625 tok/s. MEASURE AND PROPOSE ONLY; no trimming until the coordinator
+      and operator have seen the proposal.
+    exit_criteria:
+      - "A per-part token table for the first turn, reproducible by a committed script."
+      - "A written budget proposal (servers, files, target total) posted to the coordinator."
+    verifiable_closure: "the committed measurement script reproduces the per-part table on a fixture forge"
+    unscoreable: "proposal-scored: the coordinator accepts or amends the budget"
+    notes: |
+      size: M
+      sequencing: after 1135-8t3a (coordinator, 2026-12-10)
+    events:
+    - {type: filed, ts: "2026-12-10T19:56:34Z", host: memo, summary: "filed at the coordinator's request from the live 31,635-token first-turn measurement"}

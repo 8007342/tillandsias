@@ -14,12 +14,12 @@ critical_path:
   - step: "five arms on a scratch git repo: clean ok under 120 s; lua-parse red; fmt red; a long litmus skipped by name; a missing packet litmus red"
     command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-build-floor.lua"
     timeout_ms: 300000
-    expected_behavior: "ok:build-floor:7-arms"
+    expected_behavior: "ok:build-floor:8-arms"
 
 observability:
   traces:
     - "@trace order:2130-fl0r"
-  expected_log: "ok:build-floor:7-arms"
+  expected_log: "ok:build-floor:8-arms"
   log_fields:
     spec: "ci-release"
     test: "build-floor"

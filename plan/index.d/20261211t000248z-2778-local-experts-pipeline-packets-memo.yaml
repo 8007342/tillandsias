@@ -1,0 +1,227 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-static-first-synthesis-prompt
+    order: 2778-224q
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: any
+    capability_tags: [local-experts, prompt, prefix-cache]
+    related: [2778-66qw, 2772-mp9f]
+    title: "static-first synthesis prompt: no per-query source_keys and no citation instruction; prefix reuse measured (change task 1.2, R13)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 1.2. pipeline.rs domain_synthesis_body
+      (~1177-1225) puts per-query source_keys in the instruction, so no two queries share a
+      prefix. On CPU a new excerpt costs 3-6 s of prefill; same-excerpt follow-ups 0.1-0.3 s
+      (2772-mp9f). Qwen3-1.7B is prompt-sensitive (8/7/8 with a run label prepended vs 10/10/10).
+    next_action: "reorder the prompt (static instruction, context pack, excerpts, question); drop source_keys and the cite instruction; record the reused-prefix count on the second query"
+    exit_criteria:
+      - "two different spec-domain questions share a byte-identical prefix through the context pack, and the engine's reused-token count shows it"
+    verifiable_closure: "a pipeline unit test asserts the shared prefix, plus one recorded cached_tokens/timings.cache_n reading"
+    unscoreable: "fixture plus one live reading"
+    notes: |
+      size: S
+      order_in_change: 1.2; lands with or before 2778-rds6, since removing the cite instruction needs code-attached citations
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: experts-code-attached-citations-verify-escalate
+    order: 2778-rds6
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, verifier, citations, router]
+    related: [2778-66qw, 2768-hdq8, 2772-mp9f]
+    title: "deterministic citation attachment and verification; retry once, escalate, else excerpts or don't-know; answered_by metadata (change task 1.3, R10-R12)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 1.3, design section 1. The model is never
+      asked to cite (Qwen3.5-0.8B: 12/12 plain, 5/12 v2 under the citation prompt). The verifier
+      must reject the recorded failures: qwen2.5:0.5b's 'port 8080', '50%' and Yes on No items.
+    next_action: "implement the verifier in tillandsias-plan's pipeline, the retry/escalate/fallback ladder and answered_by; fixtures from 2772-mp9f set v1"
+    exit_criteria:
+      - "on set v1 the verifier accepts the correct answers of Qwen3-1.7B and rejects every recorded invention and inverted Yes/No; answers carry answered_by"
+    verifiable_closure: "unit fixtures for each R10-R12 scenario pass in ./build.sh --test"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: L
+      order_in_change: 1.3; after 2768-hdq8
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: experts-standalone-questions-concat-followups
+    order: 2778-q569
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: any
+    capability_tags: [local-experts, mcp, tool-descriptions]
+    related: [2778-66qw, 2766-76ha]
+    title: "tool descriptions ask for standalone questions; the server concatenates bare follow-ups; no model rewrite (change task 1.4, R14)"
+    context: |
+      SESSION TEST on 2766-76ha: standalone 7/9 hit@8, MRR 0.74; concatenated 4/6, 0.36; 1.7B
+      rewrite 3/6, 0.35; bare 0/2, 0.04. Applies to experts_retrieve, spec_answer,
+      methodology_ask and lemon-experts.
+    next_action: "edit the forge-plan MCP tool descriptions and the lemon-experts prompt; add server-side concatenation in expert-serve for multi-turn requests"
+    exit_criteria:
+      - "the descriptions say to send standalone questions, and a two-turn request retrieves on the concatenation with no chat model call"
+    verifiable_closure: "a litmus greps the tool descriptions and an expert-serve fixture asserts the concatenated retrieve query"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      order_in_change: 1.4
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: one-local-router-main-lane-and-experts
+    order: 2778-zczq
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [router, local-experts, residency]
+    related: [2778-66qw, 2765-6kud, 2773-wubi]
+    title: "one Local Router in every forge for the main lane and Experts; Experts never wait on or evict the main model (change task 2.1, FORGE-ROUTER-7)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 2.1. Today the router starts only from
+      entrypoint-forge-opencode.sh; expert-serve starts in every forge. Build on 2765-6kud's tree.
+    next_action: "start the router beside expert-serve in every forge; route Experts chat calls through it on an expert lane with no back-off and no evicting load; emit lane=expert"
+    exit_criteria:
+      - "a Claude Code forge answers on the router; an Experts call with the main model busy is served without a back-off wait; no Experts call requests a load that evicts the main model"
+    verifiable_closure: "router fixtures for each FORGE-ROUTER-7 scenario, plus a forge-start litmus"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M
+      order_in_change: 2.1; after 2765-6kud
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: experts-runtime-measurement-and-rung-ladder
+    order: 2778-ui63
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [zero-config, local-experts, placement, measurement]
+    related: [2778-66qw, 2773-wubi]
+    title: "measure RAM/VRAM/devices/loaded models at runtime; named rung ladder with typed unavailability reasons; no host names (change task 2.2, ZC-1, ZC-2, ZC-4, ZC-5)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 2.2. Rungs explain-large, explain-small,
+      excerpts, excerpts-lexical; reasons from ZC-4's closed set. Re-derive on change.
+    next_action: "implement host-side measurement and rung selection; surface the active rung and reasons in answer metadata and tray status"
+    exit_criteria:
+      - "the active rung and every unavailable rung's typed reason are reported; no host name appears in the decision code"
+    verifiable_closure: "fixtures with stubbed device inventories for a 16 GB CPU host, a Mac and an A5000 host yield different rungs; a grep litmus refuses host names"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: L
+      order_in_change: 2.2
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: experts-placement-by-speed-agreement-probe
+    order: 2778-47r5
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: any
+    capability_tags: [zero-config, placement, npu, igpu, probe]
+    related: [2778-66qw, 2773-wubi, 2656-qc8s]
+    title: "place each model by measured device speed behind a repeated output-agreement probe; engine per vendor; deliver devices by what is found (change task 2.3, ZC-3)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 2.3. macuahuitl's bad NPU state passed
+      two inferences then gave NaN (2656-qc8s). lenovinha's iGPU is not passed into any
+      container. Intel NPU engine work stays on 2656-qc8s; AMD FastFlowLM waits on the licence.
+    next_action: "implement the probe (cosine for embeddings, exact match at temp 0 for chat, several runs) and speed-ranked placement; pass /dev/dri and /dev/accel by device found"
+    exit_criteria:
+      - "a device enters placement only after the probe passes; a late NaN falls back by name to the CPU"
+    verifiable_closure: "fixtures for both ZC-3 scenarios with a stub device that NaNs on the third run"
+    unscoreable: "fixture-scored; live on a multi-device host later"
+    notes: |
+      size: L
+      order_in_change: 2.3
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: local-router-owns-pull-and-load
+    order: 2778-dy4p
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: any
+    capability_tags: [router, residency, downloads, licences]
+    related: [2778-66qw, 2773-wubi]
+    title: "the host-side Local Router owns pull and load; a missing model is needs-download until the operator decides (change task 2.4, FORGE-ROUTER-8)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 2.4. The in-forge router keeps no load
+      path; it asks the host side (gpu.load_advice / gpu.unload_model). On Mac the download
+      decision is #2262. Ungated permissive licences only.
+    next_action: "route loads through the host-side residency path; report needs-download with size; never pull without the operator's decision"
+    exit_criteria:
+      - "a missing explainer is reported needs-download with its size and nothing is pulled; gated models never appear as candidates"
+    verifiable_closure: "fixtures for both FORGE-ROUTER-8 scenarios"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M
+      order_in_change: 2.4
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: experts-benchmark-through-pipeline
+    order: 2778-a7pq
+    status: ready
+    kind: measurement
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: any
+    capability_tags: [local-experts, benchmark, acceptance]
+    related: [2778-66qw, 2772-mp9f]
+    title: "acceptance (b): 2772-mp9f's set through the whole pipeline vs the host's best single model, with latency and RAM (change task 3.1, ZC-6b)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 3.1. Report shape and guard rules from
+      2772-mp9f (one benchmark agent per host, memory guard, unload on exit).
+    next_action: "after 2778-rds6 and 2778-224q land, run the set end-to-end on at least three hosts and record against each host's best single model"
+    exit_criteria:
+      - "per host: pipeline v1/v2 beside the best single model, new-excerpt and follow-up latency apart, peak RAM, answered_by stage counts"
+    verifiable_closure: "a comparison table on this row citing each host's run"
+    unscoreable: "live measurement"
+    notes: |
+      size: M
+      order_in_change: 3.1
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+  - packet_id: tiny-coder-with-experts-three-arm-eval
+    order: 2778-2fby
+    status: ready
+    kind: measurement
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, coding-model, acceptance]
+    related: [2778-66qw, 2773-wubi]
+    title: "acceptance (a): tiny coding model on fixed small repo tasks judged by tests, alone / with Experts / larger local model alone (change task 3.2, ZC-6a)"
+    context: |
+      openspec/changes/local-experts-router-pipeline task 3.2. The task set and pass margins are
+      fixed and committed before any run (open question 5 to the operator).
+    next_action: "commit the task set and margins; run the three arms on one host with the guard rules"
+    exit_criteria:
+      - "three-arm results recorded with the pre-committed set and margins"
+    verifiable_closure: "the committed task set's hash and the three arms' pass counts are on this row"
+    unscoreable: "live measurement"
+    notes: |
+      size: M
+      order_in_change: 3.2
+    events:
+    - {type: filed, ts: "2026-12-11T00:02:48Z", host: memo, summary: "derived from openspec change local-experts-router-pipeline (2778-66qw)"}
+events:
+  - packet_id: local-experts-zero-config-adaptive-to-hardware
+    event: {type: note, ts: "2026-12-11T00:02:48Z", host: memo, summary: "R1-R5 written as binding ZC-1..ZC-6 in openspec change local-experts-router-pipeline (2778-66qw); this row's exit criterion is that change's acceptance (c), task 3.3. Packets: 2778-224q, 2778-rds6, 2778-q569, 2778-zczq, 2778-ui63, 2778-47r5, 2778-dy4p, 2778-a7pq, 2778-2fby; linked 2768-hdq8, 2769-8vnf, 2774-d5e3, 2656-qc8s."}
