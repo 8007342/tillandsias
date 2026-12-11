@@ -9,3 +9,4 @@ STEP_ERROR="a preparing reply does not say how to wait (2755-8jmx); see the file
 STEP_OK="every preparing reply says how to wait"
 STEP_READS="scripts/lua/test-cold-start-advice.lua"
 STEP_INPUTS="path:crates/*.rs"
+STEP_SECOND_REGIME="doris 2026-12-11 msys ok:cold-start-advice:5 arms"
