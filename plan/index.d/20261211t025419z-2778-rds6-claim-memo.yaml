@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: experts-code-attached-citations-verify-escalate
+    field: status
+    value: in_progress
+    ts: "2026-12-11T02:54:19Z"
+    host: memo
+events:
+  - packet_id: experts-code-attached-citations-verify-escalate
+    event: {type: claimed, ts: "2026-12-11T02:54:19Z", host: memo, summary: "claimed by memo on work/2778-rds6: drop the cite instruction, code-attached citations and verifier, retry/escalate/excerpts ladder, answered_by (change local-experts-router-pipeline task 1.3, R10-R12); branch merges origin/work/2778-224q"}
