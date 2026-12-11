@@ -3,10 +3,7 @@
 # May only DESCEND: give the site a "${TMPDIR:-/tmp}/<name>.XXXXXX" template and lower its line.
 scripts/build-macos-tray.sh 1
 scripts/check-capability-row.sh 2
-scripts/check-forge-findings-persisted.sh 1
 scripts/check-mcp-expert-health.sh 1
-scripts/check-mcp-surface.sh 1
-scripts/check-mo-full-attestations.sh 1
 scripts/check-plan-binary-current.sh 1
 scripts/check-release-asset-integrity.sh 1
 scripts/cycle-preflight.sh 1
@@ -29,7 +26,6 @@ scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-git-mirror-vault-agent-auto-auth.sh 1
-scripts/test-image-build-convergence.sh 1
 scripts/test-salvage-net.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
