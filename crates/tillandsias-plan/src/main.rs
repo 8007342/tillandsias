@@ -6926,7 +6926,12 @@ fn main() {
         let cfg = tillandsias_plan::expert_serve::ServeConfig {
             port,
             root: root.clone(),
-            grounded: tillandsias_plan::pipeline::GroundedConfig::from_env(root),
+            // 2778-zczq: expert-serve's own model calls go through the Local
+            // Router on localhost:13306 when it answers, tagged lane=expert.
+            grounded: tillandsias_plan::pipeline::GroundedConfig {
+                router: tillandsias_plan::pipeline::RouterPolicy::Auto,
+                ..tillandsias_plan::pipeline::GroundedConfig::from_env(root)
+            },
             index_dir: None,
         };
         std::process::exit(tillandsias_plan::expert_serve::run_blocking(cfg));

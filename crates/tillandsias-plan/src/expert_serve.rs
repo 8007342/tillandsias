@@ -1037,6 +1037,7 @@ mod tests {
                     synth_budget_override_ms: None,
                     escalation: Default::default(),
                     serving: Default::default(),
+                    router: Default::default(),
                 },
                 index_dir: None,
             },
@@ -1234,6 +1235,7 @@ mod tests {
                         verified: stage == AnswerStage::Explainer,
                         skipped: Vec::new(),
                         rejections: Vec::new(),
+                        route: None,
                     };
                     if n == 0 {
                         sample_envelope()
@@ -1363,6 +1365,7 @@ mod tests {
                 synth_budget_override_ms: None,
                 escalation: Default::default(),
                 serving: Default::default(),
+                router: Default::default(),
             },
             index_dir: Some(entry_dir.clone()),
         };
@@ -1465,6 +1468,7 @@ mod tests {
                 synth_budget_override_ms: None,
                 escalation: Default::default(),
                 serving: Default::default(),
+                router: Default::default(),
             },
             index_dir: Some(entry_dir.clone()),
         };
