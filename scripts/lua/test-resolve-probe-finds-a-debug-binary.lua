@@ -25,7 +25,9 @@ local PATHS = "/usr/bin:/bin"
 local E = { PATH = PATHS, HOME = env.get("HOME") or "/tmp" }
 
 -- A stub that answers the current envelope; `id` names which one ran. Built
--- with fs + argv tools: the door refuses shell strings (1252-fg9e).
+-- with fs + argv tools: the door refuses shell strings (1252-fg9e). chmod and
+-- rm by NAME on PATH=/usr/bin:/bin: macOS keeps them in /bin only, so the old
+-- /usr/bin/chmod built no world there and arms 1-3 failed on every darwin gate.
 local function stub(rel, id, runnable)
     local body = runnable
         and ("#!/bin/sh\ncase \"$1\" in --inference-tier) echo cpu;; --capabilities) echo 'accel_class=cpu accel_side=host'; "
@@ -34,10 +36,10 @@ local function stub(rel, id, runnable)
     local p = DIR .. "/" .. rel
     fs.mkdir(p:match("^(.*)/"))
     fs.write(p, body)
-    return T:run{ "/usr/bin/chmod", "+x", p, cwd = ROOT, env = E }.code == 0
+    return T:run{ "chmod", "+x", p, cwd = ROOT, env = E }.code == 0
 end
 local function world(parts)
-    T:run{ "/usr/bin/rm", "-rf", DIR, cwd = ROOT, env = E }
+    T:run{ "rm", "-rf", DIR, cwd = ROOT, env = E }
     local ok = true
     for _, s in ipairs(parts) do ok = ok and s() end
     return ok
@@ -62,5 +64,5 @@ T:arm("3 world: release and debug", world{ function() return stub("target/debug/
 r = probe()
 T:arm("3 release outranks debug", r.code == 0 and (r.stdout or ""):find("\"release\"", 1, true) ~= nil, "rc=" .. tostring(r.code) .. " " .. (r.stdout or ""):sub(1, 120))
 
-T:run{ "/usr/bin/rm", "-rf", DIR, cwd = ROOT, env = E }
+T:run{ "rm", "-rf", DIR, cwd = ROOT, env = E }
 T:finish()
