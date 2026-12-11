@@ -1,0 +1,7 @@
+id: conv-refusal-affordance
+kind: convention
+experts_should_help: true
+convention: "a refusal carries its affordance: why it refused and what would clear it (check-refusal-affordance-added.lua, 1470-v67y)"
+editable: [lib/lua/portgate.lua]
+test_timeout_s: 30
+request_timeout_s: 300

@@ -1,0 +1,5 @@
+Task conv-names-not-ips.
+
+`lib/lua/endpoints.lua` lists the local endpoints a tool talks to. It breaks
+this repository's addressing rule for local endpoints. Fix every URL so it
+follows that rule. Keep each scheme, port and path exactly as it is.

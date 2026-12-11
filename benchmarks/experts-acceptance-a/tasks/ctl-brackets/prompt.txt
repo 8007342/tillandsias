@@ -1,0 +1,5 @@
+Task ctl-brackets.
+
+Implement `balanced(s)` in `lib/lua/brackets.lua`: true when every `(`, `[`
+and `{` in `s` is closed by its matching bracket in the right order, false
+otherwise. Every other character is ignored. The empty string is balanced.

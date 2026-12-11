@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: widget-cache-eviction
+    field: status
+    value: in_progress
+    ts: "2026-12-11T12:00:00Z"
+    host: memo
+
+events:
+  - packet_id: widget-cache-eviction
+    event:
+      type: claimed
+      ts: "2026-12-11T12:00:00Z"
+      host: memo
+      summary: |-
+        claimed 2026-12-11T12:00:00Z by memo on work/9999-abcd

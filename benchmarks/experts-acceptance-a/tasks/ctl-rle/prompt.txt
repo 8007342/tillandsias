@@ -1,0 +1,6 @@
+Task ctl-rle.
+
+Implement run-length encoding in `lib/lua/rle.lua`:
+`encode(s)` turns each run of one repeated character into `<count><char>`
+(`"aaabcc"` -> `"3a1b2c"`, `""` -> `""`); `decode(s)` is its inverse. Characters
+are never digits.
