@@ -273,7 +273,7 @@ for path in ${paths_to_stage[@]+"${paths_to_stage[@]}"}; do
     # TILLANDSIAS_SALVAGE_UNSTAGEABLE_GLOB: test-only seam (1146-8j7i). A
     # dangling symlink stages FINE on ext4 — the Git-for-Windows open()-ENOSYS failure
     # is a substrate quirk this host cannot reproduce — so the `symlink`
-    # fixture in test-salvage-net.sh forces one path to be unstageable
+    # fixture in scripts/lua/test-salvage-net.lua forces one path to be unstageable
     # through this glob instead of weakening what production actually tries.
     # Unset in production; never consulted unless the caller sets it.
     if [ -n "${TILLANDSIAS_SALVAGE_UNSTAGEABLE_GLOB:-}" ] \

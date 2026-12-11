@@ -24,7 +24,6 @@ scripts/preflight-fixtures-default-target.sh 1
 scripts/select-work-batch.sh 4
 scripts/test-check-credential-channel.sh 1
 scripts/test-gate-stamp-memoization.sh 1
-scripts/test-salvage-net.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
 scripts/update-convergence-dashboard.sh 2
