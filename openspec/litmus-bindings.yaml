@@ -12,6 +12,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:accel-capability-probe-contract-shape
+  - litmus:capability-row-lua-parity
   - litmus:accel-envelope-reaches-the-forge
   - litmus:accel-envelope-carries-discrete-vram
   - litmus:imagegen-tier-ladder-from-the-envelope
@@ -230,6 +231,7 @@ specs:
   - litmus:github-actions-budget
   - litmus:ci-release-toolchain-shape
   - litmus:bootstrap-sourced-allowlisted
+  - litmus:select-work-batch-parity
   - litmus:smoke-in-place-linux-lane
   - litmus:release-cosign-sign-retry
   - litmus:cycle-metrics-fixtures-pin-logs-shape
