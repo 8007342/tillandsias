@@ -103,7 +103,8 @@ function M.experts_lines(usage_log, body, note)
         string.format("experts: calls=%d answered=%d unsupported=%d degraded=%d errors=%d answer_rate=%s tools=%s source=%s%s",
             calls, answered, unsupported, degraded, errors, rate, tools, source_state, note),
         "experts_substitution: unknown (needs the agent harness tool log; not derivable in-repo)",
-    }, { calls = calls, tools = tools, source = source_state }
+    }, { calls = calls, tools = tools, source = source_state,
+         answered = answered, unsupported = unsupported, degraded = degraded }
 end
 
 function M.health(health_log, root)
@@ -233,6 +234,8 @@ function M.accuracy_line(no_experts)
     local gse = gr:match("skipped_engines=(%S+)")
     if gp and gt and gt > 0 then
         local graded = gt - gs
+        -- 2797-6bei: the .sh's verdict reads THIS graded when the harness ran
+        M.graded_override = graded
         if graded > 0 then
             line = string.format("expert_accuracy: pass=%d graded=%d total=%d rate=%d%% source=%s", gp, graded, gt, gp * 100 // graded, src)
         else
@@ -255,7 +258,12 @@ function M.lines(opts)
     local health_log = getenv("TILLANDSIAS_EXPERT_HEALTH_LOG") or M.default_log(root, "forge-expert-health.jsonl")
     local st, outages = M.health(health_log, root)
     for _, l in ipairs(M.mcp_lines(body, note, ex, st, outages, health_log)) do out[#out + 1] = l end
+    M.graded_override = nil
     out[#out + 1] = M.accuracy_line(opts.no_experts)
+    -- 2797-6bei: the verdict's inputs, as the .sh holds them when it reaches
+    -- the verdict (graded: answered + unsupported, unless the harness graded)
+    M.stats = { calls = ex.calls, answered = ex.answered, degraded = ex.degraded,
+                graded = M.graded_override or (ex.answered + ex.unsupported) }
     return out
 end
 

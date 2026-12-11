@@ -263,6 +263,8 @@ pub mod accel_probe;
 pub mod host_devices;
 // 2778-ui63: host-side measurement for the Experts rung plan (`--experts-plan`).
 mod experts_measure;
+// 2778-dy4p: the host's model inventory (Lemonade models, ollama tags); never pulls.
+mod experts_inventory;
 // 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
 mod experts_probe_host;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
@@ -25845,8 +25847,10 @@ async fn run_headless_async(
     tokio::task::spawn_blocking(run_disk_usage_check);
 
     // 2609-kncz (task 4.2): host-mode preload of the `linux` role set through
-    // the host Lemonade (localhost:13305). Dark behind
-    // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
+    // the host Lemonade (localhost:13305). 2799-px3k: the EMBED models load
+    // by default (with the batch args, through the residency book); the
+    // whole role set only with TILLANDSIAS_LEMONADE_ROLE_PRELOAD=1, nothing
+    // with =0. Off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
 

@@ -29,16 +29,24 @@ local CLAIM = "--check current for this tree"
 local S = T:scratch()
 local WT = S.abs .. "/wt"
 local function has(s, x) return s:find(x, 1, true) ~= nil end
+-- The hook and gate-stamp.sh run in a scratch worktree with no target/, so they
+-- find a plan binary only if one is HANDED to them. Resolve it in this checkout,
+-- absolute, before anything runs elsewhere; never inherit it from the caller
+-- (preflight-fixtures-default-target refused exactly that, run 311).
+local PB = fixture.plan_binary()
+if PB == "" then T:refuse("no-plan-binary: build target/release/tillandsias-plan in this checkout") end
+local PBENV = { TILLANDSIAS_PLAN_BIN = PB, TILLANDSIAS_SCRIPT_RUNNER_BIN = PB }
 
 T:must{ "git", "-C", ROOT, "worktree", "add", "--no-checkout", "--detach", "-q", WT, "HEAD", timeout_ms = 120000 }
-T:must{ "git", "-C", WT, "checkout", "-q", "HEAD", "--", "scripts", timeout_ms = 120000 }
+-- lib/lua too: the hook runs Lua checkers (check-scorable-obligation-added since 2790-nnae) that require common.*
+T:must{ "git", "-C", WT, "checkout", "-q", "HEAD", "--", "scripts", "lib/lua", timeout_ms = 120000 }
 for _, f in ipairs{ HOOK, "scripts/gate-stamp.sh" } do
     T:must{ "cp", ROOT .. "/" .. f, WT .. "/" .. f }
 end
 
 -- A
 local sha = text.trim(T:must{ "git", "-C", WT, "rev-parse", "HEAD" }.stdout)
-local p = proc.run{ argv = { SH, HOOK, "origin", "file:///nonexistent" }, cwd = WT, timeout_ms = 600000,
+local p = proc.run{ argv = { SH, HOOK, "origin", "file:///nonexistent" }, cwd = WT, env = PBENV, timeout_ms = 600000,
     stdin = "refs/heads/x " .. sha .. " refs/heads/work/1352-qbrd " .. ("0"):rep(40) .. "\n" }
 local o = ((p.stdout or "") .. (p.stderr or "")):gsub("\27%[[0-9;]*m", "")
 local last, warned = "", false
@@ -49,7 +57,7 @@ for _, src in ipairs{ p.stdout or "", p.stderr or "" } do
         if text.trim(l) ~= "" then last = l end
     end
 end
-local stamp = proc.run{ argv = { SH, "scripts/gate-stamp.sh", "verify" }, cwd = WT, timeout_ms = 60000 }
+local stamp = proc.run{ argv = { SH, "scripts/gate-stamp.sh", "verify" }, cwd = WT, env = PBENV, timeout_ms = 60000 }
 local now = text.trim(stamp.stdout or "")
 proc.run{ argv = { "git", "-C", ROOT, "worktree", "remove", "--force", WT }, timeout_ms = 60000 }
 

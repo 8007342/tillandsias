@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2552-lexl, order:2557-qemb, spec:inference-policy-router
+-- @trace order:2552-lexl, order:2557-qemb, order:2799-px3k, spec:inference-policy-router
 --
 -- test-local-experts-lemonade-backend.lua — FORGE-ROUTER-2 (req 4b8d0f6e):
 -- Local Experts keeps its tab; on Windows and macOS hosts its embedding and
@@ -20,12 +20,14 @@
 --   8 LINUXLEM a Linux forge with TILLANDSIAS_LEMONADE_URL takes Lemonade + Qwen
 --   9 KEYED    the spec-index fingerprint covers the embed model, so a nomic
 --              index is never reused for a Qwen build
---  10 LOAD     lemonade_embed_prepare POSTs <base>/load with the embed model and
---              llamacpp_args "--parallel 1 -b 2048 -ub 2048" (fake curl)
+--  10 HOSTLOAD (2799-px3k, FORGE-ROUTER-8) lemonade_embed_prepare POSTs no
+--              /load: GET <base>/health lists the embed model -> ok:host-preloaded
+--              (the Linux host preloads it with the batch args by default)
 --  11 FALLBACK default not downloaded -> 4B, else nomic v1, else any embeddings
 --              model; a note names the missing default; nothing downloads
---  12 SOFT     a refused /load prints a note and returns 0; an operator model
---              is never replaced
+--  12 PENDING  the host has not loaded it (or /health is unreachable): a typed
+--              note:lemonade-embed-prepare:host-preload-pending, rc 0, no /load;
+--              an operator model is never replaced
 --  13 ORDER    the lifecycle runs prepare after the backend and before the index
 --  14 RELAY    ruling (b): on Windows (relay transport) the tray pre-loads, so
 --              the forge POSTs no /load and keeps a listed model (fallback too)
@@ -47,6 +49,10 @@
 --              forge_lemonade_env_for(), whose relay_live branch returns
 --              lemonade_relay_forge_env(true). The arm pins that chain; a
 --              mutated copy with one builder's call removed must fail.
+--  18 NOLOAD   (2799-px3k) no forge script or template under images/default
+--              loads or pulls a model: no non-comment line names /load,
+--              /api/pull or `ollama pull`. NEGATIVE CONTROL: a planted line in
+--              a copy fails the same scan.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -157,6 +163,7 @@ fs.write(REL .. "/bin/curl", table.concat({
     'while [ $# -gt 0 ]; do case "$1" in -d) body="$2"; shift ;; -X) [ "$2" = POST ] && post=1; shift ;; -o|-m|-H) shift ;; http*) url="$1" ;; esac; shift; done',
     'case "$url" in',
     '  */models) [ -n "$FAKE_MODELS" ] && cat "$FAKE_MODELS" || exit 7 ;;',
+    '  */health) [ -n "$FAKE_HEALTH" ] && cat "$FAKE_HEALTH" || exit 7 ;;',
     '  */load) printf "%s\n" "$body" >> "$FAKE_LOG"; exit "${FAKE_LOAD_RC:-0}" ;;',
     '  */pull*) echo PULL >> "$FAKE_LOG" ;;',
     'esac',
@@ -179,12 +186,18 @@ local function models(list)
     return json.encode({ data = d })
 end
 local n = 0
-local function prep(list, env)
+local function prep(list, env, health)
     n = n + 1
     local mf, lf = ABS .. "/models" .. n .. ".json", ABS .. "/load" .. n .. ".log"
     fs.write(REL .. "/models" .. n .. ".json", models(list))
     fs.write(REL .. "/load" .. n .. ".log", "")
     local argv = { "env", "FAKE_MODELS=" .. mf, "FAKE_LOG=" .. lf }
+    if health then
+        local hl = {}
+        for _, id in ipairs(health) do hl[#hl + 1] = { model_name = id, type = "embedding" } end
+        fs.write(REL .. "/health" .. n .. ".json", json.encode({ status = "ok", all_models_loaded = hl }))
+        argv[#argv + 1] = "FAKE_HEALTH=" .. ABS .. "/health" .. n .. ".json"
+    end
     for _, e in ipairs(env or {}) do argv[#argv + 1] = e end
     argv[#argv + 1] = SH; argv[#argv + 1] = ABS .. "/prep.sh"; argv[#argv + 1] = LIB; argv[#argv + 1] = ABS .. "/bin"
     local r = proc.run({ argv = argv, timeout_ms = 30000 })
@@ -193,24 +206,30 @@ local function prep(list, env)
         log = rd(REL .. "/load" .. n .. ".log") or "" }
 end
 local E = { "embeddings" }
-local q = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E }, { "nomic-embed-text-v1-GGUF", true, E } })
-arm("10 LOAD posts the embed model with the batch llamacpp_args",
-    q.model == "Qwen3-Embedding-0.6B-GGUF" and q.log:find('"model_name":"Qwen3-Embedding-0.6B-GGUF"', 1, true)
-        and q.log:find('"llamacpp_args":"--parallel 1 -b 2048 -ub 2048"', 1, true), q.raw .. q.log)
+local q = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E }, { "nomic-embed-text-v1-GGUF", true, E } }, nil,
+    { "Qwen3-Embedding-0.6B-GGUF" })
+arm("10 HOSTLOAD no forge /load; the host-loaded embed model is confirmed from /health",
+    q.model == "Qwen3-Embedding-0.6B-GGUF" and q.log == "" and q.rc == "0"
+        and q.raw:find("ok:lemonade-embed-prepare:host-preloaded:Qwen3-Embedding-0.6B-GGUF", 1, true) ~= nil,
+    q.raw .. q.log)
 local f4 = prep({ { "Qwen3-Embedding-0.6B-GGUF", false, E }, { "nomic-embed-text-v1-GGUF", true, E }, { "Qwen3-Embedding-4B-GGUF", true, E } })
 local fn = prep({ { "Other-Embed-GGUF", true, E }, { "nomic-embed-text-v1-GGUF", true, E }, { "Qwen3-4B-Instruct-2507-GGUF", true, { "chat" } } })
 local fo = prep({ { "Qwen3-4B-Instruct-2507-GGUF", true, { "chat" } }, { "Other-Embed-GGUF", true, E } })
 arm("11 FALLBACK 4B > nomic v1 > any, note names the missing default, no download",
     f4.model == "Qwen3-Embedding-4B-GGUF" and fn.model == "nomic-embed-text-v1-GGUF" and fo.model == "Other-Embed-GGUF"
         and f4.raw:find("default-missing:Qwen3-Embedding-0.6B-GGUF", 1, true) ~= nil
-        and f4.log:find('"model_name":"Qwen3-Embedding-4B-GGUF"', 1, true) ~= nil
-        and not (f4.log .. fn.log .. fo.log):find("PULL", 1, true),
+        and (f4.log .. fn.log .. fo.log) == "",
     f4.raw .. "|" .. fn.raw .. "|" .. fo.raw)
-local rf = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E } }, { "FAKE_LOAD_RC=22" })
-local op = prep({ { "Qwen3-Embedding-4B-GGUF", true, E } }, { "PREP_MODEL=op-embed" })
-arm("12 SOFT refused /load notes and returns 0; operator model kept",
-    rf.rc == "0" and rf.raw:find("note:lemonade-embed-prepare:load-refused", 1, true) ~= nil
-        and op.model == "op-embed" and op.rc == "0", rf.raw .. "|" .. op.raw)
+local rf = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E } }, nil, { "Some-Other-GGUF" })
+local nh = prep({ { "Qwen3-Embedding-0.6B-GGUF", true, E } })
+local op = prep({ { "Qwen3-Embedding-4B-GGUF", true, E } }, { "PREP_MODEL=op-embed" }, { "Qwen3-Embedding-4B-GGUF" })
+arm("12 PENDING host has not loaded it: typed note, rc 0, no /load; operator model kept",
+    rf.rc == "0" and rf.log == "" and nh.rc == "0" and nh.log == ""
+        and rf.raw:find("note:lemonade-embed-prepare:host-preload-pending:Qwen3-Embedding-0.6B-GGUF", 1, true) ~= nil
+        and nh.raw:find("note:lemonade-embed-prepare:host-preload-pending", 1, true) ~= nil
+        and op.model == "op-embed" and op.rc == "0" and op.log == ""
+        and op.raw:find("host-preload-pending:op-embed", 1, true) ~= nil,
+    rf.raw .. "|" .. nh.raw .. "|" .. op.raw)
 -- The relay builds /models from the approved set: ids only, no downloaded/labels.
 local function relay(list, env)
     local rows = {}
@@ -266,6 +285,48 @@ local s_prep = lc:find("lemonade_embed_prepare >>/tmp/forge-lifecycle.log", 1, t
 local s_idx = lc:find("ensure_forge_spec_index >>/tmp/forge-lifecycle.log", 1, true)
 arm("13 ORDER prepare runs after the backend, before the spec index",
     s_prep and s_be and s_idx and s_be < s_prep and s_prep < s_idx, tostring(s_prep))
+
+-- ── 18 NOLOAD (2799-px3k): FORGE-ROUTER-8, the host owns load and pull ──
+-- Forge scripts and templates: every tracked non-Markdown file under
+-- images/default. A comment line (#, --, //) may name the route; code and
+-- prompt text may not.
+local PAT = { "/load[\"'%s/]", "/load$", "/api/pull", "/api/v1/pull", "ollama pull" }
+local function comment(line)
+    local t = line:match("^%s*(.-)$") or ""
+    return t:sub(1, 1) == "#" or t:sub(1, 2) == "--" or t:sub(1, 2) == "//" or t:sub(1, 1) == "*"
+end
+local function offenders(name, body)
+    local hits = {}
+    local ln = 0
+    for line in (body .. "\n"):gmatch("([^\n]*)\n") do
+        ln = ln + 1
+        if not comment(line) then
+            for _, p in ipairs(PAT) do
+                if line:find(p) then hits[#hits + 1] = name .. ":" .. ln; break end
+            end
+        end
+    end
+    return hits
+end
+local ls = proc.run({ argv = { "git", "-C", ROOT, "ls-files", "images/default" }, timeout_ms = 30000 })
+local scanned, hits = 0, {}
+for f in (ls.stdout or ""):gmatch("[^\n]+") do
+    if not f:find("%.md$") and not f:find("%.json$") and not f:find("%.png$") and not f:find("%.svg$")
+        and (not f:find("/cheatsheets/", 1, true) or f:find("%.tmpl$")) then
+        local body = rd(f)
+        if body then
+            scanned = scanned + 1
+            for _, h in ipairs(offenders(f, body)) do hits[#hits + 1] = h end
+        end
+    end
+end
+-- NEGATIVE CONTROL: a planted line in a copy of the real library fails.
+local planted = offenders("planted", (rd("images/default/lib-embed-endpoint.sh") or "")
+    .. '\ncurl -fsS -X POST -d "{}" "$_lep_base/load"\n')
+local planted_pull = offenders("planted", "Pull it: curl http://inference:11434/api/pull -d x\n")
+arm("18 NOLOAD no forge script or template loads or pulls a model (negative control: a planted line fails)",
+    scanned > 20 and #hits == 0 and #planted == 1 and #planted_pull == 1,
+    "scanned=" .. scanned .. " hits=" .. table.concat(hits, ",") .. " planted=" .. #planted .. "/" .. #planted_pull)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

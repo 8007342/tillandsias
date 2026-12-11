@@ -299,7 +299,7 @@ there.
      check-sigpipe-verdict-pipelines-added,
      check-plan-binary-probe-usage, check-litmus-pin-claims,
      check-script-exec-bits, check-added-fragments-parse,
-     check-scorable-obligation-added, and `cargo fmt --check`.
+     check-scorable-obligation-added (Lua), and `cargo fmt --check`.
      ONE COMMAND FOR THE WHOLE SEQUENCE (trims 2026-09-27, 1437-664a,
      landed): `scripts/relay-preflight.sh work/<order>` merges onto a
      scratch branch, runs cycle-preflight, the deciders above plus

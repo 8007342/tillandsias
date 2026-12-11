@@ -3,7 +3,6 @@ scripts/check-archive-answerability.sh
 scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
 scripts/check-enclave-service-health.sh
-scripts/check-groundtruth-regime-invariance.sh
 scripts/check-host-tools.sh
 scripts/check-issue-citation-convention.sh
 scripts/check-mcp-expert-health.sh
@@ -12,7 +11,6 @@ scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh
 scripts/check-release-asset-integrity.sh
-scripts/check-scorable-obligation-added.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-claims-fleet-visible.sh
 scripts/test-gate-stamp-memoization.sh
@@ -21,7 +19,6 @@ scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
 scripts/test-nix-toolbox.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
-scripts/test-plan-only-lane-structural.sh
 scripts/test-relay-preflight.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-version-monotonic.sh
