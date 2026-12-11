@@ -440,17 +440,40 @@ pub enum ProbeVerdict {
     Failed,
 }
 
-/// Hook for 2778-47r5: whether a device has passed the repeated
-/// output-agreement probe against the CPU.
+/// Measured speed of one model on one device (2778-47r5's probe record).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredSpeed {
+    pub prefill_tps: Option<f64>,
+    pub decode_tps: Option<f64>,
+}
+
+/// Whether a device has passed the repeated output-agreement probe against
+/// the CPU. 2778-47r5 answers it from the probe record
+/// ([`crate::experts_probe::MeasuredProbe`]); [`UnprobedDefault`] is the
+/// answer with no record.
 pub trait AgreementProbe {
+    /// Device level: whether the device may hold any Experts model.
     fn verdict(&self, device: &MeasuredDevice) -> ProbeVerdict;
 
+    /// Per model: a device that disagreed for this model is never used for
+    /// it. Without a per-model answer, the device's verdict.
+    fn verdict_for(&self, device: &MeasuredDevice, _model: &str) -> ProbeVerdict {
+        self.verdict(device)
+    }
+
+    /// The model's measured speed on the device, when the probe measured it.
+    /// Placement prefers NPU, iGPU, GPU, CPU unless this says a later device
+    /// is faster.
+    fn speed(&self, _device: &MeasuredDevice, _model: &str) -> Option<MeasuredSpeed> {
+        None
+    }
+
     /// Whether a rung's explainer is fast enough on a device to serve that
-    /// rung. 2778-47r5 answers it from measured prefill and decode; until then
-    /// a 2-4B explainer on the CPU waits for that measurement (design 4.2: a
-    /// new excerpt's CPU prefill is seconds), and every other pairing passes.
-    fn speed_admits(&self, device: DeviceKind, rung: Rung) -> ProbeVerdict {
-        match (device, rung) {
+    /// rung. With no measurement a 2-4B explainer on the CPU waits for one
+    /// (design 4.2: a new excerpt's CPU prefill is seconds), and every other
+    /// pairing passes.
+    fn speed_admits(&self, device: &MeasuredDevice, _model: &str, rung: Rung) -> ProbeVerdict {
+        match (device.kind, rung) {
             (DeviceKind::Cpu, Rung::ExplainLarge) => ProbeVerdict::Pending,
             _ => ProbeVerdict::Passed,
         }
@@ -536,11 +559,15 @@ pub enum Action {
     },
 }
 
-/// A device that was seen and not used, with why (for 2778-47r5).
+/// A device that was seen and not used, with why (for 2778-47r5). With a
+/// `model`, the device was skipped for that model only (it disagreed with the
+/// CPU for it); without, for every model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceNote {
     pub device: String,
     pub reason: Reason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -633,31 +660,44 @@ impl Pools {
         extra: Option<(usize, i64)>,
         reserve: i64,
     ) -> Option<(usize, u64, u64, u64)> {
-        for (i, pool) in self.list.iter().enumerate() {
-            let mut ctx = c.ctx_max;
-            loop {
-                for &par in parallels {
-                    let r = c.resident_mib(ctx, par) as i64;
-                    let bonus = extra.filter(|(p, _)| *p == i).map(|(_, b)| b).unwrap_or(0);
-                    let left = pool.budget + bonus - r;
-                    let reserve_ok = reserve <= 0
-                        || left >= reserve
-                        || self
-                            .list
-                            .iter()
-                            .enumerate()
-                            .any(|(j, p)| j != i && p.budget >= reserve);
-                    if left >= 0 && reserve_ok {
-                        return Some((i, ctx, par, r as u64));
-                    }
+        (0..self.list.len()).find_map(|i| {
+            self.fit_on(i, c, parallels, extra, reserve)
+                .map(|(ctx, par, r)| (i, ctx, par, r))
+        })
+    }
+
+    /// The largest (ctx, parallel) of `c` on pool `i`, or None.
+    fn fit_on(
+        &self,
+        i: usize,
+        c: &Candidate,
+        parallels: &[u64],
+        extra: Option<(usize, i64)>,
+        reserve: i64,
+    ) -> Option<(u64, u64, u64)> {
+        let pool = &self.list[i];
+        let mut ctx = c.ctx_max;
+        loop {
+            for &par in parallels {
+                let r = c.resident_mib(ctx, par) as i64;
+                let bonus = extra.filter(|(p, _)| *p == i).map(|(_, b)| b).unwrap_or(0);
+                let left = pool.budget + bonus - r;
+                let reserve_ok = reserve <= 0
+                    || left >= reserve
+                    || self
+                        .list
+                        .iter()
+                        .enumerate()
+                        .any(|(j, p)| j != i && p.budget >= reserve);
+                if left >= 0 && reserve_ok {
+                    return Some((ctx, par, r as u64));
                 }
-                if ctx <= c.ctx_min {
-                    break;
-                }
-                ctx = (ctx / 2).max(c.ctx_min);
             }
+            if ctx <= c.ctx_min {
+                return None;
+            }
+            ctx = (ctx / 2).max(c.ctx_min);
         }
-        None
     }
 
     /// The first reserve level, highest first, at which `c` fits.
@@ -671,16 +711,83 @@ impl Pools {
     }
 }
 
+/// Placement preference among devices that agree (2778-47r5): NPU, iGPU,
+/// GPU, CPU. A measured speed overrides it (`slots`).
+fn preference(kind: DeviceKind) -> u8 {
+    match kind {
+        DeviceKind::Npu => 0,
+        DeviceKind::IntegratedGpu => 1,
+        DeviceKind::DiscreteGpu | DeviceKind::Metal => 2,
+        DeviceKind::Cpu => 3,
+    }
+}
+
+/// A device a candidate may go on: (pool index, device key).
+type Slot = (usize, String);
+
+/// The slots for one Experts model, best first: every device whose probe
+/// passed for this model, in [`preference`] order, except that a device with
+/// a measured speed moves ahead of each earlier device measured slower. A
+/// device that disagreed for this model is noted and left out.
+fn slots(
+    pools: &Pools,
+    m: &Measurement,
+    probe: &dyn AgreementProbe,
+    model: &str,
+    metric: fn(&MeasuredSpeed) -> Option<f64>,
+    notes: &mut Vec<DeviceNote>,
+) -> Vec<Slot> {
+    let mut all: Vec<(Slot, u8, Option<f64>)> = Vec::new();
+    for (i, pool) in pools.list.iter().enumerate() {
+        for id in &pool.devices {
+            let d = device_or_cpu(m, id);
+            match probe.verdict_for(&d, model) {
+                ProbeVerdict::Passed => {}
+                ProbeVerdict::Failed => {
+                    let note = DeviceNote {
+                        device: id.clone(),
+                        reason: Reason::ProbeFailed,
+                        model: Some(model.into()),
+                    };
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                    continue;
+                }
+                ProbeVerdict::Pending => continue,
+            }
+            let speed = probe.speed(&d, model).as_ref().and_then(metric);
+            all.push(((i, id.clone()), preference(d.kind), speed));
+        }
+    }
+    all.sort_by_key(|(_, rank, _)| *rank);
+    // Selection: the first in preference order, unless a later device is
+    // measured faster than it (both measured).
+    let mut out = Vec::new();
+    while !all.is_empty() {
+        let mut best = 0;
+        for j in 1..all.len() {
+            if let (Some(sj), Some(sb)) = (all[j].2, all[best].2)
+                && sj > sb
+            {
+                best = j;
+            }
+        }
+        out.push(all.remove(best).0);
+    }
+    out
+}
+
 fn place(
     pools: &mut Pools,
     role: &str,
     c: &Candidate,
+    device: String,
     (i, ctx, par, r): (usize, u64, u64, u64),
     actions: &mut Vec<Action>,
 ) -> Placement {
     let pool = &mut pools.list[i];
     pool.budget -= r as i64;
-    let device = pool.devices[0].clone();
     actions.push(Action::Load {
         model: c.id.clone(),
         device: device.clone(),
@@ -713,6 +820,23 @@ fn loaded_placement(role: &str, l: &LoadedModel, cat: &[Candidate]) -> Placement
         resident_mib: l.resident_mib,
         already_loaded: true,
     }
+}
+
+/// The measured device by key; the CPU when none is listed.
+fn device_or_cpu(m: &Measurement, dev: &str) -> MeasuredDevice {
+    m.devices
+        .iter()
+        .find(|d| d.id == dev)
+        .cloned()
+        .unwrap_or(MeasuredDevice {
+            id: dev.into(),
+            kind: DeviceKind::Cpu,
+            vendor: "unknown".into(),
+            vram_total_mib: None,
+            vram_free_mib: None,
+            shared_ceiling_mib: None,
+            delivered: true,
+        })
 }
 
 /// The pure plan (ZC-1, ZC-2, ZC-4, ZC-5). Same inputs, same plan.
@@ -767,6 +891,7 @@ pub fn derive(
             unused.push(DeviceNote {
                 device: d.id.clone(),
                 reason: Reason::DeviceNotDelivered,
+                model: None,
             });
             return false;
         }
@@ -776,6 +901,7 @@ pub fn derive(
                 unused.push(DeviceNote {
                     device: d.id.clone(),
                     reason: Reason::ProbePending,
+                    model: None,
                 });
                 false
             }
@@ -783,6 +909,7 @@ pub fn derive(
                 unused.push(DeviceNote {
                     device: d.id.clone(),
                     reason: Reason::ProbeFailed,
+                    model: None,
                 });
                 false
             }
@@ -851,13 +978,7 @@ pub fn derive(
     let large_min = min_of(CatalogRole::Explainer, Some(Rung::ExplainLarge));
     let small_min = min_of(CatalogRole::Explainer, Some(Rung::ExplainSmall));
 
-    let device_kind = |dev: &str| {
-        m.devices
-            .iter()
-            .find(|d| d.id == dev)
-            .map(|d| d.kind)
-            .unwrap_or(DeviceKind::Cpu)
-    };
+    let device_of = |dev: &str| device_or_cpu(m, dev);
     let on_ram_dev = |dev: &str| {
         !m.devices
             .iter()
@@ -888,7 +1009,10 @@ pub fn derive(
             .filter(present)
             .find_map(|c| pools.fit_reserving(c, &[1], &levels).map(|f| (c, f)));
         match pick {
-            Some((c, f)) => Some(place(&mut pools, "main", c, f, &mut actions)),
+            Some((c, f)) => {
+                let device = pools.list[f.0].devices[0].clone();
+                Some(place(&mut pools, "main", c, device, f, &mut actions))
+            }
             None => {
                 main_reason = Some(if by_role(CatalogRole::Main).any(|c| present(&c)) {
                     Reason::DoesNotFit
@@ -924,14 +1048,21 @@ pub fn derive(
     };
 
     // Embedder decides between excerpts and excerpts-lexical.
+    // An embedding is all prefill: its slots rank by prefill speed.
     let embed_pick = by_role(CatalogRole::Embedder)
         .filter(present)
         .find_map(|c| {
-            pools
-                .fit_reserving(c, &[1], &[large_min, small_min, 0])
-                .map(|f| (c, f))
+            let sl = slots(&pools, m, probe, &c.id, |s| s.prefill_tps, &mut unused);
+            [large_min, small_min, 0].iter().find_map(|&reserve| {
+                sl.iter().find_map(|(i, dev)| {
+                    pools
+                        .fit_on(*i, c, &[1], None, reserve)
+                        .map(|(ctx, par, r)| (c, dev.clone(), (*i, ctx, par, r)))
+                })
+            })
         });
-    let mut embedder = embed_pick.map(|(c, f)| place(&mut pools, "embedder", c, f, &mut actions));
+    let mut embedder =
+        embed_pick.map(|(c, dev, f)| place(&mut pools, "embedder", c, dev, f, &mut actions));
 
     let mut explainer = None;
     let active = if embedder.is_none() {
@@ -969,26 +1100,40 @@ pub fn derive(
                 rungs.push(unavailable(rung, reason, Some(cands[0].id.clone())));
                 continue;
             }
-            if let Some((c, f)) = on_disk
-                .iter()
-                .find_map(|c| pools.fit(c, &parallels, None, 0).map(|f| (*c, f)))
-            {
-                let kind = device_kind(&pools.list[f.0].devices[0]);
-                match probe.speed_admits(kind, rung) {
-                    ProbeVerdict::Passed => {
-                        chosen = Some((rung, c, f));
-                        break;
-                    }
-                    v => {
-                        let reason = if v == ProbeVerdict::Failed {
-                            Reason::ProbeFailed
-                        } else {
-                            Reason::ProbePending
-                        };
-                        rungs.push(unavailable(rung, reason, Some(c.id.clone())));
+            // The first (candidate, device) that fits and whose measured
+            // speed admits the rung; one that fits but is not admitted names
+            // the rung's reason.
+            let mut held: Option<(ProbeVerdict, &Candidate)> = None;
+            'cands: for c in &on_disk {
+                let sl = slots(&pools, m, probe, &c.id, |s| s.decode_tps, &mut unused);
+                for (i, dev) in sl {
+                    let Some((ctx, par, r)) = pools.fit_on(i, c, &parallels, None, 0) else {
                         continue;
+                    };
+                    match probe.speed_admits(&device_of(&dev), &c.id, rung) {
+                        ProbeVerdict::Passed => {
+                            chosen = Some((rung, *c, dev, (i, ctx, par, r)));
+                            break 'cands;
+                        }
+                        v => {
+                            if held.is_none_or(|(h, _)| h == ProbeVerdict::Pending) {
+                                held = Some((v, *c));
+                            }
+                        }
                     }
                 }
+            }
+            if chosen.is_some() {
+                break;
+            }
+            if let Some((v, c)) = held {
+                let reason = if v == ProbeVerdict::Failed {
+                    Reason::ProbeFailed
+                } else {
+                    Reason::ProbePending
+                };
+                rungs.push(unavailable(rung, reason, Some(c.id.clone())));
+                continue;
             }
             // Would it fit if the main lane's model were gone? Then say so.
             let reason = if on_disk
@@ -1002,8 +1147,8 @@ pub fn derive(
             rungs.push(unavailable(rung, reason, Some(on_disk[0].id.clone())));
         }
         match chosen {
-            Some((rung, c, f)) => {
-                explainer = Some(place(&mut pools, "explainer", c, f, &mut actions));
+            Some((rung, c, dev, f)) => {
+                explainer = Some(place(&mut pools, "explainer", c, dev, f, &mut actions));
                 rung
             }
             None => Rung::Excerpts,

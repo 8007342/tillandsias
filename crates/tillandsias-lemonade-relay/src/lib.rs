@@ -975,6 +975,17 @@ pub trait LoadAdmission: Send + Sync {
     ) -> BoxFuture<'a, Option<LoadBusy>>;
 }
 
+/// Sees the engine's raw answer to an embed or chat request that named a
+/// model, after it was relayed (order 2778-47r5: runtime demotion of a device
+/// that returns NaN or loses the device). Called once per request, off the
+/// guest's path; it must not block.
+pub trait ResultObserver: Send + Sync {
+    fn observe(&self, route: &str, model: &str, raw: &[u8]);
+}
+
+/// The most of one response kept for the observer.
+const OBSERVE_CAP: usize = 8 * 1024 * 1024;
+
 /// The 503 for a busy answer: `Retry-After: <s>` and
 /// `{"error":"busy","reason":..,"retry_after_seconds":..}` (design.md).
 pub fn busy_response(busy: &LoadBusy) -> Vec<u8> {
@@ -1007,6 +1018,7 @@ pub struct Relay {
     embed_guard: Option<EmbedGuard>,
     admission: Option<Arc<dyn LoadAdmission>>,
     chat_guard: Option<Arc<ChatGuard>>,
+    observer: Option<Arc<dyn ResultObserver>>,
 }
 
 /// How long a "the embed model is resident" answer is trusted (2560-erpl).
@@ -1071,7 +1083,15 @@ impl Relay {
             embed_guard: None,
             admission: None,
             chat_guard: None,
+            observer: None,
         }
+    }
+
+    /// Hand each embed/chat answer to `observer` after it is relayed
+    /// (order 2778-47r5).
+    pub fn with_result_observer(mut self, observer: Arc<dyn ResultObserver>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     /// Host-side bounded preload and the fat-model in-flight cap for chat
@@ -1395,6 +1415,18 @@ impl Relay {
         let idle = read_idle_for(checked.route, &self.config);
         let mut chunk = vec![0u8; 64 * 1024];
         let mut first = true;
+        let observed = match (&self.observer, &checked.model) {
+            (Some(o), Some(model))
+                if matches!(
+                    route,
+                    "/api/v1/embeddings" | "/api/v1/chat/completions" | "/api/v1/completions"
+                ) =>
+            {
+                Some((o.clone(), model.clone()))
+            }
+            _ => None,
+        };
+        let mut seen: Vec<u8> = Vec::new();
         loop {
             match tokio::time::timeout(idle, upstream.read(&mut chunk)).await {
                 Ok(Ok(0)) => break,
@@ -1404,6 +1436,10 @@ impl Relay {
                         && chunk[..n].starts_with(b"HTTP/1.1 500")
                     {
                         guard.invalidate(model).await;
+                    }
+                    if observed.is_some() && seen.len() < OBSERVE_CAP {
+                        let take = n.min(OBSERVE_CAP - seen.len());
+                        seen.extend_from_slice(&chunk[..take]);
                     }
                     if guest.write_all(&chunk[..n]).await.is_err() {
                         break;
@@ -1417,6 +1453,9 @@ impl Relay {
             }
         }
         let _ = guest.shutdown().await;
+        if let Some((o, model)) = observed {
+            o.observe(route, &model, &seen);
+        }
     }
 
     /// One catalog entry per approved id, in approved (sorted) order, as the

@@ -1,5 +1,5 @@
 -- @trace spec:inference-policy-router
--- @trace order:2778-ui63, order:2773-wubi
+-- @trace order:2778-ui63, order:2773-wubi, order:2778-47r5
 --
 -- test-experts-rungs-no-host-names.lua — ZC-1: no machine name enters the
 -- Experts rung decision. Reads the decision code (the pure plan and its
@@ -20,6 +20,9 @@
 local FILES = {
     "crates/tillandsias-core/src/experts_rungs.rs",
     "crates/tillandsias-headless/src/experts_measure.rs",
+    -- 2778-47r5: the probe record, its plan view and the host-side runner.
+    "crates/tillandsias-core/src/experts_probe.rs",
+    "crates/tillandsias-headless/src/experts_probe_host.rs",
 }
 local ALIASES = { "memo", "doris", "macneo", "macbookair", "yolanda", "lenovinha", "macuahuitl", "yoga" }
 local NOT_MACHINES = { readme = true, forge = true }

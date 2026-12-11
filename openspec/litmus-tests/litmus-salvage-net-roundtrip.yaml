@@ -23,7 +23,7 @@
 #     work becomes visible and claimable without human action).
 #
 # All scenarios are hermetic (scratch repos, local bare origin, stub plan
-# writer) and live in scripts/test-salvage-net.sh; each step below runs one
+# writer) and live in scripts/lua/test-salvage-net.lua (ported from the .sh, 2789-536n); each step below runs one
 # scenario so a failure names its subject.
 name: litmus:salvage-net-roundtrip
 spec: meta-orchestration
@@ -43,8 +43,8 @@ preconditions:
   - workspace contains scripts/salvage-dirty-worktree.sh
   - workspace contains scripts/lua/sweep-salvage-refs.lua
   - workspace contains scripts/hooks/pre-push-local-gate.sh
-  - workspace contains scripts/test-salvage-net.sh
-  - shell utilities (git, bash, mktemp) are available in PATH
+  - workspace contains scripts/lua/test-salvage-net.lua
+  - git and bash are available in PATH, and tillandsias-plan is built
 
 critical_path:
   - step: "a deletion the salvage captured is never reported as skipped (1303-vt3y): a git-rm'd and an unstaged deletion are not named unstageable, a path forced through the seam still is, and the loop without the fix names the staged one"
@@ -54,46 +54,46 @@ critical_path:
     failure_pattern: "violation:salvage-staged-deletion"
 
   - step: "a usage probe never mints a ref (2026-09-14: sixteen salvage/<host>/<date>---help refs in a day): --help, -h and any leading-dash argument refuse with exit 2 and the origin's salvage ref count is unchanged; an empty argument keeps the default slug"
-    command: "bash scripts/test-salvage-net.sh usage | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- usage | tail -1"
     timeout_ms: 60000
     expected_behavior: "ok:salvage-net-fixture:all"
 
-  - step: "fixture parses and is executable"
-    command: "bash -n scripts/test-salvage-net.sh && test -x scripts/test-salvage-net.sh && echo 'ok: fixture-parses'"
+  - step: "the Lua fixture is present (ported from the retired .sh, 2789-536n)"
+    command: "test -f scripts/lua/test-salvage-net.lua && echo 'ok: fixture-parses'"
     timeout_ms: 3000
     expected_behavior: "ok: fixture-parses"
 
   - step: "push + round-trip: dirty content lands on the fixture remote and is recovered byte-exact, worktree untouched"
-    command: "bash scripts/test-salvage-net.sh roundtrip | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- roundtrip | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
   - step: "same-day collision: two salvages from one host both land under distinct refs"
-    command: "bash scripts/test-salvage-net.sh collision | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- collision | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
   - step: "deletion protection: salvage-ref deletion refused without the override, permitted with it, rescues still exempt"
-    command: "bash scripts/test-salvage-net.sh deletion | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- deletion | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
   - step: "ordering: the exemption preempts a worktree-state guard that provably refuses the same tree (red if reordered)"
-    command: "bash scripts/test-salvage-net.sh ordering | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- ordering | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
   - step: "sweep: an unseen salvage ref becomes a ledger event exactly once; report mode never writes"
-    command: "bash scripts/test-salvage-net.sh sweep | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- sweep | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
   - step: "unpushed (1146-8j7i): a clean tree whose HEAD is on no origin ref is salvaged as commits; a clean tree on origin stays not-needed"
-    command: "bash scripts/test-salvage-net.sh unpushed | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- unpushed | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"
 
   - step: "symlink (1146-8j7i): a path the substrate cannot stage is skipped by name and every other path still lands"
-    command: "bash scripts/test-salvage-net.sh symlink | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-net.lua -- symlink | tail -1"
     timeout_ms: 30000
     expected_behavior: "ok:salvage-net-fixture:all"

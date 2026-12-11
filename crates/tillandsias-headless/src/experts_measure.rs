@@ -1,7 +1,7 @@
 //! Order 2778-ui63: the HOST-side adapter that fills
 //! [`tillandsias_core::experts_rungs::Measurement`] from what this process can
 //! read, and the `--experts-plan` report (the active rung by name, every
-//! skipped rung with its typed reason).
+//! skipped rung with its typed reason, and the probe records it read: 2778-47r5).
 //!
 //! Sources, each behind a seam so tests feed fixtures:
 //! - devices: the accel probe's `CapabilityDocument` (discrete VRAM, memory
@@ -19,9 +19,11 @@
 //! @trace order:2778-ui63, order:2773-wubi, spec:inference-policy-router
 
 use crate::accel_probe::CapabilityDocument;
+use std::collections::BTreeMap;
+use tillandsias_core::experts_probe::{DeviceVersions, MeasuredProbe, ProbeCache};
 use tillandsias_core::experts_rungs::{
     Candidate, CatalogRole, DeviceKind, InventoryUnknown, Lane, LoadedModel, MeasuredDevice,
-    Measurement, UnprobedDefault, Vantage, default_catalog, derive,
+    Measurement, Vantage, default_catalog, derive,
 };
 
 /// `(MemTotal, MemAvailable)` in MiB from `/proc/meminfo` text.
@@ -189,9 +191,22 @@ pub(crate) fn measurement_from(r: &Readings, cat: &[Candidate]) -> Option<Measur
     })
 }
 
-/// The report: `{measurement, plan | refusal, status_line}`.
+/// The report with no probe records: every device at its unprobed default.
+#[cfg(test)]
 pub(crate) fn report(m: &Measurement) -> (serde_json::Value, bool) {
-    match derive(m, &default_catalog(), &UnprobedDefault, &InventoryUnknown) {
+    report_with(m, &ProbeCache::new(), &BTreeMap::new())
+}
+
+/// The report: `{measurement, plan | refusal, status_line, probe}`. The plan
+/// reads the probe records (2778-47r5) fresh under the versions now.
+pub(crate) fn report_with(
+    m: &Measurement,
+    cache: &ProbeCache,
+    versions: &BTreeMap<String, DeviceVersions>,
+) -> (serde_json::Value, bool) {
+    let probe = MeasuredProbe { cache, versions };
+    let probe_section = crate::experts_probe_host::report_section(cache, versions);
+    match derive(m, &default_catalog(), &probe, &InventoryUnknown) {
         Ok(p) => (
             serde_json::json!({
                 "status_line": p.status_line(),
@@ -199,17 +214,21 @@ pub(crate) fn report(m: &Measurement) -> (serde_json::Value, bool) {
                 // 2778-zczq: the actions through the router's admission, dry.
                 "admission": crate::router_residency::dry_run(m, &p),
                 "plan": p,
+                "probe": probe_section,
             }),
             true,
         ),
-        Err(e) => (serde_json::json!({"measurement": m, "refusal": e}), false),
+        Err(e) => (
+            serde_json::json!({"measurement": m, "refusal": e, "probe": probe_section}),
+            false,
+        ),
     }
 }
 
-/// `--experts-plan`: measure on this side and print the plan. Exit 0 with a
-/// plan, 3 when the measurement is refused (not host-side), 2 when RAM could
+/// Measure on this side: the measurement and the host Lemonade's health body
+/// (its engine version keys probe records). `Err(exit code)` when RAM could
 /// not be read.
-pub(crate) fn run_cli(tier: &str) -> i32 {
+pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String>), i32> {
     let doc = crate::accel_probe::load_or_probe(tier);
     let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let nvidia = std::process::Command::new("nvidia-smi")
@@ -237,11 +256,28 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
         vm_guest: crate::host_profile::vm_guest(),
         reserved_mib: 0,
     };
-    let Some(m) = measurement_from(&readings, &default_catalog()) else {
-        eprintln!("blocked:experts-plan:no-memory-reading (/proc/meminfo unreadable on this side)");
-        return 2;
+    match measurement_from(&readings, &default_catalog()) {
+        Some(m) => Ok((m, health)),
+        None => {
+            eprintln!(
+                "blocked:experts-plan:no-memory-reading (/proc/meminfo unreadable on this side)"
+            );
+            Err(2)
+        }
+    }
+}
+
+/// `--experts-plan`: measure on this side and print the plan, with the probe
+/// records it read. Runs no probe. Exit 0 with a plan, 3 when the measurement
+/// is refused (not host-side), 2 when RAM could not be read.
+pub(crate) fn run_cli(tier: &str) -> i32 {
+    let (m, health) = match read_measurement(tier) {
+        Ok(x) => x,
+        Err(code) => return code,
     };
-    let (v, ok) = report(&m);
+    let cache = crate::experts_probe_host::load_cache();
+    let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
+    let (v, ok) = report_with(&m, &cache, &versions);
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     if ok {
         0

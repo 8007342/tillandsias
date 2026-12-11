@@ -1763,3 +1763,43 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert!(text(&r).contains("refused:lemonade-relay:delegate-unguarded"));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
+
+/// Order 2778-47r5: the result observer sees each relayed embed answer (the
+/// raw response, after the guest has it) with the model it named, and sees
+/// nothing for a route it does not watch.
+#[tokio::test]
+async fn the_result_observer_sees_each_embed_answer_with_its_model() {
+    struct Seen(std::sync::Mutex<Vec<(String, String, Vec<u8>)>>);
+    impl crate::ResultObserver for Seen {
+        fn observe(&self, route: &str, model: &str, raw: &[u8]) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((route.into(), model.into(), raw.to_vec()));
+        }
+    }
+    let seen = Arc::new(Seen(std::sync::Mutex::new(vec![])));
+    let admin = FakeEmbedAdmin::new(&[EMBED], true);
+    let mut f = embed_fixture(admin).await;
+    f.relay = Arc::new(
+        Arc::try_unwrap(f.relay)
+            .ok()
+            .unwrap()
+            .with_result_observer(seen.clone()),
+    );
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    let got = seen.0.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, "/api/v1/embeddings");
+    assert_eq!(got[0].1, EMBED);
+    assert_eq!(got[0].2, r, "the observer sees what the guest got");
+    // GET /models is not watched
+    let m = exchange(
+        &f.relay,
+        with_preamble(&f.cred, b"GET /api/v1/models HTTP/1.1\r\nHost: x\r\n\r\n"),
+    )
+    .await;
+    assert_eq!(status(&m), 200);
+    assert_eq!(seen.0.lock().unwrap().len(), 1);
+}

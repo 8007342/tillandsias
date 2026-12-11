@@ -263,6 +263,8 @@ pub mod accel_probe;
 pub mod host_devices;
 // 2778-ui63: host-side measurement for the Experts rung plan (`--experts-plan`).
 mod experts_measure;
+// 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
+mod experts_probe_host;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
 // @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
@@ -934,6 +936,16 @@ fn main() {
         std::process::exit(experts_measure::run_cli(effective_inference_tier()));
     }
 
+    // Order 2778-47r5: the agreement probe, OPT-IN only (it loads a model on a
+    // device). One device per run, under a flock; refuses a device serving
+    // the main model. Never run by tests, the gate or a launch.
+    if user_args.iter().any(|a| a == "--experts-probe") {
+        std::process::exit(experts_probe_host::run_cli(
+            &user_args,
+            effective_inference_tier(),
+        ));
+    }
+
     let capabilities = user_args.iter().any(|a| a == "--capabilities");
     // Order 805-r98w (second half). The fingerprint existed but nothing
     // could obtain it, which made it useless for its ONE purpose: proving two
@@ -1224,6 +1236,8 @@ fn main() {
         "--record-measurement",
         // Order 2778-ui63: dispatched early (experts_measure::run_cli).
         "--experts-plan",
+        // Order 2778-47r5: dispatched early (experts_probe_host::run_cli).
+        "--experts-probe",
         "--status-check",
         "--ensure-enclave",
         // Order 1448-kmyn: dispatched early, listed here too (see --sync below).
