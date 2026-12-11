@@ -1,5 +1,5 @@
 -- @trace order:1056-5344, order:1060-7mmm, order:2209-jw2t
--- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/check-issue-citation-convention.sh lib/lua/common/ crates/tillandsias-plan/ README.md plan/index.yaml scripts/plan-lane-paths.txt
+-- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/lua/check-issue-citation-convention.lua lib/lua/common/ crates/tillandsias-plan/ README.md plan/index.yaml scripts/plan-lane-paths.txt
 --
 -- test-pre-push-plan-lane-after-merge.lua — PORTED from
 -- test-pre-push-plan-lane-after-merge.sh (2209-jw2t), same arms, same lines.
@@ -94,7 +94,10 @@ G({ "config", "core.autocrlf", "false" })
 mkdirs("scripts/hooks", "plan/index.d", "plan/issues")
 proc.run{ argv = { "cp", GUARD, WC .. "/scripts/hooks/pre-push-local-gate.sh" } }
 proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
-for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
+-- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+proc.run{ argv = { "mkdir", "-p", WC .. "/scripts/lua" } }
+proc.run{ argv = { "cp", "scripts/lua/check-issue-citation-convention.lua", WC .. "/scripts/lua/" } }
+for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" .. f } } end
 end
 proc.run{ argv = { "find", WC .. "/scripts", "-name", "*.sh", "-exec", "chmod", "+x", "{}", "+" } }

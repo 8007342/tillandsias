@@ -1153,7 +1153,7 @@ attempt_plan_only_lane() {
                     #
                     # THE BLAST RADIUS IS UNCHANGED, which is the whole argument.
                     # An M here is still validated per-file by
-                    # check-issue-citation-convention against the PUSHED bytes,
+                    # check-issue-citation-convention.lua against the PUSHED bytes,
                     # the same gate the A path runs; the diff it reads is
                     # base..head, so a modification is checked exactly as an
                     # addition is. Prose under plan/issues/ cannot reach the
@@ -1591,7 +1591,7 @@ attempt_plan_only_lane() {
             plan/issues/*)
                 # Order 889-twhe, coordinator condition (b): the lane may only
                 # accept what it VALIDATES. plan/issues is not gate-free —
-                # check-issue-citation-convention.sh (881-29me) is the one gate
+                # check-issue-citation-convention (881-29me; Lua since 2800-fxsm) is the one gate
                 # that reads newly-added issue files, and it must run here and
                 # pass, per file, the way fragments are parsed above.
                 #
@@ -1600,14 +1600,24 @@ attempt_plan_only_lane() {
                 # diff base..head instead of base..worktree, so the lane vouches
                 # for the bytes the remote receives. Scoped to the single file
                 # via _DIR, so one document's violation names that document.
-                if [[ ! -x "$REPO_ROOT/scripts/check-issue-citation-convention.sh" && ! -r "$REPO_ROOT/scripts/check-issue-citation-convention.sh" ]]; then
-                    echo "plan-only lane: not applicable — scripts/check-issue-citation-convention.sh is unavailable to validate ${files[$i]} (fail closed; full gate required)" >&2
+                #
+                # ORDER 2800-fxsm (coordinator ruling (a), 2026-12-11): the check is
+                # Lua now, so an issues-only push needs a runnable plan binary like
+                # a fragment push does, and with none it FAILS CLOSED, naming the
+                # remedy. No shell fallback: every host already needs the binary
+                # for fragments, so a shell twin here would never be exercised.
+                if [[ ! -r "$REPO_ROOT/scripts/lua/check-issue-citation-convention.lua" ]]; then
+                    echo "plan-only lane: not applicable — scripts/lua/check-issue-citation-convention.lua is unavailable to validate ${files[$i]} (fail closed; full gate required)" >&2
+                    rm -rf "$tmp"; return 1
+                fi
+                if [[ $have_plan -ne 1 ]]; then
+                    echo "plan-only lane: not applicable — no runnable tillandsias-plan to run check-issue-citation-convention on ${files[$i]} (fail closed; full gate required). remedy: build it with scripts/cycle-preflight.sh" >&2
                     rm -rf "$tmp"; return 1
                 fi
                 if ! TILLANDSIAS_ISSUE_CITATION_DIR="${files[$i]}" \
                      TILLANDSIAS_ISSUE_CITATION_BASE="${issue_bases[$i]}" \
                      TILLANDSIAS_ISSUE_CITATION_HEAD="${srcs[$i]}" \
-                     bash "$REPO_ROOT/scripts/check-issue-citation-convention.sh" >/dev/null 2>&1; then
+                     "$plan_bin" script run "$REPO_ROOT/scripts/lua/check-issue-citation-convention.lua" >/dev/null 2>&1; then
                     echo "plan-only lane: validation FAILED — ${files[$i]} does not pass check-issue-citation-convention (881-29me); full gate required" >&2
                     rm -rf "$tmp"; return 1
                 fi

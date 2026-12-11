@@ -1,25 +1,23 @@
 -- @trace spec:meta-orchestration, order:2800-fxsm, order:881-29me
 -- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
--- test-issue-citation-convention-lua-parity.lua — stage 1 of 2800-fxsm. Runs
--- scripts/check-issue-citation-convention.sh AND its Lua port on the same
--- scenario, in a scratch git repo, and requires the expected verdict AND the
--- same stdout, exit code and stderr from both. Stage 2 (switching the gate and
--- the pre-push hook to the Lua, retiring the .sh) waits for this to pass on a
--- second platform.
+-- test-issue-citation-convention.lua — behaviour fixture for
+-- scripts/lua/check-issue-citation-convention.lua (881-29me; Lua since 2800-fxsm).
+-- Each scenario runs in a scratch git repo and asserts the verdict and exit code.
+-- It was the stage-1 PARITY fixture: the same scenarios against the .sh and the
+-- Lua, green on linux and msys (doris, deee64b45). Stage 2 retired the .sh.
 --
--- Verdict: ok:issue-citation-convention-lua-parity:<n> arms | violation:...:<n>-failed
+--
+-- Verdict: ok:issue-citation-convention:<n> arms | violation:issue-citation-convention:<n>-failed
 
 local fixture = require "common.fixture"
-local T = fixture.new("issue-citation-convention-lua-parity")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local T = fixture.new("issue-citation-convention")
+local ROOT = fixture.repo_root()
 local PLAN = fixture.plan_binary()
 if not PLAN or PLAN == "" then T:refuse("no-plan-binary: set TILLANDSIAS_PLAN_BIN or build target/release/tillandsias-plan") end
 local d = T:scratch()
 local R, RA = d.rel .. "/repo", d.abs .. "/repo"
 fs.mkdir(R .. "/scripts"); fs.mkdir(R .. "/plan/issues")
--- the .sh judges the checkout it sits in, so the scaffold carries its own copy
-fs.write(R .. "/scripts/check-issue-citation-convention.sh", fs.read("scripts/check-issue-citation-convention.sh"))
 local function git(...) local a = { "git", "-C", RA }; for _, v in ipairs({ ... }) do a[#a + 1] = v end; return T:must(a) end
 git("init", "-q", "-b", "main")
 git("config", "user.email", "fixture@example.invalid"); git("config", "user.name", "fixture")
@@ -34,10 +32,9 @@ local function run(argv, extra)
     return (r.stdout or ""):gsub("\n+$", ""), r.code, r.stderr or ""
 end
 local function both(name, want, rc, extra)
-    local so, sc, se = run({ SH, RA .. "/scripts/check-issue-citation-convention.sh" }, extra)
     local lo, lc, le = run({ PLAN, "script", "run", ROOT .. "/scripts/lua/check-issue-citation-convention.lua" }, extra)
-    T:arm(name, so == want and sc == rc and lo == so and lc == sc and le == se,
-        ("sh=%q rc=%s | lua=%q rc=%s | want=%q rc=%s | stderr-equal=%s\n  sh-err=%q\n  lua-err=%q"):format(so, sc, lo, lc, want, rc, tostring(le == se), se, le))
+    T:arm(name, lo == want and lc == rc,
+        ("got=%q rc=%s | want=%q rc=%s\n  stderr=%q"):format(lo, lc, want, rc, le))
 end
 local function reset() T:must{ "git", "-C", RA, "checkout", "-q", "-f", "main" }; T:must{ "git", "-C", RA, "reset", "-q", "--hard", "base" }; T:must{ "git", "-C", RA, "clean", "-qfd", "plan" } end
 
@@ -66,4 +63,10 @@ fs.write(R .. "/plan/issues/worktree-only.md", "untracked: lib.rs:1\n")
 both("10 with a HEAD ref the push is judged and untracked files are not", "violation:issue-citation-line-numbers:1", 1, { TILLANDSIAS_ISSUE_CITATION_HEAD = "pushed" })
 both("11 a HEAD ref with a single-file pathspec scopes the verdict", "ok:issue-citation-convention:0 checked", 0,
     { TILLANDSIAS_ISSUE_CITATION_HEAD = "pushed", TILLANDSIAS_ISSUE_CITATION_DIR = "plan/issues/old.md" })
+T:must{ "git", "-C", RA, "checkout", "-q", "-f", "main" }
+reset()
+fs.write(R .. "/plan/issues/locked.md", "no citations here\n")
+T:must{ "chmod", "000", RA .. "/plan/issues/locked.md" }
+both("12 an untracked document it cannot read is refused, not counted clean (doris, msys)", "violation:issue-citation-unreadable:1", 1)
+T:must{ "chmod", "644", RA .. "/plan/issues/locked.md" }
 T:finish()

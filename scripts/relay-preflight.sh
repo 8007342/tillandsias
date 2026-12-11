@@ -444,7 +444,10 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-jq-callsite-ratchet.lua" -- --root "$ROOT" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
-        check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
+        check-issue-citation-convention)
+            # 2800-fxsm: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-issue-citation-convention.lua" ;;
         trace-coverage)
             # 2624-tclu: the ghost-trace ratchet is Lua since scripts/trace-coverage.sh's port.
             _lua_runner "$name" || return 3

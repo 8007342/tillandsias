@@ -1,5 +1,5 @@
 -- @trace order:889-twhe, order:881-29me, order:863-iicc, order:1507-e693, order:2212-2m8s
--- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/check-issue-citation-convention.sh lib/lua/common/ crates/tillandsias-plan/ build.sh plan/inbox/codex.md plan/index.yaml plan/issues/README.md plan/issues/linux-next-work-queue-2026-05-25.md scripts/plan-lane-paths.txt
+-- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/lua/check-issue-citation-convention.lua lib/lua/common/ crates/tillandsias-plan/ build.sh plan/inbox/codex.md plan/index.yaml plan/issues/README.md plan/issues/linux-next-work-queue-2026-05-25.md scripts/plan-lane-paths.txt
 -- @env CARGO_TARGET_DIR
 --
 -- test-pre-push-issue-capture-lane.lua — PORTED from
@@ -83,7 +83,9 @@ G({ "config", "core.hooksPath", ".git/hooks" })
 mkdirs("scripts/hooks", "plan/issues", "plan/index.d")
 proc.run{ argv = { "cp", "scripts/hooks/pre-push-local-gate.sh", WC .. "/scripts/hooks/pre-push-local-gate.sh" } }
 proc.run{ argv = { "cp", "scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" } }  -- 2716-dqxz: the hook's plan-lane path set
-proc.run{ argv = { "cp", "scripts/check-issue-citation-convention.sh", WC .. "/scripts/check-issue-citation-convention.sh" } }
+-- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+proc.run{ argv = { "mkdir", "-p", WC .. "/scripts/lua" } }
+proc.run{ argv = { "cp", "scripts/lua/check-issue-citation-convention.lua", WC .. "/scripts/lua/" } }
 for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
     if fs.exists("scripts/" .. f) then proc.run{ argv = { "cp", "scripts/" .. f, WC .. "/scripts/" .. f } } end
 end
