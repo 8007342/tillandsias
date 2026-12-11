@@ -422,10 +422,14 @@ for i, c in ipairs{
 end
 
 -- ── 2244-crgd: THE GUARD BITES. An empty scratch path, or the real checkout, is refused
--- before git runs, and the real origin is untouched.
+-- before git runs. The probe is READ-ONLY (rev-parse --git-dir): this arm used to call
+-- `remote set-url origin` on both, so a BROKEN guard made the test itself rewrite the
+-- host's origin. A mutant with g()'s refusal removed did exactly that on yoga 2026-12-11.
+-- Now a broken guard only reads, and the origin comparison still names the damage if
+-- anything else ever writes.
 local before = text.trim(proc.run{ argv = { "git", "-C", ROOT, "remote", "get-url", "origin" }, timeout_ms = 30000 }.stdout or "")
-local e1 = pcall(g, "", "remote", "set-url", "origin", W .. "/does-not-exist.git")
-local e2 = pcall(g, ROOT, "remote", "set-url", "origin", W .. "/does-not-exist.git")
+local e1 = pcall(g, "", "rev-parse", "--git-dir")
+local e2 = pcall(g, ROOT, "rev-parse", "--git-dir")
 local after = text.trim(proc.run{ argv = { "git", "-C", ROOT, "remote", "get-url", "origin" }, timeout_ms = 30000 }.stdout or "")
 T:arm("2244-crgd an empty or real-checkout scratch target is refused, and the real origin is untouched",
     not e1 and not e2 and before == after, "empty-ok=" .. tostring(e1) .. " real-ok=" .. tostring(e2) .. " [" .. before .. "] -> [" .. after .. "]")
