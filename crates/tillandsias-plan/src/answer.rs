@@ -690,6 +690,11 @@ pub struct Envelope {
     /// the digest's prose. Absent on a complete answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     degraded: Option<Degraded>,
+    /// ORDER 2778-rds6 (R12) — which stage, rung and model produced this
+    /// answer. Ids, counts and enums only, never prompt or answer text.
+    /// Absent on answers that no grounded pipeline produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered_by: Option<AnsweredBy>,
 }
 
 /// ORDER 2768-hdq8 — the typed reason an answer is a fallback. Any value
@@ -703,8 +708,115 @@ pub enum Degraded {
     /// The synthesis endpoint failed; retrieval-only digest served.
     SynthesisUnavailable,
     /// The model answered but cited none of the retrieved keys; its prose
-    /// was discarded for the retrieval-only digest.
+    /// was discarded for the retrieval-only digest. Superseded by
+    /// `VerificationFailed` since the model is no longer asked to cite
+    /// (2778-rds6); kept so stored envelopes still deserialize.
     ProseUncited,
+    /// ORDER 2778-rds6 (R10/R11): every explanation the ladder produced
+    /// failed the code verifier; the cited excerpts were served instead.
+    VerificationFailed,
+    /// ORDER 2778-rds6 (R11): the explainer said the excerpts do not hold
+    /// the answer; "don't know" with the scored excerpts, not escalated.
+    ModelRefused,
+}
+
+/// ORDER 2778-rds6 (R12) — the stage that produced an Experts answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerStage {
+    /// The small explainer's explanation passed the verifier.
+    Explainer,
+    /// The explanation came from the next larger rung after two failures.
+    Escalated,
+    /// Cited retrieval-only excerpts, no prose.
+    Excerpts,
+    /// Typed "don't know": nothing cleared the floor, or the model refused.
+    DontKnow,
+}
+
+/// ORDER 2778-rds6 (R12) — where the explainer ran. `Unknown` until the
+/// router reports placement (other rows of local-experts-router-pipeline).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerDevice {
+    Cpu,
+    Gpu,
+    #[default]
+    Unknown,
+}
+
+/// ORDER 2778-rds6 (R12) — the serving engine. `Unknown` until reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerEngine {
+    Ollama,
+    LlamaCpp,
+    #[default]
+    Unknown,
+}
+
+/// ORDER 2778-rds6 (R11/R12) — why a stage was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SkipReason {
+    /// No larger rung is configured at all.
+    NoLargerRung,
+    /// A larger rung exists but loading it would evict the main lane's model.
+    WouldEvictMain,
+    /// A larger rung exists but does not fit the free memory.
+    DoesNotFit,
+    /// The remaining tier budget cannot cover another attempt.
+    BudgetSpent,
+    /// The model refused; a correct refusal is not escalated.
+    ModelRefused,
+    /// The explainer endpoint failed.
+    ExplainerUnavailable,
+    /// The explainer missed the tier budget.
+    ExplainerTimedOut,
+    /// Retrieval found nothing above the floor, so no explainer ran.
+    BelowFloor,
+}
+
+/// ORDER 2778-rds6 (R12) — one stage not taken, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedStage {
+    pub stage: AnswerStage,
+    pub reason: SkipReason,
+}
+
+/// ORDER 2778-rds6 (R12) — `answered_by`. `rung` and `model` are ids
+/// (`explain-small`, a model tag); `None` when no model answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredBy {
+    pub stage: AnswerStage,
+    pub rung: Option<String>,
+    pub model: Option<String>,
+    pub device: AnswerDevice,
+    pub engine: AnswerEngine,
+    /// Explainer calls made (0 when none ran).
+    pub attempts: u8,
+    /// True only when the returned prose passed the code verifier.
+    pub verified: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedStage>,
+    /// Why each rejected explanation failed the verifier, in attempt order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejections: Vec<Rejection>,
+}
+
+/// ORDER 2778-rds6 (R10) — why the code verifier rejected an explanation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rejection {
+    /// A number, identifier, path or quoted string occurs in no excerpt.
+    InventedToken,
+    /// A MUST / MUST NOT / never / at most (or a Yes/No) is inverted
+    /// against the supporting span.
+    InvertedModal,
+    /// No checkable token, and the excerpts lack the question's key terms.
+    Ungrounded,
+    /// No sentence could be attached to any excerpt.
+    NoSupport,
 }
 
 /// ORDER 1947-pnst — how far the served ledger lags the fetched trunk.
@@ -775,6 +887,7 @@ impl Envelope {
             caller_relation: None,
             stale_ledger: None,
             degraded: None,
+            answered_by: None,
         }
     }
 
@@ -792,6 +905,7 @@ impl Envelope {
             caller_relation: None,
             stale_ledger: None,
             degraded: None,
+            answered_by: None,
         }
     }
 
@@ -875,6 +989,17 @@ impl Envelope {
     /// `Some` when this answer is a fallback rather than a complete synthesis.
     pub fn degraded(&self) -> Option<Degraded> {
         self.degraded
+    }
+
+    /// ORDER 2778-rds6 (R12) — stamp who answered.
+    pub fn with_answered_by(mut self, by: AnsweredBy) -> Self {
+        self.answered_by = Some(by);
+        self
+    }
+
+    /// ORDER 2778-rds6 (R12) — who answered, when a pipeline produced it.
+    pub fn answered_by(&self) -> Option<&AnsweredBy> {
+        self.answered_by.as_ref()
     }
 
     /// ORDER 1947-pnst — mark an answer computed from a ledger that lags

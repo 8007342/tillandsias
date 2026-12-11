@@ -621,7 +621,7 @@ fn hash_hex(s: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
-fn citation_kind_of(kind: &str) -> CitationKind {
+pub(crate) fn citation_kind_of(kind: &str) -> CitationKind {
     match kind {
         "methodology" => CitationKind::Methodology,
         "cheatsheet" => CitationKind::Cheatsheet,
