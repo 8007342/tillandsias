@@ -22,6 +22,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("pre-commit-openspec-ci-verdict")
 local HOOK = "scripts/hooks/pre-commit-openspec.sh"
+local SH = fixture.posix_shell()
 local PATH = env.get("PATH") or "/usr/bin:/bin"
 local src = fs.read(HOOK) or ""
 
@@ -51,7 +52,7 @@ local function repo(tag, hook_src, ghost)
 end
 
 local function hook(D, ci)
-    local argv = { "bash", D.abs .. "/repo/" .. HOOK }
+    local argv = { SH, D.abs .. "/repo/" .. HOOK }
     if ci then argv[#argv + 1] = "--ci-mode" end
     argv.cwd = D.abs .. "/repo"
     argv.env_unset = { "GIT_*", "TILLANDSIAS_*" }
