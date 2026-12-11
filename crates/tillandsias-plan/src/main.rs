@@ -29,6 +29,8 @@ use tillandsias_plan::{
 // @trace order:984-i4k2
 #[path = "source_revision.rs"]
 mod source_revision;
+// ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
+mod metrics_emit;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -116,6 +118,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology",
     "methodology-ask",
     "metrics-log-path",
+    "metrics-emit",
     "methodology-index",
     "msg",
     "next",
@@ -6529,6 +6532,11 @@ fn main() {
     // reads a seed and the host's evidence, never the ledger.
     if args[0] == "policy" {
         run_policy(&args[1..]);
+    }
+    // ORDER 2804-rvnj: early, like metrics-log-path: it reads no ledger, and a
+    // metrics write must never fail (or slow) the step it measures.
+    if args[0] == "metrics-emit" {
+        metrics_emit::run(&args[1..]);
     }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
