@@ -212,6 +212,7 @@ specs:
   - litmus:decider-retirement-shape
   - litmus:cosign-arrives-verified
   - litmus:scorable-obligation-splitter
+  - litmus:scorable-obligation-lua-parity
   - litmus:census-enforced-reachability-split
   - litmus:added-test-is-referenced-shape
   - litmus:unreferenced-slow-and-regime-fixtures-run
@@ -229,6 +230,7 @@ specs:
   - litmus:github-actions-budget
   - litmus:ci-release-toolchain-shape
   - litmus:smoke-in-place-linux-lane
+  - litmus:release-cosign-sign-retry
   - litmus:cycle-metrics-fixtures-pin-logs-shape
   - litmus:runner-scratch-skips-sidecar-shape
   - litmus:seam-writer-canonical-lock-shape
