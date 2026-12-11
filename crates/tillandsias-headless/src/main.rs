@@ -16066,6 +16066,25 @@ fn podman_runtime_blocker(stderr: &str) -> bool {
     .any(|needle| stderr.contains(needle))
 }
 
+/// ORDER 2767-ehtn: a test that reaches podman with no TILLANDSIAS_PODMAN_BIN
+/// is refused BEFORE anything is spawned. The audio and image-generation lane
+/// helpers create and `volume rm` fixed `tillandsias-{audio,imagegen}-<project>-
+/// <instance>` names; unseamed, the headless suite ran those against the real
+/// podman store on any host that has one (tlatoanis-macbook-air 2026-12-10: 328
+/// real calls, incl. rm of the -alpha/-proj/-testproj/-probe-project/
+/// -guestopencode/-guestagent lanes). A test that needs podman sets the seam.
+#[cfg(all(test, feature = "host-services"))]
+pub(crate) fn refuse_unseamed_podman(args: &[&str]) -> Result<(), String> {
+    if std::env::var_os("TILLANDSIAS_PODMAN_BIN").is_none() {
+        return Err(format!(
+            "refused:test-podman-unseamed: podman {} — TILLANDSIAS_PODMAN_BIN is unset in a test; \
+             a fixed tillandsias-* volume name must never reach a real podman store (2767-ehtn)",
+            args.join(" ")
+        ));
+    }
+    Ok(())
+}
+
 fn podman_command() -> tillandsias_podman::SyncPodmanCommand {
     podman_cmd_sync()
 }
