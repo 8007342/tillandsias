@@ -900,6 +900,8 @@ specs:
   - litmus:cycle-flow-telemetry-shape
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
+  - litmus:cycle-metrics-experts-parity
+  - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
   - litmus:plan-compaction-format-preservation

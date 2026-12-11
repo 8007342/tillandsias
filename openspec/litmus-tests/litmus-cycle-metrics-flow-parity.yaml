@@ -1,0 +1,29 @@
+# @trace order:2796-cetj, order:2791-iwvg
+name: litmus:cycle-metrics-flow-parity
+spec: methodology-accountability
+phase: pre-build
+description: "slice 2 of the cycle-metrics port (R7): scripts/lua/cycle-metrics.lua prints the flow, timing, centicolon, tokens, token_recur and token_max lines byte-identical to scripts/cycle-metrics.sh over recorded logs, and differs only where named (a tie in label totals)"
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains scripts/cycle-metrics.sh, scripts/lua/cycle-metrics.lua, lib/lua/common/metrics_flow.lua and scripts/lua/test-cycle-metrics-flow-parity.lua
+
+critical_path:
+  - step: "nine arms: seven identical worlds, one named difference, a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-cycle-metrics-flow-parity.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:cycle-metrics-flow-parity:9 arms"
+
+observability:
+  traces:
+    - "@trace order:2796-cetj"
+  expected_log: "ok:cycle-metrics-flow-parity:9 arms"
+  log_fields:
+    spec: "methodology-accountability"
+    test: "cycle-metrics-flow-parity"
+    artifact: "scripts/lua/cycle-metrics.lua + lib/lua/common/metrics_flow.lua"
+
+rollback:
+  on_failure: "run both over the failing world and diff the six lines; a difference not named in the fixture header is a port bug"
+  command: "tillandsias-plan script run scripts/lua/test-cycle-metrics-flow-parity.lua"
