@@ -259,6 +259,8 @@ mod runtime_phase;
 // @trace spec:accel-capability-probe: Structured hardware capability probe (CPU/GPU/NPU/bandwidth).
 pub mod accel_probe;
 pub mod host_devices;
+// 2778-ui63: host-side measurement for the Experts rung plan (`--experts-plan`).
+mod experts_measure;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
 // @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
@@ -924,6 +926,12 @@ fn main() {
         }
     }
 
+    // Order 2778-ui63: the Experts rung plan from a host-side measurement; the
+    // active rung by name and every skipped rung's typed reason.
+    if user_args.iter().any(|a| a == "--experts-plan") {
+        std::process::exit(experts_measure::run_cli(effective_inference_tier()));
+    }
+
     let capabilities = user_args.iter().any(|a| a == "--capabilities");
     // Order 805-r98w (second half). The fingerprint existed but nothing
     // could obtain it, which made it useless for its ONE purpose: proving two
@@ -1212,6 +1220,8 @@ fn main() {
         // Order 852-dk9z: modifier for --capabilities; bypasses the probe cache.
         "--fresh",
         "--record-measurement",
+        // Order 2778-ui63: dispatched early (experts_measure::run_cli).
+        "--experts-plan",
         "--status-check",
         "--ensure-enclave",
         // Order 1448-kmyn: dispatched early, listed here too (see --sync below).

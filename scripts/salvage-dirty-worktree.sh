@@ -135,7 +135,7 @@ esac
 # scripts/agent-identity.sh already solved exactly this, as order 743-mgf3, for
 # exactly this reason — its `node-name` probe is hostname -s -> hostname ->
 # uname -n -> /etc/hostname, domain-stripped and lowercased with bash builtins,
-# and it is already shared with scripts/mo-full-attest.sh's host label. This
+# and it is already shared with scripts/lua/mo-full-attest.lua's host label. This
 # script simply never adopted it. Calling it is the fix; a second hand-rolled
 # chain would be a third copy to drift.
 #

@@ -158,7 +158,7 @@ same body inside `run_reset_state`: remove EXITED containers with
 with no endpoints, and images `localhost/tillandsias-*:v<X>` where `<X>` is
 neither the current VERSION nor referenced by a running container. Running
 owned containers are listed, never touched. Anything carrying a toolbox label
-is skipped and named. `scripts/e2e-step2-linux.sh`, `run_smoke.sh` and the
+is skipped and named. `scripts/lua/e2e-step2-linux.lua`, `run_smoke.sh` and the
 skills switch to it by default; `podman system reset --force` becomes the
 Linux HARD tier (`TILLANDSIAS_INSTALL_RESET=hard` / `--hard-reset`, per-run
 approval as the guest HARD) and stays the default of
