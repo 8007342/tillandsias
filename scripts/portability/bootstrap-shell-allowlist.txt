@@ -132,3 +132,28 @@ scripts/check-plan-binary-current.sh
 # condition that reopens it: once every asset job has a plan binary, port it
 # (coordinator ruling 2026-12-10, 2763-gz9t).
 scripts/check-release-asset-integrity.sh
+# ...nor any library build.sh SOURCES (2790-cj6j, triage R13). A sourced file
+# runs inside build.sh's own bash process, defining functions and variables it
+# reads, so it cannot become Lua while build.sh is bash, and several run before
+# any plan binary exists. Until these were listed, carried obligations offered
+# them as ports. scripts/lua/check-bootstrap-sourced-allowlisted.lua derives
+# this set from build.sh's source lines and refuses a sourced file missing here.
+# Re-execs ./build.sh inside the builder toolbox before anything is compiled:
+scripts/with-tillandsias-builder.sh
+# Re-execs ./build.sh inside the WSL2 builder distro on Windows, before any compile:
+scripts/with-wsl2-builder.sh
+# Re-execs ./build.sh inside the nix builder, before any compile:
+scripts/with-nix-builder.sh
+# The shared shell helpers (colours, logging, path resolution) build.sh calls throughout:
+scripts/common.sh
+# Duration telemetry sourced at start-up, before the plan binary is built:
+scripts/timing-log.sh
+# The change classifier build.sh calls to decide which gate steps a tree needs:
+scripts/change-class.sh
+# Enters the shared CARGO_TARGET_DIR before the first cargo call:
+scripts/shared-target.sh
+# Resolves the plan binary; it is what FINDS the binary a Lua port would need:
+scripts/plan-binary-probe.sh
+# Judges the remote-reachability probe inside build.sh --preflight; sourced beside
+# plan-binary-probe.sh into build.sh's own shell (2256-tt3v):
+scripts/remote-probe-judge.sh
