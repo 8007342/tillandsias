@@ -9,6 +9,5 @@ packets:
     owned_files:
       - scripts/lua/check-scorable-obligation-added.lua
       - scripts/lua/test-scorable-obligation-parity.lua
-    verifiable_closure: "scripts/lua/test-scorable-obligation-parity.lua prints ok:scorable-obligation-parity:17 arms (the .sh and the Lua byte-identical on stdout, stderr and exit code)"
-    unscoreable: "stage 1 adds a parallel port; no litmus binds it until stage 2 moves callers (gate step 983-2430-ffst-style door run)"
+    verifiable_closure: "litmus:scorable-obligation-lua-parity"
     next_action: "stage 2: repoint build.sh, gate-changed.sh, the gate-steps.d steps, pre-push-local-gate and relay-preflight to the Lua; then delete the .sh and shrink shell-decider-floor"

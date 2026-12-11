@@ -212,6 +212,7 @@ specs:
   - litmus:decider-retirement-shape
   - litmus:cosign-arrives-verified
   - litmus:scorable-obligation-splitter
+  - litmus:scorable-obligation-lua-parity
   - litmus:census-enforced-reachability-split
   - litmus:added-test-is-referenced-shape
   - litmus:unreferenced-slow-and-regime-fixtures-run
