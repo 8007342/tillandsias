@@ -423,4 +423,19 @@ gates = LQ.nlines(L:read(S.GATE_LOG))
 arm("ARM 14f: a candidate changing crates/tillandsias-plan keeps its bound litmus AFTER the gate that builds the binary: the gate ran, then the red evicts",
     line(out, "^bound%-litmus%-deferred:#1:after%-gate") and line(out, "^evict:land%-queue:1:bound%-litmus%-red:")
     and has(out, "after-gate") and gates == 1, "gates=" .. gates .. " " .. out)
+-- 14g: the budget running out before the gate (run 295: 97 unrun after 690 s on a
+-- train, 9 after 600 s on #2245) is could-not-run: nobody is evicted, the gate still
+-- runs once, the candidate lands, and the bound run is not repeated after the gate.
+S = L:scaffold("arm14g")
+L:candidate(S, "1407-gggg", "g.txt", "G")
+L:prs(S, { { 1, "work/1407-gggg" } })
+L:gate(S, "echo gated >> @GATE_LOG@\nexit 0\n")
+local blc = S.dir .. "/bl-count"
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo run >> " .. blc .. "\necho 'could-not-run:bound-prebuild-litmus:litmus-budget:9-unrun-after-600s'\nexit 3\n") })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+local bl_runs = LQ.nlines(L:read(blc))
+arm("ARM 14g: a bound litmus out of budget before the gate is could-not-run: not evicted, gated once, lands, and not re-run after the gate",
+    line(out, "^could%-not%-run:bound%-litmus:#1 rc=3 could%-not%-run:bound%-prebuild%-litmus:litmus%-budget:9%-unrun") and has(out, "(before-gate)")
+    and has(out, "land:1 ") and not has(out, "evict:land-queue:1") and gates == 1 and bl_runs == 1,
+    "gates=" .. gates .. " bl_runs=" .. bl_runs .. " " .. out)
 T:finish()
