@@ -50,7 +50,7 @@ trap '{
 # some hooks GIT_WORK_TREE / GIT_INDEX_FILE) to every hook; a hook-launched
 # build.sh handed it to every guard and fixture, and a fixture's
 # `git -C <scratch> ...` then followed it to the REAL repo:
-# test-check-credential-channel.sh rewrote this checkout's origin and set
+# test-check-credential-channel (now Lua, 2794-3bsv) rewrote this checkout's origin and set
 # credential.helper=manager (calmecacpilli 2026-11-22). build.sh names its
 # checkout with -C "$SCRIPT_DIR", and a hook runs from the repo root, so git
 # rediscovers the same repository without them.
@@ -5438,7 +5438,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # with the number in hand it is not a close call. Note the second one pins
     # the gate STAMP scope (887-bz88) — the guard whose weakening was refused
     # hours earlier the same day, sitting unwired and broken the whole time.
-    # ORDER 2118-9kqp: test-check-credential-channel.sh (860-g798) runs ONCE, in
+    # ORDER 2118-9kqp: test-check-credential-channel (now Lua, 2794-3bsv) (860-g798) runs ONCE, in
     # gate step 350-1903-djsq, under the sentinel session bus.
 
     # ORDER 1903-djsq — gnome-keyring-daemon aborted DURING full gates

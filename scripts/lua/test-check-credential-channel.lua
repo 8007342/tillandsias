@@ -5,7 +5,7 @@
 -- while git cannot push non-interactively must NEVER produce a bare ok. The measured
 -- incident: a fresh clone passed `ok:gh-keyring`, entered committable work, and the first
 -- push hung >10 minutes on Git Credential Manager's interactive prompt (esmeraldinha,
--- 2026-08-23). Ported from scripts/test-check-credential-channel.sh (2794-3bsv), same arms
+-- 2026-08-23). Ported from scripts/test-check-credential-channel.sh (2794-3bsv; the .sh is retired), same arms
 -- in the same order, same numbering; the rationale for each arm is kept beside it.
 --
 -- Hermetic: a stub `gh` on PATH answers auth status green; the push probe is a fixture
