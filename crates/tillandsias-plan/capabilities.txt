@@ -82,6 +82,8 @@ methodology
 methodology-ask
 methodology-index
 metrics-log-path
+# wip-check-added: order 2806-gfdp — a fragment that files a row at in_progress meets the WIP limit.
+wip-check-added
 # msg: order 1506-nvqt — the fleet message bus's local lane store (no ack verb).
 msg
 next
