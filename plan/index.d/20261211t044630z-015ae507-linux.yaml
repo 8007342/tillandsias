@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: lua-checkers-that-pcall-fs-read-inside-a-listing-loop-count-an-unreadable-file-as-clean
+    field: status
+    value: completed
+    ts: "2026-12-11T04:46:30Z"
+    host: linux
+
+events:
+  - packet_id: lua-checkers-that-pcall-fs-read-inside-a-listing-loop-count-an-unreadable-file-as-clean
+    event:
+      type: completed
+      ts: "2026-12-11T04:46:30Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 33d0f045d (land-train #2295, batches 3/5/6 after 2/4) + gate steps 941-945,961,962-2417-jzhh on trunk
+  - packet_id: lua-checkers-that-pcall-fs-read-inside-a-listing-loop-count-an-unreadable-file-as-clean
+    event:
+      type: note
+      ts: "2026-12-11T04:46:30Z"
+      host: linux
+      summary: |-
+        closed after merge: every listing-loop batch and the guard landed
