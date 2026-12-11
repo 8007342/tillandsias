@@ -2490,6 +2490,14 @@ if [[ -f scripts/lua/check-added-test-is-referenced.lua ]]; then
             printf '%s\n' "$_addedtest_detail" | head -8 | sed 's/^/  /' >&2
             echo "  Run it by hand and it will pass. That pass means nothing." >&2
             ;;
+        1:refused:added-test-referenced:git-could-not-run)
+            # 2768-ys8s: git did not run (missing, timed out, killed), so the
+            # guard has NO answer. Before common.proc this printed ok.
+            TILLANDSIAS_HOOK_DECIDER="added-test-is-referenced" \
+            refuse "the added-test reference check could not run git, so it has no answer (2768-ys8s): ${_addedtest_out}" \
+                   "$(printf '%s' "$_addedtest_detail" | head -6)" \
+                   "Make git runnable for the hook (PATH, timeout), then push again."
+            ;;
         3:could-not-run:*)
             echo "${YLW}note: ${_addedtest_out} — added-test reference check not asked (rebuild: cargo build --release -p tillandsias-plan)${RST}" >&2
             ;;
