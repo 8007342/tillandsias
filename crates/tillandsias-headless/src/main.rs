@@ -263,6 +263,8 @@ pub mod accel_probe;
 pub mod host_devices;
 // 2778-ui63: host-side measurement for the Experts rung plan (`--experts-plan`).
 mod experts_measure;
+// 2778-dy4p: the host's model inventory (Lemonade models, ollama tags); never pulls.
+mod experts_inventory;
 // 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
 mod experts_probe_host;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.

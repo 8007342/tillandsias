@@ -38,7 +38,12 @@
 //!   an integrated GPU or an NPU at `probe-pending`, so nothing is placed on
 //!   one before its probe exists. Memory is still accounted the same way.
 //! - 2778-dy4p pulls: [`ModelInventory`]. A model reported missing makes its
-//!   rung `needs-download`; the plan never pulls.
+//!   rung `needs-download` with the catalog's download size
+//!   ([`Plan::needs_download`]); the plan never pulls. A candidate whose
+//!   licence class is not ungated and permissive ([`licence_admits`]) is
+//!   dropped before ranking and listed in [`Plan::excluded`]; it is never a
+//!   candidate, whatever it would fit. The host's inventory is
+//!   crates/tillandsias-headless/src/experts_inventory.rs.
 //! - 2778-zczq residency enforcement: [`Plan::actions`] lists the loads and
 //!   Experts unloads the plan implies. Nothing here sends them.
 //!
@@ -211,6 +216,40 @@ pub struct Candidate {
     pub overhead_mib: u64,
     pub ctx_max: u64,
     pub ctx_min: u64,
+    /// 2778-dy4p: the download size, reported with `needs-download`.
+    #[serde(default)]
+    pub download_bytes: u64,
+    /// 2778-dy4p: the licence class, as images/models/lemonade-catalog.tsv
+    /// spells it: `open:<spdx>` or `gated:<name>`. Only an `open:` class
+    /// whose SPDX id is in [`PERMISSIVE_LICENCES`] is ever a candidate.
+    #[serde(default)]
+    pub licence: String,
+}
+
+/// 2778-dy4p: the SPDX ids a model may carry and still be a candidate: the
+/// permissive register (crates/tillandsias-headless/src/imagegen_tiers.rs
+/// `PERMISSIVE_LICENCES`; a headless test keeps the two equal). Anything else
+/// (gated, community, research, non-commercial, unknown) needs the operator's
+/// accept-licence decision, which the router never makes.
+pub const PERMISSIVE_LICENCES: &[&str] = &[
+    "apache-2.0",
+    "mit",
+    "bsd-2-clause",
+    "bsd-3-clause",
+    "creativeml-openrail-m",
+    "openrail++",
+    "openrail",
+    "openrail-m",
+    "cc-by-4.0",
+];
+
+/// Whether a licence class admits a model as a candidate: `open:<spdx>` with
+/// a permissive id. `gated:*`, a non-permissive `open:*`, and an empty or
+/// unknown class are refused (fail closed).
+pub fn licence_admits(class: &str) -> bool {
+    class.strip_prefix("open:").is_some_and(|spdx| {
+        PERMISSIVE_LICENCES.contains(&spdx.trim().to_ascii_lowercase().as_str())
+    })
 }
 
 impl Candidate {
@@ -240,6 +279,12 @@ fn cand(
         overhead_mib,
         ctx_max: ctx.0,
         ctx_min: ctx.1,
+        // A GGUF download is the weights file: its size is the resident
+        // weights estimate (the catalog's sizes are the GGUF file sizes).
+        download_bytes: weights_mib * 1024 * 1024,
+        // Every compiled-in candidate is Apache-2.0 (Qwen3, Qwen3.5,
+        // nomic-embed-text-v1; lemonade-catalog.tsv `open:apache-2.0`).
+        licence: "open:apache-2.0".to_string(),
     }
 }
 
@@ -542,6 +587,27 @@ pub struct RungStatus {
     pub remedy: Option<String>,
     /// The model that would serve it, when one was considered.
     pub model: Option<String>,
+    /// 2778-dy4p: with `needs-download`, the model's download size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
+}
+
+/// 2778-dy4p: a model the plan would use and that is not on disk. Reported,
+/// never pulled: the download is the operator's decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeedsDownload {
+    /// `main`, `embedder` or the rung's name.
+    pub role: String,
+    pub model: String,
+    pub bytes: u64,
+}
+
+/// 2778-dy4p: a catalog model dropped before ranking because its licence is
+/// not ungated and permissive. Never a candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Excluded {
+    pub model: String,
+    pub licence: String,
 }
 
 /// What the plan implies for the router to do. 2778-zczq enforces these.
@@ -593,6 +659,12 @@ pub struct Plan {
     pub unused_devices: Vec<DeviceNote>,
     pub budget: Budget,
     pub measurement_key: String,
+    /// 2778-dy4p: what the plan would download, with sizes. Nothing pulls it.
+    #[serde(default)]
+    pub needs_download: Vec<NeedsDownload>,
+    /// 2778-dy4p: catalog models excluded by licence before ranking.
+    #[serde(default)]
+    pub excluded: Vec<Excluded>,
 }
 
 impl Plan {
@@ -852,6 +924,29 @@ pub fn derive(
     if m.ram_total_mib == 0 {
         return Err(MeasurementRefusal::NoMemoryReading);
     }
+    // 2778-dy4p: a model whose licence is not ungated and permissive is never
+    // a candidate. It is dropped here, before any ranking or fit, so the best
+    // fit cannot be one; the plan names it with its licence class.
+    let mut excluded: Vec<Excluded> = Vec::new();
+    for c in cat.iter().filter(|c| !licence_admits(&c.licence)) {
+        if !excluded.iter().any(|e| e.model == c.id) {
+            excluded.push(Excluded {
+                model: c.id.clone(),
+                licence: if c.licence.is_empty() {
+                    "unknown".into()
+                } else {
+                    c.licence.clone()
+                },
+            });
+        }
+    }
+    let admitted: Vec<Candidate> = cat
+        .iter()
+        .filter(|c| licence_admits(&c.licence))
+        .cloned()
+        .collect();
+    let full_cat = cat;
+    let cat = admitted.as_slice();
     let floor = swap_floor_mib(m.ram_total_mib);
     let ram_budget = m
         .ram_available_mib
@@ -1044,7 +1139,18 @@ pub fn derive(
         status: "unavailable".into(),
         reason: Some(reason),
         remedy: Some(reason.remedy().into()),
+        download_bytes: model
+            .as_ref()
+            .filter(|_| reason == Reason::NeedsDownload)
+            .and_then(|id| cat.iter().find(|c| &c.id == id))
+            .map(|c| c.download_bytes),
         model,
+    };
+    // Whether the licence filter removed every candidate a stage had.
+    let excluded_in = |role: CatalogRole, rung: Option<Rung>| {
+        full_cat
+            .iter()
+            .any(|c| c.role == role && c.rung == rung && !licence_admits(&c.licence))
     };
 
     // Embedder decides between excerpts and excerpts-lexical.
@@ -1069,6 +1175,10 @@ pub fn derive(
         let any_embedder = by_role(CatalogRole::Embedder).any(|c| present(&c));
         let r = if any_embedder {
             Reason::DoesNotFit
+        } else if by_role(CatalogRole::Embedder).next().is_none()
+            && excluded_in(CatalogRole::Embedder, None)
+        {
+            Reason::LicenceNotAccepted
         } else {
             Reason::NeedsDownload
         };
@@ -1088,7 +1198,14 @@ pub fn derive(
                 .filter(|c| c.rung == Some(rung))
                 .collect();
             if cands.is_empty() {
-                rungs.push(unavailable(rung, Reason::NeedsDownload, None));
+                // Every candidate was excluded by licence: the operator's
+                // accept-licence decision, not a download.
+                let reason = if excluded_in(CatalogRole::Explainer, Some(rung)) {
+                    Reason::LicenceNotAccepted
+                } else {
+                    Reason::NeedsDownload
+                };
+                rungs.push(unavailable(rung, reason, None));
                 continue;
             }
             let on_disk: Vec<&Candidate> = cands.iter().copied().filter(present).collect();
@@ -1176,9 +1293,42 @@ pub fn derive(
             reason: None,
             remedy: None,
             model,
+            download_bytes: None,
         });
     }
     rungs.sort_by_key(|r| r.rung);
+
+    // 2778-dy4p: what the plan would download, with sizes. Reported only.
+    let mut needs_download: Vec<NeedsDownload> = Vec::new();
+    let size_of = |id: &str| cat.iter().find(|c| c.id == id).map(|c| c.download_bytes);
+    if main.is_none()
+        && main_reason == Some(Reason::NeedsDownload)
+        && let Some(c) = by_role(CatalogRole::Main).next()
+    {
+        needs_download.push(NeedsDownload {
+            role: "main".into(),
+            model: c.id.clone(),
+            bytes: c.download_bytes,
+        });
+    }
+    for r in rungs
+        .iter()
+        .filter(|r| r.reason == Some(Reason::NeedsDownload))
+    {
+        if let Some(model) = &r.model
+            && !needs_download.iter().any(|n| &n.model == model)
+        {
+            needs_download.push(NeedsDownload {
+                role: if r.rung == Rung::Excerpts {
+                    "embedder".into()
+                } else {
+                    r.rung.name().into()
+                },
+                model: model.clone(),
+                bytes: size_of(model).unwrap_or(0),
+            });
+        }
+    }
 
     // Experts models loaded now and not in the plan: unload (zczq enforces).
     let planned: Vec<&str> = [&embedder, &explainer]
@@ -1226,6 +1376,8 @@ pub fn derive(
             ram_new_resident_mib: new_ram,
         },
         measurement_key: m.rederive_key(),
+        needs_download,
+        excluded,
     })
 }
 
