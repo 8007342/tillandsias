@@ -19,8 +19,8 @@
 --               answered ok
 --   5 COMPILE   check-grep-patterns-compile.lua refuses a script holding the
 --               old empty-alternative ERE and accepts the optional-group form
---   6 README    check-mo-full-attestations.sh refuses an unreadable exempt
---               README; the pre-fix form (HEAD) skipped its marker check
+--   6 README    check-mo-full-attestations.lua refuses an unreadable exempt
+--               README (the .sh-era pre-fix control retired with the .sh)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-grep-exit-two-fails-closed.lua
 
@@ -155,47 +155,35 @@ arm("5 COMPILE the decider refuses the '^(|' ERE on EVERY host (by its text: GNU
     "empty-alt rc=" .. tostring(bad_rc) .. " [" .. bad_out .. "]; uncompilable rc=" .. tostring(unc_rc) ..
         " [" .. unc_out .. "]; good rc=" .. tostring(good_rc) .. " [" .. good_out .. "]")
 
--- 6: the attestation checker's exempt README, unreadable.
+-- 6: the attestation checker's exempt README, unreadable. The checker is now
+-- scripts/lua/check-mo-full-attestations.lua (2764-sbrf). The .sh-era arm also
+-- rebuilt the PRE-FIX .sh (a bare `grep -q` that read grep's exit 2 as "no
+-- marker") and showed it passing; that control proved the .sh fix and retired
+-- with the .sh. The property it guarded is unchanged: an unreadable README is
+-- REFUSED, never skipped. In Lua the read raises, so this also proves the
+-- checker catches it as a named refusal rather than a script error.
 local att = DIR .. "/att"
-local function att_verdict(script_src)
-    local r = bash(table.concat({
-        "set -e",
-        "rm -rf '" .. att .. "'; mkdir -p '" .. att .. "/scripts' '" .. att .. "/plan/mo-full-attestations.d'",
-        script_src .. " > '" .. att .. "/scripts/check-mo-full-attestations.sh'",
-        "cp '" .. ROOT .. "/scripts/plan-binary-probe.sh' '" .. att .. "/scripts/'",
-        "printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > '" .. att .. "/scripts/mo-full-attest.sh'; chmod +x '" .. att .. "/scripts/mo-full-attest.sh'",
-        "printf '# grammar\\n    MO-FULL: COMPLETE <sha> <branch> <sha>\\n' > '" .. att .. "/plan/mo-full-attestations.d/README.md'",
-        "cd '" .. att .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm f",
-        "chmod 000 '" .. att .. "/plan/mo-full-attestations.d/README.md'",
-        "set +e",
-        "out=$(bash scripts/check-mo-full-attestations.sh 2>/dev/null); rc=$?",
-        "chmod 644 '" .. att .. "/plan/mo-full-attestations.d/README.md'",
-        "echo \"rc=$rc $out\"",
-    }, "\n"))
-    return text.trim(r.stdout or "")
+bash(table.concat({
+    "set -e",
+    "rm -rf '" .. att .. "'; mkdir -p '" .. att .. "/scripts/lua' '" .. att .. "/plan/mo-full-attestations.d'",
+    "cp '" .. ROOT .. "/scripts/lua/check-mo-full-attestations.lua' '" .. att .. "/scripts/lua/'",
+    "printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > '" .. att .. "/scripts/mo-full-attest.sh'; chmod +x '" .. att .. "/scripts/mo-full-attest.sh'",
+    "printf '# grammar\\n    MO-FULL: COMPLETE <sha> <branch> <sha>\\n' > '" .. att .. "/plan/mo-full-attestations.d/README.md'",
+    "cd '" .. att .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm f",
+}, "\n"))
+local function att_run()
+    local r = proc.run({ argv = { PLAN, "script", "run", att .. "/scripts/lua/check-mo-full-attestations.lua" },
+        cwd = att, env = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_REPO_ROOT = att }, timeout_ms = 60000 })
+    return r.code, text.trim(r.stdout or "")
 end
--- The pre-fix form, rebuilt from the current file by undoing the fix (a git
--- revision would carry the fix once it lands).
-local fixed_block = [[
-                _rc=0; grep -qE '^MO-FULL: ' "$f" 2>/dev/null || _rc=$?
-                if [ "$_rc" -ge 2 ]; then
-                    printf 'REFUSED: %s\n' "$f" >&2
-                    printf '   exempt file could not be read (grep exit %s), so no marker check ran on it\n' "$_rc" >&2
-                    violations=$((violations + 1))
-                elif [ "$_rc" -eq 0 ]; then
-]]
-local old_block = [[
-                if grep -qE '^MO-FULL: ' "$f" 2>/dev/null; then
-]]
-local cur = fs.read(ROOT .. "/scripts/check-mo-full-attestations.sh")
-local s_, e_ = cur:find(fixed_block, 1, true)
-local pre_src = s_ and (cur:sub(1, s_ - 1) .. old_block .. cur:sub(e_ + 1)) or nil
-fs.write(REL .. "/pre-fix-attest.sh", pre_src or "echo 'rc=? the fix block was not found' ; exit 9\n")
-local now6 = att_verdict("cp '" .. ROOT .. "/scripts/check-mo-full-attestations.sh' /dev/stdout")
-local pre6 = att_verdict("cat '" .. DIR .. "/pre-fix-attest.sh'")
-arm("6 README an unreadable exempt README is refused now; the pre-fix form passed it unchecked",
-    now6:find("^rc=1 violation:mo%-full%-attestations") ~= nil and pre6:find("^rc=0 ok:mo%-full%-attestations") ~= nil,
-    "now [" .. now6 .. "]; pre-fix [" .. pre6 .. "]")
+local ok_rc, ok_out = att_run()
+bash("chmod 000 '" .. att .. "/plan/mo-full-attestations.d/README.md'")
+local ur_rc, ur_out = att_run()
+bash("chmod 644 '" .. att .. "/plan/mo-full-attestations.d/README.md'")
+arm("6 README an unreadable exempt README is refused (and the same README, readable, passes)",
+    ok_rc == 0 and ok_out:find("^ok:mo%-full%-attestations") ~= nil
+        and ur_rc == 1 and ur_out == "violation:mo-full-attestations:1",
+    "readable rc=" .. tostring(ok_rc) .. " [" .. ok_out .. "]; unreadable rc=" .. tostring(ur_rc) .. " [" .. ur_out .. "]")
 
 bash("chmod -R u+rwx '" .. DIR .. "' 2>/dev/null; rm -rf '" .. DIR .. "'")
 if #failed > 0 then
