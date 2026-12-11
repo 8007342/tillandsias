@@ -1,5 +1,5 @@
 -- @env PATH HOME TMPDIR
--- @trace order:2796-cetj, order:2791-iwvg
+-- @trace order:2796-cetj, order:2803-4h9j, order:2791-iwvg
 -- inputs: scripts/lua/cycle-metrics.lua lib/lua/common/metrics_flow.lua lib/lua/common/metrics_experts.lua scripts/cycle-metrics.sh scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/lua/check-centicolon-ratchet.lua lib/lua/common/ crates/tillandsias-plan/
 --
 -- test-cycle-metrics-flow-parity.lua — slice 2 of the cycle-metrics port (R7):
@@ -16,6 +16,8 @@
 --   7 WINDOW    --recur-window-days 07 normalises to 7, and the env knob 1 drops yesterday -> identical
 --   8 T1        a tie in label totals: the Lua lists the byte-smaller label first (named difference)
 --   9 MUTANT    the Lua without the window cut counts a row from 2000 (arm 1 catches it)
+--  10 BSD       (2803-4h9j) a `date` that refuses -d and takes -v, as on darwin: arm 1's world -> identical
+--  11 MUTANT-BSD the Lua without the -v fallback counts the 2000 row under that date (arm 10 catches it)
 --
 -- GRAMMAR ok:cycle-metrics-flow-parity:<n> arms | violation:cycle-metrics-flow-parity:<n>-failed
 
@@ -130,6 +132,9 @@ T:arm("6 TOKENS a blank last record, rows without cycle, unlabelled and zero row
 
 -- 7
 local yday = proc.run{ argv = { "date", "-u", "-d", "-1 days -2 hours", "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 10000 }
+if yday.code ~= 0 then -- BSD date (darwin)
+    yday = proc.run{ argv = { "date", "-u", "-v-1d", "-v-2H", "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 10000 }
+end
 local y = text.trim(yday.stdout or "")
 local e7 = world("window", { k = J{ '{"ts":"' .. y .. '","cycle":"y1","subagent_tokens":50,"label":"q"}',
     '{"ts":"' .. y .. '","cycle":"y2","subagent_tokens":60,"label":"q"}' } })
@@ -160,5 +165,28 @@ fs.write(S.rel .. "/driver-mutant.lua", drv)
 local s9, l9 = both(e1, nil, S.rel .. "/driver-mutant.lua")
 T:arm("9 MUTANT without the window cut the 2000 row wins token_max (arm 1 catches it)",
     n == 1 and l9:find("token_max: window=7d tokens=9999", 1, true) ~= nil and s9 ~= l9, "replaced=" .. n .. " " .. l9)
+
+-- 10, 11 (2803-4h9j): BSD date. The stub refuses -d and answers -v-<N>d through the real date.
+local B = T:scratch("bsd")
+local REAL_DATE = fixture.which("date") or "/usr/bin/date"
+fs.write(B.rel .. "/date", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in -d) exit 1 ;; esac; done\n"
+    .. "for a in \"$@\"; do case \"$a\" in -v-*d) n=\"${a#-v-}\"; n=\"${n%d}\" ;; +*) f=\"$a\" ;; esac; done\n"
+    .. "[ -n \"$n\" ] || exec \"" .. REAL_DATE .. "\" \"$@\"\nexec \"" .. REAL_DATE .. "\" -u -d \"-$n days\" \"$f\"\n")
+T:must{ "chmod", "+x", B.abs .. "/date" }
+local eb = {}
+for k, v in pairs(e1) do eb[k] = v end
+eb.PATH = B.abs .. ":" .. (env.get("PATH") or "/usr/bin:/bin")
+local s10, l10 = both(eb)
+T:arm("10 BSD a date without -d: the -v fallback cuts the window, identical to the .sh",
+    s10:find("token_max: window=7d tokens=700 label=b cycle=c3", 1, true) ~= nil and s10 == l10, l10)
+local msrc = fs.read("lib/lua/common/metrics_flow.lua") or ""
+local mb, nb = msrc:gsub("        if dr.code ~= 0 then dr = sh%(%{ \"date\", \"%-u\", \"%-v%-\" .. days .. \"d\", \"%+%%Y%-%%m%-%%dT%%H:%%M:%%SZ\" %}%) end\n", "", 1)
+fs.write(S.rel .. "/metrics_flow_nobsd.lua", mb)
+local drvb = (fs.read(LUA) or ""):gsub('require "common.metrics_flow"',
+    'assert(load(fs.read("' .. S.rel .. '/metrics_flow_nobsd.lua"), "mutant"))()', 1)
+fs.write(S.rel .. "/driver-nobsd.lua", drvb)
+local s11, l11 = both(eb, nil, S.rel .. "/driver-nobsd.lua")
+T:arm("11 MUTANT-BSD without the -v fallback the 2000 row counts under BSD date (arm 10 catches it)",
+    nb == 1 and l11:find("tokens=9999", 1, true) ~= nil and s11 ~= l11, "replaced=" .. nb .. " " .. l11)
 
 T:finish()
