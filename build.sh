@@ -5683,7 +5683,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # once prompted it.
     _step "Checking capability-row host resolution (859-b2zc)..."
     if ! _run_lua_decider "scripts/lua/test-capability-row-check.lua" 2>&1; then
-        _error "check-capability-row.sh cannot resolve a host without \`hostname\` — the forge goes silent again"
+        _error "check-capability-row cannot resolve a host without \`hostname\` — the forge goes silent again"
         exit 1
     fi
     _info "Capability-row host-resolution fixture passed"
@@ -5706,13 +5706,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Probe stale-candidate refusal fixture passed"
 
     # Order 889-ewvt. The guard above proves the host can NAME itself. This one
-    # proves the row it publishes is still TRUE: check-capability-row.sh printed
+    # proves the row it publishes is still TRUE: check-capability-row printed
     # `ok:capability-row-reported:yoga` all night over a row advertising an
     # ollama engine the host did not have, and that false row routed the
     # authoritative release gate to a host that could not run it. A missing row
     # routes nothing; a false row routes confidently and wrongly.
     _step "Checking capability-row truth dimension (889-ewvt)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-capability-row.sh" fixture 2>&1; then
+    # 2807-srgq: the .sh's built-in `fixture` mode is now a Lua behaviour fixture.
+    if ! _run_lua_decider "scripts/lua/test-check-capability-row.lua" 2>&1; then
         _error "the capability-row truth fixture broke — a stale row can be consumed as a current fact again"
         exit 1
     fi

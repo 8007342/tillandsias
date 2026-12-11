@@ -1,19 +1,19 @@
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN
--- @trace order:2790-6788, order:850-bif2, order:889-ewvt, order:1159-g96c, order:1165-xkjh, spec:accel-capability-probe
+-- @trace order:2807-srgq, order:2790-6788, order:850-bif2, order:889-ewvt, order:1159-g96c, order:1165-xkjh, spec:accel-capability-probe
 --
--- test-capability-row-lua-parity.lua — stage 1 of the check-capability-row port (2790-6788).
--- Every scenario of the .sh's own `fixture` mode runs through BOTH the .sh and
--- scripts/lua/check-capability-row.lua with the same matrices and environment. Each arm
--- asserts the verdict the .sh fixture pins (so a shared regression is still red) AND that
--- the two agree on stdout, exit code and stderr. When stage 2 retires the .sh, this file
--- keeps the pinned verdicts and drops the comparison.
+-- test-check-capability-row.lua — behaviour fixture for scripts/lua/check-capability-row.lua.
+-- Every scenario of the retired .sh's own `fixture` mode, with the same matrices and
+-- environment; each arm asserts the verdict and exit code that mode pinned. It was the
+-- stage-1 parity fixture (2790-6788): the .sh and the Lua compared on stdout, exit code
+-- and stderr, green on linux and msys (doris, @c66872083). Stage 2 (2807-srgq) retired
+-- the .sh and dropped the comparison.
 --
--- Usage: tillandsias-plan script run scripts/lua/test-capability-row-lua-parity.lua
--- Verdict: ok:capability-row-lua-parity:<n> arms | violation:capability-row-lua-parity:<n>-failed
+-- Usage: tillandsias-plan script run scripts/lua/test-check-capability-row.lua
+-- Verdict: ok:check-capability-row:<n> arms | violation:check-capability-row:<n>-failed
 
 local fixture = require "common.fixture"
-local T = fixture.new("capability-row-lua-parity")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local T = fixture.new("check-capability-row")
+local ROOT = fixture.repo_root()
 local PLAN = fixture.plan_binary()
 if not PLAN or PLAN == "" then T:refuse("no-plan-binary: set TILLANDSIAS_PLAN_BIN or build target/release/tillandsias-plan") end
 local d = T:scratch()
@@ -50,12 +50,10 @@ local function run(argv, extra)
 end
 -- want: exact verdict, or a Lua pattern when `pat` is true.
 local function both(name, want, rc, extra, pat)
-    local so, sc, se = run({ SH, "scripts/check-capability-row.sh", "check" }, extra)
     local lo, lc, le = run({ PLAN, "script", "run", "scripts/lua/check-capability-row.lua" }, extra)
-    local okw = pat and so:match(want) ~= nil or so == want
-    T:arm(name, okw and sc == rc and lo == so and lc == sc and le == se,
-        ("sh=%q rc=%s | lua=%q rc=%s | want=%q rc=%s | stderr-equal=%s"):format(so, sc, lo, lc, want, rc, tostring(le == se)))
-    return se
+    local okw = pat and lo:match(want) ~= nil or lo == want
+    T:arm(name, okw and lc == rc, ("got=%q rc=%s | want=%q rc=%s\n  stderr=%q"):format(lo, lc, want, rc, le))
+    return le
 end
 local LIVE = { TILLANDSIAS_CAPABILITY_LIVE_MATRIX = LA }
 local UNRUN = { TILLANDSIAS_CAPABILITY_LIVE_UNRUNNABLE = "1" }
