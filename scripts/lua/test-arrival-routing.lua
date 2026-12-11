@@ -29,6 +29,11 @@ local g = T:git_repo()
 fs.mkdir(g.rel .. "/scripts/lua"); fs.mkdir(g.rel .. "/plan/index.d")
 fs.write(g.rel .. "/" .. CHECK, fs.read(CHECK))
 fs.write(g.rel .. "/scripts/plan-binary-probe.sh", fs.read("scripts/plan-binary-probe.sh"))
+-- 2400-ejm8: the decider requires common.proc and common.shell, resolved from this tree's lib/lua.
+fs.mkdir(g.rel .. "/lib/lua/common")
+for _, m in ipairs({ "proc", "shell" }) do
+    fs.write(g.rel .. "/lib/lua/common/" .. m .. ".lua", fs.read("lib/lua/common/" .. m .. ".lua"))
+end
 fs.write(g.rel .. "/plan/index.d/README.md", "# fragments\n")
 T:must{ "git", "-C", g.abs, "add", "-A" }
 T:must{ "git", "-C", g.abs, "commit", "-q", "-m", "base" }

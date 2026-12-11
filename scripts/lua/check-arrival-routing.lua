@@ -35,14 +35,12 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/check-arrival-routing.lua
 
--- ORDER 2246-fkea, inlined: a decider run from a scratch copy has no lib/ beside it.
-local SH
-do
-    local r = proc.run{ argv = { "git", "--exec-path" }, timeout_ms = 10000 }
-    local ep = text.trim(r.stdout or "")
-    if ep:find("^%a:/.*/libexec/git%-core$") then SH = (ep:gsub("/[^/]+/libexec/git%-core$", "/bin/bash.exe")) end
-    SH = SH or "bash"
-end
+-- 2400-ejm8 (adopted by yoga): processes run through common.proc (typed
+-- outcome, 2768-ys8s) and embedded shell through common.shell (a file, never
+-- stdin, 2775-rq38). A fixture running this from a scratch copy copies
+-- lib/lua/common/{proc,shell}.lua beside it.
+local cp = require "common.proc"
+local shell = require "common.shell"
 local function eget(k) local v = env.get(k); if v == nil or v == "" then return nil end; return v end
 local function note(s) log.raw(s) end
 
@@ -51,13 +49,14 @@ if not fs.exists(FRAG_DIR) then verdict.emit("ok:arrival-routing:0 of 0 new rows
 
 -- One probe, shared with every script that needs the binary (704-zcgi); it resolves by EXECUTION
 -- (721-nyev). plan_binary_has asks the binary itself whether it knows the subcommand (702-68zj).
-local probe = proc.run{ argv = { SH, "-s" }, timeout_ms = 120000, stdin = [==[
+-- strict = false: plan-binary-probe.sh is sourced and was not written for set -u.
+local probe = shell.run("arrival-routing-plan-probe", [==[
 . scripts/plan-binary-probe.sh
 p="$(resolve_plan_binary)" || p=""
 [ -n "$p" ] || { echo "none"; exit 0; }
 case "$p" in ./*) p="$(pwd)/${p#./}" ;; esac
 if plan_binary_has "$p" arrival-routing-check; then echo "ok $p"; else echo "stale $p"; fi
-]==] }
+]==], { strict = false, timeout_ms = 120000 })
 local pr = text.trim((probe.stdout or ""):gsub("\r", ""))
 local kind, PLAN = pr:match("^(%S+) ?(.*)$")
 if kind ~= "ok" and kind ~= "stale" then
@@ -70,7 +69,13 @@ if kind == "stale" then
 end
 
 local function git(...)
-    local r = proc.run{ argv = { "git", ... }, timeout_ms = 120000 }
+    -- A git that could not run is NOT "no such base": refuse it by name rather
+    -- than skipping as if the ref were missing (the 2768-ys8s class).
+    local r = cp.run{ argv = { "git", ... }, timeout_ms = 120000 }
+    if r.outcome == "could-not-run" then
+        note("  git " .. table.concat({ ... }, " ") .. " could not run: " .. tostring(r.why) .. " — the base was NOT judged")
+        verdict.emit("fail:arrival-routing:git-could-not-run", 1)
+    end
     return r.stdout or "", r.code
 end
 local base = eget("TILLANDSIAS_ROUTING_BASE") or eget("TILLANDSIAS_GATE_DIFF_BASE") or "origin/linux-next"
@@ -98,9 +103,13 @@ if #files == 0 then verdict.emit("ok:arrival-routing:0 of 0 new rows", 0) end
 -- ONE invocation for the whole set: the arm loads the folded ledger, and paying that per fragment
 -- would scale the gate's cost with how much a cycle filed. Run through the shell so an override that
 -- is a script still starts on Windows; its own exit status is read, never a pipeline's.
-local argv = { SH, "-s", "--", PLAN, "arrival-routing-check" }
-for _, f in ipairs(files) do argv[#argv + 1] = f end
-local r = proc.run{ argv = argv, timeout_ms = 600000, stdin = 'exec "$@" 2>/dev/null\n' }
+local args = { PLAN, "arrival-routing-check" }
+for _, f in ipairs(files) do args[#args + 1] = f end
+local r = shell.run("arrival-routing-check", 'exec "$@" 2>/dev/null\n', { args = args, strict = false, timeout_ms = 600000 })
+if r.outcome == "could-not-run" then
+    note("  the arrival-routing pass could not run (" .. tostring(r.why) .. ") — that is a broken checkout, not a clean ledger")
+    verdict.emit("fail:arrival-routing:checker-could-not-run", 1)
+end
 local rc = r.code
 if rc == 3 then
     -- An unreadable named fragment contributes NO packets, so "no arrivals" and "unreadable" would be
