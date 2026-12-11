@@ -175,10 +175,14 @@ fs.write(B.rel .. "/date", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in -d) ex
 T:must{ "chmod", "+x", B.abs .. "/date" }
 local eb = {}
 for k, v in pairs(e1) do eb[k] = v end
-eb.PATH = B.abs .. ":" .. (env.get("PATH") or "/usr/bin:/bin")
+-- On a host whose own date IS BSD (darwin) the stub cannot emulate -v through it, and need
+-- not: the real date already refuses -d and takes -v, so these arms run against it as is.
+local gnu = proc.run{ argv = { REAL_DATE, "-u", "-d", "-1 days", "+%Y" }, timeout_ms = 10000 }
+local REGIME = gnu.code == 0 and "stubbed BSD date" or "the host's own BSD date"
+if gnu.code == 0 then eb.PATH = B.abs .. ":" .. (env.get("PATH") or "/usr/bin:/bin") end
 local s10, l10 = both(eb)
-T:arm("10 BSD a date without -d: the -v fallback cuts the window, identical to the .sh",
-    s10:find("token_max: window=7d tokens=700 label=b cycle=c3", 1, true) ~= nil and s10 == l10, l10)
+T:arm("10 BSD a date without -d: the -v fallback cuts the window, identical to the .sh (" .. REGIME .. ")",
+    s10:find("token_max: window=7d tokens=700 label=b cycle=c3", 1, true) ~= nil and s10 == l10, "sh: " .. s10 .. " || lua: " .. l10)
 local msrc = fs.read("lib/lua/common/metrics_flow.lua") or ""
 local mb, nb = msrc:gsub("        if dr.code ~= 0 then dr = sh%(%{ \"date\", \"%-u\", \"%-v%-\" .. days .. \"d\", \"%+%%Y%-%%m%-%%dT%%H:%%M:%%SZ\" %}%) end\n", "", 1)
 fs.write(S.rel .. "/metrics_flow_nobsd.lua", mb)
