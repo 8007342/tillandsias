@@ -49,6 +49,14 @@ for _, argv in ipairs({ git({ "diff", "--name-only", "--diff-filter=d", base }),
     end
 end
 log.raw("floor: " .. #changed .. " changed path(s) since " .. base:sub(1, 12))
+-- Paths this diff DELETES (2114-sdj6): a row that retires a litmus names it
+-- ("retire litmus:x"), and the same diff removes its yaml. That litmus is
+-- reported retired:<x>, never litmus-missing; one named but absent and NOT
+-- deleted by this diff stays a violation.
+local deleted = {}
+for _, l in ipairs(text.lines(out(run(git({ "diff", "--name-only", "--diff-filter=D", base }), 30000)))) do
+    if l ~= "" then deleted[l] = true end
+end
 
 local problems = {}
 
@@ -116,11 +124,14 @@ for _, p in ipairs(changed) do
 end
 local ran, skipped, skipped_names = 0, 0, {}
 local notrun, notrun_names = 0, {}
+local retired_names = {}
 for _, n in ipairs(names) do
     local file = "openspec/litmus-tests/litmus-" .. n .. ".yaml"
     local y = fs.exists(at(file)) and fs.read(at(file)) or ""
     local size = y:match("\nsize:%s*(%w+)") or "?"
-    if y == "" then
+    if y == "" and deleted[file] then
+        retired_names[#retired_names + 1] = n
+    elseif y == "" then
         problems[#problems + 1] = "litmus-missing:" .. n
     elseif size == "long" or left() < 20000 then
         skipped = skipped + 1
@@ -142,6 +153,7 @@ for _, n in ipairs(names) do
     end
 end
 if #skipped_names > 0 then log.raw("floor: skipped (the queue runs them): " .. table.concat(skipped_names, ", ")) end
+for _, n in ipairs(retired_names) do log.raw("retired:" .. n .. " — named by the packet, its yaml deleted by this diff") end
 if #notrun_names > 0 then log.raw("floor: not-run, every step named a skip: " .. table.concat(notrun_names, ", ")) end
 log.raw("floor: litmus " .. ran .. " ran, " .. skipped .. " skipped, " .. notrun .. " not-run" .. (order ~= "" and (" (packet " .. order .. ")") or " (no work/<order> branch)"))
 

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-teardown-leaves-no-container-or-bind-source-checked-from-host
+    field: status
+    value: completed
+    ts: "2026-12-10T22:46:22Z"
+    host: lenovinha
+
+events:
+  - packet_id: forge-teardown-leaves-no-container-or-bind-source-checked-from-host
+    event:
+      type: completed
+      ts: "2026-12-10T22:46:22Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 41c56c29c (#2240, adopting 44e4fc381) + queue gate green; the fixture is opt-in (TILLANDSIAS_TEARDOWN_LIVE) and removes only containers its own run created
+  - packet_id: forge-teardown-leaves-no-container-or-bind-source-checked-from-host
+    event:
+      type: note
+      ts: "2026-12-10T22:46:22Z"
+      host: lenovinha
+      summary: |-
+        closed: #2240 landed; the teardown sweeps the lane's launch record and dead push-event sockets, pinned by litmus:forge-teardown-leaves-nothing-on-host

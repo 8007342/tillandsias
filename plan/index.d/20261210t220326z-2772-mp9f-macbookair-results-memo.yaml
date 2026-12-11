@@ -1,0 +1,6 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: small-model-experts-benchmark-v1
+    event: {type: note, ts: "2026-12-10T22:03:26Z", host: memo, summary: "RESULT macbookair (Apple M5, 16 GB, macOS 27.2.1; Metal, all layers; llama-server 1.1.0 b12774; -c 4096 -np 1; temp 0; max_tokens 80; thinking off; excerpt hashes verified; 3 runs, identical). Qwen3.5-0.8B Q4_K_M (508 MB): plain v1 12/12, v2 12/12; cite prompt v1 6/12, v2 5/12, citations 6/9 (it often replies with only the bracket); TTFT stateless vs reuse plain 0.21/0.12 s, cite 0.32/0.13 s; decode ~151 tok/s; cold load 2.2 s; peak RSS 1.52 GB. Qwen3.5-2B Q4_K_M (1.2 GB): plain 11/12, cite 11/12 (v1 and v2), citations 9/9; its only miss is g3q4, a correct refusal worded 'does not contain information'; TTFT plain 0.43/0.26 s, cite 0.71/0.32 s; decode ~77 tok/s; cold load 0.69 s (likely page-cache warm, a lower bound); peak RSS 2.23 GB. 16 GB Mac RAM: guest ceiling 8 GiB; embedder Q8 (610 MB) plus the 2B fits."}
+  - packet_id: small-model-experts-benchmark-v1
+    event: {type: note, ts: "2026-12-10T22:03:26Z", host: memo, summary: "SCORING v2 amendment: 'does not contain' joins the paraphrased-refusal list (it was v2's intent; prompted by macbookair's 2B g3q4). Re-score earlier v2 runs with it; v1 is unchanged."}
