@@ -1,0 +1,29 @@
+# @trace order:2790-cj6j
+name: litmus:bootstrap-sourced-allowlisted
+spec: ci-release
+phase: pre-build
+description: every scripts/*.sh that build.sh sources (in either form, anywhere on a line) is on scripts/portability/bootstrap-shell-allowlist.txt, so the carried obligations never offer a sourced library as a Lua port; proven on the real build.sh and on scratch sourcers
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains build.sh, scripts/portability/bootstrap-shell-allowlist.txt and scripts/lua/test-check-bootstrap-sourced-allowlisted.lua
+
+critical_path:
+  - step: "six arms: the real tree, the pre-fix list, every source form, ignored forms, an empty sourcer, a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-check-bootstrap-sourced-allowlisted.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:check-bootstrap-sourced-allowlisted:6 arms"
+
+observability:
+  traces:
+    - "@trace order:2790-cj6j"
+  expected_log: "ok:check-bootstrap-sourced-allowlisted:6 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "bootstrap-sourced-allowlisted"
+    artifact: "scripts/lua/check-bootstrap-sourced-allowlisted.lua + scripts/portability/bootstrap-shell-allowlist.txt"
+
+rollback:
+  on_failure: "run the decider alone; a violation names each sourced path the allowlist omits"
+  command: "tillandsias-plan script run scripts/lua/check-bootstrap-sourced-allowlisted.lua"

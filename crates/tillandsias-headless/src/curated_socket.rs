@@ -80,7 +80,13 @@ pub(crate) fn serve_conn(stream: UnixStream, digest: &Digest) {
         if line.trim().is_empty() {
             continue;
         }
-        if writeln!(out, "{}", digest.handle_line(&line)).is_err() {
+        let verdict = digest.handle_line(&line);
+        // 2778-zczq: an admitted router.decision is the residency book's live
+        // source: which model the router served on which lane.
+        if verdict == "ok:curated-event:router.decision" {
+            crate::router_residency::observe_line(&line);
+        }
+        if writeln!(out, "{verdict}").is_err() {
             return;
         }
     }
@@ -143,6 +149,44 @@ mod tests {
         let _ = s.shutdown(std::net::Shutdown::Write);
         // lines read before any reset (the oversize arm closes with input unread)
         BufReader::new(s).lines().map_while(Result::ok).collect()
+    }
+
+    /// 2778-zczq: a router.decision the digest admits lands in the router's
+    /// residency book on its lane; a refused one does not.
+    #[test]
+    fn an_admitted_router_decision_fills_the_residency_book() {
+        // gpu.status reconciles the same book; its tests hold this lock.
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let sock = t
+            .path()
+            .join("run")
+            .join(crate::CURATED_METRICS_SOCKET_FILE);
+        let digest = Digest::open(&t.path().join("state")).unwrap();
+        let listener = bind(&sock).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h =
+            std::thread::spawn(move || serve(listener, digest, move || s2.load(Ordering::SeqCst)));
+        let span = r#"{"v":1,"kind":"router.decision","session":"s-1","trace":"t-1","harness":"claude","profile":"linux","lane":"expert","role":"EXPERTS","model":"zczq-fixture-explainer","candidates":1,"param_set":"-","params_source":"unknown","total":12,"outcome":"ok"}"#;
+        let bad = span
+            .replace("zczq-fixture-explainer", "zczq-fixture-refused")
+            .replace(r#""total":12"#, r#""total":12,"answer":"SECRET""#);
+        let got = ask(&sock, &format!("{span}\n{bad}\n"));
+        stop.store(true, Ordering::SeqCst);
+        h.join().unwrap();
+        assert_eq!(got[0], "ok:curated-event:router.decision", "{got:?}");
+        assert!(got[1].starts_with("refused:"), "{got:?}");
+        let book = crate::router_residency::residency();
+        let book = book.lock().unwrap_or_else(|e| e.into_inner());
+        let lane_of = |m: &str| book.residents.iter().find(|r| r.model == m).map(|r| r.lane);
+        assert_eq!(
+            lane_of("zczq-fixture-explainer"),
+            Some(tillandsias_core::experts_rungs::Lane::Experts)
+        );
+        assert_eq!(lane_of("zczq-fixture-refused"), None);
     }
 
     #[test]

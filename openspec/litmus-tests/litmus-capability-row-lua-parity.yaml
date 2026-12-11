@@ -1,0 +1,18 @@
+# @trace order:2790-6788, spec:accel-capability-probe
+name: litmus:capability-row-lua-parity
+spec: accel-capability-probe
+phase: pre-build
+description: "Stage 1 of the shell-to-Lua port of check-capability-row: scripts/lua/check-capability-row.lua and the .sh it replaces give identical stdout, stderr and exit code over the .sh fixture's scenarios, and each verdict is the pinned one"
+severity: high
+size: instant
+inputs:
+  - scripts/check-capability-row.sh
+  - scripts/lua/check-capability-row.lua
+  - scripts/lua/test-capability-row-lua-parity.lua
+  - lib/lua/common/shell.lua
+critical_path:
+  - step: "PARITY: the .sh and scripts/lua/check-capability-row.lua agree on 26 scenarios, each on its pinned verdict"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-capability-row-lua-parity.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:capability-row-lua-parity:26 arms"
+expected_log: "check-capability-row .sh and Lua agree byte for byte"
