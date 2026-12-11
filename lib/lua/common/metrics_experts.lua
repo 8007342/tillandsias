@@ -191,7 +191,7 @@ function M.mcp_lines(body, note, ex, health_state, outages, health_log)
 end
 
 -- plan binary through the shared probe (859-b2zc), never an inline chain
-local function plan_binary()
+function M.plan_binary()
     local shell = require "common.shell"
     local r = shell.run("cycle-metrics-plan-binary", [==[
 . scripts/plan-binary-probe.sh
@@ -206,7 +206,7 @@ function M.accuracy_line(no_experts)
     end
     if no_experts then return "expert_accuracy: skipped source=--no-experts (caller asked for telemetry only)" end
     local line = "expert_accuracy: deferred source=litmus:expert-groundtruth-harness"
-    local bin = plan_binary()
+    local bin = M.plan_binary()
     if bin == "" then return line end
     local function result(argv, ms)
         local r = sh(argv, ms)
