@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: two-flaky-tests-evict-landing-trains-router-unknown-residency-and-lock-run-second-holder
+    field: status
+    value: completed
+    ts: "2026-12-11T15:53:27Z"
+    host: linux
+
+events:
+  - packet_id: two-flaky-tests-evict-landing-trains-router-unknown-residency-and-lock-run-second-holder
+    event:
+      type: completed
+      ts: "2026-12-11T15:53:27Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2324 merged (5f0270cae): router-unknown-residency litmus uses mktemp -d, kernel-assigned ports and stub-aware readiness (concurrent failures 27/30 -> 0/30); lock_run gains an explicit LOCK_UN unlock so a spawned child's inherited fd no longer holds the lease (full suite at 16 threads 26/200 -> 0/200).
