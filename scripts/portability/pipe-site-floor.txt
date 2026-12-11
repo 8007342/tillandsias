@@ -415,7 +415,6 @@ scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1
 scripts scripts/test-plan-only-lane-structural.sh 8
 scripts scripts/test-relay-preflight.sh 15
-scripts scripts/test-salvage-net.sh 8
 scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
