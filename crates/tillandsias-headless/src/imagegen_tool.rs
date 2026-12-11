@@ -442,6 +442,10 @@ fn podman_ok(args: &[&str]) -> Result<String, String> {
             args.join(" ")
         ));
     }
+    // 2767-ehtn: in tests, never reach a real podman store with a fixed
+    // tillandsias-* volume name.
+    #[cfg(test)]
+    crate::refuse_unseamed_podman(args)?;
     let out = crate::podman_command()
         .args(args)
         .output_bounded(std::time::Duration::from_secs(30))
@@ -1250,6 +1254,39 @@ impl Engine for PodmanSdCli {
 
 #[cfg(test)]
 mod tests {
+    /// 2767-ehtn: with no podman seam, the lane volume helpers refuse before
+    /// spawning anything, so a fixed tillandsias-* name never reaches a real
+    /// store; with the seam set they run as before (control).
+    #[test]
+    fn unseamed_lane_volume_ops_are_refused_before_any_spawn() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::test_support::env_lock();
+        let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+        unsafe { std::env::remove_var("TILLANDSIAS_PODMAN_BIN") };
+        let create = super::ensure_lane_volume("alpha", "default");
+        let scratch = super::forge_scratch_volume("alpha", "default");
+        super::remove_lane_volume("alpha", "default");
+        unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", "/usr/bin/false") };
+        let seamed = super::ensure_lane_volume("alpha", "default");
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+            }
+        }
+        let err = create.expect_err("unseamed create must be refused");
+        assert!(
+            err.starts_with("refused:test-podman-unseamed: podman volume create"),
+            "{err}"
+        );
+        assert!(scratch.is_none());
+        let seamed = seamed.expect_err("/usr/bin/false fails");
+        assert!(
+            !seamed.contains("refused:test-podman-unseamed"),
+            "the seam set runs podman: {seamed}"
+        );
+    }
+
     use super::*;
 
     #[test]

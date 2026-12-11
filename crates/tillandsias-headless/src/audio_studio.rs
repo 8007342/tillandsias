@@ -184,6 +184,10 @@ mod tools {
                 args.join(" ")
             ));
         }
+        // 2767-ehtn: in tests, never reach a real podman store with a fixed
+        // tillandsias-* volume name.
+        #[cfg(test)]
+        crate::refuse_unseamed_podman(args)?;
         let out = crate::podman_command()
             .args(args)
             .output_bounded(Duration::from_secs(30))

@@ -9792,7 +9792,37 @@ fn build_router_run_args(certs_dir: &Path, image: &str, host_port: u16) -> Vec<S
 /// continues — subsequent operations will detect the stale config.
 ///
 /// @trace spec:subdomain-routing-via-reverse-proxy
+/// ORDER 2768-4gjf: a test must never reload a LIVE router. `podman exec
+/// tillandsias-router router-reload.sh` re-merges and reloads the operator's
+/// routing mid-session; unseamed, the headless suite ran it against the real
+/// router on any host with one (tlatoanis-macbook-air 2026-12-10, recorded 4x).
+/// In a test with no TILLANDSIAS_PODMAN_BIN the reload is refused BEFORE any
+/// spawn, counted, and named; production never compiles this.
+#[cfg(test)]
+pub(crate) static ROUTER_RELOAD_REFUSED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn refuse_unseamed_router_reload() -> Option<String> {
+    if std::env::var_os("TILLANDSIAS_PODMAN_BIN").is_some() {
+        return None;
+    }
+    ROUTER_RELOAD_REFUSED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Some(
+        "refused:test-router-reload-unseamed: podman exec tillandsias-router router-reload.sh \
+         — TILLANDSIAS_PODMAN_BIN is unset in a test; a test never reloads a live router (2768-4gjf)"
+            .to_string(),
+    )
+}
+
 async fn caddy_reload_routes(debug: bool) -> Result<(), String> {
+    // 2768-4gjf: never a live router from a test. The documented answer for a
+    // router that cannot be reloaded is a warning and Ok, so that is kept.
+    #[cfg(test)]
+    if let Some(why) = refuse_unseamed_router_reload() {
+        eprintln!("[tillandsias] {why}");
+        return Ok(());
+    }
     // Caddy's admin API binds to 127.0.0.1:2019 *inside* the router container
     // (per base.Caddyfile). The router only publishes its public listener
     // (:8080) to the host; the admin port is intentionally not exposed, so
@@ -16064,6 +16094,25 @@ fn podman_runtime_blocker(stderr: &str) -> bool {
     ]
     .iter()
     .any(|needle| stderr.contains(needle))
+}
+
+/// ORDER 2767-ehtn: a test that reaches podman with no TILLANDSIAS_PODMAN_BIN
+/// is refused BEFORE anything is spawned. The audio and image-generation lane
+/// helpers create and `volume rm` fixed `tillandsias-{audio,imagegen}-<project>-
+/// <instance>` names; unseamed, the headless suite ran those against the real
+/// podman store on any host that has one (tlatoanis-macbook-air 2026-12-10: 328
+/// real calls, incl. rm of the -alpha/-proj/-testproj/-probe-project/
+/// -guestopencode/-guestagent lanes). A test that needs podman sets the seam.
+#[cfg(all(test, feature = "host-services"))]
+pub(crate) fn refuse_unseamed_podman(args: &[&str]) -> Result<(), String> {
+    if std::env::var_os("TILLANDSIAS_PODMAN_BIN").is_none() {
+        return Err(format!(
+            "refused:test-podman-unseamed: podman {} — TILLANDSIAS_PODMAN_BIN is unset in a test; \
+             a fixed tillandsias-* volume name must never reach a real podman store (2767-ehtn)",
+            args.join(" ")
+        ));
+    }
+    Ok(())
 }
 
 fn podman_command() -> tillandsias_podman::SyncPodmanCommand {
@@ -31971,7 +32020,13 @@ mod tests {
             .args(["info", "--format", "{{.Host.Arch}}"])
             .output_bounded(OperationKind::Availability.default_budget());
         if !info.as_ref().is_ok_and(|o| o.status.success()) {
-            eprintln!("skip: no reachable podman here (podman info failed)");
+            // 2764-gub9: under the gate TILLANDSIAS_PODMAN_BIN is the recording
+            // stub, so this lands here by design. It creates no named resource
+            // (one anonymous --rm container), so opting in is safe.
+            eprintln!(
+                "could-not-run: forge_quarantine_tmpfs_options_are_accepted_by_podman — no reachable \
+                 podman (podman info failed); opt in with TILLANDSIAS_PODMAN_BIN=$(command -v podman)"
+            );
             return;
         }
         let images = podman_cmd_sync()
@@ -41344,6 +41399,62 @@ esac
 
         // Should succeed (not fail) even when the router is unreachable.
         assert!(result.is_ok());
+    }
+
+    /// 2768-4gjf: with no podman seam, both router reloads are refused before
+    /// any spawn (counted), caddy_reload_routes keeps its graceful Ok and
+    /// strict_reload names the refusal; with a seam set, neither refuses.
+    #[tokio::test]
+    async fn an_unseamed_test_never_reloads_a_live_router() {
+        use std::sync::atomic::Ordering;
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let prev = {
+            let _env = crate::test_support::env_lock();
+            let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+            unsafe { std::env::remove_var("TILLANDSIAS_PODMAN_BIN") };
+            prev
+        };
+        let before = ROUTER_RELOAD_REFUSED.load(Ordering::SeqCst);
+        let graceful = caddy_reload_routes(false).await;
+        #[cfg(feature = "host-services")]
+        let strict = crate::local_web_preview::strict_reload_for_test();
+        let after = ROUTER_RELOAD_REFUSED.load(Ordering::SeqCst);
+        {
+            let _env = crate::test_support::env_lock();
+            unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", "/usr/bin/false") };
+        }
+        let seamed = refuse_unseamed_router_reload();
+        {
+            let _env = crate::test_support::env_lock();
+            unsafe {
+                match prev {
+                    Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                    None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+                }
+            }
+        }
+        assert!(graceful.is_ok());
+        #[cfg(feature = "host-services")]
+        {
+            let err = strict.expect_err("strict reload is refused unseamed");
+            assert!(
+                err.starts_with("refused:test-router-reload-unseamed"),
+                "{err}"
+            );
+        }
+        let want = if cfg!(feature = "host-services") {
+            2
+        } else {
+            1
+        };
+        assert!(
+            after >= before + want,
+            "every reload refused before any spawn: {before} -> {after}"
+        );
+        assert!(
+            seamed.is_none(),
+            "with a seam set the reload is not refused"
+        );
     }
 
     #[test]
