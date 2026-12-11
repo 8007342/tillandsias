@@ -1,0 +1,42 @@
+# @trace spec:inference-policy-router, order:2778-ui63, order:2773-wubi
+#
+# ZC-1 of the change local-experts-router-pipeline: the Experts rung plan is
+# derived from a host-side measurement, never from a machine name. The check
+# reads the decision code (crates/tillandsias-core/src/experts_rungs.rs and the
+# host adapter crates/tillandsias-headless/src/experts_measure.rs) and refuses
+# any fleet machine name, taken from plan/mo-full-attestations.d plus aliases.
+# Its negative control plants a decision line naming a machine and must see it
+# refused.
+name: litmus:experts-rungs-no-host-names
+spec: inference-policy-router
+phase: pre-build
+description: >
+  The Experts rung decision code names no fleet machine; a planted name is
+  refused (negative control) and a word that merely contains one is not.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains crates/tillandsias-core/src/experts_rungs.rs
+  - tillandsias-plan resolves (scripts/plan-binary-probe.sh)
+
+critical_path:
+  - step: "No machine name in the rung decision code, with a negative control"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-rungs-no-host-names.lua 2>&1"
+    timeout_ms: 10000
+    expected_behavior: "ok:experts-rungs-no-host-names:"
+
+observability:
+  signals:
+    - "@trace spec:inference-policy-router"
+  expected_log: "experts rung decision code names no machine"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "experts-rungs-no-host-names"
+    artifact: "crates/tillandsias-core/src/experts_rungs.rs"
+
+rollback:
+  on_failure: >
+    A machine name entered the rung decision. Replace it with a measured
+    quantity (RAM, VRAM, device kind, what is loaded) and rerun.
+  command: "cat crates/tillandsias-core/src/experts_rungs.rs"
