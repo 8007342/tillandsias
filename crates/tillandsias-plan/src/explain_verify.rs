@@ -39,6 +39,9 @@ pub enum ExplainOutcome {
     Answered(String),
     EndpointFailed,
     TimedOut,
+    /// ORDER 2778-zczq — the Local Router refused the call (would evict the
+    /// main lane's model, or busy). Never retried on the same rung.
+    RouterRefused(SkipReason),
 }
 
 /// One rung of the explainer ladder (design section 4).
@@ -760,6 +763,7 @@ fn by(stage: AnswerStage, rung: Option<&Rung>, serving: Serving, attempts: u8) -
         verified: false,
         skipped: Vec::new(),
         rejections: Vec::new(),
+        route: None,
     }
 }
 
@@ -841,6 +845,13 @@ pub fn run_ladder(
                     Some(SkipReason::ExplainerUnavailable),
                 );
             }
+            // 2778-zczq: the router refused the small rung itself, so the
+            // explainer stage was not taken; the excerpts serve, with why.
+            ExplainOutcome::RouterRefused(reason) => {
+                let mut r = fallback(Degraded::SynthesisUnavailable, attempts, &rejections, None);
+                r.answered_by = skipped(r.answered_by, AnswerStage::Explainer, reason);
+                return r;
+            }
             ExplainOutcome::Answered(text) => {
                 if is_refusal(&text) {
                     let mut a = by(AnswerStage::DontKnow, Some(small), serving, attempts);
@@ -887,6 +898,14 @@ pub fn run_ladder(
         ExplainOutcome::EndpointFailed => {
             fallback(Degraded::VerificationFailed, attempts, &rejections, None)
         }
+        // 2778-zczq: the router refused the larger rung (rung down): the
+        // excerpts serve, and the refusal is the escalation's skip reason.
+        ExplainOutcome::RouterRefused(reason) => fallback(
+            Degraded::VerificationFailed,
+            attempts,
+            &rejections,
+            Some(reason),
+        ),
         ExplainOutcome::Answered(text) => {
             if is_refusal(&text) {
                 let mut a = by(

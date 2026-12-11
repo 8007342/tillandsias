@@ -360,6 +360,23 @@ impl Arbiter {
             .as_deref()
             .and_then(parse_lemonade_health);
         holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
+        // 2778-zczq: the engines' live residents reconcile the router's book
+        // (lanes come from the router's spans; see router_residency).
+        let live: Option<Vec<(String, u64)>> =
+            (residents.is_some() || lemonade.is_some()).then(|| {
+                residents
+                    .iter()
+                    .flatten()
+                    .map(|r| (r.name.clone(), r.vram_bytes / (1024 * 1024)))
+                    .chain(lemonade.iter().flatten().map(|l| (l.name.clone(), 0)))
+                    .collect()
+            });
+        let residency = {
+            let book = crate::router_residency::residency();
+            let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
+            book.reconcile_live(live.as_deref());
+            book.status()
+        };
         holders.extend(crate::imagegen_warm::holder());
         serde_json::json!({
             "released_image_engine": released,
@@ -368,10 +385,7 @@ impl Arbiter {
             "lemonade_answered": lemonade.is_some(),
             "free_vram_gb": self.meter.free_bytes().map(gb),
             // 2778-zczq: per-lane residents and the router's last refusal.
-            "residency": crate::router_residency::residency()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .status(),
+            "residency": residency,
         })
     }
 
@@ -1819,6 +1833,14 @@ mod tests {
         assert!(
             s["residency"]["main"].is_array() && s["residency"]["experts"].is_array(),
             "2778-zczq: {s}"
+        );
+        // 2778-zczq live source: the engine's resident is in the book (the
+        // router never served it here, so its lane is unknown: listed as main).
+        assert!(
+            s["residency"]["main"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|r| r["model"] == "qwen2.5:14b")),
+            "2778-zczq: gpu.status residency is empty: {s}"
         );
         assert!(
             a.unload_model("nope:1b")

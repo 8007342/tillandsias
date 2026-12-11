@@ -1396,8 +1396,52 @@ _clone_project_from_mirror_impl() {
 clone_project_from_mirror() {
     local _clone_rc=0
     _clone_project_from_mirror_impl "$@" || _clone_rc=$?
+    start_forge_router_fail_soft || true
     start_forge_experts_async || true
     return "$_clone_rc"
+}
+
+# start_forge_router_fail_soft — ORDER 2778-zczq (FORGE-ROUTER-7). The one
+# Local Router (opencode-router.mjs on localhost:${OPENCODE_ROUTER_PORT:-13306})
+# starts in EVERY forge lane, whatever the harness, beside expert-serve: it is
+# the endpoint both the main lane's local models and Local Experts' chat calls
+# go through. Hooked from clone_project_from_mirror, the one site every lane
+# calls, so a new lane cannot ship without it. No configuration: the starter is
+# lib-local-models.sh::opencode_router_start (sourced here when the lane did
+# not), which fails soft and prints one note: line. The OpenCode Local Models
+# lane starts it itself, AFTER local_models_lane_prepare has chosen Lemonade,
+# so it is skipped here for that lane only. Never fails the launch.
+start_forge_router_fail_soft() {
+    if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+        trace_lifecycle "router" "deferred (the Local Models lane starts it after choosing Lemonade)"
+        return 0
+    fi
+    if ! declare -F opencode_router_start >/dev/null; then
+        local lib
+        for lib in "${BASH_SOURCE[0]%/*}/lib-local-models.sh" /usr/local/lib/tillandsias/lib-local-models.sh; do
+            # shellcheck source=lib-local-models.sh
+            if [ -r "$lib" ]; then . "$lib"; break; fi
+        done
+    fi
+    if ! declare -F opencode_router_start >/dev/null; then
+        trace_lifecycle "router" "not-started (lib-local-models.sh missing)"
+        return 0
+    fi
+    # The router.decision span names the harness: the lane's entrypoint name
+    # (entrypoint-forge-claude.sh -> claude; the terminal lane -> terminal).
+    if [ -z "${OPENCODE_ROUTER_HARNESS:-}" ]; then
+        local h="${0##*/}"; h="${h%.sh}"; h="${h#entrypoint-}"; h="${h#forge-}"
+        case "$h" in ""|*[!A-Za-z0-9._-]*) h=forge ;; esac
+        export OPENCODE_ROUTER_HARNESS="$h"
+    fi
+    # Not in a command substitution: opencode_router_start exports NO_PROXY
+    # (localhost direct) for the harness, and a subshell would drop it.
+    local out="${TMPDIR:-/tmp}/forge-router-start.$$" note=""
+    opencode_router_start >"$out" 2>&1 || true
+    [ -r "$out" ] && note="$(tail -n 1 "$out")"
+    rm -f "$out"
+    trace_lifecycle "router" "${note:-note:opencode-router:no-output}"
+    return 0
 }
 
 # ── Forge EXPERTS: launch-time build of the L0 plan query engine ─────────────

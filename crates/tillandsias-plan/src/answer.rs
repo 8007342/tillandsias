@@ -775,6 +775,25 @@ pub enum SkipReason {
     ExplainerTimedOut,
     /// Retrieval found nothing above the floor, so no explainer ran.
     BelowFloor,
+    /// ORDER 2778-zczq — the Local Router refused the Experts call because
+    /// it was busy (an Experts call never waits in the busy back-off).
+    RouterBusy,
+}
+
+/// ORDER 2778-zczq — which way expert-serve's own model calls went. The
+/// router on localhost:13306 is the default; direct is the typed fallback
+/// when no router answers `/health`, and the loop guard keeps a
+/// `tillandsias-experts/*` model from going back through the router.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelRoute {
+    /// Through the Local Router, tagged lane=expert.
+    Router,
+    /// No router answered `/health`: straight to the configured endpoint.
+    DirectNoRouter,
+    /// The configured model is a `tillandsias-experts/*` model, which the
+    /// router hands back to expert-serve: routing it would loop.
+    DirectLoopGuard,
 }
 
 /// ORDER 2778-rds6 (R12) — one stage not taken, and why.
@@ -802,6 +821,10 @@ pub struct AnsweredBy {
     /// Why each rejected explanation failed the verifier, in attempt order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejections: Vec<Rejection>,
+    /// ORDER 2778-zczq — the route the model calls took; `None` when the
+    /// caller did not resolve one (CLI paths, tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ModelRoute>,
 }
 
 /// ORDER 2778-rds6 (R10) — why the code verifier rejected an explanation.
