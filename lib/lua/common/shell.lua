@@ -47,7 +47,15 @@ local function dir()
     if DIR then return DIR end
     if not scratch.root() then
         local ok = pcall(scratch.declare, "target/plan-scratch")
-        if not ok then scratch.declare((env.get("TMPDIR") or "/tmp") .. "/plan-shell") end
+        -- 2780-6qj5: the fallback runs when the caller judges ANOTHER repo (the
+        -- runner roots there, where target/plan-scratch is absent). env.get
+        -- raises for a name the consumer did not declare, so read TMPDIR
+        -- without making every consumer declare it.
+        if not ok then
+            local got, t = pcall(env.get, "TMPDIR")
+            local tmp = (got and t ~= nil and t ~= "") and t or "/tmp"
+            scratch.declare(tmp .. "/plan-shell")
+        end
     end
     -- a per-process leaf, so two scripts sharing a root cannot collide
     local leaf = "common-shell-" .. hash.sha256(tostring({}) .. tostring(os and os.time and os.time() or "")):sub(1, 12)

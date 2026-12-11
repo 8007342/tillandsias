@@ -806,6 +806,52 @@ arm("ARM 67: a green train with a RED bound litmus lands nothing as a train and 
     and line(out, "^evict:land%-queue:61:bound%-litmus%-red:") and line(out, "^evict:land%-queue:62:bound%-litmus%-red:"),
     "gates=" .. gates(S) .. " " .. out)
 
+-- ──────────────────────────────────────────────────────────── ARM 69
+-- ORDER 2767-zw6p (R1): A VERDICT IS PUBLISHED ONLY FOR THE TREE THAT WAS GATED. On
+-- 12-09 and 12-10 another session switched the queue checkout seconds after
+-- daily_full_run detached; the gate ran an old tree and its red was published as a
+-- verdict about trunk. Here the gate itself moves HEAD (a new empty commit on a new
+-- branch) and then exits. Mutant (still_gated always 0, run by hand on 2026-12-10):
+-- 69a pushes a daily-red ref, 69b a daily-full ref, 69c pushes the train.
+local MOVE = "git checkout -q -b moved-$$ && git -c user.email=m@m -c user.name=m -c commit.gpgsign=false commit -q --allow-empty -m moved\n"
+local function attest(S0, ns)
+    return text.trim(L:sh("git -C " .. q(S0.REMOTE) .. " for-each-ref --format='%(refname)' refs/attest/" .. ns .. "/"))
+end
+S = L:scaffold("arm69a")
+L:prs(S, "[]\n")
+L:gate(S, MOVE .. "exit 1\n")
+local o69a, r69a = L:run_queue(S, nil, "--daily-full")
+arm("ARM 69a: a daily gate whose checkout moved and went red exits 3 and publishes no daily-red ref (2767-zw6p)",
+    r69a == 3 and line(o69a, "^could%-not%-run:host:checkout%-moved:daily%-full:") and attest(S, "daily-red") == ""
+        and attest(S, "daily-full") == "", "rc=" .. tostring(r69a) .. " " .. o69a)
+S = L:scaffold("arm69b")
+L:prs(S, "[]\n")
+L:gate(S, MOVE .. "exit 0\n")
+local o69b, r69b = L:run_queue(S, nil, "--daily-full")
+arm("ARM 69b: a daily gate whose checkout moved and went GREEN publishes no daily-full ref: a moved tree is never a pass",
+    r69b == 3 and line(o69b, "^could%-not%-run:host:checkout%-moved:daily%-full:") and attest(S, "daily-full") == "",
+    "rc=" .. tostring(r69b) .. " " .. o69b)
+-- 69c: the first gate (the train's) moves HEAD and is green; later gates do not move.
+S = L:scaffold("arm69c")
+prs_n(S, cands(S, { { "1691-aaaa", "a69.txt" }, { "1692-bbbb", "b69.txt" } }))
+local mark69 = S.dir .. "/moved-once"
+L:gate(S, "echo gated >> @GATE_LOG@\nif [ ! -e " .. q(mark69) .. " ]; then : > " .. q(mark69) .. "; " .. MOVE .. "fi\nexit 0\n")
+local t69 = L:rev(S.REMOTE, "linux-next")
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4" })
+arm("ARM 69c: a train whose checkout moved during its gate pushes nothing, evicts nobody, and its members go one at a time",
+    line(out, "^could%-not%-run:host:checkout%-moved:train%-") and landed(out, "^land:6[12] .*train=") == 0
+        and line(out, "^land:61 ") and line(out, "^land:62 ") and not line(out, "^evict:"),
+    "tip-before=" .. t69 .. " gates=" .. gates(S) .. " " .. out)
+-- 69d: a single PR whose gate moves HEAD and is green is requeued: not landed, not evicted.
+S = L:scaffold("arm69d")
+L:candidate(S, "1693-dddd", "d69.txt", "D")
+prs_n(S, { { 63, "work/1693-dddd" } })
+L:gate(S, "echo gated >> @GATE_LOG@\n" .. MOVE .. "exit 0\n")
+local t69d = L:rev(S.REMOTE, "linux-next")
+out = L:run_queue(S)
+arm("ARM 69d: a single PR whose checkout moved during a green gate is requeued, not landed and not evicted",
+    line(out, "^could%-not%-run:host:checkout%-moved:#63:") and not line(out, "^land:63 ") and not line(out, "^evict:")
+        and L:rev(S.REMOTE, "linux-next") == t69d, out)
 -- ──────────────────────────────────────────────────────────── ARM 68
 -- ORDER 2764-vkum (run294): a green train's push refused by blocked:stale-base-revert,
 -- naming a file ONE member deletes, sent every member one at a time, and the refusal

@@ -227,6 +227,62 @@ opencode_router_start() {
     return 0
 }
 
+# ORDER 2765-6kud: OpenCode compacts a session only when its model carries a
+# limit, and no lemonade or lemonade-router model had one, so a local session
+# grew until the router refused it. Write limit.context and limit.output on
+# every model of both providers from the router's GET /v1/limits (LIVE: the
+# ctx_size each chat model is loaded with, else the profile's chat_ctx_size),
+# reached by name on localhost; when the router does not answer in time, from
+# the role map's chat_ctx_size for this profile (STATIC). Output is a quarter
+# of the context, at most 8192. Prints one note: line; never fails the launch.
+opencode_router_limits() {
+    local cfg="$1" roles="" c
+    [ -f "$cfg" ] || { echo "note:opencode-limits:no-config:$cfg"; return 0; }
+    command -v node >/dev/null 2>&1 || { echo "note:opencode-limits:not-set (no node)"; return 0; }
+    for c in "${OPENCODE_ROUTER_ROLES_FILE:-}" "${BASH_SOURCE[0]%/*}/local-models-roles.json" /usr/local/lib/tillandsias/local-models-roles.json; do
+        if [ -n "$c" ] && [ -r "$c" ]; then roles="$c"; break; fi
+    done
+    OC_CFG="$cfg" OC_ROLES="$roles" OC_PORT="${OPENCODE_ROUTER_PORT:-13306}" \
+        OC_PROFILE="${OPENCODE_ROUTER_HOST_PROFILE:-}" OC_WAIT_MS="${OPENCODE_ROUTER_LIMITS_WAIT_MS:-8000}" node -e '
+const fs = require("fs");
+const env = process.env;
+const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+(async () => {
+  let lim = null;
+  const until = Date.now() + Number(env.OC_WAIT_MS);
+  while (!lim && Date.now() < until) {
+    try {
+      const r = await fetch(`http://localhost:${env.OC_PORT}/v1/limits`, { signal: AbortSignal.timeout(4000) });
+      if (r.ok) { const b = await r.json(); if (b.context > 0) lim = b; }
+    } catch (_) {}
+    if (!lim) await new Promise(s => setTimeout(s, 250));
+  }
+  if (!lim) {
+    let ctx = 0;
+    try { ctx = Number(JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8")).profiles?.[env.OC_PROFILE]?.chat_ctx_size) || 0; } catch (_) {}
+    if (!ctx) { console.log("note:opencode-limits:not-set (the router did not answer /v1/limits and the role map names no chat_ctx_size)"); return; }
+    lim = { context: ctx, output: out(ctx), source: "static-profile", models: {} };
+  }
+  const cfg = JSON.parse(fs.readFileSync(env.OC_CFG, "utf8"));
+  const prov = cfg.provider || {};
+  let n = 0;
+  for (const name of ["lemonade-router", "lemonade"]) {
+    const models = prov[name]?.models || {};
+    for (const [key, m] of Object.entries(models)) {
+      const own = lim.models?.[m.id || key];
+      const ctx = own?.context || lim.context;
+      m.limit = { context: ctx, output: own?.output || out(ctx) };
+      n++;
+    }
+  }
+  fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
+  fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
+  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source})`);
+})().catch(e => console.log(`note:opencode-limits:not-set (${e.message})`));
+' 2>/dev/null || echo "note:opencode-limits:not-set (config unreadable)"
+    return 0
+}
+
 # Router Cloud + LemonadeLocal (order 2551-rclc, FORGE-ROUTER-1/3): add the
 # cloud subagents to OpenCode's config. Big Pickle is in the overlay; with an
 # OpenCode OpenAI login the latest Luna, Terra, Sol and Astra (and -fast) are
