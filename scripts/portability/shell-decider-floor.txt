@@ -6,7 +6,6 @@ scripts/check-enclave-service-health.sh
 scripts/check-host-tools.sh
 scripts/check-issue-citation-convention.sh
 scripts/check-mcp-expert-health.sh
-scripts/check-nix-builder-e2e.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh
