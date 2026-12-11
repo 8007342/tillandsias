@@ -360,10 +360,12 @@ if [ -n "$_sa_plan" ] && [ -x "$_sa_plan" ]; then
     _sa_pass=""
     # Only the two JUDGED shapes count, each with its own exit code and a commit sha in the
     # third field: a usage or unknown-rc refusal (rc 2) names no platform and judged nothing.
-    _sa_hex='[0-9a-f]\{7,40\}'
+    # A pattern match in the shell, not a verdict piped into grep (check-sigpipe-verdict-pipelines-added).
+    _sa_ok_re='^ok:smoke-attested:[0-9a-f]{7,40}:[a-z,]*$'
+    _sa_no_re='^refused:smoke-attested:[0-9a-f]{7,40}:'
     _sa_kind=""
-    if [ "$_sa_rc" -eq 0 ] && printf '%s\n' "$_sa_last" | grep -q "^ok:smoke-attested:$_sa_hex:[a-z,]*$"; then _sa_kind=ok
-    elif [ "$_sa_rc" -eq 1 ] && printf '%s\n' "$_sa_last" | grep -q "^refused:smoke-attested:$_sa_hex:"; then _sa_kind=refused; fi
+    if [ "$_sa_rc" -eq 0 ] && [[ $_sa_last =~ $_sa_ok_re ]]; then _sa_kind=ok
+    elif [ "$_sa_rc" -eq 1 ] && [[ $_sa_last =~ $_sa_no_re ]]; then _sa_kind=refused; fi
     case "$_sa_kind" in
         ok) _sa_pass="${_sa_last##*:}" ;;
         refused)
