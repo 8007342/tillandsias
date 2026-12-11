@@ -185,7 +185,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   harness with no transcript. The typed form was:
 
   ```
-  scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> \
+  tillandsias-plan metrics-emit tokens host=<h> cycle=<id> \
       main_ctx=<n> subagent_tokens=<n> agents=<n> \
       by_model=<opus:3,haiku:39> label=<what the delegation was for>
   ```
@@ -2221,7 +2221,7 @@ distinct — measure before you optimize:
   here, right after running `scripts/cycle-metrics.sh` for the handoff and before
   Finalization commits — best-effort, the emit never fails the cycle:
   ```bash
-  scripts/cycle-metrics.sh --emit-flow \
+  tillandsias-plan metrics-emit flow \
     host=<this-host> \
     batch_epic=<from select-work-batch `batch: epic=`> \
     batch_seed=<from `batch: seed=`> \

@@ -514,6 +514,29 @@ mod tests {
         assert_eq!(underscore("a b", &[], false), "a b");
     }
 
+    /// 2804-rvnj: the WRITER's fallback-dir knob (1966-ubsw) now lives here,
+    /// not in metrics-log-path.sh, so it is pinned here: a non-checkout root
+    /// with TILLANDSIAS_METRICS_FALLBACK_DIR set writes into that dir, never the
+    /// absolute /tmp (test-metrics-isolation-keeps-off-the-shared-log arm 4
+    /// mutated the shell copy, which no longer decides where a record goes).
+    #[test]
+    fn a_non_checkout_root_honours_the_fallback_dir_knob() {
+        let fb = tempfile::tempdir().unwrap();
+        let not_a_checkout = tempfile::tempdir().unwrap();
+        let prev = std::env::var_os("TILLANDSIAS_METRICS_FALLBACK_DIR");
+        // SAFETY: single-threaded for this read; restored below.
+        unsafe { std::env::set_var("TILLANDSIAS_METRICS_FALLBACK_DIR", fb.path()) };
+        let got =
+            crate::metrics_default_log("tillandsias-timing.jsonl", Some(not_a_checkout.path()));
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("TILLANDSIAS_METRICS_FALLBACK_DIR", v),
+                None => std::env::remove_var("TILLANDSIAS_METRICS_FALLBACK_DIR"),
+            }
+        }
+        assert_eq!(got, fb.path().join("tillandsias-timing.jsonl"));
+    }
+
     #[test]
     fn the_last_key_wins_as_in_the_sh_loop() {
         let a: Vec<String> = ["host=a", "host=b"].iter().map(|s| s.to_string()).collect();

@@ -122,8 +122,8 @@ T:arm("parity arm: --select-only prints the same selection as a real run and exe
 
 -- The stubs must have been reached in B, and A must have selected something.
 -- The shadow must resolve FIRST on run B's PATH. This used to rely on run B's
--- children happening to call jq (cycle-metrics.sh's top-level probe, which the
--- emit path no longer runs since 2804-rvnj), so prove it directly: env(1)
+-- children happening to call jq (the old metrics emitter's top-level probe, which
+-- the emit path no longer runs since 2804-rvnj), so prove it directly: env(1)
 -- resolves jq through the same shadowed PATH the runner got.
 T:run{ "env", "jq", "--version", env = { PATH = S.abs .. "/stubs:" .. PATH, LITMUS_STUB_LOG = STUB_LOG }, timeout_ms = 30000 }
 local calls = text.trim(fs.read(S.rel .. "/calls.log"))

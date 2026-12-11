@@ -3,8 +3,12 @@
 -- inputs: scripts/cycle-metrics.sh scripts/metrics-log-path.sh crates/tillandsias-plan/src/metrics_emit.rs crates/tillandsias-plan/
 --
 -- test-metrics-emit-parity.lua — `tillandsias-plan metrics-emit <mode>` writes the same
--- record bytes as scripts/cycle-metrics.sh --emit-<mode>, for all five writers, and
--- like it always exits 0. Each side writes its own scratch log from the same
+-- record bytes as the cycle-metrics.sh --emit-<mode> it replaced (2804-rvnj), for all five
+-- writers, and like it always exits 0. The emit block is deleted from the live script, so the
+-- reference side is the PRE-PORT script read from git at PINNED_SH (a trunk commit that still
+-- carries it) with the metrics-log-path.sh it sources, as test-portability-idioms pins its .sh.
+-- Both sides get PROJECT_ROOT=<this checkout>, so they resolve one root. An unreachable pin (a
+-- shallow clone) is a named skip, never a pass. Each side writes its own scratch log from the same
 -- arguments; only the clock is masked (`"ts":"..."` and a minted cycle's stamp).
 --
 --   1 TIMING        every field, reproduced=yes, a run id -> identical
@@ -27,7 +31,16 @@ local T = fixture.new("metrics-emit-parity")
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:skip("no-plan-binary") end
 local SH = fixture.posix_shell()
+local ROOT = fixture.repo_root()
 local W = T:scratch("w")
+local PINNED_SH = "86e8096ccb88511dde65c991d37faf0787cc6f76"
+fs.mkdir(W.rel .. "/pinned"); fs.mkdir(W.rel .. "/pinned/scripts")
+for _, f in ipairs({ "cycle-metrics.sh", "metrics-log-path.sh", "plan-binary-probe.sh" }) do
+    local g = T:run{ "git", "-C", ROOT, "show", PINNED_SH .. ":scripts/" .. f, timeout_ms = 30000 }
+    if g.code ~= 0 or (g.stdout or "") == "" then T:skip("pinned-sh-unreachable:" .. PINNED_SH .. ":" .. f) end
+    fs.write(W.rel .. "/pinned/scripts/" .. f, g.stdout)
+end
+local PINNED_CM = W.abs .. "/pinned/scripts/cycle-metrics.sh"
 local UNSET = { "TILLANDSIAS_*", "GIT_*", "PROJECT_ROOT" }
 
 local function read(rel) local ok, s = pcall(fs.read, rel); return ok and s or "" end
@@ -59,10 +72,10 @@ local function both(tag, mode, logvar, calls, opts)
         if opts.prep then opts.prep(d, da, side) end
         local rcs = {}
         for _, args in ipairs(calls) do
-            local e = { [logvar] = (opts.logpath and opts.logpath(da, side)) or log }
+            local e = { [logvar] = (opts.logpath and opts.logpath(da, side)) or log, PROJECT_ROOT = ROOT }
             for k, v in pairs(opts.env or {}) do e[k] = (type(v) == "function") and v(da, side) or v end
             local argv
-            if side == "sh" then argv = { SH, "scripts/cycle-metrics.sh", "--emit-" .. mode }
+            if side == "sh" then argv = { SH, PINNED_CM, "--emit-" .. mode }
             else argv = { PLAN, "metrics-emit", mode } end
             for _, a in ipairs(args) do argv[#argv + 1] = a end
             argv.env = e; argv.env_unset = UNSET; argv.timeout_ms = 60000; argv.stdin = opts.stdin
