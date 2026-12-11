@@ -15,6 +15,26 @@ local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
 if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN end
 local BASH = fixture.posix_shell()
+-- The .sh is RETIRED (2779-h9hn stage 3). Parity runs against its last
+-- version, read from git at the parent of the commit that deleted it, and
+-- placed in a scratch scripts/ with the agent-identity.sh it sources. No
+-- cycle-checkout-lock.sh sits beside it, so its record no longer marks the
+-- real checkout's lock attested.
+local SH_REL = "scripts/mo-full-attest.sh"
+local old_src, old_from = nil, "worktree"
+if fs.exists(SH_REL) then old_src, old_from = fs.read(SH_REL), "worktree" else
+    local del = text.trim(T:run{ "git", "log", "-1", "--format=%H", "--diff-filter=D", "--", SH_REL, cwd = ROOT }.stdout or "")
+    if del == "" then T:skip("no .sh and no commit deleting it (shallow clone?)") end
+    local r = T:run{ "git", "show", del .. "^:" .. SH_REL, cwd = ROOT }
+    if r.code ~= 0 then T:skip("cannot read " .. SH_REL .. " at " .. del:sub(1, 9) .. "^") end
+    old_src, old_from = r.stdout, del:sub(1, 9) .. "^"
+end
+local OLD = T:scratch("old-sh")
+fs.mkdir(OLD.rel .. "/scripts")
+fs.write(OLD.rel .. "/scripts/mo-full-attest.sh", old_src)
+fs.write(OLD.rel .. "/scripts/agent-identity.sh", fs.read("scripts/agent-identity.sh") or T:refuse("setup:no-agent-identity"))
+local OLD_SH = OLD.abs .. "/scripts/mo-full-attest.sh"
+log.raw("  parity against the .sh at " .. old_from)
 local PATH = env.get("PATH")
 
 local function g(args, dir)
@@ -46,7 +66,7 @@ local function last_line(s, prefix)
     return hit or ""
 end
 local function both(argv_tail, extra)
-    local sa = { BASH, ROOT .. "/scripts/mo-full-attest.sh" }
+    local sa = { BASH, OLD_SH }
     local la = { PLAN, "script", "run", ROOT .. "/scripts/lua/mo-full-attest.lua" }
     for _, x in ipairs(argv_tail) do sa[#sa + 1] = x; la[#la + 1] = x end
     local s = proc.run{ argv = sa, cwd = A.abs, env = envt(extra), timeout_ms = 120000 }
@@ -119,7 +139,7 @@ local RH = g({ "rev-parse", "HEAD" }, A.abs)
 local RB = write("rboundary", RH .. "\n")
 local function rec_run(which, ledger, stampf, boundary)
     local e = envt{ MO_FULL_BOUNDARY_STAMP = boundary, MO_FULL_RECORD_STAMP = stampf, MO_FULL_HOST = "parity" }
-    local argv = which == "sh" and { BASH, ROOT .. "/scripts/mo-full-attest.sh", "record", ledger, "1" }
+    local argv = which == "sh" and { BASH, OLD_SH, "record", ledger, "1" }
         or { PLAN, "script", "run", ROOT .. "/scripts/lua/mo-full-attest.lua", "record", ledger, "1" }
     return proc.run{ argv = argv, cwd = A.abs, env = e, timeout_ms = 120000 }
 end
@@ -166,7 +186,7 @@ for _, t in ipairs{ "cat", "sleep", "grep", "tail", "awk", "tr", "date", "bash",
 end
 if fixture.which("git", EMPTY.abs) then T:refuse("setup:git-still-visible") end
 local log = write("log-z", "MO-FULL: COMPLETE " .. a40 .. " main " .. a40 .. "\n")
-local zs = proc.run{ argv = { BASH, ROOT .. "/scripts/mo-full-attest.sh", "check", log, "1" }, cwd = A.abs,
+local zs = proc.run{ argv = { BASH, OLD_SH, "check", log, "1" }, cwd = A.abs,
     env = { PATH = EMPTY.abs, HOME = A.abs, PWD = A.abs, MO_FULL_REMOTE_PROBE = "printf '" .. a40 .. "'" }, timeout_ms = 60000 }
 local zl = proc.run{ argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/mo-full-attest.lua", "check", log, "1" }, cwd = A.abs,
     env = { PATH = EMPTY.abs, HOME = A.abs, PWD = A.abs, MO_FULL_REMOTE_PROBE = "printf '" .. a40 .. "'" }, timeout_ms = 60000 }
