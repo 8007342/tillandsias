@@ -1,4 +1,4 @@
--- @trace order:2796-cetj, order:2791-iwvg, order:682-epud, order:682-emvg, order:1119-6wn6
+-- @trace order:2796-cetj, order:2803-4h9j, order:2791-iwvg, order:682-epud, order:682-emvg, order:1119-6wn6
 --
 -- common.metrics_flow — slice 2 of the cycle-metrics port (2796-cetj, R7): the
 -- flow:, timing:, centicolon:, tokens:, token_recur: and token_max: lines of
@@ -162,7 +162,10 @@ function M.token_lines(log, days)
     local maxl = "window=" .. days .. "d tokens=0 label=- cycle=-"
     if exists(log, "-f") then
         src = log
+        -- GNU date first, then BSD date (darwin), exactly as the .sh does (2803-4h9j: on darwin
+        -- the -d form fails, and without the -v fallback the cut was empty, so every row counted)
         local dr = sh({ "date", "-u", "-d", "-" .. days .. " days", "+%Y-%m-%dT%H:%M:%SZ" })
+        if dr.code ~= 0 then dr = sh({ "date", "-u", "-v-" .. days .. "d", "+%Y-%m-%dT%H:%M:%SZ" }) end
         local cut = dr.code == 0 and text.trim(dr.stdout or "") or ""
         local n, sum = 0, 0
         local last = {}
