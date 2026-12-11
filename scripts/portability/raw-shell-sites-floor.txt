@@ -50,6 +50,7 @@ scripts/lua/test-codex-safe-state.lua
 scripts/lua/test-command-policy-consent.lua
 scripts/lua/test-command-policy-evaluator.lua
 scripts/lua/test-common-fixture.lua
+scripts/lua/test-common-shell.lua  # permanent: arm A keeps the raw -s form as the negative control
 scripts/lua/test-competing-gate-consumer.lua
 scripts/lua/test-credential-channel-affordances.lua
 scripts/lua/test-credential-channel-host-push-lane.lua
@@ -174,6 +175,7 @@ scripts/lua/test-router-unknown-residency.lua
 scripts/lua/test-run-verb-agent-door.lua
 scripts/lua/test-salvage-audit.lua
 scripts/lua/test-salvage-preserves-exec-bits.lua
+scripts/lua/test-salvage-staged-deletion.lua
 scripts/lua/test-scorable-obligation-splitter.lua
 scripts/lua/test-sidecar-staleness-stamp.lua
 scripts/lua/test-sigpipe-verdict-measured.lua
@@ -211,4 +213,3 @@ scripts/lua/test-worktree-boundary-guard.lua
 scripts/lua/test-wsl-exec-channel-carries-exit-status.lua
 scripts/lua/test-wsl2-builder-shell-options.lua
 scripts/lua/test-wsl2-forward-relative-paths.lua
-scripts/lua/test-common-shell.lua  # permanent: arm A keeps the raw -s form as the negative control

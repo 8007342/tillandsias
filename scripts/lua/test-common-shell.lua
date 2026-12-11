@@ -55,14 +55,17 @@ local ok_must, err_must = pcall(sh.must, "boom", "exit 7\n")
 T:arm("E body files are removed; must() raises naming the outcome",
     #(files or {}) == 0 and not ok_must and tostring(err_must):find("failed", 1, true) ~= nil,
     "leftover files=" .. #(files or {}) .. " must err=" .. tostring(err_must))
--- F: a PATH holding git and cargo (which the pilot runs before its probe) but
--- no bash, so the probe's shell is what cannot start
+-- F: a PATH holding git, and a cargo that is `true` (the pilot runs cargo
+-- build before its probe), but no bash, so the probe's shell is what cannot
+-- start. cargo is stubbed: a REAL cargo here builds the policy binary when it
+-- is stale, and with no linker on this PATH that answers build-failed before
+-- the shell is reached (macuahuitl, land run 296; fresh on yoga, so green here).
 local W = T:scratch("noshell")
 fs.mkdir(W.rel .. "/bin")
-for _, tool in ipairs({ "git", "cargo", "rustc" }) do
-    local at = fixture.which(tool)
-    if at then T:must{ "ln", "-s", at, W.abs .. "/bin/" .. tool } end
-end
+local gat, tat = fixture.which("git"), fixture.which("true")
+if not gat or not tat then T:refuse("setup:no-git-or-true") end
+T:must{ "ln", "-s", gat, W.abs .. "/bin/git" }
+T:must{ "ln", "-s", tat, W.abs .. "/bin/cargo" }
 local f = T:run{ PLAN, "script", "run", "scripts/lua/check-no-python-scripts.lua", cwd = ROOT, timeout_ms = 300000,
     env = { PATH = W.abs .. "/bin", HOME = env.get("HOME") or W.abs, TILLANDSIAS_REPO_ROOT = ROOT } }
 local fo = (f.stdout or "") .. (f.stderr or "")
@@ -97,4 +100,16 @@ local ic, io_ = ratchet()
 T:arm("I a FIXED file left in the floor is refused (stale)", ic == 1 and io_:find("0-new:1-stale", 1, true) ~= nil,
     "rc=" .. tostring(ic) .. " " .. io_:sub(-300))
 
+
+-- J (2780-6qj5): a consumer that declares no TMPDIR, run from ANOTHER
+-- repository (the runner roots there, so common.shell takes its fallback),
+-- runs its body instead of dying with refused:script-error.
+local JR = T:git_repo()
+local JD = T:scratch("consumer")
+fs.write(JD.rel .. "/consumer.lua", '-- @env PATH\nlocal sh = require "common.shell"\n' ..
+    'local r = sh.run("j", "echo reached\\n")\nverdict.emit("ok:j:" .. tostring(r.outcome), 0)\n')
+local jr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/consumer.lua" }, cwd = JR.abs,
+    env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs }, timeout_ms = 60000 }
+T:arm("J a consumer without TMPDIR, run from another repo, runs its body", jr.code == 0 and (jr.stdout or ""):find("ok:j:ran", 1, true) ~= nil,
+    "rc=" .. tostring(jr.code) .. " " .. tostring(jr.stdout):sub(1, 200))
 T:finish()
