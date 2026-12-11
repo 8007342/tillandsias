@@ -47,6 +47,12 @@ preconditions:
   - shell utilities (git, bash, mktemp) are available in PATH
 
 critical_path:
+  - step: "a deletion the salvage captured is never reported as skipped (1303-vt3y): a git-rm'd and an unstaged deletion are not named unstageable, a path forced through the seam still is, and the loop without the fix names the staged one"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-salvage-staged-deletion.lua 2>&1"
+    timeout_ms: 120000
+    success_pattern: "ok:salvage-staged-deletion:5 arms"
+    failure_pattern: "violation:salvage-staged-deletion"
+
   - step: "a usage probe never mints a ref (2026-09-14: sixteen salvage/<host>/<date>---help refs in a day): --help, -h and any leading-dash argument refuse with exit 2 and the origin's salvage ref count is unchanged; an empty argument keeps the default slug"
     command: "bash scripts/test-salvage-net.sh usage | tail -1"
     timeout_ms: 60000

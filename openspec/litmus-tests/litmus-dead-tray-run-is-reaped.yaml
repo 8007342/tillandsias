@@ -30,13 +30,13 @@ critical_path:
     # A FLOOR, not an exact count (1929-gfxy's sweep): the filter matches
     # every dead_run test, so a new one must not turn a green run red.
     success_pattern: "test result: ok\\. ([5-9]|[1-9][0-9]+) passed; 0 failed"
-  - step: "Req: the inference entrypoint passes SIGTERM on to the engine and every background job, as a child and as PID 1, and a bare wait (the old line) does not"
+  - step: "Req: the inference entrypoint passes SIGTERM on to the engine and every background job, as a child and as PID 1, also under set -e as the entrypoint runs it, and a bare wait (the old line) does not"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-inference-supervise.lua 2>&1"
     timeout_ms: 60000
     # 2731-sgiu: 4 arms count only WITH the named could-not-run for the PID-1
     # regime (no user+pid namespace, darwin); a Linux host with unshare must
-    # still show all 7.
-    success_pattern: "ok:inference-supervise:(7 arms$|4 arms pid1-regime:could-not-run:no-user-pid-namespace$)"
+    # still show all 9 (1135-8t3a added the set -e arm per regime).
+    success_pattern: "ok:inference-supervise:(9 arms$|5 arms pid1-regime:could-not-run:no-user-pid-namespace$)"
 observability:
   traces:
     - "@trace spec:graceful-shutdown"
