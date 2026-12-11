@@ -773,6 +773,7 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
+  - litmus:experts-rungs-no-host-names
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
   - litmus:capability-relay-disarm
@@ -926,6 +927,7 @@ specs:
   - litmus:opencode-prompt-e2e-shape
   - litmus:smoke-agent-prompt-is-minimal
   - litmus:smoke-gate-precedes-destruction
+  - litmus:e2e-step2-linux-shape
   - litmus:forge-liveness-probe-shape
   - litmus:forge-e2e-rate-limit-shape
   - litmus:codex-e2e-launch-parity

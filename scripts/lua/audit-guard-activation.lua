@@ -68,7 +68,7 @@ local SURFACES = {
     -- roster, and local-ci.sh runs every row; the names left local-ci.sh.
     "scripts/lua/local-ci-landed-guards.lua",
     "scripts/run-litmus-test.sh",
-    "scripts/mo-full-attest.sh",
+    "scripts/lua/mo-full-attest.lua",
     "openspec/litmus-tests",
     ".github/workflows",
     "scripts/install-hooks.sh",

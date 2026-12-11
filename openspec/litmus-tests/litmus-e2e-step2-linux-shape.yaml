@@ -1,0 +1,29 @@
+# @trace order:2783-xzrz
+name: litmus:e2e-step2-linux-shape
+spec: meta-orchestration
+phase: pre-build
+description: scripts/lua/e2e-step2-linux.lua, the Linux smoke's step-2 destroy path, runs reset --apply under the build-install-smoke-e2e lock, reset --verify, the credential clearer and cold-state probe (best effort), and the straggler probe, writing each step's log; a red reset, verify or straggler probe fails the run by name, a red clearer or cold-state probe is reported and does not; proven against stubs, never a real store
+severity: high
+size: quick
+
+preconditions:
+  - workspace contains scripts/lua/e2e-step2-linux.lua and scripts/lua/test-e2e-step2-linux.lua
+
+critical_path:
+  - step: "nine arms against a stub plan binary and clearer: green, three fatal reds, two best-effort reds, three mutants"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-e2e-step2-linux.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:e2e-step2-linux-fixture:9 arms"
+
+observability:
+  traces:
+    - "@trace order:2783-xzrz"
+  expected_log: "ok:e2e-step2-linux-fixture:9 arms"
+  log_fields:
+    spec: "meta-orchestration"
+    test: "e2e-step2-linux-shape"
+    artifact: "scripts/lua/e2e-step2-linux.lua + scripts/lua/test-e2e-step2-linux.lua"
+
+rollback:
+  on_failure: "read the arm named in the FAIL line; each step of scripts/lua/e2e-step2-linux.lua is its own numbered block"
+  command: "cat scripts/lua/e2e-step2-linux.lua"

@@ -20,7 +20,7 @@ local d = T:scratch()
 for _, p in ipairs{ "nobin", "cwd", "iso/scripts" } do fs.mkdir(d.rel .. "/" .. p) end
 fs.write(d.rel .. "/etc-hostname", "Forge-Tillandsias.local\n")
 fs.write(d.rel .. "/iso/etc-hostname", "Seam-Host.example\n")
-for _, f in ipairs{ "agent-identity.sh", "mo-full-attest.sh" } do fs.write(d.rel .. "/iso/scripts/" .. f, fs.read("scripts/" .. f)) end
+fs.write(d.rel .. "/iso/scripts/agent-identity.sh", fs.read("scripts/agent-identity.sh"))
 
 -- $1 cwd, $2 script, $3 verb, $4 argument or empty, then NAME=value for env -i.
 local SCRIPT = [==[
@@ -67,6 +67,31 @@ local r = id("", "HOSTNAME=box", "TILLANDSIAS_AGENT=claude")
 local o = text.trim(r.stdout or "")
 T:arm("10 a bare host's platform needs no uname", r.code == 0 and o:find("^%a+%-box%-claude%-%d%d%d%d%d%d%d%dt%d%d%d%d%d%dz$") ~= nil
     and ({ linux = 1, macos = 1, windows = 1 })[o:match("^%a+")] ~= nil, why(r))
-r = run(d.abs .. "/iso", "scripts/mo-full-attest.sh", "host", "", "TILLANDSIAS_ETC_HOSTNAME=" .. d.abs .. "/iso/etc-hostname")
-T:arm("11 mo-full-attest's host label flows through the shared probe", text.trim(r.stdout or "") == "seam-host", why(r))
+-- 11 (2779-h9hn: the .sh is retired). mo-full-attest.lua's host label comes from
+-- the probe BESIDE THE INVOKING SCRIPT, so the iso tree carries the script and
+-- the libraries it requires. PATH holds bash alone: no hostname, no uname (the
+-- 2026-08-15 breach shape); TILLANDSIAS_ETC_HOSTNAME is the only source.
+for _, p in ipairs{ "iso/scripts/lua", "iso/lib", "iso/lib/lua", "iso/lib/lua/common", "isobin" } do fs.mkdir(d.rel .. "/" .. p) end
+fs.write(d.rel .. "/iso/scripts/lua/mo-full-attest.lua", fs.read("scripts/lua/mo-full-attest.lua"))
+for _, m in ipairs{ "mofull_host", "git", "proc", "shell" } do
+    fs.write(d.rel .. "/iso/lib/lua/common/" .. m .. ".lua", fs.read("lib/lua/common/" .. m .. ".lua"))
+end
+local BASHBIN = fixture.which("bash")
+if not BASHBIN then T:refuse("setup:no-bash") end
+T:must{ "ln", "-s", BASHBIN, d.abs .. "/isobin/bash" }
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+local function host_of()
+    local hr = proc.run{ argv = { PLAN, "script", "run", d.abs .. "/iso/scripts/lua/mo-full-attest.lua", "host" }, cwd = d.abs .. "/iso",
+        env = { PATH = d.abs .. "/isobin", HOME = d.abs, PWD = d.abs .. "/iso", TILLANDSIAS_ETC_HOSTNAME = d.abs .. "/iso/etc-hostname" }, timeout_ms = 60000 }
+    return text.trim(((hr.stdout or "") .. "\n"):match("([^\n]*)\n%s*$") or ""), hr
+end
+local hl, hr = host_of()
+T:arm("11 mo-full-attest's host label flows through the shared probe, with no hostname binary", hl == "ok:mo-full:host:seam-host",
+    "got [" .. hl .. "] " .. tostring(hr.stderr):sub(1, 200))
+-- 11b: the label IS the probe's answer, not a parallel chain that agrees by luck.
+fs.write(d.rel .. "/iso/scripts/agent-identity.sh", "tillandsias_node_name() { printf 'probe-sentinel'; }\n")
+hl, hr = host_of()
+T:arm("11b CONTROL a stubbed probe's answer is the label", hl == "ok:mo-full:host:probe-sentinel", "got [" .. hl .. "]")
+fs.write(d.rel .. "/iso/scripts/agent-identity.sh", fs.read("scripts/agent-identity.sh"))
 T:finish()

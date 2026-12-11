@@ -14,7 +14,7 @@ implemented yet.
 
 - [ ] 2.1 `scripts/cleanup-stale-tillandsias.sh` (label-keyed; toolbox-safe; `--dry-run`; exit 0 on an empty store; idempotent).
 - [ ] 2.2 `run_reset_state` (`main.rs:10128`) runs the same cleanup instead of `podman system reset --force` (`:10172-10175`); `podman system reset --force` moves behind the Linux HARD tier with per-run approval.
-- [ ] 2.3 Switch `scripts/e2e-step2-linux.sh:7`, `run_smoke.sh:16`, `skills/build-install-and-smoke-test-e2e`, `skills/initialize-bare-metal-host`, `skills/meta-orchestration` to the cleanup; keep `podman system reset --force` as the default of `skills/smoke-curl-install-and-test-e2e` only, named as HARD.
+- [ ] 2.3 Switch `scripts/lua/e2e-step2-linux.lua (step 1)`, `run_smoke.sh:16`, `skills/build-install-and-smoke-test-e2e`, `skills/initialize-bare-metal-host`, `skills/meta-orchestration` to the cleanup; keep `podman system reset --force` as the default of `skills/smoke-curl-install-and-test-e2e` only, named as HARD.
 - [ ] 2.4 `scripts/test-cleanup-stale-tillandsias.sh`: seeds a toolbox-labelled container, an exited owned container, a running owned container; asserts only the exited one is removed and the toolbox is named as skipped.
 
 ## 3. Linux host handoff + adopt (1490-52m5)

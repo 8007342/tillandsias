@@ -1787,7 +1787,7 @@ before committable work":
   # ORDER 1190-swen, CORRECTED 2026-09-20. This greped `^MO-FULL: `
   # GENERICALLY and was WRONG: a guard-stopped cycle is SUPPOSED to emit
   # `MO-FULL: BLOCKED`. The meta-orchestration skill sanctions it explicitly
-  # (`MO_FULL_DISPOSITION=BLOCKED scripts/mo-full-attest.sh self`, and "BLOCKED
+  # (`MO_FULL_DISPOSITION=BLOCKED tillandsias-plan script run scripts/lua/mo-full-attest.lua self`, and "BLOCKED
   # is exempt: a cycle saying it did not finish must still be able to say so").
   # MEASURED on pirria 2026-09-20: a lane that behaved exactly as designed —
   # enclave up, `blocked:upstream-no-credential`, nothing claimed or pushed —

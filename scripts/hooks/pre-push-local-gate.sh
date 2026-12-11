@@ -42,7 +42,7 @@
 #
 # ATTESTATION-LEDGER APPENDS (order 767-iukh): one carve-out to "new files
 # only" — per-host ledgers under plan/mo-full-attestations.d/ grow by APPEND
-# (mo-full-attest.sh record), so the Finalization bookkeeping commit arrives
+# (mo-full-attest.lua record), so the Finalization bookkeeping commit arrives
 # as a modification. It qualifies only when the pushed blob is a byte-exact
 # append-only extension of the remote blob, every added line satisfies the
 # attestation grammar with LOCAL_SHA == REMOTE_SHA, and
@@ -935,7 +935,7 @@ attempt_plan_only_lane() {
             case "$_lane_arm_path" in
                 plan/mo-full-attestations.d/?*.md)
                     # Order 767-iukh: the Finalization bookkeeping commit
-                    # (mo-full-attest.sh record) APPENDS to an existing
+                    # (mo-full-attest.lua record) APPENDS to an existing
                     # per-host attestation ledger, so it arrives as status
                     # 'M' — the one modification with a build-free
                     # verifiable closure: append-only extension of the
@@ -1632,7 +1632,7 @@ attempt_plan_only_lane() {
                     tail -c +"$((oldsz + 1))" "$blob" > "$added"
                 else
                     # Order 848-bx2q: a NEW per-host ledger begins with the
-                    # fixed '# '-comment header mo-full-attest.sh record
+                    # fixed '# '-comment header mo-full-attest.lua record
                     # writes, and the grammar below has no comment form — so a
                     # joining host's FIRST attestation always failed here and
                     # paid a full gate for the tool's own output (measured on

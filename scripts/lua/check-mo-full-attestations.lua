@@ -20,7 +20,7 @@
 --   * after a clean pass, capability-roster hosts with no ledger file are
 --     named (NEVER ATTESTED), advisory.
 --
--- The host label comes from `mo-full-attest.sh host`, exactly as the .sh got
+-- The host label comes from `mo-full-attest.lua host`, exactly as the .sh got
 -- it: that script is the single source of truth for the label.
 --
 -- Verdict (one stdout line; diagnostics on stderr):
@@ -38,28 +38,17 @@ local function run(argv, opts)
 end
 local function trim(s) return (s or ""):gsub("^%s+", ""):gsub("%s+$", "") end
 
--- The POSIX shell by a name a native Windows spawn resolves (Git's own bash,
--- not WSL's; 2246-fkea). common.fixture's posix_shell(), inlined as
--- check-resumable-claim-dirt.lua does: the parity fixture roots this script in
--- a scratch repo with no lib/ beside it.
-local function posix_shell()
-    local ep = trim(run({ "git", "--exec-path" }).stdout)
-    if ep:find("^%a:/.*/libexec/git%-core$") then return (ep:gsub("/[^/]+/libexec/git%-core$", "/bin/bash.exe")) end
-    return "bash"
-end
 
--- the host label, from the single source of truth
-local host = ""
-if fs.exists("scripts/mo-full-attest.sh") then
-    local r = run({ posix_shell(), "-s" }, { stdin = "bash scripts/mo-full-attest.sh host\n" })
-    if r.code == 0 then host = (r.stdout or ""):gsub("%s", "") end
-end
+-- the host label, from the single source of truth: common.mofull_host, the
+-- same function mo-full-attest.lua's record writes with (2779-h9hn; this ran
+-- `bash -s` on mo-full-attest.lua host before)
+local host = (require "common.mofull_host").label(nil, (arg or {})[0]) or ""
 local own_file = ""
 if host ~= "" and fs.exists(LEDGER .. "/" .. host .. ".md") then own_file = LEDGER .. "/" .. host .. ".md" end
 local have_dir = fs.list(LEDGER) ~= nil
 if host == "" and have_dir then
     log.raw("REFUSED: " .. LEDGER)
-    log.raw("   cannot resolve this host label (scripts/mo-full-attest.sh host returned empty)")
+    log.raw("   cannot resolve this host label (scripts/lua/mo-full-attest.lua host returned empty)")
     log.raw("   without it every ledger degrades to a grammar sweep and fabricated markers pass")
     verdict.emit("violation:mo-full-attestations:host-unresolved", 1)
 end

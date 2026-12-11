@@ -58,7 +58,10 @@ g("switch", "-q", "-c", "side"); put("side.txt", "side\n"); g("add", "side.txt")
 local SIDE = text.trim(g("rev-parse", "HEAD").stdout)
 g("switch", "-q", "linux-next")
 
-local function host_stub(h) put("scripts/mo-full-attest.sh", "#!/bin/sh\necho " .. h .. "\n") end
+-- the label reaches each side its own way: the old .sh asks the stub, the Lua
+-- reads MO_FULL_HOST (2779-h9hn: it uses common.mofull_host, not the .sh)
+local CUR_HOST
+local function host_stub(h) CUR_HOST = h; put("scripts/mo-full-attest.sh", "#!/bin/sh\necho " .. h .. "\n") end
 local function only_ledger(name, body)
     for _, f in ipairs(fs.list(W.rel .. "/repo/plan/mo-full-attestations.d") or {}) do
         T:run{ "rm", "-f", REPO .. "/plan/mo-full-attestations.d/" .. f, env = ENV }
@@ -66,12 +69,30 @@ local function only_ledger(name, body)
     put("plan/mo-full-attestations.d/" .. name, body)
 end
 
+-- No host label on the Lua side means no source answers: MO_FULL_HOST unset,
+-- bash present (so the shared probe RUNS and finds nothing, rather than not running),
+-- no hostname or uname on PATH, an empty hostname file (case 11).
+local NOHOST = T:scratch("nohost")
+fs.mkdir(NOHOST.rel .. "/bin")
+for _, tool in ipairs{ "git", "cat", "test", "bash" } do
+    local at = fixture.which(tool)
+    if not at then T:refuse("setup:no-" .. tool) end
+    T:run{ "ln", "-s", at, NOHOST.abs .. "/bin/" .. tool }
+end
+fs.write(NOHOST.rel .. "/hostname", "")
 local function both()
     local e = {}
     for k, v in pairs(ENV) do e[k] = v end
     e.TILLANDSIAS_REPO_ROOT = REPO
+    local le = {}
+    for k, v in pairs(e) do le[k] = v end
+    if CUR_HOST == "\"\"" then
+        le.PATH, le.TILLANDSIAS_ETC_HOSTNAME = NOHOST.abs .. "/bin", NOHOST.abs .. "/hostname"
+    else
+        le.MO_FULL_HOST = CUR_HOST
+    end
     local a = T:run{ SH, REPO .. "/scripts/check-mo-full-attestations.sh", cwd = REPO, env = e, timeout_ms = 60000 }
-    local b = T:run{ PLAN, "script", "run", LUA, cwd = REPO, env = e, timeout_ms = 60000 }
+    local b = T:run{ PLAN, "script", "run", LUA, cwd = REPO, env = le, timeout_ms = 60000 }
     return { code = a.code, out = text.trim(a.stdout or "") }, { code = b.code, out = text.trim(b.stdout or "") }
 end
 local n = 0
