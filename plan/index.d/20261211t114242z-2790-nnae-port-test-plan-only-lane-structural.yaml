@@ -5,7 +5,7 @@ packets:
     status: implemented
     owner_host: linux
     pickup_role: linux
-    release_target: shell-to-lua-debt
+    release_target: lua-bash-replacement-and-policies-2026-09-27
     owned_files:
       - scripts/lua/test-plan-only-lane-structural.lua
       - openspec/litmus-tests/litmus-plan-only-lane-structural.yaml
