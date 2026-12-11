@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: one-local-router-main-lane-and-experts
+    event: {type: note, ts: "2026-12-11T12:20:23Z", host: memo, summary: "continuing 2778-zczq on work/2778-zczq-forge (slice 2 after #2307): router starts in every forge lane via clone_project_from_mirror; Experts calls carry X-Tillandsias-Lane: expert (router, tillandsias-plan pipeline, forge-plan.sh spec_answer); live residency from router.decision spans on the curated socket reconciled with engine residents in gpu.status; litmus:forge-start-router (7 arms, fixture-scored)"}

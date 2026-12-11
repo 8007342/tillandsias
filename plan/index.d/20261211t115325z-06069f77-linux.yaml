@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-placement-by-speed-agreement-probe
+    field: status
+    value: completed
+    ts: "2026-12-11T11:53:25Z"
+    host: linux
+
+events:
+  - packet_id: experts-placement-by-speed-agreement-probe
+    event:
+      type: completed
+      ts: "2026-12-11T11:53:25Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2311 merged (0cb8fcff1): ProbeRecord in core experts_probe.rs keyed by device, engine/driver version and model; embedders run 20 times, each compared with the CPU, failing fast; a 30 s per-run timeout; a disagreeing device is skipped for that model; NPU>iGPU>GPU>CPU unless measured speed says otherwise; explain-large needs >=8 tok/s decode; opt-in --experts-probe, one device at a time under flock, refuses an iGPU serving main; runtime demotion via the relay ResultObserver (runtime-nan / runtime-device-lost). Live A5000+NPU probe pending on macuahuitl. Gaps: a generic device-naming 5xx doesn't demote, and the cache write has no lock.
