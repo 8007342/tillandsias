@@ -1,0 +1,24 @@
+# @trace spec:ci-release, order:2774-d5e3
+name: litmus:no-loopback-ip-literal
+spec: ci-release
+phase: pre-build
+size: instant
+severity: high
+description: >
+  ORDER 2774-d5e3. Pretty addresses: names, never 127.0.0.1. Two embed and
+  inference defaults (lib-embed-endpoint.sh, lib-dev-env.sh) shipped the
+  numeric loopback and a host session reported
+  unreachable:embed-endpoint:http://127.0.0.1:11434/v1. The guard refuses a
+  127.0.0.1 literal on a non-comment line of images/default code (prose,
+  cheatsheets, skills and test files excluded; three listener-coupled sites
+  allowlisted with reasons). Negative controls plant a default in a .sh
+  library, in an extensionless cli, and a second literal in an allowlisted
+  file; each must fail. Pre-fix the guard reports 6 literals.
+preconditions:
+  - workspace contains scripts/lua/check-no-loopback-ip-literal.lua
+  - workspace contains scripts/lua/test-no-loopback-ip-literal.lua
+critical_path:
+  - step: "images/default code carries no numeric loopback default, and planted ones fail"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-no-loopback-ip-literal.lua 2>&1"
+    timeout_ms: 30000
+    expected_behavior: "ok:no-loopback-ip-literal-fixture:7"

@@ -58,7 +58,7 @@ local function check(name, want, e)
 end
 local o
 local function derived(url) return "ok:embed-endpoint:derived:" .. url .. "|" .. url end
-local LOOP = "http://127.0.0.1:11434/v1"
+local LOOP = "http://localhost:11434/v1"
 
 check("1 an explicit endpoint wins unprobed", "ok:embed-endpoint:explicit:http://explicit:1/v1|http://explicit:1/v1",
     { TILLANDSIAS_EMBED_ENDPOINT = "http://explicit:1/v1" })

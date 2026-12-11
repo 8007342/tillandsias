@@ -69,7 +69,7 @@ tillandsias_dev_env_hook() {
     # 718-nkm2 design: the expert servers and the endpoint share a loopback,
     # so there is nothing to discover and nothing that moves across reboots.
     if [ -z "${TILLANDSIAS_INFERENCE_ENDPOINT:-}" ]; then
-        export TILLANDSIAS_INFERENCE_ENDPOINT="http://127.0.0.1:${TILLANDSIAS_DEV_INFERENCE_PORT:-11434}"
+        export TILLANDSIAS_INFERENCE_ENDPOINT="http://localhost:${TILLANDSIAS_DEV_INFERENCE_PORT:-11434}"
     fi
     # ORDER 967-xq5e: ONE derivation, reached — not a third copy. This block
     # exported the endpoint unprobed, which is correct on the dev lane (this
