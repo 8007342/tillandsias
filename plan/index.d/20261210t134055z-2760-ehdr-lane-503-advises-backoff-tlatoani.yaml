@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with surface 1 of 2760-ehdr.
+events:
+  - packet_id: macos-cold-start-replies-advise-backoff
+    event:
+      type: note
+      ts: "2026-12-10T13:40:55Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        surface 1 done: the lemonade lane's queue-timeout 503 now carries Retry-After and the wait_advice line (2755-8jmx, #2238) after the unchanged first-line token lib-local-models.sh globs. Consecutive timeouts on one lane advise 10, 20, 40, then 60 s; a paired request resets the count. Pinned by repeated_queue_timeouts_advise_a_growing_wait_and_pairing_resets_it (red under a mutant without the reset); an agent obeying the advice through a 10-minute cold start makes at most 13 calls. Surfaces 2 (guest_exec_relay holds instead of dropping) and 3 (--diagnose converging advice) remain, so the row stays open.

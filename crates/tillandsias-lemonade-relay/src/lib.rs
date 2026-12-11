@@ -79,8 +79,12 @@ use tokio::sync::Semaphore;
 pub const JSON_BODY_CAP: usize = 1024 * 1024;
 /// Body cap on audio and image routes.
 pub const MEDIA_BODY_CAP: usize = 32 * 1024 * 1024;
-/// Concurrent requests one lane may have in flight.
+/// Concurrent requests one lane may have in flight, for every model that does
+/// not declare more slots in the role map ([`chat::ChatPolicy::slots`]).
 pub const PER_LANE_CONCURRENCY: u32 = 2;
+/// The most answers one lane may have in flight, whatever any model declares
+/// (2753-q6mt, amending 2456-lrly): chat only, on a declared model.
+pub const MAX_LANE_SLOTS: u32 = 4;
 /// Concurrent body-less reads (GET /models, GET /health) one lane may have in
 /// flight, beside [`PER_LANE_CONCURRENCY`]. A read runs no model; counting it
 /// against the answers' cap hid residency from the forge router exactly when
@@ -318,8 +322,13 @@ pub struct LaneGates {
     /// Every connection, from its preamble until its reply ends: the sum of the
     /// two below, so a head that is still being read is bounded too.
     connections: Arc<Semaphore>,
-    /// Requests that carry a body ([`PER_LANE_CONCURRENCY`]).
+    /// Requests that carry a body, whatever the model ([`MAX_LANE_SLOTS`]).
+    bodies: Arc<Semaphore>,
+    /// Of those, the ones on no declared model ([`PER_LANE_CONCURRENCY`]).
     inflight: Arc<Semaphore>,
+    /// Of those, the ones on each declared model (its slots). Bounded: only a
+    /// model the host's role map declares ever gets an entry.
+    models: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     /// Body-less reads ([`PER_LANE_READS`]).
     reads: Arc<Semaphore>,
 }
@@ -328,10 +337,24 @@ impl Default for LaneGates {
     fn default() -> Self {
         let gate = |n: u32| Arc::new(Semaphore::new(n as usize));
         Self {
-            connections: gate(PER_LANE_CONCURRENCY + PER_LANE_READS),
+            connections: gate(MAX_LANE_SLOTS + PER_LANE_READS),
+            bodies: gate(MAX_LANE_SLOTS),
+            models: Arc::default(),
             inflight: gate(PER_LANE_CONCURRENCY),
             reads: gate(PER_LANE_READS),
         }
+    }
+}
+
+impl LaneGates {
+    /// One of the lane's `slots` permits on a declared `model`.
+    fn model(&self, model: &str, slots: u32) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let mut m = self.models.lock().unwrap_or_else(|p| p.into_inner());
+        m.entry(model.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(slots as usize)))
+            .clone()
+            .try_acquire_owned()
+            .ok()
     }
 }
 
@@ -910,8 +933,8 @@ struct Checked {
     /// The forge router's /v1/delegate marked this call (order 2700-jake):
     /// resident-only, never a load. The header itself is never forwarded.
     delegate: bool,
-    /// The lane gate this request holds until its reply ends.
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    /// The lane permits this request holds until its reply ends.
+    _permits: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
 
 /// The header opencode-router.mjs sets on a /v1/delegate call (2700-jake).
@@ -1638,15 +1661,19 @@ impl Relay {
             .iter()
             .any(|v| v.eq_ignore_ascii_case("100-continue"));
 
-        // Per-lane concurrency, before a body byte is read.
-        let gate = match route.body {
-            BodyKind::None => &gates.reads,
-            BodyKind::Json | BodyKind::Media => &gates.inflight,
+        // Per-lane concurrency, before a body byte is read. Only a chat body
+        // can name a declared model, so everything else takes its general
+        // permit here too; a chat body's second permit waits for its model.
+        let at_cap = || err(Refusal::new(429, "lane-concurrency-cap"));
+        let take = |g: &Arc<Semaphore>| g.clone().try_acquire_owned().map_err(|_| at_cap());
+        let chat = route.path == "/api/v1/chat/completions";
+        let mut permits = match route.body {
+            BodyKind::None => vec![take(&gates.reads)?],
+            BodyKind::Json | BodyKind::Media => vec![take(&gates.bodies)?],
         };
-        let permit = gate
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| err(Refusal::new(429, "lane-concurrency-cap")))?;
+        if route.body != BodyKind::None && !chat {
+            permits.push(take(&gates.inflight)?);
+        }
 
         // Body: exactly Content-Length bytes; anything after is pipelining.
         let mut body = buf[head_len..].to_vec();
@@ -1695,6 +1722,14 @@ impl Relay {
             if !approved.contains(&model) {
                 return Err(err(Refusal::with(403, "model-not-approved", &model)));
             }
+            if chat {
+                let slots = self.chat_guard.as_ref().map_or(0, |g| g.slots(&model));
+                permits.push(if slots > PER_LANE_CONCURRENCY {
+                    gates.model(&model, slots).ok_or_else(at_cap)?
+                } else {
+                    take(&gates.inflight)?
+                });
+            }
             checked_model = Some(model);
         }
         Ok(Checked {
@@ -1704,7 +1739,7 @@ impl Relay {
             accept,
             body,
             delegate,
-            _permit: permit,
+            _permits: permits,
         })
     }
 }
@@ -1725,9 +1760,11 @@ pub fn opted_in_from(value: Option<&str>) -> bool {
 
 // ─── The dialer (platform-neutral) ───────────────────────────────────────────
 
-/// Parked tray connections kept open per VM boot. Two per lane is the lane
-/// cap; four covers two busy lanes without a dial on the request path.
-pub const PARKED_DIALS: usize = 4;
+/// Tray connections per VM boot, parked or serving: each worker serves its
+/// connection to the end, so this bounds every lane's requests TOGETHER. It
+/// covers two lanes at their bound, reads included (2753-q6mt): four let one
+/// lane's answers leave none for its own /health read.
+pub const PARKED_DIALS: usize = 2 * (MAX_LANE_SLOTS + PER_LANE_READS) as usize;
 /// Capped backoff between failed dials (the guest may be booting): 1, 2, 4,
 /// then 8 s; back to 1 s after a successful dial.
 #[derive(Debug)]

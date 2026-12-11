@@ -89,6 +89,25 @@ The flat ceiling suggests the iGPU is the limit; GPU utilisation was not sampled
 | gemma4-it-e4b-FLM | NPU | 12.0 tok/s (5.32 s) | 12.0 tok/s (8.07 s) | 2 |
 | Qwen3.6-35B-A3B-MTP-GGUF, 32 tokens | iGPU | 14.9 tok/s (2.15 s) | 26.8 tok/s (1.72 s) | 1 |
 
+## In a forge, before and after 2753-q6mt, 2026-12-10
+
+Qwen3-4B at `--parallel 4 --kv-unified`, ctx_size 65536, Lemonade 2026.50.10, llama.cpp b12973. One Local Models forge, distinct prompts, 64 tokens, 4 rounds. Aggregate tok/s, p50 in parentheses.
+
+| Path | 1 concurrent | 2 concurrent | 4 concurrent |
+|---|---|---|---|
+| **Before**, 08:49-08:52 UTC: router + relay | 20.1 (3.15 s) | 20.5 (6.19 s) | 20.6 (9.22 s) |
+| Before: relay only | 21.1 | 37.1 | 36.6, 8 of 16 refused 429 |
+| Before: host direct | 21.9 (2.96 s) | 38.4 (3.34 s) | 55.9 (4.59 s) |
+| **After**, 09:50-09:54 UTC: router + relay, run 1 | 15.2 (4.21 s) | 26.7 (4.88 s) | 50.6 (5.07 s) |
+| After: router + relay, run 2 | 21.4 (3.02 s) | not run | 50.7 (5.05 s) |
+| After: relay only | 22.1 (2.92 s) | 36.4 (3.51 s) | 55.0 (4.69 s) |
+| After: host direct | 22.7 (2.85 s) | 35.6 (3.60 s) | 53.7 (4.83 s) |
+
+- **4 against 1 concurrent:** 2.4x in run 2. Every After request was answered.
+- **Run 1 is not clean:** the embedder was in use at its start, for the forge's experts index.
+- **/embeddings keeps the cap of 2.** That index build drew three 429s, 09:51:27 to 09:51:37 UTC.
+- **Re-run, in a forge:** `node scripts/bench-forge-parallelism.mjs router http://localhost:13306/v1/chat/completions delegate 1,2,4`
+
 ## Method
 
 - **Transport:** non-streamed HTTP straight to Lemonade on loopback. The forge router and the relay are not in the path.
@@ -102,7 +121,8 @@ The flat ceiling suggests the iGPU is the limit; GPU utilisation was not sampled
 - **Short identical prompts.** Prompt caching flatters them, and long agent turns (about 42k tokens) were not tested.
 - **No contention test.** Models were not run against each other for the iGPU.
 - **Not measured:** time to first token, memory per setting, power, and the context each slot gets with and without `--kv-unified`.
-- **A forge cannot use 4 slots yet:** its router queues every request, and the relay allows 2 in flight per lane.
+- **In a forge,** 4 slots need 2753-q6mt: without it the router runs one request at a time and the relay allows 2 per lane.
+- **Not measured in a forge:** two forges at once, and the fat models' limit of one (unit tests cover it).
 
 ## Pull on Demand
 

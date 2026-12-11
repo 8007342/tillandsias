@@ -85,6 +85,8 @@ for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/inst
     "scripts/preflight-fixtures-default-target.sh", "scripts/provider-limit-relay.sh",
     "scripts/test-gate-stamp-memoization.sh", "scripts/test-pending-capability-row-does-not-wedge.sh",
     "scripts/test-nix-cache-service.sh", "scripts/check-host-tools.sh",
+    -- 2761-h4fg: runs before the plan binary exists; its control reads the wrapper env.
+    "scripts/check-no-competing-gate.sh",
     -- 2763-gz9t: the plan binary hosts Lua (plan-binary-current); four release.yml jobs have no plan binary (release-asset-integrity).
     "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh" } do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end

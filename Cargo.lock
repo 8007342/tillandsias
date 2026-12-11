@@ -3511,6 +3511,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tillandsias-browser-mcp",
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
