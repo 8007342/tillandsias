@@ -1014,6 +1014,11 @@ mcp_embed_pair() {
 # (2749-mune), and is exported for the exec. A pair that cannot be resolved is
 # refused with the RESOLVER's verdict and remedy, never a bare "unsupported".
 # Run it in $(...): the exports stay in that subshell.
+# 2778-zczq: the lane tag on every Experts HTTP call this server makes (spec_answer's
+# curl); experts_retrieve's embed goes through tillandsias-plan, which sends the same
+# header (pipeline::EXPERT_LANE_HEADER).
+FP_EXPERT_LANE_HEADER="X-Tillandsias-Lane: expert"
+
 experts_retrieve_envelope() {
     local question="$1" sidx
     if [ -n "$PLAN_BIN" ] && [ -z "$question" ]; then
@@ -1182,7 +1187,9 @@ spec_answer_envelope() {
     work="$(mktemp -d "${TMPDIR:-/tmp}/spec-answer.XXXXXX")"
     qv="$work/query-vec.json"; top="$work/top.json"; synth="$work/synth.txt"; env="$work/env.json"
     # 1) embed the query (fail-soft)
-    if ! curl -fsS "$embed_ep/embeddings" -H 'Content-Type: application/json' \
+    # 2778-zczq (FORGE-ROUTER-7): every Experts call carries lane=expert, so the
+    # one Local Router serves it on the Experts lane; untagged means main.
+    if ! curl -fsS "$embed_ep/embeddings" -H 'Content-Type: application/json' -H "$FP_EXPERT_LANE_HEADER" \
         -d "$(jq -nc --arg m "$embed_model" --arg q "$(_fp_query_prefix "$embed_model")$question" '{model:$m, input:$q}')" 2>/dev/null \
         | jq -c '.data[0].embedding' > "$qv" 2>/dev/null || [ ! -s "$qv" ]; then
         rm -rf "$work"
@@ -1248,7 +1255,7 @@ ${ctx}"
     if [ -n "$synth_ep" ]; then
         payload="$(jq -nc --arg m "$synth_model" --arg s "$sys" --arg u "$question" \
             '{messages:[{role:"system",content:$s},{role:"user",content:$u}], max_tokens:320, temperature:0.2} + (if $m=="" then {} else {model:$m} end)')"
-        if curl -fsS "$synth_ep/chat/completions" -H 'Content-Type: application/json' -d "$payload" 2>/dev/null \
+        if curl -fsS "$synth_ep/chat/completions" -H 'Content-Type: application/json' -H "$FP_EXPERT_LANE_HEADER" -d "$payload" 2>/dev/null \
             | jq -r '.choices[0].message.content // empty' > "$synth" 2>/dev/null && [ -s "$synth" ]; then
             ok=1
         fi

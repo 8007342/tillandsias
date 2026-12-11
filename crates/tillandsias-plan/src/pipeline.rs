@@ -201,6 +201,11 @@ pub fn parse_base(url: &str) -> Option<(String, u16, String)> {
 /// defect that made the 706-f7mq synthesis path dead code until 718-nkm2
 /// flagged it), sets read/write timeouts, `Connection: close`. Synchronous —
 /// call from `spawn_blocking`.
+/// 2778-zczq (FORGE-ROUTER-7): the header every Experts call carries, so the
+/// one Local Router serves it on the Experts lane (no busy back-off, never a
+/// load that evicts the main model). Anything untagged is the main lane.
+pub const EXPERT_LANE_HEADER: &str = "X-Tillandsias-Lane: expert";
+
 pub fn http_post_json(
     base: &str,
     route: &str,
@@ -224,6 +229,7 @@ pub fn http_post_json(
         "POST {path}{route} HTTP/1.1\r\n\
          Host: {addr}\r\n\
          Content-Type: application/json\r\n\
+         {EXPERT_LANE_HEADER}\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n{body_str}",
         body_str.len()
@@ -2099,6 +2105,14 @@ mod tests {
         assert!(seen[0].starts_with("POST /api/chat"));
         assert!(seen[0].contains("\"num_ctx\":8192"));
         assert!(seen[1].starts_with("POST /v1/chat/completions"));
+        // 2778-zczq (FORGE-ROUTER-7): every Experts call is tagged lane=expert,
+        // on the native and the /v1 shape alike.
+        for head in seen.iter() {
+            assert!(
+                head.contains("\r\nX-Tillandsias-Lane: expert\r\n"),
+                "untagged Experts call: {head}"
+            );
+        }
     }
 
     /// The generated pack, loaded the way run_grounded loads it, leads the prompt.

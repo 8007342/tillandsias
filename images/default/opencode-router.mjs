@@ -46,6 +46,7 @@ import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs"
 import { createHash, randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { freemem, totalmem } from "node:os";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 const upstream = (process.env.TILLANDSIAS_LEMONADE_URL || "http://localhost:13305/api/v1").replace(/\/+$/, "");
 const port = Number(process.env.OPENCODE_ROUTER_PORT || 13306);
@@ -61,15 +62,51 @@ const expertsPort = Number(process.env.TILLANDSIAS_EXPERT_SERVE_PORT || 11436);
 async function experts(res, payload, controller) {
   const url = `http://localhost:${expertsPort}/v1/chat/completions`;
   const body = JSON.stringify({ ...payload, model: String(payload.model).slice(EXPERTS_PREFIX.length) });
+  // 2778-zczq: an Experts turn is on the expert lane end to end; expert-serve's
+  // own model calls carry the same tag (pipeline::EXPERT_LANE_HEADER).
+  const span = newSpan();
+  span.lane = "expert"; span.role = "EXPERTS"; span.model = String(payload.model).slice(EXPERTS_PREFIX.length);
   let r;
   try {
-    r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: controller.signal });
+    r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", [LANE_HEADER]: "expert" }, body, signal: controller.signal });
+    span.outcome = r.ok ? "ok" : "upstream_err";
   } catch (e) {
+    span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
+    emitDecision(span);
     return fail(res, 502, `Local Experts unreachable: expert-serve is not answering at localhost:${expertsPort} (${e.cause?.code || e.message}). It starts with the forge's MCP servers; check the forge lane log for "expert-serve".`);
   }
   res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/octet-stream", "cache-control": "no-store" });
   if (r.body) for await (const chunk of r.body) res.write(chunk);
   res.end();
+  emitDecision(span);
+}
+// One Local Router for the main lane and Local Experts (2778-zczq,
+// FORGE-ROUTER-7). A call is on the Experts lane when it carries the header
+// `X-Tillandsias-Lane: expert` or a body field `"lane": "expert"` (stripped
+// before anything is sent upstream), or names a tillandsias-experts/* model;
+// anything untagged is the main lane. An Experts call never waits in the busy
+// back-off (one try, then busy at once, so the caller falls to excerpts),
+// never queues behind a main turn's selection, and never sends a request into
+// a full pool (which would evict the main model). Its router.decision span
+// says lane=expert; the host maps that onto router_residency's Experts lane.
+const LANE_HEADER = "x-tillandsias-lane";
+const laneStore = new AsyncLocalStorage();
+function callLane(req, payload) {
+  const h = String(req.headers[LANE_HEADER] ?? "").trim().toLowerCase();
+  const f = String(payload?.lane ?? "").trim().toLowerCase();
+  if (payload && typeof payload === "object" && "lane" in payload) delete payload.lane;
+  return h === "expert" || f === "expert" || String(payload?.model || "").startsWith(EXPERTS_PREFIX) ? "expert" : "main";
+}
+const onExpertLane = () => laneStore.getStore() === "expert";
+// The back-off schedule's length for the calling lane: Experts get none.
+const backoffTries = () => onExpertLane() ? 0 : BACKOFF_S.length;
+// Per-lane residency as this router served it (model -> lane), for GET
+// /v1/residency. A model served on both lanes is main: never displaced.
+const SERVED_LANES = new Map();
+function noteServed(span) {
+  if (span.outcome !== "ok" || !span.model || span.model === "-") return;
+  const lane = span.lane === "expert" ? "experts" : "main";
+  if (SERVED_LANES.get(span.model) !== "main") SERVED_LANES.set(span.model, lane);
 }
 const jsonHeaders = { "content-type": "application/json" };
 const ROLE_DEFAULTS = {
@@ -331,6 +368,7 @@ function decisionRefusal(ev) {
   return null;
 }
 function emitDecision(span) {
+  noteServed(span);
   const path = process.env.OPENCODE_ROUTER_METRICS_SOCKET;
   const file = process.env.OPENCODE_ROUTER_DECISION_FILE;
   if (!path && !file) return;
@@ -413,6 +451,8 @@ function roleModel(role) {
 // answer never holds up another turn's selection.
 let queue = Promise.resolve();
 function serial(task) {
+  // 2778-zczq: an Experts call never queues behind a main turn.
+  if (onExpertLane()) return Promise.resolve().then(task);
   const next = queue.then(task, task);
   queue = next.catch(() => {});
   return next;
@@ -515,7 +555,7 @@ async function upstreamFetch(url, init, signal, perTryMs = 0) {
     try { body = JSON.parse(text); } catch {}
     const after = busyRetryAfter(r, body);
     if (after === null) return new Response(text, { status: r.status, headers: r.headers });
-    if (attempt >= BACKOFF_S.length) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`);
+    if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`);
     const wait = Math.min(after >= 0 ? after : BACKOFF_S[attempt], BACKOFF_CAP_S);
     await sleep(wait * backoffUnit(), signal);
   }
@@ -537,7 +577,7 @@ async function admitted(model, signal) {
       if (signal.aborted) throw e;
     }
     if (verdict?.admit !== false) return;
-    if (attempt >= BACKOFF_S.length) throw new Busy(`the load forecast has no room for ${model}: ${verdict.reason || "no reason given"}`);
+    if (attempt >= backoffTries()) throw new Busy(`the load forecast has no room for ${model}: ${verdict.reason || "no reason given"}`);
     await sleep(BACKOFF_S[attempt] * backoffUnit(), signal);
   }
 }
@@ -622,7 +662,7 @@ async function awaitSlot(model, catalog, signal, instead = () => null) {
     if (admits(h, model, catalog)) return model;
     const other = h && instead(h);
     if (other) return other;
-    if (attempt >= BACKOFF_S.length) {
+    if (attempt >= backoffTries()) {
       throw new Busy(h ? `the ${poolOf(model)} pool is full and ${model.id} is not loaded; loading it would evict another model`
         : `could not read which models are loaded from ${upstream}/health, so ${model.id} may not be; loading it could evict another model`);
     }
@@ -861,6 +901,7 @@ const PINNED = { fast: "FAST", code: "CODE", think: "THINK", delegate: "DELEGATE
 async function route(req, res, payload, controller) {
   if (!Array.isArray(payload.messages)) return fail(res, 400, "messages must be an array.");
   const span = newSpan();
+  if (onExpertLane()) span.lane = "expert";
   try {
     return await routeTurn(res, payload, controller, span);
   } catch (e) {
@@ -1237,6 +1278,12 @@ async function handle(req, res) {
       });
     } catch (e) { return fail(res, 502, `Local router error: ${e.message}`); }
   }
+  // 2778-zczq: which models this router served on which lane.
+  if (req.method === "GET" && req.url === "/v1/residency") {
+    const lane = l => [...SERVED_LANES].filter(([, v]) => v === l).map(([model]) => model);
+    res.writeHead(200, jsonHeaders);
+    return res.end(JSON.stringify({ main: lane("main"), experts: lane("experts") }));
+  }
   // 2574-lmrc: the effective role map, for the tray, a human or a test.
   if (req.method === "GET" && req.url === "/v1/roles") {
     const roles = Object.fromEntries(["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION", "EMBED", "IMAGE", "TTS", "TRANSCRIBE", "MUSIC"]
@@ -1300,9 +1347,12 @@ async function handle(req, res) {
       if (raw.length > 16 * 1024 * 1024) return fail(res, 413, "Request is too large.");
     }
     const payload = JSON.parse(raw);
-    if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
-    // A chat turn takes serial() itself, for selection and loading only.
-    await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
+    const lane = callLane(req, payload);
+    await laneStore.run(lane, async () => {
+      if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
+      // A chat turn takes serial() itself, for selection and loading only.
+      await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
+    });
   } catch (e) {
     if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
   }
