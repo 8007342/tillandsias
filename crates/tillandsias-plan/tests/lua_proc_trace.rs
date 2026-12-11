@@ -415,7 +415,7 @@ fn trace_truncated_capture_retains_actual_exited_status_and_code() {
     let f = Fixture::new();
     let output = f.run(
         r#"
-        local r = proc.run{argv={"printf", "abcdef"}, capture_bytes=3}
+        local r = proc.run{argv={"printf", "abcdef"}, capture_bytes=3, allow_truncated=true}
         assert(r.status == "exited" and r.code == 0 and r.truncated and not r.ok)
         assert(r.stdout == "abc")
         out.line("result:" .. json.encode(r))

@@ -1,0 +1,18 @@
+# @trace order:2800-b8st, order:1443-esm5, spec:meta-orchestration
+name: litmus:proc-run-truncation-refuses
+spec: meta-orchestration
+phase: pre-build
+description: "proc.run raises refused:proc-run:truncated when a capture drops bytes over its cap, unless the caller opts in with allow_truncated; common.proc types it as could-not-run"
+severity: high
+size: instant
+inputs:
+  - scripts/lua/test-proc-run-truncation-refuses.lua
+  - crates/tillandsias-plan/src/lua_predicate.rs
+  - crates/tillandsias-plan/src/lua_process.rs
+  - lib/lua/common/proc.lua
+critical_path:
+  - step: "a capture one byte over the cap refuses; the opt-in and common.proc return typed results"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; \"$PB\" script run scripts/lua/test-proc-run-truncation-refuses.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:proc-run-truncation-refuses:"
+expected_log: "truncated captures are refused by default"

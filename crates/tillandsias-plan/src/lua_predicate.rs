@@ -149,6 +149,7 @@ pub const PROC_RUN_FIELDS: &[&str] = &[
     "group",
     "detach",
     "capture_bytes",
+    "allow_truncated",
 ];
 
 /// The default deadline, 300 s, per the design. `timeout_ms = 0` means NO
@@ -570,6 +571,7 @@ pub(crate) fn authorize_proc(
 }
 
 fn proc_run(lua: &Lua, spec: LuaTable) -> LuaResult<LuaTable> {
+    let allow = proc_allow_truncated(&spec)?;
     let (argv, cmd) = match prepare_proc(lua, spec, "proc.run", false)? {
         PreparedProc::Refused(t) => return Ok(t),
         PreparedProc::Command { argv, command } => (argv, command),
@@ -590,9 +592,54 @@ fn proc_run(lua: &Lua, spec: LuaTable) -> LuaResult<LuaTable> {
     // shutdown_background returns now and lets those threads end on their own.
     rt.shutdown_background();
 
-    proc_result_to_lua(lua, &argv, result, wall_ms)
+    refuse_truncated(proc_result_to_lua(lua, &argv, result, wall_ms)?, allow)
 }
 
+/// ORDER 2800-b8st — a CLIPPED capture is an error unless the caller asked for one.
+/// The executor keeps at most `capture_bytes` (default 8 MiB) per fd and says
+/// so only in `truncated`; status stays "exited" and code 0. A decider that
+/// read `r.stdout` after a clean exit judged part of its input and printed a
+/// well-formed answer: measured 2026-12-11, a 9.6 MB `git diff` cut to 8 MiB
+/// gave 908 violations where the streamed .sh gave 979 (2800-fxsm). So
+/// proc.run RAISES on a capture that DROPPED bytes over its cap by default (a pipe
+/// anomaly with nothing dropped keeps its table); a caller that wants a bounded
+/// head opts in with `allow_truncated = true` and gets the clipped table,
+/// still marked `truncated = true, ok = false`.
+pub(crate) fn proc_allow_truncated(spec: &LuaTable) -> LuaResult<bool> {
+    match spec.get::<LuaValue>("allow_truncated")? {
+        LuaValue::Nil => Ok(false),
+        LuaValue::Boolean(b) => Ok(b),
+        other => Err(mlua::Error::RuntimeError(format!(
+            "proc.run: allow_truncated must be a boolean, not {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn refuse_truncated(t: LuaTable, allow: bool) -> LuaResult<LuaTable> {
+    if allow || !t.get::<Option<bool>>("truncated")?.unwrap_or(false) {
+        return Ok(t);
+    }
+    let argv0: String = t
+        .get::<Option<LuaTable>>("argv")?
+        .and_then(|a| a.get::<Option<String>>(1).ok().flatten())
+        .unwrap_or_default();
+    let dropped: u64 = t.get::<Option<u64>>("dropped")?.unwrap_or(0);
+    // SIZE truncation only. `truncated` also marks a PIPE anomaly: a detached
+    // grandchild holds the fd, the drain grace expires, and nothing over the cap
+    // was dropped (dropped = 0). That case keeps its table (ok = false), as
+    // before: raising there would break every proc.run that starts a daemon, a
+    // wider change than this order measured.
+    if dropped == 0 {
+        return Ok(t);
+    }
+    Err(mlua::Error::RuntimeError(format!(
+        "proc.run: refused:proc-run:truncated:{argv0} — the capture exceeded its cap \
+         ({dropped} byte(s) dropped), so the output is partial and cannot be judged \
+         as whole (2800-b8st). remedy: split the read (one file or range at a time), \
+         raise capture_bytes, or pass allow_truncated = true if a bounded head is \
+         what you want"
+    )))
+}
 pub(crate) fn proc_result_to_lua(
     lua: &Lua,
     argv: &[String],

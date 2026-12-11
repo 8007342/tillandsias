@@ -53,7 +53,11 @@ function M.outcome(r)
 end
 
 -- run(spec) is proc.run(spec) plus r.outcome and r.why.
+-- 2800-b8st: bare proc.run RAISES on a truncated capture; here truncation is
+-- TYPED instead (outcome "could-not-run"), so this door opts in to receive the
+-- clipped table. A caller passing allow_truncated itself keeps its own choice.
 function M.run(spec)
+    if spec.allow_truncated == nil then spec.allow_truncated = true end
     local r = proc.run(spec)
     r.outcome, r.why = M.outcome(r)
     return r

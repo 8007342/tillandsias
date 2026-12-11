@@ -3118,7 +3118,8 @@ fn capture_bytes_a_clipped_capture_is_not_ok() {
     let (status, code, ok, truncated, dropped, len): (String, i64, bool, bool, i64, i64) =
         observing(
             r#"local r = proc.run{argv = {"head", "-c", "3145728", "/dev/zero"},
-                                  capture_bytes = 1048576, timeout_ms = 60000}
+                                  capture_bytes = 1048576, allow_truncated = true,
+                                  timeout_ms = 60000}
                return r.status, r.code, r.ok, r.truncated, r.dropped, #r.stdout"#,
         )
         .unwrap();
