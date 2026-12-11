@@ -14,11 +14,14 @@ scripts/lua/check-deslop-due.lua
 scripts/lua/check-deslop-sweep-health.lua
 scripts/lua/check-enclave-network-internal.lua
 scripts/lua/check-fleet-membership.lua
+scripts/lua/check-forge-findings-persisted.lua
 scripts/lua/check-forge-languages.lua
 scripts/lua/check-landing-provenance.lua
 scripts/lua/check-ledger-distillation.lua
 scripts/lua/check-lemonade-relay-policy.lua
 scripts/lua/check-mcp-live-build.lua
+scripts/lua/check-mcp-surface.lua
+scripts/lua/check-mo-full-attestations.lua
 scripts/lua/check-native-lint-attested.lua
 scripts/lua/check-no-tracked-binaries.lua
 scripts/lua/check-order-citations-resolve.lua
