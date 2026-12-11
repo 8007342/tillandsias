@@ -412,7 +412,6 @@ scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
-scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
