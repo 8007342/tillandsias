@@ -3650,8 +3650,21 @@ _run_gate_steps() {  # $1 = root
     _gs_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _gs_plan=""
     case "$_gs_plan" in ./*) _gs_plan="$SCRIPT_DIR/${_gs_plan#./}" ;; esac
     # ORDER 2155-gpar (build speed): TILLANDSIAS_GATE_STEP_JOBS > 1 runs the steps
-    # through a worker pool; 1 (the default) is the serial loop, unchanged.
-    local _gs_jobs="${TILLANDSIAS_GATE_STEP_JOBS:-1}" _gs_f
+    # through a worker pool; 1 is the serial loop, unchanged.
+    #
+    # ORDER 2785-22yi: on Linux the REAL gate (root = this checkout) now defaults
+    # to 4. Nothing in the repo set the variable, so a plain --check ran ~350
+    # steps one at a time. Measured on yoga 2026-12-11, two forced full gates on
+    # the same tree: serial 1604 s, jobs=4 981 s, rc 0 both, and the 348
+    # pass/declared-skip verdict lines IDENTICAL (one skip message differs only
+    # by a scratch-path timestamp). The pool already refuses a gate that ran
+    # fewer step files than exist (2155-gpar), and STEP_SERIAL/STEP_LANES keep
+    # resource-holding steps apart. Darwin and msys keep 1 until a run there is
+    # measured; a fixture driving a scratch root keeps 1 unless it asks; set
+    # TILLANDSIAS_GATE_STEP_JOBS=1 to opt out.
+    local _gs_jobs_default=1
+    if [ "$_gs_root" = "$SCRIPT_DIR" ] && [ "$(uname -s 2>/dev/null)" = "Linux" ]; then _gs_jobs_default=4; fi
+    local _gs_jobs="${TILLANDSIAS_GATE_STEP_JOBS:-$_gs_jobs_default}" _gs_f
     case "$_gs_jobs" in ''|*[!0-9]*) _gs_jobs=1 ;; esac
     if [ "$_gs_jobs" -le 1 ]; then
         for _gs_f in "$_gs_root"/scripts/gate-steps.d/*.step; do
