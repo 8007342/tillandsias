@@ -1,7 +1,7 @@
 # cargo-nextest configuration for the gate's test runs (order 2243-urcy).
 #
 # RETRIES ARE OFF ON PURPOSE. A retry turns a flaky failure into a green line,
-# and the failure-set ratchet (scripts/check-test-baseline.sh) would never see
+# and the failure-set ratchet (scripts/lua/check-test-baseline.lua) would never see
 # it; a flake must stay red so it is named and fixed. The 10-run soak on yoga
 # (2026-11-23, 20 runs, 0 failures) is why no test-group serialises anything
 # here: add a group only for a test a soak NAMES, with that evidence beside it.

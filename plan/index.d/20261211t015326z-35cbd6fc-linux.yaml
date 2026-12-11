@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-inference-entrypoint-waits-on-ollama-with-no-trap-so-it-is-the-same-pid-1-shell-that-never-forwards-sigterm
+    field: status
+    value: completed
+    ts: "2026-12-11T01:53:26Z"
+    host: linux
+
+events:
+  - packet_id: the-inference-entrypoint-waits-on-ollama-with-no-trap-so-it-is-the-same-pid-1-shell-that-never-forwards-sigterm
+    event:
+      type: completed
+      ts: "2026-12-11T01:53:26Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2280 merged (5e4ee42fc): supervise.sh waits now use '|| _tsv_rc=$?', so set -e no longer kills PID 1 before forwarding SIGTERM. Real inference image, CPU stub, podman stop -t 10: bare wait 10.1 s/137; before the fix 0.11 s/143, not forwarded; after 1.0-1.8 s/0, forwarded and logged. The set -e arms of test-inference-supervise.lua were red, then green.

@@ -9306,6 +9306,26 @@ fn lemonade_store_mount_arg() -> Option<String> {
     Some(format!("{store}:{LEMONADE_ROOT_IN_CONTAINER}:rw"))
 }
 
+/// The fallback runtime base when neither `$XDG_RUNTIME_DIR` nor
+/// `/run/user/<uid>` exists (macOS, and a bare Linux shell). In tests it is a
+/// per-process scratch path removed at exit: on darwin every test that wrote
+/// the router Caddyfile, a push-event or control socket left
+/// `$TMPDIR/tillandsias-embedded` behind, which check-test-tmp-leftovers
+/// (2408-rkvd) refused, so `./build.sh --check` could not pass on a Mac.
+pub(crate) fn embedded_fallback_base() -> PathBuf {
+    #[cfg(test)]
+    {
+        tillandsias_core::test_scratch::path(format!(
+            "tillandsias-embedded-test-{}",
+            std::process::id()
+        ))
+    }
+    #[cfg(not(test))]
+    {
+        std::env::temp_dir().join("tillandsias-embedded")
+    }
+}
+
 /// Path on host to the dynamic Caddyfile written by the headless runtime,
 /// bind-mounted into the router container at `/run/router/dynamic.Caddyfile`.
 ///
@@ -9314,7 +9334,7 @@ fn router_dynamic_caddyfile_host_path() -> PathBuf {
     let base = if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
         PathBuf::from(xdg).join("tillandsias")
     } else {
-        std::env::temp_dir().join("tillandsias-embedded")
+        embedded_fallback_base()
     };
     base.join("router")
 }
@@ -9480,12 +9500,12 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
             if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
                 run_user
             } else {
-                std::env::temp_dir().join("tillandsias-embedded")
+                embedded_fallback_base()
             }
         }
         #[cfg(not(unix))]
         {
-            std::env::temp_dir().join("tillandsias-embedded")
+            embedded_fallback_base()
         }
     };
     base.join("tillandsias")
@@ -23641,6 +23661,22 @@ fn cleanup_forge_ram_workspace(project: &str, debug: bool) -> Result<(), String>
     });
     if names.lines().any(|name| expected.iter().any(|n| n == name)) {
         return Ok(());
+    }
+    // 2753-6bg3: the per-launch host files go with the forge. The launch
+    // record is bind-mounted read-only into one container and read by nothing
+    // after it exits; the push-event socket is named by this process's pid.
+    // Both were left on the host after every lane exit.
+    for name in &expected {
+        let _ = fs::remove_file(forge_launch_record_source(name));
+    }
+    // A tray serves every instance of a project on one socket: keep it while
+    // any forge of the project (another instance) still runs.
+    #[cfg(feature = "host-services")]
+    {
+        let project_forge = format!("tillandsias-{project}-forge");
+        if !names.lines().any(|n| n.starts_with(&project_forge)) {
+            lane_events::sweep_sockets(project, lane_events::pid_alive);
+        }
     }
     #[cfg(feature = "host-services")]
     local_web_preview::cleanup_departed_lane(project, instance, debug)?;

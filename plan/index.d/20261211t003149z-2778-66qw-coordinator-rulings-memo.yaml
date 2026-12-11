@@ -1,0 +1,4 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: local-experts-router-pipeline-openspec-change
+    event: {type: note, ts: "2026-12-11T00:31:49Z", host: memo, summary: "Coordinator rulings on #2288's open questions (2026-12-11): (1) acceptance (a)'s task set and margins are memo's to fix, FROZEN on trunk before any arm runs. (2) Windows (c) needs no Intel NPU host: accept on the hardware we have, test the probe's fallback with a stub, and state that the Windows NPU rung is unmeasured. (3) FastFlowLM is out of scope and not baked into the image; its licence is the operator's call, and nothing else waits on it. (4) The download policy (zero-config vs per-model prompts conflict) goes to the operator via the coordinator. (5) Docs-only PRs may rely on the queue gate. Start the packets that depend on none of these."}
