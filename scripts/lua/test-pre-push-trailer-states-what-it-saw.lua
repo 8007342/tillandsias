@@ -31,7 +31,8 @@ local WT = S.abs .. "/wt"
 local function has(s, x) return s:find(x, 1, true) ~= nil end
 
 T:must{ "git", "-C", ROOT, "worktree", "add", "--no-checkout", "--detach", "-q", WT, "HEAD", timeout_ms = 120000 }
-T:must{ "git", "-C", WT, "checkout", "-q", "HEAD", "--", "scripts", timeout_ms = 120000 }
+-- lib/lua too: the hook runs Lua checkers (check-scorable-obligation-added since 2790-nnae) that require common.*
+T:must{ "git", "-C", WT, "checkout", "-q", "HEAD", "--", "scripts", "lib/lua", timeout_ms = 120000 }
 for _, f in ipairs{ HOOK, "scripts/gate-stamp.sh" } do
     T:must{ "cp", ROOT .. "/" .. f, WT .. "/" .. f }
 end
