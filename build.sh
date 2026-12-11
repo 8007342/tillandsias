@@ -5661,9 +5661,29 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "plan_lua_run (scripts/plan-binary-probe.sh) or local-ci.sh's dead-env pilot reads a runner that never ran as an answer (2770-4fk6)"
         exit 1
     fi
+    _step "Checking the capability probe resolves a debug-only build (1154-6big)..."
+    if ! _run_lua_decider "scripts/lua/test-resolve-probe-finds-a-debug-binary.lua" 2>&1; then
+        _error "host-capability-probe.sh no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
+        exit 1
+    fi
     _step "Checking headless integration tests reach production code (1138-qvjf)..."
     if ! _run_lua_decider "scripts/lua/check-integration-tests-reach-production.lua" 2>&1; then
         _error "a headless integration test reaches nothing outside its own file — it can only test its own mocks (1138-qvjf)"
+        exit 1
+    fi
+    _step "Checking the MO-FULL attestation checker's Lua port agrees with the .sh (2764-phiz)..."
+    if ! _run_lua_decider "scripts/lua/test-check-mo-full-attestations.lua" 2>&1; then
+        _error "check-mo-full-attestations.lua and .sh disagree on a ledger, or one stopped refusing a bad one (2764-phiz)"
+        exit 1
+    fi
+    _step "Checking the pre-push lane refuses by name when the attestation checker cannot run (2764-sbrf)..."
+    if ! _run_lua_decider "scripts/lua/test-pre-push-mo-full-lane.lua" 2>&1; then
+        _error "the plan-only lane no longer refuses an attestation push by name when its Lua checker or runner is missing or stale (2764-sbrf)"
+        exit 1
+    fi
+    _step "Checking the image-build convergence test's Lua port agrees with the .sh (2765-38p7)..."
+    if ! _run_lua_decider "scripts/lua/test-image-build-convergence-parity.lua" 2>&1; then
+        _error "test-image-build-convergence .lua and .sh disagree on a world, or one stopped refusing a broken build-image.sh (2765-38p7)"
         exit 1
     fi
 
@@ -7656,8 +7676,8 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking the forge findings-persistence fixture (1063-nraf, 741-3y48; 283ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-forge-findings-persisted.sh" fixture 2>&1; then
-        _error "scripts/check-forge-findings-persisted.sh fixture failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    if ! _run_lua_decider "scripts/lua/test-forge-findings-persisted.lua" 2>&1; then
+        _error "scripts/lua/test-forge-findings-persisted.lua failed (the .sh fixture, ported in 2761-h4fg) — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the git credential helper fixture (1063-nraf; 28ms)..."

@@ -69,7 +69,7 @@ launcher returned zero (order 741-3y48).
 enclave mirror and needs no configuration. Then prove it:
 
 ```bash
-scripts/check-forge-findings-persisted.sh
+tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua
 ```
 
 `ok:no-findings` (you filed nothing, or everything is on the remote) ·

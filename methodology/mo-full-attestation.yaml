@@ -76,7 +76,7 @@ mo_full_attestation:
         code.
     ledger_gate:
       rule: >
-        `scripts/check-mo-full-attestations.sh`, wired into `./build.sh
+        `scripts/lua/check-mo-full-attestations.lua`, wired into `./build.sh
         --check`. Grammar over every ledger file (disposition, 40-hex SHAs,
         LOCAL_SHA == REMOTE_SHA, branch shape, one `## <ts> <host>` heading per
         marker); for the CURRENT host's file, each LOCAL_SHA must be a real

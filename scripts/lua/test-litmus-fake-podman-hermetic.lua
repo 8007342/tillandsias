@@ -2,7 +2,7 @@
 -- @env PATH HOME TMPDIR
 --
 -- test-litmus-fake-podman-hermetic.lua — safety fixtures for 611-kqpf: the DISPLAYED fake-mode
--- command (LITMUS_PODMAN_MODE=fake scripts/test-image-build-convergence.sh proxy, as
+-- command (LITMUS_PODMAN_MODE=fake tillandsias-plan script run scripts/lua/test-image-build-convergence.lua -- proxy, as
 -- litmus:image-build-convergence-shape advertises it) is safe in a plain shell. Ported from
 -- test-litmus-fake-podman-hermetic.sh (2399-lrg3); same six scenarios (seven checks: 3 splits rc from residue), in its order.
 --
@@ -25,6 +25,10 @@ local fixture = require "common.fixture"
 local T = fixture.new("litmus-fake-podman-hermetic")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
+-- 2766-sk43: the subject is the Lua port now; the .sh is deleted
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN end
 local W = T:scratch()
 local TLOG = W.abs .. "/timing-FIXTURES.jsonl"
 local UNSET = { "LITMUS_*", "TILLANDSIAS_PODMAN_*", "CONTAINER_HOST", "TILLANDSIAS_TIMING_LOG" }
@@ -53,7 +57,7 @@ local function spy_reset() fs.write(W.rel .. "/spy-calls.log", "") end
 local function displayed(path, extra)
     local e = { PATH = path, TILLANDSIAS_TIMING_LOG = TLOG, LITMUS_PODMAN_MODE = "fake" }
     for k, v in pairs(extra or {}) do e[k] = v end
-    local r = T:run{ SH, "scripts/test-image-build-convergence.sh", "proxy", cwd = ROOT, stdin = "",
+    local r = T:run{ PLAN, "script", "run", "scripts/lua/test-image-build-convergence.lua", "--", "proxy", cwd = ROOT, stdin = "",
         env = e, env_unset = UNSET, timeout_ms = 120000 }
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
