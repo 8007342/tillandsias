@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:1443-xkwb, order:2222-icbs, order:2377-znx4
+-- @trace order:1443-xkwb, order:2222-icbs, order:2377-znx4, order:2790-cj6j
 --
 -- test-decider-retirement.lua — check-decider-retirement.lua retires a shell decider only when its
 -- population is bootstrap scripts alone, never on an empty scan. Ported from the .sh of the same
@@ -89,6 +89,10 @@ for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/inst
     "scripts/check-no-competing-gate.sh",
     -- 2763-gz9t: the plan binary hosts Lua (plan-binary-current); four release.yml jobs have no plan binary (release-asset-integrity).
     "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh" } do want[#want + 1] = f end
+-- 2790-cj6j (triage R13): every file build.sh sources runs inside its bash process.
+for _, f in ipairs({ "scripts/with-tillandsias-builder.sh", "scripts/with-wsl2-builder.sh", "scripts/with-nix-builder.sh",
+    "scripts/common.sh", "scripts/timing-log.sh", "scripts/change-class.sh", "scripts/shared-target.sh",
+    "scripts/plan-binary-probe.sh", "scripts/remote-probe-judge.sh" }) do want[#want + 1] = f end
 for f in T:must{ "git", "-C", ROOT, "ls-files", "--", "scripts/*.ps1", "scripts/hooks/*.sh", "images/*/entrypoint*.sh" }.stdout:gmatch("[^\r\n]+") do want[#want + 1] = f end
 table.sort(entries); table.sort(want)
 T:arm("4a the allowlist is the §6.5 table", #entries > 8 and table.concat(entries, "\n") == table.concat(want, "\n"), table.concat(entries, " ") .. " / " .. table.concat(want, " "))

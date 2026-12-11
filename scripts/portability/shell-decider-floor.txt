@@ -14,7 +14,6 @@ scripts/check-plan-binary-current.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-scorable-obligation-added.sh
 scripts/check-yaml-reader-availability.sh
-scripts/test-check-credential-channel.sh
 scripts/test-claims-fleet-visible.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-host-tools.sh
@@ -24,6 +23,5 @@ scripts/test-nix-toolbox.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-plan-only-lane-structural.sh
 scripts/test-relay-preflight.sh
-scripts/test-tool-materialize.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
 scripts/verify-version-monotonic.sh

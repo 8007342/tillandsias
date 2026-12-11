@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: local-router-owns-pull-and-load
+    field: status
+    value: in_progress
+    ts: "2026-12-11T15:57:23Z"
+    host: memo
+
+events:
+  - packet_id: local-router-owns-pull-and-load
+    event:
+      type: claimed
+      ts: "2026-12-11T15:57:23Z"
+      host: memo
+      summary: |-
+        claimed 2026-12-11T15:57:23Z by linux-memo-claude-20261211t155723z on work/2778-dy4p: host-side ModelInventory (Lemonade models + ollama tags) with a licence-classed catalog; missing permissive models needs-download with size, gated ones excluded before ranking; in-forge router refuses load/pull typed. Never pulls.

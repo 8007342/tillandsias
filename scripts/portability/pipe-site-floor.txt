@@ -407,7 +407,6 @@ scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/select-work-batch.sh 41
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
-scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-nix-cache-service.sh 1
@@ -419,7 +418,6 @@ scripts scripts/test-support/github-login-fake.sh 2
 scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
 scripts scripts/test-support/secret-tool-fake.sh 1
-scripts scripts/test-tool-materialize.sh 5
 scripts scripts/test-vault-shutdown-forwards-sigterm.sh 2
 scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/tillandsias-host-push-cert.sh 2

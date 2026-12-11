@@ -41,19 +41,35 @@ local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 15000 })
 if node.code ~= 0 then verdict.could_not_run(NAME, "node not on PATH (every arm is live)") end
 local curl = fixture.which and fixture.which("curl") or "curl"
 
-local REL = "target/plan-scratch/router-unknown-residency-" .. tostring(time.now_ms())
-local ABS = ROOT .. "/" .. REL
-fs.mkdir(REL)
+-- One scratch dir per run, made by mktemp. 2794-gana: it was named by
+-- now_ms alone, so runs started in the same millisecond (a parallel gate)
+-- shared it: each overwrote the others' stub, logs and headers, and the first
+-- to finish rm -rf'd it under the rest (status=nil, sent=2).
+fs.mkdir("target/plan-scratch")
+local mk = proc.run({ argv = { "mktemp", "-d", ROOT .. "/target/plan-scratch/router-unknown-residency-XXXXXXXX" }, timeout_ms = 15000 })
+local ABS = text.trim(mk.stdout or "")
+if mk.code ~= 0 or ABS:sub(1, #ROOT + 1) ~= ROOT .. "/" then verdict.could_not_run(NAME, "mktemp -d under target/plan-scratch did not answer") end
+local REL = ABS:sub(#ROOT + 2)
 
 local WANTED = "Wanted-Coder-GGUF"
 local OTHER = "Other-LLM-GGUF"
 
--- argv: port log mode. mode is <bad reads>:<then>, where <then> is ok (the
+-- argv: ports log mode. The stub listens on a port the kernel assigns, asks
+-- the kernel for a second free port for the router, and only then writes
+-- "<stub port> <router port>" to <ports> (atomically, by rename), so the file
+-- existing means the stub is accepting. 2794-gana: the ports used to be
+-- 20000 + (now_ms % 15000), so litmuses started in the same few milliseconds
+-- (a parallel gate) drew overlapping ranges and one router sent another run's
+-- turn to a foreign stub (sent=2) or found its port taken (no answer); and
+-- nothing waited for the stub, so under load the first turn met a closed port
+-- and the router answered "Lemonade is unreachable".
+-- mode is <bad reads>:<then>, where <then> is ok (the
 -- model is loaded) or full (a full pool without it); or 404; or malformed.
 fs.write(REL .. "/lemonade.mjs", table.concat({
     'import http from "node:http";',
-    'import { appendFileSync } from "node:fs";',
-    'const [port, log, mode] = process.argv.slice(2);',
+    'import net from "node:net";',
+    'import { appendFileSync, writeFileSync, renameSync } from "node:fs";',
+    'const [ports, log, mode] = process.argv.slice(2);',
     'const [bad, then] = mode.split(":"); let reads = 0;',
     'const json = (res, code, v) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };',
     'http.createServer((req, res) => {',
@@ -72,7 +88,11 @@ fs.write(REL .. "/lemonade.mjs", table.concat({
     '    appendFileSync(log, JSON.stringify({ url: req.url, model: b.model }) + "\\n");',
     '    json(res, 200, { model: b.model, choices: [{ message: { role: "assistant", content: "SERVED-BY-STUB" } }] });',
     '  });',
-    '}).listen(Number(port), "127.0.0.1");',
+    '}).listen(0, "127.0.0.1", function () {',
+    '  const lp = this.address().port, probe = net.createServer();',
+    '  probe.listen(0, "127.0.0.1", () => { const rp = probe.address().port; probe.close(() => {',
+    '    writeFileSync(ports + ".tmp", lp + " " + rp + "\\n"); renameSync(ports + ".tmp", ports); }); });',
+    '});',
 }, "\n") .. "\n")
 
 fs.write(REL .. "/roles.json", json.encode({ profiles = {
@@ -91,20 +111,25 @@ local CASES = {
     { "7", "999:ok", "/v1/images/generations", "image" },
     { "8", "999:ok", "/v1/chat/completions", "auto" },
 }
-local base = 20000 + (time.now_ms() % 15000)
 local lines = {
     'export PATH="/usr/bin:/bin:$PATH"',
     'd="$1"; router="$2"; curl="$3"',
-    'one() { n="$1"; mode="$2"; url="$3"; req="$4"; lp="$5"; rp="$6"; : >"$d/$n.log"',
-    '  node "$d/lemonade.mjs" "$lp" "$d/$n.log" "$mode" 2>/dev/null & l=$!',
+    -- Readiness is waited for, never slept on: the stub is up once its ports
+    -- file exists, the router once ITS /health names this stub as upstream
+    -- (a foreign listener on the port cannot pass). 300 x 50 ms is a ceiling
+    -- for a node start on a loaded host, not a delay.
+    'one() { n="$1"; mode="$2"; url="$3"; req="$4"; : >"$d/$n.log"',
+    '  node "$d/lemonade.mjs" "$d/$n.ports" "$d/$n.log" "$mode" 2>>"$d/stub.err" & l=$!',
+    '  for i in $(seq 1 300); do [ -s "$d/$n.ports" ] && break; sleep 0.05; done',
+    '  read lp rp <"$d/$n.ports" || { echo "arm $n: stub never listened" >>"$d/router.err"; kill "$l" 2>/dev/null; wait "$l" 2>/dev/null; return; }',
     '  env OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://127.0.0.1:$lp/api/v1" OPENCODE_ROUTER_HOST_PROFILE=windows \\',
     '    OPENCODE_ROUTER_BACKOFF_UNIT_MS=20 OPENCODE_ROUTER_ROLES_FILE="$d/roles.json" OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" node "$router" 2>>"$d/router.err" & r=$!',
-    '  for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+    '  for i in $(seq 1 300); do "$curl" -fsS -m 1 "http://localhost:$rp/health" 2>/dev/null | grep -q ":$lp/api/v1" && break; sleep 0.05; done',
     '  "$curl" -sS -m 20 -D "$d/$n.hdr" -o "$d/$n.body" -H "content-type: application/json" --data-binary "@$d/$req.req" "http://localhost:$rp$url"',
     '  kill "$r" "$l" 2>/dev/null; wait "$r" "$l" 2>/dev/null; }',
 }
-for i, c in ipairs(CASES) do
-    lines[#lines + 1] = string.format("one %s %s %s %s %d %d", c[1], c[2], c[3], c[4], base + 2 * i, base + 2 * i + 1)
+for _, c in ipairs(CASES) do
+    lines[#lines + 1] = string.format("one %s %s %s %s", c[1], c[2], c[3], c[4])
 end
 lines[#lines + 1] = "exit 0"
 local run = proc.run({ argv = { fixture.posix_shell(), "-s", ABS, ROOT .. "/" .. ROUTER, curl },

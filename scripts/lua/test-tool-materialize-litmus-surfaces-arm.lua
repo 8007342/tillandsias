@@ -1,4 +1,4 @@
--- preflight: gate-only — runs scripts/test-tool-materialize.sh several times (nested toolbox arms); 29 s uncapped on yoga 2026-09-29
+-- preflight: gate-only — runs scripts/lua/test-tool-materialize.lua several times (nested toolbox arms); 29 s uncapped on yoga 2026-09-29
 -- @env PATH HOME TMPDIR USER LANG XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS TILLANDSIAS_HOST_KIND
 -- @trace order:1269-gfdi, spec:ci-release, order:1300-q7eq, order:2185-tmls, order:2626-yzqe
 --
@@ -33,7 +33,8 @@ local fixture = require "common.fixture"
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
 local LIT = "lit" .. "mus"
-local SUBJECT = "scripts/test-tool-materialize.sh"
+local SUBJECT = "scripts/lua/test-tool-materialize.lua"  -- the .sh retired in 2795-yr68
+local PLAN = fixture.plan_binary()
 local STEP_FILE = "openspec/" .. LIT .. "-tests/" .. LIT .. "-tool-materialization.yaml"
 
 local pass, fail, skipped, reasons = 0, 0, 0, {}
@@ -68,7 +69,7 @@ local function first_match(s, pat) for _, l in ipairs(lines(s)) do local m = l:m
 
 -- ---------------------------------------------------------------- ARM 0
 local no_toolbox, no_toolbox_tag = false, "toolbox arms skipped"
-local rc0, real = sh({ SH, SUBJECT })
+local rc0, real = sh({ PLAN, "script", "run", SUBJECT })
 local subj_skip = first_match(real, "(arms 4%-7 need [^\"]*)")
 if rc0 ~= 0 then
     bad("ARM 0: the subject fixture is RED on this host with nothing injected — every arm below would be measuring a broken baseline: " .. real:sub(-400))
@@ -117,8 +118,9 @@ else
     -- cwd = the checkout, regime forced QUIET so a genuine red stays a red.
     local arms_cmd
     for _, l in ipairs(lines(fs.read(STEP_FILE) or "")) do
-        local c = l:match('^%s*command: "(bash scripts/test%-tool%-materialize%.sh[^"]*)"$')
-        if c then arms_cmd = c; break end
+        local c = l:match('^%s*command: "(.*script run scripts/lua/test%-tool%-materialize%.lua[^"]*)"$')
+        -- YAML double-quoted: the step carries \" for a quote, and bash must see the unescaped form.
+        if c then arms_cmd = c:gsub('\\"', '"'):gsub("\\\\", "\\"); break end
     end
     local step_rc, step_out
     if not arms_cmd then
@@ -146,7 +148,7 @@ else
     end
 
     -- ------------------------------------------------------------ ARM 2
-    local skip_rc, skip_out = sh({ SH, SUBJECT }, {
+    local skip_rc, skip_out = sh({ PLAN, "script", "run", SUBJECT }, {
         TILLANDSIAS_TOOL_MATERIALIZE_FORCE_MARGIN_FAIL = "1", TILLANDSIAS_TOOL_MATERIALIZE_LOADAVG = "99.0" })
     if skip_rc ~= 0 then
         bad("ARM 2: a ratio that failed under a loaded host produced a RED (rc=" .. skip_rc .. ") — the regime guard did not fire: " .. skip_out:sub(-400))
