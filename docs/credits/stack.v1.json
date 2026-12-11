@@ -8430,6 +8430,12 @@
       "from": "crate:tillandsias-macos-tray",
       "kind": "direct",
       "optional": false,
+      "to": "crate:tillandsias-browser-mcp"
+    },
+    {
+      "from": "crate:tillandsias-macos-tray",
+      "kind": "direct",
+      "optional": false,
       "to": "crate:tillandsias-control-wire"
     },
     {
@@ -8443,6 +8449,12 @@
       "kind": "direct",
       "optional": false,
       "to": "crate:tillandsias-host-shell"
+    },
+    {
+      "from": "crate:tillandsias-macos-tray",
+      "kind": "direct",
+      "optional": false,
+      "to": "crate:tillandsias-lemonade-relay"
     },
     {
       "from": "crate:tillandsias-macos-tray",
@@ -8491,6 +8503,12 @@
       "kind": "direct",
       "optional": false,
       "to": "cargo:serde_json@1.0.149"
+    },
+    {
+      "from": "crate:tillandsias-metrics",
+      "kind": "direct",
+      "optional": false,
+      "to": "cargo:sha2@0.10.9"
     },
     {
       "from": "crate:tillandsias-metrics",
@@ -61652,7 +61670,7 @@
   "schema": "tillandsias-stack/v1",
   "summary": {
     "components": 58,
-    "edges": 3176,
+    "edges": 3179,
     "license_families": {
       "model": 7,
       "permissive": 1721,
