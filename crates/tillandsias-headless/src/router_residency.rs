@@ -419,6 +419,63 @@ impl Residency {
             .collect()
     }
 
+    /// The live source, half one: record what the router served, from one
+    /// admitted `router.decision` span (the curated socket). Only a served
+    /// call (`outcome: ok`) on a named model counts. The span's lane says
+    /// which lane ([`lane_of_span`]); a model served on both lanes is main,
+    /// never downgraded to Experts. True when the span was recorded.
+    #[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+    pub fn observe_decision(&mut self, ev: &serde_json::Value) -> bool {
+        let field = |k: &str| ev.get(k).and_then(|v| v.as_str());
+        if field("kind") != Some("router.decision") || field("outcome") != Some("ok") {
+            return false;
+        }
+        let model = match field("model") {
+            Some(m) if !m.is_empty() && m != "-" => m,
+            _ => return false,
+        };
+        let lane = lane_of_span(field("lane"));
+        match self.residents.iter_mut().find(|r| r.model == model) {
+            Some(r) => {
+                if lane != Lane::Experts {
+                    r.lane = Lane::Main;
+                }
+            }
+            None => self.residents.push(ResidentModel {
+                model: model.to_string(),
+                lane,
+                resident_mib: 0,
+            }),
+        }
+        true
+    }
+
+    /// The live source, half two: reconcile the book with what the engines
+    /// report resident now (`(model, resident MiB)`, 0 when the engine does
+    /// not say). A model no longer loaded leaves the book; a loaded model the
+    /// router never served joins it on the unknown lane (listed as main,
+    /// never displaced). `None` (no engine answered) keeps the book as is.
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+    pub fn reconcile_live(&mut self, live: Option<&[(String, u64)]>) {
+        let Some(live) = live else { return };
+        self.residents
+            .retain(|r| live.iter().any(|(m, _)| *m == r.model));
+        for (model, mib) in live {
+            match self.residents.iter_mut().find(|r| r.model == *model) {
+                Some(r) => {
+                    if *mib > 0 {
+                        r.resident_mib = *mib;
+                    }
+                }
+                None => self.residents.push(ResidentModel {
+                    model: model.clone(),
+                    lane: Lane::Unknown,
+                    resident_mib: *mib,
+                }),
+            }
+        }
+    }
+
     /// Per-lane residents and the last refusal, for `gpu.status`.
     pub fn status(&self) -> serde_json::Value {
         let lane = |main: bool| -> Vec<serde_json::Value> {
@@ -435,6 +492,28 @@ impl Residency {
             "last_refusal": self.last_refusal.as_ref().map(Refusal::to_json),
         })
     }
+}
+
+/// The lane a `router.decision` span names (2778-zczq, FORGE-ROUTER-7): an
+/// Experts call carries `lane=expert`; anything else, or nothing, is main.
+#[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+pub fn lane_of_span(lane: Option<&str>) -> Lane {
+    match lane {
+        Some("expert") => Lane::Experts,
+        _ => Lane::Main,
+    }
+}
+
+/// Feed one curated-socket line the digest admitted into the host's book.
+#[cfg(all(unix, feature = "tray"))]
+pub fn observe_line(line: &str) -> bool {
+    let Ok(ev) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    residency()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .observe_decision(&ev)
 }
 
 /// The `--experts-plan` backend: records the calls, performs none. The report
@@ -801,5 +880,102 @@ mod tests {
         assert_eq!(e.reason, RefusalReason::EngineRefused);
         assert_eq!(r.room_mib, 9000);
         assert!(r.residents.is_empty());
+    }
+
+    // 2778-zczq live source: the router's router.decision spans (the curated
+    // socket) tag lanes; the engines' live residents (gpu.status) say what is
+    // loaded. Fixture events and fixture engine lists, no model loads.
+    fn decision(lane: &str, model: &str, outcome: &str) -> serde_json::Value {
+        serde_json::json!({"v": 1, "kind": "router.decision", "session": "s-1", "trace": "t-1",
+            "harness": "claude", "profile": "linux", "lane": lane, "role": "CODE",
+            "model": model, "candidates": 1, "outcome": outcome})
+    }
+
+    #[test]
+    fn a_span_lane_expert_is_the_experts_lane_and_anything_else_is_main() {
+        assert_eq!(lane_of_span(Some("expert")), Lane::Experts);
+        for l in [
+            Some("chat"),
+            Some("delegate"),
+            Some("embed"),
+            Some(""),
+            None,
+        ] {
+            assert_eq!(lane_of_span(l), Lane::Main, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn served_decisions_fill_the_book_per_lane() {
+        let mut r = Residency::default();
+        assert!(r.observe_decision(&decision("chat", "coder", "ok")));
+        assert!(r.observe_decision(&decision("expert", "explainer", "ok")));
+        // Not served: nothing was loaded for it.
+        assert!(!r.observe_decision(&decision("expert", "nope", "busy")));
+        assert!(!r.observe_decision(&serde_json::json!({"kind": "ctx.first_turn", "model": "x"})));
+        let s = r.status();
+        assert_eq!(s["main"][0]["model"], "coder");
+        assert_eq!(s["experts"][0]["model"], "explainer");
+        assert_eq!(s["experts"][0]["lane"], "experts");
+        assert_eq!(r.residents.len(), 2);
+    }
+
+    #[test]
+    fn a_model_served_on_both_lanes_is_main() {
+        let mut r = Residency::default();
+        r.observe_decision(&decision("expert", "qwen", "ok"));
+        r.observe_decision(&decision("chat", "qwen", "ok"));
+        r.observe_decision(&decision("expert", "qwen", "ok"));
+        assert_eq!(r.residents.len(), 1);
+        assert_eq!(r.residents[0].lane, Lane::Main);
+    }
+
+    #[test]
+    fn the_live_engine_list_reconciles_the_book() {
+        let mut r = Residency::default();
+        r.observe_decision(&decision("chat", "coder", "ok"));
+        r.observe_decision(&decision("expert", "explainer", "ok"));
+        r.observe_decision(&decision("expert", "gone", "ok"));
+        r.reconcile_live(Some(&[
+            ("coder".to_string(), 4096),
+            ("explainer".to_string(), 0),
+            ("stranger".to_string(), 512),
+        ]));
+        let s = r.status();
+        // `gone` is no longer loaded; `stranger` was loaded by nobody this
+        // router served, so its lane is unknown and it is listed as main.
+        let main: Vec<_> = s["main"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["model"].clone())
+            .collect();
+        assert_eq!(
+            main,
+            vec![serde_json::json!("coder"), serde_json::json!("stranger")]
+        );
+        assert_eq!(s["main"][0]["resident_mib"], 4096);
+        assert_eq!(s["main"][1]["lane"], "unknown");
+        assert_eq!(s["experts"][0]["model"], "explainer");
+        assert_eq!(s["experts"].as_array().unwrap().len(), 1);
+        // No engine answered: the book is kept, never wiped.
+        r.reconcile_live(None);
+        assert_eq!(r.residents.len(), 3);
+    }
+
+    #[test]
+    fn an_observed_experts_resident_is_never_displaced_by_another_experts_load() {
+        let fake = Fake::default();
+        let mut r = Residency {
+            room_mib: 100,
+            ..Residency::default()
+        };
+        r.observe_decision(&decision("chat", "coder", "ok"));
+        r.reconcile_live(Some(&[("coder".to_string(), 8000)]));
+        let e = r
+            .admit(&req("explainer", Lane::Experts, 500), &fake)
+            .unwrap_err();
+        assert_eq!(e.reason, RefusalReason::WouldEvictMain);
+        assert!(fake.calls().is_empty());
     }
 }
