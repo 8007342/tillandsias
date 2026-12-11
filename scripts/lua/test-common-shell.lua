@@ -97,4 +97,16 @@ local ic, io_ = ratchet()
 T:arm("I a FIXED file left in the floor is refused (stale)", ic == 1 and io_:find("0-new:1-stale", 1, true) ~= nil,
     "rc=" .. tostring(ic) .. " " .. io_:sub(-300))
 
+
+-- J (2780-6qj5): a consumer that declares no TMPDIR, run from ANOTHER
+-- repository (the runner roots there, so common.shell takes its fallback),
+-- runs its body instead of dying with refused:script-error.
+local JR = T:git_repo()
+local JD = T:scratch("consumer")
+fs.write(JD.rel .. "/consumer.lua", '-- @env PATH\nlocal sh = require "common.shell"\n' ..
+    'local r = sh.run("j", "echo reached\\n")\nverdict.emit("ok:j:" .. tostring(r.outcome), 0)\n')
+local jr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/consumer.lua" }, cwd = JR.abs,
+    env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs }, timeout_ms = 60000 }
+T:arm("J a consumer without TMPDIR, run from another repo, runs its body", jr.code == 0 and (jr.stdout or ""):find("ok:j:ran", 1, true) ~= nil,
+    "rc=" .. tostring(jr.code) .. " " .. tostring(jr.stdout):sub(1, 200))
 T:finish()
