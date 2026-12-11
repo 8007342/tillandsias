@@ -435,6 +435,8 @@ case "${1:-}" in
     --emit-*)
         _moved="${1#--emit-}"
         echo "refused:cycle-metrics:emit-moved — scripts/cycle-metrics.sh ${1} is now: tillandsias-plan metrics-emit ${_moved} (2804-rvnj); nothing written" >&2
+        echo "  why: the --emit-* writers moved out of this script; it only reports now" >&2
+        echo "  remedy: call tillandsias-plan metrics-emit ${_moved} with the same key=value arguments" >&2
         exit 0
         ;;
 esac
