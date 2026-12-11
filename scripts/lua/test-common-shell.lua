@@ -55,14 +55,17 @@ local ok_must, err_must = pcall(sh.must, "boom", "exit 7\n")
 T:arm("E body files are removed; must() raises naming the outcome",
     #(files or {}) == 0 and not ok_must and tostring(err_must):find("failed", 1, true) ~= nil,
     "leftover files=" .. #(files or {}) .. " must err=" .. tostring(err_must))
--- F: a PATH holding git and cargo (which the pilot runs before its probe) but
--- no bash, so the probe's shell is what cannot start
+-- F: a PATH holding git, and a cargo that is `true` (the pilot runs cargo
+-- build before its probe), but no bash, so the probe's shell is what cannot
+-- start. cargo is stubbed: a REAL cargo here builds the policy binary when it
+-- is stale, and with no linker on this PATH that answers build-failed before
+-- the shell is reached (macuahuitl, land run 296; fresh on yoga, so green here).
 local W = T:scratch("noshell")
 fs.mkdir(W.rel .. "/bin")
-for _, tool in ipairs({ "git", "cargo", "rustc" }) do
-    local at = fixture.which(tool)
-    if at then T:must{ "ln", "-s", at, W.abs .. "/bin/" .. tool } end
-end
+local gat, tat = fixture.which("git"), fixture.which("true")
+if not gat or not tat then T:refuse("setup:no-git-or-true") end
+T:must{ "ln", "-s", gat, W.abs .. "/bin/git" }
+T:must{ "ln", "-s", tat, W.abs .. "/bin/cargo" }
 local f = T:run{ PLAN, "script", "run", "scripts/lua/check-no-python-scripts.lua", cwd = ROOT, timeout_ms = 300000,
     env = { PATH = W.abs .. "/bin", HOME = env.get("HOME") or W.abs, TILLANDSIAS_REPO_ROOT = ROOT } }
 local fo = (f.stdout or "") .. (f.stderr or "")
