@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-experts-router-pipeline-openspec-change
+    field: status
+    value: completed
+    ts: "2026-12-11T02:15:27Z"
+    host: linux
+
+events:
+  - packet_id: local-experts-router-pipeline-openspec-change
+    event:
+      type: completed
+      ts: "2026-12-11T02:15:27Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2288 merged (0464932575c8d142753c48a4eb508cde89ec859b): openspec/changes/local-experts-router-pipeline (proposal, design, tasks, 3 delta specs incl. the new local-experts-zero-config capability); openspec validate --strict passes; packets 2778-224q/rds6/q569/zczq/ui63/47r5/dy4p/a7pq/2fby filed and linked. The coordinator's rulings are recorded on this row.
