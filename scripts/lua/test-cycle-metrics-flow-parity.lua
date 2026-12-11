@@ -161,4 +161,32 @@ local s9, l9 = both(e1, nil, S.rel .. "/driver-mutant.lua")
 T:arm("9 MUTANT without the window cut the 2000 row wins token_max (arm 1 catches it)",
     n == 1 and l9:find("token_max: window=7d tokens=9999", 1, true) ~= nil and s9 ~= l9, "replaced=" .. n .. " " .. l9)
 
+-- 12-14 (2798-sws2): the timing-log split guard, through the TILLANDSIAS_METRICS_SPLIT_TMP seam
+-- so the host's real /tmp log is never read or written. The .sh prints the violation on stderr
+-- and nothing on stdout; the Lua prints it as its verdict line (named difference G1).
+local G = T:scratch("split")
+local function guard_run(split_dir, timing)
+    local e = { TILLANDSIAS_METRICS_SPLIT_TMP = split_dir, TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE = "1",
+        TILLANDSIAS_EXPERT_USAGE_LOG = G.abs .. "/u", TILLANDSIAS_EXPERT_HEALTH_LOG = G.abs .. "/h",
+        TILLANDSIAS_CYCLE_FLOW_LOG = G.abs .. "/f", TILLANDSIAS_TOKENS_LOG = G.abs .. "/k",
+        TILLANDSIAS_MCP_SURFACE_STAMP = G.abs .. "/no-stamp", TILLANDSIAS_TIMING_LOG = timing }
+    local unset = { "TILLANDSIAS_*", "GIT_*" }
+    local r = T:run{ PLAN, "script", "run", LUA, env = e, env_unset = unset, timeout_ms = 180000 }
+    local s = T:run{ SH, "scripts/cycle-metrics.sh", "--experts-only", env = e, env_unset = unset, timeout_ms = 180000 }
+    local last = ""
+    for l in ((r.stdout or "") .. "\n"):gmatch("([^\n]*)\n") do if l ~= "" then last = l end end
+    local sv = ((s.stderr or ""):match("(violation:metrics%-log%-split:[^\n]*)")) or ""
+    return s.code, s.stdout or "", sv, r.code, last
+end
+fs.mkdir(G.rel .. "/full"); fs.write(G.rel .. "/full/tillandsias-timing.jsonl", "{\"step\":\"x\",\"duration_ms\":1}\n{\"step\":\"y\",\"duration_ms\":2}\n")
+fs.mkdir(G.rel .. "/empty")
+local sc, so, sv, lc, lv = guard_run(G.abs .. "/full")
+T:arm("12 SPLIT a non-empty second log refuses on both sides, rc 2, the same violation (G1: stderr vs verdict line)",
+    sc == 2 and lc == 2 and so == "" and sv ~= "" and sv == lv and sv:sub(-#(G.abs .. "/full/tillandsias-timing.jsonl=2") - 1) == ":" .. G.abs .. "/full/tillandsias-timing.jsonl=2",
+    "sh=" .. sc .. " " .. sv .. " || lua=" .. lc .. " " .. lv)
+local sc2, _, sv2, lc2, lv2 = guard_run(G.abs .. "/empty")
+T:arm("13 NO-SPLIT no second log: neither side refuses", sc2 == 0 and lc2 == 0 and sv2 == "" and not lv2:find("metrics%-log%-split"), "sh=" .. sc2 .. " lua=" .. lc2 .. " " .. lv2)
+local sc3, _, sv3, lc3, lv3 = guard_run(G.abs .. "/full", G.abs .. "/named.jsonl")
+T:arm("14 NAMED TILLANDSIAS_TIMING_LOG set stands the guard down on both sides", sc3 == 0 and lc3 == 0 and sv3 == "", "sh=" .. sc3 .. " lua=" .. lc3 .. " " .. lv3)
+
 T:finish()

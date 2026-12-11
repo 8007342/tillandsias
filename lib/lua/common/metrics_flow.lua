@@ -211,6 +211,31 @@ function M.token_lines(log, days)
     }
 end
 
+-- THE SPLIT GUARD (ported in 2798-sws2; 2796-cetj named it and missed it). Two timing logs on
+-- one host, <root>/.cache/metrics and /tmp, make every runs= a partition presenting as a total,
+-- so a report that did not name its log refuses. TILLANDSIAS_TIMING_LOG set stands it down;
+-- TILLANDSIAS_METRICS_SPLIT_TMP (default /tmp) is the same fixture seam the .sh has.
+-- Returns nil, or the violation line (the caller refuses with it, rc 2).
+function M.split_guard(root)
+    if getenv("TILLANDSIAS_TIMING_LOG") then return nil end
+    local tmp = getenv("TILLANDSIAS_METRICS_SPLIT_TMP") or "/tmp"
+    local here = root .. "/.cache/metrics/tillandsias-timing.jsonl"
+    local other = (here:sub(1, #tmp + 1) == tmp .. "/") and (root .. "/.cache/metrics/tillandsias-timing.jsonl")
+        or (tmp .. "/tillandsias-timing.jsonl")
+    if other == here or not exists(other, "-s") then return nil end
+    local function count(p)
+        local r = sh({ "wc", "-l", p })
+        return r.code == 0 and (((r.stdout or ""):match("(%d+)")) or "0") or "0"
+    end
+    for _, l in ipairs{
+        "  TWO timing logs on this host. Every runs= and skippable: computed from either one",
+        "  is a PARTITION presenting as a TOTAL. The second is usually an archive plus fixture",
+        "  debris. MOVE IT ASIDE, NEVER DELETE: mv " .. other .. " " .. other .. ".<yyyymmdd>.<host>",
+        "  To read one deliberately, name it: TILLANDSIAS_TIMING_LOG=" .. here,
+    } do log.raw(l) end
+    return "violation:metrics-log-split:" .. here .. "=" .. count(here) .. ":" .. other .. "=" .. count(other)
+end
+
 function M.lines(opts)
     opts = opts or {}
     local root = opts.root

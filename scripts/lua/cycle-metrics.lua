@@ -1,5 +1,5 @@
--- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_EXPERT_USAGE_LOG TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_EXPERT_USAGE_WINDOW_BYTES TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE TILLANDSIAS_CYCLE_FLOW_LOG TILLANDSIAS_TIMING_LOG TILLANDSIAS_TOKENS_LOG TILLANDSIAS_RECUR_WINDOW_DAYS
--- @trace order:2795-8mav, order:2796-cetj, order:2791-iwvg
+-- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_EXPERT_USAGE_LOG TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_EXPERT_USAGE_WINDOW_BYTES TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE TILLANDSIAS_CYCLE_FLOW_LOG TILLANDSIAS_TIMING_LOG TILLANDSIAS_TOKENS_LOG TILLANDSIAS_RECUR_WINDOW_DAYS TILLANDSIAS_METRICS_SPLIT_TMP
+-- @trace order:2795-8mav, order:2796-cetj, order:2798-sws2, order:2791-iwvg
 --
 -- cycle-metrics.lua — the Lua port of scripts/cycle-metrics.sh, built slice by
 -- slice (R7, umbrella 2791-iwvg). Nothing calls it yet; scripts/cycle-metrics.sh
@@ -17,6 +17,9 @@ local flow = require "common.metrics_flow"
 local argv = arg or {}
 local no_experts = false
 for _, a in ipairs(argv) do if a == "--no-experts" then no_experts = true end end
+-- the split guard runs before any line, as in the .sh (2798-sws2)
+local split = flow.split_guard(experts.repo_root())
+if split then verdict.emit(split, 2) end
 for _, l in ipairs(experts.lines{ no_experts = no_experts }) do out.line(l) end
 local root = experts.repo_root()
 for _, l in ipairs(flow.lines{ root = root, plan = experts.plan_binary(), argv = argv }) do out.line(l) end
