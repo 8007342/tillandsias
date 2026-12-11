@@ -460,6 +460,18 @@ resolve_embed_pair() {
     if [ "$served_elsewhere" = 1 ]; then
         TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:${want:-backend-default}:$tried"
         TILLANDSIAS_EMBED_REMEDY="load-the-index-model-on-the-inference-service-or-rebuild-the-spec-index"
+    elif [ -n "${TILLANDSIAS_LEMONADE_UNAVAILABLE:-}" ]; then
+        # ORDER 2764-kezp: a VM guest's launcher said WHY there is no Lemonade
+        # (on macOS the guest has no inference service of its own, so the
+        # ollama remedy below would name a service that does not exist there).
+        # Same verdict head and remedy shape; unset on a Linux host.
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="unreachable:embed-pair:host-lemonade-$TILLANDSIAS_LEMONADE_UNAVAILABLE:$tried"
+        case "$TILLANDSIAS_LEMONADE_UNAVAILABLE" in
+            relay-off) TILLANDSIAS_EMBED_REMEDY="turn-on-the-host-lemonade-relay-TILLANDSIAS_LEMONADE_RELAY=1-in-the-tray-environment" ;;
+            lemonade-not-running) TILLANDSIAS_EMBED_REMEDY="start-lemonade-server-on-the-host" ;;
+            lemonade-not-installed) TILLANDSIAS_EMBED_REMEDY="install-lemonade-server-on-the-host" ;;
+            *) TILLANDSIAS_EMBED_REMEDY="read-the-tray-log-for-the-lemonade-relay-state" ;;
+        esac
     else
         TILLANDSIAS_EMBED_ENDPOINT_VERDICT="unreachable:embed-pair:$tried"
         TILLANDSIAS_EMBED_REMEDY="start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT"

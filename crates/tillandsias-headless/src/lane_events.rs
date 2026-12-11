@@ -173,12 +173,19 @@ pub(crate) fn event_dir(project: &str) -> PathBuf {
 /// Where the git container sees [`event_dir`].
 pub(crate) const MIRROR_EVENT_DIR: &str = "/run/tillandsias/push-events";
 
+/// Projects this process already listens for. A teardown sweep forgets one
+/// (2753-6bg3) so the next lane of that project binds a fresh socket.
+static STARTED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+
+fn started() -> &'static Mutex<std::collections::HashSet<String>> {
+    STARTED.get_or_init(|| Mutex::new(Default::default()))
+}
+
 /// Bind this process's listener for `project` once, and serve it on a
 /// background thread for the life of the process. `pusher_of` names the
 /// instance behind a peer address (the forge container's IP), or `None`.
 pub(crate) fn listen_for_project(project: &str, pusher_of: fn(&str, &str) -> Option<String>) {
-    static STARTED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-    let started = STARTED.get_or_init(|| Mutex::new(Default::default()));
+    let started = started();
     if !started
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -192,6 +199,46 @@ pub(crate) fn listen_for_project(project: &str, pusher_of: fn(&str, &str) -> Opt
     };
     let project = project.to_string();
     std::thread::spawn(move || serve(&project, &socket, pusher_of));
+}
+
+/// 2753-6bg3: at lane teardown, unlink this process's push-event socket for
+/// `project` and any `<pid>.sock` whose process is gone. Each listener is named
+/// by its process id and nothing unlinked it, so a host kept one dead socket per
+/// launch (lenovinha 2026-12-10: one from the day before beside this run's).
+/// `alive` answers whether a pid still runs; it is a parameter so the sweep is
+/// testable without real processes.
+pub(crate) fn sweep_sockets(project: &str, alive: impl Fn(u32) -> bool) -> usize {
+    started()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(project);
+    sweep_dir(&event_dir(project), std::process::id(), alive)
+}
+
+fn sweep_dir(dir: &Path, own: u32, alive: impl Fn(u32) -> bool) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".sock"))
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if (pid == own || !alive(pid)) && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Whether `pid` names a live process on this host.
+pub(crate) fn pid_alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
 }
 
 fn bind(dir: &Path) -> Option<UnixDatagram> {
@@ -324,5 +371,31 @@ mod tests {
             "{line}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn teardown_sweep_removes_own_and_dead_sockets_and_keeps_live_ones() {
+        let dir = std::env::temp_dir().join(format!("lane-events-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["100.sock", "200.sock", "300.sock", "notes.txt"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        // own = 100, 200 is dead, 300 is a live sibling launcher.
+        let removed = sweep_dir(&dir, 100, |pid| pid == 300);
+        let left: std::collections::BTreeSet<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(removed, 2);
+        assert_eq!(
+            left,
+            ["300.sock", "notes.txt"]
+                .map(String::from)
+                .into_iter()
+                .collect()
+        );
     }
 }

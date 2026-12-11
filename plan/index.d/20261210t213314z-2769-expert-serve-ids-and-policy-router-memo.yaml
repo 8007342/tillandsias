@@ -1,0 +1,51 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: expert-serve-model-ids-match-spec-r6
+    order: 2769-8vnf
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, spec, expert-serve]
+    related: [2766-76ha]
+    title: "expert-serve serves six model ids but spec R6 says exactly five"
+    context: |
+      Found by yoga's forge agent (2026-12-10): openspec/specs/expert-serve-grounded-pipeline
+      R6 says exactly five model ids, while crates/tillandsias-plan/src/expert_serve.rs
+      (~:34-41) serves six. One of the two is wrong.
+    next_action: "decide from history which is right (git log/blame on both); fix the spec or the code, with a litmus that compares the served list to R6"
+    exit_criteria:
+      - "The served model ids and R6 agree, and a check pins them together."
+    verifiable_closure: "a litmus comparing expert_serve's served ids to R6 fails on drift"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS
+    events:
+    - {type: filed, ts: "2026-12-10T21:33:14Z", host: memo, summary: "filed at yoga's forge agent's request"}
+  - packet_id: policy-router-module-has-no-caller
+    order: 2769-a2wv
+    status: ready
+    kind: cleanup
+    priority: p3
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [router, dead-code, headless]
+    related: [2766-76ha]
+    title: "crates/tillandsias-headless/src/policy_router.rs has no caller beyond its mod declaration"
+    context: |
+      Found by yoga's forge agent and confirmed by memo (2026-12-10): the only reference to
+      policy_router outside the file is `pub mod policy_router;` at
+      crates/tillandsias-headless/src/main.rs:265. Either it was superseded (e.g. by the
+      forge router), or a wiring step was lost.
+    next_action: "trace its history (which row added it, and what was meant to call it); then wire it in or retire it, re-pointing any litmus that pins it"
+    exit_criteria:
+      - "policy_router.rs is either called from a live path or removed, with its pins re-pointed"
+    verifiable_closure: "grep shows a caller, or the module and its pins are gone with the gate green"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-10T21:33:14Z", host: memo, summary: "filed at yoga's forge agent's request"}

@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's assignment.
+events:
+  - packet_id: check-host-tools-reports-two-installed-rustup-targets-as-missing-because-it-resolves-rustup-with-bare-command-v-and-never-applies-its-own-path-repair
+    event:
+      type: claimed
+      ts: "2026-12-10T19:40:18Z"
+      host: tlatoanis-macbook-air
+      agent_id: macos-tlatoanis-macbook-air-claude-20261210t194018z
+      summary: "claimed on macuahuitl's assignment; work ref work/1123-99jc"
+  - packet_id: check-host-tools-reports-two-installed-rustup-targets-as-missing-because-it-resolves-rustup-with-bare-command-v-and-never-applies-its-own-path-repair
+    event:
+      type: note
+      ts: "2026-12-10T19:40:18Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        fixed: the rustup-target cache resolves rustup through have() (the PATH repair cargo and rustc already get) instead of a bare command -v. scripts/test-host-tools.sh gains a positive arm (a stub rustup in a standard prefix, off PATH, listing both musl targets: neither reported MISSING) and a negative control (no rustup anywhere: reported MISSING); 26/26, and 1 red under the mutant that restores command -v. Closure is the verifiable_closure command on the gate.
