@@ -488,12 +488,14 @@ if (Test-Path $E) {
 if ("$SmokeTag" -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw "SmokeTag is empty or malformed ('$SmokeTag') - run the §0 step 2 resolve block" }
 @("run_start=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))", 'lane=in-place', "subject=$SmokeTag") | Set-Content "$E\00-run-start.txt"
 $Base = "https://github.com/8007342/tillandsias/releases/download/$SmokeTag"
-$Sums = (Invoke-WebRequest "$Base/SHA256SUMS-windows" -UseBasicParsing).Content -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+# .Content is a Byte[] for a release asset: decode it, or download to a file (2781-9dke).
+$Sums = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest "$Base/SHA256SUMS-windows" -UseBasicParsing).Content) -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
 function Get-SumsLine([string]$name) { $Sums | Where-Object { ($_ -split '\s+')[1] -in @($name, "*$name") } | Select-Object -First 1 }
 
 # 1: the installer, pinned; keep its own log and both digests.
-$Installer = (Invoke-WebRequest "$Base/install-windows.ps1" -UseBasicParsing).Content
-$tmp = Join-Path $E 'install-windows.ps1.tmp'; [IO.File]::WriteAllText($tmp, $Installer)
+$tmp = Join-Path (Resolve-Path $E) 'install-windows.ps1.tmp'
+Invoke-WebRequest "$Base/install-windows.ps1" -UseBasicParsing -OutFile $tmp
+$Installer = [IO.File]::ReadAllText($tmp)
 $got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower(); Remove-Item $tmp
 $pub = Get-SumsLine 'install-windows.ps1'
 @("computed=$got", "published=$pub") | Set-Content "$E\01-installer.sha256"
@@ -523,7 +525,8 @@ if ((Get-Content "$E\01-version.txt" -Raw) -notmatch ('(?<![0-9.])' + [regex]::E
 if ($LASTEXITCODE -ne 0) { throw "provision-once failed (exit $LASTEXITCODE)" }
 $deadline = (Get-Date).AddSeconds(60); $status = $null
 do {
-  $j = & $tray --status-once --json 2>$null
+  # Piped: a bare assignment does not wait for a GUI program (2781-9dke).
+  $j = & $tray --status-once --json 2>$null | Out-String
   if ($LASTEXITCODE -eq 0) { $status = $j | ConvertFrom-Json }
   if ($status -and $status.phase -eq 'Ready' -and $status.podman_ready) { break }
   Start-Sleep -Seconds 5
@@ -974,7 +977,9 @@ fi
 call it — but it is called HERE, on this lane's own artifact, so a future change
 to the Linux block cannot silently redefine what macOS verified.
 
-Windows PowerShell — `verify.sh` is bash, so this lane calls cosign directly:
+Windows PowerShell — `verify.sh` is bash, so this lane calls cosign directly.
+Run it in PowerShell: Git Bash rewrites the `\.` in the identity and a good
+signature then reads as bad.
 
 ```powershell
 $asset = "tillandsias-windows-x64.zip"

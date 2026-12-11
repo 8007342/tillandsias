@@ -23,7 +23,7 @@ committed_for_project: false
 ## Provenance
 
 - <https://github.com/8007342/tillandsias> — Tillandsias forge methodology and project bootstrap discipline
-- **Last updated:** 2026-11-19
+- **Last updated:** 2026-11-20
 
 ## Overview
 
@@ -110,12 +110,12 @@ Each line is a JSON object:
 - Observations help the agent understand previous runs and improve quality
 
 **Regen-trigger rules**:
-- A `severity: regen-trigger` line signals the next `/startup` to run `/bootstrap-readme` even if the README currently passes validation
+- A `severity: regen-trigger` line signals the next `/startup` to call `regenerate-readme.sh` even if the README currently passes validation
 - Use case: manifest changed in a way the validator doesn't detect (e.g., new optional dependency, architecture refactored but no file structure changed)
 
 ## Summarizer Interface
 
-A summarizer is a drop-in script (`summarize-<type>.sh`) under `/opt/summarizers/` or `<project>/.tillandsias/summarizers/`. No image populates `/opt/summarizers/` today and none ship in this repository (withdrawn, order 2114-sdj6); a project may add its own.
+Each language/framework gets a summarizer script (`summarize-<type>.sh`) under `/opt/summarizers/` in the forge image.
 
 **Contract**:
 ```bash
@@ -146,7 +146,7 @@ summarize-cargo.sh [path-to-Cargo.toml]
 ```
 
 **Registry**:
-- System summarizers would live at `/opt/summarizers/` (no image populates it today)
+- System summarizers live at `/opt/summarizers/` (forged in image)
 - Project-local summarizers at `<project>/.tillandsias/summarizers/` (optional, loaded by dispatcher)
 - Dispatcher walks both and invokes all
 
@@ -178,15 +178,22 @@ WARN: README timestamp older than 7 days (generated 2026-04-20)
 OK: Structure valid
 ```
 
-## Regeneration (`/bootstrap-readme`)
+## Dispatcher (`regenerate-readme.sh`)
 
-No dispatcher script ships: `scripts/regenerate-readme.sh` was in no image and on no PATH, and was retired under order 2114-sdj6. The `/bootstrap-readme` agent does the work itself:
+```bash
+regenerate-readme.sh [path-to-project]
+```
 
+**Algorithm**:
 1. Walk to project root (stop at `.git/`, `.tillandsias/`)
 2. Load previous `readme.traces` tail (if present)
-3. Read the project's manifests
-4. Load previous README.md; keep agent-curated `## Security`, `## Architecture`, `## Privacy` sections
-5. Write FOR HUMANS and FOR ROBOTS, append a `readme.traces` entry, validate with `check-readme-discipline.lua`
+3. For each summarizer (system + project-local), run and collect output
+4. Load previous README.md; extract agent-curated `## Security`, `## Architecture`, `## Privacy` sections
+5. Render FOR HUMANS (timestamp, banner, etc.)
+6. Render FOR ROBOTS (Tech Stack, Dependencies, Security/Architecture/Privacy TODOs if missing, Recent Changes, OpenSpec, requires_cheatsheets)
+7. Append entry to `readme.traces` (e.g., "Regenerated: 3 summarizers ran, 1 skipped")
+8. Write README.md atomically
+9. Exit 0
 
 ## requires_cheatsheets YAML Block
 
