@@ -141,7 +141,11 @@ _windows_install_candidate() {
 
 resolve_probe() {
     local candidate capabilities capabilities_rc
-    for candidate in "${TILLANDSIAS_HEADLESS_BIN:-}" ./target/release/tillandsias "$(_windows_install_candidate)" tillandsias; do
+    # ./target/debug/tillandsias (1154-6big): a debug-built host has a runnable
+    # binary only there, and reported "no runnable tillandsias binary" while one
+    # ran. AFTER release, so a release build is still preferred; held to the same
+    # runs-and-answers-accel_side test as every candidate, never accepted by path.
+    for candidate in "${TILLANDSIAS_HEADLESS_BIN:-}" ./target/release/tillandsias ./target/debug/tillandsias "$(_windows_install_candidate)" tillandsias; do
         [ -n "$candidate" ] || continue
         "$candidate" --inference-tier >/dev/null 2>&1 || continue
         # Do not put this producer behind `grep -q`: on a current, large

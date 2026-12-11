@@ -88,7 +88,7 @@ So: **commit and push every finding before you exit.** Git push routes through
 the enclave mirror and needs no configuration. Then prove it:
 
 ```bash
-scripts/check-forge-findings-persisted.sh   # ok:no-findings | ok:findings-persisted | unpersisted:<why>
+tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua   # ok:no-findings | ok:findings-persisted | unpersisted:<why>
 ```
 
 It is a GATE, not advice — a non-zero exit means work already done is about to be
