@@ -745,6 +745,22 @@ not_run_line() {
 # daily_full_run — gate the trunk tip with the selector OFF and publish the result.
 # Returns 0 (green proof published), 1 (red published), 3 (could not run). Used by
 # --daily-full and, since 2432-ik2d, by an idle run whose newest proof is stale.
+# ORDER 2767-zw6p (R1): A VERDICT IS PUBLISHED ONLY FOR THE TREE THAT WAS GATED.
+# still_gated <sha captured just before the gate> <what>: 0 when HEAD is still that
+# commit. Measured 12-09 and 12-10 (reflog): seconds after daily_full_run detached,
+# another session switched this checkout to its own branch; the gate ran a 12-07
+# tree and the queue published that red as a verdict about trunk. A switch onto a
+# GREEN tree would have published a green proof for a commit never gated. So a
+# moved checkout is could-not-run: nothing is published, pushed, evicted or
+# diagnosed, because the verdict describes neither commit. Never a pass.
+still_gated() {
+    local _now; _now="$(git rev-parse -q --verify HEAD 2>/dev/null)"
+    [ -n "$1" ] && [ "$_now" = "$1" ] && return 0
+    say "could-not-run:host:checkout-moved:$2:gated=${1:0:9}:now=${_now:0:9} — HEAD is not the commit the gate started on, so its verdict describes neither; nothing is published"
+    echo "  why: another process switched or reset this checkout while the gate ran (2767-zw6p)"
+    echo "  remedy: give the queue a checkout no session switches (its own worktree), then run again"
+    return 1
+}
 daily_full_run() {
     git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; return 3; }
     _dsha="$(git rev-parse "$REMOTE/$TRUNK")"
@@ -756,6 +772,23 @@ daily_full_run() {
       export TILLANDSIAS_SALVAGE_AUDIT_LIVE=1 TILLANDSIAS_FRONT_DOOR_LIVE=1; eval "$GATE" ) \
         < /dev/null > "$_RUNDIR/daily-full-gate.log" 2>&1
     _drc=$?
+    if ! still_gated "$_dsha" daily-full; then return 3; fi
+    # ORDER 2767-4zdm (R2): A COULD-NOT-RUN IS NOT A RED. On 12-10 a step that could not
+    # read its own script answered could-not-run and the gate exited 1; it was published
+    # as a red about trunk. build.sh names every REFUSED step as red-script:<path> and
+    # never a could-not-run (ARM 63). So a failed gate with no red-script: line whose last
+    # verdict line is could-not-run: proved nothing about trunk: nothing is published.
+    # Any named refusal, and any other failure (a compile error has no verdict line), is red.
+    if [ "$_drc" -ne 0 ] && ! grep -q '^red-script:' "$_RUNDIR/daily-full-gate.log" 2>/dev/null; then
+        _dlast="$(grep -E '^(ok|refused|violation|could-not-run|blocked|fail):' "$_RUNDIR/daily-full-gate.log" 2>/dev/null | tail -n 1)"
+        case "$_dlast" in
+            could-not-run:*)
+                say "could-not-run:host:daily-full:${_dsha:0:9}:${_dlast#could-not-run:} — a step could not run, so this run says nothing about trunk; no proof is published (log $_RUNDIR/daily-full-gate.log)"
+                echo "  why: a could-not-run is neither a pass nor a red (2767-4zdm)"
+                echo "  remedy: make the named step runnable on this host, then run --daily-full again"
+                return 3 ;;
+        esac
+    fi
     _dns="$DAILY_NS"; [ "$_drc" -eq 0 ] || _dns="$DAILY_RED_NS"
     _dref="$_dns/$(date -u +%s)"
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -776,19 +809,27 @@ if [ "$DAILY_FULL" -eq 1 ]; then
 fi
 # ORDER 2432-ik2d: AN IDLE QUEUE CUTS A STALE PROOF. Only a manual --daily-full did,
 # and a day without one froze every scoped land (2429-u3rp) without a word. Crons are
-# operator-only, so the queue does it on an EMPTY run, never with work waiting, never
-# in a dry run, never when a red daily run is newer (that needs a person, not a retry),
+# operator-only, so the queue does it on every run before its first candidate (2767-4zdm;
+# it was on an EMPTY run only, never
+# with work waiting), never in a dry run, never when the newest red is about the current
+# tip (that needs a person, not a retry),
 # and never on main/release (daily_proof refuses those first). 0 turns it off.
 DAILY_AUTO="${TILLANDSIAS_LAND_QUEUE_DAILY_AUTO:-1}"
 daily_auto_cut() {
     [ "$DAILY_AUTO" = 1 ] && [ "$DRY_RUN" -ne 1 ] || return 0
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 0
-    if daily_proof "$(git rev-parse "$REMOTE/$TRUNK")"; then return 0; fi
+    local _tip; _tip="$(git rev-parse "$REMOTE/$TRUNK")"
+    if daily_proof "$_tip"; then return 0; fi
     case "$_daily_why" in
         no-daily-run|daily-run-stale:*|daily-run-not-on-*) ;;
+        # ORDER 2767-4zdm (R2): a red about ANOTHER commit is not a verdict about this
+        # tip. 12-09 and 12-10 were reds about trees never meant (see still_gated), and
+        # refusing to re-prove a trunk that has since moved kept scoped lands off 33 h.
+        # A red about THIS tip still needs a person.
+        daily-run-red:*) [ "${_daily_why#daily-run-red:}" != "$_tip" ] || { say "daily-full:auto:not-cut:$_daily_why — the newest red is about this very tip; that needs a person, not a retry"; return 0; } ;;
         *) say "daily-full:auto:not-cut:$_daily_why"; return 0 ;;
     esac
-    say "daily-full:auto:cutting:$_daily_why — the queue is idle, so it proves trunk now (scoped lands are FULL until a fresh green proof exists)"
+    say "daily-full:auto:cutting:$_daily_why — no valid proof, so the queue proves trunk ${_tip:0:9} before its first candidate (scoped lands are FULL until a fresh green proof exists)"
     daily_full_run
 }
 
@@ -860,6 +901,9 @@ if [ -z "$_cands" ]; then
     exit 0
 fi
 
+# ORDER 2767-4zdm (R2): THE PROOF IS CUT BEFORE THE FIRST CANDIDATE, not only on an empty
+# queue: with 27 candidates waiting and no valid proof, every land gated full for 33 h.
+daily_auto_cut || true
 git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
 # ORDER 2471-8ifv: THE ATTESTATIONS ANOTHER HOST PUSHED ARE INPUTS TO THE GATE.
 # check-native-lint-attested.lua's ref_host reads refs/attest/native-lint/<tree>
@@ -1335,7 +1379,13 @@ try_batch() {
     t0=$SECONDS
     gate_env_for "$base"
     _lq_phase "${nums[0]}" train train-gate "$ids"
+    _tgh="$(git rev-parse HEAD)"
     ( _gate_clean_env; eval "$GATE" ) < /dev/null > "$_RUNDIR/train-gate.log" 2>&1; rc=$?
+    if ! still_gated "$_tgh" "train-$ids"; then
+        train_log "$ids" "$base" "$union" "could-not-run:checkout-moved" "$((SECONDS - t0))"
+        for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
+        return 0
+    fi
     gs=$((SECONDS - t0))
     if [ "$rc" -ne 0 ]; then
         _td=""
@@ -1409,11 +1459,42 @@ try_batch() {
             return 0
         fi
     fi
-    git push -q "$REMOTE" "$c:refs/heads/$TRUNK" >/dev/null 2>&1
+    # ORDER 2764-vkum: the train's push output is KEPT, as the single path's has
+    # been since 1839-fuvg. It went to /dev/null, so a hook refusal and a lost
+    # race both read train:push-did-not-land, and a refusal that named the file
+    # one member deletes (blocked:stale-base-revert, run294: #1175 sank two
+    # green 4-PR trains) split every member instead of the one that caused it.
+    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f
+    _tout="$(git push "$REMOTE" "$c:refs/heads/$TRUNK" 2>&1)"; _trc=$?
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
+    # A remote hook's lines arrive as "remote: <text>" padded with spaces; strip both.
+    _tout="$(printf '%s\n' "$_tout" | sed 's/[[:space:]]*$//; s/^remote: //')"
     if ! git merge-base --is-ancestor "$c" "$REMOTE/$TRUNK" 2>/dev/null; then
-        say "train:push-did-not-land — nothing landed; members $ids go one at a time"
-        train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
+        _tref="$(printf '%s\n' "$_tout" | grep -m1 -E '(^|: )(refused|violation|blocked|fail):|not applicable')"
+        # The files a refusal names, as the stale-base guard prints them: four
+        # spaces of indent under "Files that would be reverted".
+        _tfiles="$(printf '%s\n' "$_tout" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/{s/^    \([^ ].*\)$/\1/p;}')"
+        if [ -n "$_tfiles" ]; then
+            i=0
+            for n in "${nums[@]}"; do
+                while IFS= read -r f; do
+                    [ -n "$f" ] || continue
+                    if git cat-file -e "$base:$f" 2>/dev/null && ! git cat-file -e "${heads[$i]}:$f" 2>/dev/null; then
+                        _tcul="$_tcul$n "; _tcf="${_tcf:+$_tcf,}#$n:$f"; break
+                    fi
+                done <<< "$_tfiles"
+                i=$((i + 1))
+            done
+        fi
+        if [ -n "$_tcul" ] && [ "$(printf '%s' "$_tcul" | wc -w)" -lt "${#nums[@]}" ]; then
+            say "train:push-refused:$_tcf — ${_tref:-the push was refused}; the member deleting it leaves the train and its own gate and push judge it; the rest ride one more train"
+            _train_drop="$_train_drop$_tcul"; _train_again=1
+            train_log "$ids" "$base" "$union" "green:push-culprit=$(printf '%s' "${_tcul% }" | sed 's/ /,#/g; s/^/#/')" "$gs"
+        else
+            say "train:push-did-not-land:rc=$_trc — nothing landed; first refusal: ${_tref:-no refusal line in the push output}; members $ids go one at a time"
+            train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
+        fi
+        printf '%s\n' "$_tout" | tail -n 20 | sed 's/^/  push-output: /'
         git checkout -q --detach "$base" 2>/dev/null
         return 0
     fi
@@ -1870,8 +1951,10 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
     _sh_base="$base_sha"
     _gcmd="$GATE"
     [ "$_lane" = plan-only ] && _gcmd="$PLAN_LANE_CHECK"
+    _sgh="$(git rev-parse HEAD)"
     ( _gate_clean_env; eval "$_gcmd" ) < /dev/null > "$_glog" 2>&1
     _grc=$?
+    if ! still_gated "$_sgh" "#$num"; then requeued=$((requeued + 1)); continue; fi
     _lq_mark "$num" gate
     _lq_phase "$num" "$head" post-gate+push
     grep -o 'skip:class-selector:[^ ]*' "$_glog" > "$_RUNDIR/pr-$num-skips" 2>/dev/null || : > "$_RUNDIR/pr-$num-skips"  # 2174-dail: the gate log is removed on a green land

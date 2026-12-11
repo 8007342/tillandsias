@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-never-refuses-a-turn-on-a-bare-token-estimate
+    order: 2765-6kud
+    status: in_progress
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [router, local-models, lemonade, opencode, context-budget]
+    related: [2755-6zuw, 2691-pmru, 2764-kjun]
+    title: "the forge router refuses a 43k-token turn on a ceil(chars/3)+2048 estimate of 70k; count for real, let the server judge, and give OpenCode limits so it compacts"
+    context: |
+      Operator live session, relayed by the coordinator 2026-12-10: the last measured prompt was
+      42,999 tokens, but opencode-router.mjs fitsFor() and routeTurn()'s `need` estimated ~70,216
+      (ceil(chars/3)+2048) and refused: "cannot route: ... the largest context is 65536". The
+      file's own meter comment says an over-budget estimate "is reported, never refused". OpenCode
+      also carries no `limit` for the lemonade models, so it never auto-compacts.
+    next_action: >-
+      memo on work/2765-6kud: count with the server's /tokenize (by name), else chars/token
+      calibrated from this session's usage.prompt_tokens, else the estimate; never refuse on a
+      bare estimate, map the server's context overflow to a typed refusal (compact); write
+      limit.context/limit.output for the lemonade models; /compact must route.
+    exit_criteria:
+      - "a 43k-token / ~205k-char conversation routes when a 65536-ctx model is available"
+      - "a genuinely over-limit conversation gets a typed refusal advising /compact"
+      - "dense text is never a raw server 400: counted for real or mapped to the typed refusal"
+      - "a /compact request on a full session routes"
+      - "the generated opencode config carries limit.context and limit.output for lemonade models"
+    verifiable_closure: "the router test for 2765-6kud passes with all five arms red on linux-next before the fix"
+    unscoreable: "unpinnable-until-the-guard-exists: the guard lands in the same commit as the fix"
+    events:
+    - {type: filed, ts: "2026-12-10T20:09:06Z", host: memo, summary: "filed from the operator's live 42,999-token refusal, relayed by the coordinator"}
+    - {type: claimed, ts: "2026-12-10T20:09:06Z", host: memo, summary: "claimed by memo (Linux lane); fix on work/2765-6kud"}

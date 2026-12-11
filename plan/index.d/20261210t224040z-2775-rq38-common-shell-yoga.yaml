@@ -1,0 +1,24 @@
+packets:
+  - packet_id: common-shell-embedded-shell-runs-as-a-file
+    order: 2775-rq38
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    depends_on: [common-proc-typed-process-outcome]
+    unscoreable: "a library plus one pilot; the closure is the stdin-eating negative control failing raw and passing through the library, and a shrink-only count of raw -s/-c sites"
+    owned_files: [lib/lua/common/shell.lua, scripts/lua/test-common-shell.lua, scripts/lua/check-raw-shell-sites-ratchet.lua, scripts/portability/raw-shell-sites-floor.txt, scripts/lua/check-no-python-scripts.lua]
+    title: |
+      common.shell runs embedded POSIX shell as a file with empty stdin and set -euo pipefail, typed through common.proc; pilot check-no-python-scripts.lua; shrink-only count of raw `-s`/`-c` sites
+    context: |
+      Coordinator steering 2026-12-10 item 3 (triage report R4/L4), after common.proc (2768-ys8s, stacked on it) and
+      plan_lua_run (2770-4fk6). `bash -s` reads the script from the stdin its children inherit, so a child that reads
+      stdin eats the rest of the script silently (1520-zjmk class). common.git (R3, pilot mo-full-attest.sh) follows.
+    exit_criteria:
+      - test-common-shell.lua - a body whose first line reads stdin still reaches its second line through common.shell, while the raw posix_shell "-s" form (kept as the negative control) does not
+      - a failing producer in a pipeline (false | true) is reported failed
+      - the pilot runs its probe through common.shell and refuses could-not-run by name; a shrink-only ratchet on raw -s/-c sites is wired

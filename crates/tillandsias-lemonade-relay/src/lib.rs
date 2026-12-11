@@ -1865,7 +1865,9 @@ async fn dial_worker<D, F, S>(
 
 pub mod chat;
 pub mod embed;
-pub use chat::{AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body};
+pub use chat::{
+    AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body, chat_load_body_with_args,
+};
 
 #[cfg(test)]
 #[path = "tests.rs"]

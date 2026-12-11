@@ -116,6 +116,12 @@ pub fn normalize_query(q: &str) -> String {
 ///
 /// @trace order:1819-njan
 fn is_deterministic(env: &Envelope) -> bool {
+    // ORDER 2768-hdq8 (R11): a timed-out, endpoint-failed or uncited-prose
+    // fallback is never cached, so an identical repeat re-attempts synthesis.
+    // Keyed on the typed field, never on the digest's text.
+    if env.degraded().is_some() {
+        return false;
+    }
     if env.confidence() != crate::answer::Confidence::Unsupported {
         return true;
     }
@@ -140,8 +146,8 @@ fn pack_digest(root: &std::path::Path) -> u64 {
 }
 
 /// Bounded LRU of finished envelopes, valid for exactly one [`IndexRevision`];
-/// a different revision clears it wholesale. Refusals are cached (they are
-/// answers).
+/// a different revision clears it wholesale. Deterministic refusals are cached
+/// (they are answers); degraded fallbacks are not (2768-hdq8, R11).
 struct AnswerCache {
     cap: usize,
     revision: Option<IndexRevision>,
@@ -1024,6 +1030,60 @@ mod tests {
                 .await;
             }
             assert_eq!(n.load(Ordering::SeqCst), 1, "out-of-coverage is deterministic");
+        });
+    }
+
+    /// ORDER 2768-hdq8 (R11): a stub synthesizer slow the first time, then
+    /// fast. The budget-missed first answer is the cited retrieval-only
+    /// digest, typed degraded; the identical repeat must call the stub again
+    /// and return the full answer, which is then served from cache.
+    #[test]
+    fn expert_serve_answer_cache_never_caches_a_degraded_synthesis() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let st = cache_state(8);
+            let r = rev("aaaa");
+            let budget = Duration::from_millis(50);
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            let q = "what governs the forge?";
+            let synth = || async {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                let delay = if n == 0 { 200 } else { 1 };
+                let stub = tokio::time::sleep(Duration::from_millis(delay));
+                match tokio::time::timeout(budget, stub).await {
+                    Ok(()) => sample_envelope(),
+                    Err(_) => {
+                        sample_envelope().with_degraded(crate::answer::Degraded::SynthesisTimedOut)
+                    }
+                }
+            };
+            let first = st.cached_answer(&r, "spec", q, synth).await;
+            assert_eq!(
+                first.degraded(),
+                Some(crate::answer::Degraded::SynthesisTimedOut)
+            );
+            let second = st.cached_answer(&r, "spec", q, synth).await;
+            assert_eq!(calls.load(Ordering::SeqCst), 2, "repeat must re-attempt");
+            assert_eq!(second.degraded(), None, "the repeat is the full answer");
+            let third = st.cached_answer(&r, "spec", q, synth).await;
+            assert_eq!(calls.load(Ordering::SeqCst), 2, "a full answer is cached");
+            assert_eq!(third, second);
+        });
+    }
+
+    /// Control: a good answer is served from cache; the stub runs once.
+    #[test]
+    fn expert_serve_answer_cache_serves_a_good_answer_from_cache() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let st = cache_state(8);
+            let r = rev("aaaa");
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            for _ in 0..3 {
+                let env = ask(&st, &r, "spec", "what governs the forge?", &calls).await;
+                assert_eq!(env.degraded(), None);
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
         });
     }
 

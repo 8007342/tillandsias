@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: salvage-dirty-worktree-reports-paths-as-unstageable-and-skipped-when-it-has-in-fact-salvaged-them-so-its-summary-names-the-opposite-of-what-the-ref-carries
+    field: status
+    value: in_progress
+    ts: "2026-12-10T18:58:38Z"
+    host: lenovinha
+    story: shell-small-fixes-20261210
+
+events:
+  - packet_id: salvage-dirty-worktree-reports-paths-as-unstageable-and-skipped-when-it-has-in-fact-salvaged-them-so-its-summary-names-the-opposite-of-what-the-ref-carries
+    event:
+      type: note
+      ts: "2026-12-10T18:58:38Z"
+      host: lenovinha
+      summary: |-
+        claimed 2026-12-10: salvage stops naming captured deletions as unstageable (coordinator queue)
