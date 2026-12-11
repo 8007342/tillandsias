@@ -62,7 +62,8 @@ do
     fs.write(R.rel .. "/target/release/tillandsias-plan",
         "#!/usr/bin/env bash\n[ \"$1\" = capabilities ] && { echo script; exit 0; }\nexit 0\n")
     T:must{ "chmod", "+x", R.abs .. "/target/release/tillandsias-plan" }
-    T:must{ "touch", "-d", "2020-01-01", R.abs .. "/target/release/tillandsias-plan" }
+    -- touch -t, not -d: BSD touch refuses -d with a bare date (darwin gate red, 2026-12-11)
+    T:must{ "touch", "-t", "202001010000", R.abs .. "/target/release/tillandsias-plan" }
     fs.write(R.rel .. "/crates/tillandsias-plan/lib.rs", "// newer than the binary\n")
     fs.write(R.rel .. "/Cargo.lock", "")
     c, o = sh(R.abs, "plan_lua_run scripts/lua/x.lua", { CARGO_TARGET_DIR = "" })
