@@ -259,8 +259,9 @@ fn prepare_with(
                 "toolchain": toolchain,
                 "retry_after_s": retry_after_s,
                 "message": format!(
-                    "{toolchain} is not ready yet: its toolchain image is still being prepared; try again in {} min",
-                    retry_after_s.div_ceil(60)
+                    "{toolchain} is not ready yet: its toolchain image is still being prepared; try again in {} min; {}",
+                    retry_after_s.div_ceil(60),
+                    tillandsias_browser_mcp::server::wait_advice(retry_after_s, "toolchain.prepare")
                 ),
             });
         }
