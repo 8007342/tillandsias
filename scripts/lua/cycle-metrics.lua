@@ -1,4 +1,4 @@
--- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_EXPERT_USAGE_LOG TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_EXPERT_USAGE_WINDOW_BYTES TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE TILLANDSIAS_CYCLE_FLOW_LOG TILLANDSIAS_TIMING_LOG TILLANDSIAS_TOKENS_LOG TILLANDSIAS_RECUR_WINDOW_DAYS
+-- @env PATH HOME TMPDIR TILLANDSIAS_CYCLE_START_TS TILLANDSIAS_SKIP_MIN_RUNS TILLANDSIAS_SKIP_FLOOR_MS TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES TILLANDSIAS_PLAN_BIN TILLANDSIAS_EXPERT_USAGE_LOG TILLANDSIAS_EXPERT_HEALTH_LOG TILLANDSIAS_EXPERT_USAGE_WINDOW_BYTES TILLANDSIAS_MCP_SURFACE_STAMP TILLANDSIAS_MCP_SURFACE_MAX_AGE TILLANDSIAS_CYCLE_METRICS_SKIP_GRADE TILLANDSIAS_CYCLE_FLOW_LOG TILLANDSIAS_TIMING_LOG TILLANDSIAS_TOKENS_LOG TILLANDSIAS_RECUR_WINDOW_DAYS
 -- @trace order:2795-8mav, order:2796-cetj, order:2791-iwvg
 --
 -- cycle-metrics.lua — the Lua port of scripts/cycle-metrics.sh, built slice by
@@ -14,10 +14,15 @@
 
 local experts = require "common.metrics_experts"
 local flow = require "common.metrics_flow"
+local recurrence = require "common.metrics_recurrence"
 local argv = arg or {}
 local no_experts = false
 for _, a in ipairs(argv) do if a == "--no-experts" then no_experts = true end end
 for _, l in ipairs(experts.lines{ no_experts = no_experts }) do out.line(l) end
 local root = experts.repo_root()
-for _, l in ipairs(flow.lines{ root = root, plan = experts.plan_binary(), argv = argv }) do out.line(l) end
-verdict.emit("ok:cycle-metrics:slices=1,2", 0)
+local plan = experts.plan_binary()
+for _, l in ipairs(flow.lines{ root = root, plan = plan, argv = argv }) do out.line(l) end
+local timing = env.get("TILLANDSIAS_TIMING_LOG")
+if timing == nil or timing == "" then timing = experts.default_log(root, "tillandsias-timing.jsonl") end
+for _, l in ipairs(recurrence.lines{ root = root, plan = plan, argv = argv, stats = experts.stats, timing_log = timing }) do out.line(l) end
+verdict.emit("ok:cycle-metrics:slices=1,2,3", 0)
