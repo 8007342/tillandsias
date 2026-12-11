@@ -244,11 +244,15 @@ local_experts_backend_env() {
 #               nomic-embed-text-v1-GGUF, then any other. Never downloads. An
 #               operator-chosen model is never replaced. The index fingerprint
 #               keys on the model, so a fallback index stays separate.
-#   2 LOAD      POST <base>/load with llamacpp_args "--parallel 1 -b 2048
-#               -ub 2048": Lemonade's default n_ubatch 512 returns HTTP 500 on
-#               long chunks (cheatsheets/runtime/lemonade-role-model-benchmark.md).
-# Fail-soft: every miss prints a note:/skip: line and returns 0. Through the
-# Windows relay /load is not an allowed route.
+#   2 CHECK     ORDER 2799-px3k (FORGE-ROUTER-8: the host owns load and pull).
+#               The forge never loads. The Linux host preloads the embed model
+#               by default with llamacpp_args "--parallel 1 -b 2048 -ub 2048"
+#               (lemonade_role_preload.rs; Lemonade's default n_ubatch 512
+#               returns HTTP 500 on long chunks, see
+#               cheatsheets/runtime/lemonade-role-model-benchmark.md). This
+#               only reads GET <base>/health: listed -> ok:host-preloaded;
+#               not yet -> note:lemonade-embed-prepare:host-preload-pending.
+# Fail-soft: every miss prints a note:/skip: line and returns 0.
 # RULING (b), 2026-12-02 (coordinator; the operator may override): on Windows
 # the relay is the transport and the TRAY pre-loads the embed model host-side
 # with the pinned args (lemonade_models::tray_preload_embed). So the forge
@@ -257,6 +261,7 @@ local_experts_backend_env() {
 # nomic v1. If none is listed (the tray's preload failed and withheld them, or
 # none is downloaded) it prints a note and UNSETS TILLANDSIAS_EMBED_ENDPOINT,
 # so experts degrade exactly as with no endpoint, never reaching a 500.
+# The args the host preload uses (kept for readers; the forge sends none).
 LEMONADE_EMBED_LLAMACPP_ARGS="--parallel 1 -b 2048 -ub 2048"
 # No jq (scripts/check-jq-callsite-ratchet.sh): the /models answer is read with
 # node, which the forge image carries (node 22), on stdin; argv[1] = the model.
@@ -325,15 +330,18 @@ lemonade_embed_prepare() {
             printf 'note:lemonade-embed-prepare:models-unreachable:%s\n' "$_lep_base"
         fi
     fi
-    # Model ids are Lemonade catalog names (no quotes or backslashes), so the
-    # body is built with printf rather than a JSON tool.
-    if curl -fsS -m 180 -o /dev/null -X POST -H 'Content-Type: application/json' \
-        -d "$(printf '{"model_name":"%s","llamacpp_args":"%s"}' "$_lep_model" "$LEMONADE_EMBED_LLAMACPP_ARGS")" \
-        "$_lep_base/load" 2>/dev/null; then
-        printf 'ok:lemonade-embed-prepare:loaded:%s\n' "$_lep_model"
-    else
-        printf 'note:lemonade-embed-prepare:load-refused:%s:%s (the Windows relay does not allow /load; Lemonade auto-loads with n_ubatch 512)\n' "$_lep_model" "$_lep_base"
-    fi
+    # 2799-px3k: the host loads; the forge only checks. /health lists every
+    # resident model as "model_name":"<id>" (compact or spaced).
+    local _lep_health
+    _lep_health="$(curl -fsS -m 5 "$_lep_base/health" 2>/dev/null)" || _lep_health=""
+    case "$_lep_health" in
+        *"\"model_name\":\"$_lep_model\""* | *"\"model_name\": \"$_lep_model\""*)
+            printf 'ok:lemonade-embed-prepare:host-preloaded:%s\n' "$_lep_model"
+            ;;
+        *)
+            printf 'note:lemonade-embed-prepare:host-preload-pending:%s (the host has not loaded it yet; the host preloads it with the batch args, the forge never loads)\n' "$_lep_model"
+            ;;
+    esac
     return 0
 }
 

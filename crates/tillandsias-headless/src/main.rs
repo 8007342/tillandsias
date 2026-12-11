@@ -25798,8 +25798,10 @@ async fn run_headless_async(
     tokio::task::spawn_blocking(run_disk_usage_check);
 
     // 2609-kncz (task 4.2): host-mode preload of the `linux` role set through
-    // the host Lemonade (localhost:13305). Dark behind
-    // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
+    // the host Lemonade (localhost:13305). 2799-px3k: the EMBED models load
+    // by default (with the batch args, through the residency book); the
+    // whole role set only with TILLANDSIAS_LEMONADE_ROLE_PRELOAD=1, nothing
+    // with =0. Off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
 
