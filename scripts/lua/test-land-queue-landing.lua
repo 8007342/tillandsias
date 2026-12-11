@@ -351,8 +351,8 @@ arm("ARM 13c: a due, silent candidate is EVICTED as carried-silent before its ga
     and LQ.nlines(L:read(S.GATE_LOG)) == 2, "gates=" .. LQ.nlines(L:read(S.GATE_LOG)) .. " " .. out .. " comments: " .. cm)
 
 -- ──────────────────────────────────────────────────────────── ARM 14
--- THE PRE-BUILD LITMUS BOUND TO WHAT A CANDIDATE CHANGED RUNS AFTER A GREEN
--- GATE, AND A RED EVICTS (2723-zfsa). Pre-fix the queue ran no litmus, so a
+-- THE PRE-BUILD LITMUS BOUND TO WHAT A CANDIDATE CHANGED RUNS BESIDE THE
+-- GATE (before it since 2767-tn3v, ARM 14e/f), AND A RED EVICTS (2723-zfsa). Pre-fix the queue ran no litmus, so a
 -- candidate breaking one landed green and the red surfaced at the release cut.
 -- The decider is stubbed (its own arms are check-bound-prebuild-litmus.lua's);
 -- this arm pins the queue's reaction to each verdict.
@@ -370,7 +370,7 @@ out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'RED:  litmus:x (spec
 L:git(S, "fetch", "-q", "origin", "linux-next")
 after = L:rev(S.WORK, "origin/linux-next")
 cm = L:read(S.GH_COMMENTS)
-arm("ARM 14a: a green gate with a RED bound litmus EVICTS, naming the test on stdout and on the PR, and nothing lands",
+arm("ARM 14a: a RED bound litmus EVICTS, naming the test on stdout and on the PR, and nothing lands",
     line(out, "^evict:land%-queue:1:bound%-litmus%-red:1%-red:litmus:x") and after == before
     and has(cm, "violation:bound-prebuild-litmus:1-red:litmus:x") and not has(out, "land:1 "), out .. " comments: " .. cm)
 S = L:scaffold("arm14b")
@@ -399,4 +399,28 @@ arm("ARM 14d: a test red at trunk too and one that could not run are named skips
     and has(out, "skip:bound-prebuild-litmus:could-not-run:litmus:needs-node #1") and has(out, "bound-litmus: selected=3") and has(out, "42s #1")
     and not has(out, "evict:land-queue:1"), out)
 
+
+-- ──────────────────────────────────────────────────────────── ARM 14e/14f
+-- ORDER 2767-tn3v (R4): THE BOUND LITMUS RUNS BEFORE THE GATE, unless the
+-- candidate changes a crate whose built binary a bound test reads. Pre-fix a red
+-- bound litmus was found only after a full ~20 min gate.
+local RED_BL = "echo 'RED:  litmus:x (spec s, rc 1)'\necho 'violation:bound-prebuild-litmus:1-red:litmus:x'\nexit 1\n"
+S = L:scaffold("arm14e")
+L:candidate(S, "1405-eeee", "e.txt", "E")
+L:prs(S, { { 1, "work/1405-eeee" } })
+L:gate(S, "echo gated >> @GATE_LOG@\nexit 0\n")
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, RED_BL) })
+local gates = LQ.nlines(L:read(S.GATE_LOG))
+arm("ARM 14e: a candidate touching no plan/policy crate is judged by its bound litmus BEFORE the gate: a red evicts and the gate never runs",
+    line(out, "^evict:land%-queue:1:bound%-litmus%-red:1%-red:litmus:x") and has(out, "before-gate") and gates == 0,
+    "gates=" .. gates .. " " .. out)
+S = L:scaffold("arm14f")
+L:candidate(S, "1406-ffff", "crates/tillandsias-plan/src/x.rs", "F")
+L:prs(S, { { 1, "work/1406-ffff" } })
+L:gate(S, "echo gated >> @GATE_LOG@\nexit 0\n")
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, RED_BL) })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+arm("ARM 14f: a candidate changing crates/tillandsias-plan keeps its bound litmus AFTER the gate that builds the binary: the gate ran, then the red evicts",
+    line(out, "^bound%-litmus%-deferred:#1:after%-gate") and line(out, "^evict:land%-queue:1:bound%-litmus%-red:")
+    and has(out, "after-gate") and gates == 1, "gates=" .. gates .. " " .. out)
 T:finish()

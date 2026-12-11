@@ -784,6 +784,48 @@ still_gated() {
     echo "  remedy: give the queue a checkout no session switches (its own worktree), then run again"
     return 1
 }
+# ORDER 2767-tn3v (R4): BOUND LITMUS BEFORE THE GATE. Of the 644 pre-build tests
+# check-bound-prebuild-litmus.lua can select, 22 read a built binary, and only
+# target/release/tillandsias-plan or tillandsias-policy; the rest are tree-only
+# or run cargo themselves. So a candidate whose diff touches neither crate runs
+# its bound litmus BEFORE the ~20 min gate (a red costs minutes, not a gate);
+# one that touches them keeps the run after the gate, which builds them.
+# bound_litmus_needs_gate <base> <head>: 0 when the run must wait for the gate.
+bound_litmus_needs_gate() {
+    git diff --name-only "$1" "$2" 2>/dev/null | grep -qE '^crates/tillandsias-(plan|policy)/'
+}
+# bound_litmus_enabled: the same switch the post-gate run always used.
+bound_litmus_enabled() {
+    [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }
+}
+# single_bound_litmus <when>: the single-path run (2723-zfsa). Returns 1 when it
+# evicted the candidate, 0 otherwise (ok, or could-not-run, which never evicts).
+single_bound_litmus() {
+    _lq_phase "$num" "$head" "bound-litmus-$1"
+    _blog="$_RUNDIR/pr-$num-bound-litmus.log"
+    ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
+    _brc=$?
+    _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
+    sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num $1/p" "$_blog"
+    case "$_bv" in
+        violation:*)
+            say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — $1; log kept at $_blog"
+            pr_comment "$num" "The land queue evicted this candidate: a pre-build litmus bound to the files it changes is red, run $1 (2723-zfsa, 2767-tn3v).
+
+\`$_bv\`
+
+\`\`\`
+$(grep -E '^(RED:|      )' "$_blog" | head -n 40)
+\`\`\`
+
+Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-build\`. Log kept on the landing host at \`$_blog\`.$(evict_marker "$num" "$head_sha" "$base_sha" bound-litmus-red)"
+            evicted=$((evicted + 1))
+            return 1 ;;
+        ok:*) say "bound-litmus:#$num ${_bv#ok:bound-prebuild-litmus:} ($1)"; rm -f "$_blog" ;;
+        *) say "could-not-run:bound-litmus:#$num rc=$_brc ${_bv:-no verdict} ($1) — not evicted; log kept at $_blog" ;;
+    esac
+    return 0
+}
 daily_full_run() {
     git fetch -q "$REMOTE" "$TRUNK" || { say "could-not-run:host:daily-full:fetch-failed"; return 3; }
     _dsha="$(git rev-parse "$REMOTE/$TRUNK")"
@@ -1286,6 +1328,54 @@ train_diagnose() {
     if [ "$red" -eq 0 ]; then _td=flaky
     else _td="culprit=#$(printf '%s' "${_td_drop% }" | sed 's/ /,#/g')"; fi
 }
+# train_bound_litmus <when>: the train's bound-litmus run (2723-zfsa) on the union.
+# try_batch's base/union/nums/ids/gs are in scope. Returns 0 to go on, 1 when the
+# train stops here (a red). ORDER 2767-tn3v (R4): A RED NAMES ITS MEMBER. The run
+# is repeated on the merge chain (base+#1, base+#1+#2, ...); the first chain
+# commit that is red names the culprit, which leaves the train (its own run will
+# evict it) while the rest ride one more train. A chain commit that cannot run,
+# or a red no chain commit reproduces, is unjudged: every member goes one at a
+# time, as before. A could-not-run never evicts and never holds the train.
+train_bound_litmus() {
+    local v i k="" cv tlog="$_RUNDIR/train-bound-litmus.log"
+    local -a chain=()
+    ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$tlog" 2>&1
+    v="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog" | tail -n 1)"
+    sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids $1/p" "$tlog"
+    case "$v" in
+        ok:*) say "bound-litmus-train: $ids ${v#ok:bound-prebuild-litmus:} ($1)"; return 0 ;;
+        violation:*) ;;
+        *) say "could-not-run:bound-litmus-train: $ids $1 ${v:-no verdict} — the train is not held (log: $tlog)"; return 0 ;;
+    esac
+    while IFS= read -r i; do chain+=("$i"); done < <(git rev-list --first-parent --reverse "$base..$union")
+    if [ "${#chain[@]}" -eq "${#nums[@]}" ]; then
+        for i in "${!chain[@]}"; do
+            if [ "$i" -eq $((${#chain[@]} - 1)) ]; then cv=red
+            else
+                git checkout -q --detach "${chain[$i]}" 2>/dev/null || { k=unjudged; break; }
+                ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\${chain[\$i]}\"" ) < /dev/null > "$tlog.member-$i" 2>&1
+                case "$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog.member-$i" | tail -n 1)" in
+                    violation:*) cv=red ;; ok:*) cv=green ;; *) cv=unjudged ;;
+                esac
+            fi
+            case "$cv" in red) k="$i"; break ;; unjudged) k=unjudged; break ;; esac
+        done
+        git checkout -q --detach "$union" 2>/dev/null
+    else
+        k=unjudged
+    fi
+    if [ -n "$k" ] && [ "$k" != unjudged ]; then
+        say "train:red:bound-litmus:${v#violation:bound-prebuild-litmus:}:culprit=#${nums[$k]} $1 — it leaves the train and its own run judges it; the rest ride one more train (log: $tlog)"
+        _train_drop="$_train_drop${nums[$k]} "; _train_again=1
+        train_log "$ids" "$base" "$union" "red:bound-litmus:culprit=#${nums[$k]}" "${gs:--}"
+    else
+        say "train:red:bound-litmus:${v#violation:bound-prebuild-litmus:}:unjudged $1 — nobody is evicted by a train; members $ids go one at a time (log: $tlog)"
+        for i in "${nums[@]}"; do _train_drop="$_train_drop$i "; done
+        train_log "$ids" "$base" "$union" "red:bound-litmus" "${gs:--}"
+    fi
+    git checkout -q --detach "$base" 2>/dev/null
+    return 1
+}
 try_batch() {
     [ "$BATCH_K" -ge 2 ] 2>/dev/null || return 0
     [ "$DRY_RUN" -eq 1 ] && return 0
@@ -1410,6 +1500,13 @@ try_batch() {
     if [ -n "$PREFLIGHT" ]; then
         ( _gate_clean_env; eval "$PREFLIGHT" ) < /dev/null > "$_RUNDIR/train-preflight.log" 2>&1 || { abandon preflight-red; return 0; }
     fi
+    # ORDER 2767-tn3v (R4): bound litmus before the one gate, unless a member
+    # changes crates/tillandsias-plan or tillandsias-policy (bound_litmus_needs_gate).
+    _tbl_when=off
+    if bound_litmus_enabled; then
+        if bound_litmus_needs_gate "$base" "$union"; then _tbl_when=after-gate
+        else train_bound_litmus before-gate || return 0; fi
+    fi
     # THE ONE GATE
     t0=$SECONDS
     gate_env_for "$base"
@@ -1443,24 +1540,9 @@ try_batch() {
         git checkout -q --detach "$base" 2>/dev/null
         return 0
     fi
-    # 2723-zfsa: the pre-build litmus bound to the union's changed paths. A red
-    # evicts nobody here (a train cannot say which member broke it): every member
-    # goes one at a time, where its own run names and evicts the culprit.
-    if [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
-        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$_RUNDIR/train-bound-litmus.log" 2>&1
-        _tbv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_RUNDIR/train-bound-litmus.log" | tail -n 1)"
-        sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids/p" "$_RUNDIR/train-bound-litmus.log"
-        case "$_tbv" in
-            violation:*)
-                say "train:red:bound-litmus:${_tbv#violation:bound-prebuild-litmus:} — nobody is evicted by a train; members $ids go one at a time (log: $_RUNDIR/train-bound-litmus.log)"
-                for n in "${nums[@]}"; do _train_drop="$_train_drop$n "; done
-                train_log "$ids" "$base" "$union" "red:bound-litmus" "$gs"
-                git checkout -q --detach "$base" 2>/dev/null
-                return 0 ;;
-            ok:*) say "bound-litmus-train: $ids ${_tbv#ok:bound-prebuild-litmus:}" ;;
-            *) say "could-not-run:bound-litmus-train: $ids ${_tbv:-no verdict} — the train is not held (log: $_RUNDIR/train-bound-litmus.log)" ;;
-        esac
-    fi
+    # 2723-zfsa: the bound litmus, here only when a member changed a crate whose
+    # built binary a bound test reads; otherwise it ran before the gate (2767-tn3v).
+    if [ "$_tbl_when" = after-gate ]; then train_bound_litmus after-gate || return 0; fi
     # The tree that ships is the tree that gated: re-read the trunk.
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
     now="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)"
@@ -1940,6 +2022,17 @@ $_nlwhy
         rm -f "$_rlog"
     fi
     _lq_mark "$num" plan-refresh
+    # ORDER 2767-tn3v (R4): bound litmus before the gate, unless the candidate
+    # changes a crate whose built binary a bound test reads (bound_litmus_needs_gate).
+    _bl_when=after-gate
+    if [ "$_lane" != plan-only ] && bound_litmus_enabled; then
+        if bound_litmus_needs_gate "$base_sha" HEAD; then
+            say "bound-litmus-deferred:#$num:after-gate — the candidate changes crates/tillandsias-plan or tillandsias-policy, whose built binary bound tests read"
+        else
+            _bl_when=before-gate
+            single_bound_litmus before-gate || continue
+        fi
+    fi
     _lq_phase "$num" "$head" preflight
     # ── ORDER 1765-q7rg: THE PREFLIGHT DOOR BEFORE THE FULL GATE ─────────────
     # The tree-only deciders answer in about a minute; a decider-level red
@@ -2118,36 +2211,11 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
     # ── ORDER 2723-zfsa: THE PRE-BUILD LITMUS BOUND TO WHAT THIS CANDIDATE CHANGED ──
     # ./build.sh --check runs no litmus (748-tkjx), so a change that broke a
     # pre-build litmus landed green and the red surfaced only at the release cut:
-    # 16 at once on v56.12.9.1 (2026-12-09). check-bound-prebuild-litmus.lua runs
-    # exactly the tests litmus-covering-specs.sh maps the candidate's paths to;
-    # a candidate touching no covered path runs none. A red evicts with the test
-    # named; could-not-run is this host's state and evicts nobody. The plan-only
-    # lane is exempt (ledger data, no bound litmus). Empty
-    # TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS disables it (fixtures).
-    if [ "$_lane" != plan-only ] && [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }; then
-        _lq_phase "$num" "$head" bound-litmus
-        _blog="$_RUNDIR/pr-$num-bound-litmus.log"
-        ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
-        _brc=$?
-        _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
-        sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num/p" "$_blog"
-        case "$_bv" in
-            violation:*)
-                say "evict:land-queue:$num:bound-litmus-red:${_bv#violation:bound-prebuild-litmus:} — log kept at $_blog"
-                pr_comment "$num" "The land queue evicted this candidate: the gate was green, but a pre-build litmus bound to the files it changes is red (2723-zfsa).
-
-\`$_bv\`
-
-\`\`\`
-$(grep -E '^(RED:|      )' "$_blog" | head -n 40)
-\`\`\`
-
-Reproduce with \`scripts/run-litmus-test.sh <spec> --test <test> --phase pre-build\`. Log kept on the landing host at \`$_blog\`.$(evict_marker "$num" "$head_sha" "$base_sha" bound-litmus-red)"
-                evicted=$((evicted + 1))
-                continue ;;
-            ok:*) say "bound-litmus:#$num ${_bv#ok:bound-prebuild-litmus:}"; rm -f "$_blog" ;;
-            *) say "could-not-run:bound-litmus:#$num rc=$_brc ${_bv:-no verdict} — not evicted; log kept at $_blog" ;;
-        esac
+    # 16 at once on v56.12.9.1 (2026-12-09). A candidate that touched the plan or
+    # policy crate runs it HERE, after the gate built them; every other one ran it
+    # before the gate (2767-tn3v, single_bound_litmus). The plan-only lane is exempt.
+    if [ "$_lane" != plan-only ] && [ "$_bl_when" = after-gate ] && bound_litmus_enabled; then
+        single_bound_litmus after-gate || continue
     fi
 
     # ── THE TREE THAT SHIPS MUST BE THE TREE THAT GATED ──────────────────────

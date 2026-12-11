@@ -913,4 +913,42 @@ arm("ARM 70c (control): a door that cannot answer is could-not-run; the candidat
     line(out, "^could%-not%-run:land%-queue:75:stale%-base%-revert%-door:hook%-absent:") and gates(S) == 1
         and not line(out, "^evict:land%-queue:75:stale"), "gates=" .. gates(S) .. " " .. out)
 
+
+-- ──────────────────────────────────────────────────────────── ARM 71
+-- ORDER 2767-tn3v (R4): A TRAIN'S BOUND LITMUS RUNS BEFORE ITS GATE, AND A RED
+-- NAMES ITS MEMBER. Pre-fix the run came after the one gate, and a red sent every
+-- member one at a time (ARM 67) because the train could not say who broke it. The
+-- stub is red only on a tree holding b71.txt, so #72 is the culprit: it leaves,
+-- #71 rides on (alone, so solo) and lands, and no gate is spent on the red train.
+local function bl71(S0, body)
+    local p = S0.dir .. "/bound-litmus.sh"
+    L:must("printf '%s' " .. q(body) .. " > " .. q(p))
+    return "bash " .. p
+end
+S = L:scaffold("arm71a")
+prs_n(S, cands(S, { { "1711-aaaa", "a71.txt", "A", 71 }, { "1712-bbbb", "b71.txt", "B", 72 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S,
+    "if [ -e b71.txt ]; then echo 'violation:bound-prebuild-litmus:1-red:litmus:x'; exit 1; fi\necho 'ok:bound-prebuild-litmus:1 ran'\nexit 0\n") })
+arm("ARM 71a: a train's red bound litmus, run BEFORE its gate, names the member that broke it; that member is evicted and the other lands",
+    line(out, "^train:red:bound%-litmus:1%-red:litmus:x:culprit=#72 before%-gate") and line(out, "^land:71 ")
+        and line(out, "^evict:land%-queue:72:bound%-litmus%-red:") and gates(S) == 1,
+    "gates=" .. gates(S) .. " " .. out)
+-- 71b CONTROL: a bound litmus that cannot run never holds the train and never evicts.
+S = L:scaffold("arm71b")
+prs_n(S, cands(S, { { "1713-aaaa", "a71b.txt", "A", 73 }, { "1714-bbbb", "b71b.txt", "B", 74 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S,
+    "echo 'could-not-run:bound-prebuild-litmus:no base'\nexit 3\n") })
+arm("ARM 71b (control): a could-not-run bound litmus neither holds the train nor evicts; both land on one gate",
+    line(out, "^could%-not%-run:bound%-litmus%-train: #73,#74 before%-gate") and line(out, "^land:73 .*train=")
+        and line(out, "^land:74 .*train=") and gates(S) == 1, "gates=" .. gates(S) .. " " .. out)
+-- 71c: a member touching crates/tillandsias-plan defers the train's run to after the gate.
+S = L:scaffold("arm71c")
+prs_n(S, cands(S, { { "1715-aaaa", "crates/tillandsias-plan/a.rs", "A", 75 }, { "1716-bbbb", "b71c.txt", "B", 76 } }))
+L:gate(S, GATED)
+out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S, "echo 'ok:bound-prebuild-litmus:2 ran'\nexit 0\n") })
+arm("ARM 71c: a train with a member changing crates/tillandsias-plan runs its bound litmus AFTER the gate, and lands",
+    line(out, "^bound%-litmus%-train: #75,#76 2 ran %(after%-gate%)") and line(out, "^land:75 .*train=") and gates(S) == 1,
+    "gates=" .. gates(S) .. " " .. out)
 T:finish()
