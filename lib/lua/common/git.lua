@@ -64,11 +64,25 @@ function M.rev(ref, dir)
     return nowhy(r)
 end
 
--- exit 128 with "not a git repository" is git's answer; any other 128 is not.
+-- exit 128 saying the directory is not a repository is git's answer; any other
+-- 128 is not. Git has three phrasings: no .git at all ("not a git repository"),
+-- and a .git FILE that is malformed ("invalid gitfile format") or points at
+-- nothing ("gitfile does not point to a valid repository"). The litmus
+-- committable-branch-guard-shape builds the last one (2779-h9hn).
+local NOT_A_REPO = {
+    "not a git repository",
+    "invalid gitfile format",
+    "does not point to a valid repository",
+}
 function M.git_dir(dir)
     local r = M.run({ "rev-parse", "--absolute-git-dir" }, { cwd = dir })
     if r.outcome == "ran" then return first_line(r.stdout) end
-    if r.outcome == "failed" and (r.stderr or ""):lower():find("not a git repository", 1, true) then return false end
+    if r.outcome == "failed" and r.code == 128 then
+        local e = (r.stderr or ""):lower()
+        for _, p in ipairs(NOT_A_REPO) do
+            if e:find(p, 1, true) then return false end
+        end
+    end
     return nowhy(r)
 end
 

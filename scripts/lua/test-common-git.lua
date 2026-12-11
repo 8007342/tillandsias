@@ -42,6 +42,16 @@ T:arm("C rev answers a sha, and false (git's answer) for a missing ref", r1 == a
 local g1 = G.git_dir("/")
 T:arm("D git_dir is false outside a repository", g1 == false, tostring(g1))
 
+-- D2: a .git FILE is a repository marker git can reject in its own words. Inside
+-- the checkout, so without the file each dir WOULD resolve (to the checkout):
+-- false here means git read the file and said "not a repository".
+local GF1, GF2 = T:scratch("gitfile-dangling"), T:scratch("gitfile-malformed")
+fs.write(GF1.rel .. "/.git", "gitdir: /nonexistent-common-git-fixture")
+fs.write(GF2.rel .. "/.git", "this is not a gitfile\n")
+local d1, d2 = G.git_dir(GF1.abs), G.git_dir(GF2.abs)
+T:arm("D2 git_dir is false for a dangling or malformed .git file (not no-answer)",
+    d1 == false and d2 == false, tostring(d1) .. " / " .. tostring(d2))
+
 must({ "checkout", "-q", "--detach" }, A.abs)
 local br = G.branch(A.abs)
 must({ "checkout", "-q", "-" }, A.abs)
