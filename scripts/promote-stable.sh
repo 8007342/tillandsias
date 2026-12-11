@@ -344,6 +344,44 @@ done <<EOF
 $(find "$REPO_ROOT/plan" -type f \( -iname "*e2e*" -o -iname "*smoke*" -o -iname "*findings*" \) 2>/dev/null)
 EOF
 
+# ATTESTATION REFS ARE EVIDENCE TOO (order 2802-uqt4, coordinator p1, 2026-12-11). The smoke skill now
+# records each run as refs/attest/smoke/<darwin|msys|linux>/<commit> (attest-smoke.lua),
+# and check-smoke-attested.lua is the decider over them: a platform counts only when its
+# ref names that platform and that commit and says exactly `pass`, so a partial, a fail
+# or a ref copied under another name never counts. v56.12.10.1 had a pass ref on all three
+# platforms and was still refused here, because this gate read only report files. The
+# decider is asked for the TAG'S commit; a platform it passes is covered, and the report
+# scan above stays the fallback for a platform it does not.
+_sa_plan="${TILLANDSIAS_PLAN_BIN:-$(command -v tillandsias-plan || true)}"
+if [ -n "$_sa_plan" ] && [ -x "$_sa_plan" ]; then
+    _sa_rc=0
+    _sa_out="$(cd "$REPO_ROOT" && "$_sa_plan" script run scripts/lua/check-smoke-attested.lua -- --version "$TAG" 2>/dev/null)" || _sa_rc=$?
+    _sa_last="${_sa_out##*$'\n'}"
+    _sa_pass=""
+    # Only the two JUDGED shapes count, each with its own exit code and a commit sha in the
+    # third field: a usage or unknown-rc refusal (rc 2) names no platform and judged nothing.
+    _sa_hex='[0-9a-f]\{7,40\}'
+    _sa_kind=""
+    if [ "$_sa_rc" -eq 0 ] && printf '%s\n' "$_sa_last" | grep -q "^ok:smoke-attested:$_sa_hex:[a-z,]*$"; then _sa_kind=ok
+    elif [ "$_sa_rc" -eq 1 ] && printf '%s\n' "$_sa_last" | grep -q "^refused:smoke-attested:$_sa_hex:"; then _sa_kind=refused; fi
+    case "$_sa_kind" in
+        ok) _sa_pass="${_sa_last##*:}" ;;
+        refused)
+            # every platform asked for that the refusal does not list as missing or not-pass
+            _sa_bad=" ${_sa_last#refused:smoke-attested:*:} "
+            for _q in darwin msys linux; do
+                case "$_sa_bad" in *" $_q="*) ;; *) _sa_pass="$_sa_pass,$_q" ;; esac
+            done ;;
+    esac
+    for _q in $(printf '%s' "$_sa_pass" | tr ',' ' '); do
+        case "$_q" in darwin) _q=macos ;; msys) _q=windows ;; linux) ;; *) continue ;; esac
+        case " $_ev_found " in *" $_q "*) continue ;; esac
+        _ev_found="$_ev_found $_q"
+        _ev_src="$_ev_src
+  $_q	attestation ref (check-smoke-attested.lua --version $TAG)"
+    done
+fi
+
 _ev_missing=""
 for _p in $_ev_required; do
     case " $_ev_found " in *" $_p "*) ;; *) _ev_missing="$_ev_missing,$_p" ;; esac
