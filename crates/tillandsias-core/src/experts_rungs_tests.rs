@@ -450,7 +450,8 @@ fn nothing_new_is_placed_on_an_unprobed_igpu_or_npu() {
         p.unused_devices,
         vec![DeviceNote {
             device: "gpu1".into(),
-            reason: Reason::DeviceNotDelivered
+            reason: Reason::DeviceNotDelivered,
+            model: None,
         }]
     );
 }
@@ -621,7 +622,8 @@ fn a_device_that_failed_its_probe_is_named_and_unused() {
     .unwrap();
     assert!(p.unused_devices.contains(&DeviceNote {
         device: "npu0".into(),
-        reason: Reason::ProbeFailed
+        reason: Reason::ProbeFailed,
+        model: None,
     }));
 }
 
@@ -659,5 +661,332 @@ fn the_plan_is_pure() {
     for row in TABLE {
         let m = (row.m)();
         assert_eq!(plan(&m), plan(&m), "{}", row.class);
+    }
+}
+
+// ------------------------------------------------- 2778-47r5: measured probe
+
+mod measured {
+    //! Placement read from the probe record (order 2778-47r5). The records
+    //! are fixtures; no real probe runs.
+    //!
+    //! @trace order:2778-47r5
+
+    use super::*;
+    use crate::experts_probe::*;
+    use std::collections::BTreeMap;
+
+    const EMB: &str = "Qwen3-Embedding-0.6B-GGUF";
+    const LARGE: &str = "Qwen3.5-2B-GGUF";
+    const SMALL: &str = "Qwen3.5-0.8B-GGUF";
+
+    fn engine(kind: DeviceKind) -> &'static str {
+        match kind {
+            DeviceKind::Cpu => "llama.cpp-cpu",
+            DeviceKind::Npu => "openvino",
+            _ => "llama.cpp-vulkan",
+        }
+    }
+
+    fn vers(m: &Measurement, driver: &str) -> BTreeMap<String, DeviceVersions> {
+        m.devices
+            .iter()
+            .map(|d| {
+                (
+                    d.id.clone(),
+                    DeviceVersions {
+                        engine: engine(d.kind).into(),
+                        engine_version: "b1".into(),
+                        driver_version: driver.into(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// A record: `agrees`, measured (prefill, decode).
+    fn rec(
+        m: &Measurement,
+        device: &str,
+        model: &str,
+        agrees: bool,
+        speed: (Option<f64>, Option<f64>),
+    ) -> ProbeRecord {
+        let kind = m.devices.iter().find(|d| d.id == device).unwrap().kind;
+        ProbeRecord {
+            schema_version: PROBE_SCHEMA_VERSION,
+            key: ProbeKey {
+                device: device.into(),
+                device_kind: kind,
+                engine: engine(kind).into(),
+                engine_version: "b1".into(),
+                driver_version: "drv-1".into(),
+                model: model.into(),
+            },
+            prompt_set: PROMPT_SET_ID.into(),
+            runs: PROBE_RUNS,
+            agreement: if agrees {
+                Agreement::Agrees {
+                    method: AgreeMethod::Cosine,
+                }
+            } else {
+                Agreement::Disagrees {
+                    disagreement: Disagreement::NonFinite { run: 3, prompt: 0 },
+                }
+            },
+            prefill_tps: speed.0,
+            decode_tps: speed.1,
+            measured_at: "2026-12-11T00:00:00Z".into(),
+        }
+    }
+
+    fn measured_plan(m: &Measurement, recs: Vec<ProbeRecord>, driver: &str) -> Plan {
+        let mut cache = ProbeCache::new();
+        for r in recs {
+            cache.upsert(r);
+        }
+        let versions = vers(m, driver);
+        let probe = MeasuredProbe {
+            cache: &cache,
+            versions: &versions,
+        };
+        derive(m, &default_catalog(), &probe, &InventoryUnknown).unwrap()
+    }
+
+    fn at(p: &Option<Placement>) -> String {
+        p.as_ref()
+            .map(|p| format!("{}@{}", p.model, p.device))
+            .unwrap_or_else(|| "none".into())
+    }
+
+    /// a5000 + npu with a delivered iGPU too: NPU, iGPU and GPU all present.
+    fn three_devices() -> Measurement {
+        let mut m = a5000_npu();
+        m.devices.push(dev(
+            "gpu1",
+            DeviceKind::IntegratedGpu,
+            "intel",
+            None,
+            Some(2 * GIB),
+            true,
+        ));
+        m
+    }
+
+    #[test]
+    fn a_disagreeing_npu_is_skipped_with_a_typed_reason() {
+        let m = a5000_npu();
+        let p = measured_plan(&m, vec![rec(&m, "npu0", EMB, false, (None, None))], "drv-1");
+        assert_eq!(p.embedder.as_ref().unwrap().device, "gpu0");
+        assert!(
+            p.unused_devices.contains(&DeviceNote {
+                device: "npu0".into(),
+                reason: Reason::ProbeFailed,
+                model: None,
+            }),
+            "{:?}",
+            p.unused_devices
+        );
+    }
+
+    #[test]
+    fn a_device_disagreeing_for_one_model_is_skipped_for_that_model_only() {
+        // npu0 agrees for the small explainer, disagrees for the embedder.
+        let m = three_devices();
+        let p = measured_plan(
+            &m,
+            vec![
+                rec(&m, "npu0", EMB, false, (None, None)),
+                rec(&m, "npu0", SMALL, true, (Some(500.0), Some(30.0))),
+            ],
+            "drv-1",
+        );
+        assert_ne!(p.embedder.as_ref().unwrap().device, "npu0");
+        assert!(p.unused_devices.contains(&DeviceNote {
+            device: "npu0".into(),
+            reason: Reason::ProbeFailed,
+            model: Some(EMB.into()),
+        }));
+    }
+
+    #[test]
+    fn an_agreeing_npu_is_preferred_over_the_gpu() {
+        let m = a5000_npu();
+        let p = measured_plan(
+            &m,
+            vec![rec(&m, "npu0", EMB, true, (Some(800.0), None))],
+            "drv-1",
+        );
+        assert_eq!(at(&p.embedder), format!("{EMB}@npu0"));
+        // the main model stays on the dGPU, placed first (ZC-2)
+        assert_eq!(p.main.as_ref().unwrap().device, "gpu0");
+    }
+
+    #[test]
+    fn an_agreeing_but_slower_igpu_loses_to_a_measured_faster_gpu() {
+        let m = three_devices();
+        let igpu = rec(&m, "gpu1", LARGE, true, (Some(300.0), Some(18.0)));
+        // Only the iGPU measured: preference order puts it before the GPU.
+        let p = measured_plan(&m, vec![igpu.clone()], "drv-1");
+        assert_eq!(at(&p.explainer), format!("{LARGE}@gpu1"));
+        // The GPU measured faster: it wins.
+        let p = measured_plan(
+            &m,
+            vec![
+                igpu,
+                rec(&m, "gpu0", LARGE, true, (Some(4000.0), Some(120.0))),
+            ],
+            "drv-1",
+        );
+        assert_eq!(at(&p.explainer), format!("{LARGE}@gpu0"));
+    }
+
+    #[test]
+    fn an_unmeasured_device_stays_probe_pending() {
+        for m in [windows_host_64g(), a5000_npu(), apu_igpu_main_loaded()] {
+            let p = measured_plan(&m, vec![], "drv-1");
+            assert_eq!(p, plan(&m), "an empty cache plans as #2301's default");
+            assert!(
+                p.unused_devices
+                    .iter()
+                    .any(|n| n.reason == Reason::ProbePending)
+            );
+        }
+    }
+
+    #[test]
+    fn a_cpu_explainer_is_admitted_when_fast_enough_and_pending_when_not() {
+        let m = cpu_14g();
+        let fast = measured_plan(
+            &m,
+            vec![rec(&m, "cpu", LARGE, true, (Some(150.0), Some(12.0)))],
+            "drv-1",
+        );
+        assert_eq!(
+            fast.active_rung,
+            Rung::ExplainLarge,
+            "{}",
+            fast.status_line()
+        );
+        assert_eq!(at(&fast.explainer), format!("{LARGE}@cpu"));
+        let slow = measured_plan(
+            &m,
+            vec![rec(&m, "cpu", LARGE, true, (Some(150.0), Some(5.0)))],
+            "drv-1",
+        );
+        assert_eq!(slow.active_rung, Rung::ExplainSmall);
+        assert_eq!(slow.rungs[0].reason, Some(Reason::ProbePending));
+        assert!(decode_floor_tps(Rung::ExplainLarge) > 5.0);
+        assert!(decode_floor_tps(Rung::ExplainLarge) <= 12.0);
+    }
+
+    #[test]
+    fn a_driver_version_change_invalidates_the_record_in_the_plan() {
+        let m = cpu_14g();
+        let recs = || vec![rec(&m, "cpu", LARGE, true, (Some(150.0), Some(12.0)))];
+        assert_eq!(
+            measured_plan(&m, recs(), "drv-1").active_rung,
+            Rung::ExplainLarge
+        );
+        let after = measured_plan(&m, recs(), "drv-2");
+        assert_eq!(after.active_rung, Rung::ExplainSmall);
+        assert_eq!(after, plan(&m), "a stale record plans as no record");
+    }
+
+    /// #2301's fixtures, before (no record: `UnprobedDefault`) and after (the
+    /// records a probe of that class would write). Rows that do not change
+    /// are listed too, so a later change to them is seen.
+    #[test]
+    fn rung_changes_per_fixture() {
+        struct Change {
+            class: &'static str,
+            m: fn() -> Measurement,
+            recs: fn(&Measurement) -> Vec<ProbeRecord>,
+            before: (Rung, &'static str, &'static str),
+            after: (Rung, &'static str, &'static str),
+        }
+        let table = [
+            Change {
+                class: "igpu+dgpu 13G (iGPU not delivered: no record)",
+                m: igpu_dgpu_13g,
+                recs: |_| vec![],
+                before: (Rung::ExplainSmall, "embedder@gpu0", "explainer@cpu"),
+                after: (Rung::ExplainSmall, "embedder@gpu0", "explainer@cpu"),
+            },
+            Change {
+                class: "mac unified 16G (Metal passes already)",
+                m: mac_unified_16g,
+                recs: |_| vec![],
+                before: (Rung::ExplainLarge, "embedder@metal", "explainer@metal"),
+                after: (Rung::ExplainLarge, "embedder@metal", "explainer@metal"),
+            },
+            Change {
+                class: "windows host 64G, iGPU agrees and decodes at 25 tok/s",
+                m: windows_host_64g,
+                recs: |m| {
+                    vec![
+                        rec(m, "gpu0", EMB, true, (Some(900.0), None)),
+                        rec(m, "gpu0", LARGE, true, (Some(400.0), Some(25.0))),
+                    ]
+                },
+                before: (Rung::ExplainSmall, "embedder@cpu", "explainer@cpu"),
+                after: (Rung::ExplainLarge, "embedder@gpu0", "explainer@gpu0"),
+            },
+            Change {
+                class: "cpu 14G, CPU decodes the 2B at 12 tok/s",
+                m: cpu_14g,
+                recs: |m| vec![rec(m, "cpu", LARGE, true, (Some(150.0), Some(12.0)))],
+                before: (Rung::ExplainSmall, "embedder@cpu", "explainer@cpu"),
+                after: (Rung::ExplainLarge, "embedder@cpu", "explainer@cpu"),
+            },
+            Change {
+                class: "a5000+npu, NPU agrees for the embedder",
+                m: a5000_npu,
+                recs: |m| vec![rec(m, "npu0", EMB, true, (Some(800.0), None))],
+                before: (Rung::ExplainLarge, "embedder@gpu0", "explainer@gpu0"),
+                after: (Rung::ExplainLarge, "embedder@npu0", "explainer@gpu0"),
+            },
+            Change {
+                class: "apu, main on iGPU (runner refuses main-resident: no record)",
+                m: apu_igpu_main_loaded,
+                recs: |_| vec![],
+                before: (Rung::ExplainSmall, "embedder@cpu", "explainer@cpu"),
+                after: (Rung::ExplainSmall, "embedder@cpu", "explainer@cpu"),
+            },
+            Change {
+                class: "cpu laptop 8G (memory, not speed, decides)",
+                m: cpu_laptop_8g,
+                recs: |m| vec![rec(m, "cpu", LARGE, true, (Some(150.0), Some(12.0)))],
+                before: (Rung::Excerpts, "embedder@cpu", "explainer@none"),
+                after: (Rung::Excerpts, "embedder@cpu", "explainer@none"),
+            },
+        ];
+        let dev = |p: &Option<Placement>| {
+            p.as_ref()
+                .map(|p| p.device.clone())
+                .unwrap_or_else(|| "none".into())
+        };
+        for c in table {
+            let m = (c.m)();
+            let b = plan(&m);
+            let a = measured_plan(&m, (c.recs)(&m), "drv-1");
+            let shape = |p: &Plan| {
+                (
+                    p.active_rung,
+                    format!("embedder@{}", dev(&p.embedder)),
+                    format!("explainer@{}", dev(&p.explainer)),
+                )
+            };
+            let want = |t: (Rung, &str, &str)| (t.0, t.1.to_string(), t.2.to_string());
+            assert_eq!(shape(&b), want(c.before), "before: {}", c.class);
+            assert_eq!(
+                shape(&a),
+                want(c.after),
+                "after: {}: {}",
+                c.class,
+                a.status_line()
+            );
+            assert_no_swap(c.class, &m, &a);
+        }
     }
 }
