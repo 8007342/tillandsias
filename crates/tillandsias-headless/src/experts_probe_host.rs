@@ -188,7 +188,10 @@ fn demote_now(model: &str, fault: &RuntimeFault) {
         tracing::warn!(error = %e, "experts probe: runtime demotion not written");
         return;
     }
-    let (plan, _) = crate::experts_measure::report_with(&m, &cache, &versions);
+    // The inventory is not re-read on this path: the status line is about the
+    // device, and Unknown plans as before (2778-dy4p).
+    let none = crate::experts_inventory::HostInventory::default();
+    let (plan, _) = crate::experts_measure::report_with(&m, &cache, &versions, &none);
     tracing::warn!(
         device = %r.key.device, %model, ?fault,
         status = %plan["status_line"].as_str().unwrap_or(""),

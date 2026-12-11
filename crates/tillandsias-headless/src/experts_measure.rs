@@ -22,8 +22,8 @@ use crate::accel_probe::CapabilityDocument;
 use std::collections::BTreeMap;
 use tillandsias_core::experts_probe::{DeviceVersions, MeasuredProbe, ProbeCache};
 use tillandsias_core::experts_rungs::{
-    Candidate, CatalogRole, DeviceKind, InventoryUnknown, Lane, LoadedModel, MeasuredDevice,
-    Measurement, Vantage, default_catalog, derive,
+    Candidate, CatalogRole, DeviceKind, Lane, LoadedModel, MeasuredDevice, Measurement,
+    ModelInventory, Vantage, default_catalog, derive,
 };
 
 /// `(MemTotal, MemAvailable)` in MiB from `/proc/meminfo` text.
@@ -194,22 +194,34 @@ pub(crate) fn measurement_from(r: &Readings, cat: &[Candidate]) -> Option<Measur
 /// The report with no probe records: every device at its unprobed default.
 #[cfg(test)]
 pub(crate) fn report(m: &Measurement) -> (serde_json::Value, bool) {
-    report_with(m, &ProbeCache::new(), &BTreeMap::new())
+    let none = crate::experts_inventory::HostInventory::default();
+    report_with(m, &ProbeCache::new(), &BTreeMap::new(), &none)
 }
 
-/// The report: `{measurement, plan | refusal, status_line, probe}`. The plan
-/// reads the probe records (2778-47r5) fresh under the versions now.
+/// The report: `{measurement, plan | refusal, status_line, probe, inventory}`.
+/// The plan reads the probe records (2778-47r5) fresh under the versions now,
+/// and the host's inventory (2778-dy4p): a missing model is `needs-download`
+/// with its size, a model outside the permissive licences is `excluded`.
 pub(crate) fn report_with(
     m: &Measurement,
     cache: &ProbeCache,
     versions: &BTreeMap<String, DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
 ) -> (serde_json::Value, bool) {
     let probe = MeasuredProbe { cache, versions };
     let probe_section = crate::experts_probe_host::report_section(cache, versions);
-    match derive(m, &default_catalog(), &probe, &InventoryUnknown) {
+    match derive(
+        m,
+        &default_catalog(),
+        &probe,
+        inventory as &dyn ModelInventory,
+    ) {
         Ok(p) => (
             serde_json::json!({
                 "status_line": p.status_line(),
+                "needs_download": p.needs_download,
+                "excluded": p.excluded,
+                "inventory": inventory.report(),
                 "measurement": m,
                 // 2778-zczq: the actions through the router's admission, dry.
                 "admission": crate::router_residency::dry_run(m, &p),
@@ -277,7 +289,8 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
     };
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
-    let (v, ok) = report_with(&m, &cache, &versions);
+    let inventory = crate::experts_inventory::read_host_inventory();
+    let (v, ok) = report_with(&m, &cache, &versions, &inventory);
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     if ok {
         0
@@ -450,5 +463,72 @@ mod tests {
         let p64 = plan_for("MemTotal: 67108864 kB\nMemAvailable: 51200000 kB\n");
         assert_ne!(p8["plan"]["active_rung"], p64["plan"]["active_rung"]);
         assert_ne!(p8["plan"]["main"]["model"], p64["plan"]["main"]["model"]);
+    }
+
+    /// 2778-dy4p, FORGE-ROUTER-8 "a missing explainer": the host inventory
+    /// (a Lemonade /api/v1/models fixture) lacks the explain-small models, so
+    /// the report names the rung needs-download with the size, the next rung
+    /// down answers, and the dry-run admission makes no call for it.
+    #[test]
+    fn a_missing_explainer_is_reported_needs_download_with_its_size() {
+        let d = doc(vec![device("cpu", "amd", None, None, true)], "native-linux");
+        let r = Readings {
+            doc: &d,
+            meminfo: "MemTotal: 67108864 kB\nMemAvailable: 51200000 kB\n",
+            nvidia_free: None,
+            health: None,
+            vm_guest: false,
+            reserved_mib: 0,
+        };
+        let m = measurement_from(&r, &default_catalog()).unwrap();
+        let models = r#"{"data":[{"id":"Qwen3-14B-GGUF","downloaded":true},{"id":"Qwen3-4B-Instruct-2507-GGUF","downloaded":true},{"id":"Qwen3.5-2B-GGUF","downloaded":true},{"id":"Qwen3-Embedding-0.6B-GGUF","downloaded":true},{"id":"Qwen3.5-0.8B-GGUF","downloaded":false}]}"#;
+        let inv = crate::experts_inventory::HostInventory::from_bodies(Some(models), None);
+        let (v, ok) = report_with(&m, &ProbeCache::new(), &BTreeMap::new(), &inv);
+        assert!(ok);
+        let small = v["plan"]["rungs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["rung"] == "explain-small")
+            .unwrap()
+            .clone();
+        assert_eq!(small["reason"], "needs-download", "{small}");
+        assert_eq!(small["model"], "Qwen3.5-0.8B-GGUF");
+        assert_eq!(small["download_bytes"], 731 * 1024 * 1024);
+        assert_eq!(
+            v["needs_download"],
+            serde_json::json!([{"role": "explain-small", "model": "Qwen3.5-0.8B-GGUF", "bytes": 731u64 * 1024 * 1024}])
+        );
+        assert_eq!(v["plan"]["active_rung"], "excerpts");
+        assert!(
+            v["status_line"]
+                .as_str()
+                .unwrap()
+                .contains("explain-small:needs-download")
+        );
+        assert_eq!(v["inventory"]["sources"], serde_json::json!(["lemonade"]));
+        // The router's dry run: no call for a missing model, and no pull.
+        let calls = v["admission"]["calls"].as_array().unwrap();
+        assert!(!calls.is_empty());
+        for c in calls {
+            let c = c.as_str().unwrap();
+            assert!(
+                !c.contains("0.8B") && !c.contains("1.7B") && !c.contains("pull"),
+                "{c}"
+            );
+        }
+        assert_eq!(
+            v["admission"]["residency"]["needs_download"][0]["model"],
+            "Qwen3.5-0.8B-GGUF"
+        );
+    }
+
+    /// The core's permissive list is the register's (imagegen_tiers).
+    #[test]
+    fn the_core_permissive_list_is_the_register() {
+        assert_eq!(
+            tillandsias_core::experts_rungs::PERMISSIVE_LICENCES,
+            crate::imagegen_tiers::PERMISSIVE_LICENCES
+        );
     }
 }
