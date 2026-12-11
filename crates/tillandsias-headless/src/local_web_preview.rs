@@ -1510,7 +1510,17 @@ pub(crate) fn renew_expiring_preview_leaves(margin_secs: u64) -> Result<Vec<Stri
     Ok(due)
 }
 
+#[cfg(test)]
+pub(crate) fn strict_reload_for_test() -> Result<(), String> {
+    strict_reload()
+}
+
 fn strict_reload() -> Result<(), String> {
+    // 2768-4gjf: never a live router from a test.
+    #[cfg(test)]
+    if let Some(why) = crate::refuse_unseamed_router_reload() {
+        return Err(why);
+    }
     podman_at(
         Step::Router,
         &[
