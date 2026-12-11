@@ -77,7 +77,9 @@ for l in (fs.read("scripts/hooks/pre-push-local-gate.sh") .. "\n"):gmatch("([^\n
 local hook = table.concat(code, "\n")
 T:arm("the plan-only lane runs the guard (1069-5sp4)",
     hook:find("script run scripts/lua/check%-scorable%-obligation%-added%.lua") ~= nil
-        and select(2, hook:gsub("if ! _scorable_obligation_run; then", "")) == 2, "it does not")
+        and select(2, hook:gsub("_sc_rc=0; _scorable_obligation_run |%| _sc_rc=%$%?", "")) == 2
+        and select(2, hook:gsub('if %[%[ "%$_sc_rc" %-eq 3 %]%]; then', "")) == 2,
+    "it does not (both call sites run the helper, and both give could-not-run its own heading)")
 
 local DECL = row("repaired-row", "999-adhj", "    title: a row whose obligation arrives in a correction fragment\n")
 local function pair(corr) return { ["20260101t000000z-declaration"] = DECL, ["20260101t000001z-correction"] = corr } end

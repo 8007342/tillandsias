@@ -77,9 +77,15 @@ local function old_records(file)
     return l
 end
 -- The same, from a Lua guard's --dump-records (the current guard, or the mutant).
+local LISTN = 0
 local function lua_records(script, files)
-    local argv = { PLAN, "script", "run", script, "--", "--dump-records" }
-    for _, f in ipairs(files) do argv[#argv + 1] = f end
+    -- The names go in a LIST FILE, never argv: the live pass names ~3,800 files, and on native
+    -- Windows that argv fails to spawn (os error 206; doris, msys 2026-12-11), which arm 3a
+    -- then read as "3792 vanished".
+    LISTN = LISTN + 1
+    local list = w.rel .. "/records-" .. LISTN .. ".list"
+    fs.write(list, table.concat(files, "\n") .. "\n")
+    local argv = { PLAN, "script", "run", script, "--", "--dump-records-from", list }
     -- argv is built as the spec itself: `{ table.unpack(argv), cwd = ... }` keeps only the
     -- FIRST value, because a multi-value call expands only as a constructor's last field.
     argv.cwd = ROOT; argv.timeout_ms = 600000

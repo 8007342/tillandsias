@@ -375,9 +375,13 @@ local function err(s) log.raw((s:gsub("\n$", ""))) end
 -- `-- --dump-records <file>...` is a TEST SEAM (2790-nnae), not a verdict: it
 -- prints the block parser's records for each named file, parsed one file at a
 -- time as the .sh's awk was, and judges nothing. One line per record:
---   <file>\030<packet_id>\031<unscoreable>\031<first closure line>
 -- test-scorable-obligation-splitter.lua reads it to pin the splitter itself.
-local DUMP = (arg or {})[1] == "--dump-records"
+-- `-- --dump-records-from <list>` reads the file names from <list> (repo-relative,
+-- one per line) instead of argv: the live-ledger pass names ~3,800 files, and on
+-- native Windows that argv fails to spawn ("filename or extension is too long",
+-- os error 206; doris, msys 2026-12-11).
+-- test-scorable-obligation-splitter.lua reads it to pin the splitter itself.
+local DUMP = (arg or {})[1] == "--dump-records" or (arg or {})[1] == "--dump-records-from"
 local BASE = (not DUMP) and (arg or {})[1] or nil
 if BASE == nil or BASE == "" then BASE = env.get("TILLANDSIAS_GATE_DIFF_BASE") end
 if BASE == nil or BASE == "" then BASE = "origin/linux-next" end
@@ -488,11 +492,19 @@ local function blocks(files)
 end
 
 if DUMP then
+    local files = {}
+    if arg[1] == "--dump-records-from" then
+        local list = arg[2] and fs.read(arg[2])
+        if not list then verdict.emit("refused:scorable-obligation-records:list-unreadable:" .. tostring(arg[2]), 2) end
+        for l in (list:gsub("\r", "") .. "\n"):gmatch("([^\n]*)\n") do if l ~= "" then files[#files + 1] = l end end
+    else
+        for i = 2, #arg do files[#files + 1] = arg[i] end
+    end
     local n = 0
-    for i = 2, #arg do
-        for _, b in ipairs(blocks({ arg[i] })) do
+    for _, f in ipairs(files) do
+        for _, b in ipairs(blocks({ f })) do
             n = n + 1
-            out.line(arg[i] .. "\30" .. b.pid .. "\31" .. b.uns .. "\31" .. b.first)
+            out.line(f .. "\30" .. b.pid .. "\31" .. b.uns .. "\31" .. b.first)
         end
     end
     verdict.emit("ok:scorable-obligation-records:" .. n, 0)

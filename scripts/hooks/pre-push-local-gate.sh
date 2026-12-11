@@ -1908,7 +1908,16 @@ attempt_plan_only_lane() {
     # below, so "the guard did not run" is visible rather than absent — which is
     # the distinction this whole packet is about.
     if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
-        if ! _scorable_obligation_run; then
+        _sc_rc=0; _scorable_obligation_run || _sc_rc=$?
+        if [[ "$_sc_rc" -eq 3 ]]; then
+            # The CHECKER could not run; the fragments were not judged. A heading about a
+            # missing obligation here sent readers to edit a good fragment (doris, msys).
+            echo "plan-only lane: the scorable-obligation check COULD NOT RUN — nothing in this push was judged:" >&2
+            echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
+            echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+            return 1
+        fi
+        if [[ "$_sc_rc" -ne 0 ]]; then
             echo "plan-only lane: validation FAILED — check-scorable-obligation-added refused (977-448j):" >&2
             echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
             echo "  A new packet must name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
@@ -2457,7 +2466,15 @@ enforce_release_freeze "$_freeze_remote"
 # skip, not a refusal, for the reason recorded in the lane: the branch fires only
 # in synthetic repos, and build.sh's fast refusal invokes the checker directly.
 if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
-    if ! _scorable_obligation_run; then
+    _sc_rc=0; _scorable_obligation_run || _sc_rc=$?
+    if [[ "$_sc_rc" -eq 3 ]]; then
+        # The CHECKER could not run; the fragments were not judged (doris, msys 2026-12-11).
+        echo "${RED}✗ the scorable-obligation check COULD NOT RUN — nothing in this push was judged${RST}" >&2
+        echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
+        echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+        exit 1
+    fi
+    if [[ "$_sc_rc" -ne 0 ]]; then
         echo "${RED}✗ a packet in this push has no scorable obligation (977-448j)${RST}" >&2
         echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
         echo "  Name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2

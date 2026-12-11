@@ -59,7 +59,14 @@ local function dir()
     end
     -- a per-process leaf, so two scripts sharing a root cannot collide
     local leaf = "common-shell-" .. hash.sha256(tostring({}) .. tostring(os and os.time and os.time() or "")):sub(1, 12)
-    DIR = { rel = leaf, abs = scratch.mkdir(leaf) }
+    -- native Windows: scratch.mkdir answers a \\?\C:\... path, which bash cannot open (rc 127;
+    -- doris, msys 2026-12-11). The same rewrite as fixture.plain_path (2158-vrb7), inlined so
+    -- common.shell needs no other module.
+    local abs = scratch.mkdir(leaf)
+    local unc = type(abs) == "string" and abs:match("^\\\\%?\\UNC\\(.*)$")
+    local drv = type(abs) == "string" and abs:match("^\\\\%?\\(%a:.*)$")
+    if unc then abs = "//" .. unc:gsub("\\", "/") elseif drv then abs = drv:gsub("\\", "/") end
+    DIR = { rel = leaf, abs = abs }
     return DIR
 end
 
