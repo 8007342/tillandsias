@@ -35,7 +35,8 @@ local SHA1, SHA2 = string.rep("0", 39) .. "1", string.rep("0", 39) .. "2"
 
 local function world(name)
     local d = W.abs .. "/" .. name
-    local base = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs, GIT_CONFIG_NOSYSTEM = "1",
+    -- 2779-h9hn: the checker takes its host label from MO_FULL_HOST (common.mofull_host)
+    local base = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs, GIT_CONFIG_NOSYSTEM = "1", MO_FULL_HOST = "fixture-nonledger-host",
         GIT_AUTHOR_NAME = "l", GIT_AUTHOR_EMAIL = "l@t", GIT_COMMITTER_NAME = "l", GIT_COMMITTER_EMAIL = "l@t" }
     local function g(...)
         local spec = { "git", ... }
@@ -47,16 +48,15 @@ local function world(name)
     T:run{ "git", "init", "-q", "-b", "main", d .. "/work", env = base }
     T:run{ "git", "init", "-q", "--bare", d .. "/origin.git", env = base }
     local rel = W.rel .. "/" .. name .. "/work"
-    for _, p in ipairs({ "scripts", "scripts/hooks", "scripts/lua", "plan", "plan/index.d", "plan/loop_status.d", "plan/mo-full-attestations.d" }) do
+    for _, p in ipairs({ "scripts", "scripts/hooks", "scripts/lua", "lib", "lib/lua", "lib/lua/common", "plan", "plan/index.d", "plan/loop_status.d", "plan/mo-full-attestations.d" }) do
         fs.mkdir(rel .. "/" .. p)
     end
     fs.write(rel .. "/plan/index.yaml", "packets: []\n")
     for _, f in ipairs({ "scripts/gate-stamp.sh", "scripts/hooks/pre-push-local-gate.sh", "scripts/plan-lane-paths.txt",
-        "scripts/plan-binary-probe.sh", "scripts/lua/check-mo-full-attestations.lua" }) do
+        "scripts/plan-binary-probe.sh", "scripts/lua/check-mo-full-attestations.lua",
+        "lib/lua/common/mofull_host.lua", "lib/lua/common/git.lua", "lib/lua/common/proc.lua", "lib/lua/common/shell.lua" }) do
         fs.write(rel .. "/" .. f, fs.read(f))
     end
-    fs.write(rel .. "/scripts/mo-full-attest.sh", "#!/bin/sh\necho fixture-nonledger-host\n")
-    T:run{ "chmod", "+x", d .. "/work/scripts/mo-full-attest.sh", env = base }
     fs.write(rel .. "/plan/mo-full-attestations.d/fixturehost.md",
         "## 2026-08-16T00:00:00Z fixturehost\nMO-FULL: COMPLETE " .. SHA1 .. " main " .. SHA1 .. "\n")
     g("config", "core.hooksPath", d .. "/work/.git/hooks")

@@ -33,13 +33,13 @@ mo_full_attestation:
         non-convergence (the negative-control fixture shape).
 
   durability:
-    mechanism: "scripts/mo-full-attest.sh record — runs the self verification, then appends the verified line."
+    mechanism: "scripts/lua/mo-full-attest.lua record — runs the self verification, then appends the verified line."
     ledger_dir: "plan/mo-full-attestations.d/"
     ledger_layout: >
       One file per host: plan/mo-full-attestations.d/<host>.md, so concurrent
       hosts append without cross-host merge conflicts (same per-host-fragment
       spirit as plan/loop_status.d, packet 582-nqw5). Host label from
-      `scripts/mo-full-attest.sh host`: MO_FULL_HOST if set, else `forge`
+      `scripts/lua/mo-full-attest.lua host`: MO_FULL_HOST if set, else `forge`
       inside the forge container (.forge-startup-context.md present), else the
       short hostname lowercased.
     entry_shape: |
@@ -63,13 +63,13 @@ mo_full_attestation:
   verification_modes:
     terminal_check:
       rule: >
-        `scripts/mo-full-attest.sh check` requires `git ls-remote` to CONVERGE
+        `scripts/lua/mo-full-attest.lua check` requires `git ls-remote` to CONVERGE
         on the claimed remote SHA. Correct for the terminal marker emitted at
         the final head; wired into
         scripts/litmus-opencode-e2e-launch.sh.
     self_check:
       rule: >
-        `scripts/mo-full-attest.sh self` applies the same convergence
+        `scripts/lua/mo-full-attest.lua self` applies the same convergence
         verification at emission time so EVERY lane self-checks, not only the
         litmus lane. Any full-mode run that exits without a valid, converging
         marker has not completed its exit contract regardless of process exit

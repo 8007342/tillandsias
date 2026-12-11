@@ -737,7 +737,7 @@ Bind to tests in `openspec/litmus-bindings.yaml`:
 
 Smallest actionable boundaries:
 `scripts/lua/test-opencode-vault-auth-content.lua`,
-`scripts/test-git-mirror-vault-agent-auto-auth.sh`, and
+`scripts/lua/test-git-mirror-vault-agent-auto-auth.lua`, and
 `cargo test -p tillandsias-vault-client`. Linux
 default-flow boundary: `cargo test -p tillandsias-headless --features vault`
 for the argument/mount shape tests, then a local `tillandsias --init --debug`
