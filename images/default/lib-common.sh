@@ -2332,9 +2332,9 @@ start_expert_serve_fail_soft() {
     esac
     # Something already on the port (an earlier lane, a manual server) is a
     # working endpoint, not an error.
-    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/localhost/${port}") 2>/dev/null; then
         # fd 3 lived only in the probe subshell; nothing leaks here.
-        trace_lifecycle "expert-serve" "skipped (already-listening): 127.0.0.1:${port} is already served"
+        trace_lifecycle "expert-serve" "skipped (already-listening): localhost:${port} is already served"
         return 0
     fi
     # The server's lifetime is stdin EOF (deliberate: `</dev/null` keeps the
@@ -2351,7 +2351,7 @@ start_expert_serve_fail_soft() {
     TILLANDSIAS_EMBED_ENDPOINT="${TILLANDSIAS_EMBED_ENDPOINT:-}" \
         nohup bash -c "tail -f /dev/null | '$bin' expert-serve --port '$port' --root '$project_dir'" \
         >>/tmp/forge-lifecycle.log 2>&1 &
-    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on 127.0.0.1:${port} (root ${project_dir}, pid $!)"
+    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on localhost:${port} (root ${project_dir}, pid $!)"
     return 0
 }
 

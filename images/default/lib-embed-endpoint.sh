@@ -97,7 +97,7 @@ resolve_embed_endpoint() {
         if [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ]; then
             _ree_candidate="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://inference:11434}"
         else
-            _ree_candidate="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://127.0.0.1:11434}"
+            _ree_candidate="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://localhost:11434}"
         fi
         _ree_candidate="${_ree_candidate%/}"
     fi
