@@ -19,5 +19,7 @@ packets:
       the Lua. Control: with the incomplete-grade check removed, arm 2 reds (a killed grade read as a divergence).
       The fixture now steers its fake plan through a file, not GT_* env, because the runner gives grade children an
       allowlisted environment. build.sh runs it through _run_lua_decider; test-deciders-within-door-deadline still
-      finds its gate-only-decider declaration (7/7).
+      finds its gate-only-decider declaration (7/7). SUPERSEDES 2673-9z7b (#2057, the held port of the same script):
+      everything #2057 had is on trunk or here; the one thing it had that this lacked, forwarding
+      TILLANDSIAS_SPEC_INDEX_DIR to grade, is taken. #2057 is closed with a tombstone pointing at #2337.
     next_action: "none (the gate runs it on every host; a darwin or msys gate run is its second regime)"
