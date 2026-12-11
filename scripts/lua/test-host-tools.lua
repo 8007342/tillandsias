@@ -28,6 +28,10 @@ local shell = require "common.shell"
 local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
 local CHECK = ROOT .. "/scripts/check-host-tools.sh"
 local REALPATH = env.get("PATH") or ""
+-- Git for Windows' bin/bash.exe is a wrapper that PREPENDS /ucrt64/bin:/usr/bin to whatever PATH it
+-- is given, so a farm-only PATH leaked git (doris, msys 2026-12-11). usr/bin/bash.exe leaves PATH
+-- alone. Everything that runs under a constructed PATH uses RAWSH; elsewhere it is SH.
+local RAWSH = (SH:gsub("/bin/bash%.exe$", "/usr/bin/bash.exe"))
 local function envs(k) local v = env.get(k); if v == nil or v == "" then return nil end; return v end
 local HOME = envs("HOME") or "/tmp"
 local pass, fail, unverified = 0, 0, 0
@@ -56,24 +60,31 @@ local LINK = MSYS and 'printf \'#!/bin/sh\\nexec "%s" "$@"\\n\' "$p" > "$dir/$t"
 local function farm(dir, skips)
     local r = shell.run("host-tools-farm", 'dir="$1"; shift; rm -rf "$dir"; mkdir -p "$dir"\nfor t in ' .. FARM_TOOLS .. '; do\n  for s in "$@"; do [ "$t" = "$s" ] && continue 2; done\n  p="$(command -v "$t" 2>/dev/null)" && ' .. LINK .. '\ndone\nexit 0\n',
         { args = { dir, table.unpack(skips or {}) }, env = { PATH = REALPATH, HOME = HOME }, strict = false, timeout_ms = 60000 })
+    -- 2799-xwtv (doris, msys): a farm that failed to build used to pass silently, and every
+    -- arm below then read "absent" or "skipped, host lacks a tool" from an empty directory.
+    if r.outcome ~= "ran" or r.code ~= 0 then check(false, "the farm builds: " .. dir, "outcome=" .. tostring(r.outcome) .. " rc=" .. tostring(r.code) .. " " .. (r.stderr or ""):sub(1, 200)) end
     return r.code
 end
 -- the guard under a chosen PATH and prefixes; stdout (and stderr when both)
 local function run_check(path, prefixes, extra_args, both, extra_env)
     local e = { PATH = path or REALPATH, HOME = HOME }
-    if prefixes then e.TILLANDSIAS_HOST_TOOL_PREFIXES = prefixes end
+    -- The list is COLON-separated, so a native-Windows C:/... entry splits into "C" and "/...":
+    -- rewrite drive letters to the MSYS /c/... form (doris, msys 2026-12-11; a no-op elsewhere).
+    if prefixes then e.TILLANDSIAS_HOST_TOOL_PREFIXES = ((":" .. prefixes:gsub("\\", "/")):gsub(":(%a):/", ":/%1/"):sub(2)) end
     if envs("CARGO_HOME") then e.CARGO_HOME = envs("CARGO_HOME") end
     if envs("TILLANDSIAS_HOST_KIND") then e.TILLANDSIAS_HOST_KIND = envs("TILLANDSIAS_HOST_KIND") end
     for k, v in pairs(extra_env or {}) do e[k] = v end
-    local argv = { SH, CHECK }
+    local argv = { RAWSH, CHECK }
     for _, a in ipairs(extra_args or {}) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, cwd = ROOT, env = e, timeout_ms = 120000 }
     local o = text.trim(r.stdout or "")
     if both then o = (r.stdout or "") .. (r.stderr or "") end
     return o, r.code
 end
+local WHICH
 local function resolves(path, tool)
-    local r = shell.run("host-tools-which", 'command -v "$1" >/dev/null 2>&1\n', { args = { tool }, env = { PATH = path, HOME = HOME }, strict = false, timeout_ms = 10000 })
+    if not WHICH then WHICH = tmp .. "/which.sh"; fs.write(WHICH:sub(#ROOT + 2), 'command -v "$1" >/dev/null 2>&1\n') end
+    local r = proc.run{ argv = { RAWSH, WHICH, tool }, env = { PATH = path, HOME = HOME }, timeout_ms = 10000 }
     return r.code == 0
 end
 local function where(tool)
