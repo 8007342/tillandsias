@@ -14,7 +14,7 @@
 --
 -- Verdict: ok:no-loopback-ip-literal-fixture:7 | violation:no-loopback-ip-literal-fixture:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local bin = env.get("TILLANDSIAS_PLAN_BIN") or (root .. "/target/release/tillandsias-plan")
 if not fs.exists(bin) then bin = "tillandsias-plan" end
 local pass, failn = 0, 0
