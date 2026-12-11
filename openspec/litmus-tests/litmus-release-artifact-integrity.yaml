@@ -12,8 +12,9 @@ preconditions:
 
 critical_path:
   - step: "verify release workflow signs artifacts with Cosign bundles"
-    command: "grep -F 'cosign sign-blob' .github/workflows/release.yml && grep -F -- '--bundle \"${artifact}.cosign.bundle\"' .github/workflows/release.yml && grep -F 'SHA256SUMS' .github/workflows/release.yml"
-    timeout_ms: 3000
+    command: "MFPLAN=$(mf_plan_binary) && \"$MFPLAN\" script run scripts/lua/test-release-cosign-sign-retry.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:release-cosign-sign-retry:9 arms"
 
   - step: "verify release workflow release notes instruct bundle verification"
     command: "grep -F 'cosign verify-blob' .github/workflows/release.yml && grep -F '.cosign.bundle' .github/workflows/release.yml && grep -F 'Rekor transparency log' .github/workflows/release.yml"
