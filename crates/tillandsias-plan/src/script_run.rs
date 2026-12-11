@@ -140,6 +140,19 @@ pub(crate) const LEGACY_VERDICT_WORDS: &[(&str, &[i32])] = &[
     // inference-tier-probe (order 392 grammar, ported in 2681-apqb): the tier
     // line IS the answer, always with exit 0; 2681-apqb appends npu=<vendor>:<engine>.
     ("tier:", &[0]),
+    // 2759-ppub: the five words three remaining shell deciders print that no
+    // table had, each with the exits read from every echo site of its .sh
+    // (2026-12-10). check-forge-findings-persisted: unpersisted:<why> (1).
+    // check-mcp-surface: absent:not-registered (2), unattested:<why> (3),
+    // unexposed:handshake-ok (1). check-no-competing-gate: the stray report's
+    // first line `competing-gate: a build.sh is running ...` (1). Their house
+    // pairs (skip: 3, refused: 2, ok: 1, down: 2, could-not-run: 3) already
+    // pass verdict.emit, which takes any house word with 0-3.
+    ("unpersisted:", &[1]),
+    ("absent:", &[2]),
+    ("unattested:", &[3]),
+    ("unexposed:", &[1]),
+    ("competing-gate:", &[1]),
 ];
 
 pub fn classify(rc: i32, status: Option<&str>, text: &str) -> Kind {

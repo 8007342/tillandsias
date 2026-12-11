@@ -9306,6 +9306,26 @@ fn lemonade_store_mount_arg() -> Option<String> {
     Some(format!("{store}:{LEMONADE_ROOT_IN_CONTAINER}:rw"))
 }
 
+/// The fallback runtime base when neither `$XDG_RUNTIME_DIR` nor
+/// `/run/user/<uid>` exists (macOS, and a bare Linux shell). In tests it is a
+/// per-process scratch path removed at exit: on darwin every test that wrote
+/// the router Caddyfile, a push-event or control socket left
+/// `$TMPDIR/tillandsias-embedded` behind, which check-test-tmp-leftovers
+/// (2408-rkvd) refused, so `./build.sh --check` could not pass on a Mac.
+pub(crate) fn embedded_fallback_base() -> PathBuf {
+    #[cfg(test)]
+    {
+        tillandsias_core::test_scratch::path(format!(
+            "tillandsias-embedded-test-{}",
+            std::process::id()
+        ))
+    }
+    #[cfg(not(test))]
+    {
+        std::env::temp_dir().join("tillandsias-embedded")
+    }
+}
+
 /// Path on host to the dynamic Caddyfile written by the headless runtime,
 /// bind-mounted into the router container at `/run/router/dynamic.Caddyfile`.
 ///
@@ -9314,7 +9334,7 @@ fn router_dynamic_caddyfile_host_path() -> PathBuf {
     let base = if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
         PathBuf::from(xdg).join("tillandsias")
     } else {
-        std::env::temp_dir().join("tillandsias-embedded")
+        embedded_fallback_base()
     };
     base.join("router")
 }
@@ -9480,12 +9500,12 @@ fn control_socket_host_dir_from(xdg: Option<String>) -> PathBuf {
             if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
                 run_user
             } else {
-                std::env::temp_dir().join("tillandsias-embedded")
+                embedded_fallback_base()
             }
         }
         #[cfg(not(unix))]
         {
-            std::env::temp_dir().join("tillandsias-embedded")
+            embedded_fallback_base()
         }
     };
     base.join("tillandsias")
@@ -12164,10 +12184,9 @@ fn build_opencode_forge_args(
     if let Some(url) = lemonade_lane::forge_lemonade_url() {
         args.extend(["--env".into(), format!("TILLANDSIAS_LEMONADE_URL={url}")]);
     }
-    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
-    for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
-    {
+    // ORDER 2562-lxwr: the Lemonade relay env while the relay is armed;
+    // 2764-kezp: else, on a VM guest, the typed reason it is not.
+    for (name, value) in crate::lemonade_lane::forge_lemonade_env() {
         args.extend(["--env".into(), format!("{name}={value}")]);
     }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
@@ -23643,6 +23662,22 @@ fn cleanup_forge_ram_workspace(project: &str, debug: bool) -> Result<(), String>
     if names.lines().any(|name| expected.iter().any(|n| n == name)) {
         return Ok(());
     }
+    // 2753-6bg3: the per-launch host files go with the forge. The launch
+    // record is bind-mounted read-only into one container and read by nothing
+    // after it exits; the push-event socket is named by this process's pid.
+    // Both were left on the host after every lane exit.
+    for name in &expected {
+        let _ = fs::remove_file(forge_launch_record_source(name));
+    }
+    // A tray serves every instance of a project on one socket: keep it while
+    // any forge of the project (another instance) still runs.
+    #[cfg(feature = "host-services")]
+    {
+        let project_forge = format!("tillandsias-{project}-forge");
+        if !names.lines().any(|n| n.starts_with(&project_forge)) {
+            lane_events::sweep_sockets(project, lane_events::pid_alive);
+        }
+    }
     #[cfg(feature = "host-services")]
     local_web_preview::cleanup_departed_lane(project, instance, debug)?;
     // 1969-cfyt: the studio goes with the forge, before the volume it mounts.
@@ -24158,10 +24193,9 @@ fn build_forge_agent_run_args_with_vault(
         .tmpfs(FORGE_GH_QUARANTINE_TMPFS)
         .env("TILLANDSIAS_CHEATSHEETS", "/opt/cheatsheets")
         .entrypoint(mode.entrypoint());
-    // ORDER 2562-lxwr: the Lemonade relay env, only while the relay is armed.
-    for (name, value) in
-        crate::lemonade_lane::lemonade_relay_forge_env(crate::lemonade_lane::relay_env_live())
-    {
+    // ORDER 2562-lxwr: the Lemonade relay env while the relay is armed;
+    // 2764-kezp: else, on a VM guest, the typed reason it is not.
+    for (name, value) in crate::lemonade_lane::forge_lemonade_env() {
         spec = spec.env(name, value);
     }
     // 2609-kncz: the one role-map profile selector (not on a VM guest).
@@ -39661,6 +39695,73 @@ esac
         assert!(!held.exists(), "podman ran while the mint lock was held");
     }
 
+    /// 2755-qxiv: the forge argv builder, called from a test thread that holds
+    /// no lock (as `the_live_forge_argv_satisfies_the_hardening_envelope`
+    /// does), never runs the podman stub another test has installed. Its accel
+    /// probe and lane volumes used to reach `TILLANDSIAS_PODMAN_BIN` while the
+    /// CA-mint test had it pointed at a stub, and that stub, seeing the mint
+    /// lock held, failed the mint test at --test-threads=4. Red before: the
+    /// stray builder's `container exists` / `images` calls land in this log.
+    #[test]
+    #[cfg(unix)]
+    fn an_unlocked_forge_argv_build_never_reaches_another_tests_podman_stub() {
+        use std::os::unix::fs::PermissionsExt;
+        let _pseam_lock = podman_seam_lock();
+        let _guard = env_lock();
+        // A fresh HOME: no capabilities cache, so the builder's accel probe runs.
+        let home = ScratchHome::new();
+        let log = home.path().join("calls");
+        let stub = home.path().join("podman-stub");
+        std::fs::write(
+            &stub,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+        // SAFETY: serialised by podman_seam_lock and env_lock.
+        unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", &stub) };
+        let stray = std::thread::spawn(|| {
+            build_opencode_forge_args(
+                std::path::Path::new("/tmp/probe-project"),
+                Some(std::path::Path::new("/tmp/probe-project")),
+                None,
+                "probe-project",
+                None,
+                None,
+                std::path::Path::new("/tmp/probe-certs"),
+                "0.0.0-test",
+                ForgeMode::Cli,
+                None,
+                false,
+                false,
+            )
+        })
+        .join();
+        let stray_calls = std::fs::read_to_string(&log).unwrap_or_default();
+        // The owning thread, holding the seam, still reaches its stub: the
+        // log is live, so an empty log above is a refusal, not a dead stub.
+        let owner = accel_probe::resolve_inference_container();
+        // SAFETY: as above.
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+            }
+        }
+        assert!(stray.is_ok(), "the builder completes off the seam");
+        assert_eq!(owner, None);
+        assert_eq!(
+            stray_calls, "",
+            "the unlocked builder ran the owning test's podman stub"
+        );
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            calls.starts_with("container exists "),
+            "the owning thread still reaches its stub: {calls:?}"
+        );
+    }
+
     /// 1898-hyhf exit criterion 1: with HOME and the runtime dir on scratch
     /// and the tmpfs key store inactive (as on macOS and Windows), the CA mint
     /// and the Vault leaf mint leave no unencrypted private key under HOME and
@@ -41200,23 +41301,39 @@ esac
         assert!(config.contains("reverse_proxy tillandsias-observatorium-demo:8080"));
     }
 
-    #[tokio::test]
-    async fn caddy_reload_routes_handles_connection_error_gracefully() {
+    #[test]
+    fn caddy_reload_routes_handles_connection_error_gracefully() {
+        // 2755-qxiv: on the podman seam, pointed at /bin/false. Unlocked, this
+        // exec'd into the host's real router, or into whatever stub another
+        // test had installed (it wrote `exec tillandsias-router` into one).
+        let _pseam = podman_false_seam();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         // Test that caddy_reload_routes gracefully handles connection failures
         // (e.g., router not yet ready). The admin API endpoint on localhost:2019
         // will be unreachable, but the function should log a warning and return Ok.
-        let result = caddy_reload_routes(false).await;
+        let result = rt.block_on(caddy_reload_routes(false));
 
         // Should succeed (not fail) even when the router is unreachable.
         assert!(result.is_ok());
     }
 
-    #[tokio::test]
-    async fn caddy_reload_routes_with_debug_enabled() {
+    #[test]
+    fn caddy_reload_routes_with_debug_enabled() {
+        // 2755-qxiv: on the podman seam, pointed at /bin/false. Unlocked, this
+        // exec'd into the host's real router, or into whatever stub another
+        // test had installed (it wrote `exec tillandsias-router` into one).
+        let _pseam = podman_false_seam();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         // Test that caddy_reload_routes works with debug flag enabled.
         // The function will attempt to reach localhost:2019, fail gracefully,
         // and emit debug output (captured via eprintln, visible in test output).
-        let result = caddy_reload_routes(true).await;
+        let result = rt.block_on(caddy_reload_routes(true));
 
         // Should still succeed even with debug output enabled.
         assert!(result.is_ok());

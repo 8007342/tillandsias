@@ -1378,12 +1378,12 @@ live tool, read the build line out of its answer, attest it:
 ```bash
 # 1. mcp__forge-plan__expert_capability   (through YOUR tool surface, not a shell)
 # 2. read its `server_build: forge-plan=<id> source=<path>` line
-scripts/check-mcp-live-build.sh attest forge-plan=<id> --source <path>
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest forge-plan=<id> --source <path>
 # 3. mcp__project-info__project_info     (1414-mjdw: the other long-lived server)
 # 4. read its JSON "server_build": "project-info=<id> source=<path>" field
-scripts/check-mcp-live-build.sh attest project-info=<id> --source <path>
-scripts/check-mcp-live-build.sh check            # the WORST attested server
-scripts/check-mcp-live-build.sh check project-info   # one server by name
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest project-info=<id> --source <path>
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- check            # the WORST attested server
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- check project-info   # one server by name
 ```
 
 Each server keeps its own attestation line, so a current forge-plan never
@@ -2654,7 +2654,7 @@ Before exit:
    full rebuild's cost is paid in the idle gap rather than inside the cycle:
 
    ```bash
-   scripts/check-build-cache-sweep.sh   # exit 0 = NOT due; skip the body
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua   # exit 0 = NOT due; skip the body
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
@@ -2671,7 +2671,7 @@ Before exit:
    prune it), then stamp what actually ran:
 
    ```bash
-   scripts/check-build-cache-sweep.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua -- stamp --host <host> \
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
