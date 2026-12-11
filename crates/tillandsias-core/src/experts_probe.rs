@@ -4,7 +4,7 @@
 //! the probe runner behind a backend trait.
 //!
 //! A device is trusted for a model only after its output agrees with the
-//! CPU's on a fixed tiny prompt set, repeated ([`PROBE_RUNS`] runs: a bad NPU
+//! CPU's on a fixed tiny prompt set, repeated ([`runs_for`]: a bad NPU
 //! state once passed two inferences and gave NaN on the third, 2656-qc8s).
 //! Agreement is exact match of the first [`TOP_TOKENS`] greedy tokens at
 //! temperature 0 for chat, cosine at or above [`COSINE_MIN`] for embeddings.
@@ -50,8 +50,28 @@ pub const PROBE_PROMPTS: &[&str] = &[
     "A device is trusted only after its output agrees with the CPU.",
 ];
 
-/// Repeated runs on the device under test (2656-qc8s: NaN on the third).
-pub const PROBE_RUNS: u32 = 3;
+/// Repeated runs of an embedder on the device under test, every one compared
+/// with the CPU reference. A bad NPU state passed two runs at cosine 1.000,
+/// then gave NaN for good, and some sessions ended device-lost (2656-qc8s):
+/// a handful of runs is not enough to call a device healthy.
+pub const EMBED_PROBE_RUNS: u32 = 20;
+
+/// Repeated runs of a chat model (each is several generations, so dearer).
+pub const CHAT_PROBE_RUNS: u32 = 3;
+
+/// The longest one run of the prompt set may take on the device before the
+/// run counts as a disagreement (`timeout`). A healthy device answers the
+/// four tiny prompts in well under a second; a wedged one never does.
+pub const PROBE_RUN_TIMEOUT_SECS: u64 = 30;
+
+/// The runs a passing record needs for its task. An agreeing record with
+/// fewer (an older, shorter probe) is stale.
+pub fn runs_for(task: ProbeTask) -> u32 {
+    match task {
+        ProbeTask::Embedding => EMBED_PROBE_RUNS,
+        ProbeTask::Chat => CHAT_PROBE_RUNS,
+    }
+}
 
 /// Chat: the first this many greedy tokens must match the CPU's exactly.
 pub const TOP_TOKENS: usize = 16;
@@ -132,6 +152,18 @@ pub enum Disagreement {
         run: u32,
         detail: String,
     },
+    /// The run took longer than [`PROBE_RUN_TIMEOUT_SECS`].
+    Timeout {
+        run: u32,
+    },
+    /// A lane in service returned NaN (runtime demotion, not a probe run).
+    RuntimeNan {
+        detail: String,
+    },
+    /// A lane in service hit device-lost or an engine error naming the device.
+    RuntimeDeviceLost {
+        detail: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +192,21 @@ pub struct ProbeRecord {
 impl ProbeRecord {
     pub fn agrees(&self) -> bool {
         matches!(self.agreement, Agreement::Agrees { .. })
+    }
+
+    /// An agreeing record taken with fewer runs than its task now needs
+    /// (the CPU reference is exempt). A disagreeing one stopped early on
+    /// purpose (fail fast) and stays valid.
+    pub fn too_few_runs(&self) -> bool {
+        match self.agreement {
+            Agreement::Agrees {
+                method: AgreeMethod::Cosine,
+            } => self.runs < runs_for(ProbeTask::Embedding),
+            Agreement::Agrees {
+                method: AgreeMethod::TopTokens,
+            } => self.runs < runs_for(ProbeTask::Chat),
+            _ => false,
+        }
     }
 }
 
@@ -237,6 +284,7 @@ impl ProbeCache {
                 && r.key.driver_version == now.driver_version
                 && r.prompt_set == PROMPT_SET_ID
                 && r.schema_version == PROBE_SCHEMA_VERSION
+                && !r.too_few_runs()
             {
                 return Lookup::Fresh(r);
             }
@@ -420,6 +468,8 @@ pub enum BackendError {
     EngineMissing {
         detail: String,
     },
+    /// The run did not finish within [`PROBE_RUN_TIMEOUT_SECS`].
+    Timeout,
     Other {
         detail: String,
     },
@@ -568,6 +618,10 @@ impl ProbeRunner<'_> {
                     detail,
                 }
             }
+            BackendError::Timeout => RunnerRefusal::EngineMissing {
+                device: device.into(),
+                detail: "timeout reading versions".into(),
+            },
         };
         let dev_v = self.backend.versions(d).map_err(engine_missing)?;
         let cpu_v = self
@@ -591,9 +645,24 @@ impl ProbeRunner<'_> {
         };
         let (mut prefill, mut decode) = (None, None);
         let mut runs = 0;
-        for run in 1..=PROBE_RUNS {
+        // Every run is compared with the CPU reference; the first bad one ends
+        // the session (fail fast).
+        let limit = std::time::Duration::from_secs(PROBE_RUN_TIMEOUT_SECS);
+        for run in 1..=runs_for(task) {
             runs = run;
-            match self.backend.run(d, model, task, PROBE_PROMPTS) {
+            let started = std::time::Instant::now();
+            let result = self.backend.run(d, model, task, PROBE_PROMPTS);
+            let result = match result {
+                Ok(_) if started.elapsed() > limit => Err(BackendError::Timeout),
+                r => r,
+            };
+            match result {
+                Err(BackendError::Timeout) => {
+                    agreement = Agreement::Disagrees {
+                        disagreement: Disagreement::Timeout { run },
+                    };
+                    break;
+                }
                 Ok(r) => {
                     if let Some(why) = judge(run, &reference.outputs, &r.outputs) {
                         agreement = Agreement::Disagrees { disagreement: why };
@@ -655,6 +724,110 @@ impl ProbeRunner<'_> {
         cpu_rec.runs = 1;
         Ok((dev_rec, cpu_rec))
     }
+}
+
+// ------------------------------------------------------- runtime demotion
+
+/// A fault seen on a lane already in service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeFault {
+    Nan(String),
+    DeviceLost(String),
+}
+
+/// Words an engine uses for a lost device, compared with spaces, `_` and `-`
+/// removed and case folded (Vulkan `VK_ERROR_DEVICE_LOST`, CUDA, the NPU
+/// driver, llama.cpp's own messages).
+const DEVICE_LOST_MARKERS: &[&str] = &[
+    "devicelost",
+    "errordevicelost",
+    "gpuhang",
+    "ringtimeout",
+    "npuhang",
+    "deviceremoved",
+];
+
+/// Pure: classify one raw HTTP response from the engine for a route. An
+/// embedding whose vector holds NaN (or that does not parse because it holds
+/// a bare `NaN`) is [`RuntimeFault::Nan`]; a 5xx whose body says the device
+/// was lost is [`RuntimeFault::DeviceLost`]. Anything else is `None`.
+pub fn classify_runtime(route: &str, raw: &[u8]) -> Option<RuntimeFault> {
+    let text = String::from_utf8_lossy(raw);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or(("", &text));
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    if status >= 500 {
+        let folded: String = body
+            .chars()
+            .filter(|c| !matches!(c, ' ' | '_' | '-'))
+            .flat_map(char::to_lowercase)
+            .collect();
+        if let Some(m) = DEVICE_LOST_MARKERS.iter().find(|m| folded.contains(*m)) {
+            return Some(RuntimeFault::DeviceLost(format!("HTTP {status}: {m}")));
+        }
+        return None;
+    }
+    if status != 200 || !route.ends_with("/embeddings") {
+        return None;
+    }
+    match serde_json::from_str::<serde_json::Value>(body.trim()) {
+        Ok(v) => {
+            let bad = v
+                .get("data")
+                .and_then(|d| d.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i.get("embedding")?.as_array())
+                .any(|e| e.iter().any(|x| !x.is_number()));
+            bad.then(|| RuntimeFault::Nan("embedding holds a non-number".into()))
+        }
+        Err(_) if body.to_ascii_lowercase().contains("nan") => {
+            Some(RuntimeFault::Nan("embedding holds NaN".into()))
+        }
+        Err(_) => None,
+    }
+}
+
+/// Write the runtime demotion: a `Disagrees` record for (device, engine,
+/// model) under the versions now, replacing an agreeing one. The CPU is the
+/// reference and is never demoted. Returns the record written.
+pub fn demote(
+    cache: &mut ProbeCache,
+    device: &MeasuredDevice,
+    versions: &DeviceVersions,
+    model: &str,
+    fault: &RuntimeFault,
+    now_utc: &str,
+) -> Option<ProbeRecord> {
+    if device.kind == DeviceKind::Cpu {
+        return None;
+    }
+    let disagreement = match fault {
+        RuntimeFault::Nan(d) => Disagreement::RuntimeNan { detail: d.clone() },
+        RuntimeFault::DeviceLost(d) => Disagreement::RuntimeDeviceLost { detail: d.clone() },
+    };
+    let r = ProbeRecord {
+        schema_version: PROBE_SCHEMA_VERSION,
+        key: ProbeKey {
+            device: device.id.clone(),
+            device_kind: device.kind,
+            engine: versions.engine.clone(),
+            engine_version: versions.engine_version.clone(),
+            driver_version: versions.driver_version.clone(),
+            model: model.into(),
+        },
+        prompt_set: PROMPT_SET_ID.into(),
+        runs: 0,
+        agreement: Agreement::Disagrees { disagreement },
+        prefill_tps: None,
+        decode_tps: None,
+        measured_at: now_utc.into(),
+    };
+    cache.upsert(r.clone());
+    Some(r)
 }
 
 #[cfg(test)]

@@ -43,6 +43,8 @@ enum Behaviour {
     LostOnRun(u32),
     /// No engine can target it.
     NoEngine,
+    /// The run on this number times out.
+    TimeoutOnRun(u32),
 }
 
 struct FakeBackend {
@@ -143,6 +145,8 @@ impl ProbeBackend for FakeBackend {
                 detail: "fixture: device removed".into(),
             }),
             Behaviour::LostOnRun(_) => mirror(900.0, 40.0, out),
+            Behaviour::TimeoutOnRun(k) if run >= k => Err(BackendError::Timeout),
+            Behaviour::TimeoutOnRun(_) => mirror(900.0, 40.0, out),
             Behaviour::NoEngine => Err(BackendError::EngineMissing {
                 detail: "fixture: no engine".into(),
             }),
@@ -172,7 +176,7 @@ fn an_agreeing_device_records_agreement_and_slowest_speed() {
         )
         .unwrap();
     assert!(dev.agrees());
-    assert_eq!(dev.runs, PROBE_RUNS);
+    assert_eq!(dev.runs, EMBED_PROBE_RUNS);
     assert_eq!(dev.prefill_tps, Some(1200.0));
     assert_eq!(dev.key.driver_version, "drv-1");
     assert_eq!(cpu.key.device, "cpu");
@@ -182,9 +186,9 @@ fn an_agreeing_device_records_agreement_and_slowest_speed() {
             method: AgreeMethod::Reference
         }
     );
-    // one CPU reference run, PROBE_RUNS device runs
+    // one CPU reference run, EMBED_PROBE_RUNS device runs, each compared
     assert_eq!(b.runs_on("cpu"), 1);
-    assert_eq!(b.runs_on("npu0"), PROBE_RUNS as usize);
+    assert_eq!(b.runs_on("npu0"), EMBED_PROBE_RUNS as usize);
 }
 
 #[test]
@@ -316,7 +320,7 @@ fn record(driver: &str) -> ProbeRecord {
             model: EMB.into(),
         },
         prompt_set: PROMPT_SET_ID.into(),
-        runs: PROBE_RUNS,
+        runs: EMBED_PROBE_RUNS,
         agreement: Agreement::Agrees {
             method: AgreeMethod::Cosine,
         },
@@ -406,3 +410,122 @@ fn judge_compares_top_tokens_and_cosine() {
         Some(Disagreement::ShapeDiffers { run: 2 })
     ));
 }
+
+/// The coordinator's arms (2656-qc8s): every embedder run is compared with
+/// the CPU, the session fails fast on the first bad run, and the record says
+/// which run.
+#[test]
+fn embedder_probe_arms_twenty_runs_fail_fast() {
+    let m = host(vec![
+        device("cpu", DeviceKind::Cpu, true),
+        device("npu0", DeviceKind::Npu, true),
+    ]);
+    let ok = Behaviour::Mirror {
+        prefill: 800.0,
+        decode: 0.0,
+    };
+    let cases: Vec<(&str, Behaviour, Agreement, u32)> = vec![
+        (
+            "runs 1-2 agree, run 3 NaN",
+            Behaviour::NanFromRun(3),
+            Agreement::Disagrees {
+                disagreement: Disagreement::NonFinite { run: 3, prompt: 0 },
+            },
+            3,
+        ),
+        (
+            "device-lost on run 7",
+            Behaviour::LostOnRun(7),
+            Agreement::Disagrees {
+                disagreement: Disagreement::DeviceLost {
+                    run: 7,
+                    detail: "fixture: device removed".into(),
+                },
+            },
+            7,
+        ),
+        (
+            "timeout on run 15",
+            Behaviour::TimeoutOnRun(15),
+            Agreement::Disagrees {
+                disagreement: Disagreement::Timeout { run: 15 },
+            },
+            15,
+        ),
+        (
+            "all runs agree (negative control)",
+            ok,
+            Agreement::Agrees {
+                method: AgreeMethod::Cosine,
+            },
+            EMBED_PROBE_RUNS,
+        ),
+    ];
+    for (name, b, want, runs) in cases {
+        let b = FakeBackend::new(b);
+        let (dev, _) = ProbeRunner { backend: &b }
+            .probe(&m, "npu0", EMB, ProbeTask::Embedding, "t")
+            .unwrap();
+        assert_eq!(dev.agreement, want, "{name}");
+        assert_eq!(dev.runs, runs, "{name}: the record names the run");
+        assert_eq!(b.runs_on("npu0"), runs as usize, "{name}: fail fast");
+    }
+}
+
+#[test]
+fn an_agreeing_record_with_fewer_runs_than_the_constant_is_stale() {
+    let mut c = ProbeCache::new();
+    let mut old = record("drv-1");
+    old.runs = 3; // the first schema's count
+    c.upsert(old);
+    assert!(matches!(
+        c.lookup("gpu0", EMB, Some(&now("drv-1", "b1"))),
+        Lookup::Stale(_)
+    ));
+    // A disagreeing record stops early on purpose and stays fresh.
+    let mut bad = record("drv-1");
+    bad.runs = 3;
+    bad.agreement = Agreement::Disagrees {
+        disagreement: Disagreement::NonFinite { run: 3, prompt: 0 },
+    };
+    c.upsert(bad);
+    assert!(matches!(
+        c.lookup("gpu0", EMB, Some(&now("drv-1", "b1"))),
+        Lookup::Fresh(_)
+    ));
+}
+
+#[test]
+fn runtime_responses_are_classified() {
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"data\":[{\"embedding\":[0.1,0.2]}]}";
+    let nan = b"HTTP/1.1 200 OK\r\n\r\n{\"data\":[{\"embedding\":[NaN,0.2]}]}";
+    let null = b"HTTP/1.1 200 OK\r\n\r\n{\"data\":[{\"embedding\":[null,0.2]}]}";
+    let lost = b"HTTP/1.1 500 Internal Server Error\r\n\r\n{\"error\":\"vk::Queue::submit: ErrorDeviceLost\"}";
+    let other500 = b"HTTP/1.1 500 Internal Server Error\r\n\r\n{\"error\":\"model not loaded\"}";
+    let e = "/api/v1/embeddings";
+    assert_eq!(classify_runtime(e, ok), None);
+    assert!(matches!(
+        classify_runtime(e, nan),
+        Some(RuntimeFault::Nan(_))
+    ));
+    assert!(matches!(
+        classify_runtime(e, null),
+        Some(RuntimeFault::Nan(_))
+    ));
+    assert!(matches!(
+        classify_runtime("/api/v1/chat/completions", lost),
+        Some(RuntimeFault::DeviceLost(_))
+    ));
+    assert_eq!(classify_runtime(e, other500), None);
+    // chat text that says "nan" is not a fault
+    assert_eq!(
+        classify_runtime(
+            "/api/v1/chat/completions",
+            b"HTTP/1.1 200 OK\r\n\r\n{\"choices\":[{\"message\":{\"content\":\"nan\"}}]}"
+        ),
+        None
+    );
+}
+
+// The coordinator floor: at least 20 embedder runs per session.
+const _: () = assert!(EMBED_PROBE_RUNS >= 20);

@@ -724,7 +724,7 @@ mod measured {
                 model: model.into(),
             },
             prompt_set: PROMPT_SET_ID.into(),
-            runs: PROBE_RUNS,
+            runs: EMBED_PROBE_RUNS,
             agreement: if agrees {
                 Agreement::Agrees {
                     method: AgreeMethod::Cosine,
@@ -891,6 +891,56 @@ mod measured {
         let after = measured_plan(&m, recs(), "drv-2");
         assert_eq!(after.active_rung, Rung::ExplainSmall);
         assert_eq!(after, plan(&m), "a stale record plans as no record");
+    }
+
+    /// Runtime demotion: a ready iGPU embedder lane answers NaN, the cache
+    /// flips to Disagrees(runtime-nan), and the next plan does not place the
+    /// embedder there. A good answer flips nothing (negative control).
+    #[test]
+    fn a_lane_in_service_that_returns_nan_is_demoted_now() {
+        let m = windows_host_64g();
+        let mut cache = ProbeCache::new();
+        cache.upsert(rec(&m, "gpu0", EMB, true, (Some(900.0), None)));
+        let versions = vers(&m, "drv-1");
+        let plan_now = |c: &ProbeCache| {
+            let probe = MeasuredProbe {
+                cache: c,
+                versions: &versions,
+            };
+            derive(&m, &default_catalog(), &probe, &InventoryUnknown).unwrap()
+        };
+        assert_eq!(plan_now(&cache).embedder.unwrap().device, "gpu0");
+        let igpu = m.devices.iter().find(|d| d.id == "gpu0").unwrap();
+        let route = "/api/v1/embeddings";
+
+        // negative control: a good answer
+        let good = b"HTTP/1.1 200 OK\r\n\r\n{\"data\":[{\"embedding\":[0.1,0.2]}]}";
+        assert_eq!(classify_runtime(route, good), None);
+        assert_eq!(plan_now(&cache).embedder.unwrap().device, "gpu0");
+
+        // NaN from the lane in service
+        let bad = b"HTTP/1.1 200 OK\r\n\r\n{\"data\":[{\"embedding\":[NaN,0.2]}]}";
+        let fault = classify_runtime(route, bad).expect("NaN is a fault");
+        let w = demote(&mut cache, igpu, &versions["gpu0"], EMB, &fault, "t").unwrap();
+        assert!(matches!(
+            w.agreement,
+            Agreement::Disagrees {
+                disagreement: Disagreement::RuntimeNan { .. }
+            }
+        ));
+        let after = plan_now(&cache);
+        assert_ne!(after.embedder.as_ref().unwrap().device, "gpu0");
+        assert!(
+            after
+                .unused_devices
+                .iter()
+                .any(|n| n.device == "gpu0" && n.reason == Reason::ProbeFailed)
+        );
+        // the CPU is the reference and is never demoted
+        assert_eq!(
+            demote(&mut cache, &cpu(), &versions["cpu"], EMB, &fault, "t"),
+            None
+        );
     }
 
     /// #2301's fixtures, before (no record: `UnprobedDefault`) and after (the
