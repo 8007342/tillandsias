@@ -88,6 +88,9 @@ _seed() {
     cp "$ROOT/scripts/lua/check-rust-source-pin-added.lua" "$d/scripts/lua/"
     # 2632-fmvu: check-added-test-is-referenced is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-added-test-is-referenced.lua" "$d/scripts/lua/"
+    # 2768-ys8s: it requires common.proc, resolved from this tree's lib/lua.
+    mkdir -p "$d/lib/lua/common"
+    cp "$ROOT/lib/lua/common/proc.lua" "$d/lib/lua/common/"
     # 2701-gr4c: check-jq-callsite-ratchet is a Lua decider since its port.
     cp "$ROOT/scripts/lua/check-jq-callsite-ratchet.lua" "$d/scripts/lua/"
     cp "$ROOT/scripts/lua/check-plan-binary-probe-usage.lua" "$d/scripts/lua/"
