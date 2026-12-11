@@ -529,34 +529,48 @@ pub fn budgeted_context(
     let avail = (budget.num_ctx as usize)
         .saturating_sub(SYNTH_MAX_TOKENS as usize)
         .saturating_sub(fixed_tokens);
+    // Selection is by score (the input order); RENDERING is by path, then
+    // line, then key, so one excerpt set is one byte string whatever order
+    // the question ranked it in, and the server's prefix cache holds across
+    // questions (ORDER 2778-224q, R13).
     let mut used = 0usize;
-    let mut ctx = String::new();
-    let mut keys: Vec<String> = Vec::new();
+    let mut picked: Vec<(&Chunk, Option<String>)> = Vec::new();
     for sc in scored.iter().take(budget.max_chunks) {
         let block = format!(
             "=== {} ({}) ===\n{}\n",
             sc.chunk.key, sc.chunk.path, sc.chunk.text
         );
-        // the key is echoed again in the `Sources:` instruction
+        // the key is echoed again in the trailing `Section names:` line
         let cost = est_tokens(&block) + est_tokens(&sc.chunk.key) + 2;
         if used + cost <= avail {
             used += cost;
-            ctx.push_str(&block);
-            keys.push(sc.chunk.key.clone());
+            picked.push((&sc.chunk, None));
             continue;
         }
-        if keys.is_empty() {
+        if picked.is_empty() {
             let room_chars = avail.saturating_sub(est_tokens(&sc.chunk.key) + 2) * 3;
             let head = format!("=== {} ({}) ===\n", sc.chunk.key, sc.chunk.path);
             let body_chars = room_chars.saturating_sub(head.chars().count());
             if body_chars > 0 {
-                ctx.push_str(&head);
-                ctx.push_str(&truncate_chars(&sc.chunk.text, body_chars));
-                ctx.push('\n');
-                keys.push(sc.chunk.key.clone());
+                picked.push((&sc.chunk, Some(truncate_chars(&sc.chunk.text, body_chars))));
             }
         }
         break;
+    }
+    picked.sort_by(|(a, _), (b, _)| {
+        (a.path.as_str(), a.line_start, a.line_end, a.key.as_str()).cmp(&(
+            b.path.as_str(),
+            b.line_start,
+            b.line_end,
+            b.key.as_str(),
+        ))
+    });
+    let mut ctx = String::new();
+    let mut keys: Vec<String> = Vec::new();
+    for (c, cut) in picked {
+        let text = cut.as_deref().unwrap_or(&c.text);
+        ctx.push_str(&format!("=== {} ({}) ===\n{}\n", c.key, c.path, text));
+        keys.push(c.key.clone());
     }
     (ctx, keys)
 }
@@ -1197,38 +1211,40 @@ pub fn domain_synthesis_prompt(
 }
 
 fn domain_synthesis_body(domain: &str, retrieved_ctx: &str, source_keys: &str) -> String {
-    match domain {
-        "cheatsheet" => format!(
+    // ORDER 2778-224q (R13): most static first. The instruction is
+    // byte-identical per domain (no per-query bytes), then the excerpts
+    // (deterministic order, see `budgeted_context`), then the per-query key
+    // echo LAST; the question follows as the user message. The `Sources:`
+    // instruction stays until code attaches citations (2778-rds6): the
+    // only-if-used filter still reads it.
+    let instruction = match domain {
+        "cheatsheet" => {
             "You are the cheatsheet expert. Answer using ONLY the retrieved cheatsheet sections below. \
-             Be concise and reference specific cheatsheet entries. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        "methodology" => format!(
+             Be concise and reference specific cheatsheet entries."
+        }
+        "methodology" => {
             "You are the methodology expert. Answer using ONLY the retrieved methodology sections below. \
-             Cite YAML paths. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        "code" => format!(
+             Cite YAML paths."
+        }
+        "code" => {
             "You are the code expert. Answer using ONLY the retrieved code sections below. \
-             Cite file:line references. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        "spec" => format!(
+             Cite file:line references."
+        }
+        "spec" => {
             "You are the spec expert. Answer using ONLY the retrieved spec sections below. \
-             Cite section names. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        _ => format!(
+             Cite section names."
+        }
+        _ => {
             "You are the Tillandsias expert. Answer using ONLY the retrieved sections below. \
-             Be concise. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-    }
+             Be concise."
+        }
+    };
+    format!(
+        "{instruction} \
+         Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
+         comma-separated, copied verbatim from the section names listed after the sections.\n\n\
+         {retrieved_ctx}\nSection names: {source_keys}\n"
+    )
 }
 
 /// Get the human-readable domain label for display in metadata.
@@ -1746,6 +1762,91 @@ mod tests {
             domain_synthesis_body("cheatsheet", "x", "a"),
             "a blank pack must not change the prompt"
         );
+    }
+
+    /// ORDER 2778-224q (R13): two different questions over the SAME excerpt
+    /// set — ranked in different score orders, as two questions do — share a
+    /// byte-identical prompt prefix covering the pack, the static instruction
+    /// AND every excerpt; only per-query bytes (the key echo, the question)
+    /// follow. The prompt as the server sees it is system then user.
+    /// @trace order:2778-224q
+    #[test]
+    fn static_first_prompt_shares_prefix_through_the_excerpts() {
+        let mk = |key: &str, path: &str, line: usize, score: f32| ScoredChunk {
+            chunk: Chunk {
+                line_start: line,
+                line_end: line + 3,
+                ..chunk(0, key, "spec", path)
+            },
+            score,
+        };
+        let q1 = vec![
+            mk("Zeta", "openspec/specs/b/spec.md", 40, 0.9),
+            mk("Alpha", "openspec/specs/a/spec.md", 10, 0.8),
+            mk("Mid", "openspec/specs/a/spec.md", 90, 0.7),
+        ];
+        let q2 = vec![
+            mk("Mid", "openspec/specs/a/spec.md", 90, 0.95),
+            mk("Zeta", "openspec/specs/b/spec.md", 40, 0.6),
+            mk("Alpha", "openspec/specs/a/spec.md", 10, 0.5),
+        ];
+        let pack = "# Forge context\n\nPACK-BODY\n";
+        let b = synth_budget("qwen2.5:7b");
+        let render = |scored: &[ScoredChunk], question: &str| {
+            let (ctx, keys) = budgeted_context(scored, 1500, b);
+            let system = domain_synthesis_prompt(Some(pack), "spec", &ctx, &keys.join("; "));
+            (format!("{system}\n{question}"), ctx)
+        };
+        let (p1, ctx1) = render(&q1, "Which requirement covers alpha?");
+        let (p2, _) = render(&q2, "How is mid ordered after zeta?");
+        let static_len = pack.len()
+            + crate::context_pack::PACK_SEPARATOR.len()
+            + domain_synthesis_body("spec", "", "").find("\n\n").unwrap()
+            + 2;
+        let common = p1
+            .bytes()
+            .zip(p2.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        assert!(
+            common >= static_len + ctx1.len(),
+            "shared prefix {common} < static {static_len} + excerpts {}",
+            ctx1.len()
+        );
+        // the static part is exactly what an empty context renders
+        assert_eq!(
+            &p1[..static_len],
+            &domain_synthesis_prompt(Some(pack), "spec", "", "")[..static_len]
+        );
+    }
+
+    /// ORDER 2778-224q: the same excerpts retrieved in a different score order
+    /// render identical excerpt bytes (and key order): deterministic by path,
+    /// then line, never by score. Selection under the budget is still by score.
+    /// @trace order:2778-224q
+    #[test]
+    fn excerpt_bytes_do_not_depend_on_score_order() {
+        let mk = |key: &str, path: &str, line: usize, score: f32| ScoredChunk {
+            chunk: Chunk {
+                line_start: line,
+                line_end: line + 1,
+                ..chunk(0, key, "code", path)
+            },
+            score,
+        };
+        let a = vec![
+            mk("c", "src/b.rs", 5, 0.9),
+            mk("a", "src/a.rs", 50, 0.8),
+            mk("b", "src/a.rs", 7, 0.7),
+        ];
+        let mut rev = a.clone();
+        rev.reverse();
+        let b = synth_budget("qwen2.5:7b");
+        let (ctx_a, keys_a) = budgeted_context(&a, 1500, b);
+        let (ctx_r, keys_r) = budgeted_context(&rev, 1500, b);
+        assert_eq!(ctx_a, ctx_r);
+        assert_eq!(keys_a, keys_r);
+        assert_eq!(keys_a, vec!["b", "a", "c"]);
     }
 
     fn big_chunks(n: usize, chars: usize) -> Vec<ScoredChunk> {

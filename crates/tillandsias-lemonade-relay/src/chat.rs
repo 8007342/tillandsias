@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::LoadBusy;
 use crate::embed::EmbedAdmin;
+use crate::{LoadBusy, MAX_LANE_SLOTS, PER_LANE_CONCURRENCY};
 
 /// What the host decided for chat models, from its role-map profile.
 #[derive(Debug, Clone)]
@@ -62,6 +62,28 @@ impl ChatPolicy {
             load_wait: Duration::from_secs(110),
         }
     }
+
+    /// How many answers one lane may have in flight on `model` (2753-q6mt,
+    /// amending 2456-lrly's "2 per lane"): two, unless the role map's
+    /// `llamacpp_args` declare more slots (`--parallel` / `-np`), then that
+    /// many, never past [`MAX_LANE_SLOTS`]. A fat model has one.
+    pub fn slots(&self, model: &str) -> u32 {
+        if self.fat.contains(model) {
+            return 1;
+        }
+        self.llamacpp_args
+            .get(model)
+            .and_then(|a| declared_np(a))
+            .unwrap_or(0)
+            .clamp(PER_LANE_CONCURRENCY, MAX_LANE_SLOTS)
+    }
+}
+
+/// The `--parallel N`, `--parallel=N` or `-np N` in a llama-server arg string.
+fn declared_np(args: &str) -> Option<u32> {
+    let mut words = args.split([' ', '=']).filter(|w| !w.is_empty());
+    words.find(|w| matches!(*w, "--parallel" | "-np"))?;
+    words.next()?.parse().ok()
 }
 
 /// The `/api/v1/load` body for a chat model. Without a profile ctx the body
@@ -124,6 +146,11 @@ impl ChatGuard {
             inflight: Arc::new(Mutex::new(HashMap::new())),
             loading: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// [`ChatPolicy::slots`] for this guard's policy.
+    pub fn slots(&self, model: &str) -> u32 {
+        self.policy.slots(model)
     }
 
     fn busy(&self, reason: String) -> LoadBusy {
