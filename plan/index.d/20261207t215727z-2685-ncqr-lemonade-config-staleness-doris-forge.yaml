@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lemonade-config-and-backend-facts-carry-sources-and-a-refresh-date
+    order: 2685-ncqr
+    status: in_progress
+    kind: docs
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [local-models, lemonade, cheatsheets]
+    size: S
+    related: [2683-g4e6]
+    title: |
+      Lemonade config and backend versions are recorded from the live host and upstream releases, with a weekly refresh date
+    context: |
+      Operator 2026-12-07: Lemonade settings and backends must rest on cheatsheet facts and remote authorities, not
+      training data, and carry staleness: weekly while new, then monthly, then quarterly once proven stable.
+      cheatsheets/runtime/lemonade-host-config-and-backends.md records installed vs upstream versions and the config
+      keys that matter, with stability/refresh_cadence/refresh_after frontmatter.
+    exit_criteria:
+      - 'the cheatsheet names a source for every row and a refresh_after date'
+    unscoreable: no-gate-reads-refresh_after-yet
+    next_action: A follow-up gate that fails a cheatsheet past refresh_after.
+events:
+  - packet_id: lemonade-config-and-backend-facts-carry-sources-and-a-refresh-date
+    event: {type: note, ts: "2026-12-07T21:57:27Z", host: doris-forge, summary: "claimed at filing by doris-forge"}
