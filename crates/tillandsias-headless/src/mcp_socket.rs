@@ -177,12 +177,12 @@ pub(crate) fn mcp_socket_base_dir_from(xdg: Option<String>) -> PathBuf {
             if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
                 run_user
             } else {
-                std::env::temp_dir().join("tillandsias-embedded")
+                crate::embedded_fallback_base()
             }
         }
         #[cfg(not(unix))]
         {
-            std::env::temp_dir().join("tillandsias-embedded")
+            crate::embedded_fallback_base()
         }
     };
     runtime_dir.join("tillandsias/mcp")

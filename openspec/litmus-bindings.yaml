@@ -526,6 +526,7 @@ specs:
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape
   - litmus:spec-index-ensure-refusals-carry-affordance
+  - litmus:local-experts-every-lane
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:lane-observed-startup-log
   - litmus:plan-status-detail
@@ -782,6 +783,7 @@ specs:
   - litmus:router-curated-emit
   - litmus:router-decision-span
   - litmus:router-ab-verdict
+  - litmus:router-turn-count
   - litmus:context-budget
   - litmus:macos-local-chat-profile
   coverage_ratio: 100
