@@ -283,3 +283,110 @@ fn host_admin_targets_localhost_by_name() {
     assert_eq!(a.host, "localhost");
     assert_eq!(a.port, 13305);
 }
+
+// ── 2799-px3k: the embed preload is on by default, through the residency ──
+
+#[test]
+fn mode_unset_is_embed_only_explicit_off_is_off_on_is_full() {
+    assert_eq!(mode_from(None), PreloadMode::EmbedOnly);
+    assert_eq!(mode_from(Some("")), PreloadMode::EmbedOnly);
+    for off in ["0", "off", "FALSE", " no "] {
+        assert_eq!(mode_from(Some(off)), PreloadMode::Off, "{off}");
+    }
+    for on in ["1", "on", "true"] {
+        assert_eq!(mode_from(Some(on)), PreloadMode::Full, "{on}");
+    }
+}
+
+#[test]
+fn embed_gate_default_runs_in_host_mode_only() {
+    let on = || HostMode::On("t".into());
+    assert_eq!(embed_gate(None, on), Ok(PreloadMode::EmbedOnly));
+    assert_eq!(
+        embed_gate(Some("0"), || panic!()),
+        Err(RolePreload::Disabled)
+    );
+    assert_eq!(
+        embed_gate(None, || HostMode::Off("x".into())),
+        Err(RolePreload::NotHostMode("x".into()))
+    );
+    // Warmth keeps the old dark gate: unset is still off there.
+    assert_eq!(gate(None, || panic!()), Err(RolePreload::Disabled));
+}
+
+#[test]
+fn embed_only_set_is_the_profile_embed_models() {
+    let s = embed_only_set(ROLE_MAP_JSON, "linux").unwrap();
+    assert_eq!(s.models, vec![EMB.to_string()]);
+}
+
+fn book(room: u64, main: &[(&str, u64)]) -> std::sync::Mutex<crate::router_residency::Residency> {
+    use crate::router_residency::{Residency, ResidentModel};
+    std::sync::Mutex::new(Residency {
+        room_mib: room,
+        residents: main
+            .iter()
+            .map(|(m, mib)| ResidentModel {
+                model: m.to_string(),
+                lane: tillandsias_core::experts_rungs::Lane::Main,
+                resident_mib: *mib,
+            })
+            .collect(),
+        ..Residency::default()
+    })
+}
+
+#[test]
+fn default_embed_preload_sends_the_batch_args_and_records_experts_lane() {
+    let f = Fake::new(
+        models_body(&[(EMB, true, "embedding"), (CHAT, true, "llm")]),
+        &[(CHAT, "llm")],
+        1,
+        1,
+    );
+    let set = embed_only_set(ROLE_MAP_JSON, "linux").unwrap();
+    let b = book(0, &[]);
+    let r = preload_embed_via_residency(&f, &set, &b, &fast(), &|_| {});
+    assert!(
+        matches!(r, RolePreload::Done { ref loaded, .. } if loaded == &vec![EMB.to_string()]),
+        "{r:?}"
+    );
+    assert_eq!(f.loaded_ids(), vec![EMB.to_string()]);
+    let body: serde_json::Value = serde_json::from_str(&f.loads.borrow()[0]).unwrap();
+    assert_eq!(body["llamacpp_args"], "--parallel 1 -b 2048 -ub 2048");
+    let bk = b.lock().unwrap();
+    let st = bk.status();
+    assert_eq!(st["experts"][0]["model"], EMB);
+    assert_eq!(st["main"][0]["model"], CHAT, "the resident chat stays main");
+}
+
+#[test]
+fn embed_preload_never_evicts_the_main_lane() {
+    // A plan sized the room: 512 MiB free, the main model holds 6000.
+    let f = Fake::new(
+        models_body(&[(EMB, true, "embedding"), (CHAT, true, "llm")]),
+        &[(CHAT, "llm")],
+        1,
+        1,
+    );
+    let set = embed_only_set(ROLE_MAP_JSON, "linux").unwrap();
+    let b = book(512, &[(CHAT, 6_000)]);
+    let r = preload_embed_via_residency(&f, &set, &b, &fast(), &|_| {});
+    assert!(
+        matches!(r, RolePreload::LoadFailed { ref error, .. } if error.contains("would-evict-main")),
+        "{r:?}"
+    );
+    assert!(f.loads.borrow().is_empty(), "no /load reached lemond");
+    assert!(f.resident.borrow().iter().any(|(m, _)| m == CHAT));
+    // Room enough: it loads, and the main model stays.
+    let f2 = Fake::new(
+        models_body(&[(EMB, true, "embedding"), (CHAT, true, "llm")]),
+        &[(CHAT, "llm")],
+        1,
+        1,
+    );
+    let b2 = book(4_096, &[(CHAT, 6_000)]);
+    let r2 = preload_embed_via_residency(&f2, &set, &b2, &fast(), &|_| {});
+    assert!(matches!(r2, RolePreload::Done { .. }), "{r2:?}");
+    assert_eq!(b2.lock().unwrap().room_mib, 4_096 - 1_024);
+}

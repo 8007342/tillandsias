@@ -4963,7 +4963,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-scorable-obligation-added.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-scorable-obligation-added.lua" 2>&1; then
         _error "this change files a packet with no scorable obligation — name a litmus:<test> in its verifiable_closure (977-448j)"
         exit 1
     fi
@@ -5875,7 +5875,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # regimes and names any case whose verdict moves. ~4s; the deterministic
     # engines never touch the network.
     _step "Checking groundtruth cases grade the same with inference up or down (928-qm8k)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-groundtruth-regime-invariance.sh" --strict 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-groundtruth-regime-invariance.lua" --strict 2>&1; then
         _error "a groundtruth case grades differently by inference regime — its verdict is a property of the host (928-qm8k)"
         exit 1
     fi

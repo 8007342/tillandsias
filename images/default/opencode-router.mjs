@@ -140,6 +140,9 @@ function noteServed(span) {
   if (SERVED_LANES.get(span.model) !== "main") SERVED_LANES.set(span.model, lane);
 }
 const jsonHeaders = { "content-type": "application/json" };
+// 2778-dy4p: the routes a load, unload, pull or delete would take, on the
+// router's own /v1 and on Lemonade's and ollama's APIs. Refused, never proxied.
+const HOST_OWNED = /^\/(?:v1|api\/v1|api)\/(?:load|unload|pull|delete|install|create|copy|push)\/?$/;
 const ROLE_DEFAULTS = {
   ROUTER: "Qwen3-4B-Instruct-2507-GGUF", // the only fast non-reasoning model measured (0.07 s TTFT)
   FAST: "Qwen3.5-4B-MTP-GGUF",
@@ -1325,6 +1328,16 @@ async function handle(req, res) {
         res.end(JSON.stringify(await limits(controller.signal)));
       });
     } catch (e) { return fail(res, 502, `Local router error: ${e.message}`); }
+  }
+  // 2778-dy4p (FORGE-ROUTER-8): this in-forge router keeps no load path. A
+  // load, unload, pull or delete asked of it is refused, typed, and nothing is
+  // sent upstream: loads belong to the host-side Local Router (gpu.load_advice,
+  // gpu.unload_model, the tray's residency admission), and a download is the
+  // operator's decision (needs-download in --experts-plan / gpu.status).
+  if (HOST_OWNED.test(String(req.url || "").split("?")[0])) {
+    res.writeHead(403, { ...jsonHeaders, "cache-control": "no-store" });
+    return res.end(JSON.stringify({ error: { type: "host_owns_load",
+      message: `refused:local-router:host-owns-load:${String(req.url).split("?")[0]} (the in-forge router has no load or pull path; ask the host: gpu.load_advice / gpu.unload_model. A missing model is needs-download until the operator decides.)` } }));
   }
   // 2778-zczq: which models this router served on which lane.
   if (req.method === "GET" && req.url === "/v1/residency") {

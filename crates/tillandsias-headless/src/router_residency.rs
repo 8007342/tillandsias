@@ -19,11 +19,18 @@
 //! admission path. [`Residency::status`] reports per-lane residents and the
 //! last refusal; `gpu.status` carries it as `residency`.
 //!
-//! Pulls (2778-dy4p) and device-speed placement (2778-47r5) are not here.
+//! Pulls (2778-dy4p): there are none. [`ModelBackend`] has no pull and never
+//! gets one; a model the plan would use and that is not on disk is carried in
+//! the book as `needs_download` (with its size) and reported by
+//! [`Residency::status`], and the download stays the operator's decision.
+//! Models excluded by licence are reported the same way. Device-speed
+//! placement (2778-47r5) is not here.
 
 use std::sync::Mutex;
 
-use tillandsias_core::experts_rungs::{Action, Lane, Measurement, Plan, Reason, Rung};
+use tillandsias_core::experts_rungs::{
+    Action, Excluded, Lane, Measurement, NeedsDownload, Plan, Reason, Rung,
+};
 
 /// The engine calls the router makes. The production engine is the host's
 /// inference engine; tests use a recording fake.
@@ -159,6 +166,10 @@ pub struct Residency {
     pub room_mib: u64,
     pub residents: Vec<ResidentModel>,
     pub last_refusal: Option<Refusal>,
+    /// 2778-dy4p: what the plan would download, with sizes. Never pulled.
+    pub needs_download: Vec<NeedsDownload>,
+    /// 2778-dy4p: catalog models excluded by licence; never candidates.
+    pub excluded: Vec<Excluded>,
 }
 
 impl Residency {
@@ -178,6 +189,8 @@ impl Residency {
                 })
                 .collect(),
             last_refusal: None,
+            needs_download: plan.needs_download.clone(),
+            excluded: plan.excluded.clone(),
         }
     }
 
@@ -490,6 +503,8 @@ impl Residency {
             "experts": lane(false),
             "room_mib": self.room_mib,
             "last_refusal": self.last_refusal.as_ref().map(Refusal::to_json),
+            "needs_download": self.needs_download,
+            "excluded": self.excluded,
         })
     }
 }
@@ -706,6 +721,7 @@ mod tests {
                 room_mib: c.room,
                 residents: c.residents,
                 last_refusal: None,
+                ..Residency::default()
             };
             let got = r.admit(&c.req, &fake);
             match (&got, &c.want) {
@@ -740,6 +756,7 @@ mod tests {
             room_mib: 1000,
             residents: vec![res("coder", Lane::Main, 8000)],
             last_refusal: None,
+            ..Residency::default()
         };
         let out = r.admit_experts_ladder(
             &[
@@ -817,12 +834,15 @@ mod tests {
                 ram_new_resident_mib: 8500,
             },
             measurement_key: String::new(),
+            needs_download: vec![],
+            excluded: vec![],
         };
         let fake = Fake::default();
         let mut r = Residency {
             room_mib: plan.budget.ram_budget_mib,
             residents: vec![res("old", Lane::Experts, 1500)],
             last_refusal: None,
+            ..Residency::default()
         };
         let out = r.apply_plan(&plan, &fake);
         assert_eq!(
@@ -856,6 +876,7 @@ mod tests {
                 res("mystery", Lane::Unknown, 1),
             ],
             last_refusal: None,
+            ..Residency::default()
         };
         for m in ["coder", "mystery"] {
             assert_eq!(
@@ -977,5 +998,62 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.reason, RefusalReason::WouldEvictMain);
         assert!(fake.calls().is_empty());
+    }
+
+    /// 2778-dy4p, FORGE-ROUTER-8: a plan whose explainer is not on disk,
+    /// applied through admission on a recording backend: the backend sees no
+    /// call for the missing model (it has no pull at all), the book reports
+    /// needs-download with the size, and the rung below answers.
+    #[test]
+    fn a_missing_explainer_records_no_call_and_the_book_reports_its_size() {
+        use tillandsias_core::experts_rungs::{
+            Availability, MeasuredDevice, ModelInventory, UnprobedDefault, Vantage,
+            default_catalog, derive,
+        };
+        struct Missing;
+        impl ModelInventory for Missing {
+            fn availability(&self, id: &str) -> Availability {
+                if id == "Qwen3.5-0.8B-GGUF" || id == "Qwen3-1.7B-GGUF" {
+                    Availability::NeedsDownload
+                } else {
+                    Availability::OnDisk
+                }
+            }
+        }
+        let m = Measurement {
+            vantage: Vantage::Host,
+            ram_total_mib: 64 * 1024,
+            ram_available_mib: 50 * 1024,
+            ram_reserved_mib: 0,
+            devices: vec![MeasuredDevice {
+                id: "cpu".into(),
+                kind: tillandsias_core::experts_rungs::DeviceKind::Cpu,
+                vendor: "unknown".into(),
+                vram_total_mib: None,
+                vram_free_mib: None,
+                shared_ceiling_mib: None,
+                delivered: true,
+            }],
+            loaded: vec![],
+        };
+        let plan = derive(&m, &default_catalog(), &UnprobedDefault, &Missing).unwrap();
+        assert_eq!(plan.active_rung, Rung::Excerpts);
+        let fake = Fake::default();
+        let mut book = Residency::from_plan(&m, &plan);
+        for o in book.apply_plan(&plan, &fake) {
+            o.unwrap();
+        }
+        let calls = fake.calls();
+        assert!(!calls.is_empty());
+        assert!(
+            calls
+                .iter()
+                .all(|c| c.starts_with("load ") && !c.contains("0.8B") && !c.contains("1.7B")),
+            "{calls:?}"
+        );
+        let st = book.status();
+        assert_eq!(st["needs_download"][0]["model"], "Qwen3.5-0.8B-GGUF");
+        assert_eq!(st["needs_download"][0]["bytes"], 731u64 * 1024 * 1024);
+        assert_eq!(st["excluded"], serde_json::json!([]));
     }
 }
