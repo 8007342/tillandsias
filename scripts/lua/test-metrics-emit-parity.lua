@@ -16,6 +16,9 @@
 --   7 FLOW          replace-on-retry, then cycle=- -> identical
 --   8 ROOT /tmp     a log in the fallback dir (the /tmp branch of the root fields) -> identical
 --   9 BEST-EFFORT   an unwritable log (a directory): both exit 0 and write nothing
+--  10 NO-BINARY     timing-log.sh where no plan binary resolves (a host's first build):
+--                   the record is skipped BY NAME on stderr, rc 0, nothing written
+--                   (lenovinha's ruling 2026-12-11: named, never silent, no .sh fallback)
 --
 -- GRAMMAR ok:metrics-emit-parity:<n> arms | violation:metrics-emit-parity:<n>-failed
 
@@ -136,5 +139,19 @@ s, r = both("unwritable", "timing", "TILLANDSIAS_TIMING_LOG", { { "host=h", "ste
     logpath = function(dir, side) return dir .. "/dir-" .. side end,
     prep = function(d, _, side) fs.mkdir(d .. "/dir-" .. side) end })
 T:arm("9 BEST-EFFORT an unwritable log: both exit 0", rc0(s) and rc0(r), "sh=" .. table.concat(s.rcs, ",") .. " rust=" .. table.concat(r.rcs, ","))
+
+-- 10
+local NB = T:scratch("nobin")
+fs.mkdir(NB.rel .. "/scripts")
+for _, f in ipairs({ "timing-log.sh", "plan-binary-probe.sh" }) do fs.write(NB.rel .. "/scripts/" .. f, fs.read("scripts/" .. f)) end
+fs.write(NB.rel .. "/emit.sh", '. "$1/timing-log.sh"\nt=$(timing_now_ms)\ntiming_emit step:first build "$t" 0\necho "rc=$?"\n')
+local nb = T:run{ SH, NB.abs .. "/emit.sh", NB.abs .. "/scripts", cwd = NB.abs, timeout_ms = 60000,
+    env = { PATH = "/usr/bin:/bin", HOME = env.get("HOME") or "/tmp", TILLANDSIAS_TIMING_LOG = NB.abs .. "/t.jsonl" },
+    env_unset = { "TILLANDSIAS_PLAN_BIN", "TILLANDSIAS_SCRIPT_RUNNER_BIN", "CARGO_TARGET_DIR", "GIT_*" } }
+T:arm("10 NO-BINARY timing-log.sh names the skip, rc 0, writes nothing",
+    nb.code == 0 and (nb.stdout or ""):find("rc=0", 1, true) ~= nil
+        and (nb.stderr or ""):find("timing: record skipped: no plan binary yet (step:first)", 1, true) ~= nil
+        and read(NB.rel .. "/t.jsonl") == "",
+    "rc=" .. tostring(nb.code) .. " out=" .. tostring(nb.stdout) .. " err=" .. tostring(nb.stderr))
 
 T:finish()

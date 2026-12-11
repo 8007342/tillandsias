@@ -142,21 +142,43 @@ timing_clock_resolution() {
     printf '%s' "${_p%% *}"
 }
 
+# ORDER 2804-rvnj: the record is written by `tillandsias-plan metrics-emit
+# timing` (the same bytes cycle-metrics.sh --emit-timing wrote). The binary is
+# resolved ONCE per shell and cached; "" after a failed probe means "none", so a
+# host's first-ever build (before any plan binary exists) does not re-probe on
+# every step. With none, the record is skipped BY NAME on stderr — never a
+# silent gap, which reads as "nothing ran" — and the step is unaffected.
+_TIMING_PLAN_BIN_RESOLVED=""
+_TIMING_PLAN_BIN=""
+_timing_plan_bin() {
+    if [ -z "$_TIMING_PLAN_BIN_RESOLVED" ]; then
+        _TIMING_PLAN_BIN_RESOLVED=1
+        local _tdir="${TILLANDSIAS_TIMING_LOG_DIR:-${BASH_SOURCE[0]%/*}}"
+        local _troot
+        _troot="$(cd "$_tdir/.." 2>/dev/null && pwd)" || _troot=""
+        if [ -n "$_troot" ] && [ -r "$_troot/scripts/plan-binary-probe.sh" ]; then
+            _TIMING_PLAN_BIN="$(cd "$_troot" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _TIMING_PLAN_BIN=""
+            case "$_TIMING_PLAN_BIN" in ./*) _TIMING_PLAN_BIN="$_troot/${_TIMING_PLAN_BIN#./}" ;; esac
+        fi
+    fi
+    printf '%s' "$_TIMING_PLAN_BIN"
+}
+
 # timing_emit <step> <phase> <t0_ms> <exit_code> [reproduced]
 # The optional fifth argument (yes|no, order 1242-4x53) says whether a failed
 # step failed AGAIN on a same-regime re-run; omit it when nothing re-ran.
-# Computes duration = now - t0 and appends one record via cycle-metrics.sh
-# --emit-timing. Returns 0 unconditionally so `set -e` callers are safe and the
+# Computes duration = now - t0 and appends one record via
+# `tillandsias-plan metrics-emit timing` (2804-rvnj). Returns 0 unconditionally so `set -e` callers are safe and the
 # wrapped step's own exit code is never disturbed.
 timing_emit() {
     local _step="${1:-unknown}" _phase="${2:-unknown}" _t0="${3:-0}" _rc="${4:-0}" _repro="${5:-}"
+    local _tskip=""
     {
-        local _dir _cm _now _dur _host
+        local _dir _pb _now _dur _host
         # 697-s3by: use the absolute directory captured at SOURCE time, not a
         # call-time strip of BASH_SOURCE, which resolved to "." for relatively
         # sourced callers and made cycle-metrics.sh unreadable.
         _dir="${TILLANDSIAS_TIMING_LOG_DIR:-${BASH_SOURCE[0]%/*}}"
-        _cm="$_dir/cycle-metrics.sh"
         _now="$(timing_now_ms)"
         case "$_t0" in '' | *[!0-9]*) _t0=0 ;; esac
         # 693-tf79: a zero/absent start time makes `_now - _t0` equal `_now`,
@@ -198,12 +220,17 @@ timing_emit() {
         [ -n "$_host" ] || _host="$(cat /etc/hostname 2>/dev/null || true)"
         _host="$(printf '%s' "$_host" | tr -d '[:space:]')"
         [ -n "$_host" ] || _host="unknown"
-        if [ -x "$_cm" ] || [ -r "$_cm" ]; then
-            bash "$_cm" --emit-timing \
+        _pb="$(_timing_plan_bin)"
+        if [ -n "$_pb" ]; then
+            "$_pb" metrics-emit timing \
                 step="$_step" phase="$_phase" duration_ms="$_dur" exit="$_rc" \
                 host="$_host" ${_repro:+reproduced="$_repro"} >/dev/null 2>&1 || true
+        else
+            _tskip=1
         fi
     } 2>/dev/null || true
+    # Outside the silenced block, so the skip is named (2804-rvnj).
+    [ -z "$_tskip" ] || printf 'timing: record skipped: no plan binary yet (%s)\n' "$_step" >&2
     return 0
 }
 
