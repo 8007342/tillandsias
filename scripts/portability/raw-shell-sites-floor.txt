@@ -7,7 +7,6 @@ scripts/lua/check-claims-across-branches.lua
 scripts/lua/check-deslop-due.lua
 scripts/lua/check-fleet-membership.lua
 scripts/lua/check-long-running-view.lua
-scripts/lua/check-mo-full-attestations.lua
 scripts/lua/check-must-ship-rows.lua
 scripts/lua/check-release-tier-freshness.lua
 scripts/lua/check-resumable-claim-dirt.lua
