@@ -52,9 +52,18 @@ local function dir()
         -- raises for a name the consumer did not declare, so read TMPDIR
         -- without making every consumer declare it.
         if not ok then
-            local got, t = pcall(env.get, "TMPDIR")
-            local tmp = (got and t ~= nil and t ~= "") and t or "/tmp"
-            scratch.declare(tmp .. "/plan-shell")
+            -- 2801-i2bv: scratch.declare_temp declares temp_dir()/plan-shell,
+            -- the temp root declare accepts, with no env read. "/tmp" was that
+            -- root only on Linux; on macOS ($TMPDIR=/var/folders/...) it was
+            -- refused and every consumer run from another repo died. A plan
+            -- binary from before declare_temp keeps the old path.
+            if scratch.declare_temp then
+                scratch.declare_temp("plan-shell")
+            else
+                local got, t = pcall(env.get, "TMPDIR")
+                local tmp = (got and t ~= nil and t ~= "") and t or "/tmp"
+                scratch.declare(tmp .. "/plan-shell")
+            end
         end
     end
     -- a per-process leaf, so two scripts sharing a root cannot collide

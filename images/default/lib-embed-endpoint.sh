@@ -419,7 +419,7 @@ _embed_default_model() {
     fi
 }
 resolve_embed_pair() {
-    local want="" c kind body model tried="" served_elsewhere=0 seen=" " ollama
+    local want="" c kind body model tried="" served_elsewhere=0 seen=" " ollama no_embedder=0
     want="$(embed_index_model "${1:-}")" || want=""
     if [ -n "${OLLAMA_HOST:-}" ]; then
         ollama="${OLLAMA_HOST%/}"
@@ -455,11 +455,25 @@ resolve_embed_pair() {
             return 0
         fi
         served_elsewhere=1
+        # ORDER 2764-kezp: a Lemonade that lists NO embedding model at all (no
+        # entry labelled "embeddings") has not pulled one; that is a different
+        # fix from serving the wrong one, so it gets its own typed reason.
+        if [ "$kind" = lemonade ]; then
+            case "$body" in
+                *'"embeddings"'*) : ;;
+                *) no_embedder=1 ;;
+            esac
+        fi
         tried="${tried:+$tried,}$c=does-not-list-$model"
     done
     if [ "$served_elsewhere" = 1 ]; then
         TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:${want:-backend-default}:$tried"
         TILLANDSIAS_EMBED_REMEDY="load-the-index-model-on-the-inference-service-or-rebuild-the-spec-index"
+        if [ "$no_embedder" = 1 ]; then
+            # Same verdict head (callers match model-not-served), named reason.
+            TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:host-lemonade-embedder-not-pulled:${want:-backend-default}:$tried"
+            TILLANDSIAS_EMBED_REMEDY="pull-an-embedding-model-into-host-lemonade-e.g.-lemonade-server-pull-${want:-Qwen3-Embedding-0.6B-GGUF}"
+        fi
     elif [ -n "${TILLANDSIAS_LEMONADE_UNAVAILABLE:-}" ]; then
         # ORDER 2764-kezp: a VM guest's launcher said WHY there is no Lemonade
         # (on macOS the guest has no inference service of its own, so the
