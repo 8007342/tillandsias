@@ -1,5 +1,5 @@
--- @trace order:2723-zfsa, order:2725-mghs, spec:ci-release
--- inputs: scripts/lua/check-bound-prebuild-litmus.lua scripts/litmus-covering-specs.sh openspec/litmus-tests/ openspec/litmus-bindings.yaml
+-- @trace order:2723-zfsa, order:2725-mghs, order:2786-xc26, spec:ci-release
+-- inputs: scripts/lua/check-bound-prebuild-litmus.lua scripts/plan-binary-probe.sh scripts/litmus-covering-specs.sh openspec/litmus-tests/ openspec/litmus-bindings.yaml
 --
 -- test-check-bound-prebuild-litmus.lua — the selection the land queue runs
 -- after a green gate (2723-zfsa), in list mode so no litmus runs here.
@@ -17,6 +17,9 @@
 --               re-runs that test (stub covering map; macuahuitl's #2183 review)
 --  12 SKIPPED   a test that held no property (skipped or could-not-run only) is
 --               could-not-run, never green, never cached (2730-zzzk)
+--  13-16       the launcher (2786-xc26): a comment-only launcher change drops its
+--               command-only matches; launcher plus another input still selects;
+--               a behaviour change selects all; a mutant without the proof is caught
 --
 -- Verdict: ok:check-bound-prebuild-litmus:<n> arms | violation:check-bound-prebuild-litmus:<n>-failed
 
@@ -205,6 +208,66 @@ if have.ok then
         and o12:find("skip:bound-prebuild-litmus:could-not-run:", 1, true) ~= nil
         and not o12:find("skip:bound-prebuild-litmus:cached:", 1, true) and not o12:find("violation:", 1, true),
         "runs " .. n12a .. "->" .. n12b .. " " .. o12)
+
+    -- 13-16: the launcher (2786-xc26). A stub covering map gives the launcher a
+    -- command-only match to SUBJ and a declared match to OWN, and any other path
+    -- a declared match to SUBJ. Commits on MERGE (plumbing, no ref moves) change
+    -- the launcher by a comment (same behaviour), by a comment plus README.md
+    -- (another input of SUBJ), or by making resolve_plan_binary print something
+    -- else (behaviour changed). List mode: nothing runs.
+    local L = "scripts/plan-binary-probe.sh"
+    local SUBJ, OWN = "litmus:plan-only-push-lane-shape", "litmus:litmus-no-plan-binary-refusal"
+    local LCOV = S.abs .. "/covering-launcher.sh"
+    fs.write(S.rel .. "/covering-launcher.sh", table.concat({
+        'for p in "$@"; do',
+        '  if [ "$p" = "' .. L .. '" ]; then',
+        '    printf "%s\\tspec:methodology-accountability\\ttest:' .. SUBJ .. '\\tmatch:command\\tbinding:bound\\n" "$p"',
+        '    printf "%s\\tspec:spec-traceability\\ttest:' .. OWN .. '\\tmatch:declared\\tbinding:bound\\n" "$p"',
+        '  else printf "%s\\tspec:methodology-accountability\\ttest:' .. SUBJ .. '\\tmatch:declared\\tbinding:bound\\n" "$p"; fi',
+        'done',
+        'echo "ok:litmus-coverage:stub"',
+    }, "\n") .. "\n")
+    local lsrc = g({ "git", "show", MERGE .. ":" .. L }).stdout or ""
+    local function commit_with(files, tag)
+        g({ "git", "read-tree", MERGE })
+        for path, body in pairs(files) do
+            local b = text.trim(g({ "git", "hash-object", "-w", "--stdin" }, body).stdout or "")
+            g({ "git", "update-index", "--cacheinfo", "100644," .. b .. "," .. path })
+        end
+        local t = text.trim(g({ "git", "write-tree" }).stdout or "")
+        return text.trim(g({ "git", "commit-tree", t, "-p", MERGE, "-m", "2786-xc26 fixture: " .. tag }).stdout or "")
+    end
+    local commented = lsrc .. "# 2786-xc26 comment only\n"
+    local P1 = commit_with({ [L] = commented }, "launcher comment")
+    local P2 = commit_with({ [L] = commented, [R] = (g({ "git", "show", MERGE .. ":" .. R }).stdout or "") .. "<!-- 2786-xc26 -->\n" }, "launcher + subject input")
+    local P3 = commit_with({ [L] = lsrc .. "resolve_plan_binary() { echo /elsewhere/tillandsias-plan; }\n" }, "launcher behaviour changed")
+    local function lrun(decider, head13)
+        local r = T:run({ PLAN, "script", "run", decider, "--", MERGE, head13, timeout_ms = 180000, refusal_ok = true,
+            env = { TILLANDSIAS_BOUND_LITMUS_LIST = "1", TILLANDSIAS_BOUND_LITMUS_COVERING = LCOV } })
+        return r.code, (r.stdout or "") .. (r.stderr or "")
+    end
+    local function has(o, t) return o:find("\t" .. t .. "\n", 1, true) ~= nil end
+    if #P1 ~= 40 or #P2 ~= 40 or #P3 ~= 40 or lsrc == "" then
+        T:arm("13 LAUNCHER the fixture commits were built", false, "P1=" .. P1 .. " P2=" .. P2 .. " P3=" .. P3)
+    else
+        local c13, o13 = lrun(D, P1)
+        T:arm("13 LAUNCHER ONLY a comment-only launcher change selects its own declared test, not the command-only one",
+            c13 == 0 and has(o13, OWN) and not has(o13, SUBJ) and o13:find("resolves the same at base and head", 1, true) ~= nil, o13)
+        local c14, o14 = lrun(D, P2)
+        T:arm("14 LAUNCHER + SUBJECT the launcher plus another input of the test still selects the test",
+            c14 == 0 and has(o14, OWN) and has(o14, SUBJ), o14)
+        local c15, o15 = lrun(D, P3)
+        T:arm("15 BEHAVIOUR CHANGED a launcher that resolves differently selects every command match",
+            c15 == 0 and has(o15, OWN) and has(o15, SUBJ) and o15:find("not proven equivalent", 1, true) ~= nil, o15)
+        -- 16 mutant: the decider without the equivalence proof drops SUBJ on P3
+        local src = fs.read(D) or ""
+        local mutant, n = src:gsub("LAUNCHERS%[path%] and launcher_equivalent%(path%)", "LAUNCHERS[path]")
+        local MUT = S.rel .. "/mutant-no-equivalence.lua"
+        fs.write(MUT, mutant)
+        local c16, o16 = lrun(MUT, P3)
+        T:arm("16 MUTANT without the equivalence proof a behaviour change drops the test (arm 15 catches it)",
+            n == 1 and c16 == 0 and not has(o16, SUBJ), "replaced=" .. n .. " " .. o16)
+    end
 end
 
 T:finish()

@@ -30,7 +30,7 @@
 -- TILLANDSIAS_BOUND_LITMUS_BUDGET_S caps the run (default 600).
 -- TILLANDSIAS_BOUND_LITMUS_RUNNER replaces scripts/run-litmus-test.sh (fixtures; an absolute path).
 -- TILLANDSIAS_BOUND_LITMUS_COVERING replaces scripts/litmus-covering-specs.sh (fixtures; an absolute path).
--- @env TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR TILLANDSIAS_BOUND_LITMUS_COVERING
+-- @env PATH TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR TILLANDSIAS_BOUND_LITMUS_COVERING
 
 local base, head = (arg or {})[1], (arg or {})[2] or "HEAD"
 if not base or base == "" then
@@ -65,9 +65,71 @@ end
 -- by_test: each test's SELECTING paths, every changed path that mapped to it.
 -- They join the cache key (2725-mghs), so a change to a file that binds a test
 -- without its yaml naming it still changes the key and re-runs the test.
+--
+-- LAUNCHERS (2786-xc26). A launcher is a file nearly every test's command names
+-- only to start the plan binary: `"$(. scripts/plan-binary-probe.sh &&
+-- resolve_plan_binary)" script run ...`. litmus-covering-specs.sh maps it by
+-- match:command to every such test: on #2286 (17 files) it selected 414 of 404
+-- picked, and the run ended could-not-run with 335 unrun after 590 s. A
+-- launcher-only command match stops selecting a test ONLY when the launcher is
+-- proven behaviour-equivalent: its <base> and <head> copies, each sourced in a
+-- clean shell, resolve the same plan binary in three regimes (plain
+-- ./target, CARGO_TARGET_DIR, TILLANDSIAS_PLAN_BIN) against a planted stub.
+-- Then the launcher's own declared tests still run, and any
+-- test another changed path selects still runs. When
+-- the proof fails or cannot be made, every command match selects, as before.
+local LAUNCHERS = { ["scripts/plan-binary-probe.sh"] = "resolve_plan_binary" }
+local launcher_equiv = {}
+local function launcher_equivalent(path)
+    if launcher_equiv[path] ~= nil then return launcher_equiv[path] end
+    local fn = LAUNCHERS[path]
+    local eq = false
+    local b = proc.run({ argv = { "git", "show", base .. ":" .. path }, timeout_ms = 30000 })
+    local h = proc.run({ argv = { "git", "show", head .. ":" .. path }, timeout_ms = 30000 })
+    if fn and b.ok and h.ok then
+        local dir = "target/plan-scratch/bound-litmus-launcher-" .. tostring(time.now_ms())
+        pcall(fs.mkdir, dir)
+        local bf, hf = dir .. "/base.sh", dir .. "/head.sh"
+        fs.write(bf, b.stdout or ""); fs.write(hf, h.stdout or "")
+        -- Hermetic: a stub plan binary planted where each regime looks, so the
+        -- proof does not depend on what this host has built. Every regime
+        -- must resolve, and resolve identically, under both copies.
+        local abs = text.trim(proc.run({ argv = { "pwd" }, timeout_ms = 10000 }).stdout or "") .. "/" .. dir
+        local stub = "#!/bin/sh\necho stub-plan\nexit 0\n"
+        for _, p in ipairs({ "/target/release", "/ctd/release", "/override" }) do
+            pcall(fs.mkdir, dir .. p)
+            fs.write(dir .. p .. "/tillandsias-plan", stub)
+            proc.run({ argv = { "chmod", "+x", dir .. p .. "/tillandsias-plan" }, timeout_ms = 10000 })
+        end
+        fs.write(dir .. "/driver.sh", ". \"$1\" >/dev/null 2>&1 && " .. fn .. "\n")
+        local regimes = { {}, { CARGO_TARGET_DIR = abs .. "/ctd" },
+            { TILLANDSIAS_PLAN_BIN = abs .. "/override/tillandsias-plan" } }
+        local function resolve(f, extra)
+            -- native-argv: the launcher is a bash library; the land queue runs on Linux only (2723-zfsa)
+            local r = proc.run({ argv = { "bash", abs .. "/driver.sh", abs .. "/" .. f:match("[^/]+$") },
+                cwd = abs, env = extra, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, timeout_ms = 60000 })
+            local o = text.trim(r.stdout or "")
+            return r.ok and o ~= "" and o or nil
+        end
+        eq = true
+        for _, extra in ipairs(regimes) do
+            local rb, rh = resolve(bf, extra), resolve(hf, extra)
+            if rb == nil or rb ~= rh then eq = false end
+        end
+        pcall(proc.run, { argv = { "rm", "-rf", dir }, timeout_ms = 30000 })
+    end
+    launcher_equiv[path] = eq
+    if eq then log.raw("bound-litmus: launcher " .. path .. " resolves the same at base and head; its command-only matches do not select")
+    elseif fn then log.raw("bound-litmus: launcher " .. path .. " not proven equivalent; every command match selects") end
+    return eq
+end
+
 local picked, seen, by_test = {}, {}, {}
 for _, l in ipairs(text.lines(cov)) do
-    local path, spec, test, bind = l:match("^([^\t]*)\tspec:([^\t]+)\ttest:([^\t]+)\t[^\t]*\tbinding:(%S+)")
+    local path, spec, test, how, bind = l:match("^([^\t]*)\tspec:([^\t]+)\ttest:([^\t]+)\t([^\t]*)\tbinding:(%S+)")
+    if spec and bind == "bound" and how == "match:command" and LAUNCHERS[path] and launcher_equivalent(path) then
+        spec = nil
+    end
     if spec and bind == "bound" then
         if not seen[test] and phase_of(test) == "pre-build" then
             seen[test] = true
