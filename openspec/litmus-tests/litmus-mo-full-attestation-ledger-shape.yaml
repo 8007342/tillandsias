@@ -27,7 +27,7 @@ preconditions:
 
 critical_path:
   - step: "all scenarios pass (multi-entry regression, pairing negative controls, own-host reachability, parity with the .sh it replaced)"
-    command: "p=$(mf_plan_binary 2>/dev/null || echo target/release/tillandsias-plan); out=$(\"$p\" script run scripts/lua/test-check-mo-full-attestations.lua 2>&1); case \"$out\" in *ok:mo-full-attestations-parity:*) echo 'ok: scenarios-pass' ;; *) echo \"$out\" | tail -20; exit 1 ;; esac"
+    command: "p=$(mf_plan_binary 2>/dev/null || echo target/release/tillandsias-plan); out=$(\"$p\" script run scripts/lua/test-check-mo-full-attestations.lua 2>&1); case \"$out\" in *ok:mo-full-attestations-parity:*) echo 'ok: scenarios-pass' ;; *) tail -20 <<<\"$out\"; exit 1 ;; esac"
     timeout_ms: 120000
     expected_behavior: "ok: scenarios-pass"
 
@@ -63,4 +63,4 @@ rollback:
     attestation, making each host's second cycle unpushable. Keep the EOF
     pairing check, the doubled-marker check, the marker-before-heading check,
     and the LOCAL_SHA == REMOTE_SHA check intact.
-  command: "tillandsias-plan script run scripts/lua/test-check-mo-full-attestations.lua; grep -n 'seen_heading\\|heading_marker' scripts/lua/check-mo-full-attestations.lua | head -20"
+  command: "tillandsias-plan script run scripts/lua/test-check-mo-full-attestations.lua; grep -m 20 -n 'seen_heading\\|heading_marker' scripts/lua/check-mo-full-attestations.lua"
