@@ -52,7 +52,7 @@ local function allowed(rel, line)
 end
 
 local r = proc.run{ argv = { "grep", "-rnI", "-F", "127.0.0.1", base }, timeout_ms = 30000 }
-if r.code ~= 0 and r.code ~= 1 then
+if r.status ~= "exited" or (r.code ~= 0 and r.code ~= 1) then
     verdict.emit("could-not-run:no-loopback-ip-literal:grep rc " .. tostring(r.code), 3)
 end
 local bad = 0
