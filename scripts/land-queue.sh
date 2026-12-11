@@ -842,7 +842,7 @@ citations_door() {
     [ -n "${TILLANDSIAS_LAND_QUEUE_CITATIONS+x}" ] || [ -f scripts/lua/check-order-citations-resolve.lua ] || { _cit_line="no-checker"; return 3; }
     local o
     o="$( ( _gate_clean_env; eval "$CITATIONS_DOOR" ) < /dev/null 2>&1)"
-    _cit_line="$(printf '%s\n' "$o" | grep -m 1 -E '^(ok:order-citations-resolve|blocked:citation-pending:|violation:order-citations-unresolvable)')"
+    _cit_line="$(printf '%s\n' "$o" | grep -m 1 -E '^(ok:order-citations-resolve|blocked:citation-pending:|violation:order-citations-unresolvable)')"  # affordance-ok: check-order-citations-resolve.lua prints the why/remedy; the queue reads the token
     case "$_cit_line" in
         ok:*) return 0 ;;
         blocked:citation-pending:*) return 2 ;;
@@ -882,7 +882,7 @@ train_red_by_diff() {
     for i in "${!nums[@]}"; do
         hit=0
         while IFS= read -r p; do
-            git diff --name-only "$base" "${heads[$i]}" -- "$p" 2>/dev/null | grep -q . && hit=$((hit + 1))
+            _rbd="$(git diff --name-only "$base" "${heads[$i]}" -- "$p" 2>/dev/null)"; [ -n "$_rbd" ] && hit=$((hit + 1))
         done <<< "$paths"
         [ "$hit" -eq 0 ] && continue
         [ -z "$who" ] || return 0               # two members touch a red path: not by diff
