@@ -121,6 +121,11 @@ T:arm("parity arm: --select-only prints the same selection as a real run and exe
     so_sel == ctl_with and executed0, "real=[" .. ctl_with .. "] select-only=[" .. so_sel .. "] executed0=" .. tostring(executed0))
 
 -- The stubs must have been reached in B, and A must have selected something.
+-- The shadow must resolve FIRST on run B's PATH. This used to rely on run B's
+-- children happening to call jq (cycle-metrics.sh's top-level probe, which the
+-- emit path no longer runs since 2804-rvnj), so prove it directly: env(1)
+-- resolves jq through the same shadowed PATH the runner got.
+T:run{ "env", "jq", "--version", env = { PATH = S.abs .. "/stubs:" .. PATH, LITMUS_STUB_LOG = STUB_LOG }, timeout_ms = 30000 }
 local calls = text.trim(fs.read(S.rel .. "/calls.log"))
 if calls == "" then T:refuse("stub-not-reached", "the PATH shadow did not take, so run B proves nothing") end
 local nsel = #lines_with(with_tools, "litmus:")

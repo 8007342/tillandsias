@@ -2900,7 +2900,7 @@ print_summary() {
             else
                 # 2804-rvnj: through `tillandsias-plan metrics-emit timing-batch`.
                 if [[ -n "$LITMUS_PLAN_BIN" ]]; then
-                    printf '%s\n' "$_pt_rows" | "$LITMUS_PLAN_BIN" metrics-emit timing-batch
+                    printf '%s\n' "$_pt_rows" | "$LITMUS_PLAN_BIN" metrics-emit --root "$PROJECT_ROOT" timing-batch
                 else
                     echo "timing: $(grep -c . <<<"$_pt_rows") litmus record(s) skipped: no plan binary yet"
                 fi

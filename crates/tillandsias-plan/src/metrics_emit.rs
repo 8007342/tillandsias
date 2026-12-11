@@ -82,11 +82,32 @@ fn is_checkout(p: &Path) -> bool {
     p.join(".git").exists()
 }
 
+/// The CALLER's checkout, as the .sh resolved it (its own scripts dir, then
+/// PROJECT_ROOT): `--root <dir>`, else PROJECT_ROOT, else the nearest `.git` above
+/// the working directory. Never the binary's location: one binary serves every
+/// checkout (and a run outside any checkout must fall back, not write into the
+/// checkout the binary was built in — test-gate-step-metrics-isolation arm 3).
+static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+fn caller_root() -> Option<PathBuf> {
+    ROOT.get().cloned().flatten().or_else(|| {
+        if let Ok(r) = std::env::var("PROJECT_ROOT")
+            && !r.is_empty()
+        {
+            return Some(PathBuf::from(r));
+        }
+        let mut d = std::env::current_dir().ok()?;
+        loop {
+            if d.join(".git").exists() {
+                return Some(d);
+            }
+            if !d.pop() {
+                return None;
+            }
+        }
+    })
+}
 fn process_root() -> Option<PathBuf> {
-    match std::env::var("PROJECT_ROOT") {
-        Ok(r) if !r.is_empty() => Some(PathBuf::from(r)),
-        _ => crate::find_repo_root(),
-    }
+    caller_root()
 }
 
 /// `metrics_root_fields <path>` from scripts/metrics-log-path.sh (1299-s2sv):
@@ -136,7 +157,12 @@ pub(crate) fn root_fields(log: &Path) -> String {
 fn log_path(env: &str, base: &str) -> PathBuf {
     match std::env::var(env) {
         Ok(p) if !p.is_empty() => PathBuf::from(p),
-        _ => crate::metrics_default_log(base, None),
+        // A non-checkout root (or none) takes metrics_default_log's fallback,
+        // never its exe-relative walk.
+        _ => crate::metrics_default_log(
+            base,
+            Some(&caller_root().unwrap_or_else(|| PathBuf::from("/nonexistent-checkout"))),
+        ),
     }
 }
 
@@ -453,6 +479,13 @@ fn flow(args: &[String]) {
 /// `metrics-emit <timing|context|timing-batch|tokens|flow> [key=value ...]`.
 /// Always exits 0: a metrics write never fails the run it measures.
 pub(crate) fn run(args: &[String]) -> ! {
+    // `--root <dir>` (first, optional): the caller's checkout.
+    let mut args = args.to_vec();
+    if args.first().map(String::as_str) == Some("--root") && args.len() >= 2 {
+        let _ = ROOT.set(Some(PathBuf::from(&args[1])));
+        args.drain(0..2);
+    }
+    let args = &args[..];
     let rest = args.get(1..).unwrap_or(&[]);
     match args.first().map(String::as_str) {
         Some("timing") => timing(rest),

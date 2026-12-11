@@ -222,7 +222,7 @@ timing_emit() {
         [ -n "$_host" ] || _host="unknown"
         _pb="$(_timing_plan_bin)"
         if [ -n "$_pb" ]; then
-            "$_pb" metrics-emit timing \
+            "$_pb" metrics-emit --root "$(cd "$_dir/.." 2>/dev/null && pwd)" timing \
                 step="$_step" phase="$_phase" duration_ms="$_dur" exit="$_rc" \
                 host="$_host" ${_repro:+reproduced="$_repro"} >/dev/null 2>&1 || true
         else

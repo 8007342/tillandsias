@@ -1625,7 +1625,7 @@ _phase_emit_timing() {
                 if ($2 >= 0) { dur = $2; prov = "build" } else { dur = $1; prov = "build-span" }
                 # 1915-gtph: column 12 carries the wall clock (span) as wall_ms.
                 printf "step:%s\t%s\t%s\t0\t%s\t\t\t\t\t\t\t%s\n", name, prov, dur, host, $1
-            }' | "$_pe_bin" metrics-emit timing-batch
+            }' | "$_pe_bin" metrics-emit --root "$SCRIPT_DIR" timing-batch
     } 2>/dev/null || true
     # Consume on flush: combined dispatches (--ci-full --install) flush once
     # per stage, so a later flush emits only the phases closed since this one.
