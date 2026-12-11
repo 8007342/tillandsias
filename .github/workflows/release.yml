@@ -372,6 +372,22 @@ jobs:
 
       - name: Sign artifacts with Cosign bundles
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           cd release-artifacts
           for artifact in *; do
             case "${artifact}" in
@@ -379,10 +395,7 @@ jobs:
             esac
 
             echo "::group::Signing ${artifact}"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.cosign.bundle" \
-              "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
             echo "::endgroup::"
           done
@@ -490,6 +503,22 @@ jobs:
 
       - name: Stage the unstable channel copy (installers default to unstable)
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           # Order 1369-sjbc. The same bytes went to v${VERSION} and to
           # `unstable`, so an installer fetched from /releases/download/unstable/
           # defaulted to STABLE and installed the promoted build. v${VERSION} is
@@ -501,7 +530,7 @@ jobs:
           sed -n 's/^resign://p' /tmp/stage-unstable.out > /tmp/stage-unstable.resign
           cd unstable-artifacts
           while IFS= read -r artifact; do
-            cosign sign-blob --yes --bundle "${artifact}.cosign.bundle" "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
           done < /tmp/stage-unstable.resign
           bash ../scripts/check-release-asset-integrity.sh .
@@ -659,13 +688,26 @@ jobs:
 
       - name: Sign macOS artifacts with Cosign bundles
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           cd release-artifacts
           for artifact in tillandsias-tray-*-macos-arm64.tar.gz Tillandsias.dmg install-macos.sh; do
             echo "::group::Signing ${artifact}"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.cosign.bundle" \
-              "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
             echo "::endgroup::"
           done
@@ -674,6 +716,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           VERSION="${{ steps.version.outputs.version }}"
           # Release was created by the Linux `release` job (needs:); we just
           # add the macOS assets via --clobber so a re-run is idempotent.
@@ -691,8 +749,7 @@ jobs:
           grep -q '^ok:stage-unstable-installers:' /tmp/stage-unstable.out
           sed -n 's/^resign://p' /tmp/stage-unstable.out > /tmp/stage-unstable.resign
           while IFS= read -r artifact; do
-            cosign sign-blob --yes --bundle "unstable-artifacts/${artifact}.cosign.bundle" \
-              "unstable-artifacts/${artifact}"
+            cosign_sign_retry "unstable-artifacts/${artifact}.cosign.bundle" "unstable-artifacts/${artifact}" || exit 1
             test -f "unstable-artifacts/${artifact}.cosign.bundle"
           done < /tmp/stage-unstable.resign
           grep -qx 'DEFAULT_CHANNEL="unstable"' unstable-artifacts/install-macos.sh
@@ -950,6 +1007,22 @@ jobs:
       - name: Sign Windows artifacts with Cosign bundles
         shell: bash
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           cd release-artifacts
           # `*`, not an allow-list. The old loop named
           # `tillandsias-tray-*-windows-x64.zip SHA256SUMS-windows` explicitly,
@@ -961,10 +1034,7 @@ jobs:
               *.cosign.bundle) continue ;;
             esac
             echo "::group::Signing ${artifact}"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.cosign.bundle" \
-              "${artifact}"
+            cosign_sign_retry "${artifact}.cosign.bundle" "${artifact}" || exit 1
             test -f "${artifact}.cosign.bundle"
             echo "::endgroup::"
           done
@@ -988,6 +1058,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 2787-j53e: one transient Rekor/Fulcio error must not cost the day's
+          # build (run 48747881571 died on a failed POST to rekor). Bounded
+          # retry, 5 attempts over 195 s of backoff; fails closed, never unsigned.
+          # Every copy of this function in this file is byte-identical
+          # (litmus:release-cosign-sign-retry).
+          cosign_sign_retry() { # <bundle> <artifact>
+            local d n=1
+            for d in ${COSIGN_RETRY_DELAYS:-15 30 60 90} stop; do
+              cosign sign-blob --yes --bundle "$1" "$2" </dev/null && return 0
+              [ "$d" = stop ] && break
+              echo "::warning::cosign sign-blob $2 failed (attempt $n), retrying in ${d}s"
+              sleep "$d"; n=$((n + 1))
+            done
+            echo "::error::cosign sign-blob $2 failed after $n attempts; refusing to publish it unsigned"
+            return 1
+          }
           VERSION="${{ steps.version.outputs.version }}"
           # Release created by the Linux `release` job (needs:); add Windows
           # assets via --clobber so re-runs are idempotent.
@@ -1003,8 +1089,7 @@ jobs:
           grep -q '^ok:stage-unstable-installers:' /tmp/stage-unstable.out
           sed -n 's/^resign://p' /tmp/stage-unstable.out > /tmp/stage-unstable.resign
           while IFS= read -r artifact; do
-            cosign sign-blob --yes --bundle "unstable-artifacts/${artifact}.cosign.bundle" \
-              "unstable-artifacts/${artifact}"
+            cosign_sign_retry "unstable-artifacts/${artifact}.cosign.bundle" "unstable-artifacts/${artifact}" || exit 1
             test -f "unstable-artifacts/${artifact}.cosign.bundle"
           done < /tmp/stage-unstable.resign
           bash scripts/check-release-asset-integrity.sh unstable-artifacts
