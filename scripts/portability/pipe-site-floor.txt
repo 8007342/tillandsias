@@ -408,7 +408,6 @@ scripts scripts/select-work-batch.sh 41
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/test-claims-fleet-visible.sh 13
-scripts scripts/test-host-tools.sh 30
 scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
 scripts scripts/test-pending-capability-row-does-not-wedge.sh 1

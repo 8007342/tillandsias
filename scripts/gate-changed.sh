@@ -293,7 +293,7 @@ END {
     # literal file under that directory and reads none of it whole (a census).
     # It also stays when one of those literals ITSELF reads the directory
     # dynamically or whole: the names may be DATA that literal holds
-    # (test-host-tools.sh runs the provers check-host-tools.sh lists).
+    # (test-host-tools.lua runs the provers check-host-tools.sh lists).
     for (k in DYN)   { split(k, kk, SUBSEP); RD[kk[1], kk[2]] = 1 }
     for (k in WHOLE) { split(k, kk, SUBSEP); RD[kk[1], kk[2]] = 1 }
     for (k in DYN) {

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-host-tools-to-lua
+    order: 2799-xwtv
+    title: "Port test-host-tools.sh to Lua and retire the .sh (gate step 756 runs the Lua)"
+    status: implemented
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/test-host-tools.lua
+      - scripts/test-host-tools.sh
+      - scripts/gate-steps.d/756-host-tools.step
+    verifiable_closure: "litmus:host-tools-lua"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-11). Same 23 arms with identical labels on Linux
+      (diffed against the .sh). Control: check-host-tools.sh with its prefix variable renamed turns 4
+      arms red. gate-changed still selects the Lua fixture when a prover listed in host-tools-spec.txt
+      changes (checked with lua/check-committable-branch.lua, with the step pointed at the Lua). Stage 2 was
+      tried in the same pass and refused by check-gate-step-regimes: step 756 then has no second platform.
+    next_action: "none: stage 2 done in #2327 on doris's msys run (23/23 at 43a6ee2d8)"

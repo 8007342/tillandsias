@@ -1,6 +1,6 @@
 # host-tools-spec.txt — the host-tool prerequisites table, as DATA (order 2717-7v6d).
 #
-# Read by scripts/check-host-tools.sh (required_tools), scripts/test-host-tools.sh
+# Read by scripts/check-host-tools.sh (required_tools), scripts/lua/test-host-tools.lua
 # (it hides each tool and runs its prover), scripts/lua/check-unrunnable-platform-arms.lua
 # (the prover-row inventory) and named for scripts/lua/audit-guard-activation.lua.
 # It was a heredoc inside check-host-tools.sh, and three readers parsed that shell
@@ -12,7 +12,7 @@
 #   <tool>|<kind>|<scope>|<platforms>|<prover>|<expect>|<why>|<remedy>
 # The meaning of each column is documented in check-host-tools.sh (required_tools).
 git|binary|gate|macos,linux,windows|lua/check-committable-branch.lua|could-not-run:committable-branch:git|every check reads the outgoing diff|xcode-select --install
-timeout|binary|gate|macos|check-credential-channel.sh|blocked:gh-cli-only|GNU coreutils. check-credential-channel.sh bounds gh api with it; without it the probe returns 127 and the guard reported a KEYRING fault on a platform with no keyring (988-7kxf). MEASURED here: omitting timeout AND gtimeout flips ok:gh-keyring-push-verified to blocked:gh-cli-only. PRECONDITION (1004-x9ua): this prover only reaches the timeout dependency AFTER the credential guard gets past its token arm, so on a host with a dead or absent gh token it answers missing:no-credential-channel either way and proves nothing about coreutils. test-host-tools.sh detects that by comparing the with-tool and without-tool verdicts and SKIPS, named, rather than reporting a coreutils fault|brew install coreutils
+timeout|binary|gate|macos|check-credential-channel.sh|blocked:gh-cli-only|GNU coreutils. check-credential-channel.sh bounds gh api with it; without it the probe returns 127 and the guard reported a KEYRING fault on a platform with no keyring (988-7kxf). MEASURED here: omitting timeout AND gtimeout flips ok:gh-keyring-push-verified to blocked:gh-cli-only. PRECONDITION (1004-x9ua): this prover only reaches the timeout dependency AFTER the credential guard gets past its token arm, so on a host with a dead or absent gh token it answers missing:no-credential-channel either way and proves nothing about coreutils. test-host-tools.lua detects that by comparing the with-tool and without-tool verdicts and SKIPS, named, rather than reporting a coreutils fault|brew install coreutils
 cargo|binary|gate|macos,linux,windows|-|-|the gate compiles and clippies the workspace|rustup toolchain install stable
 rustc|binary|gate|macos,linux,windows|-|-|same as cargo|rustup toolchain install stable
 pkg-config|binary|gate|macos|-|-|the workspace build needs it to locate native deps; without it --check cannot start. NOT self-measured: reported by macneo-macos on a factory-fresh Mac 2026-09-03|brew install pkg-config

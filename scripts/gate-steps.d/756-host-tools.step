@@ -3,9 +3,8 @@
 # measured one at a time on lenovinha). As a .step it is no build.sh edit, so it
 # never makes intake HEAVY; it runs in the pool (it writes only its own scratch).
 STEP_DESC="Checking this host has the tools the gate needs (989-ykks)"
-STEP_SCRIPT="scripts/test-host-tools.sh"
+STEP_LUA="scripts/lua/test-host-tools.lua"
 STEP_ERROR="a required host tool is missing, or a required-tool claim is unfalsifiable (989-ykks) — see the verdict above"
 STEP_OK="Host-tools check passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-23 darwin PASS host-tools 24/24 at 213905e79 (fleet-run)"
-STEP_READS="scripts/check-host-tools.sh scripts/host-tools-spec.txt scripts/test-host-tools.sh"
-STEP_SECOND_REGIME="yolanda 2026-11-23 msys PASS host-tools 20/20 at c9f4464cb (fleet-run)"
+STEP_READS="scripts/check-host-tools.sh scripts/host-tools-spec.txt scripts/lua/test-host-tools.lua"
+STEP_SECOND_REGIME="doris 2026-12-11 msys ok:host-tools:23/23 at 43a6ee2d8 (scripts/lua/test-host-tools.lua; the .sh it replaced had darwin 24/24 at 213905e79 and msys 20/20 at c9f4464cb)"

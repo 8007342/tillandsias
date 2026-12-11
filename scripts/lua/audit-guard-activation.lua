@@ -96,7 +96,7 @@ local SURFACES = {
     -- 861-n7f5: check-engine-cpu-dispatch (the .lua since 2199-luab) via a $(dirname)-relative path.
     "scripts/bench-inference-floor.sh",
     -- 1129-xm5z: check-host-tools.sh's SPEC table names each <prover>, which
-    -- test-host-tools.sh then runs from a variable (invisible to a name scan).
+    -- test-host-tools.lua then runs from a variable (invisible to a name scan).
     "scripts/check-host-tools.sh",
     -- 2717-7v6d: the SPEC rows (and their <prover> names) now live here as data.
     "scripts/host-tools-spec.txt",

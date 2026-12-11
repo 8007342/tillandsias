@@ -1,0 +1,17 @@
+# @trace order:2799-xwtv, order:989-ykks, spec:meta-orchestration
+name: litmus:host-tools-lua
+spec: meta-orchestration
+phase: pre-build
+description: "scripts/lua/test-host-tools.lua (gate step 756 since 2799-xwtv stage 2, which retired the .sh) passes every arm on this host"
+severity: medium
+size: instant
+inputs:
+  - scripts/lua/test-host-tools.lua
+  - scripts/check-host-tools.sh
+  - scripts/host-tools-spec.txt
+critical_path:
+  - step: "the Lua host-tools fixture passes every arm"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; \"$PB\" script run scripts/lua/test-host-tools.lua 2>&1"
+    timeout_ms: 600000
+    expected_behavior: "ok:host-tools:"
+expected_log: "the Lua host-tools fixture is green"

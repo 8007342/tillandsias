@@ -928,6 +928,7 @@ specs:
   - litmus:forge-expert-base-guard-shape
   - litmus:e2e-eligibility-probe-shape
   - litmus:credential-channel-check-shape
+  - litmus:host-tools-lua
   - litmus:committable-branch-guard-shape
   - litmus:ledger-node-claim-shape
   - litmus:opencode-prompt-e2e-shape

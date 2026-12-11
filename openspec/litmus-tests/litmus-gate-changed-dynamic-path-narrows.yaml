@@ -6,7 +6,7 @@
 # directory. It now narrows to the file's literal names under scripts/, only when
 # the file names one, reads none of the directory whole (glob, find, ls, fs.walk),
 # and none of those literals itself reads the directory (the names may be data it
-# holds: test-host-tools.sh runs the provers check-host-tools.sh lists).
+# holds: test-host-tools.lua runs the provers check-host-tools.sh lists).
 name: litmus:gate-changed-dynamic-path-narrows
 spec: methodology-accountability
 phase: pre-build
