@@ -21,6 +21,7 @@
 //! the in-process twin of forge-plan.sh's spec_answer curl.
 
 use crate::answer::{self, Confidence, Envelope};
+use crate::explain_verify::{self, ExplainOutcome};
 use crate::lua_runtime::{AdversarialPrompt, LatencyTier, SharedLuaRuntime};
 use crate::spec::{self, Chunk, ScoredChunk};
 use crate::spec_index::SpecIndexEntry;
@@ -154,6 +155,13 @@ pub struct GroundedConfig {
     /// set_var'd it instead gave every sibling test calling run_grounded a
     /// 1500ms budget for as long as it ran.
     pub synth_budget_override_ms: Option<u64>,
+    /// ORDER 2778-rds6 (R11) — whether a larger explainer rung can take an
+    /// escalation without evicting the main lane's model. A stub capability
+    /// until the router reports residency; the default never escalates.
+    pub escalation: crate::explain_verify::Escalation,
+    /// ORDER 2778-rds6 (R12) — the main rung's device and engine as far as
+    /// anything reports them; unknown by default.
+    pub serving: crate::explain_verify::Serving,
 }
 
 impl GroundedConfig {
@@ -162,6 +170,8 @@ impl GroundedConfig {
             inference: InferenceConfig::default(),
             root,
             synth_budget_override_ms: None,
+            escalation: Default::default(),
+            serving: Default::default(),
         }
     }
 }
@@ -368,6 +378,21 @@ pub fn chat_completion(
     max_tokens: Option<u32>,
     timeout: Duration,
 ) -> Option<String> {
+    chat_completion_seeded(base, model, system, user, max_tokens, None, timeout)
+}
+
+/// [`chat_completion`] with an optional sampling seed (2778-rds6: the R11
+/// retry uses the same prompt and a different seed). `None` leaves the body
+/// exactly as before.
+fn chat_completion_seeded(
+    base: &str,
+    model: &str,
+    system: Option<&str>,
+    user: &str,
+    max_tokens: Option<u32>,
+    seed: Option<u64>,
+    timeout: Duration,
+) -> Option<String> {
     let mut messages: Vec<serde_json::Value> = Vec::new();
     if let Some(s) = system {
         messages.push(serde_json::json!({"role": "system", "content": s}));
@@ -379,6 +404,9 @@ pub fn chat_completion(
     }
     if let Some(mt) = max_tokens {
         payload["max_tokens"] = serde_json::json!(mt);
+    }
+    if let Some(seed) = seed {
+        payload["seed"] = serde_json::json!(seed);
     }
     let resp = http_post_json(base, "/chat/completions", &payload, timeout)?;
     resp.pointer("/choices/0/message/content")
@@ -435,8 +463,28 @@ pub fn chat_completion_ctx(
     num_ctx: u32,
     timeout: Duration,
 ) -> Option<String> {
+    chat_completion_ctx_seeded(
+        base, model, system, user, max_tokens, num_ctx, None, timeout,
+    )
+}
+
+/// [`chat_completion_ctx`] with an optional seed on both routes (2778-rds6).
+#[allow(clippy::too_many_arguments)]
+pub fn chat_completion_ctx_seeded(
+    base: &str,
+    model: &str,
+    system: Option<&str>,
+    user: &str,
+    max_tokens: Option<u32>,
+    num_ctx: u32,
+    seed: Option<u64>,
+    timeout: Duration,
+) -> Option<String> {
     if let Some(root) = base.trim_end_matches('/').strip_suffix("/v1") {
-        let payload = native_chat_body(model, system, user, max_tokens, num_ctx);
+        let mut payload = native_chat_body(model, system, user, max_tokens, num_ctx);
+        if let Some(seed) = seed {
+            payload["options"]["seed"] = serde_json::json!(seed);
+        }
         if let Some(resp) = http_post_json(root, "/api/chat", &payload, timeout)
             && let Some(a) = resp
                 .pointer("/message/content")
@@ -447,7 +495,7 @@ pub fn chat_completion_ctx(
             return Some(a);
         }
     }
-    chat_completion(base, model, system, user, max_tokens, timeout)
+    chat_completion_seeded(base, model, system, user, max_tokens, seed, timeout)
 }
 
 // ── ORDER 1818-uiar: context window and token budget per model size ────────
@@ -540,7 +588,8 @@ pub fn budgeted_context(
             "=== {} ({}) ===\n{}\n",
             sc.chunk.key, sc.chunk.path, sc.chunk.text
         );
-        // the key is echoed again in the trailing `Section names:` line
+        // + the key again: a conservative margin kept from the key-echo line
+        // 2778-rds6 removed, so the selection is unchanged by that removal
         let cost = est_tokens(&block) + est_tokens(&sc.chunk.key) + 2;
         if used + cost <= avail {
             used += cost;
@@ -689,15 +738,6 @@ pub fn domain_indices(chunks: &[Chunk], domain: Option<&str>) -> Vec<usize> {
 // `spec::retrieve_min_score` / `spec::refusal_floor` under order 821-73es, so
 // this pipeline and the shell spec_answer path (`spec-floor`) read the same
 // knobs and defaults.
-
-/// The three ways synthesis fails to produce usable prose — each owes its
-/// own message, or a model slower than the tier budget is misdiagnosed as
-/// a missing endpoint (927-2q4w).
-enum SynthOutcome {
-    Answered(String),
-    EndpointFailed,
-    TimedOut,
-}
 
 /// D3 — validation is Rust. Re-verifies a candidate envelope's citations
 /// against the checkout root (the same `answer::verify` the CLI's emit path
@@ -911,6 +951,7 @@ pub async fn run_grounded(
     //    REAL: tokio::time::timeout around each synthesis dispatch) ─────────
     let mut synth_tasks = tokio::task::JoinSet::new();
     let mut retrieved: Vec<Option<Vec<ScoredChunk>>> = (0..trimmed.len()).map(|_| None).collect();
+    let mut seen_by: Vec<Option<Vec<ScoredChunk>>> = (0..trimmed.len()).map(|_| None).collect();
     // 2685-ggf3: synthesis gates on the floor measured for THIS index's
     // embedder (spec::EMBEDDER_FLOORS); retrieve never gates (run_retrieve).
     let (thresholds, _floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
@@ -966,59 +1007,94 @@ pub async fn run_grounded(
         let budget = synth_budget(&cfg.inference.model);
         let fixed_tokens = pack.as_deref().map_or(0, est_tokens)
             + est_tokens(crate::context_pack::PACK_SEPARATOR)
-            + est_tokens(&domain_synthesis_body(
-                domain.as_deref().unwrap_or(""),
-                "",
-                "",
-            ))
+            + est_tokens(&domain_synthesis_body(domain.as_deref().unwrap_or(""), ""))
             + est_tokens(&p.prompt);
         let (ctx, used_keys) = budgeted_context(&scored, fixed_tokens, budget);
-        let keys: String = used_keys.join("; ");
-        let system = domain_synthesis_prompt(
-            pack.as_deref(),
-            domain.as_deref().unwrap_or(""),
-            &ctx,
-            &keys,
-        );
+        // ORDER 2778-rds6 (R10): no key list and no cite instruction; the
+        // verifier checks against exactly the excerpts the explainer saw.
+        let system =
+            domain_synthesis_prompt(pack.as_deref(), domain.as_deref().unwrap_or(""), &ctx);
+        let seen: Vec<ScoredChunk> = scored
+            .iter()
+            .filter(|sc| used_keys.contains(&sc.chunk.key))
+            .cloned()
+            .collect();
         retrieved[i] = Some(scored);
+        seen_by[i] = Some(seen.clone());
 
-        let base = cfg.inference.synth_base.clone();
-        let model = cfg.inference.model.clone();
-        let user = p.prompt.clone();
+        let small = explain_verify::Rung {
+            name: explain_verify::RUNG_SMALL.to_string(),
+            model: cfg.inference.model.clone(),
+            base: cfg.inference.synth_base.clone(),
+        };
+        let escalation = cfg.escalation.clone();
+        let serving = cfg.serving;
+        let question = p.prompt.clone();
+        let cfg_timeout = cfg.inference.timeout;
         // What decomposition left of the request budget bounds BOTH layers:
-        // the socket timeout ends the detached blocking thread's work at the
-        // deadline (dropping the JoinHandle only detaches), and the tokio
-        // timeout below frees this task at the same instant (939-jxgz).
+        // each call's socket timeout ends the detached blocking thread's work
+        // at the deadline (dropping the JoinHandle only detaches), and the
+        // tokio timeout below frees this task at the same instant (939-jxgz).
+        // The R11 retry and escalation spend the SAME deadline.
         let synth_remaining = remaining().max(Duration::from_millis(1));
-        let timeout = cfg.inference.timeout.min(synth_remaining);
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let attempts_seen = attempts.clone();
         synth_tasks.spawn(async move {
             let dispatched = tokio::task::spawn_blocking(move || {
-                chat_completion_ctx(
-                    &base,
-                    &model,
-                    Some(&system),
-                    &user,
-                    Some(SYNTH_MAX_TOKENS),
-                    budget.num_ctx,
-                    timeout,
+                let left =
+                    move || prose_deadline.saturating_duration_since(std::time::Instant::now());
+                let mut call = |rung: &explain_verify::Rung, attempt: u8| {
+                    attempts.store(attempt, std::sync::atomic::Ordering::SeqCst);
+                    let now_left = left();
+                    if now_left.is_zero() {
+                        return ExplainOutcome::TimedOut;
+                    }
+                    // Attempt 1 sends no seed, so its body is unchanged; the
+                    // retry is the same prompt with a different seed.
+                    let seed = (attempt > 1).then_some(u64::from(attempt));
+                    match chat_completion_ctx_seeded(
+                        &rung.base,
+                        &rung.model,
+                        Some(&system),
+                        &question,
+                        Some(SYNTH_MAX_TOKENS),
+                        budget.num_ctx,
+                        seed,
+                        cfg_timeout.min(now_left),
+                    ) {
+                        Some(a) => ExplainOutcome::Answered(a),
+                        None if left().is_zero() => ExplainOutcome::TimedOut,
+                        None => ExplainOutcome::EndpointFailed,
+                    }
+                };
+                explain_verify::run_ladder(
+                    &question.clone(),
+                    &seen,
+                    &small,
+                    &escalation,
+                    serving,
+                    &mut call,
+                    &left,
                 )
             });
-            // The tier budget is enforced HERE — an overrun degrades to
-            // the cited retrieval-only digest below, NAMED as a timeout.
-            let outcome = match tokio::time::timeout(synth_remaining, dispatched).await {
-                Ok(Ok(Some(a))) => SynthOutcome::Answered(a),
-                Ok(_) => SynthOutcome::EndpointFailed,
-                Err(_) => SynthOutcome::TimedOut,
+            // The tier budget is enforced HERE — an overrun degrades to the
+            // cited retrieval-only digest, NAMED as a timeout (927-2q4w).
+            let tried = || attempts_seen.load(std::sync::atomic::Ordering::SeqCst);
+            let result = match tokio::time::timeout(synth_remaining, dispatched).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => {
+                    explain_verify::cut_short(answer::Degraded::SynthesisUnavailable, tried())
+                }
+                Err(_) => explain_verify::cut_short(answer::Degraded::SynthesisTimedOut, tried()),
             };
-            (i, outcome)
+            (i, result)
         });
     }
-    let mut synths: Vec<SynthOutcome> = (0..trimmed.len())
-        .map(|_| SynthOutcome::EndpointFailed)
-        .collect();
+    let mut ladders: Vec<Option<explain_verify::LadderResult>> =
+        (0..trimmed.len()).map(|_| None).collect();
     while let Some(res) = synth_tasks.join_next().await {
-        if let Ok((i, a)) = res {
-            synths[i] = a;
+        if let Ok((i, r)) = res {
+            ladders[i] = Some(r);
         }
     }
 
@@ -1030,43 +1106,52 @@ pub async fn run_grounded(
         let Some(scored) = &retrieved[i] else {
             continue;
         };
-        let mut env = match &synths[i] {
-            SynthOutcome::Answered(prose) => {
-                spec::build_envelope_scored_with_freshness(prose, scored, freshness.clone())
+        let ladder = ladders[i].take().unwrap_or_else(|| {
+            explain_verify::cut_short(answer::Degraded::SynthesisUnavailable, 0)
+        });
+        let answered_by = ladder.answered_by.clone();
+        let chunks: Vec<Chunk> = scored.iter().map(|sc| sc.chunk.clone()).collect();
+        // ORDER 2778-rds6 (R10/R11). A verified explanation carries ONLY the
+        // citations code attached. Everything else is the cited
+        // retrieval-only digest (keys present by construction, so good
+        // retrieval still yields a verifiable answer), typed degraded so the
+        // answer cache refuses it (2768-hdq8). Model prose that failed
+        // verification is DISCARDED here, never shipped. The digest's first
+        // line names a timeout or a refusal; a dead endpoint and a rejected
+        // explanation are told apart by `degraded`/`answered_by`.
+        let mut env = match ladder.verdict {
+            explain_verify::Verdict::Verified {
+                explanation,
+                citations,
+            } => explain_verify::verified_envelope(
+                &explanation,
+                citations,
+                seen_by[i].as_deref().unwrap_or(scored),
+                freshness.clone(),
+                Some(&cfg.root),
+            ),
+            explain_verify::Verdict::Refused => spec::build_envelope_scored_with_freshness(
+                &format!(
+                    "don't know: the explainer found no answer in the retrieved excerpts\n{}",
+                    spec::retrieval_only_answer(&chunks)
+                ),
+                scored,
+                freshness.clone(),
+            )
+            .with_degraded(answer::Degraded::ModelRefused),
+            explain_verify::Verdict::Fallback(reason) => {
+                let digest = match reason {
+                    answer::Degraded::SynthesisTimedOut => format!(
+                        "synthesis timed out inside the tier budget — the model is slower than the budget allows, not missing (927-2q4w)\n{}",
+                        spec::retrieval_only_answer(&chunks)
+                    ),
+                    _ => spec::retrieval_only_answer(&chunks),
+                };
+                spec::build_envelope_scored_with_freshness(&digest, scored, freshness.clone())
+                    .with_degraded(reason)
             }
-            _ => Envelope::unsupported("synthesis unavailable", freshness.clone()),
         };
-        if env.confidence() == Confidence::Unsupported {
-            // The cited fallback: keys are present in the digest by
-            // construction, so good retrieval still yields a verifiable
-            // cited answer instead of refusing — and model prose that used
-            // no key is DISCARDED here, never shipped uncited. The digest's
-            // first line names WHICH producer fired: "no synthesis" and
-            // "prose cited no key" send an operator to different knobs
-            // (a dead endpoint vs a model too small to echo keys — the
-            // second was misdiagnosed as the first on darwin 2026-08-29,
-            // ollama's log showing 14 healthy HTTP 200 syntheses).
-            let chunks: Vec<Chunk> = scored.iter().map(|sc| sc.chunk.clone()).collect();
-            let digest = match &synths[i] {
-                SynthOutcome::Answered(_) => format!(
-                    "synthesis discarded: the model's prose cited none of the retrieved keys\n{}",
-                    spec::retrieval_only_answer(&chunks)
-                ),
-                SynthOutcome::TimedOut => format!(
-                    "synthesis timed out inside the tier budget — the model is slower than the budget allows, not missing (927-2q4w)\n{}",
-                    spec::retrieval_only_answer(&chunks)
-                ),
-                SynthOutcome::EndpointFailed => spec::retrieval_only_answer(&chunks),
-            };
-            // ORDER 2768-hdq8 (R11): typed, so the answer cache refuses it.
-            let reason = match &synths[i] {
-                SynthOutcome::Answered(_) => answer::Degraded::ProseUncited,
-                SynthOutcome::TimedOut => answer::Degraded::SynthesisTimedOut,
-                SynthOutcome::EndpointFailed => answer::Degraded::SynthesisUnavailable,
-            };
-            env = spec::build_envelope_scored_with_freshness(&digest, scored, freshness.clone())
-                .with_degraded(reason);
-        }
+        env = env.with_answered_by(answered_by);
         // D2: the entry's frame on every citation BEFORE any HEAD stamp.
         if let Some(c) = &entry.commit {
             env = env.with_default_citation_commit(c);
@@ -1096,7 +1181,8 @@ pub async fn run_grounded(
                     &thresholds,
                 ),
                 freshness,
-            );
+            )
+            .with_answered_by(explain_verify::below_floor());
         }
         let detail = withheld
             .first()
@@ -1157,7 +1243,7 @@ pub async fn run_grounded(
     // Best cited response among the survivors: most citations, then best
     // retrieval score, then trim order (the original variant leads).
     let mut best: Option<&VariantOutcome> = None;
-    let mut best_rank = (0usize, f32::MIN);
+    let mut best_rank = (false, 0usize, f32::MIN);
     for o in &outcomes {
         if !surviving_answers.iter().any(|a| a == o.envelope.answer()) {
             continue;
@@ -1169,8 +1255,16 @@ pub async fn run_grounded(
             .filter_map(|c| serde_json::to_value(c).ok())
             .filter_map(|v| v.get("score").and_then(|s| s.as_f64()))
             .fold(f32::MIN as f64, f64::max) as f32;
-        let rank = (o.envelope.citations().len(), score);
-        if best.is_none() || rank.0 > best_rank.0 || (rank.0 == best_rank.0 && rank.1 > best_rank.1)
+        // ORDER 2778-rds6: a verified explanation outranks any digest, then
+        // most citations, then best score.
+        let rank = (
+            o.envelope.degraded().is_none(),
+            o.envelope.citations().len(),
+            score,
+        );
+        if best.is_none()
+            || (rank.0, rank.1) > (best_rank.0, best_rank.1)
+            || ((rank.0, rank.1) == (best_rank.0, best_rank.1) && rank.2 > best_rank.2)
         {
             best = Some(o);
             best_rank = rank;
@@ -1185,9 +1279,12 @@ pub async fn run_grounded(
     }
 }
 
-/// Domain-specific synthesis system prompts. Each domain gets a distinct
-/// prompt that constrains the LLM to cite only domain-appropriate sources;
-/// the echoed keys are what lets the only-if-used filter keep citations.
+/// Domain-specific synthesis system prompts.
+///
+/// ORDER 2778-rds6 (R10): the explainer is NEVER asked to cite and the
+/// prompt carries no per-query source keys. Code attaches citations after the
+/// fact ([`crate::explain_verify`]); small models collapse under a citation
+/// instruction (2772-mp9f: Qwen3.5-0.8B 12/12 plain, 5/12 asked to cite).
 ///
 /// ORDER 1815-tei4: when the forge's context pack is present (`pack`, from
 /// [`crate::context_pack::load_pack`]) the prompt begins with its exact bytes
@@ -1195,13 +1292,8 @@ pub async fn run_grounded(
 /// question, so the inference server's prompt-prefix cache is reused; the
 /// domain text and the retrieved chunks follow. `None` leaves the prompt
 /// exactly as before (fail-soft).
-pub fn domain_synthesis_prompt(
-    pack: Option<&str>,
-    domain: &str,
-    retrieved_ctx: &str,
-    source_keys: &str,
-) -> String {
-    let body = domain_synthesis_body(domain, retrieved_ctx, source_keys);
+pub fn domain_synthesis_prompt(pack: Option<&str>, domain: &str, retrieved_ctx: &str) -> String {
+    let body = domain_synthesis_body(domain, retrieved_ctx);
     match pack {
         Some(p) if !p.trim().is_empty() => {
             format!("{p}{}{body}", crate::context_pack::PACK_SEPARATOR)
@@ -1210,40 +1302,32 @@ pub fn domain_synthesis_prompt(
     }
 }
 
-fn domain_synthesis_body(domain: &str, retrieved_ctx: &str, source_keys: &str) -> String {
+/// The refusal the explainer is told to give; [`crate::explain_verify::is_refusal`]
+/// recognises it (design 1.2: a refusal is "don't know", never escalated).
+pub const EXPLAINER_REFUSAL: &str = "NOT IN EXCERPT";
+
+fn domain_synthesis_body(domain: &str, retrieved_ctx: &str) -> String {
     // ORDER 2778-224q (R13): most static first. The instruction is
     // byte-identical per domain (no per-query bytes), then the excerpts
-    // (deterministic order, see `budgeted_context`), then the per-query key
-    // echo LAST; the question follows as the user message. The `Sources:`
-    // instruction stays until code attaches citations (2778-rds6): the
-    // only-if-used filter still reads it.
+    // (deterministic order, see `budgeted_context`); the question follows as
+    // the user message. ORDER 2778-rds6 (R10) removed the `Sources:` key-echo
+    // instruction and the trailing `Section names:` line: the last per-query
+    // bytes before the question are gone, and no instruction asks to cite.
     let instruction = match domain {
         "cheatsheet" => {
-            "You are the cheatsheet expert. Answer using ONLY the retrieved cheatsheet sections below. \
-             Be concise and reference specific cheatsheet entries."
+            "You are the cheatsheet expert. Answer using ONLY the retrieved cheatsheet sections below."
         }
         "methodology" => {
-            "You are the methodology expert. Answer using ONLY the retrieved methodology sections below. \
-             Cite YAML paths."
+            "You are the methodology expert. Answer using ONLY the retrieved methodology sections below."
         }
-        "code" => {
-            "You are the code expert. Answer using ONLY the retrieved code sections below. \
-             Cite file:line references."
-        }
-        "spec" => {
-            "You are the spec expert. Answer using ONLY the retrieved spec sections below. \
-             Cite section names."
-        }
-        _ => {
-            "You are the Tillandsias expert. Answer using ONLY the retrieved sections below. \
-             Be concise."
-        }
+        "code" => "You are the code expert. Answer using ONLY the retrieved code sections below.",
+        "spec" => "You are the spec expert. Answer using ONLY the retrieved spec sections below.",
+        _ => "You are the Tillandsias expert. Answer using ONLY the retrieved sections below.",
     };
     format!(
-        "{instruction} \
-         Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-         comma-separated, copied verbatim from the section names listed after the sections.\n\n\
-         {retrieved_ctx}\nSection names: {source_keys}\n"
+        "{instruction} Be concise and answer in plain sentences. \
+         If the sections do not contain the answer, reply exactly: {EXPLAINER_REFUSAL}\n\n\
+         {retrieved_ctx}"
     )
 }
 
@@ -1739,9 +1823,9 @@ mod tests {
     #[test]
     fn synthesis_prompt_leads_with_the_context_pack_byte_identically() {
         let pack = "# Forge context (generated at forge launch)\n\nPACK-BODY ünïcode\n";
-        let a = domain_synthesis_prompt(Some(pack), "cheatsheet", "=== a ===\nalpha\n", "a");
-        let b = domain_synthesis_prompt(Some(pack), "code", "=== b ===\nbeta\n", "b");
-        let c = domain_synthesis_prompt(Some(pack), "", "=== c ===\n", "c");
+        let a = domain_synthesis_prompt(Some(pack), "cheatsheet", "=== a ===\nalpha\n");
+        let b = domain_synthesis_prompt(Some(pack), "code", "=== b ===\nbeta\n");
+        let c = domain_synthesis_prompt(Some(pack), "", "=== c ===\n");
         for p in [&a, &b, &c] {
             assert_eq!(&p.as_bytes()[..pack.len()], pack.as_bytes());
             assert!(p[pack.len()..].starts_with(crate::context_pack::PACK_SEPARATOR));
@@ -1751,24 +1835,48 @@ mod tests {
         // The retrieved chunks come AFTER the pack.
         assert!(a.find("alpha").unwrap() > lead);
 
-        let bare = domain_synthesis_prompt(None, "cheatsheet", "=== a ===\nalpha\n", "a");
+        let bare = domain_synthesis_prompt(None, "cheatsheet", "=== a ===\nalpha\n");
         assert_eq!(
             bare,
-            domain_synthesis_body("cheatsheet", "=== a ===\nalpha\n", "a")
+            domain_synthesis_body("cheatsheet", "=== a ===\nalpha\n")
         );
         assert!(bare.starts_with("You are the cheatsheet expert."));
         assert_eq!(
-            domain_synthesis_prompt(Some("  \n"), "cheatsheet", "x", "a"),
-            domain_synthesis_body("cheatsheet", "x", "a"),
+            domain_synthesis_prompt(Some("  \n"), "cheatsheet", "x"),
+            domain_synthesis_body("cheatsheet", "x"),
             "a blank pack must not change the prompt"
         );
+    }
+
+    /// ORDER 2778-rds6, R10 "the explainer is never asked to cite": no
+    /// domain's prompt instructs citing or carries a key list. Red before
+    /// 2778-rds6: every prompt ended "write 'Sources:' ... Section names: <keys>",
+    /// and three domains said "Cite ...". This replaces the pin the old
+    /// prompt tests held on that instruction.
+    #[test]
+    fn r10_the_explainer_prompt_never_asks_to_cite() {
+        for d in ["cheatsheet", "methodology", "code", "spec", ""] {
+            let p = domain_synthesis_prompt(Some("PACK\n"), d, "=== k (a.md) ===\nbody\n");
+            let l = p.to_lowercase();
+            for banned in ["cite", "sources:", "section names", "reference specific"] {
+                assert!(
+                    !l.contains(banned),
+                    "{d}: prompt still says {banned:?}: {p}"
+                );
+            }
+            assert!(
+                p.ends_with("=== k (a.md) ===\nbody\n"),
+                "excerpts are the last bytes"
+            );
+            assert!(p.contains(EXPLAINER_REFUSAL));
+        }
     }
 
     /// ORDER 2778-224q (R13): two different questions over the SAME excerpt
     /// set — ranked in different score orders, as two questions do — share a
     /// byte-identical prompt prefix covering the pack, the static instruction
-    /// AND every excerpt; only per-query bytes (the key echo, the question)
-    /// follow. The prompt as the server sees it is system then user.
+    /// AND every excerpt; only the question follows (2778-rds6 removed the
+    /// per-query key echo that used to sit between them). The prompt as the server sees it is system then user.
     /// @trace order:2778-224q
     #[test]
     fn static_first_prompt_shares_prefix_through_the_excerpts() {
@@ -1793,15 +1901,15 @@ mod tests {
         let pack = "# Forge context\n\nPACK-BODY\n";
         let b = synth_budget("qwen2.5:7b");
         let render = |scored: &[ScoredChunk], question: &str| {
-            let (ctx, keys) = budgeted_context(scored, 1500, b);
-            let system = domain_synthesis_prompt(Some(pack), "spec", &ctx, &keys.join("; "));
+            let (ctx, _keys) = budgeted_context(scored, 1500, b);
+            let system = domain_synthesis_prompt(Some(pack), "spec", &ctx);
             (format!("{system}\n{question}"), ctx)
         };
         let (p1, ctx1) = render(&q1, "Which requirement covers alpha?");
         let (p2, _) = render(&q2, "How is mid ordered after zeta?");
         let static_len = pack.len()
             + crate::context_pack::PACK_SEPARATOR.len()
-            + domain_synthesis_body("spec", "", "").find("\n\n").unwrap()
+            + domain_synthesis_body("spec", "").find("\n\n").unwrap()
             + 2;
         let common = p1
             .bytes()
@@ -1816,7 +1924,7 @@ mod tests {
         // the static part is exactly what an empty context renders
         assert_eq!(
             &p1[..static_len],
-            &domain_synthesis_prompt(Some(pack), "spec", "", "")[..static_len]
+            &domain_synthesis_prompt(Some(pack), "spec", "")[..static_len]
         );
     }
 
@@ -1917,8 +2025,8 @@ mod tests {
 
         // The pack stays first and byte-intact in the final prompt.
         let pack = "# Forge context\n\nPACK-BODY\n";
-        let (ctx, keys) = budgeted_context(&long, 1500, synth_budget("qwen2.5:0.5b"));
-        let prompt = domain_synthesis_prompt(Some(pack), "", &ctx, &keys.join("; "));
+        let (ctx, _keys) = budgeted_context(&long, 1500, synth_budget("qwen2.5:0.5b"));
+        let prompt = domain_synthesis_prompt(Some(pack), "", &ctx);
         assert_eq!(&prompt.as_bytes()[..pack.len()], pack.as_bytes());
     }
 
@@ -2000,7 +2108,7 @@ mod tests {
         let out = t.path().join(crate::context_pack::PACK_FILE);
         crate::context_pack::write_pack(t.path(), &out).unwrap();
         let pack = crate::context_pack::load_pack_from(&out).expect("pack loads");
-        let p = domain_synthesis_prompt(Some(&pack), "spec", "ctx", "k");
+        let p = domain_synthesis_prompt(Some(&pack), "spec", "ctx");
         assert!(p.as_bytes().starts_with(&std::fs::read(&out).unwrap()));
         assert_eq!(
             crate::context_pack::load_pack_from(&t.path().join("absent.md")),
@@ -2795,6 +2903,8 @@ mod tests {
             },
             root,
             synth_budget_override_ms: None,
+            escalation: Default::default(),
+            serving: Default::default(),
         }
     }
 
@@ -3079,6 +3189,212 @@ mod tests {
             "{}",
             env.answer()
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2778-rds6: the ladder end to end, stub explainer ───────────
+
+    /// Embeddings at a fixed vector; `/api/chat` 404s (so synthesis takes
+    /// the OpenAI route); `/chat/completions` answers the scripted replies in
+    /// order, the last one repeating. Returns the base and the chat count.
+    fn scripted_explainer_stub(
+        replies: Vec<&'static str>,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let chats = Arc::new(AtomicUsize::new(0));
+        let chats2 = chats.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                // Read the whole request (headers + Content-Length body).
+                let mut req: Vec<u8> = Vec::new();
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req);
+                    if let Some(h) = text.find("\r\n\r\n") {
+                        let len = text[..h]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if req.len() >= h + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let head = String::from_utf8_lossy(&req).to_string();
+                let body = if head.contains("/embeddings") {
+                    Some("{\"data\":[{\"embedding\":[0.999,0.01]}]}".to_string())
+                } else if head.contains("/chat/completions") {
+                    let n = chats2.fetch_add(1, Ordering::SeqCst);
+                    let reply = replies[n.min(replies.len() - 1)];
+                    Some(
+                        serde_json::json!({"choices": [{"message": {"content": reply}}]})
+                            .to_string(),
+                    )
+                } else {
+                    None
+                };
+                let resp = match body {
+                    Some(b) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        b.len(),
+                        b
+                    ),
+                    None => {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_string()
+                    }
+                };
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), chats)
+    }
+
+    /// A one-chunk index whose text is its file's lines verbatim (1-3).
+    fn port_fixture(tag: &str) -> (PathBuf, SpecIndexEntry) {
+        let root = fixture_root(tag);
+        std::fs::create_dir_all(root.join("openspec/specs/x")).unwrap();
+        let text = "### Inference\nThe forge reaches inference on port 11434.\nThe port is never published to the host.";
+        std::fs::write(root.join("openspec/specs/x/spec.md"), format!("{text}\n")).unwrap();
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![Chunk {
+                line_start: 1,
+                line_end: 3,
+                text: text.to_string(),
+                ..chunk(0, "Inference", "spec", "openspec/specs/x/spec.md")
+            }],
+            None,
+        );
+        (root, entry)
+    }
+
+    fn ladder_cfg(base: String, root: PathBuf) -> GroundedConfig {
+        GroundedConfig {
+            synth_budget_override_ms: Some(10_000),
+            ..cfg_with(Some(base.clone()), base, root)
+        }
+    }
+
+    const PORT_Q: &str = "Which TCP port does the forge use to reach inference?";
+
+    /// R10 scenario "a correct answer gets code-attached citations", end to
+    /// end: a faithful explanation that names no section key is ACCEPTED
+    /// with a code-attached line citation and answered_by explainer/1. Red
+    /// before 2778-rds6: the only-if-used key filter discarded it as
+    /// ProseUncited and served the digest.
+    #[test]
+    fn r10_grounded_faithful_keyless_explanation_gets_code_citations() {
+        let (root, entry) = port_fixture("rds6-faithful");
+        let (base, chats) =
+            scripted_explainer_stub(vec!["The forge reaches inference on port 11434."]);
+        let cfg = ladder_cfg(base, root.clone());
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(env.degraded(), None, "{}", env.answer());
+        assert!(
+            env.answer()
+                .starts_with("The forge reaches inference on port 11434."),
+            "{}",
+            env.answer()
+        );
+        let c = &env.citations()[0];
+        assert_eq!(
+            (c.line_start(), c.line_end()),
+            (2, 2),
+            "the supporting line"
+        );
+        assert!(answer::verify(&env, &root).is_empty());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.stage, answer::AnswerStage::Explainer);
+        assert_eq!(by.rung.as_deref(), Some(explain_verify::RUNG_SMALL));
+        assert_eq!(by.model.as_deref(), Some("stub"));
+        assert_eq!((by.attempts, by.verified), (1, true));
+        assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// R10 "an invented number is rejected" + R11 "two failures and no
+    /// larger rung", end to end: port 8080 is rejected, retried ONCE, then
+    /// the cited excerpts serve, typed degraded (never cached) with
+    /// stage excerpts and a typed skip. Red before 2778-rds6: one call, no
+    /// retry, no answered_by.
+    #[test]
+    fn r11_grounded_invented_number_retries_then_serves_excerpts() {
+        let (root, entry) = port_fixture("rds6-invented");
+        let (base, chats) =
+            scripted_explainer_stub(vec!["The forge reaches inference on port 8080."]);
+        let cfg = ladder_cfg(base, root.clone());
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(
+            chats.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "retry once"
+        );
+        assert_eq!(env.degraded(), Some(answer::Degraded::VerificationFailed));
+        assert!(!env.answer().contains("8080"), "{}", env.answer());
+        assert!(
+            env.answer()
+                .starts_with("Relevant spec sections (retrieval-only"),
+            "{}",
+            env.answer()
+        );
+        assert!(!env.citations().is_empty());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.stage, answer::AnswerStage::Excerpts);
+        assert_eq!((by.attempts, by.verified), (2, false));
+        assert_eq!(
+            by.skipped,
+            vec![answer::SkippedStage {
+                stage: answer::AnswerStage::Escalated,
+                reason: answer::SkipReason::NoLargerRung
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// R11 "escalation succeeds", end to end: two rejections on
+    /// explain-small, explain-large available without evicting, the third
+    /// call answers faithfully: stage escalated, attempts 3.
+    #[test]
+    fn r11_grounded_escalates_only_when_a_larger_rung_is_available() {
+        let (root, entry) = port_fixture("rds6-escalate");
+        let (base, chats) = scripted_explainer_stub(vec![
+            "The forge reaches inference on port 8080.",
+            "The forge reaches inference on port 8080.",
+            "The forge reaches inference on port 11434.",
+        ]);
+        let mut cfg = ladder_cfg(base.clone(), root.clone());
+        cfg.escalation = explain_verify::Escalation::Available(explain_verify::Rung {
+            name: explain_verify::RUNG_LARGE.to_string(),
+            model: "stub-large".to_string(),
+            base,
+        });
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(env.degraded(), None, "{}", env.answer());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.stage, answer::AnswerStage::Escalated);
+        assert_eq!(by.rung.as_deref(), Some(explain_verify::RUNG_LARGE));
+        assert_eq!(by.model.as_deref(), Some("stub-large"));
+        assert_eq!((by.attempts, by.verified), (3, true));
         let _ = std::fs::remove_dir_all(&root);
     }
 
