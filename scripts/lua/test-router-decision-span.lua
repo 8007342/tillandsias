@@ -16,7 +16,8 @@
 --              the np=1 vector id, not the key: one changed arg is a new id
 --   6 FILE     no socket, OPENCODE_ROUTER_DECISION_FILE set: one NDJSON line
 --   7 UNSET    neither set: nothing is written though the turn ran
---   8 FITFAIL  a turn no model can hold: outcome fit_fail, model "-", still a span
+--   8 FITFAIL  a turn no model can hold (exactly counted by the stub's /tokenize,
+--              2765-6kud): outcome fit_fail, model "-", still a span
 --   9 TUNED    2727-w6xp C.1: TILLANDSIAS_ROUTER_TUNINGS_DIR holding the shared
 --              fixture (scripts/lua/testdata/router-tunings, the one
 --              tuning_store_tests.rs loads): tune_host and tune_project are the
@@ -92,6 +93,9 @@ fs.write(REL .. "/lemonade.mjs", table.concat({
     '      return res.end(JSON.stringify({ data: [{ id: M, downloaded: true, recipe: "llamacpp", size: 2.4, context_length: 65536, labels: ["chat", "tool-calling"] }] })); }',
     '    if (req.url.endsWith("/health")) { res.writeHead(200, { "content-type": "application/json" });',
     '      return res.end(JSON.stringify({ status: "ok", max_models: { llm: 3 }, all_models_loaded: [{ model_name: M, type: "llm", status: "ready" }] })); }',
+    '    // 2765-6kud: an estimate never refuses; arm 8 needs an exact count, so this stub tokenizes (2 chars a token).',
+    '    if (req.url.endsWith("/tokenize")) { res.writeHead(200, { "content-type": "application/json" });',
+    '      return res.end(JSON.stringify({ count: Math.ceil(JSON.parse(raw).content.length / 2) })); }',
     '    res.writeHead(200, { "content-type": "application/json" });',
     '    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "served" } }], usage: { prompt_tokens: 20, completion_tokens: 7 } }));',
     '  });',

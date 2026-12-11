@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-qwen3-embedding-4b-has-no-measured-floor
+    field: status
+    value: completed
+    ts: "2026-12-11T00:53:25Z"
+    host: linux
+
+events:
+  - packet_id: experts-qwen3-embedding-4b-has-no-measured-floor
+    event:
+      type: completed
+      ts: "2026-12-11T00:53:25Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2245 merged (d885cb2c8): EMBEDDER_FLOORS gains qwen3-embedding-4b at 0.52/0.52, PROVISIONAL, from floor-calibration-qwen3-embedding-4b.jsonl; the other floors are unchanged (tests qwen3_embedding_4b_floor, qwen3_embedding_4b_row_leaves_the_other_floors_alone). Live: the coordinator ran 0.52/0.50 by env on macuahuitl's 4B index, where the default 0.62 refused half the on-topic questions.

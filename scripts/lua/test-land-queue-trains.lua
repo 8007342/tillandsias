@@ -951,4 +951,48 @@ out = L:run_queue(S, { BATCH_K = "2", HEAVY_MAX = "4", BOUND_LITMUS_CMD = bl71(S
 arm("ARM 71c: a train with a member changing crates/tillandsias-plan runs its bound litmus AFTER the gate, and lands",
     line(out, "^bound%-litmus%-train: #75,#76 2 ran %(after%-gate%)") and line(out, "^land:75 .*train=") and gates(S) == 1,
     "gates=" .. gates(S) .. " " .. out)
+-- ──────────────────────────────────────────────────────────── ARM 68
+-- ORDER 2764-vkum (run294): a green train's push refused by blocked:stale-base-revert,
+-- naming a file ONE member deletes, sent every member one at a time, and the refusal
+-- itself went to /dev/null. The remote's pre-receive here refuses, in the guard's own
+-- shape, any trunk tip without base.txt. #82 deletes it. The train names #82 and the
+-- file, prints the push output, and #81+#83 ride one more train and land on it; #82
+-- alone is refused with its refusal line. Mutant (the old /dev/null block, run by hand
+-- on 2026-12-10): train:push-did-not-land, no culprit, no second train, so this arm reds.
+local HOOK68 = "#!/bin/sh\nwhile read o n r; do\n  [ \"$r\" = refs/heads/linux-next ] || continue\n"
+    .. "  if ! git cat-file -e \"$n:base.txt\" 2>/dev/null; then\n"
+    .. "    echo 'blocked:stale-base-revert:refs/heads/linux-next:1 file(s)' >&2\n"
+    .. "    echo '  Files that would be reverted (first 20):' >&2\n    echo '    base.txt' >&2\n    echo '' >&2\n    exit 1\n  fi\ndone\nexit 0\n"
+local function arm68_scaffold(name)
+    local S0 = L:scaffold(name)
+    L:candidate(S0, "1681-aaaa", "a68.txt", "A")
+    L:must(table.concat({ "set -e", "W=" .. q(S0.WORK),
+        'git -C "$W" checkout -q -B work/1682-bbbb origin/linux-next',
+        'git -C "$W" rm -q base.txt', 'printf b > "$W/b68.txt"', 'git -C "$W" add -A',
+        'git -C "$W" commit -q -m "work(1682-bbbb)"', 'git -C "$W" push -q origin work/1682-bbbb',
+        'git -C "$W" checkout -q linux-next' }, "\n"))
+    L:candidate(S0, "1683-cccc", "c68.txt", "C")
+    prs_n(S0, { { 81, "work/1681-aaaa" }, { 82, "work/1682-bbbb" }, { 83, "work/1683-cccc" } })
+    L:gate(S0, GATED)
+    return S0
+end
+S = arm68_scaffold("arm68")
+L:write(S.REMOTE .. "/hooks/pre-receive", HOOK68, true)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 68: a train push refused naming a file one member deletes evicts only that member; the rest land on one more train (2764-vkum)",
+    line(out, "^train:push%-refused:#82:base%.txt ") and has(out, "push-output: ")
+    and has(out, "blocked:stale-base-revert") and landed(out, "^train: 2 members #81,#83") == 1
+    and line(out, "^land:81 .*train=") and line(out, "^land:83 .*train=") and not line(out, "^land:82 ")
+    and line(out, "^requeue:land%-queue:82:push%-did%-not%-land:.*blocked:stale%-base%-revert"),
+    "gates=" .. gates(S) .. " " .. out)
+-- ARM 68b, CONTROL: a refusal that names no member's file still sends every member one
+-- at a time, and now says why (the first refusal line) beside the push output.
+S = arm68_scaffold("arm68b")
+L:write(S.REMOTE .. "/hooks/pre-receive", "#!/bin/sh\necho 'refused:fixture-hook:no-files-named' >&2\nexit 1\n", true)
+out = L:run_queue(S, { BATCH_K = "3", HEAVY_MAX = "6" })
+arm("ARM 68b (control): a refusal naming no member's file sends every member one at a time and names its first refusal line",
+    line(out, "^train:push%-did%-not%-land:rc=%d+ .*first refusal: refused:fixture%-hook:no%-files%-named")
+    and has(out, "push-output: ") and landed(out, "^train: ") == 1 and not line(out, "^train:push%-refused:"),
+    "gates=" .. gates(S) .. " " .. out)
+
 T:finish()

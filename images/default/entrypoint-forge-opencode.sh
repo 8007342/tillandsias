@@ -148,6 +148,8 @@ forge_step_done local-agents
 # router starts here on localhost:13306 and answers "Lemonade is unreachable"
 # itself when it is, so the mode never vanishes. Never fails the launch.
 opencode_router_start
+# @trace order:2765-6kud: context/output limits on the lemonade models, so OpenCode compacts.
+opencode_router_limits /home/forge/.config/opencode/config.json
 
 # @trace order:2573-lmlb: the Local Models lane opens on the local router.
 if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then

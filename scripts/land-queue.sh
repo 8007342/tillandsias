@@ -1576,11 +1576,42 @@ try_batch() {
             return 0
         fi
     fi
-    git push -q "$REMOTE" "$c:refs/heads/$TRUNK" >/dev/null 2>&1
+    # ORDER 2764-vkum: the train's push output is KEPT, as the single path's has
+    # been since 1839-fuvg. It went to /dev/null, so a hook refusal and a lost
+    # race both read train:push-did-not-land, and a refusal that named the file
+    # one member deletes (blocked:stale-base-revert, run294: #1175 sank two
+    # green 4-PR trains) split every member instead of the one that caused it.
+    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f
+    _tout="$(git push "$REMOTE" "$c:refs/heads/$TRUNK" 2>&1)"; _trc=$?
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
+    # A remote hook's lines arrive as "remote: <text>" padded with spaces; strip both.
+    _tout="$(printf '%s\n' "$_tout" | sed 's/[[:space:]]*$//; s/^remote: //')"
     if ! git merge-base --is-ancestor "$c" "$REMOTE/$TRUNK" 2>/dev/null; then
-        say "train:push-did-not-land — nothing landed; members $ids go one at a time"
-        train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
+        _tref="$(printf '%s\n' "$_tout" | grep -m1 -E '(^|: )(refused|violation|blocked|fail):|not applicable')"
+        # The files a refusal names, as the stale-base guard prints them: four
+        # spaces of indent under "Files that would be reverted".
+        _tfiles="$(printf '%s\n' "$_tout" | sed -n '/Files that would be reverted/,/^[[:space:]]*$/{s/^    \([^ ].*\)$/\1/p;}')"
+        if [ -n "$_tfiles" ]; then
+            i=0
+            for n in "${nums[@]}"; do
+                while IFS= read -r f; do
+                    [ -n "$f" ] || continue
+                    if git cat-file -e "$base:$f" 2>/dev/null && ! git cat-file -e "${heads[$i]}:$f" 2>/dev/null; then
+                        _tcul="$_tcul$n "; _tcf="${_tcf:+$_tcf,}#$n:$f"; break
+                    fi
+                done <<< "$_tfiles"
+                i=$((i + 1))
+            done
+        fi
+        if [ -n "$_tcul" ] && [ "$(printf '%s' "$_tcul" | wc -w)" -lt "${#nums[@]}" ]; then
+            say "train:push-refused:$_tcf — ${_tref:-the push was refused}; the member deleting it leaves the train and its own gate and push judge it; the rest ride one more train"
+            _train_drop="$_train_drop$_tcul"; _train_again=1
+            train_log "$ids" "$base" "$union" "green:push-culprit=$(printf '%s' "${_tcul% }" | sed 's/ /,#/g; s/^/#/')" "$gs"
+        else
+            say "train:push-did-not-land:rc=$_trc — nothing landed; first refusal: ${_tref:-no refusal line in the push output}; members $ids go one at a time"
+            train_log "$ids" "$base" "$union" "green:push-did-not-land" "$gs"
+        fi
+        printf '%s\n' "$_tout" | tail -n 20 | sed 's/^/  push-output: /'
         git checkout -q --detach "$base" 2>/dev/null
         return 0
     fi

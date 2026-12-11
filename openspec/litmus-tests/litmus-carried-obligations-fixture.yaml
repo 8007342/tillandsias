@@ -18,7 +18,7 @@ critical_path:
   - step: "the carried-obligation fixture passes, free-text and hint arms included"
     command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; \"$P\" script run scripts/lua/test-carried-obligations.lua -- --plan \"$P\" 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:carried-obligations-fixture:42"
+    expected_behavior: "ok:carried-obligations-fixture:46"
 
 observability:
   traces:

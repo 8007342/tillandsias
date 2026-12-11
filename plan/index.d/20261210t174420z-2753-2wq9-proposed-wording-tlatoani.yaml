@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air: proposed wording for the three held specs of 2753-2wq9, for the coordinator's decision.
+events:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    event:
+      type: note
+      ts: "2026-12-10T17:44:20Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        HELD for a decision (macuahuitl 2026-12-10: these change security requirements). Proposed wording, not applied:
+        AUTHORITY, quoted from openspec/specs/tillandsias-vault/spec.md (operator ruling 2026-10-19, order 1118-fqfk: "Credentials lost is a better outcome than unencrypted credentials"): "The enclave CA key (intermediate.key), the preview CA key (preview-ca.key) and the Vault TLS leaf key (vault.key) SHALL NOT rest on durable disk in the clear either (1118-fqfk slice 2b). On a host whose runtime directory is tmpfs, each key path SHALL be a symlink into the 0700 tmpfs directory $XDG_RUNTIME_DIR/tillandsias/keys ... A CA key's durable copy SHALL be an OS keyring entry (ca-key:<file name>) sealed with the SHA-256 of the certificate it pairs with ... any key that cannot be refilled SHALL leave its CA to be minted again."
+        (1) proxy-container/spec.md, requirement 14883356, retitle "Enclave CA chain (durable certificate, tmpfs/keyring key)" and replace its first paragraph with: "The enclave's two-level CA chain (self-signed Root, Intermediate signed by it, EC P-256) SHALL be minted once and reused across launches. Its certificates SHALL rest on durable disk; its keys SHALL follow spec:tillandsias-vault (1118-fqfk): never on durable disk in the clear, live only in the 0700 tmpfs $XDG_RUNTIME_DIR/tillandsias/keys, with a keyring copy sealed to the certificate. The chain SHALL be minted again only when a key cannot be refilled." Keep the 2609-gt7x paragraph.
+        (2) podman-secrets-integration/spec.md scenario "CA certificate and key secrets created": replace "the tray MUST generate an ephemeral CA certificate and key (valid for 24 hours)" with "the tray MUST obtain the enclave CA certificate and key per spec:tillandsias-vault (reused, or minted only when the key cannot be refilled)". The podman secret create lines stay.
+        (3) certificate-authority/spec.md tombstone: replace "The current code path still generates ephemeral CA material" with "CA lifetime and key custody are owned by spec:tillandsias-vault (1118-fqfk); the certificate is durable and the key is tmpfs/keyring-only", and add tillandsias-vault to Superseded By.
+        Before applying, check two facts this proposal assumes: the certificates' actual validity period in code (the 24 h claim) and whether the Root key is also keyring-sealed (the quote names only intermediate.key and preview-ca.key).

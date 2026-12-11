@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: withdraw-the-never-wired-shipped-project-summarizers-and-their-spec-requirement
+    field: status
+    value: completed
+    ts: "2026-12-10T22:15:52Z"
+    host: lenovinha
+
+events:
+  - packet_id: withdraw-the-never-wired-shipped-project-summarizers-and-their-spec-requirement
+    event:
+      type: completed
+      ts: "2026-12-10T22:15:52Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: b1ffd65a3 (#1175) + queue gate green and stale-base guard ok on the re-merge (4296b9cad)
+  - packet_id: withdraw-the-never-wired-shipped-project-summarizers-and-their-spec-requirement
+    event:
+      type: note
+      ts: "2026-12-10T22:15:52Z"
+      host: lenovinha
+      summary: |-
+        closed: #1175 merged as b1ffd65a3; regenerate-readme.sh, the pre-push installer and the summarizers are retired, and test-summarize-pubspec.lua is deleted in its own commit

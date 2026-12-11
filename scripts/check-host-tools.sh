@@ -227,8 +227,13 @@ present=0
 # rustup is absent, which is correct — no rustup means no installed targets, and
 # every rustup-target entry then reports missing with `rustup target add` as its
 # remedy, which is the actionable line.
+# ORDER 1123-99jc: rustup is resolved through `have`, the same PATH repair cargo
+# and rustc get from the very same toolchain directory. A bare `command -v`
+# answered a question about this script's PATH (a launchd or /usr/bin-only
+# shell) as if it were about the host, and reported two installed musl targets
+# as MISSING with a remedy that changed nothing (macneo, 2026-09-12).
 _installed_targets=""
-if command -v rustup >/dev/null 2>&1; then
+if have rustup; then
     _installed_targets="$(rustup target list --installed 2>/dev/null || true)"
 fi
 
