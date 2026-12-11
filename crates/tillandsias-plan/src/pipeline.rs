@@ -1044,7 +1044,14 @@ pub async fn run_grounded(
                 ),
                 SynthOutcome::EndpointFailed => spec::retrieval_only_answer(&chunks),
             };
-            env = spec::build_envelope_scored_with_freshness(&digest, scored, freshness.clone());
+            // ORDER 2768-hdq8 (R11): typed, so the answer cache refuses it.
+            let reason = match &synths[i] {
+                SynthOutcome::Answered(_) => answer::Degraded::ProseUncited,
+                SynthOutcome::TimedOut => answer::Degraded::SynthesisTimedOut,
+                SynthOutcome::EndpointFailed => answer::Degraded::SynthesisUnavailable,
+            };
+            env = spec::build_envelope_scored_with_freshness(&digest, scored, freshness.clone())
+                .with_degraded(reason);
         }
         // D2: the entry's frame on every citation BEFORE any HEAD stamp.
         if let Some(c) = &entry.commit {

@@ -683,6 +683,28 @@ pub struct Envelope {
     /// Absent when the ledger is current or no trunk ref is fetched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stale_ledger: Option<StaleLedger>,
+    /// ORDER 2768-hdq8 — why this answer is NOT the complete synthesis the
+    /// pipeline set out to produce (local-experts-router-pipeline R11). A
+    /// degraded answer is still a cited, verifiable answer, so `confidence`
+    /// is left alone; the field exists so a cache keys on a type, never on
+    /// the digest's prose. Absent on a complete answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    degraded: Option<Degraded>,
+}
+
+/// ORDER 2768-hdq8 — the typed reason an answer is a fallback. Any value
+/// means "do not cache": a repeat must re-attempt synthesis (R11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Degraded {
+    /// Synthesis missed the tier budget; the cited retrieval-only digest
+    /// was served instead.
+    SynthesisTimedOut,
+    /// The synthesis endpoint failed; retrieval-only digest served.
+    SynthesisUnavailable,
+    /// The model answered but cited none of the retrieved keys; its prose
+    /// was discarded for the retrieval-only digest.
+    ProseUncited,
 }
 
 /// ORDER 1947-pnst — how far the served ledger lags the fetched trunk.
@@ -752,6 +774,7 @@ impl Envelope {
             skipped_sources: Vec::new(),
             caller_relation: None,
             stale_ledger: None,
+            degraded: None,
         }
     }
 
@@ -768,6 +791,7 @@ impl Envelope {
             skipped_sources: Vec::new(),
             caller_relation: None,
             stale_ledger: None,
+            degraded: None,
         }
     }
 
@@ -840,6 +864,17 @@ impl Envelope {
             }
         }
         self
+    }
+
+    /// ORDER 2768-hdq8 — mark this answer as a fallback (R11: never cached).
+    pub fn with_degraded(mut self, reason: Degraded) -> Self {
+        self.degraded = Some(reason);
+        self
+    }
+
+    /// `Some` when this answer is a fallback rather than a complete synthesis.
+    pub fn degraded(&self) -> Option<Degraded> {
+        self.degraded
     }
 
     /// ORDER 1947-pnst — mark an answer computed from a ledger that lags
