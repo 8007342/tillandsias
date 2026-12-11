@@ -1,0 +1,418 @@
+//! Order 2778-ui63: the HOST-side adapter that fills
+//! [`tillandsias_core::experts_rungs::Measurement`] from what this process can
+//! read, and the `--experts-plan` report (the active rung by name, every
+//! skipped rung with its typed reason).
+//!
+//! Sources, each behind a seam so tests feed fixtures:
+//! - devices: the accel probe's `CapabilityDocument` (discrete VRAM, memory
+//!   model, NPU, usability), never re-probed here;
+//! - RAM: `/proc/meminfo` text (`MemTotal`, `MemAvailable`);
+//! - free VRAM: `nvidia-smi --query-gpu=memory.free` text, when present;
+//! - what is loaded: the host Lemonade's `/api/v1/health` body.
+//!
+//! Vantage: a VM guest (the guest marker, `listen-vsock`, or the probe's side
+//! `wsl2-guest`) or a container records itself as such, and the pure plan
+//! refuses to size from it. The plan is for the side where the router runs.
+//!
+//! No machine name enters this file (litmus experts-rungs-no-host-names).
+//!
+//! @trace order:2778-ui63, order:2773-wubi, spec:inference-policy-router
+
+use crate::accel_probe::CapabilityDocument;
+use tillandsias_core::experts_rungs::{
+    Candidate, CatalogRole, DeviceKind, InventoryUnknown, Lane, LoadedModel, MeasuredDevice,
+    Measurement, UnprobedDefault, Vantage, default_catalog, derive,
+};
+
+/// `(MemTotal, MemAvailable)` in MiB from `/proc/meminfo` text.
+pub(crate) fn parse_meminfo(body: &str) -> Option<(u64, u64)> {
+    let kib = |key: &str| -> Option<u64> {
+        body.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+    };
+    Some((kib("MemTotal")? / 1024, kib("MemAvailable")? / 1024))
+}
+
+/// One free-MiB figure per line of `nvidia-smi --query-gpu=memory.free
+/// --format=csv,noheader,nounits`, in device order.
+pub(crate) fn parse_nvidia_free(body: &str) -> Vec<u64> {
+    body.lines()
+        .filter_map(|l| l.trim().parse::<u64>().ok())
+        .collect()
+}
+
+/// A loaded model as the host Lemonade reports it: (name, type, device).
+pub(crate) fn parse_health_loaded(body: &str) -> Option<Vec<(String, String, String)>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let s = |m: &serde_json::Value, k: &str| {
+        m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
+    Some(
+        v.get("all_models_loaded")?
+            .as_array()?
+            .iter()
+            .filter_map(|m| {
+                Some((
+                    m.get("model_name")?.as_str()?.to_string(),
+                    s(m, "type"),
+                    s(m, "device"),
+                ))
+            })
+            .collect(),
+    )
+}
+
+/// The vantage from the probe's `side` and the guest flag.
+pub(crate) fn vantage_for(side: Option<&str>, vm_guest: bool) -> Vantage {
+    match side {
+        _ if vm_guest => Vantage::VmGuest,
+        Some("wsl2-guest") => Vantage::VmGuest,
+        Some("container") => Vantage::Container,
+        _ => Vantage::Host,
+    }
+}
+
+/// What the adapter reads, as plain text and flags (the fixture seam).
+pub(crate) struct Readings<'a> {
+    pub doc: &'a CapabilityDocument,
+    pub meminfo: &'a str,
+    pub nvidia_free: Option<&'a str>,
+    pub health: Option<&'a str>,
+    pub vm_guest: bool,
+    /// RAM promised to a VM guest of this host (0 on Linux).
+    pub reserved_mib: u64,
+}
+
+/// Pure: readings to a measurement.
+pub(crate) fn measurement_from(r: &Readings, cat: &[Candidate]) -> Option<Measurement> {
+    let (total, avail) = parse_meminfo(r.meminfo)?;
+    let mut devices = vec![MeasuredDevice {
+        id: "cpu".into(),
+        kind: DeviceKind::Cpu,
+        vendor: "unknown".into(),
+        vram_total_mib: None,
+        vram_free_mib: None,
+        shared_ceiling_mib: None,
+        delivered: true,
+    }];
+    let nvidia_free = r.nvidia_free.map(parse_nvidia_free).unwrap_or_default();
+    let (mut g, mut n, mut nv) = (0usize, 0usize, 0usize);
+    for d in &r.doc.devices {
+        let vendor = d.vendor.to_ascii_lowercase();
+        let (kind, id) = match d.device_class.as_str() {
+            "gpu" if d.memory_model.as_deref() == Some("discrete") => {
+                (DeviceKind::DiscreteGpu, format!("gpu{g}"))
+            }
+            "gpu" if vendor.contains("apple") => (DeviceKind::Metal, "metal".to_string()),
+            "gpu" => (DeviceKind::IntegratedGpu, format!("gpu{g}")),
+            "npu" => (DeviceKind::Npu, format!("npu{n}")),
+            _ => continue,
+        };
+        match kind {
+            DeviceKind::Npu => n += 1,
+            DeviceKind::Metal => {}
+            _ => g += 1,
+        }
+        let vram_total = (kind == DeviceKind::DiscreteGpu)
+            .then(|| d.vram_gb.map(|v| (v * 1024.0) as u64))
+            .flatten();
+        let vram_free = if kind == DeviceKind::DiscreteGpu && vendor.contains("nvidia") {
+            nv += 1;
+            nvidia_free.get(nv - 1).copied()
+        } else {
+            None
+        };
+        devices.push(MeasuredDevice {
+            id,
+            kind,
+            vendor,
+            vram_total_mib: vram_total,
+            vram_free_mib: vram_free,
+            shared_ceiling_mib: None,
+            delivered: d.usable,
+        });
+    }
+    let first = |k: DeviceKind| devices.iter().find(|d| d.kind == k).map(|d| d.id.clone());
+    let loaded = r
+        .health
+        .and_then(parse_health_loaded)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, kind, dev)| {
+            let c = cat.iter().find(|c| c.id == name);
+            let device = match dev.as_str() {
+                d if d.contains("gpu") => first(DeviceKind::DiscreteGpu)
+                    .or_else(|| first(DeviceKind::Metal))
+                    .or_else(|| first(DeviceKind::IntegratedGpu))
+                    .unwrap_or_else(|| "cpu".into()),
+                d if d.contains("npu") => first(DeviceKind::Npu).unwrap_or_else(|| "cpu".into()),
+                _ => "cpu".into(),
+            };
+            // An embedder is the Experts lane's; anything else is not known
+            // here and counts as the main lane's (never displaced). 2778-zczq
+            // owns lane tags.
+            let lane = if kind == "embedding" || c.is_some_and(|c| c.role == CatalogRole::Embedder)
+            {
+                Lane::Experts
+            } else {
+                Lane::Unknown
+            };
+            LoadedModel {
+                id: name,
+                resident_mib: c.map(|c| c.resident_mib(c.ctx_min, 1)).unwrap_or(0),
+                resident_measured: false,
+                device,
+                lane,
+            }
+        })
+        .collect::<Vec<_>>();
+    // A discrete GPU with no free reading: its loaded models are what is used.
+    for d in devices
+        .iter_mut()
+        .filter(|d| d.kind == DeviceKind::DiscreteGpu && d.vram_free_mib.is_none())
+    {
+        let used: u64 = loaded
+            .iter()
+            .filter(|l| l.device == d.id)
+            .map(|l| l.resident_mib)
+            .sum();
+        d.vram_free_mib = d.vram_total_mib.map(|t| t.saturating_sub(used));
+    }
+    Some(Measurement {
+        vantage: vantage_for(r.doc.host.side.as_deref(), r.vm_guest),
+        ram_total_mib: total,
+        ram_available_mib: avail,
+        ram_reserved_mib: r.reserved_mib,
+        devices,
+        loaded,
+    })
+}
+
+/// The report: `{measurement, plan | refusal, status_line}`.
+pub(crate) fn report(m: &Measurement) -> (serde_json::Value, bool) {
+    match derive(m, &default_catalog(), &UnprobedDefault, &InventoryUnknown) {
+        Ok(p) => (
+            serde_json::json!({
+                "status_line": p.status_line(),
+                "measurement": m,
+                // 2778-zczq: the actions through the router's admission, dry.
+                "admission": crate::router_residency::dry_run(m, &p),
+                "plan": p,
+            }),
+            true,
+        ),
+        Err(e) => (serde_json::json!({"measurement": m, "refusal": e}), false),
+    }
+}
+
+/// `--experts-plan`: measure on this side and print the plan. Exit 0 with a
+/// plan, 3 when the measurement is refused (not host-side), 2 when RAM could
+/// not be read.
+pub(crate) fn run_cli(tier: &str) -> i32 {
+    let doc = crate::accel_probe::load_or_probe(tier);
+    let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let nvidia = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let health = crate::lemonade_host::http_call(
+        crate::lemonade_host::PROBE_HOST,
+        crate::lemonade_host::PROBE_PORT,
+        "GET",
+        "/api/v1/health",
+        None,
+        std::time::Duration::from_secs(5),
+    )
+    .ok()
+    .filter(|(c, _)| *c == 200)
+    .map(|(_, b)| b);
+    let readings = Readings {
+        doc: &doc,
+        meminfo: &meminfo,
+        nvidia_free: nvidia.as_deref(),
+        health: health.as_deref(),
+        vm_guest: crate::host_profile::vm_guest(),
+        reserved_mib: 0,
+    };
+    let Some(m) = measurement_from(&readings, &default_catalog()) else {
+        eprintln!("blocked:experts-plan:no-memory-reading (/proc/meminfo unreadable on this side)");
+        return 2;
+    };
+    let (v, ok) = report(&m);
+    println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    if ok {
+        0
+    } else {
+        eprintln!(
+            "refused:experts-plan:not-host-side (measure where the Local Router runs, not inside a VM or forge)"
+        );
+        3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accel_probe::{DeviceRecord, HostInfo};
+
+    fn device(
+        class: &str,
+        vendor: &str,
+        memory_model: Option<&str>,
+        vram_gb: Option<f64>,
+        usable: bool,
+    ) -> DeviceRecord {
+        DeviceRecord {
+            device_class: class.into(),
+            vendor: vendor.into(),
+            name: "fixture".into(),
+            device_node: None,
+            fw_version: None,
+            driver: None,
+            usable,
+            unusable_reason: None,
+            policy_unscheduled: None,
+            lanes: vec![],
+            memory_bandwidth_gbps: None,
+            memory_bandwidth_source: "unknown".into(),
+            cpu_flags: None,
+            cpu_cores: None,
+            system_ram_gb: None,
+            name_source: None,
+            memory_model: memory_model.map(str::to_string),
+            vram_gb,
+        }
+    }
+
+    fn doc(devices: Vec<DeviceRecord>, side: &str) -> CapabilityDocument {
+        CapabilityDocument {
+            schema_version: crate::accel_probe::SCHEMA_VERSION,
+            legacy_tier: "cpu".into(),
+            devices,
+            engines: vec![],
+            measurements: vec![],
+            host: HostInfo {
+                is_battery_present: None,
+                kernel_release: "fixture".into(),
+                host_id: "fixture".into(),
+                host_id_source: "input".into(),
+                host_kind: "linux".into(),
+                side: Some(side.into()),
+            },
+            timestamp: "2026-12-11T00:00:00Z".into(),
+            probe_identity: None,
+            enumeration_gaps: vec![],
+            hardware_fingerprint: None,
+            render_nodes: vec![],
+            envelope_source: None,
+        }
+    }
+
+    const MEMINFO_13G: &str =
+        "MemTotal:       13631488 kB\nMemFree:  1000 kB\nMemAvailable:    9728000 kB\n";
+
+    #[test]
+    fn meminfo_and_nvidia_parse() {
+        assert_eq!(parse_meminfo(MEMINFO_13G), Some((13312, 9500)));
+        assert_eq!(parse_meminfo("MemTotal: 5 kB\n"), None);
+        assert_eq!(parse_nvidia_free("7800\n 512 \nbad\n"), vec![7800, 512]);
+    }
+
+    #[test]
+    fn a_dgpu_plus_undelivered_igpu_host_measures_and_plans() {
+        let d = doc(
+            vec![
+                device("cpu", "amd", None, None, true),
+                device("gpu", "nvidia", Some("discrete"), Some(8.0), true),
+                device("gpu", "amd", Some("unified"), None, false),
+            ],
+            "native-linux",
+        );
+        let health = r#"{"all_models_loaded":[
+            {"model_name":"Qwen3-4B-Instruct-2507-GGUF","type":"llm","device":"gpu"},
+            {"model_name":"Qwen3-Embedding-0.6B-GGUF","type":"embedding","device":"gpu"}]}"#;
+        let r = Readings {
+            doc: &d,
+            meminfo: MEMINFO_13G,
+            nvidia_free: Some("4000\n"),
+            health: Some(health),
+            vm_guest: false,
+            reserved_mib: 0,
+        };
+        let m = measurement_from(&r, &default_catalog()).unwrap();
+        assert_eq!(m.vantage, Vantage::Host);
+        assert_eq!(m.ram_total_mib, 13312);
+        let gpu0 = m.devices.iter().find(|d| d.id == "gpu0").unwrap();
+        assert_eq!(
+            (gpu0.kind, gpu0.vram_total_mib, gpu0.vram_free_mib),
+            (DeviceKind::DiscreteGpu, Some(8192), Some(4000))
+        );
+        let gpu1 = m.devices.iter().find(|d| d.id == "gpu1").unwrap();
+        assert_eq!(
+            (gpu1.kind, gpu1.delivered),
+            (DeviceKind::IntegratedGpu, false)
+        );
+        assert_eq!(m.loaded.len(), 2);
+        assert_eq!(m.loaded[0].lane, Lane::Unknown);
+        assert_eq!(m.loaded[1].lane, Lane::Experts);
+        let (v, ok) = report(&m);
+        assert!(ok);
+        // The loaded main model is kept, never displaced.
+        assert_eq!(v["plan"]["main"]["already_loaded"], serde_json::json!(true));
+        assert!(
+            v["status_line"]
+                .as_str()
+                .unwrap()
+                .starts_with("experts-rung=")
+        );
+    }
+
+    #[test]
+    fn a_guest_or_container_measurement_is_refused() {
+        let d = doc(vec![], "wsl2-guest");
+        let r = Readings {
+            doc: &d,
+            meminfo: MEMINFO_13G,
+            nvidia_free: None,
+            health: None,
+            vm_guest: false,
+            reserved_mib: 0,
+        };
+        let m = measurement_from(&r, &default_catalog()).unwrap();
+        assert_eq!(m.vantage, Vantage::VmGuest);
+        assert!(!report(&m).1);
+        assert_eq!(vantage_for(Some("native-linux"), true), Vantage::VmGuest);
+        assert_eq!(vantage_for(Some("container"), false), Vantage::Container);
+        assert_eq!(vantage_for(Some("native-linux"), false), Vantage::Host);
+    }
+
+    /// What exists today: the role-map profile is chosen from OS and tier, so
+    /// an 8 GB and a 64 GB CPU-only Linux host get the same profile and the
+    /// same fixed limits (memory is not an input). The measured plan differs.
+    #[test]
+    fn todays_profile_ignores_memory_and_the_plan_does_not() {
+        use crate::host_profile::host_profile_for;
+        let small = host_profile_for(None, "linux", "cpu", false, Some(8.0));
+        let large = host_profile_for(None, "linux", "cpu", false, Some(64.0));
+        assert_eq!(small, large, "today: one profile for both");
+        let d = doc(vec![device("cpu", "amd", None, None, true)], "native-linux");
+        let plan_for = |meminfo: &str| {
+            let r = Readings {
+                doc: &d,
+                meminfo,
+                nvidia_free: None,
+                health: None,
+                vm_guest: false,
+                reserved_mib: 0,
+            };
+            report(&measurement_from(&r, &default_catalog()).unwrap()).0
+        };
+        let p8 = plan_for("MemTotal: 8388608 kB\nMemAvailable: 5734400 kB\n");
+        let p64 = plan_for("MemTotal: 67108864 kB\nMemAvailable: 51200000 kB\n");
+        assert_ne!(p8["plan"]["active_rung"], p64["plan"]["active_rung"]);
+        assert_ne!(p8["plan"]["main"]["model"], p64["plan"]["main"]["model"]);
+    }
+}

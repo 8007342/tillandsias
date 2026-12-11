@@ -1,0 +1,663 @@
+//! Table-driven tests for the rung plan (order 2778-ui63). One fixture
+//! measurement per host class from 2773-wubi plus a bare 8 GB CPU laptop.
+//! The fixtures are classes, not machines: the class label is what the plan
+//! may see; the comment says which fleet member each class came from.
+//!
+//! @trace order:2778-ui63, order:2773-wubi
+
+use super::*;
+
+const GIB: u64 = 1024;
+
+fn cpu() -> MeasuredDevice {
+    MeasuredDevice {
+        id: "cpu".into(),
+        kind: DeviceKind::Cpu,
+        vendor: "unknown".into(),
+        vram_total_mib: None,
+        vram_free_mib: None,
+        shared_ceiling_mib: None,
+        delivered: true,
+    }
+}
+
+fn dev(
+    id: &str,
+    kind: DeviceKind,
+    vendor: &str,
+    vram: Option<(u64, u64)>,
+    shared: Option<u64>,
+    delivered: bool,
+) -> MeasuredDevice {
+    MeasuredDevice {
+        id: id.into(),
+        kind,
+        vendor: vendor.into(),
+        vram_total_mib: vram.map(|v| v.0),
+        vram_free_mib: vram.map(|v| v.1),
+        shared_ceiling_mib: shared,
+        delivered,
+    }
+}
+
+fn host(total: u64, avail: u64, reserved: u64, devices: Vec<MeasuredDevice>) -> Measurement {
+    Measurement {
+        vantage: Vantage::Host,
+        ram_total_mib: total,
+        ram_available_mib: avail,
+        ram_reserved_mib: reserved,
+        devices,
+        loaded: vec![],
+    }
+}
+
+/// lenovinha's class: 13 GiB RAM, an 8 GB RTX 3070 through CDI, the Vega iGPU
+/// (2 GiB) not passed through.
+fn igpu_dgpu_13g() -> Measurement {
+    host(
+        13 * GIB,
+        9500,
+        0,
+        vec![
+            cpu(),
+            dev(
+                "gpu0",
+                DeviceKind::DiscreteGpu,
+                "nvidia",
+                Some((8 * GIB, 7800)),
+                None,
+                true,
+            ),
+            dev(
+                "gpu1",
+                DeviceKind::IntegratedGpu,
+                "amd",
+                None,
+                Some(2 * GIB),
+                false,
+            ),
+        ],
+    )
+}
+
+/// The Mac M5 class: 16 GB unified, the VM guest may take half of it.
+fn mac_unified_16g() -> Measurement {
+    host(
+        16 * GIB,
+        11000,
+        8 * GIB,
+        vec![
+            cpu(),
+            dev("metal", DeviceKind::Metal, "apple", None, None, true),
+        ],
+    )
+}
+
+/// doris's class, measured on the WINDOWS HOST: 64 GB, an iGPU reporting 2 GB
+/// "dedicated" that is shared RAM, a 4 GB WSL VM.
+fn windows_host_64g() -> Measurement {
+    host(
+        64 * GIB,
+        50000,
+        4 * GIB,
+        vec![
+            cpu(),
+            dev(
+                "gpu0",
+                DeviceKind::IntegratedGpu,
+                "amd",
+                None,
+                Some(2 * GIB),
+                true,
+            ),
+        ],
+    )
+}
+
+/// The same machine measured from INSIDE its WSL VM: 4 GB. Never sized from.
+fn windows_guest_4g() -> Measurement {
+    Measurement {
+        vantage: Vantage::VmGuest,
+        ..host(4 * GIB, 3000, 0, vec![cpu()])
+    }
+}
+
+/// yoga's class: 14 GiB, CPU only in containers.
+fn cpu_14g() -> Measurement {
+    host(14 * GIB, 10500, 0, vec![cpu()])
+}
+
+/// macuahuitl's class: an RTX A5000 (24 GB) and an Intel NPU; large RAM
+/// (64 GiB here, a fixture figure).
+fn a5000_npu() -> Measurement {
+    host(
+        64 * GIB,
+        52000,
+        0,
+        vec![
+            cpu(),
+            dev(
+                "gpu0",
+                DeviceKind::DiscreteGpu,
+                "nvidia",
+                Some((24564, 24000)),
+                None,
+                true,
+            ),
+            dev("npu0", DeviceKind::Npu, "intel", None, None, true),
+        ],
+    )
+}
+
+/// memo's class: a 780M iGPU already serving the main model (64 GiB here, a
+/// fixture figure). Nothing new goes on the iGPU.
+fn apu_igpu_main_loaded() -> Measurement {
+    let mut m = host(
+        64 * GIB,
+        40000,
+        0,
+        vec![
+            cpu(),
+            dev(
+                "gpu0",
+                DeviceKind::IntegratedGpu,
+                "amd",
+                None,
+                Some(32 * GIB),
+                true,
+            ),
+        ],
+    );
+    m.loaded.push(LoadedModel {
+        id: "Qwen3-4B-Instruct-2507-GGUF".into(),
+        resident_mib: 7300,
+        resident_measured: false,
+        device: "gpu0".into(),
+        lane: Lane::Main,
+    });
+    m
+}
+
+/// A bare 8 GB CPU laptop.
+fn cpu_laptop_8g() -> Measurement {
+    host(8 * GIB, 5600, 0, vec![cpu()])
+}
+
+fn plan(m: &Measurement) -> Plan {
+    derive(m, &default_catalog(), &UnprobedDefault, &InventoryUnknown)
+        .expect("host-side measurement plans")
+}
+
+struct Row {
+    class: &'static str,
+    m: fn() -> Measurement,
+    rung: Rung,
+    main: &'static str,
+    main_device: &'static str,
+    explainer_device: Option<&'static str>,
+}
+
+const TABLE: &[Row] = &[
+    Row {
+        class: "igpu+dgpu 13G",
+        m: igpu_dgpu_13g,
+        rung: Rung::ExplainSmall,
+        main: "Qwen3-4B-Instruct-2507-GGUF",
+        main_device: "gpu0",
+        explainer_device: Some("cpu"),
+    },
+    Row {
+        class: "mac unified 16G",
+        m: mac_unified_16g,
+        rung: Rung::ExplainLarge,
+        main: "Qwen3-4B-Instruct-2507-GGUF",
+        main_device: "metal",
+        explainer_device: Some("metal"),
+    },
+    Row {
+        class: "windows host 64G",
+        m: windows_host_64g,
+        rung: Rung::ExplainSmall,
+        main: "Qwen3-14B-GGUF",
+        main_device: "cpu",
+        explainer_device: Some("cpu"),
+    },
+    Row {
+        class: "cpu 14G",
+        m: cpu_14g,
+        rung: Rung::ExplainSmall,
+        main: "Qwen3-4B-Instruct-2507-GGUF",
+        main_device: "cpu",
+        explainer_device: Some("cpu"),
+    },
+    Row {
+        class: "a5000+npu",
+        m: a5000_npu,
+        rung: Rung::ExplainLarge,
+        main: "Qwen3-14B-GGUF",
+        main_device: "gpu0",
+        explainer_device: Some("gpu0"),
+    },
+    Row {
+        class: "apu, main loaded on iGPU",
+        m: apu_igpu_main_loaded,
+        rung: Rung::ExplainSmall,
+        main: "Qwen3-4B-Instruct-2507-GGUF",
+        main_device: "gpu0",
+        explainer_device: Some("cpu"),
+    },
+    Row {
+        class: "cpu laptop 8G",
+        m: cpu_laptop_8g,
+        rung: Rung::Excerpts,
+        main: "Qwen3-4B-Instruct-2507-GGUF",
+        main_device: "cpu",
+        explainer_device: None,
+    },
+];
+
+/// The sum of new resident sizes on system RAM never exceeds available RAM
+/// (less any VM reservation) minus the floor: no rung causes swap.
+fn assert_no_swap(class: &str, m: &Measurement, p: &Plan) {
+    let limit = m
+        .ram_available_mib
+        .min(m.ram_total_mib - m.ram_reserved_mib)
+        .saturating_sub(swap_floor_mib(m.ram_total_mib));
+    assert!(
+        p.budget.ram_new_resident_mib <= limit,
+        "{class}: new RAM {} > available-minus-floor {limit}",
+        p.budget.ram_new_resident_mib
+    );
+    // and every discrete GPU keeps ROUTE-4's 10% headroom
+    for d in m
+        .devices
+        .iter()
+        .filter(|d| d.kind == DeviceKind::DiscreteGpu)
+    {
+        let total = d.vram_total_mib.unwrap();
+        let used = total - d.vram_free_mib.unwrap();
+        let placed: u64 = [&p.main, &p.embedder, &p.explainer]
+            .iter()
+            .filter_map(|x| x.as_ref())
+            .filter(|x| x.device == d.id && !x.already_loaded)
+            .map(|x| x.resident_mib)
+            .sum();
+        assert!(
+            used + placed <= total * 9 / 10,
+            "{class}: {} over 90%",
+            d.id
+        );
+    }
+}
+
+#[test]
+fn each_host_class_gets_its_rung_and_fits() {
+    for row in TABLE {
+        let m = (row.m)();
+        let p = plan(&m);
+        assert_eq!(
+            p.active_rung,
+            row.rung,
+            "{}: {}",
+            row.class,
+            p.status_line()
+        );
+        let main = p
+            .main
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: no main", row.class));
+        assert_eq!(main.model, row.main, "{}", row.class);
+        assert_eq!(main.device, row.main_device, "{}", row.class);
+        assert_eq!(
+            p.explainer.as_ref().map(|e| e.device.as_str()),
+            row.explainer_device,
+            "{}",
+            row.class
+        );
+        assert!(
+            p.embedder.is_some(),
+            "{}: every class here keeps an embedder",
+            row.class
+        );
+        assert_no_swap(row.class, &m, &p);
+        // exactly one active rung, and every rung above it carries a typed reason
+        let active: Vec<_> = p.rungs.iter().filter(|r| r.status == "active").collect();
+        assert_eq!(active.len(), 1, "{}", row.class);
+        for r in p.rungs.iter().filter(|r| r.rung < p.active_rung) {
+            assert!(
+                r.reason.is_some() && r.remedy.is_some(),
+                "{}: {:?} has no reason",
+                row.class,
+                r.rung
+            );
+        }
+        for r in p.rungs.iter().filter(|r| r.rung > p.active_rung) {
+            assert_eq!(r.status, "fallback", "{}", row.class);
+        }
+        assert_eq!(p.rungs.len(), 4);
+    }
+}
+
+#[test]
+fn the_ladder_spans_hosts_one_binary_different_rungs() {
+    // ZC-1 scenario: the same catalog on a small CPU host and a large GPU host
+    // gives different rungs and limits, from measurement alone.
+    let small = plan(&cpu_laptop_8g());
+    let large = plan(&a5000_npu());
+    assert_ne!(small.active_rung, large.active_rung);
+    assert!(
+        large.explainer.as_ref().unwrap().parallel >= 2,
+        "ZC-5: the large host runs Experts in parallel"
+    );
+}
+
+#[test]
+fn the_smallest_host_answers_at_excerpts_and_says_why() {
+    // ZC-4 scenario: the embedder fits beside the main model, no explainer does.
+    let p = plan(&cpu_laptop_8g());
+    assert_eq!(p.active_rung, Rung::Excerpts);
+    let small = p
+        .rungs
+        .iter()
+        .find(|r| r.rung == Rung::ExplainSmall)
+        .unwrap();
+    assert!(
+        matches!(
+            small.reason,
+            Some(Reason::DoesNotFit) | Some(Reason::WouldEvictMain)
+        ),
+        "{:?}",
+        small.reason
+    );
+    assert!(
+        p.status_line().contains("experts-rung=excerpts "),
+        "{}",
+        p.status_line()
+    );
+}
+
+#[test]
+fn the_main_model_is_never_displaced() {
+    // A loaded main model is kept as it is, and is never an unload action.
+    let m = apu_igpu_main_loaded();
+    let p = plan(&m);
+    let main = p.main.as_ref().unwrap();
+    assert!(main.already_loaded);
+    assert_eq!(main.device, "gpu0");
+    assert!(
+        !p.actions
+            .iter()
+            .any(|a| matches!(a, Action::UnloadExperts { model } if model == &main.model))
+    );
+    assert!(
+        !p.actions
+            .iter()
+            .any(|a| matches!(a, Action::Load { model, .. } if model == &main.model))
+    );
+    // A loaded model whose lane is unknown is treated as the main lane's.
+    let mut m2 = m.clone();
+    m2.loaded[0].lane = Lane::Unknown;
+    assert!(plan(&m2).main.unwrap().already_loaded);
+    // Fresh plans: the main model is always placed before the Experts take any.
+    for row in TABLE {
+        let p = plan(&(row.m)());
+        let load_order: Vec<&str> = p
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Load { model, .. } => Some(model.as_str()),
+                _ => None,
+            })
+            .collect();
+        if let Some(main) = p.main.as_ref().filter(|m| !m.already_loaded) {
+            assert_eq!(
+                load_order.first(),
+                Some(&main.model.as_str()),
+                "{}",
+                row.class
+            );
+        }
+    }
+}
+
+#[test]
+fn nothing_new_is_placed_on_an_unprobed_igpu_or_npu() {
+    // Until the agreement probe (2778-47r5) passes a device, nothing new lands
+    // on it; the plan says so by name.
+    for m in [apu_igpu_main_loaded(), windows_host_64g(), a5000_npu()] {
+        let p = plan(&m);
+        for x in [&p.embedder, &p.explainer].into_iter().flatten() {
+            let kind = m.devices.iter().find(|d| d.id == x.device).map(|d| d.kind);
+            assert!(
+                !matches!(
+                    kind,
+                    Some(DeviceKind::IntegratedGpu) | Some(DeviceKind::Npu)
+                ),
+                "{}",
+                p.status_line()
+            );
+        }
+        assert!(
+            p.unused_devices
+                .iter()
+                .all(|n| n.reason == Reason::ProbePending)
+        );
+        assert!(!p.unused_devices.is_empty());
+    }
+    // An iGPU not passed through is reported, not used.
+    let p = plan(&igpu_dgpu_13g());
+    assert_eq!(
+        p.unused_devices,
+        vec![DeviceNote {
+            device: "gpu1".into(),
+            reason: Reason::DeviceNotDelivered
+        }]
+    );
+}
+
+#[test]
+fn a_windows_machine_sizes_from_the_host_not_the_vm() {
+    // Measured inside the 4 GB WSL VM: refused, never sized from.
+    let err = derive(
+        &windows_guest_4g(),
+        &default_catalog(),
+        &UnprobedDefault,
+        &InventoryUnknown,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        MeasurementRefusal::NotHostSide {
+            vantage: Vantage::VmGuest
+        }
+    );
+    // Measured on the host: the budget comes from 64 GB less the VM's 4 GB.
+    let m = windows_host_64g();
+    let p = plan(&m);
+    assert_eq!(p.budget.ram_budget_mib, 50000 - swap_floor_mib(64 * GIB));
+    assert!(
+        p.budget.ram_budget_mib > 4 * GIB * 8,
+        "sized from the host's RAM"
+    );
+    assert_eq!(p.main.as_ref().unwrap().model, "Qwen3-14B-GGUF");
+    // The iGPU's 2 GB "dedicated" is shared RAM: never a pool of its own.
+    assert!(p.main.as_ref().unwrap().device == "cpu");
+    // A container measurement is refused the same way.
+    let c = Measurement {
+        vantage: Vantage::Container,
+        ..m
+    };
+    assert!(matches!(
+        derive(&c, &default_catalog(), &UnprobedDefault, &InventoryUnknown),
+        Err(MeasurementRefusal::NotHostSide { .. })
+    ));
+}
+
+#[test]
+fn a_measurement_change_rederives_the_plan() {
+    let cat = default_catalog();
+    let mut r = Rederive::default();
+    let m = cpu_14g();
+    let first = r
+        .observe(&m, &cat, &UnprobedDefault, &InventoryUnknown)
+        .unwrap()
+        .cloned()
+        .unwrap();
+    // Same measurement, or noise under the grain: no new plan.
+    assert!(
+        r.observe(&m, &cat, &UnprobedDefault, &InventoryUnknown)
+            .unwrap()
+            .is_none()
+    );
+    let mut noisy = m.clone();
+    noisy.ram_available_mib += 10;
+    if noisy.rederive_key() == m.rederive_key() {
+        assert!(
+            r.observe(&noisy, &cat, &UnprobedDefault, &InventoryUnknown)
+                .unwrap()
+                .is_none()
+        );
+    }
+    // ZC-1 scenario: the main lane loads a larger model after Experts started.
+    // The Experts rung drops by name; the main model is kept.
+    let mut bigger = m.clone();
+    bigger.loaded.push(LoadedModel {
+        id: "Qwen3-14B-GGUF".into(),
+        resident_mib: 8000,
+        resident_measured: true,
+        device: "cpu".into(),
+        lane: Lane::Main,
+    });
+    bigger.ram_available_mib -= 8000;
+    let second = r
+        .observe(&bigger, &cat, &UnprobedDefault, &InventoryUnknown)
+        .unwrap()
+        .cloned()
+        .unwrap();
+    assert!(
+        second.active_rung > first.active_rung,
+        "{} -> {}",
+        first.status_line(),
+        second.status_line()
+    );
+    assert_eq!(second.main.as_ref().unwrap().model, "Qwen3-14B-GGUF");
+    assert!(second.main.as_ref().unwrap().already_loaded);
+    assert_ne!(first.measurement_key, second.measurement_key);
+    // Memory frees again: the rung climbs back.
+    let third = r
+        .observe(&m, &cat, &UnprobedDefault, &InventoryUnknown)
+        .unwrap()
+        .cloned()
+        .unwrap();
+    assert_eq!(third.active_rung, first.active_rung);
+}
+
+#[test]
+fn experts_give_way_and_are_unloaded_when_they_no_longer_fit() {
+    // ZC-2 scenario: an Experts model holds memory the main lane now needs.
+    let mut m = cpu_laptop_8g();
+    m.loaded.push(LoadedModel {
+        id: "Qwen3.5-2B-GGUF".into(),
+        resident_mib: 1786,
+        resident_measured: false,
+        device: "cpu".into(),
+        lane: Lane::Experts,
+    });
+    m.ram_available_mib -= 1786;
+    let p = plan(&m);
+    assert_eq!(p.active_rung, Rung::Excerpts);
+    assert!(p.actions.contains(&Action::UnloadExperts {
+        model: "Qwen3.5-2B-GGUF".into()
+    }));
+}
+
+#[test]
+fn a_missing_embedder_is_excerpts_lexical_with_typed_reasons() {
+    struct NoEmbedders;
+    impl ModelInventory for NoEmbedders {
+        fn availability(&self, id: &str) -> Availability {
+            if id.contains("mbed") {
+                Availability::NeedsDownload
+            } else {
+                Availability::OnDisk
+            }
+        }
+    }
+    let p = derive(
+        &cpu_14g(),
+        &default_catalog(),
+        &UnprobedDefault,
+        &NoEmbedders,
+    )
+    .unwrap();
+    assert_eq!(p.active_rung, Rung::ExcerptsLexical);
+    let reason = |r: Rung| p.rungs.iter().find(|x| x.rung == r).unwrap().reason;
+    assert_eq!(reason(Rung::Excerpts), Some(Reason::NeedsDownload));
+    assert_eq!(
+        reason(Rung::ExplainLarge),
+        Some(Reason::EmbedderUnavailable)
+    );
+    assert!(p.status_line().contains("excerpts:needs-download"));
+}
+
+#[test]
+fn a_device_that_failed_its_probe_is_named_and_unused() {
+    struct NpuFailed;
+    impl AgreementProbe for NpuFailed {
+        fn verdict(&self, d: &MeasuredDevice) -> ProbeVerdict {
+            if d.kind == DeviceKind::Npu {
+                ProbeVerdict::Failed
+            } else {
+                UnprobedDefault.verdict(d)
+            }
+        }
+    }
+    let p = derive(
+        &a5000_npu(),
+        &default_catalog(),
+        &NpuFailed,
+        &InventoryUnknown,
+    )
+    .unwrap();
+    assert!(p.unused_devices.contains(&DeviceNote {
+        device: "npu0".into(),
+        reason: Reason::ProbeFailed
+    }));
+}
+
+#[test]
+fn reasons_are_the_closed_set_and_serialise_as_their_tokens() {
+    let all = [
+        Reason::NeedsDownload,
+        Reason::LicenceNotAccepted,
+        Reason::DoesNotFit,
+        Reason::WouldEvictMain,
+        Reason::DeviceNotDelivered,
+        Reason::EngineMissing,
+        Reason::ProbeFailed,
+        Reason::ProbePending,
+        Reason::Busy,
+        Reason::EmbedderUnavailable,
+    ];
+    for r in all {
+        assert_eq!(
+            serde_json::to_value(r).unwrap(),
+            serde_json::Value::String(r.token().into())
+        );
+        assert!(!r.remedy().is_empty());
+    }
+    for r in Rung::LADDER {
+        assert_eq!(
+            serde_json::to_value(r).unwrap(),
+            serde_json::Value::String(r.name().into())
+        );
+    }
+}
+
+#[test]
+fn the_plan_is_pure() {
+    for row in TABLE {
+        let m = (row.m)();
+        assert_eq!(plan(&m), plan(&m), "{}", row.class);
+    }
+}

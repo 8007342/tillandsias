@@ -1,0 +1,805 @@
+//! 2778-zczq: the host-side Local Router's residency, one router for the main
+//! lane and Local Experts (FORGE-ROUTER-7, ZC-2; binding order 2773-wubi).
+//!
+//! @trace order:2778-zczq, order:2773-wubi, order:2778-ui63, spec:inference-policy-router
+//!
+//! Every load is tagged with a [`Lane`]. The rules:
+//!
+//! - an Experts load that does not fit in the room left is refused with a
+//!   typed reason; `would-evict-main` when the room is held by the main lane,
+//!   `does-not-fit` otherwise. The caller falls to the next rung, ending at
+//!   excerpts ([`Residency::admit_experts_ladder`]). Nothing is ever unloaded
+//!   for an Experts load.
+//! - a main load may unload Experts models to make room, never the reverse.
+//! - a resident model of unknown lane counts as main: never displaced.
+//! - fit is decided from the plan's numbers (`Plan.budget`, each placement's
+//!   `resident_mib`), not from a live probe: the plan is the measurement.
+//!
+//! [`Residency::apply_plan`] executes `Plan.actions` in order through the same
+//! admission path. [`Residency::status`] reports per-lane residents and the
+//! last refusal; `gpu.status` carries it as `residency`.
+//!
+//! Pulls (2778-dy4p) and device-speed placement (2778-47r5) are not here.
+
+use std::sync::Mutex;
+
+use tillandsias_core::experts_rungs::{Action, Lane, Measurement, Plan, Reason, Rung};
+
+/// The engine calls the router makes. The production engine is the host's
+/// inference engine; tests use a recording fake.
+pub trait ModelBackend: Send + Sync {
+    fn load(&self, model: &str, device: &str, ctx: u64, parallel: u64) -> Result<(), String>;
+    fn unload(&self, model: &str) -> Result<(), String>;
+}
+
+/// A lane-tagged load request. `resident_mib` is the plan's estimate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadRequest {
+    pub model: String,
+    pub lane: Lane,
+    pub device: String,
+    pub ctx: u64,
+    pub parallel: u64,
+    pub resident_mib: u64,
+}
+
+/// Why the router refused a load or unload. Each says why and what would make
+/// it not a refusal ([`Refusal::remedy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefusalReason {
+    /// An Experts load would need room the main lane (or an unknown-lane
+    /// model) holds.
+    WouldEvictMain,
+    /// The model does not fit even with every evictable model gone.
+    DoesNotFit,
+    /// An `unload-experts` action named a model that is main or unknown lane.
+    NotExpertsLane,
+    /// The plan named a load the plan itself does not place.
+    NotInPlan,
+    /// The engine refused the load or unload.
+    EngineRefused,
+}
+
+impl RefusalReason {
+    pub fn token(self) -> &'static str {
+        match self {
+            RefusalReason::WouldEvictMain => "would-evict-main",
+            RefusalReason::DoesNotFit => "does-not-fit",
+            RefusalReason::NotExpertsLane => "not-experts-lane",
+            RefusalReason::NotInPlan => "not-in-plan",
+            RefusalReason::EngineRefused => "engine-refused",
+        }
+    }
+
+    /// The ZC-4 rung reason a skipped rung carries, where one applies.
+    pub fn rung_reason(self) -> Reason {
+        match self {
+            RefusalReason::WouldEvictMain => Reason::WouldEvictMain,
+            RefusalReason::EngineRefused => Reason::EngineMissing,
+            _ => Reason::DoesNotFit,
+        }
+    }
+
+    pub fn remedy(self) -> &'static str {
+        match self {
+            RefusalReason::WouldEvictMain => {
+                "the main model keeps its memory; a smaller Experts rung or the excerpts stage answers. Unloading the main model, or a host with more memory, frees room"
+            }
+            RefusalReason::DoesNotFit => {
+                "pick a smaller model or context; the plan re-derives when memory changes"
+            }
+            RefusalReason::NotExpertsLane => {
+                "only Experts models are unloaded by the router; the main lane's model stays"
+            }
+            RefusalReason::NotInPlan => "re-derive the plan so the load has a placement",
+            RefusalReason::EngineRefused => {
+                "the engine's error is in detail; gpu.status lists what holds the device"
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Refusal {
+    pub model: String,
+    pub lane: Lane,
+    pub reason: RefusalReason,
+    pub detail: String,
+}
+
+impl Refusal {
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "model": self.model,
+            "lane": self.lane,
+            "reason": self.reason.token(),
+            "why": self.detail,
+            "remedy": self.reason.remedy(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidentModel {
+    pub model: String,
+    pub lane: Lane,
+    pub resident_mib: u64,
+}
+
+impl ResidentModel {
+    /// Unknown-lane residents count as main: never displaced.
+    fn is_main(&self) -> bool {
+        self.lane != Lane::Experts
+    }
+}
+
+/// What an admission did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admitted {
+    AlreadyResident,
+    /// Loaded, after unloading these Experts models (empty when it fitted).
+    Loaded {
+        unloaded: Vec<String>,
+    },
+    Unloaded,
+}
+
+/// The outcome of [`Residency::admit_experts_ladder`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LadderOutcome {
+    pub rung: Rung,
+    pub skipped: Vec<(Rung, Reason)>,
+}
+
+/// The router's residency book: what is resident on which lane, and the room
+/// left for new loads in MiB.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Residency {
+    pub room_mib: u64,
+    pub residents: Vec<ResidentModel>,
+    pub last_refusal: Option<Refusal>,
+}
+
+impl Residency {
+    /// The book a plan describes: residents from the measurement it was
+    /// derived from, room from `Plan.budget.ram_budget_mib` (available RAM
+    /// after the reservation and the swap floor; residents already counted).
+    pub fn from_plan(measurement: &Measurement, plan: &Plan) -> Self {
+        Residency {
+            room_mib: plan.budget.ram_budget_mib,
+            residents: measurement
+                .loaded
+                .iter()
+                .map(|m| ResidentModel {
+                    model: m.id.clone(),
+                    lane: m.lane,
+                    resident_mib: m.resident_mib,
+                })
+                .collect(),
+            last_refusal: None,
+        }
+    }
+
+    fn mib(&self, main: bool) -> u64 {
+        self.residents
+            .iter()
+            .filter(|r| r.is_main() == main)
+            .map(|r| r.resident_mib)
+            .sum()
+    }
+
+    fn refuse(
+        &mut self,
+        req_model: &str,
+        lane: Lane,
+        reason: RefusalReason,
+        detail: String,
+    ) -> Refusal {
+        let r = Refusal {
+            model: req_model.to_string(),
+            lane,
+            reason,
+            detail,
+        };
+        tracing::info!(
+            model = %r.model,
+            lane = ?lane,
+            reason = reason.token(),
+            "2778-zczq: router refused"
+        );
+        self.last_refusal = Some(r.clone());
+        r
+    }
+
+    /// Admit one lane-tagged load. Experts never displace anything; main may
+    /// unload Experts models, largest first, when that makes it fit.
+    pub fn admit(
+        &mut self,
+        req: &LoadRequest,
+        backend: &dyn ModelBackend,
+    ) -> Result<Admitted, Refusal> {
+        if self.residents.iter().any(|r| r.model == req.model) {
+            return Ok(Admitted::AlreadyResident);
+        }
+        let need = req.resident_mib;
+        let mut unloaded = Vec::new();
+        if need > self.room_mib {
+            match req.lane {
+                Lane::Experts => {
+                    let main = self.mib(true);
+                    let (reason, detail) = if main > 0
+                        && need <= self.room_mib + main + self.mib(false)
+                    {
+                        (
+                            RefusalReason::WouldEvictMain,
+                            format!(
+                                "{} needs {need} MiB, {} MiB is free and the main lane holds {main} MiB",
+                                req.model, self.room_mib
+                            ),
+                        )
+                    } else {
+                        (
+                            RefusalReason::DoesNotFit,
+                            format!(
+                                "{} needs {need} MiB, {} MiB is free",
+                                req.model, self.room_mib
+                            ),
+                        )
+                    };
+                    return Err(self.refuse(&req.model, req.lane, reason, detail));
+                }
+                // Main and unknown: Experts give way, if that is enough.
+                _ => {
+                    let experts = self.mib(false);
+                    if need > self.room_mib + experts {
+                        let detail = format!(
+                            "{} needs {need} MiB, {} MiB is free and Experts hold {experts} MiB",
+                            req.model, self.room_mib
+                        );
+                        return Err(self.refuse(
+                            &req.model,
+                            req.lane,
+                            RefusalReason::DoesNotFit,
+                            detail,
+                        ));
+                    }
+                    let mut victims: Vec<ResidentModel> = self
+                        .residents
+                        .iter()
+                        .filter(|r| !r.is_main())
+                        .cloned()
+                        .collect();
+                    victims.sort_by_key(|r| std::cmp::Reverse(r.resident_mib));
+                    for v in victims {
+                        if need <= self.room_mib {
+                            break;
+                        }
+                        self.unload_resident(&v.model, req.lane, backend)?;
+                        unloaded.push(v.model);
+                    }
+                }
+            }
+        }
+        if let Err(e) = backend.load(&req.model, &req.device, req.ctx, req.parallel) {
+            return Err(self.refuse(&req.model, req.lane, RefusalReason::EngineRefused, e));
+        }
+        self.room_mib -= need;
+        self.residents.push(ResidentModel {
+            model: req.model.clone(),
+            lane: req.lane,
+            resident_mib: need,
+        });
+        Ok(Admitted::Loaded { unloaded })
+    }
+
+    fn unload_resident(
+        &mut self,
+        model: &str,
+        lane: Lane,
+        backend: &dyn ModelBackend,
+    ) -> Result<(), Refusal> {
+        if let Err(e) = backend.unload(model) {
+            return Err(self.refuse(model, lane, RefusalReason::EngineRefused, e));
+        }
+        if let Some(i) = self.residents.iter().position(|r| r.model == model) {
+            let r = self.residents.remove(i);
+            self.room_mib += r.resident_mib;
+        }
+        Ok(())
+    }
+
+    /// Unload an Experts model. A main or unknown-lane model is refused.
+    pub fn unload_experts(
+        &mut self,
+        model: &str,
+        backend: &dyn ModelBackend,
+    ) -> Result<Admitted, Refusal> {
+        match self.residents.iter().find(|r| r.model == model) {
+            None => Ok(Admitted::Unloaded),
+            Some(r) if r.is_main() => {
+                let lane = r.lane;
+                Err(self.refuse(
+                    model,
+                    lane,
+                    RefusalReason::NotExpertsLane,
+                    format!("{model} is on the {lane:?} lane"),
+                ))
+            }
+            Some(_) => self
+                .unload_resident(model, Lane::Experts, backend)
+                .map(|_| Admitted::Unloaded),
+        }
+    }
+
+    // The Experts stage (expert-serve's escalation) is its caller; until that
+    // is wired through the host side, only the tests call it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// Try the Experts rungs in order; the first admitted answers. A refused
+    /// rung is skipped with its ZC-4 reason, and the ladder ends at excerpts,
+    /// which needs no model.
+    pub fn admit_experts_ladder(
+        &mut self,
+        rungs: &[(Rung, LoadRequest)],
+        backend: &dyn ModelBackend,
+    ) -> LadderOutcome {
+        let mut skipped = Vec::new();
+        for (rung, req) in rungs {
+            let req = LoadRequest {
+                lane: Lane::Experts,
+                ..req.clone()
+            };
+            match self.admit(&req, backend) {
+                Ok(_) => {
+                    return LadderOutcome {
+                        rung: *rung,
+                        skipped,
+                    };
+                }
+                Err(r) => skipped.push((*rung, r.reason.rung_reason())),
+            }
+        }
+        LadderOutcome {
+            rung: Rung::Excerpts,
+            skipped,
+        }
+    }
+
+    /// Execute `plan.actions` in order through the admission path. Each load
+    /// takes its lane and size from the plan's placement (`main` is the main
+    /// lane; the embedder and explainer are Experts). Stops at nothing: every
+    /// action is tried and its outcome returned in order.
+    pub fn apply_plan(
+        &mut self,
+        plan: &Plan,
+        backend: &dyn ModelBackend,
+    ) -> Vec<Result<Admitted, Refusal>> {
+        plan.actions
+            .iter()
+            .map(|a| match a {
+                Action::UnloadExperts { model } => self.unload_experts(model, backend),
+                Action::Load {
+                    model,
+                    device,
+                    ctx,
+                    parallel,
+                } => {
+                    let placed = [
+                        (&plan.main, Lane::Main),
+                        (&plan.embedder, Lane::Experts),
+                        (&plan.explainer, Lane::Experts),
+                    ]
+                    .into_iter()
+                    .find_map(|(p, lane)| {
+                        p.as_ref()
+                            .filter(|p| &p.model == model)
+                            .map(|p| (lane, p.resident_mib))
+                    });
+                    match placed {
+                        Some((lane, resident_mib)) => self.admit(
+                            &LoadRequest {
+                                model: model.clone(),
+                                lane,
+                                device: device.clone(),
+                                ctx: *ctx,
+                                parallel: *parallel,
+                                resident_mib,
+                            },
+                            backend,
+                        ),
+                        None => Err(self.refuse(
+                            model,
+                            Lane::Unknown,
+                            RefusalReason::NotInPlan,
+                            format!("{model} has no placement in the plan"),
+                        )),
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Per-lane residents and the last refusal, for `gpu.status`.
+    pub fn status(&self) -> serde_json::Value {
+        let lane = |main: bool| -> Vec<serde_json::Value> {
+            self.residents
+                .iter()
+                .filter(|r| r.is_main() == main)
+                .map(|r| serde_json::json!({ "model": r.model, "lane": r.lane, "resident_mib": r.resident_mib }))
+                .collect()
+        };
+        serde_json::json!({
+            "main": lane(true),
+            "experts": lane(false),
+            "room_mib": self.room_mib,
+            "last_refusal": self.last_refusal.as_ref().map(Refusal::to_json),
+        })
+    }
+}
+
+/// The `--experts-plan` backend: records the calls, performs none. The report
+/// shows what the router would do with the plan, through the real admission
+/// path, without loading anything.
+#[derive(Default)]
+pub struct DryRun(Mutex<Vec<String>>);
+
+impl ModelBackend for DryRun {
+    fn load(&self, model: &str, device: &str, ctx: u64, parallel: u64) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!(
+                "load {model}@{device} ctx={ctx} parallel={parallel}"
+            ));
+        Ok(())
+    }
+    fn unload(&self, model: &str) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("unload {model}"));
+        Ok(())
+    }
+}
+
+/// The plan's actions through admission, as a dry run: the calls the router
+/// would make, each action's outcome in order, and the resulting residency.
+pub fn dry_run(measurement: &Measurement, plan: &Plan) -> serde_json::Value {
+    let backend = DryRun::default();
+    let mut book = Residency::from_plan(measurement, plan);
+    let outcomes: Vec<serde_json::Value> = book
+        .apply_plan(plan, &backend)
+        .into_iter()
+        .map(|o| match o {
+            Ok(a) => serde_json::json!({ "admitted": format!("{a:?}") }),
+            Err(r) => serde_json::json!({ "refused": r.to_json() }),
+        })
+        .collect();
+    let calls = backend.0.into_inner().unwrap_or_else(|e| e.into_inner());
+    serde_json::json!({ "calls": calls, "outcomes": outcomes, "residency": book.status() })
+}
+
+#[cfg(feature = "host-services")]
+fn seam() -> &'static Mutex<Option<std::sync::Arc<Mutex<Residency>>>> {
+    static S: std::sync::OnceLock<Mutex<Option<std::sync::Arc<Mutex<Residency>>>>> =
+        std::sync::OnceLock::new();
+    S.get_or_init(|| Mutex::new(None))
+}
+
+/// The host's residency book, empty until a plan is applied.
+#[cfg(feature = "host-services")]
+pub fn residency() -> std::sync::Arc<Mutex<Residency>> {
+    seam()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(|| std::sync::Arc::new(Mutex::new(Residency::default())))
+        .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tillandsias_core::experts_rungs::{Budget, PLAN_SCHEMA_VERSION, Placement};
+
+    #[derive(Default)]
+    struct Fake {
+        calls: Mutex<Vec<String>>,
+        refuse_load: Option<String>,
+    }
+
+    impl ModelBackend for Fake {
+        fn load(&self, model: &str, _: &str, _: u64, _: u64) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("load {model}"));
+            match &self.refuse_load {
+                Some(m) if m == model => Err("out of memory".into()),
+                _ => Ok(()),
+            }
+        }
+        fn unload(&self, model: &str) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("unload {model}"));
+            Ok(())
+        }
+    }
+
+    impl Fake {
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    fn res(model: &str, lane: Lane, mib: u64) -> ResidentModel {
+        ResidentModel {
+            model: model.into(),
+            lane,
+            resident_mib: mib,
+        }
+    }
+
+    fn req(model: &str, lane: Lane, mib: u64) -> LoadRequest {
+        LoadRequest {
+            model: model.into(),
+            lane,
+            device: "cpu".into(),
+            ctx: 4096,
+            parallel: 1,
+            resident_mib: mib,
+        }
+    }
+
+    struct Case {
+        name: &'static str,
+        room: u64,
+        residents: Vec<ResidentModel>,
+        req: LoadRequest,
+        want: Result<Vec<&'static str>, RefusalReason>,
+        calls: Vec<&'static str>,
+    }
+
+    #[test]
+    fn admission_table() {
+        let cases = vec![
+            Case {
+                name: "experts refused when it would evict main",
+                room: 1000,
+                residents: vec![res("coder", Lane::Main, 8000)],
+                req: req("explainer", Lane::Experts, 3000),
+                want: Err(RefusalReason::WouldEvictMain),
+                calls: vec![],
+            },
+            Case {
+                name: "negative control: the same experts load fits and is admitted",
+                room: 4000,
+                residents: vec![res("coder", Lane::Main, 8000)],
+                req: req("explainer", Lane::Experts, 3000),
+                want: Ok(vec![]),
+                calls: vec!["load explainer"],
+            },
+            Case {
+                name: "unknown-lane resident counts as main",
+                room: 1000,
+                residents: vec![res("mystery", Lane::Unknown, 8000)],
+                req: req("explainer", Lane::Experts, 3000),
+                want: Err(RefusalReason::WouldEvictMain),
+                calls: vec![],
+            },
+            Case {
+                name: "experts that would not fit even without main",
+                room: 1000,
+                residents: vec![res("coder", Lane::Main, 1000)],
+                req: req("explainer", Lane::Experts, 9000),
+                want: Err(RefusalReason::DoesNotFit),
+                calls: vec![],
+            },
+            Case {
+                name: "experts never unload other experts to fit",
+                room: 1000,
+                residents: vec![res("small", Lane::Experts, 3000)],
+                req: req("large", Lane::Experts, 3000),
+                want: Err(RefusalReason::DoesNotFit),
+                calls: vec![],
+            },
+            Case {
+                name: "main admitted by unloading experts, largest first",
+                room: 1000,
+                residents: vec![
+                    res("embed", Lane::Experts, 500),
+                    res("explainer", Lane::Experts, 3000),
+                ],
+                req: req("coder", Lane::Main, 3500),
+                want: Ok(vec!["explainer"]),
+                calls: vec!["unload explainer", "load coder"],
+            },
+            Case {
+                name: "main never unloads an unknown-lane model",
+                room: 1000,
+                residents: vec![
+                    res("mystery", Lane::Unknown, 8000),
+                    res("embed", Lane::Experts, 500),
+                ],
+                req: req("coder", Lane::Main, 3000),
+                want: Err(RefusalReason::DoesNotFit),
+                calls: vec![],
+            },
+        ];
+        for c in cases {
+            let fake = Fake::default();
+            let mut r = Residency {
+                room_mib: c.room,
+                residents: c.residents,
+                last_refusal: None,
+            };
+            let got = r.admit(&c.req, &fake);
+            match (&got, &c.want) {
+                (Ok(Admitted::Loaded { unloaded }), Ok(want)) => {
+                    assert_eq!(unloaded, want, "{}", c.name);
+                    assert!(
+                        r.residents.iter().any(|x| x.model == c.req.model),
+                        "{}",
+                        c.name
+                    );
+                    assert_eq!(r.last_refusal, None, "{}", c.name);
+                }
+                (Err(e), Err(want)) => {
+                    assert_eq!(e.reason, *want, "{}", c.name);
+                    assert_eq!(
+                        r.last_refusal.as_ref().map(|x| x.reason),
+                        Some(*want),
+                        "{}",
+                        c.name
+                    );
+                }
+                _ => panic!("{}: got {got:?}, want {:?}", c.name, c.want),
+            }
+            assert_eq!(fake.calls(), c.calls, "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn refused_experts_fall_down_the_ladder_to_excerpts() {
+        let fake = Fake::default();
+        let mut r = Residency {
+            room_mib: 1000,
+            residents: vec![res("coder", Lane::Main, 8000)],
+            last_refusal: None,
+        };
+        let out = r.admit_experts_ladder(
+            &[
+                (Rung::ExplainLarge, req("large", Lane::Main, 5000)),
+                (Rung::ExplainSmall, req("small", Lane::Experts, 2000)),
+            ],
+            &fake,
+        );
+        assert_eq!(out.rung, Rung::Excerpts);
+        assert_eq!(
+            out.skipped,
+            vec![
+                (Rung::ExplainLarge, Reason::WouldEvictMain),
+                (Rung::ExplainSmall, Reason::WouldEvictMain)
+            ]
+        );
+        assert!(fake.calls().is_empty(), "no load requested");
+        // A smaller rung that fits answers instead.
+        let out = r.admit_experts_ladder(
+            &[
+                (Rung::ExplainLarge, req("large", Lane::Experts, 5000)),
+                (Rung::ExplainSmall, req("small", Lane::Experts, 800)),
+            ],
+            &fake,
+        );
+        assert_eq!(out.rung, Rung::ExplainSmall);
+        assert_eq!(fake.calls(), vec!["load small"]);
+    }
+
+    fn placement(role: &str, model: &str, mib: u64) -> Placement {
+        Placement {
+            role: role.into(),
+            model: model.into(),
+            quant: "q4".into(),
+            ctx: 4096,
+            parallel: 1,
+            device: "cpu".into(),
+            resident_mib: mib,
+            already_loaded: false,
+        }
+    }
+
+    fn load(model: &str) -> Action {
+        Action::Load {
+            model: model.into(),
+            device: "cpu".into(),
+            ctx: 4096,
+            parallel: 1,
+        }
+    }
+
+    #[test]
+    fn plan_actions_are_applied_in_order_through_admission() {
+        let plan = Plan {
+            schema_version: PLAN_SCHEMA_VERSION,
+            active_rung: Rung::ExplainSmall,
+            main: Some(placement("main", "coder", 6000)),
+            main_reason: None,
+            embedder: Some(placement("embedder", "embed", 500)),
+            explainer: Some(placement("explainer", "small", 2000)),
+            rungs: vec![],
+            actions: vec![
+                Action::UnloadExperts {
+                    model: "old".into(),
+                },
+                load("coder"),
+                load("embed"),
+                load("small"),
+                load("stray"),
+            ],
+            unused_devices: vec![],
+            budget: Budget {
+                ram_floor_mib: 1024,
+                ram_budget_mib: 6500,
+                ram_new_resident_mib: 8500,
+            },
+            measurement_key: String::new(),
+        };
+        let fake = Fake::default();
+        let mut r = Residency {
+            room_mib: plan.budget.ram_budget_mib,
+            residents: vec![res("old", Lane::Experts, 1500)],
+            last_refusal: None,
+        };
+        let out = r.apply_plan(&plan, &fake);
+        assert_eq!(
+            fake.calls(),
+            vec!["unload old", "load coder", "load embed"],
+            "in order; the explainer that no longer fits is not loaded"
+        );
+        assert_eq!(out[0], Ok(Admitted::Unloaded));
+        assert_eq!(
+            out[3].as_ref().unwrap_err().reason,
+            RefusalReason::WouldEvictMain
+        );
+        assert_eq!(
+            out[4].as_ref().unwrap_err().reason,
+            RefusalReason::NotInPlan
+        );
+        let s = r.status();
+        assert_eq!(s["main"][0]["model"], "coder");
+        assert_eq!(s["experts"][0]["model"], "embed");
+        assert_eq!(s["last_refusal"]["reason"], "not-in-plan");
+        assert!(s["last_refusal"]["remedy"].as_str().is_some());
+    }
+
+    #[test]
+    fn unload_experts_refuses_main_and_unknown() {
+        let fake = Fake::default();
+        let mut r = Residency {
+            room_mib: 0,
+            residents: vec![
+                res("coder", Lane::Main, 1),
+                res("mystery", Lane::Unknown, 1),
+            ],
+            last_refusal: None,
+        };
+        for m in ["coder", "mystery"] {
+            assert_eq!(
+                r.unload_experts(m, &fake).unwrap_err().reason,
+                RefusalReason::NotExpertsLane
+            );
+        }
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn an_engine_refusal_is_typed_and_leaves_the_book_unchanged() {
+        let fake = Fake {
+            refuse_load: Some("coder".into()),
+            ..Fake::default()
+        };
+        let mut r = Residency {
+            room_mib: 9000,
+            ..Residency::default()
+        };
+        let e = r.admit(&req("coder", Lane::Main, 100), &fake).unwrap_err();
+        assert_eq!(e.reason, RefusalReason::EngineRefused);
+        assert_eq!(r.room_mib, 9000);
+        assert!(r.residents.is_empty());
+    }
+}
