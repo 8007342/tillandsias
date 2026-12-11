@@ -1,18 +1,23 @@
--- @trace order:2789-ecby
--- inputs: scripts/select-work-batch.sh scripts/lua/select-work-batch.lua scripts/plan-binary-probe.sh scripts/agent-identity.sh lib/lua/common/ crates/tillandsias-plan/
--- @env PATH HOME
+-- @trace order:2789-ecby, order:2792-7j8a
+-- inputs: scripts/lua/select-work-batch.lua scripts/fixtures/select-work-batch-recorded.txt scripts/plan-binary-probe.sh scripts/agent-identity.sh lib/lua/common/ crates/tillandsias-plan/
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN
 --
--- test-select-work-batch-parity.lua — stage 1 of the select-work-batch port
--- (triage R9): the Lua must pick the SAME batch as the .sh it will replace.
+-- test-select-work-batch.lua — behaviour fixture for the batch selector,
+-- scripts/lua/select-work-batch.lua (triage R9). It was the stage-1 PARITY
+-- fixture (2789-ecby): the .sh and the Lua on the same worlds, compared line for
+-- line. Stage 2 (2792-7j8a) recorded the .sh's answers and deleted it.
 --
 -- Each world is a recorded ledger: a stub plan binary replays fixed select-rows,
--- blocking-counts, capability-matrix and status answers from files, so the .sh
--- and the .lua read identical input. Both run with every host input pinned
--- (seed, host tier, tool caps, route rotation, workstation) and the cross-branch
--- checker replaced by a stub. Parity is the .sh's whole stdout, exit code, and
--- the refusal class, against the Lua's stdout minus its final verdict line.
+-- blocking-counts, capability-matrix and status answers from files, with every
+-- host input pinned (seed, host tier, tool caps, route rotation, workstation) and
+-- the cross-branch checker replaced by a stub. The Lua's stdout minus its final
+-- verdict line, and its exit code, must equal the .sh's recorded answer in
+-- scripts/fixtures/select-work-batch-recorded.txt. Arms 1 and 14 read the live
+-- ledger, which moves, so they assert properties instead.
 --
---   1  LIVE       the real ledger of this checkout, 20 role/seed/budget/topk sets
+--   1  LIVE       20 role/seed/budget/topk sets: a batch of header-size within
+--                 its budget, or refused:no-eligible-work; the same seed twice
+--                 gives the same bytes
 --   2  EPICS      several epics, scores tie-broken by name, an UNGROUPED bucket
 --   3  UNGROUPED  every row ungrouped: the UNGROUPED bucket is the frontier
 --   4  URGENT     a rank-0 row outside the chosen epic rides along (urgent=)
@@ -25,19 +30,19 @@
 --  11  SCOPED     exit criteria name another roster host: a host-scoped line
 --  12  REFUSALS   bad role, bad budget, unknown argument, empty queue, tier refusal
 --  13  LOCALE     NAMED INTENDED DIFFERENCE (coordinator ruling 2026-12-11): with
---                 two rank-0 rows "1-zz" and "10", the .sh under en_US.utf8 pulls
+--                 two rank-0 rows "1-zz" and "10", the .sh under en_US.utf8 pulled (recorded)
 --                 "10" (locale collation ignores "-") and the Lua pulls "1-zz"
 --                 (byte order, the same on every host); under LC_ALL=C both pull "1-zz"
 --  14  MUTANT     the Lua with its cksum's length step removed picks differently
---                 somewhere in arm 1 (the seed hash is exercised)
+--                 from the unmutated Lua for some live seed (the seed hash is exercised)
 --
--- GRAMMAR ok:select-work-batch-parity:<n> arms | violation:select-work-batch-parity:<n>-failed
---       | skip:select-work-batch-parity:no-plan-binary
+-- GRAMMAR ok:select-work-batch:<n> arms | violation:select-work-batch:<n>-failed
+--       | skip:select-work-batch:no-plan-binary
 
 local fixture = require "common.fixture"
-local T = fixture.new("select-work-batch-parity")
+local T = fixture.new("select-work-batch")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:skip("no-plan-binary") end
 local PATH = env.get("PATH") or "/usr/bin:/bin"
@@ -55,28 +60,52 @@ local function norm(o)
     return table.concat(ls, "\n")
 end
 
--- both implementations, one world; returns sh_out, lua_out, sh_code, lua_code
-local function both(args, envx, lua_path, locale)
+-- Scratch paths differ per run: compare with them replaced by one token.
+local function unscratch(o) return (o:gsub("[^%s:'\"]*/plan%-scratch/[^%s:'\"/]*", "@SCRATCH@")) end
+
+-- THE RECORDED .sh OUTPUT. In stage 2 (2792-7j8a), while the .sh still existed,
+-- this fixture ran it on every recorded world, with the same pinned env and the
+-- same stub plan, and wrote its stdout and exit code to this file. That run was
+-- also the last parity check (all 14 arms green on linux). The .sh is deleted, so
+-- these bytes are what the Lua must still produce. A deliberate behaviour change
+-- edits the matching entry, and the PR says why.
+local RECORDED = "scripts/fixtures/select-work-batch-recorded.txt"
+local rec = {}
+do
+    local key, buf, code = nil, {}, nil
+    local function flush() if key then rec[key] = { out = norm(table.concat(buf, "\n")), code = code } end end
+    for l in ((fs.read(RECORDED) or "") .. "\n"):gmatch("([^\n]*)\n") do
+        local k, c = l:match("^@@@@ (.-) rc=(%-?%d+)$")
+        if k then flush(); key, buf, code = k, {}, tonumber(c) elseif key then buf[#buf + 1] = l end
+    end
+    flush()
+end
+
+local function base_env(envx, locale)
     local e = { PATH = PATH, HOME = env.get("HOME") or "", LC_ALL = locale or "C",
         TILLANDSIAS_HOST_TIER = "general", TILLANDSIAS_HOST_CAPS = "", TILLANDSIAS_ROUTE_ROT = "0",
         TILLANDSIAS_WORKSTATION = "lenovinha", TILLANDSIAS_XBRANCH_CHECK = "/nonexistent", TILLANDSIAS_PLAN_BIN = PLAN }
     for k, v in pairs(envx or {}) do e[k] = v end
-    local a = { SH, ROOT .. "/scripts/select-work-batch.sh" }
-    for _, x in ipairs(args) do a[#a + 1] = x end
-    a.cwd = ROOT; a.env = e; a.env_unset = { "TILLANDSIAS_*", "GIT_*" }; a.timeout_ms = 300000
-    local s = T:run(a)
+    return e
+end
+-- the Lua alone; returns stdout minus its verdict, exit code
+local function lua(args, envx, lua_path, locale)
     local l = { PLAN, "script", "run", lua_path or LUA, "--" }
     for _, x in ipairs(args) do l[#l + 1] = x end
-    local le = {}
-    for k, v in pairs(e) do le[k] = v end
-    l.cwd = ROOT; l.env = le; l.env_unset = { "TILLANDSIAS_*", "GIT_*" }; l.timeout_ms = 300000; l.refusal_ok = true
+    l.cwd = ROOT; l.env = base_env(envx, locale); l.env_unset = { "TILLANDSIAS_*", "GIT_*" }; l.timeout_ms = 300000; l.refusal_ok = true
     local r = T:run(l)
-    return norm(s.stdout or ""), strip_verdict(r.stdout or ""), s.code, r.code
+    return unscratch(strip_verdict(r.stdout or "")), r.code
+end
+-- the recorded .sh answer for <key> and the Lua's; returns sh_out, lua_out, sh_code, lua_code
+local function both(key, args, envx, lua_path, locale)
+    local g = rec[key] or { out = "", code = -1 }
+    local lo, lc = lua(args, envx, lua_path, locale)
+    return g.out, lo, g.code, lc
 end
 local function same(tag, args, envx, extra_ok)
-    local so, lo, sc, lc = both(args, envx)
+    local so, lo, sc, lc = both(tag, args, envx)
     local ok = so == lo and sc == lc and so ~= "" and (extra_ok == nil or extra_ok(so))
-    return ok, tag .. " sh_rc=" .. tostring(sc) .. " lua_rc=" .. tostring(lc) .. "\n--sh--\n" .. so:sub(1, 700) .. "\n--lua--\n" .. lo:sub(1, 700)
+    return ok, tag .. " recorded_rc=" .. tostring(sc) .. " lua_rc=" .. tostring(lc) .. "\n--recorded .sh--\n" .. so:sub(1, 700) .. "\n--lua--\n" .. lo:sub(1, 700)
 end
 
 -- 1 LIVE
@@ -91,13 +120,28 @@ do
             sets[#sets + 1] = args
         end
     end
+    -- The live ledger moves, so nothing can be recorded for it: each set must be
+    -- a batch within its budget or a named refusal, and the same seed must give
+    -- the same bytes twice (the seed is the whole of the choice).
     local bad = {}
     for _, a in ipairs(sets) do
-        local ok, why = same(table.concat(a, " "), a)
-        if not ok then bad[#bad + 1] = why end
+        local o1, c1 = lua(a)
+        local o2, c2 = lua(a)
+        local n = 0
+        for _ in ("\n" .. o1):gmatch("\npacket\t") do n = n + 1 end
+        -- size and budget come from the header: the default budget is the host's, not ours
+        local size, budget = tonumber(o1:match("^batch: [^\n]* size=(%d+)")), tonumber(o1:match("^batch: [^\n]* budget=(%d+)"))
+        local want = nil
+        for i = 1, #a - 1 do if a[i] == "--budget" then want = tonumber(a[i + 1]) end end
+        local shaped = (c1 == 0 and size and budget and n == size and n >= 1 and size <= budget and (want == nil or budget == want))
+            or (c1 == 1 and o1:find("^refused:no%-eligible%-work:") ~= nil)
+        if not (shaped and o1 == o2 and c1 == c2) then
+            bad[#bad + 1] = table.concat(a, " ") .. " rc=" .. tostring(c1) .. "/" .. tostring(c2) .. " packets=" .. n
+                .. " same=" .. tostring(o1 == o2) .. "\n" .. o1:sub(1, 400)
+        end
     end
-    T:arm("1 LIVE 20 role/seed/budget/topk sets over this checkout's ledger agree", #bad == 0 and #sets == 20,
-        (bad[1] or "") .. " (" .. #bad .. " of " .. #sets .. " differ)")
+    T:arm("1 LIVE 20 role/seed/budget/topk sets over this checkout's ledger: a batch within budget or a named refusal, repeatable",
+        #bad == 0 and #sets == 20, (bad[1] or "") .. " (" .. #bad .. " of " .. #sets .. " bad)")
 end
 
 -- the stub plan binary for recorded worlds
@@ -273,8 +317,8 @@ do
     local d = world("locale", { rows = rows(t), depcounts = "a-one\t10\n" })
     local e = { TILLANDSIAS_PLAN_BIN = W.abs .. "/plan", TILLANDSIAS_SWB_WORLD = d, TILLANDSIAS_SWB_REAL_PLAN = PLAN, TILLANDSIAS_CAP_HOSTS = "" }
     local args = { "linux", "--seed", "s1", "--topk", "1" }
-    local so_us, lo_us = both(args, e, nil, "en_US.utf8")
-    local so_c, lo_c = both(args, e, nil, "C")
+    local so_us, lo_us = both("locale en_US", args, e, nil, "en_US.utf8")
+    local so_c, lo_c = both("locale C", args, e, nil, "C")
     local function urgent(o) return o:match("urgent=(%S+)") or "" end
     T:arm("13 LOCALE named intended difference: en_US .sh pulls z-ten, the Lua pulls z-dash (byte order) in every locale",
         urgent(so_us) == "z-ten" and urgent(lo_us) == "z-dash" and urgent(so_c) == "z-dash" and urgent(lo_c) == "z-dash",
@@ -290,7 +334,8 @@ do
     fs.write(M.rel .. "/swb-mutant.lua", mutant)
     local differs = false
     for _, sd in ipairs({ "a", "b", "c", "d", "e", "f", "g", "h" }) do
-        local so, lo = both({ "linux", "--seed", sd, "--topk", "5" }, nil, M.rel .. "/swb-mutant.lua")
+        local so = lua({ "linux", "--seed", sd, "--topk", "5" })
+        local lo = lua({ "linux", "--seed", sd, "--topk", "5" }, nil, M.rel .. "/swb-mutant.lua")
         if so ~= lo then differs = true; break end
     end
     T:arm("14 MUTANT the Lua without cksum's length step picks differently for some seed", n == 1 and differs, "replaced=" .. n)

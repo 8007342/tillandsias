@@ -231,7 +231,7 @@ specs:
   - litmus:github-actions-budget
   - litmus:ci-release-toolchain-shape
   - litmus:bootstrap-sourced-allowlisted
-  - litmus:select-work-batch-parity
+  - litmus:select-work-batch
   - litmus:smoke-in-place-linux-lane
   - litmus:release-cosign-sign-retry
   - litmus:cycle-metrics-fixtures-pin-logs-shape

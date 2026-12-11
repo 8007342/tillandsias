@@ -6,7 +6,7 @@
 # they consult must never provision the thing that would make it true.
 #
 # THE DEFECT. `command -v nix` on the host was the verdict in
-# scripts/check-nix-deps-stability.sh and scripts/select-work-batch.sh. nix runs
+# scripts/check-nix-deps-stability.sh and scripts/lua/select-work-batch.lua. nix runs
 # here on three rungs — host daemon, host chroot store, containerized nix — and
 # scripts/nix-toolbox.sh is the script that knows which. A toolbox-capable host
 # whose nix lived only in the toolbox was declared nix-INCAPABLE: the gate
@@ -28,7 +28,7 @@ description: >
   with an exit code that agrees with it; a host whose nix exists ONLY inside an
   already-created toolbox reports capable; a host with neither nix nor a toolbox
   reports none WITHOUT pulling an image or creating a container; and neither
-  check-nix-deps-stability.sh nor select-work-batch.sh decides nix capability
+  check-nix-deps-stability.sh nor select-work-batch.lua decides nix capability
   from `command -v nix` on the host any more.
 severity: high
 size: instant
@@ -62,7 +62,7 @@ critical_path:
     expected_behavior: "ok: discoverable"
 
   - step: "none of the four nix-lane callers decides capability from the host binary"
-    command: "if grep -vE '^[[:space:]]*#' scripts/check-nix-deps-stability.sh scripts/select-work-batch.sh scripts/check-nix-builder-e2e.sh scripts/nix-cache-service.sh | grep -q 'command -v nix'; then echo 'FAIL: a caller is back on the host binary'; else echo 'ok: callers off the host binary'; fi"
+    command: "if grep -vE '^[[:space:]]*#' scripts/check-nix-deps-stability.sh scripts/lua/select-work-batch.lua scripts/check-nix-builder-e2e.sh scripts/nix-cache-service.sh | grep -q 'command -v nix'; then echo 'FAIL: a caller is back on the host binary'; else echo 'ok: callers off the host binary'; fi"
     timeout_ms: 5000
     expected_behavior: "ok: callers off the host binary"
 
@@ -86,12 +86,12 @@ evidence:
 
     MUTATION-TESTED rather than assumed. Deleting the toolbox rung from
     capability_rung fires arm 12 ("must report ok:nix-capability:toolbox, got:
-    none"); putting `command -v nix` back as the verdict in select-work-batch.sh
+    none"); putting `command -v nix` back as the verdict in select-work-batch.lua
     fires arm 13. Arm 11 carries its own negative control in-file: `ensure`,
     given the identical fake world, DOES attempt the pull, so "capability did
     not pull" is not passing merely because the fakes are never consulted.
 
     BEHAVIOUR UNCHANGED ON THIS HOST, verified by stash-compare rather than
     reasoned about: check-nix-deps-stability.sh prints skip:nix-deps-stability:no-nix
-    with rc=0 before and after, and select-work-batch.sh --role linux is
+    with rc=0 before and after, and select-work-batch.lua --role linux is
     byte-identical before and after.
