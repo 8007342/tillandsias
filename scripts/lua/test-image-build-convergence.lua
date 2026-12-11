@@ -41,6 +41,7 @@ local args = arg or {}
 local IMAGE = args[1] or "proxy"
 local LIVE = fixture.repo_root()
 local SH = fixture.posix_shell()
+local SHL = require "common.shell"
 local SENTINEL = "0.0.0-test-retag"
 
 local function fail(what, ...)
@@ -135,8 +136,9 @@ local ok, err = pcall(function()
         TILLANDSIAS_PLAN_BIN = plan ~= "" and plan or nil,
     }
     -- 611-kqpf: the guard installs the fixture-owned shim; take the PATH it sets.
-    local g = run({ SH, "-s" }, { cwd = WT, env = E,
-        stdin = '. "$PWD/scripts/test-support/litmus-fake-podman-guard.sh"\nprintf "%s" "$PATH"\n' })
+    -- 2776-hxry: through common.shell, a FILE with empty stdin (it was bash -s).
+    local g = SHL.run("fake-podman-guard", '. "$PWD/scripts/test-support/litmus-fake-podman-guard.sh"\nprintf "%s" "$PATH"\n',
+        { cwd = WT, env = E, strict = true })
     if g.code ~= 0 or (g.stdout or "") == "" then error({ "guard-failed", "FAIL: the fake-podman guard did not run: " .. (g.stderr or "") }) end
     E.PATH = g.stdout
 
