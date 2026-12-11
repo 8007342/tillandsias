@@ -27,7 +27,8 @@ local function caller_dir()
 end
 -- the CALLER's repository, as the .sh judged it (not the runner's root)
 local C = caller_dir()
-local function abs(p) if p and C and p:sub(1, 1) ~= "/" then return C .. "/" .. p end; return p end
+local function is_abs(p) return p:sub(1, 1) == "/" or p:match("^%a:[/\\]") ~= nil end
+local function abs(p) if p and C and not is_abs(p) then return C .. "/" .. p end; return p end
 local SHA = "^%x+$"
 local function is_sha(s) return s ~= nil and #s == 40 and s:match(SHA) ~= nil and s:lower() == s end
 local function say(s) log.raw("MO-FULL: " .. s) end
