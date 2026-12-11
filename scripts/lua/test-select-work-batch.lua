@@ -104,7 +104,23 @@ local function both(key, args, envx, lua_path, locale)
 end
 local function same(tag, args, envx, extra_ok)
     local so, lo, sc, lc = both(tag, args, envx)
-    local ok = so == lo and sc == lc and so ~= "" and (extra_ok == nil or extra_ok(so))
+    -- With no --seed (arm 9: an explicit seed turns routing off), the selector derives
+    -- the seed from THIS host's identity and today's date, so the recorded seed is
+    -- the recording host's (yoga, 2026-12-11). doris caught it on msys. Compare
+    -- everything but that value, and require the Lua's own seed to be a derived one
+    -- ending in today's date.
+    local seeded = false
+    for _, a in ipairs(args) do if a == "--seed" or a:find("^%-%-seed=") then seeded = true end end
+    local seed_ok = true
+    if not seeded then
+        local today = (time.iso_utc():gsub("%D", "")):sub(1, 8)  -- the selector's own TODAY
+        local ls = lo:match(" seed=(%S+)") or ""
+        seed_ok = ls == "" or ls:find("%-" .. today .. "$") ~= nil  -- a refusal prints no seed
+        so = so:gsub(" seed=%S+", " seed=@HOST-DERIVED@")
+        lo = lo:gsub(" seed=%S+", " seed=@HOST-DERIVED@")
+        if not seed_ok then lo = "(derived seed " .. ls .. " does not end in -" .. today .. ")\n" .. lo end
+    end
+    local ok = so == lo and sc == lc and so ~= "" and seed_ok and (extra_ok == nil or extra_ok(so))
     return ok, tag .. " recorded_rc=" .. tostring(sc) .. " lua_rc=" .. tostring(lc) .. "\n--recorded .sh--\n" .. so:sub(1, 700) .. "\n--lua--\n" .. lo:sub(1, 700)
 end
 
