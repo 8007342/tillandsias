@@ -38,10 +38,10 @@ critical_path:
   # HEADs, launch '.' with /meta-orchestration, assert local/plan/remote deltas)
   # moved to the post-release smoke (order 2093-clds). The release gate makes no
   # GitHub push and no OpenCode call.
-  - step: "run full-mode terminal attestation fixture"
-    command: "bash scripts/mo-full-attest.sh fixture"
+  - step: "run full-mode terminal attestation parity (the .sh fixture scenarios, through the .sh and its Lua port; 2779-h9hn)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mo-full-attest-parity.lua"
     timeout_ms: 60000
-    expected_behavior: "PASS: mo-full-attest fixture"
+    expected_behavior: "ok:mo-full-attest-parity:23 arms"
   - step: "run startup-boundary guard fixture"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-worktree-boundary-guard.lua"
     timeout_ms: 60000

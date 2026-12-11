@@ -171,22 +171,9 @@ local function self_attest(timeout_s, recording)
         ((actual ~= "" and actual) or "none") .. ") after " .. timeout_s .. "s — commit unpushed or relay lost; do NOT emit a marker", 2)
 end
 
--- host: MO_FULL_HOST, else `forge` inside the forge, else the short node name,
--- lowercased (scripts/agent-identity.sh tillandsias_node_name's chain).
-local function host_label()
-    local h = getenv("MO_FULL_HOST")
-    if h then return h end
-    local top = G.run({ "rev-parse", "--show-toplevel" }, { cwd = C, timeout_ms = 10000 })
-    local root = (top.outcome == "ran" and text.trim(top.stdout or "")) or C or "."
-    if proc.run{ argv = { "test", "-f", root .. "/.forge-startup-context.md" }, timeout_ms = 5000 }.code == 0 then return "forge" end
-    for _, argv in ipairs{ { "hostname", "-s" }, { "hostname" }, { "uname", "-n" } } do
-        local r = proc.run{ argv = argv, timeout_ms = 5000 }
-        local v = r.status == "exited" and r.code == 0 and text.trim(r.stdout or "") or ""
-        if v ~= "" then h = v; break end
-    end
-    if not h then h = text.trim(((cat(getenv("TILLANDSIAS_ETC_HOSTNAME") or "/etc/hostname") or "") .. "\n"):match("([^\n]*)\n") or "") end
-    return (h:match("^([^.]*)") or ""):lower(), root
-end
+-- host: common.mofull_host, shared with check-mo-full-attestations.lua.
+local MH = require "common.mofull_host"
+local function host_label() return MH.label(C) end
 
 local function append(path, body)
     local d = path:match("^(.*)/[^/]*$")
