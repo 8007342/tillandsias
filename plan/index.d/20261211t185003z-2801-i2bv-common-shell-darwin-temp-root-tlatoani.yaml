@@ -18,6 +18,7 @@ packets:
       - "test-common-shell arms J and K pass on darwin and on Linux; K sets TMPDIR to a non-/tmp dir so Linux catches the class"
       - "scratch.declare_temp refuses an absolute path, a separator, . and .., and a symlink planted at the leaf (unit test)"
     verifiable_closure: "tillandsias-plan script run scripts/lua/test-common-shell.lua"
+    unscoreable: "fixture-scored: test-common-shell.lua arms J and K plus the declare_temp unit test; no litmus binds this fixture yet"
     notes: |
       size: S
       work ref: work/2801-i2bv.
