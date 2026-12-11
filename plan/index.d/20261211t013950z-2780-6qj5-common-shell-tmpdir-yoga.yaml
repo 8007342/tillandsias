@@ -1,0 +1,21 @@
+packets:
+  - packet_id: common-shell-undeclared-tmpdir-script-error
+    order: 2780-6qj5
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    depends_on: [yoga-bundle-common-libraries-2026-12-10]
+    unscoreable: "a one-line library fix; the closure is the arm that reproduces the script error"
+    owned_files: [lib/lua/common/shell.lua, scripts/lua/test-common-shell.lua]
+    title: |
+      common.shell: a consumer that does not declare TMPDIR in @env dies with refused:script-error when target/plan-scratch cannot be declared (its fallback calls env.get("TMPDIR"), which raises)
+    context: |
+      Found by 2779-h9hn's parity fixture: mo-full-attest.lua ran clean by hand and script-errored under the fixture's
+      narrowed env. The library must not make every consumer declare a variable it reads only on a fallback path.
+    exit_criteria:
+      - test-common-shell.lua - a consumer with no TMPDIR in @env, whose scratch fallback is taken, runs its body instead of erroring
