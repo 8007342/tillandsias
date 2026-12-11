@@ -51,7 +51,8 @@ scripts/lua/test-codex-safe-state.lua
 scripts/lua/test-command-policy-consent.lua
 scripts/lua/test-command-policy-evaluator.lua
 scripts/lua/test-common-fixture.lua
-scripts/lua/test-common-shell.lua  # permanent: arm A keeps the raw -s form as the negative control
+# scripts/lua/test-common-shell.lua is permanent: arm A keeps the raw -s form as the negative control
+scripts/lua/test-common-shell.lua
 scripts/lua/test-competing-gate-consumer.lua
 scripts/lua/test-credential-channel-affordances.lua
 scripts/lua/test-credential-channel-host-push-lane.lua

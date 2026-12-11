@@ -89,7 +89,7 @@
     "lemon-experts": {
       "model": "tillandsias-experts/all",
       "mode": "subagent",
-      "description": "Local Experts for the local agents (order 2575-lmxd): grounded, cited context from the project's specs, code, methodology and cheatsheets, served in-forge by tillandsias-plan expert-serve. Ask it a precise question before coding; it answers or says unsupported:, and never edits.",
+      "description": "Local Experts for the local agents (order 2575-lmxd): grounded, cited context from the project's specs, code, methodology and cheatsheets, served in-forge by tillandsias-plan expert-serve. Ask it a precise STANDALONE question naming the file, function, spec or concept (not \"what about that?\") before coding; it answers or says unsupported:, and never edits.",
       "tools": {
         "write": false,
         "edit": false,

@@ -30,5 +30,5 @@ observability:
     test: "local-experts-lemonade-backend"
 
 rollback:
-  on_failure: "read the FAIL line; arm 17 names the launcher gate (relay_env_live in crates/tillandsias-headless/src/main.rs and lemonade_lane.rs)"
+  on_failure: "read the FAIL line; arm 17 names the launcher gate (forge_lemonade_env() in both builders of crates/tillandsias-headless/src/main.rs, which feeds relay_env_live() into forge_lemonade_env_for() in lemonade_lane.rs; 2782-cy8p)"
   command: "grep -n 'lemonade_relay_forge_env(' crates/tillandsias-headless/src/main.rs"

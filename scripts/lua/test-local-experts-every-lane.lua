@@ -1,5 +1,5 @@
 -- @env PATH HOME TILLANDSIAS_LEL_SKEW_CHECKOUT
--- @trace order:2763-q2jq, order:2768-kxhz, order:2677-iicq, order:2575-lmxd, order:2693-masq, spec:forge-environment-discoverability
+-- @trace order:2778-q569, order:2763-q2jq, order:2768-kxhz, order:2677-iicq, order:2575-lmxd, order:2693-masq, spec:forge-environment-discoverability
 --
 -- test-local-experts-every-lane.lua — Local Experts work out of the box in
 -- EVERY forge lane (operator direction 2026-12-10): each lane's agent gets the
@@ -60,6 +60,9 @@
 --       refusal carries the resolver's own why and remedy
 --   i ROUTER      lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve
 --       on (2763-q2jq item 2), and a copy without it fails the predicate
+--   l STANDALONE  (R14, order 2778-q569) the tools/list descriptions of
+--       experts_retrieve, spec_answer and methodology_ask, and the lemon-experts
+--       description, ask for a STANDALONE question; a stripped copy fails
 --
 -- A lane that cannot register an MCP server would be a FAIL naming the lane,
 -- never a pass. Needs bash, jq (register-experts.sh, forge-plan.sh) and
@@ -319,7 +322,7 @@ end
 
 -- Per lane.
 local SRC_ABS = ROOT .. "/" .. SRC_REL
-local drives, stock_drives, opencode_cfg, er_tool = {}, {}, nil, nil
+local drives, stock_drives, opencode_cfg, er_tool, tools_resp = {}, {}, nil, nil, nil
 for _, lane in ipairs(LANES) do
     local inst_ok, inst_why = lane_installed(lane)
     local rel, why = check_registered(lane, SRC_ABS)
@@ -331,6 +334,7 @@ for _, lane in ipairs(LANES) do
     d = d or {}
     local t = tool_listed(d[2], "experts_retrieve")
     er_tool = er_tool or t
+    if t then tools_resp = tools_resp or d[2] end
     T:arm(lane.name .. " b LISTED the real forge-plan MCP lists experts_retrieve", t ~= nil,
         d[2] and "tools/list lacks it" or "no tools/list answer")
     local on = envelope(d[3])
@@ -490,6 +494,32 @@ end
 local nok = router_ok(negcfg)
 T:arm("i ROUTER lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve on (and a copy without it fails)",
     rok and er_tool ~= nil and not nok, rwhy)
+
+-- l R14 (order 2778-q569): the Experts descriptions ask for a STANDALONE
+-- question naming the thing (session test 2766-76ha: bare follow-up hit@8
+-- 2/10, agent-written standalone 9/10). Read from the REAL tools/list and the
+-- installed opencode config; a copy with the guidance stripped must fail.
+local GUIDE = "STANDALONE question"
+local STANDALONE_TOOLS = { "experts_retrieve", "spec_answer", "methodology_ask" }
+local function standalone_ok(resp, cfg)
+    local bad = {}
+    for _, n in ipairs(STANDALONE_TOOLS) do
+        if not has((tool_listed(resp, n) or {}).description, GUIDE) then bad[#bad + 1] = n end
+    end
+    if not has((((cfg or {}).agent or {})["lemon-experts"] or {}).description, GUIDE) then bad[#bad + 1] = "lemon-experts" end
+    return #bad == 0, table.concat(bad, ",")
+end
+local sok, swhy = standalone_ok(tools_resp, opencode_cfg)
+local negresp = pj(json.encode(tools_resp or {})) or {}
+for _, t in ipairs(((negresp.result or {}).tools) or {}) do
+    if type(t.description) == "string" then t.description = t.description:gsub("STANDALONE question", "question") end
+end
+local negx = pj(json.encode(opencode_cfg or {})) or {}
+local lx = (negx.agent or {})["lemon-experts"]
+if lx and type(lx.description) == "string" then lx.description = lx.description:gsub("STANDALONE question", "question") end
+local nsok = standalone_ok(negresp, negx)
+T:arm("l STANDALONE experts_retrieve, spec_answer, methodology_ask and lemon-experts ask for a standalone question (and a stripped copy fails)",
+    sok and tools_resp ~= nil and not nsok, "missing guidance: " .. swhy)
 
 -- What the tool definition costs a Local Router turn (2763-q2jq item 2; the
 -- Windows-small first-turn budget is 8192 tokens). ~4 chars per token.

@@ -2,7 +2,11 @@
 
 ## Status
 
-active
+obsolete
+
+(Withdrawn by order 2114-sdj6: every shipped summarizer and its fixtures were deleted, and the
+change `withdraw-shipped-project-summarizers` REMOVES the three requirements below; it is not yet
+archived. Nothing in code implements this spec any more. 2782-rqyr.)
 
 ## Overview
 
