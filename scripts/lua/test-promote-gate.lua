@@ -15,6 +15,9 @@
 --   8 LEDGER     trunk ahead of HEAD refuses; a local plan/ edit refuses
 --   9 OFFLINE    trunk's head unreadable is could-not-run, never ok
 --  10 USAGE      a malformed tag, an unknown platform
+--  11 ATTEST     (2802-uqt4) pass refs for darwin, msys and linux with no records: ok; two of three
+--                names the missing one; a copied ref, a partial ref and refs on another commit
+--                do not count; a later fail record outvotes a pass ref; queue=gating still refuses
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-promote-gate.lua
 -- Verdict: ok:promote-gate-fixture:<n> arms | violation:...
@@ -56,6 +59,7 @@ local function gate(events, o)
     fs.mkdir(r.rel .. "/plan/index.d"); fs.mkdir(r.rel .. "/scripts/lua"); fs.mkdir(r.rel .. "/bin")
     fs.write(r.rel .. "/plan/index.yaml", table.concat(y))
     fs.write(r.rel .. "/scripts/lua/check-promote-gate.lua", gate_source(r))
+    if o.attest then fs.write(r.rel .. "/scripts/lua/check-smoke-attested.lua", fs.read("scripts/lua/check-smoke-attested.lua")) end
     local function git(...)
         local a = { "git", "-C", r.abs, "-c", "user.name=t", "-c", "user.email=t@t" }
         for _, x in ipairs{ ... } do a[#a + 1] = x end
@@ -63,6 +67,18 @@ local function gate(events, o)
     end
     git("add", "-A"); git("commit", "-qm", "ledger")
     local head = git("rev-parse", "HEAD")
+    if o.attest then
+        -- refs/attest/smoke/<platform>/<commit> as attest-smoke.lua writes them (2802-uqt4)
+        git("tag", TAG)
+        local sha = o.attest_sha == "parent" and git("commit-tree", "HEAD^{tree}", "-m", "elsewhere") or head
+        for _, a in ipairs(o.attest) do
+            local m = "smoke attestation\n\nSmoke: fx " .. (a[3] or a[1]) .. " " .. sha .. " " .. TAG .. " " .. string.rep("a", 64) .. " " .. a[2] .. "\n"
+            fs.write(r.rel .. "/.m", m)
+            local c = git("commit-tree", "HEAD^{tree}", "-F", r.abs .. "/.m")
+            git("update-ref", "refs/attest/smoke/" .. a[1] .. "/" .. sha, c)
+        end
+        proc.run{ argv = { "rm", "-f", "--", r.abs .. "/.m" }, timeout_ms = 10000 }
+    end
     if o.ahead then head = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "later") end
     if o.dirty then fs.write(r.rel .. "/plan/index.d/zz.yaml", "events: []\n") end
     fs.write(r.rel .. "/bin/gh", "#!/bin/sh\ncase \"$*\" in\n"
@@ -135,4 +151,22 @@ T:arm("9 OFFLINE is could-not-run", c == 3 and l:find("^could%-not%-run:promote%
 c, l, all = gate(ALL, { args = { "1.2.3.4" } })
 local c2, l2 = gate(ALL, { args = { TAG, "--allow-unmeasured", "solaris" } })
 T:arm("10 USAGE", c == 2 and c2 == 2 and text.contains(all, "refused:promote-gate:usage"), c .. " " .. c2 .. " " .. all .. l2)
+-- 11 (2802-uqt4)
+local A3 = { { "darwin", "pass" }, { "msys", "pass" }, { "linux", "pass" } }
+c, l, all = gate({}, { attest = A3 })
+T:arm("11 ATTEST three pass refs and no records: ok", c == 0 and l == "ok:promote-gate:" .. TAG .. ":linux=pass,darwin=pass,windows=pass:queue=idle"
+    and text.contains(all, "refs/attest/smoke/msys/"), c .. " " .. all)
+c, l, all = gate({}, { attest = { { "darwin", "pass" }, { "linux", "pass" } } })
+T:arm("11 ATTEST two of three names windows alone", refused(c, l, "windows=missing") and not text.contains(l, "linux=") and not text.contains(l, "darwin="), c .. " " .. all)
+c, l, all = gate({}, { attest = { { "darwin", "pass" }, { "msys", "pass" }, { "linux", "pass", "darwin" } } })
+T:arm("11 ATTEST a ref copied under another name does not count", refused(c, l, "linux=missing"), c .. " " .. all)
+c, l, all = gate({}, { attest = { { "darwin", "pass" }, { "msys", "pass" }, { "linux", "partial:credential-unmeasured" } } })
+T:arm("11 ATTEST a partial ref does not count", refused(c, l, "linux=missing"), c .. " " .. all)
+c, l, all = gate({}, { attest = A3, attest_sha = "parent" })
+T:arm("11 ATTEST refs on another commit than the tag's do not count", refused(c, l, "linux=missing") and text.contains(l, "windows=missing"), c .. " " .. all)
+c, l, all = gate({ rec("linux", "fail:lane", { ts = "2026-11-24T05:00:00Z" }) }, { attest = A3 })
+T:arm("11 ATTEST a fail record outvotes a pass ref", refused(c, l, "linux=fail:lane"), c .. " " .. all)
+c, l, all = gate({}, { attest = A3, queue = "queue:gating pr=1" })
+T:arm("11 ATTEST refs do not excuse a busy queue", refused(c, l, "queue=gating") and not text.contains(l, "=missing"), c .. " " .. all)
+
 T:finish()
