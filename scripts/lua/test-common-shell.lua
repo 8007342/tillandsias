@@ -112,4 +112,13 @@ local jr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/consumer.lua" }
     env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs }, timeout_ms = 60000 }
 T:arm("J a consumer without TMPDIR, run from another repo, runs its body", jr.code == 0 and (jr.stdout or ""):find("ok:j:ran", 1, true) ~= nil,
     "rc=" .. tostring(jr.code) .. " " .. tostring(jr.stdout):sub(1, 200))
+-- K (2801-i2bv): the same consumer with TMPDIR set to a dir that is NOT /tmp
+-- (macOS's /var/folders/... shape) still runs its body. common.shell's "/tmp"
+-- fallback was the temp root only on Linux, so J passed there and died on
+-- darwin; this arm makes Linux see it too.
+local KT = T:scratch("ktmp")
+local kr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/consumer.lua" }, cwd = JR.abs,
+    env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs, TMPDIR = KT.abs }, timeout_ms = 60000 }
+T:arm("K a consumer run from another repo with TMPDIR not /tmp runs its body", kr.code == 0 and (kr.stdout or ""):find("ok:j:ran", 1, true) ~= nil,
+    "rc=" .. tostring(kr.code) .. " " .. tostring(kr.stdout):sub(1, 200) .. " " .. tostring(kr.stderr):sub(1, 200))
 T:finish()
