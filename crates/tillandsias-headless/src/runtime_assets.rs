@@ -413,7 +413,7 @@ impl Drop for PodmanSeamLock {
 }
 
 /// True only on a thread that currently holds [`podman_seam_lock`].
-#[cfg(all(test, feature = "host-services"))]
+#[cfg(test)]
 pub(crate) fn holds_podman_seam() -> bool {
     HOLDS_PODMAN_SEAM.with(|held| held.get())
 }

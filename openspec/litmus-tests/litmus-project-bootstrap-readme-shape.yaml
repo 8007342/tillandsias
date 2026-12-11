@@ -1,6 +1,6 @@
 name: litmus:project-bootstrap-readme-shape
 spec: project-bootstrap-readme
-description: Verify the README discipline cheatsheet and bootstrap dispatcher remain
+description: Verify the README discipline cheatsheet and bootstrap prompt remain
   bound to the FOR HUMANS / FOR ROBOTS contract and the readme.traces JSONL ledger.
 severity: medium
 size: quick
@@ -9,7 +9,6 @@ phase: pre-build
 preconditions:
   - workspace contains cheatsheets/welcome/readme-discipline.md
   - workspace contains docs/OPENCODE-INTEGRATION-COMPLETED.md
-  - workspace contains scripts/regenerate-readme.sh
   - workspace contains scripts/lua/check-readme-discipline.lua
   - bash is available in PATH
 
@@ -44,10 +43,10 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "readme-discipline provenance present"
 
-  - step: "verify the dispatcher and validator scripts are present and executable"
-    command: "test -x scripts/regenerate-readme.sh && test -f scripts/lua/check-readme-discipline.lua && echo 'readme bootstrap scripts present'"
+  - step: "verify the validator is present and no live file names the retired dispatcher (2114-sdj6)"
+    command: "test -f scripts/lua/check-readme-discipline.lua || { echo 'refused:readme-validator-missing'; exit 1; }; if git grep -n -e 'regenerate-readme[.]sh' -e 'install-readme-pre-push-hook' -- . ':!plan' ':!openspec/changes' ':!openspec/specs' ':!docs/OPENCODE-INTEGRATION-COMPLETED.md' ':!cheatsheets/welcome/readme-discipline.md' ':!images/default/cheatsheets/welcome/readme-discipline.md' ':!openspec/litmus-tests/litmus-project-bootstrap-readme-shape.yaml'; then echo 'refused:retired-readme-dispatcher-mention'; exit 1; fi; echo 'readme validator present, dispatcher retired'"
     timeout_ms: 10000
-    expected_behavior: "readme bootstrap scripts present"
+    expected_behavior: "readme validator present, dispatcher retired"
 
   - step: "verify the OpenCode integration narrative captures the onboarding handoff"
     command: "grep -Fq 'OpenCode' docs/OPENCODE-INTEGRATION-COMPLETED.md && grep -Fq 'Phase' docs/OPENCODE-INTEGRATION-COMPLETED.md && echo 'opencode integration narrative present'"
@@ -63,5 +62,5 @@ observability:
     test: "project-bootstrap-readme-shape"
 
 rollback:
-  on_failure: "inspect cheatsheets/welcome/readme-discipline.md and scripts/regenerate-readme.sh for README discipline drift"
+  on_failure: "inspect cheatsheets/welcome/readme-discipline.md and images/default/config-overlay/opencode/agent/bootstrap-readme.md for README discipline drift"
   command: "grep -Fq '# FOR HUMANS' cheatsheets/welcome/readme-discipline.md && grep -Fq '# FOR ROBOTS' cheatsheets/welcome/readme-discipline.md"

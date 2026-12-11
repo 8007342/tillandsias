@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-retrieve-lists-above-floor-hits-first
+    field: status
+    value: completed
+    ts: "2026-12-10T21:49:55Z"
+    host: linux
+
+events:
+  - packet_id: experts-retrieve-lists-above-floor-hits-first
+    event:
+      type: completed
+      ts: "2026-12-10T21:49:55Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2251 merged in 127277f98: run_retrieve's above_floor_first lists above-floor hits first by score across tiers; below-floor hits are kept with above_floor:false; no_relevant_hit is unchanged. experts_retrieve_lists_above_floor_first, using doris's exact scores, was red on linux-next and is green.

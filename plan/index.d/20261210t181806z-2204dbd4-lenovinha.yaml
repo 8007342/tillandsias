@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-flaky-rerun-names-the-gates-red-script-not-the-first-path-in-a-fail-line
+    field: status
+    value: completed
+    ts: "2026-12-10T18:18:06Z"
+    host: lenovinha
+
+events:
+  - packet_id: land-queue-flaky-rerun-names-the-gates-red-script-not-the-first-path-in-a-fail-line
+    event:
+      type: completed
+      ts: "2026-12-10T18:18:06Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: 8612dae3d (#2074) + test-land-queue-eviction.lua ok 38 arms incl ARM 32h on trunk 2026-12-10
+  - packet_id: land-queue-flaky-rerun-names-the-gates-red-script-not-the-first-path-in-a-fail-line
+    event:
+      type: note
+      ts: "2026-12-10T18:18:06Z"
+      host: lenovinha
+      summary: |-
+        closed: merged in #2074; ARM 32h (red-script names the step) and ARM 32-32g green on trunk

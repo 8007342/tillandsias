@@ -1,3 +1,6 @@
+# @tombstone superseded:tillandsias-vault-ca-lifetime — the CA's lifetime is now specified by openspec/specs/tillandsias-vault/spec.md (1118-fqfk: the CA certificate rests on durable disk under images/default/ca-path.txt's root, the CA key only in the 0700 tmpfs $XDG_RUNTIME_DIR/tillandsias/keys with a keyring copy sealed to the certificate) and proxy-container/spec.md requirement "The proxy holds no enclave CA material" (2609-gt7x, operator ruling 2026-12-05). So "CA files in the proxy's /tmp, deleted on shutdown" is not the contract: measured on yoga 2026-12-10 with the enclave up, 0 such files in the proxy and 0 on the host. reverse-proxy-internal/spec.md still carries the old ephemeral-CA text; that spec drift is row 2753-2wq9. The live guard moved to litmus:ca-bind-current (2752-8ci7).
+phase: retired
+status: retired
 name: litmus:ca-ephemeral
 spec: certificate-authority
 description: Verify CA certs deleted on tray shutdown, no persistence
