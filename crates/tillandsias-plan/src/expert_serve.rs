@@ -364,7 +364,7 @@ pub fn retrieve_completion_json(id: u64, v: &serde_json::Value) -> serde_json::V
 /// process's HEAD; `tillandsias_envelope` carries the full ratified envelope
 /// so a caller can pipe it straight into `verify-answer`.
 pub fn completion_json(id: u64, model: &str, envelope: &Envelope) -> serde_json::Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "id": format!("expert-serve-{id}"),
         "object": "chat.completion",
         "created": epoch_now(),
@@ -377,7 +377,13 @@ pub fn completion_json(id: u64, model: &str, envelope: &Envelope) -> serde_json:
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         "rag_source_commit": envelope.freshness().source_commit(),
         "tillandsias_envelope": envelope,
-    })
+    });
+    // ORDER 2778-rds6 (R12): one answer, and metadata saying who answered,
+    // also at the top level so a caller need not open the envelope.
+    if let Some(by) = envelope.answered_by() {
+        v["answered_by"] = serde_json::json!(by);
+    }
+    v
 }
 
 /// The SSE stream body: role delta, one content delta carrying the whole
@@ -405,6 +411,9 @@ pub fn sse_body(id: u64, model: &str, envelope: &Envelope) -> String {
     );
     let mut stop = base(serde_json::json!({}), serde_json::json!("stop"));
     stop["rag_source_commit"] = serde_json::json!(envelope.freshness().source_commit());
+    if let Some(by) = envelope.answered_by() {
+        stop["answered_by"] = serde_json::json!(by);
+    }
     format!("data: {role}\n\ndata: {content}\n\ndata: {stop}\n\ndata: [DONE]\n\n")
 }
 
@@ -1026,6 +1035,8 @@ mod tests {
                     },
                     root: std::env::temp_dir(),
                     synth_budget_override_ms: None,
+                    escalation: Default::default(),
+                    serving: Default::default(),
                 },
                 index_dir: None,
             },
@@ -1197,6 +1208,67 @@ mod tests {
         });
     }
 
+    /// ORDER 2778-rds6, R11 scenario "a degraded answer is not cached": the
+    /// verifier's fallbacks (every explanation rejected, or the model
+    /// refused) reuse #2292's typed field, so an identical repeat re-runs the
+    /// pipeline; the verified repeat is then cached and carries answered_by.
+    #[test]
+    fn expert_serve_answer_cache_never_caches_a_verifier_fallback() {
+        use crate::answer::{AnswerStage, Degraded};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            for reason in [Degraded::VerificationFailed, Degraded::ModelRefused] {
+                let st = cache_state(8);
+                let r = rev("aaaa");
+                let calls = std::sync::atomic::AtomicUsize::new(0);
+                let q = "which port does inference use?";
+                let synth = || async {
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    let by = |stage| crate::answer::AnsweredBy {
+                        stage,
+                        rung: None,
+                        model: None,
+                        device: Default::default(),
+                        engine: Default::default(),
+                        attempts: 2,
+                        verified: stage == AnswerStage::Explainer,
+                        skipped: Vec::new(),
+                        rejections: Vec::new(),
+                    };
+                    if n == 0 {
+                        sample_envelope()
+                            .with_degraded(reason)
+                            .with_answered_by(by(AnswerStage::Excerpts))
+                    } else {
+                        sample_envelope().with_answered_by(by(AnswerStage::Explainer))
+                    }
+                };
+                let first = st.cached_answer(&r, "spec", q, synth).await;
+                assert_eq!(first.degraded(), Some(reason));
+                let second = st.cached_answer(&r, "spec", q, synth).await;
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    2,
+                    "{reason:?}: repeat re-runs"
+                );
+                assert_eq!(
+                    second.answered_by().map(|b| b.stage),
+                    Some(AnswerStage::Explainer)
+                );
+                let third = st.cached_answer(&r, "spec", q, synth).await;
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    2,
+                    "a verified answer is cached"
+                );
+                assert_eq!(third, second);
+                let v = completion_json(1, "spec", &third);
+                assert_eq!(v["answered_by"]["stage"], "explainer");
+                assert_eq!(v["tillandsias_envelope"]["answered_by"]["verified"], true);
+            }
+        });
+    }
+
     /// Control: a good answer is served from cache; the stub runs once.
     #[test]
     fn expert_serve_answer_cache_serves_a_good_answer_from_cache() {
@@ -1289,6 +1361,8 @@ mod tests {
                 },
                 root: repo_root(),
                 synth_budget_override_ms: None,
+                escalation: Default::default(),
+                serving: Default::default(),
             },
             index_dir: Some(entry_dir.clone()),
         };
@@ -1389,6 +1463,8 @@ mod tests {
                 },
                 root: repo_root(),
                 synth_budget_override_ms: None,
+                escalation: Default::default(),
+                serving: Default::default(),
             },
             index_dir: Some(entry_dir.clone()),
         };

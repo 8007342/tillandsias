@@ -1,5 +1,5 @@
 -- @env PATH HOME TILLANDSIAS_LEL_SKEW_CHECKOUT
--- @trace order:2778-q569, order:2763-q2jq, order:2677-iicq, order:2575-lmxd, order:2693-masq, spec:forge-environment-discoverability
+-- @trace order:2778-q569, order:2763-q2jq, order:2768-kxhz, order:2677-iicq, order:2575-lmxd, order:2693-masq, spec:forge-environment-discoverability
 --
 -- test-local-experts-every-lane.lua — Local Experts work out of the box in
 -- EVERY forge lane (operator direction 2026-12-10): each lane's agent gets the
@@ -39,6 +39,10 @@
 --       the fixture file, in a project with NO plan/ (coordinator's live
 --       finding on v56.12.10.1: `ask` died on plan/index.yaml and forge-plan.sh
 --       hid it behind "exited non-zero — experts state: degraded")
+--   c2 STOCK-ENV  (2768-kxhz) experts_retrieve with TILLANDSIAS_EMBED_ENDPOINT
+--       UNSET and the stub named only through the resolver's candidate env
+--       (TILLANDSIAS_INFERENCE_ENDPOINT): the server resolves the pair
+--       (lib-embed-endpoint.sh resolve_embed_pair) and answers with a cited hit
 -- The MCP runs in scripts/lua/testdata/local-experts-every-lane/project, a
 -- project that is not Tillandsias (no plan/, openspec/ or methodology/).
 -- And across lanes:
@@ -49,9 +53,14 @@
 --       from every lane fails (a) for every lane
 --   h NEG-TOOL    negative control: a forge-plan.sh copy whose tools/list does
 --       not name experts_retrieve fails (b)
+--   j SWAP        (2768-kxhz) the server starts on an old binary lacking
+--       experts-retrieve; a current one is installed to ~/.local/bin mid-session
+--       and the next call answers, with no server restart
+--   k NEG-EMBED   (2768-kxhz) negative control: no reachable embedder, and the
+--       refusal carries the resolver's own why and remedy
 --   i ROUTER      lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve
 --       on (2763-q2jq item 2), and a copy without it fails the predicate
---   j STANDALONE  (R14, order 2778-q569) the tools/list descriptions of
+--   l STANDALONE  (R14, order 2778-q569) the tools/list descriptions of
 --       experts_retrieve, spec_answer and methodology_ask, and the lemon-experts
 --       description, ask for a STANDALONE question; a stripped copy fails
 --
@@ -233,8 +242,8 @@ end
 
 -- The stub embed endpoint, by name, for the whole run.
 local portf = W.rel .. "/embed.port"
-local stub = proc.spawn{ argv = { "python3", "-I", DATA .. "/embed-stub.py", W.abs .. "/embed.port", "150" }, cwd = ROOT,
-    env = { PATH = env.get("PATH") }, timeout_ms = 160000 }
+local stub = proc.spawn{ argv = { "python3", "-I", DATA .. "/embed-stub.py", W.abs .. "/embed.port", "300" }, cwd = ROOT,
+    env = { PATH = env.get("PATH") }, timeout_ms = 310000 }
 for _ = 1, 40 do
     if fs.exists(portf) then break end
     T:run{ "sleep", "0.25" }
@@ -250,30 +259,40 @@ T:must{ "cp", "-R", DATA .. "/index", W.abs .. "/idxroot/fx" }
 fs.write(W.rel .. "/idxroot/current", "fx\n")
 
 -- drive(mcp_abs) -> responses by id: {[2]=tools/list, [3]=on-topic, [4]=off-topic}
+-- opts (2768-kxhz): env = the env lines (default: #2260's, endpoint exported);
+-- body = the request lines between initialize and the pipe close (default: the
+-- tools/list + on/off-topic + spec_answer calls below).
 local n_drive = 0
-local function drive(mcp_abs)
+local function drive(mcp_abs, opts)
+    opts = opts or {}
     n_drive = n_drive + 1
     local outf = W.abs .. "/mcp-" .. n_drive .. ".jsonl"
     local function req(id, method, params)
         return "  printf '%s\\n' '" .. json.encode({ jsonrpc = "2.0", id = id, method = method, params = params }) .. "'"
     end
     local q = function(s) return { name = "experts_retrieve", arguments = { question = s } } end
-    fs.write(W.rel .. "/drive-" .. n_drive .. ".sh", table.concat({
+    local lines = {
         "#!/bin/sh",
         "unset TILLANDSIAS_EMBED_MODEL OLLAMA_HOST TILLANDSIAS_LEMONADE_URL TILLANDSIAS_LEMONADE_TRANSPORT FORGE_SPEC_INDEX_DIR TILLANDSIAS_SPEC_EXPERT_MODEL",
+    }
+    for _, l in ipairs(opts.env or {
         "export TILLANDSIAS_PLAN_BIN='" .. PLAN .. "'",
         "export TILLANDSIAS_EMBED_ENDPOINT='" .. ENDPOINT .. "'",
-        "export FORGE_SPEC_INDEX_ROOT='" .. W.abs .. "/idxroot' TILLANDSIAS_SPEC_INDEX_DIR='" .. W.abs .. "/idxroot/fx' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1",
         "export TILLANDSIAS_REPO_ROOT='" .. PROJ .. "' TILLANDSIAS_INFERENCE_ENDPOINT='" .. ENDPOINT:gsub("/v1$", "") .. "'",
-        "cd '" .. PROJ .. "' || exit 3",
-        "{",
-        req(1, "initialize", { protocolVersion = "2024-11-05", capabilities = {}, clientInfo = { name = "litmus", version = "0" } }),
+    }) do lines[#lines + 1] = l end
+    lines[#lines + 1] = "export FORGE_SPEC_INDEX_ROOT='" .. W.abs .. "/idxroot' TILLANDSIAS_SPEC_INDEX_DIR='" .. W.abs .. "/idxroot/fx' TILLANDSIAS_SPEC_INDEX_NO_PODMAN=1"
+    lines[#lines + 1] = "cd '" .. (opts.cwd or PROJ) .. "' || exit 3"
+    lines[#lines + 1] = "{"
+    lines[#lines + 1] = req(1, "initialize", { protocolVersion = "2024-11-05", capabilities = {}, clientInfo = { name = "litmus", version = "0" } })
+    for _, l in ipairs(opts.body or {
         req(2, "tools/list", {}),
         req(3, "tools/call", q("how does the zorblax relay forward frames")),
         req(4, "tools/call", q("what is a good recipe for sourdough bread")),
         req(5, "tools/call", { name = "spec_answer", arguments = { question = "how does the zorblax relay forward frames" } }),
-        "} | bash '" .. mcp_abs .. "' > '" .. outf .. "' 2>/dev/null",
-        "" }, "\n"))
+    }) do lines[#lines + 1] = type(l) == "table" and req(l[1], l[2], l[3]) or l end
+    lines[#lines + 1] = "} | bash '" .. mcp_abs .. "' > '" .. outf .. "' 2>/dev/null"
+    lines[#lines + 1] = ""
+    fs.write(W.rel .. "/drive-" .. n_drive .. ".sh", table.concat(lines, "\n"))
     T:run{ SH, W.abs .. "/drive-" .. n_drive .. ".sh", cwd = ROOT, env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, timeout_ms = 120000 }
     local byid = {}
     local rel = W.rel .. "/mcp-" .. n_drive .. ".jsonl"
@@ -291,9 +310,19 @@ local function envelope(resp)
     return pj(c.text) or {}
 end
 
+-- The forge's stock env (2768-kxhz): the endpoint var unset, the inference
+-- endpoint named, the dev hook out.
+local function stock_env(inference)
+    return {
+        "unset TILLANDSIAS_EMBED_ENDPOINT",
+        "export TILLANDSIAS_PLAN_BIN='" .. PLAN .. "' TILLANDSIAS_EXEC_ENV=runtime",
+        "export TILLANDSIAS_REPO_ROOT='" .. PROJ .. "' TILLANDSIAS_INFERENCE_ENDPOINT='" .. inference .. "'",
+    }
+end
+
 -- Per lane.
 local SRC_ABS = ROOT .. "/" .. SRC_REL
-local drives, opencode_cfg, er_tool, tools_resp = {}, nil, nil, nil
+local drives, stock_drives, opencode_cfg, er_tool, tools_resp = {}, {}, nil, nil, nil
 for _, lane in ipairs(LANES) do
     local inst_ok, inst_why = lane_installed(lane)
     local rel, why = check_registered(lane, SRC_ABS)
@@ -328,7 +357,75 @@ for _, lane in ipairs(LANES) do
         sa.confidence ~= nil and sa.confidence ~= "unsupported" and cite.path == SPEC_PATH
             and not has(sans, "exited") and not has(sans, "plan/index.yaml"),
         json.encode(sa):sub(1, 300))
+    -- c2 STOCK-ENV (2768-kxhz, yoga's repro): no TILLANDSIAS_EMBED_ENDPOINT.
+    -- The forge-plan server must resolve the pair itself (resolve_embed_pair)
+    -- from the resolver's own candidate env, here TILLANDSIAS_INFERENCE_ENDPOINT
+    -- naming the stub by name; TILLANDSIAS_EXEC_ENV=runtime keeps the bare-host
+    -- dev hook (which derives an endpoint at launch) out, as in a forge.
+    local sd = rel and stock_drives[rel]
+    if rel and not sd then
+        sd = drive(SRC_ABS .. "/" .. rel, { env = stock_env(ENDPOINT:gsub("/v1$", "")),
+            body = { { 3, "tools/call", { name = "experts_retrieve", arguments = { question = "how does the zorblax relay forward frames" } } } } })
+        stock_drives[rel] = sd
+    end
+    local so = envelope((sd or {})[3])
+    local shit = (so.results or {})[1] or {}
+    T:arm(lane.name .. " c2 STOCK-ENV no TILLANDSIAS_EMBED_ENDPOINT: the server resolves the embed pair and answers with a cited hit",
+        (so.relevance or {}).verdict == "relevant" and shit.path == SPEC_PATH and shit.above_floor == true,
+        json.encode(so):sub(1, 240))
 end
+
+-- j SWAP (2768-kxhz, yoga's repro): the server starts on an old binary (a
+-- wrapper whose capability list lacks experts-retrieve, found in the checkout's
+-- target/release because nothing is installed yet); a current binary is then
+-- installed to ~/.local/bin mid-session. The next call must use it, with no
+-- server restart. The first call must refuse with the restart remedy, never
+-- "retrying is futile".
+local SW = W.abs .. "/swap"
+T:must{ "mkdir", "-p", SW .. "/home", SW .. "/proj/plan", SW .. "/proj/target/release" }
+T:must{ "git", "init", "-q", SW .. "/proj" }
+fs.write(W.rel .. "/swap/proj/plan/index.yaml", "plan_index: {}\n")
+fs.write(W.rel .. "/swap/proj/target/release/tillandsias-plan", table.concat({
+    "#!/bin/sh",
+    "if [ \"$1\" = capabilities ]; then",
+    "  '" .. PLAN .. "' capabilities > '" .. SW .. "/caps.txt' || exit 1",
+    "  exec grep -vx experts-retrieve '" .. SW .. "/caps.txt'",
+    "fi",
+    "exec '" .. PLAN .. "' \"$@\"", "" }, "\n"))
+T:must{ "chmod", "+x", SW .. "/proj/target/release/tillandsias-plan" }
+local zq = { name = "experts_retrieve", arguments = { question = "how does the zorblax relay forward frames" } }
+local sw = drive(SRC_ABS .. "/mcp/forge-plan.sh", { cwd = SW .. "/proj", env = {
+        "unset TILLANDSIAS_PLAN_BIN TILLANDSIAS_PLAN_INDEX",
+        "export HOME='" .. SW .. "/home' TILLANDSIAS_EXEC_ENV=runtime",
+        "export TILLANDSIAS_EMBED_ENDPOINT='" .. ENDPOINT .. "'",
+        "export TILLANDSIAS_REPO_ROOT='" .. PROJ .. "' TILLANDSIAS_INFERENCE_ENDPOINT='" .. ENDPOINT:gsub("/v1$", "") .. "'",
+    }, body = {
+        { 3, "tools/call", zq },
+        "  sleep 6",
+        "  mkdir -p '" .. SW .. "/home/.local/bin' && cp '" .. PLAN .. "' '" .. SW .. "/home/.local/bin/tillandsias-plan'",
+        { 6, "tools/call", zq },
+        "  sleep 6",
+    } })
+local s1, s2 = envelope(sw[3]), envelope(sw[6])
+local s1a = tostring(s1.answer or "")
+local s2hit = (s2.results or {})[1] or {}
+T:arm("j SWAP an old binary refuses with the restart remedy; after a mid-session install the next call answers, no restart",
+    has(s1a, "predates experts-retrieve") and has(s1a, "restart the MCP server") and not has(s1a, "futile")
+        and (s2.relevance or {}).verdict == "relevant" and s2hit.path == SPEC_PATH,
+    "first=" .. s1a:sub(1, 200) .. " second=" .. json.encode(s2):sub(1, 200))
+
+-- k NEG-EMBED negative control: no reachable embedder (the named endpoint has
+-- nothing listening). The refusal carries the resolver's own why and remedy
+-- (resolve_embed_pair's verdict and TILLANDSIAS_EMBED_REMEDY), not a bare
+-- "no embedding endpoint".
+local nd = drive(SRC_ABS .. "/mcp/forge-plan.sh", { env = stock_env("http://localhost:9"),
+    body = { { 3, "tools/call", zq } } })
+local ne = envelope(nd[3])
+local na = tostring(ne.answer or "")
+T:arm("k NEG-EMBED with no reachable embedder the refusal carries the resolver's why/remedy",
+    ne.confidence == "unsupported" and has(na, "why:") and has(na, "unreachable:embed-pair")
+        and has(na, "remedy:") and has(na, "start-the-inference-service"),
+    na:sub(1, 300))
 
 -- e coverage
 local known, unknown = {}, {}
@@ -398,7 +495,7 @@ local nok = router_ok(negcfg)
 T:arm("i ROUTER lemon-coder, lemon-delegate and lemon-router have forge-plan_experts_retrieve on (and a copy without it fails)",
     rok and er_tool ~= nil and not nok, rwhy)
 
--- j R14 (order 2778-q569): the Experts descriptions ask for a STANDALONE
+-- l R14 (order 2778-q569): the Experts descriptions ask for a STANDALONE
 -- question naming the thing (session test 2766-76ha: bare follow-up hit@8
 -- 2/10, agent-written standalone 9/10). Read from the REAL tools/list and the
 -- installed opencode config; a copy with the guidance stripped must fail.
@@ -421,7 +518,7 @@ local negx = pj(json.encode(opencode_cfg or {})) or {}
 local lx = (negx.agent or {})["lemon-experts"]
 if lx and type(lx.description) == "string" then lx.description = lx.description:gsub("STANDALONE question", "question") end
 local nsok = standalone_ok(negresp, negx)
-T:arm("j STANDALONE experts_retrieve, spec_answer, methodology_ask and lemon-experts ask for a standalone question (and a stripped copy fails)",
+T:arm("l STANDALONE experts_retrieve, spec_answer, methodology_ask and lemon-experts ask for a standalone question (and a stripped copy fails)",
     sok and tools_resp ~= nil and not nsok, "missing guidance: " .. swhy)
 
 -- What the tool definition costs a Local Router turn (2763-q2jq item 2; the

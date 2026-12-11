@@ -978,6 +978,7 @@ mcp_embed_pair() {
     fi
     command -v resolve_embed_pair >/dev/null 2>&1 || {
         TILLANDSIAS_EMBED_ENDPOINT_VERDICT="skip:embed-pair:resolver-missing"
+        TILLANDSIAS_EMBED_REMEDY="this-image-lib-embed-endpoint.sh-predates-resolve_embed_pair-2749-mune:update-the-forge-image-or-set-TILLANDSIAS_EMBED_ENDPOINT"
         return 1
     }
     want="$(embed_index_model "$dir" 2>/dev/null)" || want=""
@@ -1001,6 +1002,42 @@ mcp_embed_pair() {
     fi
     printf 'fail %s %s %s\n' "$now" "$want" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}" > "$FP_EMBED_CACHE" 2>/dev/null || true
     return 1
+}
+
+# experts_retrieve_envelope <question> — ORDER 2768-kxhz (yoga's forge repro).
+# The binary reads TILLANDSIAS_EMBED_ENDPOINT and nothing else, so this server
+# used to exec it bare and answer "unsupported: no embedding endpoint" in every
+# forge whose env did not already carry the endpoint (the stock one), while the
+# same call with the endpoint set retrieved at 0.733. When the variable is
+# unset, the pair now comes from mcp_embed_pair -> lib-embed-endpoint.sh
+# resolve_embed_pair, the one resolver expert-serve and expert_capability use
+# (2749-mune), and is exported for the exec. A pair that cannot be resolved is
+# refused with the RESOLVER's verdict and remedy, never a bare "unsupported".
+# Run it in $(...): the exports stay in that subshell.
+experts_retrieve_envelope() {
+    local question="$1" sidx
+    if [ -n "$PLAN_BIN" ] && [ -z "$question" ]; then
+        unsupported_envelope "no question was supplied"
+        return 0
+    fi
+    if [ -z "$PLAN_BIN" ]; then
+        unsupported_envelope "no tillandsias-plan binary resolved — why: experts_retrieve runs tillandsias-plan experts-retrieve; remedy: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}, then call again (this server re-resolves the binary per call) — experts state: $(experts_state_line)"
+        return 0
+    fi
+    if [ -n "$(capability_gap "experts-retrieve")" ]; then
+        unsupported_envelope "this tillandsias-plan (${PLAN_BIN}) predates experts-retrieve (2677-iicq) — why: the binary this server resolved cannot serve the subcommand; remedy: install a current one (cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}) and call again, since this server re-resolves the binary on every call; if it still answers this, restart the MCP server (or the agent session) — experts state: $(experts_state_line)"
+        return 0
+    fi
+    if [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
+        sidx="$(sed -n 2p <<< "$(_tillandsias_spec_index_paths)")"
+        if ! mcp_embed_pair "$sidx"; then
+            unsupported_envelope "no embedding pair for the index model $(embed_index_model "$sidx" 2>/dev/null || printf 'backend-default') — why: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-unreachable:embed-pair:none} (lib-embed-endpoint.sh resolve_embed_pair); remedy: ${TILLANDSIAS_EMBED_REMEDY:-start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT} — experts state: $(experts_state_line)"
+            return 0
+        fi
+    fi
+    "$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
+        || unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — why: the binary failed after the embed pair resolved (${TILLANDSIAS_EMBED_ENDPOINT:-?} ${TILLANDSIAS_EMBED_MODEL:-?}); remedy: run tillandsias-plan experts-retrieve -- <question> by hand and fix what it prints — experts state: $(experts_state_line)"
+    return 0
 }
 
 # ORDER 2693-masq: the shell fallback embeds the query with the same prefix
@@ -1536,6 +1573,16 @@ TOOLS_JSON
             unknown_tool=0
             invalid_params=0
             invalid_message=""
+            # ORDER 2768-kxhz: the binary is RE-RESOLVED on every call. A value
+            # cached at launch outlived an in-session install: yoga's forge put
+            # a current tillandsias-plan in ~/.local/bin, and this long-running
+            # server kept the image's older one, refusing "predates
+            # experts-retrieve" while the state line read ready. Resolving is a
+            # `capabilities` exec per candidate, cheap beside the call itself.
+            # An empty result keeps the old value, so a candidate that briefly
+            # vanishes mid-install does not blank a working server.
+            _fp_rebin="$(resolve_plan_bin)"
+            [ -z "$_fp_rebin" ] || PLAN_BIN="$_fp_rebin"
             case "$tool" in
                 "plan_check")
                     result=$(plan_query "check")
@@ -1761,15 +1808,14 @@ TOOLS_JSON
                 "experts_retrieve")
                     # Order 2677-iicq (hybrid lane Y2). Scored excerpts, zero chat
                     # calls; the binary prints one JSON object on every path.
-                    question=$(printf '%s' "$args" | "$PLAN_BIN" json get -r '.question // ""')
-                    if [ -z "$question" ]; then
-                        result=$(unsupported_envelope "no question was supplied")
-                    elif [ -n "$(capability_gap "experts-retrieve")" ]; then
-                        result=$(unsupported_envelope "this tillandsias-plan predates experts-retrieve (2677-iicq) — experts state: $(experts_state_line)")
-                    else
-                        result=$("$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null) \
-                            || result=$(unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — experts state: $(experts_state_line)")
+                    # `|| question=""`: under set -e a binary that cannot exec
+                    # (an override built against another glibc) would kill the
+                    # server here instead of reaching the envelope's diagnostics.
+                    question=""
+                    if [ -n "$PLAN_BIN" ]; then
+                        question=$("$PLAN_BIN" json get -r '.question // ""' <<< "$args") || question=""
                     fi
+                    result=$(experts_retrieve_envelope "$question")
                     ;;
                 "expert_capability")
                     # Order 569. Takes no arguments on purpose: the answer is a
