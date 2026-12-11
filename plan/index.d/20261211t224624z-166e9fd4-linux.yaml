@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: promote-stable-accepts-smoke-attestation-refs-as-per-platform-evidence
+    field: status
+    value: completed
+    ts: "2026-12-11T22:46:24Z"
+    host: linux
+
+events:
+  - packet_id: promote-stable-accepts-smoke-attestation-refs-as-per-platform-evidence
+    event:
+      type: completed
+      ts: "2026-12-11T22:46:24Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 86e8096cc (land(2338)) + ok:promote-stable-attest-evidence:8 arms, ok:promote-gate-fixture:34 arms, ok:sigpipe-verdict-added
+  - packet_id: promote-stable-accepts-smoke-attestation-refs-as-per-platform-evidence
+    event:
+      type: note
+      ts: "2026-12-11T22:46:24Z"
+      host: linux
+      summary: |-
+        closed after land: both promotion gates count the smoke attestation refs for the tag's commit; v56.12.10.1 passes both on refs (only queue=gating refused at the dry-run)
