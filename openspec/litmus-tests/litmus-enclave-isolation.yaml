@@ -28,9 +28,9 @@ critical_path:
   # alone. It must attach the proxy, and ONLY the proxy, to tillandsias-egress,
   # and must never create that network --internal.
   - step: "verify the shell launcher dual-homes the proxy and nothing else on tillandsias-egress"
-    command: "f=scripts/orchestrate-enclave.sh; grep -qF 'EGRESS_NET=\"tillandsias-egress\"' $f || { echo no-egress-net; exit 1; }; n=$(grep -cF -- '--network \"$EGRESS_NET\"' $f); [ \"$n\" = 1 ] || { echo egress-attach-count:$n; exit 1; }; awk '/podman run/{s=$0} /--network \"\\$EGRESS_NET\"/{print s}' $f | grep -qF 'podman run' && sed -n '/^if ! podman run/,/PROXY_IMAGE/p' $f | grep -qF -- '--network \"$EGRESS_NET\"' || { echo egress-not-on-proxy; exit 1; }; grep -E 'network create.*EGRESS_NET' $f | grep -q -- '--internal' && { echo egress-internal; exit 1; }; echo PROXY_DUAL_HOMED"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-enclave-proxy-dual-homed.lua 2>&1"
     timeout_ms: 5000
-    expected_behavior: "PROXY_DUAL_HOMED"
+    expected_behavior: "ok:enclave-proxy-dual-homed"
 
   # 2093-am6t: 776-jcf3 retired the tray's local launcher, so the old grep of
   # tray/mod.rs for the proxy literal had nothing to find. The property is now
