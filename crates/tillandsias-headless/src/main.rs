@@ -118,6 +118,8 @@ mod gpu_queue;
 // 2568-ghcn: model-load admission (floor, churn breaker, per-lane back-off).
 #[cfg(feature = "host-services")]
 mod load_admission;
+// 2778-zczq: the router's lane-tagged residency (Experts never evict main).
+mod router_residency;
 // 2568-tyqn: the measured forecast behind gpu.forecast.
 #[cfg(feature = "host-services")]
 mod forecast;

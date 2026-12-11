@@ -193,7 +193,13 @@ pub(crate) fn measurement_from(r: &Readings, cat: &[Candidate]) -> Option<Measur
 pub(crate) fn report(m: &Measurement) -> (serde_json::Value, bool) {
     match derive(m, &default_catalog(), &UnprobedDefault, &InventoryUnknown) {
         Ok(p) => (
-            serde_json::json!({"status_line": p.status_line(), "measurement": m, "plan": p}),
+            serde_json::json!({
+                "status_line": p.status_line(),
+                "measurement": m,
+                // 2778-zczq: the actions through the router's admission, dry.
+                "admission": crate::router_residency::dry_run(m, &p),
+                "plan": p,
+            }),
             true,
         ),
         Err(e) => (serde_json::json!({"measurement": m, "refusal": e}), false),
