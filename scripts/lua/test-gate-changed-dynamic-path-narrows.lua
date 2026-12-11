@@ -17,7 +17,7 @@
 --   6 narrowed: a Lua concatenation (ROOT .. "/scripts/" .. name) narrows the same way
 --   7 kept: a Lua fs.walk over scripts/ beside a concatenation keeps the whole directory
 --   8 kept: a dynamic name read as DATA from a literal script that itself reads scripts/
---     whole (test-host-tools.sh takes its provers from check-host-tools.sh) keeps it
+--     whole (test-host-tools.lua takes its provers from check-host-tools.sh) keeps it
 --   5 mutant: a narrowed fixture whose literal subject reads scripts/ dynamically with no
 --     literal of its own still selects on any script change, through the subject (closure)
 --
@@ -81,7 +81,7 @@ T:arm("3 kept: a find over scripts/ selects on any script change", picks(other, 
 T:arm("4 kept: a dynamic path with no literal under scripts/ selects on any script change", picks(other, "d"), other)
 T:arm("5 mutant: a narrowed fixture whose subject reads scripts/ dynamically still selects, through the subject",
     picks(other, "m"), other)
-T:arm("8 kept: names taken from DATA in a literal script that itself reads scripts/ whole keep the directory (test-host-tools.sh <- check-host-tools.sh)", picks(other, "h"), other)
+T:arm("8 kept: names taken from DATA in a literal script that itself reads scripts/ whole keep the directory (test-host-tools.lua <- check-host-tools.sh)", picks(other, "h"), other)
 T:arm("6 narrowed: a Lua concatenation (ROOT .. \"/scripts/\" .. name) plus a literal subject is not selected by an unrelated script, and is by its subject",
     not picksl(other, "l") and picksl(subj, "l"), "other-> " .. other .. " subj-> " .. subj)
 T:arm("7 kept: a Lua fs.walk over scripts beside a concatenation selects on any script change", picksl(other, "w"), other)

@@ -2,8 +2,8 @@
 packets:
   - packet_id: port-test-host-tools-to-lua
     order: 2799-xwtv
-    title: "Port test-host-tools.sh to Lua: stage 1 beside the .sh; stage 2 switches gate step 756 and retires it"
-    status: ready
+    title: "Port test-host-tools.sh to Lua and retire the .sh (gate step 756 runs the Lua)"
+    status: implemented
     owner_host: any
     pickup_role: any
     release_target: lua-bash-replacement-and-policies-2026-09-27
@@ -18,4 +18,4 @@ packets:
       arms red. gate-changed still selects the Lua fixture when a prover listed in host-tools-spec.txt
       changes (checked with lua/check-committable-branch.lua, with the step pointed at the Lua). Stage 2 was
       tried in the same pass and refused by check-gate-step-regimes: step 756 then has no second platform.
-    next_action: "stage 2: after a darwin or msys host runs scripts/lua/test-host-tools.lua green, point gate step 756 at it (STEP_LUA) with that run as STEP_SECOND_REGIME, delete the .sh, repoint the floors and the check-host-tools.sh / spec / activation comments"
+    next_action: "none: stage 2 done in #2327 on doris's msys run (23/23 at 43a6ee2d8)"

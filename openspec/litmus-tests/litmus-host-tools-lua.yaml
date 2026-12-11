@@ -2,7 +2,7 @@
 name: litmus:host-tools-lua
 spec: meta-orchestration
 phase: pre-build
-description: "Stage 1 of the shell-to-Lua port of test-host-tools.sh: scripts/lua/test-host-tools.lua passes every arm on this host (the .sh still runs as gate step 756 until a second platform has run the Lua)"
+description: "scripts/lua/test-host-tools.lua (gate step 756 since 2799-xwtv stage 2, which retired the .sh) passes every arm on this host"
 severity: medium
 size: instant
 inputs:
