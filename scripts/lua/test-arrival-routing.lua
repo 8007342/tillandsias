@@ -1,4 +1,4 @@
--- @env PATH HOME
+-- @env PATH HOME TMPDIR
 -- @trace order:831-ezea, order:702-68zj, order:785-sqe6, order:787-f7dh, order:2400-ejm8
 --
 -- test-arrival-routing.lua — pins every verdict of scripts/lua/check-arrival-routing.lua. The .sh it
@@ -30,6 +30,9 @@ fs.mkdir(g.rel .. "/scripts/lua"); fs.mkdir(g.rel .. "/plan/index.d")
 fs.write(g.rel .. "/" .. CHECK, fs.read(CHECK))
 fs.write(g.rel .. "/scripts/plan-binary-probe.sh", fs.read("scripts/plan-binary-probe.sh"))
 -- 2400-ejm8: the decider requires common.proc and common.shell, resolved from this tree's lib/lua.
+-- TMPDIR passes through: common.shell declares its scratch under $TMPDIR, and
+-- a child that loses the variable falls back to a /tmp path the runner refuses
+-- when the caller's TMPDIR is elsewhere (preflight sets one).
 fs.mkdir(g.rel .. "/lib/lua/common")
 for _, m in ipairs({ "proc", "shell" }) do
     fs.write(g.rel .. "/lib/lua/common/" .. m .. ".lua", fs.read("lib/lua/common/" .. m .. ".lua"))
@@ -60,7 +63,7 @@ esac
 T:must{ "chmod", "+x", stub }
 
 local function run(e)
-    local env_ = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = stub }
+    local env_ = { PATH = env.get("PATH"), HOME = env.get("HOME"), TMPDIR = env.get("TMPDIR"), TILLANDSIAS_PLAN_BIN = stub }
     for k, v in pairs(e or {}) do env_[k] = v end
     local r = proc.run{ argv = { RUNNER, "script", "run", CHECK }, cwd = g.abs, env = env_,
         env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, timeout_ms = 300000 }
@@ -96,7 +99,7 @@ local mut, k = src:gsub("flagged%[id%] = true", "flagged[#flagged + 1] = true")
 if k ~= 1 then T:refuse("mutation-site-not-found", "flagged[id] = true in " .. CHECK) end
 fs.write(g.rel .. "/scripts/lua/check-arrival-routing-mutant.lua", mut)
 local r = proc.run{ argv = { RUNNER, "script", "run", "scripts/lua/check-arrival-routing-mutant.lua" }, cwd = g.abs,
-    env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = stub, TILLANDSIAS_STUB_MODE = "overlap" },
+    env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TMPDIR = env.get("TMPDIR"), TILLANDSIAS_PLAN_BIN = stub, TILLANDSIAS_STUB_MODE = "overlap" },
     env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" }, timeout_ms = 300000 }
 local mo = text.trim(((r.stdout or ""):gsub("\r", "")))
 T:arm("10 MUTATION counting overlap lines says 3 of 3, so 5a's distinct-row count has teeth", mo == "advisory:arrival-routing:3 of 3 new rows", mo)

@@ -1,4 +1,4 @@
--- @env TILLANDSIAS_ROUTING_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN CARGO_TARGET_DIR PATH HOME
+-- @env TILLANDSIAS_ROUTING_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN CARGO_TARGET_DIR PATH HOME TMPDIR
 -- @trace spec:ci-release, order:831-ezea, order:702-68zj, order:785-sqe6, order:787-f7dh, order:2400-ejm8
 --
 -- check-arrival-routing.lua — name the rows this change FILED that were not independently
