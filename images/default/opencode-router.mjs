@@ -98,6 +98,37 @@ function callLane(req, payload) {
   return h === "expert" || f === "expert" || String(payload?.model || "").startsWith(EXPERTS_PREFIX) ? "expert" : "main";
 }
 const onExpertLane = () => laneStore.getStore() === "expert";
+// 2778-zczq slice 3: the marker on every call expert-serve itself makes
+// (pipeline::EXPERT_HOP_HEADER), so its calls never come back to it.
+const HOP_HEADER = "x-tillandsias-hop";
+// POST /v1/embeddings on to Lemonade. The model must be loaded or its pool
+// free (awaitSlot; an Experts call gets no back-off), so an embedding never
+// evicts the main lane's model.
+async function embeddings(res, payload, controller) {
+  const span = newSpan();
+  span.lane = onExpertLane() ? "expert" : "main"; span.role = "EMBED";
+  const model = String(payload.model || roleModel("EMBED") || "");
+  if (!model) { span.outcome = "fit_fail"; emitDecision(span); return fail(res, 404, "No EMBED model is set for this host; set OPENCODE_ROUTER_MODEL_EMBED."); }
+  span.model = model;
+  let r;
+  try {
+    const catalog = await inventory(controller.signal).then(c => c.catalog ?? c, () => []);
+    await awaitSlot(catalog.find(m => m.id === model) ?? { id: model, labels: ["embeddings"] }, catalog, controller.signal);
+    r = await upstreamFetch(`${upstream}/embeddings`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ ...payload, model }) }, controller.signal);
+    span.outcome = r.ok ? "ok" : "upstream_err";
+  } catch (e) {
+    if (e instanceof Busy) {
+      span.outcome = "busy"; emitDecision(span);
+      return onExpertLane() ? refuseExpert(res, e.message) : fail(res, 503, busyText(e.message));
+    }
+    span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err"; emitDecision(span);
+    if (controller.signal.aborted) return;
+    return fail(res, 502, unreachable(e.cause?.code || e.message));
+  }
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store" });
+  res.end(Buffer.from(await r.arrayBuffer()));
+  emitDecision(span);
+}
 // The back-off schedule's length for the calling lane: Experts get none.
 const backoffTries = () => onExpertLane() ? 0 : BACKOFF_S.length;
 // Per-lane residency as this router served it (model -> lane), for GET
@@ -496,8 +527,21 @@ function fail(res, status, message) {
   res.writeHead(status, jsonHeaders);
   res.end(JSON.stringify({ error: { message, type: "router_error" } }));
 }
+// 2778-zczq slice 3: an Experts call (expert-serve's own embedder and
+// explainer calls) gets a TYPED refusal, never a fail-soft assistant turn it
+// would take for an answer: 503 with error.type would_evict_main when serving
+// it would load a model into a full pool (evicting the main lane's), else
+// busy. expert-serve maps both onto its degraded paths (rung down, excerpts).
+function refuseExpert(res, message) {
+  if (res.headersSent) return res.destroy();
+  const type = /would evict/i.test(message) ? "would_evict_main" : "busy";
+  res.writeHead(503, { ...jsonHeaders, "cache-control": "no-store" });
+  res.end(JSON.stringify({ error: { message, type } }));
+}
 // Fail-soft answer: an ordinary assistant turn, so OpenCode shows the reason.
 function explain(res, payload, message, extra = {}) {
+  // An Experts call never gets prose it could mistake for an answer.
+  if (onExpertLane()) return fail(res, 502, message);
   if (res.headersSent) return res.destroy();
   const id = `router-${Date.now()}`;
   const created = Math.floor(Date.now() / 1000);
@@ -907,6 +951,7 @@ async function route(req, res, payload, controller) {
   } catch (e) {
     if (e instanceof Busy) {
       span.outcome = "busy";
+      if (onExpertLane()) return refuseExpert(res, e.message);
       return explain(res, payload, busyText(e.message));
     }
     span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
@@ -941,7 +986,10 @@ async function selectTurn(res, payload, controller, span) {
   const text = [...payload.messages].reverse().find(m => m.role === "user");
   const chars = JSON.stringify(payload.messages).length + JSON.stringify(payload.tools ?? []).length;
   const pinned = PINNED[String(payload.model || "").replace(/^lemonade-router\//, "")] ?? null;
-  const task = pinned ?? await classify(models, contentText(text?.content), controller.signal);
+  // 2778-zczq: expert-serve names its rung's model; on the Experts lane a
+  // model the host lists is served as named (still behind the residency bound).
+  const named = onExpertLane() ? models.find(m => m.id === payload.model) ?? null : null;
+  const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal));
   span.pinned = pinned !== null;
   span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
   const count = await countTurn(payload, chars, models, controller.signal);
@@ -949,7 +997,7 @@ async function selectTurn(res, payload, controller, span) {
   let need = count.tokens + OUTPUT_RESERVE;
   span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, need)(m)).length;
   span.rejectedFit = models.length - span.candidates;
-  let selected = pick(models, task, images, tools, need, pinned);
+  let selected = named ?? pick(models, task, images, tools, need, pinned);
   if (!selected) {
     const widest = widestCapable(models, images, tools);
     if (!widest) {
@@ -1332,6 +1380,25 @@ async function handle(req, res) {
       return;
     }
   }
+  // 2778-zczq slice 3: expert-serve's embedder goes through here too, on the
+  // Experts lane: never a load into a full pool, no busy back-off, a typed
+  // refusal instead.
+  if (req.method === "POST" && req.url === "/v1/embeddings") {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      let raw = "";
+      for await (const part of req) {
+        raw += part;
+        if (raw.length > 4 * 1024 * 1024) return fail(res, 413, "Request is too large.");
+      }
+      const payload = JSON.parse(raw);
+      return await laneStore.run(callLane(req, payload), () => embeddings(res, payload, controller));
+    } catch (e) {
+      if (!controller.signal.aborted) fail(res, 502, `Local router error: ${e.message}`);
+      return;
+    }
+  }
   const isRoute = req.url === "/v1/route" && (req.method === "GET" || req.method === "POST");
   if (!isRoute && (req.method !== "POST" || req.url !== "/v1/chat/completions")) return fail(res, 404, "Not found.");
   const controller = new AbortController();
@@ -1349,7 +1416,13 @@ async function handle(req, res) {
     const payload = JSON.parse(raw);
     const lane = callLane(req, payload);
     await laneStore.run(lane, async () => {
-      if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) return await experts(res, payload, controller);
+      if (!isRoute && String(payload?.model || "").startsWith(EXPERTS_PREFIX)) {
+        // 2778-zczq: no loop. expert-serve's own calls carry the hop marker;
+        // one that names an Experts model would be handed straight back to it.
+        if (String(req.headers[HOP_HEADER] ?? "").trim().toLowerCase() === "expert-serve")
+          return fail(res, 508, `Loop refused: expert-serve's own model call named ${payload.model}, which this router hands back to expert-serve.`);
+        return await experts(res, payload, controller);
+      }
       // A chat turn takes serial() itself, for selection and loading only.
       await (isRoute ? serial(() => routeOnly(res, payload, controller)) : route(req, res, payload, controller));
     });

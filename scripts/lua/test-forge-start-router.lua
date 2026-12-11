@@ -35,6 +35,21 @@
 --                 clone_project_from_mirror lacks the router start fails arm 1
 --                 for every lane but OpenCode's, and the live start from that
 --                 copy (no start function) leaves the port unanswered
+--   8 SERVE-VIA   (slice 3) expert-serve's own model calls go through the
+--                 router: expert-serve is started with RouterPolicy::Auto,
+--                 run_grounded and run_retrieve resolve cfg.routed(), and every
+--                 call carries the lane and hop headers; live, an embedding and
+--                 a chat sent exactly as http_post_json sends them reach
+--                 Lemonade through the router with lane=expert spans
+--   9 REFUSE      an Experts embedding whose model would load into a full
+--                 pool is refused at once, 503 would_evict_main, nothing sent
+--  10 NO-LOOP     an expert-serve call (hop header) naming a
+--                 tillandsias-experts/* model is refused 508 and never reaches
+--                 expert-serve
+--  11 NEG-SERVE   negative control: a router copy without the embeddings
+--                 route answers that embedding 404 and sends nothing, and a
+--                 pipeline.rs text without the routed() calls fails arm 8's
+--                 static half
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-start-router.lua
 -- Verdict: ok:forge-start-router:<n> arms | violation:forge-start-router:<n>-failed
@@ -193,6 +208,9 @@ fs.write(REL .. "/lemonade.mjs", table.concat({
     'const json = (res, code, v) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };',
     'http.createServer((req, res) => {',
     '  let raw = ""; req.on("data", c => raw += c); req.on("end", () => {',
+    '    if (req.url.endsWith("/health") && mode === "embedfull") return json(res, 200, { status: "ok", max_models: { llm: 1, embedding: 1 },',
+    '      all_models_loaded: [{ model_name: "' .. WANTED .. '", type: "llm", status: "ready" }, { model_name: "Embed-A-GGUF", type: "embedding", status: "ready" }] });',
+    '    if (req.url.endsWith("/embeddings")) { appendFileSync(log, JSON.stringify({ url: req.url, body: raw }) + "\\n"); return json(res, 200, { data: [{ embedding: [0.5, 0.5] }] }); }',
     '    if (req.url.endsWith("/health")) {',
     '      reads++;',
     '      if (reads <= bad) return json(res, 429, { error: { message: "refused:lemonade-relay:lane-concurrency-cap" } });',
@@ -301,6 +319,67 @@ end
 arm("7 NEG-LANE a lib-common.sh without the router start fails every lane but OpenCode's, and its live start leaves the port unanswered",
     neg_libc ~= LIBC and #neg_miss == expect_static and #neg_bad == 0,
     "neg_miss=" .. table.concat(neg_miss, ",") .. " expected=" .. expect_static .. " live_answered=" .. table.concat(neg_bad, " "))
+
+-- 8-11: expert-serve's own model calls through the router (slice 3).
+local negsrc = read(IMG .. "/opencode-router.mjs"):gsub('req.url === "/v1/embeddings"', 'req.url === "/v1/embeddings-REMOVED"', 1)
+fs.write(REL .. "/router-neg.mjs", negsrc)
+fs.write(REL .. "/embA.req", json.encode({ model = "Embed-A-GGUF", input = "search_query: which port?" }))
+fs.write(REL .. "/embB.req", json.encode({ model = "Embed-B-GGUF", input = "search_query: which port?" }))
+fs.write(REL .. "/chatW.req", json.encode({ model = WANTED, messages = { { role = "user", content = "explain" } } }))
+local drv3 = {
+    'export PATH="/usr/bin:/bin:$PATH"',
+    'd="$1"; router="$2"; curl="$3"; base="$4"',
+    -- name, router script, route, request; headers exactly as pipeline::http_post_json writes them
+    'two() { n="$1"; rs="$2"; route="$3"; req="$4"; lp=$((base + $5)); rp=$((base + $5 + 1)); ep=$((base + $5 + 2)); : >"$d/$n.log"; : >"$d/$n.experts.log"; : >"$d/$n.spans"',
+    '  node "$d/lemonade.mjs" "$lp" "$d/$n.log" embedfull 2>/dev/null & l=$!',
+    '  node "$d/lemonade.mjs" "$ep" "$d/$n.experts.log" experts 2>/dev/null & e=$!',
+    '  env OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://127.0.0.1:$lp/api/v1" OPENCODE_ROUTER_HOST_PROFILE=windows \\',
+    '    TILLANDSIAS_EXPERT_SERVE_PORT="$ep" OPENCODE_ROUTER_DECISION_FILE="$d/$n.spans" OPENCODE_ROUTER_HARNESS=claude \\',
+    '    OPENCODE_ROUTER_BACKOFF_UNIT_MS=300 OPENCODE_ROUTER_ROLES_FILE="$d/roles.json" OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" node "$rs" 2>>"$d/router.err" & r=$!',
+    '  for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+    '  "$curl" -sS -m 30 -o "$d/$n.body" -w "%{http_code} %{time_total}" -H "content-type: application/json" -H "X-Tillandsias-Lane: expert" -H "X-Tillandsias-Hop: expert-serve" --data-binary "@$d/$req.req" "http://localhost:$rp/v1/$route" > "$d/$n.time"',
+    '  sleep 0.3; kill "$r" "$l" "$e" 2>/dev/null; wait "$r" "$l" "$e" 2>/dev/null; }',
+    'two embed "$router" embeddings embA 0',
+    'two chat "$router" chat/completions chatW 3',
+    'two refuse "$router" embeddings embB 6',
+    'two loop "$router" chat/completions experts 9',
+    'two negembed "$d/router-neg.mjs" embeddings embA 12',
+    'exit 0',
+}
+local r3 = sh.run("forge-start-router-serve-calls", table.concat(drv3, "\n") .. "\n",
+    { args = { ABS, ROOT .. "/" .. IMG .. "/opencode-router.mjs", curl, tostring(port() + 40) }, timeout_ms = 180000, strict = false })
+local function code_of(n) return tonumber((text.trim(rd(n .. ".time")):match("^(%d+)"))) or 0 end
+local function got3(n)
+    local sp = spans(n)
+    return n .. ": code=" .. code_of(n) .. " sent=" .. sent(n) .. " body=" .. rd(n .. ".body"):sub(1, 160)
+        .. " span=" .. (sp[1] and (tostring(sp[1].lane) .. "/" .. tostring(sp[1].outcome)) or "none")
+        .. " | rc=" .. tostring(r3.code)
+end
+local main_rs = read("crates/tillandsias-plan/src/main.rs")
+local function serve_static(src)
+    local _, routed = src:gsub("cfg%.routed%(%)", "")
+    return has(src, 'pub const EXPERT_HOP_HEADER: &str = "X-Tillandsias-Hop: expert-serve";')
+        and has(src, "{EXPERT_HOP_HEADER}\\r\\n") and routed >= 2
+        and has(main_rs, "router: tillandsias_plan::pipeline::RouterPolicy::Auto")
+end
+local es1, cs1 = spans("embed"), spans("chat")
+arm("8 SERVE-VIA expert-serve resolves the router and tags its calls; an embedding and a chat sent as it sends them reach Lemonade through the router on lane=expert",
+    serve_static(pipe)
+        and code_of("embed") == 200 and has(rd("embed.log"), "/embeddings") and has(rd("embed.body"), "embedding")
+        and es1[1] ~= nil and es1[1].lane == "expert" and es1[1].outcome == "ok"
+        and code_of("chat") == 200 and has(rd("chat.body"), "SERVED-BY-STUB")
+        and cs1[1] ~= nil and cs1[1].lane == "expert" and cs1[1].outcome == "ok",
+    "static=" .. tostring(serve_static(pipe)) .. " " .. got3("embed") .. " || " .. got3("chat"))
+arm("9 REFUSE an Experts embedding that would load into a full pool is refused 503 would_evict_main at once, nothing sent",
+    code_of("refuse") == 503 and has(rd("refuse.body"), '"type":"would_evict_main"') and sent("refuse") == 0,
+    got3("refuse"))
+arm("10 NO-LOOP an expert-serve call naming tillandsias-experts/* is refused 508 and never reaches expert-serve",
+    code_of("loop") == 508 and rd("loop.experts.log") == "" and sent("loop") == 0,
+    got3("loop") .. " expert-serve saw=" .. rd("loop.experts.log"):sub(1, 120))
+local neg_pipe = pipe:gsub("cfg%.routed%(%)", "cfg.clone_unrouted()")
+arm("11 NEG-SERVE a router without the embeddings route answers 404 and sends nothing; a pipeline without routed() fails arm 8's static half",
+    code_of("negembed") == 404 and sent("negembed") == 0 and not serve_static(neg_pipe) and serve_static(pipe),
+    got3("negembed"))
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

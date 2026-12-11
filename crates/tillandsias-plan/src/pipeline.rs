@@ -162,6 +162,39 @@ pub struct GroundedConfig {
     /// ORDER 2778-rds6 (R12) — the main rung's device and engine as far as
     /// anything reports them; unknown by default.
     pub serving: crate::explain_verify::Serving,
+    /// ORDER 2778-zczq — whether the model calls go through the Local
+    /// Router. `Off` (the default: CLI paths and tests) keeps the configured
+    /// endpoints; expert-serve sets `Auto`.
+    pub router: RouterPolicy,
+}
+
+/// ORDER 2778-zczq — how [`GroundedConfig::routed`] finds the Local Router.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RouterPolicy {
+    /// Never route; the configured endpoints are used as they are.
+    #[default]
+    Off,
+    /// The router at [`default_router_base`] when it answers `/health`.
+    Auto,
+    /// The router at this `/v1` base when it answers `/health` (tests, and
+    /// a caller that already resolved it).
+    At(String),
+}
+
+/// The Experts model prefix the router hands to expert-serve
+/// (opencode-router.mjs EXPERTS_PREFIX). A model call that names it would
+/// come straight back here, so it is never sent through the router.
+pub const EXPERTS_MODEL_PREFIX: &str = "tillandsias-experts/";
+
+/// The Local Router's `/v1` base with no configuration: the same port the
+/// forge starts it on (lib-local-models.sh, `OPENCODE_ROUTER_PORT`, default
+/// 13306), by name.
+pub fn default_router_base() -> String {
+    let port = std::env::var("OPENCODE_ROUTER_PORT")
+        .ok()
+        .and_then(|p| p.trim().parse::<u16>().ok())
+        .unwrap_or(13306);
+    format!("http://localhost:{port}/v1")
 }
 
 impl GroundedConfig {
@@ -172,7 +205,49 @@ impl GroundedConfig {
             synth_budget_override_ms: None,
             escalation: Default::default(),
             serving: Default::default(),
+            router: Default::default(),
         }
+    }
+
+    /// ORDER 2778-zczq — the configuration the model calls actually use,
+    /// and the typed route note. With a router answering `/health`, the
+    /// embedder, the explainer and every rung go through it (each call is
+    /// tagged lane=expert by [`http_post_json`]), so its admission — never
+    /// evict the main lane's model, never wait in the busy back-off —
+    /// governs them. With none, the configured endpoints, noted
+    /// `direct-no-router`. A `tillandsias-experts/*` model is never routed:
+    /// the router would hand it back to expert-serve.
+    pub fn routed(&self) -> (GroundedConfig, Option<answer::ModelRoute>) {
+        let base = match &self.router {
+            RouterPolicy::Off => return (self.clone(), None),
+            RouterPolicy::Auto => default_router_base(),
+            RouterPolicy::At(b) => b.trim_end_matches('/').to_string(),
+        };
+        let loops = |m: &str| m.starts_with(EXPERTS_MODEL_PREFIX);
+        let rung_loops = match &self.escalation {
+            explain_verify::Escalation::Available(r) => loops(&r.model),
+            _ => false,
+        };
+        if loops(&self.inference.model) || rung_loops {
+            eprintln!(
+                "[grounded] note: direct-loop-guard — the model names {EXPERTS_MODEL_PREFIX}*, which the router hands back to expert-serve; calling the configured endpoint"
+            );
+            return (self.clone(), Some(answer::ModelRoute::DirectLoopGuard));
+        }
+        let root = base.strip_suffix("/v1").unwrap_or(&base);
+        if !http_get_ok(root, "/health", Duration::from_millis(800)) {
+            eprintln!(
+                "[grounded] note: direct-no-router — no Local Router answered {root}/health; calling the configured endpoint"
+            );
+            return (self.clone(), Some(answer::ModelRoute::DirectNoRouter));
+        }
+        let mut cfg = self.clone();
+        cfg.inference.synth_base = base.clone();
+        cfg.inference.embed_base = Some(base.clone());
+        if let explain_verify::Escalation::Available(r) = &mut cfg.escalation {
+            r.base = base;
+        }
+        (cfg, Some(answer::ModelRoute::Router))
     }
 }
 
@@ -206,50 +281,103 @@ pub fn parse_base(url: &str) -> Option<(String, u16, String)> {
 /// load that evicts the main model). Anything untagged is the main lane.
 pub const EXPERT_LANE_HEADER: &str = "X-Tillandsias-Lane: expert";
 
+/// 2778-zczq: the hop marker on every call expert-serve makes. The router
+/// refuses (508) a call carrying it that names a `tillandsias-experts/*`
+/// model, so expert-serve's own calls can never be handed back to it.
+pub const EXPERT_HOP_HEADER: &str = "X-Tillandsias-Hop: expert-serve";
+
+/// ORDER 2778-zczq — why a model call returned no usable body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostError {
+    /// No connection, no reply, or an unparsable one.
+    Failed,
+    /// The Local Router refused the Experts call; the reason is typed.
+    Refused(answer::SkipReason),
+}
+
+/// A router refusal from the status and body: 503/429 with
+/// `error.type` `would_evict_main` or `busy` (opencode-router.mjs
+/// `refuseExpert`). Anything else is not a refusal.
+fn router_refusal(status: u16, body: &serde_json::Value) -> Option<answer::SkipReason> {
+    if status != 503 && status != 429 {
+        return None;
+    }
+    match body.pointer("/error/type").and_then(|t| t.as_str())? {
+        "would_evict_main" => Some(answer::SkipReason::WouldEvictMain),
+        "busy" => Some(answer::SkipReason::RouterBusy),
+        _ => None,
+    }
+}
+
 pub fn http_post_json(
     base: &str,
     route: &str,
     body: &serde_json::Value,
     timeout: Duration,
 ) -> Option<serde_json::Value> {
+    http_post_json_typed(base, route, body, timeout).ok()
+}
+
+/// [`http_post_json`] that keeps a router refusal typed (2778-zczq).
+pub fn http_post_json_typed(
+    base: &str,
+    route: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, PostError> {
     use std::io::{Read, Write};
     use std::net::{TcpStream, ToSocketAddrs};
+    let failed = PostError::Failed;
 
-    let (host, port, path) = parse_base(base)?;
+    let (host, port, path) = parse_base(base).ok_or(failed)?;
     let addr = format!("{host}:{port}");
-    let resolved = (host.as_str(), port).to_socket_addrs().ok()?;
+    let resolved = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| failed)?;
     let mut stream = resolved
         .into_iter()
-        .find_map(|a| TcpStream::connect_timeout(&a, timeout).ok())?;
+        .find_map(|a| TcpStream::connect_timeout(&a, timeout).ok())
+        .ok_or(failed)?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
-    let body_str = serde_json::to_string(body).ok()?;
+    let body_str = serde_json::to_string(body).map_err(|_| failed)?;
     let request = format!(
         "POST {path}{route} HTTP/1.1\r\n\
          Host: {addr}\r\n\
          Content-Type: application/json\r\n\
          {EXPERT_LANE_HEADER}\r\n\
+         {EXPERT_HOP_HEADER}\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n{body_str}",
         body_str.len()
     );
-    stream.write_all(request.as_bytes()).ok()?;
+    stream.write_all(request.as_bytes()).map_err(|_| failed)?;
     let mut resp = String::new();
-    stream.read_to_string(&mut resp).ok()?;
+    stream.read_to_string(&mut resp).map_err(|_| failed)?;
 
-    let (_, payload) = resp.split_once("\r\n\r\n")?;
-    if let Ok(v) = serde_json::from_str(payload) {
-        return Some(v);
+    let status = resp
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .unwrap_or(0);
+    let (_, payload) = resp.split_once("\r\n\r\n").ok_or(failed)?;
+    let parsed: Option<serde_json::Value> = serde_json::from_str(payload).ok().or_else(|| {
+        // Chunked transfer framing survives a naive read; the JSON object is
+        // still contiguous between its outermost braces.
+        let start = payload.find('{')?;
+        let end = payload.rfind('}')?;
+        if start > end {
+            return None;
+        }
+        serde_json::from_str(&payload[start..=end]).ok()
+    });
+    let v = parsed.ok_or(failed)?;
+    if let Some(reason) = router_refusal(status, &v) {
+        return Err(PostError::Refused(reason));
     }
-    // Chunked transfer framing survives a naive read; the JSON object is
-    // still contiguous between its outermost braces.
-    let start = payload.find('{')?;
-    let end = payload.rfind('}')?;
-    if start > end {
-        return None;
-    }
-    serde_json::from_str(&payload[start..=end]).ok()
+    Ok(v)
 }
 
 /// ORDER 927-2q4w — the synthesis budget a tier actually gets.
@@ -384,7 +512,7 @@ pub fn chat_completion(
     max_tokens: Option<u32>,
     timeout: Duration,
 ) -> Option<String> {
-    chat_completion_seeded(base, model, system, user, max_tokens, None, timeout)
+    chat_completion_seeded(base, model, system, user, max_tokens, None, timeout).ok()
 }
 
 /// [`chat_completion`] with an optional sampling seed (2778-rds6: the R11
@@ -398,7 +526,7 @@ fn chat_completion_seeded(
     max_tokens: Option<u32>,
     seed: Option<u64>,
     timeout: Duration,
-) -> Option<String> {
+) -> Result<String, PostError> {
     let mut messages: Vec<serde_json::Value> = Vec::new();
     if let Some(s) = system {
         messages.push(serde_json::json!({"role": "system", "content": s}));
@@ -414,11 +542,12 @@ fn chat_completion_seeded(
     if let Some(seed) = seed {
         payload["seed"] = serde_json::json!(seed);
     }
-    let resp = http_post_json(base, "/chat/completions", &payload, timeout)?;
+    let resp = http_post_json_typed(base, "/chat/completions", &payload, timeout)?;
     resp.pointer("/choices/0/message/content")
         .and_then(|c| c.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+        .ok_or(PostError::Failed)
 }
 
 /// The native-ollama body for a synthesis request with an EXPLICIT context
@@ -486,19 +615,44 @@ pub fn chat_completion_ctx_seeded(
     seed: Option<u64>,
     timeout: Duration,
 ) -> Option<String> {
+    chat_completion_ctx_typed(
+        base, model, system, user, max_tokens, num_ctx, seed, timeout,
+    )
+    .ok()
+}
+
+/// [`chat_completion_ctx_seeded`] that keeps a router refusal typed
+/// (2778-zczq): a refusal on either route ends the call — it is the router's
+/// admission speaking, and retrying the other route would ask it twice.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_completion_ctx_typed(
+    base: &str,
+    model: &str,
+    system: Option<&str>,
+    user: &str,
+    max_tokens: Option<u32>,
+    num_ctx: u32,
+    seed: Option<u64>,
+    timeout: Duration,
+) -> Result<String, PostError> {
     if let Some(root) = base.trim_end_matches('/').strip_suffix("/v1") {
         let mut payload = native_chat_body(model, system, user, max_tokens, num_ctx);
         if let Some(seed) = seed {
             payload["options"]["seed"] = serde_json::json!(seed);
         }
-        if let Some(resp) = http_post_json(root, "/api/chat", &payload, timeout)
-            && let Some(a) = resp
-                .pointer("/message/content")
-                .and_then(|c| c.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        {
-            return Some(a);
+        match http_post_json_typed(root, "/api/chat", &payload, timeout) {
+            Err(PostError::Refused(r)) => return Err(PostError::Refused(r)),
+            Ok(resp) => {
+                if let Some(a) = resp
+                    .pointer("/message/content")
+                    .and_then(|c| c.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                {
+                    return Ok(a);
+                }
+            }
+            Err(PostError::Failed) => {}
         }
     }
     chat_completion_seeded(base, model, system, user, max_tokens, seed, timeout)
@@ -633,13 +787,39 @@ pub fn budgeted_context(
 /// One query embedding over `{base}/embeddings` — the in-process twin of
 /// forge-plan.sh's spec_answer curl (same payload shape: `{model, input}`).
 pub fn embed_query(base: &str, model: &str, input: &str, timeout: Duration) -> Option<Vec<f32>> {
+    embed_query_typed(base, model, input, timeout).ok()
+}
+
+/// [`embed_query`] that keeps a router refusal typed (2778-zczq).
+pub fn embed_query_typed(
+    base: &str,
+    model: &str,
+    input: &str,
+    timeout: Duration,
+) -> Result<Vec<f32>, PostError> {
     let payload = serde_json::json!({"model": model, "input": input});
-    let resp = http_post_json(base, "/embeddings", &payload, timeout)?;
-    resp.pointer("/data/0/embedding")?
-        .as_array()?
-        .iter()
-        .map(|v| v.as_f64().map(|f| f as f32))
-        .collect()
+    let resp = http_post_json_typed(base, "/embeddings", &payload, timeout)?;
+    resp.pointer("/data/0/embedding")
+        .and_then(|e| e.as_array())
+        .and_then(|a| {
+            a.iter()
+                .map(|v| v.as_f64().map(|f| f as f32))
+                .collect::<Option<Vec<f32>>>()
+        })
+        .ok_or(PostError::Failed)
+}
+
+/// The refusal reason in an embedding failure's message, if the router
+/// refused (2778-zczq): retrieval cannot run without the query vector, so
+/// the refusal is named rather than reported as a dead endpoint.
+fn refusal_note(refused: Option<answer::SkipReason>) -> String {
+    match refused {
+        Some(answer::SkipReason::WouldEvictMain) => {
+            " — the Local Router refused it (would-evict-main: loading the embedder would evict the main lane's model)".to_string()
+        }
+        Some(r) => format!(" — the Local Router refused it ({r:?})"),
+        None => String::new(),
+    }
 }
 
 // ── decomposition ───────────────────────────────────────────────────────────
@@ -791,6 +971,9 @@ pub async fn run_grounded(
     query: &str,
 ) -> Envelope {
     let freshness = entry.freshness();
+    // 2778-zczq: through the Local Router when one answers.
+    let (routed_cfg, route) = cfg.routed();
+    let cfg = &routed_cfg;
 
     // ── preflight refusals: every one fires BEFORE any model request ──────
     let Some(embed_base) = cfg.inference.embed_base.clone() else {
@@ -936,18 +1119,24 @@ pub async fn run_grounded(
             p.prompt
         );
         let timeout = cfg.inference.timeout;
-        embed_tasks.spawn_blocking(move || (i, embed_query(&base, &model, &input, timeout)));
+        embed_tasks.spawn_blocking(move || (i, embed_query_typed(&base, &model, &input, timeout)));
     }
     let mut qvecs: Vec<Option<Vec<f32>>> = (0..trimmed.len()).map(|_| None).collect();
+    let mut embed_refused: Option<answer::SkipReason> = None;
     while let Some(res) = embed_tasks.join_next().await {
         if let Ok((i, v)) = res {
-            qvecs[i] = v;
+            match v {
+                Ok(v) => qvecs[i] = Some(v),
+                Err(PostError::Refused(r)) => embed_refused = Some(r),
+                Err(PostError::Failed) => {}
+            }
         }
     }
     if qvecs.iter().all(Option::is_none) {
+        let refused = refusal_note(embed_refused);
         return Envelope::unsupported(
             format!(
-                "the embedding endpoint {embed_base} did not answer for model {embed_model} — the grounded pipeline cannot retrieve (if that is an ollama ROOT url, use its OpenAI-compatible /v1 base: TILLANDSIAS_EMBED_ENDPOINT=http://host:11434/v1)"
+                "the embedding endpoint {embed_base} did not answer for model {embed_model}{refused} — the grounded pipeline cannot retrieve (if that is an ollama ROOT url, use its OpenAI-compatible /v1 base: TILLANDSIAS_EMBED_ENDPOINT=http://host:11434/v1)"
             ),
             freshness,
         );
@@ -1058,7 +1247,7 @@ pub async fn run_grounded(
                     // Attempt 1 sends no seed, so its body is unchanged; the
                     // retry is the same prompt with a different seed.
                     let seed = (attempt > 1).then_some(u64::from(attempt));
-                    match chat_completion_ctx_seeded(
+                    match chat_completion_ctx_typed(
                         &rung.base,
                         &rung.model,
                         Some(&system),
@@ -1068,9 +1257,10 @@ pub async fn run_grounded(
                         seed,
                         cfg_timeout.min(now_left),
                     ) {
-                        Some(a) => ExplainOutcome::Answered(a),
-                        None if left().is_zero() => ExplainOutcome::TimedOut,
-                        None => ExplainOutcome::EndpointFailed,
+                        Ok(a) => ExplainOutcome::Answered(a),
+                        Err(PostError::Refused(r)) => ExplainOutcome::RouterRefused(r),
+                        Err(PostError::Failed) if left().is_zero() => ExplainOutcome::TimedOut,
+                        Err(PostError::Failed) => ExplainOutcome::EndpointFailed,
                     }
                 };
                 explain_verify::run_ladder(
@@ -1115,7 +1305,8 @@ pub async fn run_grounded(
         let ladder = ladders[i].take().unwrap_or_else(|| {
             explain_verify::cut_short(answer::Degraded::SynthesisUnavailable, 0)
         });
-        let answered_by = ladder.answered_by.clone();
+        let mut answered_by = ladder.answered_by.clone();
+        answered_by.route = route;
         let chunks: Vec<Chunk> = scored.iter().map(|sc| sc.chunk.clone()).collect();
         // ORDER 2778-rds6 (R10/R11). A verified explanation carries ONLY the
         // citations code attached. Everything else is the cited
@@ -1463,6 +1654,9 @@ pub fn run_retrieve(
     query: &str,
 ) -> serde_json::Value {
     let freshness = entry.freshness();
+    // 2778-zczq: the embedder goes through the Local Router when one answers.
+    let (routed_cfg, route) = cfg.routed();
+    let cfg = &routed_cfg;
     let fresh = serde_json::json!({
         "source_commit": freshness.source_commit(),
         "indexed_at": freshness.indexed_at(),
@@ -1513,11 +1707,24 @@ pub fn run_retrieve(
         crate::spec_index::query_prefix_for(&embed_model, entry.prefix.as_deref()),
         query
     );
-    let Some(qv) = embed_query(&embed_base, &embed_model, &input, cfg.inference.timeout) else {
-        return unsupported(
-            format!("the embedding endpoint {embed_base} did not answer for model {embed_model}"),
-            Vec::new(),
-        );
+    let qv = match embed_query_typed(&embed_base, &embed_model, &input, cfg.inference.timeout) {
+        Ok(qv) => qv,
+        Err(e) => {
+            let refused = refusal_note(match e {
+                PostError::Refused(r) => Some(r),
+                PostError::Failed => None,
+            });
+            let mut v = unsupported(
+                format!(
+                    "the embedding endpoint {embed_base} did not answer for model {embed_model}{refused}"
+                ),
+                Vec::new(),
+            );
+            if let Some(r) = route {
+                v["route"] = serde_json::json!(r);
+            }
+            return v;
+        }
     };
     let (thresholds, floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
     let (top, coverage_by_domain) = tiered_top_k(
@@ -1583,7 +1790,7 @@ pub fn run_retrieve(
             "floor_source": floor_source.label(),
         }),
     };
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "confidence": "retrieved",
         "query": query,
         "results": results,
@@ -1593,7 +1800,11 @@ pub fn run_retrieve(
         "coverage_by_domain": coverage_by_domain,
         "freshness": fresh,
         "rag_source_commit": freshness.source_commit(),
-    })
+    });
+    if let Some(r) = route {
+        v["route"] = serde_json::json!(r);
+    }
+    v
 }
 /// ORDER 2761-kb3f. The order a retrieve answer lists its hits in. The tiers
 /// (`tiered_top_k`) decide WHICH chunks are returned; once any of them clears
@@ -2919,6 +3130,7 @@ mod tests {
             synth_budget_override_ms: None,
             escalation: Default::default(),
             serving: Default::default(),
+            router: Default::default(),
         }
     }
 
@@ -3456,5 +3668,282 @@ mod tests {
         let env = rt.block_on(run_grounded(&runtime, &frameless, &cfg, "q"));
         assert_eq!(env.freshness().source_commit(), "unknown");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2778-zczq slice 3: expert-serve's model calls via the router ──
+
+    /// A stub Local Router on a named loopback port: GET /health answers ok,
+    /// POST /v1/embeddings a fixed vector, POST /v1/chat/completions either
+    /// `reply` or (when `refuse` is set) a 503 typed `refuse`, and anything
+    /// else 404 (so `/api/chat` falls through, as on the real router). Every
+    /// request's head is recorded.
+    fn stub_router(
+        reply: &'static str,
+        refuse: Option<&'static str>,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let listener = std::net::TcpListener::bind("localhost:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let mut req: Vec<u8> = Vec::new();
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req);
+                    if let Some(h) = text.find("\r\n\r\n") {
+                        let len = text[..h]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if req.len() >= h + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&req).to_string();
+                let head = text.split("\r\n\r\n").next().unwrap_or("").to_string();
+                log.lock().unwrap().push(head.clone());
+                let ok = |b: String| {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        b.len(),
+                        b
+                    )
+                };
+                let resp = if head.starts_with("GET /health") {
+                    ok("{\"status\":\"ok\"}".to_string())
+                } else if head.starts_with("POST /v1/embeddings") {
+                    ok("{\"data\":[{\"embedding\":[0.999,0.01]}]}".to_string())
+                } else if head.starts_with("POST /v1/chat/completions") {
+                    match refuse {
+                        Some(t) => {
+                            let b = serde_json::json!({"error": {"type": t, "message": "refused"}})
+                                .to_string();
+                            format!(
+                                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                b.len(),
+                                b
+                            )
+                        }
+                        None => ok(
+                            serde_json::json!({"choices": [{"message": {"content": reply}}]})
+                                .to_string(),
+                        ),
+                    }
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://localhost:{port}/v1"), seen)
+    }
+
+    /// A named loopback port nothing listens on.
+    fn dead_base() -> String {
+        let l = std::net::TcpListener::bind("localhost:0").expect("bind");
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        format!("http://localhost:{port}/v1")
+    }
+
+    /// The embed and chat calls arrive at the router tagged lane=expert (and
+    /// hop=expert-serve), the configured endpoint is never contacted, and the
+    /// answer notes route=router.
+    #[test]
+    fn zczq_expert_serve_model_calls_go_through_the_router_tagged_expert() {
+        let (root, entry) = port_fixture("zczq-routed");
+        let (router, seen) = stub_router("The forge reaches inference on port 11434.", None);
+        let (direct, direct_hits) = counting_listener();
+        let mut cfg = ladder_cfg(direct, root.clone());
+        cfg.router = RouterPolicy::At(router);
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(env.degraded(), None, "{}", env.answer());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.route, Some(answer::ModelRoute::Router));
+        let seen = seen.lock().unwrap().clone();
+        let posts: Vec<&String> = seen.iter().filter(|h| h.starts_with("POST")).collect();
+        assert!(
+            posts.iter().any(|h| h.starts_with("POST /v1/embeddings")),
+            "{seen:?}"
+        );
+        assert!(
+            posts
+                .iter()
+                .any(|h| h.starts_with("POST /v1/chat/completions")),
+            "{seen:?}"
+        );
+        for h in &posts {
+            assert!(
+                h.contains("\r\nX-Tillandsias-Lane: expert"),
+                "untagged: {h}"
+            );
+            assert!(
+                h.contains("\r\nX-Tillandsias-Hop: expert-serve"),
+                "no hop: {h}"
+            );
+        }
+        assert_eq!(direct_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// No router answers /health: the configured endpoint serves, and the
+    /// answer carries the typed note direct-no-router.
+    #[test]
+    fn zczq_no_router_goes_direct_with_a_typed_note() {
+        let (root, entry) = port_fixture("zczq-direct");
+        let (direct, chats) =
+            scripted_explainer_stub(vec!["The forge reaches inference on port 11434."]);
+        let mut cfg = ladder_cfg(direct, root.clone());
+        cfg.router = RouterPolicy::At(dead_base());
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(env.degraded(), None, "{}", env.answer());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.route, Some(answer::ModelRoute::DirectNoRouter));
+        assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let json = serde_json::to_string(by).unwrap();
+        assert!(json.contains("\"route\":\"direct-no-router\""), "{json}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A router refusal of the explainer (would-evict-main, or busy) degrades
+    /// to the cited excerpts with the reason in answered_by.skipped, after
+    /// ONE call: a refusal is not retried.
+    #[test]
+    fn zczq_router_refusal_degrades_to_excerpts_with_the_reason() {
+        for (t, reason) in [
+            ("would_evict_main", answer::SkipReason::WouldEvictMain),
+            ("busy", answer::SkipReason::RouterBusy),
+        ] {
+            let (root, entry) = port_fixture(&format!("zczq-refused-{t}"));
+            let (router, seen) = stub_router("unused", Some(t));
+            let mut cfg = ladder_cfg(dead_base(), root.clone());
+            cfg.router = RouterPolicy::At(router);
+            let runtime = shared_runtime(&root);
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+            assert_eq!(env.degraded(), Some(answer::Degraded::SynthesisUnavailable));
+            assert!(!env.citations().is_empty(), "the excerpts serve");
+            let by = env.answered_by().expect("answered_by");
+            assert_eq!(by.stage, answer::AnswerStage::Excerpts);
+            assert_eq!(by.attempts, 1, "a refusal is not retried");
+            assert_eq!(
+                by.skipped,
+                vec![answer::SkippedStage {
+                    stage: answer::AnswerStage::Explainer,
+                    reason
+                }]
+            );
+            let chats = seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|h| h.starts_with("POST /v1/chat/completions"))
+                .count();
+            assert_eq!(chats, 1);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    /// A refused larger rung is a rung down: the excerpts serve, and the
+    /// refusal is the escalation's skip reason.
+    #[test]
+    fn zczq_router_refusal_of_the_larger_rung_is_a_rung_down() {
+        let mut calls = 0u8;
+        let small = explain_verify::Rung {
+            name: explain_verify::RUNG_SMALL.to_string(),
+            model: "s".to_string(),
+            base: "http://localhost:1/v1".to_string(),
+        };
+        let large = explain_verify::Rung {
+            name: explain_verify::RUNG_LARGE.to_string(),
+            model: "l".to_string(),
+            base: "http://localhost:1/v1".to_string(),
+        };
+        let esc = explain_verify::Escalation::Available(large);
+        let mut call = |r: &explain_verify::Rung, _a: u8| {
+            calls += 1;
+            if r.name == explain_verify::RUNG_LARGE {
+                ExplainOutcome::RouterRefused(answer::SkipReason::WouldEvictMain)
+            } else {
+                ExplainOutcome::Answered("port 8080".to_string())
+            }
+        };
+        let r = explain_verify::run_ladder(
+            "which port?",
+            &[],
+            &small,
+            &esc,
+            Default::default(),
+            &mut call,
+            &|| Duration::from_secs(60),
+        );
+        assert_eq!(r.answered_by.stage, answer::AnswerStage::Excerpts);
+        assert_eq!(
+            r.answered_by.skipped,
+            vec![answer::SkippedStage {
+                stage: answer::AnswerStage::Escalated,
+                reason: answer::SkipReason::WouldEvictMain
+            }]
+        );
+        assert_eq!(calls, 3);
+    }
+
+    /// No loop: a tillandsias-experts/* model (which the router hands back
+    /// to expert-serve) is never routed, even with a router answering; and
+    /// Off never probes or rewrites anything.
+    #[test]
+    fn zczq_an_experts_model_is_never_routed_no_loop() {
+        let root = fixture_root("zczq-loop");
+        let (router, seen) = stub_router("unused", None);
+        let mut cfg = cfg_with(Some(dead_base()), dead_base(), root.clone());
+        cfg.inference.model = format!("{EXPERTS_MODEL_PREFIX}spec");
+        cfg.router = RouterPolicy::At(router.clone());
+        let (eff, route) = cfg.routed();
+        assert_eq!(route, Some(answer::ModelRoute::DirectLoopGuard));
+        assert_eq!(eff.inference.synth_base, cfg.inference.synth_base);
+        assert_ne!(eff.inference.synth_base, router);
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "the router was not contacted"
+        );
+        cfg.router = RouterPolicy::Off;
+        let (eff, route) = cfg.routed();
+        assert_eq!(route, None);
+        assert_eq!(eff.inference.synth_base, cfg.inference.synth_base);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The router's typed refusal body is read as a refusal; any other error
+    /// body is not.
+    #[test]
+    fn zczq_router_refusal_parsing() {
+        let b = |t: &str| serde_json::json!({"error": {"type": t}});
+        assert_eq!(
+            router_refusal(503, &b("would_evict_main")),
+            Some(answer::SkipReason::WouldEvictMain)
+        );
+        assert_eq!(
+            router_refusal(503, &b("busy")),
+            Some(answer::SkipReason::RouterBusy)
+        );
+        assert_eq!(router_refusal(502, &b("busy")), None);
+        assert_eq!(router_refusal(503, &b("router_error")), None);
     }
 }
