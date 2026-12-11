@@ -2169,13 +2169,12 @@ async fn serve_ready_stream(
                     if result.0.is_none()
                         && !crate::vault_bootstrap::handover_already_delivered()
                     {
-                        for _ in 0..8u8 {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            result = crate::vault_bootstrap::get_pending_handover();
-                            if result.0.is_some() {
-                                break;
-                            }
-                        }
+                        // Order 156 (SC-01): park on the stage itself, same 8 s
+                        // budget, instead of sleeping 1 s eight times.
+                        result = crate::vault_bootstrap::wait_for_pending_handover(
+                            std::time::Duration::from_secs(8),
+                        )
+                        .await;
                     }
                     result
                 };
