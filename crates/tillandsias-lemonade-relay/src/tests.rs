@@ -1763,3 +1763,19 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert!(text(&r).contains("refused:lemonade-relay:delegate-unguarded"));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
+
+/// 2764-kezp (a) red arm 5: the admin routes stay denied (ruling (b)):
+/// load, unload, pull and delete never match the allowlist, on any method;
+/// the embeddings route does (control).
+#[test]
+fn load_unload_pull_and_delete_stay_denied() {
+    for p in ["load", "unload", "pull", "delete"] {
+        for m in ["GET", "POST", "PUT", "DELETE"] {
+            assert!(
+                find_route(m, &format!("/api/v1/{p}")).is_none(),
+                "{m} /api/v1/{p}"
+            );
+        }
+    }
+    assert!(find_route("POST", "/api/v1/embeddings").is_some());
+}

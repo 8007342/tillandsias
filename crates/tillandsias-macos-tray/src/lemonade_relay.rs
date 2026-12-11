@@ -50,6 +50,19 @@ pub(crate) fn profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String
     }
 }
 
+/// DRAFT (2764-kezp (a), awaiting the operator): whether the relay runs. An
+/// explicit off (`0`, `off`, `false`, `no`) ALWAYS wins; an explicit on runs
+/// it; otherwise (unset, empty, anything else) it runs exactly when this
+/// Mac's Lemonade answers on its loopback port. Replaces the #1747 dark
+/// default on macOS only; `opted_in_from` (Windows, Linux host) is unchanged.
+pub(crate) fn mac_relay_enabled(flag: Option<&str>, lemonade_answers: bool) -> bool {
+    match flag.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => lemonade_answers,
+    }
+}
+
 /// ORDER 2764-kezp: why this Mac's Lemonade is not relayed, for the guest to
 /// hand its forges as `TILLANDSIAS_LEMONADE_UNAVAILABLE`. Something answering
 /// on Lemonade's loopback port means only the relay is off; otherwise an
@@ -212,13 +225,16 @@ pub(crate) mod vz {
 
     /// ORDER 2764-kezp: probe this Mac's Lemonade (a loopback connect, no
     /// request sent) and send the guest `LemonadeHostState`.
-    async fn report_host_state(vz: Arc<VzRuntime>) -> io::Result<()> {
-        let answers = tokio::time::timeout(
+    async fn lemonade_answers() -> bool {
+        tokio::time::timeout(
             Duration::from_secs(1),
             tokio::net::TcpStream::connect(RelayConfig::tray_default().upstream),
         )
         .await
-        .is_ok_and(|r| r.is_ok());
+        .is_ok_and(|r| r.is_ok())
+    }
+
+    async fn report_host_state(vz: Arc<VzRuntime>, answers: bool) -> io::Result<()> {
         let installed = answers
             || super::lemonade_installed_in(
                 std::env::var("PATH").ok().as_deref(),
@@ -263,10 +279,12 @@ pub(crate) mod vz {
     /// boot. Called on every guest Ready transition, which is how a VM restart
     /// reaches the tray. The opt-in gate is its first statement.
     pub(crate) async fn announce(vz: Arc<VzRuntime>) -> io::Result<()> {
-        if !relay_opted_in() {
-            // 2764-kezp: dark, but never silent. Tell the guest why, so a
+        let answers = lemonade_answers().await;
+        let flag = std::env::var("TILLANDSIAS_LEMONADE_RELAY").ok();
+        if !super::mac_relay_enabled(flag.as_deref(), answers) {
+            // 2764-kezp: off, but never silent. Tell the guest why, so a
             // forge's embed refusal names this host's real state.
-            return report_host_state(vz).await;
+            return report_host_state(vz, answers).await;
         }
         let relay = relay(&vz).map_err(io::Error::other)?;
         let snap = ControlWireLanes { vz: vz.clone() }.fetch().await?;
@@ -346,17 +364,33 @@ mod tests {
         assert!(none.roles.is_empty(), "{why}");
     }
 
-    /// The relay lands dark: unset or anything but an explicit yes is OFF, and
-    /// announce's first statement is the gate, the only path that arms the
-    /// dialer (the Windows tray's #1747 pin, for the macOS half).
+    /// DRAFT (2764-kezp (a)) red arm 1: an explicit off ALWAYS wins, even
+    /// with Lemonade answering. Red arm 2: the default is on exactly when
+    /// Lemonade answers; with nothing answering the relay stays off. An
+    /// explicit on runs it. Announce's gate still precedes the only `.arm(`.
     #[test]
-    fn the_tray_is_dark_when_the_flag_is_unset() {
-        for off in [None, Some(""), Some("0"), Some("off"), Some("yes please")] {
-            assert!(!opted_in_from(off), "{off:?} must leave the relay dark");
+    fn an_explicit_off_always_wins_and_the_default_follows_lemonade() {
+        for off in ["0", "off", "OFF", " false ", "no"] {
+            assert!(
+                !mac_relay_enabled(Some(off), true),
+                "{off:?} must win over a live Lemonade"
+            );
         }
-        for on in [Some("1"), Some("on"), Some("TRUE")] {
-            assert!(opted_in_from(on), "{on:?} opts in");
+        for unset in [None, Some(""), Some("yes please")] {
+            assert!(
+                !mac_relay_enabled(unset, false),
+                "{unset:?}: nothing answers, stays off"
+            );
+            assert!(
+                mac_relay_enabled(unset, true),
+                "{unset:?}: Lemonade answers, the default runs it"
+            );
         }
+        for on in ["1", "on", "TRUE", "yes"] {
+            assert!(mac_relay_enabled(Some(on), false), "{on:?} runs it");
+        }
+        // The other hosts' opt-in is unchanged: still dark by default.
+        assert!(!opted_in_from(None) && !opted_in_from(Some("yes please")));
         let src = include_str!("lemonade_relay.rs");
         let src = &src[..src.find("#[cfg(test)]").expect("test module")];
         let code: String = src
@@ -368,9 +402,21 @@ mod tests {
             .find("pub(crate) async fn announce(")
             .expect("announce path");
         let body = &code[at..];
-        let gate = body.find("relay_opted_in()").expect("the opt-in gate");
+        let gate = body.find("mac_relay_enabled(").expect("the gate");
         let arm = body.find(".arm(").expect("the dialer is armed in announce");
         assert!(gate < arm, "the gate precedes arming the dialer");
+        // Red arm 3: the Mac side never listens. The tray only dials out
+        // (vsock to the guest, TCP to 127.0.0.1:13305); nothing on the host,
+        // the LAN or the guest can connect to it.
+        for listener in ["TcpListener", "UnixListener", "UdpSocket", ".bind("] {
+            assert!(
+                !code.contains(listener),
+                "the macOS relay must not use {listener}"
+            );
+        }
+        // Red arm 4: the upstream is fixed loopback 127.0.0.1:13305.
+        let up = RelayConfig::tray_default().upstream;
+        assert!(up.ip().is_loopback() && up.port() == 13305, "{up}");
         assert_eq!(
             code.matches(".arm(").count(),
             1,
