@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with a slice of 2764-kezp (memo's design call 2026-12-10: a typed reason beats model-not-served until the router pulls the embedder).
+events:
+  - packet_id: macos-local-experts-out-of-the-box
+    event:
+      type: note
+      ts: "2026-12-11T17:40:38Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice: resolve_embed_pair now tells "no embedder pulled" from "a different embedder". When a Lemonade candidate answers but its /models lists no entry labelled "embeddings" (measured on this Mac 2026-12-11: host Lemonade lists 18 models, none an embedder; its catalog's 5 embedders are all downloaded:false), the verdict is model-not-served:embed-pair:host-lemonade-embedder-not-pulled:<model>:<tried> with remedy pull-an-embedding-model-into-host-lemonade-e.g.-lemonade-server-pull-<model>. The verdict head is unchanged, so callers matching model-not-served still match. A Lemonade listing a different embedder keeps the plain verdict (negative control). litmus:embed-pair-one-source 10 -> 12 arms; arm 9 red under a mutant that never sets the flag. Open: the router-owned pull and preload on macOS (memo's design), and the live proof on the next release's darwin smoke.
