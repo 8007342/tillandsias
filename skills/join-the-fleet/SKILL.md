@@ -449,7 +449,7 @@ there.
 
 ## 4 — Attestation
 
-- **Full-mode marker**: `scripts/mo-full-attest.sh self` prints the verified
+- **Full-mode marker**: `tillandsias-plan script run scripts/lua/mo-full-attest.lua self` prints the verified
   `MO-FULL:` line; `record` appends it to `plan/mo-full-attestations.d/<host>.md`.
   Never type a SHA (651-2x5s). On a work ref the marker attests the work ref:
   `self` reads the current branch and requires its pushed head to converge.

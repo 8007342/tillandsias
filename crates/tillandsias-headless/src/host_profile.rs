@@ -80,7 +80,7 @@ fn host_ram_gb() -> Option<f64> {
     None
 }
 
-fn vm_guest() -> bool {
+pub(crate) fn vm_guest() -> bool {
     crate::lemonade_lane::marker_present(
         std::path::Path::new(crate::lemonade_lane::STATE_DIR),
         crate::lemonade_lane::VM_GUEST_MARKER,

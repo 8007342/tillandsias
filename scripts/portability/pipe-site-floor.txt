@@ -354,7 +354,6 @@ scripts scripts/dev-inference-ensure.sh 16
 scripts scripts/diagnose-macos-provision.sh 3
 scripts scripts/drain-queue.sh 8
 scripts scripts/e2e-preflight.sh 9
-scripts scripts/e2e-step2-linux.sh 6
 scripts scripts/e2e-step2-macos.sh 3
 scripts scripts/ensure-cosign.sh 2
 scripts scripts/ensure-nvidia-cdi.sh 10
@@ -385,7 +384,6 @@ scripts scripts/local-ci.sh 49
 scripts scripts/loop-success-probe.sh 1
 scripts scripts/manage-cache.sh 12
 scripts scripts/meta-orchestration-worktree-guard.sh 1
-scripts scripts/mo-full-attest.sh 4
 scripts scripts/native-scratch-dir.sh 1
 scripts scripts/nix-build-container.sh 23
 scripts scripts/nix-cache-service.sh 4
@@ -412,7 +410,6 @@ scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/test-check-credential-channel.sh 12
 scripts scripts/test-claims-fleet-visible.sh 13
-scripts scripts/test-git-mirror-vault-agent-auto-auth.sh 18
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9

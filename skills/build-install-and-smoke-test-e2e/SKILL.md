@@ -278,7 +278,7 @@ push it. Otherwise continue; on Linux the Podman reset is mandatory.
 
 ### 2·Linux — Podman reset
 
-**Prefer `scripts/e2e-step2-linux.sh "$LOG_DIR"`**, which sequences reset →
+**Prefer `"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/e2e-step2-linux.lua -- "$LOG_DIR"`** (ported from `scripts/e2e-step2-linux.sh`, 2783-xzrz; it ends in `ok:e2e-step2-linux:6-steps` or names the failed step), which sequences reset →
 capture → empty-store assert → clearer → cold-state probe → straggler probe
 correctly. The inline block below had the 727-kmks defect one section after
 naming it: `scripts/clear-vault-host-credentials.sh` used to run between the
@@ -300,7 +300,7 @@ test "$RESET_RC" -eq 0
   # ORDER 900-z3kv: the store is not the whole room. The reset reaches neither
   # the keychain items, the fallback_* files, nor the host vault-data directory,
   # so without this the next --init RECOVERS a months-old share instead of
-  # re-initialising. scripts/e2e-step2-linux.sh calls the clearer for you; if you
+  # re-initialising. scripts/lua/e2e-step2-linux.lua calls the clearer for you; if you
   # run the reset by hand, run the clearer too or the room is not clean.
   scripts/clear-vault-host-credentials.sh
   # An empty Podman store is not a clean room (1149-vgn2): pirria's smoke
@@ -316,7 +316,7 @@ test "${PIPESTATUS[0]}" -eq 0
 test "${PIPESTATUS[0]}" -eq 0
 ```
 
-(`scripts/e2e-step2-linux.sh` runs this same sequence including the probe.)
+(`scripts/lua/e2e-step2-linux.lua` runs this same sequence including the probe.)
 
 #### Teardown straggler guard (order 386)
 

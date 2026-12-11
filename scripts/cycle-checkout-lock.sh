@@ -420,7 +420,7 @@ case "$cmd" in
         echo "ok:checkout-lock:released"
         ;;
     mark-attested)
-        # Called by `mo-full-attest.sh record` once the verified marker is in
+        # Called by `mo-full-attest.lua record` once the verified marker is in
         # the ledger (order 899-q9di). Marks the cycle finished so the NEXT
         # acquire reclaims the lock instead of refusing to the holder's own
         # successor. Best-effort and never fatal: a cycle that attested but
