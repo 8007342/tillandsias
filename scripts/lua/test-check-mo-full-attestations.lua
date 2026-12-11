@@ -70,10 +70,11 @@ local function only_ledger(name, body)
 end
 
 -- No host label on the Lua side means no source answers: MO_FULL_HOST unset,
+-- bash present (so the shared probe RUNS and finds nothing, rather than not running),
 -- no hostname or uname on PATH, an empty hostname file (case 11).
 local NOHOST = T:scratch("nohost")
 fs.mkdir(NOHOST.rel .. "/bin")
-for _, tool in ipairs{ "git", "cat", "test" } do
+for _, tool in ipairs{ "git", "cat", "test", "bash" } do
     local at = fixture.which(tool)
     if not at then T:refuse("setup:no-" .. tool) end
     T:run{ "ln", "-s", at, NOHOST.abs .. "/bin/" .. tool }

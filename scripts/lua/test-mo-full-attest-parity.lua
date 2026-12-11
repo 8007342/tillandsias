@@ -34,6 +34,8 @@ fs.mkdir(OLD.rel .. "/scripts")
 fs.write(OLD.rel .. "/scripts/mo-full-attest.sh", old_src)
 fs.write(OLD.rel .. "/scripts/agent-identity.sh", fs.read("scripts/agent-identity.sh") or T:refuse("setup:no-agent-identity"))
 local OLD_SH = OLD.abs .. "/scripts/mo-full-attest.sh"
+-- record re-invokes "$0" self, so the copy must be executable
+if proc.run{ argv = { "chmod", "+x", OLD_SH }, timeout_ms = 10000 }.code ~= 0 then T:refuse("setup:chmod") end
 log.raw("  parity against the .sh at " .. old_from)
 local PATH = env.get("PATH")
 

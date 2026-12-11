@@ -20,7 +20,7 @@
 --   * after a clean pass, capability-roster hosts with no ledger file are
 --     named (NEVER ATTESTED), advisory.
 --
--- The host label comes from `mo-full-attest.sh host`, exactly as the .sh got
+-- The host label comes from `mo-full-attest.lua host`, exactly as the .sh got
 -- it: that script is the single source of truth for the label.
 --
 -- Verdict (one stdout line; diagnostics on stderr):
@@ -41,14 +41,14 @@ local function trim(s) return (s or ""):gsub("^%s+", ""):gsub("%s+$", "") end
 
 -- the host label, from the single source of truth: common.mofull_host, the
 -- same function mo-full-attest.lua's record writes with (2779-h9hn; this ran
--- `bash -s` on mo-full-attest.sh host before)
-local host = (require "common.mofull_host").label(nil) or ""
+-- `bash -s` on mo-full-attest.lua host before)
+local host = (require "common.mofull_host").label(nil, (arg or {})[0]) or ""
 local own_file = ""
 if host ~= "" and fs.exists(LEDGER .. "/" .. host .. ".md") then own_file = LEDGER .. "/" .. host .. ".md" end
 local have_dir = fs.list(LEDGER) ~= nil
 if host == "" and have_dir then
     log.raw("REFUSED: " .. LEDGER)
-    log.raw("   cannot resolve this host label (scripts/mo-full-attest.sh host returned empty)")
+    log.raw("   cannot resolve this host label (scripts/lua/mo-full-attest.lua host returned empty)")
     log.raw("   without it every ledger degrades to a grammar sweep and fabricated markers pass")
     verdict.emit("violation:mo-full-attestations:host-unresolved", 1)
 end

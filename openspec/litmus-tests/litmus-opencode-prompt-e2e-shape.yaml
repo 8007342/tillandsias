@@ -7,7 +7,7 @@
 # Full-mode runs additionally require the typed `MO-FULL:` terminal marker
 # (order 614-2gqx): the launch step rejects exit zero when the marker is
 # absent, malformed, claims an unpushed local commit, or the claimed remote
-# head is never reached. The hermetic fixture (scripts/mo-full-attest.sh fixture)
+# head is never reached. The hermetic fixture (scripts/lua/test-mo-full-attest-parity.lua)
 # proves that gate fails loud for each breach shape before any launch happens.
 #
 # NOTE: Requires forge image built, tillandsias on PATH, and git-mirror
@@ -30,7 +30,7 @@ preconditions:
   - tillandsias binary is installed and on PATH
   - forge image is built and available locally
   - git remote origin is reachable and credential channel is active
-  - scripts/mo-full-attest.sh exists (its fixture mode carries the arms)
+  - scripts/lua/mo-full-attest.lua exists (test-mo-full-attest-parity.lua carries the arms)
   - scripts/meta-orchestration-worktree-guard.sh and scripts/lua/test-worktree-boundary-guard.lua exist
 
 critical_path:

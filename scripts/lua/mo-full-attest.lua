@@ -1,13 +1,22 @@
 -- @trace order:2779-h9hn, order:614-2gqx, spec:meta-orchestration
 -- @env PATH HOME PWD TMPDIR MO_FULL_HOST TILLANDSIAS_ETC_HOSTNAME MO_FULL_REMOTE_PROBE MO_FULL_DISPOSITION MO_FULL_BOUNDARY_STAMP MO_FULL_RECORDING MO_FULL_RECORD_STAMP LITMUS_GIT_DELTA_TIMEOUT_S
 --
--- mo-full-attest.lua — Lua port, stage 1, of scripts/mo-full-attest.sh's
--- `check` and `self` subcommands, on common.git (2777-8kch). The .sh stays the
--- one every consumer calls; test-mo-full-attest-parity.lua runs both over the
--- same scenarios. `record`, `host` and the embedded fixture are stage 2.
+-- mo-full-attest.lua — full-mode terminal attestation for meta-orchestration
+-- (614-2gqx), on common.git (2777-8kch). Ported from scripts/mo-full-attest.sh,
+-- which is RETIRED (2779-h9hn); test-mo-full-attest-parity.lua still runs the
+-- .sh's last version, read from git, beside this over every scenario its
+-- embedded fixture had, plus the self/record boundary cases.
 --
 --   tillandsias-plan script run scripts/lua/mo-full-attest.lua check <log> [timeout-s]
 --   tillandsias-plan script run scripts/lua/mo-full-attest.lua self [timeout-s]
+--   tillandsias-plan script run scripts/lua/mo-full-attest.lua record [ledger] [timeout-s]
+--   tillandsias-plan script run scripts/lua/mo-full-attest.lua host
+--
+-- Callers: finalize-cycle.sh (record, self; it re-sorts self's streams so
+-- stdout carries only the MO-FULL line), litmus-opencode-e2e-launch.sh (check).
+-- The ledger's host label is common.mofull_host, shared with
+-- check-mo-full-attestations.lua; the node name inside it is
+-- scripts/agent-identity.sh's tillandsias_node_name (743-mgf3).
 --
 -- GRAMMAR. The runner admits only house verdict words, so the .sh's
 -- `MO-FULL: …` line maps one to one; the .sh's sentence goes to stderr:
@@ -154,7 +163,7 @@ local function self_attest(timeout_s, recording)
         local rstamp = getenv("MO_FULL_RECORD_STAMP") or ((gd or ".git") .. "/mo-full-recorded")
         local recorded = ((cat(rstamp) or ""):gsub("%s", ""))
         if recorded == "" then
-            fail("no-ledger-record", "this cycle wrote no durable ledger record — run 'scripts/mo-full-attest.sh record' AFTER the work push succeeds, then commit and push the ledger; do NOT emit a marker")
+            fail("no-ledger-record", "this cycle wrote no durable ledger record — run 'tillandsias-plan script run scripts/lua/mo-full-attest.lua record' AFTER the work push succeeds, then commit and push the ledger; do NOT emit a marker")
         end
         if G.is_ancestor(recorded, head, C) ~= true then
             fail("record-not-ancestor", "the ledger record names " .. recorded .. ", which HEAD " .. head ..
@@ -173,7 +182,7 @@ end
 
 -- host: common.mofull_host, shared with check-mo-full-attestations.lua.
 local MH = require "common.mofull_host"
-local function host_label() return MH.label(C) end
+local function host_label() return MH.label(C, (arg or {})[0]) end
 
 local function append(path, body)
     local d = path:match("^(.*)/[^/]*$")
@@ -198,10 +207,10 @@ local function record_attest(ledger, timeout_s)
     local body = ""
     if not exists then
         body = "# MO-FULL attestation ledger — <host>.md (see methodology/mo-full-attestation.yaml)\n" ..
-            "# One verified marker per cycle, appended by: scripts/mo-full-attest.sh record\n" ..
+            "# One verified marker per cycle, appended by: tillandsias-plan script run scripts/lua/mo-full-attest.lua record\n" ..
             "# Grammar: MO-FULL: <COMPLETE|BLOCKED> <LOCAL_SHA> <BRANCH> <REMOTE_SHA> (LOCAL_SHA == REMOTE_SHA)\n" ..
             "# Verified at write time: startup boundary (717-3bvv) + remote convergence (614-2gqx).\n" ..
-            "# Gate: scripts/check-mo-full-attestations.sh (./build.sh --check).\n"
+            "# Gate: scripts/lua/check-mo-full-attestations.lua (./build.sh --check).\n"
     end
     body = body .. "\n## " .. os.date("!%Y-%m-%dT%H:%M:%SZ") .. " " .. host .. "\n" .. marker .. "\n"
     if not append(ledger, body) then fail("record-ledger-unwritable", "record: could not append to " .. ledger) end
@@ -226,5 +235,5 @@ elseif cmd == "host" then
     if h == "" then verdict.emit("could-not-run:mo-full:host-label", 3) end
     verdict.emit("ok:mo-full:host:" .. h, 0)
 end
-log.raw("usage: mo-full-attest.lua {check <log-file> [timeout-s]|self [timeout-s]|record [ledger] [timeout-s]|host} (fixture: scripts/mo-full-attest.sh)")
+log.raw("usage: mo-full-attest.lua {check <log-file> [timeout-s]|self [timeout-s]|record [ledger] [timeout-s]|host}")
 verdict.emit("refused:mo-full:usage", 1)

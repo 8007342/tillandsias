@@ -167,13 +167,14 @@ bash(table.concat({
     "set -e",
     "rm -rf '" .. att .. "'; mkdir -p '" .. att .. "/scripts/lua' '" .. att .. "/plan/mo-full-attestations.d'",
     "cp '" .. ROOT .. "/scripts/lua/check-mo-full-attestations.lua' '" .. att .. "/scripts/lua/'",
-    "printf '#!/bin/sh\\necho fixture-nonledger-host\\n' > '" .. att .. "/scripts/mo-full-attest.sh'; chmod +x '" .. att .. "/scripts/mo-full-attest.sh'",
+    -- 2779-h9hn: the checker requires common.mofull_host (and git, proc); the label is MO_FULL_HOST
+    "mkdir -p '" .. att .. "/lib/lua/common' && cp '" .. ROOT .. "/lib/lua/common/mofull_host.lua' '" .. ROOT .. "/lib/lua/common/git.lua' '" .. ROOT .. "/lib/lua/common/proc.lua' '" .. ROOT .. "/lib/lua/common/shell.lua' '" .. att .. "/lib/lua/common/'",
     "printf '# grammar\\n    MO-FULL: COMPLETE <sha> <branch> <sha>\\n' > '" .. att .. "/plan/mo-full-attestations.d/README.md'",
     "cd '" .. att .. "' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm f",
 }, "\n"))
 local function att_run()
     local r = proc.run({ argv = { PLAN, "script", "run", att .. "/scripts/lua/check-mo-full-attestations.lua" },
-        cwd = att, env = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_REPO_ROOT = att }, timeout_ms = 60000 })
+        cwd = att, env = { PATH = env.get("PATH") or "/usr/bin:/bin", TILLANDSIAS_REPO_ROOT = att, MO_FULL_HOST = "fixture-nonledger-host" }, timeout_ms = 60000 })
     return r.code, text.trim(r.stdout or "")
 end
 local ok_rc, ok_out = att_run()

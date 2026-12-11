@@ -26,7 +26,7 @@
 # by hand today, in the same order, with the same verdicts. This script resolves
 # the STATE_DIR — the one fumble that cost two hosts an exchange each — and
 # refuses at the first failure. It weakens no proof: the marker is still emitted
-# by `mo-full-attest.sh self`, which verifies remote convergence itself.
+# by `mo-full-attest.lua self`, which verifies remote convergence itself.
 #
 # usage: scripts/finalize-cycle.sh <branch> [commit-message-file]
 set -uo pipefail
@@ -150,7 +150,7 @@ rec="$(_mofull record 2>&1)"; rc=$?
 printf '%s\n' "$rec"
 # ACCEPT BOTH DISPOSITIONS. This tested `^MO-FULL: COMPLETE` only, so a BLOCKED
 # cycle — a documented, first-class terminal disposition (meta-orchestration
-# SKILL.md:115, and mo-full-attest.sh:258 validates it explicitly) — was reported
+# SKILL.md:115, and mo-full-attest.lua:258 validates it explicitly) — was reported
 # as `record-failed` AFTER `record` had already appended a perfectly good ledger
 # line. MEASURED on macuahuitl 2026-09-06T06:44:49Z: rc=0, the line written, and
 # finalize refused anyway, leaving the ledger DIRTY with an unrecorded
