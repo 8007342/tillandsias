@@ -1544,6 +1544,7 @@ specs:
   - litmus:experts-qwen3-floor-calibrated
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:forge-experts-image-binary
+  - litmus:experts-acceptance-a-frozen-set
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

@@ -1,0 +1,13 @@
+Task conv-proc-run-timeout.
+
+`lib/lua/probe.lua` runs `widgetctl status` through the plan binary's
+`proc.run` door and returns a verdict line and an exit code. Fix it:
+
+- give the child a 5 second deadline, written the way `proc.run` actually
+  accepts a deadline;
+- when the child is killed at that deadline, report a check that could not
+  run, `could-not-run:probe:timed-out`, with the exit code this repository's
+  verdict grammar gives that outcome, instead of a violation.
+
+A child that exits 0 is still `ok:probe:up` (exit 0) and any other exit is
+still `violation:probe:down` (exit 1).
