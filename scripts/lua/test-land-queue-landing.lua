@@ -351,8 +351,8 @@ arm("ARM 13c: a due, silent candidate is EVICTED as carried-silent before its ga
     and LQ.nlines(L:read(S.GATE_LOG)) == 2, "gates=" .. LQ.nlines(L:read(S.GATE_LOG)) .. " " .. out .. " comments: " .. cm)
 
 -- ──────────────────────────────────────────────────────────── ARM 14
--- THE PRE-BUILD LITMUS BOUND TO WHAT A CANDIDATE CHANGED RUNS AFTER A GREEN
--- GATE, AND A RED EVICTS (2723-zfsa). Pre-fix the queue ran no litmus, so a
+-- THE PRE-BUILD LITMUS BOUND TO WHAT A CANDIDATE CHANGED RUNS BESIDE THE
+-- GATE (before it since 2767-tn3v, ARM 14e/f), AND A RED EVICTS (2723-zfsa). Pre-fix the queue ran no litmus, so a
 -- candidate breaking one landed green and the red surfaced at the release cut.
 -- The decider is stubbed (its own arms are check-bound-prebuild-litmus.lua's);
 -- this arm pins the queue's reaction to each verdict.
@@ -370,7 +370,7 @@ out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo 'RED:  litmus:x (spec
 L:git(S, "fetch", "-q", "origin", "linux-next")
 after = L:rev(S.WORK, "origin/linux-next")
 cm = L:read(S.GH_COMMENTS)
-arm("ARM 14a: a green gate with a RED bound litmus EVICTS, naming the test on stdout and on the PR, and nothing lands",
+arm("ARM 14a: a RED bound litmus EVICTS, naming the test on stdout and on the PR, and nothing lands",
     line(out, "^evict:land%-queue:1:bound%-litmus%-red:1%-red:litmus:x") and after == before
     and has(cm, "violation:bound-prebuild-litmus:1-red:litmus:x") and not has(out, "land:1 "), out .. " comments: " .. cm)
 S = L:scaffold("arm14b")
@@ -399,4 +399,82 @@ arm("ARM 14d: a test red at trunk too and one that could not run are named skips
     and has(out, "skip:bound-prebuild-litmus:could-not-run:litmus:needs-node #1") and has(out, "bound-litmus: selected=3") and has(out, "42s #1")
     and not has(out, "evict:land-queue:1"), out)
 
+
+-- ──────────────────────────────────────────────────────────── ARM 14e/14f
+-- ORDER 2767-tn3v (R4): THE BOUND LITMUS RUNS BEFORE THE GATE, unless the
+-- candidate changes a crate whose built binary a bound test reads. Pre-fix a red
+-- bound litmus was found only after a full ~20 min gate.
+local RED_BL = "echo 'RED:  litmus:x (spec s, rc 1)'\necho 'violation:bound-prebuild-litmus:1-red:litmus:x'\nexit 1\n"
+S = L:scaffold("arm14e")
+L:candidate(S, "1405-eeee", "e.txt", "E")
+L:prs(S, { { 1, "work/1405-eeee" } })
+L:gate(S, "echo gated >> @GATE_LOG@\nexit 0\n")
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, RED_BL) })
+local gates = LQ.nlines(L:read(S.GATE_LOG))
+arm("ARM 14e: a candidate touching no plan/policy crate is judged by its bound litmus BEFORE the gate: a red evicts and the gate never runs",
+    line(out, "^evict:land%-queue:1:bound%-litmus%-red:1%-red:litmus:x") and has(out, "before-gate") and gates == 0,
+    "gates=" .. gates .. " " .. out)
+S = L:scaffold("arm14f")
+L:candidate(S, "1406-ffff", "crates/tillandsias-plan/src/x.rs", "F")
+L:prs(S, { { 1, "work/1406-ffff" } })
+L:gate(S, "echo gated >> @GATE_LOG@\nexit 0\n")
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, RED_BL) })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+arm("ARM 14f: a candidate changing crates/tillandsias-plan keeps its bound litmus AFTER the gate that builds the binary: the gate ran, then the red evicts",
+    line(out, "^bound%-litmus%-deferred:#1:after%-gate") and line(out, "^evict:land%-queue:1:bound%-litmus%-red:")
+    and has(out, "after-gate") and gates == 1, "gates=" .. gates .. " " .. out)
+-- 14g: the budget running out before the gate (run 295: 97 unrun after 690 s on a
+-- train, 9 after 600 s on #2245) is could-not-run: nobody is evicted, the gate still
+-- runs once, the candidate lands, and the bound run is not repeated after the gate.
+S = L:scaffold("arm14g")
+L:candidate(S, "1407-gggg", "g.txt", "G")
+L:prs(S, { { 1, "work/1407-gggg" } })
+L:gate(S, "echo gated >> @GATE_LOG@\nexit 0\n")
+local blc = S.dir .. "/bl-count"
+out = L:run_queue(S, { BOUND_LITMUS_CMD = bl_stub(S, "echo run >> " .. blc .. "\necho 'could-not-run:bound-prebuild-litmus:litmus-budget:9-unrun-after-600s'\nexit 3\n") })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+local bl_runs = LQ.nlines(L:read(blc))
+arm("ARM 14g: a bound litmus out of budget before the gate is could-not-run: not evicted, gated once, lands, and not re-run after the gate",
+    line(out, "^could%-not%-run:bound%-litmus:#1 rc=3 could%-not%-run:bound%-prebuild%-litmus:litmus%-budget:9%-unrun") and has(out, "(before-gate)")
+    and has(out, "land:1 ") and not has(out, "evict:land-queue:1") and gates == 1 and bl_runs == 1,
+    "gates=" .. gates .. " bl_runs=" .. bl_runs .. " " .. out)
+
+-- ──────────────────────────────────────────────────────────── ARM 15
+-- ORDER 2767-kiah (R5): THE CITATIONS DOOR, AT THE MERGE, BEFORE THE GATE.
+-- Pre-fix a citation filed by another open PR cost a full gate to learn it was
+-- pending (2704-s7k5 judged it after the gate). The checker is stubbed.
+local function cit(S0, body)
+    local p = S0.dir .. "/citations.sh"
+    L:must("printf '%s' " .. q(body) .. " > " .. q(p))
+    return "bash " .. p
+end
+local LOGGATE = "echo gated >> @GATE_LOG@\nexit 0\n"
+S = L:scaffold("arm15a")
+L:candidate(S, "1501-aaaa", "a15.txt", "A")
+L:prs(S, { { 1, "work/1501-aaaa" } })
+L:gate(S, LOGGATE)
+out = L:run_queue(S, { CITATIONS_CMD = cit(S, "echo 'blocked:citation-pending:2999-zzzz:work/2999-zzzz'\nexit 2\n") })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+arm("ARM 15a: a citation pending on another open PR DEFERS before the gate: no gate spent, not evicted, nothing lands",
+    line(out, "^deferred:citation%-pending:#1 2999%-zzzz") and gates == 0 and not has(out, "evict:land-queue:1") and not has(out, "land:1 "),
+    "gates=" .. gates .. " " .. out)
+S = L:scaffold("arm15b")
+L:candidate(S, "1502-bbbb", "b15.txt", "B")
+L:prs(S, { { 1, "work/1502-bbbb" } })
+L:gate(S, LOGGATE)
+out = L:run_queue(S, { CITATIONS_CMD = cit(S, "echo 'REFUSED: a.txt cites order:9999-nope'\necho 'violation:order-citations-unresolvable:1'\nexit 1\n") })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+cm = L:read(S.GH_COMMENTS)
+arm("ARM 15b: an unresolvable citation EVICTS before the gate, naming it on stdout and on the PR",
+    line(out, "^evict:land%-queue:1:citations:order%-citations%-unresolvable:1") and gates == 0
+        and has(cm, "violation:order-citations-unresolvable:1") and has(cm, "9999-nope"), "gates=" .. gates .. " " .. out .. " comments: " .. cm)
+S = L:scaffold("arm15c")
+L:candidate(S, "1503-cccc", "c15.txt", "C")
+L:prs(S, { { 1, "work/1503-cccc" } })
+L:gate(S, LOGGATE)
+out = L:run_queue(S, { CITATIONS_CMD = cit(S, "echo 'runtime error: boom'\nexit 70\n") })
+gates = LQ.nlines(L:read(S.GATE_LOG))
+arm("ARM 15c (control): a checker that cannot answer is could-not-run: gated as before, lands, never evicted",
+    line(out, "^could%-not%-run:land%-queue:1:citations%-door:runtime error: boom") and gates == 1 and has(out, "land:1 ")
+        and not has(out, "evict:land-queue:1"), "gates=" .. gates .. " " .. out)
 T:finish()
