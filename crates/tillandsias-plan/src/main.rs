@@ -9503,12 +9503,11 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                                     })
                                 })
                         });
-                    if let Some(h) = host {
-                        if claim_story_of(&ledger, &frag_dir, pid).is_none()
-                            && pk.get("story").is_none()
-                        {
-                            added.push((pid.to_string(), order, h));
-                        }
+                    if let Some(h) = host
+                        && claim_story_of(&ledger, &frag_dir, pid).is_none()
+                        && pk.get("story").is_none()
+                    {
+                        added.push((pid.to_string(), order, h));
                     }
                 }
             }
