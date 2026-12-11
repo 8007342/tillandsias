@@ -1,0 +1,34 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2699-7r59
+#
+# The refusal-calibration band analyzer (Lua port of
+# scripts/refusal-calibration/analyze-bands.sh): is there a cutoff that admits
+# every in-corpus question and refuses every near-miss, globally, by margin, and
+# per corpus.
+name: litmus:analyze-refusal-bands
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: analyze-refusal-bands.lua says YES only when the in-corpus floor sits above the near-miss ceiling, judges the margin on its own column, sorts per-corpus rows, refuses with no input; the fixture's mutant (gap compare always passes) is caught.
+severity: low
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the fixture: separable, overlap, margin, per-corpus, skips, refusals, a shipped result, mutant caught"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-analyze-refusal-bands.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:analyze-refusal-bands-fixture:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "refusal band analyzer judges separability correctly"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "analyze-refusal-bands"
+
+rollback:
+  on_failure: "read the FAIL arm: the gap or margin compare, the column read, or the refusal path drifted in scripts/lua/analyze-refusal-bands.lua"
+  command: "tillandsias-plan script run scripts/lua/test-analyze-refusal-bands.lua"

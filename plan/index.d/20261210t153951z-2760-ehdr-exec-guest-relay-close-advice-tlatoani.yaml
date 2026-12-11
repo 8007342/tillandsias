@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the client half of surface 2 of 2760-ehdr.
+events:
+  - packet_id: macos-cold-start-replies-advise-backoff
+    event:
+      type: note
+      ts: "2026-12-10T15:39:51Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        surface 2, client half: a relayed --exec-guest whose relay closed before the guest sent any output (guest_exec_relay drops the client when open() fails, i.e. a still-booting VM) now prints its error JSON with retry_after_s (10) and wait_advice; a failure after output carries none. Pinned by a_relay_closed_before_the_guest_answered_advises_a_wait (red under a mutant that always advises). NOT done, so the row stays open: the relay holding the call until the VM is up (an event, not a poll) instead of dropping it.

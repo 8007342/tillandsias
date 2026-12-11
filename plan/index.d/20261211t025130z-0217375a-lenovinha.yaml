@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-red-train-attributes-a-refused-path-to-its-member
+    field: status
+    value: in_progress
+    ts: "2026-12-11T02:51:30Z"
+    host: lenovinha
+
+events:
+  - packet_id: land-queue-red-train-attributes-a-refused-path-to-its-member
+    event:
+      type: note
+      ts: "2026-12-11T02:51:30Z"
+      host: lenovinha
+      summary: |-
+        claimed 2026-12-11T02:51:29Z by linux-lenovinha-claude-20261211t025129z: R5 — train red attributes refused path per member; citations door at merge; per-member native lint with reason

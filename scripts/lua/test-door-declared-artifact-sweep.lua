@@ -1,4 +1,5 @@
 -- @trace order:1630-dwab
+-- inputs: scripts/lua/check-bare-mktemp.lua lib/lua/common/ crates/tillandsias-plan/ build.sh scripts/portability/checkout-writers.txt
 -- @env PATH TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
 -- test-door-declared-artifact-sweep.lua — when the preflight door KILLs a
@@ -64,7 +65,7 @@ end
 local build = fs.read("build.sh")
 local CALL = '_pf_sweep_declared_artifacts "$_p" "$_out"'
 local parts = {}
-for _, n in ipairs({ "_pf_sweep_under", "_pf_sweep_guard_tmp", "_pf_sweep_fixture_scratch",
+for _, n in ipairs({ "_pf_sweep_under", "_pf_sweep_guard_tmp", "_pf_sweep_fixture_scratch", "_pf_sweep_kit_scratch",
     "_pf_sweep_declared_artifacts", "_pf_index_lock_held", "_pf_sweep_index_lock", "_pf_now", "_pf_run_guard" }) do
     local f = extract(build, n)
     if f ~= "" then parts[#parts + 1] = f end

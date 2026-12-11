@@ -67,6 +67,11 @@ end
 local REL = "target/plan-scratch/dr" .. tostring(math.random(1000, 9999))
 fs.mkdir(REL)
 local DIR = ROOT .. "/" .. REL
+-- lib-lane.sh judges the lane by running lua/lane.lua on the plan binary
+-- (2703-fjbp). Resolve it inside the checkout and pass it absolute, so the
+-- doctor never depends on the caller's PATH or CARGO_TARGET_DIR (84f37ff24).
+local PLAN_BIN = require("common.fixture").plan_binary()
+if PLAN_BIN == "" then verdict.could_not_run("tillandsias-doctor", "no plan binary resolved in the checkout") end
 
 local failed, passed = {}, 0
 local function arm(name, cond, got)
@@ -116,6 +121,7 @@ local r = run_doctor({
         TILLANDSIAS_PROJECT = "doctor-smoke",
         TILLANDSIAS_CONTROL_SOCKET = DIR .. "/s.s",
         TILLANDSIAS_DOCTOR_LIB_DIR = ROOT .. "/images/default",
+        TILLANDSIAS_PLAN_BIN = PLAN_BIN,
         TILLANDSIAS_DOCTOR_MCP_CONFIG = DIR .. "/config.json",
         TILLANDSIAS_DOCTOR_CHEATSHEETS = DIR .. "/sheets",
         TILLANDSIAS_DOCTOR_SRC_DIR = DIR,
@@ -152,10 +158,12 @@ arm("6 ROUTER both router rows are failed with a reason",
         and #direct.detail > 0 and #proxied.detail > 0,
     show(direct) .. " / " .. show(proxied))
 
-local lib = fs.read("images/default/lib-common.sh") or ""
-local ctx = lib:match("inject_startup_context%(%) {.-\n}\n") or ""
+-- The startup context is rendered from images/default/lua/startup-context.md.tmpl
+-- (it moved out of lib-common.sh's inject_startup_context), so read the template.
+local TMPL = "images/default/lua/startup-context.md.tmpl"
+local ctx = fs.exists(TMPL) and fs.read(TMPL) or ""
 arm("7 CONTEXT the forge startup context names tillandsias-doctor",
-    ctx:find("tillandsias-doctor", 1, true) ~= nil, #ctx > 0 and "inject_startup_context found" or "no inject_startup_context")
+    ctx:find("tillandsias-doctor", 1, true) ~= nil, #ctx > 0 and (TMPL .. " lacks tillandsias-doctor") or (TMPL .. " absent"))
 
 -- 2070-mtf9: a live listener plus the tray's lane-stale marker beside it.
 fs.mkdir(REL .. "/live")
@@ -169,6 +177,7 @@ if ok_l then
             TILLANDSIAS_PROJECT = "doctor-smoke",
             TILLANDSIAS_CONTROL_SOCKET = DIR .. "/live/m.s",
             TILLANDSIAS_DOCTOR_LIB_DIR = ROOT .. "/images/default",
+            TILLANDSIAS_PLAN_BIN = PLAN_BIN,
             TILLANDSIAS_DOCTOR_MCP_CONFIG = DIR .. "/none.json",
             TILLANDSIAS_DOCTOR_CHEATSHEETS = DIR .. "/sheets",
             TILLANDSIAS_DOCTOR_SRC_DIR = DIR,
@@ -198,6 +207,7 @@ local function base(extra)
         TILLANDSIAS_PROJECT = "doctor-smoke",
         TILLANDSIAS_CONTROL_SOCKET = DIR .. "/s.s",
         TILLANDSIAS_DOCTOR_LIB_DIR = ROOT .. "/images/default",
+        TILLANDSIAS_PLAN_BIN = PLAN_BIN,
         TILLANDSIAS_DOCTOR_MCP_CONFIG = DIR .. "/config.json",
         TILLANDSIAS_DOCTOR_CHEATSHEETS = DIR .. "/sheets",
         TILLANDSIAS_DOCTOR_SRC_DIR = DIR,

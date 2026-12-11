@@ -43,12 +43,16 @@ pub enum Outcome {
         avail: u64,
         threshold: u64,
         evicted: Vec<PathBuf>,
+        /// ORDER 2675-4mm8: (parent, child) for each candidate a nested
+        /// worktree kept from eviction.
+        kept_nested: Vec<(PathBuf, PathBuf)>,
     },
     /// Eviction ran out of candidates below the threshold.
     DiskLow {
         avail: u64,
         threshold: u64,
         evicted: Vec<PathBuf>,
+        kept_nested: Vec<(PathBuf, PathBuf)>,
     },
     /// Free space could not be read: fail closed.
     Unknown,
@@ -76,6 +80,17 @@ pub fn run(
 /// The eviction loop, with free space and removal passed in so a test can
 /// simulate a filesystem. `remove` returns false when a removal failed; that
 /// worktree is then skipped.
+///
+/// ORDER 2675-4mm8 — A WORKTREE THAT HOLDS ANOTHER IS NEVER EVICTED. Gate
+/// worktrees carry their own `target/work`, so worktrees nest:
+/// `target/work/<parent>/target/work/<child>`. Removing the parent deletes the
+/// child's directory too, and the clean+pushed check only ever looked at the
+/// parent. On lenovinha 2026-12-07 a forced run deleted a nested worktree that
+/// held one uncommitted path, and the dry run's would-evict list never named
+/// it. Now a candidate with any registered worktree still present beneath it
+/// is kept and reported in `kept_nested` as (parent, child). The child is
+/// judged on its own: when it is clean and pushed and is evicted first, a
+/// later pass may evict the parent.
 pub fn run_to(
     floor: Option<u64>,
     worktrees: &[Worktree],
@@ -88,33 +103,68 @@ pub fn run_to(
     };
     let threshold = floor.unwrap_or_else(|| threshold(first.total, l0));
     let mut avail = first.avail;
-    let mut evicted = Vec::new();
+    let mut evicted: Vec<PathBuf> = Vec::new();
+    let mut failed: Vec<PathBuf> = Vec::new();
+    let mut held: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut candidates: Vec<&Worktree> = worktrees.iter().filter(|w| w.clean && w.pushed).collect();
     candidates.sort_by_key(|w| w.head_time);
-    for w in candidates {
-        if avail >= threshold {
+    // The first registered worktree, not yet evicted, strictly beneath `parent`.
+    let nested_in = |parent: &Path, evicted: &[PathBuf]| -> Option<PathBuf> {
+        worktrees
+            .iter()
+            .map(|w| &w.path)
+            .filter(|p| p.as_path() != parent && p.starts_with(parent))
+            .find(|p| !evicted.contains(p))
+            .cloned()
+    };
+    // Passes until one evicts nothing: a child evicted late frees its parent.
+    loop {
+        let mut progressed = false;
+        for w in &candidates {
+            if avail >= threshold {
+                break;
+            }
+            if evicted.contains(&w.path) || failed.contains(&w.path) {
+                continue;
+            }
+            if let Some(child) = nested_in(&w.path, &evicted) {
+                held.retain(|(p, _)| p != &w.path);
+                held.push((w.path.clone(), child));
+                continue;
+            }
+            if !remove(&w.path) {
+                failed.push(w.path.clone());
+                continue;
+            }
+            evicted.push(w.path.clone());
+            progressed = true;
+            match space() {
+                Some(s) => avail = s.avail,
+                None => return Outcome::Unknown,
+            }
+        }
+        if !progressed || avail >= threshold {
             break;
         }
-        if !remove(&w.path) {
-            continue;
-        }
-        evicted.push(w.path.clone());
-        match space() {
-            Some(s) => avail = s.avail,
-            None => return Outcome::Unknown,
-        }
     }
+    // Every candidate a nested worktree held back and that was never evicted.
+    let kept_nested: Vec<(PathBuf, PathBuf)> = held
+        .into_iter()
+        .filter(|(p, _)| !evicted.contains(p))
+        .collect();
     if avail >= threshold {
         Outcome::Ok {
             avail,
             threshold,
             evicted,
+            kept_nested,
         }
     } else {
         Outcome::DiskLow {
             avail,
             threshold,
             evicted,
+            kept_nested,
         }
     }
 }
@@ -401,6 +451,7 @@ pub fn verdict(target: &Path, out: &Outcome) -> String {
             avail,
             threshold,
             evicted,
+            ..
         } => format!(
             "ok:disk-preflight:{t}:free={avail}:threshold={threshold}:evicted={}",
             evicted.len()
@@ -473,6 +524,28 @@ mod tests {
         (d, repo)
     }
 
+    /// A directory handle whose mtime can be set (ORDER 2402-57m9). On Windows a
+    /// directory opens only with FILE_FLAG_BACKUP_SEMANTICS, and set_modified needs
+    /// FILE_WRITE_ATTRIBUTES; `File::open` asks for neither, so the fixture died with
+    /// "Access is denied" (os error 5) before any arm ran. Elsewhere it is File::open.
+    fn open_dir_for_mtime(dir: &Path) -> std::fs::File {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            std::fs::OpenOptions::new()
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(dir)
+                .unwrap()
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::File::open(dir).unwrap()
+        }
+    }
+
     fn names(paths: &[PathBuf]) -> Vec<String> {
         paths
             .iter()
@@ -537,6 +610,7 @@ mod tests {
                 evicted,
                 avail,
                 threshold,
+                ..
             } => {
                 assert_eq!(names(evicted), ["pushed"]);
                 assert_eq!((*avail, *threshold), (GIB / 2, 2 * GIB));
@@ -633,8 +707,7 @@ mod tests {
             let s = t.join("debug/incremental").join(name);
             std::fs::create_dir_all(s.join("s-x")).unwrap();
             std::fs::write(s.join("s-x/query-cache.bin"), vec![1u8; 1000]).unwrap();
-            std::fs::File::open(&s)
-                .unwrap()
+            open_dir_for_mtime(&s)
                 .set_modified(
                     std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64),
                 )
@@ -775,5 +848,173 @@ mod tests {
         let p = prune_incremental(&t, &t, u64::MAX, false, space_by_cache(&t, 0));
         assert_eq!(p, Pruned::Kept("symlink"));
         assert_eq!(beside(&t).0.len(), 5000);
+    }
+
+    /// ORDER 2675-4mm8. A scratch repo with one clean, pushed `parent` worktree
+    /// and a `child` worktree registered INSIDE it at parent/target/work/child,
+    /// the layout gate worktrees produce. `child_state` is "dirty" (an
+    /// uncommitted file), "clean" (clean and pushed) or "unpushed" (clean, a
+    /// local commit). The parent's HEAD is the older, so it is tried first.
+    fn nested_fixture(child_state: &str) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        // 2705-anpk: canonical, because `git worktree list` reports canonical
+        // paths and these tests compare against them. On macOS the tempdir is
+        // /var/folders/... while git says /private/var/folders/..., so
+        // `w.path == parent` never matched and the test failed 3/3 on darwin.
+        // A no-op on Linux, where the temp root is not a symlink.
+        let base = d.path().canonicalize().unwrap();
+        let remote = base.join("remote.git");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&base, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "root"]);
+        git(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&repo, &["push", "-q", "origin", "main"]);
+        let parent = repo.join("target/work/parent");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "parent",
+                parent.to_str().unwrap(),
+                "origin/main",
+            ],
+        );
+        let child = parent.join("target/work/child");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "child",
+                child.to_str().unwrap(),
+                "origin/main",
+            ],
+        );
+        // target/ is ignored (info/exclude is shared by every worktree), as in
+        // the real checkout, so the nested child does not make the parent dirty.
+        std::fs::create_dir_all(repo.join(".git/info")).unwrap();
+        std::fs::write(repo.join(".git/info/exclude"), "target/\n").unwrap();
+        match child_state {
+            "dirty" => std::fs::write(child.join("scratch.txt"), "x").unwrap(),
+            "unpushed" => git(&child, &["commit", "-q", "--allow-empty", "-m", "local"]),
+            _ => {}
+        }
+        (d, repo, parent, child)
+    }
+
+    /// Evict with a threshold no eviction can reach, so every candidate is tried.
+    fn evict_all(repo: &Path, wts: &[Worktree]) -> Outcome {
+        let mut wts = wts.to_vec();
+        for w in wts.iter_mut() {
+            // parent older than child: the parent is tried first.
+            w.head_time = if w.path.ends_with("parent") { 1 } else { 2 };
+        }
+        run_to(
+            Some(100 * GIB),
+            &wts,
+            false,
+            || {
+                Some(Space {
+                    avail: GIB,
+                    total: 10 * GIB,
+                })
+            },
+            |p| remove_worktree(repo, p),
+        )
+    }
+
+    fn kept(out: &Outcome) -> Vec<(String, String)> {
+        let k = match out {
+            Outcome::Ok { kept_nested, .. } | Outcome::DiskLow { kept_nested, .. } => {
+                kept_nested.clone()
+            }
+            Outcome::Unknown => Vec::new(),
+        };
+        k.iter()
+            .map(|(p, c)| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    c.file_name().unwrap().to_string_lossy().into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// 2675-4mm8 arm 1: a clean, pushed parent holding a DIRTY nested worktree
+    /// is refused and names the child; the child's uncommitted file survives.
+    #[test]
+    fn a_parent_holding_a_dirty_nested_worktree_is_kept_and_names_it() {
+        let (_d, repo, parent, child) = nested_fixture("dirty");
+        let wts = list_worktrees(&repo).unwrap();
+        let p = wts
+            .iter()
+            .find(|w| w.path == parent)
+            .expect("parent listed");
+        assert!(
+            p.clean && p.pushed,
+            "the premise: the parent alone is evictable: {p:?}"
+        );
+        let out = evict_all(&repo, &wts);
+        assert_eq!(
+            kept(&out),
+            [("parent".to_string(), "child".to_string())],
+            "{out:?}"
+        );
+        assert!(parent.exists(), "the parent was evicted");
+        assert!(
+            child.join("scratch.txt").exists(),
+            "the nested dirty file was lost"
+        );
+    }
+
+    /// 2675-4mm8 arm 2: a parent holding a CLEAN, pushed nested worktree is
+    /// refused while the child is there; the child is evicted on its own merit,
+    /// and only then the parent, in a later pass.
+    #[test]
+    fn a_parent_holding_a_clean_nested_worktree_goes_only_after_its_child() {
+        let (_d, repo, parent, child) = nested_fixture("clean");
+        let wts = list_worktrees(&repo).unwrap();
+        let out = evict_all(&repo, &wts);
+        match &out {
+            Outcome::DiskLow {
+                evicted,
+                kept_nested,
+                ..
+            } => {
+                assert_eq!(
+                    names(evicted),
+                    ["child", "parent"],
+                    "child first, then parent"
+                );
+                assert!(kept_nested.is_empty(), "{kept_nested:?}");
+            }
+            other => panic!("expected disk-low with both evicted, got {other:?}"),
+        }
+        assert!(!parent.exists() && !child.exists());
+    }
+
+    /// 2675-4mm8 arm 3: a clean nested worktree that cannot itself be evicted
+    /// (unpushed) still holds its parent.
+    #[test]
+    fn a_parent_holding_an_unevictable_clean_nested_worktree_is_kept() {
+        let (_d, repo, parent, child) = nested_fixture("unpushed");
+        let wts = list_worktrees(&repo).unwrap();
+        let out = evict_all(&repo, &wts);
+        assert_eq!(
+            kept(&out),
+            [("parent".to_string(), "child".to_string())],
+            "{out:?}"
+        );
+        assert!(parent.exists() && child.exists());
     }
 }

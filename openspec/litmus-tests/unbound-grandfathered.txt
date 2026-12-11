@@ -12,12 +12,10 @@
 # the gate and the fixture's negative control exists to catch exactly that
 # review smell. Sibling routing note from the packet: the two tray-menu
 # renders tests belong to the macos/windows lanes.
-litmus:ca-ephemeral
 litmus:control-dispatch-shape
 litmus:drain-vs-self-heal
 litmus:cross-platform-terminal-attach
 litmus:macos-tray-menu-renders
-litmus:mount-cleanup
 litmus:publish-local-e2e
 litmus:tray-host-control-socket-unix-shape
 litmus:vm-provisioning-idempotent

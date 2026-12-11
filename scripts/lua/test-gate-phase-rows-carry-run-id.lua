@@ -20,7 +20,7 @@ local T = fixture.new("gate-phase-rows-carry-run-id")
 local ROOT = fixture.repo_root()
 local W = T:scratch()
 
-local FNS = { "_now_ms", "_phase_close", "_step", "_phase_emit_timing", "_run", "_gate_run_id_begin" }
+local FNS = { "_now_ms", "_cpu_children_now", "_phase_close", "_step", "_phase_emit_timing", "_run", "_gate_run_id_begin" }
 local build = text.lines(fs.read("build.sh"))
 local body, missing = {}, {}
 for _, n in ipairs(FNS) do
@@ -79,4 +79,30 @@ T:arm("2 three phase rows are written", phases == 3, phases .. tail)
 T:arm("3 one build-check total row is written", totals == 1, totals .. tail)
 T:arm("4 all four rows carry one shared run_id", with_id == 4 and distinct == 1, with_id .. "/4 carry one, " .. distinct .. " distinct" .. tail)
 T:arm("5 every phase row carries wall_ms", with_wall == 3, with_wall .. tail)
+
+-- 6 (2633-t43m) a phase starts and closes under set -u when the CPU sample
+-- cannot be written: the fresh-worktree case (no target/), where
+-- _cpu_children_now returned before defining _PSI_NOW and the phase start died
+-- with "_PSI_NOW: unbound variable", killing ./build.sh --gate-steps . --gate-step N.
+fs.write(W.rel .. "/notarget.sh", [==[
+set -uo pipefail
+cd "$(dirname "$0")" || exit 2
+SCRIPT_DIR="$FIXTURE_ROOT"; FLAG_GRAPHS=true; CYAN=""; NC=""
+TILLANDSIAS_HOST_ID="fixturehost"
+export TILLANDSIAS_TIMING_LOG="$PWD/timing-notarget.jsonl"
+_require_host_build_tools() { :; }
+. "$FIXTURE_ROOT/scripts/timing-log.sh"
+. ./tracker.sh
+_PHASE_NAME=""; _PHASE_T0=""; _PHASE_LOG=""; _PHASE_WORK_MS=0; _PHASE_RAN_WORK=0
+_PHASE_CPU_FILE="$PWD/no-such-target-dir/.gate-phase-cpu"
+[ ! -e "$PWD/no-such-target-dir" ] || { echo "sabotage-changed-nothing"; exit 3; }
+_step "phase without target"; _run true
+_phase_close
+echo "notarget-reached-end"
+]==])
+local r6 = T:run{ fixture.posix_shell(), W.abs .. "/notarget.sh", env = { FIXTURE_ROOT = ROOT }, timeout_ms = 60000 }
+local o6 = (r6.stdout or "") .. (r6.stderr or "")
+T:arm("6 a phase starts and closes under set -u with no target/ for the CPU sample (2633-t43m)",
+    r6.code == 0 and text.contains(o6, "notarget-reached-end") and not text.contains(o6, "unbound variable"),
+    "rc=" .. tostring(r6.code) .. " out=[" .. o6:sub(-300) .. "]")
 T:finish({ ok = function(n) return "ok:gate-phase-rows-carry-run-id-fixture:" .. n end })

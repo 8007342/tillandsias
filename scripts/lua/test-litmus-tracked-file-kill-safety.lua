@@ -1,152 +1,104 @@
--- @trace spec:litmus-framework, spec:versioning, order:2386-lrg1
--- @env PATH HOME
+-- @trace spec:litmus-framework, spec:versioning, order:2386-lrg1, order:2766-sk43
+-- @env PATH HOME TMPDIR
 --
 -- test-litmus-tracked-file-kill-safety.lua — fixture for order 677-33be: a test that mutates
--- TRACKED files must restore them under every exit, and must repair a previous run's damage on
--- the one exit it cannot catch. Ported from test-litmus-tracked-file-kill-safety.sh (2386-lrg1);
--- same four cases.
+-- TRACKED files must not leave them poisoned under ANY exit, including the SIGKILL it cannot
+-- catch, and must repair a previous run's damage.
 --
 -- On 2026-08-11 a killed litmus sweep left `0.0.0-test-retag` in VERSION; release-preflight then
 -- refused every push on that host with `blocked:version-not-monotonic`.
 --
---   0  the SHIPPED convergence test carries both layers (INT/TERM/HUP trap + sentinel repair)
---   1  SIGTERM is catchable, so the trap must restore
---   2  SIGKILL is not, so the NEXT run must repair (it sources the real guard)
+-- 2766-sk43: THE SUBJECT IS NOW scripts/lua/test-image-build-convergence.lua. The deleted .sh
+-- met this with two layers, a signal trap and a sentinel repair, and cases 1-2 used to drive a
+-- victim built from the .sh's own guard text. Lua cannot trap a signal, and it does not need
+-- to: since 2733-qi9z every write lands in a throwaway worktree, so the live VERSION is never
+-- poisoned in the first place. The cases now test THAT, by killing a real run of the Lua:
+--
+--   0  the Lua writes VERSION only inside its throwaway worktree, and keeps the sentinel repair
+--   1  SIGKILL mid-run (uncatchable; the harder case than the old SIGTERM) leaves the live
+--      VERSION byte-identical and the checkout clean
+--   2  a live VERSION poisoned by an OLD .sh run is repaired by the next Lua run
 --   3  the sweep: no other script redirects into a tracked path unguarded
 --
--- PORT NOTE. The victim is proc.spawn'ed (its own process group, killed on leader exit, so its
--- `sleep` cannot outlive it). It writes its own $$ into the ready file, so the signal goes to the
--- victim shell by PID; `:wait()` is the .sh's reap.
+-- Cases 1-2 run against a scratch worktree of HEAD standing in for the live checkout
+-- (TILLANDSIAS_REPO_ROOT), so this fixture never touches the real VERSION either.
 --
 -- GRAMMAR ok:litmus-tracked-file-kill-safety:<n> arms | violation:litmus-tracked-file-kill-safety:<n>-failed
-
 local fixture = require "common.fixture"
 local T = fixture.new("litmus-tracked-file-kill-safety")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local ROOT = fixture.repo_root()
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN end
 local SENTINEL = "0.0.0-test-retag"
-local CONV = "scripts/test-image-build-convergence.sh"
+local CONV = "scripts/lua/test-image-build-convergence.lua"
 if not fs.exists(CONV) then T:refuse("subject-missing", CONV) end
 local conv = fs.read(CONV)
-
 local function sleep(s) proc.run{ argv = { "/bin/sleep", s }, timeout_ms = 10000 } end
 
--- The real guard shape: sed -n '/^VERSION_TEST_SENTINEL=/,/^fi$/p'.
-local function guard_inc()
-    local acc, on = {}, false
-    for _, l in ipairs(text.lines(conv)) do
-        if not on and l:find("^VERSION_TEST_SENTINEL=") then on = true end
-        if on then
-            acc[#acc + 1] = l
-            if l == "fi" then on = false end
-        end
+-- case 0: every VERSION write in the subject targets the throwaway worktree (WT)
+local writes, outside = 0, {}
+for _, l in ipairs(text.lines(conv)) do
+    -- spelled in two halves: check-checkout-writers scans fixture source for the
+    -- literal call, and would read this SEARCH STRING as a write to the checkout
+    if l:find("fs" .. ".write(", 1, true) and l:find("VERSION", 1, true) then
+        writes = writes + 1
+        if not l:find("WT", 1, true) then outside[#outside + 1] = text.trim(l) end
     end
-    return table.concat(acc, "\n") .. (#acc > 0 and "\n" or "")
 end
+T:arm("case 0 the Lua writes VERSION only in its throwaway worktree, and keeps the sentinel repair",
+    writes >= 1 and #outside == 0 and text.contains(conv, 'git("checkout", "--", "VERSION")'),
+    "VERSION writes=" .. writes .. " outside WT: " .. table.concat(outside, " | "))
 
-local VICTIM = [[#!/usr/bin/env bash
-set -uo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-. "$ROOT/scripts/guard.inc"
-tmp="$(mktemp -d)"
-cp "$ROOT/VERSION" "$tmp/VERSION.orig"
-cleanup() {
-    local rc=$?
-    cp "$tmp/VERSION.orig" "$ROOT/VERSION"
-    rm -rf "$tmp"
-    trap - EXIT INT TERM HUP
-    exit "$rc"
-}
-trap cleanup EXIT INT TERM HUP
-printf '0.0.0-test-retag\n' > "$ROOT/VERSION"
-echo "$$" > "$ROOT/.victim-ready"
-# `sleep N & wait $!`: bash defers a trap until a FOREGROUND command returns (see the .sh).
-sleep 20 & wait $!
-]]
-
-local function make_repo()
-    local d = T:scratch("repo")
-    T:must{ "git", "init", "-q", "-b", "main", d.abs }
-    T:must{ "git", "-C", d.abs, "config", "user.email", "fixture@example.invalid" }
-    T:must{ "git", "-C", d.abs, "config", "user.name", "Fixture" }
-    T:must{ "git", "-C", d.abs, "config", "core.autocrlf", "false" }
-    T:must{ "git", "-C", d.abs, "config", "commit.gpgsign", "false" }
-    fs.write(d.rel .. "/VERSION", "0.4.260812.1\n")
-    fs.mkdir(d.rel .. "/scripts")
-    fs.write(d.rel .. "/scripts/guard.inc", guard_inc())
-    fs.write(d.rel .. "/scripts/victim.sh", VICTIM)
-    T:must{ "chmod", "+x", d.abs .. "/scripts/victim.sh" }
-    T:must{ "git", "-C", d.abs, "add", "-A" }
-    T:must{ "git", "-C", d.abs, "commit", "-qm", "base" }
-    return d
-end
-
--- Start the victim and wait (<=10 s) for its poisoned state; returns handle, pid or nil, why.
-local function start(d)
-    local h = proc.spawn{ argv = { SH, d.abs .. "/scripts/victim.sh" }, timeout_ms = 60000 }
-    local ready = d.rel .. "/.victim-ready"
-    for _ = 1, 100 do
-        if fs.exists(ready) then
-            local pid = text.trim(fs.read(ready) or "")
-            if pid ~= "" then
-                T:run{ "rm", "-f", d.abs .. "/.victim-ready" }
-                return h, pid
-            end
-        end
-        sleep("0.1")
+-- a scratch worktree of HEAD standing in for the live checkout
+local W = T:scratch("live")
+local LIVE = W.abs .. "/wt"
+T:must{ "git", "-C", ROOT, "worktree", "add", "-q", "--detach", LIVE, "HEAD" }
+-- the subject from THIS checkout (it may be uncommitted here), rooted in LIVE
+local function run_args() return { PLAN, "script", "run", ROOT .. "/" .. CONV, "--", "proxy" } end
+local function lenv() return { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME") or W.abs,
+    TMPDIR = env.get("TMPDIR"), LITMUS_PODMAN_MODE = "fake", TILLANDSIAS_REPO_ROOT = LIVE, TILLANDSIAS_PLAN_BIN = PLAN } end
+local ORIG = fs.read(W.rel .. "/wt/VERSION") or ""
+local function live_version() return fs.read(W.rel .. "/wt/VERSION") or "" end
+local function live_clean() return text.trim(T:run{ "git", "-C", LIVE, "status", "--porcelain" }.stdout or "") == "" end
+local function inner_worktrees()
+    local n = 0
+    for _, l in ipairs(text.lines(T:run{ "git", "-C", ROOT, "worktree", "list" }.stdout or "")) do
+        if l:find("image-build-convergence-", 1, true) then n = n + 1 end
     end
-    h:kill()
-    return nil, nil, "victim never reached its poisoned state"
+    return n
 end
-local function signal(h, pid, sig)
-    T:run{ "kill", "-" .. sig, pid }
-    h:wait()
-end
-local function version(d) return fs.read(d.rel .. "/VERSION") or "" end
-local function poisoned(d) return text.trim(version(d)) == SENTINEL end
-
--- case 0
-local trap_ok = false
-for _, l in ipairs(text.lines(conv)) do if l == "trap cleanup EXIT INT TERM HUP" then trap_ok = true end end
-T:arm("case 0 the shipped convergence test carries both layers",
-    trap_ok and text.contains(conv, "VERSION_TEST_SENTINEL"),
-    "trap INT/TERM/HUP=" .. tostring(trap_ok) .. " sentinel=" .. tostring(text.contains(conv, "VERSION_TEST_SENTINEL")))
 
 -- case 1
 do
-    local d = make_repo()
-    local h, pid, why = start(d)
-    if not h then T:arm("case 1 SIGTERM restores the tracked file", false, why)
-    elseif not poisoned(d) then
-        h:kill(); T:arm("case 1 SIGTERM restores the tracked file", false, "setup: VERSION was never poisoned")
-    else
-        signal(h, pid, "TERM")
-        T:arm("case 1 SIGTERM restores the tracked file", not poisoned(d),
-            "SIGTERM left VERSION poisoned — EXIT-only trap")
+    local before = inner_worktrees()
+    local h = proc.spawn{ argv = run_args(), cwd = LIVE, env = lenv(), timeout_ms = 120000 }
+    local reached = false
+    for _ = 1, 150 do
+        if inner_worktrees() > before then reached = true; break end
+        sleep("0.1")
     end
+    if reached then sleep("0.5") end
+    h:kill()
+    h:wait()
+    T:run{ "git", "-C", ROOT, "worktree", "prune" }
+    T:arm("case 1 PREMISE the run was killed mid-sequence (its throwaway worktree existed)", reached,
+        "the subject never created its worktree within 15 s")
+    T:arm("case 1 SIGKILL mid-run leaves the live VERSION byte-identical and the checkout clean",
+        live_version() == ORIG and live_clean(), "VERSION=" .. live_version() .. " clean=" .. tostring(live_clean()))
 end
 
 -- case 2
 do
-    local d = make_repo()
-    local h, pid, why = start(d)
-    if not h then T:arm("case 2 a SIGKILLed run's damage is repaired by the next run", false, why)
-    else
-        signal(h, pid, "KILL")
-        if not poisoned(d) then
-            T:arm("case 2 a SIGKILLed run's damage is repaired by the next run", false,
-                "setup: SIGKILL was expected to leave the sentinel behind")
-        else
-            h, pid, why = start(d)
-            if not h then T:arm("case 2 a SIGKILLed run's damage is repaired by the next run", false, why)
-            else
-                signal(h, pid, "TERM")
-                T:arm("case 2 a SIGKILLed run's damage is repaired by the next run",
-                    not poisoned(d) and version(d) == "0.4.260812.1\n",
-                    "VERSION after the repairing run: " .. version(d))
-            end
-        end
-    end
+    fs.write(W.rel .. "/wt/VERSION", SENTINEL .. "\n")
+    local spec = run_args()
+    spec.cwd, spec.env, spec.timeout_ms = LIVE, lenv(), 300000
+    local r = T:run(spec)
+    T:arm("case 2 a live VERSION poisoned by an old run is repaired by the next run",
+        live_version() == ORIG, "VERSION after the repairing run: " .. live_version() .. " rc=" .. tostring(r.code))
 end
+T:run{ "git", "-C", ROOT, "worktree", "remove", "--force", LIVE }
+T:run{ "git", "-C", ROOT, "worktree", "prune" }
 
 -- case 3
 do
@@ -154,7 +106,7 @@ do
         ROOT .. "/scripts" }
     local off = {}
     for _, l in ipairs(text.lines(r.stdout or "")) do
-        if l ~= "" and not text.contains(l, "test-image-build-convergence.sh")
+        if l ~= ""
             and not text.contains(l, "test-litmus-tracked-file-kill-safety.sh") then off[#off + 1] = l end
     end
     T:arm("case 3 no unguarded tracked-file mutators in scripts/", #off == 0, table.concat(off, "\n"))

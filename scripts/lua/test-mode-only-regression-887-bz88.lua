@@ -1,4 +1,5 @@
--- @trace order:887-bz88, order:889-8tcb, order:1135-z8gn, order:2197-hgit, order:2380-ds8v
+-- @env PATH HOME TILLANDSIAS_EXEC_BITS_RUNNER
+-- @trace order:887-bz88, order:889-8tcb, order:1135-z8gn, order:2197-hgit, order:2380-ds8v, order:2754-yygq
 --
 -- test-mode-only-regression-887-bz88.lua — a MODE-ONLY regression must not reach the trunk.
 -- On 2026-08-25 check-credential-channel.sh went 100755 to 100644 in a pushed commit: the
@@ -10,22 +11,28 @@
 -- core.fileMode=false is git's own declaration that it cannot (NTFS, drvfs), and they are a
 -- named skip there.
 --
--- Verdict: ok:mode-only-regression-fixture:all | violation:mode-only-regression-fixture:<n>-failed
+--
+-- 2754-yygq: the exec-bit guard is scripts/lua/check-script-exec-bits.lua, run by the plan
+-- binary (TILLANDSIAS_EXEC_BITS_RUNNER, else the resolved one) in the scratch repo.
+-- Verdict: ok:mode-only-regression-fixture:<n> arms (11; 8 where core.fileMode=false skips arms 3 and 5) | violation:mode-only-regression-fixture:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("mode-only-regression-fixture")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
+local PB = env.get("TILLANDSIAS_EXEC_BITS_RUNNER")
+if PB == nil or PB == "" then PB = fixture.plan_binary() end
+if PB == "" then verdict.emit("could-not-run:mode-only-regression-fixture:no-plan-binary", 3) end
 local UNSET = { "TILLANDSIAS_*", "GIT_*", "CARGO_TARGET_DIR" }
-local GUARD, STAMP, VICTIM = "scripts/check-script-exec-bits.sh", "scripts/gate-stamp.sh", "scripts/check-credential-channel.sh"
+local GUARD, STAMP, VICTIM = "scripts/lua/check-script-exec-bits.lua", "scripts/gate-stamp.sh", "scripts/check-credential-channel.sh"
 local W = T:git_repo("repo")
 local function git(...)
     local a = { "git", "-C", W.abs, ... }
     a.env_unset = UNSET
     return T:must(a)
 end
-fs.mkdir(W.rel .. "/scripts/lib")
-for _, f in ipairs{ GUARD, STAMP, VICTIM, "scripts/lib/exec-bits-filter.awk" } do fs.write(W.rel .. "/" .. f, fs.read(f)) end
+fs.mkdir(W.rel .. "/scripts/lua")
+for _, f in ipairs{ GUARD, STAMP, VICTIM } do fs.write(W.rel .. "/" .. f, fs.read(f)) end
 fs.write(W.rel .. "/scripts/caller.sh", "#!/usr/bin/env bash\nscripts/check-credential-channel.sh\n")
 git("add", "-A")
 -- The index carries the bit; the worktree matches it where the filesystem can.
@@ -38,7 +45,8 @@ local mode = text.trim(T:run{ "git", "-C", W.abs, "config", "--get", "core.fileM
 local modes = mode:lower() ~= "false"
 local function chmod(m) T:must{ "chmod", m, W.abs .. "/" .. VICTIM } end
 local function guard(script)
-    local r = T:run{ SH, script or (W.abs .. "/" .. GUARD), cwd = W.abs, env_unset = UNSET }
+    local r = T:run{ PB, "script", "run", script or (W.abs .. "/" .. GUARD), cwd = W.abs,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, env_unset = UNSET }
     return text.trim(r.stdout or ""), r.stderr or "", r.code
 end
 local function stamp() return text.trim(T:run{ SH, W.abs .. "/" .. STAMP, "compute", cwd = W.abs, env_unset = UNSET }.stdout or "") end
@@ -75,22 +83,20 @@ o, err = guard()
 T:run{ "find", W.abs .. "/scripts/.887-fixture-data.tmp", "-delete" }
 T:arm("4 NEGATIVE a shebang-less non-executable file is not condemned", clean(o), o .. err)
 if modes then
-    -- The index-only guard: the 887 block out, the worktree candidate test off, 100644 only.
-    local keep, skip, m1, m2 = {}, false, 0, 0
-    for _, l in ipairs(text.lines(fs.read(GUARD))) do
-        if l:find("^# ORDER 887%-bz88 — READING ONLY THE INDEX") then skip = true end
-        if skip and l:find("^candidates=%(%)") then skip = false end
-        if not skip then
-            if l:find('^    if %[ "%$mode" != "100644" %]; then') then l = "    if false; then"; m1 = m1 + 1 end
-            keep[#keep + 1] = l
-            if l == '    [ -f "$path" ] || continue' then keep[#keep + 1] = '    [ "$mode" = "100644" ] || continue'; m2 = m2 + 1 end
-        end
-    end
-    fs.write(W.rel .. "/pre.sh", table.concat(keep, "\n") .. "\n")
-    chmod("-x"); o, err = guard(W.abs .. "/pre.sh"); chmod("+x")
+    -- The index-only guard: a candidate only when the INDEX says 100644, the
+    -- worktree view (887-bz88) off. 2754-yygq: the guard is Lua; the mutant edits
+    -- its one candidate line.
+    local CAND = 'local cand = mode == "100644" or (filemode_honoured and wt_nonexec[path])'
+    local src = fs.read(GUARD)
+    local s, e = src:find(CAND, 1, true)
+    local m = s and 1 or 0
+    local mutant = s and (src:sub(1, s - 1) .. 'local cand = mode == "100644"' .. src:sub(e + 1)) or src
+    fs.write(W.rel .. "/scripts/lua/pre.lua", mutant)
+    chmod("-x"); o, err = guard(W.abs .. "/scripts/lua/pre.lua"); chmod("+x")
+    T:run{ "find", W.abs .. "/scripts/lua/pre.lua", "-delete" }
     -- A mutation that did not apply looks like teeth (1135-z8gn): it must have applied.
-    T:arm("5 MUTATION the index-only guard passes the incident tree", m2 > 0 and clean(o), m1 .. " " .. m2 .. " " .. o .. err)
+    T:arm("5 MUTATION the index-only guard passes the incident tree", m > 0 and clean(o), m .. " " .. o .. err)
 end
 local real = (T:must{ "git", "-C", ROOT, "ls-files", "-s", "--", VICTIM, env_unset = { "GIT_*" } }.stdout or ""):match("^%d+")
 T:arm("6 the committed check-credential-channel.sh is 100755", real == "100755", real)
-T:finish({ ok = function() return "ok:mode-only-regression-fixture:all" end })
+T:finish()

@@ -13,9 +13,11 @@
 --                   on opencode_vault_secret, with GIT_VAULT_TOKEN_SECRET_OPTS
 --   forge-agent     build_forge_agent_run_args_with_vault: the same, gated on
 --                   mode_provider_pair(mode).is_some()
---   proxy           build_proxy_run_args delivers the CA key with
---                   runtime_secret_volume(PROXY_CA_KEY_SECRET, ...), never binds
---                   intermediate.key, never uses a podman secret
+--   proxy           build_proxy_run_args delivers NO certificate material at
+--                   all (order 2609-gt7x: the proxy no longer caches or
+--                   intercepts TLS, so it holds no enclave CA cert or key):
+--                   no runtime secret file, no intermediate.key/.crt bind, no
+--                   podman secret, no /run/secrets or /etc/squid/certs mount
 -- Every check also proves the helpers still bind from the 0700 tmpfs dir.
 -- A second token, a podman --secret, a hand-written /run/secrets bind, or a
 -- durable-path helper is a violation.
@@ -50,7 +52,8 @@ local function fail(why)
     verdict.emit("violation:runtime-secret-mounts:" .. which, 1)
 end
 
-local ok_v, vb = pcall(fs.read, src .. "/vault_bootstrap.rs")
+-- 1488-m96k: the helpers moved, verbatim, from vault_bootstrap.rs to vault_shared.rs.
+local ok_v, vb = pcall(fs.read, src .. "/vault_shared.rs")
 local ok_m, main = pcall(fs.read, src .. "/main.rs")
 if not (ok_v and ok_m) then
     verdict.emit("could-not-run:runtime-secret-mounts:no-source:" .. src, 2)
@@ -99,17 +102,25 @@ elseif which == "forge-agent" then
 elseif which == "proxy" then
     local p = body(main, "fn build_proxy_run_args(")
     if not p then fail("build_proxy_run_args not found") end
-    local joined = p:gsub("%s", "")
-    if not joined:find("runtime_secret_volume(PROXY_CA_KEY_SECRET,PROXY_CA_KEY_SECRET_OPTS", 1, true) then
-        fail("the proxy CA key is not delivered as the tmpfs runtime secret file")
+    -- Code only: the builder's comments say what it no longer does.
+    local code = {}
+    for line in (p .. "\n"):gmatch("(.-)\n") do
+        if not line:match("^%s*//") then code[#code + 1] = line end
     end
+    p = table.concat(code, "\n")
     if p:find("intermediate.key", 1, true) then
         fail("the proxy builder binds intermediate.key from the durable CA dir")
     end
-    if p:find("--secret", 1, true) or joined:find("{PROXY_CA_KEY_SECRET},{", 1, true) then
-        fail("the proxy CA key is back on a podman secret, plaintext on durable disk")
+    if p:find("--secret", 1, true) or p:find(".secret(", 1, true) then
+        fail("the proxy is back on a podman secret, plaintext on durable disk")
     end
-    out.line("ok: tmpfs-file delivery from the 0700 secrets dir, no durable key bind")
+    for _, gone in ipairs({ "runtime_secret_volume(", "runtime_secret_bind(", "/run/secrets", "tillandsias-ca-",
+        "intermediate.crt", "/etc/squid/certs", "certs_dir", "ca_generation(" }) do
+        if p:find(gone, 1, true) then
+            fail("the proxy builder delivers CA material again (" .. gone .. "); it must hold none (2609-gt7x)")
+        end
+    end
+    out.line("ok: the proxy receives no certificate material")
     verdict.emit("ok:runtime-secret-mounts:proxy", 0)
 end
 log.raw("usage: check-runtime-secret-mounts.lua -- forge-opencode|forge-agent|proxy")

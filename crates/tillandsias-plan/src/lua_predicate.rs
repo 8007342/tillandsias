@@ -247,6 +247,7 @@ pub fn policy_gate(
         regime,
         caller: caller.to_string(),
         env: env.to_vec(),
+        script: script_rel(&root),
     };
     let d = cp::decide_execution(
         &req,
@@ -654,7 +655,7 @@ pub(crate) fn proc_result_to_lua(
 /// on native Windows while porting the archiver, order 1380-u7sq). Strip the
 /// prefix for drive-letter paths only; UNC and device paths are left as they
 /// are. A no-op everywhere else.
-fn strip_verbatim(p: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(s) = p.to_str()
@@ -665,6 +666,30 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
         }
     }
     p
+}
+
+/// ORDER 2453-ap8y (census item cens-a). A path a script received from Git bash on Windows is in
+/// msys form, `/c/Users/...`. Natively that has a root but no drive prefix, so
+/// `is_absolute()` is false and `root.join` turned it into `C:\c\Users\...`,
+/// which every fs verb then refused as "outside the repository root" even for
+/// a scratch dir under <repo>/target (doris's msys census, 2026-11-27: about 9
+/// fixtures failed on this alone). Translate a leading `/<letter>/` (or a bare
+/// `/<letter>`) to `<LETTER>:/`. Windows only; everywhere else `/c/x` is an
+/// ordinary absolute path and is returned unchanged.
+pub(crate) fn host_path_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        let b = s.as_bytes();
+        if b.len() >= 2
+            && b[0] == b'/'
+            && b[1].is_ascii_alphabetic()
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            let drive = (b[1] as char).to_ascii_uppercase();
+            let rest = if b.len() == 2 { "/" } else { &s[2..] };
+            return std::borrow::Cow::Owned(format!("{drive}:{rest}"));
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
 }
 
 /// The path the CONTAINMENT test compares against the (canonical) root: the
@@ -716,7 +741,8 @@ fn resolve_write_path(root: &Path, path_str: &str, verb: &str) -> Result<PathBuf
     if path_str.is_empty() {
         return Err(format!("{verb}: refused — empty path"));
     }
-    let path = Path::new(path_str);
+    let host = host_path_str(path_str);
+    let path = Path::new(host.as_ref());
     let normalized = if path.is_absolute() {
         normalize_path(path)
     } else {
@@ -768,6 +794,7 @@ fn fixture_write_guard(root: &Path, target: &Path, verb: &str) -> Result<(), mlu
         regime: "fixture".into(),
         caller: verb.to_string(),
         env: Vec::new(),
+        script: None,
     };
     cp::audit_decision(&req, &d, None);
     Err(mlua::Error::RuntimeError(format!(
@@ -861,6 +888,129 @@ impl LuaUserData for UnixSocketHandle {
         methods.add_method("path", |_, this, ()| Ok(this.path.display().to_string()));
         methods.add_method_mut("close", |_, this, ()| {
             this.close();
+            Ok(())
+        });
+    }
+}
+
+/// ORDER 2694-wkz5: one CONNECTED AF_UNIX stream socket owned by a Lua
+/// script (fs.connect_unix). Line-oriented: `send(line)` writes the line and a
+/// newline, `recv_line(timeout_ms?)` returns the next line without its newline,
+/// or nil plus "timeout" / "eof". A line is capped at [`MAX_CONN_LINE_BYTES`].
+/// No TCP: only AF_UNIX, and only at a path the script declared as a read
+/// root (`-- @read-env NAME`), judged by script_run before this is built.
+pub(crate) struct UnixConnHandle {
+    #[cfg(unix)]
+    stream: Option<std::io::BufReader<std::os::unix::net::UnixStream>>,
+}
+
+/// Per-line cap on fs.connect_unix reads (the lane's own MCP line cap).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) const MAX_CONN_LINE_BYTES: usize = 8 * 1024 * 1024;
+
+impl UnixConnHandle {
+    pub(crate) fn connect(path: &Path) -> Result<Self, String> {
+        if let Some(r) = sun_path_refusal(path) {
+            return Err(r);
+        }
+        #[cfg(unix)]
+        {
+            let s = std::os::unix::net::UnixStream::connect(path)
+                .map_err(|e| format!("could not connect '{}': {e}", path.display()))?;
+            Ok(Self {
+                stream: Some(std::io::BufReader::new(s)),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Err(format!(
+                "unsupported — AF_UNIX sockets are not available on this platform ('{}')",
+                path.display()
+            ))
+        }
+    }
+}
+
+impl LuaUserData for UnixConnHandle {
+    fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
+        #[cfg(unix)]
+        {
+            methods.add_method_mut("send", |_, this, line: String| {
+                use std::io::Write;
+                let Some(r) = this.stream.as_mut() else {
+                    return Err(mlua::Error::RuntimeError("send: connection closed".into()));
+                };
+                let s = r.get_mut();
+                s.write_all(line.trim_end_matches('\n').as_bytes())
+                    .and_then(|_| s.write_all(b"\n"))
+                    .and_then(|_| s.flush())
+                    .map_err(|e| mlua::Error::RuntimeError(format!("send: {e}")))
+            });
+            methods.add_method_mut(
+                "recv_line",
+                |lua, this, timeout_ms: Option<u64>| -> LuaResult<LuaMultiValue> {
+                    use std::io::{BufRead, Read};
+                    let Some(r) = this.stream.as_mut() else {
+                        return (LuaValue::Nil, "eof").into_lua_multi(lua);
+                    };
+                    // macOS answers SO_RCVTIMEO with EINVAL once the peer has
+                    // closed (darwin portability, order 2730-3iif). The read
+                    // below then drains what is buffered and reports eof, so
+                    // that error is not a failure of this call.
+                    //
+                    // Narrow by construction: 0 or nil means "block" (the 2694-wkz5
+                    // API), so it never reaches the syscall as a value; anything
+                    // else is Duration::from_millis(n > 0). Rust rejects a zero
+                    // Duration itself as InvalidInput with NO raw os error, so it
+                    // still errors here, and mlua refuses a negative or NaN before
+                    // the call. The only OS EINVAL left is setsockopt on a socket
+                    // the peer has shut down.
+                    match r.get_ref().set_read_timeout(
+                        timeout_ms
+                            .filter(|m| *m > 0)
+                            .map(std::time::Duration::from_millis),
+                    ) {
+                        Err(e) if e.raw_os_error() != Some(libc::EINVAL) => {
+                            return Err(mlua::Error::RuntimeError(format!("recv_line: {e}")));
+                        }
+                        _ => {}
+                    }
+                    let mut buf = Vec::new();
+                    match r
+                        .by_ref()
+                        .take(MAX_CONN_LINE_BYTES as u64 + 1)
+                        .read_until(b'\n', &mut buf)
+                    {
+                        Ok(0) => (LuaValue::Nil, "eof").into_lua_multi(lua),
+                        Ok(n) if n > MAX_CONN_LINE_BYTES => Err(mlua::Error::RuntimeError(
+                            format!("recv_line: line exceeds {MAX_CONN_LINE_BYTES} bytes"),
+                        )),
+                        Ok(_) => {
+                            while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                                buf.pop();
+                            }
+                            lua.create_string(&buf)?.into_lua_multi(lua)
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            (LuaValue::Nil, "timeout").into_lua_multi(lua)
+                        }
+                        Err(e) => Err(mlua::Error::RuntimeError(format!("recv_line: {e}"))),
+                    }
+                },
+            );
+        }
+        methods.add_method_mut("close", |_, this, ()| {
+            #[cfg(unix)]
+            {
+                this.stream = None;
+            }
+            #[cfg(not(unix))]
+            let _ = this;
             Ok(())
         });
     }
@@ -1098,6 +1248,16 @@ fn validate_repo_root(root: PathBuf) -> Result<PathBuf, String> {
 /// probe all resolved there (27/27 where a dead ELF should have skipped).
 static SCRIPT_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// The running script's path relative to `root`, both canonicalised; `None`
+/// outside script mode or when the script is not under `root`. It comes from
+/// the runner's argv, so a script cannot name itself as another (2469-qigv).
+fn script_rel(root: &Path) -> Option<String> {
+    let script = SCRIPT_PATH.get()?.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    let rel = script.strip_prefix(&root).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
 /// Enter script mode for this process (see [`SCRIPT_PATH`]). Idempotent.
 pub(crate) fn enter_script_mode(script: &Path) {
     let abs = if script.is_absolute() {
@@ -1110,7 +1270,34 @@ pub(crate) fn enter_script_mode(script: &Path) {
     let _ = SCRIPT_PATH.set(abs);
 }
 
+/// Whether `root` is the cwd's NEAREST repository: the first ancestor of the
+/// cwd, itself included, holding plan/index.yaml or .git, both canonicalised.
+/// Containment alone is not enough: fixtures build scratch trees under the
+/// checkout's own target/, so the cwd is inside PROJECT_ROOT while its tree is
+/// the scratch one (2120-a44w). No marker above the cwd keeps the old answer
+/// (PROJECT_ROOT counts when it contains the cwd); no cwd, or an unreadable cwd
+/// or root, answers false.
+fn project_root_is_the_cwds_repo(root: &Path, cwd: Option<&Path>) -> bool {
+    let (Some(Ok(cwd)), Ok(root)) = (cwd.map(|c| c.canonicalize()), root.canonicalize()) else {
+        return false;
+    };
+    match walk_up_to_repo(cwd.clone()) {
+        Some(nearest) => nearest == root,
+        None => cwd.starts_with(&root),
+    }
+}
+
 /// The first ancestor of `start` (inclusive) that holds plan/index.yaml or .git.
+/// ORDER 2417-jzhh. The repository containing the running script, for
+/// `require` only: a library module travels with the script that requires it.
+/// A fixture that roots a checker in a scratch tree (cwd or
+/// TILLANDSIAS_REPO_ROOT) keeps fs.* and proc.run there, but the checker's
+/// `require "common.x"` still finds the module beside the checker.
+pub(crate) fn script_repo_root() -> Option<PathBuf> {
+    let script = SCRIPT_PATH.get()?;
+    walk_up_to_repo(script.parent()?.to_path_buf())
+}
+
 fn walk_up_to_repo(mut dir: PathBuf) -> Option<PathBuf> {
     loop {
         if dir.join("plan/index.yaml").is_file() || dir.join(".git").exists() {
@@ -1141,11 +1328,20 @@ fn locate_repo_root_from(
     script: Option<PathBuf>,
     exe: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    for p in [repo_root_env, project_root_env].into_iter().flatten() {
-        let pb = PathBuf::from(p);
-        if pb.is_dir() {
-            return Some(pb);
-        }
+    if let Some(pb) = repo_root_env.map(PathBuf::from).filter(|p| p.is_dir()) {
+        return Some(pb);
+    }
+    // ORDER 2120-a44w: PROJECT_ROOT counts only when it is the cwd's own repo.
+    // The litmus runner exports it for its children (1268-m2ir), so a fixture
+    // that runs a guard from a scratch repo used to have the guard read the REAL
+    // checkout instead: a negative control "passed a dead glob", and the
+    // status-loss fixture read real rows. Otherwise the cwd's own repo wins (the
+    // walk below). TILLANDSIAS_REPO_ROOT stays an explicit override.
+    if let Some(pb) = project_root_env
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir() && project_root_is_the_cwds_repo(p, cwd.as_deref()))
+    {
+        return Some(pb);
     }
     if let Some(found) = cwd.and_then(walk_up_to_repo) {
         return Some(found);
@@ -1457,7 +1653,8 @@ pub fn build_environment_logged(class: PredicateClass, reads: ReadLog) -> Result
                         "fs.read: refused — empty path".to_string(),
                     ));
                 }
-                let path = Path::new(&path_str);
+                let host = host_path_str(&path_str);
+                let path = Path::new(host.as_ref());
                 let normalized = if path.is_absolute() {
                     normalize_path(path)
                 } else {
@@ -1876,6 +2073,26 @@ impl PredicateRegistry {
 mod tests {
     use super::*;
 
+    /// ORDER 2453-ap8y (census item cens-a). On Windows an msys path gains its drive; elsewhere
+    /// `/c/x` is an ordinary absolute path and is left exactly as written.
+    /// Strings that only look similar (`/cx`, `//c/x`, a relative `c/x`) never
+    /// translate.
+    #[test]
+    fn an_msys_path_gains_its_drive_on_windows_only() {
+        let cases = [("/c/Users/x", "C:/Users/x"), ("/d", "D:/"), ("/c/", "C:/")];
+        for (input, windows) in cases {
+            let want = if cfg!(windows) { windows } else { input };
+            assert_eq!(host_path_str(input), want, "{input}");
+        }
+        for unchanged in ["/cx/y", "//c/x", "c/x", "C:/Users/x", "", "/", "/1/x"] {
+            assert_eq!(
+                host_path_str(unchanged),
+                unchanged,
+                "{unchanged:?} must not translate"
+            );
+        }
+    }
+
     /// Order 1470-dbuw: replacing source must never replay the old verdict.
     #[test]
     fn re_registering_a_predicate_invalidates_its_memo() {
@@ -1960,13 +2177,64 @@ mod tests {
         assert!(validate_repo_root(std::env::temp_dir()).is_ok());
     }
 
+    /// ORDER 2120-a44w. PROJECT_ROOT names the real checkout (the litmus runner
+    /// exports it); a fixture's scratch repository lives under that checkout's
+    /// target/. From inside the scratch repo the scratch repo is the root, not
+    /// the checkout; from the checkout itself PROJECT_ROOT is honoured; and
+    /// TILLANDSIAS_REPO_ROOT is still the explicit override.
+    #[test]
+    fn project_root_is_honoured_only_from_its_own_repository() {
+        let base = std::env::temp_dir().join(format!("a44w-{}", std::process::id()));
+        let project = base.join("project");
+        let scratch = project.join("target/plan-scratch/fixture");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::create_dir_all(scratch.join(".git")).unwrap();
+        let pr = Some(project.to_string_lossy().into_owned());
+        let canon = |p: Option<PathBuf>| p.map(|p| p.canonicalize().unwrap());
+
+        // The defect: PROJECT_ROOT beat the scratch repo the cwd is in.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                None,
+                pr.clone(),
+                Some(scratch.clone()),
+                None,
+                None
+            )),
+            Some(scratch.canonicalize().unwrap())
+        );
+        // From the project itself (or a subdir with no marker of its own) it counts.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                None,
+                pr.clone(),
+                Some(project.join("target")),
+                None,
+                None
+            )),
+            Some(project.canonicalize().unwrap())
+        );
+        // The explicit override is not narrowed.
+        assert_eq!(
+            canon(locate_repo_root_from(
+                Some(project.to_string_lossy().into_owned()),
+                None,
+                Some(scratch.clone()),
+                None,
+                None
+            )),
+            Some(project.canonicalize().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// ORDER 2213-ag5u. In script mode the runner binary's own checkout is
     /// never the root: a scratch dir that is not a repository (the fixture
     /// that measured the real tree 27/27) resolves to NOTHING, and a script
     /// inside a repository roots at that repository even from a foreign cwd.
     #[test]
     fn script_mode_never_falls_back_to_the_runners_checkout() {
-        let base = std::env::temp_dir().join(format!("ag5u-{}", std::process::id()));
+        let base = crate::test_scratch::path(format!("ag5u-{}", std::process::id()));
         let scratch = base.join("scratch");
         let repo = base.join("repo");
         let runner_checkout = base.join("runner");

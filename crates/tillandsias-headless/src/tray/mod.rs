@@ -331,6 +331,8 @@ enum LaunchKind {
     Antigravity,
     /// GitHub Copilot CLI lane (2063-nfag).
     Copilot,
+    /// OpenCode on local Lemonade models, router default (@trace order:2573-lmlb).
+    LocalModels,
     Maintenance,
 }
 
@@ -1117,17 +1119,58 @@ fn spawn_lane_adoption() {
             });
         // 2070-mtf9: name every lane an older launcher still serves, at
         // startup and then each minute, once per lane and build.
+        // 2746-fc6i: the same tick runs the mirror auth repair.
         #[cfg(feature = "host-services")]
         let _ = std::thread::Builder::new()
             .name("lane-freshness".into())
             .spawn(|| {
                 let mut seen = std::collections::HashSet::new();
-                loop {
-                    crate::report_stale_lanes(&mut seen);
-                    std::thread::sleep(std::time::Duration::from_secs(60));
-                }
+                run_lane_freshness(
+                    || crate::report_stale_lanes(&mut seen),
+                    |log| crate::tray_tick_mirror_auth_repair(log, false),
+                    |every| {
+                        std::thread::sleep(every);
+                        true
+                    },
+                );
             });
     });
+}
+
+/// The lane-freshness tick (2070-mtf9): once a minute, never faster.
+#[cfg(feature = "host-services")]
+const LANE_FRESHNESS_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The mirror auth repair's period: every
+/// `MIRROR_REPAIR_EVERY_N_TICKS`th lane tick (coordinator ruling on #2227).
+/// Only the period pin reads it; the loop counts ticks, it does not wait this.
+#[cfg(all(test, feature = "host-services"))]
+const MIRROR_REPAIR_PERIOD: std::time::Duration = std::time::Duration::from_secs(
+    LANE_FRESHNESS_TICK.as_secs() * crate::mirror_auth_repair::MIRROR_REPAIR_EVERY_N_TICKS,
+);
+
+/// The lane-freshness loop: each tick reports stale lanes and (2746-fc6i)
+/// hands the mirror auth repair its tick, which it counts and acts on every
+/// `MIRROR_REPAIR_PERIOD`, then waits [`LANE_FRESHNESS_TICK`] through
+/// `wait` (false stops; tests only). The repair has no timer of its own: it
+/// rides this tick, so a deferral under live lanes is retried within a
+/// minute of the lanes exiting.
+///
+/// @trace order:2070-mtf9, order:2746-fc6i
+#[cfg(feature = "host-services")]
+fn run_lane_freshness(
+    mut report_stale: impl FnMut(),
+    mut mirror_auth: impl FnMut(&mut crate::mirror_auth_repair::TickLog),
+    mut wait: impl FnMut(std::time::Duration) -> bool,
+) {
+    let mut log = crate::mirror_auth_repair::TickLog::default();
+    loop {
+        report_stale();
+        mirror_auth(&mut log);
+        if !wait(LANE_FRESHNESS_TICK) {
+            return;
+        }
+    }
 }
 
 /// The lanes a tray binds at startup: the `default` lane only (776-jcf3: no
@@ -1419,6 +1462,18 @@ fn handle_control_connection(
     }
 }
 
+/// Bind the control socket and restrict it to the owning user (0o600).
+/// ORDER 1944-trsp: never unlinks a socket someone still answers on.
+/// @trace spec:tray-host-control-socket, order:2752-8twk
+fn bind_owner_only_control_socket(
+    socket_path: &std::path::Path,
+) -> Result<std::os::unix::net::UnixListener, String> {
+    let listener = crate::tray_presence::bind_control_socket(socket_path)?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
+        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
+    Ok(listener)
+}
+
 /// Start the tray-owned control socket used by the router sidecar and one-shot
 /// CLI publishers.
 ///
@@ -1437,16 +1492,13 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create control socket directory: {err}"))?;
     }
-    // ORDER 1944-trsp: never unlinks a socket someone still answers on.
-    let listener = crate::tray_presence::bind_control_socket(&socket_path)?;
+    let listener = bind_owner_only_control_socket(&socket_path)?;
     {
         use std::os::unix::fs::MetadataExt as _;
         if let Ok(m) = fs::symlink_metadata(&socket_path) {
             let _ = crate::BOUND_CONTROL_SOCKET.set((m.dev(), m.ino()));
         }
     }
-    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
-        .map_err(|err| format!("failed to chmod control socket: {err}"))?;
     // ORDER 2007-rtky: older clients still dial the pre-2007 path.
     crate::link_legacy_control_socket();
 
@@ -2251,6 +2303,7 @@ fn handle_launch_cloud_project(service: Arc<TrayService>, cloud: ProjectEntry, k
                 LaunchKind::OpenCode => "--opencode",
                 LaunchKind::Antigravity => "--antigravity",
                 LaunchKind::Copilot => "--copilot",
+                LaunchKind::LocalModels => "--local-models",
                 LaunchKind::Maintenance => "--bash",
                 LaunchKind::OpenCodeWeb => "--opencode-web",
                 LaunchKind::Observatorium => "--observatorium",
@@ -2452,6 +2505,7 @@ fn build_separator_item(id: i32) -> MenuNode {
 // | +6     | Maintenance     | 🔧      |
 // | +7     | Copilot         | 🛩️      |
 // | +8     | (submenu node)  | —       |
+// | +9     | Local Models    | —       |
 //
 // Display order is `LeafAction::ALL` (Copilot after Antigravity); offsets
 // are ids only, so adding Copilot at +7 left every older id unchanged.
@@ -2465,18 +2519,20 @@ enum LeafAction {
     OpenCode,
     Antigravity,
     Copilot,
+    LocalModels,
     OpenCodeWeb,
     Observatorium,
     Maintenance,
 }
 
 impl LeafAction {
-    const ALL: [LeafAction; 8] = [
+    const ALL: [LeafAction; 9] = [
         LeafAction::Claude,
         LeafAction::Codex,
         LeafAction::OpenCode,
         LeafAction::Antigravity,
         LeafAction::Copilot,
+        LeafAction::LocalModels,
         LeafAction::OpenCodeWeb,
         LeafAction::Observatorium,
         LeafAction::Maintenance,
@@ -2492,6 +2548,9 @@ impl LeafAction {
             LeafAction::Observatorium => 5,
             LeafAction::Maintenance => 6,
             LeafAction::Copilot => 7,
+            // 2573-lmlb: 8 is the submenu node, so Local Models takes 9 and no
+            // older id moves.
+            LeafAction::LocalModels => 9,
         }
     }
 
@@ -2502,6 +2561,7 @@ impl LeafAction {
             LeafAction::OpenCode => "\u{1F4BB} OpenCode",
             LeafAction::Antigravity => "\u{1FA90} Antigravity",
             LeafAction::Copilot => "\u{1F6E9}\u{FE0F} Copilot",
+            LeafAction::LocalModels => "\u{1F34B} Local Models",
             LeafAction::OpenCodeWeb => "\u{1F4D0} OpenCode Web",
             LeafAction::Observatorium => "\u{1F52D} Observatorium",
             LeafAction::Maintenance => "\u{1F527} Maintenance",
@@ -2510,6 +2570,22 @@ impl LeafAction {
 
     fn from_offset(offset: i32) -> Option<LeafAction> {
         Self::ALL.iter().copied().find(|a| a.offset() == offset)
+    }
+}
+
+impl From<LeafAction> for LaunchKind {
+    fn from(action: LeafAction) -> Self {
+        match action {
+            LeafAction::Claude => LaunchKind::Claude,
+            LeafAction::OpenCode => LaunchKind::OpenCode,
+            LeafAction::Antigravity => LaunchKind::Antigravity,
+            LeafAction::Copilot => LaunchKind::Copilot,
+            LeafAction::LocalModels => LaunchKind::LocalModels,
+            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
+            LeafAction::Observatorium => LaunchKind::Observatorium,
+            LeafAction::Maintenance => LaunchKind::Maintenance,
+            LeafAction::Codex => LaunchKind::Codex,
+        }
     }
 }
 
@@ -2528,7 +2604,10 @@ const LOADING_CLOUD_ID: i32 = 0x7FFF_FFFE;
 /// `handle_cloud_overflow_click`); a future GtkWindow picker would replace
 /// that fallback in place. @trace spec:tray-ux
 const CLOUD_OVERFLOW_ID: i32 = 0x7FFF_FFFC;
-const PROJECT_LEAF_COUNT: i32 = 8;
+/// One past the highest leaf offset. The submenu node (offset 8) sits inside
+/// this range since 2573-lmlb added Local Models at offset 9, so
+/// `project_action_from_id` tests for the submenu id first.
+const PROJECT_LEAF_COUNT: i32 = 10;
 const PROJECT_SUBMENU_OFFSET: i32 = 8;
 
 /// Maximum number of cloud projects rendered as top-level entries inside the
@@ -2609,15 +2688,15 @@ fn project_action_from_id(
 ) -> Option<(String, ProjectScope, Option<LeafAction>)> {
     for project in &state.cloud_projects {
         let base = cloud_project_base(&project.name);
+        if id == base + PROJECT_SUBMENU_OFFSET {
+            return Some((project.name.clone(), ProjectScope::Cloud, None));
+        }
         if id >= base && id < base + PROJECT_LEAF_COUNT {
             return Some((
                 project.name.clone(),
                 ProjectScope::Cloud,
                 LeafAction::from_offset(id - base),
             ));
-        }
-        if id == base + PROJECT_SUBMENU_OFFSET {
-            return Some((project.name.clone(), ProjectScope::Cloud, None));
         }
     }
     None
@@ -3049,6 +3128,7 @@ fn shared_id_to_int(id: &str) -> i32 {
                     "observatorium" => 5,
                     "maintenance" => 6,
                     "copilot" => 7,
+                    "local-models" => 9,
                     "" => PROJECT_SUBMENU_OFFSET,
                     _ => return fallback_menu_id(other),
                 };
@@ -3793,16 +3873,7 @@ impl DbusMenuIface {
                     // the existing launch helpers, and cloud-project actions
                     // through an idempotent clone-then-launch path.
                     {
-                        let kind = match action {
-                            LeafAction::Claude => LaunchKind::Claude,
-                            LeafAction::OpenCode => LaunchKind::OpenCode,
-                            LeafAction::Antigravity => LaunchKind::Antigravity,
-                            LeafAction::Copilot => LaunchKind::Copilot,
-                            LeafAction::OpenCodeWeb => LaunchKind::OpenCodeWeb,
-                            LeafAction::Observatorium => LaunchKind::Observatorium,
-                            LeafAction::Maintenance => LaunchKind::Maintenance,
-                            LeafAction::Codex => LaunchKind::Codex,
-                        };
+                        let kind = LaunchKind::from(action);
                         match scope {
                             ProjectScope::Cloud => {
                                 if let Some(cloud_entry) =
@@ -4106,6 +4177,11 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
         let mover_shutdown = Arc::clone(&shutdown);
         crate::msg_serve::spawn_resident(move || mover_shutdown.is_triggered());
     }
+    // Order 2699-thhe (A4): the curated metrics socket, stopped by the same latch.
+    {
+        let curated_shutdown = Arc::clone(&shutdown);
+        crate::curated_socket::spawn_resident(move || curated_shutdown.is_triggered());
+    }
     // Order 1461-8tyy: the Linux tray is this host's resident process, so it
     // keeps the GitHub token in Vault alive (due-check at start, then every
     // 15 min, rotating inside the 30-minute window). No desktop-session gate:
@@ -4379,7 +4455,73 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
 
 #[cfg(test)]
 mod tests {
+    /// 2752-8twk: the control socket is owner-only by behaviour, not by a
+    /// source grep (the litmus step that grepped for it was dropped in #2222).
+    #[test]
+    fn the_control_socket_is_bound_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("control.sock");
+        let _listener = super::bind_owner_only_control_socket(&sock).expect("bind");
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "control socket must be owner-only, got {mode:o}"
+        );
+    }
+
     use super::*;
+
+    /// ORDER 2746-fc6i: the mirror auth repair rides the EXISTING lane tick.
+    /// Behavioural: the loop's only wait is the 60 s lane-freshness tick (no
+    /// new timer), and a capped mirror is repaired on a tick with no
+    /// `--ensure-enclave`. Negative control: without the hook, nothing repairs.
+    /// Coordinator ruling on #2227: the repair runs on minutes, never on
+    /// each 60 s tick. Negative control: a 60 s period fails the same rule.
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn mirror_repair_period_is_at_least_five_minutes() {
+        let on_minutes = |p: std::time::Duration| p >= std::time::Duration::from_secs(300);
+        assert!(on_minutes(MIRROR_REPAIR_PERIOD), "{MIRROR_REPAIR_PERIOD:?}");
+        assert!(
+            !on_minutes(LANE_FRESHNESS_TICK),
+            "negative control: a 60 s period must fail"
+        );
+    }
+
+    #[cfg(feature = "host-services")]
+    #[test]
+    fn lane_tick_runs_the_mirror_auth_repair_with_no_timer_of_its_own() {
+        use crate::mirror_auth_repair::{test_support::Host, tray_tick};
+        let drive = |hooked: bool| {
+            let mut host = Host::capped();
+            host.lanes = vec![vec!["tillandsias-forge-a".into()]];
+            let (mut stale, mut waits) = (0, Vec::new());
+            run_lane_freshness(
+                || stale += 1,
+                |log| {
+                    if hooked {
+                        tray_tick(&mut host, log);
+                    }
+                },
+                |every| {
+                    waits.push(every);
+                    waits.len() < 10
+                },
+            );
+            (stale, waits, host.recreated)
+        };
+        let (stale, waits, recreated) = drive(true);
+        assert_eq!(stale, 10, "one stale-lane report per tick");
+        assert_eq!(waits, vec![std::time::Duration::from_secs(60); 10]);
+        assert_eq!(
+            recreated, 1,
+            "deferred under a live lane at tick 5, repaired at tick 10"
+        );
+        let (_, waits, recreated) = drive(false);
+        assert_eq!(waits.len(), 10);
+        assert_eq!(recreated, 0, "negative control: no hook, no repair");
+    }
 
     /// 1798-nwpg: a tray spawned as a CLI launch's companion leaves the
     /// reserved lane unbound; with nothing reserved it binds the default lane.
@@ -5067,7 +5209,12 @@ mod tests {
             assert!(tools.contains(&studio), "{studio} (1860-auhm): {tools:?}");
         }
         // 1957-emar: the GPU arbiter's two tools.
-        for gpu in ["gpu.status", "gpu.unload_model"] {
+        for gpu in [
+            "gpu.status",
+            "gpu.unload_model",
+            "gpu.load_advice",
+            "gpu.forecast",
+        ] {
             assert!(tools.contains(&gpu), "{gpu} (1957-emar): {tools:?}");
         }
         // 2055-grzz: the audio studio appliance's two tools.
@@ -5080,8 +5227,8 @@ mod tests {
             // 2003-stbf: + tillandsias.lane_version; 2002-stjb: + queue_workflow, job_status;
             // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
             // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-            if cfg!(feature = "vault") { 57 } else { 56 },
-            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt), nothing else"
+            if cfg!(feature = "vault") { 59 } else { 58 },
+            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + gpu.load_advice (2568-ghcn) + gpu.forecast (2568-tyqn) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt), nothing else"
         );
 
         let note = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
@@ -5156,7 +5303,7 @@ mod tests {
                 // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-                if cfg!(feature = "vault") { 57 } else { 56 },
+                if cfg!(feature = "vault") { 59 } else { 58 },
                 "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), the 10 deprecated flat aliases (1969-7qm7), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), got {tools:?}"
             );
             assert!(tools.contains(&"browser.open") && tools.contains(&"publish_local"));
@@ -5492,7 +5639,7 @@ mod tests {
     /// whether the host's real ~/src happens to be empty.
     fn with_known_demo_project<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-known-demo-project-{}",
             std::process::id()
         ));
@@ -5521,7 +5668,7 @@ mod tests {
     /// The same fixture with NOTHING known, for the arm that must be denied.
     fn with_no_known_projects<T>(f: impl FnOnce() -> T) -> T {
         let _guard = crate::test_support::env_lock();
-        let dir = std::env::temp_dir().join(format!(
+        let dir = tillandsias_core::test_scratch::path(format!(
             "tillandsias-no-known-projects-{}",
             std::process::id()
         ));
@@ -5751,7 +5898,7 @@ mod tests {
                 // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-                if cfg!(feature = "vault") { 57 } else { 56 },
+                if cfg!(feature = "vault") { 59 } else { 58 },
                 "1969-7qm7: + webstudio.* canonical names, tillandsias.index, 10 deprecated aliases; 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
             );
 
@@ -7449,9 +7596,9 @@ mod tests {
     }
 
     #[test]
-    fn project_submenu_has_eight_leaves_in_order() {
-        // Per-project submenus are 8-leaf flat menus: Claude, Codex,
-        // OpenCode, Antigravity, Copilot (2063-nfag), OpenCode Web,
+    fn project_submenu_has_nine_leaves_in_order() {
+        // Per-project submenus are 9-leaf flat menus: Claude, Codex,
+        // OpenCode, Antigravity, Copilot (2063-nfag), Local Models (2573-lmlb), OpenCode Web,
         // Observatorium, Maintenance. Order is locked by `LeafAction::ALL`.
         let project = ProjectEntry {
             name: "alpha".to_string(),
@@ -7465,7 +7612,7 @@ mod tests {
             .build();
         let submenu = build_project_submenu(&state, &project, ProjectScope::Cloud);
 
-        assert_eq!(submenu.2.len(), 8);
+        assert_eq!(submenu.2.len(), 9);
         let leaf_labels = labels(&submenu);
         assert_eq!(leaf_labels[0], "alpha");
         assert!(leaf_labels[1].contains("Claude"));
@@ -7473,9 +7620,27 @@ mod tests {
         assert!(leaf_labels[3].contains("OpenCode") && !leaf_labels[3].contains("Web"));
         assert!(leaf_labels[4].contains("Antigravity"));
         assert!(leaf_labels[5].contains("Copilot"));
-        assert!(leaf_labels[6].contains("OpenCode Web"));
-        assert!(leaf_labels[7].contains("Observatorium"));
-        assert!(leaf_labels[8].contains("Maintenance"));
+        // 2573-lmlb: labelled "🍋 Local Models" (operator 2026-12-07).
+        assert_eq!(leaf_labels[6], "\u{1F34B} Local Models");
+        assert!(leaf_labels[7].contains("OpenCode Web"));
+        assert!(leaf_labels[8].contains("Observatorium"));
+        assert!(leaf_labels[9].contains("Maintenance"));
+    }
+
+    /// @trace order:2573-lmlb. Local Models takes offset 9 (8 stays the submenu
+    /// node), so every older id is unchanged and it stays inside the stride.
+    #[test]
+    fn local_models_leaf_id_round_trips_and_stays_inside_its_project() {
+        let a = LeafAction::LocalModels;
+        assert_eq!(LeafAction::from_offset(a.offset()), Some(a));
+        assert_ne!(a.offset(), PROJECT_SUBMENU_OFFSET);
+        assert!(a.offset() < PROJECT_LEAF_COUNT);
+        assert_eq!(
+            shared_id_to_int("project.cloud.alpha.local-models"),
+            cloud_project_base("alpha") + a.offset()
+        );
+        assert_eq!(LaunchKind::from(a), LaunchKind::LocalModels);
+        assert_eq!(LeafAction::Copilot.offset(), 7);
     }
 
     #[test]
@@ -7488,13 +7653,17 @@ mod tests {
         );
         let max = LeafAction::ALL.iter().map(|a| a.offset()).max().unwrap();
         assert!(max < PROJECT_LEAF_COUNT);
-        const { assert!(PROJECT_SUBMENU_OFFSET >= PROJECT_LEAF_COUNT && PROJECT_SUBMENU_OFFSET < 16) };
+        const { assert!(PROJECT_SUBMENU_OFFSET < PROJECT_LEAF_COUNT && PROJECT_LEAF_COUNT <= 16) };
+        assert!(
+            LeafAction::ALL
+                .iter()
+                .all(|a| a.offset() != PROJECT_SUBMENU_OFFSET)
+        );
         assert_eq!(
             shared_id_to_int("project.cloud.alpha.copilot"),
             cloud_project_base("alpha") + LeafAction::Copilot.offset()
         );
     }
-
     #[test]
     fn project_leaves_disabled_when_podman_missing() {
         let project = ProjectEntry {

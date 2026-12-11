@@ -1,4 +1,5 @@
 -- @trace order:1600-nn5b
+-- inputs: scripts/lua/check-worktree-add-cleanup.lua lib/lua/common/ crates/tillandsias-plan/ build.sh scripts/portability/worktree-add-scan-exempt.txt
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-worktree-add-cleanup.lua — both layers of 1600-nn5b.
@@ -122,10 +123,10 @@ local function extract(text_, name)
 end
 local build = fs.read("build.sh")
 -- Every helper _pf_run_guard calls is extracted with it (1618-baia added
--- _pf_sweep_fixture_scratch to the killed path, 1630-dwab _pf_sweep_declared_artifacts, 1650-fb7z _pf_sweep_index_lock, 1753-p925 _pf_worktree_list): an absent one would print
+-- _pf_sweep_fixture_scratch to the killed path, 2604-yg5s _pf_sweep_kit_scratch, 1630-dwab _pf_sweep_declared_artifacts, 1650-fb7z _pf_sweep_index_lock, 1753-p925 _pf_worktree_list): an absent one would print
 -- "command not found" there and pass only because nothing checks that call.
 local fns = extract(build, "_pf_worktree_list") .. "\n" .. extract(build, "_pf_sweep_under") .. "\n" .. extract(build, "_pf_sweep_guard_tmp") .. "\n" ..
-    extract(build, "_pf_sweep_fixture_scratch") .. "\n" .. extract(build, "_pf_sweep_declared_artifacts") .. "\n" ..
+    extract(build, "_pf_sweep_fixture_scratch") .. "\n" .. extract(build, "_pf_sweep_kit_scratch") .. "\n" .. extract(build, "_pf_sweep_declared_artifacts") .. "\n" ..
     extract(build, "_pf_index_lock_held") .. "\n" .. extract(build, "_pf_sweep_index_lock") .. "\n" ..
     extract(build, "_pf_now") .. "\n" ..
     extract(build, "_pf_run_guard") .. "\n"

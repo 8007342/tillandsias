@@ -77,10 +77,11 @@ local function tier_ports_conf()
             "",
             "# ----- tier " .. tier .. " : port " .. port .. " -----",
             "http_port " .. port .. " ssl-bump name=tier_" .. id .. " \\",
-            "    tls-cert=/etc/squid/certs/intermediate.crt \\",
-            "    tls-key=/etc/squid/certs/intermediate.key \\",
-            "    generate-host-certificates=on \\",
-            "    dynamic_cert_mem_cache_size=16MB",
+            -- 2609-gt7x: the throwaway pair entrypoint.sh generates at start.
+            -- The listener peeks and splices or terminates; it mints nothing.
+            "    tls-cert=/var/run/squid/listener.crt \\",
+            "    tls-key=/var/run/squid/listener.key \\",
+            "    generate-host-certificates=off",
             "acl on_tier_" .. id .. " myportname tier_" .. id,
             "acl dst_tier_" .. id .. ' dstdomain "' .. file .. '"',
             "acl sni_tier_" .. id .. ' ssl::server_name --client-requested "' .. file .. '"',
@@ -88,8 +89,9 @@ local function tier_ports_conf()
             "http_access allow !CONNECT on_tier_" .. id .. " dst_tier_" .. id,
             "http_access deny on_tier_" .. id,
             -- A refusal is a reset, as on 3128: without it squid bumps the
-            -- denied CONNECT to serve an error page under the proxy's own CA,
-            -- which a client sees as a completed handshake (measured live).
+            -- denied CONNECT to serve an error page under the listener's own
+            -- certificate, which a client sees as a completed handshake
+            -- (measured live).
             "deny_info TCP_RESET on_tier_" .. id,
             "ssl_bump terminate on_tier_" .. id .. " !sni_tier_" .. id,
             "",

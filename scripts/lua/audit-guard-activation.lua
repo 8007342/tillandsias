@@ -98,6 +98,8 @@ local SURFACES = {
     -- 1129-xm5z: check-host-tools.sh's SPEC table names each <prover>, which
     -- test-host-tools.sh then runs from a variable (invisible to a name scan).
     "scripts/check-host-tools.sh",
+    -- 2717-7v6d: the SPEC rows (and their <prover> names) now live here as data.
+    "scripts/host-tools-spec.txt",
     -- 1049-s35z / 823-u5zf: guards invoked by fixtures that are themselves
     -- bound as gate steps, one hop further than the list reached; reported as
     -- orphans for a day while actively guarding (and "fixing" that by wiring
@@ -108,7 +110,7 @@ local SURFACES = {
     -- with-nix-builder.sh at runtime, and in the gate by this fixture (bound
     -- as gate step 105-1073-dqtx); the .sh it replaced was outside the
     -- population, so the port made it countable.
-    "scripts/test-image-usability-check.sh",
+    "scripts/lua/test-image-usability-check.lua",
 }
 
 local function ends_with(s, suffix) return suffix == "" or s:sub(-#suffix) == suffix end

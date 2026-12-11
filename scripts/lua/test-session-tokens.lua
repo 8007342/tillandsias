@@ -1,7 +1,7 @@
--- @trace order:1437-3pj7, spec:meta-orchestration, order:2350-psb7
+-- @trace order:1437-3pj7, spec:meta-orchestration, order:2350-psb7, order:2627-v848
 -- @env PATH HOME
 --
--- test-session-tokens.lua — scripts/session-tokens.sh and cycle-metrics.sh --emit-tokens
+-- test-session-tokens.lua — `tillandsias-plan session-tokens` and cycle-metrics.sh --emit-tokens
 -- --from-transcript (order 1437-3pj7), over a scratch transcript shaped like
 -- ~/.claude/projects/<slug>/<session>.jsonl with a <session>/subagents/ child. Ported from
 -- test-session-tokens.sh (2350-psb7); same five arms.
@@ -25,9 +25,8 @@ local T = fixture.new("session-tokens")
 local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary", "build one: cargo build --release -p tillandsias-plan") end
-if PLAN:sub(1, 1) ~= "/" then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
-local ST, CM = ROOT .. "/scripts/session-tokens.sh", ROOT .. "/scripts/cycle-metrics.sh"
-if not fs.exists("scripts/session-tokens.sh") then T:refuse("subject-missing", "scripts/session-tokens.sh") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
+local CM = ROOT .. "/scripts/cycle-metrics.sh"
 
 local W = T:scratch()
 local PIN = {}
@@ -61,7 +60,7 @@ local function with(extra)
     return e
 end
 local function tokens(transcript, since)
-    local r = T:run{ SH, ST, "--transcript", transcript, "--since", since, cwd = ROOT, env = with(), env_unset = UNSET, timeout_ms = 60000 }
+    local r = T:run{ PLAN, "session-tokens", "--transcript", transcript, "--since", since, cwd = ROOT, env = with(), env_unset = UNSET, timeout_ms = 60000 }
     local f = {}
     for k, v in (r.stdout or ""):gmatch("(%S+)=(%S*)") do f[k] = v end
     return f, r.stdout or ""

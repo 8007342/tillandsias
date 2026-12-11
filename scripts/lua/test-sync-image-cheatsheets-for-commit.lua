@@ -15,7 +15,7 @@
 --   4  the committed derived copy matches the authored source
 --   5  CONTROL the same commit without the guard leaves the derived copy stale, so
 --      arms 2-4 measure the guard rather than agreeing with the status quo
---   6  a missing stager warns (warn:stager-missing) and still exits 0
+--   6  a missing stager warns (degraded:cheatsheet-image:stager-missing) and still exits 0
 --   7  the warning names the consequence other hosts will see
 --
 -- HERMETIC: a throwaway repo of the same shape, core.hooksPath pinned per-repo
@@ -26,6 +26,8 @@
 local fixture = require "common.fixture"
 local T = fixture.new("cheatsheet-commit-sync")
 local SH = fixture.posix_shell()
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
 local W = T:scratch()
 local R, RA = W.rel .. "/repo", W.abs .. "/repo"
 
@@ -37,7 +39,7 @@ end
 local function write(path, body) fs.write(R .. "/" .. path, body) end
 local function read(path) local ok, s = pcall(fs.read, R .. "/" .. path); return ok and s or nil end
 
-for _, d in ipairs{ "/cheatsheets/runtime", "/images/default/cheatsheets/runtime", "/scripts" } do fs.mkdir(R .. d) end
+for _, d in ipairs{ "/cheatsheets/runtime", "/images/default/cheatsheets/runtime", "/scripts", "/scripts/lua" } do fs.mkdir(R .. d) end
 T:must{ "git", "init", "-q", "-b", "main", RA }
 git("config", "user.name", "fixture")
 git("config", "user.email", "fixture@example.invalid")
@@ -46,7 +48,8 @@ write("scripts/stage-image-cheatsheets.sh", '#!/usr/bin/env bash\nset -euo pipef
     .. 'rm -rf "$R/images/default/cheatsheets"\nmkdir -p "$R/images/default/cheatsheets"\n'
     .. 'cp -r "$R/cheatsheets/." "$R/images/default/cheatsheets/"\necho "cheatsheet-image-stage:ok"\n')
 T:must{ "chmod", "+x", RA .. "/scripts/stage-image-cheatsheets.sh" }
-write("scripts/sync-image-cheatsheets-for-commit.sh", fs.read("scripts/sync-image-cheatsheets-for-commit.sh"))
+-- 2741-u47a: the guard is the Lua port, run by the plan binary in the scratch repo.
+write("scripts/lua/sync-image-cheatsheets-for-commit.lua", fs.read("scripts/lua/sync-image-cheatsheets-for-commit.lua"))
 write("cheatsheets/runtime/thing.md", "v1\n")
 write("images/default/cheatsheets/runtime/thing.md", "v1\n")
 write("README.md", "other\n")
@@ -54,7 +57,7 @@ git("add", "-A")
 git("commit", "-qm", "baseline")
 
 local function run_guard()
-    local r = proc.run{ argv = { SH, "scripts/sync-image-cheatsheets-for-commit.sh" }, cwd = RA, timeout_ms = 60000 }
+    local r = proc.run{ argv = { PLAN, "script", "run", RA .. "/scripts/lua/sync-image-cheatsheets-for-commit.lua" }, cwd = RA, timeout_ms = 60000 }
     return text.trim(r.stdout or ""), r.code, r.stderr or ""
 end
 
@@ -91,7 +94,7 @@ write("cheatsheets/runtime/thing.md", "v4 authored\n")
 git("add", "cheatsheets/runtime/thing.md")
 local err
 got, rc, err = run_guard()
-T:arm("6 a missing stager warns and never blocks", got == "warn:stager-missing" and rc == 0, "got '" .. got .. "' rc=" .. tostring(rc))
+T:arm("6 a missing stager warns and never blocks", got == "degraded:cheatsheet-image:stager-missing" and rc == 0, "got '" .. got .. "' rc=" .. tostring(rc))
 T:arm("7 the warning names the push refusal other hosts will see", text.contains(err, "refuse EVERY host's push"), err:sub(1, 300))
 
 T:finish()

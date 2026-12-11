@@ -32,7 +32,9 @@ end
 local function oneline(s) return (s or ""):gsub("\n", "|") end
 
 -- ── ARM 1 ────────────────────────────────────────────────────────────────
-local audit = proc.run{ argv = { "bash", "scripts/check-refusal-affordance-added.sh", "--audit" },
+-- 2754-yygq: the audit is scripts/lua/check-refusal-affordance-added.lua since its port.
+local audit = proc.run{ argv = { require("common.fixture").plan_binary(), "script", "run",
+    "scripts/lua/check-refusal-affordance-added.lua", "--", "--audit" },
     timeout_ms = 120000 }.stdout or ""
 local bare = count_prefix(audit, "bare " .. FC .. ":")
 local covered = count_prefix(audit, "covered " .. FC .. ":")
@@ -78,11 +80,10 @@ end
 run({ "mkdir", "-p", W .. "/home", W .. "/boundary", R .. "/scripts", R .. "/plan/mo-full-attestations.d" })
 run({ "cp", FC, R .. "/scripts/finalize-cycle.sh" })
 fs.write(rel .. "/root/scripts/meta-orchestration-worktree-guard.sh", '[ -z "$(git status --porcelain)" ]\n')
-fs.write(rel .. "/root/scripts/report-held-claims.sh", "#!/bin/sh\nexit 0\n")
 fs.write(rel .. "/root/scripts/land-on-platform-branch.sh", "#!/bin/sh\nexit 0\n")
 fs.write(rel .. "/root/scripts/mo-full-attest.sh",
     '#!/bin/sh\ncase "$1" in record) echo "MO-FULL: COMPLETE stub" ;; *) echo "MO-FULL: marker" ;; esac\n')
-for _, s in ipairs({ "finalize-cycle", "meta-orchestration-worktree-guard", "report-held-claims",
+for _, s in ipairs({ "finalize-cycle", "meta-orchestration-worktree-guard",
     "land-on-platform-branch", "mo-full-attest" }) do
     run({ "chmod", "+x", R .. "/scripts/" .. s .. ".sh" })
 end

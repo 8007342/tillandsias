@@ -50,7 +50,7 @@
 #      check-added-test-is-referenced, check-refusal-affordance-added,
 #      check-rust-source-pin-added, check-no-python-scripts,
 #      check-jq-callsite-ratchet, preflight-fixtures-default-target,
-#      check-issue-citation-convention, trace-coverage.sh --gate,
+#      check-issue-citation-convention, trace-coverage.lua --gate,
 #      check-carried-obligations.lua --landing (1577-568c: a change due to a
 #      carried-obligation backlog that neither pays nor waives), plus
 #      `tillandsias-plan check --strict-fragments` and `tillandsias-policy
@@ -316,6 +316,9 @@ MERGED_SHA="$(git rev-parse --short HEAD)"
 # ── shared diff surfaces, computed ONCE ─────────────────────────────────────
 DIFF_ALL="$(git diff --name-only "$BASE"...HEAD 2>/dev/null | LC_ALL=C sort -u)"
 DIFF_SCRIPTS="$(printf '%s\n' "$DIFF_ALL" | grep -E '^scripts/.*\.sh$' || true)"
+# ORDER 2415-ea3h: the fixture phase's subjects are the shell AND Lua scripts the
+# diff touched. DIFF_SCRIPTS stays *.sh for the deciders that read it.
+DIFF_SUBJECTS="$(printf '%s\n' "$DIFF_ALL" | grep -E '^scripts/.*\.(sh|lua)$' || true)"
 FRAGMENTS_ADDED=0
 if grep -q '^plan/index\.d/' <<<"$DIFF_ALL"; then FRAGMENTS_ADDED=1; fi
 
@@ -396,10 +399,22 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-carried-obligations)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_CARRIED_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-carried-obligations.lua" -- --landing ;;
-        check-sigpipe-verdict-pipelines-added) DEC_OUT="$(TILLANDSIAS_SIGPIPE_BASE="$BASE" bash "$SELF_DIR/check-sigpipe-verdict-pipelines-added.sh" 2>&1)"; return $? ;;
-        check-plan-binary-probe-usage) _cap bash "$SELF_DIR/check-plan-binary-probe-usage.sh" ;;
-        check-litmus-pin-claims) _cap bash "$SELF_DIR/check-litmus-pin-claims.sh" ;;
-        check-script-exec-bits) _cap bash "$SELF_DIR/check-script-exec-bits.sh" ;;
+        check-sigpipe-verdict-pipelines-added)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_SIGPIPE_ROOT="$ROOT" TILLANDSIAS_SIGPIPE_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-sigpipe-verdict-pipelines-added.lua" ;;
+        check-plan-binary-probe-usage)
+            # 2701-gr4c: a Lua decider since its port; PLAN_PROBE_ROOT pins THIS tree.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" PLAN_PROBE_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-plan-binary-probe-usage.lua" ;;
+        check-litmus-pin-claims)
+            # 2706-pxc6: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-litmus-pin-claims.lua" ;;
+        check-script-exec-bits)
+            # 2754-yygq: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-script-exec-bits.lua" ;;
         check-added-fragments-parse)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_FRAGMENT_PARSE_BASE="$BASE" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-added-fragments-parse.lua" ;;
@@ -407,18 +422,30 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         check-gate-step-regimes)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-gate-step-regimes.lua" ;;
-        check-added-test-is-referenced) DEC_OUT="$(TILLANDSIAS_ADDED_TEST_BASE="$BASE" bash "$SELF_DIR/check-added-test-is-referenced.sh" 2>&1)"; return $? ;;
-        check-refusal-affordance-added) DEC_OUT="$(TILLANDSIAS_AFFORDANCE_BASE="$BASE" bash "$SELF_DIR/check-refusal-affordance-added.sh" 2>&1)"; return $? ;;
+        check-added-test-is-referenced)
+            # 2632-fmvu: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_ADDED_TEST_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-added-test-is-referenced.lua" ;;
+        check-refusal-affordance-added)
+            # 2754-yygq: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_AFFORDANCE_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-refusal-affordance-added.lua" ;;
         check-rust-source-pin-added)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_RUST_PIN_BASE="$BASE" "$_lb" script run "$SELF_DIR/lua/check-rust-source-pin-added.lua" ;;
         check-no-python-scripts)
             _lua_runner "$name" || return 3
             _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-no-python-scripts.lua" ;;
-        check-jq-callsite-ratchet) _cap bash "$SELF_DIR/check-jq-callsite-ratchet.sh" ;;
+        check-jq-callsite-ratchet)
+            # 2701-gr4c: a Lua decider since its port.
+            _lua_runner "$name" || return 3
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-jq-callsite-ratchet.lua" -- --root "$ROOT" ;;
         preflight-fixtures-default-target) DEC_OUT="$(TILLANDSIAS_DEFAULT_TARGET_BASE="$BASE" bash "$SELF_DIR/preflight-fixtures-default-target.sh" 2>&1)"; return $? ;;
         check-issue-citation-convention) DEC_OUT="$(TILLANDSIAS_ISSUE_CITATION_BASE="$BASE" bash "$SELF_DIR/check-issue-citation-convention.sh" 2>&1)"; return $? ;;
-        trace-coverage) _cap bash "$SELF_DIR/trace-coverage.sh" --gate ;;
+        trace-coverage)
+            # 2624-tclu: the ghost-trace ratchet is Lua since scripts/trace-coverage.sh's port.
+            _lua_runner "$name" || return 3
+            _cap "$_lb" script run "$SELF_DIR/lua/trace-coverage.lua" -- --gate --root "$ROOT" ;;
         plan-strict-fragments) DEC_OUT="$("$PLAN_BIN" check --strict-fragments 2>&1)"; return $? ;;
         policy-plan-orders) DEC_OUT="$("$POLICY_BIN" plan-orders --index plan/index.yaml 2>&1)"; return $? ;;
         *) DEC_OUT="unknown decider $name"; return 3 ;;
@@ -545,8 +572,14 @@ if [ "$PLAN_MODE" = 1 ]; then
 fi
 
 # ── phase 5: touched fixtures, LISTED before any of them run ────────────────
-_all_fixtures="$(git ls-files 'scripts/test-*.sh' 2>/dev/null | grep -v '^scripts/test-support/' | LC_ALL=C sort -u)"
-_set_a="$(printf '%s\n' "$DIFF_SCRIPTS" | grep -E '^scripts/test-[^/]+\.sh$' | grep -v '^scripts/test-support/' || true)"
+# ORDER 2415-ea3h (doris, relayed as 2413-3dap): the population and the subjects
+# were *.sh only, so a Lua-only diff selected ZERO fixtures on every host and the
+# line still read ok (fixtures=0 on every relay of 2026-11-26). Lua fixtures are
+# scripts/lua/test-*.lua; a caller that sets only DIFF_SCRIPTS (a fixture cutting
+# this block) still selects as before.
+_all_fixtures="$(git ls-files 'scripts/test-*.sh' 'scripts/lua/test-*.lua' 2>/dev/null | grep -v '^scripts/test-support/' | LC_ALL=C sort -u)"
+_fx_subjects="${DIFF_SUBJECTS-$DIFF_SCRIPTS}"
+_set_a="$(printf '%s\n' "$_fx_subjects" | grep -E '^scripts/(test-[^/]+\.sh|lua/test-[^/]+\.lua)$' | grep -v '^scripts/test-support/' || true)"
 # ORDER 1594-mtc3: DIFF_SCRIPTS includes the paths the diff DELETES, and every
 # shell->lua port deletes a test-*.sh, so _set_a selected a fixture that no
 # longer exists and reported it red ("No such file"; #314 on 2026-10-11).
@@ -562,7 +595,7 @@ SETAEOF
 _set_a="$_set_a_present"
 # END-SET-A-EXISTS
 _set_b=""
-if [ -n "$DIFF_SCRIPTS" ]; then
+if [ -n "$_fx_subjects" ]; then
     while IFS= read -r _fx; do
         [ -n "$_fx" ] || continue
         [ -f "$_fx" ] || continue
@@ -571,7 +604,7 @@ if [ -n "$DIFF_SCRIPTS" ]; then
             [ -n "$_sp" ] || continue
             grep -qF -- "$_sp" "$_fx" 2>/dev/null && { _hit=1; break; }
         done <<DIFFEOF
-$DIFF_SCRIPTS
+$_fx_subjects
 DIFFEOF
         [ "$_hit" = 1 ] && _set_b="${_set_b}${_fx}
 "
@@ -595,6 +628,18 @@ done <<FXEOF
 $fixtures
 FXEOF
 
+# ORDER 2399-vsok: a fixture that drives the macOS VM (boots the guest through
+# the installed tray, execs in it) declares `# drives-vm: <why>` in its header,
+# and the preflight names it skipped unless this run opts in. It was selected
+# on 2026-11-26 because it names a path the diff touched, and it drove the
+# operator's VM through a stale dev tray for ~300 s. A bare `# drives-vm:` with
+# no reason is not a declaration.
+# BEGIN-DRIVES-VM
+_drives_vm() { # fixture path: 0 when it declares drives-vm and the run did not opt in
+    [ "${TILLANDSIAS_RELAY_DRIVE_VM:-0}" = 1 ] && return 1
+    grep -qE '^# drives-vm: [^ ]' "$1" 2>/dev/null
+}
+# END-DRIVES-VM
 if [ "$PLAN_MODE" != 1 ]; then
     _fx_ran=0
     while IFS= read -r _fx; do
@@ -602,7 +647,20 @@ if [ "$PLAN_MODE" != 1 ]; then
         _name="fixture:$(basename "$_fx" .sh)"
         _t="$(timing_now_ms)"
         _fx_ran=$((_fx_ran + 1))
-        if _cap bash "$_fx"; then
+        if _drives_vm "$_fx"; then
+            _item "$_name" skip-drives-vm 0
+            echo "skip:relay-preflight:$_name:drives-the-macos-vm — set TILLANDSIAS_RELAY_DRIVE_VM=1 to run it (2399-vsok)" >&2
+            continue
+        fi
+        # 2415-ea3h: a .lua fixture runs through the one runner; no runner is red
+        # (DEC_OUT says why), never a skip.
+        _fx_cmd=(bash "$_fx")
+        if [ "${_fx%.lua}" != "$_fx" ]; then
+            # 2419-8him: 175 Lua fixtures read TILLANDSIAS_PLAN_BIN or ..._SCRIPT_RUNNER_BIN and
+            # refuse without it, so the runner is named to the fixture as well as running it.
+            if _lua_runner "$_name"; then _fx_cmd=(env TILLANDSIAS_PLAN_BIN="$_lb" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$_fx"); else _fx_cmd=(sh -c 'printf "%s\n" "$1"; exit 3' _ "$DEC_OUT"); fi
+        fi
+        if _cap "${_fx_cmd[@]}"; then
             _item "$_name" ok "$_t"
         else
             _item "$_name" red "$_t"
@@ -777,12 +835,17 @@ if [ -n "$FIRST_FAIL_TOKEN" ]; then
     exit "$FIRST_FAIL_RC"
 fi
 
+# ORDER 2415-ea3h: zero selected is legitimate (a plan-only diff) but is not a
+# passing fixture run, so the count says not-run rather than 0. The ok: prefix
+# is an interface (land queue, pushgreen) and stays.
+_fx_field="$fixture_n"; [ "$fixture_n" = 0 ] && _fx_field=not-run
+
 if [ "$PLAN_MODE" = 1 ]; then
-    echo "ok:relay-preflight:plan:refs=${#refs[@]} deciders=$decider_n fixtures=$fixture_n crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
+    echo "ok:relay-preflight:plan:refs=${#refs[@]} deciders=$decider_n fixtures=$_fx_field crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
     timing_emit relay-preflight relay "$T0" 0
     exit 0
 fi
 
-echo "ok:relay-preflight:${MERGED_SHA}:refs=${#refs[@]} deciders=$decider_n fmt=${fmt_state} fixtures=$fixture_n crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
+echo "ok:relay-preflight:${MERGED_SHA}:refs=${#refs[@]} deciders=$decider_n fmt=${fmt_state} fixtures=$_fx_field crates=$crate_n litmus=${litmus_run}/${litmus_deferred}"
 timing_emit relay-preflight relay "$T0" 0
 exit 0

@@ -149,23 +149,48 @@ fn main() {
         }
     }
 
-    // ORDER 1750-a4re. The forge image's Bash command-policy decider is a
-    // build artifact (scripts/build-forge-plan-bin.sh), like the sidecar, but
-    // it is NOT required: a host with no musl C toolchain cannot produce it,
-    // and the forge image builds without it (policy-bin/ is a tracked dir).
-    // Such a forge refuses every Claude Bash command, so say so at build time
-    // for every target whose guest builds a forge. The release's nix build
-    // always stages it.
-    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux")
-        && !repo_root
-            .join("images/default/policy-bin/tillandsias-plan")
-            .is_file()
-    {
-        println!(
-            "cargo:warning=forge policy decider absent: images/default/policy-bin/tillandsias-plan \
-             not staged, so a forge built from this binary refuses every Claude Bash command \
-             (1750-a4re). Stage it: bash scripts/build-forge-plan-bin.sh"
-        );
+    // ORDER 1750-a4re, 2690-3msj. The forge image's Bash command-policy
+    // decider is a build artifact (scripts/build-forge-plan-bin.sh), like the
+    // sidecar. Every linux target's headless builds the forge image from the
+    // sources embedded HERE (the Linux host, the macOS VM guest and the
+    // Windows WSL guest alike), so this is the shared gate of the staging
+    // contract: no staged binary is refused:forge-image:no-plan-binary. The
+    // one opt-out is TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (compile-only lanes:
+    // build.sh --check/--test), refused in a release build
+    // (TILLANDSIAS_RELEASE_BUILD=1, the signal lib-build-version.sh and
+    // release.yml already use) and loud wherever it is honoured. The image
+    // build itself repeats the check (images/default/Containerfile).
+    println!("cargo:rerun-if-env-changed=TILLANDSIAS_FORGE_PLAN_OPTIONAL");
+    println!("cargo:rerun-if-env-changed=TILLANDSIAS_RELEASE_BUILD");
+    let plan_bin = repo_root.join("images/default/policy-bin/tillandsias-plan");
+    println!("cargo:rerun-if-changed={}", plan_bin.display());
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") && !plan_bin.is_file() {
+        let optional = std::env::var("TILLANDSIAS_FORGE_PLAN_OPTIONAL").is_ok_and(|v| v == "1");
+        let release = std::env::var("TILLANDSIAS_RELEASE_BUILD").is_ok_and(|v| v == "1");
+        if optional && release {
+            panic!(
+                "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 \
+                 is not honoured when TILLANDSIAS_RELEASE_BUILD=1 (2690-3msj); a release forge \
+                 must ship images/default/policy-bin/tillandsias-plan. \
+                 remedy: bash scripts/build-forge-plan-bin.sh"
+            );
+        }
+        if optional {
+            println!(
+                "cargo:warning=WARNING skip:forge-image:no-plan-binary — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1: \
+                 images/default/policy-bin/tillandsias-plan is not staged, so a forge built from this \
+                 binary has no bash-policy decider (it refuses every Claude Bash command) and every \
+                 tillandsias-plan helper is disabled (2690-3msj)"
+            );
+        } else {
+            panic!(
+                "refused:forge-image:no-plan-binary — images/default/policy-bin/tillandsias-plan is \
+                 not staged (2690-3msj); a forge built from this binary would refuse every Claude \
+                 Bash command and every tillandsias-plan helper would do nothing. \
+                 remedy: bash scripts/build-forge-plan-bin.sh; for a compile-only build set \
+                 TILLANDSIAS_FORGE_PLAN_OPTIONAL=1"
+            );
+        }
     }
 
     let mut file = fs::File::create(&generated).unwrap();

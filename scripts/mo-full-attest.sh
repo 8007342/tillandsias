@@ -66,7 +66,7 @@
 # host — print the host label that names this host's ledger file
 #   (MO_FULL_HOST if set, else `forge` inside the forge container, else the
 #   short hostname lowercased). Shared by record and
-#   check-mo-full-attestations.sh so the two can never drift apart.
+#   scripts/lua/check-mo-full-attestations.lua so the two can never drift apart.
 #
 # fixture — run the hermetic failure scenarios (missing marker, malformed
 #   marker, unpushed local commit, branch mismatch, remote-head mismatch, and a
@@ -106,7 +106,7 @@ usage() {
 # convention (plan/loop_status.d headings) calls it `forge`. On real hosts the
 # short hostname (lowercased) is stable. MO_FULL_HOST overrides for tests and
 # unusual deployments. This is the single source of truth for the label —
-# check-mo-full-attestations.sh derives the current host's ledger by calling
+# scripts/lua/check-mo-full-attestations.lua derives the current host's ledger by calling
 # `mo-full-attest.sh host`, so the two can never disagree.
 mo_full_host() {
     if [ -n "${MO_FULL_HOST:-}" ]; then
@@ -439,7 +439,7 @@ record_attest() {
             "# One verified marker per cycle, appended by: scripts/mo-full-attest.sh record" \
             "# Grammar: MO-FULL: <COMPLETE|BLOCKED> <LOCAL_SHA> <BRANCH> <REMOTE_SHA> (LOCAL_SHA == REMOTE_SHA)" \
             "# Verified at write time: startup boundary (717-3bvv) + remote convergence (614-2gqx)." \
-            "# Gate: scripts/check-mo-full-attestations.sh (./build.sh --check)." >>"$ledger"
+            "# Gate: scripts/lua/check-mo-full-attestations.lua (./build.sh --check)." >>"$ledger"
     fi
     printf '\n## %s %s\n%s\n' "$ts" "$host" "$marker" >>"$ledger"
 

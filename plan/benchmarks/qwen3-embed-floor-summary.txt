@@ -1,0 +1,53 @@
+## qwen3-embed-floor-results-nomic.tsv  in n=10 min=0.6738  out n=10 max=0.7220  margin(min_in-max_out)=-0.0482
+  floor 0.450: false-refuse 0/10  false-accept 10/10
+  floor 0.500: false-refuse 0/10  false-accept 10/10
+  floor 0.550: false-refuse 0/10  false-accept 10/10
+  floor 0.580: false-refuse 0/10  false-accept 10/10
+  floor 0.600: false-refuse 0/10  false-accept 10/10
+  floor 0.620: false-refuse 0/10  false-accept 9/10
+  floor 0.625: false-refuse 0/10  false-accept 9/10
+  floor 0.650: false-refuse 0/10  false-accept 6/10
+  floor 0.700: false-refuse 1/10  false-accept 2/10
+  floor 0.750: false-refuse 4/10  false-accept 0/10
+## qwen3-embed-floor-results-qwen3-4b.tsv  in n=10 min=0.5931  out n=10 max=0.6900  margin(min_in-max_out)=-0.0969
+  floor 0.450: false-refuse 0/10  false-accept 10/10
+  floor 0.500: false-refuse 0/10  false-accept 8/10
+  floor 0.550: false-refuse 0/10  false-accept 3/10
+  floor 0.580: false-refuse 0/10  false-accept 2/10
+  floor 0.600: false-refuse 1/10  false-accept 2/10
+  floor 0.620: false-refuse 1/10  false-accept 1/10
+  floor 0.625: false-refuse 1/10  false-accept 1/10
+  floor 0.650: false-refuse 3/10  false-accept 1/10
+  floor 0.700: false-refuse 4/10  false-accept 0/10
+  floor 0.750: false-refuse 6/10  false-accept 0/10
+
+Method (the one-off Python helpers were kept out of the tree; new tools go to Lua):
+- Embed: each chunk of the spec, methodology and cheatsheet corpus (10,618 chunks) via the
+  llama-server /v1/embeddings endpoint started by the launch command recorded below (CPU, --memory 12g, flock).
+  Documents get no prefix; queries get the instruct prefix from spec_index.rs (nomic: "search_query:").
+- Score: the top-1 cosine over all chunks for each question in qwen3-embed-floor-questions.jsonl,
+  which is the score refusal_floor() reads. The per-question scores are in the results TSVs.
+- Reduce: for each floor F, false refusal = answerable with top-1 < F; false accept = absent with top-1 >= F.
+  Margin = lowest answerable top-1 minus highest absent top-1.
+
+Server launch (was qwen3-embed-floor-server.sh; kept out of the tree per the shell-to-Lua drain), verbatim:
+    #!/usr/bin/env bash
+    # ORDER 2677-2pps. Throwaway CPU-only llama-server for the Qwen3-Embedding-4B
+    # refusal-floor benchmark. No /dev/dri is passed and the vulkan backend dir is
+    # not mounted, so the 780M is never touched; no Lemonade is contacted.
+    # Usage: qwen3-embed-floor-server.sh <model.gguf> [port]   (stop: podman stop floor-embed)
+    set -euo pipefail
+    model="$1"; port="${2:-18731}"
+    tools="${TILLANDSIAS_LLAMA_TOOLS:-$HOME/.cache/tillandsias/models/.tools/lib/ollama}"
+    exec podman run --rm --name floor-embed --memory 12g --cpus 14 \
+      -p "127.0.0.1:${port}:8080" \
+      -v "$tools:/llama:ro,z" -v "$model:/model.gguf:ro,z" \
+      -e LD_LIBRARY_PATH=/llama -e GGML_BACKEND_DIR=/llama \
+      --entrypoint /llama/llama-server localhost/tillandsias-inference:latest \
+      -m /model.gguf --embedding --pooling "${POOLING:-last}" -c "${CTX:-8192}" -b "${CTX:-8192}" -ub "${CTX:-8192}" \
+      -np 1 -t 14 --host 0.0.0.0 --port 8080
+
+Live datapoint (doris-windows, 2026-12-07; Qwen3-Embedding-0.6B, the full tillandsias corpus of 31,744 chunks
+with code): "What is this project tech stack?" scored a best top-1 of 0.53 and was refused at 0.62, though the
+corpus answers it (Cargo.toml, crates/). Broad "overview" questions score low on the 0.6B model, so its own floor
+is likely below 0.62. It goes into the per-model calibration as a 0.6B answerable sample.

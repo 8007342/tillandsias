@@ -177,12 +177,12 @@ pub(crate) fn mcp_socket_base_dir_from(xdg: Option<String>) -> PathBuf {
             if run_user.is_dir() && std::fs::create_dir_all(run_user.join("tillandsias")).is_ok() {
                 run_user
             } else {
-                std::env::temp_dir().join("tillandsias-embedded")
+                crate::embedded_fallback_base()
             }
         }
         #[cfg(not(unix))]
         {
-            std::env::temp_dir().join("tillandsias-embedded")
+            crate::embedded_fallback_base()
         }
     };
     runtime_dir.join("tillandsias/mcp")
@@ -386,7 +386,8 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
         "initialize" => serde_json::json!({
             "result": {
                 "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
+                // 2693-zfgk: CAP is served as a subscribable resource.
+                "capabilities": { "tools": {}, "resources": { "subscribe": true } },
                 "serverInfo": {
                     "name": "tillandsias-host-services",
                     // 1993-cver: the release version, from VERSION.
@@ -874,6 +875,25 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         )
                     })
                 }
+                // 2568-ghcn: load advice, per lane (the back-off is the lane's);
+                // 2568-tyqn: the forecast, a dry run of it.
+                "gpu.load_advice" | "gpu.forecast" => {
+                    let empty = serde_json::json!({});
+                    let arguments = req["params"].get("arguments").unwrap_or(&empty);
+                    let answer = if tool_name == "gpu.forecast" {
+                        crate::gpu_queue::forecast(project_label, arguments)
+                    } else {
+                        crate::gpu_queue::load_advice(project_label, arguments)
+                    };
+                    match answer {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 // 1957-emar: GPU status and an unload routed through the arbiter.
                 "gpu.status" | "gpu.unload_model" => {
                     let empty = serde_json::json!({});
@@ -1053,6 +1073,18 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 }),
             }
         }
+        // 2693-zfgk (A2): the capability record as `forge-plan://capability`.
+        "resources/list" => serde_json::json!({ "result": { "resources": lane_resources() } }),
+        "resources/templates/list" => serde_json::json!({ "result": { "resourceTemplates": [] } }),
+        "resources/read" => read_lane_resource(req["params"]["uri"].as_str().unwrap_or("")),
+        // The subscription itself is held by the connection loop; a
+        // dispatcher without a connection just acknowledges.
+        "resources/subscribe" | "resources/unsubscribe" => match req["params"]["uri"].as_str() {
+            Some(uri) if lane_resource_known(uri) => serde_json::json!({ "result": {} }),
+            uri => serde_json::json!({
+                "error": { "code": -32002, "message": format!("Unknown resource: {}", uri.unwrap_or("")) }
+            }),
+        },
         other => serde_json::json!({
             "error": { "code": -32601, "message": format!("Method not found: {other}") }
         }),
@@ -1064,6 +1096,35 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
         resp["id"] = id.clone();
     }
     Some(resp)
+}
+
+/// 2693-zfgk: the resources this lane serves. Only the capability record,
+/// and only where it is built (a Linux host).
+fn lane_resources() -> Vec<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    {
+        vec![crate::capability::resource_descriptor()]
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+fn lane_resource_known(uri: &str) -> bool {
+    lane_resources().iter().any(|r| r["uri"] == uri)
+}
+
+/// `resources/read`: the host CAP from the tray's cache, served unchanged to
+/// every forge (no per-forge adjustment yet), never residency or warmth.
+fn read_lane_resource(uri: &str) -> serde_json::Value {
+    #[cfg(target_os = "linux")]
+    if uri == crate::capability::RESOURCE_URI {
+        return crate::capability::read_resource(&crate::capability::cache_path(
+            std::env::var("XDG_RUNTIME_DIR").ok(),
+        ));
+    }
+    serde_json::json!({ "error": { "code": -32002, "message": format!("Unknown resource: {uri}") } })
 }
 
 /// Validate WEB-category calls before invoking the host lifecycle. This keeps
@@ -1321,6 +1382,8 @@ pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) 
         &lane_instance,
         shared.clone(),
     ));
+    #[cfg(target_os = "linux")]
+    let mut cap_subscription: Option<crate::capability::Subscription> = None;
     let write_line = |line: &str| -> bool {
         let mut w = shared.lock().unwrap_or_else(|p| p.into_inner());
         w.write_all(format!("{line}\n").as_bytes()).is_ok()
@@ -1450,6 +1513,8 @@ pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) 
                 // The exec session owns the stream from here: no notification
                 // may land between its frames.
                 drop(push_events.take());
+                #[cfg(target_os = "linux")]
+                drop(cap_subscription.take());
                 crate::toolchain_exec::serve_exec(
                     &project_label,
                     &identity.instance,
@@ -1459,6 +1524,23 @@ pub fn serve_mcp_connection(stream: UnixStream, identity: Option<LaneIdentity>) 
                     writer,
                 );
                 return;
+            }
+            // 2693-zfgk: cap_changed reaches this connection once it
+            // subscribes to forge-plan://capability; dropped on close.
+            #[cfg(target_os = "linux")]
+            Ok(req)
+                if (req["method"] == "resources/subscribe"
+                    || req["method"] == "resources/unsubscribe")
+                    && req["params"]["uri"] == crate::capability::RESOURCE_URI =>
+            {
+                if req["method"] == "resources/subscribe" {
+                    cap_subscription
+                        .get_or_insert_with(|| crate::capability::subscribe(shared.clone()));
+                } else {
+                    cap_subscription = None;
+                }
+                req.get("id")
+                    .map(|id| serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
             }
             // 1971-mcpu: a panic inside one tool answers that call with a
             // typed error; it never closes the lane's connection.
@@ -2332,7 +2414,7 @@ esac
 
     /// Holds the podman seam and the env lock, and restores what it changed.
     struct Seams {
-        _podman: std::sync::MutexGuard<'static, ()>,
+        _podman: crate::runtime_assets::PodmanSeamLock,
         _env: std::sync::MutexGuard<'static, ()>,
         _dir: tempfile::TempDir,
         saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
@@ -2752,6 +2834,42 @@ mod lane_adoption_tests {
         let req = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" });
         let reply = handle_mcp_jsonrpc("p", "default", &req, &browser, &rt).unwrap();
         assert_eq!(reply["result"]["serverInfo"]["buildId"], build_identity());
+    }
+
+    /// 2693-zfgk (A2): the lane advertises subscribable resources and lists
+    /// forge-plan://capability; an unknown URI is a typed error.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lane_lists_the_capability_resource() {
+        let browser = lane_browser_server("p", "default", None, true);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let call = |method: &str, params: serde_json::Value| {
+            let req = serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+            handle_mcp_jsonrpc("p", "default", &req, &browser, &rt).unwrap()
+        };
+        let init = call("initialize", serde_json::json!({}));
+        assert_eq!(
+            init["result"]["capabilities"]["resources"]["subscribe"],
+            true
+        );
+        let list = call("resources/list", serde_json::json!({}));
+        let uris: Vec<&str> = list["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["uri"].as_str())
+            .collect();
+        assert_eq!(uris, vec!["forge-plan://capability"]);
+        let sub = call(
+            "resources/subscribe",
+            serde_json::json!({"uri": "forge-plan://capability"}),
+        );
+        assert!(sub["result"].is_object(), "{sub}");
+        let bad = call(
+            "resources/read",
+            serde_json::json!({"uri": "forge-plan://nope"}),
+        );
+        assert_eq!(bad["error"]["code"], -32002);
     }
 }
 

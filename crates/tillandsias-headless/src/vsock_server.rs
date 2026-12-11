@@ -156,8 +156,9 @@ async fn maybe_secure_stream(
 /// Hot paths sampled for per-mount I/O on every `MetricsSnapshotRequest`
 /// (order 333, deliverable
 /// `plan/issues/guest-container-metrics-over-control-wire-2026-07-13.md`):
-/// the forge worktree, the pull cache, the cheatsheet overlay, the git-mirror
-/// store, and the proxy cache. A path whose backing device is not visible in
+/// the forge worktree, the pull cache, the cheatsheet overlay, and the
+/// git-mirror store (the proxy cache left with order 2609-gt7x: the proxy
+/// stores nothing). A path whose backing device is not visible in
 /// `/proc/diskstats` (tmpfs, virtiofs, overlay) reports `error: unavailable:
 /// <fstype>` rather than a fabricated zero — that is the point of naming them
 /// explicitly instead of sampling whatever happens to be mounted.
@@ -166,7 +167,6 @@ const METRICS_MOUNT_PATHS: &[&str] = &[
     "/var/cache/tillandsias",
     "/opt/cheatsheets",
     "/srv/git",
-    "/var/spool/squid",
 ];
 
 /// Convert sampler types into their wire counterparts (order 333). The wire
@@ -894,6 +894,31 @@ pub async fn run_preview_relay_listener(port: u32, shutdown: Arc<AtomicBool>) ->
                     .map_err(io::Error::other)?;
             tokio::net::TcpStream::connect(target).await
         },
+    )
+    .await;
+    Ok(())
+}
+
+/// ORDER 2456-lrly: the Lemonade relay listener. Same accept loop and same
+/// handshake as the preview relay; the "upstream" is the next forge connection
+/// on a live lane, prefixed with that lane's preamble
+/// (`lemonade_lane::next_forge_connection`). The tray dials in and does all
+/// HTTP parsing and policy on its side.
+///
+/// @trace order:2456-lrly, spec:vsock-transport
+#[cfg(unix)]
+pub async fn run_lemonade_relay_listener(port: u32, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    let transport = Transport::Vsock {
+        cid: vmaddr_cid_any(),
+        port,
+    };
+    let mut listener = bind(&transport).await?;
+    eprintln!("[tillandsias] lemonade relay bound port={port}");
+    serve_preview_relay(
+        &mut listener,
+        shutdown,
+        secure_control_wire_mode(),
+        crate::lemonade_lane::next_forge_connection,
     )
     .await;
     Ok(())
@@ -1728,6 +1753,42 @@ async fn serve_ready_stream(
                     },
                 };
                 if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::LemonadeLanesRequest { seq } => {
+                // This request IS the tray's announcement: only a tray whose
+                // host opted in sends it, and only then does the relay bind.
+                #[cfg(unix)]
+                crate::lemonade_lane::start_relay_listener_once();
+                // ORDER 2456-lrly: the live Lemonade lanes and their current
+                // credentials, so the tray can check each relayed preamble.
+                // Only ever answered on this authenticated control wire.
+                let reply = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::LemonadeLanesReply {
+                        seq,
+                        boot_id: std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default(),
+                        lanes: crate::lemonade_lane::snapshot(),
+                    },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &reply, &mut shutdown).await.is_err() {
+                    break 'connection;
+                }
+            }
+            ControlMessage::LemonadeHostState { reason, .. } => {
+                // ORDER 2764-kezp: why the host's Lemonade is not relayed;
+                // forges launched from now on carry it as their typed reason.
+                crate::lemonade_lane::note_host_reason(&reason);
+                let ack = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: env.seq,
+                    body: ControlMessage::IssueAck { seq_acked: env.seq },
+                };
+                if write_envelope_with_shutdown(&mut write_half, &ack, &mut shutdown).await.is_err() {
                     break 'connection;
                 }
             }
@@ -2731,7 +2792,8 @@ mod tests {
         F: std::future::Future<Output = io::Result<U>> + Send,
         U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let dir = std::env::temp_dir().join(format!("tl-relay-{tag}-{}", std::process::id()));
+        let dir =
+            tillandsias_core::test_scratch::path(format!("tl-relay-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let transport = Transport::Unix(dir.join("relay.sock"));
@@ -2853,8 +2915,10 @@ mod tests {
     /// @trace order:148, spec:vsock-transport
     #[tokio::test]
     async fn serve_listener_keeps_serving_after_earlier_connections_close() {
-        let dir =
-            std::env::temp_dir().join(format!("tillandsias-keepalive-{}", std::process::id()));
+        let dir = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-keepalive-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let sock = dir.join("control.sock");
@@ -3739,10 +3803,12 @@ mod tests {
 
         // A child that never reads its slave (hermetic HOME as in the
         // pty_handler tests, so `-l` profile sourcing stays silent).
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-wedge-vsock-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-wedge-vsock-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         write_envelope(
             &mut client,

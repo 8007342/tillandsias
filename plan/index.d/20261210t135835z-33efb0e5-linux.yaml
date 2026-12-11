@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-qwen3-query-instruction-and-floor-recalibration
+    field: status
+    value: completed
+    ts: "2026-12-10T13:58:35Z"
+    host: linux
+
+events:
+  - packet_id: experts-qwen3-query-instruction-and-floor-recalibration
+    event:
+      type: completed
+      ts: "2026-12-10T13:58:35Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2241 merged d12dedcb1. Live replay by doris 2026-12-10 in the tlatoani.net forge (trunk bd107590e CLI, index .model Qwen3-Embedding-0.6B-GGUF): link-page off-topic hit 0.4639 now above_floor=false (was true), floor 0.55 table:qwen3-embedding-0.6b; verdict relevant on a 0.6565 cheatsheet hit. Result ordering (below-floor project hits listed first) filed as 2761-kb3f.

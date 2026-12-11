@@ -23,6 +23,9 @@ scripts/measure-sc11-idle-cpu.ps1
 scripts/sign-windows-artifact.ps1
 scripts/test-sign-windows-artifact.ps1
 scripts/tray-diagnose.ps1
+# A PowerShell query the Windows capability probe runs with -File, because the command
+# policy refuses -Command (2421-7wvs; added to this list by 2426-pyf6).
+scripts/windows-host-capability-query.ps1
 launch.sh
 # The cargo bootstrap: the binary cannot build itself (§6.5 row 2).
 build.sh
@@ -31,7 +34,7 @@ build.sh
 scripts/check-yaml-reader-availability.sh
 # ...nor gate the push that arrives before it exists: the pre-push hook's
 # plan-only lane validates an issues-only push with this checker (881-29me),
-# and test-pre-push-plan-lane-fails-closed-without-binary.sh ARM 3 pins that
+# and test-pre-push-plan-lane-fails-closed-without-binary.lua ARM 3 pins that
 # such a push is ACCEPTED with no plan binary, so the checker cannot run on
 # Lua (§6.5 row 2, 2222-icbs).
 scripts/check-issue-citation-convention.sh
@@ -58,6 +61,7 @@ images/default/entrypoint-forge-antigravity.sh
 images/default/entrypoint-forge-claude.sh
 images/default/entrypoint-forge-codex.sh
 images/default/entrypoint-forge-copilot.sh
+images/default/entrypoint-forge-local-models.sh
 images/default/entrypoint-forge-opencode-web.sh
 images/default/entrypoint-forge-opencode.sh
 images/default/entrypoint-terminal.sh
@@ -72,3 +76,59 @@ images/web/entrypoint.sh
 images/web-wrangler/entrypoint.sh
 # Creates the toolbox that carries the tools (§6.5 row 5).
 scripts/ensure_toolbox.sh
+# ...nor gate the release that may run without it: release-preflight.sh's Gate 1
+# runs the monotonicity check on hosts and fixtures with no plan binary, and a
+# release gate must not gain a dependency or a bypass seam to move it (coordinator
+# ruling 2026-12-07; the same class as bump-version.sh, which build.sh runs before
+# the first compile).
+scripts/verify-version-monotonic.sh
+# ...nor the judge of the plan-binary regime itself: preflight-fixtures-default-target.sh
+# re-runs added fixtures with tillandsias-plan stripped from PATH and
+# CARGO_TARGET_DIR/TILLANDSIAS_PLAN_BIN unset, and its own fixture (gate step 540,
+# arms 1-7) runs the CHECKER in that regime against a STUB plan binary that cannot
+# run Lua. A Lua port could not start there (coordinator ruling 2026-12-08, 2706-pxc6).
+scripts/preflight-fixtures-default-target.sh
+# ...nor the cross-host provider-limit relay: the tray spawns it via bash and has
+# no plan-binary resolver on that path, so a Lua port would make a missing
+# tillandsias-plan silently stop cross-host limits, the failure shape #2130 just
+# fixed. Port it only after the tray gains a resolver that fails loud
+# (coordinator ruling 2026-12-08, 2710-q7tg).
+scripts/provider-limit-relay.sh
+# Stay shell by coordinator ruling 2026-12-09 (2717-7v6d), each for a reason a
+# Lua port cannot keep:
+# - drives a REAL ./build.sh --check in this checkout and kills it mid-gate to
+#   assert which branch it took; a port would only re-wrap the same shell gate.
+scripts/test-gate-stamp-memoization.sh
+# - TERMs and KILLs itself and needs its shell trap to remove a $TMPDIR scaffold;
+#   the Lua runner has no TERM hook and may not rm under $TMPDIR without consent.
+scripts/test-pending-capability-row-does-not-wedge.sh
+# - needs Linux, nix and a running enclave; it can only be judged where it runs.
+scripts/test-nix-cache-service.sh
+# - reports a missing cargo; a host without cargo has no plan binary, so a Lua
+#   checker could not run in the one case it exists for (2717-7v6d). Its table
+#   is data (scripts/host-tools-spec.txt) that every reader loads.
+scripts/check-host-tools.sh
+# A plain ./build.sh (dev build) runs it before the first compile, so no plan
+# binary exists yet to run a Lua port (2743-hqkg, macuahuitl ruling 2026-12-09).
+scripts/setup-podman-registries.sh
+# Shipped as a release asset (release.yml installs it beside the binaries):
+# end users verify a download with it, with no plan binary, under bash 3.2 on
+# macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
+scripts/verify.sh
+# ...nor the competing-gate detector, for two reasons: with-tillandsias-builder.sh
+# runs it before every cargo dispatch, including the one that BUILDS the plan
+# binary, so a Lua port would depend on what it gates; and its positive control
+# reads its OWN environ for the wrapper's TILLANDSIAS_WRAPPER_MARK/_TOKEN, which
+# the runner's scrubbed child env and credential-name refusal cannot carry
+# (coordinator ruling 2026-12-10, 2761-h4fg; no shell-fallback port).
+scripts/check-no-competing-gate.sh
+# ...nor the judge of the plan binary's own currency: a Lua port is HOSTED by
+# the plan binary, so a stale, broken or absent binary (the case
+# check-plan-binary-current.sh exists to report) could not run it to say so
+# (coordinator ruling 2026-12-10, 2763-gz9t).
+scripts/check-plan-binary-current.sh
+# ...nor the release-asset integrity check, WHILE four of the five release.yml
+# jobs that run it build no plan binary (only the linux job does). That is the
+# condition that reopens it: once every asset job has a plan binary, port it
+# (coordinator ruling 2026-12-10, 2763-gz9t).
+scripts/check-release-asset-integrity.sh

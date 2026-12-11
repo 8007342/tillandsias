@@ -1,5 +1,5 @@
--- @env PATH
--- @trace order:1966-ubsw, order:1204-3s2s, order:1916-tsel, order:2238-3skn, spec:ci-release
+-- @env PATH TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX TILLANDSIAS_SHARED_TARGET_HELD TILLANDSIAS_SHARED_TARGET CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @trace order:1966-ubsw, order:1204-3s2s, order:1916-tsel, order:2238-3skn, order:2688-ysqu, spec:ci-release
 --
 -- test-gate-step-private-metrics-fallback.lua — a record some OTHER process
 -- writes into the host's shared timing fallback never evicts the gate step
@@ -88,10 +88,15 @@ local function gate(r, extra)
     -- refusal names a gate-fallback/ path.
     local fb = ABS .. "/gate-fallback/gate-fixture-" .. tostring(gates)
     fs.mkdir(REL .. "/gate-fallback/gate-fixture-" .. tostring(gates))
+    -- ORDER 2405-ai5t: the inner build.sh must keep what lets it see it already runs inside
+    -- the builder toolbox (and holds the shared target). Since ac2c4f711 (2031-dwwy) TOOLBOX_PATH
+    -- reaches a child only when declared, and without it every arm's gate re-entered the toolbox
+    -- and died "TOOLBOX_PATH not set" (9-failed in the toolbox, 9/9 on a bare host).
     local res = proc.run({ argv = { "./build.sh", "--gate-steps", r }, timeout_ms = 300000,
-        env = { TILLANDSIAS_GATE_SHARED_TIMING_PATH = SHARED, TILLANDSIAS_TIMING_RUN_ID = "gate-fixture-1966",
+        env = require("common.fixture").gate_inherit({ TILLANDSIAS_GATE_SHARED_TIMING_PATH = SHARED,
+                TILLANDSIAS_TIMING_RUN_ID = "gate-fixture-1966",
                 TILLANDSIAS_METRICS_FALLBACK_DIR = fb,
-                TILLANDSIAS_GATE_METRICS_ATTRIBUTION = extra and extra.attr or nil } })
+                TILLANDSIAS_GATE_METRICS_ATTRIBUTION = extra and extra.attr or nil }) })
     return res.code, (res.stdout or "") .. (res.stderr or "")
 end
 
@@ -139,7 +144,10 @@ arm("4 CLEAN a step that writes nothing passes with no leak warning",
 -- leaked line and keep a copy: both come from the one snapshot.
 -- PRE-FIX (attribution, tail and cp each read the live file): the line block
 -- printed nothing and no copy was kept.
-fs.write(REL .. "/attr-then-rotate.sh", 'out="$(bash "' .. ROOT .. '/scripts/gate-step-metrics-attribution.sh" "$@")"; rc=$?\n'
+-- 2688-ysqu: the real helper is the Lua port; its result is its FIRST stdout line.
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+fs.write(REL .. "/attr-then-rotate.sh", 'out="$("' .. PLAN .. '" script run "' .. ROOT .. '/scripts/lua/gate-step-metrics-attribution.lua" -- "$@")"; rc=$?; out="${out%%' .. "$'\\n'" .. '*}"\n'
     .. 'rm -f "' .. SHARED .. '"\nprintf \'%s\\n\' "$out"; exit $rc\n')
 rc, o = gate(root("rotated", "printf '{\"step\":\"rotated-leak-2238\",\"duration_ms\":1,\"run_id\":\"%s\"}\\n' \"$TILLANDSIAS_TIMING_RUN_ID\" >> \"$TILLANDSIAS_GATE_SHARED_TIMING_PATH\""),
     { attr = ABS .. "/attr-then-rotate.sh" })

@@ -294,7 +294,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
             *) printf '%s\n' "$_alloc_out" | sed "s/^/land: attempt $attempt — /" ;;
         esac
         if [ "$_alloc_rc" -ne 0 ]; then
-            echo "refused:land:gate-step-prefix — $(printf '%s\n' "$_alloc_out" | grep -m1 '^refused:' || printf '%s\n' "$_alloc_out" | tail -1)" >&2
+            echo "refused:land:gate-step-prefix — $(grep -m1 '^refused:' <<<"$_alloc_out" || tail -1 <<<"$_alloc_out")" >&2
             _afford "scripts/allocate-gate-step-prefix.sh could not keep this push's new gate step at a free prefix" \
                 "renumber the step by hand into a free prefix (scripts/gate-steps.d/README.md), commit, then re-run"
             exit 8
@@ -307,12 +307,19 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # relayed useless_format reddened trunk for every Mac. The check requires
     # an attestation from scripts/attest-native-lint.sh for the exact content
     # being landed, and its verdict says it was attested, not re-run here.
-    if [ -f scripts/check-native-lint-attested.sh ]; then
+    if [ -f scripts/lua/check-native-lint-attested.lua ]; then
         _nl_rc=0
-        _nl_out="$(bash scripts/check-native-lint-attested.sh --base "origin/$BRANCH" 2>&1)" || _nl_rc=$?
+        # Lua since 2710-7mu4: no plan binary is a refusal (rc 3), never a pass.
+        _nl_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _nl_plan=""
+        case "$_nl_plan" in ""|/*) ;; *) _nl_plan="$ROOT/${_nl_plan#./}" ;; esac
+        if [ -z "$_nl_plan" ]; then
+            _nl_out="could-not-run:native-lint:no-plan-binary"; _nl_rc=3
+        else
+            _nl_out="$("$_nl_plan" script run scripts/lua/check-native-lint-attested.lua -- --base "origin/$BRANCH" 2>&1)" || _nl_rc=$?
+        fi
         printf '%s\n' "$_nl_out" | sed "s/^/land: attempt $attempt — /"
         if [ "$_nl_rc" -ne 0 ]; then
-            _nl_verdict="$(grep -m1 '^refused:' <<<"$_nl_out")" || _nl_verdict="$_nl_out"
+            _nl_verdict="$(grep -m1 -E '^(refused|could-not-run):' <<<"$_nl_out")" || _nl_verdict="$_nl_out"
             echo "refused:land:native-lint — ${_nl_verdict%%$'\n'*}" >&2
             _afford "this change touches a cfg-gated platform crate that this gate cannot lint, and no host attested a native lint of this content (1235-rfub)" \
                 "on the crate's platform, run scripts/attest-native-lint.sh on this ref, push it, then re-run; with no such host awake the land waits, or re-run with TILLANDSIAS_NATIVE_LINT_UNATTESTED=\"<reason>\" to land it as debt recorded on the landed history"

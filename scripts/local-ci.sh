@@ -274,7 +274,7 @@ DELTA_JSON="$SIGNATURE_DIR/centicolon-delta.json"
 RUNTIME_STATUS_FILE="$SIGNATURE_DIR/runtime-phase.status"
 CHECK_LOG_DIR="$SIGNATURE_DIR/check-logs"
 # ORDER 1174-6r4k — THE WRITER HONOURS THE SAME OVERRIDE THE READER DOES.
-# check-release-tier-freshness.sh has always read
+# check-release-tier-freshness.lua has always read
 # ${TILLANDSIAS_CHECK_LOG_INDEX:-target/convergence/check-logs.jsonl}, but this
 # path was fixed — so a diagnostic run could not be pointed away from the record
 # the daily exercise reads, and every `--phase pre-build` reproduction polluted
@@ -287,15 +287,19 @@ CHECK_LOG_DIR="$SIGNATURE_DIR/check-logs"
 # target/ wholesale, failure history included, while the sweep's verdict named
 # bytes and a marker date and never the file. The one path rule — the override
 # above, else <checkout>/.cache/convergence/check-logs.jsonl, with a legacy
-# target/ index adopted once by copy — is scripts/convergence-log-path.sh, and
+# target/ index adopted once by copy — is scripts/lua/convergence-log-path.lua, and
 # every writer and reader asks it so none can disagree about where the record
 # is. No fallback here: answering the old path would silently resume writing
 # into the directory the sweep empties.
-CHECK_LOG_INDEX="$("$REPO_ROOT/scripts/convergence-log-path.sh")" || { echo "could-not-run:local-ci:scripts/convergence-log-path.sh did not answer" >&2; exit 3; }
+# 2741-u47a: the rule is scripts/lua/convergence-log-path.lua.
+_cli_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _cli_plan=""
+[ -n "$_cli_plan" ] || { echo "could-not-run:local-ci:no plan binary to resolve the check-log index" >&2; exit 3; }
+CHECK_LOG_INDEX="$("$_cli_plan" script run "$REPO_ROOT/scripts/lua/convergence-log-path.lua" -- --root "$REPO_ROOT")" || { echo "could-not-run:local-ci:scripts/lua/convergence-log-path.lua did not answer" >&2; exit 3; }
+CHECK_LOG_INDEX="${CHECK_LOG_INDEX#ok:check-log-index:}"
 VERSION_VALUE="$(cat VERSION 2>/dev/null || echo "0.0.0.0")"
 SOURCE_COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
 # ORDER 1185-9qx6 — THE RUN ID IS THE CORRELATION KEY, SO IT MUST BE SHAREABLE.
-# check-release-tier-freshness.sh groups check-log records by ci_run_id and
+# check-release-tier-freshness.lua groups check-log records by ci_run_id and
 # calls a run FULL-tier when its phases cover pre-build, post-build and runtime.
 # `./build.sh --ci-full` drives the pre-build phase through THIS script and the
 # other two itself, so those records can only join this run if the caller can
@@ -1014,7 +1018,7 @@ fi
 # ============================================================================
 # CHECK 0b: DEAD ENV BRANCHES advisory (order 829-dkuc, wired 865-j3kd)
 # ============================================================================
-# Advisory ONLY, and the distinction matters. check-dead-env-branches.sh names
+# Advisory ONLY, and the distinction matters. check-dead-env-branches.lua names
 # TILLANDSIAS_* variables that live code READS and nothing ASSIGNS or DOCUMENTS
 # — a branch guarded by a variable nothing sets is unreachable code wearing a
 # feature flag's costume. It currently reports dead=14, which is a BURNDOWN
@@ -1031,17 +1035,22 @@ fi
 #
 # Gating it would trade one release blocker for another, which is why this is
 # advisory until 829-dkuc burns the list down.
-if [[ -x "scripts/check-dead-env-branches.sh" ]]; then
+if [[ -f "scripts/lua/check-dead-env-branches.lua" ]]; then
     log_section "DEAD ENV BRANCH advisory (non-gating)"
-    _dead_report="$(scripts/check-dead-env-branches.sh 2>/dev/null || true)"
+    # Lua since 2712-rx5c. 2770-4fk6 (pilot of plan_lua_run): a runner that
+    # never ran is could-not-run, not "advisory-clean". This block used to
+    # archive "pass" whether or not the detector produced a verdict.
+    _dead_report="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && plan_lua_run scripts/lua/check-dead-env-branches.lua 2>/dev/null)"
     _dead_verdict="$(printf '%s\n' "$_dead_report" | grep -E '^dead-env-branches:' | tail -1)"
+    _dead_host="$(printf '%s\n' "$_dead_report" | grep -E '^could-not-run:lua-host:' | tail -1)"
     if [[ -n "$_dead_verdict" ]]; then
         log_info "${_dead_verdict}"
         log_info "Advisory: a variable nothing sets makes its branch unreachable (829-dkuc). Burndown, not a gate."
+        archive_check_log "dead-env-branches-advisory" "pass" /dev/null
     else
-        log_info "dead-env-branch detector produced no verdict line (treated as advisory-clean)."
+        log_info "dead-env-branch detector gave no verdict: ${_dead_host:-it ran and printed no dead-env-branches: line} (advisory, archived could-not-run)"
+        archive_check_log "dead-env-branches-advisory" "could-not-run" /dev/null
     fi
-    archive_check_log "dead-env-branches-advisory" "pass" /dev/null
 else
     log_skip "dead-env-branch detector not found (advisory step skipped)"
     archive_check_log "dead-env-branches-advisory" "skipped"
@@ -1053,8 +1062,8 @@ fi
 
 if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
     log_section "Spec-Cheatsheet Binding (90% threshold)"
-    if [[ -f "scripts/validate-spec-cheatsheet-binding-fast.sh" ]]; then
-        if bash scripts/validate-spec-cheatsheet-binding-fast.sh 2>&1 | tee /tmp/binding-check.log; then
+    if [[ -f "scripts/lua/validate-spec-cheatsheet-binding.lua" ]]; then
+        if "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/validate-spec-cheatsheet-binding.lua 2>&1 | tee /tmp/binding-check.log; then
             log_pass "Spec-cheatsheet binding coverage ≥ 90%"
             archive_check_log "spec-cheatsheet-binding" "pass" /tmp/binding-check.log
         else
@@ -1063,7 +1072,7 @@ if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
             archive_check_log "spec-cheatsheet-binding" "fail" /tmp/binding-check.log
         fi
     else
-        log_fail_missing_guard "spec-cheatsheet-binding" "scripts/validate-spec-cheatsheet-binding-fast.sh"
+        log_fail_missing_guard "spec-cheatsheet-binding" "scripts/lua/validate-spec-cheatsheet-binding.lua"
         archive_check_log "spec-cheatsheet-binding" "skipped"
     fi
 
@@ -1142,12 +1151,16 @@ if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
     # ============================================================================
 
     log_section "Spec Trace Coverage (90% threshold)"
-    if [[ -f "scripts/validate-traces.sh" ]]; then
-        coverage_output=$(bash scripts/validate-traces.sh --coverage-threshold 2>&1 | tee /tmp/trace-coverage.log)
-        if [[ $? -eq 0 ]]; then
-            # Extract coverage percentage from JSON output
-            coverage_pct=$(echo "$coverage_output" | "$JQ" -r '.coverage_percentage // 0' 2>/dev/null || echo "unknown")
-            log_pass "Spec trace coverage: $coverage_pct% (≥ 90%)"
+    if [[ -f "scripts/lua/validate-traces.lua" ]]; then
+        # The Lua port's last stdout line is its verdict, ok:trace-coverage:pct=N, so the
+        # percentage is read from that line and no jq is needed (#1948 ruling).
+        # The exit status is the decider's own (no pipe in front of the test).
+        coverage_rc=0
+        "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/validate-traces.lua -- --coverage-threshold > /tmp/trace-coverage.log 2>&1 || coverage_rc=$?
+        if [[ $coverage_rc -eq 0 ]]; then
+            coverage_line="$(grep -E '^ok:trace-coverage:pct=[0-9]+$' /tmp/trace-coverage.log)" || coverage_line=""
+            coverage_pct="${coverage_line##*pct=}"
+            log_pass "Spec trace coverage: ${coverage_pct:-unknown}% (≥ 90%)"
             archive_check_log "spec-trace-coverage" "pass" /tmp/trace-coverage.log
         else
             log_fail_tracked "spec-trace-coverage" "Spec trace coverage below 90% (see /tmp/trace-coverage.log)"
@@ -1155,7 +1168,7 @@ if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
             archive_check_log "spec-trace-coverage" "fail" /tmp/trace-coverage.log
         fi
     else
-        log_fail_missing_guard "spec-trace-coverage" "scripts/validate-traces.sh"
+        log_fail_missing_guard "spec-trace-coverage" "scripts/lua/validate-traces.lua"
         archive_check_log "spec-trace-coverage" "skipped"
     fi
 
@@ -1514,15 +1527,19 @@ if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
             archive_check_log "$_lg_id" "skipped"
             continue
         fi
+        # ORDER 2434-3cja: every roster row is Lua since 2412-ewmt ported the last bash
+        # gate, so the bash arm went. A row naming another runtime is refused by name
+        # (a report too: it never ran), never run as bash on a guess.
+        if [[ "$_lg_rt" != lua ]]; then
+            log_fail_tracked "$_lg_id" "runtime-not-lua: the roster row says runtime=$_lg_rt, and this loop runs Lua guards only (2434-3cja)"
+            archive_check_log "$_lg_id" "fail"
+            continue
+        fi
         _lg_rc=0
-        if [[ "$_lg_rt" == lua ]]; then
-            if [[ ${#_lg_argv[@]} -gt 0 ]]; then
-                (cd "$REPO_ROOT" && "$_lg_bin" script run "$_lg_path" -- "${_lg_argv[@]}") 2>&1 | tee "$_lg_log" || _lg_rc=$?
-            else
-                (cd "$REPO_ROOT" && "$_lg_bin" script run "$_lg_path") 2>&1 | tee "$_lg_log" || _lg_rc=$?
-            fi
+        if [[ ${#_lg_argv[@]} -gt 0 ]]; then
+            (cd "$REPO_ROOT" && "$_lg_bin" script run "$_lg_path" -- "${_lg_argv[@]}") 2>&1 | tee "$_lg_log" || _lg_rc=$?
         else
-            (cd "$REPO_ROOT" && bash "$_lg_path" ${_lg_argv[@]+"${_lg_argv[@]}"}) 2>&1 | tee "$_lg_log" || _lg_rc=$?
+            (cd "$REPO_ROOT" && "$_lg_bin" script run "$_lg_path") 2>&1 | tee "$_lg_log" || _lg_rc=$?
         fi
         if [[ "$_lg_kind" == report || "$_lg_rc" -eq 0 ]]; then
             log_pass "$_lg_pass"
@@ -1640,7 +1657,7 @@ if [[ "$CI_PHASE" == "all" || "$CI_PHASE" == "pre-build" ]]; then
 
     # Sub-check 8a2: probe-usage guard determinism over the WHOLE corpus
     # (order 1130-qk7d). The BREADTH arm. Its cheap sibling,
-    # test-plan-binary-probe-usage-determinism.sh, runs on every --check against
+    # lua/test-plan-binary-probe-usage-determinism.lua, runs on every --check against
     # a two-file tree and pins the SIGPIPE mechanism in ~200 ms. This one asks
     # the question that arm cannot: is the guard deterministic across the whole
     # repository, including files nobody has identified? ~66 s here, ~99 s on a

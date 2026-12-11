@@ -13,7 +13,7 @@ status: current
 
 ## Overview
 
-Tillandsias isolates development environments using a 4-container enclave behind an internal podman network. The forge container (where the user works) has ZERO direct internet access and ZERO credentials. All external traffic flows through a caching proxy. Credentials are held by a dedicated git service that communicates with the host keyring via D-Bus. An inference container provides local AI model access without external network.
+Tillandsias isolates development environments using a 4-container enclave behind an internal podman network. The forge container (where the user works) has ZERO direct internet access and ZERO credentials. All external traffic flows through an allowlisting proxy (it cached until 2026-12-05; the cache and its TLS interception were retired by order 2609-gt7x). Credentials are held by a dedicated git service that communicates with the host keyring via D-Bus. An inference container provides local AI model access without external network.
 
 @trace spec:enclave-network, spec:proxy-container
 
@@ -56,7 +56,7 @@ Tillandsias isolates development environments using a 4-container enclave behind
 
 | Container | Image | Network | Credentials | Lifecycle | Purpose |
 |-----------|-------|---------|-------------|-----------|---------|
-| **proxy** | `tillandsias-proxy:v{VER}` (~15MB, Alpine + squid) | enclave + bridge (dual-homed) | None | Tray-session-scoped (started on first attach, stopped on tray exit) | Caching HTTP/HTTPS proxy, domain allowlist, egress firewall |
+| **proxy** | `tillandsias-proxy:v{VER}` (~15MB, Alpine + squid) | enclave + bridge (dual-homed) | None | Tray-session-scoped (started on first attach, stopped on tray exit) | HTTP/HTTPS forward proxy, domain allowlist, egress firewall (no cache, no TLS interception) |
 | **git** | `tillandsias-git:v{VER}` | enclave only | `--secret=tillandsias-github-token` mounted at `/run/secrets/tillandsias-github-token` | Tray-session + per-project (one per project, persists across forge stops within a tray session) | Git mirror, credential-isolated push/pull |
 | **forge** | `tillandsias-forge:v{VER}` | enclave only | **None** | Per-project, user-initiated (each "Attach Here" click) | Development environment, AI agent workspace |
 | **inference** | `tillandsias-inference:v{VER}` | enclave only | None | Tray-session-scoped; started asynchronously off the critical path | Local AI model serving via ollama |
@@ -180,7 +180,7 @@ tillandsias --log=enclave:trace
 # All enclave-related telemetry at once
 tillandsias --log-proxy --log-enclave --log-secrets-management
 
-# Purge proxy cache (force re-download of all packages)
+# Clean runtime state (the proxy has no cache to purge since 2026-12-05)
 tillandsias --clean
 ```
 
@@ -218,7 +218,7 @@ The enclave architecture addresses three primary threats:
 
 2. **Credential theft** — In Phase 3+, forge containers have ZERO credentials. The git service holds tokens but has no external network access. An attacker must compromise both the git service AND the proxy to exfiltrate a token — and the proxy only allows specific domains.
 
-3. **Supply chain poisoning** — The proxy caches packages, making repeated installs fast and reducing exposure to registry compromises. Cache integrity is verified by package managers (npm, cargo, pip) via their own checksums.
+3. **Supply chain poisoning** — The proxy does not cache or inspect packages (retired 2026-12-05, order 2609-gt7x); it only limits which registries can be reached. Package integrity is verified by the package managers (npm, cargo, pip) via their own checksums, over TLS that runs end to end to the registry.
 
 **What is NOT protected:**
 - If the host is compromised, the attacker has access to everything (keyring, D-Bus, podman socket).

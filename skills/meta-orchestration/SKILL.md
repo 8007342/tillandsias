@@ -69,7 +69,7 @@ Purpose: give fast, cheap feedback that the forge lane and the work under
 test are healthy — WITHOUT advancing the plan or consuming a full-cycle
 token budget. Hosted e2e gates (`litmus:opencode-prompt-e2e-shape`) invoke
 this mode whenever the full cycle is rate-limited
-(`scripts/forge-e2e-rate-limit.sh`, one full cycle per 4h per host).
+(`scripts/lua/forge-e2e-rate-limit.lua`, one full cycle per 4h per host).
 
 Hard rules:
 
@@ -163,12 +163,12 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   red tree land. An UNTAGGED row is opus (operator 2026-09-27: "No size
   tags get Opus") and the tier is a floor. A session states its tier to the
   selector (`scripts/select-work-batch.sh <role> --tier <t>`, 1437-vdz5)
-  and runs a cheaper packet through `scripts/claude-delegate.sh implement
+  and runs a cheaper packet through `scripts/lua/claude-delegate.lua implement
   <order>` (1437-yjf6) or a dedicated `./repeat --model haiku` session
   (1437-m5yx); the host session keeps verify and commit. A host may also
   run an all-day Haiku ORCHESTRATOR (`/haiku-orchestrate`, 1443-hbgt) that
   delegates by tier and accepts only a closure it measured with
-  `scripts/verify-closure.sh` (1443-qwpj) — never a delegate's "met".
+  `scripts/lua/verify-closure.lua` (1443-qwpj) — never a delegate's "met".
   Canonical: `methodology/distributed-work.yaml` →
   `cycle_batch_triage.model_tier_routing`.
 - **Messages to peers: budget ON HOLD** (operator question pending,
@@ -278,7 +278,7 @@ nothing parses unless the litmus launcher runs; an operator-prompt or `./repeat`
 cycle emits it into the void. `record` closes that: it runs the SAME
 verification and appends the verified line to the per-host ledger under
 `plan/mo-full-attestations.d/<host>.md`, a committed, machine-parseable log the
-local gate (`scripts/check-mo-full-attestations.sh`, wired into
+local gate (`scripts/lua/check-mo-full-attestations.lua`, wired into
 `./build.sh --check`) re-verifies. Automation consumes the ledger, never the
 transcript. The ledger line attests the cycle's WORK head; committing the
 ledger moves the head, so the terminal marker is re-derived at the head that
@@ -304,7 +304,7 @@ its own marker in the one command that prints it.
 
 Any full-mode run that exits without a valid, converging `MO-FULL:` marker
 has not completed its exit contract — regardless of the process exit code.
-`scripts/mo-full-attest.sh fixture` / `scripts/test-mo-full-attest.sh`
+`scripts/mo-full-attest.sh fixture`
 reproduce the breach shapes hermetically (missing marker, malformed, unpushed
 local commit, branch mismatch, remote-head mismatch, a well-formed but
 fabricated SHA that matches nothing on the remote, clean pass — 7/7).
@@ -439,11 +439,24 @@ It is idempotent and cheap when already done today, and the marker that makes it
 so is now REAL and CHECKABLE (order 801-qasc) — run the check, do not eyeball it:
 
 ```bash
-scripts/check-daily-maintenance.sh check     # exit 0 = today's gate ran; skip the body
+tillandsias-plan script run scripts/lua/check-daily-maintenance.lua     # exit 0 = today's gate ran; skip the body
 ```
 
 Read the push guards too, every time, even when the day's gate is current
 (see "Push Guards Armed" below): `tillandsias-plan script run scripts/lua/check-hooks-armed.lua`.
+
+**On `due:*`, take the cycle's startup boundary BEFORE running the body** (order
+888-3d6x). The body is not inert: it runs the gates it maintains, and one of
+them can fail and need a fix. Anything the body changes before Start Of Cycle
+step 3 exists predates the boundary, so the cycle cannot attest it and loses its
+`MO-FULL:` marker (measured on tlatoanis-macbook-air 2026-08-25: a dead size
+trigger the body found, fixed in three files, cost that cycle its marker). Take
+it in the checkout you will work in, exactly as step 3 does, and reuse it there:
+
+```bash
+boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
+scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+```
 
 It prints exactly one line matching
 `^(ok:daily-maintenance-(current|stamped):[0-9]{4}-[0-9]{2}-[0-9]{2}|skip:forge-exempt|due:(no-marker|unreadable-marker|stale:[0-9]{4}-[0-9]{2}-[0-9]{2}))$`
@@ -495,7 +508,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    On Linux, confirm this host is not carrying the orphaned enclave proxy
    block (order 923-rmtw):
    ```bash
-   scripts/check-containers-conf-proxy-env.sh   # ok:… | drift:… | unavailable:…
+   tillandsias-plan script run scripts/lua/check-containers-conf-proxy-env.lua   # ok:… | drift:… | unavailable:…
    ```
    `[engine] env` in containers.conf is injected into EVERY container on every
    network, and `proxy` resolves only inside the enclave. Init used to write
@@ -537,13 +550,13 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    recording what restores the same unfalsifiability one level up:
 
    ```bash
-   scripts/check-daily-maintenance.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- stamp --host <host> \
      --steps 'delegate-sweep:<result>,podman-prune:<result>,nix-gc:<result>,cargo-gc:<result>'
    ```
 
    Record `skipped-absent` / `deferred-<reason>` honestly for steps this host
    cannot or did not run; a partial pass that says so is worth more than a
-   green that says nothing. `scripts/check-daily-maintenance.sh show` prints the
+   green that says nothing. `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua -- show` prints the
    last claim. Ephemeral forges skip this whole gate (they discard their
    substrate on teardown) and read `skip:forge-exempt`.
 
@@ -669,11 +682,11 @@ after each.
 verdict into the handoff** (order 1165-g6wx):
 
 ```bash
-scripts/probe-silverblue-update-skew.sh   # -> skew: | ok:no-skew | could-not-run:
+tillandsias-plan script run scripts/lua/probe-silverblue-update-skew.lua   # -> degraded:silverblue-update-skew: | ok:no-skew | skip: | could-not-run:
 ```
 
 Read-only: it runs no `rpm-ostree` command that can mutate a deployment, and it
-exists so a cycle SAYS "skew" instead of a host guessing. A `skew:` verdict means
+exists so a cycle SAYS "skew" instead of a host guessing. A `degraded:silverblue-update-skew:` verdict means
 this host cannot apply the offered update at all — `akmods` is layered, the base
 kernel has outrun the repo's `kernel-devel-matched`, depsolve fails and nothing
 stages, while `--check` and GNOME Software keep reporting "ready, requires
@@ -952,6 +965,11 @@ filing — not the prompt.
    boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
    scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
    ```
+   **Already taken at Start Of Day? Reuse it; do not snapshot again** (order
+   888-3d6x). When the daily check answered `due:*`, the boundary was taken
+   before the maintenance body ran (see "Start Of Day"), and a second snapshot
+   now would absorb anything the body changed into the baseline it is judged
+   against.
    The guard records `git status --porcelain=v1 -z --untracked-files=all`
    plus content hashes for every status-visible dirty path. If the worktree is
    dirty, treat every recorded path as immutable sibling/operator work unless
@@ -992,11 +1010,16 @@ filing — not the prompt.
 4b. **Resumable claim dirt (deterministic, order 833-fpe7)**: when the dirt is
    `non-opsx:`, run the second detector before refusing:
    ```bash
-   scripts/check-resumable-claim-dirt.sh
+   tillandsias-plan script run scripts/lua/check-resumable-claim-dirt.lua
    ```
-   It prints exactly one line matching
-   `^(resumable:<order>(,<order>)*|ok:clean-tree|unattributable:.*)$` and exits
-   `0` only when EVERY dirty path is tracked, the folded ledger names a live
+   It prints exactly one verdict line. **Dispatch on the TOKEN, never the exit
+   code** — clean and resumable both exit 0 since its Lua port (coordinator
+   ruling 2026-12-07; the .sh used exit 4 for clean):
+   `ok:resumable-claim-dirt:clean-tree` (nothing to attribute),
+   `ok:resumable-claim-dirt:resumable:<order>(,<order>)*` (the only licence below),
+   `refused:resumable-claim-dirt:unattributable:<why>` (exit 3) or
+   `could-not-run:resumable-claim-dirt:<why>` (exit 2). It answers
+   `resumable` only when EVERY dirty path is tracked, the folded ledger names a live
    claim OWNED BY THIS HOST (`tillandsias-plan expire-claims --list-live`:
    claim-convention event host, both claim and activity inside the TTL), and
    every dirty path's mtime postdates the oldest such claim. That is the
@@ -1010,8 +1033,8 @@ filing — not the prompt.
    own commit(s) citing the orders, then re-anchor with the guard's
    `re-snapshot` (scripts/meta-orchestration-worktree-guard.sh). Whether an edit
    IMPLEMENTS the packet beside it is the agent's judgment; the detector only
-   removes the deadlock. Any `unattributable:` verdict falls through to the
-   dirty-start refusal exactly as written. Pinned by
+   removes the deadlock. Any `refused:` or `could-not-run:` verdict falls
+   through to the dirty-start refusal exactly as written. Pinned by
    `litmus:resumable-claim-dirt-shape`.
 5. Update the active local branch from remote with fast-forward or an explicit
    merge from `origin/linux-next` into the platform branch when appropriate.
@@ -1324,9 +1347,9 @@ and an unattested cycle reads `unattested:no-surface-claim`, never `ok:`.
 Immediately after the health probe, look at your own tool surface and say so:
 
 ```bash
-scripts/check-mcp-surface.sh attest exposed      # mcp__* tools resolved this session
-scripts/check-mcp-surface.sh attest unexposed    # they did not — every read is a fallback
-scripts/check-mcp-surface.sh check               # the joined verdict
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- attest exposed      # mcp__* tools resolved this session
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- attest unexposed    # they did not — every read is a fallback
+tillandsias-plan script run scripts/lua/check-mcp-surface.lua -- check               # the joined verdict
 ```
 
 `check` joins the measured handshake with the attested surface and prints
@@ -1355,12 +1378,12 @@ live tool, read the build line out of its answer, attest it:
 ```bash
 # 1. mcp__forge-plan__expert_capability   (through YOUR tool surface, not a shell)
 # 2. read its `server_build: forge-plan=<id> source=<path>` line
-scripts/check-mcp-live-build.sh attest forge-plan=<id> --source <path>
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest forge-plan=<id> --source <path>
 # 3. mcp__project-info__project_info     (1414-mjdw: the other long-lived server)
 # 4. read its JSON "server_build": "project-info=<id> source=<path>" field
-scripts/check-mcp-live-build.sh attest project-info=<id> --source <path>
-scripts/check-mcp-live-build.sh check            # the WORST attested server
-scripts/check-mcp-live-build.sh check project-info   # one server by name
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- attest project-info=<id> --source <path>
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- check            # the WORST attested server
+tillandsias-plan script run scripts/lua/check-mcp-live-build.lua -- check project-info   # one server by name
 ```
 
 Each server keeps its own attestation line, so a current forge-plan never
@@ -1551,14 +1574,14 @@ contents are absent from every answer. Treat that as a finding, not noise.
 ### De-slop sweep clock (consult each cycle; act only when due)
 
 ```bash
-scripts/check-deslop-due.sh check    # exit 0 = NOT due; exit 1 = due; exit 2 = cannot compute
+tillandsias-plan script run scripts/lua/check-deslop-due.lua    # exit 0 = NOT due; exit 1 = due; exit 2 = cannot compute
 ```
 
 **Read the exit polarity before wiring anything to it.** The file is named
-`check-deslop-due.sh` and exits **0 when the sweep is NOT due** — same
+`check-deslop-due.lua` and exits **0 when the sweep is NOT due** — same
 convention as `check-daily-maintenance.sh`, where the actionable state is the
 non-zero one and the healthy steady state stays at 0 for callers under `set -e`.
-The idiom is `if ! scripts/check-deslop-due.sh; then run_the_sweep; fi`, or
+The idiom is `if ! tillandsias-plan script run scripts/lua/check-deslop-due.lua; then run_the_sweep; fi`, or
 branch on the verdict token (`deslop-due` / `deslop-not-due`), which cannot be
 inverted by a copy-paste.
 
@@ -1577,7 +1600,7 @@ After running a sweep, record it — the marker is committed, not host-local, so
 the whole fleet shares one clock:
 
 ```bash
-scripts/check-deslop-due.sh record --examined <rows-looked-at> --confirmed <n> \
+tillandsias-plan script run scripts/lua/check-deslop-due.lua -- record --examined <rows-looked-at> --confirmed <n> \
   [--retracted <n>] [--filed <n>] [--net-lines <±n>]
 ```
 
@@ -1729,7 +1752,7 @@ example of capture → reduce → promote.
 
 `.cache/convergence/check-logs.jsonl` holds a per-run verdict for every check,
 going back weeks. It is the authoritative record of what failed and when.
-`scripts/convergence-log-path.sh` prints its path and honours
+`scripts/lua/convergence-log-path.lua` (via `tillandsias-plan script run`) prints `ok:check-log-index:<path>` and honours
 `TILLANDSIAS_CHECK_LOG_INDEX`. It lived at `target/convergence/check-logs.jsonl`
 until order 888-vgs8: Finalization 9c's `cargo clean` removes `target/`
 wholesale, so the sweep this skill mandates was erasing the history this
@@ -1743,7 +1766,7 @@ may pass, and then the failure is gone.
 
 ```bash
 jq -r 'select(.status != "pass") | "\(.ci_run_id)\t\(.check_id)\t\(.status)"' \
-  "$(scripts/convergence-log-path.sh)" | tail -20
+  "$(P=$(. scripts/plan-binary-probe.sh && resolve_plan_binary); r=$("$P" script run scripts/lua/convergence-log-path.lua); echo "${r#ok:check-log-index:}")" | tail -20
 ```
 
 `scripts/local-ci.sh` also prints a `Failed checks:` block naming each failure.
@@ -1808,7 +1831,7 @@ So a validation packet this loop writes should say, explicitly:
 ## Stranded-claim sweep (coordinator, every cycle)
 
 ```bash
-scripts/check-stranded-in-progress.sh
+tillandsias-plan script run scripts/lua/check-stranded-in-progress.lua
 tillandsias-plan script run scripts/lua/check-landed-but-open.lua
 scripts/archive-plan-packets.sh
 ```
@@ -1918,7 +1941,7 @@ ROUTES a row to another host — ask whether a sibling branch already holds it
 (order 1513-pppk):
 
 ```bash
-scripts/check-claims-across-branches.sh --batch <order>...
+tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <order>...
 # -> claimed-elsewhere:<order>:<branch> per held row, then ok:cross-branch-claims:<n>
 #    blocked:* means the fold could not be read: do not treat it as "free"
 ```
@@ -2085,7 +2108,7 @@ Rules:
   is no build.sh install path to look for.
 - Published-release e2e uses `/smoke-curl-install-and-test-e2e`.
 - Destructive substrate reset is expected setup on Tillandsias smoke hosts.
-  `podman system reset --force` is a precondition for Linux idempotence tests,
+  The scoped substrate wipe (`scripts/lua/tillandsias-substrate-reset.lua`, 2679-v7nr) is a precondition for Linux idempotence tests,
   not a blocker. Do not pause, ask for confirmation, or skip the e2e gate for
   fear of wiping Podman when `TILLANDSIAS_DESTRUCTIVE_RESET_OK` is unset or `1`.
   Only treat reset as blocked when the environment explicitly sets
@@ -2536,7 +2559,7 @@ Before exit:
    Then prove the cycle's FINDINGS survive it (order 741-3y48):
 
    ```bash
-   scripts/check-forge-findings-persisted.sh
+   tillandsias-plan script run scripts/lua/check-forge-findings-persisted.lua
    ```
 
    A GATE, not advisory — non-zero means work already done is about to be thrown
@@ -2607,7 +2630,7 @@ Before exit:
    emit a marker — treat it as a blocker (a missing marker is itself the loud
    failure). The ledger line and the emitted line differ by exactly the
    bookkeeping commit; both are real commits the local gate
-   (`scripts/check-mo-full-attestations.sh`) verifies exist and are reachable.
+   (`scripts/lua/check-mo-full-attestations.lua`) verifies exist and are reachable.
    This gives EVERY full-mode lane the same convergence verification the
    litmus launcher's `check` applies to its one lane, and leaves a durable
    record that outlives the transcript. The marker is the machine attestation
@@ -2631,11 +2654,11 @@ Before exit:
    full rebuild's cost is paid in the idle gap rather than inside the cycle:
 
    ```bash
-   scripts/check-build-cache-sweep.sh   # exit 0 = NOT due; skip the body
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua   # exit 0 = NOT due; skip the body
    ```
 
    **Read the exit polarity before wiring anything to it.** It exits **0 when
-   the sweep is NOT due**, the same convention as `check-deslop-due.sh` and
+   the sweep is NOT due**, the same convention as `check-deslop-due.lua` and
    `check-daily-maintenance.sh`: the actionable state is the non-zero one, so a
    healthy steady state stays quiet under `set -e`. Branch on the verdict token
    (`build-cache-sweep-not-due` / `build-cache-sweep`), which a copy-paste
@@ -2648,11 +2671,11 @@ Before exit:
    prune it), then stamp what actually ran:
 
    ```bash
-   scripts/check-build-cache-sweep.sh stamp --host <host> \
+   tillandsias-plan script run scripts/lua/check-build-cache-sweep.lua -- stamp --host <host> \
        --action 'cargo-clean:<result>,nix-gc:<result>'
    ```
 
-   `--action` is REQUIRED, for the same reason `check-daily-maintenance.sh`
+   `--action` is REQUIRED, for the same reason `check-daily-maintenance.lua`
    requires `--steps`: a stamp recording that "something happened" without
    recording what moves the unfalsifiability up a level instead of removing it.
    Record `skipped-absent` / `deferred-<reason>` honestly.
@@ -2660,7 +2683,7 @@ Before exit:
    The convergence check log — the file "When the Gate Fails" above orders
    you to read FIRST — is NOT in `target/` since order 888-vgs8: it lives at
    `.cache/convergence/check-logs.jsonl`, resolved by
-   `scripts/convergence-log-path.sh`, so this sweep no longer erases the
+   `scripts/lua/convergence-log-path.lua`, so this sweep no longer erases the
    failure history. The per-check logs under `target/convergence/check-logs/`
    do go with it, as they always did; they are overwritten every run anyway.
 

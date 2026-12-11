@@ -1,4 +1,4 @@
--- @env PATH
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1957-msjs, order:1941-rlim, spec:default-image
 --
 -- test-provider-limit-relay.lua — a provider usage limit one host's forge
@@ -31,6 +31,8 @@ local LIB = "images/default/lib-provider-limit.sh"
 
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
+-- 2392-gmqe: the POSIX shell by a name the native runner can spawn (2246-fkea); a bare "bash" is WSL's on Windows.
+local SH = require("common.fixture").posix_shell()
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer")
 end
@@ -51,7 +53,12 @@ local function readf(p) return fs.exists(p) and (fs.read(p) or "") or "" end
 local REL = "target/plan-scratch/provider-limit-relay-" .. tostring(time.now_ms())
 local ABS = ROOT .. "/" .. REL
 fs.mkdir(REL)
-local PATH0 = os.getenv and os.getenv("PATH") or "/usr/bin:/bin"
+local PATH0 = env.get("PATH") or "/usr/bin:/bin"
+-- 2706-2aqu: lib-provider-limit.sh reads its clock through the plan binary's
+-- helper runner and, with none, judges no limit active. A forge has the runner;
+-- this fixture's hosts get it by name, as a host without it on PATH would not.
+local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 
 -- The pusher stub: logs each call; refuses when the FAIL file exists.
 fs.write(REL .. "/push.sh", table.concat({
@@ -74,7 +81,7 @@ end
 
 -- relay(host, args...) runs the relay as `host`, sharing the plan dir.
 local function relay(host, args, extra)
-    local argv = { "bash", ROOT .. "/" .. RELAY }
+    local argv = { SH, ROOT .. "/" .. RELAY }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local env = {
         PATH = PATH0, HOME = ABS .. "/" .. host,
@@ -82,6 +89,7 @@ local function relay(host, args, extra)
         TILLANDSIAS_PROVIDER_LIMIT_PUSH = ABS .. "/push.sh",
         TILLANDSIAS_PROVIDER_LIMIT_STATE = ABS .. "/" .. host .. "/state",
         TILLANDSIAS_PROVIDER_LIMIT_PUSH_TIMEOUT_S = "10",
+        TILLANDSIAS_PLAN_BIN = PLAN ~= "" and PLAN or nil,
     }
     for k, v in pairs(extra or {}) do env[k] = v end
     return proc.run({ argv = argv, env = env, timeout_ms = 30000 })
@@ -99,9 +107,10 @@ local function forge(host, shared, extra, provider)
         PATH = PATH0, HOME = ABS .. "/" .. host,
         TILLANDSIAS_PROVIDER_LIMIT_DIR = ABS .. "/" .. host .. "/forge-limits",
         TILLANDSIAS_PROVIDER_LIMIT_SHARED = shared,
+        TILLANDSIAS_PLAN_BIN = PLAN ~= "" and PLAN or nil,
     }
     for k, v in pairs(extra or {}) do env[k] = v end
-    return proc.run({ argv = { "bash", ABS .. "/forge-check.sh", provider or "opencode" },
+    return proc.run({ argv = { SH, ABS .. "/forge-check.sh", provider or "opencode" },
         env = env, timeout_ms = 30000 })
 end
 
@@ -141,6 +150,8 @@ r = forge("hostB", shared, { TILLANDSIAS_IGNORE_PROVIDER_LIMIT = "1" })
 arm("override: TILLANDSIAS_IGNORE_PROVIDER_LIMIT=1 still goes ahead", (r.stdout or ""):find("WENT", 1, true) ~= nil, r.stdout)
 
 -- expired: a past deadline in the plan seeds nothing and B goes ahead
+-- 2392-gmqe: the dir is not guaranteed by an earlier arm (native Windows: fs.write refused it).
+fs.mkdir(REL .. "/plan")
 fs.write(REL .. "/plan/20261101t000000z-provider-limit-claude-hostC.yaml", table.concat({
     "events:", "  - packet_id: x", "    event:", "      type: note",
     "      summary: |-",
@@ -200,7 +211,7 @@ arm("wired: the tray module calls the relay's seed-env and on-exit",
     relay_rs:find('"seed-env"', 1, true) ~= nil and relay_rs:find('"on-exit"', 1, true) ~= nil, #relay_rs)
 arm("wired: forge launches are seeded and forge exits relayed", seeded >= 2 and relayed >= 2,
     "seeded=" .. seeded .. " relayed=" .. relayed)
-local fm = readf("scripts/check-fleet-membership.sh")
+local fm = readf("scripts/lua/check-fleet-membership.lua")
 arm("wired: the slot run retries deferred pushes", fm:find("provider-limit-relay.sh retry", 1, true) ~= nil, "")
 
 proc.run({ argv = { "rm", "-rf", ABS } })

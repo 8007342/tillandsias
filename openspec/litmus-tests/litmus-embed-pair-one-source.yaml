@@ -1,0 +1,44 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2749-mune
+name: litmus:embed-pair-one-source
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2749-mune. ONE resolver (lib-embed-endpoint.sh resolve_embed_pair)
+  names the embedding endpoint AND model for the startup capability line, the
+  forge-plan MCP's spec_answer and the expert lane. Measured live on
+  macuahuitl (forge v56.12.9.1, Local Models): the capability line printed
+  embed_endpoint=unset while expert-serve served from inference:13305 with the
+  index's Qwen3-Embedding-4B-GGUF, the derivation pointed at the ollama
+  inference:11434, and the MCP sent nomic-embed-text to Lemonade (404). The
+  model is the index's .model whenever an index exists; the endpoint is the
+  first reachable candidate whose /models lists it; the capability line probes
+  and reports reachable or unreachable with a remedy, never unset.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-embed-pair-one-source.lua
+  - workspace contains images/default/lib-embed-endpoint.sh
+
+critical_path:
+  - step: "capability line and MCP agree on one endpoint+model pair, stubbed by name; nomic never reaches Lemonade"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-embed-pair-one-source.lua 2>&1"
+    timeout_ms: 240000
+    expected_behavior: "ok:embed-pair-one-source:"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:embed-pair-one-source:10 arms"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "embed-pair-one-source"
+    artifact: "images/default/lib-embed-endpoint.sh (resolve_embed_pair), lib-expert-capability.sh, config-overlay/mcp/forge-plan.sh (mcp_embed_pair)"
+
+rollback:
+  on_failure: >
+    The failing arm names the consumer: 1-2 the capability line (reads env
+    instead of probing, or reports unset), 3-4 and 6 the MCP (pairs a model
+    with an endpoint that does not list it), 5 the no-index fallback (endpoint
+    and model from different backends).
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-embed-pair-one-source.lua 2>&1"

@@ -314,7 +314,7 @@ caller takes opus and untagged rows first, then sonnet, then haiku.
 Until 1437-khnx projects the field, the tier is two lines inside the packet's
 `notes:` (`size: S|M|L`, `implementer_tier: …`) and the selector cannot see
 it — read them by eye. A cheaper packet runs in-session through
-`scripts/claude-delegate.sh implement <order>` (1437-yjf6, edits bounded to
+`scripts/lua/claude-delegate.lua implement <order>` (1437-yjf6, edits bounded to
 `owned_files`, no commit) with this session verifying and committing, or in
 a dedicated `./repeat --model haiku` session (1437-m5yx). Canonical:
 `methodology/distributed-work.yaml` → `cycle_batch_triage.model_tier_routing`.
@@ -340,7 +340,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     -   **Release-targeted packets FIRST**: packets carrying `release_target: <milestone-packet-id>` outrank the general backlog (canonical: `methodology/distributed-work.yaml` → `release_aware_packets`). A host with no eligible targeted work falls back to the priorities below — targeting concentrates effort, it never idles a host. Never claim a `kind: milestone` packet for implementation — milestones hold criteria; claim their children (`ambitious_milestone_reduction.milestone_packet_semantics`).
     -   **Active Release Packets (`desired_release: v0.5`)**: Prioritize open work targeting the active release minor (`v0.5`) over future releases (`v0.6+`) to concentrate effort on shipping current milestones (e.g. `harness-mcp-expert-validation` order 554, `forge-local-experts-milestone` order 391).
     -   **If running on `forge` host**: Prioritize forge diagnostics, toolchain improvements, and onboarding tasks (e.g. `forge-improvements/proposals/` and `smoke-finding/forge-*` packets) to unblock other builders.
-    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/forge-diagnostics-annex.sh`, `scripts/distill-forge-diagnostics.sh`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
+    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/forge-diagnostics-annex.sh`, `scripts/lua/distill-forge-diagnostics.lua`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
     -   **Spec gap fills**: `openspec/specs/<spec>/spec.md` requirements without implementation coverage. Focus on `headless-mode`, `podman-idiomatic-patterns`, `runtime-diagnostics-stream`, `logging-accountability`, `observability-metrics`.
     -   **Drift-protection litmus**: instant-phase tests pinning surfaces that recent work added (formatter literals, env-var contracts, public API names, unit-test names).
     -   **Clippy / idiomatic-podman hardening**.
@@ -381,7 +381,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 1.  **Claim by flipping status, and push it BEFORE the work.**
 
     ```bash
-    scripts/check-claims-across-branches.sh <packet-id>   # FIRST. see below
+    tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- <packet-id>   # FIRST. see below
     tillandsias-plan set-field <packet-id> status in_progress \
         --host "$(hostname -s)" --reason "claimed for cycle <UTC ts> by $agent_id"
     git add plan/index.d/
@@ -435,7 +435,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     reading a state that can be hours stale, and 814-iyu7 (two hosts, 1009-gccx,
     claims 5m14s apart) is what that costs.
 
-    So `check-claims-across-branches.sh` folds every sibling branch's ledger and
+    So `check-claims-across-branches.lua` folds every sibling branch's ledger and
     exits 1 with `claimed-elsewhere:<packet>:<branch>`. **One fetch, ~1s.** It is
     NOT a lock: two hosts claiming inside the same fetch still collide, and the
     timestamp rule below still arbitrates. It turns an hours-wide race into a
@@ -625,7 +625,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 5.  **The reaper is a backstop for a dead host, not your return path.**
 
     A claim with no event by cycle end is *reclaimable* after **24h** by
-    `scripts/reclaim-stranded-claims.sh` — read the verb: reclaim**able**, not
+    `scripts/lua/reclaim-stranded-claims.lua` — read the verb: reclaim**able**, not
     reclaimed. The TTL is 24h (`TTL_HOURS=24`, "the fleet claim TTL";
     `expire-claims` reports `ttl_hours=24`). **No automation runs either tool:**
     the reaper has no caller outside its own source and fixture, and `build.sh`
@@ -674,7 +674,7 @@ Each host has a primary write scope. You can READ everything; you should normall
 | Host    | Primary write scope |
 |---------|---------------------|
 | Linux   | `crates/tillandsias-{headless,podman,control-wire,core,metrics,logging,vault-client}/`, `scripts/forge-diagnostics-*`, `scripts/distill-*`, `images/`, `openspec/litmus-tests/`, most `plan/issues/` |
-| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos,materialize/macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
+| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
 | Windows | `crates/tillandsias-windows-tray/`, `crates/tillandsias-vm-layer/src/{wsl,materialize/windows}.rs`, `scripts/install-windows*`, `scripts/tray-diagnose.ps1`, host-shell pty windows files |
 
 Cross-host shared scope (any host may write, but COORDINATE via the ledger first): `crates/tillandsias-control-wire/` (wire format — WIRE_VERSION must not break), `crates/tillandsias-host-shell/`, `methodology/`, `openspec/specs/`, top-level docs.
@@ -773,7 +773,7 @@ Hard rules:
 - **Develop THROUGH the idiomatic layers — no ssh/root/side channels into the guest.** The control wire / `--diagnose` / ExecOneShot / PTY-attach (+`TILLANDSIAS_PTY_DEBUG` tee) surfaces are the ONLY sanctioned guest access, for forensics and debugging exactly as for runtime. A task the layer cannot do is a product gap: file a packet extending the layer instead of side-stepping. Root exec anywhere in guest/forge is a finding, not a tool. Canonical: `methodology/multi-host-development.yaml` `idiomatic_layers_for_agents` (The Tlatoāni, 2026-07-10, order 271).
 - **Container security flags are non-negotiable**: `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--userns=keep-id`, `--rm`.
 - **Pre-commit hooks and release signing** are not optional.
-- **Acquire the smoke lock for source-mutating migrations**: Destructive, file-moving, or source-mutating directory migrations (e.g., file-restructuring tasks) MUST run under the shared smoke lock `build-install-smoke-e2e` (using `scripts/with-smoke-lock.sh`) or a corresponding lease, so that concurrent E2E gates do not read or execute from a half-migrated or half-restructured tree.
+- **Acquire the smoke lock for source-mutating migrations**: Destructive, file-moving, or source-mutating directory migrations (e.g., file-restructuring tasks) MUST run under the shared smoke lock `build-install-smoke-e2e` (using `tillandsias-plan lock run`, order 2115-jkdv) or a corresponding lease, so that concurrent E2E gates do not read or execute from a half-migrated or half-restructured tree.
 
 - **Check and test with the gate's feature set, and quote the set beside the
   count.** `cargo check -p tillandsias-headless --features tray` does NOT
@@ -976,6 +976,27 @@ fine-grained token lacks "Pull requests: write" as of 2026-09-20 — an operator
 ask), push the work ref and send the coordinator its SHA: the relay lane lands
 it exactly as the queue would. Close by order only after the merge is on
 `origin/linux-next`.
+
+**MAKE THE PR GREEDY (operator ruling 2026-12-07, 2684-gycw).** The gate is
+the cost: the queue measured about 4.5 landings an hour, mostly solo gates.
+So:
+
+- **Bundle by shared readers, domain or gate step.** Items that touch the
+  same callers, subsystem or gate step go in ONE PR.
+- **One commit per item, with its own fixture arm.** Add a mutant where the
+  item is a decider.
+- **The PR title names every item**, e.g. `port(2681-k2gh): a + b to Lua
+  (bundle of 2)`.
+- **A tiny PR lands by train only.** Tiny means under 150 changed lines
+  outside `plan/`, or a single-script port. Alone, the queue prints
+  `deferred:tiny-awaiting-train` and never gates it. That is a wait, not a
+  red, and not a reason to close it.
+- **p0/p1 fixes go solo.** Put `p0` or `p1` in the title; the queue exempts
+  them from the tiny rule.
+- **After an eviction, split out only the failing commit.** Keep the rest of
+  the bundle queued.
+
+Canonical: `methodology/multi-host-development.yaml` → `landing_queue.greedy_prs`.
 
 3.  **Durable Ledger Update**: Write a one-line outcome to your host's work-queue ledger (`plan/issues/<host>-next-work-queue-*.md`):
     ```

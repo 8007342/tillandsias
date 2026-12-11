@@ -3402,6 +3402,7 @@ dependencies = [
  "tillandsias-core",
  "tillandsias-embed",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-logging",
  "tillandsias-metrics",
  "tillandsias-msg",
@@ -3418,6 +3419,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
+ "windows 0.58.0",
  "wiremock",
  "zbus",
  "zeroize",
@@ -3443,6 +3445,18 @@ dependencies = [
  "toml 0.8.2",
  "tracing",
  "windows 0.58.0",
+]
+
+[[package]]
+name = "tillandsias-lemonade-relay"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3497,9 +3511,11 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tillandsias-browser-mcp",
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-progress-tty",
  "tillandsias-secure-channel",
  "tillandsias-vm-layer",
@@ -3517,6 +3533,7 @@ dependencies = [
  "filetime",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tempfile",
  "thiserror",
@@ -3725,6 +3742,7 @@ dependencies = [
  "chrono",
  "embed-resource",
  "futures-util",
+ "httparse",
  "png 0.17.16",
  "resvg",
  "serde",
@@ -3734,6 +3752,7 @@ dependencies = [
  "tillandsias-control-wire",
  "tillandsias-core",
  "tillandsias-host-shell",
+ "tillandsias-lemonade-relay",
  "tillandsias-progress-tty",
  "tillandsias-secure-channel",
  "tillandsias-vm-layer",

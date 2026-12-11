@@ -1,3 +1,4 @@
+-- inputs: scripts/lua/test-metrics-log-path-agreement.lua scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/check-mcp-expert-health.sh scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/lua/trace-coverage.lua lib/lua/common/trace_coverage.lua scripts/gate-steps.d/279-1455-d7hc.step plan/index.yaml openspec/litmus-tests/groundtruth/ crates/tillandsias-plan/
 -- preflight: serial — writes the fixed /tmp/tillandsias-timing.jsonl and counts lines of the fixed /tmp/forge-expert-usage.jsonl before and after a run
 -- @env PATH HOME TMPDIR
 -- @trace order:890-t9pu, order:1125-92xa, order:1209-hkcq, order:1096-p3tn, order:1455-d7hc, order:1807-shtg, order:2006-wahn
@@ -20,6 +21,7 @@
 --   1b  the Rust writer and the shell rule resolve the same usage-log path (1125-92xa)
 --   1c  the real CLI writer appends inside its OWN checkout; the host's log is unchanged
 --   1d  outside a checkout the Rust writer falls back to /tmp
+--   1e  (msys) and that fallback is the SAME FILE the shell's /tmp names, not only the same string (2392-nuca)
 --   2   in a checkout the default is repo-relative   2b and gitignored
 --   3   NEGATIVE CONTROL outside a checkout the shell rule falls back to /tmp
 --   4   an explicit TILLANDSIAS_*_LOG still wins
@@ -28,6 +30,7 @@
 --   8   an unresolvable rule file REFUSES   8b MUTATION the pre-1096-p3tn script does not
 --   9   a second live timing log is refused   9b CONTROL a named log stands the guard down
 --   9c  CONTROL --emit-* is unaffected by a split, the report still refuses it
+--   9z  the run leaves no default-path timing log behind; a fixture-only leftover is swept first
 --   W   in a linked worktree the Rust writer and the shell reader agree (1455-d7hc)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-metrics-log-path-agreement.lua
@@ -78,7 +81,8 @@ local function count(path, needle)
     return c
 end
 local probe_decl = count("scripts/check-mcp-expert-health.sh", "metrics_default_log forge-expert-health.jsonl")
-local surface_decl = count("scripts/check-mcp-surface.sh", "metrics_default_log forge-expert-health.jsonl")
+-- The surface reader is Lua since 2761-h4fg: it asks the plan binary (the Rust mirror arms 1b-1d hold equal).
+local surface_decl = count("scripts/lua/check-mcp-surface.lua", "\"metrics-log-path\", \"forge-expert-health.jsonl\"")
 -- The reporter resolves defaults at top level through _default_log_into (the refusal must stop it).
 local report_decl = count("scripts/cycle-metrics.sh", "_default_log_into HEALTH_LOG forge-expert-health.jsonl")
 T:arm("1 all three health-log participants ask the shared rule (probe, surface, report)",
@@ -108,6 +112,12 @@ R="$(cd "$R" && pwd)"
 say rust "$("$BIN" metrics-log-path forge-expert-usage.jsonl "$R" 2>/dev/null)"
 say shell "$(. "$R/scripts/metrics-log-path.sh" 2>/dev/null || true; metrics_default_log forge-expert-usage.jsonl "$R")"
 say outside "$("$BIN" metrics-log-path forge-expert-usage.jsonl "/nonexistent-checkout-$$" 2>/dev/null)"
+# 2392-nuca: the DIRECTORY, not the string. Without MSYSTEM the binary prints its native spelling of the
+# fallback; the shell's /tmp, made native by cygpath (msys only), must name the same file.
+if command -v cygpath >/dev/null 2>&1; then
+    say native_rust "$(MSYSTEM= "$BIN" metrics-log-path forge-expert-usage.jsonl "/nonexistent-checkout-$$" 2>/dev/null)"
+    say native_shell "$(cygpath -m /tmp/forge-expert-usage.jsonl)"
+fi
 ]==], { bin = BIN })
     if (x.rust or "") == "" then
         T:arm("1b the binary answers 'metrics-log-path' (1125-92xa)", false, x.why)
@@ -145,6 +155,12 @@ say tmp_after "$(lines /tmp/forge-expert-usage.jsonl)"; say canon_after "$(lines
     -- NEGATIVE CONTROL for the Rust half: outside a checkout it still falls back to /tmp.
     T:arm("1d outside a checkout the Rust writer falls back to /tmp (forge path preserved)",
         x.outside == "/tmp/forge-expert-usage.jsonl", "got " .. tostring(x.outside))
+    -- 2392-nuca: on msys the strings in 1d agreed while Rust's /tmp was <drive>:\tmp and the shell's was
+    -- Git's usertemp mount (%TEMP%): two directories. Off msys the two spellings are one, so this is 1d.
+    if x.native_shell then
+        T:arm("1e outside a checkout the Rust fallback is the SAME FILE the shell's /tmp names (msys)",
+            x.native_rust == x.native_shell, "rust=" .. tostring(x.native_rust) .. " shell=" .. tostring(x.native_shell))
+    end
 end
 
 -- ── arm 2: inside a checkout the default is repo-relative, not /tmp ───────────
@@ -241,6 +257,20 @@ T:arm("8b MUTATION the pre-fix script silently accepts an unresolvable rule (arm
 -- an append (9c). The split needs the REAL /tmp/tillandsias-timing.jsonl, so an existing one is
 -- never touched: the arm declines. Each reporter runs as `( ... ) & wait` (2006-wahn) and the
 -- shell removes the file on any exit while it holds only this fixture's record.
+--
+-- ORDER 2402-4avd. THE TRAP IS NOT ENOUGH ON MSYS. A deadline kill of the runner terminates this shell
+-- before its trap runs (2392-tv47's finding), and the one-record file it leaves makes every later run
+-- skip 9-9c as if a REAL log were there: measured on yolanda, 17 of 21 arms. So a file holding ONLY
+-- this fixture's record is ours, and is swept before the arm (a real log, with any other line, is
+-- never touched); arm 9z pins that the shell left nothing; and the same sweep runs after it whatever
+-- happened, so a failing run cannot poison the next one.
+local SWEEP = [==[
+F=/tmp/tillandsias-timing.jsonl
+if [ -f "$F" ] && ! grep -qv '"host":"fixture"' "$F"; then rm -f "$F" && say swept yes; fi
+[ -e "$F" ] && say present yes || say present no
+]==]
+local pre = sh(SWEEP)
+if pre.swept == "yes" then out.line("note: swept a fixture-only /tmp/tillandsias-timing.jsonl an earlier run left behind (2402-4avd)") end
 x = sh [==[
 F=/tmp/tillandsias-timing.jsonl
 if [ -e "$F" ]; then say real yes; exit 0; fi
@@ -264,6 +294,9 @@ else
         x.named_rc == "0", x.why)
     T:arm("9c CONTROL --emit-* is unaffected by a split", x.emit_rc == "0", x.why)
     T:arm("9c' CONTROL the REPORTING path still refuses the same split", n(x.rep_rc) > 0, x.why)
+    local post = sh(SWEEP)
+    T:arm("9z the run leaves no default-path /tmp/tillandsias-timing.jsonl behind (2402-4avd)",
+        post.swept ~= "yes" and post.present == "no", "swept=" .. tostring(post.swept) .. " present=" .. tostring(post.present))
 end
 
 -- ── arm W: a LINKED WORKTREE is a checkout on both sides (1455-d7hc) ─────────

@@ -55,12 +55,23 @@ end
 -- Run one seed function, extracted from a lib-common.sh copy, against a
 -- settings file. host_kind "" leaves TILLANDSIAS_HOST_KIND unset.
 -- The driver is a script FILE (argv-only execution refuses shell strings).
+-- 2719-rjry: a current lib's seed calls _agent_seed/_agent_seed_write, which
+-- run lua/agent-config-seed.lua found BESIDE the driver (BASH_SOURCE) on the
+-- plan binary in bin/; a pre-fix lib has neither wrapper, and cuts nothing.
 fs.write(REL .. "/seed.sh", 'trace_lifecycle() { :; }\n'
-    .. 'eval "$(sed -n "/^$2()/,/^}/p" "$1")"\n'
+    .. 'for f in _agent_seed _agent_seed_write "$2"; do eval "$(sed -n "/^$f()/,/^}/p" "$1")"; done\n'
     .. '"$2"\n')
+fs.mkdir(REL .. "/lua"); fs.mkdir(REL .. "/bin")
+fs.write(REL .. "/lua/agent-config-seed.lua", fs.read("images/default/lua/agent-config-seed.lua"))
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then
+    proc.run({ argv = { "rm", "-rf", W }, timeout_ms = 30000 })
+    verdict.could_not_run("forge-subagent-worktree-base", "no plan binary to run lua/agent-config-seed.lua")
+end
+proc.run({ argv = { "ln", "-sf", PLAN, W .. "/bin/tillandsias-plan" }, timeout_ms = 10000 })
 local DRIVER = W .. "/seed.sh"
 local function seed(lib, fn, settings, host_kind, overlay_root)
-    local e = { PATH = env.get("PATH"), HOME = W, CLAUDE_SETTINGS_FILE = settings }
+    local e = { PATH = W .. "/bin:" .. (env.get("PATH") or "/usr/bin:/bin"), HOME = W, CLAUDE_SETTINGS_FILE = settings }
     if host_kind ~= "" then e.TILLANDSIAS_HOST_KIND = host_kind end
     if overlay_root then e.TILLANDSIAS_CONFIG_OVERLAY_ROOT = overlay_root end
     -- 2312-d2gf: proc.run hands a child every TILLANDSIAS_* name, so leaving one

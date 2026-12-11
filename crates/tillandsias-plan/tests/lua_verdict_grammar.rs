@@ -57,7 +57,7 @@ fn down_is_emitted_verbatim_with_exit_one() {
 
 /// Order 2169-tdop: the fleet's todo-shaped deciders (check-bare-metal-host-
 /// initialized.sh prints `todo:initialize-bare-metal-host:<component>:<cmd>`
-/// with rc 1, read by check-fleet-membership.sh) port with byte-identical
+/// with rc 1, read by check-fleet-membership.lua) port with byte-identical
 /// output: one line, verbatim, rc 1.
 #[test]
 fn todo_is_emitted_verbatim_with_exit_one() {
@@ -103,6 +103,17 @@ const LEGACY: &[(&str, &[i32])] = &[
     ("never:", &[1]),
     ("drift:", &[1]),
     ("missing:", &[0, 1]),
+    ("claimed-elsewhere:", &[1]),
+    ("unknown-packet:", &[2]),
+    ("unknown:", &[2]),
+    ("unmet:", &[1]),
+    ("unscoreable:", &[2]),
+    ("tier:", &[0]),
+    ("unpersisted:", &[1]),
+    ("absent:", &[2]),
+    ("unattested:", &[3]),
+    ("unexposed:", &[1]),
+    ("competing-gate:", &[1]),
 ];
 
 #[test]
@@ -160,4 +171,28 @@ fn the_tested_table_is_the_source_table() {
         in_src, in_test,
         "LEGACY_VERDICT_WORDS and this test's LEGACY differ"
     );
+}
+
+/// 2759-ppub: the HOUSE pairs the three ports print with a non-default exit.
+/// verdict.emit takes any house word with 0-3 today; the ports depend on that,
+/// so tightening a house word's exits must fail here first, naming them.
+#[test]
+fn the_house_pairs_three_shell_deciders_print_are_accepted() {
+    let d = root();
+    for (line, c) in [
+        ("skip:not-a-git-repo", 3), // check-forge-findings-persisted
+        ("skip:no-health-log", 3),  // check-mcp-surface
+        ("refused:competing-gate:caller-contract", 2), // check-no-competing-gate
+        ("refused:attest-unwritable-stamp", 2), // check-mcp-surface
+        ("down:a,b", 2),            // check-mcp-surface (handshake)
+        ("could-not-run:competing-gate:blind", 3),
+    ] {
+        let o = run(d.path(), &format!("verdict.emit('{line}', {c})\n"));
+        assert_eq!(o.status.code(), Some(c), "{line} code {c}: {o:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            format!("{line}\n"),
+            "{line}"
+        );
+    }
 }

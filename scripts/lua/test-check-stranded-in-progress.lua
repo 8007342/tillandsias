@@ -1,8 +1,9 @@
 -- @env PATH HOME
--- @trace spec:methodology-accountability, order:946-pdpi, order:641-e2qa, order:2311-xca3
+-- @trace spec:methodology-accountability, order:946-pdpi, order:641-e2qa, order:2311-xca3, order:2653-5uka
 --
 -- test-check-stranded-in-progress.lua — the stranding predicate of
--- scripts/check-stranded-in-progress.sh. Ported from the .sh of the same name (2311-xca3).
+-- scripts/lua/check-stranded-in-progress.lua (2653-5uka; the decider was
+-- scripts/check-stranded-in-progress.sh). Ported from the .sh of the same name (2311-xca3).
 -- Two LONG-WORKED packets, alike but for when they were last touched: the old predicate
 -- (count progress over all history, flag zero) flagged neither, so arm 2 fails on it.
 --
@@ -17,7 +18,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("check-stranded-in-progress")
-local PLAN, ROOT, SH = fixture.plan_binary(), fixture.repo_root(), fixture.posix_shell()
+local PLAN, ROOT = fixture.plan_binary(), fixture.repo_root()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local NOW_EPOCH = "1788177600" -- 2026-08-31T12:00:00Z
 local RECENT, STALE, OLD = "2026-08-31T11:40:00Z", "2026-08-28T12:00:00Z", "2026-08-01T12:00:00Z"
@@ -34,13 +35,12 @@ fs.write(d.rel .. "/plan", '#!/usr/bin/env bash\nexec "' .. PLAN .. '" --index "
 T:must{ "chmod", "+x", d.abs .. "/plan" }
 
 local function sweep(hours)
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/check-stranded-in-progress.sh" }, cwd = ROOT, timeout_ms = 120000, env = {
+    local r = proc.run{ argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/check-stranded-in-progress.lua" }, cwd = ROOT, timeout_ms = 120000, env = {
         PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = d.abs .. "/plan",
         TILLANDSIAS_STRANDED_HOURS = hours, TILLANDSIAS_STRANDED_NOW_EPOCH = NOW_EPOCH } }
     return "\n" .. (r.stdout or ""):gsub("\r", ""), r.code
 end
 local o = sweep("8")
-if text.contains(o, "unavailable:no-jq") then T:refuse("no-jq") end
 T:arm("1 a recent claim on a long-worked packet is not flagged",
     text.contains(o, "\nsummary: population=") and not o:find("\nstranded[^\n]*long%-worked%-recent%-claim"), o)
 T:arm("2 a stale claim on a long-worked packet is flagged", o:find("\nstranded[^\n]*long%-worked%-stale%-claim") ~= nil, o)

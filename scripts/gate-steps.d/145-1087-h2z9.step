@@ -13,7 +13,7 @@ STEP_DESC="Checking markdown distillation paths"
 STEP_LUA="scripts/lua/check-markdown-distillation.lua"
 STEP_ERROR="a markdown distillation path is broken (1087-h2z9)"
 STEP_OK="Markdown distillation passed"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok: markdown distillation paths"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok: markdown distillation paths at cdd4bf303"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.

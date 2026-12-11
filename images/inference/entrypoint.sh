@@ -123,7 +123,7 @@ DEFAULT_MODELS="${TILLANDSIAS_DEFAULT_MODELS:-qwen2.5:0.5b}"
 # @trace spec:inference-container
 # Sourced BEFORE `ollama serve` because it exports OLLAMA_MAX_LOADED_MODELS,
 # which ollama reads once at process start. Sets PRELOAD_POLICY,
-# PRELOAD_MODELS, PRELOAD_EXPERT_SLOTS, PRELOAD_RAM_GB and prints the pinned
+# PRELOAD_MODELS, PRELOAD_EXPERT_SLOTS, PRELOAD_RAM_GB and builds the pinned
 # `preload: policy=... models=... expert_slots=... max_loaded=... ram_gb=...`
 # line. See images/inference/preload-policy.sh for the full rationale
 # (eager/lazy/off, and why a 4GB host gets zero expert slots).
@@ -142,7 +142,12 @@ else
     export OLLAMA_MAX_LOADED_MODELS=1
     PRELOAD_LINE="preload: policy=eager models=${DEFAULT_MODELS} expert_slots=0 max_loaded=1 ram_gb=0"
 fi
-echo "[inference] $PRELOAD_LINE"
+# Order 2656-qc8s: PRELOAD_LINE is no longer echoed at startup. It named the
+# legacy ollama tags (qwen2.5:0.5b) as "the preload" on hosts whose models are
+# served and preloaded by Lemonade (lemonade-lane.sh logs "lemonade: model X
+# ready" / "X resident"), so operators read it as the inference preload. The
+# ollama side keeps its preload-state line below; `sh preload-policy.sh` still
+# prints the pinned policy grammar on demand.
 
 # ── Accelerator engine tuning (order 406) ─────────────────────────
 # @trace spec:inference-container
@@ -1013,6 +1018,12 @@ elif [ -r /usr/local/bin/tillandsias-decode-floor-pin.sh ]; then
         echo "[inference] gpu-stall watchdog: on (stall=${TGW_STALL_S:-120}s tick=${TGW_TICK_S:-10}s)"
     fi
 fi
+
+# Lemonade Server beside ollama (order 2555-xx2m): enclave-only on
+# inference:13305, a background job so supervise.sh forwards SIGTERM to it.
+# shellcheck source=lemonade-lane.sh
+. /usr/local/bin/tillandsias-lemonade-lane.sh
+tillandsias_lemonade_lane
 
 # Wait on ollama as PID 1 and pass SIGTERM/SIGINT on to it and every
 # background job (order 1859-v5iv: a bare `wait` here ignored `podman stop`

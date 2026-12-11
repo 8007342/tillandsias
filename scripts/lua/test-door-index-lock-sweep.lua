@@ -70,7 +70,7 @@ local build = fs.read("build.sh")
 local KCALL = '_pf_sweep_index_lock "$_out.start" "$_out"'
 local LCALL = '_pf_sweep_index_lock "$1/start" "$1/late" index-lock-late'
 local parts = {}
-for _, n in ipairs({ "_pf_sweep_under", "_pf_sweep_guard_tmp", "_pf_sweep_fixture_scratch",
+for _, n in ipairs({ "_pf_sweep_under", "_pf_sweep_guard_tmp", "_pf_sweep_fixture_scratch", "_pf_sweep_kit_scratch",
     "_pf_sweep_declared_artifacts", "_pf_index_lock_held", "_pf_sweep_index_lock", "_pf_sweep_late",
     "_pf_now", "_pf_run_guard" }) do
     local f = extract(build, n)

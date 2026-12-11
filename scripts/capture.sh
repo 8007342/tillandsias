@@ -32,7 +32,7 @@
 # So the status loss is real exactly where it is least visible — outside the
 # carefully written scripts. On the macuahuitl run the gate had genuinely
 # passed, so the reported 0 was correct and the truncated window was the whole
-# of the damage. Verified both ways in scripts/test-capture-helper.sh arm 2.
+# of the damage. Verified both ways in scripts/lua/test-capture-helper.lua arm 2.
 #
 # THE DOCUMENTATION DID NOT WORK. `skills/meta-orchestration/SKILL.md` warns
 # against exactly this, with a dated incident, and the same host walked into it

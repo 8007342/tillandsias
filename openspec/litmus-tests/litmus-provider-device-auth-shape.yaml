@@ -9,14 +9,14 @@ size: quick
 preconditions:
   - workspace contains images/default/provider-device-auth.sh
   - workspace contains images/default/provider-oauth-vault.sh
-  - workspace contains scripts/test-provider-device-auth.sh
+  - workspace contains scripts/lua/test-provider-device-auth.lua
   - workspace contains crates/tillandsias-headless/src/main.rs
 
 critical_path:
   - step: "exercise the offline provider device-auth + oauth-vault fixture (stubbed vault round-trip)"
-    command: "scripts/test-provider-device-auth.sh"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-provider-device-auth.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "PASS: provider device-auth + oauth-vault contract shape"
+    expected_behavior: "ok:provider-device-auth:23 arms"
 
   - step: "pin the Rust provider schemas (claude + antigravity) and the --agy-login alias"
     command: "grep -Fq 'login_args: &[\"claude\"]' crates/tillandsias-headless/src/main.rs && grep -Fq 'login_args: &[\"antigravity\"]' crates/tillandsias-headless/src/main.rs && grep -Fq '\"--agy-login\"' crates/tillandsias-headless/src/main.rs && echo 'ok: provider device schemas + alias'"

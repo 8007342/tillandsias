@@ -1426,6 +1426,25 @@ multi_host_development:
       - "A batch or class train gates the LANDED UNION TREE once; a scoped batch follows the 2026-09-20 scoped-tier conditions (scoped stamps only, a full run under 24 h old or the selector refuses, main always full). Implementation: the P7 batch-train packet."
       - "--floor replaces the worker-side --preflight requirement for work/* refs. Until build.sh --floor exists, the worker-side door stays ./build.sh --preflight."
       - "A plan-ledger-only PR (every merge-delta path classifies plan-ledger) lands through the plan-lane checks (tillandsias-plan check: fragment parse and ledger validation) with NO build-check. scripts/land-queue.sh: TILLANDSIAS_LAND_QUEUE_PLAN_ONLY_LANE, default 1."
+    greedy_prs:
+      provenance: "operator ruling 2026-12-07, relayed by the coordinator (macuahuitl-fedora): \"PRs should be greedier; tiny PRs get a penalty: integration by train only.\" Implemented by 2684-gycw."
+      why: >
+        The gate is the cost. A full gate takes the same time whether it judges
+        one small port or a bundle, and the queue measured about 4.5 landings an
+        hour, mostly solo gates: run265 saw 38 candidates and formed one train,
+        because trains were tried once per run and every later candidate gated
+        alone. Fewer, larger PRs and trains that keep forming turn that same gate
+        time into more landings.
+      queue_rules:
+        - "Trains re-form: before each candidate, scripts/land-queue.sh runs a new train round when the trunk moved since the last round and two or more candidates remain that the run has not landed, judged, or dropped from a red train."
+        - "A tiny PR lands by train only: fewer than TILLANDSIAS_LAND_QUEUE_TINY_LINES (default 150) changed lines outside plan/, or a single-script port at any size. Alone it is deferred:tiny-awaiting-train (named, never gated) and stays train-eligible. 150 sits under the measured median of 181 lines outside plan/ over the last 100 merged PRs (2026-12-07). A plan-only PR is never tiny."
+        - "p0 and p1 fixes go solo: p0 or p1 as a word in the PR title exempts a tiny PR from deferral."
+      author_rules:
+        - "Bundle by shared readers, domain or gate step: items that touch the same callers, the same subsystem or the same gate step go in one PR."
+        - "One commit per item, each with its own fixture arm (and mutant where the item is a decider); the PR title names every item."
+        - "Shell-to-Lua batching sizes still apply (convergence.yaml shell-to-lua batching: fixtures 8-10 per PR, deciders/tools 3-4)."
+        - "After an eviction, split out ONLY the failing commit (its own row, or a follow-up PR) and keep the rest of the bundle in the queue; never break up a whole bundle for one red."
+        - "A single small item that cannot be bundled is fine: it waits for a train. It is not a reason to close it or to call it p1."
     mechanics:
       reread: "scripts/land-queue.sh re-reads gh pr list before EVERY candidate, so a label or close made mid-run takes effect at the next candidate."
       order: "label land:priority first, then PR number."
@@ -1462,7 +1481,8 @@ loop_cadence:
   worker_slot: >
     What a slot RUNS (operator ruling 2026-09-20, relayed by lenovinha;
     written here 2026-09-23). A WORKER host's slot runs
-    scripts/check-fleet-membership.sh, then /advance-work-from-plan. Only the
+    `tillandsias-plan script run scripts/lua/check-fleet-membership.lua`, then
+    /advance-work-from-plan. Only the
     coordinator's slot runs full /meta-orchestration, because that loop
     composes coordination and release work a worker must not do by accident.
     A host arms its own slot as a SESSION-LOCAL cron, when the operator asks

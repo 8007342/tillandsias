@@ -12,7 +12,7 @@ STEP_DESC="Checking a gate-step prefix taken by the integrate is reallocated at 
 STEP_LUA="scripts/lua/test-gate-step-prefix-allocation.lua"
 STEP_ERROR="land-time gate-step prefix allocation regressed — two lands choosing one prefix would collide in the gate again (1162-qbrx)"
 STEP_OK="gate-step prefix allocation holds"
-STEP_SECOND_REGIME="macneo 2026-09-22 darwin ok:   ARM 9 (executed): a refusing allocator stops the land with refused:land:gate-step-prefix and exit 8 befo"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:gate-step-prefix-allocation:21 at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="writes fixed-name scratch or mutant files inside the checkout"
 STEP_LANES="checkout"

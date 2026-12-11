@@ -15,7 +15,8 @@
 # What it checks:
 #   1. Ghost traces — @trace referencing non-existent specs
 #   2. Zero-trace specs — specs with no @trace annotations in the codebase
-#   3. Stale changes — active changes older than 7 days
+#   3. Stale changes — active changes no commit has touched in 7 days
+#      (via scripts/lua/check-openspec-stale-changes.lua; 2639-ztq3, 2643-7t5a)
 #   4. Cheatsheet source binding — INDEX.json ↔ local: path ↔ file consistency
 #      (via scripts/lua/check-cheatsheet-sources.lua --no-sha)
 #      ERRORS from the binding check are printed as warnings.
@@ -192,11 +193,29 @@ zero_trace_check() {
     # would have hidden the cost entirely. Every number above is /usr/bin/grep,
     # which is what the hook gets.
     local referenced
-    referenced="$(grep -rhoE 'spec:[a-zA-Z0-9._-]+' \
-        --include='*.rs' --include='*.sh' --include='*.toml' --include='Containerfile*' \
-        --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules \
-        "$REPO_ROOT" 2>/dev/null \
-        | sed 's/^spec://' \
+    # ORDER 2468-h333: *.lua is code too. The shell-to-Lua program moves a spec's
+    # trace from a .sh into a .lua and DELETES the .sh, so without it every port
+    # turned its spec into a false zero-trace notice (#1752: the guest crash-loop
+    # detection spec). Lua scripts that carry no extension (the
+    # forge CLIs, e.g. images/default/cli/tellme) are found by their `lua`
+    # shebang among git's tracked files: one ls-files and one grep, no
+    # per-file spawn (the budget this phase is held to, above).
+    local lua_noext=()
+    local _f
+    while IFS= read -r _f; do
+        case "${_f##*/}" in *.*) continue ;; esac
+        [[ -f "$REPO_ROOT/$_f" ]] || continue
+        IFS= read -r _first <"$REPO_ROOT/$_f" 2>/dev/null || continue
+        case "$_first" in '#!'*lua*) lua_noext+=("$REPO_ROOT/$_f") ;; esac
+    done < <(git -C "$REPO_ROOT" ls-files -- images scripts 2>/dev/null)
+    referenced="$( {
+        grep -rhoE 'spec:[a-zA-Z0-9._-]+' \
+            --include='*.rs' --include='*.sh' --include='*.toml' --include='*.lua' --include='Containerfile*' \
+            --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules \
+            "$REPO_ROOT" 2>/dev/null
+        [[ "${#lua_noext[@]}" -gt 0 ]] && grep -hoE 'spec:[a-zA-Z0-9._-]+' -- "${lua_noext[@]}" 2>/dev/null
+        true
+        } | sed 's/^spec://' \
         | sort -u)" || true
 
     # Space-delimited string sets, not `local -A` (784-dwkh): associative
@@ -247,62 +266,27 @@ zero_trace_check() {
 }
 
 # --- 3. Active change staleness check ---------------------------------------
-# Flag changes with created: dates older than 7 days.
-
+# Flag active changes nobody has touched in 7 days: scripts/lua/check-openspec-stale-changes.lua
+# (ported, 2639-ztq3 / 2643-7t5a). It ages a change from its last commit, not its
+# created: date, so updating a change clears its notice, and it reads quoted dates
+# and reports an unparseable one by name instead of skipping it.
 staleness_check() {
     [[ -d "$CHANGES_DIR" ]] || return 0
+    local checker="scripts/lua/check-openspec-stale-changes.lua"
+    [[ -f "${REPO_ROOT}/${checker}" ]] || return 0
 
-    local today_epoch
-    today_epoch="$(date +%s 2>/dev/null)" || return 0
+    local plan_bin=""
+    plan_bin="$(cd "${REPO_ROOT}" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || plan_bin=""
+    [[ -n "${plan_bin}" ]] || return 0   # no script runner: this check is non-blocking anyway
+    case "${plan_bin}" in ./*) plan_bin="${REPO_ROOT}/${plan_bin#./}" ;; esac
 
-    # Spawn-free per change (order 734-sjb3, second measurement). This loop ran
-    # dirname + two basenames + a four-stage grep|head|sed|tr pipeline for every
-    # change directory -- eight processes each, and on Windows a spawn costs far
-    # more than the work. Parameter expansion and a read loop do the same job
-    # with none. Only `date -d` remains, once per surviving change, because
-    # parsing YYYY-MM-DD to epoch in bash is not worth the subtlety.
-    # Measured: 3.6s -> 0.6s.
-    for yaml_file in "$CHANGES_DIR"/*/.openspec.yaml; do
-        [[ -f "$yaml_file" ]] || continue
-
-        local change_dir="${yaml_file%/.openspec.yaml}"
-        local change_name="${change_dir##*/}"
-
-        # Skip the archive directory
-        [[ "$change_name" == "archive" ]] && continue
-
-        if spec_is_ignored "$change_name"; then
-            continue
-        fi
-
-        # Extract created: date (YYYY-MM-DD format) — first match wins, exactly
-        # as the old `| head -1` did.
-        local created_date="" line
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ "$line" =~ ^created:[[:space:]]*(.*)$ ]]; then
-                created_date="${BASH_REMATCH[1]//[[:space:]]/}"
-                break
-            fi
-        done < "$yaml_file"
-
-        [[ -z "$created_date" ]] && continue
-
-        # Parse date to epoch
-        local created_epoch
-        # GNU then BSD. `date -d` is GNU-only and its failure lands on a
-        # `|| continue`, so on macOS this whole staleness check silently
-        # skipped EVERY change — a warning that could never fire, which is
-        # indistinguishable from "nothing is stale" (784-dwkh).
-        created_epoch="$(date -d "$created_date" +%s 2>/dev/null \
-            || date -j -u -f '%Y-%m-%d' "${created_date%%T*}" +%s 2>/dev/null)" || continue
-
-        local age_days=$(( (today_epoch - created_epoch) / 86400 ))
-
-        if [[ "$age_days" -ge 7 ]]; then
-            echo "  ⚠ OpenSpec: change '$change_name' is $age_days days old — consider archiving or updating" >&2
-            warnings=$((warnings + 1))
-        fi
-    done
+    local output line
+    output="$(cd "${REPO_ROOT}" && "${plan_bin}" script run "${checker}" 2>&1)" || true
+    while IFS= read -r line; do
+        case "$line" in
+            '  ⚠ '*) echo "$line" >&2; warnings=$((warnings + 1)) ;;
+        esac
+    done <<< "${output}"
 }
 
 # ORDER 2083-6k44. Both cheatsheet phases below run a checker that first does
@@ -484,12 +468,21 @@ run_phase cheatsheet_tier_check
 # would only retype. No-ops silently unless the commit touches cheatsheets/,
 # and never blocks — see the script for the full rationale.
 _cheatsheet_image_sync() {
-    local sync="${REPO_ROOT}/scripts/sync-image-cheatsheets-for-commit.sh"
+    # 2741-u47a: the guard is scripts/lua/sync-image-cheatsheets-for-commit.lua.
+    local sync="${REPO_ROOT}/scripts/lua/sync-image-cheatsheets-for-commit.lua" plan
     [[ -r "$sync" ]] || return 0
+    plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || plan=""
+    if [[ -z "$plan" ]]; then
+        # Said, never silent: a commit that edits cheatsheets/ without the
+        # derived copy is the failure this guard exists to prevent.
+        git -C "$REPO_ROOT" diff --cached --quiet -- cheatsheets/ 2>/dev/null || \
+            echo "[cheatsheets] WARNING: no plan binary, so images/default/cheatsheets/ was NOT re-synced; run scripts/stage-image-cheatsheets.sh --stage && git add -f images/default/cheatsheets" >&2
+        return 0
+    fi
     # stdout is the machine verdict token and is not for the committer; stderr
     # carries the loud human warning and MUST reach them — swallowing it would
     # reproduce exactly the silence this guard exists to remove.
-    bash "$sync" >/dev/null || true
+    "$plan" script run "$sync" >/dev/null || true
 }
 run_phase _cheatsheet_image_sync
 

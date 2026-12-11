@@ -1,6 +1,6 @@
 ---
 name: join-the-fleet
-description: Idempotent onboarding for a worker agent, on bare metal or inside a forge — the requirements to join the Tillandsias fleet, the scheduled work, the work-ref and landing flow, the attestation rules, and how to join the work session. Verified by scripts/check-fleet-membership.sh, which reports what is left and never installs.
+description: Idempotent onboarding for a worker agent, on bare metal or inside a forge — the requirements to join the Tillandsias fleet, the scheduled work, the work-ref and landing flow, the attestation rules, and how to join the work session. Verified by scripts/lua/check-fleet-membership.lua, which reports what is left and never installs.
 license: MIT
 metadata:
   author: tillandsias
@@ -23,7 +23,7 @@ is ensure-shaped: a second run changes nothing and reports the same verdict.
 The skill DOES; the checker only SAYS WHAT IS LEFT:
 
 ```bash
-scripts/check-fleet-membership.sh     # ok:join-the-fleet:<host>:<regime>:ran=<n> skipped=<m>  → you are in
+tillandsias-plan script run scripts/lua/check-fleet-membership.lua   # ok:join-the-fleet:<host>:<regime>:ran=<n> skipped=<m>  → you are in
                                       # todo:join-the-fleet:<host>:<regime>:todos=<k> …        → do the todo: lines, re-run
 ```
 
@@ -36,6 +36,10 @@ not run is not a green; the verdict carries the counts for that reason.
 `agent_identity_contract`) and in the skills it names. When a rule changes,
 change methodology first and this page second; never the other way round
 (CLAUDE.md, Authority).
+
+**Vocabulary.** `methodology/glossary.yaml` is binding (1908-9q4c): packets,
+messages and methodology use its terms. Ask `methodology_ask "what does <term>
+mean"` for a word you are unsure of.
 
 ## Remote unreachable: STOP — check FIRST, and on the first GitHub failure (order 2239-rmun)
 
@@ -100,7 +104,11 @@ Bare metal (all three OSes):
    creates or reuses `tillandsias-builder` (methodology `toolbox_first_scripts`).
    macOS and Windows hosts have no toolbox; the checker skips this by name.
 4. **A runnable, current plan binary**: `scripts/cycle-preflight.sh` resolves
-   or rebuilds it; `bash scripts/check-plan-binary-current.sh` must end with
+   or rebuilds it. On a FRESH host nothing has built it yet: run
+   `cargo build --release -p tillandsias-plan` (inside the toolbox on
+   Silverblue), and rebuild it the same way whenever a plan command says
+   `stale-plan-binary` (until 2527-pbin rebuilds it for you). Then
+   `bash scripts/check-plan-binary-current.sh` must end with
    `ok:plan-binary-current` — its stamp line reads
    `stamped:plan-binary-validator-surface:<hash>`, `ok:plan-binary-write-is-opt-in`
    is a read-only pass that mints nothing, and any `stale:` or `blocked:` line
@@ -119,7 +127,7 @@ Bare metal (all three OSes):
    (1025-a896: a re-auth on one host evicts the operator's token on every
    other host); the operator provides tokens (`tillandsias --github-login
    --with-token`, stdin), never an agent.
-6. **Start-of-day maintenance**: `scripts/check-daily-maintenance.sh check`;
+6. **Start-of-day maintenance**: `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua`;
    on `due:*` run the Start Of Day gate in skills/meta-orchestration once.
 7. **Experts answer**: `scripts/check-mcp-expert-health.sh`; if not,
    `scripts/dev-host-experts.sh`. Reads go through the experts first
@@ -175,9 +183,9 @@ there.
   host arms its OWN slot; floor forges and the operator's own forge have no
   slot and are driven one-off by the coordinator. The full e2e lane is rate
   limited to one full cycle per 4 hours per host
-  (`scripts/forge-e2e-rate-limit.sh`).
+  (`scripts/lua/forge-e2e-rate-limit.lua`).
 - **A worker's slot** is two commands, in this order:
-  `scripts/check-fleet-membership.sh` (the daily-maintenance and credential
+  `scripts/lua/check-fleet-membership.lua` (the daily-maintenance and credential
   checks come out as `todo:` lines; on `due:*` run the Start Of Day gate in
   skills/meta-orchestration once), then `/advance-work-from-plan`, which
   claims, works, lands and hands off. `/meta-orchestration` in full mode is
@@ -197,7 +205,7 @@ there.
   winner from the loser: any claim hides the row. A hand-off by message
   separates nobody; the claim on trunk does (1140-d6ni).
 - **Before calling a packet unclaimed**, fold the sibling branches:
-  `scripts/check-claims-across-branches.sh --batch <order>…` (1034-whsp).
+  `tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <order>…` (1034-whsp).
 - **The work-ref flow** (methodology `work_ref_lane`, 1315-4a7j; operator
   direction 2026-09-20). This is the PREFERRED workflow, in this order and no
   other:
@@ -212,7 +220,9 @@ there.
      name must match `work/<order>` exactly, the packet-id grammar
      (`work/[0-9]{3,4}-[a-z0-9]{4}`): the hook does not check the name, a
      non-conforming one takes the ordinary branch path, and the stray sweep
-     reaps it hours later without telling you (yoga, 2026-09-21). MERGE, THEN
+     reaps it hours later without telling you (yoga, 2026-09-21). The land
+     queue lands ONLY refs named exactly `work/<order>`: `work/2495-7n4z-x`
+     is skipped as not-a-work-ref (memo's first PR, 2026-11-30). MERGE, THEN
      REBUILD, THEN PUSH — CONDITIONALLY, on what the merge touches. The plan
      binary's VALIDATOR SURFACE is crates/tillandsias-plan/src/*.rs (the files
      matching `_vs_surface_files` in scripts/check-plan-binary-current.sh), the
@@ -234,7 +244,18 @@ there.
      `stamped:plan-binary-validator-surface` means the stamp was written
      (yolanda, 2026-09-21, measured);
   4. open the PR: `gh pr create --base linux-next --head work/<order> --draft`,
-     and `gh pr ready` only once the closure evidence is on the row;
+     and `gh pr ready` only once the closure evidence is on the row.
+     Make it GREEDY (operator 2026-12-07, 2684-gycw):
+     - Bundle items that share readers, a domain or a gate step into one PR.
+     - Give each item one commit plus its own fixture arm, and name every
+       item in the title.
+     - A tiny PR (under 150 lines outside `plan/`, or a single-script port)
+       lands by train only; alone, it is `deferred:tiny-awaiting-train`.
+     - p0/p1 fixes go solo with `p0`/`p1` in the title.
+     - After an eviction, split out only the failing commit.
+
+     Canonical: `methodology/multi-host-development.yaml` →
+     `landing_queue.greedy_prs`.
      Before `gh pr ready`, the pre-ready check: MERGE `origin/linux-next` INTO
      THE WORK REF FIRST, then `git diff --name-status origin/linux-next...work/<order>`
      must show no `D` line the body does not explain. The order matters and it
@@ -445,8 +466,8 @@ there.
   harness transcript and fills `main_ctx`, the sub-agent totals and
   `by_model`, or records `source=absent` when no transcript exists). A
   host whose last five rows are all `main_ctx=0` while a transcript exists
-  is running the old attestation, which
-  `scripts/check-tokens-log-has-main-ctx.sh` (1437-3ynw) reports. Every
+  is running the old attestation (the former
+  `check-tokens-log-has-main-ctx.sh`, 1437-3ynw, is retired; read the rows). Every
   host and every forge records; the coordinator-only log is the defect.
 - **Cross-session message budget: ON HOLD** (operator question pending,
   2026-09-27; 1437-arjg is blocked). The shape (600 bytes, 8 lines, verdict
@@ -488,7 +509,7 @@ there.
    ```text
    worker host (every host except the coordinator):
      cron "<slot-minute> <slot-hours> * * *"
-     prompt: Run scripts/check-fleet-membership.sh and resolve every todo:
+     prompt: Run tillandsias-plan script run scripts/lua/check-fleet-membership.lua and resolve every todo:
              line (on due:* run the Start Of Day gate in
              skills/meta-orchestration once), then use the
              /advance-work-from-plan skill.
@@ -515,8 +536,8 @@ there.
 ## 6 — Verify
 
 ```bash
-scripts/check-fleet-membership.sh            # the verdict, with counts
-scripts/test-join-the-fleet-idempotent.sh    # ok:join-the-fleet-idempotent:6/6
+tillandsias-plan script run scripts/lua/check-fleet-membership.lua   # the verdict, with counts
+tillandsias-plan script run scripts/lua/test-join-the-fleet-idempotent.lua   # ok:join-the-fleet-idempotent:<n> arms
 ./build.sh --floor                           # REQUIRED before a work/* push (2130-fl0r, operator 2026-11-20): fmt, Lua parse, packet litmus, <120 s
 ./build.sh --preflight                       # optional where memory allows (1305-udgs): every guard roster, ≤150 s
 ```

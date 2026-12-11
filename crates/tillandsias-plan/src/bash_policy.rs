@@ -824,6 +824,7 @@ fn floor_on(argv: &[String], ctx: &Context, workspace: &Path) -> Option<cp::Deci
         regime: "hook".into(),
         caller: "pretooluse".into(),
         env: Vec::new(),
+        script: None,
     };
     cp::floor_decide(&req, &ctx.protected)
 }

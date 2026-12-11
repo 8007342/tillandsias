@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: shell-to-lua debt pass (coordinator macuahuitl-fedora queue item 5; claim acked by lenovinha).
+packets:
+  - packet_id: port-test-provider-device-auth-sh-to-lua
+    order: 2594-u35w
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, scripts, vault]
+    size: S
+    related: [1496-x76p, 1925-agin]
+    title: |
+      Port scripts/test-provider-device-auth.sh to scripts/lua/test-provider-device-auth.lua and repoint litmus:provider-device-auth-shape
+    exit_criteria:
+      - 'scripts/test-provider-device-auth.sh is deleted and off the shell-decider and pipe-site floors; litmus:provider-device-auth-shape runs the Lua fixture.'
+      - 'The Lua fixture keeps the 23 checks; mutants (agy stdin from /dev/null, credential mode 644, decoy harvested) are each killed.'
+    verifiable_closure: 'litmus:provider-device-auth-shape passes on the landed sha with step 1 printing ok:provider-device-auth:23 arms.'
+    next_action: Land the PR from work/2594-u35w after the v56.12.5.1 freeze lifts.

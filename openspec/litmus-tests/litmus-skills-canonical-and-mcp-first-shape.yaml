@@ -13,17 +13,17 @@ size: instant
 # skill went on to name whole 31k-line ledgers to read).
 
 preconditions:
-  - workspace contains scripts/check-skill-canonicalization.sh
+  - workspace contains scripts/lua/check-skill-canonicalization.lua
   - workspace contains skills/
 
 critical_path:
   - step: "every non-generated skill is a symlink into canonical skills/"
-    command: "mf_stage prod 0 OUT -- scripts/check-skill-canonicalization.sh && mf_holds_ere OUT '^ok:skills-canonical:[0-9]+ entries checked across [0-9]+ harnesses$' && echo 'ok: canonical'"
+    command: "mf_stage prod 0 OUT -- \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-skill-canonicalization.lua && mf_holds_ere OUT '^ok:skills-canonical:[0-9]+ entries checked across [0-9]+ harnesses$' && echo 'ok: canonical'"
     timeout_ms: 10000
     expected_behavior: "ok: canonical"
 
   - step: "NEGATIVE CONTROL: a hand-written harness-exclusive skill is caught"
-    command: "d=.claude/skills/litmus-probe-exclusive; mkdir -p \"$d\"; printf -- '---\\nname: probe\\n---\\n' > \"$d/SKILL.md\"; out=$(scripts/check-skill-canonicalization.sh 2>&1); rc=$?; rm -rf \"$d\"; if [ $rc -eq 0 ]; then echo 'FAIL: exclusive skill accepted'; exit 1; fi; printf '%s' \"$out\" | grep -q '^violation:harness-exclusive-skill:' && echo 'ok: exclusive refused'"
+    command: "d=.claude/skills/litmus-probe-exclusive; mkdir -p \"$d\"; printf -- '---\\nname: probe\\n---\\n' > \"$d/SKILL.md\"; out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-skill-canonicalization.lua 2>&1); rc=$?; rm -rf \"$d\"; if [ $rc -eq 0 ]; then echo 'FAIL: exclusive skill accepted'; exit 1; fi; printf '%s' \"$out\" | grep -q '^violation:harness-exclusive-skill:' && echo 'ok: exclusive refused'"
     timeout_ms: 15000
     expected_behavior: "ok: exclusive refused"
 
@@ -31,7 +31,7 @@ critical_path:
     # The exemption requires BOTH the openspec- prefix AND the generator's own
     # marker. Prefix alone must not buy an exemption, or the carve-out becomes a
     # way to smuggle any harness-exclusive skill past the guard.
-    command: "d=.claude/skills/openspec-litmus-probe; mkdir -p \"$d\"; printf -- '---\\nname: probe\\n---\\n' > \"$d/SKILL.md\"; out=$(scripts/check-skill-canonicalization.sh 2>&1); rc=$?; rm -rf \"$d\"; if [ $rc -eq 0 ]; then echo 'FAIL: prefix alone bought an exemption'; exit 1; fi; echo 'ok: prefix without marker refused'"
+    command: "d=.claude/skills/openspec-litmus-probe; mkdir -p \"$d\"; printf -- '---\\nname: probe\\n---\\n' > \"$d/SKILL.md\"; out=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-skill-canonicalization.lua 2>&1); rc=$?; rm -rf \"$d\"; if [ $rc -eq 0 ]; then echo 'FAIL: prefix alone bought an exemption'; exit 1; fi; echo 'ok: prefix without marker refused'"
     timeout_ms: 15000
     expected_behavior: "ok: prefix without marker refused"
 
@@ -55,12 +55,14 @@ critical_path:
     expected_behavior: "ok: cross-harness"
 
   - step: "the MCP-first read rule is declared in methodology, not only in a skill"
-    command: "yq -e '.distributed_work.mcp_first_read_path.rule' methodology/distributed-work.yaml >/dev/null 2>&1 && yq -e '.distributed_work.mcp_first_read_path.filesystem_fallback.verification' methodology/distributed-work.yaml >/dev/null 2>&1 && echo 'ok: rule declared'"
+    # 2731-sgiu: read through the plan binary's yaml-get (empty for a missing
+    # key), not yq, which a darwin host does not have (rc 127 in the sweep).
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; r=$(\"$P\" yaml-get methodology/distributed-work.yaml distributed_work.mcp_first_read_path.rule 2>/dev/null); v=$(\"$P\" yaml-get methodology/distributed-work.yaml distributed_work.mcp_first_read_path.filesystem_fallback.verification 2>/dev/null); [ -n \"$r\" ] && [ -n \"$v\" ] && echo 'ok: rule declared'"
     timeout_ms: 5000
     expected_behavior: "ok: rule declared"
 
   - step: "all three fallback reasons are named, so 'fell back' is never unexplained"
-    command: "for k in unavailable verification not_exposed; do yq -e \".distributed_work.mcp_first_read_path.filesystem_fallback.$k\" methodology/distributed-work.yaml >/dev/null 2>&1 || { echo \"FAIL: fallback reason '$k' missing\"; exit 1; }; done; echo 'ok: three reasons'"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; for k in unavailable verification not_exposed; do [ -n \"$(\"$P\" yaml-get methodology/distributed-work.yaml distributed_work.mcp_first_read_path.filesystem_fallback.$k 2>/dev/null)\" ] || { echo \"FAIL: fallback reason '$k' missing\"; exit 1; }; done; echo 'ok: three reasons'"
     timeout_ms: 5000
     expected_behavior: "ok: three reasons"
 

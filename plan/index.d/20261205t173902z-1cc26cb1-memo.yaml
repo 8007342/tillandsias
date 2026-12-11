@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: experts-tier-backends
+    event:
+      type: progress
+      ts: "2026-12-05T17:39:02Z"
+      agent_id: linux-memo-claude-20261205t173901z
+      host: memo
+      summary: |-
+        Linux synthesis half, memo 2026-12-05: spec-rung1 query set through tillandsias-plan ask (full grounded pipeline, 31,865-chunk index, Qwen3-Embedding-0.6B + Qwen3-4B-Instruct-2507 ctx 8192 on Lemonade), one container per backend, same index. Vulkan and CPU both: forge-isolation retrieved 8 cites incl openspec/specs/forge-offline/spec.md; accelerator-tier retrieved 8 incl crates/tillandsias-headless/src/main.rs; podman-reset retrieved 8 incl cheatsheets/runtime/podman-logging.md; nonsense control unsupported 0 cites. 3-6 s per answer on both. Graded at file level, not span_contains. Linux half of exit 1 met on CPU vs GPU; zero agent-side config change (only the lane's backend pin moves). Bench: ~/.cache/tillandsias-lemonade-bench/tools/synth-parity.sh.

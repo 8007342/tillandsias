@@ -21,6 +21,7 @@
 //! the in-process twin of forge-plan.sh's spec_answer curl.
 
 use crate::answer::{self, Confidence, Envelope};
+use crate::explain_verify::{self, ExplainOutcome};
 use crate::lua_runtime::{AdversarialPrompt, LatencyTier, SharedLuaRuntime};
 use crate::spec::{self, Chunk, ScoredChunk};
 use crate::spec_index::SpecIndexEntry;
@@ -154,6 +155,13 @@ pub struct GroundedConfig {
     /// set_var'd it instead gave every sibling test calling run_grounded a
     /// 1500ms budget for as long as it ran.
     pub synth_budget_override_ms: Option<u64>,
+    /// ORDER 2778-rds6 (R11) — whether a larger explainer rung can take an
+    /// escalation without evicting the main lane's model. A stub capability
+    /// until the router reports residency; the default never escalates.
+    pub escalation: crate::explain_verify::Escalation,
+    /// ORDER 2778-rds6 (R12) — the main rung's device and engine as far as
+    /// anything reports them; unknown by default.
+    pub serving: crate::explain_verify::Serving,
 }
 
 impl GroundedConfig {
@@ -162,6 +170,8 @@ impl GroundedConfig {
             inference: InferenceConfig::default(),
             root,
             synth_budget_override_ms: None,
+            escalation: Default::default(),
+            serving: Default::default(),
         }
     }
 }
@@ -368,6 +378,21 @@ pub fn chat_completion(
     max_tokens: Option<u32>,
     timeout: Duration,
 ) -> Option<String> {
+    chat_completion_seeded(base, model, system, user, max_tokens, None, timeout)
+}
+
+/// [`chat_completion`] with an optional sampling seed (2778-rds6: the R11
+/// retry uses the same prompt and a different seed). `None` leaves the body
+/// exactly as before.
+fn chat_completion_seeded(
+    base: &str,
+    model: &str,
+    system: Option<&str>,
+    user: &str,
+    max_tokens: Option<u32>,
+    seed: Option<u64>,
+    timeout: Duration,
+) -> Option<String> {
     let mut messages: Vec<serde_json::Value> = Vec::new();
     if let Some(s) = system {
         messages.push(serde_json::json!({"role": "system", "content": s}));
@@ -379,6 +404,9 @@ pub fn chat_completion(
     }
     if let Some(mt) = max_tokens {
         payload["max_tokens"] = serde_json::json!(mt);
+    }
+    if let Some(seed) = seed {
+        payload["seed"] = serde_json::json!(seed);
     }
     let resp = http_post_json(base, "/chat/completions", &payload, timeout)?;
     resp.pointer("/choices/0/message/content")
@@ -435,8 +463,28 @@ pub fn chat_completion_ctx(
     num_ctx: u32,
     timeout: Duration,
 ) -> Option<String> {
+    chat_completion_ctx_seeded(
+        base, model, system, user, max_tokens, num_ctx, None, timeout,
+    )
+}
+
+/// [`chat_completion_ctx`] with an optional seed on both routes (2778-rds6).
+#[allow(clippy::too_many_arguments)]
+pub fn chat_completion_ctx_seeded(
+    base: &str,
+    model: &str,
+    system: Option<&str>,
+    user: &str,
+    max_tokens: Option<u32>,
+    num_ctx: u32,
+    seed: Option<u64>,
+    timeout: Duration,
+) -> Option<String> {
     if let Some(root) = base.trim_end_matches('/').strip_suffix("/v1") {
-        let payload = native_chat_body(model, system, user, max_tokens, num_ctx);
+        let mut payload = native_chat_body(model, system, user, max_tokens, num_ctx);
+        if let Some(seed) = seed {
+            payload["options"]["seed"] = serde_json::json!(seed);
+        }
         if let Some(resp) = http_post_json(root, "/api/chat", &payload, timeout)
             && let Some(a) = resp
                 .pointer("/message/content")
@@ -447,7 +495,7 @@ pub fn chat_completion_ctx(
             return Some(a);
         }
     }
-    chat_completion(base, model, system, user, max_tokens, timeout)
+    chat_completion_seeded(base, model, system, user, max_tokens, seed, timeout)
 }
 
 // ── ORDER 1818-uiar: context window and token budget per model size ────────
@@ -529,34 +577,49 @@ pub fn budgeted_context(
     let avail = (budget.num_ctx as usize)
         .saturating_sub(SYNTH_MAX_TOKENS as usize)
         .saturating_sub(fixed_tokens);
+    // Selection is by score (the input order); RENDERING is by path, then
+    // line, then key, so one excerpt set is one byte string whatever order
+    // the question ranked it in, and the server's prefix cache holds across
+    // questions (ORDER 2778-224q, R13).
     let mut used = 0usize;
-    let mut ctx = String::new();
-    let mut keys: Vec<String> = Vec::new();
+    let mut picked: Vec<(&Chunk, Option<String>)> = Vec::new();
     for sc in scored.iter().take(budget.max_chunks) {
         let block = format!(
             "=== {} ({}) ===\n{}\n",
             sc.chunk.key, sc.chunk.path, sc.chunk.text
         );
-        // the key is echoed again in the `Sources:` instruction
+        // + the key again: a conservative margin kept from the key-echo line
+        // 2778-rds6 removed, so the selection is unchanged by that removal
         let cost = est_tokens(&block) + est_tokens(&sc.chunk.key) + 2;
         if used + cost <= avail {
             used += cost;
-            ctx.push_str(&block);
-            keys.push(sc.chunk.key.clone());
+            picked.push((&sc.chunk, None));
             continue;
         }
-        if keys.is_empty() {
+        if picked.is_empty() {
             let room_chars = avail.saturating_sub(est_tokens(&sc.chunk.key) + 2) * 3;
             let head = format!("=== {} ({}) ===\n", sc.chunk.key, sc.chunk.path);
             let body_chars = room_chars.saturating_sub(head.chars().count());
             if body_chars > 0 {
-                ctx.push_str(&head);
-                ctx.push_str(&truncate_chars(&sc.chunk.text, body_chars));
-                ctx.push('\n');
-                keys.push(sc.chunk.key.clone());
+                picked.push((&sc.chunk, Some(truncate_chars(&sc.chunk.text, body_chars))));
             }
         }
         break;
+    }
+    picked.sort_by(|(a, _), (b, _)| {
+        (a.path.as_str(), a.line_start, a.line_end, a.key.as_str()).cmp(&(
+            b.path.as_str(),
+            b.line_start,
+            b.line_end,
+            b.key.as_str(),
+        ))
+    });
+    let mut ctx = String::new();
+    let mut keys: Vec<String> = Vec::new();
+    for (c, cut) in picked {
+        let text = cut.as_deref().unwrap_or(&c.text);
+        ctx.push_str(&format!("=== {} ({}) ===\n{}\n", c.key, c.path, text));
+        keys.push(c.key.clone());
     }
     (ctx, keys)
 }
@@ -675,15 +738,6 @@ pub fn domain_indices(chunks: &[Chunk], domain: Option<&str>) -> Vec<usize> {
 // `spec::retrieve_min_score` / `spec::refusal_floor` under order 821-73es, so
 // this pipeline and the shell spec_answer path (`spec-floor`) read the same
 // knobs and defaults.
-
-/// The three ways synthesis fails to produce usable prose — each owes its
-/// own message, or a model slower than the tier budget is misdiagnosed as
-/// a missing endpoint (927-2q4w).
-enum SynthOutcome {
-    Answered(String),
-    EndpointFailed,
-    TimedOut,
-}
 
 /// D3 — validation is Rust. Re-verifies a candidate envelope's citations
 /// against the checkout root (the same `answer::verify` the CLI's emit path
@@ -868,11 +922,13 @@ pub async fn run_grounded(
         // 864-p2rk: the matching query prefix iff the entry was embedded
         // with a doc prefix. (Divergence-from-history recorded in the
         // change's design.md: the shell harness applied no query prefix.)
-        let input = if entry.prefix.is_some() {
-            format!("search_query: {}", p.prompt)
-        } else {
-            p.prompt.clone()
-        };
+        // 2557-qemb: the prefix follows the index's embedder (Qwen3-Embedding
+        // takes an instruction, nomic takes `search_query: `).
+        let input = format!(
+            "{}{}",
+            crate::spec_index::query_prefix_for(&model, entry.prefix.as_deref()),
+            p.prompt
+        );
         let timeout = cfg.inference.timeout;
         embed_tasks.spawn_blocking(move || (i, embed_query(&base, &model, &input, timeout)));
     }
@@ -895,7 +951,10 @@ pub async fn run_grounded(
     //    REAL: tokio::time::timeout around each synthesis dispatch) ─────────
     let mut synth_tasks = tokio::task::JoinSet::new();
     let mut retrieved: Vec<Option<Vec<ScoredChunk>>> = (0..trimmed.len()).map(|_| None).collect();
-    let thresholds = spec::RefusalThresholds::from_env();
+    let mut seen_by: Vec<Option<Vec<ScoredChunk>>> = (0..trimmed.len()).map(|_| None).collect();
+    // 2685-ggf3: synthesis gates on the floor measured for THIS index's
+    // embedder (spec::EMBEDDER_FLOORS); retrieve never gates (run_retrieve).
+    let (thresholds, _floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
     let mut best_floored: f32 = 0.0;
     let mut floored_rule = spec::RefusalRule::BelowFloor;
     // ORDER 1815-tei4: the forge's context pack, read once per request (the
@@ -907,13 +966,16 @@ pub async fn run_grounded(
         // ORDER 1822-dmwz: dense cosine fused with BM25 over the variant's
         // own words by RRF; the carried score is still the cosine, so the
         // floors below keep their calibrated meaning. RETRIEVE_K unchanged.
-        let top = spec::hybrid_top_k(
+        // 2692-afz3: project chunks first; cheatsheets only when the
+        // project tier is under its floor.
+        let (top, _coverage_by_domain) = tiered_top_k(
             &p.prompt,
             qv,
-            &entry.vectors,
-            entry.lexical(),
+            entry,
             &selected,
             RETRIEVE_K,
+            &thresholds,
+            domain.is_some(),
         );
         // Coverage is decided by the BEST score; citation-worthiness per
         // chunk. A variant whose best hit is under the refusal floor is
@@ -945,59 +1007,94 @@ pub async fn run_grounded(
         let budget = synth_budget(&cfg.inference.model);
         let fixed_tokens = pack.as_deref().map_or(0, est_tokens)
             + est_tokens(crate::context_pack::PACK_SEPARATOR)
-            + est_tokens(&domain_synthesis_body(
-                domain.as_deref().unwrap_or(""),
-                "",
-                "",
-            ))
+            + est_tokens(&domain_synthesis_body(domain.as_deref().unwrap_or(""), ""))
             + est_tokens(&p.prompt);
         let (ctx, used_keys) = budgeted_context(&scored, fixed_tokens, budget);
-        let keys: String = used_keys.join("; ");
-        let system = domain_synthesis_prompt(
-            pack.as_deref(),
-            domain.as_deref().unwrap_or(""),
-            &ctx,
-            &keys,
-        );
+        // ORDER 2778-rds6 (R10): no key list and no cite instruction; the
+        // verifier checks against exactly the excerpts the explainer saw.
+        let system =
+            domain_synthesis_prompt(pack.as_deref(), domain.as_deref().unwrap_or(""), &ctx);
+        let seen: Vec<ScoredChunk> = scored
+            .iter()
+            .filter(|sc| used_keys.contains(&sc.chunk.key))
+            .cloned()
+            .collect();
         retrieved[i] = Some(scored);
+        seen_by[i] = Some(seen.clone());
 
-        let base = cfg.inference.synth_base.clone();
-        let model = cfg.inference.model.clone();
-        let user = p.prompt.clone();
+        let small = explain_verify::Rung {
+            name: explain_verify::RUNG_SMALL.to_string(),
+            model: cfg.inference.model.clone(),
+            base: cfg.inference.synth_base.clone(),
+        };
+        let escalation = cfg.escalation.clone();
+        let serving = cfg.serving;
+        let question = p.prompt.clone();
+        let cfg_timeout = cfg.inference.timeout;
         // What decomposition left of the request budget bounds BOTH layers:
-        // the socket timeout ends the detached blocking thread's work at the
-        // deadline (dropping the JoinHandle only detaches), and the tokio
-        // timeout below frees this task at the same instant (939-jxgz).
+        // each call's socket timeout ends the detached blocking thread's work
+        // at the deadline (dropping the JoinHandle only detaches), and the
+        // tokio timeout below frees this task at the same instant (939-jxgz).
+        // The R11 retry and escalation spend the SAME deadline.
         let synth_remaining = remaining().max(Duration::from_millis(1));
-        let timeout = cfg.inference.timeout.min(synth_remaining);
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let attempts_seen = attempts.clone();
         synth_tasks.spawn(async move {
             let dispatched = tokio::task::spawn_blocking(move || {
-                chat_completion_ctx(
-                    &base,
-                    &model,
-                    Some(&system),
-                    &user,
-                    Some(SYNTH_MAX_TOKENS),
-                    budget.num_ctx,
-                    timeout,
+                let left =
+                    move || prose_deadline.saturating_duration_since(std::time::Instant::now());
+                let mut call = |rung: &explain_verify::Rung, attempt: u8| {
+                    attempts.store(attempt, std::sync::atomic::Ordering::SeqCst);
+                    let now_left = left();
+                    if now_left.is_zero() {
+                        return ExplainOutcome::TimedOut;
+                    }
+                    // Attempt 1 sends no seed, so its body is unchanged; the
+                    // retry is the same prompt with a different seed.
+                    let seed = (attempt > 1).then_some(u64::from(attempt));
+                    match chat_completion_ctx_seeded(
+                        &rung.base,
+                        &rung.model,
+                        Some(&system),
+                        &question,
+                        Some(SYNTH_MAX_TOKENS),
+                        budget.num_ctx,
+                        seed,
+                        cfg_timeout.min(now_left),
+                    ) {
+                        Some(a) => ExplainOutcome::Answered(a),
+                        None if left().is_zero() => ExplainOutcome::TimedOut,
+                        None => ExplainOutcome::EndpointFailed,
+                    }
+                };
+                explain_verify::run_ladder(
+                    &question.clone(),
+                    &seen,
+                    &small,
+                    &escalation,
+                    serving,
+                    &mut call,
+                    &left,
                 )
             });
-            // The tier budget is enforced HERE — an overrun degrades to
-            // the cited retrieval-only digest below, NAMED as a timeout.
-            let outcome = match tokio::time::timeout(synth_remaining, dispatched).await {
-                Ok(Ok(Some(a))) => SynthOutcome::Answered(a),
-                Ok(_) => SynthOutcome::EndpointFailed,
-                Err(_) => SynthOutcome::TimedOut,
+            // The tier budget is enforced HERE — an overrun degrades to the
+            // cited retrieval-only digest, NAMED as a timeout (927-2q4w).
+            let tried = || attempts_seen.load(std::sync::atomic::Ordering::SeqCst);
+            let result = match tokio::time::timeout(synth_remaining, dispatched).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => {
+                    explain_verify::cut_short(answer::Degraded::SynthesisUnavailable, tried())
+                }
+                Err(_) => explain_verify::cut_short(answer::Degraded::SynthesisTimedOut, tried()),
             };
-            (i, outcome)
+            (i, result)
         });
     }
-    let mut synths: Vec<SynthOutcome> = (0..trimmed.len())
-        .map(|_| SynthOutcome::EndpointFailed)
-        .collect();
+    let mut ladders: Vec<Option<explain_verify::LadderResult>> =
+        (0..trimmed.len()).map(|_| None).collect();
     while let Some(res) = synth_tasks.join_next().await {
-        if let Ok((i, a)) = res {
-            synths[i] = a;
+        if let Ok((i, r)) = res {
+            ladders[i] = Some(r);
         }
     }
 
@@ -1009,36 +1106,52 @@ pub async fn run_grounded(
         let Some(scored) = &retrieved[i] else {
             continue;
         };
-        let mut env = match &synths[i] {
-            SynthOutcome::Answered(prose) => {
-                spec::build_envelope_scored_with_freshness(prose, scored, freshness.clone())
+        let ladder = ladders[i].take().unwrap_or_else(|| {
+            explain_verify::cut_short(answer::Degraded::SynthesisUnavailable, 0)
+        });
+        let answered_by = ladder.answered_by.clone();
+        let chunks: Vec<Chunk> = scored.iter().map(|sc| sc.chunk.clone()).collect();
+        // ORDER 2778-rds6 (R10/R11). A verified explanation carries ONLY the
+        // citations code attached. Everything else is the cited
+        // retrieval-only digest (keys present by construction, so good
+        // retrieval still yields a verifiable answer), typed degraded so the
+        // answer cache refuses it (2768-hdq8). Model prose that failed
+        // verification is DISCARDED here, never shipped. The digest's first
+        // line names a timeout or a refusal; a dead endpoint and a rejected
+        // explanation are told apart by `degraded`/`answered_by`.
+        let mut env = match ladder.verdict {
+            explain_verify::Verdict::Verified {
+                explanation,
+                citations,
+            } => explain_verify::verified_envelope(
+                &explanation,
+                citations,
+                seen_by[i].as_deref().unwrap_or(scored),
+                freshness.clone(),
+                Some(&cfg.root),
+            ),
+            explain_verify::Verdict::Refused => spec::build_envelope_scored_with_freshness(
+                &format!(
+                    "don't know: the explainer found no answer in the retrieved excerpts\n{}",
+                    spec::retrieval_only_answer(&chunks)
+                ),
+                scored,
+                freshness.clone(),
+            )
+            .with_degraded(answer::Degraded::ModelRefused),
+            explain_verify::Verdict::Fallback(reason) => {
+                let digest = match reason {
+                    answer::Degraded::SynthesisTimedOut => format!(
+                        "synthesis timed out inside the tier budget — the model is slower than the budget allows, not missing (927-2q4w)\n{}",
+                        spec::retrieval_only_answer(&chunks)
+                    ),
+                    _ => spec::retrieval_only_answer(&chunks),
+                };
+                spec::build_envelope_scored_with_freshness(&digest, scored, freshness.clone())
+                    .with_degraded(reason)
             }
-            _ => Envelope::unsupported("synthesis unavailable", freshness.clone()),
         };
-        if env.confidence() == Confidence::Unsupported {
-            // The cited fallback: keys are present in the digest by
-            // construction, so good retrieval still yields a verifiable
-            // cited answer instead of refusing — and model prose that used
-            // no key is DISCARDED here, never shipped uncited. The digest's
-            // first line names WHICH producer fired: "no synthesis" and
-            // "prose cited no key" send an operator to different knobs
-            // (a dead endpoint vs a model too small to echo keys — the
-            // second was misdiagnosed as the first on darwin 2026-08-29,
-            // ollama's log showing 14 healthy HTTP 200 syntheses).
-            let chunks: Vec<Chunk> = scored.iter().map(|sc| sc.chunk.clone()).collect();
-            let digest = match &synths[i] {
-                SynthOutcome::Answered(_) => format!(
-                    "synthesis discarded: the model's prose cited none of the retrieved keys\n{}",
-                    spec::retrieval_only_answer(&chunks)
-                ),
-                SynthOutcome::TimedOut => format!(
-                    "synthesis timed out inside the tier budget — the model is slower than the budget allows, not missing (927-2q4w)\n{}",
-                    spec::retrieval_only_answer(&chunks)
-                ),
-                SynthOutcome::EndpointFailed => spec::retrieval_only_answer(&chunks),
-            };
-            env = spec::build_envelope_scored_with_freshness(&digest, scored, freshness.clone());
-        }
+        env = env.with_answered_by(answered_by);
         // D2: the entry's frame on every citation BEFORE any HEAD stamp.
         if let Some(c) = &entry.commit {
             env = env.with_default_citation_commit(c);
@@ -1068,7 +1181,8 @@ pub async fn run_grounded(
                     &thresholds,
                 ),
                 freshness,
-            );
+            )
+            .with_answered_by(explain_verify::below_floor());
         }
         let detail = withheld
             .first()
@@ -1129,7 +1243,7 @@ pub async fn run_grounded(
     // Best cited response among the survivors: most citations, then best
     // retrieval score, then trim order (the original variant leads).
     let mut best: Option<&VariantOutcome> = None;
-    let mut best_rank = (0usize, f32::MIN);
+    let mut best_rank = (false, 0usize, f32::MIN);
     for o in &outcomes {
         if !surviving_answers.iter().any(|a| a == o.envelope.answer()) {
             continue;
@@ -1141,8 +1255,16 @@ pub async fn run_grounded(
             .filter_map(|c| serde_json::to_value(c).ok())
             .filter_map(|v| v.get("score").and_then(|s| s.as_f64()))
             .fold(f32::MIN as f64, f64::max) as f32;
-        let rank = (o.envelope.citations().len(), score);
-        if best.is_none() || rank.0 > best_rank.0 || (rank.0 == best_rank.0 && rank.1 > best_rank.1)
+        // ORDER 2778-rds6: a verified explanation outranks any digest, then
+        // most citations, then best score.
+        let rank = (
+            o.envelope.degraded().is_none(),
+            o.envelope.citations().len(),
+            score,
+        );
+        if best.is_none()
+            || (rank.0, rank.1) > (best_rank.0, best_rank.1)
+            || ((rank.0, rank.1) == (best_rank.0, best_rank.1) && rank.2 > best_rank.2)
         {
             best = Some(o);
             best_rank = rank;
@@ -1157,9 +1279,12 @@ pub async fn run_grounded(
     }
 }
 
-/// Domain-specific synthesis system prompts. Each domain gets a distinct
-/// prompt that constrains the LLM to cite only domain-appropriate sources;
-/// the echoed keys are what lets the only-if-used filter keep citations.
+/// Domain-specific synthesis system prompts.
+///
+/// ORDER 2778-rds6 (R10): the explainer is NEVER asked to cite and the
+/// prompt carries no per-query source keys. Code attaches citations after the
+/// fact ([`crate::explain_verify`]); small models collapse under a citation
+/// instruction (2772-mp9f: Qwen3.5-0.8B 12/12 plain, 5/12 asked to cite).
 ///
 /// ORDER 1815-tei4: when the forge's context pack is present (`pack`, from
 /// [`crate::context_pack::load_pack`]) the prompt begins with its exact bytes
@@ -1167,13 +1292,8 @@ pub async fn run_grounded(
 /// question, so the inference server's prompt-prefix cache is reused; the
 /// domain text and the retrieved chunks follow. `None` leaves the prompt
 /// exactly as before (fail-soft).
-pub fn domain_synthesis_prompt(
-    pack: Option<&str>,
-    domain: &str,
-    retrieved_ctx: &str,
-    source_keys: &str,
-) -> String {
-    let body = domain_synthesis_body(domain, retrieved_ctx, source_keys);
+pub fn domain_synthesis_prompt(pack: Option<&str>, domain: &str, retrieved_ctx: &str) -> String {
+    let body = domain_synthesis_body(domain, retrieved_ctx);
     match pack {
         Some(p) if !p.trim().is_empty() => {
             format!("{p}{}{body}", crate::context_pack::PACK_SEPARATOR)
@@ -1182,39 +1302,33 @@ pub fn domain_synthesis_prompt(
     }
 }
 
-fn domain_synthesis_body(domain: &str, retrieved_ctx: &str, source_keys: &str) -> String {
-    match domain {
-        "cheatsheet" => format!(
-            "You are the cheatsheet expert. Answer using ONLY the retrieved cheatsheet sections below. \
-             Be concise and reference specific cheatsheet entries. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        "methodology" => format!(
-            "You are the methodology expert. Answer using ONLY the retrieved methodology sections below. \
-             Cite YAML paths. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        "code" => format!(
-            "You are the code expert. Answer using ONLY the retrieved code sections below. \
-             Cite file:line references. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        "spec" => format!(
-            "You are the spec expert. Answer using ONLY the retrieved spec sections below. \
-             Cite section names. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-        _ => format!(
-            "You are the Tillandsias expert. Answer using ONLY the retrieved sections below. \
-             Be concise. \
-             Then on a FINAL line write 'Sources:' followed by the exact section names you used, \
-             comma-separated, copied verbatim from: {source_keys}.\n\n{retrieved_ctx}"
-        ),
-    }
+/// The refusal the explainer is told to give; [`crate::explain_verify::is_refusal`]
+/// recognises it (design 1.2: a refusal is "don't know", never escalated).
+pub const EXPLAINER_REFUSAL: &str = "NOT IN EXCERPT";
+
+fn domain_synthesis_body(domain: &str, retrieved_ctx: &str) -> String {
+    // ORDER 2778-224q (R13): most static first. The instruction is
+    // byte-identical per domain (no per-query bytes), then the excerpts
+    // (deterministic order, see `budgeted_context`); the question follows as
+    // the user message. ORDER 2778-rds6 (R10) removed the `Sources:` key-echo
+    // instruction and the trailing `Section names:` line: the last per-query
+    // bytes before the question are gone, and no instruction asks to cite.
+    let instruction = match domain {
+        "cheatsheet" => {
+            "You are the cheatsheet expert. Answer using ONLY the retrieved cheatsheet sections below."
+        }
+        "methodology" => {
+            "You are the methodology expert. Answer using ONLY the retrieved methodology sections below."
+        }
+        "code" => "You are the code expert. Answer using ONLY the retrieved code sections below.",
+        "spec" => "You are the spec expert. Answer using ONLY the retrieved spec sections below.",
+        _ => "You are the Tillandsias expert. Answer using ONLY the retrieved sections below.",
+    };
+    format!(
+        "{instruction} Be concise and answer in plain sentences. \
+         If the sections do not contain the answer, reply exactly: {EXPLAINER_REFUSAL}\n\n\
+         {retrieved_ctx}"
+    )
 }
 
 /// Get the human-readable domain label for display in metadata.
@@ -1225,6 +1339,400 @@ pub fn domain_label(domain: Option<&str>) -> &'static str {
         Some("code") => "Code",
         Some("spec") => "Specs",
         _ => "All Domains",
+    }
+}
+
+// ── retrieve-only (hybrid lane Y2, order 2677-iicq) ──────────────────
+//
+// A cloud agent asks for cited EXCERPTS and does its own reading (operator
+// ruling 2026-12-07: experts_retrieve first, delegate more to local models as
+// quality proves out). Measured on yoga, CPU only: ~3 s of every grounded call
+// was a synthesis attempt that cannot fit the 927-2q4w budget, so this path
+// embeds, ranks and applies the floors and makes ZERO chat calls.
+//
+// The scores are ALWAYS returned, above the floor or not: memo's 2677-2pps
+// measurement shows nomic at 0.62 accepting 9 of 10 out-of-corpus questions,
+// so the floor alone cannot be trusted and the caller judges relevance from
+// the numbers. `confidence` still says what the floor decided.
+
+/// Total excerpt characters one retrieve answer may carry.
+pub const RETRIEVE_EXCERPT_BUDGET: usize = 6000;
+/// Excerpt characters any single hit may take of that budget.
+const RETRIEVE_EXCERPT_PER_HIT: usize = 1200;
+
+fn excerpt_of(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let t = text.trim();
+    if t.chars().count() <= max_chars {
+        return t.to_string();
+    }
+    let mut s: String = t.chars().take(max_chars.saturating_sub(1)).collect();
+    s.push('…');
+    s
+}
+
+/// @trace order:2692-afz3. Project-first retrieval. With no domain filter,
+/// the project's own chunks (every kind except the bundled `cheatsheet`) are
+/// ranked first. When their best hit clears the refusal rule, the answer is
+/// project-only and the cheatsheets are not consulted. When it does not, the
+/// top k/2 project hits come first, then the top cheatsheet hits fill the
+/// rest, so the bundle can still answer a tool question without drowning the
+/// project. A domain filter keeps the old single ranking.
+///
+/// Why tiers and not a score boost: doris 2026-12-08 (tlatoani.net,
+/// Qwen3-Embedding-0.6B) measured the best project chunk at .516, 7th behind
+/// cheatsheet chunks at .530-.550. A boost would need a measured margin per
+/// embedder; the tier needs none.
+///
+/// Returns the ordered hits and the per-domain coverage the answer reports.
+pub fn tiered_top_k(
+    query: &str,
+    qv: &[f32],
+    entry: &SpecIndexEntry,
+    selected: &[usize],
+    k: usize,
+    thresholds: &spec::RefusalThresholds,
+    domain_filtered: bool,
+) -> (Vec<(usize, f32)>, serde_json::Value) {
+    let rank = |idx: &[usize], k: usize| {
+        spec::hybrid_top_k(query, qv, &entry.vectors, entry.lexical(), idx, k)
+    };
+    let best_of = |hits: &[(usize, f32)]| hits.iter().map(|(_, s)| *s).fold(0.0f32, f32::max);
+    let clears = |hits: &[(usize, f32)]| {
+        let scored: Vec<ScoredChunk> = hits
+            .iter()
+            .map(|(i, s)| ScoredChunk {
+                chunk: entry.chunks[*i].clone(),
+                score: *s,
+            })
+            .collect();
+        matches!(
+            spec::apply_refusal_rule(scored, Some(query), thresholds),
+            spec::FloorDecision::Keep(_)
+        )
+    };
+    let (project, bundle): (Vec<usize>, Vec<usize>) = selected
+        .iter()
+        .partition(|&&i| entry.chunks[i].kind != "cheatsheet");
+    if domain_filtered || project.is_empty() || bundle.is_empty() {
+        let hits = rank(selected, k);
+        let cov = serde_json::json!({
+            "tiered": false,
+            "project": {"chunks": project.len()},
+            "cheatsheet": {"chunks": bundle.len()},
+        });
+        return (hits, cov);
+    }
+    let p_hits = rank(&project, k);
+    let p_ok = clears(&p_hits);
+    if p_ok {
+        let cov = serde_json::json!({
+            "tiered": true,
+            "project": {"chunks": project.len(), "best": best_of(&p_hits), "above_refusal_floor": true},
+            "cheatsheet": {"chunks": bundle.len(), "consulted": false},
+        });
+        return (p_hits, cov);
+    }
+    let c_hits = rank(&bundle, k);
+    let c_ok = clears(&c_hits);
+    let keep_p = (k / 2).min(p_hits.len());
+    let mut hits: Vec<(usize, f32)> = p_hits[..keep_p].to_vec();
+    hits.extend(c_hits.iter().take(k - keep_p).copied());
+    let cov = serde_json::json!({
+        "tiered": true,
+        "project": {"chunks": project.len(), "best": best_of(&p_hits), "above_refusal_floor": false},
+        "cheatsheet": {"chunks": bundle.len(), "consulted": true, "best": best_of(&c_hits), "above_refusal_floor": c_ok},
+    });
+    (hits, cov)
+}
+
+/// Retrieve-only answer for `query` over `entry`: the top hits with path,
+/// lines, key, kind, score, whether each clears the per-chunk floor, and an
+/// excerpt, inside [`RETRIEVE_EXCERPT_BUDGET`]. Never calls a chat endpoint.
+pub fn run_retrieve(
+    entry: &SpecIndexEntry,
+    cfg: &GroundedConfig,
+    query: &str,
+) -> serde_json::Value {
+    let freshness = entry.freshness();
+    let fresh = serde_json::json!({
+        "source_commit": freshness.source_commit(),
+        "indexed_at": freshness.indexed_at(),
+    });
+    let unsupported = |reason: String, results: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: {reason}"),
+            "query": query,
+            "results": results,
+            "freshness": fresh.clone(),
+            "rag_source_commit": freshness.source_commit(),
+        })
+    };
+    let Some(embed_base) = cfg.inference.embed_base.clone() else {
+        return unsupported(
+            "no embedding endpoint — set TILLANDSIAS_EMBED_ENDPOINT to a /v1 base".to_string(),
+            Vec::new(),
+        );
+    };
+    let Some(embed_model) = entry
+        .model
+        .clone()
+        .or_else(|| cfg.inference.embed_model.clone())
+    else {
+        return unsupported(
+            format!(
+                "no embedding model — the index entry at {} records no .model marker",
+                entry.dir.display()
+            ),
+            Vec::new(),
+        );
+    };
+    let domain = cfg.inference.domain.clone().filter(|d| d != "all");
+    let selected = domain_indices(&entry.chunks, domain.as_deref());
+    if selected.is_empty() {
+        return unsupported(
+            format!(
+                "the index at {} holds no chunks in domain {}",
+                entry.dir.display(),
+                domain.as_deref().unwrap_or("all")
+            ),
+            Vec::new(),
+        );
+    }
+    let input = format!(
+        "{}{}",
+        crate::spec_index::query_prefix_for(&embed_model, entry.prefix.as_deref()),
+        query
+    );
+    let Some(qv) = embed_query(&embed_base, &embed_model, &input, cfg.inference.timeout) else {
+        return unsupported(
+            format!("the embedding endpoint {embed_base} did not answer for model {embed_model}"),
+            Vec::new(),
+        );
+    };
+    let (thresholds, floor_source) = spec::RefusalThresholds::for_embedder(&embed_model);
+    let (top, coverage_by_domain) = tiered_top_k(
+        query,
+        &qv,
+        entry,
+        &selected,
+        RETRIEVE_K,
+        &thresholds,
+        domain.is_some(),
+    );
+    let (top, ordering) = above_floor_first(top, thresholds.min_score);
+    let mut left = RETRIEVE_EXCERPT_BUDGET;
+    let results: Vec<serde_json::Value> = top
+        .iter()
+        .map(|(idx, score)| {
+            let c = &entry.chunks[*idx];
+            let ex = excerpt_of(&c.text, left.min(RETRIEVE_EXCERPT_PER_HIT));
+            left = left.saturating_sub(ex.chars().count());
+            serde_json::json!({
+                "path": c.path,
+                "line_start": c.line_start,
+                "line_end": c.line_end,
+                "id": excerpt_id(freshness.source_commit(), c),
+                "key": c.key,
+                "kind": c.kind,
+                "tier": if c.kind == "cheatsheet" { "cheatsheet" } else { "project" },
+                "score": score,
+                "above_floor": *score >= thresholds.min_score,
+                "excerpt": ex,
+            })
+        })
+        .collect();
+    let scored: Vec<ScoredChunk> = top
+        .iter()
+        .map(|(idx, score)| ScoredChunk {
+            chunk: entry.chunks[*idx].clone(),
+            score: *score,
+        })
+        .collect();
+    // 2685-ggf3: retrieve NEVER refuses on the floor. The floor is weak for
+    // some embedders (nomic at 0.62 still answered 11/70 far questions), and
+    // a cloud caller judging excerpts itself is better served by every
+    // scored excerpt than by a refusal. The floor's verdict is reported as
+    // `coverage`, with which floor was applied and where it came from;
+    // only synthesis (run_grounded) is gated by it.
+    let best = top.iter().map(|(_, s)| *s).fold(f32::MIN, f32::max);
+    let decision = spec::apply_refusal_rule(scored, Some(query), &thresholds);
+    let relevance = retrieve_relevance(&decision, &embed_model, &thresholds, &floor_source);
+    let coverage = match decision {
+        spec::FloorDecision::Keep(_) => serde_json::json!({
+            "above_refusal_floor": true,
+            "rule": serde_json::Value::Null,
+            "best": best,
+            "refusal_floor": thresholds.refusal,
+            "floor_source": floor_source.label(),
+        }),
+        spec::FloorDecision::OutOfCoverage { best, rule } => serde_json::json!({
+            "above_refusal_floor": false,
+            "rule": rule.as_str(),
+            "best": best,
+            "refusal_floor": thresholds.refusal,
+            "floor_source": floor_source.label(),
+        }),
+    };
+    serde_json::json!({
+        "confidence": "retrieved",
+        "query": query,
+        "results": results,
+        "ordering": ordering,
+        "coverage": coverage,
+        "relevance": relevance,
+        "coverage_by_domain": coverage_by_domain,
+        "freshness": fresh,
+        "rag_source_commit": freshness.source_commit(),
+    })
+}
+/// ORDER 2761-kb3f. The order a retrieve answer lists its hits in. The tiers
+/// (`tiered_top_k`) decide WHICH chunks are returned; once any of them clears
+/// the per-hit floor, the caller reads them above-floor first, by score
+/// descending across tiers, then the below-floor ones, also by score. doris's
+/// live replay (2026-12-10) listed four below-floor project hits before the
+/// 0.657 cheatsheet hit, so an agent reading from the top met four unusable
+/// results first. Below-floor hits are KEPT, after, marked `above_floor:
+/// false`: retrieve never drops a scored excerpt (2685-ggf3), coverage and
+/// relevance are read off the same set, and an agent judging excerpts itself
+/// may still want the nearest chunks. When nothing clears the floor the tier
+/// order is kept unchanged. Scores and floors are never touched.
+pub(crate) fn above_floor_first(
+    mut top: Vec<(usize, f32)>,
+    min_score: f32,
+) -> (Vec<(usize, f32)>, &'static str) {
+    if !top.iter().any(|(_, s)| *s >= min_score) {
+        return (top, "tier");
+    }
+    top.sort_by(|a, b| {
+        (b.1 >= min_score)
+            .cmp(&(a.1 >= min_score))
+            .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    (top, "above_floor_first_by_score")
+}
+
+/// ORDER 2693-masq. The retrieve envelope's one-word verdict for the caller,
+/// with why and remedy when nothing is relevant. Retrieve still returns every
+/// scored excerpt (2685-ggf3); this says whether to TRUST them. doris's live
+/// case: an off-topic hit at 0.46 was marked above_floor and the agent had to
+/// discover by hand that it answered nothing.
+fn retrieve_relevance(
+    decision: &spec::FloorDecision,
+    embed_model: &str,
+    thresholds: &spec::RefusalThresholds,
+    source: &spec::FloorSource,
+) -> serde_json::Value {
+    match decision {
+        spec::FloorDecision::Keep(_) => serde_json::json!({ "verdict": "relevant" }),
+        spec::FloorDecision::OutOfCoverage { best, rule } => serde_json::json!({
+            "verdict": "no_relevant_hit",
+            "why": format!(
+                "no excerpt is relevant enough to trust: best score {best:.2} is under {embed_model}'s refusal floor {:.2} ({}; rule {}), so the excerpts are the nearest chunks, not answers",
+                thresholds.refusal,
+                source.label(),
+                rule.as_str()
+            ),
+            "remedy": "do not cite these excerpts; fall back deliberately to search_code/grep_code and read the files, or ask again in the project's own terms (TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR overrides the floor)",
+        }),
+    }
+}
+
+// ── ORDER 2685-jvp6 (B3, ids half): excerpt ids bound to the source commit ──
+//
+// A retrieve result's lines are true only at the commit the index was built
+// from. An id that a caller holds and expands later must therefore carry
+// that commit, and expansion must REFUSE when the index has moved on rather
+// than hand back whatever now sits at those line numbers (shifted lines are
+// a well-formed wrong answer). Shape: `x1:<commit>:<start>-<end>:<path>`,
+// the path last so a ':' inside it cannot break parsing.
+
+/// The id of `chunk` as served from an index at `commit`.
+pub fn excerpt_id(commit: &str, chunk: &crate::spec::Chunk) -> String {
+    format!(
+        "x1:{commit}:{}-{}:{}",
+        chunk.line_start, chunk.line_end, chunk.path
+    )
+}
+
+/// A parsed excerpt id: (commit, line_start, line_end, path).
+pub fn parse_excerpt_id(id: &str) -> Option<(String, usize, usize, String)> {
+    let rest = id.strip_prefix("x1:")?;
+    let (commit, rest) = rest.split_once(':')?;
+    let (range, path) = rest.split_once(':')?;
+    let (a, b) = range.split_once('-')?;
+    let (a, b) = (a.parse().ok()?, b.parse().ok()?);
+    if commit.is_empty() || path.is_empty() || a == 0 || b < a {
+        return None;
+    }
+    Some((commit.to_string(), a, b, path.to_string()))
+}
+
+/// Expand an excerpt id to its full chunk text, from `entry` only.
+/// Typed answers, never other lines:
+///   `retrieved`              the chunk, with its full text
+///   `unsupported: stale: …`  the id names another commit than the index's
+///   `unsupported: unbound: …` the index records no commit, so no id can be
+///                            proved current
+///   `unsupported: …`         malformed id, or no chunk at those lines
+pub fn expand_excerpt(entry: &SpecIndexEntry, id: &str) -> serde_json::Value {
+    let freshness = entry.freshness();
+    let now = freshness.source_commit().to_string();
+    let refuse = |answer: String, stale: bool| {
+        serde_json::json!({
+            "confidence": "unsupported",
+            "answer": format!("unsupported: {answer}"),
+            "id": id,
+            "stale": stale,
+            "rag_source_commit": now,
+        })
+    };
+    let Some((commit, a, b, path)) = parse_excerpt_id(id) else {
+        return refuse(
+            "malformed excerpt id — expected x1:<commit>:<start>-<end>:<path>".to_string(),
+            false,
+        );
+    };
+    if now == "unknown" {
+        return refuse(
+            format!(
+                "unbound: the index at {} records no source commit, so no excerpt id can be proved current — rebuild the index",
+                entry.dir.display()
+            ),
+            false,
+        );
+    }
+    if commit != now {
+        return refuse(
+            format!(
+                "stale: this id is bound to {commit} but the index now serves {now}; lines may have shifted, so it is not expanded — retrieve again for a current id"
+            ),
+            true,
+        );
+    }
+    match entry
+        .chunks
+        .iter()
+        .find(|c| c.path == path && c.line_start == a && c.line_end == b)
+    {
+        Some(c) => serde_json::json!({
+            "confidence": "retrieved",
+            "id": id,
+            "path": c.path,
+            "line_start": c.line_start,
+            "line_end": c.line_end,
+            "key": c.key,
+            "kind": c.kind,
+            "text": c.text,
+            "rag_source_commit": now,
+        }),
+        None => refuse(
+            format!("no chunk at {path}:{a}-{b} in the index at {now}"),
+            false,
+        ),
     }
 }
 
@@ -1315,9 +1823,9 @@ mod tests {
     #[test]
     fn synthesis_prompt_leads_with_the_context_pack_byte_identically() {
         let pack = "# Forge context (generated at forge launch)\n\nPACK-BODY ünïcode\n";
-        let a = domain_synthesis_prompt(Some(pack), "cheatsheet", "=== a ===\nalpha\n", "a");
-        let b = domain_synthesis_prompt(Some(pack), "code", "=== b ===\nbeta\n", "b");
-        let c = domain_synthesis_prompt(Some(pack), "", "=== c ===\n", "c");
+        let a = domain_synthesis_prompt(Some(pack), "cheatsheet", "=== a ===\nalpha\n");
+        let b = domain_synthesis_prompt(Some(pack), "code", "=== b ===\nbeta\n");
+        let c = domain_synthesis_prompt(Some(pack), "", "=== c ===\n");
         for p in [&a, &b, &c] {
             assert_eq!(&p.as_bytes()[..pack.len()], pack.as_bytes());
             assert!(p[pack.len()..].starts_with(crate::context_pack::PACK_SEPARATOR));
@@ -1327,17 +1835,126 @@ mod tests {
         // The retrieved chunks come AFTER the pack.
         assert!(a.find("alpha").unwrap() > lead);
 
-        let bare = domain_synthesis_prompt(None, "cheatsheet", "=== a ===\nalpha\n", "a");
+        let bare = domain_synthesis_prompt(None, "cheatsheet", "=== a ===\nalpha\n");
         assert_eq!(
             bare,
-            domain_synthesis_body("cheatsheet", "=== a ===\nalpha\n", "a")
+            domain_synthesis_body("cheatsheet", "=== a ===\nalpha\n")
         );
         assert!(bare.starts_with("You are the cheatsheet expert."));
         assert_eq!(
-            domain_synthesis_prompt(Some("  \n"), "cheatsheet", "x", "a"),
-            domain_synthesis_body("cheatsheet", "x", "a"),
+            domain_synthesis_prompt(Some("  \n"), "cheatsheet", "x"),
+            domain_synthesis_body("cheatsheet", "x"),
             "a blank pack must not change the prompt"
         );
+    }
+
+    /// ORDER 2778-rds6, R10 "the explainer is never asked to cite": no
+    /// domain's prompt instructs citing or carries a key list. Red before
+    /// 2778-rds6: every prompt ended "write 'Sources:' ... Section names: <keys>",
+    /// and three domains said "Cite ...". This replaces the pin the old
+    /// prompt tests held on that instruction.
+    #[test]
+    fn r10_the_explainer_prompt_never_asks_to_cite() {
+        for d in ["cheatsheet", "methodology", "code", "spec", ""] {
+            let p = domain_synthesis_prompt(Some("PACK\n"), d, "=== k (a.md) ===\nbody\n");
+            let l = p.to_lowercase();
+            for banned in ["cite", "sources:", "section names", "reference specific"] {
+                assert!(
+                    !l.contains(banned),
+                    "{d}: prompt still says {banned:?}: {p}"
+                );
+            }
+            assert!(
+                p.ends_with("=== k (a.md) ===\nbody\n"),
+                "excerpts are the last bytes"
+            );
+            assert!(p.contains(EXPLAINER_REFUSAL));
+        }
+    }
+
+    /// ORDER 2778-224q (R13): two different questions over the SAME excerpt
+    /// set — ranked in different score orders, as two questions do — share a
+    /// byte-identical prompt prefix covering the pack, the static instruction
+    /// AND every excerpt; only the question follows (2778-rds6 removed the
+    /// per-query key echo that used to sit between them). The prompt as the server sees it is system then user.
+    /// @trace order:2778-224q
+    #[test]
+    fn static_first_prompt_shares_prefix_through_the_excerpts() {
+        let mk = |key: &str, path: &str, line: usize, score: f32| ScoredChunk {
+            chunk: Chunk {
+                line_start: line,
+                line_end: line + 3,
+                ..chunk(0, key, "spec", path)
+            },
+            score,
+        };
+        let q1 = vec![
+            mk("Zeta", "openspec/specs/b/spec.md", 40, 0.9),
+            mk("Alpha", "openspec/specs/a/spec.md", 10, 0.8),
+            mk("Mid", "openspec/specs/a/spec.md", 90, 0.7),
+        ];
+        let q2 = vec![
+            mk("Mid", "openspec/specs/a/spec.md", 90, 0.95),
+            mk("Zeta", "openspec/specs/b/spec.md", 40, 0.6),
+            mk("Alpha", "openspec/specs/a/spec.md", 10, 0.5),
+        ];
+        let pack = "# Forge context\n\nPACK-BODY\n";
+        let b = synth_budget("qwen2.5:7b");
+        let render = |scored: &[ScoredChunk], question: &str| {
+            let (ctx, _keys) = budgeted_context(scored, 1500, b);
+            let system = domain_synthesis_prompt(Some(pack), "spec", &ctx);
+            (format!("{system}\n{question}"), ctx)
+        };
+        let (p1, ctx1) = render(&q1, "Which requirement covers alpha?");
+        let (p2, _) = render(&q2, "How is mid ordered after zeta?");
+        let static_len = pack.len()
+            + crate::context_pack::PACK_SEPARATOR.len()
+            + domain_synthesis_body("spec", "").find("\n\n").unwrap()
+            + 2;
+        let common = p1
+            .bytes()
+            .zip(p2.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        assert!(
+            common >= static_len + ctx1.len(),
+            "shared prefix {common} < static {static_len} + excerpts {}",
+            ctx1.len()
+        );
+        // the static part is exactly what an empty context renders
+        assert_eq!(
+            &p1[..static_len],
+            &domain_synthesis_prompt(Some(pack), "spec", "")[..static_len]
+        );
+    }
+
+    /// ORDER 2778-224q: the same excerpts retrieved in a different score order
+    /// render identical excerpt bytes (and key order): deterministic by path,
+    /// then line, never by score. Selection under the budget is still by score.
+    /// @trace order:2778-224q
+    #[test]
+    fn excerpt_bytes_do_not_depend_on_score_order() {
+        let mk = |key: &str, path: &str, line: usize, score: f32| ScoredChunk {
+            chunk: Chunk {
+                line_start: line,
+                line_end: line + 1,
+                ..chunk(0, key, "code", path)
+            },
+            score,
+        };
+        let a = vec![
+            mk("c", "src/b.rs", 5, 0.9),
+            mk("a", "src/a.rs", 50, 0.8),
+            mk("b", "src/a.rs", 7, 0.7),
+        ];
+        let mut rev = a.clone();
+        rev.reverse();
+        let b = synth_budget("qwen2.5:7b");
+        let (ctx_a, keys_a) = budgeted_context(&a, 1500, b);
+        let (ctx_r, keys_r) = budgeted_context(&rev, 1500, b);
+        assert_eq!(ctx_a, ctx_r);
+        assert_eq!(keys_a, keys_r);
+        assert_eq!(keys_a, vec!["b", "a", "c"]);
     }
 
     fn big_chunks(n: usize, chars: usize) -> Vec<ScoredChunk> {
@@ -1408,8 +2025,8 @@ mod tests {
 
         // The pack stays first and byte-intact in the final prompt.
         let pack = "# Forge context\n\nPACK-BODY\n";
-        let (ctx, keys) = budgeted_context(&long, 1500, synth_budget("qwen2.5:0.5b"));
-        let prompt = domain_synthesis_prompt(Some(pack), "", &ctx, &keys.join("; "));
+        let (ctx, _keys) = budgeted_context(&long, 1500, synth_budget("qwen2.5:0.5b"));
+        let prompt = domain_synthesis_prompt(Some(pack), "", &ctx);
         assert_eq!(&prompt.as_bytes()[..pack.len()], pack.as_bytes());
     }
 
@@ -1491,7 +2108,7 @@ mod tests {
         let out = t.path().join(crate::context_pack::PACK_FILE);
         crate::context_pack::write_pack(t.path(), &out).unwrap();
         let pack = crate::context_pack::load_pack_from(&out).expect("pack loads");
-        let p = domain_synthesis_prompt(Some(&pack), "spec", "ctx", "k");
+        let p = domain_synthesis_prompt(Some(&pack), "spec", "ctx");
         assert!(p.as_bytes().starts_with(&std::fs::read(&out).unwrap()));
         assert_eq!(
             crate::context_pack::load_pack_from(&t.path().join("absent.md")),
@@ -1505,8 +2122,8 @@ mod tests {
         let tellme = include_str!("../../../images/default/cli/tellme");
         let sep = crate::context_pack::PACK_SEPARATOR.replace('\n', "\\n");
         assert!(
-            tellme.contains(&format!("printf '{sep}'")),
-            "tellme_context_pack must print the separator {sep:?}"
+            tellme.contains(&format!("local PACK_SEPARATOR = \"{sep}\"")),
+            "tellme_context_pack must append the separator {sep:?}"
         );
     }
 
@@ -1587,7 +2204,7 @@ mod tests {
 
     fn fixture_root(tag: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("tilland-grounded-{tag}-{}", std::process::id()));
+            crate::test_scratch::path(format!("tilland-grounded-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("fixture root");
         dir
@@ -1705,6 +2322,575 @@ mod tests {
         );
     }
 
+    // ── retrieve-only (hybrid lane Y2, order 2677-iicq) ─────────────────────
+
+    /// The envelope a cloud agent reads: scored, cited excerpts plus the entry
+    /// frame, and ZERO chat calls — the synth endpoint is a counting listener
+    /// that must see no connection at all.
+    #[test]
+    fn retrieve_returns_scored_excerpts_and_makes_no_chat_call() {
+        let root = fixture_root("retrieve-shape");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![
+                chunk(0, "alpha", "spec", "openspec/specs/a/spec.md"),
+                chunk(1, "beta", "code", "crates/x/src/b.rs"),
+            ],
+            Some("abc1234"),
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "where is alpha");
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        assert_eq!(v["rag_source_commit"], "abc1234", "{v}");
+        let results = v["results"].as_array().expect("results array");
+        assert_eq!(results.len(), 2, "{v}");
+        for r in results {
+            for k in [
+                "path",
+                "line_start",
+                "line_end",
+                "key",
+                "kind",
+                "score",
+                "above_floor",
+                "excerpt",
+            ] {
+                assert!(!r[k].is_null(), "result lacks {k}: {r}");
+            }
+        }
+        assert!(results.iter().any(|r| r["excerpt"] == "alpha body"), "{v}");
+        assert_eq!(
+            chat_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "retrieve-only must never contact the synthesis endpoint"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2692-afz3: project-first retrieval ─────────────────────────
+
+    /// An index whose chunk i carries vectors[i], so a test can make the
+    /// bundled cheatsheet the closer match on purpose.
+    fn entry_with_vectors(dir: &Path, chunks: Vec<Chunk>, vectors: &[&str]) -> SpecIndexEntry {
+        let _ = entry_with(dir, chunks, Some("c0ffee1"));
+        std::fs::write(dir.join("vectors.jsonl"), vectors.join("\n") + "\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("fixture entry reloads")
+    }
+
+    /// doris's case (2692-afz3): the cheatsheet is the closer cosine (1.0 vs
+    /// 0.30, both chunks name the words). The project tier is under the
+    /// floor, so the cheatsheet is consulted and BOTH are returned (the
+    /// README surfaces at all, which is what 2692-afz3 fixed). Since
+    /// 2761-kb3f the above-floor cheatsheet hit is LISTED first and the
+    /// below-floor README after it: an agent reading from the top must meet
+    /// a usable hit first. A project tier that clears the floor still answers
+    /// alone (a_covered_project_answers_alone).
+    #[test]
+    fn a_below_floor_project_hit_follows_an_above_floor_cheatsheet_and_coverage_is_per_domain() {
+        let root = fixture_root("tier-under");
+        let mut readme = chunk(0, "qr dialog", "project", "README.md");
+        readme.text = "the qr dialog encodes the page url".to_string();
+        let mut sheet = chunk(1, "jq", "cheatsheet", "cheatsheets/utils/jq.md");
+        sheet.text = "jq encodes json; the qr dialog is not here".to_string();
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![readme, sheet],
+            &["[0.3,0.954]", "[1.0,0.0]"],
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "what does the qr dialog encode");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r.len(), 2, "both tiers are returned: {v}");
+        assert_eq!(
+            r[0]["path"], "cheatsheets/utils/jq.md",
+            "above floor first: {v}"
+        );
+        assert_eq!(r[0]["above_floor"], true, "{v}");
+        assert_eq!(r[0]["tier"], "cheatsheet", "{v}");
+        assert_eq!(r[1]["path"], "README.md", "{v}");
+        assert_eq!(r[1]["above_floor"], false, "{v}");
+        assert_eq!(r[1]["tier"], "project", "{v}");
+        let cov = &v["coverage_by_domain"];
+        assert_eq!(cov["tiered"], true, "{v}");
+        assert_eq!(cov["project"]["above_refusal_floor"], false, "{v}");
+        assert_eq!(cov["cheatsheet"]["consulted"], true, "{v}");
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project tier that clears the floor answers alone: the cheatsheets
+    /// are not consulted, however close they are.
+    #[test]
+    fn a_covered_project_answers_alone() {
+        let root = fixture_root("tier-covered");
+        let mut readme = chunk(0, "qr dialog", "project", "README.md");
+        readme.text = "the qr dialog encodes the page url".to_string();
+        let mut sheet = chunk(1, "jq", "cheatsheet", "cheatsheets/utils/jq.md");
+        sheet.text = "the qr dialog encodes the page url".to_string();
+        let entry = entry_with_vectors(
+            &root.join("entry"),
+            vec![readme, sheet],
+            &["[0.95,0.312]", "[1.0,0.0]"],
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "the qr dialog encodes the page url");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r.len(), 1, "project only: {v}");
+        assert_eq!(r[0]["path"], "README.md", "{v}");
+        assert_eq!(
+            v["coverage_by_domain"]["project"]["above_refusal_floor"], true,
+            "{v}"
+        );
+        assert_eq!(
+            v["coverage_by_domain"]["cheatsheet"]["consulted"], false,
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2685-jvp6: excerpt ids bound to the source commit ──────────
+
+    /// Every retrieve result carries an id that encodes the index's commit,
+    /// and that id expands back to the same chunk at that commit.
+    #[test]
+    fn retrieve_ids_encode_the_commit_and_expand_at_it() {
+        let root = fixture_root("ids-bound");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            Some("c0ffee1"),
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "alpha");
+        let id = v["results"][0]["id"]
+            .as_str()
+            .expect("result id")
+            .to_string();
+        assert_eq!(id, "x1:c0ffee1:1-2:openspec/specs/a/spec.md", "{v}");
+        let e = expand_excerpt(&entry, &id);
+        assert_eq!(e["confidence"], "retrieved", "{e}");
+        assert_eq!(e["text"], "alpha body", "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The case the ids exist for: the index moved to a new commit, and the
+    /// SAME path and lines now hold different text. Expanding the old id is
+    /// a typed stale refusal; the new text is never returned under it.
+    #[test]
+    fn an_id_from_another_commit_is_refused_stale_never_other_lines() {
+        let root = fixture_root("ids-stale");
+        let mut moved = chunk(0, "alpha", "spec", "openspec/specs/a/spec.md");
+        moved.text = "SHIFTED text now at these lines".to_string();
+        let entry = entry_with(&root.join("entry"), vec![moved], Some("beef002"));
+        let e = expand_excerpt(&entry, "x1:c0ffee1:1-2:openspec/specs/a/spec.md");
+        assert_eq!(e["confidence"], "unsupported", "{e}");
+        assert_eq!(e["stale"], true, "{e}");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: stale: "),
+            "{e}"
+        );
+        assert!(
+            !e.to_string().contains("SHIFTED"),
+            "stale must not leak the new lines: {e}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A frameless index (no .commit) cannot prove any id current; malformed
+    /// ids and ids naming no chunk are typed refusals too.
+    #[test]
+    fn unbound_malformed_and_missing_ids_are_typed_refusals() {
+        let root = fixture_root("ids-unbound");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            None,
+        );
+        let e = expand_excerpt(&entry, "x1:unknown:1-2:openspec/specs/a/spec.md");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: unbound: "),
+            "{e}"
+        );
+        let bound = entry_with(
+            &root.join("bound"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            Some("c0ffee1"),
+        );
+        for bad in [
+            "",
+            "x1:c0ffee1",
+            "x1:c0ffee1:2-1:p",
+            "x2:c0ffee1:1-2:p",
+            "x1:c0ffee1:0-2:p",
+        ] {
+            let e = expand_excerpt(&bound, bad);
+            assert!(
+                e["answer"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("unsupported: malformed"),
+                "{bad}: {e}"
+            );
+        }
+        let e = expand_excerpt(&bound, "x1:c0ffee1:5-9:openspec/specs/a/spec.md");
+        assert!(
+            e["answer"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unsupported: no chunk"),
+            "{e}"
+        );
+        assert_eq!(e["stale"], false, "{e}");
+        // a ':' inside the path survives the round trip
+        assert_eq!(
+            parse_excerpt_id("x1:abc:3-4:dir/a:b.md"),
+            Some(("abc".to_string(), 3, 4, "dir/a:b.md".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 2685-ggf3: retrieve NEVER refuses on the floor. Under it the answer is
+    /// still `retrieved` with every scored excerpt, and the floor's verdict is
+    /// reported in `coverage` (which floor, from where), because the floor is
+    /// weak for some embedders and a caller reading excerpts can judge.
+    #[test]
+    fn retrieve_under_the_floor_still_retrieves_and_reports_coverage() {
+        let root = fixture_root("retrieve-floor");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "alpha", "spec", "openspec/specs/a/spec.md")],
+            None,
+        );
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[0.1,0.995]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how do I bake a sourdough loaf");
+        assert_eq!(v["confidence"], "retrieved", "{v}");
+        assert!(v["answer"].is_null(), "no refusal text on a retrieve: {v}");
+        let results = v["results"].as_array().expect("results array");
+        assert!(!results.is_empty(), "every scored excerpt is returned: {v}");
+        assert!(results[0]["score"].as_f64().unwrap_or(1.0) < 0.5, "{v}");
+        assert_eq!(results[0]["above_floor"], false, "{v}");
+        let cov = &v["coverage"];
+        assert_eq!(cov["above_refusal_floor"], false, "{v}");
+        assert!(cov["rule"].is_string(), "{v}");
+        assert!(cov["refusal_floor"].as_f64().is_some(), "{v}");
+        assert!(cov["floor_source"].is_string(), "{v}");
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2693-masq: Qwen3-Embedding query instruction + floor ──────────
+
+    /// An /embeddings listener that answers `vector` and records every
+    /// request body, so a test can see exactly what text was embedded.
+    fn recording_embedding_stub(
+        vector: &'static str,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let listener = std::net::TcpListener::bind("localhost:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let body = format!("{{\"data\":[{{\"embedding\":{vector}}}]}}");
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let mut buf = [0u8; 16384];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if let Some((_, b)) = req.split_once("\r\n\r\n") {
+                    log.lock().unwrap().push(b.to_string());
+                }
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://localhost:{port}/v1"), seen)
+    }
+
+    /// A one-chunk entry recorded as embedded by Qwen3-Embedding, whose chunk
+    /// sits at cosine `cos` from the stub's query vector [1,0].
+    fn qwen3_entry(dir: &Path, path: &str, text: &str, vector: &str) -> SpecIndexEntry {
+        let mut c = chunk(0, "k", "spec", path);
+        c.text = text.to_string();
+        let _ = entry_with_vectors(dir, vec![c], &[vector]);
+        std::fs::write(dir.join(".model"), "Qwen3-Embedding-0.6B-GGUF\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("qwen3 entry reloads")
+    }
+
+    /// doris's live case (2026-12-10, tlatoani.net): a ComfyUI-studio
+    /// question whose top hit was openspec/specs/link-page/spec.md at 0.46,
+    /// reported above_floor under the 0.45 per-hit floor, so the agent could
+    /// not tell it was off-topic. Now the hit is not above_floor, and the
+    /// answer says no relevant hit, why, and what to do instead.
+    #[test]
+    fn retrieve_refuses_the_live_off_topic_qwen3_hit_with_why_and_remedy() {
+        let root = fixture_root("qwen3-live-offtopic");
+        let entry = qwen3_entry(
+            &root.join("entry"),
+            "openspec/specs/link-page/spec.md",
+            "the link page lists entries rendered from links.json",
+            "[0.46,0.8879]",
+        );
+        let (embed, seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, chat_calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the ComfyUI studio set up");
+        let results = v["results"].as_array().expect("results array");
+        assert_eq!(
+            results[0]["path"], "openspec/specs/link-page/spec.md",
+            "{v}"
+        );
+        let score = results[0]["score"].as_f64().unwrap();
+        assert!((score - 0.46).abs() < 0.01, "{v}");
+        assert_eq!(results[0]["above_floor"], false, "{v}");
+        assert_eq!(v["coverage"]["above_refusal_floor"], false, "{v}");
+        assert_eq!(
+            v["coverage"]["floor_source"], "table:qwen3-embedding-0.6b",
+            "{v}"
+        );
+        let rel = &v["relevance"];
+        assert_eq!(rel["verdict"], "no_relevant_hit", "{v}");
+        assert!(
+            rel["why"].as_str().is_some_and(|s| s.contains("0.46")),
+            "{v}"
+        );
+        assert!(rel["remedy"].as_str().is_some_and(|s| !s.is_empty()), "{v}");
+        // the query carried the Qwen3 instruction, chosen by the index's
+        // .model (cfg names a stub embedder), and nothing else was embedded
+        let bodies = seen.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        let sent: serde_json::Value = serde_json::from_str(&bodies[0]).expect("json body");
+        assert_eq!(sent["model"], "Qwen3-Embedding-0.6B-GGUF", "{sent}");
+        let input = sent["input"].as_str().unwrap_or_default();
+        assert!(
+            input.starts_with(crate::spec_index::QWEN3_EMBED_QUERY_PREFIX)
+                && input.ends_with("how is the ComfyUI studio set up"),
+            "{input:?}"
+        );
+        assert_eq!(chat_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Recall arm: doris's on-topic link-page answer (0.589, row 2693-masq)
+    /// clears the recalibrated Qwen3 floor, which the unmeasured 0.62
+    /// default refused.
+    #[test]
+    fn retrieve_keeps_an_on_topic_qwen3_hit_above_the_new_floor() {
+        let root = fixture_root("qwen3-on-topic");
+        let entry = qwen3_entry(
+            &root.join("entry"),
+            "docs/links.md",
+            "add a link to the page: each entry in links.json needs a label and an href",
+            "[0.589,0.8081]",
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "where do I add a link to the page");
+        assert_eq!(v["results"][0]["above_floor"], true, "{v}");
+        assert_eq!(v["coverage"]["above_refusal_floor"], true, "{v}");
+        assert_eq!(v["relevance"]["verdict"], "relevant", "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2761-kb3f: above-floor hits are listed first ─────────────────
+
+    /// A Qwen3-Embedding index of `(kind, path, score)` chunks, each at cosine
+    /// `score` from the stub's query vector [1,0].
+    fn qwen3_scored_entry(dir: &Path, hits: &[(&str, &str, f32)]) -> SpecIndexEntry {
+        let chunks: Vec<Chunk> = hits
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, path, _))| {
+                let mut c = chunk(i, &format!("k{i}"), kind, path);
+                c.text = format!("comfyui studio setup notes {i}");
+                c
+            })
+            .collect();
+        let vectors: Vec<String> = hits
+            .iter()
+            .map(|(_, _, s)| format!("[{s},{}]", (1.0 - s * s).sqrt()))
+            .collect();
+        let refs: Vec<&str> = vectors.iter().map(String::as_str).collect();
+        let _ = entry_with_vectors(dir, chunks, &refs);
+        std::fs::write(dir.join(".model"), "Qwen3-Embedding-0.6B-GGUF\n").unwrap();
+        SpecIndexEntry::load_dir(dir).expect("qwen3 entry reloads")
+    }
+
+    fn assert_no_below_floor_hit_precedes_an_above_floor_one(v: &serde_json::Value) {
+        let mut seen_below = false;
+        for r in v["results"].as_array().expect("results") {
+            let above = r["above_floor"].as_bool().expect("above_floor");
+            assert!(
+                !(above && seen_below),
+                "a below-floor hit precedes {r}: {v}"
+            );
+            seen_below |= !above;
+        }
+    }
+
+    /// doris's live replay (2026-12-10, tlatoani.net, Qwen3-Embedding-0.6B,
+    /// floor 0.55): the project tier was under the floor, so four project
+    /// hits (0.464, 0.434, 0.413, 0.429) were listed before the cheatsheet
+    /// hits (0.657, 0.593, 0.619 above the floor, 0.480 below). Red on
+    /// linux-next 1b9cd0af4: result 1 was the 0.464 project hit.
+    #[test]
+    fn experts_retrieve_lists_above_floor_first() {
+        let root = fixture_root("kb3f-doris-shape");
+        let entry = qwen3_scored_entry(
+            &root.join("entry"),
+            &[
+                ("project", "README.md", 0.464),
+                ("project", "docs/a.md", 0.434),
+                ("project", "docs/b.md", 0.413),
+                ("project", "docs/c.md", 0.429),
+                ("cheatsheet", "cheatsheets/x/comfyui.md", 0.657),
+                ("cheatsheet", "cheatsheets/x/b.md", 0.593),
+                ("cheatsheet", "cheatsheets/x/c.md", 0.619),
+                ("cheatsheet", "cheatsheets/x/d.md", 0.480),
+            ],
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the comfyui studio setup");
+        let r = v["results"].as_array().expect("results");
+        assert_eq!(r.len(), 8, "below-floor hits are kept, after: {v}");
+        assert_eq!(r[0]["path"], "cheatsheets/x/comfyui.md", "{v}");
+        assert!(
+            (r[0]["score"].as_f64().unwrap() - 0.657).abs() < 0.001,
+            "{v}"
+        );
+        assert_eq!(r[0]["above_floor"], true, "{v}");
+        assert_no_below_floor_hit_precedes_an_above_floor_one(&v);
+        let scores: Vec<f64> = r.iter().map(|h| h["score"].as_f64().unwrap()).collect();
+        assert!(scores[..3].windows(2).all(|w| w[0] >= w[1]), "{v}");
+        assert!(scores[3..].windows(2).all(|w| w[0] >= w[1]), "{v}");
+        let tiers: Vec<&str> = r.iter().map(|h| h["tier"].as_str().unwrap_or("")).collect();
+        assert_eq!(tiers.iter().filter(|t| **t == "project").count(), 4, "{v}");
+        assert_eq!(v["relevance"]["verdict"], "relevant", "{v}");
+        assert_eq!(v["ordering"], "above_floor_first_by_score", "{v}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// No hit clears the floor: the verdict, why and remedy are what 2693-masq
+    /// made them, and the tier order is left as it was.
+    #[test]
+    fn experts_retrieve_with_no_hit_above_the_floor_keeps_no_relevant_hit() {
+        let root = fixture_root("kb3f-none-above");
+        let entry = qwen3_scored_entry(
+            &root.join("entry"),
+            &[
+                ("project", "README.md", 0.40),
+                ("project", "docs/a.md", 0.38),
+                ("cheatsheet", "cheatsheets/x/a.md", 0.46),
+                ("cheatsheet", "cheatsheets/x/b.md", 0.44),
+            ],
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the comfyui studio setup");
+        let r = v["results"].as_array().expect("results");
+        assert!(r.iter().all(|h| h["above_floor"] == false), "{v}");
+        assert_eq!(r[0]["path"], "README.md", "tier order kept: {v}");
+        assert_eq!(v["ordering"], "tier", "{v}");
+        let rel = &v["relevance"];
+        assert_eq!(rel["verdict"], "no_relevant_hit", "{v}");
+        assert!(
+            rel["why"].as_str().is_some_and(|s| s.contains("0.46")),
+            "{v}"
+        );
+        assert_eq!(
+            rel["remedy"],
+            "do not cite these excerpts; fall back deliberately to search_code/grep_code and read the files, or ask again in the project's own terms (TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR overrides the floor)",
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every hit clears the floor: they are listed by score across tiers and
+    /// each keeps its tier label.
+    #[test]
+    fn experts_retrieve_with_every_hit_above_the_floor_orders_by_score() {
+        let mut top = vec![(0, 0.60_f32), (1, 0.58), (2, 0.90), (3, 0.70)];
+        let (sorted, how) = above_floor_first(std::mem::take(&mut top), 0.55);
+        assert_eq!(how, "above_floor_first_by_score");
+        assert_eq!(sorted, vec![(2, 0.90), (3, 0.70), (0, 0.60), (1, 0.58)]);
+
+        let root = fixture_root("kb3f-all-above");
+        let entry = qwen3_scored_entry(
+            &root.join("entry"),
+            &[
+                ("project", "README.md", 0.60),
+                ("project", "docs/a.md", 0.58),
+                ("cheatsheet", "cheatsheets/x/a.md", 0.90),
+                ("cheatsheet", "cheatsheets/x/b.md", 0.70),
+            ],
+        );
+        let (embed, _seen) = recording_embedding_stub("[1.0,0.0]");
+        let (synth, _calls) = counting_listener();
+        let cfg = cfg_with(Some(embed), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "how is the comfyui studio setup");
+        let r = v["results"].as_array().expect("results");
+        assert!(r.iter().all(|h| h["above_floor"] == true), "{v}");
+        let scores: Vec<f64> = r.iter().map(|h| h["score"].as_f64().unwrap()).collect();
+        assert!(scores.windows(2).all(|w| w[0] >= w[1]), "by score: {v}");
+        for h in r {
+            let want = if h["kind"] == "cheatsheet" {
+                "cheatsheet"
+            } else {
+                "project"
+            };
+            assert_eq!(h["tier"], want, "{h}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The excerpts of one answer never exceed RETRIEVE_EXCERPT_BUDGET chars,
+    /// however long the chunks are.
+    #[test]
+    fn retrieve_excerpts_stay_inside_the_budget() {
+        let root = fixture_root("retrieve-budget");
+        let chunks: Vec<Chunk> = (0..8)
+            .map(|i| {
+                let mut c = chunk(i, &format!("k{i}"), "code", &format!("src/f{i}.rs"));
+                c.text = "x".repeat(5000);
+                c
+            })
+            .collect();
+        let entry = entry_with(&root.join("entry"), chunks, None);
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(Some(embedding_stub("[1.0,0.0]")), synth, root.clone());
+        let v = run_retrieve(&entry, &cfg, "x");
+        let total: usize = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["excerpt"].as_str().unwrap_or("").chars().count())
+            .sum();
+        assert!(
+            total <= RETRIEVE_EXCERPT_BUDGET,
+            "excerpts total {total} chars"
+        );
+        assert!(total > 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
     fn cfg_with(embed: Option<String>, synth: String, root: PathBuf) -> GroundedConfig {
         GroundedConfig {
             inference: InferenceConfig {
@@ -1717,6 +2903,8 @@ mod tests {
             },
             root,
             synth_budget_override_ms: None,
+            escalation: Default::default(),
+            serving: Default::default(),
         }
     }
 
@@ -2001,6 +3189,212 @@ mod tests {
             "{}",
             env.answer()
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── ORDER 2778-rds6: the ladder end to end, stub explainer ───────────
+
+    /// Embeddings at a fixed vector; `/api/chat` 404s (so synthesis takes
+    /// the OpenAI route); `/chat/completions` answers the scripted replies in
+    /// order, the last one repeating. Returns the base and the chat count.
+    fn scripted_explainer_stub(
+        replies: Vec<&'static str>,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let chats = Arc::new(AtomicUsize::new(0));
+        let chats2 = chats.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                // Read the whole request (headers + Content-Length body).
+                let mut req: Vec<u8> = Vec::new();
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req);
+                    if let Some(h) = text.find("\r\n\r\n") {
+                        let len = text[..h]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if req.len() >= h + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let head = String::from_utf8_lossy(&req).to_string();
+                let body = if head.contains("/embeddings") {
+                    Some("{\"data\":[{\"embedding\":[0.999,0.01]}]}".to_string())
+                } else if head.contains("/chat/completions") {
+                    let n = chats2.fetch_add(1, Ordering::SeqCst);
+                    let reply = replies[n.min(replies.len() - 1)];
+                    Some(
+                        serde_json::json!({"choices": [{"message": {"content": reply}}]})
+                            .to_string(),
+                    )
+                } else {
+                    None
+                };
+                let resp = match body {
+                    Some(b) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        b.len(),
+                        b
+                    ),
+                    None => {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_string()
+                    }
+                };
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), chats)
+    }
+
+    /// A one-chunk index whose text is its file's lines verbatim (1-3).
+    fn port_fixture(tag: &str) -> (PathBuf, SpecIndexEntry) {
+        let root = fixture_root(tag);
+        std::fs::create_dir_all(root.join("openspec/specs/x")).unwrap();
+        let text = "### Inference\nThe forge reaches inference on port 11434.\nThe port is never published to the host.";
+        std::fs::write(root.join("openspec/specs/x/spec.md"), format!("{text}\n")).unwrap();
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![Chunk {
+                line_start: 1,
+                line_end: 3,
+                text: text.to_string(),
+                ..chunk(0, "Inference", "spec", "openspec/specs/x/spec.md")
+            }],
+            None,
+        );
+        (root, entry)
+    }
+
+    fn ladder_cfg(base: String, root: PathBuf) -> GroundedConfig {
+        GroundedConfig {
+            synth_budget_override_ms: Some(10_000),
+            ..cfg_with(Some(base.clone()), base, root)
+        }
+    }
+
+    const PORT_Q: &str = "Which TCP port does the forge use to reach inference?";
+
+    /// R10 scenario "a correct answer gets code-attached citations", end to
+    /// end: a faithful explanation that names no section key is ACCEPTED
+    /// with a code-attached line citation and answered_by explainer/1. Red
+    /// before 2778-rds6: the only-if-used key filter discarded it as
+    /// ProseUncited and served the digest.
+    #[test]
+    fn r10_grounded_faithful_keyless_explanation_gets_code_citations() {
+        let (root, entry) = port_fixture("rds6-faithful");
+        let (base, chats) =
+            scripted_explainer_stub(vec!["The forge reaches inference on port 11434."]);
+        let cfg = ladder_cfg(base, root.clone());
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(env.degraded(), None, "{}", env.answer());
+        assert!(
+            env.answer()
+                .starts_with("The forge reaches inference on port 11434."),
+            "{}",
+            env.answer()
+        );
+        let c = &env.citations()[0];
+        assert_eq!(
+            (c.line_start(), c.line_end()),
+            (2, 2),
+            "the supporting line"
+        );
+        assert!(answer::verify(&env, &root).is_empty());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.stage, answer::AnswerStage::Explainer);
+        assert_eq!(by.rung.as_deref(), Some(explain_verify::RUNG_SMALL));
+        assert_eq!(by.model.as_deref(), Some("stub"));
+        assert_eq!((by.attempts, by.verified), (1, true));
+        assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// R10 "an invented number is rejected" + R11 "two failures and no
+    /// larger rung", end to end: port 8080 is rejected, retried ONCE, then
+    /// the cited excerpts serve, typed degraded (never cached) with
+    /// stage excerpts and a typed skip. Red before 2778-rds6: one call, no
+    /// retry, no answered_by.
+    #[test]
+    fn r11_grounded_invented_number_retries_then_serves_excerpts() {
+        let (root, entry) = port_fixture("rds6-invented");
+        let (base, chats) =
+            scripted_explainer_stub(vec!["The forge reaches inference on port 8080."]);
+        let cfg = ladder_cfg(base, root.clone());
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(
+            chats.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "retry once"
+        );
+        assert_eq!(env.degraded(), Some(answer::Degraded::VerificationFailed));
+        assert!(!env.answer().contains("8080"), "{}", env.answer());
+        assert!(
+            env.answer()
+                .starts_with("Relevant spec sections (retrieval-only"),
+            "{}",
+            env.answer()
+        );
+        assert!(!env.citations().is_empty());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.stage, answer::AnswerStage::Excerpts);
+        assert_eq!((by.attempts, by.verified), (2, false));
+        assert_eq!(
+            by.skipped,
+            vec![answer::SkippedStage {
+                stage: answer::AnswerStage::Escalated,
+                reason: answer::SkipReason::NoLargerRung
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// R11 "escalation succeeds", end to end: two rejections on
+    /// explain-small, explain-large available without evicting, the third
+    /// call answers faithfully: stage escalated, attempts 3.
+    #[test]
+    fn r11_grounded_escalates_only_when_a_larger_rung_is_available() {
+        let (root, entry) = port_fixture("rds6-escalate");
+        let (base, chats) = scripted_explainer_stub(vec![
+            "The forge reaches inference on port 8080.",
+            "The forge reaches inference on port 8080.",
+            "The forge reaches inference on port 11434.",
+        ]);
+        let mut cfg = ladder_cfg(base.clone(), root.clone());
+        cfg.escalation = explain_verify::Escalation::Available(explain_verify::Rung {
+            name: explain_verify::RUNG_LARGE.to_string(),
+            model: "stub-large".to_string(),
+            base,
+        });
+        let runtime = shared_runtime(&root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let env = rt.block_on(run_grounded(&runtime, &entry, &cfg, PORT_Q));
+        assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(env.degraded(), None, "{}", env.answer());
+        let by = env.answered_by().expect("answered_by");
+        assert_eq!(by.stage, answer::AnswerStage::Escalated);
+        assert_eq!(by.rung.as_deref(), Some(explain_verify::RUNG_LARGE));
+        assert_eq!(by.model.as_deref(), Some("stub-large"));
+        assert_eq!((by.attempts, by.verified), (3, true));
         let _ = std::fs::remove_dir_all(&root);
     }
 

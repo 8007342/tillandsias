@@ -8,12 +8,12 @@ size: instant
 
 preconditions:
   - workspace contains scripts/build-image.sh
-  - workspace contains scripts/test-image-build-convergence.sh
+  - workspace contains scripts/lua/test-image-build-convergence.lua
   - fake Podman wrapper is available through scripts/run-litmus-test.sh
 
 critical_path:
   - step: "wrapper convergence sequence has one build per digest and explicit force"
-    command: "LITMUS_PODMAN_MODE=fake scripts/test-image-build-convergence.sh proxy"
+    command: "LITMUS_PODMAN_MODE=fake \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-image-build-convergence.lua -- proxy"
     timeout_ms: 30000
     expected_behavior: "ok: image build convergence sequence"
 
@@ -27,17 +27,15 @@ critical_path:
   - step: "a killed convergence run cannot leave the tracked VERSION poisoned"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-tracked-file-kill-safety.lua"
     timeout_ms: 120000
-    expected_behavior: "ok:litmus-tracked-file-kill-safety:4 arms"
+    expected_behavior: "ok:litmus-tracked-file-kill-safety:5 arms"
 
   - step: "top-level wrappers do not invoke Toolbox or placeholder branches"
     command: "! grep -RInE 'toolbox|ImageBuilder trait not yet integrated' build-*.sh crates/tillandsias-core/src/bin/build-image.rs && echo 'ok: no placeholder wrapper path'"
     timeout_ms: 3000
     expected_behavior: "ok:"
-
-  - step: "all-image wrapper contains full dependency-ordered matrix"
-    command: "grep -F 'chromium-core' build-all-images.sh && grep -F 'chromium-framework' build-all-images.sh && grep -F 'scripts/build-image.sh' build-all-images.sh && echo 'ok: full matrix wrapper'"
-    timeout_ms: 3000
-    expected_behavior: "ok:"
+  # The "all-image wrapper contains full dependency-ordered matrix" step is gone
+  # with build-all-images.sh itself (2534-dlsh): no script, skill or doc called
+  # the wrapper; the per-image build-<name>.sh wrappers above remain pinned.
 
 observability:
   traces:

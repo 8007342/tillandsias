@@ -52,7 +52,7 @@ Tools overlay is now built during initialization, not deferred to first containe
 
 @trace spec:proxy-container
 
-The MITM proxy intercepts HTTPS. Forge containers must trust the ephemeral CA.
+The proxy does NOT intercept HTTPS (interception retired 2026-12-05, order 2609-gt7x; it peeks at the SNI and splices). Forge containers still trust the ephemeral enclave CA, for enclave-local HTTPS services such as Vault, not for the proxy.
 
 ### Trust delivery (two mechanisms)
 

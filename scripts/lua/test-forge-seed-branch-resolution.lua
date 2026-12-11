@@ -37,15 +37,18 @@ end
 
 local funcs, on = {}, false
 for _, l in ipairs(text.lines(fs.read("images/default/lib-common.sh"))) do
-    if l:match("^resolve_forge_seed_branch%(%) {") or l:match("^checkout_forge_seed_branch%(%) {") then on = true end
+    -- _seed_yaml_value: the discipline-file reader resolve calls (2721-dr8r)
+    if l:match("^resolve_forge_seed_branch%(%) {") or l:match("^checkout_forge_seed_branch%(%) {")
+        or l:match("^_seed_yaml_value%(%) {") then on = true end
     if on then
         funcs[#funcs + 1] = l
         if l:sub(1, 1) == "}" then on = false end
     end
 end
 local src = table.concat(funcs, "\n")
-if not (src:find("resolve_forge_seed_branch() {", 1, true) and src:find("checkout_forge_seed_branch() {", 1, true)) then
-    T:arm("0 both functions are in lib-common.sh", false, "missing")
+if not (src:find("resolve_forge_seed_branch() {", 1, true) and src:find("checkout_forge_seed_branch() {", 1, true)
+    and src:find("_seed_yaml_value() {", 1, true)) then
+    T:arm("0 the three functions are in lib-common.sh", false, "missing")
     T:finish()
 end
 fs.write(W.rel .. "/seed.sh", "trace_lifecycle() { :; }\n" .. src .. '\ncheckout_forge_seed_branch ${1:+"$1"}\necho "rc=$?"\n')

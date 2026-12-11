@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows: 2477-lgrt implemented (2026-11-30).
+packets:
+  - packet_id: lemonade-pull-grant-unforgeable
+    order: 2477-lgrt
+    status: implemented
+    next_action: |
+      Landed: ConsentBook grants live in memory only, and the TSV is an append-only audit log that is never read back.
+      An open:<spdx> outside PERMISSIVE_SPDX (equal to check-model-licence-register.lua ALLOWED, pinned by a test) is
+      refused as licence-not-permissive. lemonade_relay.rs may not name ConsentBook, ensure_role or redeem. The catalog's
+      Flux-2-Klein-4B row is corrected to open:apache-2.0 (it was gated:flux-non-commercial; the register has had it
+      as apache-2.0). Red first: planted line, non-register SPDX, Flux row. Close once 2478-lcal wires the caller and the
+      live run shows a re-ask after a tray restart.

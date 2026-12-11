@@ -1,4 +1,5 @@
 -- @env PATH HOME
+-- inputs: openspec/litmus-tests/litmus-lww-channel-fields-alias.yaml plan/index.yaml scripts/lua/check-fragment-status-loss.lua scripts/lua/check-litmus-mutation-arms-mutate.lua scripts/lua/test-litmus-item-opener-refused.lua scripts/plan-binary-probe.sh scripts/run-litmus-test.sh scripts/test-gate-stamp-memoization.sh lib/lua/common/ crates/tillandsias-plan/
 -- @trace order:1059-pb2j, order:2310-eji3
 --
 -- test-litmus-mutation-arm-guard.lua — check-litmus-mutation-arms-mutate.lua flags an arm
@@ -37,14 +38,14 @@ arm("2 a renamed SOURCE PIN over the same command passes", "passed",
 arm("3 an arm that mutates inline passes", "passed",
     step("MUTATION: the guard still refuses after the field is removed", "t=$(mktemp -d); trap 'rm -rf \\\"$t\\\"' EXIT; " .. "sed " .. "-i 's/foo/bar/' \\\"$t/f\\\"; bash guard.sh"))
 arm("4 an arm delegating its mutation to a fixture passes", "passed",
-    step("MUTATION CONTROL: every status-loss class is still refused", "bash scripts/test-fragment-status-loss.sh >/tmp/out.log 2>&1"))
+    step("MUTATION CONTROL: every status-loss class is still refused", "bash scripts/test-gate-stamp-memoization.sh >/tmp/out.log 2>&1"))
 arm("5 a command that only MENTIONS a mutating verb is flagged", "flagged",
     step("MUTATION: the alias removal must be observed", "grep -q 'alias' src/x.rs # this used to " .. "sed " .. "-i the reader and git checkout it back"))
 arm("6 redirections to /dev/null and fd 2 are not mutations", "flagged",
     step("MUTATION: the reader must fail once the field is gone", "grep -q 'field' src/x.rs >/dev/null 2>&1 && echo ok"))
 -- The boundary before a script path is usually a QUOTE in a YAML scalar (order 147).
 arm("7 a delegation written as a bare quoted path passes", "passed",
-    step("MUTATION CONTROL: the guard catches a lost static and a retry loop", "scripts/test-fragment-status-loss.sh"))
+    step("MUTATION CONTROL: the guard catches a lost static and a retry loop", "scripts/test-gate-stamp-memoization.sh"))
 -- 8-10 (2325-qmsb): a fixture in Lua is a fixture. Running it delegates; naming it as another command's
 -- argument does not.
 arm("8 a MUTATION step that runs a scripts/lua fixture passes", "passed",

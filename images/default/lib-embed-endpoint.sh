@@ -77,7 +77,15 @@ resolve_embed_endpoint() {
     fi
 
     local _ree_candidate
-    if [ -n "${OLLAMA_HOST:-}" ]; then
+    if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = "relay" ] && [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ]; then
+        # ORDER 2576-embr: the launcher handed this forge the Lemonade relay
+        # (2562-lxwr, only while a Windows tray armed it). lib-common.sh runs
+        # this at source time, BEFORE the entrypoint exports
+        # TILLANDSIAS_HOST_KIND=forge, so the fallback below picked the host
+        # loopback 11434 (doris v56.12.3.1). The relay URL already ends in
+        # /api/v1; it is probed like any candidate. No relay env: unchanged.
+        _ree_candidate="${TILLANDSIAS_LEMONADE_URL%/}"
+    elif [ -n "${OLLAMA_HOST:-}" ]; then
         # One operator's way of spelling the endpoint, not the fleet's.
         _ree_candidate="${OLLAMA_HOST%/}"
     else
@@ -117,6 +125,357 @@ resolve_embed_endpoint() {
     fi
 
     TILLANDSIAS_EMBED_ENDPOINT_VERDICT="unreachable:embed-endpoint:$_ree_candidate"
+    printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+    return 1
+}
+
+# local_experts_backend_env — ORDER 2552-lexl, spec:inference-policy-router
+# FORGE-ROUTER-2 (req 4b8d0f6e). Chooses the backend the Local Experts tab
+# (expert-serve) embeds and synthesises with:
+#   Windows / macOS host (TILLANDSIAS_HOST_OS)  -> host Lemonade, through the
+#       same relay URL the local-model lanes use (TILLANDSIAS_LEMONADE_URL,
+#       default http://localhost:13305/api/v1); the ollama warm step is skipped.
+#   anything else (Linux)                       -> ollama, exactly as before:
+#       nothing is exported or rewritten — unless TILLANDSIAS_LEMONADE_URL
+#       is set (the Linux inference image's lemond, 2555-xx2m), which takes
+#       the Lemonade path above.
+# An operator's explicit endpoint or model always wins. The model names are
+# the benchmark-selected defaults recorded in
+# cheatsheets/runtime/lemonade-role-model-benchmark.md (order 2553-lxbn).
+# ORDER 2557-qemb: the lemonade embedding default is Qwen3-Embedding-0.6B-GGUF
+# (R@5 .90 vs nomic .85 on two hosts, ~13-18 docs/s); Qwen3-Embedding-4B-GGUF
+# is the quality override (TILLANDSIAS_EMBED_MODEL). Vectors are 1024-d, not
+# 768: spec-index-ensure.sh reuses a generation only when its .model marker
+# matches, and queries use the index's own .model, so a nomic index is never
+# queried with a Qwen embedder. Queries get the Qwen instruction prefix
+# (spec_index::query_prefix_for); documents get none. A Lemonade load of the
+# embedding model needs llamacpp_args "--parallel 1 -b 2048 -ub 2048" (see the
+# sheet): nothing here loads it explicitly.
+# Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Never probes,
+# never downloads a model, always returns 0.
+LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="Qwen3-Embedding-0.6B-GGUF"
+# ORDER 2691-th2s: the embed model is DATA, the active profile's roles.EMBED[0]
+# in local-models-roles.json (the router's and CAP's source), never a value
+# hard-coded here. The profile rule is opencode_router_start's
+# (lib-local-models.sh): an explicit OPENCODE_ROUTER_HOST_PROFILE, else windows
+# behind the relay, linux-cuda on the gpu-cuda tier, else linux. The map is
+# found beside this lib (images/default/ in the tree, /usr/local/lib/tillandsias/
+# in the image) unless TILLANDSIAS_ROLE_MAP_FILE names one.
+_LEE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+local_models_host_profile() {
+    if [ -n "${OPENCODE_ROUTER_HOST_PROFILE:-}" ]; then printf '%s
+' "$OPENCODE_ROUTER_HOST_PROFILE"
+    elif [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then printf 'windows
+'
+    elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then printf 'linux-cuda
+'
+    else printf 'linux
+'; fi
+}
+# Prints the profile's EMBED[0]; returns 1 (nothing printed) when the map, the
+# profile or node is missing, so a caller says so instead of guessing a model.
+role_map_embed_model() {
+    local f profile
+    profile="$(local_models_host_profile)"
+    for f in "${TILLANDSIAS_ROLE_MAP_FILE:-}" "${_LEE_DIR:-.}/local-models-roles.json" /usr/local/lib/tillandsias/local-models-roles.json; do
+        [ -n "$f" ] && [ -r "$f" ] && break
+        f=""
+    done
+    [ -n "$f" ] && command -v node >/dev/null 2>&1 || return 1
+    node -e 'let j;try{j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))}catch(e){process.exit(1)}
+const m=(((j.profiles||{})[process.argv[2]]||{}).roles||{}).EMBED;if(!Array.isArray(m)||!m[0])process.exit(1);console.log(m[0])' "$f" "$profile" 2>/dev/null
+}
+LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT="Qwen3-4B-Instruct-2507-GGUF"
+local_experts_backend_env() {
+    local _leb_url
+    case "${TILLANDSIAS_HOST_OS:-}" in
+        [Ww]indows* | [Mm]ac[Oo][Ss]* | [Dd]arwin*) ;;
+        *)
+            # 2557-qemb: a Linux forge whose launcher announced a Lemonade URL
+            # (the inference image's lemond, order 2555-xx2m) takes the
+            # Lemonade path; without one it stays on ollama, unchanged.
+            [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ] && { _leb_linux_lemonade=1; } || _leb_linux_lemonade=0
+            ;;
+    esac
+    case "${TILLANDSIAS_HOST_OS:-}:${_leb_linux_lemonade:-0}" in
+        [Ww]indows* | [Mm]ac[Oo][Ss]* | [Dd]arwin* | *:1) unset _leb_linux_lemonade ;;
+        *)
+            unset _leb_linux_lemonade
+            export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=ollama
+            printf 'ok:local-experts-backend:ollama\n'
+            return 0
+            ;;
+    esac
+    _leb_url="${TILLANDSIAS_LEMONADE_URL:-http://localhost:13305/api/v1}"
+    _leb_url="${_leb_url%/}"
+    export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade
+    case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in
+        ok:embed-endpoint:explicit:*) : ;;
+        *) export TILLANDSIAS_EMBED_ENDPOINT="$_leb_url" ;;
+    esac
+    [ -n "${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-}" ] || export TILLANDSIAS_SPEC_EXPERT_ENDPOINT="$_leb_url"
+    case "${TILLANDSIAS_EMBED_MODEL:-}" in
+        # lib-common's ollama default is not a Lemonade model name.
+        # linux-cuda (a dGPU on the gpu-cuda tier): the role map's EMBED model,
+        # Qwen3-Embedding-4B-GGUF, the benchmark's quality override, which a
+        # 24 GB card affords (images/default/local-models-roles.json).
+        "" | nomic-embed-text)
+            # 2691-th2s: the role map's EMBED for this host's profile.
+            local _leb_embed
+            if _leb_embed="$(role_map_embed_model)" && [ -n "$_leb_embed" ]; then
+                export TILLANDSIAS_EMBED_MODEL="$_leb_embed"
+            else
+                unset TILLANDSIAS_EMBED_MODEL
+                printf 'note:local-experts-backend:no-role-map-embed:%s (no embed model; the index is not built)
+' "$(local_models_host_profile)"
+            fi
+            ;;
+    esac
+    [ -n "${TILLANDSIAS_INFERENCE_MODEL:-}" ] || export TILLANDSIAS_INFERENCE_MODEL="$LOCAL_EXPERTS_LEMONADE_CHAT_MODEL_DEFAULT"
+    printf 'ok:local-experts-backend:lemonade:%s\n' "$_leb_url"
+    return 0
+}
+
+# lemonade_embed_prepare — ORDER 2557-qemb. Once per forge start, after
+# local_experts_backend_env and before the spec index embeds:
+#   1 FALLBACK  if the embed model is the Lemonade default and GET <base>/models
+#               does not list it downloaded:true, use the first downloaded
+#               embeddings-labelled model: Qwen3-Embedding-4B-GGUF, then
+#               nomic-embed-text-v1-GGUF, then any other. Never downloads. An
+#               operator-chosen model is never replaced. The index fingerprint
+#               keys on the model, so a fallback index stays separate.
+#   2 LOAD      POST <base>/load with llamacpp_args "--parallel 1 -b 2048
+#               -ub 2048": Lemonade's default n_ubatch 512 returns HTTP 500 on
+#               long chunks (cheatsheets/runtime/lemonade-role-model-benchmark.md).
+# Fail-soft: every miss prints a note:/skip: line and returns 0. Through the
+# Windows relay /load is not an allowed route.
+# RULING (b), 2026-12-02 (coordinator; the operator may override): on Windows
+# the relay is the transport and the TRAY pre-loads the embed model host-side
+# with the pinned args (lemonade_models::tray_preload_embed). So the forge
+# POSTs no /load there. The relay's /models lists approved ids only (no
+# downloaded/labels): the forge keeps the default if listed, else 4B, else
+# nomic v1. If none is listed (the tray's preload failed and withheld them, or
+# none is downloaded) it prints a note and UNSETS TILLANDSIAS_EMBED_ENDPOINT,
+# so experts degrade exactly as with no endpoint, never reaching a 500.
+LEMONADE_EMBED_LLAMACPP_ARGS="--parallel 1 -b 2048 -ub 2048"
+# No jq (scripts/check-jq-callsite-ratchet.sh): the /models answer is read with
+# node, which the forge image carries (node 22), on stdin; argv[1] = the model.
+# Prints the model to use, or nothing when no downloaded embeddings model exists.
+_LEMONADE_EMBED_PICK_JS='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch(e){process.exit(2)}
+const m=process.argv[1],d=(j.data||[]).filter(x=>x&&x.downloaded===true);
+if(d.some(x=>x.id===m)){console.log(m);return}
+const e=d.filter(x=>Array.isArray(x.labels)&&x.labels.includes("embeddings"));
+const p=e.find(x=>x.id==="Qwen3-Embedding-4B-GGUF")||e.find(x=>x.id==="nomic-embed-text-v1-GGUF")||e[0];
+if(p)console.log(p.id)})'
+# Relay variant: ids only; argv[1] = the model, argv[2] = 1 when it is the
+# default (fallbacks allowed; an operator model is never replaced).
+_LEMONADE_EMBED_RELAY_PICK_JS='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch(e){process.exit(2)}
+const ids=new Set((j.data||[]).map(x=>x&&x.id));
+const c=process.argv[2]==="1"?[process.argv[1],"Qwen3-Embedding-4B-GGUF","nomic-embed-text-v1-GGUF"]:[process.argv[1]];
+const p=c.find(m=>ids.has(m));
+if(p)console.log(p)})'
+lemonade_embed_prepare() {
+    [ "${TILLANDSIAS_LOCAL_EXPERTS_BACKEND:-}" = lemonade ] || { printf 'skip:lemonade-embed-prepare:backend-not-lemonade\n'; return 0; }
+    local _lep_base="${TILLANDSIAS_EMBED_ENDPOINT%/}" _lep_model="${TILLANDSIAS_EMBED_MODEL:-}" _lep_list _lep_pick _lep_rc
+    [ -n "$_lep_base" ] && [ -n "$_lep_model" ] || { printf 'skip:lemonade-embed-prepare:no-endpoint-or-model\n'; return 0; }
+    command -v curl >/dev/null 2>&1 || { printf 'skip:lemonade-embed-prepare:no-curl\n'; return 0; }
+    # 2562-lxwr: the headless launcher never sets TILLANDSIAS_HOST_OS; a forge
+    # behind the Windows relay learns it from TILLANDSIAS_LEMONADE_TRANSPORT,
+    # which the launcher sets only while the relay is armed (never on Linux).
+    case "${TILLANDSIAS_HOST_OS:-}:${TILLANDSIAS_LEMONADE_TRANSPORT:-}" in
+        [Ww]indows* | *:relay)
+            if ! command -v node >/dev/null 2>&1; then
+                printf 'note:lemonade-embed-prepare:relay:no-node:unchecked:%s\n' "$_lep_model"
+                return 0
+            fi
+            if ! _lep_list="$(curl -fsS -m 5 "$_lep_base/models" 2>/dev/null)"; then
+                printf 'note:lemonade-embed-prepare:relay:models-unreachable:%s\n' "$_lep_base"
+                return 0
+            fi
+            _lep_pick="$(printf '%s' "$_lep_list" | node -e "$_LEMONADE_EMBED_RELAY_PICK_JS" "$_lep_model" "$([ "$_lep_model" = "$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ] && echo 1 || echo 0)" 2>/dev/null)"
+            if [ -z "$_lep_pick" ]; then
+                unset TILLANDSIAS_EMBED_ENDPOINT
+                printf 'note:lemonade-embed-prepare:embed-model-unavailable:%s (the relay lists no embedding model: the host preload failed or none is downloaded; experts run without retrieval)\n' "$_lep_model"
+                return 0
+            fi
+            if [ "$_lep_pick" != "$_lep_model" ]; then
+                export TILLANDSIAS_EMBED_MODEL="$_lep_pick"
+                printf 'note:lemonade-embed-prepare:relay:default-missing:%s:fallback:%s\n' "$_lep_model" "$_lep_pick"
+            fi
+            printf 'ok:lemonade-embed-prepare:relay:host-preloaded:%s\n' "$_lep_pick"
+            return 0
+            ;;
+    esac
+    if [ "$_lep_model" = "$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT" ]; then
+        if ! command -v node >/dev/null 2>&1; then
+            printf 'note:lemonade-embed-prepare:no-node:default-unchecked:%s\n' "$_lep_model"
+        elif _lep_list="$(curl -fsS -m 5 "$_lep_base/models" 2>/dev/null)"; then
+            _lep_pick="$(printf '%s' "$_lep_list" | node -e "$_LEMONADE_EMBED_PICK_JS" "$_lep_model" 2>/dev/null)"; _lep_rc=$?
+            if [ "$_lep_rc" -ne 0 ]; then
+                printf 'note:lemonade-embed-prepare:models-unparsed:%s\n' "$_lep_base"
+            elif [ -z "$_lep_pick" ]; then
+                printf 'note:lemonade-embed-prepare:default-missing:%s:no-downloaded-embedding-model\n' "$_lep_model"
+                return 0
+            elif [ "$_lep_pick" != "$_lep_model" ]; then
+                export TILLANDSIAS_EMBED_MODEL="$_lep_pick"
+                printf 'note:lemonade-embed-prepare:default-missing:%s:fallback:%s\n' "$_lep_model" "$_lep_pick"
+                _lep_model="$_lep_pick"
+            fi
+        else
+            printf 'note:lemonade-embed-prepare:models-unreachable:%s\n' "$_lep_base"
+        fi
+    fi
+    # Model ids are Lemonade catalog names (no quotes or backslashes), so the
+    # body is built with printf rather than a JSON tool.
+    if curl -fsS -m 180 -o /dev/null -X POST -H 'Content-Type: application/json' \
+        -d "$(printf '{"model_name":"%s","llamacpp_args":"%s"}' "$_lep_model" "$LEMONADE_EMBED_LLAMACPP_ARGS")" \
+        "$_lep_base/load" 2>/dev/null; then
+        printf 'ok:lemonade-embed-prepare:loaded:%s\n' "$_lep_model"
+    else
+        printf 'note:lemonade-embed-prepare:load-refused:%s:%s (the Windows relay does not allow /load; Lemonade auto-loads with n_ubatch 512)\n' "$_lep_model" "$_lep_base"
+    fi
+    return 0
+}
+
+# ── resolve_embed_pair — ORDER 2749-mune ─────────────────────────────────────
+# THE one source of the embedding ENDPOINT *and* MODEL for every consumer: the
+# entrypoint's capability line (lib-expert-capability.sh), the forge-plan MCP's
+# spec_answer and the expert lane before expert-serve starts.
+#
+# MEASURED live on macuahuitl, forge v56.12.9.1 (Local Models): expert-serve was
+# wired to inference:13305/api/v1 with Qwen3-Embedding-4B-GGUF (the index's
+# .model) while the capability line printed embed_endpoint=unset (it only READ
+# an env value the cold source-time probe never set), resolve_embed_endpoint
+# derived the ollama inference:11434 (another backend), and the MCP carried
+# nomic-embed-text, which Lemonade answered "Model not found ... 404". Three
+# consumers, three answers. An endpoint chosen without its model is half a
+# decision; this function makes the whole one.
+#
+# Rules:
+#   - The model is the index's .model whenever an index exists (a query
+#     embedded by another model lives in another vector space).
+#   - The endpoint is the FIRST reachable candidate whose GET <base>/models
+#     LISTS that model: the inherited TILLANDSIAS_EMBED_ENDPOINT, then the
+#     Lemonade URL the launcher announced, then the ollama-shaped default
+#     (resolve_embed_endpoint's rule). An endpoint that does not list the model
+#     is skipped, so an ollama name never reaches Lemonade or the reverse.
+#   - No index: the model comes from the SAME backend as the endpoint
+#     (Lemonade: an operator's non-ollama TILLANDSIAS_EMBED_MODEL, else the role
+#     map's EMBED, else the benchmark default; ollama: an operator's non-GGUF
+#     name, else nomic-embed-text), and must be listed there too.
+#   - Exports TILLANDSIAS_EMBED_ENDPOINT + TILLANDSIAS_EMBED_MODEL only on
+#     success (rc 0). On failure nothing is exported and the verdict says why:
+#       unreachable:embed-pair:<cand>=unreachable,...
+#       model-not-served:embed-pair:<model>:<cand>=lists-other-models,...
+#     TILLANDSIAS_EMBED_REMEDY names the fix.
+#   - CALL IT DIRECTLY, never in $(...): its exports must reach the caller.
+#   - No jq (check-jq-callsite-ratchet.sh): the /models body is matched for the
+#     exact `"id":"<model>"` token, compact or spaced; ollama's `:latest` tag
+#     counts as the bare name.
+_embed_models_lists() {
+    local body="$1" m="$2" t
+    for t in "$m" "$m:latest"; do
+        case "$body" in
+            *"\"id\":\"$t\""* | *"\"id\": \"$t\""*) return 0 ;;
+        esac
+    done
+    return 1
+}
+_embed_backend_kind() {
+    case "$1" in
+        */api/v1) printf 'lemonade\n' ;;
+        *) printf 'ollama\n' ;;
+    esac
+}
+# Prints the index's .model (entry dir, or root with a `current` pointer).
+embed_index_model() {
+    local dir="${1:-}" cur m=""
+    [ -n "$dir" ] || return 1
+    if [ -r "$dir/.model" ]; then
+        IFS= read -r m < "$dir/.model" || true
+    elif [ -r "$dir/current" ]; then
+        IFS= read -r cur < "$dir/current" || true
+        case "$cur" in
+            /*) [ -r "$cur/.model" ] && { IFS= read -r m < "$cur/.model" || true; } ;;
+            ?*) [ -r "$dir/$cur/.model" ] && { IFS= read -r m < "$dir/$cur/.model" || true; } ;;
+        esac
+    fi
+    [ -n "$m" ] || return 1
+    printf '%s\n' "$m"
+}
+_embed_default_model() {
+    local kind="$1" m="${TILLANDSIAS_EMBED_MODEL:-}"
+    if [ "$kind" = lemonade ]; then
+        case "$m" in
+            "" | nomic-embed-text | *:*) m="" ;;
+        esac
+        [ -n "$m" ] || m="$(role_map_embed_model 2>/dev/null)" || m=""
+        printf '%s\n' "${m:-$LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT}"
+    else
+        case "$m" in
+            *-GGUF | *-gguf) m="" ;;
+        esac
+        printf '%s\n' "${m:-nomic-embed-text}"
+    fi
+}
+resolve_embed_pair() {
+    local want="" c kind body model tried="" served_elsewhere=0 seen=" " ollama
+    want="$(embed_index_model "${1:-}")" || want=""
+    if [ -n "${OLLAMA_HOST:-}" ]; then
+        ollama="${OLLAMA_HOST%/}"
+    elif [ "${TILLANDSIAS_HOST_KIND:-}" = forge ]; then
+        ollama="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://inference:11434}"
+    else
+        ollama="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://localhost:11434}"
+    fi
+    ollama="${ollama%/}"
+    case "$ollama" in */v1) : ;; *) ollama="$ollama/v1" ;; esac
+    if ! command -v curl >/dev/null 2>&1; then
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="skip:embed-pair:no-curl"
+        TILLANDSIAS_EMBED_REMEDY="install-curl-in-this-image"
+        printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+        return 1
+    fi
+    for c in "${TILLANDSIAS_EMBED_ENDPOINT:-}" "${TILLANDSIAS_LEMONADE_URL:-}" "$ollama"; do
+        c="${c%/}"
+        [ -n "$c" ] || continue
+        case "$seen" in *" $c "*) continue ;; esac
+        seen="$seen$c "
+        if ! body="$(curl -fsS -m 3 "$c/models" 2>/dev/null)"; then
+            tried="${tried:+$tried,}$c=unreachable"
+            continue
+        fi
+        kind="$(_embed_backend_kind "$c")"
+        model="${want:-$(_embed_default_model "$kind")}"
+        if _embed_models_lists "$body" "$model"; then
+            export TILLANDSIAS_EMBED_ENDPOINT="$c" TILLANDSIAS_EMBED_MODEL="$model"
+            TILLANDSIAS_EMBED_ENDPOINT_VERDICT="ok:embed-pair:$kind:$c:$model"
+            TILLANDSIAS_EMBED_REMEDY="none"
+            printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+            return 0
+        fi
+        served_elsewhere=1
+        tried="${tried:+$tried,}$c=does-not-list-$model"
+    done
+    if [ "$served_elsewhere" = 1 ]; then
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:${want:-backend-default}:$tried"
+        TILLANDSIAS_EMBED_REMEDY="load-the-index-model-on-the-inference-service-or-rebuild-the-spec-index"
+    elif [ -n "${TILLANDSIAS_LEMONADE_UNAVAILABLE:-}" ]; then
+        # ORDER 2764-kezp: a VM guest's launcher said WHY there is no Lemonade
+        # (on macOS the guest has no inference service of its own, so the
+        # ollama remedy below would name a service that does not exist there).
+        # Same verdict head and remedy shape; unset on a Linux host.
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="unreachable:embed-pair:host-lemonade-$TILLANDSIAS_LEMONADE_UNAVAILABLE:$tried"
+        case "$TILLANDSIAS_LEMONADE_UNAVAILABLE" in
+            relay-off) TILLANDSIAS_EMBED_REMEDY="turn-on-the-host-lemonade-relay-TILLANDSIAS_LEMONADE_RELAY=1-in-the-tray-environment" ;;
+            lemonade-not-running) TILLANDSIAS_EMBED_REMEDY="start-lemonade-server-on-the-host" ;;
+            lemonade-not-installed) TILLANDSIAS_EMBED_REMEDY="install-lemonade-server-on-the-host" ;;
+            *) TILLANDSIAS_EMBED_REMEDY="read-the-tray-log-for-the-lemonade-relay-state" ;;
+        esac
+    else
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="unreachable:embed-pair:$tried"
+        TILLANDSIAS_EMBED_REMEDY="start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT"
+    fi
     printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
     return 1
 }

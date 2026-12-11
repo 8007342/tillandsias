@@ -1,0 +1,91 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-windows, 2026-12-01: the operator's findings on v56.11.30.1, Windows.
+packets:
+- packet_id: the-cloud-menu-never-sticks-on-loading-repos
+  order: 2505-lrep
+  status: ready
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [tray, cloud-menu, windows]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 3
+  title: 'The Cloud menu leaves "(loading repos…)" on its own: a failed or unconfirmed cloud refresh is re-asked on the next event, so it never needs a tray restart'
+  context: >-
+    The operator, 2026-12-01, v56.11.30.1 on Windows: after the upgrade the Cloud menu stayed on "Loading Repos". Quitting and relaunching the tray fixed it.
+    - menu_state.rs:992-1005 shows "(loading repos…)" while cloud_projects_loaded is false.
+    - apply_login_state (windows-tray notify_icon.rs:2893-2904) resets it on every login change.
+    - Only a confirmed reply clears it (apply_cloud_projects_state, :2835-2871).
+    - These outcomes are all dropped with only a log line, and nothing re-asks: an unconfirmed outcome (:2860-2862), a wire failure (:3284), Error Unsupported (:3298).
+    - The upgrade window, with the services still starting, is the trigger. It is the same family as 2499-glwh.
+  exit_criteria:
+  - 'RED: a unit test feeds a login change, then an unconfirmed refresh, and the menu stays on loading with no further request scheduled.'
+  - 'GREEN: the next guest-ready or push event re-asks. No timer polling.'
+  - 'Live: an upgrade install reaches the repo list without a tray restart.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is the unconfirmed-refresh unit test named above.'
+  next_action: 'doris-windows, red-first, in notify_icon.rs. Any new visible label (for example a retry item) needs the operator approval of its wording first.'
+  provenance: 'doris-windows 2026-12-01, from the operator report.'
+  events:
+  - {type: filed, ts: '2026-12-01T01:29:36Z', host: doris-windows, summary: 'filed from the operator v56.11.30.1 report'}
+- packet_id: a-forge-on-v56-11-30-1-reaches-lemonade-and-omp-and-pi-get-the-host-models
+  order: 2506-rlyf
+  status: ready
+  kind: bug
+  priority: p0
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, forge, windows, omp, pi]
+  size: M
+  implementer_tier: opus
+  estimated_hours: 4
+  title: 'On v56.11.30.1 with the relay flag on, a forge reaches Lemonade. omp local-router names a host model, not the CPU ollama fallback, and Pi starts'
+  context: >-
+    The operator, 2026-12-01, v56.11.30.1, with TILLANDSIAS_LEMONADE_RELAY=1 at Machine and User scope: "Pi failed to start. OhMyPi started with the local router, but only had a local 0.5b model."
+    - lib-local-models.sh writes local-router as the forge's CPU ollama qwen2.5:0.5b only when Lemonade does not answer /models (the fallback state).
+    - entrypoint-forge-pi.sh exits 1 when /models fails.
+    - So both symptoms are one cause: the forge could not reach 127.0.0.1:13305.
+    - The host Lemonade answers, with 26 models, including Qwen3-14B-GGUF, gpt-oss-20b-mxfp4-GGUF and qwen3.6-moe-35b-a3b-FLM.
+    - tray.log shows "lemonade relay dialer armed" and "dialing the guest" at 01:01Z and 01:09Z, but no lane traffic.
+    - The guest boot_id is unchanged since 2026-11-30T04:26Z, so the WSL VM was not rebooted by the upgrade.
+    Next: reproduce live in a fresh forge (curl 13305/models, then forge-lifecycle.log refused and note lines). Find whether the guest listener on vsock 42431 or the per-forge forwarder is missing on this release.
+  exit_criteria:
+  - 'Live: in a fresh forge, curl 127.0.0.1:13305/api/v1/models returns the host catalog.'
+  - 'omp reports local-router state=ready on a host model, and Pi starts.'
+  - 'The root cause gets a red-first test in the layer that broke.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The litmus follows the root cause.'
+  next_action: 'doris-windows: live repro with the operator in a fresh forge.'
+  provenance: 'doris-windows 2026-12-01, from the operator report plus host and guest logs.'
+  events:
+  - {type: filed, ts: '2026-12-01T01:29:36Z', host: doris-windows, summary: 'filed from the operator v56.11.30.1 report'}
+- packet_id: opencode-gets-a-local-models-router-mode-like-local-experts
+  order: 2508-ocln
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  pickup_role: any
+  capability_tags: [opencode, lemonade, local-models, forge]
+  size: M
+  implementer_tier: sonnet
+  estimated_hours: 5
+  title: 'OpenCode gets a local-models primary agent, shaped like Local Experts, that routes to the host local models through the same local-router contract as omp and pi'
+  context: >-
+    The operator, 2026-12-01: "We also want a local models router for OpenCode. Our OpenCode lane has a Local Experts mode; we want a similar config for the local models."
+    Today:
+    - Local Experts is the local-experts primary agent (config-overlay/opencode/config.json:19-29) on provider tillandsias-experts at 127.0.0.1:11436, the grounded expert-serve, picked with Tab.
+    - lemonade_opencode_config (lib-local-models.sh) already adds a lemonade provider plus local-build and local-plan agents when /models answers in 3 s.
+    Wanted:
+    - One local-router provider and agent, with the same name, default-model choice and fail-soft (2480-pilr) as omp and pi.
+    - The grounded experts kept separate.
+    - Any new visible mode or agent name is UX and needs the operator approval.
+  exit_criteria:
+  - 'With Lemonade reachable, OpenCode lists a local-router agent whose default is the same model omp picks.'
+  - 'With it unreachable, the agent falls back as omp does, and the config is otherwise unchanged.'
+  - 'Local Experts behaviour is unchanged.'
+  unscoreable: 'unpinnable-until-the-guard-exists. The future litmus is an opencode arm of litmus:forge-local-router-failsoft.'
+  next_action: 'Propose the agent name and label to the operator, then implement in lib-local-models.sh.'
+  provenance: 'doris-windows 2026-12-01, at the operator request.'
+  events:
+  - {type: filed, ts: '2026-12-01T01:29:36Z', host: doris-windows, summary: 'filed at the operator request'}

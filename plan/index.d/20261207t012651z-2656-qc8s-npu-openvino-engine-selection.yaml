@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-inference-engines-selected-by-hardware-lemonade-plus-openvino-transparent-to-forge-agents
+    order: 2656-qc8s
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [inference, lemonade, openvino, npu]
+    estimated_hours: 16
+    observed_by: macuahuitl
+    title: |
+      Local inference engines are chosen by host hardware (Lemonade App Server and OpenVINO Model Server), behind one inference:13305 the forge's agents never have to know about
+    verifiable_closure: |
+      On macuahuitl (RTX A5000 + Intel Core Ultra NPU) the router and embedder serve from the NPU through OpenVINO Model Server and Qwen4 from the GPU through Lemonade, while a forge's GET inference:13305/api/v1/models is unchanged in shape; a host with no Intel NPU behaves exactly as today.
+    unscoreable: "unpinnable-until-the-guard-exists: future litmus openspec/litmus-tests/litmus-inference-engine-selection-by-hardware.yaml, written in the same commit as the selector"
+    context: |
+      Operator direction 2026-12-06: "Deberemos detectar la combinación correcta de Lemonade App Server y OpenVINO para proveer
+      soporte para cualquier combinación de hardware; debe ser transparente para los agentes dentro de la forge."
+      Measured on macuahuitl: kernel intel_vpu loaded, /dev/accel/accel0, libze_intel_npu.so 1.32, CDI /etc/cdi/intel-npu.yaml;
+      Lemonade 2026.50.5 has no Intel NPU recipe (its NPU recipes are AMD XDNA: FLM, ryzenai) and reports "No NPU device found with
+      amdxdna driver". OpenVINO Model Server serves OpenAI-compatible chat and embeddings and targets NPU; it needs OpenVINO-format
+      models (GGUF does not apply). Builds on 2649-fanc (#2016, the containerised Lemonade store on gpu-cuda).
+    exit_criteria:
+      - 'the tray classifies NPU vendor (intel|amd|none) alongside the GPU tier, and the classification is printed in --diagnose'
+      - 'on an Intel-NPU host an OpenVINO Model Server container joins the enclave with the NPU via CDI, and the router role map can name it per role'
+      - 'measured on macuahuitl and recorded in a cheatsheet: router TTFT and classification accuracy, and embedding throughput, NPU (OVMS) vs GPU (Lemonade)'
+      - 'a forge sees one OpenAI-compatible endpoint at inference:13305; AGENTS.md and forge tooling are unchanged; a host without an Intel NPU starts no OVMS container (negative arm)'

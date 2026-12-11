@@ -1,0 +1,26 @@
+# Gate step: data, not code (order 1072-b7eq).
+#
+# Order 839-veey / 2421-mmbq. build.sh's phase report carries each phase's CPU
+# time beside its wall clock, marks a phase that is mostly waiting as off-cpu,
+# and marks it contended only when PSI says so. The fixture cuts the tracker
+# functions from build.sh and runs them over waiting, busy, detached and (with
+# taskset) contended phases.
+#
+# BOUND 2026-12-06 (coordinator bind-or-retire): the fixture landed with 839-veey/2421-mmbq but nothing ran
+# it (no step, no build.sh reference, no litmus). Bound after a run on trunk
+# c8e6d0273 on darwin. It crashed at that point: a local `out` string shadowed
+# the runtime's out table, so `out.line` failed on every host without taskset.
+# Fixed in the same change; arms 1-3, 5 and 6 are green, and arm 4 skips with no
+# taskset. COST, MEASURED on darwin 2026-12-06: ~9 s wall, mostly sleeps.
+# 2026-12-06 later: arm 4's PSI "(contended:" check is now an advisory note. On
+# macuahuitl's loaded gate the phase read off-cpu with no contended mark and evicted an
+# unrelated PR; the mark depends on the gate cgroup's PSI stall, which the fixture does
+# not control. Arms 4a/4b (CPU under wall, off-cpu) still run where taskset exists.
+STEP_DESC="Checking the gate phase report separates CPU time from waiting (839-veey)"
+STEP_LUA="scripts/lua/test-gate-phase-cpu-under-contention.lua"
+STEP_ERROR="the gate's phase report can again present a contended or waiting wall clock as a step's cost (839-veey) — read which arm failed above"
+STEP_OK="The gate phase report separates CPU time from waiting"
+# Linux run (gate regime, not a second regime): lenovinha 2026-12-06
+# ok:gate-phase-cpu-under-contention:12 arms at 0d58a17c2 (taskset + PSI, arm 4 ran).
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-06 darwin ok:gate-phase-cpu-under-contention:9 arms rc 0 via ./build.sh --gate-steps . --gate-step 839 on 68b25bf30 plus the arm-4 advisory change (no taskset: arm 4 skipped)"
+STEP_READS="scripts/lua/test-gate-phase-cpu-under-contention.lua build.sh lib/lua/common/fixture.lua"

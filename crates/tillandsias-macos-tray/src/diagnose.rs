@@ -436,9 +436,10 @@ pub(crate) fn kernel_reboot_line(text: &str) -> Option<String> {
     let installed = field("kernel_installed").unwrap_or_else(|| "unknown".into());
     match field("kernel_reboot_pending")?.as_str() {
         "yes" => Some(format!(
-            "Guest kernel: {installed} installed, {running} running. EXPECTED after a first \
-             provision: the OS upgrade takes effect at the VM's next cold boot. Quit the tray \
-             and launch it again to boot the new kernel."
+            "Guest kernel: {installed} installed, {running} running. Provisioning reboots \
+             once into an upgraded kernel before building anything (2449-kxrb), and this \
+             guest is still on the old one. Quit the tray and launch it again to boot the \
+             new kernel."
         )),
         "no" => Some(format!(
             "Guest kernel: {running}, the newest installed; no reboot pending."
@@ -1505,10 +1506,10 @@ fn print_human(r: &DiagnoseReport) {
             "Status: CONVERGING (exit {DIAGNOSE_EXIT_CONVERGING}) — boot artifacts are absent \
              and a tray process is running."
         );
-        println!(
-            "        Not an error. Re-run --diagnose in a few moments; the tray's \
-             menubar chip shows live progress."
-        );
+        // 2760-ehdr: say HOW long, not "a few moments" (2755-8jmx).
+        let advice = converging_wait_advice(r).unwrap_or_default();
+        println!("        Not an error. The tray's menubar chip shows live progress.");
+        println!("        {advice}.");
     } else {
         println!(
             "Status: NOT PROVISIONED — launch the tray once (or `open \
@@ -1526,8 +1527,36 @@ fn print_artifact(label: &str, present: bool, bytes: Option<u64>) {
     }
 }
 
+/// Seconds a caller should wait before re-running `--diagnose` on a
+/// converging VM: the first step of the 2755-8jmx backoff (10, 20, 40, 60 s).
+pub(crate) const CONVERGING_RETRY_AFTER_S: u64 = 10;
+
+/// 2760-ehdr: the wait advice a converging verdict carries, in both the
+/// human text and `--json` (`retry_after_s`, `wait_advice`). Exit 3 alone
+/// told a script to wait but not for how long, so agents re-ran it every
+/// few seconds. `None` for every other verdict.
+pub(crate) fn converging_wait_advice(r: &DiagnoseReport) -> Option<String> {
+    (exit_code_from(r) == DIAGNOSE_EXIT_CONVERGING).then(|| {
+        debug_assert_eq!(
+            tillandsias_browser_mcp::server::preparing_retry_after_s(0),
+            CONVERGING_RETRY_AFTER_S
+        );
+        tillandsias_browser_mcp::server::wait_advice(CONVERGING_RETRY_AFTER_S, "--diagnose")
+    })
+}
+
+/// The `--json` value: the report, plus the wait advice when converging.
+fn report_json(r: &DiagnoseReport) -> serde_json::Result<serde_json::Value> {
+    let mut v = serde_json::to_value(r)?;
+    if let (Some(advice), Some(obj)) = (converging_wait_advice(r), v.as_object_mut()) {
+        obj.insert("retry_after_s".into(), CONVERGING_RETRY_AFTER_S.into());
+        obj.insert("wait_advice".into(), advice.into());
+    }
+    Ok(v)
+}
+
 fn print_json(r: &DiagnoseReport) {
-    match serde_json::to_string_pretty(r) {
+    match report_json(r).and_then(|v| serde_json::to_string_pretty(&v)) {
         Ok(s) => println!("{s}"),
         Err(e) => {
             // Best-effort: emit a single-line fallback object so the
@@ -2032,6 +2061,8 @@ pub fn exec_guest_main(argv: Vec<String>, required_cap: Option<&'static str>) ->
                 }
             }
         };
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
         report_exec(result)
@@ -2058,6 +2089,25 @@ fn report_exec(result: Result<tillandsias_vm_layer::vsock_exec::ExecOutput, Stri
             1
         }
     }
+}
+
+/// 2760-ehdr: the error line for a relayed `--exec-guest` whose relay closed
+/// before the guest sent a byte. The tray drops the connection when it cannot
+/// open a guest stream, which is what a still-booting VM looks like from
+/// here, so the line carries the 2755-8jmx wait advice instead of a bare
+/// error an agent retries every few seconds. After any output it is an
+/// ordinary failure, with no advice.
+pub(crate) fn relay_exec_error_line(e: &str, got_output: bool) -> String {
+    let error = serde_json::Value::String(format!("exec: {e}"));
+    if got_output {
+        return format!("{{\"error\":{error}}}");
+    }
+    let wait_s = CONVERGING_RETRY_AFTER_S;
+    let advice = serde_json::Value::String(format!(
+        "the tray closed the relay before the guest answered; the VM may still be starting. {}",
+        tillandsias_browser_mcp::server::wait_advice(wait_s, "--exec-guest")
+    ));
+    format!("{{\"error\":{error},\"retry_after_s\":{wait_s},\"wait_advice\":{advice}}}")
 }
 
 /// Order 1897-y7j2: `--exec-guest` while a tray owns the VM. The command goes
@@ -2089,7 +2139,9 @@ pub fn exec_guest_via_tray(argv: Vec<String>, required_cap: Option<&'static str>
         };
         let argv_ref: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
         eprintln!("[exec-guest] running through the tray: {argv_ref:?}");
+        let got_output = std::cell::Cell::new(false);
         let on_chunk = |chunk: &[u8]| {
+            got_output.set(true);
             use std::io::Write;
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(chunk);
@@ -2116,7 +2168,13 @@ pub fn exec_guest_via_tray(argv: Vec<String>, required_cap: Option<&'static str>
                 .await
             }
         };
-        Some(report_exec(result))
+        match result {
+            Err(e) => {
+                eprintln!("{}", relay_exec_error_line(&e, got_output.get()));
+                Some(1)
+            }
+            ok => Some(report_exec(ok)),
+        }
     })
 }
 
@@ -2469,12 +2527,12 @@ pub fn github_login_main() -> i32 {
                 //   2. Clamp the ephemeral CA key to 0o600 and heal an existing
                 //      widened key DOWN (772-shi9).
                 //      This block used to chmod 644 "so Squid (uid 1000) can read
-                //      it". That reason is FALSE since 755-qcxh: the key reaches
-                //      the proxy as the `tillandsias-ca-key` podman secret
-                //      (uid=1000,gid=1000,mode=0400 — main.rs
-                //      PROXY_CA_KEY_SECRET_OPTS), and images/proxy/entrypoint.sh
-                //      reads ONLY /run/secrets/tillandsias-ca-key, exiting 1 when
-                //      it is absent. Nothing in the guest reads this file's mode:
+                //      it". That reason is FALSE: since order 2609-gt7x the proxy
+                //      receives no CA material at all (it no longer intercepts
+                //      TLS; images/proxy/entrypoint.sh generates a throwaway
+                //      listener pair in the container), and before that the key
+                //      reached it as a secret (755-qcxh), never through this
+                //      file's mode. Nothing in the guest reads this file's mode:
                 //      the headless that writes and re-reads it runs as root
                 //      (vz.rs writes the unit with no User=).
                 //      The heal is UNCONDITIONAL, outside the `test -s` guard,
@@ -2890,6 +2948,8 @@ pub fn list_cloud_projects_main() -> i32 {
             },
         )
         .await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
@@ -2946,6 +3006,22 @@ pub fn opencode_cloud_target(args: &[String]) -> Result<String, String> {
     tillandsias_host_shell::pty::validate_project_name(cloud)
         .map_err(|e| format!("--cloud {owner}/{repo} refused: {e}"))?;
     Ok(cloud.clone())
+}
+
+/// 2521-kpan, MEASUREMENT ONLY: the headless lane reads this in the guest, which
+/// does not inherit the host env, so the tray forwards it, and only the exact
+/// value "1". The lane then stops before the agent container (no provider turn).
+pub const LANE_STOP_AT_FORGE_LAUNCH: &str = "TILLANDSIAS_LANE_STOP_AT_FORGE_LAUNCH_FOR_MEASUREMENT";
+
+pub fn with_measurement_lane_stop(cmd: String, get: &dyn Fn(&str) -> Option<String>) -> String {
+    if get(LANE_STOP_AT_FORGE_LAUNCH).as_deref() == Some("1") {
+        eprintln!(
+            "[opencode] measurement: {LANE_STOP_AT_FORGE_LAUNCH}=1, stopping at the forge launch"
+        );
+        format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; {cmd}")
+    } else {
+        cmd
+    }
 }
 
 /// The guest shell command for a cloud forge launch. Pure, so a test pins
@@ -3066,8 +3142,19 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
                 }
             };
         eprintln!("[opencode] control wire ready; launching forge in guest…");
+        // 2714-v64k: announce the host Lemonade relay to this boot BEFORE the
+        // forge launches, so the forge is created with TILLANDSIAS_LEMONADE_URL.
+        // The GUI announces on its status stream's Ready transition; this CLI
+        // lane never runs that stream, so without this call its forge got an
+        // empty URL (v56.12.10.1 darwin smoke). A no-op unless opted in.
+        if let Err(e) = crate::lemonade_relay::vz::announce(vz.clone()).await {
+            eprintln!("[opencode] lemonade relay announce: {e}");
+        }
 
-        let headless_cmd = opencode_guest_command(&cloud, prompt.as_deref());
+        let headless_cmd =
+            with_measurement_lane_stop(opencode_guest_command(&cloud, prompt.as_deref()), &|k| {
+                std::env::var(k).ok()
+            });
         let argv: &[&str] = &["/bin/bash", "-lc", &headless_cmd];
         let result = exec_over_stream_with_input_streaming(stream, argv, &[], |chunk| {
             use std::io::Write;
@@ -3075,6 +3162,8 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             let _ = std::io::stdout().flush();
         })
         .await;
+        // 2450-gkop: name a dead guest before stop() appends to its console.
+        let result = result.map_err(|e| vz.explain_exec_error(e));
         credentials_before_stop(&vz, &credentials).await;
         let _ = vz.stop(Duration::from_secs(10)).await;
 
@@ -3264,6 +3353,30 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// 2714-v64k: the CLI --opencode lane announces the Lemonade relay
+    /// after Ready and before it launches the forge (the GUI path does it on
+    /// its status stream, which this lane never runs).
+    #[test]
+    fn opencode_main_announces_the_lemonade_relay_before_the_forge_launch() {
+        let src = include_str!("diagnose.rs");
+        let body = src
+            .split("pub fn opencode_main(")
+            .nth(1)
+            .and_then(|b| b.split("\npub fn ").next())
+            .expect("opencode_main body");
+        let ready = body.find(".wait_phase_ready(").expect("waits for Ready");
+        let announce = body
+            .find("lemonade_relay::vz::announce(")
+            .expect("opencode_main must announce the lemonade relay");
+        let launch = body
+            .find("opencode_guest_command(")
+            .expect("launches the forge");
+        assert!(
+            ready < announce && announce < launch,
+            "announce must sit between Ready and the forge launch"
+        );
+    }
+
     use tillandsias_control_wire::secure_wire_mode::{SecureWireMode, parse_secure_wire_mode};
 
     use super::headless_service_line;
@@ -4183,6 +4296,53 @@ mod tests {
     /// because the two-state name had become a lie: converging is now its own
     /// verdict. `litmus:exit-code-provisioned-zero-degraded-two-symmetric`
     /// accepts either name on either side precisely so this rename is legal.
+    /// 2760-ehdr: a relayed --exec-guest whose relay closed before any guest
+    /// output says how long to wait; a failure after output does not.
+    #[test]
+    fn a_relay_closed_before_the_guest_answered_advises_a_wait() {
+        let line = super::relay_exec_error_line("early eof \"x\"", false);
+        let v: serde_json::Value = serde_json::from_str(&line).expect(&line);
+        assert_eq!(v["error"], "exec: early eof \"x\"");
+        assert_eq!(v["retry_after_s"], 10);
+        assert!(
+            v["wait_advice"]
+                .as_str()
+                .unwrap()
+                .contains("wait at least 10 s before calling --exec-guest again"),
+            "{line}"
+        );
+        let after: serde_json::Value =
+            serde_json::from_str(&super::relay_exec_error_line("broken pipe", true)).unwrap();
+        assert!(
+            after.get("wait_advice").is_none() && after.get("retry_after_s").is_none(),
+            "{after}"
+        );
+    }
+
+    /// 2760-ehdr: a converging verdict says how long to wait, in --json
+    /// too; healthy and degraded verdicts carry no advice.
+    #[test]
+    fn a_converging_report_advises_how_long_to_wait() {
+        let mut report = baseline_diagnose_report();
+        report.provisioned = false;
+        report.tray_process_running = true;
+        let v = super::report_json(&report).unwrap();
+        assert_eq!(v["retry_after_s"], 10);
+        let advice = v["wait_advice"].as_str().unwrap();
+        assert!(
+            advice.contains("wait at least 10 s before calling --diagnose again"),
+            "{advice}"
+        );
+        assert!(advice.contains("double the wait"), "{advice}");
+        // Negative controls: no advice on a degraded or a healthy host,
+        // where waiting would never help.
+        report.tray_process_running = false;
+        let v = super::report_json(&report).unwrap();
+        assert!(v.get("wait_advice").is_none() && v.get("retry_after_s").is_none());
+        report.provisioned = true;
+        assert!(super::converging_wait_advice(&report).is_none());
+    }
+
     #[test]
     fn exit_code_separates_healthy_converging_and_degraded() {
         let mut report = baseline_diagnose_report();
@@ -4329,6 +4489,27 @@ mod tests {
         );
     }
 
+    /// 2521-kpan: the measurement-only lane stop reaches the guest only for "1".
+    #[test]
+    fn the_measurement_lane_stop_is_forwarded_only_for_exactly_1() {
+        use super::{LANE_STOP_AT_FORGE_LAUNCH, with_measurement_lane_stop};
+        let base = opencode_guest_command("o/r", None);
+        assert_eq!(with_measurement_lane_stop(base.clone(), &|_| None), base);
+        for v in ["0", "", "true", "1 "] {
+            let v = v.to_string();
+            assert_eq!(
+                with_measurement_lane_stop(base.clone(), &|_| Some(v.clone())),
+                base,
+                "{v:?}"
+            );
+        }
+        let on = with_measurement_lane_stop(base.clone(), &|k| {
+            (k == LANE_STOP_AT_FORGE_LAUNCH).then(|| "1".to_string())
+        });
+        assert!(on.starts_with(&format!("export {LANE_STOP_AT_FORGE_LAUNCH}=1; ")));
+        assert!(on.ends_with(&base), "the lane command itself is unchanged");
+    }
+
     /// Order 1925-mcld: a CLI cloud launch passes validation and reaches the
     /// guest as `--cloud`; the retired local-path form is refused with the
     /// guest's remedy. On v56.10.30.1 the tray accepted only a `~/src` path,
@@ -4422,7 +4603,7 @@ mod tests {
         assert!(
             l.contains("7.3.4-200.fc44.aarch64 installed")
                 && l.contains("6.19.10-300.fc44.aarch64 running")
-                && l.contains("EXPECTED")
+                && l.contains("2449-kxrb")
                 && l.contains("launch it again"),
             "{l}"
         );

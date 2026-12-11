@@ -374,13 +374,48 @@ pub(crate) use crate::test_support::env_lock;
 ///
 /// Acquire this BEFORE `env_lock` wherever both are held, so the pair always
 /// locks in one order.
+///
+/// The guard also marks the HOLDING THREAD (order 2696-sz78), so a podman
+/// crossing can refuse a test thread that does not hold it: see
+/// [`holds_podman_seam`]. Without that, a test that never meant to reach
+/// podman (the MCP `tools/list` fixtures, through `studio_key::enabled` ->
+/// `local_web_preview::inspect`) ran whatever binary another test had just
+/// pointed the seam at, and wrote a stray `ps` into that test's stub log.
 #[cfg(test)]
-pub(crate) fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn podman_seam_lock() -> PodmanSeamLock {
     use std::sync::{Mutex, OnceLock};
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+    let guard = LOCK
+        .get_or_init(|| Mutex::new(()))
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner());
+    HOLDS_PODMAN_SEAM.with(|held| held.set(true));
+    PodmanSeamLock { _guard: guard }
+}
+
+#[cfg(test)]
+thread_local! {
+    static HOLDS_PODMAN_SEAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The held podman seam. `!Send` (it wraps a `MutexGuard`), so it is dropped
+/// on the thread that took it and the per-thread mark is cleared there.
+#[cfg(test)]
+pub(crate) struct PodmanSeamLock {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for PodmanSeamLock {
+    fn drop(&mut self) {
+        HOLDS_PODMAN_SEAM.with(|held| held.set(false));
+    }
+}
+
+/// True only on a thread that currently holds [`podman_seam_lock`].
+#[cfg(test)]
+pub(crate) fn holds_podman_seam() -> bool {
+    HOLDS_PODMAN_SEAM.with(|held| held.get())
 }
 
 #[cfg(test)]

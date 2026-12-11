@@ -784,7 +784,7 @@ methodology_envelope() {
 #     is silently ABSENT rather than loudly missing, which is how the embedding
 #     step stayed unwritten on every host for weeks. Agreement is proven
 #     BEHAVIOURALLY — the block is extracted from each file and executed under
-#     one env — by scripts/check-spec-index-resolution-agreement.sh. Edit all
+#     one env — by scripts/lua/check-spec-index-resolution-agreement.lua. Edit all
 #     three together or that guard goes red.
 #
 #     Precedence, highest first:
@@ -945,17 +945,148 @@ _fp_experts_advice() {
     return 0
 }
 
+# ORDER 2681-apqb (hybrid lane Y1, MCP half). The embedding endpoint is
+# derived PER CALL, not only at launch. lib-dev-env.sh runs the one derivation
+# (lib-embed-endpoint.sh resolve_embed_endpoint, 967-xq5e) when this server
+# starts; a server that a bare-host Claude session started before the inference
+# container answered stayed without semantic retrieval for the whole session.
+# This wrapper adds only what a long-lived server needs on top of it:
+#   - an endpoint already set (explicit, or derived at launch) is used as is;
+#   - a success is cached for the life of this server;
+#   - a failure is re-derived at most every FP_EMBED_REPROBE_SECS (30).
+# The cache is a file keyed on this server's pid, because each tool call runs
+# in a $(...) subshell and a shell variable would die with it. Call it
+# DIRECTLY (not in a substitution): like resolve_embed_endpoint, it exports.
+FP_EMBED_CACHE="${FP_EMBED_CACHE:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/tillandsias-mcp-embed.$$}"
+# ORDER 2749-mune: the cache holds a PAIR (endpoint + model) for one index
+# model, and the pair comes from lib-embed-endpoint.sh resolve_embed_pair — the
+# same resolver the capability line and the expert lane use. Measured on
+# macuahuitl v56.12.9.1: this server carried TILLANDSIAS_EMBED_MODEL=
+# nomic-embed-text and Lemonade answered "Model not found: nomic-embed-text";
+# an inherited endpoint was used as-is without asking whether it serves the
+# model. Now every endpoint, inherited or derived, must LIST the model.
+# Cache line: `ok <ts> <want> <endpoint> <model>` | `fail <ts> <want> <verdict>`.
+mcp_embed_pair() {
+    local dir="${1:-}" now kind ts want cwant ep model lib
+    now="$(date +%s)"
+    if ! command -v resolve_embed_pair >/dev/null 2>&1; then
+        for lib in "${BASH_SOURCE[0]%/*}/../../lib-embed-endpoint.sh" \
+                   "/usr/local/lib/tillandsias/lib-embed-endpoint.sh"; do
+            # shellcheck source=/dev/null
+            [ -r "$lib" ] && { . "$lib"; break; }
+        done
+    fi
+    command -v resolve_embed_pair >/dev/null 2>&1 || {
+        TILLANDSIAS_EMBED_ENDPOINT_VERDICT="skip:embed-pair:resolver-missing"
+        TILLANDSIAS_EMBED_REMEDY="this-image-lib-embed-endpoint.sh-predates-resolve_embed_pair-2749-mune:update-the-forge-image-or-set-TILLANDSIAS_EMBED_ENDPOINT"
+        return 1
+    }
+    want="$(embed_index_model "$dir" 2>/dev/null)" || want=""
+    want="${want:--}"
+    if [ -r "$FP_EMBED_CACHE" ] && IFS=' ' read -r kind ts cwant ep model < "$FP_EMBED_CACHE" \
+        && [ "$cwant" = "$want" ]; then
+        case "$kind:$ts" in
+            ok:*) export TILLANDSIAS_EMBED_ENDPOINT="$ep" TILLANDSIAS_EMBED_MODEL="$model"; return 0 ;;
+            fail:*[!0-9]* | fail:) ;;
+            fail:*)
+                if [ $((now - ts)) -lt "${FP_EMBED_REPROBE_SECS:-30}" ]; then
+                    TILLANDSIAS_EMBED_ENDPOINT_VERDICT="$ep"
+                    return 1
+                fi
+                ;;
+        esac
+    fi
+    if resolve_embed_pair "$dir" >/dev/null 2>&1; then
+        printf 'ok %s %s %s %s\n' "$now" "$want" "$TILLANDSIAS_EMBED_ENDPOINT" "$TILLANDSIAS_EMBED_MODEL" > "$FP_EMBED_CACHE" 2>/dev/null || true
+        return 0
+    fi
+    printf 'fail %s %s %s\n' "$now" "$want" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}" > "$FP_EMBED_CACHE" 2>/dev/null || true
+    return 1
+}
+
+# experts_retrieve_envelope <question> — ORDER 2768-kxhz (yoga's forge repro).
+# The binary reads TILLANDSIAS_EMBED_ENDPOINT and nothing else, so this server
+# used to exec it bare and answer "unsupported: no embedding endpoint" in every
+# forge whose env did not already carry the endpoint (the stock one), while the
+# same call with the endpoint set retrieved at 0.733. When the variable is
+# unset, the pair now comes from mcp_embed_pair -> lib-embed-endpoint.sh
+# resolve_embed_pair, the one resolver expert-serve and expert_capability use
+# (2749-mune), and is exported for the exec. A pair that cannot be resolved is
+# refused with the RESOLVER's verdict and remedy, never a bare "unsupported".
+# Run it in $(...): the exports stay in that subshell.
+experts_retrieve_envelope() {
+    local question="$1" sidx
+    if [ -n "$PLAN_BIN" ] && [ -z "$question" ]; then
+        unsupported_envelope "no question was supplied"
+        return 0
+    fi
+    if [ -z "$PLAN_BIN" ]; then
+        unsupported_envelope "no tillandsias-plan binary resolved — why: experts_retrieve runs tillandsias-plan experts-retrieve; remedy: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}, then call again (this server re-resolves the binary per call) — experts state: $(experts_state_line)"
+        return 0
+    fi
+    if [ -n "$(capability_gap "experts-retrieve")" ]; then
+        unsupported_envelope "this tillandsias-plan (${PLAN_BIN}) predates experts-retrieve (2677-iicq) — why: the binary this server resolved cannot serve the subcommand; remedy: install a current one (cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}) and call again, since this server re-resolves the binary on every call; if it still answers this, restart the MCP server (or the agent session) — experts state: $(experts_state_line)"
+        return 0
+    fi
+    if [ -z "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
+        sidx="$(sed -n 2p <<< "$(_tillandsias_spec_index_paths)")"
+        if ! mcp_embed_pair "$sidx"; then
+            unsupported_envelope "no embedding pair for the index model $(embed_index_model "$sidx" 2>/dev/null || printf 'backend-default') — why: ${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-unreachable:embed-pair:none} (lib-embed-endpoint.sh resolve_embed_pair); remedy: ${TILLANDSIAS_EMBED_REMEDY:-start-the-inference-service-or-set-TILLANDSIAS_EMBED_ENDPOINT} — experts state: $(experts_state_line)"
+            return 0
+        fi
+    fi
+    "$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
+        || unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — why: the binary failed after the embed pair resolved (${TILLANDSIAS_EMBED_ENDPOINT:-?} ${TILLANDSIAS_EMBED_MODEL:-?}); remedy: run tillandsias-plan experts-retrieve -- <question> by hand and fix what it prints — experts state: $(experts_state_line)"
+    return 0
+}
+
+# ORDER 2693-masq: the shell fallback embeds the query with the same prefix
+# as spec_index::query_prefix_for — Qwen3-Embedding takes its instruction,
+# a nomic index built with a document prefix takes `search_query: `, anything
+# else is bare. Keyed on the index's model, never on the host.
+_fp_query_prefix() {
+    local m="${1:-}"
+    case "${m,,}" in
+        *qwen3-embedding*)
+            printf 'Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage\nQuery: ' ;;
+        *)
+            local p=""
+            { read -r p < "${SPEC_INDEX_DIR:-/nonexistent}/.prefix"; } 2>/dev/null || true
+            [ -z "$p" ] || printf 'search_query: '
+            ;;
+    esac
+    return 0
+}
+
 spec_answer_envelope() {
     SPEC_INDEX_ROOT="$(_tillandsias_spec_index_paths | sed -n 1p)"
     SPEC_INDEX_DIR="$(_tillandsias_spec_index_paths | sed -n 2p)"
     local question="$1"
     [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)"
-    local embed_ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"
+    local embed_ep embed_model pair_refusal=""
+    # ORDER 2749-mune: endpoint and model as ONE decision. On failure nothing
+    # is handed over: an endpoint that does not list the model would only 404.
+    if mcp_embed_pair "$SPEC_INDEX_DIR"; then
+        embed_ep="$TILLANDSIAS_EMBED_ENDPOINT"
+        embed_model="$TILLANDSIAS_EMBED_MODEL"
+    else
+        unset TILLANDSIAS_EMBED_ENDPOINT
+        embed_ep=""
+        embed_model="$(embed_index_model "$SPEC_INDEX_DIR" 2>/dev/null)" || embed_model=""
+        if [ -n "$embed_model" ]; then export TILLANDSIAS_EMBED_MODEL="$embed_model"; else unset TILLANDSIAS_EMBED_MODEL; fi
+        case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in
+            model-not-served:*)
+                pair_refusal="no reachable embedding endpoint serves the index's model ${embed_model:-?} (${TILLANDSIAS_EMBED_ENDPOINT_VERDICT}) — why: a query embedded by another model, or sent to a backend without it, cannot retrieve; remedy: load ${embed_model:-the index model} on the inference service, or rebuild the spec index with a model it serves" ;;
+        esac
+    fi
     local synth_ep="${TILLANDSIAS_SPEC_EXPERT_ENDPOINT:-$embed_ep}"
-    local embed_model="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"  # ollama name; the -v1-GGUF LM-Studio name 404s on the enclave (919-vvyv D1)
     local synth_model="${TILLANDSIAS_SPEC_EXPERT_MODEL:-}"
     if [ -z "$question" ]; then
         unsupported_envelope "no question was supplied"
+        return 0
+    fi
+    if [ -n "$pair_refusal" ]; then
+        unsupported_envelope "$pair_refusal"
         return 0
     fi
     if [ -z "$PLAN_BIN" ]; then
@@ -970,14 +1101,26 @@ spec_answer_envelope() {
     if [ -z "$(capability_gap "ask")" ]; then
         # The spec expert's own model override wins; unset leaves the
         # pipeline's TILLANDSIAS_INFERENCE_MODEL default in charge.
+        # ORDER 2763-q2jq: stderr is CAPTURED, not discarded. A failing `ask`
+        # used to surface as "exited non-zero — experts state: degraded(...)",
+        # which blamed the experts state for whatever the binary had said
+        # (live: "read plan/index.yaml" in a project with no plan/).
+        local ask_err ask_out ask_rc=0
+        ask_err="$(mktemp "${TMPDIR:-/tmp}/forge-plan-ask.XXXXXX")" || ask_err=/dev/null
         if [ -n "${TILLANDSIAS_SPEC_EXPERT_MODEL:-}" ]; then
-            TILLANDSIAS_INFERENCE_MODEL="$TILLANDSIAS_SPEC_EXPERT_MODEL" \
-                "$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
-                || unsupported_envelope "tillandsias-plan ask exited non-zero — experts state: $(experts_state_line)"
+            ask_out="$(TILLANDSIAS_INFERENCE_MODEL="$TILLANDSIAS_SPEC_EXPERT_MODEL" \
+                "$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>"$ask_err")" || ask_rc=$?
         else
-            "$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
-                || unsupported_envelope "tillandsias-plan ask exited non-zero — experts state: $(experts_state_line)"
+            ask_out="$("$PLAN_BIN" ask --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>"$ask_err")" || ask_rc=$?
         fi
+        if [ "$ask_rc" -eq 0 ] && [ -n "$ask_out" ]; then
+            printf '%s\n' "$ask_out"
+        else
+            local ask_msg=""
+            [ "$ask_err" = /dev/null ] || ask_msg="$(grep -v '^warning:' "$ask_err" | tail -n 3 | tr '\n' ' ')"
+            unsupported_envelope "tillandsias-plan ask exited $ask_rc: ${ask_msg:-no stderr} — why: the spec expert binary failed before answering, so this is that error, not a missing index; remedy: fix what the error names (a stale binary: rebuild tillandsias-plan; then experts_retrieve still answers from the index) — experts state: $(experts_state_line)"
+        fi
+        [ "$ask_err" = /dev/null ] || rm -f "$ask_err"
         return 0
     fi
     # ORDER 569. spec-retrieve/spec-envelope arrived with order 547; anything
@@ -1040,7 +1183,7 @@ spec_answer_envelope() {
     qv="$work/query-vec.json"; top="$work/top.json"; synth="$work/synth.txt"; env="$work/env.json"
     # 1) embed the query (fail-soft)
     if ! curl -fsS "$embed_ep/embeddings" -H 'Content-Type: application/json' \
-        -d "$(jq -nc --arg m "$embed_model" --arg q "$question" '{model:$m, input:$q}')" 2>/dev/null \
+        -d "$(jq -nc --arg m "$embed_model" --arg q "$(_fp_query_prefix "$embed_model")$question" '{model:$m, input:$q}')" 2>/dev/null \
         | jq -c '.data[0].embedding' > "$qv" 2>/dev/null || [ ! -s "$qv" ]; then
         rm -rf "$work"
         # NAME THE /v1-VS-ROOT DISTINCTION (the macbook's finding, 718-ja7g).
@@ -1284,8 +1427,17 @@ msg_send_tool() {
 # If this is replaced by string concatenation again, the wire format becomes
 # shell-dependent and a strict MCP client starts dropping frames it cannot
 # parse — with no error anywhere in this server.
+# 2694-wkz5: ONE writer at a time on stdout. The background resources/subscribe
+# relay writes here too, and a frame over PIPE_BUF (4096) is not one atomic
+# write, so every complete frame is written under an exclusive lock.
+FORGE_PLAN_STDOUT_LOCK="${TMPDIR:-/tmp}/forge-plan-stdout.$$.lock"
 emit_frame() {
-    printf '%s\n' "$1"
+    if command -v flock >/dev/null 2>&1; then
+        { flock 9; printf '%s\n' "$1"; } 9>>"$FORGE_PLAN_STDOUT_LOCK"
+    else
+        until mkdir "$FORGE_PLAN_STDOUT_LOCK.d" 2>/dev/null; do sleep 0.01; done
+        printf '%s\n' "$1"; rmdir "$FORGE_PLAN_STDOUT_LOCK.d"
+    fi
 }
 
 rpc_result_text() {
@@ -1342,6 +1494,14 @@ rpc_result_text() {
         '{jsonrpc:"2.0", id:$id, result:{content:[{type:"text", text:.}]}}')"
 }
 
+# 2694-wkz5: resources/* go to the Lua relay, run by the plan binary.
+forge_plan_resources() {
+    [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)" || true
+    [ -x "$PLAN_BIN" ] || { echo "refused:no-plan-binary:forge-plan-resources" >&2; rpc_error "$id_json" -32002 "refused:no-plan-binary:forge-plan-resources"; return 0; }
+    "$PLAN_BIN" script run --helper "${BASH_SOURCE[0]%/*}/forge-plan-resources.lua" -- "$1" </dev/null \
+        | while IFS= read -r _fpr; do emit_frame "$_fpr"; done || true
+}
+
 rpc_error() {
     _re_id="$1"
     _re_code="$2"
@@ -1367,7 +1527,7 @@ while IFS= read -r line; do
     case "$method" in
         "initialize")
             emit_frame "$(jq -cn --argjson id "$id_json" \
-                '{jsonrpc:"2.0", id:$id, result:{protocolVersion:"2024-11-05", capabilities:{tools:{}}, serverInfo:{name:"forge-plan", version:"1.0.0"}}}')"
+                '{jsonrpc:"2.0", id:$id, result:{protocolVersion:"2024-11-05", capabilities:{tools:{}, resources:{subscribe:true}}, serverInfo:{name:"forge-plan", version:"1.0.0"}}}')"
             ;;
         "tools/list")
             # The tool table is a literal here (it contains no interpolation, so
@@ -1377,7 +1537,7 @@ while IFS= read -r line; do
             emit_frame "$(jq -c --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{tools:.}}' <<'TOOLS_JSON'
 [
                 {"name":"plan_check","description":"Run integrity + schema validation on the plan ledger (shell: tillandsias-plan check)","inputSchema":{"type":"object","properties":{}}},
-                {"name":"plan_status","description":"Get the status line of a packet by id or order number","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
+                {"name":"plan_status","description":"Get the status line of a packet by id or order number; detail=true adds the claim-relevant fields (title, owned_files, unscoreable, verifiable_closure, exit_criteria, the effective next_action and the newest events), each capped (order 1386-xht9)","inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"detail":{"type":"boolean"}},"required":["reference"]}},
                 {"name":"discipline_show","description":"BRANCH DISCIPLINE (order 1443-w79y). The project's branch-discipline seed (.tillandsias/branch-discipline.yaml) as JSON: level (0 bare, 1 integration branch + PRs, 2 work refs), per-rule enforcement (advised|warn|enforced), default_branch, integration branch per platform, work_ref and salvage grammar, and the seed's sha256 digest. source=default level=0 means the project has no seed and nothing is refused.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_ready","description":"List ready packets, optionally filtered by pickup role","inputSchema":{"type":"object","properties":{"role":{"type":"string"}}}},
                 {"name":"plan_blocked_by","description":"List packets directly blocked by a given packet","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
@@ -1388,8 +1548,9 @@ while IFS= read -r line; do
                 {"name":"plan_answer","description":"Answer a plan question as the CITED envelope {answer, citations[], freshness, confidence}. Every citation carries a repo-relative path and a line range whose span contains the packet it is offered as evidence for; verify with `tillandsias-plan verify-answer`. An answer with zero citations is returned as confidence=unsupported — the expert refuses rather than guesses.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"what is blocked by 394b\", \"everything downstream of 394\", \"what is ready for linux\", \"status of 394a\""}},"required":["question"]}},
                 {"name":"plan_next","description":"ORDER 606-xu52. Cold-start selector: at most FIVE cited, release-aware, role-compatible, dependency-clear, unleased claimable packets, ranked deterministically (priority, release-targeted first, order), each with why it ranked and its concrete next action. Release defaults from the folded '## ACTIVE RELEASE' heading beside the index; milestones and criteria holders are never offered as claims; no matching work returns the typed refusal 'unsupported: no claimable work ...'. Natural-language aliases via plan_answer: \"what's next?\" and \"what v0.5 work can I do on linux?\".","inputSchema":{"type":"object","properties":{"pickup_role":{"type":"string","minLength":1},"desired_release":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":5}},"additionalProperties":false}},
                 {"name":"methodology_path","description":"METHODOLOGY EXPERT (L0). Look up a YAML path in methodology.yaml and methodology/**/*.yaml and return the matched block plus a resolvable file:line, in the same CITED envelope as plan_answer. Query by full dotted path (methodology.runtime_language_policy.tlatoani_hard_no_python.rule), by path suffix (forge_cycle_budget.rule), or with * wildcards. An unknown path returns confidence=unsupported with zero citations — never the nearest key, never a guess.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"e.g. \"forge_cycle_budget.rule\", \"bar_raise_governance.authority\", \"multi_host_development.pull_merge_cadence.pre_push_gate.rule\""}},"required":["path"]}},
-                {"name":"methodology_ask","description":"METHODOLOGY EXPERT (L0). Route a canonical discipline question to its YAML path and answer it in the CITED envelope. Deterministic routing only: a question matching no route, or two routes, is refused as confidence=unsupported and the refusal lists the routed forms so you can re-ask methodology_path directly.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"may a forge cycle drain two packets?\", \"may I embed a script in base64?\", \"who may raise the scan bar?\", \"what happens to a dead mechanism with a live intent?\", \"which branch does macOS checkpoint to?\""}},"required":["question"]}},
-                {"name":"spec_answer","description":"FAT SPEC EXPERT (L1 RAG, orders 547/548). Answer a cross-cutting question about the whole spec corpus (openspec/specs + cheatsheets + methodology, ~950k tokens — too big for any context) as the same CITED envelope {answer, citations[], freshness, confidence=retrieved}. Retrieves the top spec sections (cosine over a local embedding index), synthesizes prose grounded ONLY in them, and keeps ONLY citations the answer actually used — verify with `tillandsias-plan verify-answer`. Use for JOIN-across-specs questions the deterministic plan/methodology experts refuse; those single-node lookups still go to plan_answer/methodology_ask. Fail-soft: returns confidence=unsupported (never a guess) when the index or an inference endpoint is unavailable, or when nothing retrieved scores above the coverage floor (out-of-corpus refusal, orders 821-73es/920-pxg6; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR / TILLANDSIAS_RETRIEVE_MIN_SCORE tune it).","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"how does the forge stay isolated from the host and control outbound network access?\", \"which specs govern async inference launch?\", \"how do the browser isolation specs interact with the enclave CA?\""}},"required":["question"]}},
+                {"name":"methodology_ask","description":"METHODOLOGY EXPERT (L0). Route a canonical discipline question to its YAML path and answer it in the CITED envelope. Deterministic routing only: a question matching no route, or two routes, is refused as confidence=unsupported and the refusal lists the routed forms so you can re-ask methodology_path directly. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"may a forge cycle drain two packets?\", \"may I embed a script in base64?\", \"who may raise the scan bar?\", \"what happens to a dead mechanism with a live intent?\", \"which branch does macOS checkpoint to?\""}},"required":["question"]}},
+                {"name":"spec_answer","description":"FAT SPEC EXPERT (L1 RAG, orders 547/548). Answer a cross-cutting question about the whole spec corpus (openspec/specs + cheatsheets + methodology, ~950k tokens — too big for any context) as the same CITED envelope {answer, citations[], freshness, confidence=retrieved}. Retrieves the top spec sections (cosine over a local embedding index), synthesizes prose grounded ONLY in them, and keeps ONLY citations the answer actually used — verify with `tillandsias-plan verify-answer`. Use for JOIN-across-specs questions the deterministic plan/methodology experts refuse; those single-node lookups still go to plan_answer/methodology_ask. Fail-soft: returns confidence=unsupported (never a guess) when the index or an inference endpoint is unavailable, or when nothing retrieved scores above the coverage floor (out-of-corpus refusal, orders 821-73es/920-pxg6; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR / TILLANDSIAS_RETRIEVE_MIN_SCORE tune it). Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"how does the forge stay isolated from the host and control outbound network access?\", \"which specs govern async inference launch?\", \"how do the browser isolation specs interact with the enclave CA?\""}},"required":["question"]}},
+                {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane, order 2677-iicq). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. relevance.verdict=no_relevant_hit means nothing cleared the index embedder's refusal floor (coverage names the floor and its source): the excerpts are listed anyway as the nearest chunks, not answers; do not cite them, follow relevance.remedy and fall back to search_code/grep_code. A hit is trustworthy only when above_floor is true. When any hit clears the floor, results list the above-floor hits first by score across tiers, then the below-floor ones (above_floor=false, kept as nearest chunks); each hit names its tier (project or cheatsheet) and ordering says which order applied. Use this first to gain context instead of grepping; read the cited span before acting on it. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"where does expert-serve decide when to shut down?\", \"how does the selector drop packets held on a sibling branch?\""}},"required":["question"]}},
                 {"name":"plan_decompose","description":"ADVERSARIAL DECOMPOSITION (order 920-pxg6). Decompose a natural-language query into adversarial prompt variants for concurrent hallucination-reducing dispatch. Returns a JSON array of {prompt, kind} pairs. Consumer is unaware this happens — transparent black box.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"The natural-language query to decompose, e.g. \"how does the plan expert work\""}},"required":["query"]}},
                 {"name":"plan_collect","description":"COLLECTION DEDUP (order 920-pxg6). Collect and deduplicate validated adversarial inference responses (first-wins seen-set dedup). Reads a JSON array of response objects from stdin, returns the collected envelope. All validated responses survive — no confidence threshold, no merging.","inputSchema":{"type":"object","properties":{"responses":{"type":"array","description":"Array of validated response objects with answer, citations, confidence, query_kind, source_prompt, why, affordances, why_not fields"}},"required":["responses"]}},
                 {"name":"expert_capability","description":"ORDER 569. Answer three questions about this session's expert WITHOUT reading source: what can I use RIGHT NOW, what would be available if this forge were RELAUNCHED (i.e. what the mounted checkout's sources provide), and is my current work therefore BLOCKED pending a relaunch. Returns the pinned machine line `expert_capability: now=<csv|none|stale-binary> after_relaunch=<csv|none> skew=<none|pending-build|relaunch-required|relaunch-regresses> blocked_capabilities=<csv|-> lost_on_relaunch=<csv|->` plus the one-sentence action. Read `skew` first: `pending-build` means WAIT AND RETRY (the async launch build will deliver it in this session); `relaunch-required` means retrying is FUTILE and you must relaunch the forge or rebuild by hand. Call this whenever an expert tool returns confidence=unsupported — it distinguishes 'the plan has no answer' from 'this binary cannot answer'.","inputSchema":{"type":"object","properties":{}}},
@@ -1412,13 +1573,28 @@ TOOLS_JSON
             unknown_tool=0
             invalid_params=0
             invalid_message=""
+            # ORDER 2768-kxhz: the binary is RE-RESOLVED on every call. A value
+            # cached at launch outlived an in-session install: yoga's forge put
+            # a current tillandsias-plan in ~/.local/bin, and this long-running
+            # server kept the image's older one, refusing "predates
+            # experts-retrieve" while the state line read ready. Resolving is a
+            # `capabilities` exec per candidate, cheap beside the call itself.
+            # An empty result keeps the old value, so a candidate that briefly
+            # vanishes mid-install does not blank a working server.
+            _fp_rebin="$(resolve_plan_bin)"
+            [ -z "$_fp_rebin" ] || PLAN_BIN="$_fp_rebin"
             case "$tool" in
                 "plan_check")
                     result=$(plan_query "check")
                     ;;
                 "plan_status")
-                    ref=$(echo "$args" | jq -r '.reference')
-                    result=$(plan_query "status" "$ref")
+                    # 1386-xht9: one jq read for both arguments (no new call site).
+                    IFS=$'\t' read -r ref detail < <(echo "$args" | jq -r '"\(.reference)\t\(.detail // false)"')
+                    if [ "$detail" = "true" ]; then
+                        result=$(plan_query "status" "$ref" "--detail")
+                    else
+                        result=$(plan_query "status" "$ref")
+                    fi
                     ;;
                 "discipline_show")
                     # Order 1443-w79y. Same JSON as `discipline show --json`;
@@ -1629,6 +1805,18 @@ TOOLS_JSON
                     question=$(echo "$args" | jq -r '.question // ""')
                     result=$(spec_answer_envelope "$question")
                     ;;
+                "experts_retrieve")
+                    # Order 2677-iicq (hybrid lane Y2). Scored excerpts, zero chat
+                    # calls; the binary prints one JSON object on every path.
+                    # `|| question=""`: under set -e a binary that cannot exec
+                    # (an override built against another glibc) would kill the
+                    # server here instead of reaching the envelope's diagnostics.
+                    question=""
+                    if [ -n "$PLAN_BIN" ]; then
+                        question=$("$PLAN_BIN" json get -r '.question // ""' <<< "$args") || question=""
+                    fi
+                    result=$(experts_retrieve_envelope "$question")
+                    ;;
                 "expert_capability")
                     # Order 569. Takes no arguments on purpose: the answer is a
                     # property of THIS session's artifact and THIS forge's
@@ -1791,12 +1979,9 @@ TOOLS_JSON
         "prompts/list")
             emit_frame "$(jq -cn --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{prompts:[]}}')"
             ;;
-        "resources/list")
-            emit_frame "$(jq -cn --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{resources:[]}}')"
-            ;;
-        "resources/templates/list")
-            emit_frame "$(jq -cn --argjson id "$id_json" '{jsonrpc:"2.0", id:$id, result:{resourceTemplates:[]}}')"
-            ;;
+        # 2694-wkz5: hand-off only; the relay to the lane is forge-plan-resources.lua.
+        "resources/subscribe") forge_plan_resources "$line" & ;;
+        "resources/"*) forge_plan_resources "$line" ;;
         "notifications/initialized")
             ;;
         *)

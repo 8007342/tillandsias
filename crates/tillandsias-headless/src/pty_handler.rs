@@ -1589,10 +1589,12 @@ mod tests {
     /// @trace plan/issues/guest-pty-write-wedge-2026-07-27.md
     #[tokio::test]
     async fn full_write_queue_past_deadline_kills_wedged_session() {
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-wedge-pty-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-wedge-pty-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         let (mut store, mut rx) = store();
         store
@@ -1697,10 +1699,12 @@ mod tests {
 
     #[tokio::test]
     async fn quiet_pty_pump_emits_empty_to_host_heartbeat() {
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-quiet-pty-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-quiet-pty-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         let (tx, mut rx) = mpsc::channel(64);
         let mut store = PtySessionStore {
@@ -1786,10 +1790,12 @@ mod tests {
     #[tokio::test]
     async fn guest_pty_clears_echo_family_but_keeps_isig() {
         use nix::sys::termios::{LocalFlags, tcgetattr};
-        let hermetic_home = std::env::temp_dir()
-            .join(format!("tillandsias-echo-pty-{}", std::process::id()))
-            .to_string_lossy()
-            .into_owned();
+        let hermetic_home = tillandsias_core::test_scratch::path(format!(
+            "tillandsias-echo-pty-{}",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
         std::fs::create_dir_all(&hermetic_home).expect("hermetic HOME creates");
         let (mut store, _rx) = store();
         store
@@ -1904,6 +1910,52 @@ mod tests {
             "XDG_RUNTIME_DIR must be seeded exactly once, from the uid the home \
              came from — the systemd units pin /run/user/0 for root"
         );
+    }
+
+    /// 922-hm3n criterion 3: the exec environment cannot DRIFT APART from the
+    /// systemd units' HOME/XDG pins. Each side was pinned by its own literal;
+    /// this derives root's pair from child_env (via the passwd reader, the path
+    /// production takes) and requires every provisioning path's unit source to
+    /// carry exactly that pair — change either side alone and this goes red.
+    #[test]
+    fn child_env_root_pair_matches_every_provisioning_units_pins() {
+        let home = home_from_passwd("root:x:0:0:root:/root:/bin/bash\n", 0)
+            .expect("root resolves from a root passwd line");
+        let out = child_env_with_home(&[], Some((0, home)));
+        let get = |k: &str| {
+            out.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| panic!("{k} not seeded"))
+        };
+        let (h, x) = (get("HOME"), get("XDG_RUNTIME_DIR"));
+        for (path, src) in [
+            (
+                "vm-layer/src/vz.rs",
+                include_str!("../../tillandsias-vm-layer/src/vz.rs"),
+            ),
+            (
+                "vm-layer/src/wsl.rs",
+                include_str!("../../tillandsias-vm-layer/src/wsl.rs"),
+            ),
+            (
+                "windows-tray/src/wsl_lifecycle.rs",
+                include_str!("../../tillandsias-windows-tray/src/wsl_lifecycle.rs"),
+            ),
+        ] {
+            for pin in [
+                format!("Environment=HOME={h}\n"),
+                format!("Environment=XDG_RUNTIME_DIR={x}\n"),
+            ] {
+                let escaped = pin.replace('\n', "\\n");
+                assert!(
+                    src.contains(&pin) || src.contains(&escaped),
+                    "{path} lacks `{}`: the exec-guest environment and the unit \
+                     have drifted apart (922-hm3n)",
+                    pin.trim_end()
+                );
+            }
+        }
     }
 
     /// A caller-provided XDG_RUNTIME_DIR must WIN, exactly like PATH and HOME.

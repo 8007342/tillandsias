@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: git-mirror-approle-rotated-before-secretid-ttl
+    field: status
+    value: in_progress
+    ts: "2026-12-10T02:54:18Z"
+    host: memo
+events:
+  - packet_id: git-mirror-approle-rotated-before-secretid-ttl
+    event: {type: claimed, ts: "2026-12-10T02:54:18Z", host: memo, summary: "claimed by memo on work/2568-yu6q: rotate a running mirror's AppRole SecretID before secret_id_ttl - token_max_ttl (injected-clock decision + ordered accessor destroy)"}

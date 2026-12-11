@@ -1,4 +1,4 @@
--- @trace order:1800-nvsc, order:1799-5kvy
+-- @trace order:1800-nvsc, order:1799-5kvy, order:2704-4iuv, order:2705-ge2i
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-litmus-decide.lua — scripts/lua/litmus-decide.lua's contract, arm by
@@ -24,6 +24,13 @@
 --   8 GREP        file-grep: present ok, absent-but-found names file:line,
 --                 an empty population is could-not-run, count min/max
 --   9 FAMILY      an unknown family is could-not-run, exit 3, naming the known
+--                 ones
+--  10a ENV-WRITE  the environment could-not-run leaves no cache entry on disk
+--  10 ENV         a missing linker (2704-4iuv) is could-not-run:…:environment,
+--                 uncached, and the same tree is judged fresh once fixed
+--  11 TESTFAIL    cargo's "error: test failed" tail is a named FAILED test (2705-ge2i)
+--  12 COMPILE     error[E…] + "could not compile" is still compile-error
+--  13 SPAWNFAIL   a test binary the host could not execute is environment, uncached
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-litmus-decide.lua [-- --plan <bin>]
 
@@ -67,6 +74,10 @@ fs.write(REL .. "/bin/cargo", table.concat({
     "  green) cat \"$d/green.out\"; exit 0;;",
     "  failed) cat \"$d/failed.out\"; exit 101;;",
     "  empty) printf 'running 0 tests\\n\\ntest result: ok. 0 passed; 0 failed; 0 ignored\\n'; exit 0;;",
+    "  linker) cat \"$d/linker.out\"; exit 101;;",
+    "  testfail) cat \"$d/testfail.out\"; exit 101;;",
+    "  compile) cat \"$d/compile.out\"; exit 101;;",
+    "  spawnfail) cat \"$d/spawnfail.out\"; exit 101;;",
     "  lock) if [ \"$n\" -eq 1 ]; then echo 'Blocking waiting for file lock on build directory'; exit 101; fi; cat \"$d/green.out\"; exit 0;;",
     "esac",
     "echo 'fake cargo: unknown mode' >&2; exit 2",
@@ -91,6 +102,38 @@ fs.write(REL .. "/bin/failed.out", table.concat({
     "assertion failed: span.contains(id)",
     "",
     "test result: FAILED. 2 passed; 1 failed; 0 ignored",
+    "",
+}, "\n"))
+-- 2704-4iuv: what yoga's host printed (no cc); the same tree passes in the toolbox
+fs.write(REL .. "/bin/linker.out", table.concat({
+    "   Compiling tillandsias-plan v0.1.0",
+    "error: linker `cc` not found",
+    "  |",
+    "  = note: No such file or directory (os error 2)",
+    "",
+    "error: could not compile `tillandsias-plan` (lib test) due to 1 previous error",
+    "",
+}, "\n"))
+-- 2705-ge2i: cargo's real tail after one failing test, a real compile error,
+-- and a test binary that could not be executed (the host, not the tree)
+fs.write(REL .. "/bin/testfail.out", fs.read(REL .. "/bin/failed.out")
+    .. "error: test failed, to rerun pass `-p tillandsias-plan --lib`\n")
+fs.write(REL .. "/bin/compile.out", table.concat({
+    "   Compiling tillandsias-plan v0.1.0",
+    "error[E0425]: cannot find value `nope` in this scope",
+    "  --> crates/tillandsias-plan/src/answer.rs:12:5",
+    "",
+    "error: could not compile `tillandsias-plan` (lib test) due to 1 previous error",
+    "",
+}, "\n"))
+fs.write(REL .. "/bin/spawnfail.out", table.concat({
+    "error: test failed, to rerun pass `-p tillandsias-plan --lib`",
+    "",
+    "Caused by:",
+    "  could not execute process `/t/debug/deps/tillandsias_plan-0123abcd` (never executed)",
+    "",
+    "Caused by:",
+    "  Permission denied (os error 13)",
     "",
 }, "\n"))
 local function mode(m) fs.write(REL .. "/bin/mode", m .. "\n"); fs.write(REL .. "/bin/calls", "0\n") end
@@ -204,6 +247,60 @@ rc, so, se = decide("no-such-family")
 arm(9, "FAMILY: an unknown family is could-not-run naming the known ones",
     rc == 3 and text.starts_with(first_line(so), "could-not-run:litmus-decide:unknown-family:no-such-family") and text.contains(se, "cargo-test, file-grep"),
     "rc=" .. rc .. " stdout=" .. first_line(so))
+
+-- 10 ENV (2704-4iuv): a missing linker is could-not-run:…:environment, never a
+-- compile-error refusal, and it is NOT cached: the same call runs the producer
+-- again, and once the toolchain is there the same tree is judged fresh (miss).
+mode("linker")
+-- the cache directory as the decider sees it (cwd = ROOT); fs.list is blind
+-- under the gitignored target/, so ask ls
+local CACHE_ABS = ROOT .. "/target/plan-scratch/litmus-decide-cache"
+local function cache_files()
+    local r = run({ "ls", "-1", CACHE_ABS })
+    local set = {}
+    for _, l in ipairs(text.lines(r.stdout or "")) do if l ~= "" then set[l] = true end end
+    return set
+end
+local before = cache_files()
+rc, so, se = decide("cargo-test", "--package", "arm10", "--name", "pins")
+local written = {}
+for f in pairs(cache_files()) do if not before[f] then written[#written + 1] = f end end
+arm("10a", "ENV-WRITE: an environment could-not-run writes NO cache entry (the write guard, apart from the read-side discard)",
+    #written == 0, "new cache files: " .. table.concat(written, " "))
+local rc2, so2 = decide("cargo-test", "--package", "arm10", "--name", "pins")
+local env_calls = calls()
+fs.write(REL .. "/bin/mode", "green\n")
+local rc3, so3 = decide("cargo-test", "--package", "arm10", "--name", "pins")
+arm(10, "ENV: a missing linker is could-not-run:environment (exit 3), uncached; the toolchain fixed, the same tree is a fresh ok",
+    rc == 3 and text.starts_with(first_line(so), "could-not-run:pins:environment:linker-missing:cc")
+        and rc2 == 3 and env_calls == 2
+        and rc3 == 0 and text.contains(first_line(so3), "cache=miss"),
+    "rc=" .. rc .. " " .. first_line(so) .. " | rc2=" .. rc2 .. " calls=" .. tostring(env_calls) .. " | rc3=" .. rc3 .. " " .. first_line(so3))
+
+-- 11 TESTFAIL (2705-ge2i): cargo's "error: test failed, to rerun pass …" after a
+-- failing test is a FAILED test, named, never a compile error.
+mode("testfail")
+rc, so, se = decide("cargo-test", "--package", "arm11", "--name", "pins")
+arm(11, "TESTFAIL: cargo's 'error: test failed' tail is refused:failed=1 naming the test, not compile-error",
+    rc == 1 and text.starts_with(first_line(so), "refused:pins:failed=1")
+        and text.contains(se, "FAILED answer::tests::span_contains_claim"),
+    "rc=" .. rc .. " " .. first_line(so))
+
+-- 12 COMPILE: error[E…] plus "could not compile" is still refused:compile-error
+mode("compile")
+rc, so, se = decide("cargo-test", "--package", "arm12", "--name", "pins")
+arm(12, "COMPILE: error[E0425] and 'could not compile' are refused:compile-error",
+    rc == 1 and text.starts_with(first_line(so), "refused:pins:compile-error"), "rc=" .. rc .. " " .. first_line(so))
+
+-- 13 SPAWNFAIL: a test binary the host could not execute is environment-shaped:
+-- could-not-run:environment, and the producer runs again (not cached as a verdict)
+mode("spawnfail")
+rc, so = decide("cargo-test", "--package", "arm13", "--name", "pins")
+rc2, so2 = decide("cargo-test", "--package", "arm13", "--name", "pins")
+arm(13, "SPAWNFAIL: a test failure that is a process the host could not execute is could-not-run:environment, uncached",
+    rc == 3 and text.starts_with(first_line(so), "could-not-run:pins:environment:process-spawn:")
+        and rc2 == 3 and calls() == 2,
+    "rc=" .. rc .. " " .. first_line(so) .. " | rc2=" .. tostring(rc2) .. " calls=" .. tostring(calls()))
 
 must(run({ "rm", "-rf", W }), "cleanup")
 if fail > 0 then

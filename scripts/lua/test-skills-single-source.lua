@@ -1,7 +1,7 @@
 -- @trace spec:methodology-accountability, order:631-wpkd, order:1238-u84w, order:1255-rvr7, order:1256-f7td, order:1247-amcu, order:2385-psbb
 -- @env PATH HOME
 --
--- test-skills-single-source.lua — fixture for scripts/check-skills-single-source.sh (order
+-- test-skills-single-source.lua — fixture for scripts/lua/check-skills-single-source.lua (order
 -- 631-wpkd). Ported from test-skills-single-source.sh (2385-psbb); same fifteen arms.
 --
 -- The layout rule was CLAIMED in prose and false for months, so both drift directions get a
@@ -34,9 +34,9 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("skills-single-source-fixture")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
-local CHECK = ROOT .. "/scripts/check-skills-single-source.sh"
-if not fs.exists("scripts/check-skills-single-source.sh") then T:refuse("checker-missing", CHECK) end
+local ROOT, PLAN = fixture.repo_root(), fixture.plan_binary()
+local CHECK = ROOT .. "/scripts/lua/check-skills-single-source.lua"
+if not fs.exists("scripts/lua/check-skills-single-source.lua") then T:refuse("checker-missing", CHECK) end
 
 local W = T:scratch()
 local function g(...)
@@ -89,7 +89,7 @@ local function link(rt, s)
 end
 
 local function run(runtimes)
-    local r = T:run{ SH, CHECK, cwd = W.abs, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
+    local r = T:run{ PLAN, "script", "run", CHECK, cwd = W.abs, timeout_ms = 60000, env_unset = { "TILLANDSIAS_*", "CARGO_TARGET_DIR" },
         env = { SKILLS_CHECK_ROOT = W.abs, SKILLS_CHECK_RUNTIMES = runtimes or ".harnessA .harnessB" } }
     return text.trim(r.stdout or ""), r.code, r.stderr or ""
 end

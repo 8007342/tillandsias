@@ -190,6 +190,20 @@ function T:short_scratch()
     return d
 end
 
+-- ORDER 2744-3yj4. A directory OUTSIDE the checkout, under /tmp, for a path a
+-- unix socket is bound under. short_scratch still lives under
+-- <checkout>/target/plan-scratch, and from a worktree nested in another
+-- checkout's target/work/ that alone ran a socket path past SUN_LEN (108).
+-- Absolute only (fs.* cannot reach it); removed by T:cleanup with find -delete.
+function T:short_tmp()
+    local r = proc.run{ argv = { "mktemp", "-d", "/tmp/tf.XXXXXX" }, timeout_ms = 10000 }
+    local p = text.trim(r.stdout or "")
+    if r.code ~= 0 or p == "" then self:refuse("setup-failed", "mktemp -d /tmp/tf.XXXXXX: " .. tostring(r.stderr)) end
+    self.tmps = self.tmps or {}
+    self.tmps[#self.tmps + 1] = p
+    return p
+end
+
 -- proc.run with argv given positionally; named fields pass through.
 -- ORDER 2305-zm8j. proc.run hands a child every TILLANDSIAS_* name and
 -- CARGO_TARGET_DIR, and a gate exports both. A fixture whose subject reads one
@@ -227,11 +241,23 @@ function M.gate_inherit(e)
     return e
 end
 
+-- ORDER 2392-2gm8. A command the door REFUSES (status policy_denied / policy_consent_required)
+-- returns ok=false, code=nil and raises nothing; that is the door's contract (a denial is a
+-- result). In a fixture it let an unchecked cleanup read as done: a refused `rm -rf` of a
+-- snapshot left the checkout's gate stamp borrowed while the run was green. So a refusal ends
+-- the fixture with refused:<name>:door-refused, naming the command, rule and remedy. A fixture
+-- whose SUBJECT is the refusal passes refusal_ok = true and gets the result back.
 function T:run(spec)
     local argv = {}
     for i, a in ipairs(spec) do argv[i] = a end
-    return proc.run{ argv = argv, cwd = spec.cwd, env = spec.env, env_unset = spec.env_unset, stdin = spec.stdin,
+    local r = proc.run{ argv = argv, cwd = spec.cwd, env = spec.env, env_unset = spec.env_unset, stdin = spec.stdin,
         timeout_ms = spec.timeout_ms or 120000 }
+    if not spec.refusal_ok and type(r.status) == "string" and r.status:match("^policy_") then
+        self:refuse("door-refused", table.concat(argv, " ") .. ": " .. r.status .. " (" .. tostring(r.rule_id) .. ") "
+            .. tostring(r.why) .. " — remedy: " .. tostring(r.remedy)
+            .. " (if the refusal is this fixture's subject, pass refusal_ok = true; 2392-2gm8)")
+    end
+    return r
 end
 
 -- Run, and refuse the whole test if the setup command fails.
@@ -261,6 +287,8 @@ end
 function T:cleanup()
     for _, d in ipairs(self.dirs) do scratch.rm(d.leaf) end
     self.dirs = {}
+    for _, p in ipairs(self.tmps or {}) do proc.run{ argv = { "find", p, "-delete" }, timeout_ms = 15000 } end
+    self.tmps = {}
 end
 
 function T:refuse(reason, detail)

@@ -9,7 +9,7 @@ STEP_DESC="Checking the Lua main-branch pre-push affordance (1443-sb9b)"
 STEP_LUA="scripts/lua/test-pre-push-main-branch-affordance.lua"
 STEP_ERROR="the main-branch affordance stopped reading the seed, refused a level-0 project, or stopped failing closed (1443-sb9b) — see the verdict line above"
 STEP_OK="Main-branch affordance passed"
-STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-25 darwin ok:main-branch-affordance:5 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:main-branch-affordance:5 arms at cdd4bf303"
 # ORDER 2155-gpar: runs alone, never beside a sibling step in the gate pool.
 STEP_SERIAL="builds with cargo into the shared target"
 STEP_LANES="cargo"

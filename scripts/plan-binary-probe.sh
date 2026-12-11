@@ -103,16 +103,24 @@ resolve_plan_binary() {
     # per-distro setting that can be turned back on without anyone touching this
     # repository, which is why this is fixed by ordering rather than left to the
     # environment.
+    #
+    # ORDER 2404-7yv4 — EVERY RELEASE BUILD, AND PATH, BEFORE ANY DEBUG BUILD. A crate's
+    # `cargo test` leaves target/debug/tillandsias-plan behind, and nothing keeps
+    # it current. With debug second in each group, a worktree without a release
+    # build answered that leftover ahead of the release copy on PATH (which
+    # check-plan-binary-current.sh keeps in ~/.local/bin): lenovinha 2026-11-26,
+    # three ci-release litmus red on one worktree only. Debug still answers when
+    # nothing else runs. Fixture: test-plan-binary-probe-release-over-debug.lua.
     for candidate in \
         ${ctd:+"$ctd/release/tillandsias-plan"} \
-        ${ctd:+"$ctd/debug/tillandsias-plan"} \
         ${ctd:+"$ctd/release/tillandsias-plan.exe"} \
-        ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
         ./target/release/tillandsias-plan \
-        ./target/debug/tillandsias-plan \
         ./target/release/tillandsias-plan.exe \
-        ./target/debug/tillandsias-plan.exe \
-        "$(command -v tillandsias-plan 2>/dev/null)"; do
+        "$(command -v tillandsias-plan 2>/dev/null)" \
+        ${ctd:+"$ctd/debug/tillandsias-plan"} \
+        ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
+        ./target/debug/tillandsias-plan \
+        ./target/debug/tillandsias-plan.exe; do
         [ -n "$candidate" ] || continue
         [ -f "$candidate" ] || continue
         # ORDER 1508-7s4w. On MSYS (Git Bash) an EXTENSIONLESS name whose `.exe`
@@ -438,7 +446,7 @@ ensure_fresh_plan_binary() {
 # the identical bug on a shared Windows/WSL checkout: a WSL build leaves a
 # Linux ELF at exactly that extensionless path beside the runnable `.exe`, the
 # exact-name match wins over the shell's `.exe` fallback, and the script dies
-# with "Exec format error" (~30s lost per run of regenerate-cheatsheet-index.sh
+# with "Exec format error" (~30s lost per run of the former regenerate-cheatsheet-index.sh
 # on the windows host — see
 # plan/issues/windows-host-tooling-hits-linux-elves-in-target-2026-08-16.md).
 #
@@ -502,4 +510,57 @@ resolve_target_binary() {
         done
     done
     return 1
+}
+
+# ── plan_lua_run: THE launcher for a Lua script (order 2770-4fk6) ────────────
+#
+#   plan_lua_run [--helper] <script.lua> [-- args...]
+#
+# Resolves the runner ONCE per shell, then either runs the script (its own
+# stdout, stderr and exit code, untouched) or prints ONE line on stdout and
+# returns 3:
+#   could-not-run:lua-host:<name>:no-plan-binary     nothing resolves
+#   could-not-run:lua-host:<name>:no-script-runner   the binary predates `script`
+#   could-not-run:lua-host:<name>:stale-plan-binary  crate sources are newer than it
+# <name> is the script's basename without .lua.
+#
+# WHY: each of local-ci.sh's ~22 launch sites resolved the binary its own way,
+# and a missing or stale host fell through as an empty command or an empty
+# report. Measured in source: the dead-env check then archived "pass"
+# ("treated as advisory-clean") when the runner never ran.
+#
+# A TILLANDSIAS_PLAN_BIN override skips the staleness test, as
+# ensure_fresh_plan_binary does: the caller named the binary. Call from the
+# repo root, the same contract as resolve_plan_binary.
+_pbp_lua_host() {
+    if [ "${_PBP_LUA_KEY-unset}" = "${TILLANDSIAS_PLAN_BIN-}" ] && [ -n "${_PBP_LUA_HOST:-}${_PBP_LUA_WHY:-}" ]; then
+        return 0
+    fi
+    _PBP_LUA_KEY="${TILLANDSIAS_PLAN_BIN-}"
+    _PBP_LUA_HOST="" _PBP_LUA_WHY=""
+    local bin
+    if ! bin="$(resolve_plan_binary)" || [ -z "$bin" ]; then
+        _PBP_LUA_WHY="no-plan-binary"; return 0
+    fi
+    case "$bin" in /*) ;; *) bin="$PWD/${bin#./}" ;; esac
+    if ! plan_binary_has "$bin" script; then
+        _PBP_LUA_WHY="no-script-runner"; return 0
+    fi
+    if [ -z "${TILLANDSIAS_PLAN_BIN:-}" ] && [ -d crates/tillandsias-plan ] && plan_binary_is_stale "$bin"; then
+        _PBP_LUA_WHY="stale-plan-binary"; return 0
+    fi
+    _PBP_LUA_HOST="$bin"
+}
+plan_lua_run() {
+    local helper=""
+    if [ "${1:-}" = "--helper" ]; then helper="--helper"; shift; fi
+    local script="${1:-}"
+    [ -n "$script" ] && shift
+    local name="${script##*/}"; name="${name%.lua}"
+    _pbp_lua_host
+    if [ -z "$_PBP_LUA_HOST" ]; then
+        printf 'could-not-run:lua-host:%s:%s\n' "${name:-<none>}" "$_PBP_LUA_WHY"
+        return 3
+    fi
+    "$_PBP_LUA_HOST" script run $helper "$script" "$@"
 }

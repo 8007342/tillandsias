@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-plan-experts-retrieve-resolves-embed-pair-and-plan-bin
+    field: status
+    value: completed
+    ts: "2026-12-11T05:45:41Z"
+    host: linux
+
+events:
+  - packet_id: forge-plan-experts-retrieve-resolves-embed-pair-and-plan-bin
+    event:
+      type: completed
+      ts: "2026-12-11T05:45:41Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2284 merged (12664ba8e): forge-plan.sh's experts_retrieve resolves the embed pair via resolve_embed_pair when TILLANDSIAS_EMBED_ENDPOINT is unset, and re-resolves the plan binary per call with a corrected remedy. Per-lane litmus 30 to 37 arms (stock env x5, binary swap, no-embedder control), red on #2260 and green after. LIVE PASS in yoga's forge (2026-12-10): stock env retrieved at 0.733, a mid-session binary swap needed no restart, and the old image lib gives the typed update-the-forge-image remedy.

@@ -218,7 +218,8 @@ evidence_bundle:
     - dependency_lock_hash
     - environment_profile
     - litmus_run_ids_and_results
-    # Produced by `scripts/trace-coverage.sh --json` since 2026-08-09.
+    # Produced by `scripts/lua/trace-coverage.lua --json` (scripts/trace-coverage.sh until
+    # 2624-tclu) since 2026-08-09.
     # Grammar: {specs, traced, ghost, annotations, files, ghost_specs[]}.
     #
     # It was a declared-but-unproduced field for its whole life before that.
@@ -588,7 +589,7 @@ carried_obligations:
     A carried obligation is a named, counted migration backlog that ordinary
     work burns down one small item at a time. It is the middle rung between a
     ratchet that only stops growth (check-shell-ratchet.lua,
-    check-jq-callsite-ratchet.sh: standing debt is never reddened, 1130-i6xj)
+    scripts/lua/check-jq-callsite-ratchet.lua: standing debt is never reddened, 1130-i6xj)
     and a gate that refuses the debt outright. Neither end retires a backlog of
     hundreds of items: the first leaves it flat (the shell-decider floor stood
     at 664 from 2026-10-02 across 23 integrations, 11 of which edited gate
@@ -627,11 +628,15 @@ carried_obligations:
     One commit trailer on any commit in the change,
     `Carried-Waiver: <backlog> <reason>`, one line, reason free text at the
     gentle stage. Conventional reasons, so the tally can group them:
-    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>`,
-    `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
+    `too-big:<item>:<lines>` (budget rule below), `blocked-by:<order>` ONLY if
+    that row really blocks this work (2720-4w7t: a preferred form pulled an
+    agent into naming a live row that blocked nothing; a false reason is a
+    false record), `no-item-in-reach`, `conflict:<work-ref>` (another open ref already ports
     it), `uncounted-item:<path>` (the change DID port or retire a shell decider,
     but one outside the counter's population, e.g. an `audit-` script, so the
-    counter cannot see the payment; 1577-57u3 is the counter fix). Waivers are
+    counter cannot see the payment; 1577-57u3 is the counter fix), or
+    otherwise a FREE-TEXT reason that states the real situation, which counts
+    exactly as the conventional ones do at the gentle stage. Waivers are
     COUNTED, NOT JUDGED: no reviewer weighs a reason, the
     landing records it, and the stall trigger reads the counts. A PR-body line
     is not the record: the land queue reads only number, headRefName and
@@ -718,6 +723,18 @@ carried_obligations:
     - name: shell-to-lua
       stage: gentle
       since: "2026-10-10"
+      module_bound: >
+        RULED 2026-12-01 by The Tlatoāni (order 2524-mbnd). The obligation is
+        diff-local and module-bound: if your change touches module X, migrate
+        AT LEAST ONE script from X's list
+        (plan/issues/shell-to-lua-module-bound-2026-12-01.md). Migrating the
+        whole bundle is welcome, and the cleanup may matter more than the
+        originally intended work. Scripts in untouched modules are never
+        owed, and the waiver trailer counts on any commit in the push range.
+        The hook change that enforces this is 2524-mbnd. MIGRATE-NOW
+        scripts are scheduled rows, and KEEP-SHELL scripts are never owed.
+        Why: 71 waivers in two weeks on one host, and unrelated ports forced
+        onto fixes (velocity retro 2026-12-01).
       area:
         - scripts/check-*.sh
         - scripts/test-*.sh

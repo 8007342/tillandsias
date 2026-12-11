@@ -23,7 +23,8 @@ spec: ci-release
 phase: pre-build
 description: >
   Pin that a mode-only regression cannot cross the gate: gate-stamp.sh
-  fingerprints st_mode so a chmod goes stale, and check-script-exec-bits.sh
+  fingerprints st_mode so a chmod goes stale, and check-script-exec-bits (Lua
+  since 2754-yygq)
   reads the WORKTREE as well as the index so the refusal lands before staging.
   The fixture carries a mutation control proving the index-only guard misses the
   incident tree, and negative controls for the clean tree and for shebang-less
@@ -33,20 +34,20 @@ size: instant
 
 preconditions:
   - workspace contains scripts/gate-stamp.sh
-  - workspace contains scripts/check-script-exec-bits.sh
+  - workspace contains scripts/lua/check-script-exec-bits.lua
   - workspace contains scripts/lua/test-mode-only-regression-887-bz88.lua
   - git and bash are available in PATH
 
 critical_path:
   - step: "guards and fixture parse and the fixture is executable"
-    command: "bash -n scripts/gate-stamp.sh && bash -n scripts/check-script-exec-bits.sh && test -f scripts/lua/test-mode-only-regression-887-bz88.lua && echo 'ok: parses'"
+    command: "bash -n scripts/gate-stamp.sh && test -f scripts/lua/check-script-exec-bits.lua && test -f scripts/lua/test-mode-only-regression-887-bz88.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
   - step: "all fixture arms pass (stamp sees st_mode, worktree arm refuses pre-staging, mutation control, negative controls)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mode-only-regression-887-bz88.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:mode-only-regression-fixture:all"
+    success_pattern: "^ok:mode-only-regression-fixture:(11|8) arms$"
 
   - step: "the stamp still emits an exec-bit field (the frame must not silently revert to content-only)"
     command: "if grep -q 'execbits\\[i\\]' scripts/gate-stamp.sh && grep -c '%s' scripts/gate-stamp.sh >/dev/null && grep \"printf 'file\" scripts/gate-stamp.sh | grep -q 'execbits'; then echo 'ok: exec-bit framed'; else echo 'FAIL: the file frame lost its exec-bit field'; fi"
@@ -97,12 +98,12 @@ critical_path:
   # only the skip form across many runs, the memo behaviour is going unobserved
   # and that is worth filing — the skip text names itself so it can be grepped.
   - step: "1036-e5w9a: a worktree-only chmod does NOT move the stamp digest (889-8tcb's index-sourced rule)"
-    command: "set -e; v=scripts/check-litmus-pin-claims.sh; test -x \"$v\"; before=$(bash scripts/gate-stamp.sh compute); chmod -x \"$v\"; after=$(bash scripts/gate-stamp.sh compute); chmod +x \"$v\"; test \"$before\" = \"$after\" || { echo \"FAIL: the chmod moved the digest ($before -> $after) — 889-8tcb's index-sourced rule is broken\"; exit 1; }; echo 'ok: worktree chmod leaves the digest unchanged'"
+    command: "set -e; v=scripts/check-issue-citation-convention.sh; test -x \"$v\"; before=$(bash scripts/gate-stamp.sh compute); chmod -x \"$v\"; after=$(bash scripts/gate-stamp.sh compute); chmod +x \"$v\"; test \"$before\" = \"$after\" || { echo \"FAIL: the chmod moved the digest ($before -> $after) — 889-8tcb's index-sourced rule is broken\"; exit 1; }; echo 'ok: worktree chmod leaves the digest unchanged'"
     timeout_ms: 30000
     expected_behavior: "ok: worktree chmod leaves the digest unchanged"
 
   - step: "1036-e5w9b: with a warm stamp, a worktree-only chmod makes the memo refuse"
-    command: "v=scripts/check-litmus-pin-claims.sh; clean=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); case \"$clean\" in ok:gate-fresh*) : ;; *) echo \"skip:1036-e5w9b:no-warm-stamp memo says '$clean' — memo arm not exercised (arm 1036-e5w9a still proved digest invariance)\"; exit 0 ;; esac; chmod -x \"$v\"; out=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); chmod +x \"$v\"; case \"$out\" in stale:worktree-mode-drift*) echo 'ok: memo refuses on worktree mode drift' ;; *) echo \"FAIL: memo said '$out' for a worktree-only chmod\"; exit 1 ;; esac"
+    command: "v=scripts/check-issue-citation-convention.sh; clean=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); case \"$clean\" in ok:gate-fresh*) : ;; *) echo \"skip:1036-e5w9b:no-warm-stamp memo says '$clean' — memo arm not exercised (arm 1036-e5w9a still proved digest invariance)\"; exit 0 ;; esac; chmod -x \"$v\"; out=$(bash scripts/gate-stamp.sh memo-check check 2>&1 || true); chmod +x \"$v\"; case \"$out\" in stale:worktree-mode-drift*) echo 'ok: memo refuses on worktree mode drift' ;; *) echo \"FAIL: memo said '$out' for a worktree-only chmod\"; exit 1 ;; esac"
     timeout_ms: 30000
     success_pattern: "^(ok: memo refuses on worktree mode drift|skip:1036-e5w9b:no-warm-stamp )"
 
@@ -114,7 +115,7 @@ critical_path:
     success_pattern: "^(ok: clean tree still memoises|skip:1036-e5w9c:no-warm-stamp )"
 
 evidence:
-  artifact: "scripts/gate-stamp.sh + scripts/check-script-exec-bits.sh + scripts/lua/test-mode-only-regression-887-bz88.lua"
+  artifact: "scripts/gate-stamp.sh + scripts/lua/check-script-exec-bits.lua + scripts/lua/test-mode-only-regression-887-bz88.lua"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-25 — fixture 9/9 green. End-to-end on a
     scratch clone with a local bare remote and the real pre-push hook installed:

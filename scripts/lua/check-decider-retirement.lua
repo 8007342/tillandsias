@@ -60,11 +60,23 @@ local SELF_ROOT = ok(top) and text.trim(top.stdout or "") or ""
 if SELF_ROOT == "" then cnr("not-in-a-checkout") end
 
 -- An absolute path without resolving symlinks, as `cd DIR && pwd` gives.
+-- Lexical, in Lua: `realpath -s` is GNU-only (macOS's realpath has no -s and
+-- refused every --root, 2426-pyf6, measured on tlatoanis-macbook-air), and a
+-- resolving realpath would turn darwin's /tmp into /private/tmp.
 local function absdir(d)
     if not ok(proc.run({ argv = { "test", "-d", d }, timeout_ms = 10000 })) then return nil end
-    local r = proc.run({ argv = { "realpath", "-s", "--", d }, timeout_ms = 10000 })
-    if not ok(r) then return nil end
-    return text.trim(r.stdout or "")
+    local p = d:gsub("\\", "/")
+    if not (p:sub(1, 1) == "/" or p:match("^%a:/")) then
+        local r = proc.run({ argv = { "pwd" }, timeout_ms = 10000 })
+        if not ok(r) then return nil end
+        p = text.trim(r.stdout or "") .. "/" .. p
+    end
+    local lead, parts = p:match("^(%a:)") or "", {}
+    for seg in p:sub(#lead + 1):gmatch("[^/]+") do
+        if seg == ".." then if #parts > 0 then parts[#parts] = nil end
+        elseif seg ~= "." then parts[#parts + 1] = seg end
+    end
+    return lead .. "/" .. table.concat(parts, "/")
 end
 
 local ROOT = SELF_ROOT
@@ -136,10 +148,18 @@ local function run_decider(name)
             return "could-not-run:decider-retirement:no-script-runner:" .. name, ""
         end
     elseif name == "check-jq-callsite-ratchet" then
-        r = proc.run({ argv = { SH, script, "--root", ROOT }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        -- 2701-gr4c: a Lua decider since its port; it reads its population from --root.
+        r = proc.run({ argv = { PLAN, "script", "run", script, "--", "--root", ROOT }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        if r.status == "spawn_failed" then
+            return "could-not-run:decider-retirement:no-script-runner:" .. name, ""
+        end
     else
+        -- 2701-gr4c: check-sigpipe-verdict-pipelines-added is a Lua decider since its port.
         e.TILLANDSIAS_SIGPIPE_ROOT = ROOT
-        r = proc.run({ argv = { SH, script }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        r = proc.run({ argv = { PLAN, "script", "run", script }, cwd = SELF_ROOT, env = e, timeout_ms = 300000 })
+        if r.status == "spawn_failed" then
+            return "could-not-run:decider-retirement:no-script-runner:" .. name, ""
+        end
     end
     return text.lines(r.stdout or "")[1] or "", r.stderr or ""
 end
@@ -152,7 +172,12 @@ for _, d in ipairs({ "check-bash-dialect", "check-sigpipe-verdict-pipelines-adde
         local pn, pb = l:match("^population=(%d+) bootstrap=(%d+)$")
         if pn then n, b = tonumber(pn), tonumber(pb) end
     end
-    if v:find("scan-empty", 1, true) or v:find("empty-population", 1, true) or v:sub(1, 14) == "could-not-run:" then
+    -- 2632-iu72: an unusable BASE now answers could-not-run:...:base-unavailable
+    -- (it used to answer ok). The population is printed BEFORE the base check
+    -- precisely so it still counts here, so that one could-not-run is answered.
+    local base_only = n ~= nil and v:find(":base-unavailable", 1, true) ~= nil
+    if v:find("scan-empty", 1, true) or v:find("empty-population", 1, true)
+        or (v:sub(1, 14) == "could-not-run:" and not base_only) then
         out.line("blocked:decider-retirement:" .. d .. ":" .. v)
         unanswered = unanswered + 1
     elseif not n then

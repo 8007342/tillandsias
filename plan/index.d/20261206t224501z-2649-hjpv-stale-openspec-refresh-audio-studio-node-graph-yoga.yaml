@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga under the coordinator's stale-OpenSpec pool direction (macuahuitl-fedora 2026-12-06).
+packets:
+  - packet_id: openspec-change-audio-studio-node-graph-tasks-point-at-no-row-for-batches-2-and-3
+    order: 2649-hjpv
+    status: in_progress
+    kind: docs
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [openspec]
+    size: S
+    title: |
+      openspec change audio-studio-node-graph: batches 2 and 3 cite no row; refresh tasks.md to name 2090-ausx and 2649-f6tv, keep it open
+    context: |
+      23 days old, and hidden from the stale notice by its quoted created: date (2643-7t5a). Batch 1 tasks 1.1-1.7
+      are already ticked (2090-ausx, landed 81f04f3c6).
+    exit_criteria:
+      - 'Every open group heading in tasks.md names its row and that row state.'
+    unscoreable: 'a ledger-to-reality refresh of a planning document'
+    related: [2649-f6tv, 2647-kxci]
+    next_action: Refresh tasks.md on the work ref and land it.

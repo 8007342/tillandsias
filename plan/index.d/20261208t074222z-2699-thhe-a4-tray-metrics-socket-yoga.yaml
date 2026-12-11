@@ -1,0 +1,44 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at macuahuitl-fedora's direction (2026-12-08): A4 of the context-metered local-experts router.
+packets:
+  - packet_id: a4-tray-curated-metrics-socket-first-turn
+    order: "2699-thhe"
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [tray, metrics, privacy, router]
+    estimated_hours: 10
+    title: "A4: the tray's curated metrics socket, starting with ctx.first_turn; a daily digest out of tree, and only the weekly rollup in the repo"
+    context: |
+      Coordinator 2026-12-08. Unblocks 2689-fwzu (experts_feedback), which rides the same socket.
+      First event, ctx.first_turn: token count and source, chars, schema chars, budget and over, profile, model and
+      harness, taken from the router's x-context-* response headers (images/default/opencode-router.mjs: chars,
+      schema-chars, schema-tokens, tokens, token-source, budget, over, profile). Emitted once per session, on the
+      first local turn.
+      Shape:
+      - events, not polling: the router (or the harness side) PUSHES one event; nothing scrapes;
+      - ONE writer: the tray owns the socket and is the only process that writes the digest;
+      - the daily digest is written OUT OF TREE (the tray's state dir), and only a weekly rollup of counts is
+        committed to the repo;
+      - privacy by construction: an event carries counts, enums and ids, never prompt, answer or excerpt text.
+    exit_criteria:
+      - "The tray accepts ctx.first_turn events on one local socket and is the only writer of the daily digest, which lives outside the repo."
+      - "A privacy litmus: an event carrying any text field (prompt, answer, body, content, messages) or an over-long string is REFUSED, and the refusal is a typed verdict, not a silent drop; a counts-and-ids event is accepted. Both arms are asserted."
+      - "The router emits ctx.first_turn from its x-context-* values, once per session, without polling; a fixture shows exactly one event for a multi-turn session."
+      - "A weekly rollup (counts only) is the only artifact written into the repo, by an explicit command, never by the socket."
+    unscoreable: "pinned-elsewhere: the privacy litmus and the router fixture written in the same PR."
+    next_action: "Design the event schema and the socket's accept/refuse rule first (privacy arm), then the tray writer."
+    provenance: "macuahuitl-fedora 2026-12-08."
+    events:
+      - type: filed
+        ts: "2026-12-08T07:42:22Z"
+        host: yoga
+        summary: "filed in_progress; unblocks 2689-fwzu"
+status:
+  - packet_id: experts-feedback-to-tray-metrics-socket
+    field: blocked_by
+    value: a4-tray-curated-metrics-socket-first-turn
+    ts: "2026-12-08T07:42:22Z"
+    host: yoga

@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air at the coordinator's request (macuahuitl-fedora, after run235 evicted #1959 and #1962).
+packets:
+  - packet_id: gate-step-loader-refuses-a-lua-path-in-step-script
+    order: 2630-n2mm
+    status: ready
+    kind: fix
+    priority: p2
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [gate, build, shell-to-lua]
+    size: S
+    title: |
+      build.sh's gate-step loader accepts STEP_SCRIPT="<x>.lua" and runs it with bash, so a mislabelled Lua port fails only at the land gate as "line 1: --: command not found"
+    notes: |
+      MEASURED on tlatoanis-macbook-air 2026-12-06. Two ports (#1959 step 417, #1962 step 205)
+      wrote STEP_SCRIPT="scripts/lua/<name>.lua". build.sh _gs_one runs STEP_SCRIPT as
+      `_run bash "$_gs_root/$STEP_SCRIPT"` and only STEP_LUA through
+      `"$_gs_plan" script run`. run235 evicted both PRs. Through the real loop
+      (./build.sh --gate-steps . --gate-step 417), STEP_SCRIPT gives rc 1 with
+      "test-set-field-refuses-unknown-flags.lua: line 1: --: command not found", and STEP_LUA gives rc 0.
+      The loader already refuses a step that names neither field, or both
+      ("names both STEP_SCRIPT and STEP_LUA — a step names exactly one (1384-bqhy)"), but
+      nothing refuses a .lua path in STEP_SCRIPT, or a .sh path in STEP_LUA. Preflight did not
+      catch it either: both pushes passed relay-preflight.
+      Fix: add a refusal next to the both-fields check in build.sh's step loader, naming the
+      step file and the field to use, plus a fixture over a scratch gate-steps.d (as
+      test-script-run-verb.lua already does for the both-fields case).
+    exit_criteria:
+      - 'build.sh refuses a gate step whose STEP_SCRIPT ends in .lua (and one whose STEP_LUA does not), naming the step file and the right field, before running anything.'
+      - 'A fixture drives the real loader (./build.sh --gate-steps <scratch root>) with a STEP_SCRIPT=*.lua step and gets that refusal; with STEP_LUA it runs.'
+    unscoreable: |
+      The fixture this row adds does not exist yet, so no litmus can be named until it lands.

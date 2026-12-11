@@ -283,7 +283,8 @@ if [ "${CYCLE_PREFLIGHT_SKIP_BUILD:-0}" != "1" ]; then
     # colon-free so the pinned line arity is preserved.
     case "$(uname -s 2>/dev/null)" in
         MINGW* | MSYS* | CYGWIN*)
-            wsl_verdict="$(bash "$ROOT/scripts/wsl-plan-expert-ensure.sh" 2>/dev/null | tail -1)"
+            # 2421-7wvs: the outer lane is Lua; it re-execs the .sh's inner lane in the guest.
+            wsl_verdict="$(cd "$ROOT" && "$plan_bin" script run scripts/lua/wsl-plan-expert-ensure.lua 2>/dev/null | tail -1)"
             case "$wsl_verdict" in
                 ok:wsl-plan-expert:*) wsl_report="wsl-ok" ;;
                 skip:* | degraded:*) wsl_report="wsl-$(printf '%s' "$wsl_verdict" | tr ':' '-' | cut -c1-60)" ;;
@@ -364,33 +365,6 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
 fi
 plan_verdict="${plan_verdict}+services-${services_report}"
 
-# ORDER 975-rsgm. The service check answers "are the containers running?" and
-# cannot see a proxy that will START and then DIE because its certificate and
-# its private key no longer match. That is a real state this host sat in: five
-# cycles of `fail:enclave-service-start-failed:...:action=operator`, where the
-# cause was a CA regenerated without rotating the `tillandsias-ca-key` secret,
-# and squid's own last words named neither file.
-#
-# ADVISORY, never a gate — a desynced CA degrades egress, it does not make the
-# cycle unsafe, and a preflight that refuses on it would strand a host that can
-# still do most of its work.
-ca_report="skip"
-if [ -x "$ROOT/scripts/check-enclave-ca-consistency.sh" ]; then
-    _ca_err="$(mktemp)"
-    ca_line="$(bash "$ROOT/scripts/check-enclave-ca-consistency.sh" 2>"$_ca_err" | tail -1)"
-    case "$ca_line" in
-        ok:enclave-ca-consistent) ca_report="ok" ;;
-        desync:*|absent:*)
-            ca_report="${ca_line%%:*}"
-            cat "$_ca_err" >&2
-            ;;
-        skip:*) ca_report="skip" ;;
-        *) ca_report="no-verdict" ;;
-    esac
-    rm -f "$_ca_err"
-fi
-[ "$ca_report" = "ok" ] || [ "$ca_report" = "skip" ] && : || plan_verdict="${plan_verdict}+ca-${ca_report}"
-
 # Host-state security migration (order 791-swxt). Runs SILENTLY and never
 # touches this script's verdict line, so the pinned arity is unaffected.
 #
@@ -405,8 +379,10 @@ fi
 # Best-effort by construction: a failure here must never block a cycle (the
 # key being 0644 is bad, but refusing to work is worse), and the script is
 # idempotent, so the common path is two stat calls.
-if [ -x "$ROOT/scripts/clamp-ca-material.sh" ]; then
-    bash "$ROOT/scripts/clamp-ca-material.sh" --fix >/dev/null 2>&1 || true
+# 2623-f35p: a Lua door script now, run by the plan binary this preflight
+# already resolved; absent a binary it is skipped, as a missing .sh was.
+if [ -n "${plan_bin:-}" ] && [ -f "$ROOT/scripts/lua/clamp-ca-material.lua" ]; then
+    ( cd "$ROOT" && "$plan_bin" script run scripts/lua/clamp-ca-material.lua -- --fix ) >/dev/null 2>&1 || true
 fi
 
 # A guard/asset skew advisory used to run here (783-6rik,

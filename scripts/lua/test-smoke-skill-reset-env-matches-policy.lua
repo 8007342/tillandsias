@@ -24,7 +24,7 @@ local T = fixture.new("smoke-skill-reset-env")
 local ROOT = fixture.repo_root()
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary", "build one: cargo build --release -p tillandsias-plan") end
-if PLAN:sub(1, 1) ~= "/" then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
 local W = T:scratch()
 fs.mkdir(W.rel .. "/cwd"); fs.mkdir(W.rel .. "/bin")
 local CWD = W.abs .. "/cwd"
@@ -68,15 +68,22 @@ end
 local STUB = W.abs .. "/bin/tillandsias"
 fs.write(W.rel .. "/bin/tillandsias", '#!/bin/sh\necho "STUB-tillandsias $*"\n')
 T:must{ "chmod", "+x", STUB }
+-- 2418-q7rv: on Windows the run door spawns natively, and a #!/bin/sh stub is not an executable
+-- there (os error 193). CreateProcess tries <path>.exe for an extensionless path, so a native
+-- stub beside it, Git's true.exe (exits 0 whatever its args), runs under the SAME argv the policy
+-- judges. Unix never looks for the .exe.
+if fixture.posix_shell() ~= "bash" then
+    local t = T:run{ fixture.posix_shell(), "-s", "--", W.abs .. "/bin/tillandsias.exe", stdin = 'cp /usr/bin/true.exe "$1"\n' }
+    if t.code ~= 0 then T:refuse("no-native-stub", "could not copy Git's true.exe as the stub") end
+end
 local _, pe = plan{ "policy", "eval", "--", STUB, "--reset-state" }
 if pe ~= "consent:policy:soft-reset" then T:refuse("premise", "the stub argv left the soft-reset class ([" .. pe .. "])") end
 
--- A forge is a container of the forge IMAGE (the policy's own evidence); a toolbox is not one. The
--- record is outside fs's scope, so cat reads it.
-local rec = T:run{ "cat", "/run/.containerenv", timeout_ms = 10000 }
-local image = rec.code == 0 and ("\n" .. (rec.stdout or "")):match('\nimage="([^"\n]*)"') or ""
-local base = image:match("([^/]*)$")
-if base == "tillandsias-forge" or base:match("^tillandsias%-forge[:@]") then
+-- A forge is a container whose image carries the root-owned forge marker (the policy's own
+-- evidence since 2354-5biy; the image name alone no longer is). The marker is outside fs's scope,
+-- so cat reads it.
+local rec = T:run{ "cat", "/etc/tillandsias/forge", timeout_ms = 10000 }
+if rec.code == 0 and ("\n" .. (rec.stdout or "")):match("\nkind=forge\n") then
     out.line("skip: 2, 3, 4 the container record names the forge image; run on bare metal")
     T:finish()
 end

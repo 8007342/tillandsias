@@ -395,7 +395,11 @@ _CLASS_SET_MEMO=""      # computed once per run; empty until first asked
 # by scripts/lua/scan-cargo-test-repo-roots.lua --list (headless + its path-dep
 # closure), and gate step 954 runs that scanner's --check so a new embedded or
 # read path cannot be missed here. Every uncertainty in the scan WIDENS this.
-_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/materialize-macos-tar-to-img.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
+_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
+# ORDER 2440-8893: what the two clippy passes COMPILE IN, in the selector's grammar, GENERATED by
+# scripts/lua/scan-cargo-test-repo-roots.lua --list --workspace --compile-only (include*! targets, build.rs
+# reads). Run-time reads are not clippy's input; step 954 --checks this list (a gap refuses).
+_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/fleet-activity.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
 
 _class_set_once() {
     [ -n "$_CLASS_SET_MEMO" ] && return 0
@@ -406,7 +410,7 @@ _class_set_once() {
 
 # _class_may_skip <guard> <declared-classes...> — build.sh owns the DATA, the
 # library owns the RULE (change_class_may_skip), so the rule is reachable from
-# scripts/test-change-class.sh and the matrix stays where a reader of the gate
+# scripts/lua/test-change-class.lua and the matrix stays where a reader of the gate
 # will find it.
 _class_may_skip() {
     local guard="$1"; shift
@@ -582,18 +586,61 @@ _now_ms() {
     printf '%s' "$t"
 }
 
+# ORDER 839-veey: the CPU time (user + sys, ms) of every child this shell has waited for, into
+# _CPU_NOW, or -1 when it cannot be read. `times` is a builtin that reports THIS shell's
+# children, so it must run in this shell: inside $(...) it would report the subshell's (zero).
+# Hence a file, under the gitignored target/ (never /tmp: 2408-rkvd).
+_cpu_children_now() {
+    local f="${_PHASE_CPU_FILE:-$SCRIPT_DIR/target/.gate-phase-cpu}"
+    _CPU_NOW=-1
+    # 2633-t43m: defined before ANY return. With no target/ (a fresh worktree) the
+    # `times` write fails and the early return below used to leave _PSI_NOW unset,
+    # so the phase start died under set -u ("_PSI_NOW: unbound variable") and
+    # ./build.sh --gate-steps . --gate-step N never reached its step.
+    _PSI_NOW=-1
+    { times >"$f"; } 2>/dev/null || return 0
+    _CPU_NOW="$(awk 'NR == 2 { s = 0
+            for (i = 1; i <= 2; i++) { t = $i; m = t; sub(/m.*/, "", m); sec = t; sub(/^[0-9]+m/, "", sec); sub(/s$/, "", sec); s += m * 60000 + sec * 1000 }
+            printf "%d", s }' "$f" 2>/dev/null)" || _CPU_NOW=-1
+    [[ "$_CPU_NOW" =~ ^[0-9]+$ ]] || _CPU_NOW=-1
+    # ORDER 2421-mmbq: CPU time cannot tell contention from work it does not see (a podman
+    # container runs under conmon, outside this shell's children). The kernel's CPU
+    # pressure counter can: "some total" is the microseconds at least one task waited for
+    # a CPU. Read with the builtin, no subshell; -1 where there is no PSI (macOS, msys).
+    _PSI_NOW=-1
+    local _k _a _b _c _t
+    if [[ -r "${_PHASE_PSI_FILE:-/proc/pressure/cpu}" ]]; then
+        while read -r _k _a _b _c _t; do
+            if [[ "$_k" == some && "$_t" == total=* ]]; then _PSI_NOW=$(( ${_t#total=} / 1000 )); break; fi
+        done < "${_PHASE_PSI_FILE:-/proc/pressure/cpu}"
+    fi
+}
+
 _phase_close() {
     [[ -n "$_PHASE_NAME" ]] || return 0
-    local now elapsed work
+    local now elapsed work cpu
     now="$(_now_ms)"
     elapsed=$(( now - _PHASE_T0 ))
     [[ "$elapsed" -ge 0 ]] || elapsed=0
     work="$_PHASE_WORK_MS"
     [[ "$work" -ge 0 ]] || work=0
-    # span<TAB>work<TAB>name — `work` is -1 when the phase measured no `_run`,
-    # so a consumer can tell "measured zero work" from "nothing to measure".
+    # span<TAB>work<TAB>name<TAB>cpu — `work` is -1 when the phase measured no `_run`,
+    # so a consumer can tell "measured zero work" from "nothing to measure". `cpu` (839-veey)
+    # is the CPU its children used, -1 when it could not be read.
     [[ "$_PHASE_RAN_WORK" == 1 ]] || work=-1
-    _PHASE_LOG="${_PHASE_LOG}${elapsed}	${work}	${_PHASE_NAME}
+    _cpu_children_now
+    cpu=-1
+    if [[ "${_PHASE_CPU0:--1}" -ge 0 && "$_CPU_NOW" -ge 0 ]]; then
+        cpu=$(( _CPU_NOW - _PHASE_CPU0 ))
+        [[ "$cpu" -ge 0 ]] || cpu=-1
+    fi
+    # `psi` (2421-mmbq): the CPU-pressure stall during the phase, ms; -1 without PSI.
+    local psi=-1
+    if [[ "${_PHASE_PSI0:--1}" -ge 0 && "$_PSI_NOW" -ge 0 ]]; then
+        psi=$(( _PSI_NOW - _PHASE_PSI0 ))
+        [[ "$psi" -ge 0 ]] || psi=-1
+    fi
+    _PHASE_LOG="${_PHASE_LOG}${elapsed}	${work}	${_PHASE_NAME}	${cpu}	${psi}
 "
     _PHASE_NAME=""
 }
@@ -692,13 +739,55 @@ _pf_sweep_fixture_scratch() {  # $1 = guard path, $2 = its pid, $3 = outfile
         echo "swept:fixture-scratch-failed:$_d" >> "$3.swept"
     fi
 }
+# ORDER 2604-yg5s. A KILLed guard's LUA FIXTURE-KIT SCRATCH. The kit's root is
+# target/plan-scratch (lib/lua/common/fixture.lua, 2106-scrt), which none of the
+# sweeps above reach. Measured 2026-12-05: a deadline KILL left a fixture's git
+# worktree REGISTERED in the checkout's .git, and the root held 876 leftover
+# leaves. The scratch door records the guard tag the launcher exports beside each
+# top-level leaf (<root>/.guard-tags/<leaf>), so this sweeps EXACTLY the leaves
+# whose record names the killed guard's tag. That attribution is by name, never
+# by age, so a sibling guard's leaves cannot be touched. It unregisters any
+# worktree under such a leaf first, then removes the leaf and its record.
+# Recorded as swept:kit-worktree:<path> and swept:kit-scratch:<path>.
+_pf_sweep_kit_scratch() {  # $1 = guard tag, $2 = outfile
+    local _root _rec _tag _leaf _k _wt
+    _root="$(cd "$SCRIPT_DIR/target/plan-scratch" 2>/dev/null && pwd -P)" || return 0
+    [ -n "$1" ] && [ -d "$_root/.guard-tags" ] || return 0
+    for _rec in "$_root/.guard-tags"/*; do
+        [ -f "$_rec" ] || continue
+        _tag=""; read -r _tag < "$_rec" || true
+        [ "$_tag" = "$1" ] || continue
+        _leaf="$_root/${_rec##*/}"
+        # 1753-p925: listed into a file, never `< <(git …)`
+        git -C "$SCRIPT_DIR" worktree list --porcelain > "$2.kitwt" 2>/dev/null || : > "$2.kitwt"
+        while read -r _k _wt; do
+            [ "$_k" = worktree ] || continue
+            case "$_wt" in
+                "$_leaf"/*|"$_leaf")
+                    # -f -f: a guard KILLed inside `git worktree add` leaves it locked
+                    if git -C "$SCRIPT_DIR" worktree remove -f -f "$_wt" >/dev/null 2>&1; then
+                        echo "swept:kit-worktree:$_wt" >> "$2.swept"
+                    else
+                        echo "swept:kit-worktree-failed:$_wt" >> "$2.swept"
+                    fi ;;
+            esac
+        done < "$2.kitwt"
+        rm -f "$2.kitwt"
+        if [ ! -e "$_leaf" ] || rm -rf "$_leaf"; then
+            echo "swept:kit-scratch:$_leaf" >> "$2.swept"
+            rm -f "$_rec"
+        else
+            echo "swept:kit-scratch-failed:$_leaf" >> "$2.swept"
+        fi
+    done
+}
 # ORDER 1630-dwab. A KILLed guard's DECLARED IN-CHECKOUT ARTIFACTS. A writer
 # that must keep its copies beside the scripts it copies is declared in
 # scripts/portability/checkout-writers.txt (1611-imnj), and its declaration may
 # name what it leaves: `<writer> artifacts=<basename-glob> <reason>`. Its traps
 # remove them, and a KILL runs no trap. The guard the door killed is that
 # writer, or names the writer's path in its own source (the lc-numeric signal
-# .lua runs scripts/test-awk-float-lc-numeric.sh). Only UNTRACKED files whose
+# .lua runs scripts/lua/test-awk-float-lc-numeric.lua). Only UNTRACKED files whose
 # basename matches are removed, each by its literal path, never a glob rm, so
 # a tracked file can never go. Recorded as `swept:declared-artifact:<path>`.
 _pf_sweep_declared_artifacts() {  # $1 = guard path (roster-relative), $2 = outfile
@@ -1103,10 +1192,17 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
     # ORDER 1650-fb7z: the guard's start mark, against which a lock it may
     # leave is dated (_pf_sweep_index_lock)
     : > "$_out.start" 2>/dev/null || true
+    # ORDER 2604-yg5s: the guard tag. The Lua scratch door records it beside every
+    # top-level leaf the guard (or a child it spawns) creates, as
+    # <root>/.guard-tags/<leaf>, so _pf_sweep_kit_scratch can sweep a KILLed
+    # guard's leaves by name. <stem>.<pid>, where pid is THIS subshell: it is $!
+    # below and the pid exec keeps. `sh -c 'echo $PPID'` reads it on bash 3.2,
+    # which has no BASHPID.
+    local _gstem="${_p##*/}"; _gstem="${_gstem%.sh}"; _gstem="${_gstem%.lua}"
     if [ -n "$_PF_SETSID" ]; then
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec setsid "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     else
-        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
+        ( { [ -z "$_gtmp" ] || export TMPDIR="$_gtmp"; }; export GIT_OPTIONAL_LOCKS=0; export TILLANDSIAS_GUARD_TAG="$_gstem.$(sh -c 'echo "$PPID"')"; cd "$SCRIPT_DIR" && exec "${_runner[@]}" ${_a[@]+"${_a[@]}"} ) >"$_out" 2>&1 </dev/null &
     fi
     _pid=$!
     _pf_now; _t0=$_PF_NOW
@@ -1136,6 +1232,7 @@ _pf_run_guard() {  # $1 = path, $2 = deadline seconds (0 = none), $3 = outfile, 
         kill -KILL "-$_pid" 2>/dev/null || kill -KILL "$_pid" 2>/dev/null
         wait "$_pid" 2>/dev/null
         _pf_sweep_fixture_scratch "$_p" "$_pid" "$_out"
+        _pf_sweep_kit_scratch "$_gstem.$_pid" "$_out"
         _pf_sweep_declared_artifacts "$_p" "$_out"
         _pf_sweep_index_lock "$_out.start" "$_out"
         rm -f "$_out.start"
@@ -1185,15 +1282,17 @@ _pf_predecide() {  # $1 = roster path, $2 = label
     # in the guard, as STEP_SECOND_REGIME does) and feeds the SAME
     # declared-skip category as the table above, with the same line shape.
     # Three limits, each enforced here: the REASON is required (a bare
-    # declaration runs anyway); only fixtures (scripts/test-*) may declare,
+    # declaration runs anyway); only fixtures (scripts/test-* and, spelled
+    # `-- preflight: gate-only — <reason>`, scripts/lua/test-*: 2607-9ffc, a
+    # port whose `--` copy was dead here and leaked podman state) may declare,
     # because a check-* is a push decider the door exists to run; and the
     # full gate still runs every declared guard.
     # (`gate-only-decider`, 1518-8p5k below, is a different token: excluded here.)
-    _go="$(sed -n '1,40{/^# preflight: gate-only-decider/d;s/^# preflight: gate-only[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1)"
-    if [ -n "$(sed -n '1,40{/^# preflight: gate-only-decider/d;/^# preflight: gate-only/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
+    _go="$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/d;s/^(#|--) preflight: gate-only[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1)"
+    if [ -n "$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/d;/^(#|--) preflight: gate-only/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
         _reason="$(printf '%s' "$_go" | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
         case "$_p" in
-            scripts/test-*)
+            scripts/test-*|scripts/lua/test-*)
                 if [ -n "$_reason" ]; then
                     echo "skip:preflight:$_l:gate-only — $_reason"
                     return 10
@@ -1213,11 +1312,13 @@ _pf_predecide() {  # $1 = roster path, $2 = label
     # decider to the rendering flips it exists for. Distinct from `gate-only`
     # above, which a check-* may not use: this token is honoured only for a
     # check-* that NO pre-push hook runs (the push lane keeps every decider it
-    # has), only with a reason, and the full gate still runs it.
-    if [ -n "$(sed -n '1,40{/^# preflight: gate-only-decider/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
-        _reason="$(sed -n '1,40{s/^# preflight: gate-only-decider[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1 | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
+    # has), only with a reason, and the full gate still runs it. ORDER 2672-nn9p
+    # (coordinator ruling 2026-12-07): a PORTED decider, scripts/lua/check-*,
+    # declares it under `--`; the same hook and reason rules apply.
+    if [ -n "$(sed -En '1,40{/^(#|--) preflight: gate-only-decider/p;}' "$SCRIPT_DIR/$_p" | head -n 1)" ]; then
+        _reason="$(sed -En '1,40{s/^(#|--) preflight: gate-only-decider[[:space:]]*//p;}' "$SCRIPT_DIR/$_p" | head -n 1 | sed -e 's/^—[[:space:]]*//' -e 's/^-[[:space:]]*//')"
         case "$_p" in
-            scripts/check-*)
+            scripts/check-*|scripts/lua/check-*)
                 if grep -qF "${_p##*/}" "$SCRIPT_DIR"/scripts/hooks/* 2>/dev/null; then
                     echo "note:preflight:$_l:gate-only-decider-ignored — a pre-push hook runs it, so the door must too; running it (1518-8p5k)"
                 elif [ -n "$_reason" ]; then
@@ -1438,6 +1539,7 @@ _preflight_preconditions() {
 check-no-python-scripts.lua|policy-binary|compiles before it resolves (its first command is `cargo build -p tillandsias-policy`); runs only when that binary already exists
 check-no-competing-gate.sh|gate-context|answers about a RUNNING gate's dispatch, not about the tree; it has no subject outside one
 check-tracked-files-unwritten.lua|gate-context|compares against a snapshot the gate takes at its own start; outside a gate there is nothing to compare
+check-test-baseline.lua|gate-context|judges the transcript of the cargo test the gate itself runs (--from <transcript>); outside a gate there is no run to judge (2763-gz9t)
 PRECONDS
 }
 
@@ -1447,6 +1549,9 @@ _step()  {
     _PHASE_T0="$(_now_ms)"
     _PHASE_WORK_MS=0
     _PHASE_RAN_WORK=0
+    _cpu_children_now
+    _PHASE_CPU0="$_CPU_NOW"
+    _PHASE_PSI0="$_PSI_NOW"
     [[ "${FLAG_GRAPHS:-false}" == true ]] || echo -e "${CYAN}[build]${NC} $*"
 }
 
@@ -1461,16 +1566,21 @@ _phase_report() {
     # but when a phase's span materially exceeds the work measured inside it,
     # the difference is time the named step did not spend, and printing it is
     # how the unattributed gap stops hiding inside a step's number.
-    if [[ "${TILLANDSIAS_GATE_PROFILE:-0}" == "1" ]]; then
-        printf '%s' "$_PHASE_LOG" | sort -rn | awk -F'\t' \
-            '{ gap = ($2 >= 0 && $1 - $2 > 250) ? sprintf("   (+%.1fs unattributed)", ($1-$2)/1000) : ""
-               printf "  %6.1fs  %s%s\n", $1/1000, $3, gap }' >&2
-    else
-        printf '%s' "$_PHASE_LOG" | sort -rn \
-            | awk -F'\t' -v lim="$slow_ms" \
-            '$1 > lim { gap = ($2 >= 0 && $1 - $2 > 250) ? sprintf("   (+%.1fs unattributed)", ($1-$2)/1000) : ""
-                        printf "  %6.1fs  %s%s\n", $1/1000, $3, gap }' >&2
+    # 2421-mmbq: the marks say only what each number shows. off-cpu = wall clock not spent
+    # in this step own processes (839-veey A/B: idle phases whose work ran in containers
+    # read that way, so it is not "the host was busy"). contended = the kernel CPU-pressure
+    # stall was a material share of the wall clock, which IS the host being busy.
+    local lim=-1
+    [[ "${TILLANDSIAS_GATE_PROFILE:-0}" == "1" ]] || lim="$slow_ms"
+    if printf '%s' "$_PHASE_LOG" | awk -F'\t' '$5 == "" || $5 < 0 { f = 1 } END { exit !f }'; then
+        _info "no CPU-pressure counter (/proc/pressure/cpu) on this host: phases are not marked contended, only off-cpu"
     fi
+    printf '%s' "$_PHASE_LOG" | sort -rn | awk -F'\t' -v lim="$lim" \
+        '$1 > lim { gap = ($2 >= 0 && $1 - $2 > 250) ? sprintf("   (+%.1fs unattributed)", ($1-$2)/1000) : ""
+                    cpu = ($4 != "" && $4 >= 0) ? sprintf("   cpu %.1fs", $4/1000) : ""
+                    off = ($4 != "" && $4 >= 0 && $1 - $4 > 1000 && $1 >= 2 * $4) ? sprintf("   (off-cpu %.1fs: not in this step own processes: waiting, contention, or work in containers/daemons it does not count. 2421-mmbq)", ($1-$4)/1000) : ""
+                    hot = ($5 != "" && $5 >= 0 && $5 > 1000 && 4 * $5 >= $1) ? sprintf("   (contended: %.1fs of CPU-pressure stall)", $5/1000) : ""
+                    printf "  %6.1fs  %s%s%s%s%s\n", $1/1000, $3, cpu, gap, off, hot }' >&2
     _info "Gate phases totalled $(( total / 1000 ))s (set TILLANDSIAS_GATE_PROFILE=1 for every phase)"
 }
 
@@ -1488,7 +1598,7 @@ _phase_emit_timing() {
     {
         printf '%s' "$_PHASE_LOG" | awk -F'\t' \
             -v host="${TILLANDSIAS_HOST_ID:-$(hostname 2>/dev/null || echo unknown)}" '
-            NF == 3 {
+            NF >= 3 {
                 name = tolower($3)
                 gsub(/[^a-z0-9]+/, "-", name)
                 gsub(/^-+|-+$/, "", name)
@@ -2387,7 +2497,7 @@ PFEOF
     _pf_now
     _pf_iso="$_pf_iso deadline-clock=$_PF_CLOCK"
     # ORDER 1616-njfd: and the budget that applies, so a regression reads
-    # against the right number (test-preflight-front-door.sh judges by it).
+    # against the right number (test-preflight-front-door.lua judges by it, through common.preflight_judge).
     _pf_budget
     _pf_iso="$_pf_iso budget=${_PF_BUDGET}s budget-regime=$_PF_BUDGET_REGIME decider-deadline=${_pf_ddeadline}s"
 
@@ -2806,7 +2916,7 @@ _require_host_build_tools() {
 # and the ordering rule below existed entirely to stop that write from landing
 # between a gate that passed clean and the forge's dirty-start guard.
 #
-# The write is gone, so the hazard is gone with it. scripts/trace-coverage.sh
+# The write is gone, so the hazard is gone with it. scripts/lua/trace-coverage.lua
 # only reads: it computes the trace_coverage_summary the evidence bundle has
 # always required and enforces the ghost-trace ratchet. Order 495's constraint is
 # satisfied vacuously now — a function that cannot dirty the worktree cannot hand
@@ -2920,7 +3030,7 @@ _TRACE_INDEXES_REGENERATED=false
 # validate_spec_existence, by litmus-to-spec binding, and by the CentiColon
 # signature. And `trace_coverage_summary` — a REQUIRED evidence-bundle field in
 # methodology/convergence.yaml and verification.yaml — was never produced by
-# anything at all. scripts/trace-coverage.sh now produces it, and enforces the
+# anything at all. scripts/lua/trace-coverage.lua now produces it, and enforces the
 # ghost ratchet, so this change closes an open obligation rather than dropping
 # one. Nothing writes to the worktree here: the summary is computed on demand.
 _check_trace_coverage() {
@@ -2931,8 +3041,14 @@ _check_trace_coverage() {
         return 0
     fi
     _step "Computing trace coverage + ghost-trace ratchet..."
+    # 2624-tclu: scripts/lua/trace-coverage.lua replaced scripts/trace-coverage.sh. The path
+    # is passed through a variable ON PURPOSE: a literal `_run_lua_decider "scripts/lua/…"`
+    # line enrols the script in the preflight door's roster, and the door already asks this
+    # ratchet through check-ghost-traces.lua (1842-2q4g); one door check is enough.
+    local _tc_lua="scripts/lua/trace-coverage.lua"
     local summary
-    summary="$("$SCRIPT_DIR/scripts/trace-coverage.sh" 2>/dev/null)"
+    summary="$(_run_lua_decider "$_tc_lua" 2>/dev/null)"
+    summary="${summary%%$'\n'*}"   # the summary line; the verdict line follows it
     if [[ -n "$summary" ]]; then
         _info "$summary"
     fi
@@ -2941,7 +3057,7 @@ _check_trace_coverage() {
     # that is no longer a ghost and must be pruned. The baseline may only
     # shrink, which is what makes this monotonic instead of a mute button.
     local gate_out
-    if ! gate_out="$("$SCRIPT_DIR/scripts/trace-coverage.sh" --gate 2>&1)"; then
+    if ! gate_out="$(_run_lua_decider "$_tc_lua" --gate 2>&1)"; then
         _error "Ghost-trace ratchet FAILED"
         printf '%s\n' "$gate_out" >&2
         return 1
@@ -2972,7 +3088,25 @@ _stage_router_sidecar() {
           || "${FLAG_CI_FULL:-false}" == true ]]; then
         optional=0
     fi
+    # 2690-3msj: the opt-out is refused outright in a release or --ci-full lane,
+    # whose artifacts and images must carry the decider.
+    if [[ "${TILLANDSIAS_FORGE_PLAN_OPTIONAL:-0}" == 1 ]] \
+        && [[ "${FLAG_RELEASE:-false}" == true || "${FLAG_CI_FULL:-false}" == true \
+              || "${TILLANDSIAS_RELEASE_BUILD:-}" == 1 ]]; then
+        echo "refused:forge-image:plan-optional-in-release — TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 is not honoured under --release, --ci-full or TILLANDSIAS_RELEASE_BUILD=1 (2690-3msj)" >&2
+        _afford "release and --ci-full artifacts and images must carry the bash-policy decider; the opt-out would ship a forge that refuses every Claude Bash command" \
+            "unset TILLANDSIAS_FORGE_PLAN_OPTIONAL; the lane stages images/default/policy-bin/tillandsias-plan itself"
+        exit 6
+    fi
     TILLANDSIAS_FORGE_PLAN_OPTIONAL="$optional" bash "$SCRIPT_DIR/scripts/build-sidecar.sh"
+    # 2690-3msj: crates/tillandsias-embed/build.rs refuses a linux build with no
+    # staged decider unless the opt-out is set, so a compile-only lane that
+    # could not stage it carries the opt-out into cargo (build.rs warns).
+    if [[ "$optional" == 1 ]]; then
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=1
+    else
+        export TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
+    fi
 }
 
 # Stage before every dispatch that compiles Rust. Pure teardown flags
@@ -3342,7 +3476,7 @@ _gs_one() {
     # correctly: a runs= from either half is a partition presenting as a
     # total), the refusal emits nothing, every arm driving it observes
     # zeros, pre-build fails, ci-full never reaches post-build, and
-    # check-release-tier-freshness.sh answers never:release-tier forever.
+    # check-release-tier-freshness.lua answers never:release-tier forever.
     # One missing env export makes the whole release tier unmeasurable on
     # the host that runs it.
     #
@@ -3420,7 +3554,10 @@ _gs_one() {
     # a concurrent step that rotated or truncated it between them left a refusal
     # that printed an empty block and kept nothing (#1349, macuahuitl
     # 2026-11-22). TILLANDSIAS_GATE_METRICS_ATTRIBUTION is the fixture's seam.
-    _metrics_attr_bin="${TILLANDSIAS_GATE_METRICS_ATTRIBUTION:-$SCRIPT_DIR/scripts/gate-step-metrics-attribution.sh}"
+    # ORDER 2688-ysqu: the default attributor is scripts/lua/gate-step-metrics-attribution.lua,
+    # run by this gate's plan binary; its FIRST stdout line is the result (the second is
+    # the runtime's house verdict). The seam still names a bash script.
+    _metrics_attr_bin="${TILLANDSIAS_GATE_METRICS_ATTRIBUTION:-}"
     _metrics_snap="${TMPDIR:-/tmp}/gate-leak-$$-${_step_path##*/}.jsonl"
     _metrics_snap_why=""
     if [ -f "$_metrics_shared" ]; then
@@ -3428,7 +3565,14 @@ _gs_one() {
         # shared log can be large, and this runs after every step.
         tail -n "+$(( ${_metrics_shared_before:-0} + 1 ))" "$_metrics_shared" > "$_metrics_snap" 2>/dev/null \
             || { : > "$_metrics_snap" 2>/dev/null; _metrics_snap_why="copy-failed"; }
-        _metrics_attr="$(bash "$_metrics_attr_bin" "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+        if [ -n "$_metrics_attr_bin" ]; then
+            _metrics_attr="$(bash "$_metrics_attr_bin" "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+        elif [ -n "${_gs_plan:-}" ]; then
+            _metrics_attr="$("$_gs_plan" script run "$SCRIPT_DIR/scripts/lua/gate-step-metrics-attribution.lua" -- "$_metrics_snap" 0 "${TILLANDSIAS_TIMING_RUN_ID:-none}" "$$")" || _metrics_attr="verdict=refuse could-not-attribute"
+            _metrics_attr="${_metrics_attr%%$'\n'*}"
+        else
+            _metrics_attr="verdict=refuse could-not-attribute:no-plan-binary"
+        fi
         case "$_metrics_attr" in
             ours=0\ *verdict=refuse*)
                 _warn "the shared timing log gained id-less record(s) during ${_step_path##*/} ($_metrics_attr); this gate's own fallback is private (1966-ubsw), so they were written outside it and this step is not refused. The line(s):"
@@ -3464,7 +3608,7 @@ _gs_one() {
             _error "  That path is the NON-CHECKOUT FALLBACK and it shares production's basename, so those"
             _error "  records carry this host's real name and split the timing log. cycle-metrics.sh will then"
             _error "  refuse to publish any number, every arm driving it reads zero, and"
-            _error "  check-release-tier-freshness.sh answers never:release-tier on this host from now on."
+            _error "  check-release-tier-freshness.lua answers never:release-tier on this host from now on."
             _error "  FIX: export TILLANDSIAS_TIMING_LOG (and any other TILLANDSIAS_*_LOG the step drives)"
             _error "  to a path inside the step's own scratch dir, so a hermetic fixture cannot reach the"
             _error "  host's metrics. See the eleven fixtures 1096-p3tn already converted for the shape."
@@ -3551,20 +3695,68 @@ _gs_count_skips() {
 _gs_pool() {
     local _jobs="$1" _d _f _i=0 _n _rc _t0=$SECONDS _total=0 _ran=0
     local -a _ser=()
+    local -a _pool=() _disp=()
+    local _red="" _k _seen _ord _l
     _d="$(mktemp -d "${TMPDIR:-/tmp}/gate-pool.XXXXXX")" || { _error "gate-steps pool: no scratch dir"; exit 1; }
     for _f in "$_gs_root"/scripts/gate-steps.d/*.step; do
         [ -e "$_f" ] || continue
         _total=$((_total + 1))
         if grep -q '^STEP_SERIAL=' "$_f"; then _ser+=("$_f"); continue; fi
+        _pool+=("$_f")
+    done
+    # ORDER 2430-ffst: DISPATCH order is fail-fast — steps named in
+    # TILLANDSIAS_GATE_STEP_ORDER (one step basename per line, most red per
+    # second first; scripts/lua/gate-step-order.lua derives it from the timing
+    # log) start first, the rest follow in filename order. Indices stay the
+    # FILENAME order, so the replay below is unchanged.
+    _ord="${TILLANDSIAS_GATE_STEP_ORDER:-}"
+    if [ -n "$_ord" ] && [ -r "$_ord" ]; then
+        while IFS= read -r _l; do
+            _l="${_l%$'\r'}"; [ -n "$_l" ] || continue
+            _k=0; for _f in ${_pool[@]+"${_pool[@]}"}; do _k=$((_k + 1)); [ "${_f##*/}" = "$_l" ] && _disp+=("$_k"); done
+        done < "$_ord"
+    fi
+    _k=0; for _f in ${_pool[@]+"${_pool[@]}"}; do
+        _k=$((_k + 1)); _seen=0
+        for _i in ${_disp[@]+"${_disp[@]}"}; do [ "$_i" = "$_k" ] && { _seen=1; break; }; done
+        [ "$_seen" = 1 ] || _disp+=("$_k")
+    done
+    _n=${#_pool[@]}
+    for _k in ${_disp[@]+"${_disp[@]}"}; do
+        # ORDER 2430-ffst: the pool used to `wait` for EVERY worker before it
+        # looked at a single rc, so a red PR paid the whole pool before failing.
+        # Without --keep-going, a finished red stops dispatch and the gate ends.
+        if [ "$FLAG_KEEP_GOING" != true ]; then
+            for _i in "$_d"/*.rc; do
+                [ -e "$_i" ] || continue
+                [ "$(cat "$_i" 2>/dev/null)" = 0 ] || { _red="$_i"; break; }
+            done
+            [ -z "$_red" ] || break
+        fi
         while [ "$(jobs -rp | wc -l)" -ge "$_jobs" ]; do sleep 0.2; done
-        _i=$((_i + 1))
-        printf '%s\n' "$_f" > "$_d/$_i.name"
+        _f="${_pool[$((_k - 1))]}"
+        printf '%s\n' "$_f" > "$_d/$_k.name"
         # A worker never inherits the pool size: a fixture that runs a nested
         # gate (--gate-steps on a scratch tree) must run it serially.
-        { ( unset TILLANDSIAS_GATE_STEP_JOBS; _gs_one "$_f" ) > "$_d/$_i.out" 2>&1; echo $? > "$_d/$_i.rc"; } &
+        { ( unset TILLANDSIAS_GATE_STEP_JOBS; _gs_one "$_f" ) > "$_d/$_k.out" 2>&1; echo $? > "$_d/$_k.rc.tmp"; mv -f "$_d/$_k.rc.tmp" "$_d/$_k.rc"; } &
     done
+    if [ -n "$_red" ]; then
+        # Let the running workers finish (killing one mid-step can strand its
+        # scratch state), dispatch nothing more, then name the red.
+        wait
+        _i=0
+        while [ "$_i" -lt "$_n" ]; do
+            _i=$((_i + 1))
+            [ -e "$_d/$_i.rc" ] || continue
+            _rc="$(cat "$_d/$_i.rc" 2>/dev/null)"
+            [ "$_rc" = 0 ] && continue
+            cat "$_d/$_i.out" 2>/dev/null
+            _error "gate-steps pool: $(basename "$(cat "$_d/$_i.name")") refused (rc=${_rc:-none}); fail-fast stopped dispatch (2430-ffst); a step that passes alone and reds here is a missing STEP_SERIAL (2155-gpar)"
+            rm -rf "$_d"; exit 1
+        done
+    fi
     wait
-    _n=$_i; _i=0
+    _i=0
     while [ "$_i" -lt "$_n" ]; do
         _i=$((_i + 1))
         cat "$_d/$_i.out" 2>/dev/null
@@ -3654,8 +3846,16 @@ _gs_lanes() {
 }
 
 if [ -n "$GATE_STEPS_ROOT" ]; then
+    # ORDER 2413-39uv: a root this shell cannot enter used to become "" here, match no
+    # step file and exit 0, so a gate that ran nothing read as green. Refuse instead.
+    if ! _gs_root_abs="$(cd "$GATE_STEPS_ROOT" 2>/dev/null && pwd)" || [ -z "$_gs_root_abs" ]; then
+        echo "refused:gate-steps:root-unreadable:$GATE_STEPS_ROOT"
+        _afford "--gate-steps was given a root this shell cannot cd into, so no step could run and none was counted" \
+            "pass an existing directory that holds scripts/gate-steps.d/ (on Windows, one the shell running build.sh can read)"
+        exit 2
+    fi
     if [ -n "$GATE_STEP_ONLY" ]; then
-        _gs_root="$(cd "$GATE_STEPS_ROOT" && pwd)"
+        _gs_root="$_gs_root_abs"
         _gs_sel=()
         for _gs_f in "$_gs_root"/scripts/gate-steps.d/"$GATE_STEP_ONLY"-*.step; do
             [ -e "$_gs_f" ] && _gs_sel+=("$_gs_f")
@@ -3673,7 +3873,7 @@ if [ -n "$GATE_STEPS_ROOT" ]; then
         exit $?
     fi
     _kg_arm
-    _run_gate_steps "$(cd "$GATE_STEPS_ROOT" && pwd)" || builtin exit $?
+    _run_gate_steps "$_gs_root_abs" || builtin exit $?
     _kg_summary || builtin exit 1  # ORDER 2253-iher
     builtin exit 0
 fi
@@ -3782,19 +3982,21 @@ _run_litmus_phase() {
 
 # ORDER 1185-9qx6. Record a phase THIS script ran into the check-log index, as
 # part of the run id exported at the top of the ci-full dispatch, so
-# check-release-tier-freshness.sh can see a full tier was exercised.
+# check-release-tier-freshness.lua can see a full tier was exercised.
 #
-# BEST-EFFORT BY CONSTRUCTION: a missing jq or an unwritable target/ costs a
+# BEST-EFFORT BY CONSTRUCTION: a missing plan binary or an unwritable index costs a
 # record and never the gate that earned it. The inverse — failing a green
 # ci-full because its bookkeeping failed — would make the guard's own fix a
 # reason to bypass the tier, which is the shape 758-jw6v warns about.
 _record_ci_phase() {
     local phase="$1" check_id="$2" status="$3" log="${4:-}"
     [[ -n "${TILLANDSIAS_CI_RUN_ID:-}" ]] || return 0
-    [[ -x "$SCRIPT_DIR/scripts/record-ci-phase-result.sh" ]] || return 0
-    local out
-    if out="$("$SCRIPT_DIR/scripts/record-ci-phase-result.sh" \
-        "$TILLANDSIAS_CI_RUN_ID" "$phase" "$check_id" "$status" "$log" 2>&1)"; then
+    # 2741-u47a: the recorder is scripts/lua/record-ci-phase-result.lua (no jq).
+    local out plan
+    plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || return 0
+    [[ -n "$plan" ]] || return 0
+    if out="$("$plan" script run "$SCRIPT_DIR/scripts/lua/record-ci-phase-result.lua" -- \
+        "$TILLANDSIAS_CI_RUN_ID" "$phase" "$check_id" "$status" "$log" "" --root "$SCRIPT_DIR" 2>&1)"; then
         _info "$out"
     else
         _warn "Could not record the $phase phase in the check-log index: $out"
@@ -3856,7 +4058,8 @@ _write_gate_stamp() {
     # blamed correctly OR exonerated.
     _step "Ratcheting ghost traces for the gate stamp (584-2qq2)..."
     local ghost_status
-    if ! ghost_status="$("$SCRIPT_DIR/scripts/trace-coverage.sh" --gate 2>&1)"; then
+    local _tc_lua="scripts/lua/trace-coverage.lua"   # a variable, not the roster's literal form (see _check_trace_coverage)
+    if ! ghost_status="$(_run_lua_decider "$_tc_lua" --gate 2>&1)"; then
         _error "Ghost-trace ratchet failed — gate stamp NOT recorded"
         printf '%s\n' "$ghost_status" >&2
         return 1
@@ -4072,10 +4275,10 @@ if [[ "$FLAG_CI" == true ]] || [[ "$FLAG_CI_FULL" == true ]]; then
         # ORDER 1185-9qx6 — NAME THIS RUN, so the phases that run OUTSIDE
         # local-ci.sh can be recorded as part of it. The pre-build gate below is
         # the only phase local-ci.sh (the sole writer of the convergence check
-        # log, scripts/convergence-log-path.sh) sees; the post-build status smoke
+        # log, common.check_log_index) sees; the post-build status smoke
         # and the runtime residual litmus run from this script through
         # run-litmus-test.sh and wrote no record at all. That is why
-        # check-release-tier-freshness.sh read `never:release-tier` after a GREEN
+        # check-release-tier-freshness.lua read `never:release-tier` after a GREEN
         # ci-full on macuahuitl 2026-09-14 — every one of the index's 245 entries
         # was ci_phase pre-build, so the FULL-tier run its 1174-6r4k rule requires
         # could never come from the run it guards. Each phase records its own real
@@ -4232,8 +4435,9 @@ if [[ "$FLAG_INSTALL" == true ]]; then
         fi
 
         _step "Generating evidence bundle..."
+        # 2708-itkj: the generator is Lua since its port; it stays non-fatal.
         if DASHBOARD_FILE="$SCRIPT_DIR/target/convergence/centicolon-dashboard.json" \
-            bash "$SCRIPT_DIR/scripts/generate-evidence-bundle.sh" --reuse-ci-results; then
+            _run_lua_decider "scripts/lua/generate-evidence-bundle.lua" --reuse-ci-results; then
             _info "Evidence bundle generated for convergence validation"
         else
             _warn "Evidence bundle generation failed (non-fatal)"
@@ -4298,7 +4502,7 @@ if [[ "$FLAG_TEST" == true ]]; then
     _test_rc=0
     _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1 |
         tee "$_TEST_TRANSCRIPT" || _test_rc="${PIPESTATUS[0]}"
-    if ! _test_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_TEST_TRANSCRIPT")"; then
+    if ! _test_baseline_verdict="$(_run_lua_decider "scripts/lua/check-test-baseline.lua" --from "$_TEST_TRANSCRIPT")"; then
         _error "$_test_baseline_verdict"
         _error "the workspace failure set moved (cargo rc=$_test_rc) — see the named tests above; transcript: $_TEST_TRANSCRIPT"
         _error "if a failure is genuinely pre-existing, file its issue and add its key to scripts/test-known-red.txt"
@@ -4352,18 +4556,22 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _CHECK_T0="$(timing_now_ms)"
     # 1915-gtph: a FAILED gate flushes its phase rows too — the gate that died
     # at minute 20 is the one whose minutes most need attributing.
-    trap '_gate_rc=$?; _phase_emit_timing; timing_emit build-check check "$_CHECK_T0" "$_gate_rc"; bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" psi gate-end 2>/dev/null || true' EXIT
+    trap '_gate_rc=$?; _phase_emit_timing; timing_emit build-check check "$_CHECK_T0" "$_gate_rc"; _run_lua_decider scripts/lua/gate-tree-hygiene.lua psi gate-end 2>/dev/null || true' EXIT
     # ORDER 2150-qd38 (priority:build-speed): host pressure at both ends of the gate
     # and the checkout's untracked scratch, so a slow gate can say whether the
     # HOST or the TREE was the cause. ~0.1 s; a warning never blocks, and only
     # TILLANDSIAS_GATE_SCRATCH_REFUSE=1 turns >1 GB of scratch into a refusal.
-    bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" psi gate-start 2>/dev/null || true
-    if ! _hygiene_out="$(bash "$SCRIPT_DIR/scripts/gate-tree-hygiene.sh" scratch 2>&1)"; then
-        printf '%s\n' "$_hygiene_out"
+    # Ported to scripts/lua/gate-tree-hygiene.lua: ONLY its exit 1 (the opt-in
+    # refusal) stops the gate. A missing script runner answers could-not-run
+    # with 3 and, like a warning, never blocks a land on its own.
+    _run_lua_decider scripts/lua/gate-tree-hygiene.lua psi gate-start 2>/dev/null || true
+    _hygiene_rc=0
+    _hygiene_out="$(_run_lua_decider scripts/lua/gate-tree-hygiene.lua scratch 2>&1)" || _hygiene_rc=$?
+    printf '%s\n' "$_hygiene_out"
+    if [ "$_hygiene_rc" -eq 1 ]; then
         _error "the checkout carries more untracked scratch than TILLANDSIAS_GATE_SCRATCH_REFUSE allows (2150-qd38) — see the line above"
         exit 1
     fi
-    printf '%s\n' "$_hygiene_out"
     # 1826-gi8e: hold the coordinator lane marker while the gate runs, so the
     # `coord heartbeat` stands down. The reader checks the pid, so an aborted
     # gate leaves a marker that no longer holds anything, and the EXIT trap
@@ -4439,7 +4647,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
                 # UNCONDITIONAL, and through the probe — never an `-x` on a
                 # hardcoded target/ path. The exec bit is a CLAIM; running the
                 # binary is evidence (721-nyev), and this arm's first draft got
-                # that wrong in the one file check-plan-binary-probe-usage.sh
+                # that wrong in the one file check-plan-binary-probe-usage
                 # does not scan (it walks scripts/ and the litmus corpus, not
                 # build.sh) — so the guard written to refuse exactly this could
                 # not see it. Filed separately; not worked around here.
@@ -4710,6 +4918,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     if ! _run_lua_decider "scripts/lua/build-stack-ledger.lua" --check 2>&1; then
         _warn "advisory: docs/credits/stack.v1.json is stale against the sources of truth — regenerate with \`tillandsias-plan script run scripts/lua/build-stack-ledger.lua\` (refreshed at each stable release, 1958-jyfk)"
     fi
+    # ORDER 2702-id3t. ...but a change that ADDS or REMOVES a crate or an image
+    # regenerates it in the same PR: #2065 added a crate without one and every
+    # gate after it printed the stale line for a change none of them made.
+    # Scoped to this tree's own diff, so trunk-wide staleness blocks nobody.
+    if ! _run_lua_decider "scripts/lua/check-stack-ledger-scoped.lua" 2>&1; then
+        _error "this diff adds or removes a crate or an image and docs/credits/stack.v1.json is stale — regenerate it in this PR (2702-id3t); see the refused: line above"
+        exit 1
+    fi
 
     # ORDER 1484-uf29. The typed Lua runner is the decision path. Every input
     # is named here rather than discovered by the evaluator or a manifest.
@@ -4733,7 +4949,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-script-exec-bits.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-script-exec-bits.lua" 2>&1; then
         _error "a script is invoked by path but tracked non-executable (731-d89b) — see the verdict line above"
         exit 1
     fi
@@ -4778,7 +4994,9 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # missing must not be hoisted above the build. Speed is not the only axis —
     # a faster check that cannot fail is worse than a slow one that can.
 
-    if ! _run bash "$SCRIPT_DIR/scripts/check-litmus-pin-claims.sh" 2>&1; then
+    # 2706-pxc6: Lua since its port. _run_lua_decider refuses (never skips) with
+    # no plan binary, so this stays a fast guard that can fail.
+    if ! _run_lua_decider "scripts/lua/check-litmus-pin-claims.lua" 2>&1; then
         _error "a litmus pin claim does not resolve or execute (721-77yu) — see the verdict line above"
         exit 1
     fi
@@ -4800,6 +5018,12 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # PORTED to Lua (1526-gv3t): scripts/lua/check-cheatsheet-source-anchors.lua.
     if ! _run_lua_decider "scripts/lua/check-cheatsheet-source-anchors.lua" 2>&1; then
         _error "a cheatsheet anchors an order to a file that does not declare it (1053-a7qr) — see the verdict line above"
+        exit 1
+    fi
+    # ORDER 2080-kkki: a staged cheatsheet without a Provenance section is refused unless the floor
+    # lists it, and the floor only shrinks (28 of 254 on 2026-11-27).
+    if ! _run_lua_decider "scripts/lua/check-cheatsheet-provenance.lua" 2>&1; then
+        _error "a cheatsheet the forge reads has no Provenance section, or the floor did not shrink (2080-kkki) — the REFUSED lines are above"
         exit 1
     fi
 
@@ -4832,13 +5056,43 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # double_must_use is allowed ONCE, in Cargo.toml [workspace.lints.clippy]
     # (1572-dmus), not by a flag here: a flag reached build.sh and local-ci.sh
     # but never scripts/build-macos-tray.sh, so the lanes disagreed.
+    # ORDER 2440-8893: both passes skip against a daily full proof when nothing that COMPILES
+    # IN changed (_CARGO_CLIPPY_INPUTS: rust, the manifests and toolchain, every include*!
+    # target and build.rs read, scanned with --compile-only and held by step 954). Clippy
+    # runs nothing, so a run-time read is not its input. The type-check stays covered: the
+    # workspace test pass, which never skips, compiles every target.
+    # shellcheck disable=SC2086 — the declared inputs are words by design.
+    if _class_may_skip cargo-clippy-strict $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-strict $_CARGO_CLIPPY_INPUTS
+    else
     _step "Running clippy (strict; includes the workspace type-check)..."
     _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -- -D warnings 2>&1
     _info "Clippy passed"
+    fi
 
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-listen-vsock $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-listen-vsock $_CARGO_CLIPPY_INPUTS
+    else
     _step "Running clippy (strict + listen-vsock)..."
     _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock -- -D warnings 2>&1
     _info "Clippy (listen-vsock) passed"
+    fi
+
+    # ORDER 1488-m96k: the headless crate WITHOUT its default features (no
+    # vault). No pass built this set, so it drifted from 35 to 64 errors
+    # unseen (2026-09-15 to 2026-12-10). Same inputs and class gate as above.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-no-default-features $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-no-default-features $_CARGO_CLIPPY_INPUTS
+    else
+    _step "Running clippy (strict, headless without default features)..."
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --no-default-features -- -D warnings 2>&1
+    _info "Clippy (no default features) passed"
+    fi
 
     # ORDER 835-kjuv: this step was `cargo run -q -p tillandsias-plan -- check`,
     # a cold DEBUG build of a binary cycle-preflight had already built in
@@ -5064,7 +5318,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # and 1087-h2z9's ratchet is for differences worth keeping, not for ones
     # nobody measured.
     _step "Checking the cross-platform unrunnable-arm advisory (1194-davi)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-unrunnable-platform-arms.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-unrunnable-platform-arms.lua" 2>&1; then
         _error "the cross-platform arm advisory regressed — an author can again break an arm their gate cannot run, with no signal"
         exit 1
     fi
@@ -5209,7 +5463,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # idioms, so if `tee|head` ever stops truncating — or the pipe-status rule
     # changes — this fails and tells us the helper's premise moved.
     _step "Checking the evidence capture helper (899-6pwv)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-capture-helper.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-capture-helper.lua" 2>&1; then
         _error "capture.sh regressed — evidence files can be silently truncated by the excerpt that displays them"
         exit 1
     fi
@@ -5261,7 +5515,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "vault-shutdown classifier fixture passed"
 
     _step "Checking the promote-stable evidence gate and dry-run..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-promote-stable-evidence-gate.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-promote-stable-evidence-gate.lua" 2>&1; then
         _error "promote-stable's gate or its --dry-run regressed — this script flips an outward-facing release channel"
         exit 1
     fi
@@ -5280,6 +5534,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Test-baseline fixture passed"
+    _step "Checking blocking-counts --epic reproduces the selector's frontier (1081-gynk)..."
+    if ! _run_lua_decider "scripts/lua/test-blocking-counts-epic.lua" 2>&1; then
+        _error "blocking-counts --epic no longer reproduces the selector's frontier blocking= — a coordinator checking a figure cannot tell wrong from mis-asked (1081-gynk)"
+        exit 1
+    fi
 
     # Order 843-624y. Compaction is the ONE ledger operation that can destroy:
     # everything else here is append-only. Both compaction paths used to report
@@ -5377,6 +5636,56 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Capability-row truth fixture passed"
+    _step "Checking common.shell runs embedded shell as a file with empty stdin, strict, and its pilot names a shell that cannot run (2775-rq38)..."
+    if ! _run_lua_decider "scripts/lua/test-common-shell.lua" 2>&1; then
+        _error "common.shell or its pilot (check-no-python-scripts.lua) lets a stdin-reading child eat the script, or reads a missing shell as an answer (2775-rq38)"
+        exit 1
+    fi
+    _step "Checking no new script hands a shell its script on stdin or as a string (2775-rq38, shrink-only)..."
+    if ! _run_lua_decider "scripts/lua/check-raw-shell-sites-ratchet.lua" 2>&1; then
+        _error "raw-shell-sites ratchet: a new raw <shell> -s/-c site, or the floor lists a fixed one (scripts/portability/raw-shell-sites-floor.txt)"
+        exit 1
+    fi
+    _step "Checking common.proc types process outcomes and its pilot refuses a git that cannot run (2768-ys8s)..."
+    if ! _run_lua_decider "scripts/lua/test-common-proc-outcome.lua" 2>&1; then
+        _error "common.proc or its pilot (check-added-test-is-referenced.lua) reads a process that never ran as an answer (2768-ys8s)"
+        exit 1
+    fi
+    _step "Checking no new decider calls proc.run without reading its outcome (2768-ys8s, shrink-only)..."
+    if ! _run_lua_decider "scripts/lua/check-proc-outcome-ratchet.lua" 2>&1; then
+        _error "proc-outcome ratchet: a new decider ignores proc.run's outcome, or the floor lists a fixed one (scripts/portability/proc-outcome-unread-floor.txt)"
+        exit 1
+    fi
+    _step "Checking plan_lua_run refuses a host that cannot run Lua by name, and local-ci's pilot archives could-not-run (2770-4fk6)..."
+    if ! _run_lua_decider "scripts/lua/test-plan-lua-run.lua" 2>&1; then
+        _error "plan_lua_run (scripts/plan-binary-probe.sh) or local-ci.sh's dead-env pilot reads a runner that never ran as an answer (2770-4fk6)"
+        exit 1
+    fi
+    _step "Checking the capability probe resolves a debug-only build (1154-6big)..."
+    if ! _run_lua_decider "scripts/lua/test-resolve-probe-finds-a-debug-binary.lua" 2>&1; then
+        _error "host-capability-probe.sh no longer finds ./target/debug/tillandsias — a debug-built host reports no binary while one runs (1154-6big)"
+        exit 1
+    fi
+    _step "Checking headless integration tests reach production code (1138-qvjf)..."
+    if ! _run_lua_decider "scripts/lua/check-integration-tests-reach-production.lua" 2>&1; then
+        _error "a headless integration test reaches nothing outside its own file — it can only test its own mocks (1138-qvjf)"
+        exit 1
+    fi
+    _step "Checking the MO-FULL attestation checker's Lua port agrees with the .sh (2764-phiz)..."
+    if ! _run_lua_decider "scripts/lua/test-check-mo-full-attestations.lua" 2>&1; then
+        _error "check-mo-full-attestations.lua and .sh disagree on a ledger, or one stopped refusing a bad one (2764-phiz)"
+        exit 1
+    fi
+    _step "Checking the pre-push lane refuses by name when the attestation checker cannot run (2764-sbrf)..."
+    if ! _run_lua_decider "scripts/lua/test-pre-push-mo-full-lane.lua" 2>&1; then
+        _error "the plan-only lane no longer refuses an attestation push by name when its Lua checker or runner is missing or stale (2764-sbrf)"
+        exit 1
+    fi
+    _step "Checking the image-build convergence test's Lua port agrees with the .sh (2765-38p7)..."
+    if ! _run_lua_decider "scripts/lua/test-image-build-convergence-parity.lua" 2>&1; then
+        _error "test-image-build-convergence .lua and .sh disagree on a world, or one stopped refusing a broken build-image.sh (2765-38p7)"
+        exit 1
+    fi
 
     # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
@@ -5384,7 +5693,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 2026-08-18, where 799-j4xd's fix was in the file and not in the server the
     # session actually reached. This fixture pins the join that can see it.
     _step "Checking the live MCP server build join (823-u3k9)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-mcp-live-build.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-mcp-live-build.lua" 2>&1; then
         _error "the live-build join broke — a stale MCP server can read healthy again"
         exit 1
     fi
@@ -5488,7 +5797,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # repaired BY HAND on two hosts. This fixture pins the converger that
     # removes the block and the check that would have caught the drift.
     _step "Checking the containers.conf proxy-env converger (923-rmtw)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-containers-conf-proxy-env.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-containers-conf-proxy-env.lua" 2>&1; then
         _error "the containers.conf proxy-env check broke — a stale enclave proxy can strand fleet hosts again"
         exit 1
     fi
@@ -5504,7 +5813,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # network survives every future launch (the same installed-base gap as the
     # containers.conf block above).
     _step "Checking the enclave network is internal (972-a8vh)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-enclave-network-internal.sh" source 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-enclave-network-internal.lua" source 2>&1; then
         _error "a launcher creates the enclave network without --internal — the proxy would not be the only way out"
         exit 1
     fi
@@ -5528,7 +5837,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # `podman network rm`, not a code change, and failing here would make one
     # host's stale network every host's red build (699-dycj). The launcher
     # refuses to reuse it at the point where reuse would happen.
-    _run bash "$SCRIPT_DIR/scripts/check-enclave-network-internal.sh" check 2>&1 || true
+    _run_lua_decider "scripts/lua/check-enclave-network-internal.lua" check 2>&1 || true
 
     # Order 923-rmtw, shell half. A pasted copy of a Rust constant stops
     # tracking its source: run-forge-project.sh and orchestrate-enclave.sh each
@@ -5644,6 +5953,17 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Lua source-agreement production integration passed"
 
+    # ORDER 2261-8gx5 — a fixture that DECLARES its inputs is selected only by
+    # them, so a file it names but does not declare would never select it.
+    # Inline rather than a .step: it passes an argument, and a new .step owes a
+    # second-regime record this host cannot produce.
+    _step "Checking declared fixture inputs cover every path the fixture names (2261-8gx5)..."
+    if ! _run bash "$SCRIPT_DIR/scripts/gate-changed.sh" --check-declared 2>&1; then
+        _error "a fixture's inputs: declaration misses a repo path it names; add it, or a directory prefix ending in / (2261-8gx5)"
+        exit 1
+    fi
+    _info "Declared fixture inputs check passed"
+
     # ORDER 1916-tsel — the shared-timing-log leak check names a step only for
     # records carrying ITS gate's run id; two concurrent writers prove a
     # concurrent gate no longer gets the running step blamed and evicted.
@@ -5742,22 +6062,33 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # yoga, 0 failures in a 10-run soak. Its log is rewritten into this
     # transcript's shape by scripts/lua/nextest-to-libtest.lua (same keys), and
     # doctests, which nextest does not run, still come from `cargo test --doc`.
+    # ORDER 2408-rkvd. The run gets its own temp dir, under /tmp (a TMPDIR under the checkout
+    # fails tests that assert the temp dir is outside the repository), and must leave it empty:
+    # leftover test dirs filled /tmp's inodes on 2026-11-26 and the land queue evicted 19 PRs.
+    _ws_tmp="$(mktemp -d /tmp/tillandsias-gate-tests.XXXXXX)" || { _error "could not make the test run's temp dir under /tmp (2408-rkvd)"; exit 1; }
     if _test_runner_is_nextest; then
         _ws_nx_log="$SCRIPT_DIR/target/test-nextest-workspace-gate.log"
-        _run cargo nextest run --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
+        TMPDIR="$_ws_tmp" _run cargo nextest run --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
             >"$_ws_nx_log" 2>&1 || _ws_test_rc=$?
         cat "$_ws_nx_log"
         _nextest_transcript "$_ws_nx_log" >"$_WS_TEST_TRANSCRIPT" || { _error "could not convert the nextest log $_ws_nx_log (2243-urcy)"; exit 1; }
         _ws_doc_rc=0
-        _run cargo test --workspace --doc --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
+        TMPDIR="$_ws_tmp" _run cargo test --workspace --doc --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
             2>&1 | tee -a "$_WS_TEST_TRANSCRIPT" || _ws_doc_rc="${PIPESTATUS[0]}"
         [ "$_ws_test_rc" -eq 0 ] && _ws_test_rc="$_ws_doc_rc"
     else
-    _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
+    TMPDIR="$_ws_tmp" _run cargo test --workspace --no-fail-fast --manifest-path "$SCRIPT_DIR/Cargo.toml" \
         2>&1 |
         tee "$_WS_TEST_TRANSCRIPT" || _ws_test_rc="${PIPESTATUS[0]}"
     fi
-    if ! _ws_baseline_verdict="$(bash "$SCRIPT_DIR/scripts/check-test-baseline.sh" --from "$_WS_TEST_TRANSCRIPT")"; then
+    _ws_tmp_rc=0
+    _run_lua_decider "scripts/lua/check-test-tmp-leftovers.lua" "$_ws_tmp" 2>&1 || _ws_tmp_rc=$?
+    rm -rf -- "${_ws_tmp:?}"
+    if [ "$_ws_tmp_rc" -ne 0 ]; then
+        _error "the workspace tests left entries in their temp dir (the REFUSED lines above name them) — 2408-rkvd"
+        exit 1
+    fi
+    if ! _ws_baseline_verdict="$(_run_lua_decider "scripts/lua/check-test-baseline.lua" --from "$_WS_TEST_TRANSCRIPT")"; then
         _error "$_ws_baseline_verdict"
         _error "the workspace suite's failure set moved (cargo rc=$_ws_test_rc) — transcript: $_WS_TEST_TRANSCRIPT"
         _error "a ledger change every shape gate calls clean can still break what the expert system can ANSWER"
@@ -5863,16 +6194,26 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # in-process races --test-threads=1 serialised cannot occur (~45 s against
     # ~97 s on yoga, 0 failures in a 10-run soak); _fg_filter is libtest's
     # --exact form, which nextest accepts after `--`.
+    # ORDER 2408-rkvd: this pass compiles mod tray, which the --workspace pass cannot see, so
+    # it gets its own temp dir under /tmp and the same leftovers check.
+    _fg_tmp="$(mktemp -d /tmp/tillandsias-gate-fg-tests.XXXXXX)" || { _error "could not make the feature-gated run's temp dir under /tmp (2408-rkvd)"; exit 1; }
     if _test_runner_is_nextest; then
-    _run cargo nextest run -p tillandsias-headless --bin tillandsias \
+    TMPDIR="$_fg_tmp" _run cargo nextest run -p tillandsias-headless --bin tillandsias \
         --features tray,listen-vsock --no-fail-fast \
         --manifest-path "$SCRIPT_DIR/Cargo.toml" ${_fg_filter[@]+-- "${_fg_filter[@]}"} 2>&1 |
         tee "$_fg_transcript" || _fg_rc="${PIPESTATUS[0]}"
     else
-    _run cargo test -p tillandsias-headless --bin tillandsias \
+    TMPDIR="$_fg_tmp" _run cargo test -p tillandsias-headless --bin tillandsias \
         --features tray,listen-vsock --no-fail-fast \
         --manifest-path "$SCRIPT_DIR/Cargo.toml" -- --test-threads=1 ${_fg_filter[@]+"${_fg_filter[@]}"} 2>&1 |
         tee "$_fg_transcript" || _fg_rc="${PIPESTATUS[0]}"
+    fi
+    _fg_tmp_rc=0
+    _run_lua_decider "scripts/lua/check-test-tmp-leftovers.lua" "$_fg_tmp" 2>&1 || _fg_tmp_rc=$?
+    rm -rf -- "${_fg_tmp:?}"
+    if [ "$_fg_tmp_rc" -ne 0 ]; then
+        _error "the tray/listen-vsock tests left entries in their temp dir (the REFUSED lines above name them) — 2408-rkvd"
+        exit 1
     fi
     if [[ $_fg_rc -ne 0 ]]; then
         _error "the tray/listen-vsock test set failed (cargo rc=$_fg_rc) — transcript: $_fg_transcript"
@@ -5917,6 +6258,15 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # was green. Only the guest_feature_set_* tests run, so the marginal cost
     # is one more compile of the crate's test binary (58 s cold on a MacBook
     # Air), not a second full suite. Same zero-ran refusal as above.
+    # ORDER 2437-v9vv: skippable against a daily full proof like the pass above. It
+    # tests the same crate closure (tillandsias-headless), and a feature changes which
+    # code compiles, not which repo files the crate reads, so the same scanned input
+    # list judges it. It ran on every land, scripts-only included (run 110).
+    # shellcheck disable=SC2086 — the declared inputs are words by design.
+    if _class_may_skip cargo-guest-feature-tests $_CARGO_FEATURE_TEST_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-guest-feature-tests $_CARGO_FEATURE_TEST_INPUTS
+    else
     _step "Running guest-feature-set tests (listen-vsock, no tray) — 1713-1dnx..."
     _gf_transcript="$SCRIPT_DIR/target/test-transcript-guest-feature-set-gate.log"
     _gf_rc=0
@@ -5937,6 +6287,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Guest-feature-set tests passed: $_gf_ran test(s) executed under listen-vsock alone"
+    fi
 
     # CRITERION 3 (1003-444f) IS SATISFIED BY --workspace, NOT BY A SECOND
     # CHECK, and the check I wrote first is deleted rather than shipped.
@@ -6020,7 +6371,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # advisory can RUN — a broken checkout is a build break; a ledger finding is
     # not.
     _step "Checking the base ledger for completions the fold hides (751-i9mb, advisory)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-base-ledger-status-loss.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-base-ledger-status-loss.lua" 2>&1; then
         _error "the base-ledger status-loss advisory could not run — that is a broken checkout, not a clean ledger"
         exit 1
     fi
@@ -6060,7 +6411,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # UNCLASSIFIED is the difference.
     # The probe-resolved binary, like the ledger-integrity step above (835-kjuv;
     # before that `cargo run -q`, a per-gate debug build), never a hardcoded
-    # target/ path: check-plan-binary-probe-usage.sh reds the build for one,
+    # target/ path: check-plan-binary-probe-usage.lua reds the build for one,
     # and it is right to (704-zcgi). The subcommand lives on the LEDGER-FREE
     # dispatch path, so this costs a walk, not a fold.
     _step "Reporting RAG corpus coverage (810-k8jy, advisory)..."
@@ -6160,7 +6511,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # and it is not statically decidable), so a corpus-wide gate would be a
     # false-alarm generator. New code gets the safe idiom for free.
     _step "Checking for newly-added SIGPIPE-decidable verdict pipelines (792-ksr8)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-sigpipe-verdict-pipelines-added.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" 2>&1; then
         _error "a newly-added pipeline lets SIGPIPE decide a verdict (792-ksr8)"
         exit 1
     fi
@@ -6170,10 +6521,10 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # verdict (refused:/blocked:/violation:) that ships without its
     # affordance: why it refused and what clears it (operator ruling
     # 2026-09-17). Diff-scoped like the two above, so the ~500 bare standing
-    # sites (`check-refusal-affordance-added.sh --audit`, per site) are
+    # sites (`tillandsias-plan script run scripts/lua/check-refusal-affordance-added.lua -- --audit`, per site) are
     # converted by the 1247 slices rather than blocking every push.
     _step "Checking newly-added refusals carry an affordance (1470-v67y)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-refusal-affordance-added.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-refusal-affordance-added.lua" 2>&1; then
         _error "a newly-added refusal says neither why it refused nor what clears it (1247-amcu); the site and the remedy are printed above"
         exit 1
     fi
@@ -6295,7 +6646,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # standing record the sweep files to now that its old target is archived;
     # every line must parse and name a ref still on origin or marked deleted.
     _step "Checking the salvage-refs ledger (1148-3439)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-salvage-refs-ledger.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-salvage-refs-ledger.lua" 2>&1; then
         _error "the salvage-refs ledger carries a malformed line or names a ref that is gone without a ' deleted' marker (plan/salvage-refs.d/)"
         exit 1
     fi
@@ -6624,6 +6975,24 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Litmus YAML parse gate passed"
 
+    # ORDER 2402-mw57 — two files declared one litmus id and the runner loaded
+    # only one of them, so the other's steps never ran.
+    _step "Checking every litmus id is declared once, by the file it resolves to (2402-mw57)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-id-unique.lua" 2>&1; then
+        _error "a litmus id is declared twice, or by a file it does not resolve to — the runner loads one and the other never runs (2402-mw57; the REFUSED lines are above)"
+        exit 1
+    fi
+    _info "Litmus id uniqueness gate passed"
+
+    # ORDER 814-75yf — --check runs the workspace suite on Linux on every host, so a test
+    # that reads /proc is green here and red natively on Windows and macOS.
+    _step "Checking no ungated test reads a Linux-only host path (814-75yf)..."
+    if ! _run_lua_decider "scripts/lua/check-test-host-paths.lua" 2>&1; then
+        _error "a test reads /proc, /sys or /dev (or builds MetricsSampler::new()) outside cfg(target_os); it can only pass on Linux (814-75yf; the REFUSED lines are above)"
+        exit 1
+    fi
+    _info "Test host-path gate passed"
+
     # ORDER 1594-mtc3 — relay-preflight's phase 5 does not select a test-*.sh
     # the diff deletes (every shell->lua port deletes one) as a touched fixture.
     _step "Checking relay-preflight skips deleted fixtures (1594-mtc3)..."
@@ -6779,6 +7148,16 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
+    _step "Checking every script a litmus step names exists (2731-rt75)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-step-scripts-exist.lua" 2>&1; then
+        exit 1
+    fi
+
+    _step "Checking every litmus is bound under a spec or tombstoned (2736-8vbc)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-bound-or-tombstoned.lua" 2>&1; then
+        exit 1
+    fi
+
     _step "Checking the CA path has one declaration (998-3z6g)..."
     # PORTED to Lua (1526-gv3t): scripts/lua/check-ca-path-literals.lua.
     if ! _run_lua_decider "scripts/lua/check-ca-path-literals.lua" 2>&1; then
@@ -6807,7 +7186,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
 
     # ORDER 1054-zvq4. The check is pure over the dictionary, the locale files
     # it scans and the checker itself, so its verdict is memoised on a digest of
-    # exactly those inputs (scripts/terminology-check-memo.sh). A hit repeats a
+    # exactly those inputs (scripts/lua/terminology-check-memo.lua). A hit repeats a
     # verdict the same bytes earned; a change to any of them is a miss and runs
     # it. Measured before memoising: 14.3s (yoga), 33.4s (lenovinha), 29.8s
     # (macbookair), 25.4s (pirria), fail_pct=0 on all four — the step topped the
@@ -6819,7 +7198,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # say whether it hit would leave the next reader with the same bound.
     _step "Checking user-visible terminology against the dictionary (629-t6bx)..."
     _term_t0="$(timing_now_ms)"
-    if _term_memo="$(bash "$SCRIPT_DIR/scripts/terminology-check-memo.sh" check 2>/dev/null)"; then
+    if _term_memo="$(_run_lua_decider "scripts/lua/terminology-check-memo.lua" check 2>/dev/null)"; then
         _info "$_term_memo — dictionary, locales and checker unchanged since the last pass; check not re-run"
         timing_emit terminology-check-hit check "$_term_t0" 0 || true
     else
@@ -6838,7 +7217,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         # RECORD ONLY AFTER A PASS, the same rule the gate stamp follows: a red
         # verdict must never be memoised, or the next gate would repeat a
         # failure's exit code as a hit and the check would go permanently green.
-        bash "$SCRIPT_DIR/scripts/terminology-check-memo.sh" record >/dev/null 2>&1 || true
+        _run_lua_decider "scripts/lua/terminology-check-memo.lua" record >/dev/null 2>&1 || true
         timing_emit terminology-check-miss check "$_term_t0" 0 || true
     fi
     _info "Terminology gate passed"
@@ -6862,7 +7241,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # depend on which harness launched it, and prose could not notice it had
     # stopped being true.
     _step "Checking skills have exactly one source of truth (631-wpkd)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-skills-single-source.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/check-skills-single-source.lua" 2>&1; then
         # Order 1256-f7td. The remedy follows the VIOLATION printed above, and it
         # never offers HARNESS-SCOPED.txt for a link-shape problem: a skill that
         # is reachable is not harness-scoped, and "declare it" is the one-commit
@@ -7050,7 +7429,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # exercises the ledger arms — a fix of "skip always" would pass the first
     # arm and remove the validation the lane depends on.
     _step "Checking an unrunnable plan binary skips with a reason, not a precondition FAIL (1058-fenk)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-runnability-precondition.sh" 2>&1; then
+    # The fixture is Lua. No runnable plan binary is a failed check.
+    _pbrp_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbrp_plan=""
+    case "$_pbrp_plan" in ./*) _pbrp_plan="$SCRIPT_DIR/${_pbrp_plan#./}" ;; esac
+    if [[ -z "$_pbrp_plan" ]]; then
+        _error "could-not-run:plan-binary-runnability:no-plan-binary — scripts/lua/test-plan-binary-runnability-precondition.lua needs tillandsias-plan script run (1058-fenk)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run env TILLANDSIAS_PLAN_BIN="$_pbrp_plan" "$_pbrp_plan" script run scripts/lua/test-plan-binary-runnability-precondition.lua) 2>&1; then
         _error "the issue-capture precondition no longer distinguishes an unrunnable binary from an absent one (1058-fenk) — see the verdict line above"
         exit 1
     fi
@@ -7063,7 +7449,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # 30ms, and it pins both the refusal and that preflight still routes through
     # the guarded function rather than installing directly.
     _step "Checking an unrunnable binary is never installed over the canonical copy (1060-wxdh)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-copy-refresh.sh" 2>&1; then
+    # 2662-qd4b: the fixture is Lua. No runnable plan binary is a failed check.
+    _pbcr_plan="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pbcr_plan=""
+    case "$_pbcr_plan" in ./*) _pbcr_plan="$SCRIPT_DIR/${_pbcr_plan#./}" ;; esac
+    if [[ -z "$_pbcr_plan" ]]; then
+        _error "could-not-run:plan-binary-copy-refresh:no-plan-binary — scripts/lua/test-plan-binary-copy-refresh.lua needs tillandsias-plan script run (1060-wxdh)"
+        exit 1
+    fi
+    if ! (cd "$SCRIPT_DIR" && _run "$_pbcr_plan" script run scripts/lua/test-plan-binary-copy-refresh.lua) 2>&1; then
         _error "the expert-refresh no longer refuses an unrunnable binary (1060-wxdh) — see the verdict line above"
         exit 1
     fi
@@ -7149,7 +7542,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # checker that cannot fold the siblings must leave the batch ALONE and say
     # so, or a network blip stops every host.
     _step "Checking the selector drops packets held on a sibling branch (1034-whsp)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-selector-drops-cross-branch-claims.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-selector-drops-cross-branch-claims.lua" 2>&1; then
         _error "the selector's cross-branch claim filter changed (1034-whsp) — see the verdict line above"
         exit 1
     fi
@@ -7181,7 +7574,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Plan-lane merge-scoping fixture passed"
 
     _step "Checking the reclaim-stranded-claims fixture (943-unii)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-reclaim-stranded-claims.sh" 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-reclaim-stranded-claims.lua" 2>&1; then
         _error "the stranded-claim reaper regressed (943-unii) — see the failing case above"
         exit 1
     fi
@@ -7282,14 +7675,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
         _error "scripts/lua/test-check-engine-cpu-dispatch.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
-    _step "Checking test-forge-findings-persisted (1063-nraf; 283ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-forge-findings-persisted.sh" 2>&1; then
-        _error "scripts/test-forge-findings-persisted.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    _step "Checking the forge findings-persistence fixture (1063-nraf, 741-3y48; 283ms)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-findings-persisted.lua" 2>&1; then
+        _error "scripts/lua/test-forge-findings-persisted.lua failed (the .sh fixture, ported in 2761-h4fg) — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
-    _step "Checking test-git-credential-helper (1063-nraf; 28ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-git-credential-helper.sh" 2>&1; then
-        _error "scripts/test-git-credential-helper.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    _step "Checking the git credential helper fixture (1063-nraf; 28ms)..."
+    if ! _run_lua_decider "scripts/lua/test-git-credential-helper.lua" 2>&1; then
+        _error "scripts/lua/test-git-credential-helper.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     # test-guest-unit-hardening moved to gate step 924-2262-bke7 (Lua).
@@ -7304,23 +7697,24 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _step "Checking test-plan-binary-probe (1063-nraf; 45ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-probe.sh" 2>&1; then
-        _error "scripts/test-plan-binary-probe.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    # 2710-nyjs: a Lua fixture since its port; the probe it tests stays shell.
+    if ! _run_lua_decider "scripts/lua/test-plan-binary-probe.lua" 2>&1; then
+        _error "scripts/lua/test-plan-binary-probe.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking the probe-usage guard answers the same twice (1130-qk7d; 20 runs)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-plan-binary-probe-usage-determinism.sh" 2>&1; then
-        _error "scripts/test-plan-binary-probe-usage-determinism.sh failed — the probe-usage guard gave more than one verdict on an unchanged tree. That is 1130-qk7d: grep -q SIGPIPEs its upstream, pipefail reports 141, and an eligible file is silently dropped. Read WHICH arm failed: arm 1 is the regression pin, arm 2 is only a positive control and passes on the unfixed code"
+    if ! _run_lua_decider "scripts/lua/test-plan-binary-probe-usage-determinism.lua" 2>&1; then
+        _error "scripts/lua/test-plan-binary-probe-usage-determinism.lua failed — the probe-usage guard gave more than one verdict on an unchanged tree. That is 1130-qk7d: grep -q SIGPIPEs its upstream, pipefail reports 141, and an eligible file is silently dropped. Read WHICH arm failed: arm 1 is the regression pin, arm 2 is only a positive control and passes on the unfixed code"
         exit 1
     fi
     _step "Checking the probe-usage guard walks its whole population (1128-j9fc)..."
     if ! _run_lua_decider "scripts/lua/test-plan-binary-probe-usage-population.lua" 2>&1; then
-        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that check-plan-binary-probe-usage.sh WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
+        _error "scripts/lua/test-plan-binary-probe-usage-population.lua failed — this fixture asserts that scripts/lua/check-plan-binary-probe-usage.lua WALKS repo-root *.sh and scripts/gate-steps.d/*.step, not merely that it passes. An unwalked surface and a clean surface produce the same verdict, which is how that guard was found too narrow three times; read which arm failed rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking test-podman-sync-budgets (1063-nraf; 116ms)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/test-podman-sync-budgets.sh" 2>&1; then
-        _error "scripts/test-podman-sync-budgets.sh failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
+    if ! _run_lua_decider "scripts/lua/test-podman-sync-budgets.lua" 2>&1; then
+        _error "scripts/lua/test-podman-sync-budgets.lua failed — orphaned until 1063-nraf bound it, so this is the first gate that can see it; read the fixture output above rather than assuming the binding is at fault"
         exit 1
     fi
     _step "Checking test-scorable-obligation-gate (1063-nraf; 580ms)..."
@@ -7339,6 +7733,11 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Ten formerly-orphaned fixtures passed (1063-nraf)"
+    _step "Checking test-forge-plan-bin-contract (2690-3msj)..."
+    if ! _run_lua_decider "scripts/lua/test-forge-plan-bin-contract.lua" 2>&1; then
+        _error "scripts/lua/test-forge-plan-bin-contract.lua failed — the forge image's tillandsias-plan staging, opt-out and release refusal contract; read the FAIL arm lines above"
+        exit 1
+    fi
 
     _step "Checking litmus steps can actually fail (972-cvdg)..."
     # 1247-ngc5: ported to scripts/lua (the shell-to-lua carried obligation);
@@ -7370,6 +7769,15 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Proxy permissive-port routing check passed"
+
+    # Order 2713-injn: the Lemonade host relay disarms when host mode goes off,
+    # and that disarm requests a CAP rewrite.
+    _step "Checking the Lemonade relay disarm requests a CAP rewrite (2713-injn)..."
+    if ! _run_lua_decider "scripts/lua/check-capability-relay-disarm.lua" 2>&1; then
+        _error "the relay disarm no longer requests a CAP rewrite (2713-injn) — see the verdict line above"
+        exit 1
+    fi
+    _info "Relay disarm check passed"
 
     # Order 797-8dzt. A test that slices its own source between two SYMBOL
     # NAMES silently widens when one of those symbols is renamed away:
@@ -7431,6 +7839,70 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Purge credential-clearing check passed"
+
+    # Order 2722-eyvg (lane A of router-adaptive-runtime-and-ab-testing). The
+    # router names a param_set id in every router.decision span; the CUDA lane's
+    # resident args and the role map's param_sets must be the same parameters,
+    # or a span attributes a turn to the wrong ones. Negative controls inside.
+    _step "Checking the CUDA lane's resident args match the role map's param_sets (2722-eyvg)..."
+    if ! _run_lua_decider "scripts/lua/check-lane-param-sets.lua" 2>&1; then
+        _error "images/inference/lemonade-lane.sh resident args and local-models-roles.json linux-cuda param_sets disagree (2722-eyvg) — change both together and key each param_set by the id the check prints"
+        exit 1
+    fi
+    _info "Lane param_set check passed"
+
+    _step "Checking the router emits a text-free router.decision span per turn (2722-eyvg)..."
+    # Live against the real router under node. A host without node (Silverblue:
+    # node lives in the tillandsias-builder toolbox) runs it THROUGH that
+    # toolbox, as the router media-guidance step does (2711-iykj); only a host
+    # with neither answers could-not-run (named, not passed). The fixture's own
+    # verdict line is the judge: a toolbox that fails to start also exits 1.
+    _rds_rc=0
+    if command -v node >/dev/null 2>&1 || [ -n "${TOOLBOX_PATH:-}" ]; then
+        _run_lua_decider "scripts/lua/test-router-decision-span.lua" 2>&1 || _rds_rc=$?
+    elif command -v toolbox >/dev/null 2>&1 && grep -q 'tillandsias-builder' <<<"$(toolbox list -c 2>/dev/null)"; then
+        _rds_bin="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _rds_bin=""
+        case "$_rds_bin" in ./*) _rds_bin="$SCRIPT_DIR/${_rds_bin#./}" ;; esac
+        if [ -z "$_rds_bin" ]; then
+            _afford "no tillandsias-plan resolves, so test-router-decision-span.lua was not run" \
+                "cargo build --release -p tillandsias-plan, then re-run"
+            _rds_rc=3
+        else
+            _info "no host node: running test-router-decision-span.lua in the tillandsias-builder toolbox"
+            _rds_out="$( (cd "$SCRIPT_DIR" && toolbox run -c tillandsias-builder "$_rds_bin" script run "$SCRIPT_DIR/scripts/lua/test-router-decision-span.lua") 2>&1 )" || true
+            printf '%s\n' "$_rds_out"
+            if grep -q '^ok:router-decision-span:' <<<"$_rds_out"; then
+                _rds_rc=0
+            elif grep -q '^violation:router-decision-span:' <<<"$_rds_out"; then
+                _rds_rc=1
+            else
+                _rds_rc=3
+            fi
+        fi
+    else
+        echo "could-not-run:lua-decider:test-router-decision-span.lua:no-node-no-toolbox"
+        _rds_rc=3
+    fi
+    if [ "$_rds_rc" -eq 1 ]; then
+        _error "the router's router.decision span is missing, carries text, leaves the allowlist, or names the wrong param_set (2722-eyvg)"
+        exit 1
+    elif [ "$_rds_rc" -ne 0 ]; then
+        _afford "router decision-span fixture could not run here (exit $_rds_rc) — not evidence either way" \
+            "install node on the host or create the tillandsias-builder toolbox, then re-run"
+    else
+        _info "Router decision span fixture passed"
+    fi
+
+    # Order 2727-w6xp (lane C of router-adaptive-runtime-and-ab-testing). The
+    # A/B verdict's seeded bootstrap has a Lua twin held to the same shared
+    # fixture the Rust test pins, so a reported CI is reproducible; and the
+    # router holds no path into the tray's durable tuning store.
+    _step "Checking the A/B verdict bootstrap twin and the router's no-durable-write guard (2727-w6xp)..."
+    if ! _run_lua_decider "scripts/lua/test-router-ab-verdict.lua" 2>&1; then
+        _error "the A/B verdict bootstrap twin disagrees with the pinned fixture, or the router names the durable tuning store (2727-w6xp) — read the FAIL lines; the Rust side is crates/tillandsias-metrics/src/ab_verdict.rs"
+        exit 1
+    fi
+    _info "A/B verdict twin passed"
 
     # Order 716-f5kc. REPORT, not refusal. A Linux build of the Windows tray
     # compiles src/stubs/ and goes green without ever parsing the edited file,

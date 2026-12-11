@@ -1,0 +1,38 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris-forge, 2026-12-02.
+packets:
+- packet_id: the-windows-forge-learns-the-lemonade-relay-so-local-experts-gets-an-embed-endpoint
+  order: 2562-lxwr
+  status: in_progress
+  kind: bug
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [lemonade, relay, windows, local-experts, forge]
+  size: S
+  implementer_tier: sonnet
+  estimated_hours: 2
+  title: 'Headless forge builders hand the forge the Lemonade relay env when the relay is armed, so Windows Local Experts embeds via Lemonade instead of refusing'
+  context: >-
+    Live on doris (v56.12.2.1): Local-Experts answered "unsupported: no embedding endpoint".
+    local_experts_backend_env picks Lemonade only on TILLANDSIAS_HOST_OS=Windows/macOS or a set TILLANDSIAS_LEMONADE_URL,
+    and lemonade_embed_prepare takes the relay (no /load) branch only on TILLANDSIAS_HOST_OS=Windows.
+    No live launcher sets either: TILLANDSIAS_HOST_OS exists only in container_profile.rs constants with no
+    launch callers, and build_opencode_forge_args / build_forge_agent_run_args_with_vault never set it.
+    So a Windows forge went to the ollama branch, probed http://inference:11434/v1, got nothing, and refused.
+    The Lua litmus set TILLANDSIAS_HOST_OS=Windows by hand, so it never caught this.
+    Fix: lemonade_lane::lemonade_relay_forge_env(armed) adds TILLANDSIAS_LEMONADE_URL=http://127.0.0.1:13305/api/v1
+    and TILLANDSIAS_LEMONADE_TRANSPORT=relay to both builders, only when the relay is armed (Windows tray only), and
+    lemonade_embed_prepare takes its relay branch on TRANSPORT=relay as well. TILLANDSIAS_HOST_OS is left unset because
+    forge-welcome.sh prints it. Linux never arms the relay, so its env and behaviour stay the same.
+  exit_criteria:
+  - 'RED: arms 16 and 17 of test-local-experts-lemonade-backend.lua fail on the pre-fix tree.'
+  - 'GREEN: all 17 arms pass; cargo test relay_forge_env_is_empty_unless_armed_2562 passes.'
+  verifiable_closure: |
+    cargo test -p tillandsias-headless --bin tillandsias relay_forge_env_is_empty_unless_armed_2562 passes, and
+    tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua prints
+    ok:local-experts-lemonade-backend:17 arms (arms 16 LAUNCHED and 17 LAUNCHER red before the fix).
+  next_action: 'Land work/2562-lxwr into linux-next; after the next release, live-check Local Experts in a doris forge.'
+  provenance: 'doris-forge 2026-12-02, live bug report.'
+  events:
+  - {type: filed, ts: '2026-12-02T21:08:50Z', host: doris-forge, summary: 'filed and claimed; fix on work/2562-lxwr'}

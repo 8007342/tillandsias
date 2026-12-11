@@ -89,7 +89,10 @@ while [ $# -gt 0 ]; do
 done
 
 # A tag is well-formed or it is not; both paths need the same answer.
-_valid_tag() { printf '%s' "${1:-}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; }
+# [[ =~ ]] anchors ^ and $ to the WHOLE string (no REG_NEWLINE), so a tag with
+# an embedded newline is malformed here; grep matched per line and passed it
+# when its first line was a valid tag (coordinator, 2625-uxxf).
+_valid_tag() { [[ ${1:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 # owner/repo for the endpoints `gh release` does not cover. Derived, never
 # hardcoded: this script is read by other forks of the runbook.
@@ -106,7 +109,17 @@ _nwo() { gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
 WEBSITE_NS="${TILLANDSIAS_WEBSITE_NS:-8007342/tillandsias.org}"
 _enqueue_website_update() { # $1=previous stable commit (may be empty) $2=commit $3=tag
     local _reasons _plan _state _body _out _rc=0
-    _reasons="$(bash "$REPO_ROOT/scripts/release-website-marker.sh" "$1" "$2" 2>/dev/null)" || _reasons=""
+    # The Lua marker runs on the REAL plan binary, never the TILLANDSIAS_PLAN_BIN
+    # coordinator client below (a test stubs that), and in the caller's cwd, whose
+    # git it reads, as the .sh did. Its last line is its verdict,
+    # ok:website-marker:<n>-reasons; drop it. No runner: no reasons, never a block.
+    local _runner
+    _runner="$(cd "$REPO_ROOT" && unset TILLANDSIAS_PLAN_BIN && . scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null)" || _runner=""
+    _reasons=""
+    if [ -n "$_runner" ]; then
+        _reasons="$("$_runner" script run "$REPO_ROOT/scripts/lua/release-website-marker.lua" -- "$1" "$2" 2>/dev/null)" || _reasons=""
+        _reasons="$(printf '%s\n' "$_reasons" | grep -v '^ok:website-marker:' || true)"
+    fi
     [ -n "$_reasons" ] || return 0
     _state="${XDG_STATE_HOME:-$HOME/.local/state}/tillandsias/website-update"
     if [ -e "$_state/$3" ]; then
@@ -352,7 +365,7 @@ _has_evidence=1
 # volume and watching it resolve, which cannot fail and therefore measured
 # nothing. Independently re-checked before this comment was rewritten — there is
 # no `Application Support/Tillandsias` anywhere in the tree; every site is
-# lowercase (status_item.rs:367, diagnose.rs:71, diagnose-macos-enclave.sh:43,
+# lowercase (status_item.rs:367, diagnose.rs:71,
 # and the rest). The general caveat above stands on its own; a release gate must
 # not cite a retracted finding as if it were evidence, which is the same
 # category error as the junk-matching this gate was fixed for.

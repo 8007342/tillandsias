@@ -164,6 +164,7 @@ specs:
   litmus_tests:
   - litmus:cheatsheet-tier-discipline
   - litmus:cheatsheets-license-allowlist-shape
+  - litmus:startup-context-render
   coverage_ratio: 67
   last_verified: '2026-05-29'
 - spec_id: ci-release
@@ -172,15 +173,29 @@ specs:
   - litmus:floor-merge-driver-merges-clean
   - litmus:archive-answerability-tree-copy
   - litmus:local-ci-landed-guards
+  - litmus:pre-push-smoke-attest-exemption
+  - litmus:land-queue-attest-fetch
+  - litmus:carried-obligations-fixture
+  - litmus:fixture-default-target-fixture
+  - litmus:plan-lane-paths-shared
+  - litmus:change-class-fixture
+  - litmus:append-vs-origin-fold
+  - litmus:dead-env-branches-fixture
   - litmus:local-ci-strict-specs
   - litmus:local-ci-check-catalog
   - litmus:script-run-roots-at-a-repository
   - litmus:land-queue-host-door-names-its-cause
+  - litmus:land-queue-removes-candidate-strays
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
+  - litmus:stack-ledger-scoped-ratchet
+  - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
+  - litmus:install-cycle-timer-parity
+  - litmus:success-pattern-step-needs-exit-zero
   - litmus:common-fixture
+  - litmus:precondition-absent-is-a-skip-not-a-red
   - litmus:gate-step-private-metrics-fallback
   - litmus:prebuilt-resolver-refuses-stale
   - litmus:promote-stable-refusals-carry-affordance
@@ -204,6 +219,7 @@ specs:
   - litmus:unreferenced-guard-fixtures-run
   - litmus:verify-closure-shape
   - litmus:reset-flags-accepted
+  - litmus:smoke-reset-spares-toolbox
   - litmus:tool-materialization
   - litmus:metrics-log-fallback-is-loud
   - litmus:gnuism-advisory-names-the-known-instances
@@ -257,6 +273,9 @@ specs:
   - litmus:fragment-closure-evidence-gate-shape
   - litmus:fragment-status-loss-attribution-shape
   - litmus:added-fragment-parse-gate-shape
+  - litmus:check-litmus-pin-claims
+  - litmus:generate-dashboard
+  - litmus:plan-binary-probe-fixture
   - litmus:fold-incompleteness-typed-shape
   - litmus:release-runbook-external-preconditions-shape
   - litmus:script-exec-bit-shape
@@ -275,7 +294,7 @@ specs:
   # 1505-svve / 1505-kyx8. No cloudflare-auth spec_id exists yet (the
   # openspec/changes/cloudflare-login-and-fleet-vpn/ change has not been
   # archived into openspec/specs/), so these bind here per the fallback
-  # scripts/check-added-test-is-referenced.sh names: a script's basename
+  # scripts/lua/check-added-test-is-referenced.lua names: a script's basename
   # must appear in a bound litmus yaml or it cannot fail a gate.
   - litmus:fake-cloudflare
   - litmus:cloudflare-oauth-core
@@ -319,11 +338,8 @@ specs:
   last_verified: '2026-05-16'
 - spec_id: clickable-trace-index
   status: active
-  litmus_tests:
-  - litmus:build-trace-index-dispatch-coverage
-  - litmus:clickable-trace-index-generation
-  - litmus:clickable-trace-index-observatorium-skeleton
-  coverage_ratio: 67
+  litmus_tests: []
+  coverage_ratio: 0
   last_verified: '2026-05-12'
 - spec_id: cross-platform
   status: deprecated
@@ -358,9 +374,15 @@ specs:
   - litmus:forge-agent-result-format
   - litmus:forge-policy-binary-discoverability
   - litmus:forge-plan-binary-on-path
+  - litmus:forge-plan-bin-staged
+  - litmus:forge-image-ships-plan-bin
   - litmus:npm-harness-install-idempotent-shape
   - litmus:forge-opencode-is-pinned
   - litmus:forge-copilot-harness
+  - litmus:no-pi-omp-lanes
+  - litmus:local-models-launcher
+  - litmus:forge-opencode-local-agents
+  - litmus:forge-local-router-failsoft
   - litmus:harness-crash-supervision-shape
   - litmus:forge-ledger-freshness-shape
   - litmus:provider-usage-limit
@@ -396,8 +418,14 @@ specs:
   coverage_ratio: 0
   last_verified: '2026-05-07'
   tombstone: superseded:podman-orchestration
+- spec_id: disk-usage-detection
+  status: active
+  litmus_tests:
+  - litmus:disk-preflight-refuses-nested-worktree
+  coverage_ratio: 20
+  last_verified: '2026-12-07'
 - spec_id: download-telemetry
-  status: deprecated
+  status: obsolete
   litmus_tests: []
   coverage_ratio: 0
   last_verified: '2026-05-12'
@@ -498,8 +526,10 @@ specs:
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape
   - litmus:spec-index-ensure-refusals-carry-affordance
+  - litmus:local-experts-every-lane
   - litmus:forge-entrypoints-source-agent-profile
   - litmus:lane-observed-startup-log
+  - litmus:plan-status-detail
   - litmus:onboarding-cold-start-discovery
   - litmus:forge-environment-discoverability-install-shape
   - litmus:forge-stage-cache-cli
@@ -639,6 +669,7 @@ specs:
   - litmus:git-mirror-yaml-gate-accepts-plain-dates
   - litmus:git-mirror-relay-verified-ack
   - litmus:git-mirror-vault-agent-auto-auth
+  - litmus:mirror-agent-relogin-cap
   - litmus:forge-gitconfig-bidirectional-quarantine
   - litmus:forge-standard-gitconfig-path
   - litmus:forge-config-trust-cross-platform-parity
@@ -657,6 +688,7 @@ specs:
   litmus_tests:
   - litmus:credential-isolation
   - litmus:github-credential-health-shape
+  - litmus:forge-lane-logs-credential-guard-verdict
   coverage_ratio: 67
   last_verified: '2026-05-30'
 - spec_id: guest-crashloop-detection
@@ -668,6 +700,7 @@ specs:
 - spec_id: host-browser-mcp
   status: active
   litmus_tests:
+  - litmus:browser-ephemeral
   - litmus:host-browser-mcp-shape
   - litmus:host-browser-mcp-lane-socket-shape
   - litmus:browser-open-container-shape
@@ -681,12 +714,11 @@ specs:
   coverage_ratio: 0
   last_verified: '2026-05-12'
 - spec_id: host-chromium-on-demand
-  status: active
-  litmus_tests:
-  - litmus:browser-ephemeral
-  - litmus:host-chromium-on-demand-shape
-  coverage_ratio: 75
-  last_verified: '2026-05-30'
+  status: obsolete
+  litmus_tests: []
+  coverage_ratio: 0
+  last_verified: '2026-11-20'
+  tombstone: superseded:host-browser-mcp+browser-window-modes
 - spec_id: host-state-lifecycle
   status: active
   litmus_tests:
@@ -704,6 +736,7 @@ specs:
   - litmus:inference-container-implementation-shape
   - litmus:inference-firstrun-default-models-shape
   - litmus:inference-tier-probe-shape
+  - litmus:npu-vendor-tier-line
   - litmus:inference-gpu-device-args
   - litmus:inference-engine-slot-boundary-shape
   - litmus:inference-model-preload-policy
@@ -732,6 +765,27 @@ specs:
   litmus_tests:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
+  - litmus:local-models-role-map
+  - litmus:render-surfaces-from-cap
+  - litmus:local-models-experts-context
+  - litmus:local-experts-lemonade-backend
+  - litmus:forge-opencode-router-mode
+  - litmus:lemonade-warmth-linux-shape
+  - litmus:capability-record-shape
+  - litmus:capability-resource-served
+  - litmus:capability-relay-and-refresh
+  - litmus:capability-relay-disarm
+  - litmus:router-experts-passthrough
+  - litmus:router-context-meter
+  - litmus:router-meter-dump
+  - litmus:router-delegate
+  - litmus:router-runtime-hints
+  - litmus:router-curated-emit
+  - litmus:router-decision-span
+  - litmus:router-ab-verdict
+  - litmus:router-turn-count
+  - litmus:context-budget
+  - litmus:macos-local-chat-profile
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -813,12 +867,14 @@ specs:
   status: active
   litmus_tests:
   - litmus:join-the-fleet-idempotent
+  - litmus:deslop-due-clock-shape
   - litmus:claims-fleet-visible
   - litmus:gate-pins-surface-root
   - litmus:release-freeze-holds-code
   - litmus:pre-push-deletion-only
   - litmus:expire-claims-reads-the-status-write
   - litmus:a-claim-names-a-workstation
+  - litmus:gate-changed-dynamic-path-narrows
   - litmus:claim-wip-limit-shape
   - litmus:fragment-keys-are-read
   - litmus:gate-step-prefix-allocation
@@ -866,9 +922,9 @@ specs:
   - litmus:credential-channel-check-shape
   - litmus:committable-branch-guard-shape
   - litmus:ledger-node-claim-shape
-  - litmus:git-delta-wait-shape
   - litmus:opencode-prompt-e2e-shape
   - litmus:smoke-agent-prompt-is-minimal
+  - litmus:smoke-gate-precedes-destruction
   - litmus:forge-liveness-probe-shape
   - litmus:forge-e2e-rate-limit-shape
   - litmus:codex-e2e-launch-parity
@@ -927,7 +983,6 @@ specs:
   status: active
   litmus_tests:
   - litmus:nix-builder-shape
-  - litmus:nix-cache-size-signal
   - litmus:nix-capability-probe
   coverage_ratio: 100
   last_verified: '2026-08-28'
@@ -977,6 +1032,7 @@ specs:
   - litmus:teardown-liveness-shared-scope-agreement
   - litmus:gate-podman-mode-is-configuration-not-inference
   - litmus:image-ensure-disk-preflight
+  - litmus:forge-teardown-leaves-nothing-on-host
   coverage_ratio: 100
   last_verified: '2026-08-17'
 - spec_id: podman-container-spec
@@ -1021,11 +1077,10 @@ specs:
   coverage_ratio: 75
   last_verified: '2026-05-14'
 - spec_id: project-summarizers
-  status: active
+  status: obsolete
   litmus_tests:
   - litmus:project-bootstrap-readme-shape
   - litmus:skills-canonical-and-mcp-first-shape
-  - litmus:project-summarizers-shape
   coverage_ratio: 75
   last_verified: '2026-05-30'
 - spec_id: proxy-container
@@ -1113,6 +1168,7 @@ specs:
 - spec_id: spec-traceability
   status: active
   litmus_tests:
+  - litmus:order-citations-trace-line-window
   - litmus:litmus-timeout-retry-shape
   - litmus:plan-next-names-a-stale-ledger-and-hides-rows-siblings-hold
   - litmus:no-fixture-writes-live-ledger-shape
@@ -1196,8 +1252,11 @@ specs:
   coverage_ratio: 100
   last_verified: '2026-10-19'
 - spec_id: tray-host-control-socket
-  status: obsolete
-  tombstone: "Superseded by orders 123-128 normalization."
+  status: active
+  litmus_tests:
+  - litmus:control-dispatch-shape
+  - litmus:tray-host-control-socket-unix-shape
+  coverage_ratio: 100
 - spec_id: tray-icon-lifecycle
   status: active
   litmus_tests:
@@ -1354,6 +1413,7 @@ specs:
   - litmus:runtime-bringup-step-timers
   - litmus:guest-container-metrics-wire-shape
   - litmus:memory-stall-named
+  - litmus:curated-event-privacy
   coverage_ratio: 100
   last_verified: '2026-05-29'
 - spec_id: podman-secrets-integration
@@ -1418,6 +1478,7 @@ specs:
   litmus_tests:
   - litmus:enclave-isolation
   - litmus:reverse-proxy-internal-shape
+  - litmus:ca-bind-current
   - litmus:router-key-home-absent
   coverage_ratio: 75
 - spec_id: host-guest-transport
@@ -1458,9 +1519,21 @@ specs:
   status: active
   litmus_tests:
   - litmus:expert-serve-refusal-not-fallback
+  - litmus:analyze-refusal-bands
+  - litmus:apply-relabelled-561
+  - litmus:measure-margin-bands
+  - litmus:refusal-calibration-network
   - litmus:expert-serve-citations-only-if-used
   - litmus:expert-serve-endpoint-shape
+  - litmus:forge-mcp-embed-endpoint-lazy
+  - litmus:embed-pair-one-source
+  - litmus:experts-retrieve-only-envelope
+  - litmus:experts-excerpt-ids-bound-to-commit
+  - litmus:experts-accuracy
+  - litmus:experts-project-docs-rank-first
+  - litmus:experts-qwen3-floor-calibrated
   - litmus:spec-index-step-reprobes-embed-endpoint
+  - litmus:forge-experts-image-binary
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime
@@ -1493,3 +1566,9 @@ specs:
   - litmus:forge-git-identity-source
   coverage_ratio: 1
   last_verified: '2026-09-28'
+- spec_id: podman-image-eviction
+  status: active
+  litmus_tests:
+  - litmus:manage-cache-evicts-every-old-image
+  coverage_ratio: 1
+  last_verified: '2026-12-05'

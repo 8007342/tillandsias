@@ -1,4 +1,4 @@
-# @trace order:2099-f982, order:2096-pq2g, spec:ci-release
+# @trace order:2099-f982, order:2096-pq2g, order:2731-rt75, spec:ci-release
 name: litmus:unreferenced-slow-and-regime-fixtures-run
 spec: ci-release
 description: >
@@ -7,7 +7,9 @@ description: >
   build, a cargo test run) or regime-dependent (macOS-only arms, a live nix
   cache). The plan-field-get CWD arm doubled an absolute binary path and is fixed
   here; the toolbox-refusal and signing-seam fixtures were ported to Lua with their
-  own gate steps (2262-7t6f, 2111-inst) and are not repeated.
+  own gate steps (2262-7t6f, 2111-inst) and are not repeated. The ENV_LOCK step
+  runs the Lua port (1437-5czv deleted the .sh; 2731-rt75), and
+  check-litmus-step-scripts-exist.lua refuses a step naming a missing script.
   A regime-dependent fixture ends in a NAMED skip, never a
   silent pass. The cargo-test fixture goes through with-tillandsias-builder.sh: an
   immutable host has no linker, and 0/10 rounds there says nothing about the lock.
@@ -15,8 +17,22 @@ severity: high
 size: long
 phase: pre-build
 preconditions:
-  - workspace contains scripts/check-added-test-is-referenced.sh
+  - workspace contains scripts/lua/check-added-test-is-referenced.lua
+  - workspace contains scripts/lua/check-litmus-bound-or-tombstoned.lua
+  - workspace contains scripts/lua/test-litmus-bound-or-tombstoned.lua
 critical_path:
+  - step: "every script a step of this file names exists"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-step-scripts-exist.lua 2>&1"
+    expected_behavior: "ok:litmus-step-scripts-exist-fixture:7 arms"
+    assert_exit: 0
+    assert_output_matches: "ok:litmus-step-scripts-exist-fixture:7 arms"
+    timeout_ms: 120000
+  - step: "2736-8vbc: every litmus is bound under a spec or tombstoned; unbound ones, half tombstones, tombstoned-and-bound, a stale CARRIED entry, an empty registry and a thin sweep are each refused"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-bound-or-tombstoned.lua 2>&1"
+    expected_behavior: "ok:litmus-bound-or-tombstoned-fixture:9 arms"
+    assert_exit: 0
+    assert_output_matches: "ok:litmus-bound-or-tombstoned-fixture:9 arms"
+    timeout_ms: 120000
   - step: "the sigpipe census empty-tree mode discriminates"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-census-sigpipe-verdict-pipelines.lua 2>&1"
     expected_behavior: "ok:census-sigpipe-verdict-fixture:[0-9]+"
@@ -30,13 +46,13 @@ critical_path:
     assert_output_matches: "ok:sidecar-ignores-rustc-wrapper:"
     timeout_ms: 900000
   - step: "one crate-wide ENV_LOCK in tillandsias-headless"
-    command: "bash scripts/with-tillandsias-builder.sh bash scripts/test-headless-env-lock-is-single.sh 2>&1"
+    command: "bash scripts/with-tillandsias-builder.sh \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-headless-env-lock-is-single.lua -- --stress 2>&1"
     expected_behavior: "ok:headless-env-lock:[0-9]+"
     assert_exit: 0
     assert_output_matches: "ok:headless-env-lock:[0-9]+"
     timeout_ms: 600000
   - step: "field-get ternary and CWD ledger resolution"
-    command: "bash scripts/test-plan-field-get.sh 2>&1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-field-get.lua 2>&1"
     expected_behavior: "ok:plan-field-get:[0-9]+|skip:field-get:"
     assert_exit: 0
     assert_output_matches: "ok:plan-field-get:[0-9]+|skip:field-get:"

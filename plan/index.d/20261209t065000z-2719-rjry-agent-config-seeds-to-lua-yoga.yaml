@@ -1,0 +1,24 @@
+packets:
+  - packet_id: port-forge-agent-config-seeds-to-lua
+    order: 2719-rjry
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, shell-to-lua, debt, agent-config]
+    estimated_hours: 4
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported items, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, images/default/lua/agent-config-seed.lua, lib/lua/common/agent_seed_world.lua, scripts/lua/test-agent-config-seed.lua, scripts/lua/test-claude-forge-bypass-preaccepted.lua, scripts/lua/test-forge-project-trust-seeds.lua, openspec/litmus-tests/litmus-forge-project-trust-seeds-shape.yaml]
+    title: |
+      Port the forge's agent-config seed bodies in lib-common.sh to images/default/lua/agent-config-seed.lua: seed_claude_first_run_defaults, seed_claude_bypass_consent, seed_claude_pretooluse_hook, seed_claude_worktree_base_head, seed_claude_project_trust, seed_codex_project_trust, seed_agy_workspace_trust (18 forge-helper-shell items, 232 -> 214 measured on the branch)
+    context: |
+      Coordinator direction 2026-12-08 (macuahuitl-fedora): drive shell-to-Lua with greedy 300+ line bundles; leave _require_release_harness,
+      the hook installers and the git calls alone. These seven seeds edit the harnesses' JSON/TOML first-run config with jq (codex: sed, grep,
+      tail). No open PR or row names them (1437-5hpv and 1634-sab8 touch opencode auth, not these). The bodies move to a helper module run by
+      the plan binary's helper runner, as startup-context.lua (2710-q7tg) does; the shell keeps the forge gate, path handling and every write.
+    exit_criteria:
+      - the seven functions' external commands are gone from lib-common.sh and the forge-helper-shell counter falls by at least that many
+      - a fixture runs every seed side by side with the pre-port jq shell on the same inputs (parity), and a mutant arm shows it would notice a difference
+      - with no helper runner each seed fails without writing and names why, rather than writing an empty or fresh config

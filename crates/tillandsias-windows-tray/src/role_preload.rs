@@ -1,0 +1,463 @@
+//! Order 2585-lmpl: the tray preloads the Local Models role set host-side.
+//!
+//! - The set is the role map's `preload` list for this host's profile
+//!   (`images/default/local-models-roles.json`, order 2574-lmrc), embedded at
+//!   build time as data.
+//! - Ruling (b): the tray loads on host loopback; the forge relay keeps
+//!   denying `/load` and `/unload`.
+//! - Operator ruling: loads are sequential, spaced, retried with backoff, and
+//!   never evict. A model already resident counts toward `max_resident`
+//!   (including models the user loaded); the run stops at the cap. Nothing
+//!   here unloads. If a load makes Lemonade drop a resident model, the run
+//!   stops. Models Lemonade does not list as downloaded are skipped, never
+//!   pulled.
+//! - DARK: host-only `TILLANDSIAS_LEMONADE_ROLE_PRELOAD`, off by default. Off,
+//!   no call reaches Lemonade. Only the operator sets it (flag row 2586-rhev).
+//!
+//! @trace order:2585-lmpl, order:2574-lmrc, order:2557-qemb
+
+use std::time::Duration;
+
+use crate::lemonade_models::{
+    BoxFuture, EMBED_DEFAULT_MODEL, EMBED_FALLBACK_ORDER, EmbedAdmin, embed_load_body,
+};
+
+/// The host-only flag. Unset, empty or anything but an explicit yes is OFF.
+pub const FLAG: &str = "TILLANDSIAS_LEMONADE_ROLE_PRELOAD";
+
+/// The role map, embedded as data (order 2574-lmrc).
+pub const ROLE_MAP_JSON: &str = include_str!("../../../images/default/local-models-roles.json");
+
+/// The flag's meaning, without the env read.
+pub fn enabled_from(value: Option<&str>) -> bool {
+    crate::lemonade_relay::opted_in_from(value)
+}
+
+/// Read the flag on the host.
+pub fn role_preload_enabled() -> bool {
+    enabled_from(std::env::var(FLAG).ok().as_deref())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreloadSet {
+    pub models: Vec<String>,
+    pub max_resident: usize,
+    /// Ids in a chat role (ROUTER, DELEGATE, FAST, CODE, THINK, VISION).
+    pub chat: Vec<String>,
+    /// `ctx_size` sent with every chat-model load (order 2611-m2w7).
+    pub chat_ctx_size: u64,
+    /// Per-model llama.cpp args from the profile (order 2708-mmnv).
+    pub llamacpp_args: std::collections::BTreeMap<String, String>,
+}
+
+/// Roles whose models answer chat turns, so load with the context bound.
+const CHAT_ROLES: [&str; 6] = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
+
+/// A profile's preload list, residency bound and chat context bound. A
+/// missing bound is an error, never read as unbounded.
+pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
+    let p = v
+        .get("profiles")
+        .and_then(|p| p.get(profile))
+        .ok_or_else(|| format!("no profile {profile} in the role map"))?;
+    let models = p
+        .get("preload")
+        .and_then(|l| l.as_array())
+        .ok_or_else(|| format!("profile {profile} has no preload list"))?
+        .iter()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect();
+    let max_resident = p
+        .get("max_resident")
+        .and_then(|n| n.as_u64())
+        .ok_or_else(|| format!("profile {profile} has no max_resident"))?;
+    let chat_ctx_size = p
+        .get("chat_ctx_size")
+        .and_then(|n| n.as_u64())
+        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("profile {profile} has no chat_ctx_size"))?;
+    let mut chat: Vec<String> = Vec::new();
+    if let Some(roles) = p.get("roles") {
+        for role in CHAT_ROLES {
+            for id in roles
+                .get(role)
+                .and_then(|l| l.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.as_str())
+            {
+                if !chat.iter().any(|c| c == id) {
+                    chat.push(id.to_string());
+                }
+            }
+        }
+    }
+    Ok(PreloadSet {
+        models,
+        max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
+        chat,
+        chat_ctx_size,
+        llamacpp_args: p
+            .get("llamacpp_args")
+            .and_then(|m| m.as_object())
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| v.as_str().map(|a| (k.clone(), a.to_string())))
+            .collect(),
+    })
+}
+
+/// ORDER 2683-g4e6: the relay's chat-guard policy from the same profile. The
+/// guard may load only the profile's chat-role models, with the profile's
+/// ctx; `fat` (optional, default none) takes one request in flight.
+pub fn chat_policy(
+    json: &str,
+    profile: &str,
+) -> Result<tillandsias_lemonade_relay::ChatPolicy, String> {
+    let set = preload_set(json, profile)?;
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
+    let fat = v["profiles"][profile]["fat"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect();
+    let ctx = u32::try_from(set.chat_ctx_size).map_err(|e| e.to_string())?;
+    let mut policy = tillandsias_lemonade_relay::ChatPolicy::from_profile(
+        set.chat.into_iter().collect(),
+        Some(ctx),
+        fat,
+    );
+    policy.llamacpp_args = set.llamacpp_args;
+    Ok(policy)
+}
+
+/// Every id Lemonade reports `downloaded: true`.
+pub fn parse_downloaded_models(body: &[u8]) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /models json: {e}"))?;
+    let data = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .ok_or("no data array in /models")?;
+    Ok(data
+        .iter()
+        .filter(|m| m.get("downloaded").and_then(|d| d.as_bool()) == Some(true))
+        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .collect())
+}
+
+/// lemond's pool for a model, from its `/models` labels, spelled as the
+/// `max_models` keys (Lemonade 2026.48.3: classification, embedding, image,
+/// llm, reranking, transcription, tts; no audio pool). A label this does not
+/// know falls to `llm`; a pool `max_models` does not name is never loaded into.
+fn pool_of(labels: &[&str]) -> &'static str {
+    for l in labels {
+        match *l {
+            "embeddings" | "embedding" => return "embedding",
+            "reranking" => return "reranking",
+            "image" => return "image",
+            "classification" => return "classification",
+            "tts" => return "tts",
+            "transcription" => return "transcription",
+            _ => {}
+        }
+    }
+    "llm"
+}
+
+/// The pool of every downloaded model in a `/models` body.
+fn parse_pools(body: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /models json: {e}"))?;
+    let data = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .ok_or("no data array in /models")?;
+    Ok(data
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?.to_string();
+            let labels: Vec<&str> = m
+                .get("labels")
+                .and_then(|l| l.as_array())
+                .map(|l| l.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            // The entry's own type wins when lemond gives one.
+            let pool = m
+                .get("type")
+                .and_then(|t| t.as_str())
+                .map_or_else(|| pool_of(&labels).to_string(), str::to_string);
+            Some((id, pool))
+        })
+        .collect())
+}
+
+/// A pool's slots per `/health`: lemond's limit, or unlimited (`-1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PoolLimit {
+    Unlimited,
+    Max(usize),
+}
+
+/// From a `/health` body: how many models `pool` holds now, and its limit.
+/// A loaded entry's `type` names its pool; without one, its pool comes from
+/// `pools` (the `/models` labels). A `max_models` value below zero is
+/// lemond's "unlimited" (the role map's max_resident still applies); an
+/// absent key is `Max(0)`: never loaded into.
+fn pool_usage(
+    body: &[u8],
+    pool: &str,
+    pools: &[(String, String)],
+) -> Result<(usize, PoolLimit), String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
+    let loaded = v
+        .get("all_models_loaded")
+        .and_then(|d| d.as_array())
+        .ok_or("no all_models_loaded array in /health")?;
+    let used = loaded
+        .iter()
+        .filter(|m| {
+            let typed = m.get("type").and_then(|t| t.as_str()).map(str::to_string);
+            let p = typed.or_else(|| {
+                let name = m.get("model_name").and_then(|n| n.as_str())?;
+                Some(
+                    pools
+                        .iter()
+                        .find(|(id, _)| id == name)
+                        .map_or_else(|| "llm".to_string(), |(_, p)| p.clone()),
+                )
+            });
+            p.as_deref() == Some(pool)
+        })
+        .count();
+    let limit = match v
+        .get("max_models")
+        .and_then(|m| m.get(pool))
+        .and_then(|n| n.as_i64())
+    {
+        Some(n) if n < 0 => PoolLimit::Unlimited,
+        Some(n) => PoolLimit::Max(usize::try_from(n).unwrap_or(0)),
+        None => PoolLimit::Max(0),
+    };
+    Ok((used, limit))
+}
+
+/// The `/api/v1/load` body: an embedding model keeps its pinned args; a chat
+/// model carries the profile's `ctx_size`, because lemond's default -1 sizes
+/// it to the model's maximum context (order 2611-m2w7).
+fn load_body(id: &str, set: &PreloadSet) -> String {
+    if id == EMBED_DEFAULT_MODEL || EMBED_FALLBACK_ORDER.contains(&id) {
+        embed_load_body(id)
+    } else if set.chat.iter().any(|c| c == id) {
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size });
+        if let Some(a) = set.llamacpp_args.get(id) {
+            v["llamacpp_args"] = a.as_str().into();
+        }
+        v.to_string()
+    } else {
+        serde_json::json!({ "model_name": id }).to_string()
+    }
+}
+
+/// Sequential-load pacing: `gap` between successful loads, and one sleep per
+/// retry after a failed load. Retries exhausted stop the run.
+#[derive(Debug, Clone)]
+pub struct Backoff {
+    pub gap: Duration,
+    pub retry_delays: Vec<Duration>,
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self {
+            gap: Duration::from_secs(5),
+            retry_delays: vec![Duration::from_secs(15), Duration::from_secs(60)],
+        }
+    }
+}
+
+/// An injected sleep, so tests record the pacing instead of waiting.
+pub type Sleeper = Box<dyn Fn(Duration) -> BoxFuture<'static, ()> + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RolePreload {
+    /// Flag off: nothing was sent.
+    Disabled,
+    Done {
+        loaded: Vec<String>,
+        /// Listed in the preload set but not downloaded: skipped, not pulled.
+        missing: Vec<String>,
+        /// Already resident: left alone.
+        already: Vec<String>,
+        /// Not loaded because the residency bound was reached.
+        capped: Vec<String>,
+    },
+    /// The model list or the resident set could not be read: nothing loaded.
+    Unavailable(String),
+    /// Retries exhausted on `model`; the run stopped.
+    LoadFailed { model: String, error: String },
+    /// `model`'s pool (`llm`, `embedding`, ...) has no free slot, or no known
+    /// limit (`max` 0): lemond would evict its LRU model with a 200, so the
+    /// load was not sent and the run stopped.
+    PoolFull {
+        model: String,
+        pool: String,
+        resident: usize,
+        max: usize,
+    },
+    /// Loading `by` made Lemonade drop `lost`; the run stopped.
+    Evicted { by: String, lost: Vec<String> },
+}
+
+/// Load `set` in order, one at a time. With `enabled` false, returns
+/// [`RolePreload::Disabled`] before any call. Never pulls, never unloads.
+pub async fn preload_roles(
+    enabled: bool,
+    admin: &dyn EmbedAdmin,
+    set: &PreloadSet,
+    backoff: &Backoff,
+    sleep: &Sleeper,
+) -> RolePreload {
+    if !enabled {
+        return RolePreload::Disabled;
+    }
+    let listed = match admin.models_raw().await {
+        Ok(b) => parse_downloaded_models(&b).and_then(|d| Ok((d, parse_pools(&b)?))),
+        Err(e) => Err(e.to_string()),
+    };
+    let (downloaded, pools) = match listed {
+        Ok(l) => l,
+        Err(e) => return RolePreload::Unavailable(e),
+    };
+    let mut resident = match admin.loaded_models().await {
+        Ok(r) => r,
+        Err(e) => return RolePreload::Unavailable(e.to_string()),
+    };
+    let (mut loaded, mut missing, mut already, mut capped) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for id in &set.models {
+        if resident.contains(id) {
+            already.push(id.clone());
+            continue;
+        }
+        if !downloaded.contains(id) {
+            missing.push(id.clone());
+            continue;
+        }
+        if resident.len() >= set.max_resident {
+            capped.push(id.clone());
+            continue;
+        }
+        if !loaded.is_empty() {
+            sleep(backoff.gap).await;
+        }
+        // lemond never refuses a load: a full pool evicts its LRU model
+        // with a 200. So check the pool BEFORE sending; the diff below is the
+        // backstop.
+        let pool = pools
+            .iter()
+            .find(|(m, _)| m == id)
+            .map_or("llm", |(_, p)| p.as_str());
+        let usage = match admin.health_raw().await {
+            Ok(b) => pool_usage(&b, pool, &pools),
+            Err(e) => Err(e.to_string()),
+        };
+        match usage {
+            Ok((_, PoolLimit::Unlimited)) => {}
+            Ok((used, PoolLimit::Max(max))) if used < max => {}
+            Ok((used, PoolLimit::Max(max))) => {
+                tracing::warn!(
+                    model = %id, %pool, resident = used, max,
+                    "lemonade role preload: pool full; load not sent (it would evict); run stopped"
+                );
+                return RolePreload::PoolFull {
+                    model: id.clone(),
+                    pool: pool.to_string(),
+                    resident: used,
+                    max,
+                };
+            }
+            Err(e) => return RolePreload::Unavailable(e),
+        }
+        let mut tries = backoff.retry_delays.iter();
+        loop {
+            match admin.load(load_body(id, set)).await {
+                Ok(()) => break,
+                Err(e) => {
+                    // After a failed load lemond can report an EMPTY
+                    // all_models_loaded while models stay resident. Retry
+                    // only while the resident list is still intact; a
+                    // blank or shrunken list is never read as free slots.
+                    let intact = match admin.loaded_models().await {
+                        Ok(now) => resident.iter().all(|m| now.contains(m)),
+                        Err(_) => false,
+                    };
+                    match tries.next() {
+                        Some(d) if intact => sleep(*d).await,
+                        _ => {
+                            tracing::warn!(
+                                model = %id, error = %e, intact,
+                                "lemonade role preload: load failed; run stopped"
+                            );
+                            return RolePreload::LoadFailed {
+                                model: id.clone(),
+                                error: e.to_string(),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        let now = match admin.loaded_models().await {
+            Ok(r) => r,
+            Err(e) => return RolePreload::Unavailable(e.to_string()),
+        };
+        let lost: Vec<String> = resident
+            .iter()
+            .filter(|m| !now.contains(m))
+            .cloned()
+            .collect();
+        if !lost.is_empty() {
+            return RolePreload::Evicted {
+                by: id.clone(),
+                lost,
+            };
+        }
+        resident = now;
+        loaded.push(id.clone());
+    }
+    RolePreload::Done {
+        loaded,
+        missing,
+        already,
+        capped,
+    }
+}
+
+/// The tray's run against host Lemonade: the windows profile, default
+/// pacing, a load-sized timeout. Result to tray.log.
+pub async fn tray_preload_roles() -> RolePreload {
+    let enabled = role_preload_enabled();
+    let set = match preload_set(ROLE_MAP_JSON, "windows") {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");
+            return RolePreload::Unavailable(e);
+        }
+    };
+    let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
+    admin.timeout = Duration::from_secs(180);
+    let sleep: Sleeper = Box::new(|d| Box::pin(tokio::time::sleep(d)));
+    let got = preload_roles(enabled, &admin, &set, &Backoff::default(), &sleep).await;
+    tracing::info!(result = ?got, "lemonade role preload");
+    got
+}
+
+#[cfg(test)]
+#[path = "role_preload_tests.rs"]
+mod tests;

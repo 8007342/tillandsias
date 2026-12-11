@@ -56,7 +56,7 @@ critical_path:
     # less headroom than the measured MSYS harness tax on sibling steps.
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-build-sh-ci-full-install-prep.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:build-sh-ci-full-install-prep:13 arms"
+    expected_behavior: "ok:build-sh-ci-full-install-prep:12 arms"
 
   - step: "canonical skills invalidate the forge image cache key"
     # 90s, sized for the SLOWEST host: the fixture needs ~12-16s of git ops on

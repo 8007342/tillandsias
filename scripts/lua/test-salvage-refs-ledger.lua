@@ -1,8 +1,9 @@
 -- @trace order:1173-a5ng, order:1148-3439, order:2380-psba
 -- @env PATH HOME
 --
--- test-salvage-refs-ledger.lua — check-salvage-refs-ledger.sh's trunk fallback.
--- Ported from test-salvage-refs-ledger.sh (2380-psba); same seven arms.
+-- test-salvage-refs-ledger.lua — check-salvage-refs-ledger.lua's trunk fallback.
+-- Ported from test-salvage-refs-ledger.sh (2380-psba); same seven arms. The
+-- checker itself was ported from .sh too; this fixture now drives the Lua one.
 --
 -- REGIME: hermetic. Each case is its own scratch repo with a REAL, REACHABLE, EMPTY bare
 -- origin (an unreachable one makes ls-remote fail, the checker takes its
@@ -19,16 +20,16 @@
 --   4  a locally marked line passes without the trunk token
 --   5  an unreadable trunk copy REFUSES (a zero-byte `git show` is not "no marker")
 --   6  ... and says the behind-tree case could NOT be ruled out
---   7  sweep-salvage-refs.sh states the one-pass-AFTER-the-marker deletion rule
+--   7  sweep-salvage-refs states the one-pass-AFTER-the-marker deletion rule
 --
 -- GRAMMAR ok:salvage-refs-ledger-fixture:<n> arms | violation:salvage-refs-ledger-fixture:<n>-failed
 --       | refused:salvage-refs-ledger-fixture:missing-checker
 
 local fixture = require "common.fixture"
 local T = fixture.new("salvage-refs-ledger-fixture")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
-local CHECK = ROOT .. "/scripts/check-salvage-refs-ledger.sh"
-if T:run{ "test", "-x", CHECK }.code ~= 0 then T:refuse("missing-checker", CHECK) end
+local ROOT, PLAN = fixture.repo_root(), fixture.plan_binary()
+local CHECK = ROOT .. "/scripts/lua/check-salvage-refs-ledger.lua"
+if not fs.exists("scripts/lua/check-salvage-refs-ledger.lua") then T:refuse("missing-checker", CHECK) end
 
 local REF = "salvage/yolanda/20260913-1172-dyvd"
 local function line(marked)
@@ -56,7 +57,7 @@ local function repo(local_marked, trunk_marked)
     return d
 end
 local function check(d, trunk)
-    local r = T:run{ SH, CHECK, cwd = d.abs, env_unset = { "TILLANDSIAS_*" },
+    local r = T:run{ PLAN, "script", "run", CHECK, cwd = d.abs, env_unset = { "TILLANDSIAS_*" },
         env = { TILLANDSIAS_SALVAGE_ROOT = d.abs, TILLANDSIAS_SALVAGE_TRUNK_REF = trunk or "trunk-stand-in" },
         timeout_ms = 60000 }
     return r.stdout or "", r.code, r.stderr or ""
@@ -90,9 +91,9 @@ T:arm("6 and it says the behind-tree case could not be ruled out, rather than as
     refused and has(err, "could NOT be ruled out"), err:sub(1, 300))
 
 -- 5. the deletion protocol lives where the delete happens
-local SWEEP = "scripts/sweep-salvage-refs.sh"
+local SWEEP = "scripts/lua/sweep-salvage-refs.lua"
 local sw = fs.exists(SWEEP) and fs.read(SWEEP) or ""
-T:arm("7 sweep-salvage-refs.sh states the one-pass-after-the-marker deletion rule",
+T:arm("7 sweep-salvage-refs states the one-pass-after-the-marker deletion rule",
     has(sw:lower(), "pass after") and has(sw, "1173-a5ng"), fs.exists(SWEEP) and "rule absent" or "sweep script absent")
 
 T:finish()

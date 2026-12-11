@@ -23,9 +23,13 @@
 local fixture = require "common.fixture"
 local T = fixture.new("gate-fast-refusals")
 local ROOT = fixture.repo_root()
-local VICTIM = "scripts/check-litmus-pin-claims.sh"
+-- The chmod victim is a shell guard that stays shell (bootstrap-allowlisted);
+-- it was check-litmus-pin-claims.sh until 2706-pxc6 ported that to Lua.
+local VICTIM = "scripts/check-issue-citation-convention.sh"
 if not fs.exists(VICTIM) then T:skip("victim-absent:" .. VICTIM) end
-local HOISTED = { "check-scorable-obligation-added", "check-issue-citation-convention", "check-script-exec-bits", "check-litmus-pin-claims" }
+local HOISTED = { "check-scorable-obligation-added", "check-issue-citation-convention" }
+-- Hoisted Lua guards: _run_lua_decider refuses with no binary, so they can fail on a cold tree.
+local HOISTED_LUA = { "check-litmus-pin-claims", "check-script-exec-bits" }  -- exec-bits: Lua since 2754-yygq
 
 local all = {}
 for l in (fs.read("build.sh") .. "\n"):gmatch("([^\n]*)\n") do all[#all + 1] = l end
@@ -45,6 +49,11 @@ for _, g in ipairs(HOISTED) do
     local n = 0
     for _, l in ipairs(hoisted) do if l:find("_run bash .*" .. g:gsub("%-", "%%-") .. "%.sh") then n = n + 1 end end
     if n ~= 1 then why[#why + 1] = g .. ".sh is invoked " .. n .. " times outside the memoised-plan arm" end
+end
+for _, g in ipairs(HOISTED_LUA) do
+    local n = 0
+    for _, l in ipairs(hoisted) do if l:find('_run_lua_decider "scripts/lua/' .. g .. '.lua"', 1, true) then n = n + 1 end end
+    if n ~= 1 then why[#why + 1] = g .. ".lua is invoked " .. n .. " times outside the memoised-plan arm" end
 end
 if #hoisted >= #all then why[#why + 1] = "the memoised-plan arm was not excised" end
 

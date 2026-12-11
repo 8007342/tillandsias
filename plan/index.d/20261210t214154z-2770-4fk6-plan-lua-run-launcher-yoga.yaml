@@ -1,0 +1,22 @@
+packets:
+  - packet_id: plan-lua-run-one-launcher-pilot-local-ci
+    order: 2770-4fk6
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [lua, debt]
+    estimated_hours: 3
+    observed_by: yoga
+    unscoreable: "a launcher plus one pilot; the closure is local-ci.sh's dead-env check archiving could-not-run, not pass, under a plan binary without script run"
+    owned_files: [scripts/plan-binary-probe.sh, scripts/local-ci.sh, scripts/lua/test-plan-lua-run.lua]
+    title: |
+      One launcher for the Lua runner, plan_lua_run in plan-binary-probe.sh, refusing could-not-run:lua-host:<script>:<reason> by name; pilot local-ci.sh, whose dead-env check archived pass when nothing ran
+    context: |
+      Coordinator steering 2026-12-10 item 2 (triage report R5, L7), after common.proc (2768-ys8s). Confirmed in source before building:
+      scripts/local-ci.sh's dead-env-branches block archives "pass" whether or not the runner produced a verdict
+      ("treated as advisory-clean"). No mass conversion until the pilot lands.
+    exit_criteria:
+      - plan_lua_run prints could-not-run:lua-host:<script>:no-plan-binary / no-script-runner / stale-plan-binary and exits 3, else the script's own verdict and rc
+      - local-ci.sh's dead-env check, with TILLANDSIAS_PLAN_BIN pointing at a stub without script, archives could-not-run, pinned by a fixture

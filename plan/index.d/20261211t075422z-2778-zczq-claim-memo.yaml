@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: one-local-router-main-lane-and-experts
+    field: status
+    value: in_progress
+    ts: "2026-12-11T07:54:22Z"
+    host: memo
+events:
+  - packet_id: one-local-router-main-lane-and-experts
+    event: {type: claimed, ts: "2026-12-11T07:54:22Z", host: memo, summary: "claimed by memo on work/2778-zczq: host-side router residency, lane-tagged admission, Experts never evict main (change local-experts-router-pipeline task 2.1, FORGE-ROUTER-7, 2773-wubi); builds on #2301 (2778-ui63)"}

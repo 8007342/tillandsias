@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: proxy-release-asset-storeid-decision
+    field: next_action
+    value: |-
+      Read images/proxy squid.conf (ssl_bump bump github_release_assets) and the 594-b4qq yoga 2026-12-05 event; write the decision (StoreID helper vs store_id_regex vs leave as is) as an openspec change before any config edit. Operator ruling may be needed: it changes what the cache may serve across clients.
+
+      [2026-12-05T19:51:21Z yoga] NO-GO by operator ruling, relayed by coordinator macuahuitl-fedora 2026-12-05: caching only transparently in squid under standard HTTP caching semantics; no URL or key rewriting (StoreID), no forge-level or ~/.cache workaround. GitHub's signed rotating URLs are its choice to defeat caching; let GitHub serve them. Options B, C and D are rejected; A (as configured) stands.
+    ts: "2026-12-05T19:51:21Z"
+    host: yoga
+
+events:
+  - packet_id: proxy-release-asset-storeid-decision
+    event:
+      type: note
+      ts: "2026-12-05T19:51:21Z"
+      host: yoga
+      summary: |-
+        operator no-go

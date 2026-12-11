@@ -340,11 +340,6 @@ mkdir -p "$LITMUS_STEP_STDERR_DIR" 2>/dev/null || true
 LITMUS_YQ_DEGRADED_LOG="$LITMUS_RUNTIME_DIR/yq-degraded-steps"
 LITMUS_YQ_DEGRADED=0
 : >"$LITMUS_YQ_DEGRADED_LOG" 2>/dev/null || true
-# ORDER 2309-fa7q, CENSUS ONLY: no verdict reads this. One entry per step whose
-# success_pattern matched while its command exited nonzero. (An expected_behavior
-# step like that FAILS.) In memory, because a nested runner in the same runtime
-# dir would truncate a file.
-NONZERO_TEXT_MATCHES=()
 if ! command -v yq &>/dev/null && [[ ! -x "$LITMUS_RUNTIME_DIR/bin/yq" ]]; then
     LITMUS_YQ_DEGRADED=1
     printf 'warn:litmus-degraded-no-yq — yq is not on PATH and could not be provisioned from the tillandsias-builder toolbox. Steps whose commands call yq will fail or return empty. (The runner'\''s OWN metadata reads use the compiled tillandsias-plan reader when one resolves — order 746-htj9 — and fall back to grep only without it.) Install yq on the host, or create the toolbox (see scripts/with-tillandsias-builder.sh), before trusting a verdict from this run.\n' >&2
@@ -716,6 +711,8 @@ STEPS_SKIPPED=0
 # 2093-gfak: quarantined tests, named in the summary (never counted as passes).
 QUARANTINED=()
 STEPS_ADVISORY=0
+STEPS_COULD_NOT_RUN=0
+COULD_NOT_RUN=()
 TESTS_ADVISORY=0
 TESTS_VERDICT_SKIPPED=0
 # ORDER 1187-iij8. A SECOND DIMENSION ON THE SAME REDS, never a fourth bucket.
@@ -1139,6 +1136,20 @@ litmus_inputs_intersect_diff() {
     return 1
 }
 
+# Order 765-mza8 / 2606-cizd: the diff-scoped SKIP decision, named so a fixture
+# can drive it (test-litmus-diff-scope.lua arms G1/G2). Returns 0 = may skip.
+# All three must hold, each failing closed: the test declares inputs; its OWN
+# file is unchanged (editing a test is the one edit that must always re-run it,
+# its verdict lives in that file); none of its inputs intersect the diff.
+# $1 = the test's inputs, $2 = its path relative to PROJECT_ROOT, $3 = changed paths.
+litmus_diff_scope_skips() {
+    local inputs="$1" rel="$2" changed="$3"
+    [[ -n "$inputs" ]] || return 1
+    grep -qxF "$rel" <<<"$changed" && return 1
+    litmus_inputs_intersect_diff "$inputs" "$changed" && return 1
+    return 0
+}
+
 # Order 765-mza8: resolve --diff-scope into an ACTIVE scope or a loud refusal.
 #
 # POLARITY, and it is the opposite of 634-39ik's: that guard only ADDS
@@ -1373,6 +1384,27 @@ step_terminal_verdict() { # <output> -> prints skip|advisory|"" on stdout
         skip:[a-z0-9]*)     printf 'skip' ;;
         advisory:[a-z0-9]*) printf 'advisory' ;;
     esac
+    return 0
+}
+
+# ORDER 2730-zzzk. <exit_code> <assert_exit> <output> -> prints the step's
+# could-not-run: line, or nothing. rc 3 with that line is the house grammar for
+# "nothing was decided" (a missing tool, an unreachable resource): not a
+# verdict on the tree, so not [FAIL] and not in failed=. macbookair's darwin
+# triage found four tests printing [FAIL] for it, which reddened hosts that
+# lack a tool and defeated 2723-zfsa's no-evict-on-could-not-run rule.
+# Not could-not-run: any other rc, rc 3 without the line, a failure verdict
+# beside it (it outranks, as in step_terminal_verdict), or a step declaring
+# assert_exit (its own assertion judges it).
+step_could_not_run() {
+    local rc="$1" assert="$2" out="$3"
+    [[ "$rc" == "3" && -z "$assert" ]] || return 0
+    if grep -qE '^(violation|refused|blocked):' <<<"$out" || grep -qE '^FAIL' <<<"$out"; then
+        return 0
+    fi
+    local l last=""
+    while IFS= read -r l; do [[ "$l" == could-not-run:* ]] && last="$l"; done <<<"$out"
+    [[ -n "$last" ]] && printf '%s\n' "$last"
     return 0
 }
 
@@ -2310,6 +2342,14 @@ run_litmus_test_file() {
         # then the step asserted something and it was false, and no line the
         # script printed afterwards may overrule that. This is the ruling's
         # "a non-zero exit where the step declares assert_exit 0 still FAILS".
+        # ORDER 2730-zzzk: rc 3 with a could-not-run: line is [COULD-NOT-RUN], never [FAIL] (step_could_not_run).
+        _cnr_line="$(step_could_not_run "$exit_code" "$step_assert_exit" "$step_output")"
+        if [[ -n "$_cnr_line" ]]; then
+            STEPS_COULD_NOT_RUN=$((STEPS_COULD_NOT_RUN+1)); _t_skip=$((_t_skip+1))
+            printf ' %b[COULD-NOT-RUN]%b rc=3 %s\n' "${YELLOW}" "${NC}" "$_cnr_line" >&2
+            COULD_NOT_RUN+=("$test_name ${_cnr_line}")
+            continue
+        fi
         step_verdict="$(step_terminal_verdict "$step_output")"
         if [[ -n "$step_verdict" && -n "$step_assert_exit" && "$exit_code" != "$step_assert_exit" ]]; then
             step_verdict=""
@@ -2372,6 +2412,19 @@ run_litmus_test_file() {
                 _lt_print_output
                 return 1
             fi
+            # ORDER 2706-9ahi. The pattern matched and the command FAILED. Until
+            # here this passed and was only logged (2309-fa7q's census), so every
+            # success_pattern step could be false-green: a cargo test that printed
+            # its ok line and then exited 101, a check whose FAIL came after its
+            # ok. Measured before the flip: 90 success_pattern tests executed on
+            # lenovinha, 0 matched over a nonzero exit. A step that means to exit
+            # nonzero declares it: assert_exit and assert_output_matches.
+            if [[ "$exit_code" -ne 0 ]]; then
+                printf ' %b[FAIL]%b rc=%s\n' "${RED}" "${NC}" "$exit_code" >&2
+                printf '%s\n' "         the success_pattern matched but the command exited ${exit_code}; if that is meant, declare assert_exit: ${exit_code} and assert_output_matches (2706-9ahi)" >&2
+                _lt_print_output
+                return 1
+            fi
         elif ! behavior_matches_output "$step_output" "$step_expected" "$exit_code"; then
             # ORDER 1018-5f5a: same reason as the success_pattern arm above.
             # behavior_matches_output already CONSUMES $exit_code to decide, so
@@ -2411,10 +2464,6 @@ run_litmus_test_file() {
         # Step matched expected behavior — surface success only after validation.
         _t_pass=$((_t_pass+1))
         printf ' %b[OK]%b\n' "${GREEN}" "${NC}" >&2
-        # 2309-fa7q: a success_pattern is logged, never judged by its exit.
-        if [[ -z "$step_structured" && "$exit_code" -ne 0 && -n "$step_success_pattern" ]]; then
-            NONZERO_TEXT_MATCHES+=("$test_name#$step_index rc=$exit_code success_pattern")
-        fi
     done
 
     for failure in "${failure_criteria[@]}"; do
@@ -2451,6 +2500,7 @@ run_litmus_test_file() {
     # A test with SOME passing and SOME skipped steps is PASSED: a property held,
     # and a question beside it was not asked. The `Step Verdicts:` line is where a
     # reader sees which — that is why it is printed even when every test passes.
+
     if [[ "$_t_pass" -eq 0 && "$_t_skip" -gt 0 ]]; then
         return 2
     fi
@@ -2595,9 +2645,7 @@ run_tests_for_spec() {
             local test_inputs test_file_rel
             test_inputs="$(get_test_inputs "$test_file")"
             test_file_rel="${test_file#"$PROJECT_ROOT"/}"
-            if [[ -n "$test_inputs" ]] \
-                && ! printf '%s\n' "$DIFF_SCOPE_CHANGED" | grep -qxF "$test_file_rel" \
-                && ! litmus_inputs_intersect_diff "$test_inputs" "$DIFF_SCOPE_CHANGED"; then
+            if litmus_diff_scope_skips "$test_inputs" "$test_file_rel" "$DIFF_SCOPE_CHANGED"; then
                 log_test_result "$spec_id" "$test_name" "SKIP" \
                     "Diff-scoped: declared inputs untouched since ${DIFF_SCOPE_BASE_SHA:0:12}"
                 DIFF_SCOPE_SKIPS=$((DIFF_SCOPE_SKIPS+1))
@@ -2773,19 +2821,20 @@ print_summary() {
     # So: `skipped=` is VERDICT skips only, and `not-run=` is what was never
     # attempted. Neither is in the rate's denominator, and neither ever was.
     # 2309-fa7q: the census, printed on every run that has a member.
-    if [[ ${#NONZERO_TEXT_MATCHES[@]} -gt 0 ]]; then
-        printf 'Nonzero text matches (2309-fa7q, log only): %d\n' "${#NONZERO_TEXT_MATCHES[@]}" >&2
-        local _nz
-        for _nz in ${NONZERO_TEXT_MATCHES[@]+"${NONZERO_TEXT_MATCHES[@]}"}; do
-            printf 'census:nonzero-text-match %s\n' "$_nz" >&2
-        done
-    fi
     # 2093-gfak: a quarantine is a known, cited, UNPROVEN property. Name each
     # one so a green summary cannot hide it.
     if [[ ${#QUARANTINED[@]} -gt 0 ]]; then
         local _q
         for _q in ${QUARANTINED[@]+"${QUARANTINED[@]}"}; do
             printf '%bQuarantined%b: %s\n' "${YELLOW}" "${NC}" "$_q" >&2
+        done
+    fi
+    # 2730-zzzk: each could-not-run step, by test and verdict line. Its test is
+    # counted with skipped (no question was asked), never with failed.
+    if [[ ${#COULD_NOT_RUN[@]} -gt 0 ]]; then
+        local _c
+        for _c in ${COULD_NOT_RUN[@]+"${COULD_NOT_RUN[@]}"}; do
+            printf '%bCould-Not-Run%b: %s\n' "${YELLOW}" "${NC}" "$_c" >&2
         done
     fi
     printf '%bTest Verdicts%b: passed=%d advisory=%d skipped=%d not-run=%d failed=%d\n' "${BOLD}" "${NC}" \

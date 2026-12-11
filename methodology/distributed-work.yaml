@@ -1621,8 +1621,8 @@ distributed_work:
     detectors: >
       scripts/lua/check-fragment-status-loss.lua (gates: a declared terminal status the
       fold discards, and a `completed` event with no transition);
-      scripts/check-stranded-in-progress.sh (advisory: claims that never produced
-      an event); scripts/reclaim-stranded-claims.sh (returns claims older than the
+      scripts/lua/check-stranded-in-progress.lua (advisory: claims that never produced
+      an event); scripts/lua/reclaim-stranded-claims.lua (returns claims older than the
       TTL to `ready`).
 
   packet_discipline:
@@ -1641,6 +1641,7 @@ distributed_work:
     fleet_hosts:
       - calmecacpilli
       - calmecacpilli-silverblue
+      - doris-forge
       - esme
       - esmeraldinha
       - lenovinha
@@ -1649,6 +1650,7 @@ distributed_work:
       - macneo
       - macuahuitl
       - macuahuitl-forge
+      - memo
       - pirria
       - pirria-silverblue
       - tlatoanis-macbook-air
@@ -1882,7 +1884,7 @@ distributed_work:
         claims, delegates each packet to ONE sub-agent at the packet's
         implementer_tier (sonnet or opus; an untagged row gets opus), and
         ACCEPTS ONLY A MEASURED CLOSURE: it runs
-        `scripts/verify-closure.sh <order>` (1443-qwpj), which executes the
+        `tillandsias-plan script run scripts/lua/verify-closure.lua -- <order>` (1443-qwpj), which executes the
         packet's own verifiable_closure command and compares the printed
         output to the criterion, and branches on that one line — ok:
         completion with the verify line as evidence; unmet: one
@@ -1904,7 +1906,7 @@ distributed_work:
         rule, recorded through --emit-tokens --from-transcript.
       execution: >
         A haiku packet is run in-session by the host through
-        `scripts/claude-delegate.sh implement <order>` (edits bounded to the
+        `scripts/lua/claude-delegate.lua implement <order>` (edits bounded to the
         packet's owned_files, no commit; the host verifies with the
         packet's closure, commits, and hands off on work/<order> as today),
         or by a dedicated `./repeat --model haiku` session once the claude
@@ -2064,7 +2066,7 @@ distributed_work:
         A FULL in-forge /meta-orchestration e2e cycle is provider-token
         expensive (the in-forge agent runs on a rate-limited provider
         budget). Hosts run it AT MOST ONCE PER 4 HOURS, enforced by
-        scripts/forge-e2e-rate-limit.sh (class full-meta, host-persistent
+        scripts/lua/forge-e2e-rate-limit.lua (class full-meta, host-persistent
         stamp under ~/.cache/tillandsias/e2e-rate-limit/). Every other
         forge-hosted e2e run MUST downgrade to the skill's Smoke Mode
         (skills/meta-orchestration/SKILL.md "Invocation Modes"):

@@ -77,7 +77,7 @@ via `tillandsias-plan loop-status-append` and stop.
 **Before calling any packet unclaimed, fold the sibling branches:**
 
 ```bash
-scripts/check-claims-across-branches.sh --batch <id>...   # or a single <id>
+tillandsias-plan script run scripts/lua/check-claims-across-branches.lua -- --batch <id>...   # or a single <id>
 ```
 
 `tillandsias-plan ready`, `status` and `expire-claims` all read the fold of
@@ -114,7 +114,7 @@ coordinator's control, because a host can still claim without the helper.
 ## Is Any Host's Work Stranded — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/salvage-audit.sh                    # or --branch <ref> --pattern refs/heads/work/*
+tillandsias-plan script run scripts/lua/salvage-audit.lua   # or -- --branch <ref> --pattern refs/heads/work/*
 ```
 
 Order 1226-jb8y. Reports each salvage/work ref that holds content not on the
@@ -305,6 +305,11 @@ When you queue porting hosts:
   its letter range, as three PRs of 8–10. Mutants run on each fixture's main
   assertions only (2–3 per fixture), and survivors are named in the PR. The
   host counts the free fixtures before promising 30.
+- **"Free" means no open ref ports it, not only "no .lua on trunk":**
+  filter candidates against every `origin/work/*` ref that deletes the `.sh`
+  and every open PR touching it BEFORE claiming. On 2026-11-26 all eight of
+  a batch's approved ports turned out to be on Family D refs (#1150–#1157),
+  and only `check-carried-obligations` caught it, one overlap per run (2412-ewmt).
 - **Fixtures held by stale drafts:** a fixture held by a draft with no
   commits for 3+ days, whose edit a port makes moot, is ported anyway. The
   draft is listed in the port PR and closed with a tombstone after the port
@@ -467,7 +472,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     carry the prefix (the README) are not hosts and are skipped:
 
     ```bash
-    scripts/loop-status-metrics-audit.sh
+    tillandsias-plan script run scripts/lua/loop-status-metrics-audit.lua
     ```
 
     **RUN THE SCRIPT. DO NOT RETYPE THE LOOP.** The audit used to live here as
@@ -476,7 +481,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     paraphrase dropped both fixes and two figures filed into packet 1074-96z9
     came out of the wrong entry. A corrected instrument that lives in prose gets
     retyped, and a retyped command is a new command with none of the
-    corrections. The loop is now `scripts/loop-status-metrics-audit.sh` and the
+    corrections. The loop is now `scripts/lua/loop-status-metrics-audit.lua` and the
     two fixes travel with it:
 
     -   **Sort by NAME, never by mtime.** After a merge or a checkout every

@@ -1,6 +1,6 @@
 # Gate step 1243-yiyq — data, not code (order 1072-b7eq).
 #
-# WHAT IT GUARDS. scripts/loop-status-metrics-audit.sh parses each host's newest
+# WHAT IT GUARDS. scripts/lua/loop-status-metrics-audit.lua (was .sh) parses each host's newest
 # loop_status entry for its cycle-metrics block. It anchored on the literal
 # `skippable: candidates=`; scripts/cycle-metrics.sh later began emitting
 # `skippable: window=7d candidates=`. One interposed field broke every match for
@@ -47,8 +47,8 @@ STEP_DESC="Checking the loop-status audit can still read what cycle-metrics emit
 STEP_LUA="scripts/lua/test-loop-status-audit-reads-current-emitter.lua"
 STEP_ERROR="the loop-status audit and cycle-metrics.sh have drifted apart again (1243-yiyq) — the audit will report every host NOT-PASTING while parsing nothing; read which arm failed above"
 STEP_OK="Loop-status audit parses the current emitter"
-STEP_SECOND_REGIME="macbookair 2026-11-25 darwin ok:loop-status-audit-reads-current-emitter:6 arms"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-07 darwin ok:loop-status-audit-reads-current-emitter:7 arms against scripts/lua/loop-status-metrics-audit.lua"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/cycle-metrics.sh scripts/loop-status-metrics-audit.sh scripts/lua/test-loop-status-audit-reads-current-emitter.lua"
+STEP_READS="scripts/cycle-metrics.sh scripts/lua/loop-status-metrics-audit.lua scripts/lua/test-loop-status-audit-reads-current-emitter.lua"

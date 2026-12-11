@@ -922,6 +922,39 @@ the architecture already decided.
   not depend on the document
 - **AND** the watcher MAY still harvest the project-trust and theme keys.
 
+### Requirement: Local-model lanes default to the local router and fail soft when Lemonade is unreachable
+<!-- req-id: 487605c4 -->
+
+The forge's local OpenCode agents (order 2473-ocla) SHALL use the local models
+router as their model, so a local session never opens with no model chosen.
+When the forge cannot reach Lemonade, either because the host relay
+(`TILLANDSIAS_LEMONADE_RELAY`, 2466-lflg) is off or because Lemonade is not
+running on the host, the lane SHALL NOT crash. It SHALL say which of the two it
+is, and how to fix it, in one line. Found in the v56.11.29.1 Windows smoke test
+(2026-11-30, order 2480-pilr). The Pi and Oh My Pi lanes this first covered
+were removed (order 2572-lmpa).
+
+#### Scenario: Relay off
+- **WHEN** the forge probes Lemonade with the host relay flag unset
+- **THEN** it SHALL print one `note:` line naming the relay flag as the cause
+- **AND** the launch SHALL go on instead of exiting
+
+#### Scenario: Lemonade not running
+- **WHEN** the relay is on but host Lemonade does not answer `/models`
+- **THEN** the `note:` line SHALL say Lemonade is not running on the host
+- **AND** a later relaunch SHALL connect once Lemonade is up, with no forge rebuild
+
+#### Scenario: Default model
+- **WHEN** Lemonade is reachable
+- **THEN** OpenCode's config SHALL carry a `lemonade` model keyed
+  `local-router` whose `id` is the resolved model, used by the `local-build`
+  and `local-plan` Tab agents
+- **AND** it SHALL resolve to the first `coder` row of
+  `images/models/lemonade-catalog.tsv` that Lemonade lists, else to a
+  tool-calling model, then GPU over NPU over CPU, then the larger context
+- **AND** with Lemonade unreachable, OpenCode's config SHALL stay byte-identical
+- Measured by `litmus:forge-local-router-failsoft`
+
 ## Sources of Truth
 
 - `cheatsheets/runtime/forge-container.md` — Forge Container reference and patterns
