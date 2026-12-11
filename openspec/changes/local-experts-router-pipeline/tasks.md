@@ -9,7 +9,7 @@ Each task names its plan order. Rows marked (linked) already existed.
 - [ ] 1.1 Never cache a timed-out or degraded synthesis — order 2768-hdq8 (linked; prerequisite)
 - [ ] 1.2 Static-first synthesis prompt: no per-query `source_keys`, no citation instruction; reused-prefix count recorded — order 2778-224q
 - [ ] 1.3 Deterministic citation attachment and verification; retry once, escalate, fall back to excerpts or "don't know"; `answered_by` metadata — order 2778-rds6
-- [ ] 1.4 Standalone-question guidance in tool descriptions; server-side concatenation of bare follow-ups; no model rewrite — order 2778-q569
+- [x] 1.4 Standalone-question guidance in tool descriptions; server-side concatenation of bare follow-ups; no model rewrite — order 2778-q569
 - [ ] 1.5 R6 lists the six served model ids and `/v1/expand`, pinned by a litmus — order 2769-8vnf (linked)
 
 ## 2. One Local Router, zero config
