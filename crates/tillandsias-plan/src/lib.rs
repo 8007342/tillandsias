@@ -78,6 +78,7 @@ pub mod loop_status;
 pub mod lua_predicate;
 pub mod lua_runtime;
 pub mod lua_std;
+pub mod lua_tcp_banner;
 pub mod methodology;
 pub mod safe_roots;
 pub mod sibling_claims;
