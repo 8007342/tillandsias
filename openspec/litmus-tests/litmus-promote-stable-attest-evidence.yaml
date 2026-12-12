@@ -1,0 +1,29 @@
+# @trace order:2802-uqt4, order:2252-ck7h
+name: litmus:promote-stable-attest-evidence
+spec: ci-release
+phase: pre-build
+description: "promote-stable.sh accepts the smoke attestation refs, judged by check-smoke-attested.lua for the tag's commit, as per-platform e2e evidence, with plan/ reports as the fallback; two of three refuses naming the missing platform, and a copied, partial or other-commit ref never counts"
+severity: high
+size: quick
+
+preconditions:
+  - workspace contains scripts/promote-stable.sh, scripts/lua/check-smoke-attested.lua and scripts/lua/test-promote-stable-attest-evidence.lua
+
+critical_path:
+  - step: "eight arms in scratch repositories with real attest refs: all three, two of three, a copied ref, a partial, reports alone, refs plus a report, another commit, a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-promote-stable-attest-evidence.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:promote-stable-attest-evidence:8 arms"
+
+observability:
+  traces:
+    - "@trace order:2802-uqt4"
+  expected_log: "ok:promote-stable-attest-evidence:8 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "promote-stable-attest-evidence"
+    artifact: "scripts/promote-stable.sh"
+
+rollback:
+  on_failure: "run the decider alone for the tag; promote-stable counts exactly the platforms it passes"
+  command: "tillandsias-plan script run scripts/lua/check-smoke-attested.lua -- --version <tag>"

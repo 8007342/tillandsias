@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-spec-index-survives-a-closed-forge-and-expert-serve-reports-index-progress
+    field: status
+    value: obsoleted
+    ts: "2026-12-12T00:38:23Z"
+    host: linux
+
+events:
+  - packet_id: forge-spec-index-survives-a-closed-forge-and-expert-serve-reports-index-progress
+    event:
+      type: note
+      ts: "2026-12-12T00:38:23Z"
+      host: linux
+      summary: |-
+        duplicate of 2810-m76n (memo, claimed and in progress); filed by lenovinha without checking — the two criteria m76n may lack (index building N/M instead of a ready-looking empty answer; a closed forge stops its queued host embeds) were sent to memo to add there

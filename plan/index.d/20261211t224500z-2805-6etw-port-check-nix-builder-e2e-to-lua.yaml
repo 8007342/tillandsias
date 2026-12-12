@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-nix-builder-e2e-to-lua
+    order: 2805-6etw
+    title: "check-nix-builder-e2e.sh ported to scripts/lua/check-nix-builder-e2e.lua and retired (shell-to-lua debt)"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "a port of a manual end-to-end check that no gate runs; the closure is the .sh retired with its grammar and skip ladder kept, and a fixture that drives the skip and dry-run paths"
+    context: |
+      Shell-to-lua debt, taken by yoga on a fleet pass (2026-12-11). check-nix-builder-e2e.sh (224 lines, about 110
+      of logic) checks that the nix container build lane works end to end: skip when nix or the cache is unavailable,
+      build the builder image if absent, run nix build in it with the cache substituter, and refuse if the wall
+      time exceeds 3x the expected 96 s. No gate runs it. Its references grep its source (the
+      nix-container-lane-shape and nix-capability-probe litmus tests, test-nix-toolbox.sh's caller loop).
+      Not taken first: check-capability-row stage 2 (2790-6788 waits on an msys/darwin parity run) and
+      check-nix-deps-stability (its caller is a release.yml job, which cannot be exercised from a worker host).
+    exit_criteria:
+      - "scripts/lua/check-nix-builder-e2e.lua keeps the .sh's verdict grammar (ok:nix-e2e:skip:no-nix, ok:nix-e2e:skip:cache-unreachable, ok:nix-e2e:dry-run:prereqs-met, blocked:nix-e2e:image-failed|build-failed|timeout, ok:nix-e2e:wall=...) and its --dry-run flag"
+      - "A fixture drives the cache-unreachable and dry-run paths through a stubbed cache script and asserts each verdict and exit code"
+      - "scripts/check-nix-builder-e2e.sh is deleted; the litmus tests and test-nix-toolbox.sh read the Lua"
+    next_action: "yoga: port on work/2805-6etw"

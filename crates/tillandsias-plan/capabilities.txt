@@ -81,9 +81,9 @@ lua
 methodology
 methodology-ask
 methodology-index
-metrics-log-path
 # metrics-emit: order 2804-rvnj — the cycle-metrics.sh --emit-* writers, same record bytes, always exit 0.
 metrics-emit
+metrics-log-path
 # msg: order 1506-nvqt — the fleet message bus's local lane store (no ack verb).
 msg
 next
