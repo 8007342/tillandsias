@@ -38,6 +38,10 @@ pub struct ChatPolicy {
     /// the 4B's `--parallel 4 --kv-unified`. A model without an entry loads
     /// with no `llamacpp_args`, so Lemonade's own options apply.
     pub llamacpp_args: BTreeMap<String, String>,
+    /// The role-map profile this policy came from. The relay reports it in the
+    /// forge's `/health` (`tillandsias_profile`), so the forge's router uses the
+    /// same profile as the host's guard and preload, from one source.
+    pub profile: Option<String>,
     /// Retry-After for a busy answer.
     pub retry_after_secs: u64,
     /// How long a request waits for the model's load before answering busy.
@@ -58,6 +62,7 @@ impl ChatPolicy {
             ctx_size,
             fat,
             llamacpp_args: BTreeMap::new(),
+            profile: None,
             retry_after_secs: 5,
             load_wait: Duration::from_secs(110),
         }
@@ -146,6 +151,11 @@ impl ChatGuard {
             inflight: Arc::new(Mutex::new(HashMap::new())),
             loading: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The role-map profile the host runs (see [`ChatPolicy::profile`]).
+    pub fn profile(&self) -> Option<&str> {
+        self.policy.profile.as_deref()
     }
 
     /// [`ChatPolicy::slots`] for this guard's policy.

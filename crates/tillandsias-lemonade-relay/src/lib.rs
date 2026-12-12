@@ -590,6 +590,23 @@ const HEALTH_MODEL_FIELDS: &[&str] = &[
 /// Lemonade's `/health` body, reduced to residency: `status`, `max_models`
 /// (numbers per pool, -1 = unlimited) and `all_models_loaded` with
 /// [`HEALTH_MODEL_FIELDS`] only. Built, never edited in place.
+/// The projected `/health` plus the host's role-map profile as
+/// `tillandsias_profile`, when the host set one. The forge's router reads it,
+/// so guest and host use one profile. Without a profile, or with a body that is
+/// not a JSON object, the body is returned unchanged.
+pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
+    let Some(p) = profile.filter(|p| !p.is_empty()) else {
+        return projected;
+    };
+    match serde_json::from_str::<serde_json::Value>(&projected) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("tillandsias_profile".into(), p.into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
 pub fn project_health(body: &[u8]) -> Result<String, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
@@ -1229,6 +1246,10 @@ impl Relay {
         if checked.route.path == "/api/v1/health" {
             match self.upstream_health().await {
                 Ok(body) => {
+                    let body = health_with_profile(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.profile()),
+                    );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",

@@ -747,6 +747,17 @@ async function inventory(signal) {
   // prints Lemonade's default for an idle model, whatever the host would load.
   const h = lastHealthForLimits = await residency(signal);
   const hosted = new Set([...Object.values(PROFILE.roles).flat(), ...PROFILE.preload]);
+  // Through the host relay (transport=relay) only this profile's role models load (it refuses any other
+  // with 403 not-a-role) and serves whatever is already resident, so a model
+  // outside both is never a candidate: picking it only turns into a refusal.
+  if (hosted.size && process.env.TILLANDSIAS_LEMONADE_TRANSPORT === "relay") {
+    const servable = chat.filter(m => hosted.has(m.id) || h?.loaded.some(l => l.id === m.id));
+    servable.catalog = catalog;
+    servable.excluded = chat.filter(m => !servable.includes(m)).map(m => m.id);
+    chat.length = 0;
+    chat.push(...servable);
+    chat.excluded = servable.excluded;
+  }
   for (const m of chat) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
@@ -838,7 +849,17 @@ const OUTPUT_RESERVE = 2048;
 const estimateTokens = chars => Math.ceil(chars / 3);
 const sessionCal = new Map();
 let lastCal = null;
-let tokenizeOffered = null;
+// 2809-qnbf (yolanda-windows gap 4): over the Windows relay
+// (TILLANDSIAS_LEMONADE_TRANSPORT=relay) /api/v1/tokenize is not an allowed
+// route; Lemonade does not proxy llama-server's /tokenize, and its model-binding
+// and load semantics are undocumented, so the relay keeps it closed. The router
+// therefore never asks it there: the turn is counted locally (session
+// calibration, else ceil(chars/3)), typed exact:false, never presented as exact.
+// Elsewhere one refusal is remembered for the process, and concurrent turns share
+// one in-flight ask, so a refusal never repeats per turn.
+const TOKENIZE_OVER_RELAY = process.env.TILLANDSIAS_LEMONADE_TRANSPORT === "relay";
+let tokenizeOffered = TOKENIZE_OVER_RELAY ? false : null;
+let tokenizeProbe = null;
 function learnCalibration(model, chars, promptTokens) {
   if (!(promptTokens > 0) || !(chars > 0)) return;
   const cpt = chars / promptTokens;
@@ -851,6 +872,16 @@ function turnText(payload) {
 }
 async function tokenize(payload, model, signal) {
   if (tokenizeOffered === false) return 0;
+  // Until the first answer, concurrent turns wait on the one probe.
+  if (tokenizeOffered === null && tokenizeProbe) {
+    await tokenizeProbe.catch(() => {});
+    if (tokenizeOffered === false) return 0;
+  }
+  const ask = askTokenize(payload, model, signal);
+  if (tokenizeOffered === null) tokenizeProbe = ask;
+  return ask;
+}
+async function askTokenize(payload, model, signal) {
   try {
     const r = await fetch(`${upstream}/tokenize`, { method: "POST", headers: jsonHeaders,
       signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
@@ -983,7 +1014,9 @@ async function selectTurn(res, payload, controller, span) {
     if (e instanceof Unreachable) return void explain(res, payload, unreachable(e.message));
     throw e;
   }
-  if (!models.length) return void explain(res, payload, "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
+  if (!models.length) return void explain(res, payload, models.excluded?.length
+    ? `Router LemonadeLocal cannot route: none of this host's ${PROFILE.name} profile role models (${[...new Set(Object.values(PROFILE.roles).flat())].join(", ")}) is downloaded in Lemonade, and the downloaded ones (${models.excluded.join(", ")}) are not role models the host relay will load. Download a role model on the host, or ask the operator to set OPENCODE_ROUTER_HOST_PROFILE to a profile that lists a downloaded model.`
+    : "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
   const images = hasImages(payload.messages);
   const tools = Array.isArray(payload.tools) && payload.tools.length > 0;
   const text = [...payload.messages].reverse().find(m => m.role === "user");

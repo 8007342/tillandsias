@@ -1764,6 +1764,23 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
 
+/// The forge reads the host's role-map profile from /health, so guest and host
+/// use one profile; no profile leaves the body untouched.
+#[test]
+fn health_carries_the_host_profile_only_when_one_is_set() {
+    let body = r#"{"status":"ok","all_models_loaded":[]}"#.to_string();
+    let with = crate::health_with_profile(body.clone(), Some("windows-small"));
+    let v: serde_json::Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(v["tillandsias_profile"], "windows-small");
+    assert_eq!(v["status"], "ok");
+    assert_eq!(crate::health_with_profile(body.clone(), None), body);
+    assert_eq!(crate::health_with_profile(body.clone(), Some("")), body);
+    assert_eq!(
+        crate::health_with_profile("not json".into(), Some("x")),
+        "not json"
+    );
+}
+
 /// Order 2778-47r5: the result observer sees each relayed embed answer (the
 /// raw response, after the guest has it) with the model it named, and sees
 /// nothing for a route it does not watch.
@@ -1802,4 +1819,24 @@ async fn the_result_observer_sees_each_embed_answer_with_its_model() {
     .await;
     assert_eq!(status(&m), 200);
     assert_eq!(seen.0.lock().unwrap().len(), 1);
+}
+
+/// 2809-qnbf: `/api/v1/tokenize` stays OFF the allowlist. The router does not
+/// ask it over the relay (TILLANDSIAS_LEMONADE_TRANSPORT=relay: it counts
+/// locally, typed as an estimate), so the relay need not open a route whose
+/// model-binding and load semantics Lemonade does not document.
+#[test]
+fn tokenize_is_not_an_allowed_route() {
+    for m in ["POST", "GET"] {
+        assert!(
+            find_route(m, "/api/v1/tokenize").is_none(),
+            "{m} /api/v1/tokenize admitted"
+        );
+        assert!(
+            find_route(m, "/api/v1/detokenize").is_none(),
+            "{m} /api/v1/detokenize admitted"
+        );
+    }
+    let (path, _) = normalise_target("/api/v1/tokenize").expect("a plain path normalises");
+    assert!(find_route("POST", &path).is_none());
 }
