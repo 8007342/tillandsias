@@ -160,3 +160,20 @@ Still open for 156: SC-07, SC-11 and SC-14 (SC-14 relaxed 2026-12-05), plus
 the four-agent verification. The unix SC-06/SC-08 partial stays a deliberate
 non-child (see 2026-08-11 above). The unix SC-10 fairness gap has no row: it
 is a source reading, and a measurement should come before a row.
+
+## SC-07, SC-11, SC-14 at trunk, 2026-12-12 (yoga, order 2833-4sqx, trunk 391056c52)
+
+| SC | Grade | Evidence |
+|----|-------|----------|
+| SC-07 | **PASS** (unchanged) | No Linux code sends `VmStatusRequest`. The only non-test senders are the macOS tray (`crates/tillandsias-macos-tray/src/action_host.rs` `poll_vm_status_once` and `run_push_listener`); the Windows sender is a test (`hvsocket.rs` `e2e_vm_status_over_hvsocket`). On Linux it is only served: `tray/mod.rs` `handle_control_connection` and `vsock_server.rs` `serve_ready_stream`. |
+| SC-11 | **VIOLATED (measured)**, was "PASS (numeric)" | Measured below; filed as **2834-hr7z** (p2). |
+| SC-14 | **PASS** under the 2026-12-05 relaxed reading, with one wording correction | **Tray:** `tray/mod.rs` (the GitHub-login task calling `await_github_login_confirmation`) waits for the login CLI's `GithubLoginStored` notify under one 120 s deadline, then makes ONE presence check; the 120×1 s loop is gone (679-rp9m). **Headless:** the login probe in `main.rs` `maybe_spawn_vsock_listener` is the single Vault presence reader, gated on presence rather than validity, and re-validates on a heavy tick (995-srbf). **Correction:** the relaxed text says the parked probe makes "zero wakeups when nothing subscribes". It actually parks on `subscriber_nudge` with a 60 s timeout backstop (same loop, its park branch), so it wakes once a minute while idle. That is negligible, but it is not zero. |
+
+**SC-11 measurement.** The subject was tray pid 2741322: `tillandsias --tray`, v56.12.6.1, binary built 2026-12-08T08:44, up about 52 h, 29 threads, no session active. It predates trunk, so this measures a shipped build, not trunk.
+
+- **Whole process:** `awk '{print $14+$15}' /proc/2741322/stat`, read before and after `sleep 300`. It went from 201739 to 202050 ticks at CLK_TCK=100 over 300.003 s wall, which is **1.03 % of one core**. The criterion is < 0.1 %.
+- **Per thread:** the same reading on each `/proc/2741322/task/*` over a further 60 s gave 57 ticks (about 0.95 %). tid 2741396, comm `tillandsias`, took 40 of them. The rest: `lane-adoption` 5, `lane-freshness` 4, two other `tillandsias` threads 4 and 3, `memory-stall` 1.
+- **Wait channel:** tid 2741396's `wchan` read `hrtimer_nanosleep` in 6 of 6 samples. It is a sleep loop, i.e. a timer poll, and it is unnamed, so `/proc` cannot attribute it to a source location.
+- **August grade:** the 2026-08-11 "PASS (numeric)" was arithmetic about wakeups and was never measured.
+
+Still open for 156: the four-agent verification, plus whatever 2834-hr7z finds.
