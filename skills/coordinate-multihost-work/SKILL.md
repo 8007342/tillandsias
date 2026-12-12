@@ -168,7 +168,11 @@ tillandsias-plan script run scripts/lua/fleet-activity.lua -- --since 3.hours   
 ```
 
 Order 1223-wzc4. It reports one row per HOST with plan-only and code counts, and
-a separate UNATTRIBUTED BUCKET row for addresses that name no host.
+a separate UNATTRIBUTED BUCKET row for addresses that name no host. Its last
+stdout line is the verdict: `ok:fleet-activity:...`, `skip:fleet-activity:no-commits`
+(nobody landed in the window, which says nothing about idleness), or
+`refused:fleet-activity:<why>` (exit 2, nothing was counted). The retired `.sh`
+printed `skipped:` and `fail:` for the last two (2814-nxrf).
 
 **This is a script for the same reason the loop-status metrics audit is.** The
 recipe was recorded as drill prose in one pass and retyped WRONG two passes
