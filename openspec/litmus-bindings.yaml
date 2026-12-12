@@ -360,6 +360,7 @@ specs:
   - litmus:harness-refresh-lock-owner
   - litmus:agy-install-cached
   - litmus:opencode-render-probe-shape
+  - litmus:local-models-lane-takes-a-prompt
   - litmus:forge-project-trust-seeds-shape
   - litmus:forge-subagent-worktree-base-shape
   - litmus:forge-standalone-traceability
@@ -905,6 +906,8 @@ specs:
   - litmus:cycle-metrics-recurrence-shape
   - litmus:cycle-metrics-experts-parity
   - litmus:credential-upstream-auth-parity
+  - litmus:credential-secret-service-parity
+  - litmus:credential-store-note-parity
   - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
@@ -1552,6 +1555,7 @@ specs:
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
+  - litmus:spec-index-build-window
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   - litmus:experts-acceptance-a-retrieval
