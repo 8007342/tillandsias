@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2551-rclc, order:2554-acgr, spec:inference-policy-router
+-- @trace order:2551-rclc, order:2554-acgr, order:2809-uwxq, spec:inference-policy-router
 --
 -- test-forge-opencode-router-cloud-mode.lua — the "Router Cloud + LemonadeLocal"
 -- mode (FORGE-ROUTER-1, req 7c3e91a2) and the agent call graph (FORGE-ROUTER-3,
@@ -29,14 +29,22 @@
 --               passed) when node is not on PATH.
 --   9 WIRED     the OpenCode entrypoint runs opencode_cloud_agents_config after
 --               the auth check; the image copies the helper
+--  11 LANE      order 2809-uwxq: the real opencode_cloud_agents_config, under the
+--               real fs policy, with $TMPDIR OUTSIDE the repository (as in a
+--               forge: ~/.cache/tillandsias-project/tmp) writes the cloud list
+--               to $TMPDIR/opencode-router-cloud.txt, says "added" with the cloud
+--               agents, never "outside the repository root"; the list holds model
+--               names only (no key); the router, given only the same $TMPDIR,
+--               reads it back and picks the newest Sol
+--  12 NEG-OLD   negative control: a helper fs.write to that out-of-repo path (the
+--               old writer) is refused "outside the repository root"
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-opencode-router-cloud-mode.lua
 -- Verdict: ok:forge-opencode-router-cloud-mode:<n> arms | violation:forge-opencode-router-cloud-mode:<n>-failed
 
 local NAME = "forge-opencode-router-cloud-mode"
-local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
-local ROOT = text.trim(top.stdout or "")
-if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
+local ROOT = require("common.fixture").repo_root()
+if ROOT == nil or ROOT == "" then verdict.could_not_run(NAME, "no repository root") end
 local PLAN = require("common.fixture").plan_binary()
 if PLAN == nil or PLAN == "" then verdict.could_not_run(NAME, "no plan binary") end
 
@@ -111,10 +119,13 @@ fs.write(REL .. "/models.txt", table.concat({
 local function helper(auth)
     local r = proc.run({ argv = { "env", "OPENCODE_CONFIG_FILE=" .. ABS .. "/cfg.json",
         "OPENCODE_AUTH_LIST_FILE=" .. ABS .. "/" .. auth, "OPENCODE_MODELS_FILE=" .. ABS .. "/models.txt",
-        "OPENCODE_CLOUD_LIST_OUT=" .. ABS .. "/cloud-" .. auth,
         PLAN, "script", "run", "--helper", ROOT .. "/" .. HELPER }, timeout_ms = 60000 })
-    local pok, c = pcall(json.parse, r.stdout or "")
-    return (pok and type(c) == "table") and c or nil, r, rd(REL .. "/cloud-" .. auth) or ""
+    if r.status ~= "exited" then return nil, r, "" end
+    local so = r.stdout or ""
+    local pok, c = pcall(json.parse, so:match("^[^\n]*") or "")
+    local l = {}
+    for m in so:gmatch("cloud%-list:([^\n]*)") do l[#l + 1] = m .. "\n" end
+    return (pok and type(c) == "table") and c or nil, r, table.concat(l)
 end
 local c5, r5, l5 = helper("auth-out.txt")
 local cloud5 = {}
@@ -151,7 +162,8 @@ arm("7 NOCRED router and helper name no credential source", src ~= "" and hsrc ~
 
 -- 8 live /v1/route
 local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 15000 })
-if node.code ~= 0 or src == "" then
+local have_node = node.status == "exited" and node.code == 0 and src ~= ""
+if not have_node then
     skipped[#skipped + 1] = "8 ROUTE (node not on PATH or router absent)"
     out.line("skip: 8 ROUTE — node not on PATH or router absent")
 else
@@ -168,7 +180,7 @@ else
         'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 0',
     }, "\n") .. "\n")
     local r8 = proc.run({ argv = { require("common.fixture").posix_shell(), ABS .. "/route.sh", ROOT .. "/" .. ROUTER, port, ABS .. "/cloud.txt" }, timeout_ms = 60000 })
-    local o = r8.stdout or ""
+    local o = (r8.status == "exited") and (r8.stdout or "") or ("status=" .. tostring(r8.status))
     local g = o:match("GET:([^\n]*)") or ""
     local p = o:match("POST:([^\n]*)") or ""
     arm("8 ROUTE live: GET and POST /v1/route answer a pick; Lemonade down -> cloud pick (newest Sol when signed in), list offered",
@@ -215,6 +227,64 @@ arm("10 CHAIN primary -> cloud -> local -> sibling allowed; deeper or local -> c
         and not path_ok(cc, { MODE, "cloud-big-pickle", "cloud-gpt-6.2-sol" }),
     "subagent_depth=" .. tostring(cfg.subagent_depth))
 
-proc.run({ argv = { "rm", "-rf", ABS } })
+-- 11 LANE: the real launcher function, $TMPDIR outside the repository
+fs.write(REL .. "/fake-opencode.sh", table.concat({
+    "#!/usr/bin/env bash",
+    'case "$1 $2" in',
+    '  "auth list") cat "$FAKE_DIR/auth-in.txt" ;;',
+    '  "models openai") cat "$FAKE_DIR/models.txt" ;;',
+    "esac",
+}, "\n") .. "\n")
+fs.write(REL .. "/lane.sh", table.concat({
+    "#!/usr/bin/env bash",
+    'root="$1"; plan="$2"; fake="$3"; port="$4"; have_node="$5"',
+    'out_tmp="$(mktemp -d "${TMPDIR:-/tmp}/tl-2809-uwxq.XXXXXX")" || exit 0',
+    'case "$out_tmp" in "$root"/*) echo "INSIDE-REPO"; rm -rf "$out_tmp"; exit 0 ;; esac',
+    'export TMPDIR="$out_tmp/cache/tillandsias-project/tmp"; mkdir -p "$TMPDIR"',
+    'unset OPENCODE_ROUTER_CLOUD_FILE',
+    'cp "$fake/cfg.json" "$out_tmp/config.json"; chmod +x "$fake/fake-opencode.sh"',
+    '. "$root/images/default/lib-local-models.sh"',
+    'echo "NOTE:$(FAKE_DIR="$fake" TILLANDSIAS_PLAN_BIN="$plan" opencode_cloud_agents_config "$fake/fake-opencode.sh" "$out_tmp/config.json")"',
+    'echo "FILE:$(tr \'\\n\' \' \' < "$TMPDIR/opencode-router-cloud.txt" 2>/dev/null)"',
+    'echo "CFG:$(grep -c cloud-gpt-6.2-sol "$out_tmp/config.json")"',
+    'if [ "$have_node" = 1 ]; then',
+    '  OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL=http://localhost:1/api/v1 node "$root/images/default/opencode-router.mjs" 2>/dev/null & pid=$!',
+    '  for i in $(seq 1 50); do curl -fsS -m 1 "http://localhost:$port/health" >/dev/null 2>&1 && break; sleep 0.1; done',
+    '  echo "ROUTE:$(curl -sS -m 10 -H "content-type: application/json" -d \'{"messages":[{"role":"user","content":"hi"}]}\' "http://localhost:$port/v1/route")"',
+    '  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null',
+    'fi',
+    'echo "OLD:$TMPDIR/opencode-router-cloud.txt"',
+    'rm -rf "$out_tmp"; exit 0',
+}, "\n") .. "\n")
+local port11 = tostring(20000 + ((time.now_ms() + 7919) % 20000))
+local r11 = proc.run({ argv = { require("common.fixture").posix_shell(), ABS .. "/lane.sh", ROOT, PLAN, ABS, port11, have_node and "1" or "0" }, timeout_ms = 120000 })
+local o11 = (r11.status == "exited") and (r11.stdout or "") or ("status=" .. tostring(r11.status))
+local note11 = o11:match("NOTE:([^\n]*)") or ""
+local file11 = o11:match("FILE:([^\n]*)") or ""
+local route11 = o11:match("ROUTE:([^\n]*)") or ""
+local keyish = file11:find("sk-", 1, true) or file11:lower():find("key", 1, true) or file11:lower():find("token", 1, true)
+arm("11 LANE launcher with $TMPDIR outside the repo writes the cloud list, says added, router reads it back; names only",
+    note11:find("note:cloud-agents:added", 1, true) ~= nil and note11:find("openai/gpt-6.2-sol", 1, true) ~= nil
+        and o11:find("outside the repository root", 1, true) == nil
+        and file11:find("opencode/big-pickle", 1, true) ~= nil and file11:find("openai/gpt-6.2-sol ", 1, true) ~= nil
+        and not keyish and (o11:match("CFG:(%d+)") or "0") ~= "0"
+        and (not have_node or (route11:find('"agent":"cloud-gpt-6.2-sol"', 1, true) ~= nil
+            and route11:find('"target":"cloud"', 1, true) ~= nil)),
+    o11:sub(1, 600) .. (r11.stderr or ""):sub(1, 300))
+if not have_node then skipped[#skipped + 1] = "11 LANE router read-back (node not on PATH)" end
+
+-- 12 NEG-OLD: the old writer, a helper fs.write outside the repository root
+local old = o11:match("OLD:([^\n]*)") or "/tmp/opencode-router-cloud.txt"
+fs.write(REL .. "/old-writer.lua", "-- @class observing\n-- @env OLD_OUT\n-- @read-env OLD_OUT\n"
+    .. "local ok, e = pcall(fs.write, env.get(\"OLD_OUT\"), \"opencode/big-pickle\\n\")\n"
+    .. "print(ok and \"written\" or (\"refused:\" .. tostring(e)))\n")
+local r12 = proc.run({ argv = { "env", "OLD_OUT=" .. old, PLAN, "script", "run", "--helper", ABS .. "/old-writer.lua" }, timeout_ms = 60000 })
+local o12 = (r12.status == "exited") and ((r12.stdout or "") .. (r12.stderr or "")) or ("status=" .. tostring(r12.status))
+arm("12 NEG-OLD helper fs.write to the out-of-repo list path is refused 'outside the repository root'",
+    o12:find("outside the repository root", 1, true) ~= nil and o12:find("written", 1, true) == nil,
+    o12:sub(1, 400))
+
+local rmr = proc.run({ argv = { "rm", "-rf", ABS } })
+if rmr.status ~= "exited" then out.line("note: scratch cleanup did not exit") end
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
 verdict.emit("ok:" .. NAME .. ":" .. passed .. " arms" .. (#skipped > 0 and (" (skipped: " .. table.concat(skipped, "; ") .. ")") or ""), 0)
