@@ -461,7 +461,7 @@ there.
   the verbatim `scripts/cycle-metrics.sh` block and a `tokens:` line
   (1119-6wn6); `subagent_tokens=0 agents=0` when nothing was spawned.
   The line's numbers come from the INSTRUMENT, not from memory: run
-  `scripts/cycle-metrics.sh --emit-tokens --from-transcript cycle=<id>
+  `tillandsias-plan metrics-emit tokens --from-transcript cycle=<id>
   label=<what>` at cycle end (1437-3pj7; it reads this session's own
   harness transcript and fills `main_ctx`, the sub-agent totals and
   `by_model`, or records `source=absent` when no transcript exists). A
