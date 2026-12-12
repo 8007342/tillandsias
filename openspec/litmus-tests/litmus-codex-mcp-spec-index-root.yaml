@@ -1,0 +1,30 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2830-svmj
+#
+# Order 2830-svmj: codex starts a stdio MCP server with only HOME LANG PATH PWD
+# SHLVL USER, and register-experts.sh forwarded nothing to forge-plan, so the
+# codex lane's spec_answer read <checkout>/.cache/spec-index while the launcher
+# built under $TILLANDSIAS_PROJECT_CACHE/spec-index. The registration now
+# forwards the root; this pins writer and reader to one directory.
+name: litmus:codex-mcp-spec-index-root
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  The real launcher root decision and register-experts.sh run against the codex
+  stub in a scratch CODEX_HOME; forge-plan is registered with the launcher's
+  root; forge-plan.sh's resolution block and tillandsias-plan, under codex's
+  stripped env plus the registered env, resolve that root; without the forward
+  the reader falls to the checkout (negative control); and no TOKEN, KEY or
+  SECRET variable is forwarded to any server.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-codex-mcp-spec-index-root.lua
+  - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
+
+critical_path:
+  - step: "launcher, registration, reader, binary, negative-control and credential-guard arms all hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-codex-mcp-spec-index-root.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:codex-mcp-spec-index-root:6 arms"

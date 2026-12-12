@@ -30,7 +30,7 @@ end
 local SOCK = "/run/host/tillandsias-mcp/mcp.sock"
 local function codex(home, sock, argv)
     local e = { PATH = env.get("PATH"), HOME = home.abs, CODEX_HOME = home.abs .. "/.codex", CODEX_BIN = bin, TILLANDSIAS_CONFIG_OVERLAY_ROOT = w.abs .. "/overlay", TILLANDSIAS_CONTROL_SOCKET = sock }
-    return proc.run{ argv = argv, cwd = w.abs, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+    return proc.run{ argv = argv, cwd = w.abs, env = e, env_unset = { "TILLANDSIAS_*", "FORGE_SPEC_INDEX_*" }, timeout_ms = 60000 }
 end
 local function home(name)
     fs.mkdir(w.rel .. "/" .. name .. "/.codex")
