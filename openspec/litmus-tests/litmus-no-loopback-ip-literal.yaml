@@ -26,4 +26,4 @@ critical_path:
   - step: "images/default code carries no numeric loopback default, and planted ones fail"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-no-loopback-ip-literal.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:no-loopback-ip-literal-fixture:12"
+    expected_behavior: "ok:no-loopback-ip-literal-fixture:13"

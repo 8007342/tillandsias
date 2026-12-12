@@ -1,9 +1,12 @@
 -- @trace order:2774-d5e3
--- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_NLIL_SKEW_CHECKOUT PATH HOME
 --
 -- test-no-loopback-ip-literal.lua — drives check-no-loopback-ip-literal.lua
 -- against the live tree and against planted scratch trees.
 --
+--   0 STALE: a binary not built from this tree's crates answers
+--     could-not-run:no-loopback-ip-literal-fixture:stale-plan-binary (planted
+--     skewed checkout as negative control); arm 11 never runs on a stale binary
 --   1 the live images/default tree is clean
 --   2 NEGATIVE CONTROL: a planted 127.0.0.1 default in a .sh library fails
 --   3 NEGATIVE CONTROL: a planted 127.0.0.1 default in an extensionless cli fails
@@ -30,7 +33,7 @@
 --  Without python3, or where localhost is not ::1 first, 8-12 each pass as a
 --  named skip (skip:no-loopback-ip-literal-fixture:arms-8-12:<why>).
 --
--- Verdict: ok:no-loopback-ip-literal-fixture:12 | violation:no-loopback-ip-literal-fixture:<n> failed
+-- Verdict: ok:no-loopback-ip-literal-fixture:13 | could-not-run:no-loopback-ip-literal-fixture:stale-plan-binary | violation:no-loopback-ip-literal-fixture:<n> failed
 
 local root = require("common.fixture").repo_root()
 -- run 312 (macuahuitl) evicted this on arm 11: the old fallback chain was
@@ -54,6 +57,47 @@ end
 local pass, failn = 0, 0
 local function ok(m) pass = pass + 1; out.line("  [OK]   " .. m) end
 local function bad(m) failn = failn + 1; out.line("  [FAIL] " .. m) end
+
+-- 0 STALE (#2353 in the landing queue): arm 11 drives the binary's Rust
+-- client, so a binary not built from THIS tree's crates/tillandsias-plan
+-- measures other code (the queue's 0.1.0+71c3915dc lacked the localhost client
+-- defaults and failed arm 11). Probe it first with the house skew probe
+-- (lib-expert-capability.sh: build-id against source-revision, as
+-- test-local-experts-every-lane.lua does) and refuse by name on a mismatch.
+-- TILLANDSIAS_NLIL_SKEW_CHECKOUT points the probe at another checkout; arm 0
+-- uses it as the negative control.
+local NAME = "no-loopback-ip-literal-fixture"
+local SKEW_CHECKOUT = env.get("TILLANDSIAS_NLIL_SKEW_CHECKOUT")
+local srel = "target/plan-scratch/loopback-skew-" .. tostring(time.now_ms())
+proc.run{ argv = { "mkdir", "-p", root .. "/" .. srel } }
+fs.write(srel .. "/skew.sh", '. "$1"\ntillandsias_expert_capability "$2" "$3" >/dev/null 2>&1\nprintf %s "${TILLANDSIAS_EXPERT_CAP_SKEW:-<unset>}"\n')
+local SKEW = "no-plan-binary"
+if bin ~= "" then
+    local sr = proc.run{ argv = { fx.posix_shell(), root .. "/" .. srel .. "/skew.sh", root .. "/images/default/lib-expert-capability.sh", bin, SKEW_CHECKOUT or root },
+        env_unset = { "TILLANDSIAS_EXPERT_*" }, timeout_ms = 60000 }
+    SKEW = ((sr.stdout or ""):gsub("%s+$", ""))
+end
+if SKEW ~= "none" then
+    proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }
+    out.line("why: " .. (bin ~= "" and bin or "<no plan binary>") .. " " .. bin_version .. " was not built from this checkout's crates/tillandsias-plan (skew: " .. SKEW
+        .. "), so arm 11 would test another client; remedy: toolbox run -c tillandsias-builder cargo build --release -p tillandsias-plan, then rerun")
+    verdict.could_not_run(NAME .. ":stale-plan-binary", "rebuild: cargo build --release -p tillandsias-plan")
+end
+if SKEW_CHECKOUT then proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }; verdict.emit("ok:" .. NAME .. ":skew-none", 0) end
+do
+    local co = root .. "/" .. srel .. "/checkout"
+    proc.run{ argv = { "mkdir", "-p", co .. "/crates" } }
+    proc.run{ argv = { "cp", "-R", root .. "/crates/tillandsias-plan", co .. "/crates/tillandsias-plan" } }
+    local mrel = srel .. "/checkout/crates/tillandsias-plan/src/main.rs"
+    fs.write(mrel, fs.read(mrel) .. "\n// 2774-d5e3 stale-binary negative control\n")
+    local child = proc.run{ argv = { bin, "script", "run", "scripts/lua/test-no-loopback-ip-literal.lua" }, cwd = root, timeout_ms = 120000,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = bin, TILLANDSIAS_NLIL_SKEW_CHECKOUT = co } }
+    local cout = child.stdout or ""
+    local fine = child.code == 3 and cout:find("could-not-run:" .. NAME .. ":stale-plan-binary", 1, true) ~= nil and not cout:find("[FAIL]", 1, true)
+    if fine then ok("0 STALE a binary built from other sources refuses could-not-run:" .. NAME .. ":stale-plan-binary, no arm runs")
+    else bad("0 STALE negative control :: rc=" .. tostring(child.code) .. " " .. cout:sub(-300)) end
+    proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }
+end
 
 local rel = "target/plan-scratch/loopback-lit-" .. tostring(time.now_ms())
 local S = root .. "/" .. rel
