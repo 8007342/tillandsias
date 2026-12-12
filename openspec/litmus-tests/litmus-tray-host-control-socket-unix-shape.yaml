@@ -84,10 +84,14 @@ critical_path:
 
   - step: "ControlSubscribers fan-out keeps broadcast/Iceberg-OTP racing fixed"
     # Spec § Routing #broadcast: IssueWebSession + EvictProject fan
-    # out to every registered subscriber. The Arc<Mutex<Vec<Arc<Mutex<
-    # UnixStream>>>>> shape is what lets the broadcast-then-ack pattern
-    # close the OTP race spec:opencode-web-session-otp depends on.
-    command: "grep -F 'type ControlSubscribers = Arc<Mutex<Vec<Arc<Mutex<UnixStream>>>>>;' crates/tillandsias-headless/src/tray/mod.rs"
+    # out to every registered subscriber, then the originator is acked.
+    # The ack must follow every healthy subscriber's write, which closes
+    # the OTP race spec:opencode-web-session-otp depends on. Since
+    # 2831-69qr each subscriber has its own writer (a slow one no longer
+    # delays the others), and the ordering is held by the broadcast
+    # waiting on those writes, bounded by CONTROL_BROADCAST_ACK_WAIT.
+    # This step pins both halves: the per-subscriber type and the wait.
+    command: "grep -F 'type ControlSubscribers = Arc<Mutex<Vec<Arc<ControlSubscriber>>>>;' crates/tillandsias-headless/src/tray/mod.rs && grep -F 'let left = CONTROL_BROADCAST_ACK_WAIT.saturating_sub(start.elapsed());' crates/tillandsias-headless/src/tray/mod.rs"
     timeout_ms: 3000
     expected_behavior: "ControlSubscribers"
 
@@ -123,6 +127,7 @@ rollback:
     4-byte big-endian length prefix and postcard payloads;
     `handle_control_connection` delegating to
     `control_dispatch::{DispatchOutcome, TransportKind, decide_route}`;
-    `type ControlSubscribers = Arc<Mutex<Vec<Arc<Mutex<UnixStream>>>>>`;
+    `type ControlSubscribers = Arc<Mutex<Vec<Arc<ControlSubscriber>>>>` (one writer
+    thread per subscriber since 2831-69qr, ack bounded by CONTROL_BROADCAST_ACK_WAIT);
     Error responses with `seq_in_reply_to: Some(first.seq)`.
   command: "grep -nE 'control_socket_path|start_control_socket_server|read_control_envelope|write_control_envelope|broadcast_control_envelope|decide_route|ControlSubscribers|seq_in_reply_to' crates/tillandsias-headless/src/tray/mod.rs | head -25"
