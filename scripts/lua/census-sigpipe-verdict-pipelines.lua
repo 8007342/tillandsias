@@ -21,7 +21,7 @@
 
 local DECIDER = "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() or "" end
 if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
 local list = (arg or {})[1] == "--list"
 local NAME = "sigpipe-verdict-standing"

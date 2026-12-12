@@ -79,7 +79,7 @@ local t0 = time.now_ms()
 -- With neither, or a runner too old for the tool's miss: word, the memo reads
 -- as a miss and the real check runs: never a hit nobody earned.
 local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if RUNNER == "" then RUNNER = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if RUNNER == "" then RUNNER = require("common.fixture").plan_binary_or_nil() or "" end
 local function memo_tool(verb)
     if RUNNER == "" then return { ok = false, status = "exited", code = 1, stdout = "miss:no-plan-binary" } end
     return run({ RUNNER, "script", "run", "scripts/lua/archiver-check-memo.lua", "--", verb }, 60000)

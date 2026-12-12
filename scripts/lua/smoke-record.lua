@@ -80,7 +80,7 @@ local LINE = "smoke " .. NAME .. " " .. O.tag .. " " .. v .. " regime=" .. NAME 
 if #LINE > 100 then refuse("too-long:" .. #LINE .. ">100 (plan-events cuts it; shorten the regime or the fail slug)") end
 
 -- the row
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then local _, top = run({ "git", "rev-parse", "--show-toplevel" }); PLAN = top .. "/target/release/tillandsias-plan" end
 -- an absent binary must not read as an absent row

@@ -1,5 +1,5 @@
 -- @trace order:1820-m2kq, order:2699-7r59
--- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_QUERY_PREFIX TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR TILLANDSIAS_RETRIEVE_MARGIN_FLOOR TILLANDSIAS_RETRIEVE_LEXICAL_FLOOR
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_EMBED_QUERY_PREFIX TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR TILLANDSIAS_RETRIEVE_MARGIN_FLOOR TILLANDSIAS_RETRIEVE_LEXICAL_FLOOR TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- measure-margin-bands.lua — the margin + lexical-overlap refusal instrument.
 -- Ported from scripts/refusal-calibration/measure-margin-bands.sh.
@@ -94,7 +94,7 @@ else
         block("no-such-questions:" .. QFILE, "the labelled question set is missing or empty",
             "pass --questions <JSONL {band,corpus,q} or a measure-bands TSV>")
     end
-    local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local PLAN = require("common.fixture").plan_binary_or_nil() or ""
     if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
     local caps = proc.run{ argv = { PLAN, "capabilities" }, timeout_ms = 30000 }
     if caps.status ~= "exited" or caps.code ~= 0 then

@@ -60,7 +60,7 @@ while i <= #arg do
 end
 if not TAG then usage() end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then PLAN = "tillandsias-plan" end
 local function run(argv)

@@ -39,7 +39,7 @@ local function abs(p) if p:sub(1, 1) == "/" or p:match("^%a:[/\\]") then return 
 
 -- The plan binary, in resolve_plan_binary's order: the caller's TILLANDSIAS_PLAN_BIN
 -- first (a fixture plants a wrapper there), then the runner, then this checkout's build.
-local PLAN = envs("TILLANDSIAS_PLAN_BIN") or envs("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = require("common.fixture").plan_binary_or_nil() or envs("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if not PLAN and fs.exists("target/release/tillandsias-plan") then PLAN = "target/release/tillandsias-plan" end
 if not PLAN then verdict.emit("unavailable:no-runnable-plan-binary", 2) end
 PLAN = abs(PLAN)

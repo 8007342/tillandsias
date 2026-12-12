@@ -1,4 +1,4 @@
--- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1313-w78k, order:1581-d9ig, order:2124-mwzr
 --
 -- test-fragment-ts-skew.lua — both directions of check-fragment-ts-skew.lua's
@@ -25,7 +25,7 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-fragment-ts-skew.lua
 
 local CHECK = "scripts/lua/check-fragment-ts-skew.lua"
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").plan_binary_or_nil()
 if not PLAN or PLAN == "" then verdict.could_not_run("fragment-ts-skew-fixture", "set TILLANDSIAS_PLAN_BIN to the plan binary under test") end
 local function run(argv, opts)
     local spec = { argv = argv, timeout_ms = 120000 }

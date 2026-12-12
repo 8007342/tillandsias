@@ -18,7 +18,7 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-enclave-ca-not-host-trusted.lua
 
 local SUBJECT = "scripts/lua/check-enclave-ca-not-host-trusted.lua"
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").plan_binary_or_nil()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("enclave-ca-not-host-trusted-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

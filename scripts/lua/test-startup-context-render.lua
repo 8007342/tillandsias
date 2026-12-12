@@ -32,7 +32,7 @@ local ROOT = text.trim(top.stdout or "")
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer")
 end
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = fixture.plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" and fs.exists("target/release/tillandsias-plan") then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 if PLAN == "" then

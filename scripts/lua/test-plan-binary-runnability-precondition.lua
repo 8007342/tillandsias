@@ -35,7 +35,7 @@ if not pcall(fs.read, FIXTURE) then verdict.could_not_run(NAME, "cannot read " .
 
 -- The runner is resolved HERE, from the checkout, and handed over by absolute
 -- path: inside the scratch checkout the only plan binary is the dead stub.
-local RUNNER = env.get("TILLANDSIAS_PLAN_BIN")
+local RUNNER = fixture.plan_binary_or_nil()
 if not RUNNER or RUNNER == "" then RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not RUNNER or RUNNER == "" then RUNNER = fixture.plan_binary() end
 if not RUNNER or RUNNER == "" then verdict.could_not_run(NAME, "no runnable tillandsias-plan to run the Lua fixture with") end

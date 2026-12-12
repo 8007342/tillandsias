@@ -69,7 +69,7 @@ rel_plan = rel_plan:gsub("/+$", "")
 local abs_plan = ROOT .. "/" .. rel_plan
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() end
 if PLAN == nil or PLAN == "" then PLAN = "tillandsias-plan" end
 
 -- order -> packet_id, through the fold (the status row's third column).

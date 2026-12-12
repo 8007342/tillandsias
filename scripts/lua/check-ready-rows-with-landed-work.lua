@@ -13,7 +13,7 @@
 --   advisory:ready-rows-with-landed-work:<n> — ... (advisory)          exit 0
 
 local function nonempty(s) return s ~= nil and s ~= "" end
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = require("common.fixture").plan_binary_or_nil()
 if not nonempty(BIN) then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not nonempty(BIN) then
     verdict.could_not_run("ready-rows-with-landed-work", "no-plan-binary — set TILLANDSIAS_PLAN_BIN")

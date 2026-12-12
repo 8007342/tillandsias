@@ -21,7 +21,7 @@ local SUBJECT_REL = "scripts/lua/check-forge-skill-browser-claims-match-image.lu
 if not fs.exists(SUBJECT_REL) then
     verdict.emit("violation:forge-browser-claims-fixture:no-subject", 1, SUBJECT_REL .. " does not exist (1746-2szd)")
 end
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").plan_binary_or_nil()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("forge-browser-claims-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

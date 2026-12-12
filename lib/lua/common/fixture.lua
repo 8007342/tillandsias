@@ -100,20 +100,78 @@ function M.native_path(p)
     return p
 end
 
--- ORDER 2246-fkea. The plan binary for a fixture to spawn: the probe
--- (scripts/plan-binary-probe.sh) run under posix_shell(), its answer joined
--- to repo_root() when relative and made native with native_path(). "" when
--- the probe resolves nothing. Never build "$PWD/..." inside the probe's
--- shell: under Git bash that is /c/..., which a native spawn cannot resolve.
-function M.plan_binary()
+-- ORDER 2246-fkea, 2815-heta. The plan binary for a script or fixture to
+-- spawn: THE one resolver (scripts/lua/check-no-direct-plan-bin-env.lua
+-- refuses any other reader of TILLANDSIAS_PLAN_BIN). In order:
+--   1. TILLANDSIAS_PLAN_BIN, when set: the caller naming the binary. Honoured
+--      on existence alone, as scripts/plan-binary-probe.sh does (704-zcgi): a
+--      litmus stub must not be run to be judged, and a named path that is
+--      missing is "" -- never silently replaced by another binary.
+--   2. TILLANDSIAS_SCRIPT_RUNNER_BIN, when it runs (`--version` exits): the
+--      runner build.sh's _run_lua_decider resolved and handed down (1570-mxcg).
+--      A worktree with no target/ has nothing else (2813-xihx).
+--   3. the probe (scripts/plan-binary-probe.sh) run under posix_shell(), its
+--      answer joined to repo_root() when relative and made native with
+--      native_path(). Never build "$PWD/..." inside the probe's shell: under
+--      Git bash that is /c/..., which a native spawn cannot resolve.
+-- "" when nothing resolves. A caller declares both variables in its -- @env
+-- header (env.get refuses an undeclared name); an undeclared one is read as
+-- unset here, because the probe's shell still sees the process environment
+-- and every pre-2815 caller of this function declared neither.
+local function declared_env(k)
+    local ok, v = pcall(env.get, k)
+    if not ok then return "" end
+    return v or ""
+end
+
+local function plan_probe()
     local root = M.repo_root()
     local r = proc.run{ argv = { M.posix_shell(), "-s" }, cwd = root, timeout_ms = 60000,
         stdin = '. scripts/plan-binary-probe.sh\np="$(resolve_plan_binary 2>/dev/null)" || p=""\nprintf "%s" "$p"\n' }
+    if r.status ~= "exited" then return "" end
     local p = text.trim(r.stdout or "")
     if p == "" then return "" end
     if p:sub(1, 2) == "./" then p = root .. "/" .. p:sub(3)
     elseif not (p:sub(1, 1) == "/" or p:find("^%a:[/\\]")) then p = root .. "/" .. p end
     return M.native_path(p)
+end
+
+local function is_file(p)
+    local r = proc.run{ argv = { M.posix_shell(), "-s", "--", p }, timeout_ms = 10000,
+        stdin = '[ -f "$1" ] || [ -f "$1.exe" ]\n' }
+    return r.status == "exited" and r.code == 0
+end
+
+local function runs(p)
+    if p == "" then return false end
+    local r = proc.run{ argv = { p, "--version" }, timeout_ms = 30000 }
+    return r.status == "exited"
+end
+
+local PLAN_CACHE = {}
+function M.plan_binary()
+    local named = declared_env("TILLANDSIAS_PLAN_BIN")
+    local runner = declared_env("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+    local key = named .. "\0" .. runner
+    if PLAN_CACHE[key] then return PLAN_CACHE[key] end
+    local p
+    if named ~= "" then
+        p = is_file(named) and named or ""
+    elseif runs(runner) then
+        p = runner
+    else
+        p = plan_probe()
+    end
+    PLAN_CACHE[key] = p
+    return p
+end
+
+-- The same answer with nil for a miss, for callers written against
+-- env.get's contract (`x or fallback`, `x == nil`).
+function M.plan_binary_or_nil()
+    local p = M.plan_binary()
+    if p == "" then return nil end
+    return p
 end
 
 -- ORDER 2253-j2at. An absolute path in either spelling the fleet produces:

@@ -26,7 +26,7 @@
 --   skip:litmus-yaml-parses:no-runnable-reader (run scripts/cycle-preflight.sh)
 
 local READER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if READER == nil or READER == "" then READER = env.get("TILLANDSIAS_PLAN_BIN") end
+if READER == nil or READER == "" then READER = require("common.fixture").plan_binary_or_nil() end
 local probe = (READER ~= nil and READER ~= "") and proc.run({ argv = { READER, "capabilities" } }) or nil
 if probe == nil or probe.status ~= "exited" or probe.code ~= 0 then
     -- No reader is its own named state, not a pass and not this gate's red:

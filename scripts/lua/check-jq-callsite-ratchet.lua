@@ -1,5 +1,5 @@
 -- @trace order:1375-tsfu, order:1247-jq4e, order:1443-xkwb, order:2701-gr4c
--- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_BOOTSTRAP_ALLOWLIST GIT_CEILING_DIRECTORIES
+-- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_BOOTSTRAP_ALLOWLIST GIT_CEILING_DIRECTORIES TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-jq-callsite-ratchet.lua — ported from scripts/check-jq-callsite-ratchet.sh
 -- (order 1375-tsfu).
@@ -195,7 +195,7 @@ end
 local PLAN
 local function resolve_plan()
     if PLAN then return true end
-    local p = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local p = require("common.fixture").plan_binary_or_nil() or ""
     if p == "" then p = "target/release/tillandsias-plan" end
     local _, c = run({ p, "capabilities" })
     if c ~= 0 then return false end

@@ -1,5 +1,5 @@
 -- @trace order:2699-7r59, order:821-73es, order:864-p2rk
--- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_EMBED_QUERY_PREFIX
+-- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_EMBED_QUERY_PREFIX TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- measure-bands.lua — embed a labelled question set, retrieve top-2, emit TSV.
 -- Ported from scripts/refusal-calibration/measure-bands.sh.

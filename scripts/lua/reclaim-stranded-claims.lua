@@ -82,7 +82,7 @@ local function answers(bin)
     return ok and r.status == "exited" and r.code == 0
 end
 local PLAN
-for _, c in ipairs{ env.get("TILLANDSIAS_PLAN_BIN") or "", env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "",
+for _, c in ipairs{ require("common.fixture").plan_binary_or_nil() or "", env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "",
                     "target/release/tillandsias-plan", "tillandsias-plan" } do
     if c ~= "" and answers(c) then PLAN = c; break end
 end

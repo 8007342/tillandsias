@@ -81,7 +81,7 @@ if orders_file then
         end
     end
 else
-    local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+    local BIN = require("common.fixture").plan_binary_or_nil()
     if not nonempty(BIN) then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     if not nonempty(BIN) and fs.exists("target/release/tillandsias-plan") then
         local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })

@@ -645,7 +645,7 @@ local function blocked_items()
     blocked_cache = {}
     local ok, listing = git({ "show", HEAD .. ":scripts/portability/shell-to-lua-blocked.txt" })
     if not ok then return blocked_cache end
-    local plan = env.get("TILLANDSIAS_PLAN_BIN")
+    local plan = require("common.fixture").plan_binary_or_nil()
     if not plan or plan == "" then plan = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     for _, l in ipairs(lines(listing)) do
         local path, order = l:match("^%s*([^#%s]%S*)%s+(%d+%-%w+)%s*$")

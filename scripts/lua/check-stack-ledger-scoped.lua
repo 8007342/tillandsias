@@ -65,7 +65,7 @@ if #hits == 0 then verdict.emit("ok:stack-ledger-scoped:not-in-scope", 0) end
 
 -- The ledger check is a Lua tool, run by the runner running this decider.
 local runner = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if runner == "" then runner = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if runner == "" then runner = require("common.fixture").plan_binary_or_nil() or "" end
 if runner == "" then
     io.stderr:write("  why: no plan binary to run build-stack-ledger.lua --check with\n"
         .. "  remedy: run through build.sh, or set TILLANDSIAS_PLAN_BIN\n")

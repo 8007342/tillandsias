@@ -119,7 +119,7 @@ for _, l in ipairs(text.lines(al.stdout or "")) do
     end
 end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then
     if fs.exists(SELF_ROOT .. "/target/release/tillandsias-plan") then

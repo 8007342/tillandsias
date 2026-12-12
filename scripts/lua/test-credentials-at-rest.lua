@@ -10,7 +10,7 @@
 --   GREEN: the same home with only non-credential files, and CA keys that
 --          are symlinks into tmpfs (slice 2b) -> ok.
 
-local runner = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+local runner = require("common.fixture").plan_binary_or_nil() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 if runner == "" then
     verdict.emit("could-not-run:credentials-at-rest-fixture:no-runner", 2)
 end

@@ -51,7 +51,7 @@ end
 local function git(...) local a = { "git", "-C", ROOT }; for _, v in ipairs({ ... }) do a[#a + 1] = v end; return run(a) end
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() or "" end
 local caps = PLAN ~= "" and run({ PLAN, "capabilities" }, 30000) or { stdout = "" }
 local has_validate = false
 for _, l in ipairs(split(caps.stdout)) do if text.trim(l) == "validate-yaml" then has_validate = true end end

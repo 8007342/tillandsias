@@ -15,7 +15,7 @@ local SUBJECT = "scripts/lua/check-spec-script-paths.lua"
 if not fs.exists(SUBJECT) then
     verdict.emit("violation:spec-script-paths-fixture:no-subject", 1, SUBJECT .. " does not exist")
 end
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = require("common.fixture").plan_binary_or_nil()
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if BIN == nil or BIN == "" then
     verdict.could_not_run("spec-script-paths-fixture", "no-plan-binary — set TILLANDSIAS_PLAN_BIN")

@@ -25,7 +25,7 @@ local T = fixture.new("check-macos-stock-binaries")
 
 local ROOT = fixture.repo_root()
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = fixture.plan_binary_or_nil() end
 -- Otherwise the checkout's own build, release first (what preflight runs).
 for _, rel in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
     if (not PLAN or PLAN == "") and fs.exists(rel) then PLAN = ROOT .. "/" .. rel end

@@ -109,7 +109,7 @@ local ok, err = pcall(function()
     end
 
     -- the live checkout's plan binary, absolute (the worktree has no target/)
-    local plan = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local plan = fixture.plan_binary_or_nil() or ""
     if plan == "" then
         for _, p in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
             if plan == "" and fs.exists(p) then plan = LIVE .. "/" .. p end

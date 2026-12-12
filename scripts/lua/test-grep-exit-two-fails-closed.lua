@@ -89,7 +89,7 @@ arm("3 WIRED the attestation-grammar check goes through _grep_refuses",
 -- 4: the purge gate on a scratch repo with one unreadable purge script. The
 -- guard is Lua; its door is confined to the repository it runs in, and the
 -- scratch repo (cwd) is that repository, so the copied guard reads it.
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then
     PLAN = ROOT .. "/target/release/tillandsias-plan"

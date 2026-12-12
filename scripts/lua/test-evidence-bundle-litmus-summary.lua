@@ -1,5 +1,5 @@
 -- @trace spec:dev-build, order:1596-ivhr, order:2708-itkj
--- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-evidence-bundle-litmus-summary.lua — PORTED from
 -- test-evidence-bundle-litmus-summary.sh (1596-ivhr). The evidence bundle's
@@ -32,7 +32,7 @@ local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel"
 local REL = "target/plan-scratch/evidence-bundle-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local S = ROOT .. "/" .. REL
 fs.mkdir(REL)
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 local SUBJECT = ROOT .. "/scripts/lua/generate-evidence-bundle.lua"
 local passed, failed = 0, 0

@@ -44,7 +44,7 @@ while i <= #arg do
     if arg[i] == "--plan" then PLAN = arg[i + 1]; i = i + 2
     else pos[#pos + 1] = arg[i]; i = i + 1 end
 end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 
 local INDEX = pos[1] or "plan/index.yaml"

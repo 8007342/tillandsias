@@ -1,5 +1,5 @@
 -- @trace order:2685-8mn5, order:2677-iicq
--- @env PATH HOME TMPDIR EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN TILLANDSIAS_RETRIEVE_LEXICAL
+-- @env PATH HOME TMPDIR EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN TILLANDSIAS_RETRIEVE_LEXICAL TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-experts-accuracy.lua — C2 of the context-metering lane: does Local
 -- Experts retrieval surface the RIGHT file, and does it decline what nothing
@@ -57,7 +57,7 @@ local DIR = env.get("EXPERTS_ACCURACY_DIR") or ""
 if DIR == "" then DIR = "openspec/groundtruth/local-experts" end
 local RESULTS = env.get("EXPERTS_ACCURACY_RESULTS") or ""
 local ENDPOINT = env.get("TILLANDSIAS_EMBED_ENDPOINT") or ""
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
 
 local function cat(p)

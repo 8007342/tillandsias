@@ -126,7 +126,7 @@ if host == "" or host:find("%s") then refuse("no-host") end
 -- DIGESTS ONLY (2299-atdg). sha256 through the plan binary, so no host tool is
 -- assumed (msys has no shasum). The runner names itself in neither variable
 -- when called by hand, so the checkout's own build is the fallback.
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 if run({ "test", "-x", PLAN }) ~= 0 and run({ "test", "-x", PLAN .. ".exe" }) ~= 0 then
     refuse("no-plan-binary-for-sha256:cargo-build--release--p-tillandsias-plan")

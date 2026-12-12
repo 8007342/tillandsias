@@ -16,7 +16,7 @@ local T = fixture.new("land-queue-host-door")
 local ROOT = fixture.repo_root()
 -- 1401-x76w: never lean on the caller's plan-binary regime; the runner executing
 -- this fixture is a plan binary, so spawn the door with it when nothing else is set.
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = fixture.plan_binary_or_nil() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = fixture.plan_binary() end
 if PLAN == "" then PLAN = nil end
 

@@ -45,7 +45,7 @@ local base_ref = env.get("TILLANDSIAS_DECLARED_CLOSURES_BASE")
 if not nonempty(base_ref) then base_ref = env.get("TILLANDSIAS_GATE_DIFF_BASE") end
 if not nonempty(base_ref) then base_ref = "origin/linux-next" end
 
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = require("common.fixture").plan_binary_or_nil()
 if not nonempty(BIN) then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not nonempty(BIN) then
     verdict.could_not_run("declared-closures", "no-plan-binary — run through build.sh's _run_lua_decider, or set TILLANDSIAS_PLAN_BIN")

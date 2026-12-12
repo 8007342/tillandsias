@@ -1,5 +1,5 @@
 -- @trace order:2778-2fby, order:2778-66qw, spec:expert-serve-grounded-pipeline
--- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- experts-acceptance-a.lua — the FROZEN task set and runner for acceptance (a)
 -- of openspec change local-experts-router-pipeline (task 3.2, ZC-6a): a tiny
@@ -140,7 +140,7 @@ local function copy_tree(src, dst)
 end
 
 local function plan_bin()
-    local b = opt["plan-bin"] or env.get("TILLANDSIAS_PLAN_BIN")
+    local b = opt["plan-bin"] or require("common.fixture").plan_binary_or_nil()
     if not b or b == "" then
         cannot("no-plan-binary", "the tests run through `<plan-bin> script run test.lua` and no binary was named",
             "pass --plan-bin <path> or set TILLANDSIAS_PLAN_BIN")

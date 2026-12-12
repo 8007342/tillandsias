@@ -63,7 +63,7 @@ if nonempty(override) then
     host_set, host_order = flag_set(override)
     host_source = "override"
 else
-    local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+    local PLAN = require("common.fixture").plan_binary_or_nil()
     if not nonempty(PLAN) then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     if not nonempty(PLAN) then PLAN = "tillandsias-plan" end
     -- the workstation, as agent-identity.sh resolves it: TILLANDSIAS_WORKSTATION,

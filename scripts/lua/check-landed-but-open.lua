@@ -85,7 +85,7 @@ if STATUS_FILE ~= "" then
     local sf = proc.run({ argv = { "cat", STATUS_FILE }, timeout_ms = 30000 })
     for _, l in ipairs(text.lines(sf.stdout or "")) do add_status_line(l) end
 else
-    local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+    local BIN = require("common.fixture").plan_binary_or_nil()
     if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     if BIN == nil or BIN == "" then BIN = "tillandsias-plan" end
     local q = proc.run({ argv = { BIN, "query", "--json", "--limit", "1000000" }, cwd = ROOT, timeout_ms = 300000 })

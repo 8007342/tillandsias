@@ -1,4 +1,4 @@
--- @env TILLANDSIAS_MCP_LIVE_BUILD_STAMP TILLANDSIAS_MCP_LIVE_BUILD_MAX_AGE TILLANDSIAS_MCP_LIVE_BUILD_NOW TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_MCP_LIVE_BUILD_STAMP TILLANDSIAS_MCP_LIVE_BUILD_MAX_AGE TILLANDSIAS_MCP_LIVE_BUILD_NOW TILLANDSIAS_AGENT_ID TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:823-u3k9, order:799-j4xd, order:801-m9tk, order:737-zcj5, order:1388, order:2761-h4fg
 -- @trace invariant:plan_is_queried_via_mcp_server_avoiding_heuristic_parsing
 --
@@ -67,7 +67,7 @@ local function read_file(p)
     return r.stdout or ""
 end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then
     PLAN = ROOT .. "/target/release/tillandsias-plan"
     if run({ "test", "-x", PLAN }).code ~= 0 then PLAN = "tillandsias-plan" end

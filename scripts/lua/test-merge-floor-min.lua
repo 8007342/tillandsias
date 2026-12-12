@@ -1,5 +1,5 @@
 -- @trace order:2118-asur
--- @env TILLANDSIAS_PLAN_BIN PATH HOME
+-- @env TILLANDSIAS_PLAN_BIN PATH HOME TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-merge-floor-min.lua — litmus:floor-merge-driver-merges-clean. Real
 -- `git merge`s in scratch repos, the driver armed as ensure-hooks.sh arms it.
@@ -19,7 +19,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("merge-floor-min")
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = fixture.plan_binary_or_nil()
 if not BIN or BIN == "" then T:refuse("no-plan-binary", "set TILLANDSIAS_PLAN_BIN (the litmus step does)") end
 
 local PIPE = "scripts/portability/pipe-site-floor.txt"

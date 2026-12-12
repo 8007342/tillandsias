@@ -1,0 +1,36 @@
+# @trace spec:ci-release
+# @trace order:2815-heta, order:2813-xihx
+#
+# build.sh's _run_lua_decider hands every decider its resolved runner as
+# TILLANDSIAS_SCRIPT_RUNNER_BIN (1570-mxcg). 131 Lua scripts read only
+# TILLANDSIAS_PLAN_BIN and fell back to <root>/target/release, which a fresh
+# worktree does not have (spawn ENOENT; 2813-xihx fixed the first). 2815-heta
+# moved them to common.fixture.plan_binary(); this ratchet keeps it so.
+name: litmus:no-direct-plan-bin-env-ratchet
+spec: ci-release
+phase: pre-build
+description: No Lua script outside common.fixture and a reasoned allowlist reads TILLANDSIAS_PLAN_BIN directly; a planted reader is refused, an allowlisted one passes
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and git; scratch repos under target/plan-scratch; no network, no cargo
+
+critical_path:
+  - step: "the live tree is clean; a planted direct or aliased reader is refused; an allowlisted reader, a comment, a writer and the shared resolver pass; the ratchet is wired into build.sh"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-no-direct-plan-bin-env.lua 2>&1"
+    timeout_ms: 120000
+    success_pattern: "^ok:no-direct-plan-bin-env-fixture:7 arms$"
+    expected_behavior: "ok:no-direct-plan-bin-env-fixture:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "seven arms: live tree clean, planted env.get reader refused (negative control), planted alias reader refused, allowlisted reader passes, comment and writer pass, shared resolver passes, wired into build.sh"
+  log_fields:
+    spec: "ci-release"
+    test: "no-direct-plan-bin-env-ratchet"
+
+rollback:
+  on_failure: "read the FAIL lines; the decider is scripts/lua/check-no-direct-plan-bin-env.lua (its ALLOW table carries each exception's reason) and build.sh calls it beside the SIGPIPE ratchet"
+  command: "grep -n check-no-direct-plan-bin-env build.sh"

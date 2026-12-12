@@ -1,4 +1,4 @@
--- @env PATH HOME TILLANDSIAS_PLAN_BIN
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1128-j9fc
 --
 -- test-plan-binary-probe-usage-population.lua — does the probe-usage guard
@@ -25,7 +25,7 @@ local CLEAN = '#!/usr/bin/env bash\n. scripts/plan-binary-probe.sh\nP="$(resolve
 local fails = 0
 
 local root = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }).stdout or "")
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = root .. "/target/release/tillandsias-plan" end
 local BASE = "target/plan-scratch/probe-usage-pop-" .. tostring(time.now_ms())
 local n = 0

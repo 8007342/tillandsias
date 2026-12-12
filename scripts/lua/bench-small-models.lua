@@ -1,5 +1,5 @@
 -- @trace order:2685-3eji
--- @env BENCH_OUTPUT_CAP BENCH_URL BENCH_MODEL BENCH_HOST BENCH_ENGINE BENCH_RUNS BENCH_SERVER_PID BENCH_PROVENANCE TILLANDSIAS_PLAN_BIN
+-- @env BENCH_OUTPUT_CAP BENCH_URL BENCH_MODEL BENCH_HOST BENCH_ENGINE BENCH_RUNS BENCH_SERVER_PID BENCH_PROVENANCE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- bench-small-models.lua — the SHARED small-coding task set for local small
 -- models (order 2685-3eji, operator direction 2026-12-07). yoga, yolanda and
@@ -106,7 +106,7 @@ end
 local SCRATCH = "target/bench-small-models"
 fs.mkdir("target")
 fs.mkdir(SCRATCH)
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or "tillandsias-plan"
+local PLAN = require("common.fixture").plan_binary_or_nil() or "tillandsias-plan"
 local function runs_clean(src)
     local f = SCRATCH .. "/candidate.lua"
     fs.write(f, src)

@@ -12,7 +12,7 @@ local SUBJECT = "scripts/lua/check-packet-tier-declared.lua"
 if not fs.exists(SUBJECT) then
     verdict.emit("violation:packet-tier-fixture:no-subject", 1, SUBJECT .. " does not exist")
 end
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = require("common.fixture").plan_binary_or_nil()
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if BIN == nil or BIN == "" then
     verdict.could_not_run("packet-tier-fixture", "no-plan-binary — set TILLANDSIAS_PLAN_BIN")

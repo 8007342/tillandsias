@@ -57,7 +57,7 @@ local PATH0 = env.get("PATH") or "/usr/bin:/bin"
 -- 2706-2aqu: lib-provider-limit.sh reads its clock through the plan binary's
 -- helper runner and, with none, judges no limit active. A forge has the runner;
 -- this fixture's hosts get it by name, as a host without it on PATH would not.
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary_or_nil() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 
 -- The pusher stub: logs each call; refuses when the FAIL file exists.

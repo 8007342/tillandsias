@@ -20,7 +20,7 @@
 -- Verdict: ok:install-cycle-timer-parity:7-arms:3-mutants (0) | violation:install-cycle-timer-parity:<arm>:<why> (1)
 local fixture = require "common.fixture"
 local SH = fixture.posix_shell()
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = fixture.plan_binary_or_nil()
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms, e) return proc.run{ argv = argv, timeout_ms = ms or 60000, env = e } end
 local root = text.trim(run({ "git", "rev-parse", "--show-toplevel" }, 5000).stdout or "")

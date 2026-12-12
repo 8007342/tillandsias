@@ -1,4 +1,4 @@
--- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:2120-a44w, order:1268-m2ir, spec:ci-release
 --
 -- test-script-run-ignores-foreign-project-root.lua — a Lua script run from
@@ -13,7 +13,7 @@
 --   2 INSIDE   PROJECT_ROOT = the scratch repo,  cwd = scratch -> scratch read
 --   3 CONTROL  premise: the real checkout has no such marker file
 local NAME = "script-run-foreign-project-root"
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").plan_binary_or_nil()
 if not PLAN or PLAN == "" then verdict.could_not_run(NAME, "set TILLANDSIAS_PLAN_BIN to the plan binary under test") end
 
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 10000 })
