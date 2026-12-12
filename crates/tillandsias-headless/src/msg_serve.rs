@@ -210,7 +210,10 @@ impl MoverConfig {
                 var("XDG_RUNTIME_DIR").map(PathBuf::from),
             ),
             poll: ms("TILLANDSIAS_MSG_POLL_MS", 250, 20, 10_000),
-            sweep_every: ms("TILLANDSIAS_MSG_SWEEP_MS", 30_000, 100, 3_600_000),
+            // 2834-hr7z: 60 s, not 30 s: the sweep is now the mover's only
+            // timer, and no sub-minute poll runs without operator approval
+            // (coordinator ruling relayed 2026-12-12).
+            sweep_every: ms("TILLANDSIAS_MSG_SWEEP_MS", 60_000, 100, 3_600_000),
         }
     }
 }
@@ -346,6 +349,13 @@ pub struct Mover {
     last_sweep: Option<Instant>,
     /// The flock on `<root>/.mover.lock`, held for the mover's life.
     _lock: Option<std::fs::File>,
+    /// 2834-hr7z: what wakes [`Mover::serve`]. Lane file events, a signal
+    /// (the CLI), or a test send `()` on [`Mover::waker`].
+    wake_tx: std::sync::mpsc::Sender<()>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+    /// 2834-hr7z: passes `serve` has run, so a test can see an idle mover
+    /// does not keep passing.
+    passes: u64,
 }
 
 /// `refused:msg-serve:already-running` and friends, printed by the CLI.
@@ -356,6 +366,7 @@ impl Mover {
     /// on a fixture root use [`Mover::start`] instead when they need them).
     pub fn new(cfg: MoverConfig, log: LogFn) -> Self {
         let _ = store::ensure_lane(&lane_dir(&cfg.root, HOST_LANE));
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
         Self {
             cfg,
             sync: lanefs::fsync,
@@ -364,7 +375,60 @@ impl Mover {
             logged_once: BTreeSet::new(),
             last_sweep: None,
             _lock: None,
+            wake_tx,
+            wake_rx,
+            passes: 0,
         }
+    }
+
+    /// 2834-hr7z: a handle that wakes [`Mover::serve`] for one pass. Send on
+    /// it after setting the stop flag so `serve` sees the stop at once.
+    pub fn waker(&self) -> std::sync::mpsc::Sender<()> {
+        self.wake_tx.clone()
+    }
+
+    /// 2834-hr7z: watch `<root>/lanes` for what a pass acts on: a file in a
+    /// lane's `outbox/`, or a lane appearing. The mover's own writes into
+    /// inboxes and receipts do not wake it. `None` when no watch could be
+    /// set (an inotify limit, say); `serve` then says so and polls.
+    fn watch_lanes(&self) -> Option<notify::RecommendedWatcher> {
+        use notify::{RecursiveMode, Watcher};
+        let lanes = self.cfg.root.join("lanes");
+        let _ = std::fs::create_dir_all(&lanes);
+        let tx = self.wake_tx.clone();
+        let top = lanes.clone();
+        let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                // A CHANGE only. A pass OPENS every outbox, and inotify
+                // reports opens and closes as Access events, so waking on
+                // them made each pass wake the next: 14390 passes in 1 s on
+                // the first run of the idle arm below.
+                use notify::EventKind;
+                let change = matches!(
+                    ev.kind,
+                    EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+                );
+                let relevant = change
+                    && ev.paths.iter().any(|p| {
+                        p.parent() == Some(top.as_path())
+                            || p.components().any(|c| c.as_os_str() == "outbox")
+                    });
+                if relevant {
+                    let _ = tx.send(());
+                }
+            }
+        })
+        .map_err(|e| (self.log)(&format!("[msg-serve] no lane watcher ({e})")))
+        .ok()?;
+        w.watch(&lanes, RecursiveMode::Recursive)
+            .map_err(|e| {
+                (self.log)(&format!(
+                    "[msg-serve] cannot watch {} ({e})",
+                    lanes.display()
+                ))
+            })
+            .ok()?;
+        Some(w)
     }
 
     /// The resident: take `<root>/.mover.lock` (one mover per store), make the
@@ -459,30 +523,68 @@ impl Mover {
         n
     }
 
-    /// Run until `stop()`: a pass every `poll`, a sweep every `sweep_every`.
+    /// Run until `stop()`.
+    ///
+    /// 2834-hr7z: EVENT-DRIVEN. It used to pass every `poll` (250 ms) in
+    /// 50 ms naps, the idle tray's largest CPU cost (213 of 327 ticks in
+    /// 300 s, 0.71 % of one core, measured on yoga 2026-12-12). Now it passes
+    /// when a lane's outbox changes or a lane appears ([`Mover::watch_lanes`]),
+    /// and on each `sweep_every` (60 s by default) as the TTL sweep and a
+    /// backstop for a missed event. With no watcher it falls back to passing
+    /// every `poll`, and says so once.
+    ///
+    /// `stop()` is read on each wake. A caller that must stop promptly sends
+    /// on [`Mover::waker`] after setting it (the CLI does, from its signal
+    /// handler); the tray's resident is detached and ends with the process.
     pub fn serve(&mut self, stop: impl Fn() -> bool) {
+        let watcher = self.watch_lanes();
         (self.log)(&format!(
-            "[msg-serve] serving {} as host {} (poll {} ms, sweep {} ms)",
+            "[msg-serve] serving {} as host {} ({}, sweep {} ms)",
             self.cfg.root.join("lanes").display(),
             self.cfg.host,
-            self.cfg.poll.as_millis(),
+            if watcher.is_some() {
+                "on lane events".to_string()
+            } else {
+                format!(
+                    "NO lane watcher, polling every {} ms",
+                    self.cfg.poll.as_millis()
+                )
+            },
             self.cfg.sweep_every.as_millis()
         ));
+        let mut pass = true;
         while !stop() {
-            let now = Utc::now();
-            self.tick(now);
+            if pass {
+                self.tick(Utc::now());
+                self.passes += 1;
+            }
             if self
                 .last_sweep
                 .is_none_or(|t| t.elapsed() >= self.cfg.sweep_every)
             {
-                self.sweep(now);
+                self.sweep(Utc::now());
                 self.last_sweep = Some(Instant::now());
             }
-            let until = Instant::now() + self.cfg.poll;
-            while !stop() && Instant::now() < until {
-                std::thread::sleep(self.cfg.poll.min(Duration::from_millis(50)));
-            }
+            let to_sweep = self
+                .cfg
+                .sweep_every
+                .saturating_sub(self.last_sweep.map_or(Duration::ZERO, |t| t.elapsed()));
+            let wait = if watcher.is_some() {
+                to_sweep
+            } else {
+                to_sweep.min(self.cfg.poll)
+            };
+            // The mover holds wake_tx itself, so this never disconnects.
+            pass = match self.wake_rx.recv_timeout(wait) {
+                Ok(()) => {
+                    while self.wake_rx.try_recv().is_ok() {}
+                    true
+                }
+                // A sweep is due, or (no watcher) the poll elapsed: pass too.
+                Err(_) => true,
+            };
         }
+        drop(watcher);
     }
 
     fn drain_lane(&mut self, lane: &str, lanes: &[String], now: DateTime<Utc>, t: &mut Tick) {
@@ -902,12 +1004,15 @@ fn stderr_log() -> LogFn {
 /// tray's shutdown latch. A second mover (a foreground `--msg-serve`) keeps
 /// the store; the tray then logs why and runs none.
 pub fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
-    std::thread::spawn(
-        move || match Mover::start(MoverConfig::from_env(), stderr_log()) {
-            Ok(mut m) => m.serve(stop),
-            Err(StartRefusal(msg)) => eprintln!("{msg}"),
-        },
-    );
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("msg-serve".to_string())
+        .spawn(
+            move || match Mover::start(MoverConfig::from_env(), stderr_log()) {
+                Ok(mut m) => m.serve(stop),
+                Err(StartRefusal(msg)) => eprintln!("{msg}"),
+            },
+        );
 }
 
 pub const USAGE: &str = "usage: tillandsias --msg-serve [--once]
@@ -964,6 +1069,20 @@ pub fn run_cli(args: &[String]) -> i32 {
             return 1;
         }
     };
+    // 2834-hr7z: serve waits on lane events, so a signal must also WAKE it
+    // or SIGTERM would wait up to a sweep. signal_hook's iterator runs on its
+    // own thread and blocks; it does not poll.
+    let waker = m.waker();
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new([
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGINT,
+    ]) {
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                let _ = waker.send(());
+            }
+        });
+    }
     m.serve(move || stop.load(std::sync::atomic::Ordering::SeqCst));
     0
 }
@@ -1096,6 +1215,80 @@ mod tests {
             in_reply_to: None,
             body: BODY.into(),
         }
+    }
+
+    /// 2834-hr7z, THE ARM. An idle mover does not keep passing. The old
+    /// serve passed every `poll` forever (4/s by default, 50/s at this
+    /// fixture's 20 ms), the idle tray's largest CPU cost. Red by mutation:
+    /// with the old cadence (waiting `min(poll, sweep)` whatever the watcher)
+    /// this counts ~50 passes, not <= 2.
+    #[test]
+    fn an_idle_mover_waits_for_an_event_instead_of_passing_every_poll() {
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        cfg.poll = Duration::from_millis(20);
+        cfg.sweep_every = Duration::from_secs(60);
+        let mut m = fx.mover_with(cfg);
+        let waker = m.waker();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h = std::thread::spawn(move || {
+            m.serve(move || s2.load(std::sync::atomic::Ordering::SeqCst));
+            m.passes
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        waker.send(()).unwrap();
+        let passes = h.join().unwrap();
+        assert!(
+            fx.log().contains("on lane events"),
+            "premise: the lane watcher must be running for this arm to mean anything: {}",
+            fx.log()
+        );
+        assert!(
+            passes <= 2,
+            "an idle mover passed {passes} times in 1 s; it should wait for a lane event (2834-hr7z)"
+        );
+    }
+
+    /// 2834-hr7z: the event path DELIVERS. With no poll left, a message
+    /// written into a lane's outbox must wake the mover by itself.
+    #[test]
+    fn a_message_written_to_an_outbox_wakes_the_mover_and_is_delivered() {
+        let fx = Fx::new();
+        let mut cfg = fx.cfg();
+        cfg.sweep_every = Duration::from_secs(60);
+        let mut m = fx.mover_with(cfg);
+        let waker = m.waker();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h = std::thread::spawn(move || {
+            m.serve(move || s2.load(std::sync::atomic::Ordering::SeqCst));
+        });
+        // Let serve make its first pass and arm the watcher.
+        std::thread::sleep(Duration::from_millis(300));
+        let mut e = env("m-ev", "h/a-default", &["h/b-default"]);
+        e.ts = store::fmt_ts(Utc::now());
+        fx.send(&e);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let acked = loop {
+            let st = fx.status("a-default", "m-ev");
+            if st.iter().any(|l| l.starts_with("acked:h/b-default@")) {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        waker.send(()).unwrap();
+        h.join().unwrap();
+        assert!(
+            acked,
+            "a message in the outbox was not delivered within 5 s by an event: {}",
+            fx.log()
+        );
     }
 
     #[test]

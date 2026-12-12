@@ -46,6 +46,8 @@ tokio-util = { workspace = true }
 hyper = { version = "1", features = ["full"] }
 futures = "0.3"
 signal-hook = "0.3"
+# 2834-hr7z: the msg-serve mover waits on lane file events instead of polling.
+notify = { workspace = true }
 libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 serde = { workspace = true }
