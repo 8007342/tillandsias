@@ -177,6 +177,11 @@ pub(crate) enum Verdict {
         model: String,
         reason: String,
     },
+    /// Lemonade pulled it but its cache could not be read or is not confirmed
+    /// to be Lemonade's: not verified, not deleted, and never loaded.
+    UnverifiedCacheUnreadable {
+        model: String,
+    },
 }
 
 impl Verdict {
@@ -199,6 +204,9 @@ impl Verdict {
             Verdict::WaitingOnBattery { model } => format!("download:waiting:on-battery:{model}"),
             Verdict::WaitingMetered { model } => format!("download:waiting:metered:{model}"),
             Verdict::Failed { model, reason } => format!("download:failed:{model}:{reason}"),
+            Verdict::UnverifiedCacheUnreadable { model } => {
+                format!("download:unverified:cache-unreadable:{model}")
+            }
         }
     }
 }
@@ -569,6 +577,21 @@ impl LemonadePull {
         }
     }
 
+    /// The model storage path Lemonade reports, if it reports one.
+    fn reported_hub(&self) -> Option<PathBuf> {
+        crate::lemonade_host::http_call(
+            &self.host,
+            self.port,
+            "GET",
+            "/api/v1/system-info",
+            None,
+            Duration::from_secs(10),
+        )
+        .ok()
+        .filter(|(c, _)| *c == 200)
+        .and_then(|(_, b)| parse_model_storage_path(&b))
+    }
+
     /// `POST /api/v1/delete` (lemonade-sdk `lemonade_client.cpp`
     /// `{"model_name"}`). Best effort: a refused file is already gone from disk.
     fn delete(&self, model: &str) {
@@ -656,44 +679,142 @@ fn snapshot_links(hub: &Path, pin: &Pin) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// After a pull: some `snapshots/*/<file>` resolves to `blobs/<sha>` (or, where
-/// links are copies, hashes to it) at the pinned size.
-pub(crate) fn verify_hf(hub: &Path, pin: &Pin, sha: &str) -> bool {
-    snapshot_links(hub, pin).iter().any(|l| {
-        let Ok(real) = fs::canonicalize(l) else {
-            return false;
+/// What reading the cache after a pull found.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HfCheck {
+    /// A snapshot resolves to the pinned blob at the pinned size.
+    Ok,
+    /// The bytes were READ and differ: these (link, file) pairs.
+    Mismatch(Vec<(PathBuf, PathBuf)>),
+    /// Missing or unreadable: nothing was read, so nothing is judged.
+    Unreadable,
+}
+
+/// After a pull: does some `snapshots/*/<file>` resolve to `blobs/<sha>` at
+/// the pinned size (or, where links are copies, hash to it)? A missing or
+/// unreadable file is [`HfCheck::Unreadable`], NEVER a mismatch: only bytes
+/// read and found different are.
+pub(crate) fn check_hf(hub: &Path, pin: &Pin, sha: &str) -> HfCheck {
+    let mut bad = Vec::new();
+    for l in snapshot_links(hub, pin) {
+        let Ok(real) = fs::canonicalize(&l) else {
+            continue;
         };
-        let size_ok = fs::metadata(&real)
-            .map(|m| m.len() == pin.bytes)
-            .unwrap_or(false);
+        let Ok(md) = fs::metadata(&real) else {
+            continue;
+        };
         let named = real.file_name().and_then(|n| n.to_str()) == Some(sha)
             && real
                 .parent()
                 .and_then(|p| p.file_name())
                 .and_then(|n| n.to_str())
                 == Some("blobs");
-        size_ok
-            && (named
-                || crate::imagegen_models::sha256_file(&real)
-                    .is_ok_and(|g| g.eq_ignore_ascii_case(sha)))
+        if named && md.len() == pin.bytes {
+            return HfCheck::Ok;
+        }
+        match crate::imagegen_models::sha256_file(&real) {
+            Ok(g) if g.eq_ignore_ascii_case(sha) && md.len() == pin.bytes => return HfCheck::Ok,
+            Ok(_) => bad.push((l, real)),
+            Err(_) => {}
+        }
+    }
+    if bad.is_empty() {
+        HfCheck::Unreadable
+    } else {
+        HfCheck::Mismatch(bad)
+    }
+}
+
+/// [`check_hf`] is Ok (the "Lemonade-visible" check; tests).
+#[cfg(test)]
+pub(crate) fn verify_hf(hub: &Path, pin: &Pin, sha: &str) -> bool {
+    check_hf(hub, pin, sha) == HfCheck::Ok
+}
+
+/// A refused pull: remove each link whose bytes were read and differ, and
+/// the file it points at. Nothing else is touched.
+fn purge_hf(bad: &[(PathBuf, PathBuf)]) {
+    for (link, real) in bad {
+        let _ = fs::remove_file(real);
+        let _ = fs::remove_file(link);
+    }
+}
+
+// ------------------------------------------------- whose cache is it?
+
+/// `GET /api/v1/system-info` -> `model_storage.path`: "Active model storage
+/// path: the `models_dir` setting, or the Hugging Face cache directory when
+/// it is `auto`" (lemonade-sdk routes/lemonade/system/system_info.cpp).
+pub(crate) fn parse_model_storage_path(body: &str) -> Option<PathBuf> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    v.get("model_storage")?
+        .get("path")?
+        .as_str()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+/// Linux `/proc/net/tcp{,6}`: the uid owning the LISTEN socket on `port`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_listen_uid(body: &str, port: u16) -> Option<u32> {
+    let want = format!("{port:04X}");
+    body.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let local_port = f.get(1)?.rsplit(':').next()?;
+        (local_port.eq_ignore_ascii_case(&want) && f.get(3) == Some(&"0A"))
+            .then(|| f.get(7)?.parse().ok())
+            .flatten()
     })
 }
 
-/// A refused pull: remove each snapshot link for the file and the blob it
-/// points at.
-fn purge_hf(hub: &Path, pin: &Pin) {
-    for l in snapshot_links(hub, pin) {
-        if let Ok(real) = fs::canonicalize(&l)
-            && real.starts_with(
-                repo_dir(hub, &pin.repo)
-                    .join("blobs")
-                    .canonicalize()
-                    .unwrap_or_default(),
-            )
-        {
-            let _ = fs::remove_file(&real);
-        }
-        let _ = fs::remove_file(&l);
+/// The cache Lemonade actually uses, or `None` when it is not confirmed:
+/// 1. the path Lemonade itself reports (system-info `model_storage.path`);
+/// 2. else the user's chain ([`resolve_hf_hub`]), ONLY when the process
+///    listening on Lemonade's port runs as this user (Linux `/proc/net/tcp`);
+/// 3. else unconfirmed (e.g. a root lemond on macOS uses root's cache).
+pub(crate) fn lemonade_hub(
+    reported: Option<PathBuf>,
+    listener_uid: Option<u32>,
+    my_uid: Option<u32>,
+    user_chain: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if reported.is_some() {
+        return reported;
+    }
+    match (listener_uid, my_uid) {
+        (Some(a), Some(b)) if a == b => user_chain,
+        _ => None,
+    }
+}
+
+// ------------------------------------------------- unverified markers
+
+/// Where the marker for a model the download could not verify lives.
+pub(crate) fn unverified_dir() -> PathBuf {
+    tillandsias_core::cache_root::cache_root()
+        .join("models")
+        .join("experts")
+        .join("unverified")
+}
+
+fn marker(dir: &Path, model: &str) -> PathBuf {
+    dir.join(model.replace(['/', '\\'], "_"))
+}
+
+pub(crate) fn is_unverified(dir: &Path, model: &str) -> bool {
+    marker(dir, model).exists()
+}
+
+/// Decision (2825-pfzq): a model Lemonade pulled but we could not verify is
+/// NOT used. It stays in Lemonade's store (nothing we could not read is
+/// deleted) and the role preload skips it until a later run verifies it.
+#[cfg_attr(
+    not(all(target_os = "linux", feature = "host-services")),
+    allow(dead_code)
+)]
+pub(crate) fn drop_unverified(lists: [&mut Vec<String>; 3], dir: &Path) {
+    for v in lists {
+        v.retain(|m| !is_unverified(dir, m));
     }
 }
 
@@ -731,29 +852,48 @@ pub(crate) fn fetch_into_hf(hub: &Path, pin: &Pin, sha: &str, fetch: &dyn RangeF
     v
 }
 
-/// A pinned model: blob present -> done; else Lemonade pull then verify
-/// (mismatch: purge, ask Lemonade to delete, refuse); Lemonade silent ->
-/// the direct fallback into the same layout.
+/// A pinned model:
+/// - Lemonade's (confirmed) cache already holds the pinned blob: done;
+/// - else Lemonade pulls it, then the confirmed cache is checked: Ok is done;
+///   bytes read and different are purged, Lemonade deletes it, refused;
+///   missing, unreadable or unconfirmed is `unverified:cache-unreadable`
+///   (no delete, marked so it is never loaded);
+/// - Lemonade does not answer: the direct fallback into the user's cache.
 pub(crate) fn fetch_pinned(pin: &Pin, sha: &str, ctx: &Ctx) -> Verdict {
     let model = pin.model.clone();
-    if blob_present(ctx.hf_hub, pin, sha) {
-        return Verdict::Done { model };
+    let done = || {
+        let _ = fs::remove_file(marker(ctx.unverified, &pin.model));
+        Verdict::Done {
+            model: model.clone(),
+        }
+    };
+    if let Some(h) = ctx.hf_hub
+        && blob_present(h, pin, sha)
+    {
+        return done();
     }
     match ctx.lemonade.pull_raw(&pin.model) {
-        Ok(200) => {
-            if verify_hf(ctx.hf_hub, pin, sha) {
-                Verdict::Done { model }
-            } else {
-                purge_hf(ctx.hf_hub, pin);
+        Ok(200) => match ctx.hf_hub.map(|h| check_hf(h, pin, sha)) {
+            Some(HfCheck::Ok) => done(),
+            Some(HfCheck::Mismatch(bad)) => {
+                purge_hf(&bad);
                 ctx.lemonade.delete(&pin.model);
                 Verdict::RefusedShaMismatch { model }
             }
-        }
+            Some(HfCheck::Unreadable) | None => {
+                let _ = fs::create_dir_all(ctx.unverified)
+                    .and_then(|_| fs::write(marker(ctx.unverified, &pin.model), sha));
+                Verdict::UnverifiedCacheUnreadable { model }
+            }
+        },
         Ok(c) => Verdict::Failed {
             model,
             reason: format!("http-{c}"),
         },
-        Err(_) => fetch_into_hf(ctx.hf_hub, pin, sha, ctx.fetch),
+        Err(_) => match fetch_into_hf(ctx.fallback_hub, pin, sha, ctx.fetch) {
+            Verdict::Done { .. } => done(),
+            v => v,
+        },
     }
 }
 
@@ -765,8 +905,13 @@ pub(crate) struct Ctx<'a> {
     pub dir: &'a Path,
     pub fetch: &'a dyn RangeFetch,
     pub lemonade: &'a LemonadePull,
-    /// The host Lemonade's HF hub cache ([`resolve_hf_hub`]).
-    pub hf_hub: &'a Path,
+    /// The cache Lemonade is CONFIRMED to use ([`lemonade_hub`]); `None`
+    /// when it is not confirmed.
+    pub hf_hub: Option<&'a Path>,
+    /// Where the no-Lemonade fallback writes (the user's [`resolve_hf_hub`]).
+    pub fallback_hub: &'a Path,
+    /// Markers for models pulled but not verified ([`unverified_dir`]).
+    pub unverified: &'a Path,
 }
 
 /// For each needs-download candidate, in order and one at a time: admit, then
@@ -851,8 +996,24 @@ fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
         port: crate::lemonade_host::PROBE_PORT,
     };
     let pins = shipped_pins();
-    let hub = resolve_hf_hub(&|k| std::env::var(k).ok(), &|p| fs::read_to_string(p).ok())
-        .unwrap_or_else(|| dir.join("hf-hub"));
+    let user = resolve_hf_hub(&|k| std::env::var(k).ok(), &|p| fs::read_to_string(p).ok());
+    #[cfg(target_os = "linux")]
+    let (listener, me) = {
+        let tcp = ["/proc/net/tcp", "/proc/net/tcp6"]
+            .iter()
+            .filter_map(|p| fs::read_to_string(p).ok())
+            .collect::<Vec<_>>()
+            .join("\n");
+        (
+            parse_listen_uid(&tcp, lemonade.port),
+            Some(unsafe { libc::geteuid() }),
+        )
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (listener, me): (Option<u32>, Option<u32>) = (None, None);
+    let confirmed = lemonade_hub(lemonade.reported_hub(), listener, me, user.clone());
+    let fallback = user.unwrap_or_else(|| dir.join("hf-hub"));
+    let unverified = unverified_dir();
     let ctx = Ctx {
         budget_mib,
         power: &OsPowerProbe,
@@ -860,7 +1021,9 @@ fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
         dir: &dir,
         fetch: &ByScheme,
         lemonade: &lemonade,
-        hf_hub: &hub,
+        hf_hub: confirmed.as_deref(),
+        fallback_hub: &fallback,
+        unverified: &unverified,
     };
     run(cands, &ctx)
 }
@@ -1102,7 +1265,9 @@ mod tests {
                 dir,
                 fetch: &HttpRange,
                 lemonade: &lem,
-                hf_hub: &dir.join("hub"),
+                hf_hub: Some(&dir.join("hub")),
+                fallback_hub: &dir.join("hub"),
+                unverified: &dir.join("unverified"),
             },
         )
     }
@@ -1458,7 +1623,9 @@ mod tests {
                             dir: &dir2,
                             fetch: &HttpRange,
                             lemonade: &lem,
-                            hf_hub: &dir2.join("hub"),
+                            hf_hub: Some(&dir2.join("hub")),
+                            fallback_hub: &dir2.join("hub"),
+                            unverified: &dir2.join("unverified"),
                         },
                     )
                 },
@@ -1559,7 +1726,9 @@ mod tests {
                 dir,
                 fetch: &HttpRange,
                 lemonade: lem,
-                hf_hub: &dir.join("hub"),
+                hf_hub: Some(&dir.join("hub")),
+                fallback_hub: &dir.join("hub"),
+                unverified: &dir.join("unverified"),
             },
         )
     }
@@ -1718,5 +1887,95 @@ mod tests {
             resolve_hf_hub(&e, &none),
             Some(PathBuf::from("/home/u/.cache/huggingface/hub"))
         );
+    }
+
+    // ------------------------------- slice 2c: whose cache, unverified
+
+    #[test]
+    fn arm18_unreadable_or_unconfirmed_cache_is_unverified_never_mismatch_never_deleted() {
+        let body = b"pinned-but-unreadable".to_vec();
+        let d = tempfile::tempdir().unwrap();
+        // Lemonade (say, a root lemond) pulls into a cache we are not reading.
+        let root_hub = d.path().join("root-hub");
+        let (lem, seen) = fake_lemonade(root_hub.clone(), "Fake-Embed-GGUF", body.clone());
+        let probe = Fixed(AC_UNMETERED);
+        let pins = [dead_pin("Fake-Embed-GGUF", &body)];
+        let unv = d.path().join("unverified");
+        let user_hub = d.path().join("user-hub");
+        for confirmed in [Some(user_hub.as_path()), None] {
+            let out = run(
+                &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+                &Ctx {
+                    budget_mib: 4096,
+                    power: &probe,
+                    pins: &pins,
+                    dir: d.path(),
+                    fetch: &HttpRange,
+                    lemonade: &lem,
+                    hf_hub: confirmed,
+                    fallback_hub: &user_hub,
+                    unverified: &unv,
+                },
+            );
+            assert_eq!(
+                out.last().unwrap(),
+                "download:unverified:cache-unreadable:Fake-Embed-GGUF"
+            );
+            assert!(!out.iter().any(|t| t.contains("sha-mismatch")));
+        }
+        // Never a delete; Lemonade's copy is untouched.
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .all(|r| r == "POST /api/v1/pull")
+        );
+        let rb = repo_dir(&root_hub, "fake/Fake-Embed-GGUF")
+            .join("blobs")
+            .join(sha(&body));
+        assert_eq!(fs::read(rb).unwrap(), body);
+        // Marked, so the role preload never loads it.
+        assert!(is_unverified(&unv, "Fake-Embed-GGUF"));
+        let mut models = vec!["Fake-Embed-GGUF".to_string(), "Other".to_string()];
+        let mut chat = vec![];
+        let mut pin_list = vec!["Fake-Embed-GGUF".to_string()];
+        drop_unverified([&mut models, &mut chat, &mut pin_list], &unv);
+        assert_eq!(models, vec!["Other".to_string()]);
+        assert!(pin_list.is_empty());
+    }
+
+    #[test]
+    fn arm19_lemonade_reported_cache_wins_and_the_user_chain_needs_the_same_uid() {
+        let r = PathBuf::from("/var/root/.cache/huggingface/hub");
+        let u = PathBuf::from("/home/u/.cache/huggingface/hub");
+        // Reported by Lemonade beats the env chain, whoever runs it.
+        assert_eq!(
+            lemonade_hub(Some(r.clone()), Some(0), Some(1000), Some(u.clone())),
+            Some(r.clone())
+        );
+        // Nothing reported: the user chain only when the listener is this uid.
+        assert_eq!(
+            lemonade_hub(None, Some(1000), Some(1000), Some(u.clone())),
+            Some(u.clone())
+        );
+        assert_eq!(
+            lemonade_hub(None, Some(0), Some(1000), Some(u.clone())),
+            None
+        );
+        assert_eq!(lemonade_hub(None, None, Some(1000), Some(u)), None);
+        assert_eq!(
+            parse_model_storage_path(
+                r#"{"model_storage":{"path":"/var/root/.cache/huggingface/hub","used_bytes":1}}"#
+            ),
+            Some(r)
+        );
+        assert_eq!(
+            parse_model_storage_path(r#"{"model_storage":{"path":""}}"#),
+            None
+        );
+        assert_eq!(parse_model_storage_path("{}"), None);
+        let tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000:3401 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1\n   1: 0100007F:3401 0100007F:9999 01 00000000:00000000 00:00000000 00000000     0        0 2 1\n";
+        assert_eq!(parse_listen_uid(tcp, 13313), Some(1000));
+        assert_eq!(parse_listen_uid(tcp, 13305), None);
     }
 }

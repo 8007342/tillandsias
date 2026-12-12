@@ -52,7 +52,7 @@ impl HostInventory {
         serde_json::json!({
             "sources": self.sources,
             "models_on_disk": self.present.len(),
-            "pulls": "never: a missing model is needs-download until the operator decides",
+            "pulls": "host: a permissive model that fits downloads in the background; a gated or non-permissive one stays needs-download until the operator decides",
         })
     }
 }
