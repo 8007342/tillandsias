@@ -1,5 +1,6 @@
 -- @trace order:1592-idmu, spec:ci-release
 -- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-gate-diff-base-frozen.lua — the diff-scoped guards read a base frozen at
 -- gate start, so a fetch during the gate cannot flip their verdict.
@@ -38,8 +39,27 @@
 
 local GUARD = "scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" } }).stdout or "")
+-- ORDER 2813-xihx: the fallback was ROOT/target/release/tillandsias-plan, which a
+-- fresh worktree never has, so ./build.sh --check there red on "spawn failed: No
+-- such file or directory" (memo, #2354 and #2360). Resolve through the shared
+-- probe the gate uses, and name the miss instead of spawning a path that is absent.
+local fixture = require("common.fixture")
+-- fs.exists is repository-scoped, and the plan binary usually lives outside it:
+-- a binary is usable when it spawns and exits.
+local function runs(b)
+    if b == "" then return false end
+    local r = proc.run({ argv = { b, "--version" }, timeout_ms = 30000 })
+    return r.status == "exited"
+end
+-- build.sh's _run_lua_decider hands its resolved runner as
+-- TILLANDSIAS_SCRIPT_RUNNER_BIN (1570-mxcg), not TILLANDSIAS_PLAN_BIN: read both.
 local PLANB = env.get("TILLANDSIAS_PLAN_BIN") or ""
-if PLANB == "" then PLANB = ROOT .. "/target/release/tillandsias-plan" end
+if not runs(PLANB) then PLANB = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
+if not runs(PLANB) then PLANB = fixture.plan_binary() end
+if not runs(PLANB) then
+    return verdict.refused("gate-diff-base-frozen-fixture:no-plan-binary",
+        "neither TILLANDSIAS_PLAN_BIN nor TILLANDSIAS_SCRIPT_RUNNER_BIN runs, and scripts/plan-binary-probe.sh resolved nothing: build tillandsias-plan or set TILLANDSIAS_PLAN_BIN")
+end
 local REL = "target/plan-scratch/gate-diff-base-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local S = ROOT .. "/" .. REL
 fs.mkdir(REL .. "/repo/scripts")

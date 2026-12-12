@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-check-nix-deps-stability-to-lua
+    field: next_action
+    value: 'RELEASED by yoga 2026-12-12, nothing written. A straight port loses a property the .sh has. The .sh edits crates/tillandsias-headless/src/main.rs (arm 1), and VERSION, Cargo.lock and every Cargo.toml (arm 2, bump-version.sh + cargo update). It restores them with `trap ... EXIT HUP INT TERM`, so a killed run never leaves the checkout dirty. The Lua runner has no script-level exit or signal hook: script_run.rs closes the child scope and exits 128+signal, and 1538-pwdr''s exit callback is a child-process callback. A Lua port killed mid-arm would leave main.rs perturbed or the version bumped in the checkout. OPTION for whoever decides: perturb a throwaway `git worktree add --detach <tmp> HEAD` instead of the live tree. That needs no restore, and a kill leaves only a temp dir. It changes what is measured (HEAD''s tree, not a dirty checkout) for the release.yml step, so it is a design decision, not a port detail. Alternatively, add a runner-level on-exit hook first.'
+    ts: "2026-12-12T04:43:51Z"
+    host: yoga
+
+events:
+  - packet_id: port-check-nix-deps-stability-to-lua
+    event:
+      type: progress
+      ts: "2026-12-12T04:43:51Z"
+      host: yoga
+      summary: |-
+        status 'RELEASED by yoga 2026-12-12, nothing written. A straight port loses a property the .sh has. The .sh edits crates/tillandsias-headless/src/main.rs (arm 1), and VERSION, Cargo.lock and every Cargo.toml (arm 2, bump-version.sh + cargo update). It restores them with `trap ... EXIT HUP INT TERM`, so a killed run never leaves the checkout dirty. The Lua runner has no script-level exit or signal hook: script_run.rs closes the child scope and exits 128+signal, and 1538-pwdr's exit callback is a child-process callback. A Lua port killed mid-arm would leave main.rs perturbed or the version bumped in the checkout. OPTION for whoever decides: perturb a throwaway `git worktree add --detach <tmp> HEAD` instead of the live tree. That needs no restore, and a kill leaves only a temp dir. It changes what is measured (HEAD's tree, not a dirty checkout) for the release.yml step, so it is a design decision, not a port detail. Alternatively, add a runner-level on-exit hook first.' (not terminal) with evidence_refs: yoga 2026-12-12 read of script_run.rs:1306-1331 and the .sh's trap lines

@@ -2898,7 +2898,12 @@ print_summary() {
             if [[ -z "$_pt_rows" ]]; then
                 echo "could-not-run:litmus-per-test-records:producer-emitted-nothing ($(grep -c . <<<"$_PER_TEST_LOG") rows in)"
             else
-                printf '%s\n' "$_pt_rows" | bash "$PROJECT_ROOT/scripts/cycle-metrics.sh" --emit-timing-batch
+                # 2804-rvnj: through `tillandsias-plan metrics-emit timing-batch`.
+                if [[ -n "$LITMUS_PLAN_BIN" ]]; then
+                    printf '%s\n' "$_pt_rows" | "$LITMUS_PLAN_BIN" metrics-emit --root "$PROJECT_ROOT" timing-batch
+                else
+                    echo "timing: $(grep -c . <<<"$_pt_rows") litmus record(s) skipped: no plan binary yet"
+                fi
             fi
         } 2>/dev/null || true
         # `|| true`: under `set -eo pipefail`, head's early close SIGPIPEs

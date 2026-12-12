@@ -10,6 +10,9 @@ local fixture = require "common.fixture"
 local T = fixture.new("timing-record-reproduced")
 local d = T:scratch()
 local SH = fixture.posix_shell()
+local PLAN_ABS = fixture.plan_binary()
+if PLAN_ABS == "" then T:refuse("no-plan-binary", "metrics-emit needs a tillandsias-plan (2804-rvnj)") end
+if not fixture.is_abs(PLAN_ABS) then PLAN_ABS = fixture.repo_root() .. "/" .. PLAN_ABS:gsub("^%./", "") end
 local function log(name) return { TILLANDSIAS_TIMING_LOG = d.abs .. "/" .. name } end
 -- The log's raw text, its last line, and that line parsed (nil when it is not JSON).
 local function last(name)
@@ -28,7 +31,7 @@ local function field(name)
     return rec.reproduced
 end
 local function emit(name, token)
-    T:run{ SH, "scripts/cycle-metrics.sh", "--emit-timing", "step=arm", "phase=test", "duration_ms=5", "exit=1", token,
+    T:run{ PLAN_ABS, "metrics-emit", "timing", "step=arm", "phase=test", "duration_ms=5", "exit=1", token,
         env = log(name) }
     return field(name)
 end
@@ -54,7 +57,7 @@ arm("6 timing_emit forwards its fifth argument", "a6", timing_emit("a6", " yes")
 arm("7 a four-argument timing_emit writes no reproduced key", "a7", timing_emit("a7", ""), "ABSENT")
 
 -- The batch emitter: columns 6 and 7 are status and failed_step.
-T:run{ SH, "scripts/cycle-metrics.sh", "--emit-timing-batch", env = log("b"),
+T:run{ PLAN_ABS, "metrics-emit", "timing-batch", env = log("b"),
     stdin = "litmus:Ta\tp\t120\t1\th\tfail\t3\nlitmus:Tb\tp\t80\t0\th\tpass\t\nlitmus:Tc\tp\t5\t0\th\tbogus\t2x\n" }
 local got = {}
 for l in (last("b")):gmatch("[^\n]+") do

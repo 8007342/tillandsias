@@ -80,7 +80,7 @@ identity. The launcher passes the values as `TILLANDSIAS_GIT_NAME`,
 <!-- req-id: f3c9b423 -->
 
 Every commit made in a forge SHALL carry its host in a `Tillandsias-Host:`
-trailer, which `scripts/fleet-activity.sh` and `tillandsias-plan discipline
+trailer, which `scripts/lua/fleet-activity.lua` and `tillandsias-plan discipline
 derive` read before falling back to the author email's domain, so attributing
 a commit to a host does not depend on that domain.
 

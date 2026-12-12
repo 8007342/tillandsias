@@ -12229,6 +12229,19 @@ fn build_opencode_forge_args(
             "{}:/home/forge/.cache/tillandsias-project:rw",
             forge_tool_cache_volume(project_name)
         ),
+        // ORDER 2812-tyme: the DURABLE spec-index tier, READ-ONLY, plus the
+        // env naming it — the same pair build_forge_agent_run_args_with_vault
+        // carries (order 801-a2by). Without it every OpenCode / OpenCode Web
+        // launch (yolanda's Windows case) ran with FORGE_SPEC_INDEX_ROOT unset
+        // and fell back to a cold index.
+        // @trace order:2812-tyme, spec:git-mirror-service
+        "-v".into(),
+        format!(
+            "{}:{FORGE_SPEC_INDEX_MOUNT}:ro",
+            forge_spec_index_volume(project_name)
+        ),
+        "--env".into(),
+        format!("FORGE_SPEC_INDEX_ROOT={FORGE_SPEC_INDEX_MOUNT}"),
         "--mount".into(),
         // 2007-uvtl: the cert-only trust DIRECTORY, read-only, so a CA
         // rotation reaches a running forge (a single-file bind kept the old
@@ -21657,50 +21670,70 @@ fn rt_block_on_podman_run(
     })
 }
 
+/// The browser's one-hour ceiling: the budget of the exit wait, not a poll period.
+const BROWSER_EXIT_CEILING: Duration = Duration::from_secs(3600);
+
+/// ORDER 2816-m2nk: block until `name` exits, or `ceiling` passes.
+///
+/// `wait` blocks (production: `podman wait`, bounded by what is left of the
+/// ceiling). A wait that returns while the container still runs is a podman
+/// error, NOT an exit (browser_open.rs `watch_window_exit`'s rule), so it
+/// pauses on that error path and waits again. Nothing runs on a timer while
+/// the container runs. Returns Ok(true) on exit, Ok(false) at the ceiling.
+fn wait_until_exited(
+    name: &str,
+    ceiling: Duration,
+    mut wait: impl FnMut(&str, Duration),
+    mut running: impl FnMut(&str) -> Result<bool, String>,
+    mut pause: impl FnMut(),
+) -> Result<bool, String> {
+    let start = std::time::Instant::now();
+    loop {
+        let left = ceiling.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        wait(name, left);
+        if !running(name)? {
+            return Ok(true);
+        }
+        pause();
+    }
+}
+
 /// @trace spec:browser-isolation-core, spec:host-browser-mcp
 /// Monitor a detached browser container for exit and clean up resources.
-/// Launches the container, waits for it to exit, then removes it.
+/// Waits for it to exit, then removes it.
+///
+/// ORDER 2816-m2nk: this POLLED `podman inspect` every 100ms..1s, and its
+/// format `.State.Running` had no braces, so podman printed the literal text
+/// `.State.Running` (measured on yoga, podman, 2026-12-12) and the first poll
+/// read every live browser as exited: the container was `rm -f`'d right after
+/// launch. It now blocks on `podman wait` and reads `{{.State.Running}}`.
 async fn monitor_and_cleanup_browser(container_name: &str, debug: bool) -> Result<(), String> {
-    // Wait for container to exit by polling its state periodically.
-    // In a full implementation, this would use `podman events` for more efficient monitoring.
-    let mut poll_interval = Duration::from_millis(100);
-    let max_poll_interval = Duration::from_secs(1);
-    let timeout = Duration::from_secs(3600); // 1-hour timeout
-    let start = std::time::Instant::now();
-
-    loop {
-        if start.elapsed() > timeout {
-            if debug {
-                eprintln!("[tillandsias] browser container timeout after 1 hour: {container_name}");
-            }
-            break;
+    let exited = wait_until_exited(
+        container_name,
+        BROWSER_EXIT_CEILING,
+        |name, budget| {
+            let _ = podman_command().args(["wait", name]).output_bounded(budget);
+        },
+        |name| {
+            let output = podman_command()
+                .args(["inspect", "--format", "{{.State.Running}}", name])
+                .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+                .map_err(|e| format!("Failed to inspect browser container: {e}"))?;
+            // Not found (or any inspect refusal) means it is gone.
+            Ok(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true")
+        },
+        // Error path only: podman wait returned while the container runs.
+        || std::thread::sleep(Duration::from_secs(5)),
+    )?;
+    if debug {
+        if exited {
+            eprintln!("[tillandsias] browser container exited: {container_name}");
+        } else {
+            eprintln!("[tillandsias] browser container timeout after 1 hour: {container_name}");
         }
-
-        // Poll container state
-        let mut cmd = podman_command();
-        cmd.args(["inspect", "--format=.State.Running", container_name]);
-        let output = cmd
-            .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
-            .map_err(|e| format!("Failed to inspect browser container: {e}"))?;
-
-        if !output.status.success() {
-            // Container not found or error — assume it exited
-            if debug {
-                eprintln!("[tillandsias] browser container not running: {container_name}");
-            }
-            break;
-        }
-
-        let is_running = String::from_utf8_lossy(&output.stdout).trim().eq("true");
-        if !is_running {
-            if debug {
-                eprintln!("[tillandsias] browser container exited: {container_name}");
-            }
-            break;
-        }
-
-        tokio::time::sleep(poll_interval).await;
-        poll_interval = (poll_interval * 2).min(max_poll_interval);
     }
 
     // Clean up the container
@@ -21712,6 +21745,72 @@ async fn monitor_and_cleanup_browser(container_name: &str, debug: bool) -> Resul
         eprintln!("[tillandsias] cleaned up browser container: {container_name}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod browser_exit_wait_tests {
+    use super::wait_until_exited;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    const CEILING: Duration = Duration::from_secs(3600);
+
+    // 2816-m2nk: one blocking wait, then the running check; no pause, no poll.
+    #[test]
+    fn an_exit_is_one_wait_and_no_pause() {
+        let (waits, pauses) = (Cell::new(0), Cell::new(0));
+        let got = wait_until_exited(
+            "b",
+            CEILING,
+            |n, budget| {
+                assert_eq!(n, "b");
+                assert!(budget <= CEILING && budget > Duration::ZERO);
+                waits.set(waits.get() + 1);
+            },
+            |_| Ok(false),
+            || pauses.set(pauses.get() + 1),
+        );
+        assert_eq!(got, Ok(true));
+        assert_eq!((waits.get(), pauses.get()), (1, 0));
+    }
+
+    // A wait that returns while the container still runs is a podman error,
+    // not an exit: the old loop's rm -f of a live browser is the failure.
+    #[test]
+    fn a_wait_returning_while_running_is_not_an_exit() {
+        let (waits, pauses, checks) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let got = wait_until_exited(
+            "b",
+            CEILING,
+            |_, _| waits.set(waits.get() + 1),
+            |_| {
+                checks.set(checks.get() + 1);
+                Ok(checks.get() < 3)
+            },
+            || pauses.set(pauses.get() + 1),
+        );
+        assert_eq!(got, Ok(true));
+        assert_eq!((waits.get(), pauses.get()), (3, 2));
+    }
+
+    #[test]
+    fn the_ceiling_ends_the_wait_without_an_exit() {
+        let waits = Cell::new(0);
+        let got = wait_until_exited(
+            "b",
+            Duration::ZERO,
+            |_, _| waits.set(1),
+            |_| Ok(true),
+            || {},
+        );
+        assert_eq!((got, waits.get()), (Ok(false), 0));
+    }
+
+    #[test]
+    fn an_inspect_that_cannot_run_is_an_error_not_an_exit() {
+        let got = wait_until_exited("b", CEILING, |_, _| {}, |_| Err("no podman".into()), || {});
+        assert_eq!(got, Err("no podman".to_string()));
+    }
 }
 
 /// ORDER 2067-uc3k: route `studio.<label>` to `upstream:port` over the
@@ -24121,7 +24220,9 @@ fn build_forge_agent_run_args_with_vault(
     // when the parent is a background/e2e harness rather than a live terminal.
     // A prompt-driven CLAUDE run is the opposite: the prompt is the initial
     // message of an INTERACTIVE session, so it keeps its TTY.
-    let non_interactive_prompt = prompt.is_some() && matches!(mode, ForgeAgentMode::Codex);
+    // 2717-swpn: a prompted Local Models run is `opencode run`, non-interactive too.
+    let non_interactive_prompt =
+        prompt.is_some() && matches!(mode, ForgeAgentMode::Codex | ForgeAgentMode::LocalModels);
     let agent_container = forge_container_name_for_mode(project_name, mode);
     let mut spec = ContainerSpec::new(image)
         .name(agent_container.clone())
@@ -24366,6 +24467,18 @@ fn build_forge_agent_run_args_with_vault(
         && matches!(mode, ForgeAgentMode::Codex)
     {
         spec = spec.env("TILLANDSIAS_CODEX_PROMPT", prompt);
+        if delegated_json_requested(Some(prompt)) {
+            spec = spec.env("TILLANDSIAS_AGENT_RESULT_FORMAT", "json");
+        }
+    }
+    // 2717-swpn: a prompted Local Models run. entrypoint-forge-local-models.sh
+    // execs the OpenCode entrypoint with TILLANDSIAS_OPENCODE_LANE=local-models;
+    // its TILLANDSIAS_OPENCODE_PROMPT branch runs `opencode run` unattended with
+    // the local router as the default agent. No cloud credential reaches it.
+    if let Some(prompt) = prompt
+        && matches!(mode, ForgeAgentMode::LocalModels)
+    {
+        spec = spec.env("TILLANDSIAS_OPENCODE_PROMPT", prompt);
         if delegated_json_requested(Some(prompt)) {
             spec = spec.env("TILLANDSIAS_AGENT_RESULT_FORMAT", "json");
         }
@@ -24836,10 +24949,18 @@ fn run_forge_agent_cli_mode(
     //            so a coordinator can launch a sibling forge agent and
     //            direct it afterward.
     // Other lanes ignore a prompt; fail loud rather than silently drop it.
-    if prompt.is_some() && !matches!(mode, ForgeAgentMode::Codex | ForgeAgentMode::Claude) {
+    // 2717-swpn: Local Models — non-interactive `opencode run` on the host's
+    // local models only (the OpenCode entrypoint's prompt path).
+    if prompt.is_some()
+        && !matches!(
+            mode,
+            ForgeAgentMode::Codex | ForgeAgentMode::Claude | ForgeAgentMode::LocalModels
+        )
+    {
         return Err(format!(
             "{flag} does not support --prompt; \
-             use --claude --prompt, --codex --prompt, or --opencode --prompt"
+             use --claude --prompt, --codex --prompt, --opencode --prompt \
+             or --local-models --prompt"
         ));
     }
     let delegated = delegated_run_config(prompt)?;
@@ -32266,6 +32387,165 @@ mod tests {
         );
     }
 
+    /// ORDER 2812-tyme: the two spec-index mounts every forge lane must carry —
+    /// the DURABLE published index read-only plus `FORGE_SPEC_INDEX_ROOT`, and
+    /// the per-project cache volume read-write at the path #2358's chunk store
+    /// lives under. Returns the first missing piece so the negative control can
+    /// prove the check actually bites.
+    fn spec_index_mounts_missing(argv: &[String], project: &str) -> Option<String> {
+        let durable = format!("tillandsias-spec-index-{project}:/opt/tillandsias/spec-index:ro");
+        let env = "FORGE_SPEC_INDEX_ROOT=/opt/tillandsias/spec-index".to_string();
+        let cache =
+            format!("tillandsias-forge-cache-{project}:/home/forge/.cache/tillandsias-project:rw");
+        [durable, env, cache]
+            .into_iter()
+            .find(|want| !argv.iter().any(|a| a == want))
+    }
+
+    fn agent_lane_argv_2812(mode: ForgeAgentMode) -> Vec<String> {
+        let p = PathBuf::from("/tmp/project");
+        build_forge_agent_run_args_with_vault(
+            &p,
+            Some(&p),
+            None,
+            "alpha",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            mode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+    }
+
+    fn opencode_lane_argv_2812(mode: ForgeMode) -> Vec<String> {
+        let p = PathBuf::from("/tmp/project");
+        build_opencode_forge_args(
+            &p,
+            Some(&p),
+            None,
+            "alpha",
+            None,
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            mode,
+            None,
+            false,
+            false,
+        )
+    }
+
+    fn assert_lane_spec_index_mounts_2812(lane: &str, argv: &[String]) {
+        assert_eq!(
+            spec_index_mounts_missing(argv, "alpha"),
+            None,
+            "forge lane {lane} must mount the durable spec-index (ro) + FORGE_SPEC_INDEX_ROOT \
+             and the per-project cache volume (rw) (2812-tyme); got: {}",
+            argv.join(" ")
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_claude() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812("claude", &agent_lane_argv_2812(ForgeAgentMode::Claude));
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_codex() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812("codex", &agent_lane_argv_2812(ForgeAgentMode::Codex));
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_agent() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode (agent)",
+            &agent_lane_argv_2812(ForgeAgentMode::OpenCode),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_antigravity() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "antigravity",
+            &agent_lane_argv_2812(ForgeAgentMode::Antigravity),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_copilot() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "copilot",
+            &agent_lane_argv_2812(ForgeAgentMode::Copilot),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_local_models() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "local-models",
+            &agent_lane_argv_2812(ForgeAgentMode::LocalModels),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_maintenance() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "maintenance",
+            &agent_lane_argv_2812(ForgeAgentMode::Maintenance),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_cli() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode cli",
+            &opencode_lane_argv_2812(ForgeMode::Cli),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_web() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode web",
+            &opencode_lane_argv_2812(ForgeMode::Web),
+        );
+    }
+
+    /// NEGATIVE CONTROL: strip each mount (and the env) from a real lane's argv
+    /// and the check must name exactly what is gone. Without this the lane
+    /// tests could pass vacuously.
+    #[test]
+    fn spec_index_mounts_2812_negative_control() {
+        let _pseam = podman_false_seam();
+        let argv = opencode_lane_argv_2812(ForgeMode::Cli);
+        assert_eq!(spec_index_mounts_missing(&argv, "alpha"), None);
+        for removed in [
+            "tillandsias-spec-index-alpha:/opt/tillandsias/spec-index:ro",
+            "FORGE_SPEC_INDEX_ROOT=/opt/tillandsias/spec-index",
+            "tillandsias-forge-cache-alpha:/home/forge/.cache/tillandsias-project:rw",
+        ] {
+            let stripped: Vec<String> = argv.iter().filter(|a| *a != removed).cloned().collect();
+            assert_eq!(
+                spec_index_mounts_missing(&stripped, "alpha").as_deref(),
+                Some(removed),
+                "removing {removed} must make the lane check fail"
+            );
+        }
+    }
+
     #[test]
     fn durable_spec_index_volume_is_per_project_and_distinct_from_the_cache_volume() {
         // The index must not share the tool-cache volume: that one is READ-WRITE
@@ -37567,6 +37847,64 @@ esac
                 .any(|a| a.starts_with("TILLANDSIAS_CODEX_PROMPT=")),
             "codex without a prompt must not inject a prompt env; args={no_prompt:?}"
         );
+    }
+
+    /// 2717-swpn: `--local-models --prompt` runs `opencode run` on local models
+    /// only — the prompt reaches the OpenCode entrypoint as
+    /// TILLANDSIAS_OPENCODE_PROMPT, without a TTY, and the CLI seam no longer
+    /// refuses it. Without a prompt the lane stays the interactive TUI.
+    #[test]
+    fn local_models_prompt_run_is_non_interactive_and_injects_the_opencode_prompt() {
+        let build = |prompt: Option<&str>| {
+            build_forge_agent_run_args_with_vault(
+                &PathBuf::from("/tmp/project"),
+                Some(&PathBuf::from("/tmp/project")),
+                None,
+                "alpha",
+                None,
+                &PathBuf::from("/tmp/ca"),
+                "1.2.3",
+                ForgeAgentMode::LocalModels,
+                false,
+                None,
+                prompt,
+                false,
+                &test_cache_root(),
+            )
+        };
+        let with_prompt = build(Some("start wrangler dev"));
+        assert!(
+            has_arg(
+                &with_prompt,
+                "TILLANDSIAS_OPENCODE_PROMPT=start wrangler dev"
+            ),
+            "local-models prompt must reach the OpenCode entrypoint; args={with_prompt:?}"
+        );
+        assert!(
+            !has_arg(&with_prompt, "--tty") && !has_arg(&with_prompt, "--interactive"),
+            "a prompted local-models run is non-interactive; args={with_prompt:?}"
+        );
+        let no_prompt = build(None);
+        assert!(
+            has_arg(&no_prompt, "--tty") && has_arg(&no_prompt, "--interactive"),
+            "local-models without a prompt stays the TUI; args={no_prompt:?}"
+        );
+        assert!(
+            !no_prompt
+                .iter()
+                .any(|a| a.starts_with("TILLANDSIAS_OPENCODE_PROMPT=")),
+            "no prompt, no prompt env; args={no_prompt:?}"
+        );
+        let refusal = run_forge_agent_cli_mode(
+            "/nonexistent",
+            false,
+            ForgeAgentMode::Antigravity,
+            "--antigravity",
+            Some("x"),
+            false,
+        )
+        .unwrap_err();
+        assert!(refusal.contains("--local-models --prompt"), "{refusal}");
     }
 
     /// The Codex forge entrypoint must run the non-interactive `codex exec`

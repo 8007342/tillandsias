@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-nix-deps-stability-to-lua
+    order: 2818-nk9b
+    title: "check-nix-deps-stability.sh ported to scripts/lua/check-nix-deps-stability.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "run by release.yml after the plan binary is built, and by hand; no gate step runs it (it perturbs the tree and evaluates nix)"
+    context: |
+      Shell-to-lua debt, COUNTED population (check-*.sh; counter=shell-to-lua:15 on 2026-12-12), taken by yoga on a fleet pass.
+      check-nix-deps-stability.sh (765-8hc3) perturbs one source file and asserts the crane deps derivations do not move
+      while the top-level one does (non-vacuity). Callers: release.yml (after result-plan is built), nix-cache-service.sh,
+      nix-toolbox.sh, bump-version.sh, the meta-orchestration skill, litmus:nix-capability-probe.
+    exit_criteria:
+      - "scripts/lua/check-nix-deps-stability.lua gives the .sh's verdict on the same host and tree, measured side by side, including the non-vacuity refusal"
+      - "every caller runs the Lua; scripts/check-nix-deps-stability.sh is deleted and the shell-to-lua counter drops by one"

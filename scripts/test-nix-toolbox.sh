@@ -284,7 +284,8 @@ fi
 # running the lane on a host whose nix lives in the toolbox (2026-08-28,
 # 790-6n2k second-host evidence). The e2e in particular skipped GREEN in 0s with
 # `ok:nix-e2e:skip:no-nix` on exactly the host whose coverage was the point.
-for caller in check-nix-deps-stability.sh select-work-batch.sh check-nix-builder-e2e.sh nix-cache-service.sh; do
+# select-work-batch is Lua since 2792-7j8a; it asks nix-toolbox.sh too.
+for caller in check-nix-deps-stability.sh lua/select-work-batch.lua lua/check-nix-builder-e2e.lua nix-cache-service.sh; do
     f="$ROOT/scripts/$caller"
     [ -f "$f" ] || { failures+=("arm 13 caller missing: $caller"); continue; }
     if grep -vE '^\s*#' "$f" | grep -q 'command -v nix'; then
