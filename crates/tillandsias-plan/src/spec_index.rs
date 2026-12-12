@@ -346,6 +346,246 @@ impl SpecIndexEntry {
     }
 }
 
+// ── ORDER 2812-hm9s: typed not-ready while a build runs ─────────────────────
+//
+// scripts/spec-index-ensure.sh (2810-m76n) writes `<root>/.build.progress` as
+// "<done> <todo> <chunks>" while it embeds, under `<root>/.build.lock` (a dir
+// holding the builder's pid). A reader that sees a live build answers the
+// typed `not-ready:spec-index:building:<done>/<todo>` instead of the
+// ready-looking empty result doris measured (unsupported, 0 citations).
+//
+// A STALE progress file never blocks: with no lock dir, or a lock whose pid is
+// dead and whose progress is older than the published `current`, the file is a
+// leftover from a killed builder and is ignored (the same liveness rule the
+// builder itself applies to a stale lock).
+
+/// The machine-readable not-ready token.
+pub fn not_ready_token(done: u64, todo: u64) -> String {
+    format!("not-ready:spec-index:building:{done}/{todo}")
+}
+
+fn pid_alive(pid: &str) -> Option<bool> {
+    let pid = pid.trim();
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(false);
+    }
+    let proc_root = Path::new("/proc");
+    if proc_root.join("self").exists() {
+        Some(proc_root.join(pid).exists())
+    } else {
+        None // no way to tell here: treat as unknown
+    }
+}
+
+/// A live build's progress: counts plus the retry estimate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildProgress {
+    pub done: u64,
+    pub todo: u64,
+    /// (todo - done) / rate, rate = done / (progress mtime - started-at).
+    /// `None` when no rate is measured yet (no started-at field, done == 0,
+    /// or no elapsed time): never invented.
+    pub retry_after_s: Option<u64>,
+}
+
+/// Pure estimate from the progress fields; see [`BuildProgress`].
+pub fn retry_after_s(
+    done: u64,
+    todo: u64,
+    started: Option<u64>,
+    written: Option<u64>,
+) -> Option<u64> {
+    let elapsed = written?.checked_sub(started?)?;
+    if done == 0 || elapsed == 0 {
+        return None;
+    }
+    let left = todo.saturating_sub(done);
+    Some((left * elapsed).div_ceil(done))
+}
+
+/// `Some((done, todo))` when `root` holds a LIVE build's progress.
+pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
+    let progress = root.join(".build.progress");
+    let text = std::fs::read_to_string(&progress).ok()?;
+    let mut it = text.split_whitespace();
+    let done: u64 = it.next()?.parse().ok()?;
+    let todo: u64 = it.next()?.parse().ok()?;
+    let _chunks = it.next();
+    let started: Option<u64> = it.next().and_then(|v| v.parse().ok());
+    let written: Option<u64> = std::fs::metadata(&progress)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let found = BuildProgress {
+        done,
+        todo,
+        retry_after_s: retry_after_s(done, todo, started, written),
+    };
+    let lock = root.join(".build.lock");
+    if !lock.is_dir() {
+        return None; // no builder holds the lock: a leftover
+    }
+    let live = match std::fs::read_to_string(lock.join("pid")) {
+        Err(_) => true, // lock just taken, pid not written yet
+        Ok(pid) => pid_alive(&pid).unwrap_or(true),
+    };
+    if live {
+        return Some(found);
+    }
+    // The pid is not alive HERE, which may be another pid namespace (a
+    // builder in another container). Trust the progress only while it is
+    // newer than the published index.
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (mtime(&progress), mtime(&root.join("current"))) {
+        (Some(p), Some(c)) if p <= c => None,
+        (Some(_), None) | (Some(_), Some(_)) => Some(found),
+        _ => None,
+    }
+}
+
+/// The not-ready answer for a reader: the parent of the resolved serving dir
+/// when one resolved, else the first ladder root that holds a live build.
+pub fn not_ready_for(resolved: Option<&str>) -> Option<BuildProgress> {
+    let roots: Vec<PathBuf> = match resolved {
+        Some(d) => Path::new(d)
+            .parent()
+            .map(PathBuf::from)
+            .into_iter()
+            .collect(),
+        None => {
+            let xdg = std::env::var("XDG_CACHE_HOME")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .or_else(|| std::env::var("HOME").ok().map(|h| format!("{h}/.cache")))
+                .map(|c| format!("{c}/tillandsias/spec-index"));
+            [
+                std::env::var("FORGE_SPEC_INDEX_ROOT")
+                    .ok()
+                    .filter(|v| !v.is_empty()),
+                repo_relative_root(),
+                xdg,
+            ]
+            .into_iter()
+            .flatten()
+            .map(PathBuf::from)
+            .collect()
+        }
+    };
+    roots.iter().find_map(|r| build_in_progress(r))
+}
+
+/// The JSON answer every reader gives while not ready: tokens and numbers
+/// only. `answer` IS the token; `retry_after_s` is present only when a rate
+/// has been measured.
+pub fn not_ready_json(p: &BuildProgress, query: &str) -> serde_json::Value {
+    let token = not_ready_token(p.done, p.todo);
+    let mut v = serde_json::json!({
+        "confidence": "not-ready",
+        "answer": token,
+        "not_ready": token,
+        "done": p.done,
+        "todo": p.todo,
+        "query": query,
+        "citations": [],
+        "results": [],
+    });
+    if let Some(s) = p.retry_after_s {
+        v["retry_after_s"] = serde_json::json!(s);
+    }
+    v
+}
+
+#[cfg(test)]
+mod not_ready_tests {
+    use super::*;
+
+    fn root(tag: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("sidx-nr-{tag}-"))
+            .tempdir()
+            .unwrap()
+    }
+
+    #[test]
+    fn live_lock_with_progress_is_not_ready() {
+        let t = root("live");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
+        assert_eq!(
+            build_in_progress(r).map(|p| (p.done, p.todo, p.retry_after_s)),
+            Some((3, 10, None))
+        );
+        let d = r.join("fp1");
+        let p = not_ready_for(Some(d.to_str().unwrap())).unwrap();
+        assert_eq!(
+            not_ready_token(p.done, p.todo),
+            "not-ready:spec-index:building:3/10"
+        );
+    }
+
+    #[test]
+    fn finished_index_with_no_progress_is_ready() {
+        let t = root("done");
+        let r = t.path();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn progress_with_no_lock_is_ignored() {
+        let t = root("nolock");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn dead_pid_progress_older_than_current_is_ignored() {
+        let t = root("stale");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    fn not_ready_json_is_non_empty_and_typed() {
+        let p = BuildProgress {
+            done: 1,
+            todo: 2,
+            retry_after_s: None,
+        };
+        let v = not_ready_json(&p, "q");
+        assert_eq!(v["confidence"], "not-ready");
+        assert_eq!(v["answer"], "not-ready:spec-index:building:1/2");
+        assert!(v.get("retry_after_s").is_none(), "{v}");
+        assert!(v.get("why").is_none() && v.get("remedy").is_none(), "{v}");
+        let v = not_ready_json(
+            &BuildProgress {
+                retry_after_s: Some(150),
+                ..p
+            },
+            "q",
+        );
+        assert_eq!(v["retry_after_s"], 150);
+    }
+
+    #[test]
+    fn retry_after_is_measured_never_invented() {
+        // 5 of 20 done in 50 s: 0.1/s, 15 left -> 150 s.
+        assert_eq!(retry_after_s(5, 20, Some(1000), Some(1050)), Some(150));
+        assert_eq!(retry_after_s(5, 20, None, Some(1050)), None);
+        assert_eq!(retry_after_s(0, 20, Some(1000), Some(1050)), None);
+        assert_eq!(retry_after_s(5, 20, Some(1050), Some(1050)), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

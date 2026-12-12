@@ -1548,6 +1548,8 @@ specs:
   - litmus:experts-project-docs-rank-first
   - litmus:experts-qwen3-floor-calibrated
   - litmus:spec-index-step-reprobes-embed-endpoint
+  - litmus:spec-index-store-persists-across-forges
+  - litmus:spec-index-not-ready-while-building
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   coverage_ratio: 100
