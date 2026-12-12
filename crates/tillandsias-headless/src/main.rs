@@ -1253,6 +1253,7 @@ fn main() {
         "--experts-probe",
         // Order 2825-pfzq: dispatched early (experts_download::run_cli).
         "--experts-download",
+        "--dry-run",
         "--status-check",
         "--ensure-enclave",
         // Order 1448-kmyn: dispatched early, listed here too (see --sync below).
