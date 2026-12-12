@@ -17,10 +17,125 @@
 //! operator's decision. Licence filtering happens in the pure plan, from each
 //! candidate's licence class, before ranking.
 //!
-//! @trace order:2778-dy4p, order:2778-66qw, spec:inference-policy-router
+//! Order 2809-hhbn adds a third, file-only source: a known embedder whose
+//! bytes are already in the host's HF cache or ollama store counts as on disk
+//! (`present-on-disk:<source>:<path>`), so Local Experts uses what the operator
+//! already has. Only ids in [`ON_DISK_MODELS`] are looked for, only when their
+//! licence class is admitted, and only when the blob's sha256 matches the pin.
+//! The scan reads directory entries and manifests; it never hashes, fetches or
+//! pulls.
+//!
+//! @trace order:2778-dy4p, order:2778-66qw, order:2809-hhbn, spec:inference-policy-router
 
 use std::collections::BTreeSet;
-use tillandsias_core::experts_rungs::{Availability, ModelInventory};
+use std::path::{Path, PathBuf};
+use tillandsias_core::experts_rungs::{Availability, ModelInventory, licence_admits};
+
+/// 2809-hhbn: a catalog model that may already be on disk under another tool's
+/// store. `sha256` pins the exact GGUF bytes, so an HF copy and an ollama copy
+/// of the same file are one model, checked rather than inferred from a name.
+pub(crate) struct OnDiskModel {
+    /// The catalog id (experts_rungs::default_catalog).
+    pub id: &'static str,
+    /// Licence class, `open:<spdx>` or `gated:<name>`; [`licence_admits`] decides.
+    pub licence: &'static str,
+    /// HF hub cache directory name (`models--<org>--<repo>`).
+    pub hf_repo: &'static str,
+    /// ollama manifest path under `library/` (`<name>/<tag>`).
+    pub ollama: &'static str,
+    /// sha256 of the GGUF blob.
+    pub sha256: &'static str,
+}
+
+/// 2809-hhbn: the models looked for on disk. Pins only what has been measured:
+/// Qwen3-Embedding-0.6B Q8_0 is the same blob in the HF cache and in ollama's
+/// qwen3-embedding:0.6b (measured on tlatoanis-macbook-air 2026-12-11).
+pub(crate) const ON_DISK_MODELS: &[OnDiskModel] = &[OnDiskModel {
+    id: "Qwen3-Embedding-0.6B-GGUF",
+    licence: "open:apache-2.0",
+    hf_repo: "models--Qwen--Qwen3-Embedding-0.6B-GGUF",
+    ollama: "qwen3-embedding/0.6b",
+    sha256: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+}];
+
+/// A pinned model found on disk: which store and the file to register.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OnDiskHit {
+    pub id: String,
+    pub source: &'static str,
+    pub path: PathBuf,
+}
+
+/// 2809-hhbn: find each admitted, pinned model in the ollama store, then the
+/// HF cache (the order the router prefers), first hit per id. `None` roots
+/// are stores this host does not have.
+pub(crate) fn scan_on_disk(
+    table: &[OnDiskModel],
+    ollama_models: Option<&Path>,
+    hf_hub: Option<&Path>,
+) -> Vec<OnDiskHit> {
+    let mut hits = Vec::new();
+    for m in table {
+        if !licence_admits(m.licence) {
+            continue;
+        }
+        let hit = ollama_models
+            .and_then(|root| ollama_blob(root, m))
+            .map(|p| ("ollama-store", p))
+            .or_else(|| {
+                hf_hub
+                    .and_then(|root| hf_blob(root, m))
+                    .map(|p| ("hf-cache", p))
+            });
+        if let Some((source, path)) = hit {
+            hits.push(OnDiskHit {
+                id: m.id.to_string(),
+                source,
+                path,
+            });
+        }
+    }
+    hits
+}
+
+fn ollama_blob(root: &Path, m: &OnDiskModel) -> Option<PathBuf> {
+    let man = root
+        .join("manifests/registry.ollama.ai/library")
+        .join(m.ollama);
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(man).ok()?).ok()?;
+    let want = format!("sha256:{}", m.sha256);
+    v.get("layers")?.as_array()?.iter().find(|l| {
+        l.get("mediaType")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.ends_with(".model"))
+            && l.get("digest").and_then(|d| d.as_str()) == Some(want.as_str())
+    })?;
+    let blob = root.join("blobs").join(format!("sha256-{}", m.sha256));
+    blob.is_file().then_some(blob)
+}
+
+/// The HF cache names each blob by its sha256 and points snapshot files at it,
+/// so the pin is checked by the blob's name, without reading the weights.
+fn hf_blob(root: &Path, m: &OnDiskModel) -> Option<PathBuf> {
+    let blob = root.join(m.hf_repo).join("blobs").join(m.sha256);
+    if !blob.is_file() {
+        return None;
+    }
+    for snap in std::fs::read_dir(root.join(m.hf_repo).join("snapshots"))
+        .ok()?
+        .flatten()
+    {
+        for f in std::fs::read_dir(snap.path()).ok()?.flatten() {
+            let p = f.path();
+            if p.extension().is_some_and(|e| e == "gguf")
+                && std::fs::canonicalize(&p).ok() == std::fs::canonicalize(&blob).ok()
+            {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
 
 /// What the host has on disk, from the sources that answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,6 +144,9 @@ pub(crate) struct HostInventory {
     present: BTreeSet<String>,
     /// Which sources answered (`lemonade`, `ollama`).
     pub(crate) sources: Vec<&'static str>,
+    /// 2809-hhbn: pinned models found in a file store; on disk whatever the
+    /// API sources say, but not a source (they cover only [`ON_DISK_MODELS`]).
+    pub(crate) on_disk: Vec<OnDiskHit>,
 }
 
 impl HostInventory {
@@ -52,6 +170,9 @@ impl HostInventory {
         serde_json::json!({
             "sources": self.sources,
             "models_on_disk": self.present.len(),
+            "present_on_disk": self.on_disk.iter()
+                .map(|h| format!("present-on-disk:{}:{}", h.source, h.path.display()))
+                .collect::<Vec<_>>(),
             "pulls": "never: a missing model is needs-download until the operator decides",
         })
     }
@@ -59,7 +180,9 @@ impl HostInventory {
 
 impl ModelInventory for HostInventory {
     fn availability(&self, id: &str) -> Availability {
-        if self.sources.is_empty() {
+        if self.on_disk.iter().any(|h| h.id.eq_ignore_ascii_case(id)) {
+            Availability::OnDisk
+        } else if self.sources.is_empty() {
             Availability::Unknown
         } else if self.present.contains(&id.to_ascii_lowercase()) {
             Availability::OnDisk
@@ -121,7 +244,17 @@ pub(crate) fn read_host_inventory() -> HostInventory {
             ],
         )
     });
-    HostInventory::from_bodies(lemonade.as_deref(), ollama.as_deref())
+    let mut inv = HostInventory::from_bodies(lemonade.as_deref(), ollama.as_deref());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let ollama_root = std::env::var_os("OLLAMA_MODELS")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".ollama/models")));
+    let hf_root = std::env::var_os("HF_HUB_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HF_HOME").map(|h| PathBuf::from(h).join("hub")))
+        .or_else(|| home.as_ref().map(|h| h.join(".cache/huggingface/hub")));
+    inv.on_disk = scan_on_disk(ON_DISK_MODELS, ollama_root.as_deref(), hf_root.as_deref());
+    inv
 }
 
 #[cfg(test)]
@@ -153,6 +286,121 @@ mod tests {
             inv.availability("Qwen3-1.7B-GGUF"),
             Availability::NeedsDownload
         );
+    }
+
+    const SHA: &str = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439";
+
+    fn model(licence: &'static str, sha256: &'static str) -> OnDiskModel {
+        OnDiskModel {
+            id: "Qwen3-Embedding-0.6B-GGUF",
+            licence,
+            hf_repo: "models--Qwen--Qwen3-Embedding-0.6B-GGUF",
+            ollama: "qwen3-embedding/0.6b",
+            sha256,
+        }
+    }
+
+    #[cfg(unix)]
+    /// An HF cache holding one blob named `blob_sha`, linked from a snapshot.
+    fn hf_cache(blob_sha: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("models--Qwen--Qwen3-Embedding-0.6B-GGUF");
+        std::fs::create_dir_all(repo.join("blobs")).unwrap();
+        std::fs::create_dir_all(repo.join("snapshots/abc")).unwrap();
+        std::fs::write(repo.join("blobs").join(blob_sha), b"gguf").unwrap();
+        std::os::unix::fs::symlink(
+            format!("../../blobs/{blob_sha}"),
+            repo.join("snapshots/abc/Qwen3-Embedding-0.6B-Q8_0.gguf"),
+        )
+        .unwrap();
+        d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_only_in_the_hf_cache_is_on_disk_and_named() {
+        let hf = hf_cache(SHA);
+        let hits = scan_on_disk(&[model("open:apache-2.0", SHA)], None, Some(hf.path()));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].source, "hf-cache");
+        assert!(
+            hits[0]
+                .path
+                .ends_with("snapshots/abc/Qwen3-Embedding-0.6B-Q8_0.gguf")
+        );
+        // no API source answered, yet the embedder is on disk
+        let inv = HostInventory {
+            on_disk: hits,
+            ..Default::default()
+        };
+        assert_eq!(
+            inv.availability("Qwen3-Embedding-0.6B-GGUF"),
+            Availability::OnDisk
+        );
+        assert_eq!(inv.availability("Qwen3-1.7B-GGUF"), Availability::Unknown);
+        let r = inv.report().to_string();
+        assert!(r.contains("present-on-disk:hf-cache:"), "{r}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gated_model_on_disk_is_ignored() {
+        let hf = hf_cache(SHA);
+        assert!(
+            scan_on_disk(&[model("gated:qwen-research", SHA)], None, Some(hf.path())).is_empty()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_permissive_id_whose_blob_sha_differs_is_ignored() {
+        let other = "1111111111111111111111111111111111111111111111111111111111111111";
+        let hf = hf_cache(other);
+        assert!(scan_on_disk(&[model("open:apache-2.0", SHA)], None, Some(hf.path())).is_empty());
+    }
+
+    #[test]
+    fn nothing_on_disk_leaves_the_api_answer_unchanged() {
+        let empty = tempfile::tempdir().unwrap();
+        let hits = scan_on_disk(ON_DISK_MODELS, Some(empty.path()), Some(empty.path()));
+        assert!(hits.is_empty());
+        let inv = HostInventory {
+            on_disk: hits,
+            ..HostInventory::from_bodies(Some(r#"{"data":[]}"#), None)
+        };
+        assert_eq!(
+            inv.availability("Qwen3-Embedding-0.6B-GGUF"),
+            Availability::NeedsDownload
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_ollama_copy_of_the_same_blob_wins_and_dedupes_with_hf() {
+        let o = tempfile::tempdir().unwrap();
+        let man = o
+            .path()
+            .join("manifests/registry.ollama.ai/library/qwen3-embedding");
+        std::fs::create_dir_all(&man).unwrap();
+        std::fs::write(
+            man.join("0.6b"),
+            format!(r#"{{"layers":[{{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:{SHA}"}}]}}"#),
+        )
+        .unwrap();
+        std::fs::create_dir_all(o.path().join("blobs")).unwrap();
+        std::fs::write(
+            o.path().join("blobs").join(format!("sha256-{SHA}")),
+            b"gguf",
+        )
+        .unwrap();
+        let hf = hf_cache(SHA);
+        let hits = scan_on_disk(
+            &[model("open:apache-2.0", SHA)],
+            Some(o.path()),
+            Some(hf.path()),
+        );
+        assert_eq!(hits.len(), 1, "one model, two copies: {hits:?}");
+        assert_eq!(hits[0].source, "ollama-store");
     }
 
     #[test]
