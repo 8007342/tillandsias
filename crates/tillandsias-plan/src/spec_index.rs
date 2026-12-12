@@ -410,7 +410,11 @@ pub fn build_in_progress(root: &Path) -> Option<(u64, u64)> {
 /// when one resolved, else the first ladder root that holds a live build.
 pub fn not_ready_for(resolved: Option<&str>) -> Option<String> {
     let roots: Vec<PathBuf> = match resolved {
-        Some(d) => Path::new(d).parent().map(PathBuf::from).into_iter().collect(),
+        Some(d) => Path::new(d)
+            .parent()
+            .map(PathBuf::from)
+            .into_iter()
+            .collect(),
         None => {
             let xdg = std::env::var("XDG_CACHE_HOME")
                 .ok()
@@ -418,7 +422,9 @@ pub fn not_ready_for(resolved: Option<&str>) -> Option<String> {
                 .or_else(|| std::env::var("HOME").ok().map(|h| format!("{h}/.cache")))
                 .map(|c| format!("{c}/tillandsias/spec-index"));
             [
-                std::env::var("FORGE_SPEC_INDEX_ROOT").ok().filter(|v| !v.is_empty()),
+                std::env::var("FORGE_SPEC_INDEX_ROOT")
+                    .ok()
+                    .filter(|v| !v.is_empty()),
                 repo_relative_root(),
                 xdg,
             ]

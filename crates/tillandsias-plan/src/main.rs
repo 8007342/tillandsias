@@ -1193,7 +1193,10 @@ fn cmd_ask(args: &[String], index: &Path) {
     if let Some(token) = tillandsias_plan::spec_index::not_ready_for(
         tillandsias_plan::spec_index::resolve_dir().as_deref(),
     ) {
-        println!("{}", tillandsias_plan::spec_index::not_ready_json(&token, &query));
+        println!(
+            "{}",
+            tillandsias_plan::spec_index::not_ready_json(&token, &query)
+        );
         return;
     }
     let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
@@ -6825,7 +6828,10 @@ fn main() {
         let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
         // ORDER 2812-hm9s: a build in progress answers the typed not-ready.
         if let Some(token) = tillandsias_plan::spec_index::not_ready_for(resolved.as_deref()) {
-            println!("{}", tillandsias_plan::spec_index::not_ready_json(&token, &query));
+            println!(
+                "{}",
+                tillandsias_plan::spec_index::not_ready_json(&token, &query)
+            );
             return;
         }
         let dir = match resolved {

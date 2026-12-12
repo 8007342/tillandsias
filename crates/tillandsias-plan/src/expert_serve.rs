@@ -1083,7 +1083,10 @@ mod tests {
         let v = crate::spec_index::not_ready_json(&token, "q");
         let c = not_ready_completion_json(7, "retrieve", &v);
         let content = c["choices"][0]["message"]["content"].as_str().unwrap();
-        assert!(content.contains("not-ready:spec-index:building:128/4096"), "{content}");
+        assert!(
+            content.contains("not-ready:spec-index:building:128/4096"),
+            "{content}"
+        );
         assert_eq!(c["tillandsias_not_ready"]["confidence"], "not-ready");
     }
 
