@@ -496,10 +496,19 @@ work="$(mktemp -d "$_stage_parent/.spec-index-ensure.XXXXXX" 2>/dev/null)" || {
 LOCK_DIR=""
 _cleanup() {
     rm -rf "$work"
-    [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR"
+    [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR" "$INDEX_ROOT/.build.progress"
     return 0
 }
 trap _cleanup EXIT
+# 2810-m76n: stop on the forge closing. Kill the in-flight embed request so
+# the embedder is released, then exit through _cleanup (lock and staging go).
+_curl_pid=""
+_on_stop() {
+    [ -n "$_curl_pid" ] && kill "$_curl_pid" 2>/dev/null
+    _afford "the build was stopped by a signal (the forge closing); finished batches are already in the chunk store" "nothing to clear: the next run of scripts/spec-index-ensure.sh embeds only the chunks this one had not"; echo "blocked:spec-index:stopped"
+    exit 143
+}
+trap _on_stop TERM HUP INT
 
 # ── CHUNK AND FINGERPRINT FIRST, LOCK ONLY IF WE MUST BUILD ──────────────────
 # 25ms of chunking buys the ability to answer "already published?" without
@@ -714,6 +723,54 @@ if [ "$DELTA" = "1" ]; then
     fi
 fi
 
+# ── ORDER 2810-m76n: THE CHUNK STORE OUTLIVES THE FORGE AND THE RUN ─────────
+#
+# MEASURED on yolanda-windows 2026-12-11: every cold forge launch logged
+#     spec-index:delta reused=0 embed=32850 of 32850
+# at ~16 chunks/s, about 34 minutes. The generation loop above can only reuse
+# a PUBLISHED generation, and nothing is published until the LAST batch lands:
+# a forge closed at minute 30 threw away 30 minutes of vectors (the staging
+# dir is removed by the EXIT trap, or orphaned under a SIGKILL and never
+# read), so the next forge started from zero again, and again.
+#
+# The store is a per-chunk, append-as-you-go cache:
+#   <store>/<key>/vectors.tsv   content_hash <TAB> vector, appended per batch
+#   <store>/<key>/.key          what the key was hashed from (human-readable)
+#   <store>/<key>/.dims         vector length, written by the first batch
+# <key> = sha256(model, doc prefix, TILLANDSIAS_EMBED_DIMS or "native",
+# MAX_CHARS). A different embedder id, prefix, requested dims or truncation
+# lands in a DIFFERENT directory, so vectors are never reused across them; a
+# server that changes its native dims under the same id is caught by .dims
+# (lines of another length are ignored, and a mismatching batch refuses and
+# retires the store). A torn last line from a kill fails the `[...]` shape
+# test and is ignored.
+#
+# Location: TILLANDSIAS_SPEC_INDEX_STORE, else <index root>/.chunk-store. The
+# forge exports the former under its per-project cache volume
+# (tillandsias-forge-cache-<project> at /home/forge/.cache/tillandsias-project),
+# which survives --rm. Dot-prefixed, so the generation glob and pruning skip it.
+STORE_DIR=""
+if [ "$DELTA" = "1" ]; then
+    _st_key_text="$(printf 'model=%s\nprefix=%s\ndims=%s\nmax_chars=%s\n' \
+        "$EMBED_MODEL" "${TILLANDSIAS_EMBED_DOC_PREFIX:-}" "${TILLANDSIAS_EMBED_DIMS:-native}" "$MAX_CHARS")"
+    _st_key="$(printf '%s' "$_st_key_text" | "${PORTABLE_SHA256[@]}" | cut -c1-16)"
+    STORE_DIR="${TILLANDSIAS_SPEC_INDEX_STORE:-$INDEX_ROOT/.chunk-store}/$_st_key"
+    if mkdir -p "$STORE_DIR" 2>/dev/null && [ -w "$STORE_DIR" ]; then
+        [ -f "$STORE_DIR/.key" ] || printf '%s' "$_st_key_text" > "$STORE_DIR/.key"
+        touch "$STORE_DIR/vectors.tsv"
+        _st_dims="$(cat "$STORE_DIR/.dims" 2>/dev/null | tr -d '[:space:]')"
+        awk -F'\t' -v d="$_st_dims" '
+            $1 != "" && $2 ~ /^\[.*\]$/ { v = $2; if (d != "" && gsub(/,/, ",", v) + 1 != d + 0) next; print }
+        ' "$STORE_DIR/vectors.tsv" >> "$work/reuse.tsv"
+        awk -F'\t' '!seen[$1]++ && $1 != "" && $2 != ""' "$work/reuse.tsv" > "$work/reuse-uniq.tsv"
+        mv "$work/reuse-uniq.tsv" "$work/reuse.tsv"
+        echo "spec-index:store=$STORE_DIR" >&2
+    else
+        echo "spec-index: chunk store $STORE_DIR is not writable; progress will not persist (2810-m76n)" >&2
+        STORE_DIR=""
+    fi
+fi
+
 # Per-chunk decision, in chunk order: REUSE <vector> or EMBED.
 jq -r '.content_hash // ""' "$work/chunks.jsonl" > "$work/hashes.txt"
 paste -d '\t' "$work/hashes.txt" "$work/texts.jsonl" > "$work/plan.tsv"
@@ -723,12 +780,17 @@ BEGIN { while ((getline l < reuse) > 0) { i = index(l, "\t"); if (i) v[substr(l,
 ' "$work/plan.tsv" > "$work/decisions.tsv"
 
 awk -F'\t' '$1=="E"{print $2}' "$work/decisions.tsv" > "$work/todo-texts.jsonl"
+# The hashes of the chunks to embed, aligned line-for-line with todo-texts, so
+# each finished batch can be appended to the chunk store (2810-m76n).
+paste -d '\t' "$work/hashes.txt" "$work/decisions.tsv" | awk -F'\t' '$2=="E"{print $1}' > "$work/todo-hashes.txt"
 n_reused="$(awk -F'\t' '$1=="R"' "$work/decisions.tsv" | wc -l | tr -d '[:space:]')"
 n_todo="$(wc -l < "$work/todo-texts.jsonl" | tr -d '[:space:]')"
 printf 'spec-index:delta reused=%s embed=%s of %s\n' "$n_reused" "$n_todo" "$n_chunks" >&2
 
 mkdir -p "$work/b"
 if [ "$n_todo" -gt 0 ]; then
+    split -l "$BATCH" -a 5 -d "$work/todo-hashes.txt" "$work/b/hash-" || {
+        _afford "split could not cut the chunk hashes into batches" "check free space in the staging directory, then re-run"; echo "blocked:spec-index:split-failed"; exit 1; }
     split -l "$BATCH" -a 5 -d "$work/todo-texts.jsonl" "$work/b/part-" || {
         _afford "split could not cut the texts to embed into batches of TILLANDSIAS_SPEC_INDEX_BATCH lines" "check free space in the staging directory and that the batch size is a positive integer, then re-run"; echo "blocked:spec-index:split-failed"; exit 1; }
 fi
@@ -816,10 +878,18 @@ for part in "$work"/b/part-*; do
     # down: it replaced a wrong generic cause with a wrong specific one. An
     # error may only assert what it measured (797-5kqe). Print the server's own
     # words FIRST, and offer residency only as a hint clearly marked as a hint.
-    _http="$(curl -sS --max-time 300 -o "$work/resp.json" -w '%{http_code}' \
+    # 2810-m76n: curl runs in the background and is WAITED on, so a SIGTERM or
+    # SIGHUP (the forge closing) interrupts the wait at once, aborts the
+    # in-flight request and sends no further batch. Finished batches are
+    # already in the chunk store.
+    curl -sS --max-time 300 -o "$work/resp.json" -w '%{http_code}' \
             "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
-            -d @"$work/payload.json" 2>"$work/curl.err")"
+            -d @"$work/payload.json" >"$work/http.code" 2>"$work/curl.err" &
+    _curl_pid=$!
+    wait "$_curl_pid"
     _curl_rc=$?
+    _curl_pid=""
+    _http="$(cat "$work/http.code" 2>/dev/null)"
     if [ "$_curl_rc" -ne 0 ] || [ "${_http:-000}" -ge 400 ] 2>/dev/null; then
         # ORDER 811-28eh — NAME THE RIGHT SUBJECT.
         #
@@ -905,6 +975,22 @@ for part in "$work"/b/part-*; do
         exit 1
     fi
     cat "$work/batch-vecs.jsonl" >> "$work/new-vecs.jsonl"
+    # Progress for readers (2810-m76n): "<done> <todo> <chunks>".
+    _embed_done=$(( ${_embed_done:-0} + got ))
+    printf '%s %s %s\n' "$_embed_done" "$n_todo" "$n_chunks" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
+    # 2810-m76n: persist this batch NOW, so a killed run keeps it.
+    if [ -n "$STORE_DIR" ]; then
+        _bdims="$(head -1 "$work/batch-vecs.jsonl" | awk '{ print gsub(/,/, ",") + 1 }')"
+        _sdims="$(cat "$STORE_DIR/.dims" 2>/dev/null | tr -d '[:space:]')"
+        if [ -z "$_sdims" ]; then
+            printf '%s\n' "$_bdims" > "$STORE_DIR/.dims"
+        elif [ "$_sdims" != "$_bdims" ]; then
+            mv "$STORE_DIR" "$STORE_DIR.retired.$$" 2>/dev/null || rm -rf "$STORE_DIR"
+            _afford "the embedder returned ${_bdims}-dim vectors under a key whose store holds ${_sdims}-dim ones, so the model changed behind the same id and reused vectors would be mixed" "re-run: the store was retired and the next build embeds in full; pin TILLANDSIAS_EMBED_DIMS to make dims part of the key"; echo "blocked:spec-index:store-dims-changed-$_sdims-to-$_bdims"
+            exit 1
+        fi
+        paste -d '\t' "$work/b/hash-${part##*/part-}" "$work/batch-vecs.jsonl" >> "$STORE_DIR/vectors.tsv"
+    fi
     # ORDER 811-28eh. Counts batches the endpoint actually COMPLETED, so a later
     # torn-down connection can be reported as a mid-workload death rather than
     # as an unreachable endpoint. This is the one fact that separates "it served
@@ -1026,6 +1112,13 @@ else
 fi
 _publish_current
 _prune_entries
+# 2810-m76n: compact the chunk store once it holds well over the corpus, keeping
+# this corpus's vectors (the next delta needs exactly those).
+if [ -n "$STORE_DIR" ] && [ "$(wc -l < "$STORE_DIR/vectors.tsv" | tr -d '[:space:]')" -gt $((n_chunks * 3)) ]; then
+    awk -F'\t' 'NR==FNR { keep[$1]=1; next } ($1 in keep) && !seen[$1]++' \
+        "$work/hashes.txt" "$STORE_DIR/vectors.tsv" > "$STORE_DIR/.vectors.tsv.$$" \
+        && mv -f "$STORE_DIR/.vectors.tsv.$$" "$STORE_DIR/vectors.tsv"
+fi
 
 echo "ok:spec-index:built:$n_chunks"
 exit 0
