@@ -257,6 +257,48 @@ for _, f in ipairs(files) do
     end
 end
 
+-- ── the Lua argv form of touch -d (coordinator ruling 2026-12-11) ──────────
+-- The scan above reads shell only, so a Lua fixture's { "touch", "-d", ... }
+-- was invisible: test-plan-lua-run.lua:65 passed a bare date, which BSD touch
+-- refuses, and reddened every darwin ./build.sh --check. This pass reads
+-- scripts/**/*.lua and lib/**/*.lua for that ONE idiom, both quote styles.
+-- Not flagged: a same-line -t/-A fallback, or a full ISO stamp
+-- (YYYY-MM-DDThh:mm:SS), which BSD touch -d accepts.
+do
+    local lua_files = {}
+    for _, base_rel in ipairs({ "scripts", "lib" }) do
+        local base = rooted(base_rel)
+        local ok_w, walked = pcall(fs.walk, base)
+        if ok_w then
+            for _, q in ipairs(walked) do
+                if q:match("%.lua$") then lua_files[#lua_files + 1] = base_rel .. "/" .. q:sub(#base + 2) end
+            end
+        end
+    end
+    table.sort(lua_files)
+    for _, f in ipairs(lua_files) do
+        local ok_r, content = pcall(fs.read, rooted(f))
+        if ok_r and content then
+            local n = 0
+            for line in (content .. "\n"):gmatch("([^\n]*)\n") do
+                n = n + 1
+                if not line:match("^%s*%-%-") then
+                    local arg = line:match('["\']touch["\']%s*,%s*["\']%-d["\']%s*,%s*["\']([^"\']*)["\']')
+                        or (line:match('["\']touch["\']%s*,%s*["\']%-d["\']') and "")
+                    if arg then
+                        local fallback = line:match('["\']%-t["\']') or line:match('["\']%-A["\']')
+                        local iso = arg:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d")
+                        if not fallback and not iso then
+                            flag(f, n, "touch -d in a Lua argv (GNU-only; BSD touch refuses a bare date)",
+                                "touch -t YYYYMMDDhhmm, a full ISO YYYY-MM-DDThh:mm:SS, or a same-line -t fallback")
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 if #silent > 0 then
     log.raw("  SILENT-DEGRADE (fails on the host that PUSHES, with no error):")
     for _, e in ipairs(silent) do log.raw("    " .. e) end
