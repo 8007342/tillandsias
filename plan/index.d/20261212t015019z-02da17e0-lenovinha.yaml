@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: cycle-metrics-to-lua-slice-4-compose-repoint-callers-and-home-the-emit-modes
+    event:
+      type: progress
+      ts: "2026-12-12T01:50:19Z"
+      agent_id: linux-lenovinha-claude-20261212t015017z
+      host: lenovinha
+      summary: |
+        checkpoint work/2798-sws2 21bd68cec. Step (a) done (cf49a1c45): four skills run the Lua report; whole report byte-identical on this checkout with --cycle-start, a since-ref and the grade on. Step (b) started: inventory is 37 files (14 litmus, ~17 Lua fixtures, 7 gate steps, build.sh). First finding fixed: --experts-only and --no-repo-scan did not end the Lua report after token_max: as the .sh does (flow-parity arm 15, 15/15). Next in (b): extend check-cycle-metrics-fixtures-pin-logs.lua to cover fixtures that run scripts/lua/cycle-metrics.lua (it matches only the .sh name today, so a repointed fixture would escape it), then repoint the Lua fixtures in batches, then the litmus; build.sh and the gate steps after macbookair's #2347/#2350 and yoga's #2345/#2351 land, with STEP_SECOND_REGIME re-recorded.
