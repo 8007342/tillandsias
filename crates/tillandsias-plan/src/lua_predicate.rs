@@ -1901,6 +1901,15 @@ pub fn build_environment_logged(class: PredicateClass, reads: ReadLog) -> Result
             proc_t
                 .set("run", run)
                 .map_err(|e| LuaError::VmError(format!("proc.run: {e}")))?;
+            // ORDER 2842-mnh8: a bounded, read-only TCP banner read, loopback
+            // or source-allowlisted hosts only (lua_tcp_banner.rs). Observing
+            // only, like proc.run beside it.
+            let banner = lua
+                .create_function(crate::lua_tcp_banner::lua_tcp_banner)
+                .map_err(|e| LuaError::VmError(format!("proc.tcp_banner: {e}")))?;
+            proc_t
+                .set("tcp_banner", banner)
+                .map_err(|e| LuaError::VmError(format!("proc.tcp_banner: {e}")))?;
             lua.globals()
                 .set("proc", proc_t)
                 .map_err(|e| LuaError::VmError(format!("proc: {e}")))?;
@@ -2160,6 +2169,29 @@ mod tests {
             }
             .still_valid(),
             "a verdict over old bytes cannot validate against new bytes"
+        );
+    }
+
+    /// ORDER 2842-mnh8: `proc.tcp_banner` opens a socket, so it is Observing
+    /// only, beside `proc.run`. A Cacheable predicate sees no `proc` at all.
+    #[test]
+    fn tcp_banner_is_observing_only() {
+        let obs = build_environment_logged(PredicateClass::Observing, ReadLog::default())
+            .expect("observing environment");
+        let has: bool = obs
+            .load("return type(proc) == 'table' and type(proc.tcp_banner) == 'function'")
+            .eval()
+            .expect("probe observing");
+        assert!(has, "an Observing script must reach proc.tcp_banner");
+        let pure = build_environment_logged(PredicateClass::Cacheable, ReadLog::default())
+            .expect("pure environment");
+        let seen: bool = pure
+            .load("return proc ~= nil")
+            .eval()
+            .expect("probe cacheable");
+        assert!(
+            !seen,
+            "a Cacheable predicate must not see proc (or proc.tcp_banner)"
         );
     }
 
