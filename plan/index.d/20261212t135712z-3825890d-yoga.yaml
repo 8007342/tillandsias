@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-tray-idle-cpu-over-sc11
+    event:
+      type: note
+      ts: "2026-12-12T13:57:12Z"
+      agent_id: linux-yoga-claude-20261212t135712z
+      host: yoga
+      summary: |-
+        SLICE 2 (work/2834-hr7z @cbac59c44, PR #2386): lane adoption waits on lane markers (60 s backstop for a dead owner, which is a behaviour change from 500 ms). Measured on the idle trunk tray, /proc utime+stime over 300 s: 0.10% of one core (pid 945929). That is AT the limit, not below it. Per thread: lane-freshness 21, memory-stall 3, msg-serve 3, notify-rs watcher 1, lane-adoption 0. The unnamed thread from slice 1 used 0 this window; it waits in a socket read (__skb_wait_for_more_packets), so it is event-driven, probably a D-Bus reader, not confirmed. NEXT: lane-freshness's per-minute work (~4 ticks per run) is what keeps the tray at 0.1%.
