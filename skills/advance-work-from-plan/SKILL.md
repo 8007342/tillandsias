@@ -1021,7 +1021,7 @@ status `ready`. The packet closes only when every agent named in
 `verification_required` has emitted passing `verified-by` events
 (`methodology/distributed-work.yaml` → `long_running_packets`).
 
-0.  **Cycle Metrics**: Run `scripts/cycle-metrics.sh` and include its output in
+0.  **Cycle Metrics**: Run `tillandsias-plan script run scripts/lua/cycle-metrics.lua` (the Lua report; 2798-sws2) and include its output in
     your completion report. Read `verdict` first — it names the cycle's weakest
     point. `attention:expert-answered-nothing-check-base-branch` means the
     expert ARTIFACT is wrong (order 531), not that the questions were hard;

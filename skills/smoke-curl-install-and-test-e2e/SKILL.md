@@ -380,7 +380,7 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
 5. **Source the timing helpers, and keep them sourced for every block below**
    (order 1013-qv7c). Each smoke step emits ONE duration record so the
    recurrence rung (`repeat:` / `recur:` / `skippable:` in
-   `scripts/cycle-metrics.sh`) can see this runbook's work:
+   `scripts/lua/cycle-metrics.lua`) can see this runbook's work:
    ```bash
    . "$PWD/scripts/timing-log.sh" 2>/dev/null || true
    command -v timing_emit >/dev/null 2>&1 || { timing_now_ms() { echo 0; }; timing_emit() { return 0; }; }
@@ -411,7 +411,7 @@ blocked/UNMEASURED until they have signed in from the tray. Read-only
    step below: `smoke-curl-install`, `smoke-destructive-reset`,
    `smoke-init-pristine`, `smoke-forge-lane`, `smoke-health-check`. They land
    in `<checkout>/.cache/metrics/tillandsias-timing.jsonl` (the same log the
-   gate steps write) and are read back by `scripts/cycle-metrics.sh`.
+   gate steps write) and are read back by `scripts/lua/cycle-metrics.lua`.
 
    A sixth name appears only when something went wrong:
    `smoke-forge-lane-supervisor-lost` (order 1026-ps4n). It means a previous

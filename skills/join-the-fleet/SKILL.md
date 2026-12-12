@@ -458,7 +458,7 @@ there.
   digest with no content change and the push is refused (1276-mugq, macneo).
   `git add` every new file first.
 - **Every handoff** (`tillandsias-plan loop-status-append --file …`) carries
-  the verbatim `scripts/cycle-metrics.sh` block and a `tokens:` line
+  the verbatim cycle-metrics block (`tillandsias-plan script run scripts/lua/cycle-metrics.lua`) and a `tokens:` line
   (1119-6wn6); `subagent_tokens=0 agents=0` when nothing was spawned.
   The line's numbers come from the INSTRUMENT, not from memory: run
   `scripts/cycle-metrics.sh --emit-tokens --from-transcript cycle=<id>

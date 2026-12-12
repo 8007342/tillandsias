@@ -2176,7 +2176,7 @@ Only `linux_mutable` performs global coordination:
 
 ## Cycle Metrics (report before the handoff)
 
-Run `scripts/cycle-metrics.sh --cycle-start <Start-Of-Cycle UTC> [<since-ref>]`
+Run `tillandsias-plan script run scripts/lua/cycle-metrics.lua -- --cycle-start <Start-Of-Cycle UTC> [<since-ref>]` (the Lua report; 2798-sws2)
 and include its output verbatim in the final handoff. It emits one `key=value`
 line per block — branch on those, never on prose. `--cycle-start` is the UTC
 you recorded at Start-Of-Cycle (e.g. `2026-09-04T06:00:00Z`); without it the
@@ -2251,7 +2251,7 @@ distinct — measure before you optimize:
   re-run after every rebase costs its duration TIMES the rounds, and only the
   product is actionable. Pass `--cycle-start <your Start-Of-Cycle UTC>` (or
   export `TILLANDSIAS_CYCLE_START_TS`) so the window is this cycle and not the
-  default last three hours: `scripts/cycle-metrics.sh --cycle-start
+  default last three hours: `tillandsias-plan script run scripts/lua/cycle-metrics.lua -- --cycle-start
   2026-09-04T06:00:00Z`. Reads `source=absent` when the timing log is missing.
 
 - **`recur:`** — "which steps are paid on EVERY cycle, and what do they cost
