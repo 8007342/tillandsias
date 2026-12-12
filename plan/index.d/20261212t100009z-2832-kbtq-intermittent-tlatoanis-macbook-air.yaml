@@ -1,0 +1,14 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: mirror-seed-tls-wrong-version-darwin
+    event:
+      type: progress
+      ts: "2026-12-12T10:00:09Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        INTERMITTENT. Re-ran the same in-place v56.12.12.1 launch on macbookair (`--cloud 8007342/tillandsias --opencode`,
+        no reinstall, no REBUILD this time): the mirror seeded, the forge started and the agent ran its command (exit 0).
+        The first failure followed a REBUILD + kernel-upgrade reboot; the re-run did not. That is the coordinator's
+        hypothesis (mirror before the proxy's ports, or a proxy URL on a peek/splice port), still unmeasured.
+        Fail-fast for criterion 2 is PR #2381 (STATUS=not-ready:seed-failed:tls-to-proxy instead of a 1205 s wait).
+        Evidence: ~/tillandsias-evidence/v56.12.12.1-inplace/forge2.log.
