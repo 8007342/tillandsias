@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: windows-release-alias-step-without-unzip
+    order: 2828-wdvt
+    title: "release.yml's Windows job extracts the tray exe with a pwsh helper, not unzip, which the windows runner image dropped (v56.12.12.1 shipped no Windows assets)"
+    status: implemented
+    priority: p1
+    size: S
+    owner_host: doris
+    pickup_role: windows
+    release_target: fail-loud-diagnosis-milestone
+    verifiable_closure: "command:pwsh -NoProfile -File scripts/test-extract-zip-entry.ps1"
+    context: |
+      v56.12.12.1's Windows tray job (run 48952128698) died in "Stage version-stable portable aliases" with
+      `unzip: command not found` (exit 127) in Git Bash on the windows runner; nothing of ours changed there, the
+      runner image stopped shipping unzip. The step now calls scripts/extract-zip-entry.ps1 (.NET ZipFile through
+      pwsh: flattens like unzip -j, overwrites like -o, refuses an absent or ambiguous entry), and refuses first,
+      naming pwsh, if pwsh is missing. The rest of the Windows job already packs with Compress-Archive; no other
+      workflow step calls unzip or zip. No Actions run was started: the next daily cut is the live proof.
+    exit_criteria:
+      - "scripts/test-extract-zip-entry.ps1 passes 7 arms on doris (msys/pwsh): extract byte-identical, flatten, overwrite, absent, missing zip, ambiguous, and the workflow pin; arm 7 was red on the unchanged workflow"
+      - "the next daily cut's Windows tray job publishes tillandsias-tray.exe and tillandsias-windows-x64.zip"
