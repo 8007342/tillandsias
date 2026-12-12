@@ -1764,6 +1764,23 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
 
+/// The forge reads the host's role-map profile from /health, so guest and host
+/// use one profile; no profile leaves the body untouched.
+#[test]
+fn health_carries_the_host_profile_only_when_one_is_set() {
+    let body = r#"{"status":"ok","all_models_loaded":[]}"#.to_string();
+    let with = crate::health_with_profile(body.clone(), Some("windows-small"));
+    let v: serde_json::Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(v["tillandsias_profile"], "windows-small");
+    assert_eq!(v["status"], "ok");
+    assert_eq!(crate::health_with_profile(body.clone(), None), body);
+    assert_eq!(crate::health_with_profile(body.clone(), Some("")), body);
+    assert_eq!(
+        crate::health_with_profile("not json".into(), Some("x")),
+        "not json"
+    );
+}
+
 /// Order 2778-47r5: the result observer sees each relayed embed answer (the
 /// raw response, after the guest has it) with the model it named, and sees
 /// nothing for a route it does not watch.
@@ -1802,4 +1819,61 @@ async fn the_result_observer_sees_each_embed_answer_with_its_model() {
     .await;
     assert_eq!(status(&m), 200);
     assert_eq!(seen.0.lock().unwrap().len(), 1);
+}
+
+/// Agents read refusals at runtime: the machine token stays the first line,
+/// and a `hint:` line says what to do instead (here, the routes that exist).
+#[test]
+fn a_route_refusal_keeps_its_token_line_and_names_the_routes_that_exist() {
+    let r = String::from_utf8(
+        crate::Refusal::with(403, "route-not-allowed", "/api/v1/tokenize").response(),
+    )
+    .unwrap();
+    let body = r.split("\r\n\r\n").nth(1).unwrap();
+    let mut lines = body.lines();
+    assert_eq!(
+        lines.next(),
+        Some("refused:lemonade-relay:route-not-allowed:/api/v1/tokenize")
+    );
+    let hint = lines.next().unwrap();
+    assert!(hint.starts_with("hint: "), "{hint}");
+    assert!(hint.contains("POST /api/v1/chat/completions"), "{hint}");
+}
+
+/// A failed load says not to retry the same model; a loading model says when.
+#[test]
+fn busy_answers_carry_a_next_step_hint_by_reason() {
+    let r = String::from_utf8(busy_response(&LoadBusy {
+        reason: "load_floor:preload-failed:Big: catalog answered Some(500)".into(),
+        retry_after_secs: 5,
+    }))
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert!(
+        v["hint"]
+            .as_str()
+            .unwrap()
+            .contains("rather than retrying the same model")
+    );
+    assert!(crate::busy_hint("load_floor:preloading:M", 7).contains("after 7s"));
+    assert!(crate::busy_hint("pool_busy:inflight:M", 3).contains("smaller role model"));
+}
+
+/// The not-a-role refusal names the models the agent may use instead and the
+/// router, so it can switch without asking anyone.
+#[tokio::test]
+async fn a_not_a_role_hint_lists_the_role_models_and_the_router() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let hint = guard.refusal_hint("not-a-role", "Bonsai-8B-gguf").await;
+    let roles = chat_policy().roles;
+    assert!(!roles.is_empty());
+    for m in &roles {
+        assert!(hint.contains(m.as_str()), "{m} missing from {hint}");
+    }
+    assert!(hint.contains("model=auto"), "{hint}");
+    assert!(
+        !hint.contains("Bonsai-8B-gguf, "),
+        "the refused model is not offered back: {hint}"
+    );
 }
