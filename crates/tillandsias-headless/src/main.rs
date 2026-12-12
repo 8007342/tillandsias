@@ -21657,50 +21657,70 @@ fn rt_block_on_podman_run(
     })
 }
 
+/// The browser's one-hour ceiling: the budget of the exit wait, not a poll period.
+const BROWSER_EXIT_CEILING: Duration = Duration::from_secs(3600);
+
+/// ORDER 2816-m2nk: block until `name` exits, or `ceiling` passes.
+///
+/// `wait` blocks (production: `podman wait`, bounded by what is left of the
+/// ceiling). A wait that returns while the container still runs is a podman
+/// error, NOT an exit (browser_open.rs `watch_window_exit`'s rule), so it
+/// pauses on that error path and waits again. Nothing runs on a timer while
+/// the container runs. Returns Ok(true) on exit, Ok(false) at the ceiling.
+fn wait_until_exited(
+    name: &str,
+    ceiling: Duration,
+    mut wait: impl FnMut(&str, Duration),
+    mut running: impl FnMut(&str) -> Result<bool, String>,
+    mut pause: impl FnMut(),
+) -> Result<bool, String> {
+    let start = std::time::Instant::now();
+    loop {
+        let left = ceiling.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        wait(name, left);
+        if !running(name)? {
+            return Ok(true);
+        }
+        pause();
+    }
+}
+
 /// @trace spec:browser-isolation-core, spec:host-browser-mcp
 /// Monitor a detached browser container for exit and clean up resources.
-/// Launches the container, waits for it to exit, then removes it.
+/// Waits for it to exit, then removes it.
+///
+/// ORDER 2816-m2nk: this POLLED `podman inspect` every 100ms..1s, and its
+/// format `.State.Running` had no braces, so podman printed the literal text
+/// `.State.Running` (measured on yoga, podman, 2026-12-12) and the first poll
+/// read every live browser as exited: the container was `rm -f`'d right after
+/// launch. It now blocks on `podman wait` and reads `{{.State.Running}}`.
 async fn monitor_and_cleanup_browser(container_name: &str, debug: bool) -> Result<(), String> {
-    // Wait for container to exit by polling its state periodically.
-    // In a full implementation, this would use `podman events` for more efficient monitoring.
-    let mut poll_interval = Duration::from_millis(100);
-    let max_poll_interval = Duration::from_secs(1);
-    let timeout = Duration::from_secs(3600); // 1-hour timeout
-    let start = std::time::Instant::now();
-
-    loop {
-        if start.elapsed() > timeout {
-            if debug {
-                eprintln!("[tillandsias] browser container timeout after 1 hour: {container_name}");
-            }
-            break;
+    let exited = wait_until_exited(
+        container_name,
+        BROWSER_EXIT_CEILING,
+        |name, budget| {
+            let _ = podman_command().args(["wait", name]).output_bounded(budget);
+        },
+        |name| {
+            let output = podman_command()
+                .args(["inspect", "--format", "{{.State.Running}}", name])
+                .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+                .map_err(|e| format!("Failed to inspect browser container: {e}"))?;
+            // Not found (or any inspect refusal) means it is gone.
+            Ok(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true")
+        },
+        // Error path only: podman wait returned while the container runs.
+        || std::thread::sleep(Duration::from_secs(5)),
+    )?;
+    if debug {
+        if exited {
+            eprintln!("[tillandsias] browser container exited: {container_name}");
+        } else {
+            eprintln!("[tillandsias] browser container timeout after 1 hour: {container_name}");
         }
-
-        // Poll container state
-        let mut cmd = podman_command();
-        cmd.args(["inspect", "--format=.State.Running", container_name]);
-        let output = cmd
-            .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
-            .map_err(|e| format!("Failed to inspect browser container: {e}"))?;
-
-        if !output.status.success() {
-            // Container not found or error — assume it exited
-            if debug {
-                eprintln!("[tillandsias] browser container not running: {container_name}");
-            }
-            break;
-        }
-
-        let is_running = String::from_utf8_lossy(&output.stdout).trim().eq("true");
-        if !is_running {
-            if debug {
-                eprintln!("[tillandsias] browser container exited: {container_name}");
-            }
-            break;
-        }
-
-        tokio::time::sleep(poll_interval).await;
-        poll_interval = (poll_interval * 2).min(max_poll_interval);
     }
 
     // Clean up the container
@@ -21712,6 +21732,72 @@ async fn monitor_and_cleanup_browser(container_name: &str, debug: bool) -> Resul
         eprintln!("[tillandsias] cleaned up browser container: {container_name}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod browser_exit_wait_tests {
+    use super::wait_until_exited;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    const CEILING: Duration = Duration::from_secs(3600);
+
+    // 2816-m2nk: one blocking wait, then the running check; no pause, no poll.
+    #[test]
+    fn an_exit_is_one_wait_and_no_pause() {
+        let (waits, pauses) = (Cell::new(0), Cell::new(0));
+        let got = wait_until_exited(
+            "b",
+            CEILING,
+            |n, budget| {
+                assert_eq!(n, "b");
+                assert!(budget <= CEILING && budget > Duration::ZERO);
+                waits.set(waits.get() + 1);
+            },
+            |_| Ok(false),
+            || pauses.set(pauses.get() + 1),
+        );
+        assert_eq!(got, Ok(true));
+        assert_eq!((waits.get(), pauses.get()), (1, 0));
+    }
+
+    // A wait that returns while the container still runs is a podman error,
+    // not an exit: the old loop's rm -f of a live browser is the failure.
+    #[test]
+    fn a_wait_returning_while_running_is_not_an_exit() {
+        let (waits, pauses, checks) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let got = wait_until_exited(
+            "b",
+            CEILING,
+            |_, _| waits.set(waits.get() + 1),
+            |_| {
+                checks.set(checks.get() + 1);
+                Ok(checks.get() < 3)
+            },
+            || pauses.set(pauses.get() + 1),
+        );
+        assert_eq!(got, Ok(true));
+        assert_eq!((waits.get(), pauses.get()), (3, 2));
+    }
+
+    #[test]
+    fn the_ceiling_ends_the_wait_without_an_exit() {
+        let waits = Cell::new(0);
+        let got = wait_until_exited(
+            "b",
+            Duration::ZERO,
+            |_, _| waits.set(1),
+            |_| Ok(true),
+            || {},
+        );
+        assert_eq!((got, waits.get()), (Ok(false), 0));
+    }
+
+    #[test]
+    fn an_inspect_that_cannot_run_is_an_error_not_an_exit() {
+        let got = wait_until_exited("b", CEILING, |_, _| {}, |_| Err("no podman".into()), || {});
+        assert_eq!(got, Err("no podman".to_string()));
+    }
 }
 
 /// ORDER 2067-uc3k: route `studio.<label>` to `upstream:port` over the

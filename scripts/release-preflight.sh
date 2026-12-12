@@ -143,7 +143,7 @@ if [[ -n "$_plan_bin" ]]; then
     if [[ $rc -eq 3 ]]; then
         # ORDER 1128-4ffr — A PENDING CAPABILITY ROW IS NOT AN UNREADABLE CORPUS.
         #
-        # check-capability-row.sh tells a host whose row is absent or expired to
+        # check-capability-row tells a host whose row is absent or expired to
         # publish one, and says in its own header that its verdicts "never block
         # work". But the fold declines to CONSUME a `capabilities:` row whose
         # host+locus the compacted base does not already carry — correctly, since
@@ -185,7 +185,7 @@ if [[ -n "$_plan_bin" ]]; then
             printf '%s\n' "$out" | grep '^dropped-entry:' | sed 's/^/    /' >&2
             note "  These are well-formed and are NOT lost: the fold leaves them in plan/index.d"
             note "  for the compaction that will absorb them. Publishing one is what"
-            note "  check-capability-row.sh asks a joining host to do, so it must not wedge"
+            note "  check-capability-row asks a joining host to do, so it must not wedge"
             note "  that host's pushes (1128-4ffr). Every other incompleteness still refuses."
             # CLEAR THE CODE, or the next branch refuses what this one just
             # allowed. `check --strict-fragments` exits 3 for the whole

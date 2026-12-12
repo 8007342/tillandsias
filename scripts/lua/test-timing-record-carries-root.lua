@@ -15,6 +15,9 @@ local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
 local EMITTER = "scripts/cycle-metrics.sh"
 if not fs.exists(EMITTER) then T:refuse("subject-missing") end
 local W = T:scratch()
+local PLAN_ABS = fixture.plan_binary()
+if PLAN_ABS == "" then T:refuse("no-plan-binary", "metrics-emit needs a tillandsias-plan (2804-rvnj)") end
+if not fixture.is_abs(PLAN_ABS) then PLAN_ABS = fixture.repo_root() .. "/" .. PLAN_ABS:gsub("^%./", "") end
 
 -- 2150-vf2v: every metrics log cycle-metrics.sh reads is pinned to an empty scratch file.
 local function pinned(extra)
@@ -40,8 +43,13 @@ local function where(r) return r.root or r.root_unusable end
 -- One record through the real emitter, from the checkout at W/<dir>.
 local function emit(dir, emitter, log)
     log = log or dir .. ".jsonl"
-    local rc, _, err = sh({ emitter or (ROOT .. "/" .. EMITTER), "--emit-timing", "step=" .. dir, "phase=test", "duration_ms=5", "exit=0" },
-        { TILLANDSIAS_TIMING_LOG = W.abs .. "/" .. log, PROJECT_ROOT = W.abs .. "/" .. dir })
+    -- 2804-rvnj: the record is written by `tillandsias-plan metrics-emit timing`,
+    -- which resolves PROJECT_ROOT exactly as cycle-metrics.sh --emit-timing did.
+    local r0 = proc.run{ argv = { PLAN_ABS, "metrics-emit", "timing", "step=" .. dir, "phase=test", "duration_ms=5", "exit=0" },
+        cwd = ROOT, env = pinned({ TILLANDSIAS_TIMING_LOG = W.abs .. "/" .. log, PROJECT_ROOT = W.abs .. "/" .. dir }),
+        env_unset = { "TILLANDSIAS_*", "PROJECT_ROOT" }, timeout_ms = 120000 }
+    local rc, err = r0.code, r0.stderr or ""
+    local _ = emitter
     if rc ~= 0 or not fs.exists(W.rel .. "/" .. log) then T:refuse("emitter-wrote-nothing", "rc=" .. tostring(rc) .. " " .. err) end
     return fs.read(W.rel .. "/" .. log)
 end

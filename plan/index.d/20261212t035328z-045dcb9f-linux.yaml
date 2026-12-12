@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: spec-index-embeddings-persist-across-forges
+    field: status
+    value: completed
+    ts: "2026-12-12T03:53:28Z"
+    host: linux
+
+events:
+  - packet_id: spec-index-embeddings-persist-across-forges
+    event:
+      type: completed
+      ts: "2026-12-12T03:53:28Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: #2358 merged (bc7f72b55 2026-12-12T03:53:00Z): cache-volume store keyed by sha16(model,prefix,dims,cut); litmus spec-index-store-persists-across-forges 7 arms (cold 2 embeds 0, one-file edit 2, kill resumes, model change re-embeds). Live Windows confirmation pending from doris.

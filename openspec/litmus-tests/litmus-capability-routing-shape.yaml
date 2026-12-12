@@ -86,7 +86,7 @@ critical_path:
     expected_behavior: "ok: unidentified listed, not bucketed"
 
   - step: "the skill's fleet section reflects that routing landed"
-    command: "grep -q 'check-capability-row.sh' skills/meta-orchestration/SKILL.md && ! grep -q 'Until capability-aware routing lands (847-wgy4)' skills/meta-orchestration/SKILL.md && echo 'ok: skill updated'"
+    command: "grep -q 'check-capability-row.lua' skills/meta-orchestration/SKILL.md && ! grep -q 'Until capability-aware routing lands (847-wgy4)' skills/meta-orchestration/SKILL.md && echo 'ok: skill updated'"
     timeout_ms: 3000
     expected_behavior: "ok: skill updated"
 

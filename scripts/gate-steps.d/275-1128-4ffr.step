@@ -1,6 +1,6 @@
 # Gate step 1128-4ffr — data, not code (order 1072-b7eq).
 #
-# check-capability-row.sh tells a joining host to publish a row and says its
+# check-capability-row tells a joining host to publish a row and says its
 # verdicts never block work; publishing it made the corpus partial, so release
 # preflight refused and the pre-push hook wedged EVERY push from that host.
 # Obeying the guard was what broke the host that obeyed it.
@@ -27,4 +27,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:   SIGKILL mid-ru
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="plan/index.d/** scripts/check-capability-row.sh scripts/plan-binary-probe.sh scripts/release-preflight.sh scripts/test-pending-capability-row-does-not-wedge.sh"
+STEP_READS="plan/index.d/** scripts/lua/check-capability-row.lua scripts/plan-binary-probe.sh scripts/release-preflight.sh scripts/test-pending-capability-row-does-not-wedge.sh"

@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-fleet-activity-to-lua
+    order: 2814-nxrf
+    title: "fleet-activity.sh ported to scripts/lua/fleet-activity.lua and retired (shell-to-lua debt)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "gate-run fixture: scripts/lua/test-fleet-activity.lua via gate step 472-1223-wzc4; no litmus binds it"
+    context: |
+      Shell-to-lua debt, taken by yoga on a fleet pass (2026-12-12). fleet-activity.sh (1223-wzc4) reports which
+      hosts landed on a branch in a window, by email domain or Tillandsias-Host trailer, plan-only vs code. Read-only
+      over git log. Callers: the coordinator skill, test-fleet-activity.lua (gate step 472), test-forge-git-identity-source.lua
+      arm 4, branch_discipline.rs's SHARED_PROVIDERS pin (include_str!), and build-forge-plan-bin.sh's input hash.
+    exit_criteria:
+      - "scripts/lua/fleet-activity.lua gives the .sh's table and counts on the real trunk for the same window, measured side by side"
+      - "the .sh's skipped:/fail: verdicts become skip:/refused: (the runner's grammar); every caller that matched them is updated"
+      - "branch_discipline.rs pins SHARED_PROVIDERS against the .lua; scripts/fleet-activity.sh is deleted"
