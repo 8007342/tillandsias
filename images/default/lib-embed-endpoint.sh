@@ -481,6 +481,24 @@ resolve_embed_pair() {
             # Same verdict head (callers match model-not-served), named reason.
             TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:host-lemonade-embedder-not-pulled:${want:-backend-default}:$tried"
             TILLANDSIAS_EMBED_REMEDY="pull-an-embedding-model-into-host-lemonade-e.g.-lemonade-server-pull-${want:-Qwen3-Embedding-0.6B-GGUF}"
+            # ORDER 2809-hhbn: the HOST found a pinned, licence-admitted embedder
+            # already on disk (experts_inventory scan_on_disk), but the host
+            # Lemonade does not serve it: on macOS lemond runs as root and reads
+            # root's HF cache, so its catalog shows the same checkpoint with
+            # downloaded=false. Name the file; never pull. Value shape
+            # <source>:<model>:<abs-path>, validated, else ignored.
+            _eod="${TILLANDSIAS_EMBED_ON_DISK:-}"
+            _eod_src="${_eod%%:*}"; _eod_rest="${_eod#*:}"
+            _eod_model="${_eod_rest%%:*}"; _eod_path="${_eod_rest#*:}"
+            case "$_eod_src" in hf-cache|ollama-store) _eod_ok=1 ;; *) _eod_ok=0 ;; esac
+            case "$_eod_model" in ''|*[!A-Za-z0-9._-]*) _eod_ok=0 ;; esac
+            case "$_eod_path" in /*) : ;; *) _eod_ok=0 ;; esac
+            case "$_eod_path" in *[[:space:]\'\"\$\`]*) _eod_ok=0 ;; esac
+            if [ "$_eod_ok" = 1 ]; then
+                TILLANDSIAS_EMBED_ENDPOINT_VERDICT="model-not-served:embed-pair:host-embedder-on-disk-not-registered:$_eod_src:$_eod_model:$tried"
+                TILLANDSIAS_EMBED_REMEDY="the-host-already-has-$_eod_model-at-$_eod_path-but-host-lemonade-does-not-serve-it-(lemond-catalog-has-it-but-downloaded=false:-lemond-reads-root's-cache)-operator-options:-serve-it-from-the-user's-ollama-(2809-hhbn-d)-or-point-lemond's-HF-cache-at-the-user's-(needs-sudo)-or-a-router-owned-server-(2814-pxdi)"
+            fi
+            unset _eod _eod_src _eod_rest _eod_model _eod_path _eod_ok
         fi
     elif [ -n "${TILLANDSIAS_LEMONADE_UNAVAILABLE:-}" ]; then
         # ORDER 2764-kezp: a VM guest's launcher said WHY there is no Lemonade

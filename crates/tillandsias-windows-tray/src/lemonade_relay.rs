@@ -77,9 +77,11 @@ pub mod hv {
                 admin.timeout = Duration::from_secs(180);
                 // The windows profile of the embedded role map. Unreadable: no
                 // role may be loaded (empty set), so nothing is forge-loaded.
+                let profile = crate::role_preload::tray_profile();
+                tracing::info!(%profile, "lemonade relay: role-map profile");
                 let chat_policy = crate::role_preload::chat_policy(
                     crate::role_preload::ROLE_MAP_JSON,
-                    "windows",
+                    &profile,
                 )
                 .unwrap_or_else(|e| {
                     tracing::warn!(%e, "lemonade relay: role map unreadable; chat guard loads nothing");

@@ -29,7 +29,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:expert-serve-grounded-pipeline"
-  expected_log: "ok:embed-pair-one-source:12 arms"
+  expected_log: "ok:embed-pair-one-source:14 arms"
   log_fields:
     spec: "expert-serve-grounded-pipeline"
     test: "embed-pair-one-source"

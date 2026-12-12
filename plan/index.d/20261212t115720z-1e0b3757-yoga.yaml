@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-tray-idle-cpu-over-sc11
+    event:
+      type: note
+      ts: "2026-12-12T11:57:20Z"
+      agent_id: linux-yoga-claude-20261212t115719z
+      host: yoga
+      summary: |-
+        COORDINATOR DIRECTION (macuahuitl-fedora, 2026-12-12), relayed to yoga. (1) Order of work: name the tray's threads first, re-measure to identify the sleep-polling thread, then replace the poll with an event wait. (2) Test: idle tray CPU below 0.1% of one core over 300 s, failing on the current code. Yoga's plan: a recorded host measurement before and after, plus a fast unit arm showing the replaced loop makes no idle wakeups, red on the current code, since a 300 s measurement cannot run in a gate. (3) Polling-cadence ruling as relayed: no sub-minute polls without operator approval. Any timer loop this row keeps must be a minute or longer, or carry the operator's approval.

@@ -4,21 +4,22 @@
 -- select-work-batch.lua <role> [--budget N] [--release R] [--seed S] [--topk K]
 --                       [--tier local|haiku|sonnet|opus] [--tier-any]
 --
--- The Lua port of scripts/select-work-batch.sh (triage R9, 2789-ecby, stage 1
--- of 2). The .sh stays the one callers use until stage 2; this file must pick
--- the SAME batch, and scripts/lua/test-select-work-batch-parity.lua runs both
--- over recorded ledgers and compares their output line for line. The design
--- rationale (minimax epic scoring, score-weighted entropy, host routing, the
--- tier and capability gates, cross-branch claims, host-scoped rows) lives in
--- the .sh's comments and is not repeated here; every block below names the .sh
--- block it ports.
+-- The batch selector every worker cycle runs (triage R9). Ported from
+-- scripts/select-work-batch.sh (2789-ecby); stage 2 (2792-7j8a) moved every
+-- caller here and deleted the .sh. scripts/lua/test-select-work-batch.lua holds
+-- the .sh's recorded answers on twelve worlds, and this file must still give them.
+-- The design rationale (minimax epic scoring, score-weighted entropy, host
+-- routing, the tier and capability gates, cross-branch claims, host-scoped rows)
+-- is methodology/distributed-work.yaml -> cycle_batch_triage, and the .sh's
+-- long comments, which every block below names, are at `git show
+-- 9f516735e:scripts/select-work-batch.sh`.
 --
 -- What changed on purpose:
 --   * no awk, jq or embedded shell: the select-rows tables are parsed here.
 --   * every sort is byte order. The .sh sorted three tables (the urgent pick,
 --     the harness pick, the cross-branch candidates) in the CALLER'S locale, so
---     two hosts could order equal-rank rows differently; the parity fixture
---     runs the .sh under LC_ALL=C, the order this file always uses.
+--     two hosts could order equal-rank rows differently (the fixture's arm 13
+--     records that difference).
 --   * the last stdout line is a verdict, ok:select-work-batch:size=<n>, which
 --     the script runner requires. Every line above it is the .sh's output.
 --
@@ -315,6 +316,7 @@ end
 local TIER_NOTE = ""
 if not TIER_ANY and MODEL_TIER ~= "" then
     if not (MODEL_TIER == "local" or MODEL_TIER == "haiku" or MODEL_TIER == "sonnet" or MODEL_TIER == "opus") then
+        -- affordance-ok: the refusal text names the cure inline (want local|haiku|sonnet|opus).
         refuse("refused:bad-role:unknown model tier " .. MODEL_TIER .. " (want local|haiku|sonnet|opus)")
     end
     local effective, demoted = MODEL_TIER, ""
@@ -331,6 +333,7 @@ if not TIER_ANY and MODEL_TIER ~= "" then
         local r = select_rows(with_rel({ "--implementer-tier", t, "--limit", "400" }))
         if not r.ok then
             local reason = first_err_line(r.stderr)
+            -- affordance-ok: same query-failed shape as the main query; the stderr reason is quoted.
             verdict.emit("refused:query-failed:" .. PLAN .. " select-rows --implementer-tier " .. t .. " exited " .. tostring(r.code) .. ": " .. (reason ~= "" and reason or "<no stderr>"), 1)
         end
         local ok = {}
@@ -347,6 +350,7 @@ if not TIER_ANY and MODEL_TIER ~= "" then
         fallback = fallback + 1
     end
     if not picked then
+        -- affordance-ok: the refusal text names why (empty tier pool); the cure is filing or freeing tier work, or a higher --tier.
         verdict.emit("refused:no-tier-work:model-tier=" .. MODEL_TIER .. " — no ready packet at or below that tier is claimable by role " .. ROLE .. "; never the general queue", 1)
     end
     TIER_NOTE = " tier=" .. effective .. " tier_fallback=" .. fallback .. (demoted ~= "" and (" tier_demoted=" .. demoted) or "")
