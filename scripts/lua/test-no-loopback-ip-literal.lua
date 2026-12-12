@@ -1,5 +1,5 @@
 -- @trace order:2774-d5e3
--- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-no-loopback-ip-literal.lua — drives check-no-loopback-ip-literal.lua
 -- against the live tree and against planted scratch trees.
@@ -33,8 +33,24 @@
 -- Verdict: ok:no-loopback-ip-literal-fixture:12 | violation:no-loopback-ip-literal-fixture:<n> failed
 
 local root = require("common.fixture").repo_root()
-local bin = env.get("TILLANDSIAS_PLAN_BIN") or (root .. "/target/release/tillandsias-plan")
-if not fs.exists(bin) then bin = "tillandsias-plan" end
+-- run 312 (macuahuitl) evicted this on arm 11: the old fallback chain was
+-- TILLANDSIAS_PLAN_BIN, then <root>/target/release, then whatever
+-- `tillandsias-plan` is on PATH, so the gate could measure an older installed
+-- binary rather than the tree's. Take the runner the gate hands every decider
+-- (TILLANDSIAS_SCRIPT_RUNNER_BIN, 1570-mxcg), then the shared probe; never a bare
+-- PATH name. Arm 11 names the binary and its --version when it fails.
+local fx = require("common.fixture")
+local bin
+if fx.named_plan_binary then bin = fx.named_plan_binary() end
+if not bin or bin == "" then
+    bin = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" -- plan-bin-env-ok: before 2815-heta's named_plan_binary lands
+end
+if bin == "" then bin = fx.plan_binary() end
+local bin_version = "unresolved"
+if bin ~= "" then
+    local vr = proc.run{ argv = { bin, "--version" }, timeout_ms = 30000 }
+    bin_version = (vr.status == "exited" and (vr.stdout or ""):gsub("%s+$", "")) or ("did-not-run:" .. tostring(vr.status))
+end
 local pass, failn = 0, 0
 local function ok(m) pass = pass + 1; out.line("  [OK]   " .. m) end
 local function bad(m) failn = failn + 1; out.line("  [FAIL] " .. m) end
@@ -122,7 +138,7 @@ else
 arm("8 localhost resolves ::1 first", v.first6 == "1")
 arm("9 curl reaches an IPv4-only listener via localhost", v.curl == "1")
 arm("10 bash /dev/tcp/localhost reaches it", v.devtcp == "1")
-arm("11 tillandsias-plan's Rust client reaches it", v.plan == "1")
+arm("11 tillandsias-plan's Rust client reaches it (bin=" .. bin .. " " .. bin_version .. ")", bin ~= "" and v.plan == "1")
 arm("12 NEGATIVE CONTROL: a first-address-only client (curl -6) is refused", v.pinned == "0")
 end
 
