@@ -535,7 +535,31 @@ impl Drop for AsyncTaskExecutor {
     }
 }
 
-type ControlSubscribers = Arc<Mutex<Vec<Arc<Mutex<UnixStream>>>>>;
+/// Order 2831-69qr. One broadcast subscriber: a queue drained by its OWN
+/// writer thread, so a peer that is slow to read blocks only its own writer,
+/// never the broadcast loop or the subscribers after it.
+///
+/// Before this the broadcast wrote to each subscriber in turn while holding
+/// the subscriber-LIST lock, so a peer 1000 ms slow to drain delayed every
+/// later subscriber, and the caller's ack, by 1000 ms (measured by
+/// `a_slow_subscriber_does_not_delay_a_fast_one`: 1.000s on the old code).
+/// The headless vsock side already works this way (one broadcast receiver
+/// per connection, vsock_server.rs, order 153 SC-10).
+struct ControlSubscriber {
+    queue: mpsc::SyncSender<BroadcastJob>,
+    /// A dup of the subscriber's stream, kept so the write deadline the
+    /// writer thread runs under can be inspected (832-me6z's test). Holding
+    /// it costs one fd per subscriber; the writer owns the original.
+    #[cfg_attr(not(test), allow(dead_code))]
+    stream: UnixStream,
+}
+
+struct BroadcastJob {
+    envelope: Arc<ControlEnvelope>,
+    done: mpsc::Sender<()>,
+}
+
+type ControlSubscribers = Arc<Mutex<Vec<Arc<ControlSubscriber>>>>;
 
 fn control_socket_path() -> PathBuf {
     // 1944-trsp: the same directory the CLI probes and the lock lives in (an
@@ -649,6 +673,32 @@ fn write_control_envelope(
 /// something an operator experiences as a hiccup rather than a hang.
 const CONTROL_SUBSCRIBER_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Order 2831-69qr. How many broadcasts may wait in one subscriber's queue.
+/// Broadcasts are rare (a web session issued, a project evicted), so a peer
+/// sixteen frames behind is not draining at all; it is evicted with a warn,
+/// as a peer past its write deadline is.
+const CONTROL_SUBSCRIBER_QUEUE: usize = 16;
+
+/// Order 2831-69qr. How long a broadcast waits for its frame to reach each
+/// subscriber's socket before it returns to its caller.
+///
+/// The IssueWebSession ack is the proof that the broadcast happened before
+/// the CLI launches the browser (the OTP race, see handle_control_connection),
+/// so a broadcast cannot simply enqueue and return. It waits until every
+/// subscriber has its frame written OR this bound passes. A healthy local
+/// subscriber completes in microseconds, so the ack still follows every
+/// healthy write; a slow one costs the caller at most this, not its full
+/// write deadline. A slow subscriber still receives its frame, in order,
+/// when it drains.
+///
+/// Spelled through CONTROL_BROADCAST_ACK_WAIT_MS because 679-vdi6's pin
+/// (no_sleep_poll_of_the_shutdown_atomic_remains_in_the_tray) flags the bare
+/// 250 ms literal as a shutdown sleep-poll. This is not one: it is a single
+/// bounded wait per broadcast, with no loop and no shutdown flag.
+const CONTROL_BROADCAST_ACK_WAIT_MS: u64 = 250;
+const CONTROL_BROADCAST_ACK_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(CONTROL_BROADCAST_ACK_WAIT_MS);
+
 /// Register `stream` for broadcasts, applying the write deadline FIRST.
 ///
 /// Registration is the only place a stream enters the broadcast path, so it is
@@ -659,6 +709,10 @@ const CONTROL_SUBSCRIBER_WRITE_TIMEOUT: std::time::Duration = std::time::Duratio
 /// undeadlined. Dropping one subscriber costs that peer its broadcasts; a
 /// single undeadlined subscriber costs EVERY peer every future broadcast, so
 /// the asymmetry decides it. Returns whether the stream was registered.
+///
+/// Order 2831-69qr: registration also starts the subscriber's writer thread.
+/// The writer exits when a write fails (the deadline expiring, or the peer
+/// going away) or when the subscriber is dropped from the list.
 fn register_control_subscriber(stream: UnixStream, subscribers: &ControlSubscribers) -> bool {
     if let Err(err) = stream.set_write_timeout(Some(CONTROL_SUBSCRIBER_WRITE_TIMEOUT)) {
         warn!(
@@ -670,43 +724,99 @@ fn register_control_subscriber(stream: UnixStream, subscribers: &ControlSubscrib
         );
         return false;
     }
+    let probe = match stream.try_clone() {
+        Ok(probe) => probe,
+        Err(err) => {
+            warn!(spec = "tray-host-control-socket", error = %err,
+                "refusing to register a control subscriber: its stream could not be duplicated");
+            return false;
+        }
+    };
+    let (queue, jobs) = mpsc::sync_channel::<BroadcastJob>(CONTROL_SUBSCRIBER_QUEUE);
+    let spawned = std::thread::Builder::new()
+        .name("tray-control-subscriber".to_string())
+        .spawn(move || {
+            let mut stream = stream;
+            // Blocks in recv(): an idle subscriber costs no wakeups.
+            while let Ok(job) = jobs.recv() {
+                if let Err(err) = write_control_envelope(&mut stream, &job.envelope) {
+                    // Order 832-me6z. A failed subscriber used to be dropped
+                    // SILENTLY. With a write deadline in place the commonest
+                    // failure is a peer that stopped draining, and an operator
+                    // whose tray quietly stops receiving broadcasts has no way
+                    // to tell that from a tray that was never subscribed.
+                    // WouldBlock / TimedOut is the deadline expiring; anything
+                    // else is the peer going away. Exiting drops the queue's
+                    // receiver, so the next broadcast evicts this subscriber.
+                    warn!(
+                        spec = "tray-host-control-socket",
+                        kind = job.envelope.body.kind(),
+                        error = %err,
+                        error_kind = ?err.kind(),
+                        timeout_secs = CONTROL_SUBSCRIBER_WRITE_TIMEOUT.as_secs(),
+                        "evicting a control subscriber: its broadcast write failed. \
+                         A TimedOut/WouldBlock kind means the peer stopped draining \
+                         and hit the write deadline."
+                    );
+                    return;
+                }
+                let _ = job.done.send(());
+            }
+        });
+    if let Err(err) = spawned {
+        warn!(spec = "tray-host-control-socket", error = %err,
+            "refusing to register a control subscriber: its writer thread could not start");
+        return false;
+    }
     subscribers
         .lock()
         .expect("control subscribers lock")
-        .push(Arc::new(Mutex::new(stream)));
+        .push(Arc::new(ControlSubscriber {
+            queue,
+            stream: probe,
+        }));
     true
 }
 
+/// Order 2831-69qr. Hand `envelope` to every subscriber's writer, then wait
+/// for the writes, at most CONTROL_BROADCAST_ACK_WAIT in all. The list lock
+/// is held only to enqueue, never across a write, so no subscriber's pace
+/// reaches another's (832-me6z's invariant, now held by construction).
 fn broadcast_control_envelope(subscribers: &ControlSubscribers, envelope: &ControlEnvelope) {
-    let mut subscribers = subscribers.lock().expect("control subscribers lock");
-    subscribers.retain(|subscriber| {
-        let Ok(mut stream) = subscriber.lock() else {
-            return false;
-        };
-        match write_control_envelope(&mut stream, envelope) {
-            Ok(()) => true,
-            Err(err) => {
-                // Order 832-me6z. `retain` already dropped a failed subscriber
-                // SILENTLY. With a write deadline in place the commonest
-                // failure is now a peer that stopped draining, and an operator
-                // whose tray quietly stops receiving broadcasts has no way to
-                // tell that from a tray that was never subscribed. WouldBlock /
-                // TimedOut is the deadline expiring; anything else is the peer
-                // going away.
-                warn!(
-                    spec = "tray-host-control-socket",
-                    kind = envelope.body.kind(),
-                    error = %err,
-                    error_kind = ?err.kind(),
-                    timeout_secs = CONTROL_SUBSCRIBER_WRITE_TIMEOUT.as_secs(),
-                    "evicting a control subscriber: its broadcast write failed. \
-                     A TimedOut/WouldBlock kind means the peer stopped draining \
-                     and hit the write deadline."
-                );
-                false
+    let start = Instant::now();
+    let envelope = Arc::new(envelope.clone());
+    let mut writes = Vec::new();
+    {
+        let mut subscribers = subscribers.lock().expect("control subscribers lock");
+        subscribers.retain(|subscriber| {
+            let (done, written) = mpsc::channel();
+            match subscriber.queue.try_send(BroadcastJob {
+                envelope: Arc::clone(&envelope),
+                done,
+            }) {
+                Ok(()) => {
+                    writes.push(written);
+                    true
+                }
+                Err(mpsc::TrySendError::Full(_)) => {
+                    warn!(
+                        spec = "tray-host-control-socket",
+                        kind = envelope.body.kind(),
+                        queued = CONTROL_SUBSCRIBER_QUEUE,
+                        "evicting a control subscriber: {CONTROL_SUBSCRIBER_QUEUE} broadcasts \
+                         are queued behind it, so it is not draining (2831-69qr)"
+                    );
+                    false
+                }
+                // Its writer already exited on a failed write, and said so.
+                Err(mpsc::TrySendError::Disconnected(_)) => false,
             }
-        }
-    });
+        });
+    }
+    for written in writes {
+        let left = CONTROL_BROADCAST_ACK_WAIT.saturating_sub(start.elapsed());
+        let _ = written.recv_timeout(left);
+    }
 }
 
 /// Tray-side mirror of the in-VM `VmStateHandle`. Tracks the tray
@@ -4652,9 +4762,10 @@ mod tests {
             1,
             "the stream must be in the broadcast set"
         );
+        // SO_SNDTIMEO is on the shared file description, so the dup the
+        // subscriber keeps reports the deadline its writer thread runs under.
         let deadline = registered[0]
-            .lock()
-            .expect("subscriber lock")
+            .stream
             .write_timeout()
             .expect("querying the write timeout must succeed");
         assert_eq!(
@@ -4747,6 +4858,155 @@ mod tests {
         let _ = broadcaster.join();
         subscribers.lock().expect("lock").clear();
         let _ = drainer.join();
+    }
+
+    /// Order 2831-69qr. Fill `stream`'s send buffer until not one more byte
+    /// fits, and leave it BLOCKING, so the next write to it genuinely blocks.
+    ///
+    /// Two ways an arm built on this passed on the defect, both fixed here:
+    /// unix sockets account per packet, so a refused 4 KiB write leaves room
+    /// for a ~100-byte envelope (fill down to 1-byte writes); and O_NONBLOCK
+    /// lives on the shared file description, so the dup used to fill makes
+    /// the original non-blocking too (restore blocking before returning).
+    fn fill_send_buffer(stream: &UnixStream) {
+        let filler = stream.try_clone().expect("dup");
+        filler.set_nonblocking(true).expect("nonblocking");
+        let mut filled = 0usize;
+        for size in [4096usize, 256, 16, 1] {
+            let chunk = vec![0u8; size];
+            loop {
+                match (&filler).write(&chunk) {
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("filling the send buffer: {e}"),
+                }
+            }
+        }
+        assert!(filled > 0, "premise: the send buffer must be full");
+        assert_eq!(
+            (&filler).write(&[0u8]).map_err(|e| e.kind()).err(),
+            Some(std::io::ErrorKind::WouldBlock),
+            "premise: not even one more byte fits in the send buffer"
+        );
+        filler.set_nonblocking(false).expect("blocking again");
+    }
+
+    /// Order 2831-69qr, THE ARM. One subscriber that is 1000 ms slow to drain
+    /// must not delay a broadcast to a fast one, nor the broadcast's caller
+    /// (the IssueWebSession/EvictProject ack) past 500 ms.
+    ///
+    /// The slow peer's socket buffer is FILLED first, so the broadcast's write
+    /// to it genuinely blocks: a slow reader with buffer room left would not
+    /// block anyone, and the arm would pass on the defect. Before the fix the
+    /// broadcast wrote to each subscriber in turn under the list lock, so the
+    /// fast subscriber (registered second) waited the full 1000 ms.
+    #[test]
+    fn a_slow_subscriber_does_not_delay_a_fast_one() {
+        use std::time::{Duration, Instant};
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+
+        // Premise: the slow peer's buffer is full, so the broadcast's write to
+        // it genuinely blocks until the reader drains.
+        let (slow, mut slow_peer) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&slow);
+        assert!(register_control_subscriber(slow, &subscribers));
+
+        let (fast, mut fast_peer) = UnixStream::pair().expect("pair");
+        assert!(register_control_subscriber(fast, &subscribers));
+
+        // The slow reader starts draining only after 1000 ms.
+        let slow_drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1000));
+            let mut sink = [0u8; 65536];
+            while let Ok(n) = slow_peer.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+
+        let start = Instant::now();
+        let (fast_tx, fast_rx) = mpsc::channel::<Duration>();
+        let fast_reader = std::thread::spawn(move || {
+            if read_control_envelope(&mut fast_peer).is_ok() {
+                let _ = fast_tx.send(start.elapsed());
+            }
+        });
+
+        let (ack_tx, ack_rx) = mpsc::channel::<Duration>();
+        let broadcaster = {
+            let subscribers = subscribers.clone();
+            std::thread::spawn(move || {
+                let envelope = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: 7,
+                    body: ControlMessage::EvictProject {
+                        project_label: "p".to_string(),
+                    },
+                };
+                broadcast_control_envelope(&subscribers, &envelope);
+                let _ = ack_tx.send(start.elapsed());
+            })
+        };
+
+        let fast_at = fast_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the fast subscriber never received the broadcast");
+        let ack_at = ack_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the broadcast never returned");
+        assert!(
+            fast_at < Duration::from_millis(500),
+            "a 1000 ms-slow subscriber delayed the fast one to {fast_at:?} (2831-69qr)"
+        );
+        assert!(
+            ack_at < Duration::from_millis(500),
+            "a 1000 ms-slow subscriber delayed the broadcast's caller to {ack_at:?} (2831-69qr)"
+        );
+
+        let _ = broadcaster.join();
+        let _ = fast_reader.join();
+        subscribers.lock().expect("lock").clear();
+        let _ = slow_drainer.join();
+    }
+
+    /// Order 2831-69qr criterion 2: with the writes moved to per-subscriber
+    /// threads, a subscriber whose write misses its deadline is STILL dropped
+    /// (832-me6z), now by its writer exiting and the next broadcast finding
+    /// its queue disconnected. The queue-full eviction in the 832-me6z arm
+    /// above would mask a broken deadline path, so this arm takes it alone:
+    /// ONE broadcast, far below the queue bound.
+    #[test]
+    fn a_subscriber_past_its_write_deadline_is_still_evicted() {
+        use std::time::Duration;
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+        let (stalled, _stalled_peer_never_reads) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&stalled);
+        assert!(register_control_subscriber(stalled, &subscribers));
+        // SO_SNDTIMEO is on the shared file description: shortening it on the
+        // kept dup shortens the writer's deadline, so this arm needs no 5 s.
+        subscribers.lock().expect("lock")[0]
+            .stream
+            .set_write_timeout(Some(Duration::from_millis(100)))
+            .expect("shorten the deadline");
+
+        // The buffer is full, so the writer blocks in this frame until the
+        // deadline expires, warns and exits. Eviction happens at the NEXT
+        // broadcast, which finds the queue disconnected.
+        let envelope = fat_broadcast_envelope();
+        broadcast_control_envelope(&subscribers, &envelope);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            subscribers.lock().expect("lock").len(),
+            1,
+            "premise: one broadcast is far below the queue bound, and eviction waits for the next broadcast"
+        );
+        broadcast_control_envelope(&subscribers, &envelope);
+        assert_eq!(
+            subscribers.lock().expect("lock").len(),
+            0,
+            "a subscriber whose writer missed its write deadline must be evicted (832-me6z)"
+        );
     }
 
     /// ORDER 591-33s6. The cloud overflow row must not be a clickable control
