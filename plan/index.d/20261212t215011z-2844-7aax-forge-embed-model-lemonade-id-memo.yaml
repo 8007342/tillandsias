@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-embed-model-lemonade-id
+    order: 2844-7aax
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, embeddings, lemonade]
+    related: [2844-8bbc, 2825-pfzq]
+    title: "forge TILLANDSIAS_EMBED_MODEL defaults to the ollama name nomic-embed-text, not a Lemonade model id"
+    context: |
+      macbookair darwin 2026-12-12, via the coordinator: the forge's TILLANDSIAS_EMBED_MODEL=nomic-embed-text is an ollama
+      name; Lemonade ids are like nomic-embed-text-v1-GGUF or Qwen3-Embedding-0.6B-GGUF. crates/tillandsias-plan/src/main.rs
+      ~7481 falls back to "nomic-embed-text". Where the backend is Lemonade, an embed request under that name either
+      fails or depends on an alias.
+    next_action: "resolve the embed model from the backend: when the endpoint is Lemonade, use the role embedder the router assigned (resolve_embed_pair) or a Lemonade id, never the ollama name; keep nomic-embed-text only for an ollama backend; find every writer of TILLANDSIAS_EMBED_MODEL into a forge"
+    exit_criteria:
+      - "a forge on a Lemonade backend carries a Lemonade embed model id"
+    verifiable_closure: "fixture: a Lemonade-backed lane resolves a Lemonade id; an ollama-backed one keeps nomic-embed-text; a planted ollama name against a fake Lemonade is refused by name"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. Check the alias-by-sha caveat from the #2358 store key before changing the model id (it keys the embed store).
+    events:
+    - {type: filed, ts: "2026-12-12T21:50:11Z", host: memo, summary: "ollama embed name on a Lemonade backend (macbookair darwin)"}
