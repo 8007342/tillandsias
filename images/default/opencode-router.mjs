@@ -838,7 +838,17 @@ const OUTPUT_RESERVE = 2048;
 const estimateTokens = chars => Math.ceil(chars / 3);
 const sessionCal = new Map();
 let lastCal = null;
-let tokenizeOffered = null;
+// 2809-qnbf (yolanda-windows gap 4): over the Windows relay
+// (TILLANDSIAS_LEMONADE_TRANSPORT=relay) /api/v1/tokenize is not an allowed
+// route; Lemonade does not proxy llama-server's /tokenize, and its model-binding
+// and load semantics are undocumented, so the relay keeps it closed. The router
+// therefore never asks it there: the turn is counted locally (session
+// calibration, else ceil(chars/3)), typed exact:false, never presented as exact.
+// Elsewhere one refusal is remembered for the process, and concurrent turns share
+// one in-flight ask, so a refusal never repeats per turn.
+const TOKENIZE_OVER_RELAY = process.env.TILLANDSIAS_LEMONADE_TRANSPORT === "relay";
+let tokenizeOffered = TOKENIZE_OVER_RELAY ? false : null;
+let tokenizeProbe = null;
 function learnCalibration(model, chars, promptTokens) {
   if (!(promptTokens > 0) || !(chars > 0)) return;
   const cpt = chars / promptTokens;
@@ -851,6 +861,16 @@ function turnText(payload) {
 }
 async function tokenize(payload, model, signal) {
   if (tokenizeOffered === false) return 0;
+  // Until the first answer, concurrent turns wait on the one probe.
+  if (tokenizeOffered === null && tokenizeProbe) {
+    await tokenizeProbe.catch(() => {});
+    if (tokenizeOffered === false) return 0;
+  }
+  const ask = askTokenize(payload, model, signal);
+  if (tokenizeOffered === null) tokenizeProbe = ask;
+  return ask;
+}
+async function askTokenize(payload, model, signal) {
   try {
     const r = await fetch(`${upstream}/tokenize`, { method: "POST", headers: jsonHeaders,
       signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
