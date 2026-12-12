@@ -125,6 +125,8 @@ time
 validate-yaml
 validator-surface-hash
 verify-answer
+# wip-check-added: order 2806-gfdp — a fragment that files a row at in_progress meets the WIP limit.
+wip-check-added
 yaml
 yaml-get
 yaml-json

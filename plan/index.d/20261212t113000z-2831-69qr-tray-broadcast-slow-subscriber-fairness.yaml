@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: tray-broadcast-slow-subscriber-delays-others
+    order: 2831-69qr
+    title: "tray control socket: one slow subscriber delays broadcast delivery to every subscriber after it (serial blocking writes under one lock)"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    release_target: socket-audit-master
+    depends_on: []
+    unscoreable: "closed by a cargo test in crates/tillandsias-headless (tray module) that a 1000ms-slow subscriber does not delay a fast one; no litmus wraps tray unit tests yet"
+    context: |
+      Found in the 156 re-grade (2829-we6q, findings doc section "Trunk re-grade, 2026-12-12", trunk fe8bcdda4).
+      Coordinator macuahuitl-fedora 2026-12-12: this is the tray-freeze family; file now, p2, without waiting
+      for a live measurement.
+      Source (fe8bcdda4): crates/tillandsias-headless/src/tray/mod.rs:680 broadcast_control_envelope holds the
+      ControlSubscribers lock and calls write_control_envelope on each subscriber IN TURN, blocking; each stream has
+      CONTROL_SUBSCRIBER_WRITE_TIMEOUT = 5s (:650, set at :663, 832-me6z). So a subscriber that stops reading for
+      1000ms delays every later subscriber (and the caller, e.g. IssueWebSession's ack path in
+      handle_control_connection :1187) by up to 1000ms, and one at the deadline by up to 5s per broadcast.
+      The headless vsock side does NOT have this: per-subscriber broadcast receivers (vsock_server.rs, SC-10 test
+      slow_client_1000ms_lag_does_not_delay_fast_client).
+      This is a reading of the source, not yet measured; the first exit criterion is that measurement.
+    exit_criteria:
+      - "a tray-module test with two subscribers, one not reading for 1000ms, shows the fast subscriber receives a broadcast envelope within 500ms; it FAILS on fe8bcdda4's broadcast_control_envelope (run it before the fix and record the red)"
+      - "after the fix the same test passes, and a subscriber past its write deadline is still dropped with the 832-me6z warn"
+      - "the broadcast caller (IssueWebSession/EvictProject ack) is not delayed by a slow subscriber either"

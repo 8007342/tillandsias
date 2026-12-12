@@ -1,8 +1,8 @@
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1247-amcu, spec:meta-orchestration
 --
 -- test-select-work-batch-affordances.lua — every refusal of
--- scripts/select-work-batch.sh (the batch selector every worker cycle runs)
+-- scripts/lua/select-work-batch.lua (the batch selector every worker cycle runs)
 -- says WHY it refused and WHAT would make it not a refusal, as labelled
 -- "  why:" / "  remedy:" lines on stderr beside its unchanged stdout verdict
 -- (1247-amcu, the operator ruling of 2026-09-17).
@@ -14,14 +14,17 @@
 --   3 TILLANDSIAS_PLAN_BIN naming a binary that does not run refuses
 --     no-plan-binary with why and remedy, and unsetting it, as the remedy
 --     says, clears that refusal;
---   4 STATIC: every refusal the script emits carries an _afford call on its
---     line or an `affordance-ok:` marker on the line above, so a refusal
+--   4 STATIC: every refusal the script emits is a refuse() call with why and
+--     remedy, or has an `affordance-ok:` marker on the line above (Lua since
+--     2792-7j8a; the .sh form was an _afford call on the line), so a refusal
 --     added later without one fails here.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-select-work-batch-affordances.lua
 -- Verdict: ok:select-work-batch-affordances:<n> arms | violation:select-work-batch-affordances:<arm>
 
-local SUBJECT = "scripts/select-work-batch.sh"
+local SUBJECT = "scripts/lua/select-work-batch.lua"
+local RUNNER = require("common.fixture").plan_binary()
+if not RUNNER or RUNNER == "" then verdict.emit("refused:select-work-batch-affordances:no-plan-binary", 1) end
 local arms, failed = 0, {}
 
 local function arm(name, cond, detail)
@@ -35,7 +38,7 @@ local function arm(name, cond, detail)
 end
 
 local function run(args, env)
-    local argv = { "bash", SUBJECT }
+    local argv = { RUNNER, "script", "run", SUBJECT, "--" }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     local r = proc.run{ argv = argv, env = env or {}, timeout_ms = 120000 }
     return r.code, text.trim(r.stdout or ""), r.stderr or ""
@@ -78,8 +81,12 @@ local prev, bare = "", {}
 local n = 0
 for line in (src .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
-    local emits = line:find('echo "refused:', 1, true) and not line:match("^%s*#")
-    if emits and not line:find("_afford ", 1, true) and not prev:find("affordance-ok:", 1, true) then
+    local emits = line:find('"refused:', 1, true) and not line:match("^%s*%-%-")
+    -- afforded: a refuse( call whose why/remedy follow (the line continues past
+    -- its first argument, or carries `", "` to a second one)
+    local afforded_call = line:find("refuse(", 1, true) and (line:match(",%s*$") or line:find('", "', 1, true)
+        or line:match(",%s*why%s*,%s*remedy%s*%)%s*$"))
+    if emits and not afforded_call and not prev:find("affordance-ok:", 1, true) then
         bare[#bare + 1] = tostring(n)
     end
     prev = line

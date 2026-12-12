@@ -64,9 +64,10 @@ local STUB = {
     held = exe("stub-held.sh", "#!/usr/bin/env bash\nshift\nfor id in \"$@\"; do echo \"claimed-elsewhere:$id:osx-next\"; done\n" .. OK2 .. "\nexit 1\n"),
     clean = exe("stub-clean.sh", "#!/usr/bin/env bash\n" .. OK2 .. "\nexit 0\n"),
     blind = exe("stub-blind.sh", "#!/usr/bin/env bash\necho \"blocked:fetch-failed\"\nexit 2\n"),
-    -- holds only the ids in XB_HELD, so a re-asked candidate is vetted and passes
+    -- holds only 9993-dddd, so a re-asked candidate is vetted and passes. The list is
+    -- baked in: the Lua runner does not forward a test-only env var to the stub (2792-7j8a).
     some = exe("stub-some.sh", "#!/usr/bin/env bash\nshift\nrc=0\nfor id in \"$@\"; do\n"
-        .. "    case \" ${XB_HELD:-} \" in *\" $id \"*) echo \"claimed-elsewhere:$id:osx-next\"; rc=1 ;; esac\ndone\n"
+        .. "    case \" 9993-dddd \" in *\" $id \"*) echo \"claimed-elsewhere:$id:osx-next\"; rc=1 ;; esac\ndone\n"
         .. OK2 .. "\nexit \"$rc\"\n"),
 }
 
@@ -74,7 +75,7 @@ local function select(stub, plan_bin, budget, extra)
     local e = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME"),
         TILLANDSIAS_HOST_TIER = "general", TILLANDSIAS_XBRANCH_CHECK = stub, TILLANDSIAS_PLAN_BIN = plan_bin }
     for k, v in pairs(extra or {}) do e[k] = v end
-    local r = T:run{ ROOT .. "/scripts/select-work-batch.sh", "linux", "--budget", budget, cwd = ROOT, env = e, timeout_ms = 300000 }
+    local r = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/select-work-batch.lua", "--", "linux", "--budget", budget, cwd = ROOT, env = e, timeout_ms = 300000 }
     return (r.stdout or "") .. (r.stderr or "")
 end
 local function lines(s) local t = {}; for l in (s .. "\n"):gmatch("([^\n]*)\n") do t[#t + 1] = l end; return t end
@@ -121,7 +122,7 @@ T:arm("and it says the check could not run, rather than implying nothing is held
 
 -- 4 A DROP REOPENS THE URGENCY QUESTION (1740-urxb): two p1, one p2, budget 1;
 -- the sibling holds the first p1, so the free p1 must replace it.
-local o4 = select(STUB.some, SHIM_URGENT, "1", { XB_HELD = "9993-dddd" })
+local o4 = select(STUB.some, SHIM_URGENT, "1")
 T:arm("a dropped p1 is replaced by the next claimable p1, not by p2 work or nothing",
     first(o4, { "^packet\t9994%-eeee" }) ~= nil, "it offered: " .. (first(o4, { "^packet" }) or "(nothing)"))
 T:arm("the held p1 is not offered", first(o4, { "^packet\t9993%-dddd" }) == nil, "the held p1 was still offered")

@@ -1,6 +1,7 @@
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:798-tk7b, order:878-79b5, order:975-rsgm, order:1004-inkc, order:1242-4x53, order:2375-ch7i
 --
--- test-enclave-service-health.lua — check-enclave-service-health.sh over a scripted podman:
+-- test-enclave-service-health.lua — check-enclave-service-health.lua over a scripted podman:
 -- no live containers, so the state no host produces on demand can be pinned, a STOPPED
 -- container whose recorded healthcheck still says healthy. The strings are the product's
 -- own (format_enclave_service_line). Ported from the .sh (2375-ch7i).
@@ -16,15 +17,20 @@
 local fixture = require "common.fixture"
 local T = fixture.new("enclave-service-health")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
-local GUARD = ROOT .. "/scripts/check-enclave-service-health.sh"
+local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+if RUNNER == "" then RUNNER = fixture.plan_binary() end
+if RUNNER == "" then T:skip("no-plan-binary") end
+local GUARD = ROOT .. "/scripts/lua/check-enclave-service-health.lua"
 local W = T:scratch()
 local now = math.floor(time.now_ms() / 1000)
 fs.mkdir(W.rel .. "/bin"); fs.mkdir(W.rel .. "/tools")
 local function script(rel, body) fs.write(W.rel .. "/" .. rel, body); T:must{ "chmod", "+x", W.abs .. "/" .. rel } end
+-- The runner hands its children an allowlisted env (2029-39bt), so the fake reads its scenario
+-- (PS_OUT, PS_RC, HEALTH_*, LABEL_*, START_LOG, START_RC) from files in ../scenario, one per name.
 -- PS_OUT is the `ps -a --format` body (name|state|exit|started|exited|restarts); `container
 -- exists` is answered from it, so the fake cannot disagree with itself.
 script("bin/podman", [[#!/usr/bin/env bash
+for _f in "$(dirname "$0")"/../scenario/*; do [ -f "$_f" ] && declare "${_f##*/}=$(cat "$_f")"; done
 case "$1" in
     ps) [ "${PS_RC:-0}" -eq 0 ] || exit "$PS_RC"; printf '%s\n' "$PS_OUT" ;;
     inspect)
@@ -50,11 +56,16 @@ local function up(name) return table.concat({ "tillandsias-" .. name, "running",
 -- The expected set is opted out of by default: a vault without a proxy is most scenarios'
 -- model. "-" leaves it unset, so the declared file answers.
 local function run(ps, args, env, guard)
-    local argv = { SH, guard or GUARD }
+    local argv = { RUNNER, "script", "run", guard or GUARD, "--" }
     for _, a in ipairs(args or {}) do argv[#argv + 1] = a end
     local e = { PATH = W.abs .. "/bin:/usr/bin:/bin", PS_OUT = table.concat(ps, "\n"), TILLANDSIAS_ENCLAVE_EXPECTED_SERVICES = "none" }
     for k, v in pairs(env or {}) do e[k] = v end
     if e.TILLANDSIAS_ENCLAVE_EXPECTED_SERVICES == "-" then e.TILLANDSIAS_ENCLAVE_EXPECTED_SERVICES = nil end
+    -- the fake's scenario leaves the env for files: the runner would scrub it
+    T:must{ "rm", "-rf", W.abs .. "/scenario" }; fs.mkdir(W.rel .. "/scenario")
+    for k, v in pairs(e) do
+        if k ~= "PATH" and k ~= "HOME" and not k:find("^TILLANDSIAS_") then fs.write(W.rel .. "/scenario/" .. k, v); e[k] = nil end
+    end
     argv.cwd, argv.env, argv.env_unset = ROOT, e, { "TILLANDSIAS_*" }
     local r = T:run(argv)
     return text.trim(r.stdout or ""), r.stderr or "", r.code
@@ -64,9 +75,7 @@ local function tally(v, s, u, d, x, a) return ("%s:enclave-service-health:servic
 
 -- Tools only, and no podman: pointing at /usr/bin would find the real one.
 for _, t in ipairs{ "date", "tr" } do T:must{ "ln", "-s", fixture.which(t), W.abs .. "/tools/" .. t } end
-local sh_abs = fixture.which("bash")
-if not sh_abs then T:refuse("no-bash") end
-local r = T:run{ sh_abs, GUARD, cwd = ROOT, env = { PATH = W.abs .. "/tools" }, env_unset = { "TILLANDSIAS_*" } }
+local r = T:run{ RUNNER, "script", "run", GUARD, cwd = ROOT, env = { PATH = W.abs .. "/tools" }, env_unset = { "TILLANDSIAS_*" } }
 T:arm("1 no podman is blocked, not healthy", text.trim(r.stdout or "") == "blocked:enclave-service-health:no-podman", (r.stdout or "") .. (r.stderr or ""))
 local o, err, rc = run{ up"vault", up"proxy", up"router" }
 T:arm("2 all running: ok, rc 0", o == tally("ok", 3, 3, 0, 0, 0) and rc == 0, o)
@@ -133,7 +142,7 @@ for _, c in ipairs{ "grace", "held", "restarted", "flapping", "unattended" } do 
 T:arm("18 without --act it is still a reporter", log == "" and not spoke and has(err, "enclave-service-stopped:service=tillandsias-proxy"), log .. err)
 
 -- Mutants live beside a copy of the tree's layout only as text: the guard is run by path.
-local src = fs.read("scripts/check-enclave-service-health.sh")
+local src = fs.read("scripts/lua/check-enclave-service-health.lua")
 local function mutant(name, drop)
     local keep, cut, skip = {}, 0, 0
     for _, l in ipairs(text.lines(src)) do
@@ -142,14 +151,13 @@ local function mutant(name, drop)
         if skip > 0 then skip = skip - 1; cut = cut + 1 else keep[#keep + 1] = l end
     end
     fs.write(W.rel .. "/" .. name, table.concat(keep, "\n") .. "\n")
-    local p = T:run{ SH, "-n", W.abs .. "/" .. name }
-    return cut > 0 and p.code == 0 and W.abs .. "/" .. name
+    return cut > 0 and W.abs .. "/" .. name
 end
--- The grace if-block is five physical lines: its details string embeds a newline.
-local m = mutant("mutant-act.sh", function(l) return has(l, '-lt "$ACT_GRACE_S" ]; then') and 5 or nil end)
+-- The grace branch is two lines: its elseif and its details line.
+local m = mutant("mutant-act.lua", function(l) return has(l, "age_s < ACT_GRACE_S then") and 2 or nil end)
 if m then log, err = act(FRESH, nil, nil, m) else log, err = "", "grace block not removed cleanly" end
 T:arm("M without the grace guard the fresh stop IS fought", m and has(log, "start tillandsias-proxy"), log .. err)
-m = mutant("mutant-stale.sh", function(l) return has(l, 'health="stale-healthy"') and 1 or nil end)
+m = mutant("mutant-stale.lua", function(l) return has(l, 'health = "stale-healthy"') and 1 or nil end)
 if m then o, err = run(CORPSE, nil, HEALTHY, m) else err = "branch not removed" end
 T:arm("M without the stale branch the corpse reports podman's healthy", m and has(err, ":health=healthy"), err)
 

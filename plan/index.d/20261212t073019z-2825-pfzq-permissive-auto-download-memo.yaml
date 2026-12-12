@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-auto-download-permissive-models
+    order: 2825-pfzq
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, downloads, router, licences]
+    related: [2773-wubi, 2778-dy4p, 2809-hhbn]
+    title: "host router downloads permissive-licensed Experts models that fit the hardware, turning needs-download into a download"
+    context: |
+      OPERATOR DECISION, confirmed directly to memo in its own session on 2026-12-12T07:30Z, in answer to a direct question.
+      The coordinator macuahuitl-fedora relayed it first, and memo did not act on the relay alone. The operator's answer:
+      "Yes, approved as stated". The approval, as stated:
+        - Tillandsias may auto-download free-licensed models whose licence is on the permissive list, when they fit
+          the host's hardware, as part of zero-config Local Experts (2773-wubi).
+        - Gated or research-only terms are never accepted. There is no licence click-through. Anything outside the
+          permissive list still goes through the operator (the accept-licence flow).
+        - The download shows the model name and size.
+      NOT approved: relay-on-by-default (the Windows Lemonade relay stays opt-in).
+      This supersedes the earlier rule that the download policy is the operator's and models are never pulled, for
+      permissive-list models only.
+    next_action: "in the HOST router (it owns load and pull; never the forge): when the inventory (experts_inventory.rs) reports needs-download for a role model whose id maps to a permissive licence (licence_admits / PERMISSIVE_LICENCES) and whose size fits the measured host budget, download it on the host, announcing name and size; pin by sha where the pin table has one; never evict the main model; one download at a time; resumable; a typed refusal for non-permissive, gated, or does-not-fit"
+    exit_criteria:
+      - "a permissive model that fits is fetched host-side with name and size shown, then reported resident"
+      - "a non-permissive or gated model is never fetched; it stays needs-download with the licence reason"
+      - "a model too large for the host is never fetched"
+      - "the forge still cannot load or pull (403 host_owns_load holds)"
+    verifiable_closure: "fixture with a fake registry/HF endpoint: a permissive fitting model downloads (name+size line); a gated id, a non-permissive licence and an oversized model are refused by name (negative controls); the in-forge router still refuses /api/pull"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M. The operator's words are the authority. Relay-on-by-default stays unapproved.
+    events:
+    - {type: filed, ts: "2026-12-12T07:30:19Z", host: memo, summary: "operator approved permissive auto-download directly in memo's session"}

@@ -1,7 +1,7 @@
--- @trace order:2551-rclc, order:2554-acgr, spec:inference-policy-router
+-- @trace order:2551-rclc, order:2554-acgr, order:2809-uwxq, spec:inference-policy-router
 -- @class observing
--- @env OPENCODE_CONFIG_FILE OPENCODE_AUTH_LIST_FILE OPENCODE_MODELS_FILE OPENCODE_CLOUD_LIST_OUT
--- @read-env OPENCODE_CONFIG_FILE OPENCODE_AUTH_LIST_FILE OPENCODE_MODELS_FILE OPENCODE_CLOUD_LIST_OUT
+-- @env OPENCODE_CONFIG_FILE OPENCODE_AUTH_LIST_FILE OPENCODE_MODELS_FILE
+-- @read-env OPENCODE_CONFIG_FILE OPENCODE_AUTH_LIST_FILE OPENCODE_MODELS_FILE
 --
 -- opencode-cloud-agents.lua — the body of opencode_cloud_agents_config
 -- (images/default/lib-local-models.sh), run by `tillandsias-plan script run
@@ -13,8 +13,13 @@
 --                            NAMES only. An "OpenAI" line means a login exists.
 --   OPENCODE_MODELS_FILE     the text `opencode models openai` printed: the
 --                            model list of the OpenCode installed in this forge.
---   OPENCODE_CLOUD_LIST_OUT  where to write the allowed cloud models, one per
---                            line, for the router's /v1/route.
+--
+-- Output (stdout): line 1 is the new config as one-line JSON; every further
+-- line is `cloud-list:<model>`, one allowed cloud model (names only, never a
+-- key). The CALLER writes those to the router's OPENCODE_ROUTER_CLOUD_FILE:
+-- that file lives in the forge's $TMPDIR, outside the repository root, and
+-- the runtime's fs.* is repo-scoped (order 2809-uwxq), so this helper never
+-- writes it itself.
 --
 -- Big Pickle (cloud-big-pickle, in the overlay) is always allowed. With an
 -- OpenAI login, the LATEST version of each family Luna, Terra, Sol and Astra,
@@ -101,9 +106,8 @@ local function main()
         end
     end
 
-    local outp = env.get("OPENCODE_CLOUD_LIST_OUT") or ""
-    if outp ~= "" then fs.write(outp, table.concat(list, "\n") .. "\n") end
     print(json.encode(cfg))
+    for _, m in ipairs(list) do print("cloud-list:" .. m) end
 end
 
 local ok, err = pcall(main)

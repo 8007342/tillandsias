@@ -101,7 +101,7 @@ for _, e in ipairs({ "plan", "target", "methodology", "openspec", "crates" }) do
     if fs.exists(e) then proc.run({ argv = { "ln", "-s", ROOT .. "/" .. e, TREE .. "/" .. e }, timeout_ms = 10000 }) end
 end
 local function mpath(rel) return TREE .. "/" .. rel end
-for _, s in ipairs({ "scripts/freshness-inventory.sh", "scripts/select-work-batch.sh" }) do
+for _, s in ipairs({ "scripts/freshness-inventory.sh" }) do
     local src = fs.read(s)
     local m = src:gsub("LC_ALL=C ", "")
     write(mpath(s), m)
@@ -145,37 +145,9 @@ else ok("mutation arm: unpinned freshness-inventory emits '" .. table.concat(v, 
 -- ── 2. (retired) measure-bands is scripts/lua/measure-bands.lua (2699-7r59);
 -- scripts/lua/test-refusal-calibration-network.lua arm B4 covers it.
 
--- ── 3. select-work-batch.sh: frontier score, neglect=, p= ───────────────────
--- Runs against the real folded ledger (read-only). A refusal is a FAIL, not a
--- skip: without frontier lines there is nothing to assert.
-local function frontier(script)
-    local raw = inject({ SH, script, "linux" })
-    local vals = {}
-    for line in raw:gmatch("[^\n]+") do
-        if line:sub(1, 9) == "frontier\t" then
-            local f = {}
-            for x in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = x end
-            vals[#vals + 1] = f[2] or ""
-            vals[#vals + 1] = (f[6] or ""):gsub("^neglect=", "")
-            vals[#vals + 1] = (f[7] or ""):gsub("^p=", "")
-        end
-    end
-    return raw, vals
-end
-local raw, sv = frontier(ROOT .. "/scripts/select-work-batch.sh")
-local refusal = raw:match("\n?(refused:no%-plan%-binary[^\n]*)")
-if refusal then
-    -- A precondition, not a verdict: named skip, so the arm is visibly not scored.
-    skipped = skipped + 2
-    out.line("  skip: select-work-batch arms — " .. refusal)
-else
-    good, bv = every_dot(sv)
-    if good then ok("select-work-batch frontier fields all dot-decimal (" .. #sv .. " values) under " .. COMMA)
-    else bad("select-work-batch emitted '" .. bv .. "' under " .. COMMA .. " (want dot decimal)") end
-    local _, mv = frontier(mpath("scripts/select-work-batch.sh"))
-    if every_dot(mv) then bad("mutation arm vacuous: unpinned select-work-batch still all-dot")
-    else ok("mutation arm: unpinned select-work-batch emits '" .. tostring(mv[1]) .. "' (red as it must be)") end
-end
+-- ── 3. (retired) select-work-batch is scripts/lua/select-work-batch.lua (2792-7j8a):
+-- it formats with string.format and runs no awk, and the script runner does not
+-- forward LC_ALL, so no caller locale can reach its numbers.
 
 -- ── 4. pre-commit-openspec.sh: static — every %.Nf awk carries the pin ──────
 local unpinned = {}
