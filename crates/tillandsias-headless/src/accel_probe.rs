@@ -3410,7 +3410,7 @@ pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
-    None
+    wsl_browser_gpu_from(false, false, &[])
 }
 
 #[cfg(target_os = "linux")]
