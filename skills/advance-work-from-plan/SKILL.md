@@ -1035,7 +1035,7 @@ status `ready`. The packet closes only when every agent named in
 0b. **Emit this cycle's flow record — EVERY cycle, on EVERY host.** Right after
     the metrics run above and before Finalization commits:
     ```bash
-    scripts/cycle-metrics.sh --emit-flow \
+    tillandsias-plan metrics-emit flow \
       host=<this-host> \
       batch_epic=<from select-work-batch `batch: epic=`> \
       batch_seed=<from `batch: seed=`> \

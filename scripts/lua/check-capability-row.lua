@@ -2,10 +2,11 @@
 -- @trace order:850-bif2, order:859-b2zc, order:889-ewvt, order:1159-g96c, order:1165-xkjh, order:2790-6788, spec:accel-capability-probe
 --
 -- check-capability-row.lua — is THIS host visible, and current, in the capability matrix?
--- Stage 1 of the port of scripts/check-capability-row.sh (2790-6788): this file runs BESIDE
--- the .sh, and scripts/lua/test-capability-row-lua-parity.lua drives both through the .sh's
--- own 25 scenarios and demands the same stdout, exit code and stderr. The .sh keeps the
--- rationale for every rule until stage 2 retires it; read it there. Summary of the verdicts:
+-- Ported from scripts/check-capability-row.sh (stage 1 2790-6788, stage 2 2807-srgq), which
+-- is retired. scripts/lua/test-check-capability-row.lua holds the .sh fixture's 26 scenarios,
+-- each on its pinned verdict. The rationale for every rule (850-bif2 visibility, 889-ewvt
+-- truth against a live probe, 1159-g96c/1165-xkjh per-locus rows) is in the .sh's comments:
+-- `git show c9b28c7e8:scripts/check-capability-row.sh`. Summary of the verdicts:
 --
 --   ok:capability-row-current:<host>       row agrees with a live probe and is < MAX_AGE old
 --   ok:capability-row-reported:<host>      the probe cannot run here; the newest row is not expired
@@ -30,7 +31,13 @@ p="$(resolve_plan_binary)" || p=""
 printf 'plan=%s\n' "$p"
 printf 'platform=%s\n' "$(tillandsias_agent_platform)"
 printf 'host=%s\n' "$(tillandsias_lower "$(tillandsias_agent_workstation)")"
-]==], { strict = false, timeout_ms = 60000 })
+]==], { strict = false, timeout_ms = 60000,
+    -- HOSTNAME is an identity source (agent-identity.sh rung 3). The child gets an
+    -- allowlisted environment, and a bash that does not inherit HOSTNAME sets its own
+    -- from the kernel, so an empty or overridden caller value was silently replaced.
+    -- Forwarded as given, empty included (2807-srgq: caught when the host-resolution
+    -- fixture first drove the Lua).
+    env = { HOSTNAME = env.get("HOSTNAME") } })
 local kv = {}
 for l in ((id.stdout or "") .. "\n"):gmatch("([^\n]*)\n") do
     local k, v = l:match("^(%w+)=(.*)$"); if k then kv[k] = v end

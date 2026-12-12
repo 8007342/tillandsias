@@ -1,12 +1,10 @@
 # The .sh deciders allowed to exist (1384-bxhk). May only SHRINK.
 scripts/check-archive-answerability.sh
-scripts/check-capability-row.sh
 scripts/check-credential-channel.sh
 scripts/check-enclave-service-health.sh
 scripts/check-host-tools.sh
 scripts/check-issue-citation-convention.sh
 scripts/check-mcp-expert-health.sh
-scripts/check-nix-builder-e2e.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh

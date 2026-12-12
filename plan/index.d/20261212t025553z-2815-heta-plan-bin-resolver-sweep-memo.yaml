@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: fixtures-resolve-plan-binary-through-shared-resolver
+    order: 2815-heta
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [gate, fixtures, lua]
+    related: [2813-xihx]
+    title: "131 Lua scripts read TILLANDSIAS_PLAN_BIN directly; move them to common.fixture.plan_binary() and ratchet it"
+    context: |
+      2813-xihx (#2365): build.sh's _run_lua_decider hands its resolved runner as TILLANDSIAS_SCRIPT_RUNNER_BIN
+      (1570-mxcg). A fixture that reads only TILLANDSIAS_PLAN_BIN and falls back to <root>/target/release
+      spawns a missing path in a fresh worktree. The coordinator says this is the same class as yoga's two
+      evictions this week. 131 files under scripts/lua and lib/lua read env.get("TILLANDSIAS_PLAN_BIN") directly.
+    next_action: "make common.fixture.plan_binary() read TILLANDSIAS_PLAN_BIN, then TILLANDSIAS_SCRIPT_RUNNER_BIN, then the probe, accepting only a binary that runs; move every direct reader to it; add a ratchet refusing a new direct env.get of TILLANDSIAS_PLAN_BIN outside the resolver, with a negative control; land as one train with #2365"
+    exit_criteria:
+      - "no Lua script outside common.fixture reads TILLANDSIAS_PLAN_BIN directly (or each remaining one is allowlisted with a reason)"
+      - "the ratchet refuses a planted direct reader"
+    verifiable_closure: "ratchet litmus: the live tree is clean, a planted reader is refused, an allowlisted one passes; the instant pre-build suite stays green in a worktree with no target/"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M (mechanical). Stacks on work/2813-xihx so both land as one train.
+    events:
+    - {type: filed, ts: "2026-12-12T02:55:53Z", host: memo, summary: "coordinator asked for the sweep after #2365"}
+    - {type: claimed, ts: "2026-12-12T02:55:53Z", host: memo, summary: "memo claims"}

@@ -2122,6 +2122,11 @@ ensure_forge_spec_index() {
         fi
         sleep 20
     done
+    # ORDER 2810-m76n: the per-chunk embedding store lives on the per-project
+    # cache volume (tillandsias-forge-cache-<project>, survives --rm), so the
+    # next forge reuses every chunk this one finished, even if it is killed
+    # mid-build. Keyed inside by embedder id + prefix + dims.
+    export TILLANDSIAS_SPEC_INDEX_STORE="${TILLANDSIAS_SPEC_INDEX_STORE:-${TILLANDSIAS_PROJECT_CACHE:-/home/forge/.cache/tillandsias-project}/spec-index-store}"
     rc=0
     if [ -n "$generic" ]; then
         verdict="$(bash "$generic" build "$project_dir" 2>>/tmp/forge-lifecycle.log)" || rc=$?

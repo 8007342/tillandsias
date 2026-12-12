@@ -1,6 +1,6 @@
 -- @trace order:2778-2fby
 --
--- fake-endpoint.lua — a TEST DOUBLE for an OpenAI-compatible chat endpoint,
+-- fake-endpoint.lua — a TEST DOUBLE for an OpenAI-compatible chat (and embeddings) endpoint,
 -- used only by `experts-acceptance-a.lua dry-run-fake` to prove the scoring.
 -- It is never called by a live arm. Args: <request.json> <tasks-root> <response.json>.
 -- It writes one chat.completion JSON to <response.json>:
@@ -11,6 +11,35 @@
 
 local reqfile, tasks, respfile = arg[1], arg[2], arg[3]
 local req = json.parse(fs.read(reqfile))
+
+-- @trace order:2772-mp9f
+-- EMBEDDINGS (arg[4] = embed-oracle | embed-collapsed), used only by
+-- experts-acceptance-a-retrieval.lua's fake modes: one /v1/embeddings reply.
+--   embed-oracle     one-hot per task id: a prompt ("Task <id>.") and that
+--                    task's `convention` get the same axis (perfect retrieval)
+--   embed-collapsed  one vector for every input (the negative control)
+if req.input ~= nil then
+    local fmode = arg[4] or "embed-oracle"
+    local ids, conv = {}, {}
+    for _, p in ipairs(fs.walk(tasks)) do
+        local id = p:sub(#tasks + 2):match("^([^/]+)/task%.yaml$")
+        if id then ids[#ids + 1] = id; conv[tostring(yaml.parse(fs.read(p)).convention)] = id end
+    end
+    table.sort(ids)
+    local axis = {}
+    for i, id in ipairs(ids) do axis[id] = i end
+    local data = {}
+    for i, text in ipairs(req.input) do
+        local v = {}
+        for k = 1, #ids + 1 do v[k] = 0 end
+        local id = text:match("^Task ([%w%-]+)%.") or conv[text]
+        if fmode == "embed-oracle" and id and axis[id] then v[axis[id]] = 1 else v[#ids + 1] = 1 end
+        data[i] = { object = "embedding", index = i - 1, embedding = v }
+    end
+    fs.write(respfile, json.encode({ object = "list", model = req.model, data = data,
+        usage = { prompt_tokens = 0, total_tokens = 0 } }) .. "\n")
+    verdict.emit("ok:fake-endpoint:embeddings:" .. fmode .. ":" .. #data, 0)
+end
 local user = req.messages[#req.messages].content
 local id = user:match("^Task ([%w%-]+)%.")
 
