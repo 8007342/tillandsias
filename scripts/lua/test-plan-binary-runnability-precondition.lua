@@ -108,6 +108,9 @@ local cenv = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 for _, k in ipairs({ "TILLANDSIAS_PLAN_BIN", "TOOLBOX_PATH", "container", "TILLANDSIAS_SKIP_TOOLBOX" }) do
     local v = env.get(k); if v and v ~= "" then cenv[k] = v end
 end
+-- 2800-fxsm: hand the runner resolved above down by absolute path; with no caller
+-- override (the default-target regime) the control otherwise had no plan binary.
+if not cenv.TILLANDSIAS_PLAN_BIN then cenv.TILLANDSIAS_PLAN_BIN = RUNNER end
 local c = run({ RUNNER, "script", "run", ROOT .. "/" .. FIXTURE }, { cwd = ROOT, env = cenv })
 local co = (c.stdout or "") .. (c.stderr or "")
 arm("5 CONTROL: a runnable binary still folds the base and runs the ledger arms",

@@ -1,6 +1,6 @@
 -- @trace order:889-twhe, order:881-29me, order:863-iicc, order:1507-e693, order:2212-2m8s
 -- inputs: scripts/hooks/pre-push-local-gate.sh scripts/plan-binary-probe.sh scripts/gate-stamp.sh scripts/common.sh scripts/lua/check-issue-citation-convention.lua lib/lua/common/ crates/tillandsias-plan/ build.sh plan/inbox/codex.md plan/index.yaml plan/issues/README.md plan/issues/linux-next-work-queue-2026-05-25.md scripts/plan-lane-paths.txt
--- @env CARGO_TARGET_DIR
+-- @env CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-pre-push-issue-capture-lane.lua — PORTED from
 -- test-pre-push-issue-capture-lane.sh (2212-2m8s), same arms, same lines. Pins
@@ -105,6 +105,10 @@ local probe = text.trim(proc.run{ argv = { SH, W .. "/resolve.sh" }, env = HENV 
 -- msys: os error 123, and the fixture skipped green).
 if probe:sub(1, 2) == "./" then probe = root .. "/" .. probe:sub(3)
 elseif probe ~= "" and not fixture.is_abs(probe) then probe = root .. "/" .. probe end
+-- 2800-fxsm: in the default-target regime (no CARGO_TARGET_DIR, no plan binary on
+-- PATH) the shell probe finds nothing, though the runner executing this file is a
+-- runnable plan binary given absolute by the runtime: hand THAT down.
+if probe == "" then probe = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 probe = fixture.native_path(probe)
 local why, found_but_broken = "", nil
 if probe ~= "" then
@@ -149,6 +153,10 @@ if probe == "" then
     log.raw("  they say. This is host state, not a lane defect (1058-fenk).")
 elseif proc.run{ argv = { probe, "--index", "plan/index.yaml", "check" }, cwd = WC, env = HENV }.ok then
     ok("PRECONDITION: the scratch base ledger folds")
+    -- 2800-fxsm: the hook in the scratch tree resolves its own binary, and with no
+    -- CARGO_TARGET_DIR (the default-target regime) it finds none: hand the one
+    -- resolved and RUN here down, absolute, from the first arm.
+    HENV.TILLANDSIAS_PLAN_BIN = probe
 else
     cleanup()
     log.raw("FAIL: PRECONDITION — the scratch base ledger does not fold; the arms below would fail for an environment reason, not a lane defect")
