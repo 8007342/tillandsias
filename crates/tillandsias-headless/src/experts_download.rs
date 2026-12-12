@@ -1698,7 +1698,12 @@ mod tests {
                     fs::write(rd.join("blobs").join(&h), &content).unwrap();
                     let link = rd.join("snapshots").join(REV).join(format!("{model}.gguf"));
                     let _ = fs::remove_file(&link);
+                    // A real hub links the snapshot to the blob; off unix the
+                    // verifier also accepts a copy (it hashes the file).
+                    #[cfg(unix)]
                     std::os::unix::fs::symlink(Path::new("../../blobs").join(&h), &link).unwrap();
+                    #[cfg(not(unix))]
+                    fs::write(&link, &content).unwrap();
                 }
                 let _ = write!(
                     s,
