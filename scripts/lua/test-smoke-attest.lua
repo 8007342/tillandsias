@@ -23,7 +23,7 @@
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run("smoke-attest", "no repo") end
-local BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or require("common.fixture").named_plan_binary() or ""
+local BIN = require("common.fixture").plan_binary()
 if BIN == "" then
     local ctd = env.get("CARGO_TARGET_DIR") or ""
     BIN = (ctd ~= "" and ctd or ROOT .. "/target") .. "/release/tillandsias-plan"
@@ -36,7 +36,9 @@ end
 local S = ROOT .. "/target/plan-scratch/smoke-attest-" .. time.iso_utc():gsub("[^%w]", "") .. "-" .. math.random(100000, 999999)
 local R, E = S .. "/repo", S .. "/repo/ev"
 local GENV = { GIT_AUTHOR_NAME = "f", GIT_AUTHOR_EMAIL = "f@x", GIT_COMMITTER_NAME = "f", GIT_COMMITTER_EMAIL = "f@x",
-               GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_NOSYSTEM = "1", TILLANDSIAS_SMOKE_HOST = "fixturehost" }
+               GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_NOSYSTEM = "1", TILLANDSIAS_SMOKE_HOST = "fixturehost",
+               -- the checkout-resolved, absolute binary: the child runs on a scratch root with no target/ (2815-heta)
+               TILLANDSIAS_SCRIPT_RUNNER_BIN = BIN }
 local function sh(argv, cwd)
     local r = proc.run({ argv = argv, cwd = cwd or R, env = GENV, timeout_ms = 120000 })
     return (r.status == "exited") and r.code or -1, text.trim((r.stdout or "") .. (r.stderr or ""))

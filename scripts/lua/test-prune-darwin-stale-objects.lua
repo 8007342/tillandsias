@@ -19,7 +19,7 @@ local fixture = require "common.fixture"
 local T = fixture.new("prune-darwin-stale-objects")
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if not PLAN or PLAN == "" then PLAN = fixture.named_plan_binary() end
+if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then
     T:skip("no-plan-binary (TILLANDSIAS_SCRIPT_RUNNER_BIN or TILLANDSIAS_PLAN_BIN)")
 end

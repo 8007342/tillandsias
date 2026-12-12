@@ -94,7 +94,8 @@ if STATUS_FILE ~= "" then
 else
     local BIN = named_plan_bin()
     if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
-    if BIN == nil or BIN == "" then BIN = "tillandsias-plan" end
+    if BIN == nil or BIN == "" then BIN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() end
+    if BIN == "" then summary0("no-plan-binary") end
     local q = proc.run({ argv = { BIN, "query", "--json", "--limit", "1000000" }, cwd = ROOT, timeout_ms = 300000 })
     if q.code ~= 0 or q.stdout == nil or q.stdout == "" then summary0("no-plan-binary") end
     local rows = json.parse(q.stdout)

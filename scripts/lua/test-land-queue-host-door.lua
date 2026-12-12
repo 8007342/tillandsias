@@ -38,7 +38,7 @@ local function door(extra)
         TILLANDSIAS_HOST_DOOR_MEMINFO = meminfo(1000, 900),
         TILLANDSIAS_HOST_DOOR_DISK_GB = "0", TILLANDSIAS_HOST_DOOR_TMP_GB = "0" }
     for k, v in pairs(extra or {}) do e[k] = v end
-    local argv = { PLAN or "tillandsias-plan", "script", "run", ROOT .. "/scripts/lua/land-queue-host-door.lua" }
+    local argv = { PLAN or T:refuse("no-plan-binary", "set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN"), "script", "run", ROOT .. "/scripts/lua/land-queue-host-door.lua" }
     argv.env = e
     argv.cwd = ROOT
     local r = T:run(argv)

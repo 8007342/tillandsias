@@ -19,7 +19,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("merge-floor-min")
-local BIN = fixture.named_plan_binary()
+local BIN = fixture.plan_binary()
 if not BIN or BIN == "" then T:refuse("no-plan-binary", "set TILLANDSIAS_PLAN_BIN (the litmus step does)") end
 
 local PIPE = "scripts/portability/pipe-site-floor.txt"

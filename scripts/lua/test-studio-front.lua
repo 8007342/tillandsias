@@ -40,7 +40,9 @@ if c0 ~= 0 or v0 ~= "ok:studio-front:4-arms" then
     verdict.emit("violation:studio-front:arm0-judge", 1)
 end
 
-local plan = proc.run{ argv = { "tillandsias-plan", "script", "run",
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then verdict.emit("could-not-run:studio-front:no-plan-binary", 3) end
+local plan = proc.run{ argv = { PLAN, "script", "run",
     "scripts/lua/build-studio-registry.lua", "--", "--check" }, timeout_ms = 60000 }
 if not (plan.stdout or ""):find("ok:studio%-registry:fresh:") then
     verdict.emit("violation:studio-front:registry-json-stale:run-build-studio-registry.lua", 1)

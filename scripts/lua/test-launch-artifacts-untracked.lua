@@ -20,7 +20,7 @@
 --
 -- Usage: TILLANDSIAS_PLAN_BIN=<bin> tillandsias-plan script run scripts/lua/test-launch-artifacts-untracked.lua
 
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or require("common.fixture").named_plan_binary() or ""
+local PLAN = require("common.fixture").plan_binary()
 if PLAN == "" then
     verdict.emit("skip:launch-artifacts-untracked-fixture:no-script-runner — set TILLANDSIAS_PLAN_BIN", 0)
 end

@@ -28,8 +28,8 @@ end
 local PLAN = env.get("TILLANDSIAS_E2E_STEP2_PLAN")
 if PLAN == nil or PLAN == "" then
     PLAN = nil
-    for _, c in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan", "tillandsias-plan" }) do
-        if answers(c) then PLAN = c; break end
+    for _, c in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan", (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() }) do
+        if c ~= "" and answers(c) then PLAN = c; break end
     end
 end
 if not PLAN then verdict.emit("could-not-run:e2e-step2-linux:no-plan-binary", 2) end

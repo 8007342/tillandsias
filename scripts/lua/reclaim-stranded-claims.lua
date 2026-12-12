@@ -90,7 +90,7 @@ local function answers(bin)
 end
 local PLAN
 for _, c in ipairs{ named_plan_bin() or "", env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "",
-                    "target/release/tillandsias-plan", "tillandsias-plan" } do
+                    "target/release/tillandsias-plan", (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() } do
     if c ~= "" and answers(c) then PLAN = c; break end
 end
 if not PLAN then cnr("no-plan-binary") end

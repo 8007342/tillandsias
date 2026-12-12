@@ -93,9 +93,10 @@ if PLAN == "" then
     if fs.exists(ROOT .. "/target/release/tillandsias-plan") then
         PLAN = ROOT .. "/target/release/tillandsias-plan"
     else
-        PLAN = "tillandsias-plan"
+        PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)()
     end
 end
+if PLAN == "" then cnr("no-plan-binary") end
 if not ok(run({ PLAN, "capabilities" }, 30000)) then cnr("no-plan-binary") end
 
 local audit

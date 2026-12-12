@@ -26,7 +26,8 @@ local DECIDER = ROOT .. "/scripts/lua/check-sigpipe-verdict-pipelines-added.lua"
 if not fs.read("scripts/lua/check-sigpipe-verdict-pipelines-added.lua") then
     verdict.could_not_run("census-sigpipe-verdict-fixture", "decider absent")
 end
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or require("common.fixture").named_plan_binary() or "tillandsias-plan"
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then verdict.could_not_run("census-sigpipe-verdict-fixture", "no plan binary: set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local REL = "target/plan-scratch/knjy-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local W = ROOT .. "/" .. REL
 

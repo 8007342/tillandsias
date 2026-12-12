@@ -22,8 +22,10 @@
 
 local RECORD = "images/image-pins.yaml"
 
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then verdict.emit("blocked:refresh-image-pins:no-plan-binary", 2) end
 local census = proc.run({
-    argv = { "tillandsias-plan", "script", "run", "scripts/lua/check-image-pins.lua", "--", "--census" },
+    argv = { PLAN, "script", "run", "scripts/lua/check-image-pins.lua", "--", "--census" },
     timeout_ms = 60000,
 })
 if census.status ~= "exited" or census.code ~= 0 then

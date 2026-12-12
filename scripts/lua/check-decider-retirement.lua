@@ -132,9 +132,10 @@ if PLAN == "" then
     if fs.exists(SELF_ROOT .. "/target/release/tillandsias-plan") then
         PLAN = SELF_ROOT .. "/target/release/tillandsias-plan"
     else
-        PLAN = "tillandsias-plan"
+        PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)()
     end
 end
+if PLAN == "" then cnr("no-plan-binary") end
 
 -- run_decider(name) -> first stdout line, stderr. Each decider is driven
 -- through its OWN root seam, never by editing it.

@@ -9,7 +9,7 @@ local SUBJECT = "scripts/lua/build-root-placement.lua"
 if not fs.exists(SUBJECT) then
     verdict.emit("violation:build-root-placement-fixture:no-subject", 1, SUBJECT .. " does not exist (1802-fbld)")
 end
-local PLAN = require("common.fixture").named_plan_binary()
+local PLAN = require("common.fixture").plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("build-root-placement-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

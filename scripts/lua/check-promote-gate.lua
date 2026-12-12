@@ -69,13 +69,14 @@ if not TAG then usage() end
 
 local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
-if PLAN == "" then PLAN = "tillandsias-plan" end
+if PLAN == "" then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() end
 local function run(argv)
     local ok, r = pcall(proc.run, { argv = argv, timeout_ms = 120000 })
     if not ok or r.status ~= "exited" then return -1, "" end
     return r.code, text.trim(r.stdout or "")
 end
 local function cnr(why) verdict.emit("could-not-run:promote-gate:" .. why, 3) end
+if PLAN == "" then cnr("no-plan-binary") end
 local bad = {}
 
 -- the ledger this checkout shows is trunk's

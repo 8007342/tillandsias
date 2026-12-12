@@ -14,6 +14,9 @@
 --   7 the ratchet is wired into build.sh
 --   8 a reader line carrying `plan-bin-env-ok: <reason>` passes
 --   9 the marker with no reason is still refused
+--  10 NEGATIVE CONTROL: a planted `or "tillandsias-plan"` PATH fallback is refused
+--  11 a policy fixture's argv evaluated as data, and a cargo -p crate name, pass
+--  12 a bare-name list at an allowlisted path passes
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-no-direct-plan-bin-env.lua
 -- Verdict: ok:no-direct-plan-bin-env-fixture:<n> arms | violation:... | refused:...
@@ -74,5 +77,18 @@ T:arm("8 a reader marked with a reason passes", x.ok and x.rc == 0, x.why)
 
 x = run(tree{ ["scripts/lua/bare.lua"] = 'local p = env.get("' .. VAR .. '") -- plan-bin-env-ok:\n' })
 T:arm("9 the marker with no reason is refused", x.ok and x.rc == 1 and x.err:find("scripts/lua/bare.lua:1:", 1, true) ~= nil, x.why)
+
+-- COMPOSED, as VAR is: this file names the bare binary only as data.
+local BIN = "tillandsias" .. "-plan"
+x = run(tree{ ["scripts/lua/fallback.lua"] = '-- planted\nlocal PLAN = named or "' .. BIN .. '"\n' })
+T:arm("10 NEGATIVE CONTROL a planted bare PATH fallback is refused by file and line",
+    x.ok and x.rc == 1 and x.err:find("bare tillandsias-plan spawn or fallback: scripts/lua/fallback.lua:2:", 1, true) ~= nil, x.why)
+
+x = run(tree{ ["scripts/lua/policy-data.lua"] = 'x = eval{ "' .. BIN .. '", "policy", "consent", "grant" }\n'
+    .. 'local b = { "cargo", "build", "-p", "' .. BIN .. '" }\n' })
+T:arm("11 a policy-data argv and a crate name pass", x.ok and x.rc == 0, x.why)
+
+x = run(tree{ ["scripts/lua/test-forge-plan-bin-staging.lua"] = 'for _, c in ipairs({ "tillandsias-otp", "' .. BIN .. '" }) do end\n' })
+T:arm("12 a bare-name list at an allowlisted path passes", x.ok and x.rc == 0, x.why)
 
 T:finish()

@@ -43,7 +43,8 @@ local RT = { CARGO_TARGET_DIR = T }
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
-if PLAN == nil or PLAN == "" then PLAN = "tillandsias-plan" end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+if PLAN == "" then verdict.could_not_run(NAME, "no plan binary: set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 
 local pass, fail = 0, 0
 local function step(name, r, must_pass)

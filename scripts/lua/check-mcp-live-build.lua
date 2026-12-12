@@ -70,11 +70,11 @@ end
 local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then
     PLAN = ROOT .. "/target/release/tillandsias-plan"
-    if run({ "test", "-x", PLAN }).code ~= 0 then PLAN = "tillandsias-plan" end
+    if run({ "test", "-x", PLAN }).code ~= 0 then PLAN = require("common.fixture").plan_binary() end
 end
 -- `unknown` when the file is unreadable or no hash comes back: never a guess.
 local function build_id(file)
-    if run({ "test", "-r", file }).code ~= 0 then return "unknown" end
+    if PLAN == "" or run({ "test", "-r", file }).code ~= 0 then return "unknown" end
     local r = run({ PLAN, "hash", "sha256", file })
     local s = trim(r.stdout)
     if r.code ~= 0 or s == "" or s:find("[^0-9a-f]") then return "unknown" end

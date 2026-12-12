@@ -72,7 +72,8 @@ if nonempty(override) then
 else
     local PLAN = named_plan_bin()
     if not nonempty(PLAN) then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
-    if not nonempty(PLAN) then PLAN = "tillandsias-plan" end
+    if not nonempty(PLAN) then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() end
+    if not nonempty(PLAN) then emit("unavailable:no-plan-binary", 2) end
     -- the workstation, as agent-identity.sh resolves it: TILLANDSIAS_WORKSTATION,
     -- else the host name, short and lower-cased
     local host = env.get("TILLANDSIAS_WORKSTATION")

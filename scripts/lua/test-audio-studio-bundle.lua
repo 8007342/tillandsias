@@ -19,9 +19,10 @@ local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then
     local top = text.trim(proc.run{ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }.stdout or "")
     PLAN = top .. "/target/release/tillandsias-plan"
-    if not fs.exists("target/release/tillandsias-plan") then PLAN = "tillandsias-plan" end
+    if not fs.exists("target/release/tillandsias-plan") then PLAN = require("common.fixture").plan_binary() end
 end
 
+if PLAN == "" then verdict.emit("could-not-run:audio-studio-bundle-fixture:no-plan-binary", 3) end
 local REL = "target/plan-scratch/audio-studio-bundle-fixture-" .. time.iso_utc():gsub("[^%w]", "") .. "-" .. math.random(100000, 999999)
 local function dir(name) local d = REL .. "/" .. name; fs.mkdir(d); return d end
 fs.mkdir(REL)

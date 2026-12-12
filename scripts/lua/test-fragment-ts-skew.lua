@@ -25,7 +25,7 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-fragment-ts-skew.lua
 
 local CHECK = "scripts/lua/check-fragment-ts-skew.lua"
-local PLAN = require("common.fixture").named_plan_binary()
+local PLAN = require("common.fixture").plan_binary()
 if not PLAN or PLAN == "" then verdict.could_not_run("fragment-ts-skew-fixture", "set TILLANDSIAS_PLAN_BIN to the plan binary under test") end
 local function run(argv, opts)
     local spec = { argv = argv, timeout_ms = 120000 }

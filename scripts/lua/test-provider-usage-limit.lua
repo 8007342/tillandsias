@@ -83,7 +83,7 @@ else
     local PATH0 = env.get("PATH") or "/usr/bin:/bin"
     -- 2706-2aqu: the library's clock runs on the plan binary's helper runner, named
     -- explicitly so a host without tillandsias-plan on PATH still has one.
-    local PLAN = require("common.fixture").named_plan_binary() or ""
+    local PLAN = require("common.fixture").plan_binary() or ""
     if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 
     local function bash(case, body, extra_env)
@@ -196,7 +196,7 @@ else
     local L = ROOT .. "/images/default/lua/provider-limit.lua"
     local bad = {}
     for _, ep in ipairs({ 0, 951782400, 1709164800, 1796734921, 4107542399 }) do
-        local got = text.trim(proc.run({ argv = { PLAN ~= "" and PLAN or "tillandsias-plan", "script", "run", "--helper", L, "--", "utc", tostring(ep) }, timeout_ms = 30000 }).stdout or "")
+        local got = text.trim(proc.run({ argv = { PLAN ~= "" and PLAN or require("common.fixture").plan_binary(), "script", "run", "--helper", L, "--", "utc", tostring(ep) }, timeout_ms = 30000 }).stdout or "")
         local d = proc.run({ argv = { "date", "-u", "-d", "@" .. ep, "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 5000 })
         if d.code ~= 0 then d = proc.run({ argv = { "date", "-u", "-r", tostring(ep), "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 5000 }) end
         local want = text.trim(d.stdout or "")

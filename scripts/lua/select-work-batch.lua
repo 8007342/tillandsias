@@ -143,7 +143,9 @@ local function resolve_plan(allow_override)
     local cands = {}
     if ctd ~= "" then cands[#cands + 1] = ctd .. "/release/tillandsias-plan" end
     cands[#cands + 1] = ROOT .. "/target/release/tillandsias-plan"
-    cands[#cands + 1] = "tillandsias-plan" -- a bare name: the spawn searches PATH
+    -- the runner build.sh's _run_lua_decider hands down (1570-mxcg), never a bare
+    -- PATH name: a stale ~/.local/bin copy evicted #2353 (2815-heta)
+    cands[#cands + 1] = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
     if ctd ~= "" then cands[#cands + 1] = ctd .. "/debug/tillandsias-plan" end
     cands[#cands + 1] = ROOT .. "/target/debug/tillandsias-plan"
     for _, c in ipairs(cands) do

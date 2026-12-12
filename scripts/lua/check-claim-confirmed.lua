@@ -77,7 +77,8 @@ local abs_plan = ROOT .. "/" .. rel_plan
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = named_plan_bin() end
-if PLAN == nil or PLAN == "" then PLAN = "tillandsias-plan" end
+if PLAN == nil or PLAN == "" then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() end
+if PLAN == "" then say("could-not-run:no-plan-binary:set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN", 3) end
 
 -- order -> packet_id, through the fold (the status row's third column).
 local pid = nil

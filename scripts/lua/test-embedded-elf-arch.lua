@@ -14,7 +14,7 @@
 -- Usage: tillandsias-plan script run scripts/lua/test-embedded-elf-arch.lua
 
 local SUBJECT = "scripts/lua/check-embedded-elf-arch.lua"
-local PLAN = require("common.fixture").named_plan_binary()
+local PLAN = require("common.fixture").plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("embedded-elf-arch-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
