@@ -20,13 +20,13 @@ critical_path:
   - step: "the live tree is clean; a planted direct or aliased reader is refused; an allowlisted reader, a comment, a writer and the shared resolver pass; the ratchet is wired into build.sh"
     command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-no-direct-plan-bin-env.lua 2>&1"
     timeout_ms: 120000
-    success_pattern: "^ok:no-direct-plan-bin-env-fixture:7 arms$"
-    expected_behavior: "ok:no-direct-plan-bin-env-fixture:7 arms"
+    success_pattern: "^ok:no-direct-plan-bin-env-fixture:9 arms$"
+    expected_behavior: "ok:no-direct-plan-bin-env-fixture:9 arms"
 
 observability:
   traces:
     - "@trace spec:ci-release"
-  expected_log: "seven arms: live tree clean, planted env.get reader refused (negative control), planted alias reader refused, allowlisted reader passes, comment and writer pass, shared resolver passes, wired into build.sh"
+  expected_log: "nine arms: live tree clean, planted env.get reader refused (negative control), planted alias reader refused, allowlisted reader passes, comment and writer pass, shared resolver passes, wired into build.sh, a reasoned plan-bin-env-ok line passes, a reasonless marker is refused"
   log_fields:
     spec: "ci-release"
     test: "no-direct-plan-bin-env-ratchet"

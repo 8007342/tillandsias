@@ -12,7 +12,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("validate-spec-cheatsheet-binding-fixture")
-local PLAN = fixture.plan_binary_or_nil()
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then T:refuse("no-plan-binary", "no tillandsias-plan to run the audit with") end
 if PLAN:sub(1, 2) == "./" then PLAN = fixture.repo_root() .. "/" .. PLAN:sub(3) end

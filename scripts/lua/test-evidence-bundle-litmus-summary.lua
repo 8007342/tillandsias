@@ -32,7 +32,7 @@ local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel"
 local REL = "target/plan-scratch/evidence-bundle-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local S = ROOT .. "/" .. REL
 fs.mkdir(REL)
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 local SUBJECT = ROOT .. "/scripts/lua/generate-evidence-bundle.lua"
 local passed, failed = 0, 0

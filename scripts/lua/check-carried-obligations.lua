@@ -71,6 +71,13 @@
 --
 -- Arguments: --landing  refuse a due, silent change (the land queue's mode).
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local BASE = env.get("TILLANDSIAS_CARRIED_BASE")
 if not BASE or BASE == "" then BASE = env.get("TILLANDSIAS_GATE_DIFF_BASE") end
 if not BASE or BASE == "" then BASE = "origin/linux-next" end
@@ -645,7 +652,7 @@ local function blocked_items()
     blocked_cache = {}
     local ok, listing = git({ "show", HEAD .. ":scripts/portability/shell-to-lua-blocked.txt" })
     if not ok then return blocked_cache end
-    local plan = require("common.fixture").plan_binary_or_nil()
+    local plan = named_plan_bin()
     if not plan or plan == "" then plan = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     for _, l in ipairs(lines(listing)) do
         local path, order = l:match("^%s*([^#%s]%S*)%s+(%d+%-%w+)%s*$")

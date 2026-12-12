@@ -106,7 +106,7 @@ end
 local SCRATCH = "target/bench-small-models"
 fs.mkdir("target")
 fs.mkdir(SCRATCH)
-local PLAN = require("common.fixture").plan_binary_or_nil() or "tillandsias-plan"
+local PLAN = require("common.fixture").named_plan_binary() or "tillandsias-plan"
 local function runs_clean(src)
     local f = SCRATCH .. "/candidate.lua"
     fs.write(f, src)

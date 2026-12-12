@@ -53,6 +53,13 @@
 --     directory's checkout. The .sh judged the checkout it lived in. A caller
 --     judging another checkout sets TILLANDSIAS_REPO_ROOT to it.
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local REMOTE = "origin"
 
 local function cnr(reason)
@@ -80,7 +87,7 @@ local function run(argv, timeout)
 end
 local function ok(r) return r.status == "exited" and r.code == 0 end
 
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then
     if fs.exists(ROOT .. "/target/release/tillandsias-plan") then

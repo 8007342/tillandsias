@@ -94,7 +94,7 @@ else
         block("no-such-questions:" .. QFILE, "the labelled question set is missing or empty",
             "pass --questions <JSONL {band,corpus,q} or a measure-bands TSV>")
     end
-    local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+    local PLAN = require("common.fixture").named_plan_binary() or ""
     if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
     local caps = proc.run{ argv = { PLAN, "capabilities" }, timeout_ms = 30000 }
     if caps.status ~= "exited" or caps.code ~= 0 then

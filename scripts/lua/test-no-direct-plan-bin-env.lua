@@ -12,6 +12,8 @@
 --   5 a comment naming the call, and a child env that WRITES the variable, pass
 --   6 the shared resolver passes
 --   7 the ratchet is wired into build.sh
+--   8 a reader line carrying `plan-bin-env-ok: <reason>` passes
+--   9 the marker with no reason is still refused
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-no-direct-plan-bin-env.lua
 -- Verdict: ok:no-direct-plan-bin-env-fixture:<n> arms | violation:... | refused:...
@@ -66,5 +68,11 @@ T:arm("6 the shared resolver passes", x.ok and x.rc == 0, x.why)
 
 local b = fs.read("build.sh") or ""
 T:arm("7 the ratchet is wired into build.sh", b:find("scripts/lua/check-no-direct-plan-bin-env.lua", 1, true) ~= nil, "not in build.sh")
+
+x = run(tree{ ["scripts/lua/marked.lua"] = 'local p = env.get("' .. VAR .. '") -- plan-bin-env-ok: foreign root\n' })
+T:arm("8 a reader marked with a reason passes", x.ok and x.rc == 0, x.why)
+
+x = run(tree{ ["scripts/lua/bare.lua"] = 'local p = env.get("' .. VAR .. '") -- plan-bin-env-ok:\n' })
+T:arm("9 the marker with no reason is refused", x.ok and x.rc == 1 and x.err:find("scripts/lua/bare.lua:1:", 1, true) ~= nil, x.why)
 
 T:finish()

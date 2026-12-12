@@ -26,7 +26,7 @@ local TMP = env.get("TMPDIR"); if TMP == nil or TMP == "" then TMP = "/tmp" end
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, env = BASE }).stdout or "")
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if PLAN == nil or PLAN == "" then
     -- proc.run denies `sh -c`, so plan-binary-probe.sh cannot be sourced.
     for dir in (BASE.PATH or ""):gmatch("[^:]+") do

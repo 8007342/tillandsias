@@ -31,6 +31,13 @@
 --   could-not-run:archiver-ready-set:instrument-exit-3   exit 1
 --   violation:archiver-ready-set:exit-<rc>               exit 1
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local child_env = {}
 local ctd = env.get("CARGO_TARGET_DIR")
 if ctd and ctd ~= "" then child_env.CARGO_TARGET_DIR = ctd end
@@ -79,7 +86,7 @@ local t0 = time.now_ms()
 -- With neither, or a runner too old for the tool's miss: word, the memo reads
 -- as a miss and the real check runs: never a hit nobody earned.
 local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if RUNNER == "" then RUNNER = require("common.fixture").plan_binary_or_nil() or "" end
+if RUNNER == "" then RUNNER = named_plan_bin() or "" end
 local function memo_tool(verb)
     if RUNNER == "" then return { ok = false, status = "exited", code = 1, stdout = "miss:no-plan-binary" } end
     return run({ RUNNER, "script", "run", "scripts/lua/archiver-check-memo.lua", "--", verb }, 60000)

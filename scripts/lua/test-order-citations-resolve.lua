@@ -31,7 +31,7 @@ local G = ROOT .. "/" .. G_REL
 local ok_g, GBODY = pcall(fs.read, G_REL)
 if not ok_g or not GBODY then verdict.could_not_run(NAME, "cannot read " .. G_REL) end
 
-local PLAN = fixture.plan_binary_or_nil()
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then verdict.could_not_run(NAME, "no plan binary") end

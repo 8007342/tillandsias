@@ -67,7 +67,7 @@ local function read_file(p)
     return r.stdout or ""
 end
 
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then
     PLAN = ROOT .. "/target/release/tillandsias-plan"
     if run({ "test", "-x", PLAN }).code ~= 0 then PLAN = "tillandsias-plan" end

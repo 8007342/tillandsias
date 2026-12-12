@@ -166,10 +166,17 @@ function M.plan_binary()
     return p
 end
 
--- The same answer with nil for a miss, for callers written against
--- env.get's contract (`x or fallback`, `x == nil`).
-function M.plan_binary_or_nil()
-    local p = M.plan_binary()
+-- ORDER 2815-heta. The binary the CALLER named, for a decider whose contract
+-- is "named, never searched" (a run with none is could-not-run, and a named
+-- path that does not run is the decider's own stale/no-binary verdict):
+-- TILLANDSIAS_PLAN_BIN verbatim, else TILLANDSIAS_SCRIPT_RUNNER_BIN verbatim
+-- (what build.sh's _run_lua_decider names, 1570-mxcg), else nil. Nothing is
+-- probed or run here; that is plan_binary()'s job. This is the env.get
+-- contract the 2815-heta sweep replaced, plus the runner a fresh worktree
+-- has when it has no target/ (2813-xihx).
+function M.named_plan_binary()
+    local p = declared_env("TILLANDSIAS_PLAN_BIN")
+    if p == "" then p = declared_env("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     if p == "" then return nil end
     return p
 end

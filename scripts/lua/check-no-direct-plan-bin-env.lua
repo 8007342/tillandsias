@@ -2,7 +2,7 @@
 -- @env TILLANDSIAS_PLAN_BIN_RATCHET_ROOT
 --
 -- check-no-direct-plan-bin-env.lua — ONE resolver reads TILLANDSIAS_PLAN_BIN:
--- common.fixture.plan_binary() (and its plan_binary_or_nil()). It also reads
+-- common.fixture.plan_binary() (and its named_plan_binary()). It also reads
 -- TILLANDSIAS_SCRIPT_RUNNER_BIN, the runner build.sh's _run_lua_decider hands
 -- every decider (1570-mxcg), then the shared probe. A script that reads
 -- TILLANDSIAS_PLAN_BIN itself and falls back to <root>/target/release spawns a
@@ -17,7 +17,10 @@
 -- env table, env.set) is not a read and is never refused.
 --
 -- ALLOWED: common/fixture.lua (the resolver) and the files in ALLOW below,
--- each with the reason the shared resolver cannot answer its question.
+-- each with the reason the shared resolver cannot answer its question; and a
+-- single line carrying `plan-bin-env-ok: <reason>` (the reason is required),
+-- used by deciders whose fixtures run them on a scratch root with no lib/lua,
+-- as the fallback of a pcall'd require of common.fixture.
 --
 -- TILLANDSIAS_PLAN_BIN_RATCHET_ROOT: a repo-relative tree to judge instead of
 -- the checkout (the litmus plants readers in a scratch repo).
@@ -71,7 +74,7 @@ for _, f in ipairs(files) do
             local n = 0
             for line in (body:gsub("\r", "") .. "\n"):gmatch("([^\n]*)\n") do
                 n = n + 1
-                if not line:match("^%s*%-%-") and line:find(READ) then
+                if not line:match("^%s*%-%-") and line:find(READ) and not line:find("plan%-bin%-env%-ok:%s*%S") then
                     sites[#sites + 1] = f .. ":" .. n .. ": " .. text.trim(line)
                 end
             end
@@ -82,7 +85,7 @@ end
 if #sites > 0 then
     for _, s in ipairs(sites) do err("direct TILLANDSIAS_PLAN_BIN reader: " .. s) end
     err("why  a script that reads TILLANDSIAS_PLAN_BIN itself misses TILLANDSIAS_SCRIPT_RUNNER_BIN (the runner build.sh hands every decider) and spawns a missing <root>/target/release path in a fresh worktree (2813-xihx, 2815-heta)")
-    err("remedy  use require(\"common.fixture\").plan_binary() (\"\" on miss) or plan_binary_or_nil(); if the script must read the variable itself, add it to ALLOW in scripts/lua/check-no-direct-plan-bin-env.lua with the reason")
+    err("remedy  use require(\"common.fixture\").plan_binary() (\"\" on miss) or named_plan_binary(); if the script must read the variable itself, add it to ALLOW in scripts/lua/check-no-direct-plan-bin-env.lua with the reason")
     verdict.emit("violation:" .. NAME .. ":" .. #sites, 1)
 end
 verdict.emit("ok:" .. NAME .. ":" .. checked .. " checked", 0)

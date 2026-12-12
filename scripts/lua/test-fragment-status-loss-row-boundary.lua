@@ -43,7 +43,7 @@ local GUARD = ROOT .. "/scripts/lua/check-fragment-status-loss.lua"
 local PRE_SHA = env.get("STATUS_LOSS_PIN_SHA") or "11e65bc86adfbcf35c21278278d4e37ff785b7cf"
 local LAST_SHA = env.get("STATUS_LOSS_LAST_SHA") or "537b09f6e4f4140bc1677eb6e65446ba3092c2a2"
 
-local PLAN = fixture.plan_binary_or_nil()
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then verdict.emit("skip:" .. NAME .. ":no-plan-binary", 0) end

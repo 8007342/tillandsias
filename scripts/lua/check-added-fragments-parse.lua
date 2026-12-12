@@ -33,6 +33,13 @@
 -- The repo is the CALLER's checkout (git in its PWD), as the .sh's was the
 -- checkout its copy sat in.
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local FRAG_DIR = "plan/index.d"
 local function run(argv, ms) return proc.run({ argv = argv, timeout_ms = ms or 120000 }) end
 local function okr(r) return r.status == "exited" and r.code == 0 end
@@ -51,7 +58,7 @@ end
 local function git(...) local a = { "git", "-C", ROOT }; for _, v in ipairs({ ... }) do a[#a + 1] = v end; return run(a) end
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() or "" end
+if PLAN == "" then PLAN = named_plan_bin() or "" end
 local caps = PLAN ~= "" and run({ PLAN, "capabilities" }, 30000) or { stdout = "" }
 local has_validate = false
 for _, l in ipairs(split(caps.stdout)) do if text.trim(l) == "validate-yaml" then has_validate = true end end

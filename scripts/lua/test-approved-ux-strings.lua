@@ -50,7 +50,7 @@ end
 local NEW = fs.read("scripts/lua/check-approved-ux-strings.lua")
 local fixture = require("common.fixture")
 local BASH = fixture.posix_shell()
-local PLAN = fixture.plan_binary_or_nil()
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if PLAN == "" then verdict.could_not_run("approved-ux-strings-fixture", "no plan binary") end

@@ -32,7 +32,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("fleet-msg-same-host")
 local SH = fixture.posix_shell()
-local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", fixture.plan_binary_or_nil() or ""
+local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", fixture.named_plan_binary() or ""
 if BIN == "" then
     local C = require("common.cargotest").new(T)
     BIN = C:build("tillandsias-headless", "tillandsias")

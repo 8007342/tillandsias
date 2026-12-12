@@ -12,8 +12,15 @@
 --   ok:ready-rows-with-landed-work:0                                   exit 0
 --   advisory:ready-rows-with-landed-work:<n> — ... (advisory)          exit 0
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function nonempty(s) return s ~= nil and s ~= "" end
-local BIN = require("common.fixture").plan_binary_or_nil()
+local BIN = named_plan_bin()
 if not nonempty(BIN) then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not nonempty(BIN) then
     verdict.could_not_run("ready-rows-with-landed-work", "no-plan-binary — set TILLANDSIAS_PLAN_BIN")

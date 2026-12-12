@@ -83,7 +83,7 @@ else
     local PATH0 = env.get("PATH") or "/usr/bin:/bin"
     -- 2706-2aqu: the library's clock runs on the plan binary's helper runner, named
     -- explicitly so a host without tillandsias-plan on PATH still has one.
-    local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+    local PLAN = require("common.fixture").named_plan_binary() or ""
     if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 
     local function bash(case, body, extra_env)

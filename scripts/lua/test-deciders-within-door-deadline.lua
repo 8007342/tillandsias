@@ -45,7 +45,7 @@ local DIR = env.get("TILLANDSIAS_DOOR_DECIDER_DIR")
 if DIR == nil or DIR == "" then DIR = "scripts" end
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if (PLAN == nil or PLAN == "") and fs.exists("target/release/tillandsias-plan") then
     PLAN = fixture_abs("target/release/tillandsias-plan")
 end

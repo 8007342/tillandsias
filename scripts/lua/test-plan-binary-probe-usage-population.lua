@@ -25,7 +25,7 @@ local CLEAN = '#!/usr/bin/env bash\n. scripts/plan-binary-probe.sh\nP="$(resolve
 local fails = 0
 
 local root = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }).stdout or "")
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then PLAN = root .. "/target/release/tillandsias-plan" end
 local BASE = "target/plan-scratch/probe-usage-pop-" .. tostring(time.now_ms())
 local n = 0

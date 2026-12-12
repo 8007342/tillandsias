@@ -22,7 +22,7 @@
 
 local NAME = "ledger-distillation-advisory"
 local CHECK = "scripts/lua/check-ledger-distillation.lua"
-local PLAN = require("common.fixture").plan_binary_or_nil()
+local PLAN = require("common.fixture").named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run(NAME, "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

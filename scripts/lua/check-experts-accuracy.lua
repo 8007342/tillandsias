@@ -53,11 +53,18 @@
 -- proc.run children get a scrubbed environment, so the endpoint, model and
 -- lexical switch are handed to experts-retrieve explicitly.
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local DIR = env.get("EXPERTS_ACCURACY_DIR") or ""
 if DIR == "" then DIR = "openspec/groundtruth/local-experts" end
 local RESULTS = env.get("EXPERTS_ACCURACY_RESULTS") or ""
 local ENDPOINT = env.get("TILLANDSIAS_EMBED_ENDPOINT") or ""
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
 
 local function cat(p)

@@ -15,7 +15,7 @@
 local GUARD = "scripts/lua/check-audio-studio-bundle.lua"
 if not fs.exists(GUARD) then verdict.emit("violation:audio-studio-bundle-fixture:no-guard", 1, GUARD .. " does not exist") end
 
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then
     local top = text.trim(proc.run{ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }.stdout or "")
     PLAN = top .. "/target/release/tillandsias-plan"

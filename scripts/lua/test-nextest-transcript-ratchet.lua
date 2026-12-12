@@ -21,7 +21,7 @@
 
 local CONV = "scripts/lua/nextest-to-libtest.lua"
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if PLAN == nil or PLAN == "" then
     verdict.emit("could-not-run:nextest-transcript-ratchet:no-plan-binary-named (set TILLANDSIAS_PLAN_BIN)", 3)
 end

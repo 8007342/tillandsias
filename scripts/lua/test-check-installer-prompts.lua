@@ -29,7 +29,7 @@ local ROOT = fixture.repo_root()
 local SUT = "scripts/lua/check-installer-prompts.lua"
 if not fs.exists(SUT) then T:refuse("decider-missing", SUT) end
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if not PLAN or PLAN == "" then PLAN = fixture.plan_binary_or_nil() end
+if not PLAN or PLAN == "" then PLAN = fixture.named_plan_binary() end
 -- fixture.plan_binary() resolves tillandsias-plan.exe and a native path on msys
 -- (yolanda 2026-11-23: a bare target/release/tillandsias-plan skipped there).
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end

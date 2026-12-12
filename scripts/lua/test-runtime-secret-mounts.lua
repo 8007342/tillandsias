@@ -9,7 +9,7 @@
 --          builder, and a runtime_secret_path that leaves the runtime dir
 --          -> each a violation.
 
-local runner = require("common.fixture").plan_binary_or_nil() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+local runner = require("common.fixture").named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 if runner == "" then
     verdict.emit("could-not-run:runtime-secret-mounts-fixture:no-runner", 2)
 end

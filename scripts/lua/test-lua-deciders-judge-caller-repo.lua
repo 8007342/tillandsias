@@ -35,7 +35,7 @@ local function runs(p)
     return r.status == "exited" and r.code == 0
 end
 local BIN = nil
-local cands = { fixture.plan_binary_or_nil(), env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") }
+local cands = { fixture.named_plan_binary(), env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") }
 for _, base in ipairs{ env.get("CARGO_TARGET_DIR") or "", ROOT .. "/target" } do
     if base ~= "" then
         for _, prof in ipairs{ "release", "debug" } do

@@ -145,7 +145,7 @@ arm("4 CLEAN a step that writes nothing passes with no leak warning",
 -- PRE-FIX (attribution, tail and cp each read the live file): the line block
 -- printed nothing and no copy was kept.
 -- 2688-ysqu: the real helper is the Lua port; its result is its FIRST stdout line.
-local PLAN = require("common.fixture").plan_binary_or_nil() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = require("common.fixture").named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 fs.write(REL .. "/attr-then-rotate.sh", 'out="$("' .. PLAN .. '" script run "' .. ROOT .. '/scripts/lua/gate-step-metrics-attribution.lua" -- "$@")"; rc=$?; out="${out%%' .. "$'\\n'" .. '*}"\n'
     .. 'rm -f "' .. SHARED .. '"\nprintf \'%s\\n\' "$out"; exit $rc\n')

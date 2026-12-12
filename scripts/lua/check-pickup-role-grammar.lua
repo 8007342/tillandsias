@@ -65,7 +65,7 @@ if input ~= "" then
         if not line:match("^ *$") then values[#values + 1] = line end
     end
 else
-    local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+    local PLAN = require("common.fixture").named_plan_binary() or ""
     if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
     -- Refuse rather than fall back to a raw grep: a fallback that silently
     -- measures a different population is what this checker exists to catch.

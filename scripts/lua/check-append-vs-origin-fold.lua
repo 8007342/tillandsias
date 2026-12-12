@@ -57,7 +57,7 @@ while arg[i] do
 end
 -- The plan binary: --plan (the lane passes its own), else TILLANDSIAS_PLAN_BIN,
 -- else this checkout's release build. None is a skip, as the .sh's was.
-if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary_or_nil() end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if not PLAN or PLAN == "" then
     local rel = ROOT .. "/target/release/tillandsias-plan"
     if proc.run({ argv = { "test", "-x", rel }, timeout_ms = 10000 }).code == 0 then PLAN = rel end

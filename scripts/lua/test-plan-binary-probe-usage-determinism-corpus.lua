@@ -31,7 +31,7 @@ local RUNS = tonumber(env.get("TILLANDSIAS_DETERMINISM_CORPUS_RUNS") or "") or 1
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, env = E }).stdout or "")
 E.PLAN_PROBE_ROOT = ROOT
-local PLAN = require("common.fixture").plan_binary_or_nil() or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 
 local seen, order = {}, {}

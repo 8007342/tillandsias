@@ -140,7 +140,7 @@ local function copy_tree(src, dst)
 end
 
 local function plan_bin()
-    local b = opt["plan-bin"] or require("common.fixture").plan_binary_or_nil()
+    local b = opt["plan-bin"] or require("common.fixture").named_plan_binary()
     if not b or b == "" then
         cannot("no-plan-binary", "the tests run through `<plan-bin> script run test.lua` and no binary was named",
             "pass --plan-bin <path> or set TILLANDSIAS_PLAN_BIN")

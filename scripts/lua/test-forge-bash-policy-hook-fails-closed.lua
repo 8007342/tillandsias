@@ -35,7 +35,7 @@ local SETTINGS = "images/default/config-overlay/claude/settings.json"
 local CONTAINERFILE = "images/default/Containerfile"
 local BRIDGE = "scripts/hooks/claude-pretooluse-command-policy.sh"
 
-local PLAN = require("common.fixture").plan_binary_or_nil()
+local PLAN = require("common.fixture").named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("forge-bash-policy-hook", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

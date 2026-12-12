@@ -26,7 +26,7 @@ local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
 
-local PLAN = fixture.plan_binary_or_nil()
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then verdict.could_not_run(NAME, "no plan binary resolved") end

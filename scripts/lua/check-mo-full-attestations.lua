@@ -176,7 +176,7 @@ if violations > 0 then verdict.emit("violation:mo-full-attestations:" .. violati
 
 -- advisory: roster hosts that have never attested
 local silent = {}
-local bin = require("common.fixture").plan_binary_or_nil() or ""
+local bin = require("common.fixture").named_plan_binary() or ""
 if bin == "" then bin = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 -- the .sh's resolve_plan_binary also probes the checkout's own builds
 for _, p in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
