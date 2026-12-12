@@ -1,0 +1,1722 @@
+//! Order 2825-pfzq: the HOST router downloads a role model the Experts plan
+//! reports `needs-download`, when — and only when — all of these hold:
+//!
+//! - its licence class is ungated and on the permissive list
+//!   ([`licence_admits`] / `PERMISSIVE_LICENCES`). A `gated:*` class, or an
+//!   `open:*` class off the list, is refused by name and never fetched: there
+//!   is no licence click-through; anything else is the operator's
+//!   accept-licence decision;
+//! - its resident size fits the measured host budget;
+//! - the host is not on battery and not on a metered connection, WHEN THE OS
+//!   CAN TELL. An unknown power or metered state does not block: the download
+//!   proceeds and the state is logged `power:unknown` / `metered:unknown`
+//!   (the condition reads "if the OS says so").
+//!
+//! Operator approval, 2026-12-12 (plan row 2825-pfzq). NOT approved, and not
+//! done here: any gated, research-only or other non-permissive terms; turning
+//! the Windows relay on by default.
+//!
+//! Pinned models (slice 2b): the blob already in the host Lemonade's HF hub
+//! cache ([`resolve_hf_hub`]) is done; otherwise Lemonade `/api/v1/pull`s it
+//! and `snapshots/*/<file>` must resolve to `blobs/<pinned sha>` at the pinned
+//! size, else the link and blob are removed, Lemonade is asked to
+//! `/api/v1/delete` it, and it is refused. Only when Lemonade does not answer
+//! does the direct downloader below fetch it, into that same HF layout.
+//!
+//! Behaviour: one download at a time (a flock, then a sequential loop);
+//! resumable (a `.part` file, continued with `Range`); the sha256 is checked
+//! when the pin table has one and a mismatch deletes the part; nothing is
+//! loaded or unloaded here, so the main model is never evicted. The in-forge
+//! router still refuses `/api/pull` with 403 `host_owns_load`
+//! (images/default/opencode-router.mjs): this path exists on the host only.
+//!
+//! Output is machine tokens only (see [`Verdict::token`]); no new sentence.
+//! A Hugging Face token, when one is stored, is used only by the production
+//! transport towards huggingface.co and is never logged.
+//!
+//! @trace order:2825-pfzq, order:2778-dy4p, order:2773-wubi, spec:inference-policy-router
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tillandsias_core::experts_rungs::{Candidate, licence_admits};
+
+// ------------------------------------------------------------ power / metered
+
+/// What the OS says about power and the network. `None` is "the OS did not
+/// say" and never blocks a download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct PowerState {
+    pub on_battery: Option<bool>,
+    pub metered: Option<bool>,
+}
+
+/// The seam: the real OS probe, or a fixture.
+pub(crate) trait PowerProbe {
+    fn read(&self) -> PowerState;
+}
+
+/// The real probe for this OS.
+pub(crate) struct OsPowerProbe;
+
+impl PowerProbe for OsPowerProbe {
+    #[cfg(target_os = "linux")]
+    fn read(&self) -> PowerState {
+        let nmcli = std::process::Command::new("nmcli")
+            .args(["-t", "-f", "GENERAL.METERED", "dev", "show"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        PowerState {
+            on_battery: linux_on_battery(Path::new("/sys/class/power_supply")),
+            metered: nmcli.as_deref().and_then(parse_nmcli_metered),
+        }
+    }
+
+    /// Windows and macOS: not read yet. Unknown never blocks.
+    #[cfg(not(target_os = "linux"))]
+    fn read(&self) -> PowerState {
+        PowerState::default()
+    }
+}
+
+/// Linux: from `/sys/class/power_supply/*/{type,online,status}`. A `Mains`
+/// (or USB/USB-C) supply online is AC: not on battery. No supply online and a
+/// `Battery` that is `Discharging` is on battery. No supply at all, or nothing
+/// conclusive, is unknown.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn linux_on_battery(root: &Path) -> Option<bool> {
+    let rd = |p: PathBuf| fs::read_to_string(p).ok().map(|s| s.trim().to_string());
+    let mut ac_seen = false;
+    let mut ac_online = false;
+    let mut discharging = false;
+    for e in fs::read_dir(root).ok()?.flatten() {
+        let d = e.path();
+        match rd(d.join("type")).as_deref() {
+            Some("Battery") => {
+                if rd(d.join("status")).as_deref() == Some("Discharging") {
+                    discharging = true;
+                }
+            }
+            Some("Mains") | Some("USB") | Some("USB_C") | Some("USB_PD") => {
+                ac_seen = true;
+                if rd(d.join("online")).as_deref() == Some("1") {
+                    ac_online = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if ac_online {
+        Some(false)
+    } else if discharging || ac_seen {
+        // A mains supply that reports offline, or a discharging battery.
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// `nmcli -t -f GENERAL.METERED dev show`: one `GENERAL.METERED:<v>` line per
+/// device, `<v>` in `yes`, `yes (guessed)`, `no`, `no (guessed)`, `unknown`.
+/// Any `yes` is metered; otherwise any `no` is not; otherwise unknown.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_nmcli_metered(body: &str) -> Option<bool> {
+    let vals: Vec<&str> = body
+        .lines()
+        .filter_map(|l| l.strip_prefix("GENERAL.METERED:"))
+        .map(str::trim)
+        .collect();
+    if vals.iter().any(|v| v.starts_with("yes")) {
+        Some(true)
+    } else if vals.iter().any(|v| v.starts_with("no")) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+// ------------------------------------------------------------------ verdicts
+
+/// The typed outcome for one model. Machine tokens only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Started {
+        model: String,
+        bytes: u64,
+    },
+    Done {
+        model: String,
+    },
+    RefusedLicence {
+        model: String,
+        licence: String,
+    },
+    RefusedGated {
+        model: String,
+    },
+    RefusedDoesNotFit {
+        model: String,
+        need_mib: u64,
+        budget_mib: u64,
+    },
+    RefusedShaMismatch {
+        model: String,
+    },
+    WaitingOnBattery {
+        model: String,
+    },
+    WaitingMetered {
+        model: String,
+    },
+    Failed {
+        model: String,
+        reason: String,
+    },
+}
+
+impl Verdict {
+    pub(crate) fn token(&self) -> String {
+        match self {
+            Verdict::Started { model, bytes } => format!("download:started:{model}:{bytes}"),
+            Verdict::Done { model } => format!("download:done:{model}"),
+            Verdict::RefusedLicence { model, licence } => {
+                format!("download:refused:licence:{model}:{licence}")
+            }
+            Verdict::RefusedGated { model } => format!("download:refused:gated:{model}"),
+            Verdict::RefusedDoesNotFit {
+                model,
+                need_mib,
+                budget_mib,
+            } => format!("download:refused:does-not-fit:{model}:{need_mib}/{budget_mib}"),
+            Verdict::RefusedShaMismatch { model } => {
+                format!("download:refused:sha-mismatch:{model}")
+            }
+            Verdict::WaitingOnBattery { model } => format!("download:waiting:on-battery:{model}"),
+            Verdict::WaitingMetered { model } => format!("download:waiting:metered:{model}"),
+            Verdict::Failed { model, reason } => format!("download:failed:{model}:{reason}"),
+        }
+    }
+}
+
+/// The pure gate: `Ok(())` means download; `Err` is the refusal or wait.
+/// Order: licence first (a gated model is refused whatever else holds), then
+/// size, then power and network.
+pub(crate) fn admit(c: &Candidate, budget_mib: u64, power: PowerState) -> Result<(), Verdict> {
+    let model = c.id.clone();
+    if c.licence.starts_with("gated:") {
+        return Err(Verdict::RefusedGated { model });
+    }
+    if !licence_admits(&c.licence) {
+        let licence = if c.licence.is_empty() {
+            "unknown".to_string()
+        } else {
+            c.licence.clone()
+        };
+        return Err(Verdict::RefusedLicence { model, licence });
+    }
+    let need_mib = c.resident_mib(c.ctx_min, 1);
+    if need_mib > budget_mib {
+        return Err(Verdict::RefusedDoesNotFit {
+            model,
+            need_mib,
+            budget_mib,
+        });
+    }
+    if power.on_battery == Some(true) {
+        return Err(Verdict::WaitingOnBattery { model });
+    }
+    if power.metered == Some(true) {
+        return Err(Verdict::WaitingMetered { model });
+    }
+    Ok(())
+}
+
+/// The unknown-state log lines (`power:unknown`, `metered:unknown`).
+pub(crate) fn unknown_notes(p: PowerState) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if p.on_battery.is_none() {
+        v.push("power:unknown");
+    }
+    if p.metered.is_none() {
+        v.push("metered:unknown");
+    }
+    v
+}
+
+// ------------------------------------------------------------------ fetching
+
+/// A pinned file for a model: where to fetch it and, when known, its digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pin {
+    pub model: String,
+    pub url: String,
+    pub file: String,
+    pub bytes: u64,
+    /// Lower-case hex; `None` when the pin table has no digest.
+    pub sha256: Option<String>,
+    /// The Hugging Face repo (`org/name`) and the commit the pin was read at:
+    /// they name the HF cache entry (`models--org--name`, `snapshots/<rev>`).
+    pub repo: String,
+    pub revision: String,
+}
+
+/// One row of the shipped pin table: static, so it can be a `const`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PinSpec {
+    /// The Lemonade model id (the catalog id in `experts_rungs::default_catalog`).
+    pub model: &'static str,
+    /// The Hugging Face repo.
+    pub repo: &'static str,
+    /// The repo commit the digest was read at; the URL resolves at it, so
+    /// the bytes cannot move under the pin.
+    pub revision: &'static str,
+    /// The file Lemonade's checkpoint names (lemonade-sdk server_models.json).
+    pub file: &'static str,
+    pub bytes: u64,
+    /// The LFS sha256 (lower-case hex).
+    pub sha256: &'static str,
+    /// The repo's licence class at pin time; only a permissive class is pinned.
+    pub licence: &'static str,
+}
+
+impl PinSpec {
+    pub(crate) fn to_pin(self) -> Pin {
+        Pin {
+            model: self.model.into(),
+            url: format!(
+                "https://huggingface.co/{}/resolve/{}/{}",
+                self.repo, self.revision, self.file
+            ),
+            file: self.file.into(),
+            bytes: self.bytes,
+            sha256: Some(self.sha256.into()),
+            repo: self.repo.into(),
+            revision: self.revision.into(),
+        }
+    }
+}
+
+/// The shipped pin table: the default role models (experts_rungs
+/// `default_catalog`), each file the one Lemonade's checkpoint names
+/// (https://github.com/lemonade-sdk/lemonade/blob/main/src/cpp/resources/server_models.json,
+/// read 2026-12-12). Digests and sizes come from Hugging Face METADATA only
+/// (`/api/models/<repo>/tree/main`, unauthenticated); no model file was
+/// downloaded to take them. A gated repo is never pinned. A model without a
+/// pin is pulled through the host Lemonade's own `/api/v1/pull`
+/// ([`LemonadePull`]).
+pub(crate) const SHIPPED_PINS: &[PinSpec] = &[
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3-14B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-14B-GGUF",
+        repo: "unsloth/Qwen3-14B-GGUF",
+        revision: "a04a82c4739b3ef5fa6da7d10261db2c67dd1985",
+        file: "Qwen3-14B-Q4_0.gguf",
+        bytes: 8543001984,
+        sha256: "009f54ffc8d8082e7921139924229d4deea61c9174a0a357d91384bd299ff78e",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3-4B-Instruct-2507-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-4B-Instruct-2507-GGUF",
+        repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+        revision: "a06e946bb6b655725eafa393f4a9745d460374c9",
+        file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        bytes: 2497281120,
+        sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3-1.7B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-1.7B-GGUF",
+        repo: "unsloth/Qwen3-1.7B-GGUF",
+        revision: "d7f544eead698dbd1f15126ef60b45a1e1933222",
+        file: "Qwen3-1.7B-Q4_0.gguf",
+        bytes: 1056782912,
+        sha256: "c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/Qwen/Qwen3-Embedding-0.6B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-Embedding-0.6B-GGUF",
+        repo: "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        revision: "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+        file: "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        bytes: 639150592,
+        sha256: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/nomic-ai/nomic-embed-text-v1-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "nomic-embed-text-v1-GGUF",
+        repo: "nomic-ai/nomic-embed-text-v1-GGUF",
+        revision: "90c80ac5c2a0d13de9a36cf1dec39f34acee54a8",
+        file: "nomic-embed-text-v1.Q4_K_S.gguf",
+        bytes: 78097792,
+        sha256: "9b72dd549a1589e4047ed3cd737ba6ae974ae635a0e327f4352c56536573b9d4",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3.5-2B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3.5-2B-GGUF",
+        repo: "unsloth/Qwen3.5-2B-GGUF",
+        revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        file: "Qwen3.5-2B-UD-Q4_K_XL.gguf",
+        bytes: 1339752704,
+        sha256: "0af96165ea615bea39a04118d63f0b6d35908aea850ee4a51aa6151d851b8b35",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3.5-0.8B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3.5-0.8B-GGUF",
+        repo: "unsloth/Qwen3.5-0.8B-GGUF",
+        revision: "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        file: "Qwen3.5-0.8B-UD-Q4_K_XL.gguf",
+        bytes: 558772480,
+        sha256: "3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5",
+        licence: "open:apache-2.0",
+    },
+];
+
+/// The shipped pins as [`Pin`]s.
+pub(crate) fn shipped_pins() -> Vec<Pin> {
+    SHIPPED_PINS.iter().map(|p| p.to_pin()).collect()
+}
+
+/// Fetches bytes from `offset` onwards into `part` (appending). The seam.
+pub(crate) trait RangeFetch {
+    fn fetch_from(&self, url: &str, part: &Path, offset: u64) -> Result<(), String>;
+}
+
+/// Plain HTTP/1.1 with `Range: bytes=<offset>-`, by host NAME. Used for an
+/// `http://` pin (the fixture's fake registry, a LAN mirror). Never sends a
+/// credential.
+pub(crate) struct HttpRange;
+
+impl RangeFetch for HttpRange {
+    fn fetch_from(&self, url: &str, part: &Path, offset: u64) -> Result<(), String> {
+        let rest = url
+            .strip_prefix("http://")
+            .ok_or_else(|| "scheme".to_string())?;
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let path = if path.is_empty() { "/" } else { path };
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h, p.parse::<u16>().map_err(|_| "port".to_string())?),
+            None => (authority, 80),
+        };
+        let addr = (host, port)
+            .to_socket_addrs()
+            .map_err(|e| format!("resolve:{e}"))?
+            .next()
+            .ok_or_else(|| "resolve".to_string())?;
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(10))
+            .map_err(|e| format!("connect:{e}"))?;
+        s.set_read_timeout(Some(Duration::from_secs(60))).ok();
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: {authority}\r\nRange: bytes={offset}-\r\nConnection: close\r\n\r\n"
+        );
+        s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+        // Read the head byte by byte up to the blank line, then stream.
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if s.read(&mut b).map_err(|e| e.to_string())? == 0 {
+                return Err("short-head".into());
+            }
+            head.push(b[0]);
+            if head.len() > 16 * 1024 {
+                return Err("head-too-long".into());
+            }
+        }
+        let head = String::from_utf8_lossy(&head);
+        let code: u16 = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .ok_or_else(|| "malformed".to_string())?;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(part)
+            .map_err(|e| format!("{}: {e}", part.display()))?;
+        match code {
+            206 => {}
+            // The server ignored the Range: start over.
+            200 => {
+                f.set_len(0).map_err(|e| e.to_string())?;
+            }
+            c => return Err(format!("http-{c}")),
+        }
+        std::io::copy(&mut s, &mut f).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// Production `https://` pins: curl in the enclave proxy container with
+/// `--continue-at -` (resumes the part), through the squid allowlist; the
+/// stored HF token goes only to huggingface.co and is never logged.
+pub(crate) struct ProxyRange;
+
+impl RangeFetch for ProxyRange {
+    fn fetch_from(&self, url: &str, part: &Path, _offset: u64) -> Result<(), String> {
+        use crate::imagegen_models::Transport;
+        crate::imagegen_models::ProxyTransport::for_this_build().fetch(url, part, &mut |_| {})
+    }
+}
+
+/// Production: `http://` pins (a LAN mirror) by [`HttpRange`]; every other
+/// scheme through the enclave proxy ([`ProxyRange`]).
+pub(crate) struct ByScheme;
+
+impl RangeFetch for ByScheme {
+    fn fetch_from(&self, url: &str, part: &Path, offset: u64) -> Result<(), String> {
+        if url.starts_with("http://") {
+            HttpRange.fetch_from(url, part, offset)
+        } else {
+            ProxyRange.fetch_from(url, part, offset)
+        }
+    }
+}
+
+/// Download one pin into `dir`: resume `<file>.part`, verify, rename.
+pub(crate) fn fetch_pin(pin: &Pin, dir: &Path, fetch: &dyn RangeFetch) -> Verdict {
+    let model = pin.model.clone();
+    let fail = |reason: String| Verdict::Failed {
+        model: model.clone(),
+        reason: reason.replace(':', "-"),
+    };
+    if let Err(e) = fs::create_dir_all(dir) {
+        return fail(e.to_string());
+    }
+    let dest = dir.join(&pin.file);
+    if dest.exists() {
+        return Verdict::Done { model };
+    }
+    let part = dir.join(format!("{}.part", pin.file));
+    let offset = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if offset > pin.bytes {
+        let _ = fs::remove_file(&part);
+        return fetch_pin(pin, dir, fetch);
+    }
+    if offset < pin.bytes
+        && let Err(e) = fetch.fetch_from(&pin.url, &part, offset)
+    {
+        return fail(e);
+    }
+    if let Some(want) = &pin.sha256 {
+        match crate::imagegen_models::sha256_file(&part) {
+            Ok(got) if got.eq_ignore_ascii_case(want) => {}
+            Ok(_) => {
+                let _ = fs::remove_file(&part);
+                return Verdict::RefusedShaMismatch { model };
+            }
+            Err(e) => return fail(e),
+        }
+    }
+    match fs::rename(&part, &dest) {
+        Ok(()) => Verdict::Done { model },
+        Err(e) => fail(e.to_string()),
+    }
+}
+
+/// The host Lemonade: it owns its model store (the HF hub cache) and
+/// resumes its own partial downloads. Host and port are a seam.
+pub(crate) struct LemonadePull {
+    pub host: String,
+    pub port: u16,
+}
+
+impl LemonadePull {
+    /// `POST /api/v1/pull`. `Err` is "Lemonade did not answer" (the direct
+    /// fallback applies); `Ok(code)` is its answer.
+    fn pull_raw(&self, model: &str) -> Result<u16, String> {
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        crate::lemonade_host::http_call(
+            &self.host,
+            self.port,
+            "POST",
+            "/api/v1/pull",
+            Some(&body),
+            Duration::from_secs(3600),
+        )
+        .map(|(c, _)| c)
+    }
+
+    fn pull(&self, model: &str) -> Verdict {
+        match self.pull_raw(model) {
+            Ok(200) => Verdict::Done {
+                model: model.into(),
+            },
+            Ok(c) => Verdict::Failed {
+                model: model.into(),
+                reason: format!("http-{c}"),
+            },
+            Err(e) => Verdict::Failed {
+                model: model.into(),
+                reason: e.replace(':', "-"),
+            },
+        }
+    }
+
+    /// `POST /api/v1/delete` (lemonade-sdk `lemonade_client.cpp`
+    /// `{"model_name"}`). Best effort: a refused file is already gone from disk.
+    fn delete(&self, model: &str) {
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        let _ = crate::lemonade_host::http_call(
+            &self.host,
+            self.port,
+            "POST",
+            "/api/v1/delete",
+            Some(&body),
+            Duration::from_secs(60),
+        );
+    }
+}
+
+// ------------------------------------------------------------ HF hub cache
+
+/// Where the host Lemonade keeps Hugging Face weights, first match wins:
+/// 1. the operator's Lemonade store (`TILLANDSIAS_LEMONADE_STORE`, else the
+///    one-line `$XDG_CONFIG_HOME/tillandsias/lemonade-store`): `<store>/hf/hub`
+///    (images/inference/lemonade-lane.sh: "hf/hub is the HF cache");
+/// 2. `HF_HUB_CACHE`;
+/// 3. `HF_HOME/hub`;
+/// 4. `XDG_CACHE_HOME/huggingface/hub`;
+/// 5. `HOME/.cache/huggingface/hub` (huggingface_hub's default).
+pub(crate) fn resolve_hf_hub(
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> Option<PathBuf> {
+    let get = |k: &str| env(k).filter(|v| !v.trim().is_empty());
+    let config = get("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| get("HOME").map(|h| PathBuf::from(h).join(".config")));
+    let store = get("TILLANDSIAS_LEMONADE_STORE").or_else(|| {
+        config
+            .as_ref()
+            .and_then(|c| read(&c.join("tillandsias").join("lemonade-store")))
+    });
+    if let Some(st) = store
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        && Path::new(&st).is_dir()
+    {
+        return Some(Path::new(&st).join("hf").join("hub"));
+    }
+    if let Some(h) = get("HF_HUB_CACHE") {
+        return Some(PathBuf::from(h));
+    }
+    if let Some(h) = get("HF_HOME") {
+        return Some(PathBuf::from(h).join("hub"));
+    }
+    if let Some(x) = get("XDG_CACHE_HOME") {
+        return Some(PathBuf::from(x).join("huggingface").join("hub"));
+    }
+    get("HOME").map(|h| {
+        PathBuf::from(h)
+            .join(".cache")
+            .join("huggingface")
+            .join("hub")
+    })
+}
+
+/// `<hub>/models--<org>--<name>`.
+pub(crate) fn repo_dir(hub: &Path, repo: &str) -> PathBuf {
+    hub.join(format!("models--{}", repo.replace('/', "--")))
+}
+
+/// The pinned blob is already in the cache, at the pinned size.
+pub(crate) fn blob_present(hub: &Path, pin: &Pin, sha: &str) -> bool {
+    fs::metadata(repo_dir(hub, &pin.repo).join("blobs").join(sha))
+        .map(|m| m.is_file() && m.len() == pin.bytes)
+        .unwrap_or(false)
+}
+
+/// Every `snapshots/*/<file>` for the pin.
+fn snapshot_links(hub: &Path, pin: &Pin) -> Vec<PathBuf> {
+    let snaps = repo_dir(hub, &pin.repo).join("snapshots");
+    fs::read_dir(snaps)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path().join(&pin.file))
+                .filter(|p| fs::symlink_metadata(p).is_ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// After a pull: some `snapshots/*/<file>` resolves to `blobs/<sha>` (or, where
+/// links are copies, hashes to it) at the pinned size.
+pub(crate) fn verify_hf(hub: &Path, pin: &Pin, sha: &str) -> bool {
+    snapshot_links(hub, pin).iter().any(|l| {
+        let Ok(real) = fs::canonicalize(l) else {
+            return false;
+        };
+        let size_ok = fs::metadata(&real)
+            .map(|m| m.len() == pin.bytes)
+            .unwrap_or(false);
+        let named = real.file_name().and_then(|n| n.to_str()) == Some(sha)
+            && real
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                == Some("blobs");
+        size_ok
+            && (named
+                || crate::imagegen_models::sha256_file(&real)
+                    .is_ok_and(|g| g.eq_ignore_ascii_case(sha)))
+    })
+}
+
+/// A refused pull: remove each snapshot link for the file and the blob it
+/// points at.
+fn purge_hf(hub: &Path, pin: &Pin) {
+    for l in snapshot_links(hub, pin) {
+        if let Ok(real) = fs::canonicalize(&l)
+            && real.starts_with(
+                repo_dir(hub, &pin.repo)
+                    .join("blobs")
+                    .canonicalize()
+                    .unwrap_or_default(),
+            )
+        {
+            let _ = fs::remove_file(&real);
+        }
+        let _ = fs::remove_file(&l);
+    }
+}
+
+/// The fallback when Lemonade does not answer: fetch into `blobs/<sha>`
+/// (resumable, sha-checked), then `snapshots/<rev>/<file>` -> the blob and
+/// `refs/main` = rev, the layout Lemonade reads.
+pub(crate) fn fetch_into_hf(hub: &Path, pin: &Pin, sha: &str, fetch: &dyn RangeFetch) -> Verdict {
+    let rd = repo_dir(hub, &pin.repo);
+    let blob_pin = Pin {
+        file: sha.to_string(),
+        ..pin.clone()
+    };
+    let v = fetch_pin(&blob_pin, &rd.join("blobs"), fetch);
+    if !matches!(v, Verdict::Done { .. }) {
+        return v;
+    }
+    let fail = |e: std::io::Error| Verdict::Failed {
+        model: pin.model.clone(),
+        reason: e.to_string().replace(':', "-"),
+    };
+    let snap = rd.join("snapshots").join(&pin.revision);
+    if let Err(e) = fs::create_dir_all(&snap).and_then(|_| fs::create_dir_all(rd.join("refs"))) {
+        return fail(e);
+    }
+    let link = snap.join(&pin.file);
+    let _ = fs::remove_file(&link);
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(Path::new("../../blobs").join(sha), &link);
+    #[cfg(not(unix))]
+    let linked = fs::hard_link(rd.join("blobs").join(sha), &link)
+        .or_else(|_| fs::copy(rd.join("blobs").join(sha), &link).map(|_| ()));
+    if let Err(e) = linked.and_then(|_| fs::write(rd.join("refs").join("main"), &pin.revision)) {
+        return fail(e);
+    }
+    v
+}
+
+/// A pinned model: blob present -> done; else Lemonade pull then verify
+/// (mismatch: purge, ask Lemonade to delete, refuse); Lemonade silent ->
+/// the direct fallback into the same layout.
+pub(crate) fn fetch_pinned(pin: &Pin, sha: &str, ctx: &Ctx) -> Verdict {
+    let model = pin.model.clone();
+    if blob_present(ctx.hf_hub, pin, sha) {
+        return Verdict::Done { model };
+    }
+    match ctx.lemonade.pull_raw(&pin.model) {
+        Ok(200) => {
+            if verify_hf(ctx.hf_hub, pin, sha) {
+                Verdict::Done { model }
+            } else {
+                purge_hf(ctx.hf_hub, pin);
+                ctx.lemonade.delete(&pin.model);
+                Verdict::RefusedShaMismatch { model }
+            }
+        }
+        Ok(c) => Verdict::Failed {
+            model,
+            reason: format!("http-{c}"),
+        },
+        Err(_) => fetch_into_hf(ctx.hf_hub, pin, sha, ctx.fetch),
+    }
+}
+
+/// Everything the run needs, as seams.
+pub(crate) struct Ctx<'a> {
+    pub budget_mib: u64,
+    pub power: &'a dyn PowerProbe,
+    pub pins: &'a [Pin],
+    pub dir: &'a Path,
+    pub fetch: &'a dyn RangeFetch,
+    pub lemonade: &'a LemonadePull,
+    /// The host Lemonade's HF hub cache ([`resolve_hf_hub`]).
+    pub hf_hub: &'a Path,
+}
+
+/// For each needs-download candidate, in order and one at a time: admit, then
+/// fetch. Returns every token emitted, in order.
+pub(crate) fn run(cands: &[Candidate], ctx: &Ctx) -> Vec<String> {
+    let mut out = Vec::new();
+    let _ = fs::create_dir_all(ctx.dir);
+    // One download at a time on this host, across processes.
+    let _lock = match crate::imagegen_models::FileLock::acquire(&ctx.dir.join(".download.lock")) {
+        Ok(l) => l,
+        Err(e) => {
+            out.push(format!("download:failed:lock:{}", e.replace(':', "-")));
+            return out;
+        }
+    };
+    let power = ctx.power.read();
+    out.extend(unknown_notes(power).into_iter().map(String::from));
+    for c in cands {
+        if let Err(v) = admit(c, ctx.budget_mib, power) {
+            out.push(v.token());
+            continue;
+        }
+        let pin = ctx
+            .pins
+            .iter()
+            .find(|p| p.model.eq_ignore_ascii_case(&c.id));
+        let bytes = pin.map(|p| p.bytes).unwrap_or(c.download_bytes);
+        out.push(
+            Verdict::Started {
+                model: c.id.clone(),
+                bytes,
+            }
+            .token(),
+        );
+        let v = match pin.and_then(|p| p.sha256.as_deref().map(|s| (p, s))) {
+            Some((p, sha)) => fetch_pinned(p, sha, ctx),
+            None => ctx.lemonade.pull(&c.id),
+        };
+        out.push(v.token());
+    }
+    out
+}
+
+/// The measured plan, reduced to what a download run needs: the budget and
+/// the needs-download candidates. `Err` is the exit code (`3`: not host side).
+pub(crate) fn plan_now(tier: &str) -> Result<(u64, Vec<Candidate>), i32> {
+    use tillandsias_core::experts_probe::MeasuredProbe;
+    use tillandsias_core::experts_rungs::{ModelInventory, default_catalog, derive};
+    let (m, health) = crate::experts_measure::read_measurement(tier)?;
+    let cache = crate::experts_probe_host::load_cache();
+    let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
+    let inventory = crate::experts_inventory::read_host_inventory();
+    let catalog = default_catalog();
+    let probe = MeasuredProbe {
+        cache: &cache,
+        versions: &versions,
+    };
+    let plan = derive(&m, &catalog, &probe, &inventory as &dyn ModelInventory).map_err(|_| 3)?;
+    let gpu_mib = m
+        .devices
+        .iter()
+        .filter_map(|d| d.vram_free_mib.or(d.vram_total_mib))
+        .max()
+        .unwrap_or(0);
+    let budget_mib = plan.budget.ram_budget_mib.max(gpu_mib);
+    let cands: Vec<Candidate> = plan
+        .needs_download
+        .iter()
+        .filter_map(|n| catalog.iter().find(|c| c.id == n.model).cloned())
+        .collect();
+    Ok((budget_mib, cands))
+}
+
+/// One production run over `cands`: the real probe, the shipped pins, the
+/// experts model dir, the host Lemonade.
+fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
+    let dir = tillandsias_core::cache_root::cache_root()
+        .join("models")
+        .join("experts");
+    let lemonade = LemonadePull {
+        host: crate::lemonade_host::PROBE_HOST.into(),
+        port: crate::lemonade_host::PROBE_PORT,
+    };
+    let pins = shipped_pins();
+    let hub = resolve_hf_hub(&|k| std::env::var(k).ok(), &|p| fs::read_to_string(p).ok())
+        .unwrap_or_else(|| dir.join("hf-hub"));
+    let ctx = Ctx {
+        budget_mib,
+        power: &OsPowerProbe,
+        pins: &pins,
+        dir: &dir,
+        fetch: &ByScheme,
+        lemonade: &lemonade,
+        hf_hub: &hub,
+    };
+    run(cands, &ctx)
+}
+
+/// `--experts-download`: measure, plan, and fetch what the plan reports
+/// needs-download. Host-side only (the plan refuses a VM or forge vantage).
+pub(crate) fn run_cli(tier: &str) -> i32 {
+    let (budget_mib, cands) = match plan_now(tier) {
+        Ok(x) => x,
+        Err(3) => {
+            println!("download:refused:not-host-side");
+            return 3;
+        }
+        Err(code) => return code,
+    };
+    for t in run_real(budget_mib, &cands) {
+        println!("{t}");
+    }
+    0
+}
+
+// ------------------------------------------------------------ launch trigger
+
+/// How long a waiting run (on battery, metered) sleeps before it measures,
+/// plans and tries again. The next launch also re-checks.
+pub(crate) const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// `TILLANDSIAS_EXPERTS_DOWNLOAD=0` turns the launch trigger off (the
+/// `--experts-download` CLI is unaffected).
+pub(crate) const LAUNCH_FLAG: &str = "TILLANDSIAS_EXPERTS_DOWNLOAD";
+
+/// Whether a round left a model waiting (battery or metered).
+pub(crate) fn any_waiting(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| t.starts_with("download:waiting:"))
+}
+
+/// The launch loop, with every effect a seam: plan, run one round (which
+/// takes the one-download-at-a-time lock), log each token, sleep. A round
+/// that leaves a model waiting sleeps [`RECHECK`] and plans again; any other
+/// outcome (nothing to fetch, done, refused, failed, not host side) ends the
+/// loop until the next launch. `max_rounds` bounds it (tests); `None` is
+/// unbounded.
+pub(crate) fn launch_loop(
+    plan: &dyn Fn() -> Result<(u64, Vec<Candidate>), i32>,
+    round: &dyn Fn(u64, &[Candidate]) -> Vec<String>,
+    log: &dyn Fn(&str),
+    sleep: &dyn Fn(Duration),
+    max_rounds: Option<usize>,
+) {
+    let mut n = 0usize;
+    loop {
+        n += 1;
+        let (budget, cands) = match plan() {
+            Ok(x) => x,
+            Err(3) => return log("download:refused:not-host-side"),
+            Err(_) => return,
+        };
+        if cands.is_empty() {
+            return;
+        }
+        let tokens = round(budget, &cands);
+        for t in &tokens {
+            log(t);
+        }
+        if !any_waiting(&tokens) || max_rounds.is_some_and(|m| n >= m) {
+            return;
+        }
+        sleep(RECHECK);
+    }
+}
+
+/// Spawn `body` on its own named thread and return at once: the launch never
+/// waits on a measurement, a plan or a download, and nothing here loads or
+/// unloads a model, so the main model's load is untouched.
+pub(crate) fn spawn_background<F>(body: F) -> Option<std::thread::JoinHandle<()>>
+where
+    F: FnOnce() + Send + 'static,
+{
+    std::thread::Builder::new()
+        .name("experts-download".into())
+        .spawn(body)
+        .ok()
+}
+
+/// The tray/headless launch hook (host only). Off with
+/// `TILLANDSIAS_EXPERTS_DOWNLOAD=0`. Tokens go to the experts trace channel.
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn spawn_at_launch() -> Option<std::thread::JoinHandle<()>> {
+    if std::env::var(LAUNCH_FLAG).ok().as_deref() == Some("0") {
+        tracing::debug!("experts download: launch trigger off");
+        return None;
+    }
+    spawn_background(|| {
+        let tier = crate::effective_inference_tier();
+        launch_loop(
+            &|| plan_now(tier),
+            &run_real,
+            &|t| tracing::info!(token = %t, "experts download"),
+            &std::thread::sleep,
+            None,
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    //! The fixture (litmus `experts-permissive-auto-download`): a fake
+    //! registry on `localhost`, by name. No real model, no real router.
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use tillandsias_core::experts_rungs::CatalogRole;
+
+    struct Fixed(PowerState);
+    impl PowerProbe for Fixed {
+        fn read(&self) -> PowerState {
+            self.0
+        }
+    }
+    const AC_UNMETERED: PowerState = PowerState {
+        on_battery: Some(false),
+        metered: Some(false),
+    };
+
+    fn cand(id: &str, licence: &str, weights_mib: u64) -> Candidate {
+        Candidate {
+            id: id.into(),
+            role: CatalogRole::Embedder,
+            rung: None,
+            quant: "Q4_K_M".into(),
+            weights_mib,
+            kv_mib_per_1k: 0,
+            overhead_mib: 0,
+            ctx_max: 2048,
+            ctx_min: 2048,
+            download_bytes: 0,
+            licence: licence.into(),
+        }
+    }
+
+    /// A fake registry: serves `body` at any path, honouring `Range`, and
+    /// records the Range headers it saw. Bound to `localhost` by name.
+    fn registry(body: Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("localhost:0").expect("bind localhost");
+        let port = l.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut s = s;
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let from = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Range: bytes="))
+                    .and_then(|r| r.trim_end_matches('-').parse::<usize>().ok());
+                seen2
+                    .lock()
+                    .unwrap()
+                    .push(from.map(|f| f.to_string()).unwrap_or_default());
+                let (code, slice) = match from {
+                    Some(f) => ("206 Partial Content", &body[f.min(body.len())..]),
+                    None => ("200 OK", &body[..]),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    slice.len()
+                );
+                let _ = s.write_all(slice);
+            }
+        });
+        (port, seen)
+    }
+
+    fn sha(b: &[u8]) -> String {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    }
+
+    fn pin(model: &str, port: u16, body: &[u8], sha256: Option<String>) -> Pin {
+        Pin {
+            model: model.into(),
+            url: format!("http://localhost:{port}/{model}/resolve/main/model.gguf"),
+            file: format!("{model}.gguf"),
+            bytes: body.len() as u64,
+            sha256,
+            repo: format!("fake/{model}"),
+            revision: REV.into(),
+        }
+    }
+
+    const REV: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// `<d>/hub/models--fake--<model>`.
+    fn rdir(d: &Path, model: &str) -> PathBuf {
+        repo_dir(&d.join("hub"), &format!("fake/{model}"))
+    }
+
+    /// The snapshot path Lemonade reads.
+    fn snap(d: &Path, model: &str) -> PathBuf {
+        rdir(d, model)
+            .join("snapshots")
+            .join(REV)
+            .join(format!("{model}.gguf"))
+    }
+
+    fn no_lemonade() -> LemonadePull {
+        // Nothing listens here; a test that reached it would fail loudly.
+        LemonadePull {
+            host: "localhost".into(),
+            port: 1,
+        }
+    }
+
+    fn go(c: &[Candidate], pins: &[Pin], power: PowerState, dir: &Path) -> Vec<String> {
+        let lem = no_lemonade();
+        let probe = Fixed(power);
+        run(
+            c,
+            &Ctx {
+                budget_mib: 4096,
+                power: &probe,
+                pins,
+                dir,
+                fetch: &HttpRange,
+                lemonade: &lem,
+                hf_hub: &dir.join("hub"),
+            },
+        )
+    }
+
+    #[test]
+    fn arm1_permissive_fitting_model_downloads_with_name_and_size() {
+        let body = b"GGUF-fake-weights-permissive".repeat(64);
+        let (port, _) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[p],
+            AC_UNMETERED,
+            d.path(),
+        );
+        assert_eq!(
+            out,
+            vec![
+                format!("download:started:Fake-Embed-GGUF:{}", body.len()),
+                "download:done:Fake-Embed-GGUF".to_string()
+            ]
+        );
+        // Lemonade did not answer: the fallback wrote the HF layout.
+        assert_eq!(fs::read(snap(d.path(), "Fake-Embed-GGUF")).unwrap(), body);
+    }
+
+    #[test]
+    fn arm2_negative_controls_gated_licence_oversized_are_refused_by_name() {
+        let (port, seen) = registry(b"never".to_vec());
+        let d = tempfile::tempdir().unwrap();
+        let pins: Vec<Pin> = ["Gated-GGUF", "NonCommercial-GGUF", "Huge-GGUF"]
+            .iter()
+            .map(|m| pin(m, port, b"never", None))
+            .collect();
+        let out = go(
+            &[
+                cand("Gated-GGUF", "gated:llama3-community", 100),
+                cand("NonCommercial-GGUF", "open:cc-by-nc-4.0", 100),
+                cand("Huge-GGUF", "open:mit", 9000),
+            ],
+            &pins,
+            AC_UNMETERED,
+            d.path(),
+        );
+        assert_eq!(
+            out,
+            vec![
+                "download:refused:gated:Gated-GGUF",
+                "download:refused:licence:NonCommercial-GGUF:open:cc-by-nc-4.0",
+                "download:refused:does-not-fit:Huge-GGUF:9000/4096",
+            ]
+        );
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "the registry saw a request"
+        );
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1, "only the lock");
+    }
+
+    #[test]
+    fn arm3_on_battery_waits() {
+        let d = tempfile::tempdir().unwrap();
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[],
+            PowerState {
+                on_battery: Some(true),
+                metered: Some(false),
+            },
+            d.path(),
+        );
+        assert_eq!(out, vec!["download:waiting:on-battery:Fake-Embed-GGUF"]);
+    }
+
+    #[test]
+    fn arm4_metered_waits() {
+        let d = tempfile::tempdir().unwrap();
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[],
+            PowerState {
+                on_battery: Some(false),
+                metered: Some(true),
+            },
+            d.path(),
+        );
+        assert_eq!(out, vec!["download:waiting:metered:Fake-Embed-GGUF"]);
+    }
+
+    #[test]
+    fn arm5_unknown_power_proceeds_and_logs() {
+        let body = b"unknown-power-weights".to_vec();
+        let (port, _) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:mit", 100)],
+            &[p],
+            PowerState::default(),
+            d.path(),
+        );
+        assert_eq!(out[0], "power:unknown");
+        assert_eq!(out[1], "metered:unknown");
+        assert_eq!(out[3], "download:done:Fake-Embed-GGUF");
+    }
+
+    #[test]
+    fn arm6_resumes_a_partial_download_with_range() {
+        let body: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+        let (port, seen) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(format!("{}.part", sha(&body))), &body[..1234]).unwrap();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[p],
+            AC_UNMETERED,
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(*seen.lock().unwrap(), vec!["1234".to_string()]);
+        assert_eq!(fs::read(snap(d.path(), "Fake-Embed-GGUF")).unwrap(), body);
+    }
+
+    #[test]
+    fn arm7_sha_mismatch_is_refused_and_nothing_kept() {
+        let body = b"tampered-weights".to_vec();
+        let (port, _) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let p = pin(
+            "Fake-Embed-GGUF",
+            port,
+            &body,
+            Some(sha(b"the real weights")),
+        );
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[p],
+            AC_UNMETERED,
+            d.path(),
+        );
+        assert_eq!(
+            out.last().unwrap(),
+            "download:refused:sha-mismatch:Fake-Embed-GGUF"
+        );
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        assert_eq!(fs::read_dir(&blobs).unwrap().count(), 0, "nothing kept");
+        assert!(fs::symlink_metadata(snap(d.path(), "Fake-Embed-GGUF")).is_err());
+    }
+
+    #[test]
+    fn arm8_forge_router_still_refuses_pull_403_host_owns_load() {
+        let src = include_str!("../../../images/default/opencode-router.mjs");
+        let re_line = src
+            .lines()
+            .find(|l| l.contains("const HOST_OWNED"))
+            .expect("HOST_OWNED");
+        assert!(re_line.contains("pull"), "{re_line}");
+        assert!(src.contains("res.writeHead(403") && src.contains("type: \"host_owns_load\""));
+        // The forge-side refusal is exercised live by test-forge-start-router.lua arm 12.
+    }
+
+    #[test]
+    fn linux_power_supply_and_nmcli_parsers() {
+        let d = tempfile::tempdir().unwrap();
+        let mk = |n: &str, kv: &[(&str, &str)]| {
+            let p = d.path().join(n);
+            fs::create_dir_all(&p).unwrap();
+            for (k, v) in kv {
+                fs::write(p.join(k), format!("{v}\n")).unwrap();
+            }
+        };
+        assert_eq!(linux_on_battery(d.path()), None, "no supply: unknown");
+        mk("BAT0", &[("type", "Battery"), ("status", "Discharging")]);
+        mk("AC", &[("type", "Mains"), ("online", "0")]);
+        assert_eq!(linux_on_battery(d.path()), Some(true));
+        mk("AC", &[("type", "Mains"), ("online", "1")]);
+        assert_eq!(linux_on_battery(d.path()), Some(false));
+        assert_eq!(
+            parse_nmcli_metered("GENERAL.METERED:no\nGENERAL.METERED:yes (guessed)\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_nmcli_metered("GENERAL.METERED:no (guessed)\n"),
+            Some(false)
+        );
+        assert_eq!(parse_nmcli_metered("GENERAL.METERED:unknown\n"), None);
+        assert_eq!(parse_nmcli_metered(""), None);
+    }
+
+    // ------------------------------------------------- slice 2: pins, trigger
+
+    #[test]
+    fn arm10_shipped_pins_parse_and_are_permissive_and_ungated() {
+        use tillandsias_core::experts_rungs::default_catalog;
+        let catalog = default_catalog();
+        assert!(!SHIPPED_PINS.is_empty());
+        for spec in SHIPPED_PINS {
+            let p = spec.to_pin();
+            assert!(
+                p.url.starts_with("https://huggingface.co/")
+                    && p.url
+                        .ends_with(&format!("/resolve/{}/{}", spec.revision, spec.file)),
+                "{}",
+                p.url
+            );
+            assert_eq!(spec.revision.len(), 40, "{}: commit sha", spec.model);
+            let sha = p.sha256.as_deref().expect("every pin has a sha");
+            assert!(
+                sha.len() == 64
+                    && sha
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{}: sha {sha}",
+                spec.model
+            );
+            assert!(p.bytes > 0, "{}: size", spec.model);
+            assert!(spec.file.ends_with(".gguf"), "{}", spec.file);
+            assert!(
+                licence_admits(spec.licence),
+                "{}: {}",
+                spec.model,
+                spec.licence
+            );
+            assert!(!spec.licence.starts_with("gated:"), "{}", spec.model);
+            let c = catalog
+                .iter()
+                .find(|c| c.id == spec.model)
+                .unwrap_or_else(|| panic!("{} is not a catalog model", spec.model));
+            assert!(
+                licence_admits(&c.licence),
+                "{}: catalog {}",
+                c.id,
+                c.licence
+            );
+            // A pin is the one file Lemonade's checkpoint names: one per model.
+            assert_eq!(
+                SHIPPED_PINS
+                    .iter()
+                    .filter(|q| q.model == spec.model)
+                    .count(),
+                1
+            );
+        }
+        // Every default role model is pinned.
+        for c in &catalog {
+            assert!(
+                SHIPPED_PINS.iter().any(|p| p.model == c.id),
+                "{} has no pin",
+                c.id
+            );
+        }
+    }
+
+    /// The launch loop with a fake planner: counts plan calls and sleeps.
+    fn launch_with(
+        plans: Vec<Result<(u64, Vec<Candidate>), i32>>,
+        rounds: Vec<Vec<String>>,
+        max: Option<usize>,
+    ) -> (Vec<String>, usize, usize) {
+        let plans = Mutex::new(plans.into_iter());
+        let rounds = Mutex::new(rounds.into_iter());
+        let planned = Mutex::new(0usize);
+        let slept = Mutex::new(0usize);
+        let log = Mutex::new(Vec::new());
+        launch_loop(
+            &|| {
+                *planned.lock().unwrap() += 1;
+                plans.lock().unwrap().next().unwrap_or(Ok((0, vec![])))
+            },
+            &|_, _| rounds.lock().unwrap().next().unwrap_or_default(),
+            &|t| log.lock().unwrap().push(t.to_string()),
+            &|d| {
+                assert_eq!(d, RECHECK);
+                *slept.lock().unwrap() += 1;
+            },
+            max,
+        );
+        let n = *planned.lock().unwrap();
+        let s = *slept.lock().unwrap();
+        (log.into_inner().unwrap(), n, s)
+    }
+
+    #[test]
+    fn arm11_launch_loop_plans_rechecks_when_waiting_and_stops_otherwise() {
+        let c = || vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)];
+        // Waiting (battery), then metered, then done: two RECHECK sleeps.
+        let (log, planned, slept) = launch_with(
+            vec![Ok((4096, c())), Ok((4096, c())), Ok((4096, c()))],
+            vec![
+                vec!["download:waiting:on-battery:Fake-Embed-GGUF".into()],
+                vec!["download:waiting:metered:Fake-Embed-GGUF".into()],
+                vec!["download:done:Fake-Embed-GGUF".into()],
+            ],
+            None,
+        );
+        assert_eq!((planned, slept), (3, 2));
+        assert_eq!(log.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        // Nothing needs a download: one plan, no round, no sleep, no token.
+        assert_eq!(
+            launch_with(vec![Ok((4096, vec![]))], vec![], None),
+            (vec![], 1, 0)
+        );
+        // Not host side: one token, then stop.
+        assert_eq!(
+            launch_with(vec![Err(3)], vec![], None),
+            (vec!["download:refused:not-host-side".to_string()], 1, 0)
+        );
+        // A refusal is final until the next launch.
+        let (_, planned, slept) = launch_with(
+            vec![Ok((4096, c()))],
+            vec![vec!["download:refused:gated:X".into()]],
+            None,
+        );
+        assert_eq!((planned, slept), (1, 0));
+    }
+
+    #[test]
+    fn arm12_launch_runs_in_background_and_waits_on_the_lock() {
+        let body = b"background-weights".repeat(32);
+        let (port, seen) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        // Another download holds the lock.
+        let held = crate::imagegen_models::FileLock::acquire(&dir.join(".download.lock")).unwrap();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        let dir2 = dir.clone();
+        let t0 = std::time::Instant::now();
+        let h = spawn_background(move || {
+            // The planner blocks until the test lets it go.
+            let gate = Mutex::new(Some(gate_rx));
+            launch_loop(
+                &|| {
+                    if let Some(rx) = gate.lock().unwrap().take() {
+                        rx.recv().unwrap();
+                    }
+                    Ok((4096, vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)]))
+                },
+                &|budget, cands| {
+                    let lem = no_lemonade();
+                    let probe = Fixed(AC_UNMETERED);
+                    run(
+                        cands,
+                        &Ctx {
+                            budget_mib: budget,
+                            power: &probe,
+                            pins: std::slice::from_ref(&p),
+                            dir: &dir2,
+                            fetch: &HttpRange,
+                            lemonade: &lem,
+                            hf_hub: &dir2.join("hub"),
+                        },
+                    )
+                },
+                &|t| log_tx.send(t.to_string()).unwrap(),
+                &|_| panic!("no wait expected"),
+                Some(1),
+            )
+        })
+        .expect("spawned");
+        // The spawn returned at once although the planner has not run.
+        assert!(t0.elapsed() < Duration::from_secs(2));
+        assert_eq!(h.thread().name(), Some("experts-download"));
+        gate_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "fetched while the lock was held"
+        );
+        assert!(log_rx.try_recv().is_err());
+        drop(held);
+        h.join().unwrap();
+        let log: Vec<String> = log_rx.try_iter().collect();
+        assert_eq!(log.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(fs::read(snap(&dir, "Fake-Embed-GGUF")).unwrap(), body);
+    }
+
+    // ------------------------------- slice 2b: pull through Lemonade, verify
+
+    /// A fake host Lemonade on `localhost`: `/api/v1/pull` writes `content`
+    /// into the HF layout the way huggingface_hub does (blob named by the
+    /// content's sha, snapshot symlink) and answers 200; `/api/v1/delete`
+    /// answers 200. Records `METHOD path` per request.
+    fn fake_lemonade(
+        hub: PathBuf,
+        model: &str,
+        content: Vec<u8>,
+    ) -> (LemonadePull, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("localhost:0").expect("bind localhost");
+        let port = l.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let model = model.to_string();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut s = s;
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; len];
+                let _ = s.read_exact(&mut body);
+                let line: Vec<&str> = head.lines().next().unwrap_or("").split(' ').collect();
+                let path = line.get(1).copied().unwrap_or("");
+                seen2.lock().unwrap().push(format!("{} {path}", line[0]));
+                if path == "/api/v1/pull" {
+                    let rd = repo_dir(&hub, &format!("fake/{model}"));
+                    let h = sha(&content);
+                    fs::create_dir_all(rd.join("blobs")).unwrap();
+                    fs::create_dir_all(rd.join("snapshots").join(REV)).unwrap();
+                    fs::write(rd.join("blobs").join(&h), &content).unwrap();
+                    let link = rd.join("snapshots").join(REV).join(format!("{model}.gguf"));
+                    let _ = fs::remove_file(&link);
+                    std::os::unix::fs::symlink(Path::new("../../blobs").join(&h), &link).unwrap();
+                }
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{\"status\":\"success\"}}"
+                );
+            }
+        });
+        (
+            LemonadePull {
+                host: "localhost".into(),
+                port,
+            },
+            seen,
+        )
+    }
+
+    fn go_with(lem: &LemonadePull, c: &[Candidate], pins: &[Pin], dir: &Path) -> Vec<String> {
+        let probe = Fixed(AC_UNMETERED);
+        run(
+            c,
+            &Ctx {
+                budget_mib: 4096,
+                power: &probe,
+                pins,
+                dir,
+                fetch: &HttpRange,
+                lemonade: lem,
+                hf_hub: &dir.join("hub"),
+            },
+        )
+    }
+
+    /// A pin whose URL nothing serves: a test that reaches it fails.
+    fn dead_pin(model: &str, body: &[u8]) -> Pin {
+        pin(model, 1, body, Some(sha(body)))
+    }
+
+    #[test]
+    fn arm13_pull_through_lemonade_then_verify_ok() {
+        let body = b"lemonade-pulled-weights".repeat(16);
+        let d = tempfile::tempdir().unwrap();
+        let (lem, seen) = fake_lemonade(d.path().join("hub"), "Fake-Embed-GGUF", body.clone());
+        let out = go_with(
+            &lem,
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[dead_pin("Fake-Embed-GGUF", &body)],
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(*seen.lock().unwrap(), vec!["POST /api/v1/pull"]);
+        assert_eq!(fs::read(snap(d.path(), "Fake-Embed-GGUF")).unwrap(), body);
+    }
+
+    #[test]
+    fn arm14_pull_then_sha_mismatch_removes_the_file_and_asks_lemonade_to_delete() {
+        let body = b"the-pinned-weights".to_vec();
+        let d = tempfile::tempdir().unwrap();
+        let (lem, seen) = fake_lemonade(
+            d.path().join("hub"),
+            "Fake-Embed-GGUF",
+            b"tampered-weights!!".to_vec(),
+        );
+        let out = go_with(
+            &lem,
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[dead_pin("Fake-Embed-GGUF", &body)],
+            d.path(),
+        );
+        assert_eq!(
+            out.last().unwrap(),
+            "download:refused:sha-mismatch:Fake-Embed-GGUF"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["POST /api/v1/pull", "POST /api/v1/delete"]
+        );
+        assert!(fs::symlink_metadata(snap(d.path(), "Fake-Embed-GGUF")).is_err());
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        assert_eq!(fs::read_dir(&blobs).unwrap().count(), 0, "blob removed");
+    }
+
+    #[test]
+    fn arm15_blob_already_present_is_done_without_a_pull() {
+        let body = b"already-here".to_vec();
+        let d = tempfile::tempdir().unwrap();
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(sha(&body)), &body).unwrap();
+        let (lem, seen) = fake_lemonade(d.path().join("hub"), "Fake-Embed-GGUF", body.clone());
+        let out = go_with(
+            &lem,
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[dead_pin("Fake-Embed-GGUF", &body)],
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert!(seen.lock().unwrap().is_empty(), "Lemonade was asked");
+    }
+
+    #[test]
+    fn arm16_fallback_writes_the_hf_layout_lemonade_reads() {
+        let body = b"fallback-weights".repeat(40);
+        let (port, seen) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        // no_lemonade(): Lemonade does not answer.
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            std::slice::from_ref(&p),
+            AC_UNMETERED,
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let rd = rdir(d.path(), "Fake-Embed-GGUF");
+        assert_eq!(
+            fs::read_to_string(rd.join("refs").join("main")).unwrap(),
+            REV
+        );
+        let link = snap(d.path(), "Fake-Embed-GGUF");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::canonicalize(&link).unwrap(),
+            fs::canonicalize(rd.join("blobs").join(sha(&body))).unwrap()
+        );
+        // The "Lemonade-visible" check: the snapshot resolves to the pinned blob.
+        assert!(verify_hf(&d.path().join("hub"), &p, &sha(&body)));
+    }
+
+    #[test]
+    fn arm17_hf_hub_resolution_order() {
+        let d = tempfile::tempdir().unwrap();
+        let store = d.path().join("store");
+        fs::create_dir_all(&store).unwrap();
+        let st = store.to_string_lossy().to_string();
+        let env = |pairs: Vec<(&'static str, String)>| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())
+        };
+        let none = |_: &Path| None;
+        let all = env(vec![
+            ("TILLANDSIAS_LEMONADE_STORE", st.clone()),
+            ("HF_HUB_CACHE", "/c".into()),
+            ("HF_HOME", "/h".into()),
+            ("HOME", "/home/u".into()),
+        ]);
+        assert_eq!(
+            resolve_hf_hub(&all, &none),
+            Some(store.join("hf").join("hub"))
+        );
+        // The store from the config file when the env is unset.
+        let cfg = env(vec![("HOME", "/home/u".into())]);
+        let st2 = st.clone();
+        let read = move |p: &Path| {
+            (p == Path::new("/home/u/.config/tillandsias/lemonade-store"))
+                .then(|| format!("{st2}\n"))
+        };
+        assert_eq!(
+            resolve_hf_hub(&cfg, &read),
+            Some(store.join("hf").join("hub"))
+        );
+        let e = env(vec![
+            ("HF_HUB_CACHE", "/c".into()),
+            ("HF_HOME", "/h".into()),
+        ]);
+        assert_eq!(resolve_hf_hub(&e, &none), Some(PathBuf::from("/c")));
+        let e = env(vec![("HF_HOME", "/h".into()), ("HOME", "/home/u".into())]);
+        assert_eq!(resolve_hf_hub(&e, &none), Some(PathBuf::from("/h/hub")));
+        let e = env(vec![("HOME", "/home/u".into())]);
+        assert_eq!(
+            resolve_hf_hub(&e, &none),
+            Some(PathBuf::from("/home/u/.cache/huggingface/hub"))
+        );
+        // A store that is not a directory is ignored.
+        let e = env(vec![
+            ("TILLANDSIAS_LEMONADE_STORE", "/nonexistent-store".into()),
+            ("HOME", "/home/u".into()),
+        ]);
+        assert_eq!(
+            resolve_hf_hub(&e, &none),
+            Some(PathBuf::from("/home/u/.cache/huggingface/hub"))
+        );
+    }
+}
