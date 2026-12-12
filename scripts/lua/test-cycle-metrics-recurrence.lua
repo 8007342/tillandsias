@@ -17,6 +17,8 @@
 local fixture = require "common.fixture"
 local T = fixture.new("cycle-metrics-recurrence")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:skip("no-plan-binary") end
 -- The reporter's own JSON reader.
 if not fixture.which("j" .. "q") then T:skip("no-jq") end
 local w, seq = T:scratch(), 0
@@ -25,10 +27,14 @@ local NOW = math.floor(time.now_ms() / 1000)
 local function ago(s) return os.date("!%Y-%m-%dT%H:%M:%SZ", NOW - s) end
 local T0 = ago(60)
 local function row(n, ts, step, ms, exit) return (('{"ts":"%s","host":"h","step":"%s","phase":"p","duration_ms":%s,"exit":%d}\n'):format(ts, step, tostring(ms), exit)):rep(n) end
+-- 2798-sws2: the plan binary appends its own record to TILLANDSIAS_TIMING_LOG, and some
+-- logs feed two runs; every run therefore starts from the recorded bytes (the reset pattern).
+local recorded = {}
 local function log(...)
     seq = seq + 1
     local f = "/l" .. seq .. ".jsonl"
-    fs.write(w.rel .. f, table.concat{ ... })
+    recorded[w.abs .. f] = { rel = w.rel .. f, body = table.concat{ ... } }
+    fs.write(w.rel .. f, recorded[w.abs .. f].body)
     return w.abs .. f
 end
 local function run(path, knobs, ...)
@@ -36,7 +42,12 @@ local function run(path, knobs, ...)
         TILLANDSIAS_EXPERT_HEALTH_LOG = w.abs .. "/health.jsonl", TILLANDSIAS_PLAN_BIN = "/nonexistent/tillandsias-plan", TILLANDSIAS_CYCLE_START_TS = "", TILLANDSIAS_RECUR_WINDOW_DAYS = "7",
         TILLANDSIAS_SKIP_MIN_RUNS = "5", TILLANDSIAS_SKIP_FLOOR_MS = "2000", TILLANDSIAS_CYCLE_METRICS_SKIP_TRACES = "1", TILLANDSIAS_TIMING_LOG = path }
     for k, v in pairs(knobs or {}) do e[k] = v end
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/cycle-metrics.sh", ... }, cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+    local rec = recorded[path]
+    if rec then fs.write(rec.rel, rec.body) end
+    -- --emit-* stays in the .sh until 2804-rvnj moves it; every report run drives the Lua.
+    local argv = ({ ... })[1] == "--emit-timing" and { SH, ROOT .. "/scripts/cycle-metrics.sh", ... }
+        or { PLAN, "script", "run", "scripts/lua/cycle-metrics.lua", "--", ... }
+    local r = proc.run{ argv = argv, cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
     local o = { rc = r.code, all = "\n" .. (r.stdout or ""):gsub("\r", ""), log = path }
     for _, k in ipairs{ "repeat", "recur", "skippable", "repo" } do o[k] = o.all:match("\n(" .. k .. ":[^\n]*)") end
     return o

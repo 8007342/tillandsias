@@ -48,6 +48,10 @@ local pins, d = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_CY
 for _, v in ipairs{ "TILLANDSIAS_EXPERT_USAGE_LOG", "TILLANDSIAS_CYCLE_FLOW_LOG", "TILLANDSIAS_EXPERT_HEALTH_LOG" } do
     fs.write(d.rel .. "/" .. v .. ".jsonl", ""); pins[v] = d.abs .. "/" .. v .. ".jsonl"
 end
+-- 2798-sws2: arm 4 skipped on every host carrying a /tmp/tillandsias-timing.jsonl: the
+-- split guard refused before any skippable: line. Pin the timing log and the split dir too.
+fs.write(d.rel .. "/timing.jsonl", ""); pins.TILLANDSIAS_TIMING_LOG = d.abs .. "/timing.jsonl"
+fs.mkdir(d.rel .. "/split"); pins.TILLANDSIAS_METRICS_SPLIT_TMP = d.abs .. "/split"
 -- 2798-sws2: the report path is the Lua port now.
 local m = T:run{ PLAN, "script", "run", "scripts/lua/cycle-metrics.lua", "--", cwd = ROOT, env = pins, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000 }
 local emitted = ("\n" .. (m.stdout or "")):match("\n(skippable: [^\n]*)")
