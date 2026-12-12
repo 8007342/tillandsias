@@ -1196,6 +1196,26 @@ mod tests {
         assert!(unset_pattern_ok("TILLANDSIAS_*") && unset_pattern_ok("CARGO_TARGET_DIR"));
     }
 
+    /// ORDER 2815-heta. The runner a caller hands down
+    /// (TILLANDSIAS_SCRIPT_RUNNER_BIN) is never overwritten: a call literal,
+    /// even "", is what the child sees, and with no literal the runner's own
+    /// absolute value is inherited. preflight-fixtures-default-target.sh's
+    /// stripped regime passes "" to model a child with no runner in reach.
+    #[test]
+    fn caller_supplied_script_runner_bin_reaches_the_child_even_empty() {
+        const RUNNER: &str = "TILLANDSIAS_SCRIPT_RUNNER_BIN";
+        let runner = os(&[("PATH", "/bin"), (RUNNER, "/lane/release/tillandsias-plan")]);
+        let empty = [(RUNNER.to_string(), String::new())];
+        let with_empty =
+            ChildEnv::build_with(&runner, &Declared::default(), &empty, false).unwrap();
+        assert_eq!(get(&with_empty, RUNNER), Some(&OsString::from("")));
+        let plain = ChildEnv::build_with(&runner, &Declared::default(), &[], false).unwrap();
+        assert_eq!(
+            get(&plain, RUNNER),
+            Some(&OsString::from("/lane/release/tillandsias-plan"))
+        );
+    }
+
     /// Design §5.3 and the §4.10 census, one row per name: (name, expected).
     /// `None` = passes the block.
     #[test]

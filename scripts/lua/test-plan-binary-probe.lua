@@ -28,6 +28,7 @@
 --  11 RUNNER     it wins over a ./target/release candidate
 --  12 RUNNER     a runner failing capabilities falls through to ./target
 --  13 OVERRIDE   an explicit TILLANDSIAS_PLAN_BIN still wins over the runner
+--  14 EMPTY      an empty runner (and plan bin) is unset, not a candidate: ./target answers
 --
 -- Verdict: ok:plan-binary-probe-fixture:<n> arms | violation:...
 
@@ -132,5 +133,9 @@ T:arm("12 RUNNER a runner failing capabilities falls through to ./target", got:f
 stub(W, "named/tillandsias-plan")
 got = probe(W.abs .. "/checkout", nil, nil, nil, { TILLANDSIAS_SCRIPT_RUNNER_BIN = RUN, TILLANDSIAS_PLAN_BIN = W.abs .. "/named/tillandsias-plan" })
 T:arm("13 OVERRIDE an explicit TILLANDSIAS_PLAN_BIN still wins over the runner", got == W.abs .. "/named/tillandsias-plan", got)
+
+got = probe(W.abs .. "/checkout", nil, nil, nil, { TILLANDSIAS_SCRIPT_RUNNER_BIN = "", TILLANDSIAS_PLAN_BIN = "" })
+T:arm("14 EMPTY an empty runner and plan bin read as unset; ./target answers",
+    got:find("/checkout/target/release/tillandsias%-plan$") ~= nil, got)
 
 T:finish()

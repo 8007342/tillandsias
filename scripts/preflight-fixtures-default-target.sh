@@ -210,9 +210,12 @@ while IFS= read -r f; do
                  "$TIMEOUT_CMD" "$DEADLINE" bash "$ROOT/$f" 2>&1)"; rc_s=$?
     else
         normal="$(cd "$ROOT" && _bounded env TILLANDSIAS_SCRIPT_RUNNER_BIN="$runner_n" "$runner_n" script run "$ROOT/$f" 2>&1)"; rc_n=$?
+        # 2815-heta: the stripped Lua regime hands its children an EMPTY runner
+        # and plan binary (the plan runtime passes a caller-supplied value, even
+        # "", and the probe reads empty as unset), so no runner is in reach.
         if [ -n "$runner_s" ]; then
             strip="$(cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
-                     TILLANDSIAS_SCRIPT_RUNNER_BIN="$runner_s" \
+                     TILLANDSIAS_SCRIPT_RUNNER_BIN="" TILLANDSIAS_PLAN_BIN="" \
                      "$TIMEOUT_CMD" "$DEADLINE" "$runner_s" script run "$ROOT/$f" 2>&1)"; rc_s=$?
         else
             strip="no default-target Lua runner"; rc_s=3
