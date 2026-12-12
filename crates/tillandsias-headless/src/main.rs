@@ -12229,6 +12229,19 @@ fn build_opencode_forge_args(
             "{}:/home/forge/.cache/tillandsias-project:rw",
             forge_tool_cache_volume(project_name)
         ),
+        // ORDER 2812-tyme: the DURABLE spec-index tier, READ-ONLY, plus the
+        // env naming it — the same pair build_forge_agent_run_args_with_vault
+        // carries (order 801-a2by). Without it every OpenCode / OpenCode Web
+        // launch (yolanda's Windows case) ran with FORGE_SPEC_INDEX_ROOT unset
+        // and fell back to a cold index.
+        // @trace order:2812-tyme, spec:git-mirror-service
+        "-v".into(),
+        format!(
+            "{}:{FORGE_SPEC_INDEX_MOUNT}:ro",
+            forge_spec_index_volume(project_name)
+        ),
+        "--env".into(),
+        format!("FORGE_SPEC_INDEX_ROOT={FORGE_SPEC_INDEX_MOUNT}"),
         "--mount".into(),
         // 2007-uvtl: the cert-only trust DIRECTORY, read-only, so a CA
         // rotation reaches a running forge (a single-file bind kept the old
@@ -32264,6 +32277,165 @@ mod tests {
             !joined.contains("tillandsias-spec-index-alpha:/opt/tillandsias/spec-index:rw"),
             "the ephemeral tier must never get write access to the durable index; got: {joined}"
         );
+    }
+
+    /// ORDER 2812-tyme: the two spec-index mounts every forge lane must carry —
+    /// the DURABLE published index read-only plus `FORGE_SPEC_INDEX_ROOT`, and
+    /// the per-project cache volume read-write at the path #2358's chunk store
+    /// lives under. Returns the first missing piece so the negative control can
+    /// prove the check actually bites.
+    fn spec_index_mounts_missing(argv: &[String], project: &str) -> Option<String> {
+        let durable = format!("tillandsias-spec-index-{project}:/opt/tillandsias/spec-index:ro");
+        let env = "FORGE_SPEC_INDEX_ROOT=/opt/tillandsias/spec-index".to_string();
+        let cache =
+            format!("tillandsias-forge-cache-{project}:/home/forge/.cache/tillandsias-project:rw");
+        [durable, env, cache]
+            .into_iter()
+            .find(|want| !argv.iter().any(|a| a == want))
+    }
+
+    fn agent_lane_argv_2812(mode: ForgeAgentMode) -> Vec<String> {
+        let p = PathBuf::from("/tmp/project");
+        build_forge_agent_run_args_with_vault(
+            &p,
+            Some(&p),
+            None,
+            "alpha",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            mode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+    }
+
+    fn opencode_lane_argv_2812(mode: ForgeMode) -> Vec<String> {
+        let p = PathBuf::from("/tmp/project");
+        build_opencode_forge_args(
+            &p,
+            Some(&p),
+            None,
+            "alpha",
+            None,
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            mode,
+            None,
+            false,
+            false,
+        )
+    }
+
+    fn assert_lane_spec_index_mounts_2812(lane: &str, argv: &[String]) {
+        assert_eq!(
+            spec_index_mounts_missing(argv, "alpha"),
+            None,
+            "forge lane {lane} must mount the durable spec-index (ro) + FORGE_SPEC_INDEX_ROOT \
+             and the per-project cache volume (rw) (2812-tyme); got: {}",
+            argv.join(" ")
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_claude() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812("claude", &agent_lane_argv_2812(ForgeAgentMode::Claude));
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_codex() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812("codex", &agent_lane_argv_2812(ForgeAgentMode::Codex));
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_agent() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode (agent)",
+            &agent_lane_argv_2812(ForgeAgentMode::OpenCode),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_antigravity() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "antigravity",
+            &agent_lane_argv_2812(ForgeAgentMode::Antigravity),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_copilot() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "copilot",
+            &agent_lane_argv_2812(ForgeAgentMode::Copilot),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_local_models() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "local-models",
+            &agent_lane_argv_2812(ForgeAgentMode::LocalModels),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_maintenance() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "maintenance",
+            &agent_lane_argv_2812(ForgeAgentMode::Maintenance),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_cli() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode cli",
+            &opencode_lane_argv_2812(ForgeMode::Cli),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_web() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode web",
+            &opencode_lane_argv_2812(ForgeMode::Web),
+        );
+    }
+
+    /// NEGATIVE CONTROL: strip each mount (and the env) from a real lane's argv
+    /// and the check must name exactly what is gone. Without this the lane
+    /// tests could pass vacuously.
+    #[test]
+    fn spec_index_mounts_2812_negative_control() {
+        let _pseam = podman_false_seam();
+        let argv = opencode_lane_argv_2812(ForgeMode::Cli);
+        assert_eq!(spec_index_mounts_missing(&argv, "alpha"), None);
+        for removed in [
+            "tillandsias-spec-index-alpha:/opt/tillandsias/spec-index:ro",
+            "FORGE_SPEC_INDEX_ROOT=/opt/tillandsias/spec-index",
+            "tillandsias-forge-cache-alpha:/home/forge/.cache/tillandsias-project:rw",
+        ] {
+            let stripped: Vec<String> = argv.iter().filter(|a| *a != removed).cloned().collect();
+            assert_eq!(
+                spec_index_mounts_missing(&stripped, "alpha").as_deref(),
+                Some(removed),
+                "removing {removed} must make the lane check fail"
+            );
+        }
     }
 
     #[test]

@@ -43,10 +43,18 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: positive mount test present"
 
+  # ORDER 2812-tyme: every forge lane (agent builder AND the OpenCode CLI/Web
+  # builder) carries this cache volume rw plus the durable spec-index ro and
+  # FORGE_SPEC_INDEX_ROOT; one unit test per lane plus a negative control.
+  - step: "every forge lane pins the cache + durable spec-index mounts (2812-tyme)"
+    command: "F=crates/tillandsias-headless/src/main.rs; for t in claude codex opencode_agent antigravity copilot local_models maintenance opencode_cli opencode_web; do grep -qF \"fn spec_index_mounts_2812_lane_$t()\" $F || { echo \"FAIL: no lane test $t\"; exit 1; }; done; grep -qF 'fn spec_index_mounts_2812_negative_control()' $F || { echo 'FAIL: no negative control'; exit 1; }; awk '/^fn build_opencode_forge_args\\(/{f=1} f&&/^}/{exit} f' $F | grep -qF 'forge_spec_index_volume(project_name)' || { echo 'FAIL: opencode builder lacks the durable spec-index mount'; exit 1; }; echo 'ok: all-lanes-spec-index-mounts-pinned'"
+    timeout_ms: 3000
+    expected_behavior: "ok: all-lanes-spec-index-mounts-pinned"
+
 observability:
   traces:
     - "@trace spec:forge-cache-dual"
-  expected_log: "forge persistent per-project tool-cache named volume mount pinned (survives --rm, no host-$HOME surface)"
+  expected_log: "5 arms: forge persistent per-project tool-cache named volume mount pinned (survives --rm, no host-$HOME surface), and on every lane alongside the durable spec-index (2812-tyme)"
   log_fields:
     spec: "forge-cache-dual"
     test: "forge-persistent-tool-cache-mount-shape"
