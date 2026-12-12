@@ -1764,6 +1764,23 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
 
+/// The forge reads the host's role-map profile from /health, so guest and host
+/// use one profile; no profile leaves the body untouched.
+#[test]
+fn health_carries_the_host_profile_only_when_one_is_set() {
+    let body = r#"{"status":"ok","all_models_loaded":[]}"#.to_string();
+    let with = crate::health_with_profile(body.clone(), Some("windows-small"));
+    let v: serde_json::Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(v["tillandsias_profile"], "windows-small");
+    assert_eq!(v["status"], "ok");
+    assert_eq!(crate::health_with_profile(body.clone(), None), body);
+    assert_eq!(crate::health_with_profile(body.clone(), Some("")), body);
+    assert_eq!(
+        crate::health_with_profile("not json".into(), Some("x")),
+        "not json"
+    );
+}
+
 /// Order 2778-47r5: the result observer sees each relayed embed answer (the
 /// raw response, after the guest has it) with the model it named, and sees
 /// nothing for a route it does not watch.
