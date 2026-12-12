@@ -101,6 +101,7 @@ local probe, shell_usage, ROOTSH = base.probe or "", base.usage or "", base.root
 -- the ALGORITHM in Rust; these arms are why that is safe. The binary is resolved through the
 -- shared probe (fixture.plan_binary, 704-zcgi), never a hardcoded target/ path, and asked, not read.
 local BIN = fixture.plan_binary()
+local BIN_ABS = (BIN ~= "" and not fixture.is_abs(BIN)) and (ROOT .. "/" .. BIN:gsub("^%./", "")) or BIN
 if BIN == "" then
     -- NOT a pass: an absent binary means this participant was not examined.
     out.line("skip: no tillandsias-plan binary to ask (build it to exercise the Rust participant)")
@@ -271,7 +272,7 @@ if [ -f "$F" ] && ! grep -qv '"host":"fixture"' "$F"; then rm -f "$F" && say swe
 ]==]
 local pre = sh(SWEEP)
 if pre.swept == "yes" then out.line("note: swept a fixture-only /tmp/tillandsias-timing.jsonl an earlier run left behind (2402-4avd)") end
-x = sh [==[
+x = sh([==[
 F=/tmp/tillandsias-timing.jsonl
 if [ -e "$F" ]; then say real yes; exit 0; fi
 cleanup() { [ -f "$F" ] || return 0; grep -qv '"host":"fixture"' "$F" && return 0; rm -f "$F"; }
@@ -282,9 +283,9 @@ printf '%s\n' "$rec" > "$F"
 wait "$!"; say split "$(cat "$W/split.out")"
 rc=0; (cd "$R" && bash scripts/cycle-metrics.sh >/dev/null 2>&1) & wait "$!" || rc=$?; say split_rc "$rc"
 rc=0; (cd "$R" && TILLANDSIAS_TIMING_LOG="$R/.cache/metrics/tillandsias-timing.jsonl" bash scripts/cycle-metrics.sh >/dev/null 2>&1) & wait "$!" || rc=$?; say named_rc "$rc"
-rc=0; (cd "$R" && bash scripts/cycle-metrics.sh --emit-timing step=arm9c phase=f duration_ms=1 >/dev/null 2>&1) & wait "$!" || rc=$?; say emit_rc "$rc"
+rc=0; (cd "$R" && "$3" metrics-emit --root "$R" timing step=arm9c phase=f duration_ms=1 >/dev/null 2>&1) & wait "$!" || rc=$?; say emit_rc "$rc"
 rc=0; (cd "$R" && bash scripts/cycle-metrics.sh >/dev/null 2>&1) & wait "$!" || rc=$?; say rep_rc "$rc"
-]==]
+]==], { bin = BIN_ABS })
 if x.real == "yes" then
     out.line("skip: 9-9c a real /tmp/tillandsias-timing.jsonl exists; declining rather than overwrite it")
 else
@@ -292,7 +293,7 @@ else
         starts(x.split, "violation:metrics-log-split:") and n(x.split_rc) > 0, x.why)
     T:arm("9b CONTROL an explicitly named timing log is read without complaint, split or no split",
         x.named_rc == "0", x.why)
-    T:arm("9c CONTROL --emit-* is unaffected by a split", x.emit_rc == "0", x.why)
+    T:arm("9c CONTROL an emit (metrics-emit, 2804-rvnj) is unaffected by a split", x.emit_rc == "0", x.why)
     T:arm("9c' CONTROL the REPORTING path still refuses the same split", n(x.rep_rc) > 0, x.why)
     local post = sh(SWEEP)
     T:arm("9z the run leaves no default-path /tmp/tillandsias-timing.jsonl behind (2402-4avd)",

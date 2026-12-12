@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with slice 2 of 2804-rvnj.
+events:
+  - packet_id: cycle-metrics-emit-writers-get-a-home-outside-the-sh
+    event:
+      type: note
+      ts: "2026-12-11T21:41:18Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice 2: the three live shell callers write through `tillandsias-plan metrics-emit`: scripts/timing-log.sh (timing, the build hot path; the binary is resolved once per shell and cached), build.sh's phase flush and run-litmus-test.sh's per-test records (timing-batch). Where no plan binary resolves (a host's first-ever build), the record is skipped BY NAME, `timing: record skipped: no plan binary yet (<step>)` on stderr, rc 0, with no fallback to the .sh's emit (lenovinha's ruling 2026-12-11: a fallback would tie cycle-metrics.sh's deletion to bootstrap timing-log.sh forever, and a silent gap reads as "nothing ran"). Parity fixture arm 10 pins that: 10/10 on darwin. Left for slice 3: the 9 Lua fixtures and 3 litmus specs that call the .sh emitter, the methodology and skill text, then deleting the emit block.

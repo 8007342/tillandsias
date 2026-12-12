@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: linux-native-stream-audit-sc06-sc15-trunk-reread
+    order: 2829-we6q
+    title: "156 slice: re-grade SC-06, SC-08, SC-09, SC-10 and SC-15 at current trunk (the 2026-08-11 grades predate the vsock server-push work)"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: "a code-review re-grade recorded in plan/issues/linux-native-stream-audit-findings-2026-08-11.md; its measured claims cite cargo tests that already exist"
+    context: |
+      Row 156 (linux-native-stream-audit) lists SC-06..SC-11, SC-14, SC-15 as remaining after yoga's SC-01 read
+      (2026-12-12). The findings doc graded SC-06/SC-08 partial and SC-09 violated on 2026-08-11, before orders
+      153/230/231 gave the headless vsock connection a long-lived reader and server-push topics. This slice re-reads
+      them at trunk, per transport, and appends dated grades. SC-07, SC-11 and SC-14 stay for a later slice.
+    exit_criteria:
+      - "the findings doc carries a dated trunk re-grade of SC-06, SC-08, SC-09, SC-10 and SC-15, each citing file:line at a named trunk sha, split by transport (headless vsock vs tray unix socket)"
+      - "every PASS that rests on a measurement names the cargo test and its command"

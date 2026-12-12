@@ -325,13 +325,10 @@ scripts scripts/capture.sh 3
 scripts scripts/centicolon-grade.sh 2
 scripts scripts/change-class.sh 3
 scripts scripts/check-archive-answerability.sh 5
-scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
-scripts scripts/check-enclave-service-health.sh 16
 scripts scripts/check-host-tools.sh 105
 scripts scripts/check-issue-citation-convention.sh 8
 scripts scripts/check-mcp-expert-health.sh 46
-scripts scripts/check-nix-builder-e2e.sh 7
 scripts scripts/check-nix-deps-stability.sh 6
 scripts scripts/check-no-competing-gate.sh 6
 scripts scripts/check-plan-binary-current.sh 5
@@ -356,7 +353,6 @@ scripts scripts/ensure-cosign.sh 2
 scripts scripts/ensure-nvidia-cdi.sh 10
 scripts scripts/finalize-cycle.sh 3
 scripts scripts/fixtures/codex-mcp-stub.sh 2
-scripts scripts/fleet-activity.sh 5
 scripts scripts/fleet-heartbeat.sh 9
 scripts scripts/forge-diagnostics-annex.sh 3
 scripts scripts/forge-validate.sh 1
@@ -402,7 +398,6 @@ scripts scripts/run-litmus-test.sh 56
 scripts scripts/run-observatorium.sh 3
 scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
-scripts scripts/select-work-batch.sh 41
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
 scripts scripts/test-claims-fleet-visible.sh 13

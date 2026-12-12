@@ -162,7 +162,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   or the pre-push hook refuses is at least sonnet, opus if it could let a
   red tree land. An UNTAGGED row is opus (operator 2026-09-27: "No size
   tags get Opus") and the tier is a floor. A session states its tier to the
-  selector (`scripts/select-work-batch.sh <role> --tier <t>`, 1437-vdz5)
+  selector (`tillandsias-plan script run scripts/lua/select-work-batch.lua -- <role> --tier <t>`, 1437-vdz5)
   and runs a cheaper packet through `scripts/lua/claude-delegate.lua implement
   <order>` (1437-yjf6) or a dedicated `./repeat --model haiku` session
   (1437-m5yx); the host session keeps verify and commit. A host may also
@@ -185,7 +185,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   harness with no transcript. The typed form was:
 
   ```
-  scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> \
+  tillandsias-plan metrics-emit tokens host=<h> cycle=<id> \
       main_ctx=<n> subagent_tokens=<n> agents=<n> \
       by_model=<opus:3,haiku:39> label=<what the delegation was for>
   ```
@@ -501,7 +501,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    the same ephemeral RAG experts + commit-hook RAG retraining the forge runs),
    and confirm this host is visible in the capability matrix (order 850-bif2):
    ```bash
-   scripts/check-capability-row.sh   # ok:capability-row-current:<host> | due:no-capability-row:<host>
+   tillandsias-plan script run scripts/lua/check-capability-row.lua   # ok:capability-row-current:<host> | due:no-capability-row:<host>
                                      # | stale:capability-row-drifted:<host>:row-only=…,probe-only=…
                                      # | stale:capability-row-expired:<host>:age=<n>s
    ```
@@ -661,13 +661,13 @@ The criteria that gated the original rejoin, kept because they are still what
   both halves. What one host CANNOT prove is the cross-host half — a row
   claimed HERE being skipped THERE. That is the second host's first job, and it
   is worth doing deliberately before it drains anything.
-- **The selector separates hosts.** `select-work-batch.sh <role> --seed <host>`
+- **The selector separates hosts.** `select-work-batch.lua -- <role> --seed <host>`
   returns disjoint batches for different seeds — different epic, different
   packets, and `urgent=` no longer forces every host to one head. This FAILED
   on 2026-08-19 (three seeds, one byte-identical batch) and the `--seed` flag
   did not exist then. **Pass your hostname as `--seed`.** The default is
   `${TILLANDSIAS_HOST_KIND:-host}-$(date -u +%Y%m%d)`
-  (`scripts/select-work-batch.sh:232`), which varies by host KIND and date — not
+  (the `if SEED == ""` default in `scripts/lua/select-work-batch.lua`), which varies by host KIND and date — not
   by host. Two Linux boxes therefore derive the same seed every day whether or
   not that variable is set, so separation is available but NOT automatic: a
   second host that forgets the flag collides exactly as the fleet did before.
@@ -745,10 +745,10 @@ to be DOWN on first boot (`down:forge-plan`, `degraded(not-built)`):
 `scripts/cycle-preflight.sh` builds `./target/release/tillandsias-plan`, the
 same binary the MCP wrapper serves — work through it by path and record the
 outage, per `mcp_first_read_path`. And like every joining host, pass your
-hostname as `--seed` to `select-work-batch.sh`.
+hostname as `--seed` to `select-work-batch.lua`.
 
 **Publish your capability row before you drain anything** (order 850-bif2).
-`scripts/check-capability-row.sh` answers whether the matrix can see you AND
+`scripts/lua/check-capability-row.lua` answers whether the matrix can see you AND
 whether what it sees is still true (order 889-ewvt); on `due:`, `stale:…drifted`
 or `stale:…expired` generate and commit a row with
 `scripts/host-capability-probe.sh --fragment` (Linux/macOS/forge loci; the
@@ -1863,7 +1863,7 @@ it stranded.
 ### Cycle batch triage — decide the batch BEFORE draining
 
 ```bash
-scripts/select-work-batch.sh <linux|macos|windows|any>
+tillandsias-plan script run scripts/lua/select-work-batch.lua -- <linux|macos|windows|any>
 ```
 
 Run this once, at the top of the drain, and take the batch it prints. It selects
@@ -1893,7 +1893,7 @@ make the overhead smaller; it amortizes it across more delivered work, which is
 the only lever available without weakening the contract itself.
 
 Budgets, which the selector already implements — do not restate a different
-number here, and if this text and `scripts/select-work-batch.sh` ever disagree,
+number here, and if this text and `scripts/lua/select-work-batch.lua` ever disagree,
 the SCRIPT is right and this paragraph is stale:
 
 - non-forge hosts: adaptive **6 → 10** (order 682-yiz7, evidence-backed tuning)
@@ -1920,7 +1920,7 @@ batch — same `epic=socket-audit-master`, same `pick=2/3`, same score, same hea
 packet. Two independent reasons, and neither is fixable by reseeding:
 
 - The default seed is `${TILLANDSIAS_HOST_KIND:-host}-<date>`
-  (select-work-batch.sh:232). `TILLANDSIAS_HOST_KIND` is set only inside the
+  (the `if SEED == ""` default in scripts/lua/select-work-batch.lua). `TILLANDSIAS_HOST_KIND` is set only inside the
   forge, so every bare-metal host falls back to the literal `host` and they all
   seed identically. Even when set it is host KIND, so three Linux boxes collide
   with each other regardless.
@@ -2221,7 +2221,7 @@ distinct — measure before you optimize:
   here, right after running `scripts/cycle-metrics.sh` for the handoff and before
   Finalization commits — best-effort, the emit never fails the cycle:
   ```bash
-  scripts/cycle-metrics.sh --emit-flow \
+  tillandsias-plan metrics-emit flow \
     host=<this-host> \
     batch_epic=<from select-work-batch `batch: epic=`> \
     batch_seed=<from `batch: seed=`> \

@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-build-window-not-ready-and-stale-lock
+    order: 2828-f77a
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, forge]
+    related: [2812-hm9s, 2810-m76n, 2812-tyme, 919-vvyv]
+    title: "spec-index build: lock held with no .build.progress answers unsupported, stale foreign locks block forever, staging dirs leak"
+    context: |
+      lenovinha v56.12.12.1 smoke, cloud --opencode lane. In one forge experts_retrieve answered unsupported (no rung
+      names a usable index) while spec-index-ensure said skip:spec-index:already-building. Live check 09:33Z: the MCP
+      child and the builder agree on FORGE_SPEC_INDEX_ROOT=/home/forge/.cache/tillandsias-project/spec-index; the root
+      holds .build.lock and four .spec-index-ensure.* staging dirs, but no .build.progress, current or vectors; delta
+      reused=0 embed=32867 of 32867 on every launch. Defects: (1) progress is written only after the first embed batch
+      completes, so the lock-held window reads as unsupported; (2) a lock left by a killed forge holds a pid from
+      another pid namespace, which kill -0 can find alive, so it reads already-building forever and no batch ever lands
+      in the chunk store; (3) staging dirs of killed builders are never removed.
+    next_action: "spec-index-ensure.sh: write 0/<todo> progress at lock; lock and staging carry host+pid with a per-batch heartbeat; reclaim a dead or stale foreign lock and remove stale staging dirs; Lua fixture + litmus"
+    exit_criteria:
+      - "a reader in a child process sees not-ready:spec-index:building while the builder holds the lock before the first batch"
+      - "a lock from a dead pid or a stale foreign host is reclaimed; a fresh foreign lock is still respected"
+      - "stale staging dirs are removed; a live builder's staging dir is kept"
+    verifiable_closure: "scripts/lua/test-spec-index-build-window.lua bound as a litmus, with negative controls"
+    unscoreable: "fixture-scored"
+    events:
+    - {type: filed, ts: "2026-12-12T09:35:25Z", host: memo, summary: "filed from lenovinha smoke evidence"}
+    - {type: claimed, ts: "2026-12-12T09:35:25Z", host: memo, summary: "memo claims; fixing on work/2828-f77a"}

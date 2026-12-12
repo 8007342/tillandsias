@@ -1,7 +1,3 @@
-# Every litmus_tests list below is kept in BYTE ORDER (order 2793-69kq), so two PRs that
-# bind different litmus insert at different places and merge without a conflict.
-# Add an entry anywhere, then: tillandsias-plan script run scripts/lua/check-litmus-bindings-sorted.lua -- --fix
-# litmus:litmus-bindings-sorted refuses an unsorted list, a duplicate or a malformed entry.
 version: '1.0'
 description: Tillandsias Spec-to-Litmus Test Bindings Registry
 generated: '2026-05-03T12:36:39.186138'
@@ -20,7 +16,7 @@ specs:
   - litmus:accel-envelope-carries-discrete-vram
   - litmus:accel-envelope-reaches-the-forge
   - litmus:capabilities-envelope-names-its-source
-  - litmus:capability-row-lua-parity
+  - litmus:check-capability-row
   - litmus:envelope-suite-resolves-the-redirected-artifact
   - litmus:imagegen-image-is-first-use-and-placement-is-read-from-the-log
   - litmus:imagegen-result-carries-engine-timings
@@ -249,7 +245,6 @@ specs:
   - litmus:land-verdict-through-a-pipe
   - litmus:litmus-binding-truth
   - litmus:litmus-bindings-reconciliation-shape
-  - litmus:litmus-bindings-sorted
   - litmus:litmus-expression-pinning-enforcement-shape
   - litmus:local-ci-check-catalog
   - litmus:local-ci-landed-guards
@@ -294,7 +289,7 @@ specs:
   - litmus:script-run-roots-at-a-repository
   - litmus:script-run-verb
   - litmus:seam-writer-canonical-lock-shape
-  - litmus:select-work-batch-parity
+  - litmus:select-work-batch
   - litmus:selector-urgency-not-inert-shape
   - litmus:shell-ratchet
   - litmus:shipped-diagnostic-tool-dispatch
@@ -799,6 +794,7 @@ specs:
   - litmus:router-experts-passthrough
   - litmus:router-meter-dump
   - litmus:router-runtime-hints
+  - litmus:router-tokenize-relay
   - litmus:router-turn-count
   coverage_ratio: 100
   last_verified: '2026-07-28'
@@ -1544,6 +1540,7 @@ specs:
   - litmus:expert-serve-endpoint-shape
   - litmus:expert-serve-refusal-not-fallback
   - litmus:experts-acceptance-a-frozen-set
+  - litmus:experts-acceptance-a-retrieval
   - litmus:experts-accuracy
   - litmus:experts-excerpt-ids-bound-to-commit
   - litmus:experts-project-docs-rank-first
@@ -1553,7 +1550,9 @@ specs:
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:measure-margin-bands
   - litmus:refusal-calibration-network
+  - litmus:spec-index-not-ready-while-building
   - litmus:spec-index-step-reprobes-embed-endpoint
+  - litmus:spec-index-store-persists-across-forges
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

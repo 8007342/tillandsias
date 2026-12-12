@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# router-runtime-hints-from-measured-resources.status was ALREADY 'ready', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: router-runtime-hints-from-measured-resources
+    event:
+      type: note
+      ts: "2026-12-12T05:21:07Z"
+      host: windows
+      summary: |-
+        released by yolanda per coordinator 2026-12-12: untouched this week; slot moved to 2820-asm9

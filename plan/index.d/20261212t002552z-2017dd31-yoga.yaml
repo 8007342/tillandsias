@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: select-work-batch-sh-to-lua-stage-2-callers-use-the-lua-and-the-sh-is-deleted
+    field: status
+    value: implemented
+    ts: "2026-12-12T00:25:52Z"
+    host: yoga
+
+events:
+  - packet_id: select-work-batch-sh-to-lua-stage-2-callers-use-the-lua-and-the-sh-is-deleted
+    event:
+      type: progress
+      ts: "2026-12-12T00:25:52Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: bfbbcc409 linux; doris msys @bfbbcc409 ok:select-work-batch:14 arms (criterion 3)

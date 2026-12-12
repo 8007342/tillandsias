@@ -1,0 +1,6 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: small-model-capability-benchmark-yolanda
+    event: {type: completed, ts: "2026-12-12T00:21:30Z", host: yolanda, sha: e763716bc, summary: "Landed on linux-next via land e763716bc (work/2686-m2v7, 4621a14bf). Profile-selection work continues as 2717-yus2 per coordinator ruling 2026-12-09."}
+  - packet_id: windows-small-profile-and-one-windows-profile-selector
+    event: {type: claim, ts: "2026-12-12T00:21:30Z", host: yolanda, agent_id: windows-yolanda-opus5-2026-12-12T00:21:30Z, summary: "claimed as the continuation of 2686-m2v7 (completed in this fragment); WIP stays 3 (#1160, 2708-6y8m, this). Local branch measured 2026-12-11: tray picks windows-small, relay /health carries the profile, forge router reads it."}

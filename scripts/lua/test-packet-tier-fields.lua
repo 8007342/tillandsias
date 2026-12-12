@@ -1,5 +1,5 @@
 -- @trace order:1437-khnx, order:1832-5a9z, spec:meta-orchestration, order:2385-psbb
--- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/select-work-batch.sh lib/lua/common/ crates/tillandsias-plan/
+-- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/lua/select-work-batch.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR
 --
 -- test-packet-tier-fields.lua — fixture for the tier-routing scalars `size` and
@@ -132,12 +132,23 @@ local function exe(rel, body) fs.write(W.rel .. "/" .. rel, body); T:must{ "chmo
 fs.mkdir(W.rel .. "/bin-curl-up"); fs.mkdir(W.rel .. "/bin-curl-down")
 exe("bin-curl-up/curl", "#!/usr/bin/env bash\nexit 0\n")
 exe("bin-curl-down/curl", "#!/usr/bin/env bash\nexit 22\n")
-exe("plan-shim.sh", '#!/usr/bin/env bash\nexec "' .. PLAN .. '" --index "$TIER_SEL_LEDGER" "$@"\n')
+-- One shim per ledger, the path baked in: the Lua runner does not forward a
+-- test-only env var to the shim (2792-7j8a).
+local shims = {}
+local function shim(led)
+    if not shims[led] then
+        local n = "plan-shim-" .. (#shims + 1) .. ".sh"
+        shims[#shims + 1] = n
+        exe(n, '#!/usr/bin/env bash\nexec "' .. PLAN .. '" --index "' .. led .. '" "$@"\n')
+        shims[led] = W.abs .. "/" .. n
+    end
+    return shims[led]
+end
 local PATH = env.get("PATH") or ""
 local function sel(led, cs, tier)
-    local r = T:run{ SH, ROOT .. "/scripts/select-work-batch.sh", "any", "--budget", "5", "--tier", tier, cwd = ROOT,
-        env = with{ TIER_SEL_LEDGER = led, PATH = W.abs .. "/bin-" .. cs .. ":" .. PATH,
-            TILLANDSIAS_PLAN_BIN = W.abs .. "/plan-shim.sh", TILLANDSIAS_HOST_TIER = "general",
+    local r = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/select-work-batch.lua", "--", "any", "--budget", "5", "--tier", tier, cwd = ROOT,
+        env = with{ PATH = W.abs .. "/bin-" .. cs .. ":" .. PATH,
+            TILLANDSIAS_PLAN_BIN = shim(led), TILLANDSIAS_HOST_TIER = "general",
             TILLANDSIAS_XBRANCH_CHECK = "/bin/true", TILLANDSIAS_INFERENCE_ENDPOINT = "http://127.0.0.1:9" },
         env_unset = UNSET, timeout_ms = 120000 }
     return (r.stdout or "") .. (r.stderr or "")

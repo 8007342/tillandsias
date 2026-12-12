@@ -35,7 +35,7 @@ local E = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = env.get("HOME") or
 local function num(s, k) return tonumber((s or ""):match(k .. "=(%d+)") or "") end
 local note_seen = false
 for _, role in ipairs({ "linux", "any" }) do
-    local sel = T:run{ SH, ROOT .. "/scripts/select-work-batch.sh", role, "--seed", "fixture-1081-gynk", cwd = ROOT, env = E, timeout_ms = 120000 }
+    local sel = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/select-work-batch.lua", "--", role, "--seed", "fixture-1081-gynk", cwd = ROOT, env = E, timeout_ms = 120000 }
     local out = sel.stdout or ""
     local release = out:match("\nbatch:[^\n]* release=(%S+)") or out:match("^batch:[^\n]* release=(%S+)")
     -- What the selector dropped after select-rows, by its own triage line: the
