@@ -1,0 +1,32 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2828-f77a
+#
+# Order 2828-f77a: on lenovinha (2026-12-12) experts_retrieve answered
+# unsupported while spec-index-ensure said already-building. Reader and
+# builder agreed on the root; the root held a build lock and leaked staging
+# dirs but no .build.progress. Progress is now written the moment the lock is
+# held; lock and staging carry host + pid with a per-batch heartbeat, so a
+# lock or staging dir left by a forge removed mid-build is reclaimed.
+name: litmus:spec-index-build-window
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  The real ensure with a stub embedder and the real tillandsias-plan reader in
+  a child process: during the first embed request the reader answers
+  not-ready:spec-index:building:0/6 (with the progress file removed it answers
+  unsupported, the observed defect); a lock whose pid is dead here, or a
+  foreign lock with an old heartbeat, is reclaimed; a fresh foreign lock is
+  respected and a never-expiring one wedges (negative controls); dead and old
+  ownerless staging dirs are removed while a live owner's is kept.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-spec-index-build-window.lua
+  - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
+
+critical_path:
+  - step: "window, negative, dead-lock, foreign-stale, foreign-fresh, old-rule and staging arms all hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-spec-index-build-window.lua"
+    timeout_ms: 180000
+    expected_behavior: "ok:spec-index-build-window:7 arms"
