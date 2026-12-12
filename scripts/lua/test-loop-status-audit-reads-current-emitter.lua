@@ -48,14 +48,15 @@ local pins, d = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_CY
 for _, v in ipairs{ "TILLANDSIAS_EXPERT_USAGE_LOG", "TILLANDSIAS_CYCLE_FLOW_LOG", "TILLANDSIAS_EXPERT_HEALTH_LOG" } do
     fs.write(d.rel .. "/" .. v .. ".jsonl", ""); pins[v] = d.abs .. "/" .. v .. ".jsonl"
 end
-local m = T:run{ SH, ROOT .. "/scripts/cycle-metrics.sh", cwd = ROOT, env = pins, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000 }
+-- 2798-sws2: the report path is the Lua port now.
+local m = T:run{ PLAN, "script", "run", "scripts/lua/cycle-metrics.lua", "--", cwd = ROOT, env = pins, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000 }
 local emitted = ("\n" .. (m.stdout or "")):match("\n(skippable: [^\n]*)")
 if emitted then
     -- The audit's own shape, asked through its --match mode: one definition, not a copy.
     local r = T:run{ PLAN, "script", "run", AUDIT, "--", "--match", emitted, cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 30000 }
-    T:arm("4 THE TIE: the audit's own SHAPE matches what cycle-metrics.sh emits now", r.code == 0, "rc=" .. tostring(r.code) .. " " .. emitted:sub(1, 120))
+    T:arm("4 THE TIE: the audit's own SHAPE matches what cycle-metrics emits now", r.code == 0, "rc=" .. tostring(r.code) .. " " .. emitted:sub(1, 120))
 else
-    out.line("skip: 4 cycle-metrics.sh emitted no skippable line on this host; the tie is UNTESTED here, not satisfied")
+    out.line("skip: 4 cycle-metrics.lua emitted no skippable line on this host; the tie is UNTESTED here, not satisfied")
 end
 _, o, e, why = audit{ hostp = "## Cycle\n\nI looked at the skippable: candidates in the report and thought about them.\n", hostq = block(CUR) }
 T:arm("5 prose about a skippable line is not a paste", text.contains(o, "hostp NOT-PASTING"), why)
