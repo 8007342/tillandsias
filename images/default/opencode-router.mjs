@@ -577,7 +577,7 @@ class Busy extends Error {}
 const BACKOFF_S = [2, 4, 8, 16];
 const BACKOFF_CAP_S = 16;
 const backoffUnit = () => Number(process.env.OPENCODE_ROUTER_BACKOFF_UNIT_MS || 1000);
-const busyText = why => `Local model resource busy, try again in a moment (${why}). ` +
+const busyText = why => `Local model resource busy, try again in a minute, and wait longer each time (${why}). ` +
   "The host is loading or serving another model; Local Models waits for it and never evicts a model or falls back to the cloud.";
 function busyRetryAfter(r, body) {
   if (r.status !== 503 && r.status !== 429) {

@@ -194,7 +194,7 @@ else
     local _, _, o5, s5 = live(4, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     local _, _, o5b = live(5, "/v1/route", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     arm("5 BUSY-CAP always busy: 1+4 tries, a resource-busy answer, no /load, /v1/route stays local",
-        o5:find("resource busy, try again", 1, true) ~= nil and o5:find("HTTP/1.1 200", 1, true) ~= nil
+        o5:find("resource busy, try again in a minute, and wait longer each time", 1, true) ~= nil and o5:find("HTTP/1.1 200", 1, true) ~= nil
             and s5.chat == 5 and s5.load == 0 and o5b:find('"target":"local"', 1, true) ~= nil,
         "chat=" .. tostring(s5.chat) .. " load=" .. tostring(s5.load) .. " " .. o5 .. " ROUTE " .. o5b)
     local m6, _, o6 = live(6, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=linux",
