@@ -1,5 +1,5 @@
 -- @env PATH HOME PWD TILLANDSIAS_CRED_AUTH_MAX_AGE
--- @trace order:2827-d6pu, order:2837-5rte, order:2838-hhr4
+-- @trace order:2827-d6pu, order:2837-5rte, order:2838-hhr4, order:2841-wg58
 --
 -- check-credential-channel.lua — the Lua port of scripts/check-credential-channel.sh,
 -- assembled slice by slice (coordinator ruling 2026-12-12: stage modules with byte
@@ -19,10 +19,17 @@
 --                  the .sh's _ccc_note_relative_store_helper (stderr note, verdict
 --                  ok:credential-store-note:named|none) and _ccc_stamp_path (verdict
 --                  ok:credential-stamp-path:<path>), with their helpers.
+--   4 (2841-wg58)  record-pass <verdict> | reverify-report <verdict> <rc> | print-remedy
+--                  lib/lua/common/credential_stamp.lua: the pass stamp, the reverify
+--                  branch's died-mid-cycle report (verdict ok:credential-reverify:rc=<n>:<line>),
+--                  and the seed remedy line.
 --
 -- Usage: tillandsias-plan script run scripts/lua/check-credential-channel.lua -- upstream-auth <src>
 --        tillandsias-plan script run scripts/lua/check-credential-channel.lua -- secret-service
 --        tillandsias-plan script run scripts/lua/check-credential-channel.lua -- store-note | stamp-path
+--        tillandsias-plan script run scripts/lua/check-credential-channel.lua -- record-pass <verdict>
+--        tillandsias-plan script run scripts/lua/check-credential-channel.lua -- reverify-report <verdict> <rc>
+--        tillandsias-plan script run scripts/lua/check-credential-channel.lua -- print-remedy
 -- Prints the one verdict line on stdout (diagnostics on stderr) and exits with the
 -- .sh function's return code.
 
@@ -44,5 +51,17 @@ end
 if a[1] == "stamp-path" then
     verdict.emit("ok:credential-stamp-path:" .. require("common.credential_store_note").stamp_path(), 0)
 end
-log.raw("  usage: check-credential-channel.lua -- upstream-auth <src> | secret-service | store-note | stamp-path   (later slices add the rest; the .sh is the guard)")
+if a[1] == "record-pass" and a[2] then
+    require("common.credential_stamp").record_pass(a[2])
+    verdict.emit("ok:credential-stamp:recorded", 0)
+end
+if a[1] == "reverify-report" and a[2] and tonumber(a[3]) then
+    local v, rc = require("common.credential_stamp").reverify(a[2], tonumber(a[3]))
+    verdict.emit("ok:credential-reverify:rc=" .. rc .. ":" .. v, 0)
+end
+if a[1] == "print-remedy" then
+    for _, l in ipairs(require("common.credential_stamp").SEED_REMEDY) do out.line(l) end
+    verdict.emit("ok:credential-print-remedy", 0)
+end
+log.raw("  usage: check-credential-channel.lua -- upstream-auth <src> | secret-service | store-note | stamp-path | record-pass <v> | reverify-report <v> <rc> | print-remedy   (later slices add the rest; the .sh is the guard)")
 verdict.emit("refused:credential-channel:usage", 2)
