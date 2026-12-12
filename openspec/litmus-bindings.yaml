@@ -1554,6 +1554,7 @@ specs:
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
   - litmus:spec-index-build-window
+  - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   - litmus:experts-acceptance-a-retrieval
