@@ -15,7 +15,9 @@ description: >
   library, in an extensionless cli, and a second literal in an allowlisted
   file; each must fail. Arms 8-12 drive curl, bash /dev/tcp and the plan
   binary by name at a real IPv4-only listener (forge localhost is ::1 first),
-  with curl -6 as the non-fallback negative control. Pre-fix the guard
+  with curl -6 as the non-fallback negative control; without python3, or
+  where localhost is not ::1 first, 8-12 pass as a named skip
+  (skip:no-loopback-ip-literal-fixture:arms-8-12:<why>). Pre-fix the guard
   reports 6 literals.
 preconditions:
   - workspace contains scripts/lua/check-no-loopback-ip-literal.lua
