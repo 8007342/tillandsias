@@ -96,7 +96,9 @@ pub fn host_ram_gb() -> Option<f64> {
 /// the forge's router all read this one name.
 pub fn tray_profile() -> String {
     windows_profile_for(
-        std::env::var("OPENCODE_ROUTER_HOST_PROFILE").ok().as_deref(),
+        std::env::var("OPENCODE_ROUTER_HOST_PROFILE")
+            .ok()
+            .as_deref(),
         host_ram_gb(),
     )
 }

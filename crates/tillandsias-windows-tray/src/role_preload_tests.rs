@@ -808,10 +808,22 @@ fn the_windows_small_policy_starts_on_the_measured_4b_and_offers_no_27b() {
     let p = chat_policy(ROLE_MAP_JSON, "windows-small").expect("windows-small profile");
     assert_eq!(p.profile.as_deref(), Some("windows-small"));
     let b27 = "Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0";
-    assert!(!p.roles.contains(b27), "the 27B failed to load on 15 GB: {:?}", p.roles);
+    assert!(
+        !p.roles.contains(b27),
+        "the 27B failed to load on 15 GB: {:?}",
+        p.roles
+    );
     assert!(p.fat.is_empty(), "{:?}", p.fat);
-    assert!(p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"), "{:?}", p.roles);
+    assert!(
+        p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"),
+        "{:?}",
+        p.roles
+    );
     assert!(p.roles.contains("qwen3-it-4b-FLM"), "{:?}", p.roles);
     let s = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
-    assert!(s.models.iter().any(|m| m == "Qwen3-4B-Instruct-2507-GGUF"), "{:?}", s.models);
+    assert!(
+        s.models.iter().any(|m| m == "Qwen3-4B-Instruct-2507-GGUF"),
+        "{:?}",
+        s.models
+    );
 }
