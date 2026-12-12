@@ -48,7 +48,7 @@ local function tellme(args, capfile)
     local e = { PATH = env.get("PATH") or "/usr/bin:/bin", HOME = W.abs, TILLANDSIAS_CHEATSHEETS = W.abs .. "/cheatsheets",
         TILLANDSIAS_CAPABILITY_FILE = capfile, TELLME_EXPERT_URL = "http://127.0.0.1:9" }
     local world = { string = string, table = table, math = math, ipairs = ipairs, pairs = pairs, select = select,
-        tonumber = tonumber, tostring = tostring, type = type,
+        tonumber = tonumber, tostring = tostring, type = type, pcall = pcall, error = error, utf8 = utf8,
         arg = { [0] = ROOT .. "/" .. SUBJECT, table.unpack(args) },
         io = { stdout = sink(so), stderr = sink(so), popen = function(c)
             local r = proc.run({ argv = { SH, "-s" }, stdin = c .. "\n", env = e, timeout_ms = 60000 })
@@ -72,12 +72,13 @@ local function claim_lines(o)
     return n
 end
 
-local o = tellme({ "models" }, W.abs .. "/claims.json")
+local o, oc = tellme({ "models" }, W.abs .. "/claims.json")
 T:arm("1 CLAIM a claimed model's line names id, context, roles and text",
     text.contains(o, "- Qwen3-1.7B-GGUF (context 8192; measured as Qwen3-1.7B-Q8_0; roles: ROUTER, FAST): Fast tool-call routing; no code edits. [cheatsheets/x.md#q]"),
     o:sub(1, 400))
 T:arm("2 COUNT one line per claimed model and none for the unclaimed one",
-    claim_lines(o) == 2 and not text.contains(o, "Instruct-2507"), "lines=" .. claim_lines(o) .. " " .. o:sub(1, 300))
+    claim_lines(o) == 2 and oc == 0 and not text.contains(o, "Instruct-2507") and not text.contains(o, "error:"),
+    "lines=" .. claim_lines(o) .. " code=" .. tostring(oc) .. " " .. o:sub(1, 300))
 T:arm("3 NOROLE an empty roles list reads no role", text.contains(o, "- Qwen3-0.6B-GGUF (context 4096; measured as Qwen3-0.6B-Q8_0; roles: no role): Hold no role."), o:sub(1, 400))
 
 local n, nc = tellme({ "models" }, W.abs .. "/none.json")
