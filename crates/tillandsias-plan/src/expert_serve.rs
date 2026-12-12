@@ -1063,16 +1063,19 @@ mod tests {
 
     // ── not-ready while building (2812-hm9s) ────────────────────────────────
 
-    fn nr_root(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("es-nr-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("fp1")).unwrap();
+    fn nr_root(tag: &str) -> tempfile::TempDir {
+        let d = tempfile::Builder::new()
+            .prefix(&format!("es-nr-{tag}-"))
+            .tempdir()
+            .unwrap();
+        std::fs::create_dir_all(d.path().join("fp1")).unwrap();
         d
     }
 
     #[test]
     fn expert_serve_answers_typed_not_ready_while_a_build_runs() {
-        let r = nr_root("live");
+        let t = nr_root("live");
+        let r = t.path();
         std::fs::write(r.join(".build.progress"), "128 4096 32850\n").unwrap();
         std::fs::create_dir(r.join(".build.lock")).unwrap();
         std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
@@ -1092,7 +1095,8 @@ mod tests {
 
     #[test]
     fn expert_serve_finished_index_is_ready() {
-        let r = nr_root("done");
+        let t = nr_root("done");
+        let r = t.path();
         std::fs::write(r.join("current"), "fp1\n").unwrap();
         let mut st = cache_state(1);
         st.cfg.index_dir = Some(r.join("fp1"));
@@ -1101,7 +1105,8 @@ mod tests {
 
     #[test]
     fn expert_serve_ignores_a_stale_progress_with_no_lock() {
-        let r = nr_root("stale");
+        let t = nr_root("stale");
+        let r = t.path();
         std::fs::write(r.join(".build.progress"), "1 2 3\n").unwrap();
         std::fs::write(r.join("current"), "fp1\n").unwrap();
         let mut st = cache_state(1);

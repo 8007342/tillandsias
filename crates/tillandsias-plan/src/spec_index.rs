@@ -459,20 +459,21 @@ pub fn not_ready_json(token: &str, query: &str) -> serde_json::Value {
 mod not_ready_tests {
     use super::*;
 
-    fn root(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("sidx-nr-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn root(tag: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("sidx-nr-{tag}-"))
+            .tempdir()
+            .unwrap()
     }
 
     #[test]
     fn live_lock_with_progress_is_not_ready() {
-        let r = root("live");
+        let t = root("live");
+        let r = t.path();
         std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
         std::fs::create_dir(r.join(".build.lock")).unwrap();
         std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
-        assert_eq!(build_in_progress(&r), Some((3, 10)));
+        assert_eq!(build_in_progress(r), Some((3, 10)));
         let d = r.join("fp1");
         assert_eq!(
             not_ready_for(Some(d.to_str().unwrap())).as_deref(),
@@ -482,27 +483,30 @@ mod not_ready_tests {
 
     #[test]
     fn finished_index_with_no_progress_is_ready() {
-        let r = root("done");
+        let t = root("done");
+        let r = t.path();
         std::fs::write(r.join("current"), "fp1\n").unwrap();
-        assert_eq!(build_in_progress(&r), None);
+        assert_eq!(build_in_progress(r), None);
     }
 
     #[test]
     fn progress_with_no_lock_is_ignored() {
-        let r = root("nolock");
+        let t = root("nolock");
+        let r = t.path();
         std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
-        assert_eq!(build_in_progress(&r), None);
+        assert_eq!(build_in_progress(r), None);
     }
 
     #[test]
     fn dead_pid_progress_older_than_current_is_ignored() {
-        let r = root("stale");
+        let t = root("stale");
+        let r = t.path();
         std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
         std::fs::create_dir(r.join(".build.lock")).unwrap();
         std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(r.join("current"), "fp1\n").unwrap();
-        assert_eq!(build_in_progress(&r), None);
+        assert_eq!(build_in_progress(r), None);
     }
 
     #[test]
