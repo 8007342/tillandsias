@@ -66,8 +66,8 @@ else
 end
 
 local bare_jq = {}
-for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh",
-                    "scripts/check-mcp-expert-health.sh", "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
+for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/local-ci.sh",
+                    "scripts/manage-cache.sh", "scripts/host-capability-probe.sh" } do
     if #hits(f, { "| jq ", "^%s*jq ", "%$%(jq " }) > 0 then bare_jq[#bare_jq + 1] = f end
 end
 T:arm("the converted callers route jq through the dispatch", #bare_jq == 0, table.concat(bare_jq, " ") .. " still call jq bare")
@@ -154,7 +154,7 @@ for _, f in ipairs{ "scripts/tray-diagnose.sh", "scripts/diagnose-macos-provisio
 end
 T:arm("shipped diagnostics keep self-contained inline dispatch (deliberate, guarded)", #shipped == 0, table.concat(shipped, "; "))
 local fallback = {}
-for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/select-work-batch.sh", "scripts/local-ci.sh" } do
+for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/local-ci.sh" } do
     if not text.contains(src(f), 'JQ="jq"') then fallback[#fallback + 1] = f end
 end
 T:arm("a missing lib degrades callers to the previous behaviour, not to a crash", #fallback == 0, table.concat(fallback, " ") .. " has no literal-jq fallback")

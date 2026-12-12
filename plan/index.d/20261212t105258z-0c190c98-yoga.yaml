@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: tray-broadcast-slow-subscriber-delays-others
+    event:
+      type: note
+      ts: "2026-12-12T10:52:58Z"
+      agent_id: linux-yoga-claude-20261212t105257z
+      host: yoga
+      summary: |-
+        AMENDED CRITERION 3 (coordinator macuahuitl-fedora ruling, 2026-12-12). Was: "the broadcast caller (IssueWebSession/EvictProject ack) is not delayed by a slow subscriber either". Now: the caller is delayed by a slow subscriber by at most CONTROL_BROADCAST_ACK_WAIT (250 ms), not by its 5 s write deadline. Reason: the IssueWebSession ack is the CLI's proof that the broadcast reached the sidecar before it launches the browser (the OTP race, handle_control_connection). An ack sent on enqueue would reintroduce that race. So the ack waits for every healthy write and bounds the wait for a slow one. Healthy local writes take microseconds, so only a slow subscriber costs the caller anything. Ruling quoted: "correctness (the OTP ordering) beats a zero that isn't real". Implemented in #2383 (work/2831-69qr @415afad0a); a_slow_subscriber_does_not_delay_a_fast_one asserts the caller returns within 500 ms.

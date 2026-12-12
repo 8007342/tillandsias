@@ -1,7 +1,7 @@
 -- @env PATH HOME
 -- @trace order:1011-d578, order:2367-wtse
 --
--- test-capability-routing.lua — select-work-batch.sh spreads the fleet over the frontier by host,
+-- test-capability-routing.lua — select-work-batch.lua spreads the fleet over the frontier by host,
 -- withholds work a host cannot run, and never by what the host itself reported. Ported from the .sh
 -- of the same name (2367-wtse). It reads this checkout's ledger; the cross-branch check is a stub.
 --
@@ -25,7 +25,7 @@ T:must{ "chmod", "+x", stub.abs .. "/xbranch" }
 local function select(e, ...)
     local env_ = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_XBRANCH_CHECK = stub.abs .. "/xbranch", TILLANDSIAS_HOST_TIER = "general" }
     for k, v in pairs(e) do env_[k] = v end
-    local r = proc.run{ argv = { SH, ROOT .. "/scripts/select-work-batch.sh", "linux", ... }, cwd = ROOT, env = env_, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000 }
+    local r = proc.run{ argv = { PLAN, "script", "run", ROOT .. "/scripts/lua/select-work-batch.lua", "--", "linux", ... }, cwd = ROOT, env = env_, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000 }
     local o = (r.stdout or ""):gsub("\r", "")
     local h = o:match("^[^\n]*") or ""
     return { rc = r.code, out = o, head = h, epic = h:match("^batch: epic=(%S*)"), width = tonumber(h:match("width=(%d+)")), triage = ("\n" .. o):match("\n(triage:[^\n]*)") or "",

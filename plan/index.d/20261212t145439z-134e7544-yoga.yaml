@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-tray-idle-cpu-over-sc11
+    field: status
+    value: implemented
+    ts: "2026-12-12T14:54:39Z"
+    host: yoga
+
+events:
+  - packet_id: linux-tray-idle-cpu-over-sc11
+    event:
+      type: progress
+      ts: "2026-12-12T14:54:39Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: work/2834-hr7z @dcd882cd0 (PR #2386): idle trunk tray measured 0.03% of one core over 300 s (pid 1434563), below SC-11's 0.1%; was 1.08%. Threads named; msg-serve, curated-socket and lane-adoption on events; build identity cached

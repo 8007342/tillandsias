@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: linux-native-stream-audit-sc07-sc11-sc14
+    order: 2833-4sqx
+    title: "156 slice: grade SC-07 and SC-14 at trunk and MEASURE SC-11 (idle tray CPU over 5 minutes) on a live Linux tray"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: "a code-review grade plus one live CPU measurement, recorded in plan/issues/linux-native-stream-audit-findings-2026-08-11.md; the measurement is a host reading, not a repeatable litmus"
+    context: |
+      Row 156 (linux-native-stream-audit) has SC-07, SC-11 and SC-14 left after 2829-we6q re-graded SC-06/08/09/10/15.
+      SC-11 was graded "PASS (numeric)" on 2026-08-11 from arithmetic about wakeups, never measured; SC-14 was relaxed
+      2026-12-05 to statements about closed rows (679-rp9m, 690-xeda, 995-srbf) that need checking at trunk.
+    exit_criteria:
+      - "the findings doc carries dated grades of SC-07 and SC-14 citing file:line at a named trunk sha"
+      - "SC-11 carries a measured figure: the command, the tray pid and uptime, the wall window, and the CPU percent of one core from /proc utime+stime"
