@@ -5790,7 +5790,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
+    # Order 823-u3k9. check-mcp-expert-health.lua launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
     # over a long-lived process running pre-fix code — measured on macuahuitl
     # 2026-08-18, where 799-j4xd's fix was in the file and not in the server the
@@ -6609,6 +6609,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "Added-fragment parse check passed"
+
+    # ORDER 2806-gfdp: a fragment that FILES a row at in_progress is a claim, and
+    # meets the same WIP limit set-field enforces (1367-2sbc). The plan-only lane
+    # asks the same question per pushed fragment; this is the gated path's half.
+    _step "Checking that fragments added by this change file no claim past the WIP limit..."
+    if ! _run_lua_decider "scripts/lua/check-wip-added-fragments.lua" 2>&1; then
+        _error "this change files a row at in_progress past its host's WIP limit (the held orders are named above)"
+        _afford "a row filed at in_progress is a claim, and set-field refuses a claim past the limit (1367-2sbc)" \
+            "file the row at ready and claim it with set-field once a held packet is terminal or released"
+        exit 1
+    fi
+    _info "Added-fragment WIP check passed"
 
     # Order 1473-scdq: the Rust half of the rule above. A NEWLY ADDED Rust test
     # may not pin a literal in source text read by include_str! (or a window

@@ -15,7 +15,7 @@ name: litmus:capability-routing-shape
 spec: ci-release
 phase: pre-build
 description: >
-  Pin scripts/select-work-batch.sh capability routing: eight announced
+  Pin scripts/lua/select-work-batch.lua capability routing: eight announced
   identities receive pairwise-disjoint epics (EC1); the accelerator filter
   can exclude and accounts exactly (EC2 with negative control); one host's
   rotation walks every widened-frontier slot so nothing is starved (EC3);
@@ -28,7 +28,7 @@ severity: high
 size: quick
 
 preconditions:
-  - workspace contains scripts/select-work-batch.sh and scripts/lua/test-capability-routing.lua
+  - workspace contains scripts/lua/select-work-batch.lua and scripts/lua/test-capability-routing.lua
   - a runnable tillandsias-plan binary is resolvable (plan-binary-probe)
   - the ledger carries ready linux work (the fixture routes over the live pool)
 
@@ -97,11 +97,11 @@ observability:
   log_fields:
     spec: "ci-release"
     test: "capability-routing-shape"
-    artifact: "scripts/select-work-batch.sh + scripts/lua/test-capability-routing.lua"
+    artifact: "scripts/lua/select-work-batch.lua + scripts/lua/test-capability-routing.lua"
 
 rollback:
   on_failure: >
-    Capability routing drifted. Restore in scripts/select-work-batch.sh: the
+    Capability routing drifted. Restore in scripts/lua/select-work-batch.lua: the
     roster read (capability-matrix --hosts, seam TILLANDSIAS_CAP_HOSTS), the
     ordinal pick ((rank-1+rot) mod width, width = max(TOPK, roster) capped at
     the epic count, rot from the UTC date alone), the low-end tier gate

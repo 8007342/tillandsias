@@ -246,6 +246,22 @@ forge_step_mark
 show_banner "opencode"
 forge_step_done banner
 
+# ── TUI detail defaults (operator 2026-12-11) ──────────────
+# Thinking, timestamps and generic tool output are shown by default in the
+# OpenCode and Local Models lanes. Only ABSENT keys are seeded, so a choice the
+# user made in OpenCode's settings survives the next launch.
+_oc_kv="$HOME/.local/state/opencode/kv.json"
+mkdir -p "${_oc_kv%/*}" 2>/dev/null || true
+node -e '
+const fs = require("fs"), f = process.argv[1];
+let kv = {};
+try { kv = JSON.parse(fs.readFileSync(f, "utf8")) || {}; } catch {}
+const want = { thinking_mode: "show", timestamps: "show", generic_tool_output_visibility: true, tool_details_visibility: true };
+let changed = false;
+for (const [k, v] of Object.entries(want)) if (!(k in kv)) { kv[k] = v; changed = true; }
+if (changed) fs.writeFileSync(f, JSON.stringify(kv));
+' "$_oc_kv" 2>/dev/null || echo "[entrypoint] note: could not seed OpenCode TUI defaults in $_oc_kv" >&2
+
 # ── Synthetic first prompt (startup skill) ─────────────────
 # @trace spec:project-bootstrap-readme
 # Write a synthetic first message to OpenCode's init-prompt path so the

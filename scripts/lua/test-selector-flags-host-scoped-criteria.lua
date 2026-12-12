@@ -1,5 +1,5 @@
 -- @trace order:1199-aw6m, spec:ci-release, order:2380-psba
--- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/select-work-batch.sh lib/lua/common/ crates/tillandsias-plan/
+-- inputs: methodology/convergence.yaml methodology/distributed-work.yaml plan/index.yaml scripts/agent-identity.sh scripts/build-image.sh scripts/derive-host-identity.sh scripts/lib/tool-dispatch.sh scripts/lua/check-claims-across-branches.lua scripts/lua/test-capability-routing.lua scripts/lua/test-claims-across-branches.lua scripts/nix-toolbox.sh scripts/plan-binary-probe.sh scripts/lua/select-work-batch.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME
 --
 -- test-selector-flags-host-scoped-criteria.lua — an offer must carry the constraint the
@@ -29,7 +29,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("selector-flags-host-scoped-criteria")
 local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
-local SEL_REL = "scripts/select-work-batch.sh"
+local SEL_REL = "scripts/lua/select-work-batch.lua"  -- Lua since 2792-7j8a
 if not fs.exists(SEL_REL) then T:refuse("no-selector", SEL_REL .. " absent") end
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary", "build one: cargo build --release -p tillandsias-plan") end
@@ -84,7 +84,7 @@ local ROSTER = "lenovinha\tcpu\tnone\nmacuahuitl\tgpu-cuda\tnone\nyoga\tcpu\tnon
 -- Every seam pinned; ambient TILLANDSIAS_* (host kind, accels-present, agent, budget) is
 -- stripped so nothing live leaks in.
 local function select_as(host)
-    local r = T:run{ SH, W.abs .. "/scripts/select-work-batch.sh", "linux", "--release", "v0.5", "--budget", "3",
+    local r = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/select-work-batch.lua", "--", "linux", "--release", "v0.5", "--budget", "3",
         "--seed", "host-scoped-fixture", cwd = FS_ROOT, timeout_ms = 120000, env_unset = { "TILLANDSIAS_*" },
         env = { TILLANDSIAS_PLAN_BIN = W.abs .. "/plan-bin", TILLANDSIAS_CAP_HOSTS = ROSTER,
             TILLANDSIAS_WORKSTATION = host, TILLANDSIAS_HOST_TIER = "general", TILLANDSIAS_HOST_CAPS = "nix",
@@ -127,7 +127,7 @@ T:arm("4 only " .. MARKED .. " is marked; the rows naming no host are not", #ext
 
 local SEL = fs.read(SEL_REL)
 T:arm("5 the roster feeds the matcher; no literal host list in the selector",
-    text.contains(SEL, "CAP_HOSTS") and not text.is_match(SEL, [==[(?m)^[[:space:]]*_hs_roster="(yoga|macuahuitl|lenovinha)]==]),
+    text.contains(SEL, "CAP_HOSTS") and not text.is_match(SEL, [==[(?m)^[[:space:]]*[^-[:space:]].*"(yoga|macuahuitl|lenovinha)"]==]),
     "a hardcoded host list appeared in the selector")
 
 T:finish()
