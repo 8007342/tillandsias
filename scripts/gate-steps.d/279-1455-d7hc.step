@@ -22,4 +22,4 @@ STEP_LANES="timing exclusive"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="plan/index.yaml scripts/check-mcp-expert-health.sh scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/lua/test-metrics-log-path-agreement.lua"
+STEP_READS="plan/index.yaml scripts/lua/check-mcp-expert-health.lua scripts/lua/test-mcp-expert-health.lua scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/lua/test-metrics-log-path-agreement.lua"

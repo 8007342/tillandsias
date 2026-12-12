@@ -1362,7 +1362,7 @@ distributed_work:
         all. Neither outage left a trace anywhere in the ledger. The destination
         is now concrete and does not depend on an agent remembering:
 
-          scripts/check-mcp-expert-health.sh   runs at Start-Of-Cycle, speaks the
+          scripts/lua/check-mcp-expert-health.lua runs at Start-Of-Cycle, speaks the
                                                MCP initialize handshake to each
                                                expected expert, and appends one
                                                JSONL record per server to
