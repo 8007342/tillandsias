@@ -943,7 +943,10 @@ fn main() {
     // Order 2825-pfzq: download the permissive, fitting models the plan
     // reports needs-download (host-side; machine tokens only).
     if user_args.iter().any(|a| a == "--experts-download") {
-        std::process::exit(experts_download::run_cli(effective_inference_tier()));
+        std::process::exit(experts_download::run_cli(
+            effective_inference_tier(),
+            user_args.iter().any(|a| a == "--dry-run"),
+        ));
     }
 
     // Order 2778-47r5: the agreement probe, OPT-IN only (it loads a model on a

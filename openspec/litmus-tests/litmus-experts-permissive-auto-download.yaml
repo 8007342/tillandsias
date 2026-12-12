@@ -33,12 +33,12 @@ critical_path:
   - step: "nineteen arms: the fake-registry fixture, the shipped pins, the launch trigger, pull-then-verify through a fake Lemonade, the HF cache layout, whose cache Lemonade uses"
     command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_download::tests 2>&1"
     timeout_ms: 900000
-    expected_behavior: "test result: ok. 19 passed"
+    expected_behavior: "test result: ok. 24 passed"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "test result: ok. 19 passed"
+  expected_log: "test result: ok. 24 passed"
   log_fields:
     spec: "inference-policy-router"
     test: "experts-permissive-auto-download"
