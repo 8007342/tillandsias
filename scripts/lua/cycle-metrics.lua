@@ -17,7 +17,11 @@ local flow = require "common.metrics_flow"
 local recurrence = require "common.metrics_recurrence"
 local argv = arg or {}
 local no_experts = false
-for _, a in ipairs(argv) do if a == "--no-experts" then no_experts = true end end
+local short = false -- --experts-only and --no-repo-scan end the report after the tokens lines, as the .sh does (2798-sws2)
+for _, a in ipairs(argv) do
+    if a == "--no-experts" then no_experts = true end
+    if a == "--experts-only" or a == "--no-repo-scan" then short = true end
+end
 -- the split guard runs before any line, as in the .sh (2798-sws2)
 local split = flow.split_guard(experts.repo_root())
 if split then verdict.emit(split, 2) end
@@ -27,5 +31,6 @@ local plan = experts.plan_binary()
 for _, l in ipairs(flow.lines{ root = root, plan = plan, argv = argv }) do out.line(l) end
 local timing = env.get("TILLANDSIAS_TIMING_LOG")
 if timing == nil or timing == "" then timing = experts.default_log(root, "tillandsias-timing.jsonl") end
+if short then verdict.emit("ok:cycle-metrics:slices=1,2,3:short", 0) end
 for _, l in ipairs(recurrence.lines{ root = root, plan = plan, argv = argv, stats = experts.stats, timing_log = timing }) do out.line(l) end
 verdict.emit("ok:cycle-metrics:slices=1,2,3", 0)

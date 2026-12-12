@@ -22,6 +22,7 @@
 --               (named difference G1: the .sh prints it on stderr, the Lua as its verdict line)
 --  13 NO-SPLIT  no second log: neither refuses
 --  14 NAMED     TILLANDSIAS_TIMING_LOG set stands the guard down on both sides
+--  15 SHORT     (2798-sws2) --experts-only and --no-repo-scan end both reports after the tokens lines
 --
 -- GRAMMAR ok:cycle-metrics-flow-parity:<n> arms | violation:cycle-metrics-flow-parity:<n>-failed
 
@@ -224,5 +225,21 @@ local sc2, _, sv2, lc2, lv2 = guard_run(G.abs .. "/empty")
 T:arm("13 NO-SPLIT no second log: neither side refuses", sc2 == 0 and lc2 == 0 and sv2 == "" and not lv2:find("metrics%-log%-split"), "sh=" .. sc2 .. " lua=" .. lc2 .. " " .. lv2)
 local sc3, _, sv3, lc3, lv3 = guard_run(G.abs .. "/full", G.abs .. "/named.jsonl")
 T:arm("14 NAMED TILLANDSIAS_TIMING_LOG set stands the guard down on both sides", sc3 == 0 and lc3 == 0 and sv3 == "", "sh=" .. sc3 .. " lua=" .. lc3 .. " " .. lv3)
+
+-- 15 (2798-sws2): --experts-only and --no-repo-scan end the report after the tokens lines on both
+-- sides; before the fix the Lua went on to print repeat:, recur: and skippable:.
+do
+    local unset = { "TILLANDSIAS_*", "GIT_*" }
+    local whole = {}
+    for _, flag in ipairs{ "--experts-only", "--no-repo-scan" } do
+        local r = T:run{ PLAN, "script", "run", LUA, "--", flag, env = e1, env_unset = unset, timeout_ms = 180000 }
+        local s = T:run{ SH, "scripts/cycle-metrics.sh", flag, env = e1, env_unset = unset, timeout_ms = 180000 }
+        local lua = (r.stdout or ""):gsub("[^\n]*\n?$", "")
+        whole[#whole + 1] = { flag = flag, same = lua == (s.stdout or ""), tail = not (r.stdout or ""):find("\nrepeat:", 1, true) }
+    end
+    T:arm("15 SHORT --experts-only and --no-repo-scan stop after the tokens lines, whole stdout identical",
+        whole[1].same and whole[2].same and whole[1].tail and whole[2].tail,
+        whole[1].flag .. "=" .. tostring(whole[1].same) .. " " .. whole[2].flag .. "=" .. tostring(whole[2].same))
+end
 
 T:finish()

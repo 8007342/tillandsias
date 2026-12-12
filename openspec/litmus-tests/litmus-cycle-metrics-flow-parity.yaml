@@ -10,15 +10,15 @@ preconditions:
   - workspace contains scripts/cycle-metrics.sh, scripts/lua/cycle-metrics.lua, lib/lua/common/metrics_flow.lua and scripts/lua/test-cycle-metrics-flow-parity.lua
 
 critical_path:
-  - step: "fourteen arms: seven identical worlds, one named difference, BSD date, the split guard, two mutants"
+  - step: "fifteen arms: seven identical worlds, one named difference, BSD date, the split guard, short flags, two mutants"
     command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-cycle-metrics-flow-parity.lua"
     timeout_ms: 300000
-    expected_behavior: "ok:cycle-metrics-flow-parity:14 arms"
+    expected_behavior: "ok:cycle-metrics-flow-parity:15 arms"
 
 observability:
   traces:
     - "@trace order:2796-cetj"
-  expected_log: "ok:cycle-metrics-flow-parity:14 arms"
+  expected_log: "ok:cycle-metrics-flow-parity:15 arms"
   log_fields:
     spec: "methodology-accountability"
     test: "cycle-metrics-flow-parity"
