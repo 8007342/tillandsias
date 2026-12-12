@@ -1803,3 +1803,23 @@ async fn the_result_observer_sees_each_embed_answer_with_its_model() {
     assert_eq!(status(&m), 200);
     assert_eq!(seen.0.lock().unwrap().len(), 1);
 }
+
+/// 2809-qnbf: `/api/v1/tokenize` stays OFF the allowlist. The router does not
+/// ask it over the relay (TILLANDSIAS_LEMONADE_TRANSPORT=relay: it counts
+/// locally, typed as an estimate), so the relay need not open a route whose
+/// model-binding and load semantics Lemonade does not document.
+#[test]
+fn tokenize_is_not_an_allowed_route() {
+    for m in ["POST", "GET"] {
+        assert!(
+            find_route(m, "/api/v1/tokenize").is_none(),
+            "{m} /api/v1/tokenize admitted"
+        );
+        assert!(
+            find_route(m, "/api/v1/detokenize").is_none(),
+            "{m} /api/v1/detokenize admitted"
+        );
+    }
+    let (path, _) = normalise_target("/api/v1/tokenize").expect("a plain path normalises");
+    assert!(find_route("POST", &path).is_none());
+}
