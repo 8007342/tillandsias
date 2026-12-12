@@ -788,6 +788,23 @@ impl Mover {
             "refused:msg:{}:{name} lane={lane}\n  why: {}\n  remedy: {}",
             r.token, r.why, r.remedy
         ));
+        // 2834-hr7z: the RECEIPT first, then the move to dead/. A reader that
+        // sees the envelope in dead/ must also find it marked undelivered; in
+        // the old order a `msg status` between the two read
+        // unknown:no-such-receipt. The polling mover rarely ran in step with a
+        // reader; one woken by the write itself does (litmus fleet-msg-same-host
+        // arms 3 and 4 went red on exactly that).
+        if let Some(env) = env {
+            let dir = lane_dir(&self.cfg.root, lane);
+            let me = format!("{}/{lane}", self.cfg.host);
+            if store::ensure_receipt(&dir, env, &me).is_ok()
+                && let Some(rc) = store::read_receipt(&dir, &env.id)
+            {
+                for x in rc.recipients.iter().filter(|x| x.state == "pending") {
+                    let _ = store::record_undelivered(&dir, &env.id, &x.to, &r.reason, now);
+                }
+            }
+        }
         if let Err(e) = l.rename("outbox/new", name, "dead", name) {
             (self.log)(&format!(
                 "[msg-serve] could not move {name} to lane {lane}'s dead/ ({e}); removing it so it is not refused every pass"
@@ -795,17 +812,6 @@ impl Mover {
             let _ = l.remove("outbox/new", name);
         }
         t.refused += 1;
-        let Some(env) = env else { return };
-        let dir = lane_dir(&self.cfg.root, lane);
-        let me = format!("{}/{lane}", self.cfg.host);
-        if store::ensure_receipt(&dir, env, &me).is_err() {
-            return;
-        }
-        if let Some(rc) = store::read_receipt(&dir, &env.id) {
-            for x in rc.recipients.iter().filter(|x| x.state == "pending") {
-                let _ = store::record_undelivered(&dir, &env.id, &x.to, &r.reason, now);
-            }
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
