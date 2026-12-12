@@ -66,7 +66,9 @@ do
     T:must{ "touch", "-t", "202001010000", R.abs .. "/target/release/tillandsias-plan" }
     fs.write(R.rel .. "/crates/tillandsias-plan/lib.rs", "// newer than the binary\n")
     fs.write(R.rel .. "/Cargo.lock", "")
-    c, o = sh(R.abs, "plan_lua_run scripts/lua/x.lua", { CARGO_TARGET_DIR = "" })
+    -- 2815-heta: the probe now honours TILLANDSIAS_SCRIPT_RUNNER_BIN, which build.sh
+    -- hands every decider; strip it (and PLAN_BIN) so only the stale ./target copy resolves.
+    c, o = sh(R.abs, "plan_lua_run scripts/lua/x.lua", { CARGO_TARGET_DIR = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", TILLANDSIAS_PLAN_BIN = "" })
     T:arm("C crate sources newer than the binary: stale-plan-binary, rc 3", c == 3 and o:find("could-not-run:lua-host:x:stale-plan-binary", 1, true) ~= nil,
         "rc=" .. tostring(c) .. " " .. o)
 end
