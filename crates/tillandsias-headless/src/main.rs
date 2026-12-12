@@ -265,6 +265,8 @@ pub mod host_devices;
 mod experts_measure;
 // 2778-dy4p: the host's model inventory (Lemonade models, ollama tags); never pulls.
 mod experts_inventory;
+// 2825-pfzq: the host downloads permissive, fitting needs-download models (`--experts-download`).
+mod experts_download;
 // 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
 mod experts_probe_host;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
@@ -936,6 +938,12 @@ fn main() {
     // active rung by name and every skipped rung's typed reason.
     if user_args.iter().any(|a| a == "--experts-plan") {
         std::process::exit(experts_measure::run_cli(effective_inference_tier()));
+    }
+
+    // Order 2825-pfzq: download the permissive, fitting models the plan
+    // reports needs-download (host-side; machine tokens only).
+    if user_args.iter().any(|a| a == "--experts-download") {
+        std::process::exit(experts_download::run_cli(effective_inference_tier()));
     }
 
     // Order 2778-47r5: the agreement probe, OPT-IN only (it loads a model on a

@@ -1,0 +1,40 @@
+# @trace spec:inference-policy-router, order:2825-pfzq, order:2778-dy4p
+#
+# The host router downloads a needs-download role model only when its licence
+# is ungated and permissive, it fits the measured budget, and the OS does not
+# say the host is on battery or metered (unknown proceeds, logged). Fixture: a
+# fake registry bound to localhost by name; no real model is ever fetched.
+# Negative controls: a gated id, a non-permissive licence and an oversized
+# model are each refused by name and the registry sees no request.
+name: litmus:experts-permissive-auto-download
+spec: inference-policy-router
+phase: pre-build
+description: >
+  A permissive fitting model downloads (name and size token); gated,
+  non-permissive and oversized models are refused by name; battery and metered
+  wait; unknown power proceeds; a partial resumes with Range; a sha mismatch is
+  refused; the in-forge router still refuses /api/pull 403 host_owns_load.
+severity: high
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/experts_download.rs
+  - cargo is available in PATH
+
+critical_path:
+  - step: "nine arms of the fake-registry fixture"
+    command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_download::tests 2>&1"
+    timeout_ms: 900000
+    expected_behavior: "test result: ok. 9 passed"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "test result: ok. 9 passed"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "experts-permissive-auto-download"
+
+rollback:
+  on_failure: "inspect admit, fetch_pin and run in crates/tillandsias-headless/src/experts_download.rs"
+  command: "grep -n 'fn admit\\|fn fetch_pin\\|fn run' crates/tillandsias-headless/src/experts_download.rs"
