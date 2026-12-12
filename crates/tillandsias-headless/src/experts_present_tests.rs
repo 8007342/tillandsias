@@ -137,12 +137,13 @@ fn arm5_dry_run_shows_no_would_start_for_satisfied_roles() {
     let d = tempfile::tempdir().unwrap();
     let dry = |body: &str| {
         let inv = HostInventory::from_bodies(Some(body), None);
-        let (budget, cands) =
+        let (b, cands) =
             plan_from(&host(vec![]), &ProbeCache::new(), &BTreeMap::new(), &inv).unwrap();
         run_dry(
             &cands,
             &DryCtx {
-                budget_mib: budget,
+                budget_mib: b.fit_mib,
+                room_mib: b.room_mib,
                 power: &Ac,
                 pins: &[],
                 hub: d.path(),

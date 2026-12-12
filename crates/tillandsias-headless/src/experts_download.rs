@@ -185,6 +185,13 @@ pub(crate) enum Verdict {
     UnverifiedCacheUnreadable {
         model: String,
     },
+    /// The plan lists it, but under the current budget, after the roles this
+    /// plan already admitted, it would not be admitted: never fetched.
+    SkippedNotAdmissible {
+        model: String,
+        need_mib: u64,
+        room_mib: u64,
+    },
 }
 
 impl Verdict {
@@ -210,6 +217,11 @@ impl Verdict {
             Verdict::UnverifiedCacheUnreadable { model } => {
                 format!("download:unverified:cache-unreadable:{model}")
             }
+            Verdict::SkippedNotAdmissible {
+                model,
+                need_mib,
+                room_mib,
+            } => format!("download:skipped:not-admissible:{model}:{need_mib}/{room_mib}"),
         }
     }
 }
@@ -245,6 +257,56 @@ pub(crate) fn admit(c: &Candidate, budget_mib: u64, power: PowerState) -> Result
         return Err(Verdict::WaitingMetered { model });
     }
     Ok(())
+}
+
+/// The two budgets a run checks. `fit_mib` is the fit ceiling
+/// (max(RAM budget, largest GPU)); `room_mib` is the planner's room after the
+/// roles this plan already admitted (`ram_budget_mib - ram_new_resident_mib`,
+/// the router's `room_mib` once the plan's loads are booked).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Budgets {
+    pub fit_mib: u64,
+    pub room_mib: u64,
+}
+
+/// Would the planner admit `c` for its role in the room left? Same residency
+/// math as [`admit`] (ctx_min, one slot), against the room, not the ceiling.
+pub(crate) fn admissible(c: &Candidate, room_mib: u64) -> Result<(), Verdict> {
+    let need_mib = c.resident_mib(c.ctx_min, 1);
+    if need_mib > room_mib {
+        return Err(Verdict::SkippedNotAdmissible {
+            model: c.id.clone(),
+            need_mib,
+            room_mib,
+        });
+    }
+    Ok(())
+}
+
+/// The gate order for one candidate: licence and fit refusals first, then a
+/// model not already present must be admissible, then power and network.
+fn gate(c: &Candidate, b: Budgets, power: PowerState, present: bool) -> Result<(), Verdict> {
+    let g = admit(c, b.fit_mib, power);
+    if let Err(v) = &g
+        && !matches!(
+            v,
+            Verdict::WaitingOnBattery { .. } | Verdict::WaitingMetered { .. }
+        )
+    {
+        return g;
+    }
+    if !present {
+        admissible(c, b.room_mib)?;
+    }
+    g
+}
+
+/// The pinned blob is already in `hub` and verifies (read only).
+fn present_in(hub: Option<&Path>, pin: Option<&Pin>) -> bool {
+    match (hub, pin.and_then(|p| p.sha256.as_deref().map(|s| (p, s)))) {
+        (Some(h), Some((p, sha))) => blob_present(h, p, sha) || check_hf(h, p, sha) == HfCheck::Ok,
+        _ => false,
+    }
 }
 
 /// The unknown-state log lines (`power:unknown`, `metered:unknown`).
@@ -901,6 +963,8 @@ pub(crate) fn fetch_pinned(pin: &Pin, sha: &str, ctx: &Ctx) -> Verdict {
 /// Everything the run needs, as seams.
 pub(crate) struct Ctx<'a> {
     pub budget_mib: u64,
+    /// The planner's room after this plan's admitted roles ([`Budgets`]).
+    pub room_mib: u64,
     pub power: &'a dyn PowerProbe,
     pub pins: &'a [Pin],
     pub dir: &'a Path,
@@ -930,15 +994,19 @@ pub(crate) fn run(cands: &[Candidate], ctx: &Ctx) -> Vec<String> {
     };
     let power = ctx.power.read();
     out.extend(unknown_notes(power).into_iter().map(String::from));
+    let b = Budgets {
+        fit_mib: ctx.budget_mib,
+        room_mib: ctx.room_mib,
+    };
     for c in cands {
-        if let Err(v) = admit(c, ctx.budget_mib, power) {
-            out.push(v.token());
-            continue;
-        }
         let pin = ctx
             .pins
             .iter()
             .find(|p| p.model.eq_ignore_ascii_case(&c.id));
+        if let Err(v) = gate(c, b, power, present_in(ctx.hf_hub, pin)) {
+            out.push(v.token());
+            continue;
+        }
         let bytes = pin.map(|p| p.bytes).unwrap_or(c.download_bytes);
         out.push(
             Verdict::Started {
@@ -958,7 +1026,7 @@ pub(crate) fn run(cands: &[Candidate], ctx: &Ctx) -> Vec<String> {
 
 /// The measured plan, reduced to what a download run needs: the budget and
 /// the needs-download candidates. `Err` is the exit code (`3`: not host side).
-pub(crate) fn plan_now(tier: &str) -> Result<(u64, Vec<Candidate>), i32> {
+pub(crate) fn plan_now(tier: &str) -> Result<(Budgets, Vec<Candidate>), i32> {
     let (m, health) = crate::experts_measure::read_measurement(tier)?;
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
@@ -972,7 +1040,7 @@ pub(crate) fn plan_from(
     cache: &tillandsias_core::experts_probe::ProbeCache,
     versions: &std::collections::BTreeMap<String, tillandsias_core::experts_probe::DeviceVersions>,
     inventory: &crate::experts_inventory::HostInventory,
-) -> Result<(u64, Vec<Candidate>), i32> {
+) -> Result<(Budgets, Vec<Candidate>), i32> {
     use tillandsias_core::experts_probe::MeasuredProbe;
     use tillandsias_core::experts_rungs::{ModelInventory, derive};
     // 2844-8bbc: present models rank before any download candidate.
@@ -991,7 +1059,17 @@ pub(crate) fn plan_from(
         .iter()
         .filter_map(|n| catalog.iter().find(|c| c.id == n.model).cloned())
         .collect();
-    Ok((budget_mib, cands))
+    let room_mib = plan
+        .budget
+        .ram_budget_mib
+        .saturating_sub(plan.budget.ram_new_resident_mib);
+    Ok((
+        Budgets {
+            fit_mib: budget_mib,
+            room_mib,
+        },
+        cands,
+    ))
 }
 
 /// The cache the real run would use, how it was found, and where the
@@ -1057,7 +1135,7 @@ fn user_chain() -> Option<PathBuf> {
 
 /// One production run over `cands`: the real probe, the shipped pins, the
 /// experts model dir, the host Lemonade.
-fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
+fn run_real(b: Budgets, cands: &[Candidate]) -> Vec<String> {
     let dir = experts_dir();
     let lemonade = host_lemonade();
     let pins = shipped_pins();
@@ -1066,7 +1144,8 @@ fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
         resolve_caches(lemonade.reported_hub(), listener, me, user_chain(), &dir);
     let unverified = unverified_dir();
     let ctx = Ctx {
-        budget_mib,
+        budget_mib: b.fit_mib,
+        room_mib: b.room_mib,
         power: &OsPowerProbe,
         pins: &pins,
         dir: &dir,
@@ -1087,6 +1166,7 @@ fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
 /// this is built ([`dry_with`]).
 pub(crate) struct DryCtx<'a> {
     pub budget_mib: u64,
+    pub room_mib: u64,
     pub power: &'a dyn PowerProbe,
     pub pins: &'a [Pin],
     /// The cache the real run would read (confirmed, else the fallback).
@@ -1169,15 +1249,19 @@ pub(crate) fn run_dry(cands: &[Candidate], ctx: &DryCtx) -> Vec<String> {
     )];
     let power = ctx.power.read();
     out.extend(unknown_notes(power).into_iter().map(|n| format!("dry:{n}")));
+    let b = Budgets {
+        fit_mib: ctx.budget_mib,
+        room_mib: ctx.room_mib,
+    };
     for c in cands {
-        if let Err(v) = admit(c, ctx.budget_mib, power) {
-            out.push(format!("dry:{}", v.token()));
-            continue;
-        }
         let pin = ctx
             .pins
             .iter()
             .find(|p| p.model.eq_ignore_ascii_case(&c.id));
+        if let Err(v) = gate(c, b, power, present_in(Some(ctx.hub), pin)) {
+            out.push(format!("dry:{}", v.token()));
+            continue;
+        }
         out.push(
             match pin.and_then(|p| p.sha256.as_deref().map(|s| (p, s))) {
                 Some((p, sha)) => dry_verdict(ctx.hub, p, sha),
@@ -1200,7 +1284,7 @@ pub(crate) fn dry_with(
     ids: (Option<u32>, Option<u32>),
     user: Option<PathBuf>,
     dir: &Path,
-    budget_mib: u64,
+    b: Budgets,
     power: &dyn PowerProbe,
     pins: &[Pin],
     cands: &[Candidate],
@@ -1211,7 +1295,8 @@ pub(crate) fn dry_with(
     run_dry(
         cands,
         &DryCtx {
-            budget_mib,
+            budget_mib: b.fit_mib,
+            room_mib: b.room_mib,
             power,
             pins,
             hub: &hub,
@@ -1229,7 +1314,7 @@ pub(crate) fn run_cli(tier: &str, dry: bool) -> i32 {
         println!("download:disabled");
         return 0;
     }
-    let (budget_mib, cands) = match plan_now(tier) {
+    let (b, cands) = match plan_now(tier) {
         Ok(x) => x,
         Err(3) => {
             println!(
@@ -1247,13 +1332,13 @@ pub(crate) fn run_cli(tier: &str, dry: bool) -> i32 {
             listener_and_me(lemonade.port),
             user_chain(),
             &experts_dir(),
-            budget_mib,
+            b,
             &OsPowerProbe,
             &shipped_pins(),
             &cands,
         )
     } else {
-        run_real(budget_mib, &cands)
+        run_real(b, &cands)
     };
     for t in tokens {
         println!("{t}");
@@ -1283,8 +1368,8 @@ pub(crate) fn any_waiting(tokens: &[String]) -> bool {
 /// loop until the next launch. `max_rounds` bounds it (tests); `None` is
 /// unbounded.
 pub(crate) fn launch_loop(
-    plan: &dyn Fn() -> Result<(u64, Vec<Candidate>), i32>,
-    round: &dyn Fn(u64, &[Candidate]) -> Vec<String>,
+    plan: &dyn Fn() -> Result<(Budgets, Vec<Candidate>), i32>,
+    round: &dyn Fn(Budgets, &[Candidate]) -> Vec<String>,
     log: &dyn Fn(&str),
     sleep: &dyn Fn(Duration),
     max_rounds: Option<usize>,
@@ -1360,6 +1445,13 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
     use tillandsias_core::experts_rungs::CatalogRole;
+
+    fn bud(n: u64) -> Budgets {
+        Budgets {
+            fit_mib: n,
+            room_mib: n,
+        }
+    }
 
     struct Fixed(PowerState);
     impl PowerProbe for Fixed {
@@ -1476,6 +1568,7 @@ mod tests {
             c,
             &Ctx {
                 budget_mib: 4096,
+                room_mib: 4096,
                 power: &probe,
                 pins,
                 dir,
@@ -1744,7 +1837,7 @@ mod tests {
 
     /// The launch loop with a fake planner: counts plan calls and sleeps.
     fn launch_with(
-        plans: Vec<Result<(u64, Vec<Candidate>), i32>>,
+        plans: Vec<Result<(Budgets, Vec<Candidate>), i32>>,
         rounds: Vec<Vec<String>>,
         max: Option<usize>,
     ) -> (Vec<String>, usize, usize) {
@@ -1756,7 +1849,7 @@ mod tests {
         launch_loop(
             &|| {
                 *planned.lock().unwrap() += 1;
-                plans.lock().unwrap().next().unwrap_or(Ok((0, vec![])))
+                plans.lock().unwrap().next().unwrap_or(Ok((bud(0), vec![])))
             },
             &|_, _| rounds.lock().unwrap().next().unwrap_or_default(),
             &|t| log.lock().unwrap().push(t.to_string()),
@@ -1776,7 +1869,11 @@ mod tests {
         let c = || vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)];
         // Waiting (battery), then metered, then done: two RECHECK sleeps.
         let (log, planned, slept) = launch_with(
-            vec![Ok((4096, c())), Ok((4096, c())), Ok((4096, c()))],
+            vec![
+                Ok((bud(4096), c())),
+                Ok((bud(4096), c())),
+                Ok((bud(4096), c())),
+            ],
             vec![
                 vec!["download:waiting:on-battery:Fake-Embed-GGUF".into()],
                 vec!["download:waiting:metered:Fake-Embed-GGUF".into()],
@@ -1788,7 +1885,7 @@ mod tests {
         assert_eq!(log.last().unwrap(), "download:done:Fake-Embed-GGUF");
         // Nothing needs a download: one plan, no round, no sleep, no token.
         assert_eq!(
-            launch_with(vec![Ok((4096, vec![]))], vec![], None),
+            launch_with(vec![Ok((bud(4096), vec![]))], vec![], None),
             (vec![], 1, 0)
         );
         // Not host side: one token, then stop.
@@ -1798,7 +1895,7 @@ mod tests {
         );
         // A refusal is final until the next launch.
         let (_, planned, slept) = launch_with(
-            vec![Ok((4096, c()))],
+            vec![Ok((bud(4096), c()))],
             vec![vec!["download:refused:gated:X".into()]],
             None,
         );
@@ -1826,7 +1923,10 @@ mod tests {
                     if let Some(rx) = gate.lock().unwrap().take() {
                         rx.recv().unwrap();
                     }
-                    Ok((4096, vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)]))
+                    Ok((
+                        bud(4096),
+                        vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+                    ))
                 },
                 &|budget, cands| {
                     let lem = no_lemonade();
@@ -1834,7 +1934,8 @@ mod tests {
                     run(
                         cands,
                         &Ctx {
-                            budget_mib: budget,
+                            budget_mib: budget.fit_mib,
+                            room_mib: budget.room_mib,
                             power: &probe,
                             pins: std::slice::from_ref(&p),
                             dir: &dir2,
@@ -1953,6 +2054,7 @@ mod tests {
             c,
             &Ctx {
                 budget_mib: 4096,
+                room_mib: 4096,
                 power: &probe,
                 pins,
                 dir,
@@ -2141,6 +2243,7 @@ mod tests {
                 &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
                 &Ctx {
                     budget_mib: 4096,
+                    room_mib: 4096,
                     power: &probe,
                     pins: &pins,
                     dir: d.path(),
@@ -2290,6 +2393,7 @@ mod tests {
     ) -> Ctx<'a> {
         Ctx {
             budget_mib: 4096,
+            room_mib: 4096,
             power: probe,
             pins,
             dir: d,
@@ -2388,7 +2492,7 @@ mod tests {
             (None, None),
             None,
             &d.path().join("work"),
-            4096,
+            bud(4096),
             &Fixed(AC_UNMETERED),
             &pins,
             &cands,
@@ -2429,7 +2533,7 @@ mod tests {
             (None, None),
             None,
             &d.path().join("work"),
-            4096,
+            bud(4096),
             &battery,
             &pins,
             &cands[..1],
@@ -2446,6 +2550,7 @@ mod tests {
                 &cands[1..2],
                 &DryCtx {
                     budget_mib: 4096,
+                    room_mib: 4096,
                     power: &Fixed(AC_UNMETERED),
                     pins: &pins,
                     hub: &hub,
@@ -2502,6 +2607,7 @@ mod tests {
             &c,
             &Ctx {
                 budget_mib: 4096,
+                room_mib: 4096,
                 power: &probe,
                 pins: &p,
                 dir: d.path(),
@@ -2512,9 +2618,157 @@ mod tests {
                 unverified: &unv,
             },
         );
-        dry_with(&lem, (None, None), None, d.path(), 4096, &probe, &p, &c);
+        dry_with(
+            &lem,
+            (None, None),
+            None,
+            d.path(),
+            bud(4096),
+            &probe,
+            &p,
+            &c,
+        );
         let seen = seen.lock().unwrap();
         assert!(!seen.is_empty());
         assert!(seen.iter().all(|r| !r.contains("delete")), "{seen:?}");
+    }
+
+    // ------------------------------- never fetch what cannot be admitted
+
+    /// macbookair, darwin: 6522 MiB available, main (3893) and embedder
+    /// (934) admitted, room 57 MiB; the plan still lists the explainers.
+    const DARWIN: Budgets = Budgets {
+        fit_mib: 6522,
+        room_mib: 57,
+    };
+
+    fn explainers() -> Vec<Candidate> {
+        vec![
+            cand("Qwen3.5-2B", "open:apache-2.0", 1278),
+            cand("Qwen3.5-0.8B", "open:apache-2.0", 734),
+        ]
+    }
+
+    fn need(c: &Candidate) -> u64 {
+        c.resident_mib(c.ctx_min, 1)
+    }
+
+    #[test]
+    fn arm25_darwin_explainers_are_not_admissible_and_never_fetched() {
+        let body = b"explainer-weights".to_vec();
+        let (port, reg) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let (lem, seen) = fake_lemonade(d.path().join("hub"), "Qwen3.5-2B", body.clone());
+        let cs = explainers();
+        let pins = [
+            pin("Qwen3.5-2B", port, &body, Some(sha(&body))),
+            pin("Qwen3.5-0.8B", port, &body, Some(sha(&body))),
+        ];
+        let probe = Fixed(AC_UNMETERED);
+        let out = run(
+            &cs,
+            &Ctx {
+                budget_mib: DARWIN.fit_mib,
+                room_mib: DARWIN.room_mib,
+                power: &probe,
+                pins: &pins,
+                dir: d.path(),
+                fetch: &HttpRange,
+                lemonade: &lem,
+                hf_hub: Some(&d.path().join("hub")),
+                fallback_hub: &d.path().join("hub"),
+                unverified: &d.path().join("unverified"),
+            },
+        );
+        let want: Vec<String> = cs
+            .iter()
+            .map(|c| format!("download:skipped:not-admissible:{}:{}/57", c.id, need(c)))
+            .collect();
+        assert!(cs.iter().all(|c| need(c) > 57 && need(c) <= 6522));
+        assert_eq!(out, want);
+        let dry = dry_with(
+            &lem,
+            (None, None),
+            None,
+            d.path(),
+            DARWIN,
+            &probe,
+            &pins,
+            &cs,
+        );
+        assert_eq!(
+            dry[1..],
+            want.iter().map(|t| format!("dry:{t}")).collect::<Vec<_>>()[..]
+        );
+        // Neither Lemonade (beyond the dry run's system-info) nor the registry.
+        assert_eq!(*seen.lock().unwrap(), vec!["GET /api/v1/system-info"]);
+        assert!(reg.lock().unwrap().is_empty(), "the registry was asked");
+    }
+
+    #[test]
+    fn arm26_with_room_the_same_explainer_would_start() {
+        let d = tempfile::tempdir().unwrap();
+        let (lem, _) = fake_lemonade(d.path().join("hub"), "Qwen3.5-2B", b"x".to_vec());
+        let cs = &explainers()[..1];
+        let body = b"explainer-weights".to_vec();
+        let pins = [dead_pin("Qwen3.5-2B", &body)];
+        let roomy = Budgets {
+            fit_mib: 6522,
+            room_mib: 6522 - 3893 - 934,
+        };
+        let out = dry_with(
+            &lem,
+            (None, None),
+            None,
+            d.path(),
+            roomy,
+            &Fixed(AC_UNMETERED),
+            &pins,
+            cs,
+        );
+        assert_eq!(
+            out.last().unwrap(),
+            &format!("dry:download:would-start:Qwen3.5-2B:{}", body.len())
+        );
+    }
+
+    #[test]
+    fn arm27_a_role_already_present_is_done_not_skipped() {
+        let body = b"explainer-already-here".to_vec();
+        let d = tempfile::tempdir().unwrap();
+        seed(&d.path().join("hub"), "Qwen3.5-2B", &body);
+        let (lem, seen) = fake_lemonade(d.path().join("hub"), "Qwen3.5-2B", body.clone());
+        let cs = &explainers()[..1];
+        let pins = [dead_pin("Qwen3.5-2B", &body)];
+        let probe = Fixed(AC_UNMETERED);
+        let out = run(
+            cs,
+            &Ctx {
+                budget_mib: DARWIN.fit_mib,
+                room_mib: DARWIN.room_mib,
+                power: &probe,
+                pins: &pins,
+                dir: d.path(),
+                fetch: &HttpRange,
+                lemonade: &lem,
+                hf_hub: Some(&d.path().join("hub")),
+                fallback_hub: &d.path().join("hub"),
+                unverified: &d.path().join("unverified"),
+            },
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Qwen3.5-2B");
+        assert!(!out.iter().any(|t| t.contains("not-admissible")));
+        assert!(seen.lock().unwrap().is_empty());
+        let dry = dry_with(
+            &lem,
+            (None, None),
+            None,
+            d.path(),
+            DARWIN,
+            &probe,
+            &pins,
+            cs,
+        );
+        assert_eq!(dry.last().unwrap(), "dry:download:done:Qwen3.5-2B");
     }
 }
