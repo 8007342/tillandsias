@@ -216,7 +216,7 @@ scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
 # TILLANDSIAS_TRANSCRIPT, which nothing anywhere ever assigned or documented —
 # the "collects itself rather than depending on anyone remembering" intent was
 # never wired to a setter, so this block was a permanent no-op. Removed rather
-# than left as dead ceremony; scripts/cycle-metrics.sh --emit-context is still
+# than left as dead ceremony; `tillandsias-plan metrics-emit context` (was cycle-metrics.sh --emit-context, 2804-rvnj) is still
 # available for a caller that has an actual transcript path to pass it.
 
 _step "derive the terminal marker"

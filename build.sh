@@ -1595,6 +1595,17 @@ _phase_report() {
 _phase_emit_timing() {
     _phase_close
     [[ -n "$_PHASE_LOG" ]] || return 0
+    # ORDER 2804-rvnj: the records go through `tillandsias-plan metrics-emit
+    # timing-batch` (the bytes cycle-metrics.sh --emit-timing-batch wrote). A
+    # build before any plan binary exists names the skip instead of a silent gap.
+    local _pe_bin
+    _pe_bin="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pe_bin=""
+    case "$_pe_bin" in ./*) _pe_bin="$SCRIPT_DIR/${_pe_bin#./}" ;; esac
+    if [[ -z "$_pe_bin" ]]; then
+        printf 'timing: %s phase record(s) skipped: no plan binary yet\n' "$(printf '%s' "$_PHASE_LOG" | grep -c .)" >&2
+        _PHASE_LOG=""
+        return 0
+    fi
     {
         printf '%s' "$_PHASE_LOG" | awk -F'\t' \
             -v host="${TILLANDSIAS_HOST_ID:-$(hostname 2>/dev/null || echo unknown)}" '
@@ -1614,7 +1625,7 @@ _phase_emit_timing() {
                 if ($2 >= 0) { dur = $2; prov = "build" } else { dur = $1; prov = "build-span" }
                 # 1915-gtph: column 12 carries the wall clock (span) as wall_ms.
                 printf "step:%s\t%s\t%s\t0\t%s\t\t\t\t\t\t\t%s\n", name, prov, dur, host, $1
-            }' | bash "$SCRIPT_DIR/scripts/cycle-metrics.sh" --emit-timing-batch
+            }' | "$_pe_bin" metrics-emit --root "$SCRIPT_DIR" timing-batch
     } 2>/dev/null || true
     # Consume on flush: combined dispatches (--ci-full --install) flush once
     # per stage, so a later flush emits only the phases closed since this one.

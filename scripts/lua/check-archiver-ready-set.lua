@@ -74,7 +74,12 @@ local function emit_timing(step, t0, rc)
     local dur = time.now_ms() - t0
     if dur < 0 then dur = 0 end
     if dur >= 86400000 then return end
-    pcall(run, { "bash", "scripts/cycle-metrics.sh", "--emit-timing",
+    -- 2804-rvnj: through `tillandsias-plan metrics-emit timing`; with no plan
+    -- binary there is nothing to write with, and the verdict is unaffected.
+    local bin = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+    if bin == "" then bin = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+    if bin == "" then log.raw("timing: record skipped: no plan binary yet (" .. step .. ")"); return end
+    pcall(run, { bin, "metrics-emit", "timing",
         "step=" .. step, "phase=check", "duration_ms=" .. math.floor(dur),
         "exit=" .. rc, "host=" .. host_name() }, 30000)
 end

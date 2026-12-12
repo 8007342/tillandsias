@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with slice 3 of 2804-rvnj (the row's exit criteria, all three).
+events:
+  - packet_id: cycle-metrics-emit-writers-get-a-home-outside-the-sh
+    event:
+      type: note
+      ts: "2026-12-11T22:49:27Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice 3, closing the row's criteria. (1) Every caller calls the new home: the three shell callers (slice 2), the 8 Lua fixtures and 1 decider that ran an --emit-* mode (flow-idempotency, timing-record-reproduced/root, session-tokens, token-instrument, cycle-metrics-recurrence i5, metrics-log-path-agreement 9c, check-archiver-ready-set), the 3 litmus specs, and the methodology/skill/comment text. The emit block (386 lines) is deleted from cycle-metrics.sh; a caller still passing --emit-* gets refused:cycle-metrics:emit-moved naming the new command, exit 0. (2) Best-effort kept: metrics-emit always exits 0, a host with no plan binary names the skip. (3) Record parity: test-metrics-emit-parity.lua compares against the PRE-PORT script pinned from trunk 86e8096cc (as test-portability-idioms pins its .sh), 10/10, now a step of litmus:build-test-timing-telemetry-shape, which PASSES on darwin (tlatoanis-macbook-air, this run) — the second regime. Adjusted on the way: test-metrics-isolation-keeps-off-the-shared-log's mutation of the shell fallback knob no longer reaches the writer, so the writer's knob is pinned in Rust (metrics_emit::tests::a_non_checkout_root_honours_the_fallback_dir_knob, red under a mutant) and that arm asserts the decoupling. Pre-existing, not this row: test-cycle-metrics-flow-parity's darwin reds, fixed by lenovinha's #2341.

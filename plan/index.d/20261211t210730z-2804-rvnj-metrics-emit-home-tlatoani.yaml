@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with slice 1 of 2804-rvnj (the new home; callers next).
+events:
+  - packet_id: cycle-metrics-emit-writers-get-a-home-outside-the-sh
+    event:
+      type: note
+      ts: "2026-12-11T21:07:30Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        slice 1: `tillandsias-plan metrics-emit <timing|context|timing-batch|tokens|flow> [key=value ...]` (crates/tillandsias-plan/src/metrics_emit.rs) writes the same record bytes as cycle-metrics.sh --emit-<mode>, always exits 0, and prints only what the .sh printed. A plan-binary verb because a metrics log may live in /tmp, outside Lua's fs. The root fields port metrics-log-path.sh's metrics_root_fields (incl. the /tmp and fallback-dir branches); log paths reuse metrics_default_log. Named difference R1: replace-on-retry matches host+cycle literally where the .sh's grep treated them as a regex. Parity fixture test-metrics-emit-parity.lua 9/9 on darwin (every field, dirty inputs, measured/absent transcript, batch columns and day bound, tokens and flow replace-on-retry, minted cycles, the /tmp root branch, an unwritable log); a mutant that keeps quotes fails arm 2. Next slice: repoint the 27 callers, bind the fixture in a litmus step, delete the emit block. Open question for that slice: scripts/timing-log.sh can run before any plan binary exists; best-effort there means a skipped record, never a failed build.
