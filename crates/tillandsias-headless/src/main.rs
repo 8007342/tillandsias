@@ -1248,6 +1248,8 @@ fn main() {
         "--experts-plan",
         // Order 2778-47r5: dispatched early (experts_probe_host::run_cli).
         "--experts-probe",
+        // Order 2825-pfzq: dispatched early (experts_download::run_cli).
+        "--experts-download",
         "--status-check",
         "--ensure-enclave",
         // Order 1448-kmyn: dispatched early, listed here too (see --sync below).
@@ -25954,6 +25956,18 @@ async fn run_headless_async(
     let _ = std::thread::Builder::new()
         .name("warmth".into())
         .spawn(warmth::run_host);
+    // 2825-pfzq: in the background, measure, plan and download the
+    // permissive, fitting needs-download role models (one at a time, under
+    // the experts download lock). Never blocks launch; loads nothing, so the
+    // main model's load is untouched. On battery or metered it re-checks
+    // every 6 h, and again at the next launch. Off with
+    // TILLANDSIAS_EXPERTS_DOWNLOAD=0. Tokens go to the tracing log only.
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    let _ = experts_download::spawn_at_launch();
     // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
     // Reads the profile selector, the cached accel probe and the host-mode
     // decision; written atomically, 0444. Served as forge-plan://capability (A2).

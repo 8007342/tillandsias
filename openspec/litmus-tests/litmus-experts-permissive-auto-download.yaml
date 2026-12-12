@@ -13,7 +13,10 @@ description: >
   A permissive fitting model downloads (name and size token); gated,
   non-permissive and oversized models are refused by name; battery and metered
   wait; unknown power proceeds; a partial resumes with Range; a sha mismatch is
-  refused; the in-forge router still refuses /api/pull 403 host_owns_load.
+  refused; the in-forge router still refuses /api/pull 403 host_owns_load;
+  every shipped pin has a sha, a size and a permissive, ungated licence; the
+  launch trigger runs in the background, plans, waits on the download lock and
+  re-checks only after a waiting state.
 severity: high
 size: long
 
@@ -22,15 +25,15 @@ preconditions:
   - cargo is available in PATH
 
 critical_path:
-  - step: "nine arms of the fake-registry fixture"
+  - step: "twelve arms: the fake-registry fixture, the shipped pins, the launch trigger"
     command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_download::tests 2>&1"
     timeout_ms: 900000
-    expected_behavior: "test result: ok. 9 passed"
+    expected_behavior: "test result: ok. 12 passed"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "test result: ok. 9 passed"
+  expected_log: "test result: ok. 12 passed"
   log_fields:
     spec: "inference-policy-router"
     test: "experts-permissive-auto-download"

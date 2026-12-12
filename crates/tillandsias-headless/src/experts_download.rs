@@ -254,10 +254,132 @@ pub(crate) struct Pin {
     pub sha256: Option<String>,
 }
 
-/// The shipped pin table. Empty: no digest is shipped that was not taken
-/// from a verified download. A model without a pin is pulled through the
-/// host Lemonade's own `/api/v1/pull` ([`LemonadePull`]).
-pub(crate) const SHIPPED_PINS: &[Pin] = &[];
+/// One row of the shipped pin table: static, so it can be a `const`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PinSpec {
+    /// The Lemonade model id (the catalog id in `experts_rungs::default_catalog`).
+    pub model: &'static str,
+    /// The Hugging Face repo.
+    pub repo: &'static str,
+    /// The repo commit the digest was read at; the URL resolves at it, so
+    /// the bytes cannot move under the pin.
+    pub revision: &'static str,
+    /// The file Lemonade's checkpoint names (lemonade-sdk server_models.json).
+    pub file: &'static str,
+    pub bytes: u64,
+    /// The LFS sha256 (lower-case hex).
+    pub sha256: &'static str,
+    /// The repo's licence class at pin time; only a permissive class is pinned.
+    pub licence: &'static str,
+}
+
+impl PinSpec {
+    pub(crate) fn to_pin(self) -> Pin {
+        Pin {
+            model: self.model.into(),
+            url: format!(
+                "https://huggingface.co/{}/resolve/{}/{}",
+                self.repo, self.revision, self.file
+            ),
+            file: self.file.into(),
+            bytes: self.bytes,
+            sha256: Some(self.sha256.into()),
+        }
+    }
+}
+
+/// The shipped pin table: the default role models (experts_rungs
+/// `default_catalog`), each file the one Lemonade's checkpoint names
+/// (https://github.com/lemonade-sdk/lemonade/blob/main/src/cpp/resources/server_models.json,
+/// read 2026-12-12). Digests and sizes come from Hugging Face METADATA only
+/// (`/api/models/<repo>/tree/main`, unauthenticated); no model file was
+/// downloaded to take them. A gated repo is never pinned. A model without a
+/// pin is pulled through the host Lemonade's own `/api/v1/pull`
+/// ([`LemonadePull`]).
+pub(crate) const SHIPPED_PINS: &[PinSpec] = &[
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3-14B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-14B-GGUF",
+        repo: "unsloth/Qwen3-14B-GGUF",
+        revision: "a04a82c4739b3ef5fa6da7d10261db2c67dd1985",
+        file: "Qwen3-14B-Q4_0.gguf",
+        bytes: 8543001984,
+        sha256: "009f54ffc8d8082e7921139924229d4deea61c9174a0a357d91384bd299ff78e",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3-4B-Instruct-2507-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-4B-Instruct-2507-GGUF",
+        repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+        revision: "a06e946bb6b655725eafa393f4a9745d460374c9",
+        file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        bytes: 2497281120,
+        sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3-1.7B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-1.7B-GGUF",
+        repo: "unsloth/Qwen3-1.7B-GGUF",
+        revision: "d7f544eead698dbd1f15126ef60b45a1e1933222",
+        file: "Qwen3-1.7B-Q4_0.gguf",
+        bytes: 1056782912,
+        sha256: "c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/Qwen/Qwen3-Embedding-0.6B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3-Embedding-0.6B-GGUF",
+        repo: "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        revision: "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+        file: "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        bytes: 639150592,
+        sha256: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/nomic-ai/nomic-embed-text-v1-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "nomic-embed-text-v1-GGUF",
+        repo: "nomic-ai/nomic-embed-text-v1-GGUF",
+        revision: "90c80ac5c2a0d13de9a36cf1dec39f34acee54a8",
+        file: "nomic-embed-text-v1.Q4_K_S.gguf",
+        bytes: 78097792,
+        sha256: "9b72dd549a1589e4047ed3cd737ba6ae974ae635a0e327f4352c56536573b9d4",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3.5-2B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3.5-2B-GGUF",
+        repo: "unsloth/Qwen3.5-2B-GGUF",
+        revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        file: "Qwen3.5-2B-UD-Q4_K_XL.gguf",
+        bytes: 1339752704,
+        sha256: "0af96165ea615bea39a04118d63f0b6d35908aea850ee4a51aa6151d851b8b35",
+        licence: "open:apache-2.0",
+    },
+    // 2026-12-12, from https://huggingface.co/api/models/unsloth/Qwen3.5-0.8B-GGUF/tree/main
+    // (lfs.oid / lfs.size; repo not gated, cardData.license apache-2.0).
+    PinSpec {
+        model: "Qwen3.5-0.8B-GGUF",
+        repo: "unsloth/Qwen3.5-0.8B-GGUF",
+        revision: "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        file: "Qwen3.5-0.8B-UD-Q4_K_XL.gguf",
+        bytes: 558772480,
+        sha256: "3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5",
+        licence: "open:apache-2.0",
+    },
+];
+
+/// The shipped pins as [`Pin`]s.
+pub(crate) fn shipped_pins() -> Vec<Pin> {
+    SHIPPED_PINS.iter().map(|p| p.to_pin()).collect()
+}
 
 /// Fetches bytes from `offset` onwards into `part` (appending). The seam.
 pub(crate) trait RangeFetch {
@@ -479,15 +601,12 @@ pub(crate) fn run(cands: &[Candidate], ctx: &Ctx) -> Vec<String> {
     out
 }
 
-/// `--experts-download`: measure, plan, and fetch what the plan reports
-/// needs-download. Host-side only (the plan refuses a VM or forge vantage).
-pub(crate) fn run_cli(tier: &str) -> i32 {
+/// The measured plan, reduced to what a download run needs: the budget and
+/// the needs-download candidates. `Err` is the exit code (`3`: not host side).
+pub(crate) fn plan_now(tier: &str) -> Result<(u64, Vec<Candidate>), i32> {
     use tillandsias_core::experts_probe::MeasuredProbe;
     use tillandsias_core::experts_rungs::{ModelInventory, default_catalog, derive};
-    let (m, health) = match crate::experts_measure::read_measurement(tier) {
-        Ok(x) => x,
-        Err(code) => return code,
-    };
+    let (m, health) = crate::experts_measure::read_measurement(tier)?;
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
     let inventory = crate::experts_inventory::read_host_inventory();
@@ -496,13 +615,7 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
         cache: &cache,
         versions: &versions,
     };
-    let plan = match derive(&m, &catalog, &probe, &inventory as &dyn ModelInventory) {
-        Ok(p) => p,
-        Err(_) => {
-            println!("download:refused:not-host-side");
-            return 3;
-        }
-    };
+    let plan = derive(&m, &catalog, &probe, &inventory as &dyn ModelInventory).map_err(|_| 3)?;
     let gpu_mib = m
         .devices
         .iter()
@@ -515,6 +628,12 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
         .iter()
         .filter_map(|n| catalog.iter().find(|c| c.id == n.model).cloned())
         .collect();
+    Ok((budget_mib, cands))
+}
+
+/// One production run over `cands`: the real probe, the shipped pins, the
+/// experts model dir, the host Lemonade.
+fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
     let dir = tillandsias_core::cache_root::cache_root()
         .join("models")
         .join("experts");
@@ -522,19 +641,123 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
         host: crate::lemonade_host::PROBE_HOST.into(),
         port: crate::lemonade_host::PROBE_PORT,
     };
-    let fetch: &dyn RangeFetch = &ByScheme;
+    let pins = shipped_pins();
     let ctx = Ctx {
         budget_mib,
         power: &OsPowerProbe,
-        pins: SHIPPED_PINS,
+        pins: &pins,
         dir: &dir,
-        fetch,
+        fetch: &ByScheme,
         lemonade: &lemonade,
     };
-    for t in run(&cands, &ctx) {
+    run(cands, &ctx)
+}
+
+/// `--experts-download`: measure, plan, and fetch what the plan reports
+/// needs-download. Host-side only (the plan refuses a VM or forge vantage).
+pub(crate) fn run_cli(tier: &str) -> i32 {
+    let (budget_mib, cands) = match plan_now(tier) {
+        Ok(x) => x,
+        Err(3) => {
+            println!("download:refused:not-host-side");
+            return 3;
+        }
+        Err(code) => return code,
+    };
+    for t in run_real(budget_mib, &cands) {
         println!("{t}");
     }
     0
+}
+
+// ------------------------------------------------------------ launch trigger
+
+/// How long a waiting run (on battery, metered) sleeps before it measures,
+/// plans and tries again. The next launch also re-checks.
+pub(crate) const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// `TILLANDSIAS_EXPERTS_DOWNLOAD=0` turns the launch trigger off (the
+/// `--experts-download` CLI is unaffected).
+pub(crate) const LAUNCH_FLAG: &str = "TILLANDSIAS_EXPERTS_DOWNLOAD";
+
+/// Whether a round left a model waiting (battery or metered).
+pub(crate) fn any_waiting(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| t.starts_with("download:waiting:"))
+}
+
+/// The launch loop, with every effect a seam: plan, run one round (which
+/// takes the one-download-at-a-time lock), log each token, sleep. A round
+/// that leaves a model waiting sleeps [`RECHECK`] and plans again; any other
+/// outcome (nothing to fetch, done, refused, failed, not host side) ends the
+/// loop until the next launch. `max_rounds` bounds it (tests); `None` is
+/// unbounded.
+pub(crate) fn launch_loop(
+    plan: &dyn Fn() -> Result<(u64, Vec<Candidate>), i32>,
+    round: &dyn Fn(u64, &[Candidate]) -> Vec<String>,
+    log: &dyn Fn(&str),
+    sleep: &dyn Fn(Duration),
+    max_rounds: Option<usize>,
+) {
+    let mut n = 0usize;
+    loop {
+        n += 1;
+        let (budget, cands) = match plan() {
+            Ok(x) => x,
+            Err(3) => return log("download:refused:not-host-side"),
+            Err(_) => return,
+        };
+        if cands.is_empty() {
+            return;
+        }
+        let tokens = round(budget, &cands);
+        for t in &tokens {
+            log(t);
+        }
+        if !any_waiting(&tokens) || max_rounds.is_some_and(|m| n >= m) {
+            return;
+        }
+        sleep(RECHECK);
+    }
+}
+
+/// Spawn `body` on its own named thread and return at once: the launch never
+/// waits on a measurement, a plan or a download, and nothing here loads or
+/// unloads a model, so the main model's load is untouched.
+pub(crate) fn spawn_background<F>(body: F) -> Option<std::thread::JoinHandle<()>>
+where
+    F: FnOnce() + Send + 'static,
+{
+    std::thread::Builder::new()
+        .name("experts-download".into())
+        .spawn(body)
+        .ok()
+}
+
+/// The tray/headless launch hook (host only). Off with
+/// `TILLANDSIAS_EXPERTS_DOWNLOAD=0`. Tokens go to the experts trace channel.
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn spawn_at_launch() -> Option<std::thread::JoinHandle<()>> {
+    if std::env::var(LAUNCH_FLAG).ok().as_deref() == Some("0") {
+        tracing::debug!("experts download: launch trigger off");
+        return None;
+    }
+    spawn_background(|| {
+        let tier = crate::effective_inference_tier();
+        launch_loop(
+            &|| plan_now(tier),
+            &run_real,
+            &|t| tracing::info!(token = %t, "experts download"),
+            &std::thread::sleep,
+            None,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -843,5 +1066,193 @@ mod tests {
         );
         assert_eq!(parse_nmcli_metered("GENERAL.METERED:unknown\n"), None);
         assert_eq!(parse_nmcli_metered(""), None);
+    }
+
+    // ------------------------------------------------- slice 2: pins, trigger
+
+    #[test]
+    fn arm10_shipped_pins_parse_and_are_permissive_and_ungated() {
+        use tillandsias_core::experts_rungs::default_catalog;
+        let catalog = default_catalog();
+        assert!(!SHIPPED_PINS.is_empty());
+        for spec in SHIPPED_PINS {
+            let p = spec.to_pin();
+            assert!(
+                p.url.starts_with("https://huggingface.co/")
+                    && p.url
+                        .ends_with(&format!("/resolve/{}/{}", spec.revision, spec.file)),
+                "{}",
+                p.url
+            );
+            assert_eq!(spec.revision.len(), 40, "{}: commit sha", spec.model);
+            let sha = p.sha256.as_deref().expect("every pin has a sha");
+            assert!(
+                sha.len() == 64
+                    && sha
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{}: sha {sha}",
+                spec.model
+            );
+            assert!(p.bytes > 0, "{}: size", spec.model);
+            assert!(spec.file.ends_with(".gguf"), "{}", spec.file);
+            assert!(
+                licence_admits(spec.licence),
+                "{}: {}",
+                spec.model,
+                spec.licence
+            );
+            assert!(!spec.licence.starts_with("gated:"), "{}", spec.model);
+            let c = catalog
+                .iter()
+                .find(|c| c.id == spec.model)
+                .unwrap_or_else(|| panic!("{} is not a catalog model", spec.model));
+            assert!(
+                licence_admits(&c.licence),
+                "{}: catalog {}",
+                c.id,
+                c.licence
+            );
+            // A pin is the one file Lemonade's checkpoint names: one per model.
+            assert_eq!(
+                SHIPPED_PINS
+                    .iter()
+                    .filter(|q| q.model == spec.model)
+                    .count(),
+                1
+            );
+        }
+        // Every default role model is pinned.
+        for c in &catalog {
+            assert!(
+                SHIPPED_PINS.iter().any(|p| p.model == c.id),
+                "{} has no pin",
+                c.id
+            );
+        }
+    }
+
+    /// The launch loop with a fake planner: counts plan calls and sleeps.
+    fn launch_with(
+        plans: Vec<Result<(u64, Vec<Candidate>), i32>>,
+        rounds: Vec<Vec<String>>,
+        max: Option<usize>,
+    ) -> (Vec<String>, usize, usize) {
+        let plans = Mutex::new(plans.into_iter());
+        let rounds = Mutex::new(rounds.into_iter());
+        let planned = Mutex::new(0usize);
+        let slept = Mutex::new(0usize);
+        let log = Mutex::new(Vec::new());
+        launch_loop(
+            &|| {
+                *planned.lock().unwrap() += 1;
+                plans.lock().unwrap().next().unwrap_or(Ok((0, vec![])))
+            },
+            &|_, _| rounds.lock().unwrap().next().unwrap_or_default(),
+            &|t| log.lock().unwrap().push(t.to_string()),
+            &|d| {
+                assert_eq!(d, RECHECK);
+                *slept.lock().unwrap() += 1;
+            },
+            max,
+        );
+        let n = *planned.lock().unwrap();
+        let s = *slept.lock().unwrap();
+        (log.into_inner().unwrap(), n, s)
+    }
+
+    #[test]
+    fn arm11_launch_loop_plans_rechecks_when_waiting_and_stops_otherwise() {
+        let c = || vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)];
+        // Waiting (battery), then metered, then done: two RECHECK sleeps.
+        let (log, planned, slept) = launch_with(
+            vec![Ok((4096, c())), Ok((4096, c())), Ok((4096, c()))],
+            vec![
+                vec!["download:waiting:on-battery:Fake-Embed-GGUF".into()],
+                vec!["download:waiting:metered:Fake-Embed-GGUF".into()],
+                vec!["download:done:Fake-Embed-GGUF".into()],
+            ],
+            None,
+        );
+        assert_eq!((planned, slept), (3, 2));
+        assert_eq!(log.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        // Nothing needs a download: one plan, no round, no sleep, no token.
+        assert_eq!(
+            launch_with(vec![Ok((4096, vec![]))], vec![], None),
+            (vec![], 1, 0)
+        );
+        // Not host side: one token, then stop.
+        assert_eq!(
+            launch_with(vec![Err(3)], vec![], None),
+            (vec!["download:refused:not-host-side".to_string()], 1, 0)
+        );
+        // A refusal is final until the next launch.
+        let (_, planned, slept) = launch_with(
+            vec![Ok((4096, c()))],
+            vec![vec!["download:refused:gated:X".into()]],
+            None,
+        );
+        assert_eq!((planned, slept), (1, 0));
+    }
+
+    #[test]
+    fn arm12_launch_runs_in_background_and_waits_on_the_lock() {
+        let body = b"background-weights".repeat(32);
+        let (port, seen) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        // Another download holds the lock.
+        let held = crate::imagegen_models::FileLock::acquire(&dir.join(".download.lock")).unwrap();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        let dir2 = dir.clone();
+        let t0 = std::time::Instant::now();
+        let h = spawn_background(move || {
+            // The planner blocks until the test lets it go.
+            let gate = Mutex::new(Some(gate_rx));
+            launch_loop(
+                &|| {
+                    if let Some(rx) = gate.lock().unwrap().take() {
+                        rx.recv().unwrap();
+                    }
+                    Ok((4096, vec![cand("Fake-Embed-GGUF", "open:apache-2.0", 100)]))
+                },
+                &|budget, cands| {
+                    let lem = no_lemonade();
+                    let probe = Fixed(AC_UNMETERED);
+                    run(
+                        cands,
+                        &Ctx {
+                            budget_mib: budget,
+                            power: &probe,
+                            pins: std::slice::from_ref(&p),
+                            dir: &dir2,
+                            fetch: &HttpRange,
+                            lemonade: &lem,
+                        },
+                    )
+                },
+                &|t| log_tx.send(t.to_string()).unwrap(),
+                &|_| panic!("no wait expected"),
+                Some(1),
+            )
+        })
+        .expect("spawned");
+        // The spawn returned at once although the planner has not run.
+        assert!(t0.elapsed() < Duration::from_secs(2));
+        assert_eq!(h.thread().name(), Some("experts-download"));
+        gate_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "fetched while the lock was held"
+        );
+        assert!(log_rx.try_recv().is_err());
+        drop(held);
+        h.join().unwrap();
+        let log: Vec<String> = log_rx.try_iter().collect();
+        assert_eq!(log.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(fs::read(dir.join("Fake-Embed-GGUF.gguf")).unwrap(), body);
     }
 }
