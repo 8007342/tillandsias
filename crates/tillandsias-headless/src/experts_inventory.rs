@@ -298,8 +298,10 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     const SHA: &str = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439";
 
+    #[cfg(unix)]
     fn model(licence: &'static str, sha256: &'static str) -> OnDiskModel {
         OnDiskModel {
             id: "Qwen3-Embedding-0.6B-GGUF",
