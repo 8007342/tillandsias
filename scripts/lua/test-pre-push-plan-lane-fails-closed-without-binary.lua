@@ -107,7 +107,7 @@ fs.write(W.rel .. "/emptybin/yq", table.concat({
     "exit 0", "" }, "\n"))
 T:must{ "chmod", "+x", EB .. "/yq" }
 local NOPLAN_ENV = { PATH = EB, GIT_TERMINAL_PROMPT = "0" }
-local NOPLAN_UNSET = { "TILLANDSIAS_PLAN_BIN", "CARGO_TARGET_DIR" }
+local NOPLAN_UNSET = { "TILLANDSIAS_PLAN_BIN", "TILLANDSIAS_SCRIPT_RUNNER_BIN", "CARGO_TARGET_DIR" }
 for _, k in ipairs(GITUNSET) do NOPLAN_UNSET[#NOPLAN_UNSET + 1] = k end
 
 local function refline()
