@@ -17,16 +17,19 @@
 -- .sh printed `fail: ...`, which nothing read).
 
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" } }).stdout or "")
+-- 2798-sws2: drives the Lua port, scripts/lua/cycle-metrics.lua (the .sh report path retires).
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then out.line("skip: no-plan-binary"); verdict.emit("skip:no-plan-binary", 0) end
 local REL = "target/plan-scratch/span-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 fs.mkdir(REL)
 local passed, failed = 0, 0
 local function ok(m) out.line("ok: " .. m); passed = passed + 1 end
 local function bad(m) out.line("FAIL: " .. m); failed = failed + 1 end
 
--- The timing: line cycle-metrics.sh prints for a given timing log.
+-- The timing: line cycle-metrics prints for a given timing log.
 local function timing(name, jsonl)
     fs.write(REL .. "/" .. name, jsonl)
-    local r = proc.run({ argv = { "bash", "scripts/cycle-metrics.sh", "--experts-only", "--no-experts" },
+    local r = proc.run({ argv = { PLAN, "script", "run", "scripts/lua/cycle-metrics.lua", "--", "--experts-only", "--no-experts" },
         env = { TILLANDSIAS_TIMING_LOG = ROOT .. "/" .. REL .. "/" .. name,
             -- 2150-vf2v: every metrics log pinned; a defaulted one is the host's real log
             TILLANDSIAS_EXPERT_USAGE_LOG = ROOT .. "/" .. REL .. "/pinned-usage.jsonl",

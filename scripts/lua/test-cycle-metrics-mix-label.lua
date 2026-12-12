@@ -26,6 +26,9 @@
 
 local EXPECTED_ARMS = 3
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" } }).stdout or "")
+-- 2798-sws2: drives the Lua port, scripts/lua/cycle-metrics.lua (the .sh report path retires).
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then out.line("skip: no-plan-binary"); verdict.emit("skip:no-plan-binary", 0) end
 local REL = "target/plan-scratch/cycle-metrics-mix-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 fs.mkdir(REL)
 local passed, failed = 0, 0
@@ -33,10 +36,10 @@ local function ok(m) out.line("ok   " .. m); passed = passed + 1 end
 local function bad(m) out.line("FAIL " .. m); failed = failed + 1 end
 local function has(s, sub) return s:find(sub, 1, true) ~= nil end
 
--- The `timing:` line cycle-metrics.sh prints for a timing log holding `records`.
+-- The `timing:` line cycle-metrics prints for a timing log holding `records`.
 local function timing(name, records)
     fs.write(REL .. "/" .. name, records)
-    local r = proc.run({ argv = { "bash", "scripts/cycle-metrics.sh", "--no-repo-scan", "--no-experts" },
+    local r = proc.run({ argv = { PLAN, "script", "run", "scripts/lua/cycle-metrics.lua", "--", "--no-repo-scan", "--no-experts" },
         env = { TILLANDSIAS_TIMING_LOG = ROOT .. "/" .. REL .. "/" .. name,
             -- 2150-vf2v: every metrics log pinned; a defaulted one is the host's real log
             TILLANDSIAS_EXPERT_USAGE_LOG = ROOT .. "/" .. REL .. "/pinned-usage.jsonl",
