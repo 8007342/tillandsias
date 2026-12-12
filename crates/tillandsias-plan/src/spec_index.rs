@@ -384,7 +384,16 @@ fn pid_alive(pid: &str) -> Option<bool> {
         }
         // SAFETY: signal 0 performs only the existence/permission check.
         let rc = unsafe { libc::kill(n, 0) };
-        Some(rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+        if rc == 0 {
+            return Some(true);
+        }
+        // Only ESRCH proves the pid is gone. EPERM means it exists under
+        // another user (alive); any other errno says nothing: unknown.
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(e) if e == libc::ESRCH => Some(false),
+            Some(e) if e == libc::EPERM => Some(true),
+            _ => None,
+        }
     }
     #[cfg(not(unix))]
     {
