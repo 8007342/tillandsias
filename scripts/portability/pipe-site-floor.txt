@@ -327,7 +327,6 @@ scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-capability-row.sh 16
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-enclave-service-health.sh 16
-scripts scripts/check-groundtruth-regime-invariance.sh 3
 scripts scripts/check-host-tools.sh 105
 scripts scripts/check-mcp-expert-health.sh 46
 scripts scripts/check-nix-builder-e2e.sh 7

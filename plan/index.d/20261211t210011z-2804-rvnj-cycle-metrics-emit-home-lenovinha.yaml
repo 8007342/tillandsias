@@ -1,0 +1,22 @@
+packets:
+  - packet_id: cycle-metrics-emit-writers-get-a-home-outside-the-sh
+    order: 2804-rvnj
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: any
+    owner_host: any
+    desired_release: v0.5
+    ts: '2026-12-11T21:00:11Z'
+    title: |
+      cycle-metrics to Lua, split from slice 4 (2798-sws2): the --emit-timing, --emit-context,
+      --emit-timing-batch, --emit-tokens and --emit-flow writers move out of scripts/cycle-metrics.sh
+    exit_criteria:
+      - 'Each --emit-* mode has a non-.sh home with the same record bytes (a plan-binary subcommand is the likely home: Lua fs.write is repo-confined and /tmp is a valid log home); a parity fixture compares the records the .sh and the new home write'
+      - 'Every caller (27 sites: scripts/timing-log.sh on the build hot path, finalize-cycle.sh, run-litmus-test.sh, the skills, litmus and fixtures) calls the new home; the emit block of cycle-metrics.sh is deleted'
+      - 'Best-effort is kept: an emit never fails the run it measures (methodology/agent-observability.yaml); a second regime (darwin) is recorded'
+    unscoreable: "the closure is the record-parity fixture green in a litmus step and a darwin run recorded"
+    notes: |
+      Split out of 2798-sws2 (lenovinha, 2026-12-11) so it can run beside it: slice 4 keeps
+      composing slices 1-3, repointing the REPORT callers and deleting the report half.
+      The .sh can be deleted only when both rows land.
