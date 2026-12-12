@@ -56,7 +56,7 @@ end
 -- 2703-fjbp: the connect probe moved to images/default/lua/lane.lua on the
 -- helper runner, so the REAL file is sourced (lua/ beside it) with a real
 -- runner, instead of the function cut out and run alone.
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("lane-socket-state", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

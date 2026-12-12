@@ -20,7 +20,7 @@ local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel"
 -- The runner names itself when the gate calls it; by hand, proc.run denies
 -- `sh -c` so plan-binary-probe.sh cannot be sourced: take the PATH binary.
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if PLAN == nil or PLAN == "" then
     for dir in (BASE.PATH or ""):gmatch("[^:]+") do
         local c = dir .. "/tillandsias-plan"

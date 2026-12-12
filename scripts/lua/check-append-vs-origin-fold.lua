@@ -1,5 +1,5 @@
 -- @trace order:1261-bn7v, order:1310-7apk, order:1458-8y85, order:2285-cbtf, spec:ci-release
--- @env TILLANDSIAS_FRAG_DIR TILLANDSIAS_ORIGIN_REF TILLANDSIAS_APPEND_FOLD_DEADLINE TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_FRAG_DIR TILLANDSIAS_ORIGIN_REF TILLANDSIAS_APPEND_FOLD_DEADLINE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-append-vs-origin-fold.lua — refuse a push whose long-form field value
 -- DROPS A LINE ORIGIN'S FOLD CARRIES. (Port of scripts/check-append-vs-origin-fold.sh,
@@ -57,7 +57,7 @@ while arg[i] do
 end
 -- The plan binary: --plan (the lane passes its own), else TILLANDSIAS_PLAN_BIN,
 -- else this checkout's release build. None is a skip, as the .sh's was.
-if not PLAN or PLAN == "" then PLAN = getenv("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if not PLAN or PLAN == "" then
     local rel = ROOT .. "/target/release/tillandsias-plan"
     if proc.run({ argv = { "test", "-x", rel }, timeout_ms = 10000 }).code == 0 then PLAN = rel end

@@ -20,7 +20,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("next-order-skips-trunk")
 
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = fixture.named_plan_binary()
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if BIN == nil or BIN == "" then verdict.blocked("next-order-skips-trunk", "no plan binary (set TILLANDSIAS_PLAN_BIN)") end
 

@@ -1,4 +1,4 @@
--- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_MSG_SERVE_BIN TILLANDSIAS_PLAN_BIN
+-- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_MSG_SERVE_BIN TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1506-q7ab, order:2387-b6v2
 --
 -- test-fleet-msg-same-host.lua — the fleet message bus's SAME-HOST rung: the REAL
@@ -32,7 +32,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("fleet-msg-same-host")
 local SH = fixture.posix_shell()
-local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", env.get("TILLANDSIAS_PLAN_BIN") or ""
+local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", fixture.named_plan_binary() or ""
 if BIN == "" then
     local C = require("common.cargotest").new(T)
     BIN = C:build("tillandsias-headless", "tillandsias")

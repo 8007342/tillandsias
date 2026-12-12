@@ -6640,6 +6640,19 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "SIGPIPE verdict-pipeline enforcement passed"
 
+    # Order 2815-heta. ONE resolver reads TILLANDSIAS_PLAN_BIN:
+    # common.fixture.plan_binary(), which also reads the runner this function
+    # hands every decider (TILLANDSIAS_SCRIPT_RUNNER_BIN, 1570-mxcg). A script
+    # reading the variable itself falls back to target/release and spawns a
+    # missing path in a worktree with no target/ (2813-xihx). Whole-tree: the
+    # sweep left zero direct readers outside a reasoned allowlist.
+    _step "Checking for direct TILLANDSIAS_PLAN_BIN readers (2815-heta)..."
+    if ! _run_lua_decider "scripts/lua/check-no-direct-plan-bin-env.lua" 2>&1; then
+        _error "a Lua script reads TILLANDSIAS_PLAN_BIN directly (2815-heta); use common.fixture.plan_binary() — the site and the remedy are printed above"
+        exit 1
+    fi
+    _info "plan-binary resolver enforcement passed"
+
     # Order 1470-v67y (1247-amcu criterion 1). Refuse a NEWLY ADDED refusal
     # verdict (refused:/blocked:/violation:) that ships without its
     # affordance: why it refused and what clears it (operator ruling

@@ -43,6 +43,13 @@
 --   --sha <rc-commit> --tag <tag> --asset-sha256 <hex> --verdict <v> \
 --   [--dir target/smoke-e2e] [--platform darwin] [--regime <slug>] [--push]
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function refuse(why) verdict.emit("refused:attest-smoke:" .. why, 2) end
 
 local O = { dir = "target/smoke-e2e" }
@@ -126,7 +133,7 @@ if host == "" or host:find("%s") then refuse("no-host") end
 -- DIGESTS ONLY (2299-atdg). sha256 through the plan binary, so no host tool is
 -- assumed (msys has no shasum). The runner names itself in neither variable
 -- when called by hand, so the checkout's own build is the fallback.
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or named_plan_bin() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 if run({ "test", "-x", PLAN }) ~= 0 and run({ "test", "-x", PLAN .. ".exe" }) ~= 0 then
     refuse("no-plan-binary-for-sha256:cargo-build--release--p-tillandsias-plan")

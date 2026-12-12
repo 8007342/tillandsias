@@ -33,7 +33,7 @@ local function run(argv, opts)
     return proc.run(spec)
 end
 local ROOT = text.trim(run({ "git", "rev-parse", "--show-toplevel" }).stdout or "")
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+local PLAN = require("common.fixture").named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 local PREFIX = env.get("TILLANDSIAS_PLAN_PREFIX_BIN") or ""
 if ROOT == "" or PLAN == "" then
     verdict.could_not_run("claim-unknown-host-fixture", "needs a checkout and TILLANDSIAS_PLAN_BIN")

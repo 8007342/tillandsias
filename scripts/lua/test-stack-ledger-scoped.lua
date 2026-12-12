@@ -11,7 +11,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("stack-ledger-scoped-fixture")
 local ROOT = fixture.repo_root()
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = fixture.named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = fixture.plan_binary() end
 
 local R = T:git_repo("repo")

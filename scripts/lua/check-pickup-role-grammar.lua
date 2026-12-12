@@ -1,5 +1,5 @@
 -- @trace spec:ci-release, order:632-retq, order:635-qpx8
--- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_PICKUP_ROLE_INPUT
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_PICKUP_ROLE_INPUT TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-pickup-role-grammar.lua — report how far `pickup_role` has drifted from
 -- a token into free prose, and how many packets that drift misroutes. Ported
@@ -65,7 +65,7 @@ if input ~= "" then
         if not line:match("^ *$") then values[#values + 1] = line end
     end
 else
-    local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local PLAN = require("common.fixture").named_plan_binary() or ""
     if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
     -- Refuse rather than fall back to a raw grep: a fallback that silently
     -- measures a different population is what this checker exists to catch.

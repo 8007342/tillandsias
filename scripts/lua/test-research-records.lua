@@ -24,7 +24,7 @@ local SUBJECT_REL = "scripts/lua/check-research-records.lua"
 if not fs.exists(SUBJECT_REL) then
     verdict.emit("violation:research-records-fixture:no-subject", 1, SUBJECT_REL .. " does not exist (1809-dwqf)")
 end
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = require("common.fixture").named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("research-records-fixture", "no plan binary named (TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

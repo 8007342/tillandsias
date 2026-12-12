@@ -34,6 +34,13 @@
 -- in for the engine's output. (The .sh took ENGINE_DISPATCH_SYSINFO_CMD, a
 -- shell string it eval'd; the Lua door runs no shells, so the seam is a file.)
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function emit(line, code) verdict.emit(line, code) end
 local function nonempty(s) return s ~= nil and s ~= "" end
 
@@ -63,7 +70,7 @@ if nonempty(override) then
     host_set, host_order = flag_set(override)
     host_source = "override"
 else
-    local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+    local PLAN = named_plan_bin()
     if not nonempty(PLAN) then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     if not nonempty(PLAN) then PLAN = "tillandsias-plan" end
     -- the workstation, as agent-identity.sh resolves it: TILLANDSIAS_WORKSTATION,

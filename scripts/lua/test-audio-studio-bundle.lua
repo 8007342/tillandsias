@@ -1,4 +1,4 @@
--- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_PLAN_BIN
+-- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:2055-grzz
 --
 -- test-audio-studio-bundle.lua — pins scripts/lua/check-audio-studio-bundle.lua:
@@ -15,7 +15,7 @@
 local GUARD = "scripts/lua/check-audio-studio-bundle.lua"
 if not fs.exists(GUARD) then verdict.emit("violation:audio-studio-bundle-fixture:no-guard", 1, GUARD .. " does not exist") end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then
     local top = text.trim(proc.run{ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }.stdout or "")
     PLAN = top .. "/target/release/tillandsias-plan"

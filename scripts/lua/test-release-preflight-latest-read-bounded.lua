@@ -28,7 +28,7 @@
 
 local NAME = "release-preflight-latest-read-bounded"
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 local BASE = { PATH = env.get("PATH"), HOME = env.get("HOME"), USER = env.get("USER"), XDG_RUNTIME_DIR = env.get("XDG_RUNTIME_DIR") }
 if PLAN == nil or PLAN == "" then
     -- The runner names itself in neither variable when called by hand. The

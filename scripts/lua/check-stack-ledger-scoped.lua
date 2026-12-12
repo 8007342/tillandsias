@@ -26,6 +26,13 @@
 --   refused:stack-ledger-scoped:stale:<paths>                 exit 1
 --   could-not-run:stack-ledger-scoped:<why>                   exit 3
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local base = env.get("TILLANDSIAS_STACK_LEDGER_SCOPED_BASE") or ""
 if base == "" then base = env.get("TILLANDSIAS_GATE_DIFF_BASE") or "" end
 if base == "" then base = "origin/linux-next" end
@@ -65,7 +72,7 @@ if #hits == 0 then verdict.emit("ok:stack-ledger-scoped:not-in-scope", 0) end
 
 -- The ledger check is a Lua tool, run by the runner running this decider.
 local runner = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if runner == "" then runner = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if runner == "" then runner = named_plan_bin() or "" end
 if runner == "" then
     io.stderr:write("  why: no plan binary to run build-stack-ledger.lua --check with\n"
         .. "  remedy: run through build.sh, or set TILLANDSIAS_PLAN_BIN\n")

@@ -1,5 +1,5 @@
 -- @trace order:1130-qk7d, order:2181-dlcp
--- @env PATH HOME TILLANDSIAS_DETERMINISM_CORPUS_RUNS TILLANDSIAS_PLAN_BIN
+-- @env PATH HOME TILLANDSIAS_DETERMINISM_CORPUS_RUNS TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-plan-binary-probe-usage-determinism-corpus.lua — the BREADTH arm.
 -- Ported from the .sh of the same name (order 2181-dlcp); same run count, same
@@ -31,7 +31,7 @@ local RUNS = tonumber(env.get("TILLANDSIAS_DETERMINISM_CORPUS_RUNS") or "") or 1
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 local ROOT = text.trim(proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, env = E }).stdout or "")
 E.PLAN_PROBE_ROOT = ROOT
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 
 local seen, order = {}, {}

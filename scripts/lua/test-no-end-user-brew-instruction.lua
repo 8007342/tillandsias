@@ -23,7 +23,7 @@
 --
 -- Usage: TILLANDSIAS_PLAN_BIN=<bin> tillandsias-plan script run scripts/lua/test-no-end-user-brew-instruction.lua
 
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then
     verdict.emit("skip:no-end-user-brew-instruction-fixture:no-script-runner — set TILLANDSIAS_PLAN_BIN to a tillandsias-plan with `script run`", 0)
 end

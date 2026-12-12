@@ -1,4 +1,4 @@
--- @trace order:2775-rq38
+-- @trace order:2775-rq38, order:2815-heta
 -- @env PATH HOME TMPDIR
 --
 -- test-common-shell.lua — lib/lua/common/shell.lua runs embedded shell as a
@@ -15,6 +15,9 @@
 --   F  the pilot with no shell on PATH answers could-not-run:no-python-scripts:shell,
 --      never refused:no-runnable-tillandsias-policy (which blamed the binary)
 --   G-I the ratchet in a scratch root: ok / new refused / stale refused
+--   J-K a consumer run from another repo runs its body (TMPDIR unset / not /tmp)
+--   L  a plan binary without scratch.declare_temp, TMPDIR not /tmp: the named
+--      could-not-run:common-shell:plan-binary-lacks-declare_temp, never script-error
 --
 -- GRAMMAR ok:common-shell:<n> arms | violation:common-shell:<n>-failed
 local fixture = require "common.fixture"
@@ -121,4 +124,15 @@ local kr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/consumer.lua" }
     env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs, TMPDIR = KT.abs }, timeout_ms = 60000 }
 T:arm("K a consumer run from another repo with TMPDIR not /tmp runs its body", kr.code == 0 and (kr.stdout or ""):find("ok:j:ran", 1, true) ~= nil,
     "rc=" .. tostring(kr.code) .. " " .. tostring(kr.stdout):sub(1, 200) .. " " .. tostring(kr.stderr):sub(1, 200))
+-- L (2815-heta): a plan binary from before scratch.declare_temp, on a host whose
+-- TMPDIR is not /tmp, answers a named could-not-run with a rebuild remedy.
+fs.write(JD.rel .. "/legacy.lua", '-- @env PATH\nscratch.declare_temp = nil\nlocal sh = require "common.shell"\n' ..
+    'local r = sh.run("l", "echo reached\\n")\nverdict.emit("ok:l:" .. tostring(r.outcome), 0)\n')
+local lr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/legacy.lua" }, cwd = JR.abs,
+    env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs, TMPDIR = KT.abs }, timeout_ms = 60000 }
+local lo = (lr.stdout or "") .. (lr.stderr or "")
+T:arm("L a binary lacking declare_temp is a named could-not-run with a rebuild remedy",
+    lr.status == "exited" and lr.code == 3 and lo:find("could-not-run:common-shell:plan-binary-lacks-declare_temp", 1, true) ~= nil
+        and lo:find("rebuild tillandsias-plan", 1, true) ~= nil and not lo:find("script-error", 1, true),
+    "rc=" .. tostring(lr.code) .. " " .. lo:sub(1, 400))
 T:finish()
