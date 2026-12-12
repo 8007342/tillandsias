@@ -3,7 +3,7 @@
 -- test-harness-affinity-selection.lua — a forge cycle that knows its harness
 -- (TILLANDSIAS_HOST_KIND=forge + TILLANDSIAS_AGENT) prefers a ready packet tagged
 -- [harness-validation, <that harness>], and falls back to normal selection, never
--- idle. Drives scripts/select-work-batch.sh through the TILLANDSIAS_PLAN_BIN seam.
+-- idle. Drives scripts/lua/select-work-batch.lua through the TILLANDSIAS_PLAN_BIN seam.
 -- Ported from the .sh (2344-zk8r).
 --
 --   1 affinity fires: the matching packet heads the batch, the header says harness=<pid>
@@ -42,15 +42,18 @@ fs.write(W.rel .. "/ledger-b.yaml", HEAD
 for _, k in ipairs{ "a", "b" } do
     fs.write(W.rel .. "/plan-" .. k, '#!/usr/bin/env bash\nexec "' .. PLAN .. '" --index "' .. W.abs .. "/ledger-" .. k .. '.yaml" "$@"\n')
 end
-fs.write(W.rel .. "/xbranch", '#!/usr/bin/env bash\nexit "${XB_STUB_RC:-0}"\n')
-T:must{ "chmod", "+x", W.abs .. "/plan-a", W.abs .. "/plan-b", W.abs .. "/xbranch" }
+-- Two stubs, not one stub reading an env var: the Lua runner hands children an
+-- allowlisted environment, so a test-only variable never reaches the stub (2792-7j8a).
+fs.write(W.rel .. "/xbranch", "#!/usr/bin/env bash\nexit 0\n")
+fs.write(W.rel .. "/xbranch-blind", "#!/usr/bin/env bash\nexit 2\n")
+T:must{ "chmod", "+x", W.abs .. "/plan-a", W.abs .. "/plan-b", W.abs .. "/xbranch", W.abs .. "/xbranch-blind" }
 
 -- The tier and capability set are pinned: a 4-core host must not trip the low-end gate.
 local function select(ledger, extra)
     local e = { TILLANDSIAS_PLAN_BIN = W.abs .. "/plan-" .. ledger, TILLANDSIAS_HOST_TIER = "general",
         TILLANDSIAS_HOST_CAPS = "nix", TILLANDSIAS_XBRANCH_CHECK = W.abs .. "/xbranch" }
     for k, v in pairs(extra) do e[k] = v end
-    local r = T:run{ SH, ROOT .. "/scripts/select-work-batch.sh", "linux", "--release", "v0.5", "--budget", "3",
+    local r = T:run{ PLAN, "script", "run", ROOT .. "/scripts/lua/select-work-batch.lua", "--", "linux", "--release", "v0.5", "--budget", "3",
         "--seed", "harness-fixture", cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
     local s = { text = (r.stdout or "") .. (r.stderr or ""), ids = {}, dup = nil, rc = r.code }
     s.header = s.text:match("^[^\n]*")
@@ -83,7 +86,7 @@ local BAD = { TILLANDSIAS_HOST_KIND = "forge", TILLANDSIAS_AGENT = "opencode; rm
 local clean = select("b", BAD)
 T:arm("5 a non-tag-shaped agent name falls back silently", not clean.harness and #clean.ids >= 1, got(clean))
 
-BAD.XB_STUB_RC = "2"
+BAD.TILLANDSIAS_XBRANCH_CHECK = W.abs .. "/xbranch-blind"
 s = select("b", BAD)
 T:arm("6 could-not-fold is said and nothing is dropped",
     s.text:find("cross-branch: could not fold sibling branches", 1, true) and not clean.text:find("cross-branch: ", 1, true)
