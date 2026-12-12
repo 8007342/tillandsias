@@ -31,17 +31,17 @@ severity: high
 size: instant
 
 preconditions:
-  - workspace contains scripts/test-claims-fleet-visible.sh
+  - workspace contains scripts/lua/test-claims-fleet-visible.lua
   - workspace contains scripts/push-plan-fragments-to-trunk.sh and scripts/hooks/pre-push-local-gate.sh
 
 critical_path:
-  - step: "the helper and the fixture parse and carry their exec bits"
-    command: "bash -n scripts/push-plan-fragments-to-trunk.sh && bash -n scripts/test-claims-fleet-visible.sh && test -x scripts/push-plan-fragments-to-trunk.sh && test -x scripts/test-claims-fleet-visible.sh && echo 'ok: claims-fleet-visible-parses'"
+  - step: "the helper parses and carries its exec bit; the fixture exists as Lua (2824-9nm4)"
+    command: "bash -n scripts/push-plan-fragments-to-trunk.sh && test -x scripts/push-plan-fragments-to-trunk.sh && test -f scripts/lua/test-claims-fleet-visible.lua && echo 'ok: claims-fleet-visible-parses'"
     timeout_ms: 3000
     expected_behavior: "ok: claims-fleet-visible-parses"
 
   - step: "a platform-branch claim reaches trunk through the lane with no stamp, nothing else moves, the relay merges clean; scope, trunk-fold (mutant-proven), nothing-new, immutability, dry-run and usage controls"
-    command: "bash scripts/test-claims-fleet-visible.sh | tail -1"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-claims-fleet-visible.lua 2>&1 | grep -E '^(PASS|FAIL): claims-fleet-visible'"
     timeout_ms: 180000
     expected_behavior: "PASS: claims-fleet-visible"
 

@@ -566,7 +566,7 @@ pub fn load(root: &Path, seed_override: Option<&Path>) -> Discipline {
 // "agent trailers, then author"; measured on this repository's last 50 commits,
 // no trailer names a host (Co-Authored-By, Claude-Session, Generated-By), and
 // author emails do (tlatoani@macuahuitl…, tlatoani@yoga…). The host is derived
-// by scripts/fleet-activity.sh's rule (1223-wzc4, coordinator-ratified): the
+// by scripts/lua/fleet-activity.lua's rule (1223-wzc4, coordinator-ratified): the
 // domain's FIRST LABEL is the host; an address at a shared provider, or with no
 // domain, is an UNATTRIBUTED BUCKET and names no host (1012-hu7d). The provider
 // list is pinned equal to that script's by a unit test, so the two cannot drift.
@@ -576,7 +576,7 @@ pub fn load(root: &Path, seed_override: Option<&Path>) -> Discipline {
 // warn. derive says so with a `note:` line.
 
 /// Shared mail providers: an address here names no host. MUST equal
-/// SHARED_PROVIDERS in scripts/fleet-activity.sh (pinned by
+/// SHARED_PROVIDERS in scripts/lua/fleet-activity.lua (pinned by
 /// `shared_providers_match_fleet_activity`).
 pub const SHARED_PROVIDERS: [&str; 8] = [
     "gmail.com",
@@ -589,7 +589,7 @@ pub const SHARED_PROVIDERS: [&str; 8] = [
     "users.noreply.github.com",
 ];
 
-/// fleet-activity.sh's host rule: `Some(host)`, or `None` for a bucket.
+/// fleet-activity.lua's host rule: `Some(host)`, or `None` for a bucket.
 pub fn host_of_email(email: &str) -> Option<String> {
     let (_, domain) = email.split_once('@')?;
     let domain = domain.trim().to_lowercase();
@@ -953,17 +953,17 @@ messages:
         parse_seed(SEED, None, "main").unwrap()
     }
 
-    /// 1446-664f: the host rule is fleet-activity.sh's (1223-wzc4), not a
+    /// 1446-664f: the host rule is fleet-activity.lua's (1223-wzc4), not a
     /// second one — the provider list is read out of that script.
     #[test]
     fn shared_providers_match_fleet_activity() {
-        let script = include_str!("../../../scripts/fleet-activity.sh");
+        let script = include_str!("../../../scripts/lua/fleet-activity.lua");
         let line = script
             .lines()
-            .find(|l| l.starts_with("SHARED_PROVIDERS="))
-            .expect("fleet-activity.sh defines SHARED_PROVIDERS");
+            .find(|l| l.starts_with("local SHARED_PROVIDERS = "))
+            .expect("fleet-activity.lua defines SHARED_PROVIDERS");
         let list: Vec<&str> = line
-            .trim_start_matches("SHARED_PROVIDERS=")
+            .trim_start_matches("local SHARED_PROVIDERS = ")
             .trim_matches('"')
             .split_whitespace()
             .collect();

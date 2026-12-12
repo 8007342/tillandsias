@@ -1,0 +1,61 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2772-mp9f, order:2778-2fby
+name: litmus:experts-acceptance-a-retrieval
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2772-mp9f. The retrieval scorer for the frozen Experts acceptance set A
+  (scripts/lua/experts-acceptance-a-retrieval.lua): the 8 convention tasks'
+  prompts are embedded as queries against the set's 9 distinct conventions
+  through an OpenAI-compatible POST /v1/embeddings, and recall@1, recall@3 and
+  MRR are reported on one machine-readable line. Four arms, one per fake mode
+  of the script, all against benchmarks/experts-acceptance-a/fake-endpoint.lua
+  (no model is downloaded, loaded or called): an oracle embedder scores 1.000
+  and only /embeddings is requested; and three negative controls — a collapsed
+  embedder ranks every gold last (pessimistic ties), a one-byte tamper of the
+  set is refused before any request, and a numeric endpoint is refused.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/experts-acceptance-a-retrieval.lua
+  - workspace contains benchmarks/experts-acceptance-a/manifest.yaml
+  - workspace contains benchmarks/experts-acceptance-a/fake-endpoint.lua
+
+critical_path:
+  - step: "an oracle fake embedder scores recall@1 = recall@3 = MRR = 1.000 on the frozen set, asking only POST /embeddings twice"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- fake-oracle --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:fake-oracle:recall@1=1.000 recall@3=1.000 mrr=1.000 n=8 docs=9"
+
+  - step: "negative control: a collapsed embedder (one vector for every text) ranks every gold convention last"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- fake-collapsed --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:fake-collapsed:collapsed embedder scores recall@1=0.000 recall@3=0.000 mrr=0.111"
+
+  - step: "negative control: a one-byte tamper of a copy of the set is refused (set-not-frozen) before any request"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- tamper-control --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:tamper-control:a one-byte change to ctl-rle is refused before any request"
+
+  - step: "negative control: a numeric endpoint is refused; endpoints are named"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- name-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:name-control:a numeric endpoint is refused"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:experts-acceptance-a-retrieval:"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-acceptance-a-retrieval"
+    artifact: "scripts/lua/experts-acceptance-a-retrieval.lua + benchmarks/experts-acceptance-a/fake-endpoint.lua (embeddings mode)"
+
+rollback:
+  on_failure: >
+    fake-oracle red: ranking, cosine or the request path broke (only
+    /embeddings may be requested). fake-collapsed red: ties no longer count
+    against the gold doc. tamper-control red: score() no longer checks the
+    frozen set sha256 before embedding. name-control red: endpoint_by_name
+    accepts a numeric host.
+  command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- fake-oracle --plan-bin \"$P\""

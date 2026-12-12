@@ -9,7 +9,7 @@
 --
 -- <static.json> is centicolon-grade-static.lua's JSON; <results.jsonl> is the
 -- per-test litmus results stream (run-litmus-test.sh -> cycle-metrics.sh
--- --emit-timing-batch: {"step":"litmus:<name>","status":"pass|fail|skip",
+-- metrics-emit timing-batch (2804-rvnj): {"step":"litmus:<name>","status":"pass|fail|skip",
 -- "digest":"<sha256 of the litmus file>","regime":…,"spec":…,"spec_digest":…,
 -- "host":…,"ts":…}).
 --

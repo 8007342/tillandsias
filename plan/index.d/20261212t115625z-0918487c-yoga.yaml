@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: linux-native-stream-audit-sc07-sc11-sc14
+    field: status
+    value: implemented
+    ts: "2026-12-12T11:56:25Z"
+    host: yoga
+
+events:
+  - packet_id: linux-native-stream-audit-sc07-sc11-sc14
+    event:
+      type: progress
+      ts: "2026-12-12T11:56:25Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: work/2833-4sqx @6da944c2d: SC-07 pass, SC-14 pass (relaxed), SC-11 measured 1.03% of one core, filed 2834-hr7z

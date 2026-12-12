@@ -1,0 +1,17 @@
+# @trace order:2807-srgq, order:2790-6788, spec:accel-capability-probe
+name: litmus:check-capability-row
+spec: accel-capability-probe
+phase: pre-build
+description: "scripts/lua/check-capability-row.lua over the retired .sh fixture's 26 scenarios (current, reported, due, drifted, expired, per-locus forge and windows rows, live-probe truth), each on its pinned verdict and exit code. It was litmus:capability-row-lua-parity (the .sh and the Lua compared byte for byte, green on linux and msys) until stage 2 (2807-srgq) deleted the .sh."
+severity: high
+size: instant
+inputs:
+  - scripts/lua/check-capability-row.lua
+  - scripts/lua/test-check-capability-row.lua
+  - lib/lua/common/shell.lua
+critical_path:
+  - step: "26 scenarios, each on its pinned verdict and exit code"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-check-capability-row.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:check-capability-row:26 arms"
+expected_log: "ok:check-capability-row:26 arms"

@@ -65,7 +65,7 @@ input_digest() {
             printf '%s:%s:%s\n' "$rel" "$mode" "$(_sha256 <"$f")"
         done < <(find "$ROOT/crates/tillandsias-plan" "$ROOT/crates/tillandsias-podman" \
             "$ROOT/crates/tillandsias-msg" "$ROOT/crates/tillandsias-exec" \
-            "$ROOT/scripts/fleet-activity.sh" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$ROOT/VERSION" \
+            "$ROOT/scripts/lua/fleet-activity.lua" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$ROOT/VERSION" \
             -type f -print 2>/dev/null)
     } | LC_ALL=C sort | _sha256
 }

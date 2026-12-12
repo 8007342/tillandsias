@@ -55,6 +55,54 @@ const CHAT_ROLES: [&str; 6] = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "V
 
 /// A profile's preload list, residency bound and chat context bound. A
 /// missing bound is an error, never read as unbounded.
+/// Physical memory (GiB) from which a Windows host takes the `windows` profile
+/// (the doris class: 64 GB, a 35B coder resident). Below it, `windows-small`:
+/// a low-power host (yolanda: 15 GB, Ryzen AI 7 350) that prefers NPU and
+/// small models. The same 48 GB line as macOS (host_profile.rs, 2709-rphq).
+pub const WINDOWS_LARGE_MIN_GB: f64 = 48.0;
+
+/// Pure selector: an explicit `OPENCODE_ROUTER_HOST_PROFILE` wins; otherwise
+/// RAM decides. An unreadable RAM takes `windows-small`, the profile that
+/// cannot over-commit memory.
+pub fn windows_profile_for(explicit: Option<&str>, ram_gb: Option<f64>) -> String {
+    if let Some(p) = explicit.map(str::trim).filter(|p| !p.is_empty()) {
+        return p.to_string();
+    }
+    if ram_gb.is_some_and(|g| g >= WINDOWS_LARGE_MIN_GB) {
+        "windows".into()
+    } else {
+        "windows-small".into()
+    }
+}
+
+/// This host's physical memory in GiB.
+#[cfg(target_os = "windows")]
+pub fn host_ram_gb() -> Option<f64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: m is a properly sized, initialised MEMORYSTATUSEX.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    Some(m.ullTotalPhys as f64 / (1u64 << 30) as f64)
+}
+#[cfg(not(target_os = "windows"))]
+pub fn host_ram_gb() -> Option<f64> {
+    None
+}
+
+/// The profile this tray runs: relay guard, role preload and (via /health)
+/// the forge's router all read this one name.
+pub fn tray_profile() -> String {
+    windows_profile_for(
+        std::env::var("OPENCODE_ROUTER_HOST_PROFILE")
+            .ok()
+            .as_deref(),
+        host_ram_gb(),
+    )
+}
+
 pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("bad role map json: {e}"))?;
@@ -132,6 +180,7 @@ pub fn chat_policy(
         fat,
     );
     policy.llamacpp_args = set.llamacpp_args;
+    policy.profile = Some(profile.to_string());
     Ok(policy)
 }
 
@@ -443,7 +492,9 @@ pub async fn preload_roles(
 /// pacing, a load-sized timeout. Result to tray.log.
 pub async fn tray_preload_roles() -> RolePreload {
     let enabled = role_preload_enabled();
-    let set = match preload_set(ROLE_MAP_JSON, "windows") {
+    let profile = tray_profile();
+    tracing::info!(%profile, "lemonade role preload: profile");
+    let set = match preload_set(ROLE_MAP_JSON, &profile) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");
