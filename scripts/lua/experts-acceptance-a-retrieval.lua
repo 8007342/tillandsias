@@ -1,5 +1,5 @@
 -- @trace order:2772-mp9f, order:2778-2fby, spec:expert-serve-grounded-pipeline
--- @env TILLANDSIAS_PLAN_BIN EXPERTS_EMBED_ENDPOINT EXPERTS_EMBED_MODEL
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN EXPERTS_EMBED_ENDPOINT EXPERTS_EMBED_MODEL
 --
 -- experts-acceptance-a-retrieval.lua — the RETRIEVAL scorer for the frozen
 -- Experts acceptance set A (benchmarks/experts-acceptance-a/). It asks: given
@@ -121,7 +121,7 @@ local function endpoint_by_name(url)
 end
 
 local function plan_bin()
-    local b = opt["plan-bin"] or env.get("TILLANDSIAS_PLAN_BIN")
+    local b = opt["plan-bin"] or require("common.fixture").named_plan_binary()
     if not b or b == "" then
         cannot("no-plan-binary", "the fake endpoint runs through `<plan-bin> script run`",
             "pass --plan-bin <path> or set TILLANDSIAS_PLAN_BIN")

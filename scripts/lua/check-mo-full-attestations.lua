@@ -176,7 +176,16 @@ if violations > 0 then verdict.emit("violation:mo-full-attestations:" .. violati
 
 -- advisory: roster hosts that have never attested
 local silent = {}
-local bin = require("common.fixture").named_plan_binary() or ""
+-- 2815-heta: the shared resolver, guarded. test-pre-push-mo-full-lane runs this
+-- checker from a scratch repo that copies only a few common modules, where
+-- require("common.fixture") cannot load; a hard require turned the plan-only lane red.
+local bin
+do
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then bin = fx.named_plan_binary() end
+    if not bin then bin = env.get("TILLANDSIAS_PLAN_BIN") end -- plan-bin-env-ok: foreign-root fallback when lib/lua/common/fixture.lua is absent
+end
+bin = bin or ""
 if bin == "" then bin = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 -- the .sh's resolve_plan_binary also probes the checkout's own builds
 for _, p in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
