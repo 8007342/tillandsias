@@ -3337,6 +3337,82 @@ pub(crate) fn browser_gpu_devices() -> Vec<String> {
     browser_gpu_device_list(false, false, &[])
 }
 
+/// ORDER 2842-kahu: what a visible browser window needs on a WSL2 host to
+/// render on the GPU through D3D12 instead of llvmpipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WslBrowserGpu {
+    /// `/dev/dxg` plus every `/dev/dri/card*` node.
+    pub devices: Vec<String>,
+    /// The gids that own those card nodes, read from the VM (never constants).
+    pub gids: Vec<u32>,
+}
+
+/// ORDER 2842-kahu, pure. MEASURED on doris 2026-12-12 (Radeon 890M, rootful
+/// podman in the tillandsias VM, chromium-framework v56.12.12.1 headless, ANGLE
+/// gl-egl, the window's hardening flags, uid 1000, with and without keep-id):
+///
+/// ```text
+///   renderD128 only (today)                          -> llvmpipe
+///   + /dev/dxg + /usr/lib/wsl:ro + LD_LIBRARY_PATH   -> GPU process exit 11
+///   + card0, no group                                 -> GPU process exit 11
+///   + card0 + the gid owning card0 (video)            -> D3D12 (AMD Radeon 890M)
+///   dxg + tree with no /dev/dri at all                -> GPU process exit 11
+/// ```
+///
+/// So the delivery is all-or-nothing: `/dev/dxg`, the `/usr/lib/wsl` tree and
+/// at least one card node, or nothing. A half delivery crashes the GPU process
+/// and loses WebGL, which is worse than today's software rendering. Detection
+/// is the two WSL paths themselves, never a host-OS flag (793-zumy's rule):
+/// neither exists on bare-metal Linux or in the macOS VM.
+pub(crate) fn wsl_browser_gpu_from(
+    dxg_present: bool,
+    wsl_tree_present: bool,
+    cards: &[(String, u32)],
+) -> Option<WslBrowserGpu> {
+    if !(dxg_present && wsl_tree_present) || cards.is_empty() {
+        return None;
+    }
+    let mut devices = vec!["/dev/dxg".to_string()];
+    let mut gids = Vec::new();
+    for (node, gid) in cards {
+        devices.push(node.clone());
+        if *gid != 0 && !gids.contains(gid) {
+            gids.push(*gid);
+        }
+    }
+    Some(WslBrowserGpu { devices, gids })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    use std::os::unix::fs::MetadataExt;
+    let mut cards: Vec<(String, u32)> = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("card") {
+                return None;
+            }
+            let path = format!("/dev/dri/{name}");
+            let gid = std::fs::metadata(&path).ok()?.gid();
+            Some((path, gid))
+        })
+        .collect();
+    cards.sort();
+    wsl_browser_gpu_from(
+        std::path::Path::new("/dev/dxg").exists(),
+        std::path::Path::new("/usr/lib/wsl").is_dir(),
+        &cards,
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn wsl_browser_gpu() -> Option<WslBrowserGpu> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn nvidia_cdi_deliverable() -> bool {
     // podman's own default search path, plus the user dir a rootless immutable

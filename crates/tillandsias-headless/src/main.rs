@@ -21105,8 +21105,29 @@ fn build_project_browser_spec_on(
     for device in accel_probe::browser_gpu_devices() {
         spec = spec.device(device);
     }
+    // 2842-kahu: on WSL2, the D3D12 GPU (all of it, or nothing).
+    spec = with_wsl_browser_gpu(spec, accel_probe::wsl_browser_gpu());
 
     Ok(spec)
+}
+
+/// ORDER 2842-kahu: add the WSL2 D3D12 delivery to a visible browser window.
+/// `None` (every non-WSL host) returns the spec untouched.
+fn with_wsl_browser_gpu(
+    mut spec: ContainerSpec,
+    wsl: Option<accel_probe::WslBrowserGpu>,
+) -> ContainerSpec {
+    let Some(wsl) = wsl else {
+        return spec;
+    };
+    for device in wsl.devices {
+        spec = spec.device(device);
+    }
+    for gid in wsl.gids {
+        spec = spec.group_add(gid);
+    }
+    spec.volume(WSL_HOST_TREE, WSL_HOST_TREE, MountMode::ReadOnly)
+        .env("LD_LIBRARY_PATH", format!("{WSL_HOST_TREE}/lib"))
 }
 
 /// Send `IssueWebSession` to the tray's control socket and block until the
@@ -29287,6 +29308,72 @@ mod tests {
             pinned.contains(&("OLLAMA_LLM_LIBRARY".to_string(), "vulkan".to_string())),
             "{pinned:?}"
         );
+    }
+
+    /// ORDER 2842-kahu: a WSL2 browser window gets the D3D12 delivery whole,
+    /// and every other host's window argv is byte-identical to before.
+    ///
+    /// REGIME: pure, no IO, no host state.
+    #[test]
+    fn a_wsl_browser_window_gets_the_d3d12_gpu_and_others_are_unchanged() {
+        let base = || ContainerSpec::new("img").device("/dev/dri/renderD128");
+
+        // Negative arm: no WSL delivery, not one byte changes.
+        assert_eq!(
+            with_wsl_browser_gpu(base(), None).build_run_args(),
+            base().build_run_args()
+        );
+
+        let wsl =
+            accel_probe::wsl_browser_gpu_from(true, true, &[("/dev/dri/card0".to_string(), 39)]);
+        let args = with_wsl_browser_gpu(base(), wsl).build_run_args();
+        let pairs: Vec<(&str, &str)> = args
+            .windows(2)
+            .map(|w| (w[0].as_str(), w[1].as_str()))
+            .collect();
+        let joined = args.join(" ");
+        assert!(pairs.contains(&("--device", "/dev/dxg")), "{joined}");
+        assert!(pairs.contains(&("--device", "/dev/dri/card0")), "{joined}");
+        assert!(
+            pairs.contains(&("--device", "/dev/dri/renderD128")),
+            "{joined}"
+        );
+        assert!(args.iter().any(|a| a == "--group-add=39"), "{joined}");
+        assert!(
+            args.iter()
+                .any(|a| a.contains("/usr/lib/wsl:/usr/lib/wsl") && a.contains("ro")),
+            "the WSL tree is mounted read-only: {joined}"
+        );
+        assert!(
+            pairs.contains(&("--env", "LD_LIBRARY_PATH=/usr/lib/wsl/lib")),
+            "{joined}"
+        );
+    }
+
+    /// ORDER 2842-kahu: all or nothing (a half delivery crashes Chromium's GPU
+    /// process, measured), gids come from the nodes, root's gid 0 is never
+    /// added, and a shared gid is added once.
+    #[test]
+    fn the_wsl_browser_gpu_is_all_or_nothing_and_reads_its_gids() {
+        let cards = [
+            ("/dev/dri/card0".to_string(), 44),
+            ("/dev/dri/card1".to_string(), 44),
+            ("/dev/dri/card2".to_string(), 0),
+        ];
+        assert_eq!(accel_probe::wsl_browser_gpu_from(false, true, &cards), None);
+        assert_eq!(accel_probe::wsl_browser_gpu_from(true, false, &cards), None);
+        assert_eq!(accel_probe::wsl_browser_gpu_from(true, true, &[]), None);
+        let got = accel_probe::wsl_browser_gpu_from(true, true, &cards).unwrap();
+        assert_eq!(
+            got.devices,
+            vec![
+                "/dev/dxg",
+                "/dev/dri/card0",
+                "/dev/dri/card1",
+                "/dev/dri/card2"
+            ]
+        );
+        assert_eq!(got.gids, vec![44]);
     }
 
     /// ORDER 793-zumy: the WSL2 dxg delivery, pinned as a pure function so
