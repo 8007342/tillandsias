@@ -959,18 +959,26 @@ pub(crate) fn run(cands: &[Candidate], ctx: &Ctx) -> Vec<String> {
 /// The measured plan, reduced to what a download run needs: the budget and
 /// the needs-download candidates. `Err` is the exit code (`3`: not host side).
 pub(crate) fn plan_now(tier: &str) -> Result<(u64, Vec<Candidate>), i32> {
-    use tillandsias_core::experts_probe::MeasuredProbe;
-    use tillandsias_core::experts_rungs::{ModelInventory, default_catalog, derive};
     let (m, health) = crate::experts_measure::read_measurement(tier)?;
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
     let inventory = crate::experts_inventory::read_host_inventory();
-    let catalog = default_catalog();
-    let probe = MeasuredProbe {
-        cache: &cache,
-        versions: &versions,
-    };
-    let plan = derive(&m, &catalog, &probe, &inventory as &dyn ModelInventory).map_err(|_| 3)?;
+    plan_from(&m, &cache, &versions, &inventory)
+}
+
+/// Pure half of [`plan_now`] (the fixture seam, 2844-8bbc).
+pub(crate) fn plan_from(
+    m: &tillandsias_core::experts_rungs::Measurement,
+    cache: &tillandsias_core::experts_probe::ProbeCache,
+    versions: &std::collections::BTreeMap<String, tillandsias_core::experts_probe::DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
+) -> Result<(u64, Vec<Candidate>), i32> {
+    use tillandsias_core::experts_probe::MeasuredProbe;
+    use tillandsias_core::experts_rungs::{ModelInventory, derive};
+    // 2844-8bbc: present models rank before any download candidate.
+    let catalog = inventory.catalog(cache);
+    let probe = MeasuredProbe { cache, versions };
+    let plan = derive(m, &catalog, &probe, inventory as &dyn ModelInventory).map_err(|_| 3)?;
     let gpu_mib = m
         .devices
         .iter()

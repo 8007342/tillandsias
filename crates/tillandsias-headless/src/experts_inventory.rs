@@ -20,15 +20,22 @@
 //! @trace order:2778-dy4p, order:2778-66qw, spec:inference-policy-router
 
 use std::collections::BTreeSet;
-use tillandsias_core::experts_rungs::{Availability, ModelInventory};
+use tillandsias_core::experts_probe::ProbeCache;
+use tillandsias_core::experts_rungs::{
+    Availability, Candidate, CatalogRole, ModelInventory, PresentKind, PresentModel,
+    default_catalog, with_present,
+};
 
 /// What the host has on disk, from the sources that answered.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct HostInventory {
     /// Lower-cased model ids any answering source listed.
     present: BTreeSet<String>,
     /// Which sources answered (`lemonade`, `ollama`).
     pub(crate) sources: Vec<&'static str>,
+    /// 2844-8bbc: the Lemonade rows on disk, with kind and size, for
+    /// [`with_present`].
+    pub(crate) rows: Vec<PresentModel>,
 }
 
 impl HostInventory {
@@ -38,12 +45,37 @@ impl HostInventory {
         if let Some(ids) = lemonade_models.and_then(parse_lemonade_models) {
             inv.sources.push("lemonade");
             inv.present.extend(ids);
+            inv.rows = lemonade_models
+                .and_then(parse_lemonade_present)
+                .unwrap_or_default();
         }
         if let Some(ids) = ollama_tags.and_then(parse_ollama_tags) {
             inv.sources.push("ollama");
             inv.present.extend(ids);
         }
         inv
+    }
+
+    /// 2844-8bbc: the catalog the plan ranks: the compiled-in candidates plus
+    /// every present Lemonade model they do not name (see [`with_present`] for
+    /// the rule). A measured claim is the best decode speed of an agreeing
+    /// probe record for that id, from `cache`.
+    pub(crate) fn catalog(&self, cache: &ProbeCache) -> Vec<Candidate> {
+        let rows: Vec<PresentModel> = self
+            .rows
+            .iter()
+            .cloned()
+            .map(|mut r| {
+                r.measured_decode_tps = cache
+                    .records
+                    .iter()
+                    .filter(|x| x.key.model.eq_ignore_ascii_case(&r.id) && x.agrees())
+                    .filter_map(|x| x.decode_tps)
+                    .reduce(f64::max);
+                r
+            })
+            .collect();
+        with_present(&default_catalog(), &rows)
     }
 
     /// The report section: which sources answered and how many models each
@@ -81,6 +113,82 @@ pub(crate) fn parse_lemonade_models(body: &str) -> Option<Vec<String>> {
             .map(str::to_ascii_lowercase)
             .collect(),
     )
+}
+
+/// 2844-8bbc: the on-disk Lemonade rows as [`PresentModel`]s. Kind from the
+/// row's `type` or `labels`, else the catalog's role for that id, else the
+/// name (`embed` is an embedder, `rerank` is neither). Size from `size`
+/// (bytes, or GB when under a million).
+pub(crate) fn parse_lemonade_present(body: &str) -> Option<Vec<PresentModel>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let rows = v.get("data")?.as_array()?;
+    let cat = default_catalog();
+    Some(
+        rows.iter()
+            .filter(|r| r.get("downloaded").and_then(|d| d.as_bool()) != Some(false))
+            .filter_map(|r| {
+                let id = r.get("id")?.as_str()?.to_string();
+                let labels: Vec<String> = r
+                    .get("labels")
+                    .and_then(|l| l.as_array())
+                    .map(|l| {
+                        l.iter()
+                            .filter_map(|x| x.as_str().map(str::to_ascii_lowercase))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let ty = r
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .map(str::to_ascii_lowercase);
+                Some(PresentModel {
+                    kind: present_kind(&id, ty.as_deref(), &labels, &cat),
+                    size_bytes: r.get("size").and_then(|s| s.as_f64()).map(|s| {
+                        if s < 1_000_000.0 {
+                            (s * 1e9) as u64
+                        } else {
+                            s as u64
+                        }
+                    }),
+                    measured_decode_tps: None,
+                    id,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn present_kind(id: &str, ty: Option<&str>, labels: &[String], cat: &[Candidate]) -> PresentKind {
+    let from_tag = |t: &str| match t {
+        "embedding" | "embeddings" => Some(PresentKind::Embedding),
+        "llm" => Some(PresentKind::Chat),
+        "reranking" | "reranker" | "image" | "tts" | "transcription" | "classification"
+        | "audio" => Some(PresentKind::Other),
+        _ => None,
+    };
+    if let Some(k) = ty.and_then(from_tag) {
+        return k;
+    }
+    if let Some(k) = labels.iter().find_map(|l| match from_tag(l) {
+        Some(PresentKind::Chat) => None,
+        k => k,
+    }) {
+        return k;
+    }
+    if let Some(c) = cat.iter().find(|c| c.id.eq_ignore_ascii_case(id)) {
+        return match c.role {
+            CatalogRole::Embedder => PresentKind::Embedding,
+            _ => PresentKind::Chat,
+        };
+    }
+    let lower = id.to_ascii_lowercase();
+    if lower.contains("rerank") {
+        PresentKind::Other
+    } else if lower.contains("embed") {
+        PresentKind::Embedding
+    } else {
+        PresentKind::Chat
+    }
 }
 
 /// ollama `GET /api/tags`: `{"models":[{"name"}]}`.
@@ -162,3 +270,7 @@ mod tests {
         assert_eq!(inv.availability("Qwen3-1.7B-GGUF"), Availability::Unknown);
     }
 }
+
+#[cfg(test)]
+#[path = "experts_present_tests.rs"]
+mod present_tests;

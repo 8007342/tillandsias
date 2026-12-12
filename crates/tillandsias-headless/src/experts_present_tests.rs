@@ -1,0 +1,252 @@
+//! Order 2844-8bbc: the plan prefers models the host's Lemonade already holds.
+//! Fixture: a fake `/api/v1/models` body; no network, no real model.
+//!
+//! @trace order:2844-8bbc, order:2773-wubi, order:2825-pfzq
+
+use super::*;
+use crate::experts_download::{DryCtx, PowerProbe, PowerState, plan_from, run_dry};
+use std::collections::BTreeMap;
+use tillandsias_core::experts_rungs::{
+    DeviceKind, Lane, LoadedModel, MeasuredDevice, Measurement, Vantage, derive,
+};
+
+/// A CPU-only host: 16 GiB, 12000 MiB available (budget ~10.1 GiB).
+fn host(loaded: Vec<LoadedModel>) -> Measurement {
+    Measurement {
+        vantage: Vantage::Host,
+        ram_total_mib: 16384,
+        ram_available_mib: 12000,
+        ram_reserved_mib: 0,
+        devices: vec![MeasuredDevice {
+            id: "cpu".into(),
+            kind: DeviceKind::Cpu,
+            vendor: "unknown".into(),
+            vram_total_mib: None,
+            vram_free_mib: None,
+            shared_ceiling_mib: None,
+            delivered: true,
+        }],
+        loaded,
+    }
+}
+
+/// Chat models none of which the catalog names, two too large, an embedder,
+/// a reranker, and a catalog row not on disk.
+const MODELS: &str = r#"{"data":[
+ {"id":"Qwen3.6-35B-A3B-MTP-GGUF","downloaded":true,"recipe":"llamacpp","labels":["reasoning"],"size":21.0},
+ {"id":"GLM-4.7-Flash-GGUF","downloaded":true,"recipe":"llamacpp","labels":["tool-calling"],"size":18.3},
+ {"id":"Qwen3.5-4B-GGUF","downloaded":true,"recipe":"llamacpp","labels":["vision"],"size":2.7},
+ {"id":"Bonsai-8B-gguf","downloaded":true,"recipe":"llamacpp","size":1.2},
+ {"id":"Bonsai-4B-gguf","downloaded":true,"recipe":"llamacpp"},
+ {"id":"nomic-embed-text-v2-moe-GGUF","downloaded":true,"recipe":"llamacpp","labels":["embeddings"],"size":0.5},
+ {"id":"bge-reranker-v2-m3-GGUF","downloaded":true,"recipe":"llamacpp","labels":["reranking"],"size":0.6},
+ {"id":"Qwen3-14B-GGUF","downloaded":false}
+]}"#;
+
+fn plan_of(m: &Measurement, body: Option<&str>) -> tillandsias_core::experts_rungs::Plan {
+    let inv = HostInventory::from_bodies(body, None);
+    let cache = ProbeCache::new();
+    let versions = BTreeMap::new();
+    let probe = tillandsias_core::experts_probe::MeasuredProbe {
+        cache: &cache,
+        versions: &versions,
+    };
+    derive(m, &inv.catalog(&cache), &probe, &inv as &dyn ModelInventory).unwrap()
+}
+
+fn roles(p: &tillandsias_core::experts_rungs::Plan) -> Vec<String> {
+    p.needs_download.iter().map(|n| n.role.clone()).collect()
+}
+
+#[test]
+fn kinds_come_from_labels_then_catalog_then_name() {
+    let rows = parse_lemonade_present(MODELS).unwrap();
+    let kind = |id: &str| rows.iter().find(|r| r.id == id).unwrap().kind;
+    assert_eq!(kind("Qwen3.5-4B-GGUF"), PresentKind::Chat);
+    assert_eq!(kind("nomic-embed-text-v2-moe-GGUF"), PresentKind::Embedding);
+    assert_eq!(kind("bge-reranker-v2-m3-GGUF"), PresentKind::Other);
+    assert!(!rows.iter().any(|r| r.id == "Qwen3-14B-GGUF"));
+    let sz = |id: &str| rows.iter().find(|r| r.id == id).unwrap().size_bytes;
+    assert_eq!(sz("Qwen3.5-4B-GGUF"), Some(2_700_000_000));
+    assert_eq!(sz("Bonsai-4B-gguf"), None);
+}
+
+#[test]
+fn arm1_a_present_fitting_chat_model_becomes_main_with_no_download() {
+    let p = plan_of(&host(vec![]), Some(MODELS));
+    // The largest present chat model that fits the budget.
+    assert_eq!(p.main.as_ref().unwrap().model, "Qwen3.5-4B-GGUF");
+    assert!(
+        !roles(&p).contains(&"main".to_string()),
+        "{:?}",
+        p.needs_download
+    );
+    assert_eq!(p.main_reason, None);
+}
+
+#[test]
+fn arm2_a_present_model_too_large_is_skipped_for_a_smaller_present_one() {
+    let body = r#"{"data":[
+     {"id":"Qwen3.6-35B-A3B-MTP-GGUF","downloaded":true,"size":21.0},
+     {"id":"Bonsai-8B-gguf","downloaded":true,"size":1.2}]}"#;
+    let p = plan_of(&host(vec![]), Some(body));
+    assert_eq!(p.main.as_ref().unwrap().model, "Bonsai-8B-gguf");
+    // Nothing planned exceeds the budget.
+    assert!(p.budget.ram_new_resident_mib <= p.budget.ram_budget_mib);
+}
+
+#[test]
+fn arm3_a_present_embedder_satisfies_the_embed_role() {
+    let p = plan_of(&host(vec![]), Some(MODELS));
+    assert_eq!(
+        p.embedder.as_ref().unwrap().model,
+        "nomic-embed-text-v2-moe-GGUF"
+    );
+    assert!(!roles(&p).contains(&"embedder".to_string()));
+    // A reranker is never an embedder or a main.
+    assert!(
+        !p.actions
+            .iter()
+            .any(|a| format!("{a:?}").contains("reranker"))
+    );
+}
+
+#[test]
+fn arm4_a_role_nothing_present_fills_still_needs_download() {
+    let body = r#"{"data":[{"id":"bge-reranker-v2-m3-GGUF","downloaded":true,"labels":["reranking"],"size":0.6}]}"#;
+    let p = plan_of(&host(vec![]), Some(body));
+    assert!(p.main.is_none());
+    let r = roles(&p);
+    assert!(r.contains(&"main".to_string()), "{r:?}");
+    assert!(r.contains(&"embedder".to_string()), "{r:?}");
+    // Downloads are catalog (permissive) candidates, never a present id.
+    assert!(p.needs_download.iter().all(|n| n.bytes > 0));
+}
+
+#[test]
+fn arm5_dry_run_shows_no_would_start_for_satisfied_roles() {
+    struct Ac;
+    impl PowerProbe for Ac {
+        fn read(&self) -> PowerState {
+            PowerState {
+                on_battery: Some(false),
+                metered: Some(false),
+            }
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let dry = |body: &str| {
+        let inv = HostInventory::from_bodies(Some(body), None);
+        let (budget, cands) =
+            plan_from(&host(vec![]), &ProbeCache::new(), &BTreeMap::new(), &inv).unwrap();
+        run_dry(
+            &cands,
+            &DryCtx {
+                budget_mib: budget,
+                power: &Ac,
+                pins: &[],
+                hub: d.path(),
+                source: "fallback",
+            },
+        )
+    };
+    let cat = default_catalog();
+    let ids_of = |role: CatalogRole| -> Vec<String> {
+        cat.iter()
+            .filter(|c| c.role == role)
+            .map(|c| c.id.clone())
+            .collect()
+    };
+    let starts = |out: &[String], ids: &[String]| {
+        out.iter().any(|t| {
+            ids.iter()
+                .any(|id| t.starts_with(&format!("dry:download:would-start:{id}:")))
+        })
+    };
+    let out = dry(MODELS);
+    assert!(!starts(&out, &ids_of(CatalogRole::Main)), "{out:?}");
+    assert!(!starts(&out, &ids_of(CatalogRole::Embedder)), "{out:?}");
+    // Negative control: nothing present fills main, so a would-start appears.
+    let out = dry(r#"{"data":[]}"#);
+    assert!(starts(&out, &ids_of(CatalogRole::Main)), "{out:?}");
+}
+
+#[test]
+fn arm6_with_no_models_present_the_plan_is_unchanged() {
+    assert_eq!(with_present(&default_catalog(), &[]), default_catalog());
+    let m = host(vec![]);
+    let today = |inv: &dyn ModelInventory| {
+        derive(
+            &m,
+            &default_catalog(),
+            &tillandsias_core::experts_rungs::UnprobedDefault,
+            inv,
+        )
+        .unwrap()
+    };
+    for body in [Some(r#"{"data":[]}"#), None] {
+        let inv = HostInventory::from_bodies(body, None);
+        let cache = ProbeCache::new();
+        let versions = BTreeMap::new();
+        let probe = tillandsias_core::experts_probe::MeasuredProbe {
+            cache: &cache,
+            versions: &versions,
+        };
+        let now = derive(
+            &m,
+            &inv.catalog(&cache),
+            &probe,
+            &inv as &dyn ModelInventory,
+        )
+        .unwrap();
+        let before = today(&inv as &dyn ModelInventory);
+        assert_eq!(now.main, before.main);
+        assert_eq!(now.embedder, before.embedder);
+        assert_eq!(now.needs_download, before.needs_download);
+        assert_eq!(now.status_line(), before.status_line());
+    }
+}
+
+#[test]
+fn arm7_a_loaded_main_model_is_never_replaced() {
+    let loaded = vec![LoadedModel {
+        id: "Bonsai-4B-gguf".into(),
+        resident_mib: 900,
+        resident_measured: false,
+        device: "cpu".into(),
+        lane: Lane::Unknown,
+    }];
+    let p = plan_of(&host(loaded), Some(MODELS));
+    let main = p.main.unwrap();
+    assert_eq!(main.model, "Bonsai-4B-gguf");
+    assert!(main.already_loaded);
+}
+
+#[test]
+fn arm8_a_measured_claim_ranks_ahead_of_size() {
+    let rows = vec![
+        PresentModel {
+            id: "Big-Chat-9B".into(),
+            kind: PresentKind::Chat,
+            size_bytes: Some(5_000_000_000),
+            measured_decode_tps: None,
+        },
+        PresentModel {
+            id: "Fast-Chat-3B".into(),
+            kind: PresentKind::Chat,
+            size_bytes: Some(2_000_000_000),
+            measured_decode_tps: Some(40.0),
+        },
+        PresentModel {
+            id: "No-Size-Chat".into(),
+            kind: PresentKind::Chat,
+            size_bytes: None,
+            measured_decode_tps: None,
+        },
+    ];
+    let cat = default_catalog();
+    let out = with_present(&cat, &rows);
+    let extra: Vec<&str> = out[cat.len()..].iter().map(|c| c.id.as_str()).collect();
+    // Catalog first; a model with no size estimate is never added.
+    assert_eq!(extra, vec!["Fast-Chat-3B", "Big-Chat-9B"]);
+}

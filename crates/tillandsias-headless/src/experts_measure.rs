@@ -212,7 +212,7 @@ pub(crate) fn report_with(
     let probe_section = crate::experts_probe_host::report_section(cache, versions);
     match derive(
         m,
-        &default_catalog(),
+        &inventory.catalog(cache),
         &probe,
         inventory as &dyn ModelInventory,
     ) {
