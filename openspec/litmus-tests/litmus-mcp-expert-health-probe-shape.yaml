@@ -55,7 +55,7 @@ critical_path:
     # seconds linux). See plan/issues/optimization/
     # mcp-health-fixture-windows-spawn-tax-2026-08-16.md before trimming
     # scenarios to buy the budget back.
-    command: "o=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mcp-expert-health.lua 2>&1); printf '%s\\n' \"$o\" | grep -qx 'ok: all mcp-expert-health scenarios passed' && echo 'ok: scenarios-pass' || { printf '%s\\n' \"$o\"; exit 1; }"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mcp-expert-health.lua >/dev/null 2>&1 && echo 'ok: scenarios-pass' || { \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mcp-expert-health.lua; exit 1; }"
     timeout_ms: 180000
     expected_behavior: "ok: scenarios-pass"
 
