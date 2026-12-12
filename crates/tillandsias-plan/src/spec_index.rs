@@ -369,10 +369,34 @@ fn pid_alive(pid: &str) -> Option<bool> {
     if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
         return Some(false);
     }
-    let proc_root = Path::new("/proc");
-    if proc_root.join("self").exists() {
-        Some(proc_root.join(pid).exists())
-    } else {
+    // 2819-zayw: ask the kernel, not /proc. macOS has no /proc, so the /proc
+    // probe answered None there, build_in_progress() read unknown as live, and
+    // a dead builder's leftover progress blocked answers (darwin gate red on
+    // dead_pid_progress_older_than_current_is_ignored). Same check as
+    // coordinator_client::pid_alive: EPERM means it exists under another user.
+    #[cfg(unix)]
+    {
+        let Ok(n) = pid.parse::<libc::pid_t>() else {
+            return Some(false);
+        };
+        if n <= 0 {
+            return Some(false);
+        }
+        // SAFETY: signal 0 performs only the existence/permission check.
+        let rc = unsafe { libc::kill(n, 0) };
+        if rc == 0 {
+            return Some(true);
+        }
+        // Only ESRCH proves the pid is gone. EPERM means it exists under
+        // another user (alive); any other errno says nothing: unknown.
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(e) if e == libc::ESRCH => Some(false),
+            Some(e) if e == libc::EPERM => Some(true),
+            _ => None,
+        }
+    }
+    #[cfg(not(unix))]
+    {
         None // no way to tell here: treat as unknown
     }
 }
@@ -540,6 +564,17 @@ mod not_ready_tests {
         let r = t.path();
         std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
         assert_eq!(build_in_progress(r), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn pid_alive_asks_the_kernel_not_proc() {
+        // 2819-zayw: our own pid is alive and a pid past pid_max is not, on
+        // every unix, with or without /proc.
+        assert_eq!(pid_alive(&std::process::id().to_string()), Some(true));
+        assert_eq!(pid_alive("999999999"), Some(false));
+        assert_eq!(pid_alive("0"), Some(false));
+        assert_eq!(pid_alive("x"), Some(false));
     }
 
     #[test]
