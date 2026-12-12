@@ -1216,14 +1216,27 @@ pub fn derive(
         // Already loaded: kept, and its memory is already out of `available`.
         Some(loaded_placement("main", l, cat))
     } else {
-        // The main lane keeps its model (the first candidate that fits at
-        // all); only its context gives way, down to its own minimum, to leave
-        // room for the Experts' smallest set: explain-large, then
-        // explain-small, then the embedder alone (ZC-2, ZC-4).
+        // 2844-8bbc rule. The main lane is planned first (ZC-2) but must
+        // leave the embedder room, since every Experts rung above
+        // excerpts-lexical needs it. So the main candidate is chosen at two
+        // floors in turn: first the first candidate in rank order that fits
+        // beside the embedder's smallest resident, then (only when none does)
+        // the first that fits at all. A smaller main beside the embedder thus
+        // beats a larger one that crowds it out. Once chosen, the model keeps
+        // its place and only its context gives way, down to its own minimum,
+        // to leave room for explain-large, then explain-small, then the
+        // embedder alone (ZC-2, ZC-4): an explainer never downgrades main.
+        // When no main fits beside the embedder, main is still kept (it is
+        // not itself a rung) and the trade is recorded as the excerpts
+        // rung's `would-evict-main`. The margin is the existing one: the
+        // swap floor and the pool headroom.
         let levels = [embed_min + large_min, embed_min + small_min, embed_min, 0];
-        let pick = by_role(CatalogRole::Main)
-            .filter(present)
-            .find_map(|c| pools.fit_reserving(c, &[1], &levels).map(|f| (c, f)));
+        let pick = [embed_min, 0].iter().find_map(|&floor_r| {
+            let at: Vec<i64> = levels.iter().copied().filter(|l| *l >= floor_r).collect();
+            by_role(CatalogRole::Main)
+                .filter(present)
+                .find_map(|c| pools.fit_reserving(c, &[1], &at).map(|f| (c, f)))
+        });
         match pick {
             Some((c, f)) => {
                 let device = pools.list[f.0].devices[0].clone();
@@ -1294,7 +1307,14 @@ pub fn derive(
     let mut explainer = None;
     let active = if embedder.is_none() {
         let any_embedder = by_role(CatalogRole::Embedder).any(|c| present(&c));
-        let r = if any_embedder {
+        let r = if any_embedder
+            && by_role(CatalogRole::Embedder)
+                .filter(present)
+                .any(|c| pools.fit(c, &[1], main_bonus, 0).is_some())
+        {
+            // 2844-8bbc: the main lane holds the room the embedder needs.
+            Reason::WouldEvictMain
+        } else if any_embedder {
             Reason::DoesNotFit
         } else if by_role(CatalogRole::Embedder).next().is_none()
             && excluded_in(CatalogRole::Embedder, None)

@@ -250,3 +250,78 @@ fn arm8_a_measured_claim_ranks_ahead_of_size() {
     // Catalog first; a model with no size estimate is never added.
     assert_eq!(extra, vec!["Fast-Chat-3B", "Big-Chat-9B"]);
 }
+
+/// A unified-memory host (Metal on system RAM) with `avail` MiB available.
+fn unified(total: u64, avail: u64) -> Measurement {
+    let mut m = host(vec![]);
+    m.ram_total_mib = total;
+    m.ram_available_mib = avail;
+    m.devices.push(MeasuredDevice {
+        id: "metal".into(),
+        kind: DeviceKind::Metal,
+        vendor: "apple".into(),
+        vram_total_mib: None,
+        vram_free_mib: None,
+        shared_ceiling_mib: None,
+        delivered: true,
+    });
+    m
+}
+
+/// The real darwin figures: a 4B MTP main at ~4933 MiB resident at ctx 8192
+/// (3253 MiB weights), two smaller present 4B mains, the catalog embedder.
+const DARWIN: &str = r#"{"data":[
+ {"id":"Qwen3.5-4B-MTP-GGUF","downloaded":true,"size":3411017728},
+ {"id":"Qwen3.5-4B-GGUF","downloaded":true,"size":2.7},
+ {"id":"Bonsai-4B-gguf","downloaded":true},
+ {"id":"Qwen3-Embedding-0.6B-GGUF","downloaded":true,"labels":["embeddings"],"size":0.64}
+]}"#;
+
+#[test]
+fn arm9a_the_embedder_is_kept_and_a_main_fits_beside_it() {
+    let p = plan_of(&unified(16384, 6735), Some(DARWIN));
+    let e = p.embedder.as_ref().expect("embedder");
+    assert_eq!(e.model, "Qwen3-Embedding-0.6B-GGUF");
+    let main = p.main.as_ref().expect("main");
+    assert_ne!(main.model, "Qwen3.5-4B-MTP-GGUF", "{}", p.status_line());
+    assert!(main.resident_mib + e.resident_mib <= p.budget.ram_budget_mib);
+    assert_ne!(
+        p.active_rung,
+        tillandsias_core::experts_rungs::Rung::ExcerptsLexical
+    );
+}
+
+#[test]
+fn arm9b_a_tight_budget_follows_the_rung_table() {
+    use tillandsias_core::experts_rungs::{Reason, Rung};
+    // Only the embedder fits: it is placed, excerpts answers, main does not fit.
+    let p = plan_of(&unified(16384, 1638 + 1000), Some(DARWIN));
+    assert_eq!(
+        p.embedder.as_ref().unwrap().model,
+        "Qwen3-Embedding-0.6B-GGUF"
+    );
+    assert!(p.main.is_none());
+    assert_eq!(p.main_reason, Some(Reason::DoesNotFit));
+    assert_eq!(p.active_rung, Rung::Excerpts);
+    // A main fits alone but not beside the embedder: main is kept (ZC-2) and
+    // the trade is recorded on the excerpts rung.
+    let p = plan_of(&unified(16384, 1638 + 4500), Some(DARWIN));
+    assert!(p.main.is_some());
+    let ex = p.rungs.iter().find(|r| r.rung == Rung::Excerpts).unwrap();
+    assert_eq!(
+        ex.reason,
+        Some(Reason::WouldEvictMain),
+        "{}",
+        p.status_line()
+    );
+}
+
+#[test]
+fn arm9c_with_plenty_of_ram_the_largest_main_is_unchanged() {
+    let p = plan_of(&unified(65536, 51200), Some(DARWIN));
+    assert_eq!(p.main.as_ref().unwrap().model, "Qwen3.5-4B-MTP-GGUF");
+    assert_eq!(
+        p.embedder.as_ref().unwrap().model,
+        "Qwen3-Embedding-0.6B-GGUF"
+    );
+}
