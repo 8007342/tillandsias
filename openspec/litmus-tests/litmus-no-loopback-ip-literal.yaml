@@ -13,7 +13,10 @@ description: >
   cheatsheets, skills and test files excluded; three listener-coupled sites
   allowlisted with reasons). Negative controls plant a default in a .sh
   library, in an extensionless cli, and a second literal in an allowlisted
-  file; each must fail. Pre-fix the guard reports 6 literals.
+  file; each must fail. Arms 8-12 drive curl, bash /dev/tcp and the plan
+  binary by name at a real IPv4-only listener (forge localhost is ::1 first),
+  with curl -6 as the non-fallback negative control. Pre-fix the guard
+  reports 6 literals.
 preconditions:
   - workspace contains scripts/lua/check-no-loopback-ip-literal.lua
   - workspace contains scripts/lua/test-no-loopback-ip-literal.lua
@@ -21,4 +24,4 @@ critical_path:
   - step: "images/default code carries no numeric loopback default, and planted ones fail"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-no-loopback-ip-literal.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:no-loopback-ip-literal-fixture:7"
+    expected_behavior: "ok:no-loopback-ip-literal-fixture:12"

@@ -12,7 +12,23 @@
 --   6 a test- file passes
 --   7 NEGATIVE CONTROL: a new literal in an allowlisted file still fails
 --
--- Verdict: ok:no-loopback-ip-literal-fixture:7 | violation:no-loopback-ip-literal-fixture:<n> failed
+-- FALLBACK ARMS (coordinator review on #2353): every default moved to
+-- `localhost` points at an IPv4-ONLY listener (dev inference --publish
+-- 127.0.0.1:11434, distro ollama OLLAMA_HOST=127.0.0.1:11434, expert-serve
+-- TcpListener::bind(("127.0.0.1", port))), and the forge's /etc/hosts lists
+-- ::1 first. So each client the image uses for those defaults is driven, by
+-- name, at a real python3 listener bound 127.0.0.1 on an ephemeral port. CPU only.
+--   8 localhost resolves ::1 FIRST here (else 9-11 would be vacuous)
+--   9 curl reaches it via localhost (lib-embed-endpoint probe, tellme,
+--     check-local-expert-health, inference-state.lua)
+--  10 bash /dev/tcp/localhost reaches it (lib-common expert-serve probe)
+--  11 tillandsias-plan's Rust client (pipeline::http_get_ok, the same
+--     find_map-over-addresses connect as http_post_json) reaches it: experts-probe
+--     reports the embeddings endpoint answers
+--  12 NEGATIVE CONTROL: a client pinned to the first address (curl -6) is
+--     refused, so 9-11 measure fallback and not a dual-stack listener
+--
+-- Verdict: ok:no-loopback-ip-literal-fixture:12 | violation:no-loopback-ip-literal-fixture:<n> failed
 
 local root = require("common.fixture").repo_root()
 local bin = env.get("TILLANDSIAS_PLAN_BIN") or (root .. "/target/release/tillandsias-plan")
@@ -57,6 +73,45 @@ expect("5 prose passes", false,
 expect("6 a test- file passes", false, { ["test-x.sh"] = "u=http://127.0.0.1:9\n" })
 expect("7 a new literal in an allowlisted file fails", true,
     { ["sse-keepalive-proxy.js"] = "const a = '127.0.0.1:4097';\nconst b = 'http://127.0.0.1:9';\n" })
+
+-- ── fallback arms ──────────────────────────────────────────────────────────
+proc.run{ argv = { "mkdir", "-p", S .. "/v4" } }
+fs.write(rel .. "/v4/srv.py", table.concat({
+    "import http.server, sys",
+    "class H(http.server.BaseHTTPRequestHandler):",
+    "    def do_GET(self):",
+    "        b = b'{\"object\":\"list\",\"data\":[{\"id\":\"m\"}]}'",
+    "        self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)",
+    "    def log_message(self, *a): pass",
+    "s = http.server.HTTPServer(('127.0.0.1', 0), H)",
+    "open(sys.argv[1], 'w').write(str(s.server_address[1]))",
+    "s.serve_forever()",
+}, "\n") .. "\n")
+-- drive.sh <dir> <plan bin>: one line per arm, `<arm>=<0|1>`.
+fs.write(rel .. "/v4/drive.sh", table.concat({
+    "d=\"$1\"; bin=\"$2\"",
+    "python3 \"$d/srv.py\" \"$d/port\" & pid=$!",
+    "for i in 1 2 3 4 5 6 7 8 9 10 20 30 40 50; do [ -s \"$d/port\" ] && break; sleep 0.1; done",
+    "P=\"$(cat \"$d/port\" 2>/dev/null)\"",
+    "first=\"$(getent ahosts localhost | awk 'NR==1{print $1}')\"",
+    "[ \"$first\" = ::1 ] && echo first6=1 || echo first6=0",
+    "curl -fsS -m 3 -o /dev/null \"http://localhost:$P/v1/models\" && echo curl=1 || echo curl=0",
+    "(exec 3<>\"/dev/tcp/localhost/$P\") 2>/dev/null && echo devtcp=1 || echo devtcp=0",
+    "TILLANDSIAS_EMBED_ENDPOINT=\"http://localhost:$P/v1\" \"$bin\" experts-probe 2>&1 | grep -q 'embeddings endpoint answers' && echo plan=1 || echo plan=0",
+    "curl -6 -fsS -m 3 -o /dev/null \"http://localhost:$P/v1/models\" 2>/dev/null && echo pinned=1 || echo pinned=0",
+    "kill $pid 2>/dev/null; wait $pid 2>/dev/null; exit 0",
+}, "\n") .. "\n")
+local dr = proc.run{ argv = { require("common.fixture").posix_shell(), S .. "/v4/drive.sh", S .. "/v4", bin }, cwd = root, timeout_ms = 30000 }
+local v = {}
+if dr.status == "exited" then
+    for k, x in (dr.stdout or ""):gmatch("(%w+)=(%d)") do v[k] = x end
+end
+local function arm(name, cond) if cond then ok(name) else bad(name .. " :: " .. (dr.stdout or "") .. (dr.stderr or "")) end end
+arm("8 localhost resolves ::1 first", v.first6 == "1")
+arm("9 curl reaches an IPv4-only listener via localhost", v.curl == "1")
+arm("10 bash /dev/tcp/localhost reaches it", v.devtcp == "1")
+arm("11 tillandsias-plan's Rust client reaches it", v.plan == "1")
+arm("12 NEGATIVE CONTROL: a first-address-only client (curl -6) is refused", v.pinned == "0")
 
 proc.run{ argv = { "find", S, "-delete" }, timeout_ms = 60000 }
 if failn > 0 then verdict.emit("violation:no-loopback-ip-literal-fixture:" .. failn .. " failed", 1) end
