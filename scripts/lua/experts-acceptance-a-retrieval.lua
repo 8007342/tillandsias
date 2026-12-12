@@ -1,4 +1,4 @@
--- @trace order:2772-mp9f, order:2778-2fby, spec:expert-serve-grounded-pipeline
+-- @trace order:2772-mp9f, order:2778-2fby, order:2808-zm4k, spec:expert-serve-grounded-pipeline
 -- @env TILLANDSIAS_PLAN_BIN EXPERTS_EMBED_ENDPOINT EXPERTS_EMBED_MODEL
 --
 -- experts-acceptance-a-retrieval.lua — the RETRIEVAL scorer for the frozen
@@ -31,10 +31,24 @@
 --   tamper-control   NEGATIVE CONTROL: a one-byte tamper of a copy of the set
 --                    must be refused by `score` before any request is sent
 --   name-control     NEGATIVE CONTROL: a numeric endpoint must be refused
+--   dry              parse and freeze-check the chosen set and report its
+--                    shape; no corpus build, no endpoint, no request
+--
+-- SETS (--set, default A; order 2808-zm4k):
+--   A       the 8 convention prompts against 9 conventions (above)
+--   B       benchmarks/experts-retrieval-b/set.yaml: 49 questions, each ranked
+--           against EVERY chunk of the spec-index corpus at the set's
+--           corpus_commit (rebuilt with the CPU chunker); gold = its answer
+--           chunk. Documents are embedded in batches of --batch (default 32)
+--           and only the per-query cosines are kept. Refused unless the file
+--           hashes to the frozen set-B sha (common/retrieval_set_b.lua).
+--   <path>  a set-B-format file elsewhere; held to the same frozen sha
+--   The fake-* and control modes cover set A only.
 -- Knobs (flag, else env, else default):
 --   --endpoint  $EXPERTS_EMBED_ENDPOINT  http://localhost:13306/v1 (by NAME, never numeric)
 --   --model     $EXPERTS_EMBED_MODEL     qwen3-embedding-0.6b
---   --tasks-root <dir>  --plan-bin <path> (else $TILLANDSIAS_PLAN_BIN; fake modes only)
+--   --tasks-root <dir>  --plan-bin <path> (else $TILLANDSIAS_PLAN_BIN; fake modes and set B)
+--   --set A|B|<path>  (default A)   --batch <n> (set B documents per request)
 --
 -- Result: one line on stdout,
 --   ok:experts-acceptance-a-retrieval:<mode>:recall@1=R1 recall@3=R3 mrr=M n=8 docs=9 model=<m> set=<sha>
@@ -70,6 +84,9 @@ local function knob(flag, envname, default)
     return v
 end
 local TASKS = opt["tasks-root"] or (SET .. "/tasks")
+local SET_NAME = opt["set"] or "A"
+local SET_B = require("common.retrieval_set_b")
+local BATCH = tonumber(opt["batch"] or "32") or 32
 local ENDPOINT = (knob("endpoint", "EXPERTS_EMBED_ENDPOINT", DEFAULT_ENDPOINT)):gsub("/+$", "")
 local MODEL = knob("model", "EXPERTS_EMBED_MODEL", DEFAULT_MODEL)
 
@@ -242,6 +259,130 @@ local function score(label, fake)
     return m
 end
 
+-- ── set B: questions against the full chunk corpus (order 2808-zm4k) ──────
+local function set_b_path()
+    if SET_NAME == "B" then return SET_B.SET_FILE end
+    return SET_NAME
+end
+
+local function load_set_b()
+    local path = set_b_path()
+    local set, err = SET_B.load(path)
+    if not set then
+        refuse("set-unparseable:" .. err, "the set file " .. path .. " does not parse as a retrieval set",
+            "pass --set A, --set B, or a set-B-format file")
+    end
+    local bad = SET_B.check_structure(set)
+    if bad then
+        refuse("set-structure:" .. bad, "the set breaks a structural rule (" .. bad .. ")",
+            "run scripts/lua/experts-retrieval-b-set.lua verify")
+    end
+    local sha = SET_B.sha(path)
+    if sha ~= SET_B.FROZEN_SHA256 then
+        refuse("set-not-frozen:" .. sha,
+            "the set " .. path .. " hashes to " .. sha .. ", not the frozen " .. SET_B.FROZEN_SHA256 .. " (2808-zm4k); no request was sent",
+            "restore the set; a changed set needs a new freeze row before anything is scored")
+    end
+    return set, sha
+end
+
+local function score_b(label)
+    if not endpoint_by_name(ENDPOINT) then
+        refuse("endpoint-not-a-name", "the endpoint must be named (e.g. " .. DEFAULT_ENDPOINT .. "), never a numeric address (" .. ENDPOINT .. ")",
+            "pass --endpoint " .. DEFAULT_ENDPOINT .. " or the router's enclave name")
+    end
+    local set, sha = load_set_b()
+    local chunks_path, err = SET_B.build_corpus(set.corpus_commit, plan_bin())
+    if not chunks_path then
+        cannot("corpus-build:" .. err, "could not rebuild the chunk corpus at " .. set.corpus_commit,
+            "fetch the commit and check the plan binary runs spec-index")
+    end
+    local chunks = SET_B.read_chunks(chunks_path, true)
+    local _, idbad = SET_B.check_ids(set, chunks)
+    if idbad then
+        refuse("set-corpus:" .. idbad, "a set id does not resolve to its pinned chunk", "run experts-retrieval-b-set.lua corpus")
+    end
+    local queries = {}
+    for i, q in ipairs(set.questions) do queries[i] = q.question end
+    local qv, qms = embed(queries, label .. "-queries", nil)
+    local nq, nd = #queries, #chunks
+    local sims = {}
+    for i = 1, nq do sims[i] = {} end
+    local dms = 0
+    local first = 1
+    while first <= nd do
+        local last = math.min(first + BATCH - 1, nd)
+        local texts = {}
+        for j = first, last do texts[#texts + 1] = chunks[j].text end
+        local dv, ms = embed(texts, label .. "-corpus-" .. first, nil)
+        dms = dms + ms
+        for k = 1, #texts do
+            for i = 1, nq do sims[i][first + k - 1] = cosine(qv[i], dv[k]) end
+        end
+        first = last + 1
+    end
+    local hit1, hit3, rr, per = 0, 0, 0, {}
+    for i, q in ipairs(set.questions) do
+        local g = q.answer.id + 1
+        local gold = sims[i][g]
+        local rank = 1
+        for j = 1, nd do
+            if j ~= g and sims[i][j] >= gold then rank = rank + 1 end
+        end
+        local above = 0
+        for _, d in ipairs(q.decoys) do
+            if sims[i][d.id + 1] >= gold then above = above + 1 end
+        end
+        if rank <= 1 then hit1 = hit1 + 1 end
+        if rank <= 3 then hit3 = hit3 + 1 end
+        rr = rr + 1 / rank
+        per[#per + 1] = { id = q.id, rank = rank, gold_cosine = gold, decoys_at_or_above_gold = above }
+    end
+    local m = { recall_at_1 = hit1 / nq, recall_at_3 = hit3 / nq, mrr = rr / nq }
+    local out = SCRATCH .. "/" .. label .. "-B.json"
+    fs.write(out, json.encode({
+        set = "B", set_sha256 = sha, corpus_commit = set.corpus_commit, endpoint = ENDPOINT, model = MODEL,
+        n = nq, docs = nd, recall_at_1 = m.recall_at_1, recall_at_3 = m.recall_at_3, mrr = m.mrr,
+        ms_per_embedding = (qms + dms) / (nq + nd), batch = BATCH, requested = #requested, records = per,
+    }) .. "\n")
+    m.line = string.format("recall@1=%.3f recall@3=%.3f mrr=%.3f n=%d docs=%d model=%s set=%s",
+        m.recall_at_1, m.recall_at_3, m.mrr, nq, nd, MODEL, sha)
+    m.out = out
+    return m
+end
+
+if mode == "dry" then
+    if SET_NAME == "A" then
+        local sha = set_hash(TASKS)
+        if sha ~= FROZEN_SET_SHA256 then
+            refuse("set-not-frozen:" .. sha, "the task set under " .. TASKS .. " is not the frozen set A",
+                "restore the set")
+        end
+        local n, docs, seen = 0, 0, {}
+        for _, id in ipairs(task_ids(TASKS)) do
+            local t = yaml.parse(fs.read(TASKS .. "/" .. id .. "/task.yaml"))
+            local c = tostring(t.convention or "")
+            if not seen[c] then seen[c] = true; docs = docs + 1 end
+            if t.kind == "convention" then n = n + 1 end
+        end
+        done("ok", string.format("dry:set=A n=%d docs=%d requests=0 set=%s", n, docs, sha), 0)
+    end
+    local set, sha = load_set_b()
+    local decoys = SET_B.counts(set)
+    done("ok", string.format("dry:set=B n=%d docs=%s decoys=%d requests=0 set=%s",
+        #set.questions, tostring(set.corpus_chunks), decoys, sha), 0)
+end
+
+if SET_NAME ~= "A" then
+    if mode ~= "score" then
+        cannot("set-" .. SET_NAME .. "-mode-" .. tostring(mode), "the fake and control modes cover set A only",
+            "use score or dry with --set B")
+    end
+    local m = score_b("score")
+    say("  results: " .. m.out)
+    done("ok", "score:" .. m.line, 0)
+end
+
 local function only_embeddings()
     for _, u in ipairs(requested) do
         if not u:match("/embeddings$") or u:find("/load", 1, true) or u:find("/api/pull", 1, true) then return false, u end
@@ -323,4 +464,4 @@ if mode == "name-control" then
 end
 
 cannot("unknown-mode:" .. tostring(mode), "the first argument names the mode",
-    "use score | fake-oracle | fake-collapsed | tamper-control | name-control")
+    "use score | dry | fake-oracle | fake-collapsed | tamper-control | name-control")
