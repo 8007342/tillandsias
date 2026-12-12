@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: linux-tray-idle-cpu-over-sc11
+    order: 2834-hr7z
+    title: "Linux tray idles at ~1% of one core, ten times SC-11's 0.1%: one thread sleep-polls (hrtimer_nanosleep), plus lane-adoption and lane-freshness wakeups"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    release_target: socket-audit-master
+    depends_on: []
+    unscoreable: "closed by a repeat of the recorded /proc measurement on an idle trunk-built tray (a host reading, not a litmus); the per-thread fix may add its own unit tests"
+    context: |
+      Found by 2833-4sqx (row 156 slice), yoga 2026-12-12, on tray pid 2741322, v56.12.6.1 (binary built 2026-12-08T08:44,
+      up ~52 h, 29 threads, no session active).
+      MEASURED: 300.003 s wall, utime+stime 201739 -> 202050 ticks at CLK_TCK=100 = 1.03% of one core (SC-11: < 0.1%).
+      Per thread over a further 60 s (57 ticks, ~0.95%): tid 2741396 comm "tillandsias" 40 ticks; lane-adoption 5;
+      lane-freshness 4; two other "tillandsias" threads 4 and 3; memory-stall 1. tid 2741396 sat in wchan
+      hrtimer_nanosleep in 6 of 6 samples: a sleep loop, i.e. a timer poll.
+      The 2026-08-11 audit graded SC-11 "PASS (numeric)" from arithmetic about wakeups; it was never measured.
+      Not yet known: which loop tid 2741396 runs (thread is unnamed), and whether trunk still has it (this tray predates trunk).
+    exit_criteria:
+      - "the sleep-polling thread is identified by name and source location: name the tray's threads (std::thread::Builder::name) so a /proc reading attributes every one, and record which loop 2741396 was"
+      - "on an idle tray built from trunk, the same measurement (utime+stime over 300 s from /proc/<pid>/stat) reads under 0.1% of one core, recorded with the pid, version and command"
+      - "any loop kept on a timer is named with its reason, as 690-xeda did for the login tick"
