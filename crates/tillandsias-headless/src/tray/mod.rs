@@ -4891,6 +4891,47 @@ mod tests {
         filler.set_nonblocking(false).expect("blocking again");
     }
 
+    /// Order 2831-69qr: the ORDERING half (spec:opencode-web-session-otp).
+    /// A broadcast returns, and its caller is acked, only after a healthy
+    /// subscriber's write has completed. The subscriber's buffer is full and
+    /// drains after 150 ms, so the write completes at about 150 ms: a
+    /// broadcast that waits returns no earlier, one that hands the job off and
+    /// returns at once acks before the subscriber holds the envelope. Red by
+    /// mutation: with the wait on the writers removed it returns in ~0 ms.
+    #[test]
+    fn a_broadcast_returns_only_after_a_healthy_subscribers_write() {
+        use std::time::{Duration, Instant};
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+        let (sub, mut peer) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&sub);
+        assert!(register_control_subscriber(sub, &subscribers));
+        let drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let mut sink = [0u8; 65536];
+            while let Ok(n) = peer.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+        let start = Instant::now();
+        broadcast_control_envelope(&subscribers, &fat_broadcast_envelope());
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_millis(120),
+            "the broadcast returned after {took:?}, before its subscriber's write could complete (~150 ms): the ack would precede delivery"
+        );
+        assert!(
+            took < CONTROL_BROADCAST_ACK_WAIT + Duration::from_millis(200),
+            "the broadcast took {took:?}, past its ack bound"
+        );
+        subscribers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let _ = drainer.join();
+    }
+
     /// Order 2831-69qr, THE ARM. One subscriber that is 1000 ms slow to drain
     /// must not delay a broadcast to a fast one, nor the broadcast's caller
     /// (the IssueWebSession/EvictProject ack) past 500 ms.

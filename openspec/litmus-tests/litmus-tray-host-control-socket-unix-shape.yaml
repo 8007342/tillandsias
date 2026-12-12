@@ -90,10 +90,11 @@ critical_path:
     # 2831-69qr each subscriber has its own writer (a slow one no longer
     # delays the others), and the ordering is held by the broadcast
     # waiting on those writes, bounded by CONTROL_BROADCAST_ACK_WAIT.
-    # This step pins both halves: the per-subscriber type and the wait.
-    command: "grep -F 'type ControlSubscribers = Arc<Mutex<Vec<Arc<ControlSubscriber>>>>;' crates/tillandsias-headless/src/tray/mod.rs && grep -F 'let left = CONTROL_BROADCAST_ACK_WAIT.saturating_sub(start.elapsed());' crates/tillandsias-headless/src/tray/mod.rs"
-    timeout_ms: 3000
-    expected_behavior: "ControlSubscribers"
+    # This step RUNS both halves (634-39ik: a property, not a pin): the
+    # ack follows a healthy write, and a slow peer delays no one.
+    command: "cargo test -p tillandsias-headless --features tray --bin tillandsias -- tray::tests::a_broadcast_returns_only_after_a_healthy_subscribers_write tray::tests::a_slow_subscriber_does_not_delay_a_fast_one tray::tests::a_subscriber_past_its_write_deadline_is_still_evicted 2>&1"
+    timeout_ms: 900000
+    expected_behavior: "test result: ok. 3 passed"
 
   - step: "Error responses carry seq_in_reply_to per spec § Error Handling"
     # Spec § Error Handling and Reliability: server-emitted Error
