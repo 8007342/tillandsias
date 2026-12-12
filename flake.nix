@@ -136,7 +136,7 @@
         #
         # What DOES break the property: giving buildDepsOnly an explicit
         # `dummySrc`, an `extraDummyScript`, or a `preBuild` that reads real
-        # sources. `scripts/check-nix-deps-stability.sh` perturbs the tree and
+        # sources. `scripts/lua/check-nix-deps-stability.lua` perturbs a worktree and
         # asserts the invariant directly (and refuses to pass if it cannot
         # observe the perturbation at all); it fails loud on precisely those
         # regressions.

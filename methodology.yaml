@@ -499,7 +499,7 @@ on_demand_experts:
         The crane deps closures for the four musl flake outputs, and only
         those. They are the expensive artifact and they are content-stable
         under source-only change (order 765-8hc3, guarded by
-        scripts/check-nix-deps-stability.sh), so a small fixed set of roots
+        scripts/lua/check-nix-deps-stability.lua), so a small fixed set of roots
         buys most of the hit rate. Top-level outputs are deliberately NOT
         pinned: they move on every commit, so rooting them would accumulate one
         dead closure per commit — the very growth this policy bounds. Roots
@@ -562,7 +562,7 @@ on_demand_experts:
       steps:
         - "Build-cache GC per build_cache_hygiene (cargo clean + scripts/nix-toolbox.sh gc when bloated/stale)."
         - "scripts/nix-toolbox.sh gc on Silverblue+toolbox hosts (pins the current deps closures, then collects above the ceiling; a bare nix store gc would delete the whole cache — see build_cache_hygiene.nix_store_policy); podman image prune of superseded versioned images."
-        - "Nix-lane guards, on hosts with nix (has-nix = scripts/nix-toolbox.sh capability answers ok:nix-capability:*, host OR toolbox; never command -v nix, which misses every toolbox-only Silverblue host, order 2162-evv5): scripts/test-nix-toolbox.sh (store contract) and scripts/check-nix-deps-stability.sh (the content-stability property the cache's hit rate depends on). Daily rather than per-commit deliberately — each is a flake evaluation, and putting them in ./build.sh --check would tax every edit to protect a property that only moves when a lock file does."
+        - "Nix-lane guards, on hosts with nix (has-nix = scripts/nix-toolbox.sh capability answers ok:nix-capability:*, host OR toolbox; never command -v nix, which misses every toolbox-only Silverblue host, order 2162-evv5): scripts/test-nix-toolbox.sh (store contract) and scripts/lua/check-nix-deps-stability.lua (the content-stability property the cache's hit rate depends on). Daily rather than per-commit deliberately — each is a flake evaluation, and putting them in ./build.sh --check would tax every edit to protect a property that only moves when a lock file does."
         - "Enclave nix binary cache (order 801-kqme), on Linux hosts with nix (the same has-nix probe) and a running enclave: scripts/nix-cache-service.sh ensure, then scripts/test-nix-cache-service.sh. The fixture asserts BOTH trust mechanisms — the stack-CA leaf for transport and the ed25519 trusted-public-keys signature for content — because they are different properties and a cache that keeps only one is not safe to share. It skips cleanly when the service is absent, but a service that is RUNNING and untrusted is a violation, never a skip."
         - "Reap defunct delegate/opencode handles; delegate-outcome.sh sweep any stale registered delegate."
         - "Verify the dev-environment expert containers are up + fresh (see dev_environment_experts)."

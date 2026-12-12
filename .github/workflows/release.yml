@@ -270,7 +270,9 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          VERDICT="$(scripts/check-nix-deps-stability.sh --all 2>/tmp/deps-stability.err)"
+          # 2818-nk9b: the Lua port, run by the plan binary built above; it perturbs
+          # a throwaway worktree under target/plan-scratch, never this checkout.
+          VERDICT="$(result-plan/bin/tillandsias-plan script run scripts/lua/check-nix-deps-stability.lua -- --all 2>/tmp/deps-stability.err)"
           RC=$?
           set -e
           echo "$VERDICT"

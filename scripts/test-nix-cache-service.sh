@@ -74,7 +74,7 @@ mkdir -p "$XDG_CACHE_HOME"
 _podman() { env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= podman "$@"; }
 
 # CAPABILITY, NOT `command -v nix` ON THE HOST — the FIFTH instance of the
-# 799-tb7q defect in this lane (after check-nix-deps-stability.sh,
+# 799-tb7q defect in this lane (after check-nix-deps-stability, now Lua,
 # select-work-batch.sh, check-nix-builder-e2e.sh and nix-cache-service.sh).
 #
 # FOUND WHILE ANSWERING AN OPERATOR QUESTION, which is the part worth recording:

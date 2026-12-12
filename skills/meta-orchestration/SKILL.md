@@ -490,7 +490,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    (host OR toolbox), never `command -v nix`: on Silverblue hosts nix lives
    only in the toolbox, and a `command -v` read skipped all of these steps on
    lenovinha and macuahuitl (order 2162-evv5) — (`scripts/test-nix-toolbox.sh`,
-   `scripts/check-nix-deps-stability.sh` — daily, not per-commit: each is a
+   `tillandsias-plan script run scripts/lua/check-nix-deps-stability.lua` — daily, not per-commit: each is a
    flake evaluation), the enclave nix binary cache on Linux hosts with a
    running enclave (`scripts/nix-cache-service.sh ensure` then
    `scripts/test-nix-cache-service.sh` — order 801-kqme; serves the persistent

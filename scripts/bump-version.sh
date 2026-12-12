@@ -137,7 +137,7 @@ printf '%s\n' "$FULL_VERSION" > "$VERSION_FILE"
 # recompiled every dependency crate (measured: ~15 of 29 build minutes, run
 # 41788810048; the deps drv hashes moved under a local --bump-build). Code that
 # needs the release version reads VERSION (crate::VERSION, or a build.rs that
-# reads it), never CARGO_PKG_VERSION. check-nix-deps-stability.sh's
+# reads it), never CARGO_PKG_VERSION. scripts/lua/check-nix-deps-stability.lua's
 # version-bump arm guards it.
 SEMVER="${FULL_VERSION%.*}"
 echo "VERSION updated to $FULL_VERSION (crate versions are frozen, order 1993-cver)"
