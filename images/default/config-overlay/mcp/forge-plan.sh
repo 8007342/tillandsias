@@ -1026,15 +1026,15 @@ FP_EXPERT_LANE_HEADER="X-Tillandsias-Lane: expert"
 
 # ORDER 2812-hm9s: spec_index_not_ready <root> <question>. While
 # scripts/spec-index-ensure.sh is building (it writes <root>/.build.progress as
-# "<done> <todo> <chunks>" under <root>/.build.lock), print the typed not-ready
+# "<done> <todo> <chunks> <started-epoch>" under <root>/.build.lock), print the typed not-ready
 # JSON and return 0; otherwise print nothing and return 1. A stale progress file
 # never blocks: no lock dir, or a dead lock pid with progress no newer than the
 # published `current`, is a killed builder's leftover. Same rule as
 # tillandsias_plan::spec_index::build_in_progress.
 spec_index_not_ready() {
-    local root="$1" question="${2:-}" done todo _rest pid live=0 token
+    local root="$1" question="${2:-}" done todo _chunks started _rest pid live=0 token written retry=""
     [ -n "$root" ] && [ -r "$root/.build.progress" ] || return 1
-    read -r done todo _rest < "$root/.build.progress" 2>/dev/null || return 1
+    read -r done todo _chunks started _rest < "$root/.build.progress" 2>/dev/null || return 1
     case "$done:$todo" in *[!0-9:]* | :* | *:) return 1 ;; esac
     [ -d "$root/.build.lock" ] || return 1
     if [ ! -f "$root/.build.lock/pid" ]; then
@@ -1051,12 +1051,24 @@ spec_index_not_ready() {
         # while it is newer than the published index.
         [ -e "$root/current" ] && ! [ "$root/.build.progress" -nt "$root/current" ] && return 1
     fi
+    # retry_after_s = (todo - done) / rate, rate = done / (progress mtime -
+    # started-at, the 4th field). Omitted when no rate is measured yet.
+    case "$started" in
+        '' | *[!0-9]*) ;;
+        *)
+            written="$(date -r "$root/.build.progress" +%s 2>/dev/null)" || written=""
+            case "$written" in
+                '' | *[!0-9]*) ;;
+                *) if [ "$done" -gt 0 ] && [ "$written" -gt "$started" ]; then
+                       retry=$(( ( (todo > done ? todo - done : 0) * (written - started) + done - 1 ) / done ))
+                   fi ;;
+            esac ;;
+    esac
     token="not-ready:spec-index:building:${done}/${todo}"
-    jq -cn --arg t "$token" --arg q "$question" \
-        '{confidence: "not-ready", answer: $t, not_ready: $t,
-          why: "the spec index is still being built (scripts/spec-index-ensure.sh); an answer now would be empty, not a finding",
-          remedy: "call again when the build finishes, or use search_code/grep_code meanwhile",
-          query: $q, citations: [], results: []}'
+    jq -cn --arg t "$token" --arg q "$question" --argjson d "$done" --argjson n "$todo" --arg r "$retry" \
+        '{confidence: "not-ready", answer: $t, not_ready: $t, done: $d, todo: $n,
+          query: $q, citations: [], results: []}
+         + (if $r == "" then {} else {retry_after_s: ($r | tonumber)} end)'
     return 0
 }
 

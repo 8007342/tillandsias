@@ -15,6 +15,8 @@
 --   6 NEGATIVE  a finished index: both MCP tools answer the stub's retrieved answer
 --   7 STALE     progress with no lock, older than `current`: experts-retrieve ignores it
 --   8 STALE     the same: both MCP tools ignore it
+--   9 RATE      a planted rate (5 of 20 in 50 s) gives retry_after_s=150 from both callers
+--  10 NO RATE   a progress line with no started-at gives no retry_after_s from either
 --
 -- Hermetic: a planted index root, a stub plan binary behind the MCP (which
 -- would answer `retrieved`, so a not-ready can only come from the MCP's own
@@ -59,6 +61,13 @@ local function plant(state)
         fs.write(r .. "/.build.progress", "5 20 80\n")
         fs.mkdir(r .. "/.build.lock")
         fs.write(r .. "/.build.lock/pid", "1\n") -- pid 1 is always alive
+    elseif state == "rated" then
+        -- 5 of 20 done, written 50 s after the embed started: 0.1/s, 15 left.
+        fs.write(r .. "/.build.progress", "5 20 80 946684750\n")
+        fs.mkdir(r .. "/.build.lock")
+        fs.write(r .. "/.build.lock/pid", "1\n")
+        local t = proc.run{ argv = { "touch", "-d", "@946684800", A .. "/rated/.build.progress" }, timeout_ms = 10000 }
+        if t.status ~= "exited" or t.code ~= 0 then T:refuse("setup-failed", "touch: " .. tostring(t.stderr)) end
     elseif state == "stale" then
         -- A killed builder's leftover: no lock, older than the published index.
         fs.write(r .. "/.build.progress", "5 20 80\n")
@@ -136,4 +145,16 @@ T:arm("7 STALE progress, no lock, older than current: experts-retrieve ignores i
 T:arm("8 STALE the MCP ignores it on both tools",
     (s_mcp[2] or ""):find("stub-retrieved", 1, true) ~= nil and (s_mcp[3] or ""):find("stub-retrieved", 1, true) ~= nil,
     tostring(s_mcp[2]) .. " / " .. tostring(s_mcp[3]))
+
+local r_root = plant("rated")
+local r_out = retrieve(r_root)
+local r_mcp = mcp("rated", r_root)
+local function has(s, n) return (s or ""):find(n, 1, true) ~= nil end
+T:arm("9 RATE planted rate gives retry_after_s=150 from experts-retrieve and both MCP tools",
+    has(r_out, '"retry_after_s":150') and has(r_mcp[2], 'retry_after_s') and has(r_mcp[2], '150')
+        and has(r_mcp[3], 'retry_after_s') and has(r_mcp[3], '150'),
+    r_out .. " / " .. tostring(r_mcp[2]))
+T:arm("10 NO RATE no started-at: no retry_after_s from any caller",
+    has(b_out, TOKEN) and not has(b_out, "retry_after_s") and not has(b_mcp[2], "retry_after_s") and not has(b_mcp[3], "retry_after_s"),
+    b_out .. " / " .. tostring(b_mcp[2]))
 T:finish{}

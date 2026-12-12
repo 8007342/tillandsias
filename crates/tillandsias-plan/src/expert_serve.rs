@@ -216,7 +216,7 @@ impl ServerState {
     /// ORDER 2812-hm9s: the typed not-ready token while the spec index this
     /// server would serve is still being built; `None` when ready (or when a
     /// leftover progress file is stale).
-    fn not_ready(&self) -> Option<String> {
+    fn not_ready(&self) -> Option<crate::spec_index::BuildProgress> {
         let dir = match &self.cfg.index_dir {
             Some(d) => Some(d.to_string_lossy().into_owned()),
             None => crate::spec_index::resolve_dir(),
@@ -657,9 +657,9 @@ async fn route(
 
             // ORDER 2812-hm9s: a build in progress answers the typed
             // not-ready on every model, never a ready-looking empty result.
-            if let Some(token) = state.not_ready() {
+            if let Some(progress) = state.not_ready() {
                 let id = state.counter.fetch_add(1, Ordering::SeqCst);
-                let v = crate::spec_index::not_ready_json(&token, &query);
+                let v = crate::spec_index::not_ready_json(&progress, &query);
                 return write_response(
                     stream,
                     200,
@@ -1081,9 +1081,12 @@ mod tests {
         std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
         let mut st = cache_state(1);
         st.cfg.index_dir = Some(r.join("fp1"));
-        let token = st.not_ready().expect("a live build is not ready");
-        assert_eq!(token, "not-ready:spec-index:building:128/4096");
-        let v = crate::spec_index::not_ready_json(&token, "q");
+        let progress = st.not_ready().expect("a live build is not ready");
+        assert_eq!(
+            crate::spec_index::not_ready_token(progress.done, progress.todo),
+            "not-ready:spec-index:building:128/4096"
+        );
+        let v = crate::spec_index::not_ready_json(&progress, "q");
         let c = not_ready_completion_json(7, "retrieve", &v);
         let content = c["choices"][0]["message"]["content"].as_str().unwrap();
         assert!(

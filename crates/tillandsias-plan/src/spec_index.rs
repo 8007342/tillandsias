@@ -377,13 +377,51 @@ fn pid_alive(pid: &str) -> Option<bool> {
     }
 }
 
+/// A live build's progress: counts plus the retry estimate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildProgress {
+    pub done: u64,
+    pub todo: u64,
+    /// (todo - done) / rate, rate = done / (progress mtime - started-at).
+    /// `None` when no rate is measured yet (no started-at field, done == 0,
+    /// or no elapsed time): never invented.
+    pub retry_after_s: Option<u64>,
+}
+
+/// Pure estimate from the progress fields; see [`BuildProgress`].
+pub fn retry_after_s(
+    done: u64,
+    todo: u64,
+    started: Option<u64>,
+    written: Option<u64>,
+) -> Option<u64> {
+    let elapsed = written?.checked_sub(started?)?;
+    if done == 0 || elapsed == 0 {
+        return None;
+    }
+    let left = todo.saturating_sub(done);
+    Some((left * elapsed).div_ceil(done))
+}
+
 /// `Some((done, todo))` when `root` holds a LIVE build's progress.
-pub fn build_in_progress(root: &Path) -> Option<(u64, u64)> {
+pub fn build_in_progress(root: &Path) -> Option<BuildProgress> {
     let progress = root.join(".build.progress");
     let text = std::fs::read_to_string(&progress).ok()?;
     let mut it = text.split_whitespace();
     let done: u64 = it.next()?.parse().ok()?;
     let todo: u64 = it.next()?.parse().ok()?;
+    let _chunks = it.next();
+    let started: Option<u64> = it.next().and_then(|v| v.parse().ok());
+    let written: Option<u64> = std::fs::metadata(&progress)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let found = BuildProgress {
+        done,
+        todo,
+        retry_after_s: retry_after_s(done, todo, started, written),
+    };
     let lock = root.join(".build.lock");
     if !lock.is_dir() {
         return None; // no builder holds the lock: a leftover
@@ -393,7 +431,7 @@ pub fn build_in_progress(root: &Path) -> Option<(u64, u64)> {
         Ok(pid) => pid_alive(&pid).unwrap_or(true),
     };
     if live {
-        return Some((done, todo));
+        return Some(found);
     }
     // The pid is not alive HERE, which may be another pid namespace (a
     // builder in another container). Trust the progress only while it is
@@ -401,14 +439,14 @@ pub fn build_in_progress(root: &Path) -> Option<(u64, u64)> {
     let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     match (mtime(&progress), mtime(&root.join("current"))) {
         (Some(p), Some(c)) if p <= c => None,
-        (Some(_), None) | (Some(_), Some(_)) => Some((done, todo)),
+        (Some(_), None) | (Some(_), Some(_)) => Some(found),
         _ => None,
     }
 }
 
 /// The not-ready answer for a reader: the parent of the resolved serving dir
 /// when one resolved, else the first ladder root that holds a live build.
-pub fn not_ready_for(resolved: Option<&str>) -> Option<String> {
+pub fn not_ready_for(resolved: Option<&str>) -> Option<BuildProgress> {
     let roots: Vec<PathBuf> = match resolved {
         Some(d) => Path::new(d)
             .parent()
@@ -434,25 +472,28 @@ pub fn not_ready_for(resolved: Option<&str>) -> Option<String> {
             .collect()
         }
     };
-    roots
-        .iter()
-        .find_map(|r| build_in_progress(r))
-        .map(|(d, t)| not_ready_token(d, t))
+    roots.iter().find_map(|r| build_in_progress(r))
 }
 
-/// The JSON answer every reader gives while not ready: a clear, non-empty
-/// message whose `answer` IS the token.
-pub fn not_ready_json(token: &str, query: &str) -> serde_json::Value {
-    serde_json::json!({
+/// The JSON answer every reader gives while not ready: tokens and numbers
+/// only. `answer` IS the token; `retry_after_s` is present only when a rate
+/// has been measured.
+pub fn not_ready_json(p: &BuildProgress, query: &str) -> serde_json::Value {
+    let token = not_ready_token(p.done, p.todo);
+    let mut v = serde_json::json!({
         "confidence": "not-ready",
         "answer": token,
         "not_ready": token,
-        "why": "the spec index is still being built (scripts/spec-index-ensure.sh); an answer now would be empty, not a finding",
-        "remedy": "call again when the build finishes, or use search_code/grep_code meanwhile",
+        "done": p.done,
+        "todo": p.todo,
         "query": query,
         "citations": [],
         "results": [],
-    })
+    });
+    if let Some(s) = p.retry_after_s {
+        v["retry_after_s"] = serde_json::json!(s);
+    }
+    v
 }
 
 #[cfg(test)]
@@ -473,11 +514,15 @@ mod not_ready_tests {
         std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
         std::fs::create_dir(r.join(".build.lock")).unwrap();
         std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
-        assert_eq!(build_in_progress(r), Some((3, 10)));
-        let d = r.join("fp1");
         assert_eq!(
-            not_ready_for(Some(d.to_str().unwrap())).as_deref(),
-            Some("not-ready:spec-index:building:3/10")
+            build_in_progress(r).map(|p| (p.done, p.todo, p.retry_after_s)),
+            Some((3, 10, None))
+        );
+        let d = r.join("fp1");
+        let p = not_ready_for(Some(d.to_str().unwrap())).unwrap();
+        assert_eq!(
+            not_ready_token(p.done, p.todo),
+            "not-ready:spec-index:building:3/10"
         );
     }
 
@@ -511,9 +556,33 @@ mod not_ready_tests {
 
     #[test]
     fn not_ready_json_is_non_empty_and_typed() {
-        let v = not_ready_json(&not_ready_token(1, 2), "q");
+        let p = BuildProgress {
+            done: 1,
+            todo: 2,
+            retry_after_s: None,
+        };
+        let v = not_ready_json(&p, "q");
         assert_eq!(v["confidence"], "not-ready");
         assert_eq!(v["answer"], "not-ready:spec-index:building:1/2");
+        assert!(v.get("retry_after_s").is_none(), "{v}");
+        assert!(v.get("why").is_none() && v.get("remedy").is_none(), "{v}");
+        let v = not_ready_json(
+            &BuildProgress {
+                retry_after_s: Some(150),
+                ..p
+            },
+            "q",
+        );
+        assert_eq!(v["retry_after_s"], 150);
+    }
+
+    #[test]
+    fn retry_after_is_measured_never_invented() {
+        // 5 of 20 done in 50 s: 0.1/s, 15 left -> 150 s.
+        assert_eq!(retry_after_s(5, 20, Some(1000), Some(1050)), Some(150));
+        assert_eq!(retry_after_s(5, 20, None, Some(1050)), None);
+        assert_eq!(retry_after_s(0, 20, Some(1000), Some(1050)), None);
+        assert_eq!(retry_after_s(5, 20, Some(1050), Some(1050)), None);
     }
 }
 

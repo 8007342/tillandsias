@@ -826,6 +826,9 @@ _yield_to_gates() {
 }
 
 : > "$work/new-vecs.jsonl"
+# 2812-hm9s: the embed start, recorded as the 4th progress field so a reader
+# can estimate retry_after_s from the measured rate (done / elapsed).
+_embed_started="$(date +%s)"
 for part in "$work"/b/part-*; do
     [ -e "$part" ] || break
     _yield_to_gates
@@ -975,9 +978,9 @@ for part in "$work"/b/part-*; do
         exit 1
     fi
     cat "$work/batch-vecs.jsonl" >> "$work/new-vecs.jsonl"
-    # Progress for readers (2810-m76n): "<done> <todo> <chunks>".
+    # Progress for readers (2810-m76n): "<done> <todo> <chunks> <started-epoch>" (2812-hm9s).
     _embed_done=$(( ${_embed_done:-0} + got ))
-    printf '%s %s %s\n' "$_embed_done" "$n_todo" "$n_chunks" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
+    printf '%s %s %s %s\n' "$_embed_done" "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
     # 2810-m76n: persist this batch NOW, so a killed run keeps it.
     if [ -n "$STORE_DIR" ]; then
         _bdims="$(head -1 "$work/batch-vecs.jsonl" | awk '{ print gsub(/,/, ",") + 1 }')"
