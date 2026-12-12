@@ -38,7 +38,15 @@ pub enum ReadyOutcome {
 pub struct NotifyMessage {
     pub ready: bool,
     pub status: Option<String>,
+    /// ORDER 2832-kbtq: the service gave up before ready and said why
+    /// (`STATUS=not-ready:<reason>`), so the launch fails now instead of at
+    /// its deadline. A mirror whose seed failed used to send nothing and cost
+    /// the full 1205 s budget.
+    pub not_ready: Option<String>,
 }
+
+/// The `STATUS=` prefix a service sends when it will not become ready.
+pub const NOT_READY_PREFIX: &str = "not-ready:";
 
 /// Parse an sd_notify datagram (`KEY=VALUE` lines). `MAINPID=` from conmon and
 /// any other key is ignored; only `READY=1` means ready.
@@ -50,6 +58,14 @@ pub fn parse_notify(datagram: &[u8]) -> NotifyMessage {
             Some(("STATUS", v)) if !v.trim().is_empty() => msg.status = Some(v.trim().to_string()),
             _ => {}
         }
+    }
+    if !msg.ready {
+        msg.not_ready = msg
+            .status
+            .as_deref()
+            .and_then(|s| s.strip_prefix(NOT_READY_PREFIX))
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty());
     }
     msg
 }
@@ -163,6 +179,12 @@ impl ReadyListener {
                     let msg = parse_notify(&buf[..n]);
                     if msg.ready {
                         break ReadyOutcome::Ready { status: msg.status };
+                    }
+                    if let Some(reason) = msg.not_ready {
+                        break ReadyOutcome::Failed {
+                            reason: format!("not ready: {reason}"),
+                            retry_after,
+                        };
                     }
                 }
                 Err(e)
@@ -632,6 +654,43 @@ mod tests {
         assert!(
             !path.exists(),
             "the socket is removed after the one outcome"
+        );
+    }
+
+    /// 2832-kbtq: `STATUS=not-ready:<reason>` ends the wait now with that
+    /// reason; a READY=1 in the same datagram still wins.
+    #[test]
+    fn not_ready_status_is_parsed_and_ready_wins() {
+        let m = parse_notify(b"STATUS=not-ready:seed-failed:tls-to-proxy");
+        assert!(!m.ready);
+        assert_eq!(m.not_ready.as_deref(), Some("seed-failed:tls-to-proxy"));
+        assert_eq!(parse_notify(b"STATUS=mirror seeded").not_ready, None);
+        assert_eq!(parse_notify(b"STATUS=not-ready:").not_ready, None);
+        let both = parse_notify(b"READY=1\nSTATUS=not-ready:x");
+        assert!(both.ready && both.not_ready.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn not_ready_fails_at_once_not_at_the_deadline() {
+        let path = scratch("notready");
+        let l = ReadyListener::bind_at(path.clone()).expect("bind");
+        let tx = UnixDatagram::unbound().expect("sock");
+        tx.send_to(b"MAINPID=7", &path).expect("send");
+        tx.send_to(b"STATUS=not-ready:seed-failed:tls-to-proxy", &path)
+            .expect("send");
+        let t0 = Instant::now();
+        let out = l.wait(Duration::from_secs(60), Duration::from_secs(5));
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "waited to the deadline"
+        );
+        assert_eq!(
+            out,
+            ReadyOutcome::Failed {
+                reason: "not ready: seed-failed:tls-to-proxy".into(),
+                retry_after: Duration::from_secs(5),
+            }
         );
     }
 
