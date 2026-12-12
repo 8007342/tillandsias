@@ -569,6 +569,7 @@ specs:
   - litmus:generic-index-deterministic-subset
   - litmus:mcp-usage-telemetry-shape
   - litmus:mcp-transport-death-trace-shape
+  - litmus:usage-log-refusal-class-shape
   coverage_ratio: 80
   last_verified: '2026-08-10'
 - spec_id: forge-forward-compat
