@@ -1,4 +1,5 @@
--- @trace spec:forge-git-identity-anonymization, order:1453-7rzd, order:1668-8jmq, order:2344-zk8r
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @trace spec:forge-git-identity-anonymization, order:1453-7rzd, order:1668-8jmq, order:2344-zk8r, order:2814-nxrf
 --
 -- test-forge-git-identity-source.lua — the forge's git identity is the GitHub App login
 -- plus the host and a per-forge tillandsia name, WRITTEN as git config, never exported
@@ -15,7 +16,7 @@
 --   2 CONFIG    App user and host and species land as config; an older launcher's
 --               exported identity is gone; the species is stable
 --   3 SCRATCH   a scratch repo's own -c identity wins
---   4 TRAILER   the installed hook writes Tillandsias-Host; fleet-activity.sh reads it
+--   4 TRAILER   the installed hook writes Tillandsias-Host; scripts/lua/fleet-activity.lua reads it
 --   5 NEGATIVE  no identity passed: nothing configured, no exported identity survives
 --   6 the real checkout's local user.*/hooksPath config is unchanged
 --   7 READ-ONLY ~/.gitconfig (the lanes bind-mount it): the identity still lands and the
@@ -27,6 +28,10 @@ local fixture = require "common.fixture"
 local T = fixture.new("forge-git-identity-source")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
+-- 2814-nxrf: arm 4 runs scripts/lua/fleet-activity.lua, by a plan binary resolved
+-- HERE: the arm's shell drops TILLANDSIAS_*, so it is handed down as RUNNER.
+local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+if RUNNER == "" then RUNNER = fixture.plan_binary() end
 local W = T:scratch()
 
 local function lines(s)
@@ -71,7 +76,7 @@ prog = table.concat(prog, "\n") .. "\n"
 local function facts(name, body, extra)
     fs.mkdir(W.rel .. "/home-" .. name)
     fs.write(W.rel .. "/" .. name .. ".sh", prog .. body)
-    local e = { HOME = W.abs .. "/home-" .. name, GIT_CONFIG_NOSYSTEM = "1", GIT_CEILING_DIRECTORIES = W.abs:match("^(.*)/"), ROOT = ROOT, W = W.abs }
+    local e = { HOME = W.abs .. "/home-" .. name, GIT_CONFIG_NOSYSTEM = "1", GIT_CEILING_DIRECTORIES = W.abs:match("^(.*)/"), ROOT = ROOT, W = W.abs, RUNNER = RUNNER }
     for k, v in pairs(extra) do e[k] = v end
     local r = T:run{ SH, W.abs .. "/" .. name .. ".sh", cwd = W.abs, env = e, timeout_ms = 60000,
         env_unset = { "TILLANDSIAS_*", "XDG_CONFIG_HOME", "GIT_*" } }
@@ -106,8 +111,8 @@ echo a >a; git add a; git -c user.name=fixture -c user.email=f@x commit -q -m sc
 echo "author=$(git log -1 --format='%an <%ae>')"
 echo b >b; git add b; git commit -q -m "through the hook"
 echo "trailer=$(git log -1 --format='%(trailers:key=Tillandsias-Host,valueonly)' | tr -d '[:space:]')"
-mkdir -p scripts; cp "$ROOT/scripts/fleet-activity.sh" scripts/
-echo "activity=$(bash scripts/fleet-activity.sh --ref HEAD --since '1.day' 2>&1 | tr '\n' '|')"
+[ -n "$RUNNER" ] || echo "activity=no-plan-binary"
+echo "activity=$(TILLANDSIAS_FLEET_ACTIVITY_ROOT="$PWD" "$RUNNER" script run "$ROOT/scripts/lua/fleet-activity.lua" -- --ref HEAD --since '1.day' 2>&1 | tr '\n' '|')"
 ]], app{ GIT_AUTHOR_NAME = "Host Person", GIT_AUTHOR_EMAIL = "host@example.test", GIT_COMMITTER_NAME = "Host Person", GIT_COMMITTER_EMAIL = "host@example.test" })
 T:arm("2 user.name is config, with host and species", (f.name or ""):find(APP_NAME .. "$"), f.raw)
 T:arm("2 user.email is config", f.email == "7+appuser@users.noreply.github.com", f.raw)
@@ -115,7 +120,7 @@ T:arm("2 no GIT_* identity is left exported", f.left == "", f.raw)
 T:arm("2 the species is stable for the forge's life", (f.s1 or "") ~= "" and f.s1 == f.s2, f.raw)
 T:arm("3 a scratch repo's own -c identity wins", f.author == "fixture <f@x>", f.raw)
 T:arm("4 the hook wrote Tillandsias-Host", f.trailer == "lenovinha", f.raw)
-T:arm("4 fleet-activity.sh attributes the noreply commit to the host", ("|" .. (f.activity or "")):find("|%s*lenovinha%s"), f.raw)
+T:arm("4 fleet-activity.lua attributes the noreply commit to the host", ("|" .. (f.activity or "")):find("|%s*lenovinha%s"), f.raw)
 
 f = facts("none", [[
 configure_git_identity

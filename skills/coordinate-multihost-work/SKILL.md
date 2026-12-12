@@ -164,7 +164,7 @@ flipped by relaying their `implemented` writes.
 ## Which Hosts Are Active — RUN THE SCRIPT, DO NOT RETYPE THE QUERY
 
 ```bash
-scripts/fleet-activity.sh --since 3.hours      # or --since 24.hours, --ref <branch>
+tillandsias-plan script run scripts/lua/fleet-activity.lua -- --since 3.hours   # or --since 24.hours, --ref <branch>
 ```
 
 Order 1223-wzc4. It reports one row per HOST with plan-only and code counts, and
