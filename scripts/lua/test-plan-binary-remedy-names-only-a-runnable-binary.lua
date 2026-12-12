@@ -97,7 +97,7 @@ LG({ "add", "-A" }); LG({ "commit", "-q", "-m", "a fragment push" })
 local function lane_push()
     local head = text.trim(LG({ "rev-parse", "HEAD" }).stdout or "")
     local up = text.trim(LG({ "rev-parse", "origin/linux-next" }).stdout or "")
-    local r = proc.run{ argv = { "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR",
+    local r = proc.run{ argv = { "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR", "-u", "TILLANDSIAS_SCRIPT_RUNNER_BIN",
             "bash", "scripts/hooks/pre-push-local-gate.sh", "origin", LW .. "/bare.git" },
         cwd = WC, stdin = "refs/heads/linux-next " .. head .. " refs/heads/linux-next " .. up .. "\n",
         timeout_ms = 300000 }

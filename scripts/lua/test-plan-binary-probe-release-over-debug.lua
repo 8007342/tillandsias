@@ -41,7 +41,7 @@ end
 -- 1680-yf9z: the "//" is macOS's TMPDIR spelling, so every host exercises it.
 local function answer(probe, path_dir)
     local r = shell([=[
-unset CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN
+unset CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 # The arms own PATH's answer: none, or the stub dir an arm names (2404-7yv4).
 PATH="${3:+$3:}/usr/bin:/bin"
 . "$1" || exit 97
