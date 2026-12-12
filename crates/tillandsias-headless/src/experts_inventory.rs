@@ -43,8 +43,12 @@ pub(crate) struct OnDiskModel {
     pub hf_repo: &'static str,
     /// ollama manifest path under `library/` (`<name>/<tag>`).
     pub ollama: &'static str,
-    /// sha256 of the GGUF blob.
+    /// sha256 of the GGUF blob, matched against the store's content-addressed
+    /// blob NAME (ollama `sha256-<hex>`, HF `blobs/<hex>`); the weights are
+    /// never re-hashed, so a scan on every launch stays cheap.
     pub sha256: &'static str,
+    /// Exact byte size of the blob: a cheap guard that the named blob is whole.
+    pub size: u64,
 }
 
 /// 2809-hhbn: the models looked for on disk. Pins only what has been measured:
@@ -56,6 +60,7 @@ pub(crate) const ON_DISK_MODELS: &[OnDiskModel] = &[OnDiskModel {
     hf_repo: "models--Qwen--Qwen3-Embedding-0.6B-GGUF",
     ollama: "qwen3-embedding/0.6b",
     sha256: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+    size: 639_150_592,
 }];
 
 /// A pinned model found on disk: which store and the file to register.
@@ -111,14 +116,19 @@ fn ollama_blob(root: &Path, m: &OnDiskModel) -> Option<PathBuf> {
             && l.get("digest").and_then(|d| d.as_str()) == Some(want.as_str())
     })?;
     let blob = root.join("blobs").join(format!("sha256-{}", m.sha256));
-    blob.is_file().then_some(blob)
+    whole(&blob, m).then_some(blob)
+}
+
+/// The blob is a file of exactly the pinned size.
+fn whole(blob: &Path, m: &OnDiskModel) -> bool {
+    std::fs::metadata(blob).is_ok_and(|md| md.is_file() && md.len() == m.size)
 }
 
 /// The HF cache names each blob by its sha256 and points snapshot files at it,
 /// so the pin is checked by the blob's name, without reading the weights.
 fn hf_blob(root: &Path, m: &OnDiskModel) -> Option<PathBuf> {
     let blob = root.join(m.hf_repo).join("blobs").join(m.sha256);
-    if !blob.is_file() {
+    if !whole(&blob, m) {
         return None;
     }
     for snap in std::fs::read_dir(root.join(m.hf_repo).join("snapshots"))
@@ -297,6 +307,7 @@ mod tests {
             hf_repo: "models--Qwen--Qwen3-Embedding-0.6B-GGUF",
             ollama: "qwen3-embedding/0.6b",
             sha256,
+            size: 4, // the fixtures' blobs are b"gguf"
         }
     }
 
@@ -372,6 +383,17 @@ mod tests {
             inv.availability("Qwen3-Embedding-0.6B-GGUF"),
             Availability::NeedsDownload
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_blob_of_the_wrong_size_is_ignored() {
+        let hf = hf_cache(SHA);
+        let m = OnDiskModel {
+            size: 5,
+            ..model("open:apache-2.0", SHA)
+        };
+        assert!(scan_on_disk(&[m], None, Some(hf.path())).is_empty());
     }
 
     #[cfg(unix)]
