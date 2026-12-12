@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: wsl-browser-window-gets-the-d3d12-gpu
+    order: 2842-kahu
+    title: "On a WSL host the chromium-framework window gets the GPU through D3D12: /dev/dxg, read-only /usr/lib/wsl with LD_LIBRARY_PATH, and the video/render groups beside /dev/dri"
+    status: ready
+    priority: p2
+    size: S
+    owner_host: any
+    pickup_role: windows
+    release_target: forge-local-experts-milestone
+    unscoreable: "unpinnable-until-the-guard-exists: the fixture named in exit criterion 3 (argv shape, WSL and non-WSL arms) is written with the change"
+    context: |
+      Operator, 2026-12-12 on doris (Windows 11, Radeon 890M, tray from trunk b26290df0): the forge's local dev
+      browser ran with the Software Renderer. browser_open.rs gives a visible window `--device /dev/dri` only.
+      MEASURED on doris the same day: podman (rootful, tillandsias VM) running localhost/tillandsias-chromium-framework:v56.12.12.1
+      headless (--headless=new --ozone-platform=headless --use-gl=angle --use-angle=gl-egl, EGL_PLATFORM=surfaceless)
+      on a page that reads WEBGL_debug_renderer_info:
+        - --device /dev/dri (today's shape): ANGLE (Mesa, llvmpipe (LLVM 22.1.8 256 bits), OpenGL ES 3.2)
+        - plus --group-add 39 (video) --group-add 105 (render), still no dxg: llvmpipe
+        - plus /dev/dxg, -v /usr/lib/wsl:/usr/lib/wsl:ro, LD_LIBRARY_PATH=/usr/lib/wsl/lib, as uid 1000 WITHOUT the groups:
+          GPU process segfaults (exit_code=11), no WebGL
+        - all of the above together, as uid 1000: ANGLE (Microsoft Corporation, D3D12 (AMD Radeon(TM) 890M Graphics), OpenGL ES 3.1)
+        - GALLIUM_DRIVER=d3d12 made no difference (the image's Mesa picks d3d12 on its own once dxg and the libs are present).
+      The image already ships d3d12_dri.so. Group ids are the VM's (stat of /dev/dri/card0 and renderD128), not constants.
+      Not measured: a VISIBLE WSLg (Wayland) window, which is what the operator saw; that is exit criterion 2.
+    exit_criteria:
+      - "on a WSL host, a browser window's podman argv adds --device /dev/dxg, -v /usr/lib/wsl:/usr/lib/wsl:ro, LD_LIBRARY_PATH=/usr/lib/wsl/lib and --group-add for the gids that own /dev/dri/card0 and /dev/dri/renderD128 (read at launch); the headless probe above reports D3D12, not llvmpipe"
+      - "a visible window on doris reports a D3D12 renderer in chrome://gpu (before: Software only / llvmpipe)"
+      - "negative arm: on a host without /dev/dxg (Linux, macOS VM) the argv is byte-identical to today's; a fixture covers both arms"
