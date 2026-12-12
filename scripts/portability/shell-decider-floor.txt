@@ -10,7 +10,6 @@ scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-yaml-reader-availability.sh
-scripts/test-claims-fleet-visible.sh
 scripts/test-gate-stamp-memoization.sh
 scripts/test-host-tools.sh
 scripts/test-macos-vsock-inference-closure.sh
