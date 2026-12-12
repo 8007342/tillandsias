@@ -26,7 +26,7 @@ local ROOT = fixture.repo_root()
 local CHECK = "scripts/lua/fleet-activity.lua"
 if not fs.exists(CHECK) then T:skip("no-check-script") end
 -- Resolved HERE and handed down absolute: the subject's env drops TILLANDSIAS_*.
-local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local RUNNER = require("common.fixture").named_plan_binary() or ""
 if RUNNER == "" then RUNNER = fixture.plan_binary() end
 if RUNNER == "" then T:skip("no-plan-binary") end
 local function activity(e, timeout_ms, ...)
