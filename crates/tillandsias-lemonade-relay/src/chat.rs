@@ -163,6 +163,44 @@ impl ChatGuard {
         self.policy.slots(model)
     }
 
+    /// The models this host's profile lets the relay load, comma-joined.
+    fn role_list(&self, except: &str) -> String {
+        let v: Vec<&str> = self
+            .policy
+            .roles
+            .iter()
+            .map(String::as_str)
+            .filter(|m| *m != except)
+            .collect();
+        if v.is_empty() {
+            "none (no role map for this host)".into()
+        } else {
+            v.join(", ")
+        }
+    }
+
+    /// What an agent that met an [`AdmitError::Refused`] can do next: the
+    /// models it may name instead, which are resident now, and the router.
+    pub async fn refusal_hint(&self, name: &str, model: &str) -> String {
+        let profile = self.policy.profile.as_deref().unwrap_or("unnamed");
+        let resident = match self.admin.loaded_models().await {
+            Ok(l) if !l.is_empty() => l.join(", "),
+            Ok(_) => "none".into(),
+            Err(_) => "unknown".into(),
+        };
+        match name {
+            "not-a-role" => format!(
+                "{model} is downloaded in Lemonade but is not a role model of this host's profile '{profile}', so the relay will not load it. Name one of: {}. Resident now: {resident}. Or send model=auto to the forge router (http://localhost:13306/v1) and it picks a role model.",
+                self.role_list(model)
+            ),
+            "not-resident" => format!(
+                "a delegated call never loads a model; {model} is not loaded. Resident now: {resident}. Delegate to a resident model, or make a normal (non-delegated) request so the relay loads a role model of profile '{profile}': {}.",
+                self.role_list("")
+            ),
+            _ => format!("profile '{profile}'; role models: {}", self.role_list("")),
+        }
+    }
+
     fn busy(&self, reason: String) -> LoadBusy {
         LoadBusy {
             reason,
@@ -239,7 +277,12 @@ impl ChatGuard {
                     self.policy.llamacpp_args.get(model).map(String::as_str),
                 ))
                 .await
-                .map_err(|e| self.busy(format!("load_floor:preload-failed:{model}: {e}")))
+                .map_err(|e| {
+                    self.busy(format!(
+                        "load_floor:preload-failed:{model}: {e}; Lemonade could not load it on this host (usually not enough free memory, or its backend is unavailable); retrying the same model will likely fail again; name another role model instead: {}",
+                        self.role_list(model)
+                    ))
+                })
         })
         .await;
         match r {

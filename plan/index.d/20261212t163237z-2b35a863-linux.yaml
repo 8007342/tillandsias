@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: spec-index-build-window-not-ready-and-stale-lock
+    field: status
+    value: completed
+    ts: "2026-12-12T16:32:37Z"
+    host: linux
+
+events:
+  - packet_id: spec-index-build-window-not-ready-and-stale-lock
+    event:
+      type: completed
+      ts: "2026-12-12T16:32:37Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: #2379 merged (581a045da, run313): spec-index-ensure writes .build.progress at lock time; lock and staging owners are host+pid with a heartbeat (stale after 900 s), and stale ones are reclaimed. Litmus spec-index-build-window 7 arms, 3 negative controls; pre-fix fails 1/3/4/7. lenovinha to re-smoke the cloud --opencode lane.

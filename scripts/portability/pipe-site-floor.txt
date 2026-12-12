@@ -328,7 +328,6 @@ scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-host-tools.sh 105
 scripts scripts/check-issue-citation-convention.sh 8
-scripts scripts/check-mcp-expert-health.sh 46
 scripts scripts/check-nix-deps-stability.sh 6
 scripts scripts/check-no-competing-gate.sh 6
 scripts scripts/check-plan-binary-current.sh 5
@@ -400,7 +399,6 @@ scripts scripts/run-safe-browser.sh 1
 scripts scripts/salvage-dirty-worktree.sh 8
 scripts scripts/spec-index-ensure.sh 7
 scripts scripts/stage-image-cheatsheets.sh 5
-scripts scripts/test-claims-fleet-visible.sh 13
 scripts scripts/test-host-tools.sh 30
 scripts scripts/test-nix-cache-service.sh 1
 scripts scripts/test-nix-toolbox.sh 9
