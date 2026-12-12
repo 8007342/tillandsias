@@ -24207,7 +24207,9 @@ fn build_forge_agent_run_args_with_vault(
     // when the parent is a background/e2e harness rather than a live terminal.
     // A prompt-driven CLAUDE run is the opposite: the prompt is the initial
     // message of an INTERACTIVE session, so it keeps its TTY.
-    let non_interactive_prompt = prompt.is_some() && matches!(mode, ForgeAgentMode::Codex);
+    // 2717-swpn: a prompted Local Models run is `opencode run`, non-interactive too.
+    let non_interactive_prompt =
+        prompt.is_some() && matches!(mode, ForgeAgentMode::Codex | ForgeAgentMode::LocalModels);
     let agent_container = forge_container_name_for_mode(project_name, mode);
     let mut spec = ContainerSpec::new(image)
         .name(agent_container.clone())
@@ -24452,6 +24454,18 @@ fn build_forge_agent_run_args_with_vault(
         && matches!(mode, ForgeAgentMode::Codex)
     {
         spec = spec.env("TILLANDSIAS_CODEX_PROMPT", prompt);
+        if delegated_json_requested(Some(prompt)) {
+            spec = spec.env("TILLANDSIAS_AGENT_RESULT_FORMAT", "json");
+        }
+    }
+    // 2717-swpn: a prompted Local Models run. entrypoint-forge-local-models.sh
+    // execs the OpenCode entrypoint with TILLANDSIAS_OPENCODE_LANE=local-models;
+    // its TILLANDSIAS_OPENCODE_PROMPT branch runs `opencode run` unattended with
+    // the local router as the default agent. No cloud credential reaches it.
+    if let Some(prompt) = prompt
+        && matches!(mode, ForgeAgentMode::LocalModels)
+    {
+        spec = spec.env("TILLANDSIAS_OPENCODE_PROMPT", prompt);
         if delegated_json_requested(Some(prompt)) {
             spec = spec.env("TILLANDSIAS_AGENT_RESULT_FORMAT", "json");
         }
@@ -24922,10 +24936,18 @@ fn run_forge_agent_cli_mode(
     //            so a coordinator can launch a sibling forge agent and
     //            direct it afterward.
     // Other lanes ignore a prompt; fail loud rather than silently drop it.
-    if prompt.is_some() && !matches!(mode, ForgeAgentMode::Codex | ForgeAgentMode::Claude) {
+    // 2717-swpn: Local Models — non-interactive `opencode run` on the host's
+    // local models only (the OpenCode entrypoint's prompt path).
+    if prompt.is_some()
+        && !matches!(
+            mode,
+            ForgeAgentMode::Codex | ForgeAgentMode::Claude | ForgeAgentMode::LocalModels
+        )
+    {
         return Err(format!(
             "{flag} does not support --prompt; \
-             use --claude --prompt, --codex --prompt, or --opencode --prompt"
+             use --claude --prompt, --codex --prompt, --opencode --prompt \
+             or --local-models --prompt"
         ));
     }
     let delegated = delegated_run_config(prompt)?;
@@ -37653,6 +37675,64 @@ esac
                 .any(|a| a.starts_with("TILLANDSIAS_CODEX_PROMPT=")),
             "codex without a prompt must not inject a prompt env; args={no_prompt:?}"
         );
+    }
+
+    /// 2717-swpn: `--local-models --prompt` runs `opencode run` on local models
+    /// only — the prompt reaches the OpenCode entrypoint as
+    /// TILLANDSIAS_OPENCODE_PROMPT, without a TTY, and the CLI seam no longer
+    /// refuses it. Without a prompt the lane stays the interactive TUI.
+    #[test]
+    fn local_models_prompt_run_is_non_interactive_and_injects_the_opencode_prompt() {
+        let build = |prompt: Option<&str>| {
+            build_forge_agent_run_args_with_vault(
+                &PathBuf::from("/tmp/project"),
+                Some(&PathBuf::from("/tmp/project")),
+                None,
+                "alpha",
+                None,
+                &PathBuf::from("/tmp/ca"),
+                "1.2.3",
+                ForgeAgentMode::LocalModels,
+                false,
+                None,
+                prompt,
+                false,
+                &test_cache_root(),
+            )
+        };
+        let with_prompt = build(Some("start wrangler dev"));
+        assert!(
+            has_arg(
+                &with_prompt,
+                "TILLANDSIAS_OPENCODE_PROMPT=start wrangler dev"
+            ),
+            "local-models prompt must reach the OpenCode entrypoint; args={with_prompt:?}"
+        );
+        assert!(
+            !has_arg(&with_prompt, "--tty") && !has_arg(&with_prompt, "--interactive"),
+            "a prompted local-models run is non-interactive; args={with_prompt:?}"
+        );
+        let no_prompt = build(None);
+        assert!(
+            has_arg(&no_prompt, "--tty") && has_arg(&no_prompt, "--interactive"),
+            "local-models without a prompt stays the TUI; args={no_prompt:?}"
+        );
+        assert!(
+            !no_prompt
+                .iter()
+                .any(|a| a.starts_with("TILLANDSIAS_OPENCODE_PROMPT=")),
+            "no prompt, no prompt env; args={no_prompt:?}"
+        );
+        let refusal = run_forge_agent_cli_mode(
+            "/nonexistent",
+            false,
+            ForgeAgentMode::Antigravity,
+            "--antigravity",
+            Some("x"),
+            false,
+        )
+        .unwrap_err();
+        assert!(refusal.contains("--local-models --prompt"), "{refusal}");
     }
 
     /// The Codex forge entrypoint must run the non-interactive `codex exec`
