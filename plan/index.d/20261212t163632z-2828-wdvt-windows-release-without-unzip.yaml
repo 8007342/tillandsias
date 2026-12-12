@@ -9,7 +9,7 @@ packets:
     owner_host: doris
     pickup_role: windows
     release_target: fail-loud-diagnosis-milestone
-    verifiable_closure: "command:pwsh -NoProfile -File scripts/test-extract-zip-entry.ps1"
+    verifiable_closure: "litmus:windows-release-extract-without-unzip"
     context: |
       v56.12.12.1's Windows tray job (run 48952128698) died in "Stage version-stable portable aliases" with
       `unzip: command not found` (exit 127) in Git Bash on the windows runner; nothing of ours changed there, the
