@@ -1,5 +1,5 @@
 -- @trace order:2775-rq38, order:2815-heta
--- @env PATH HOME TMPDIR
+-- @env PATH HOME TMPDIR TILLANDSIAS_CS_SKEW_CHECKOUT
 --
 -- test-common-shell.lua — lib/lua/common/shell.lua runs embedded shell as a
 -- FILE with empty stdin and `set -euo pipefail`, typed through common.proc;
@@ -17,7 +17,14 @@
 --   G-I the ratchet in a scratch root: ok / new refused / stale refused
 --   J-K a consumer run from another repo runs its body (TMPDIR unset / not /tmp)
 --   L  a plan binary without scratch.declare_temp, TMPDIR not /tmp: the named
---      could-not-run:common-shell:plan-binary-lacks-declare_temp, never script-error
+--      could-not-run:common-shell:plan-binary-lacks-declare_temp, never script-error.
+--      HERMETIC: the foreign repo is given a copy of THIS tree's lib/lua/common
+--      (require resolves the cwd's repo first), so L measures this tree's
+--      shell.lua, not whatever checkout the binary would fall back to.
+--   0 STALE (before any arm): a plan binary not built from this tree's
+--      crates/tillandsias-plan answers could-not-run:common-shell:stale-plan-binary
+--      with a rebuild remedy (house skew probe); a planted skewed checkout is the
+--      negative control.
 --
 -- GRAMMAR ok:common-shell:<n> arms | violation:common-shell:<n>-failed
 local fixture = require "common.fixture"
@@ -27,6 +34,40 @@ local ROOT = fixture.repo_root()
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
 if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN end
+-- 2815-heta (#2365 in the landing queue): arm L passed "ok:l:ran" on a binary
+-- older than this tree. Probe the binary with the house skew probe
+-- (lib-expert-capability.sh: build-id against source-revision, as
+-- test-local-experts-every-lane.lua does) and refuse by name on a mismatch.
+-- TILLANDSIAS_CS_SKEW_CHECKOUT points the probe at another checkout; arm 0 uses
+-- it as the negative control.
+local SKEW_CHECKOUT = env.get("TILLANDSIAS_CS_SKEW_CHECKOUT")
+do
+    local W0 = T:scratch("skew")
+    fs.write(W0.rel .. "/skew.sh", '. "$1"\ntillandsias_expert_capability "$2" "$3" >/dev/null 2>&1\nprintf %s "${TILLANDSIAS_EXPERT_CAP_SKEW:-<unset>}"\n')
+    local r = T:run{ fixture.posix_shell(), W0.abs .. "/skew.sh", ROOT .. "/images/default/lib-expert-capability.sh", PLAN, SKEW_CHECKOUT or ROOT,
+        env_unset = { "TILLANDSIAS_EXPERT_*" }, timeout_ms = 60000 }
+    local skew = text.trim(r.stdout or "")
+    if skew ~= "none" then
+        out.line("why: " .. PLAN .. " was not built from this checkout's crates/tillandsias-plan (skew: " .. skew
+            .. "), so its runtime is not the one under test; remedy: toolbox run -c tillandsias-builder cargo build --release -p tillandsias-plan, then rerun")
+        T:cleanup()
+        verdict.could_not_run("common-shell:stale-plan-binary", "rebuild: cargo build --release -p tillandsias-plan")
+    end
+end
+if SKEW_CHECKOUT then T:finish() end -- the negative control's child never reaches the arms
+do
+    local NW = T:scratch("skewneg")
+    T:must{ "mkdir", "-p", NW.abs .. "/checkout/crates" }
+    T:must{ "cp", "-R", ROOT .. "/crates/tillandsias-plan", NW.abs .. "/checkout/crates/tillandsias-plan" }
+    local mrel = NW.rel .. "/checkout/crates/tillandsias-plan/src/main.rs"
+    fs.write(mrel, fs.read(mrel) .. "\n// 2815-heta stale-binary negative control\n")
+    local child = T:run{ PLAN, "script", "run", "scripts/lua/test-common-shell.lua", cwd = ROOT, timeout_ms = 120000,
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_CS_SKEW_CHECKOUT = NW.abs .. "/checkout" } }
+    local cout = child.stdout or ""
+    T:arm("0 STALE a binary built from other sources refuses could-not-run:common-shell:stale-plan-binary, no arm runs",
+        child.code == 3 and cout:find("could-not-run:common-shell:stale-plan-binary", 1, true) ~= nil and not cout:find("FAIL", 1, true),
+        "rc=" .. tostring(child.code) .. " " .. cout:sub(-300))
+end
 local BODY = "cat >/dev/null\necho reached\n"
 
 -- A
@@ -126,6 +167,11 @@ T:arm("K a consumer run from another repo with TMPDIR not /tmp runs its body", k
     "rc=" .. tostring(kr.code) .. " " .. tostring(kr.stdout):sub(1, 200) .. " " .. tostring(kr.stderr):sub(1, 200))
 -- L (2815-heta): a plan binary from before scratch.declare_temp, on a host whose
 -- TMPDIR is not /tmp, answers a named could-not-run with a rebuild remedy.
+-- HERMETIC: the foreign repo carries THIS tree's lib/lua/common, which the
+-- runtime's require resolves from the cwd's repo before the script's, so L
+-- measures this tree's shell.lua whatever checkout the binary would fall back to.
+T:must{ "mkdir", "-p", JR.abs .. "/lib/lua" }
+T:must{ "cp", "-R", ROOT .. "/lib/lua/common", JR.abs .. "/lib/lua/common" }
 fs.write(JD.rel .. "/legacy.lua", '-- @env PATH\nscratch.declare_temp = nil\nlocal sh = require "common.shell"\n' ..
     'local r = sh.run("l", "echo reached\\n")\nverdict.emit("ok:l:" .. tostring(r.outcome), 0)\n')
 local lr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/legacy.lua" }, cwd = JR.abs,
