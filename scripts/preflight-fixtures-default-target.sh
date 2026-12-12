@@ -121,7 +121,7 @@ IFS="$_ifs"
 # The stripped regime must still find a binary from the checkout itself, or a
 # refusal would say nothing about the fixture. Resolve it the way the
 # fixtures do (plan-binary-probe.sh), in that regime, which also RUNS it.
-if ! (cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN PATH="$stripped_path" \
+if ! (cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
         bash -c '. scripts/plan-binary-probe.sh && resolve_plan_binary' >/dev/null 2>&1); then
     echo "skip:fixture-default-target:no-default-target-plan-binary"
     exit 0
@@ -206,12 +206,12 @@ while IFS= read -r f; do
     checked=$((checked + 1))
     if [ "$kind" = sh ]; then
         normal="$(cd "$scratch" && _bounded bash "$ROOT/$f" 2>&1)"; rc_n=$?
-        strip="$(cd "$scratch" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN PATH="$stripped_path" \
+        strip="$(cd "$scratch" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
                  "$TIMEOUT_CMD" "$DEADLINE" bash "$ROOT/$f" 2>&1)"; rc_s=$?
     else
         normal="$(cd "$ROOT" && _bounded env TILLANDSIAS_SCRIPT_RUNNER_BIN="$runner_n" "$runner_n" script run "$ROOT/$f" 2>&1)"; rc_n=$?
         if [ -n "$runner_s" ]; then
-            strip="$(cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN PATH="$stripped_path" \
+            strip="$(cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
                      TILLANDSIAS_SCRIPT_RUNNER_BIN="$runner_s" \
                      "$TIMEOUT_CMD" "$DEADLINE" "$runner_s" script run "$ROOT/$f" 2>&1)"; rc_s=$?
         else
