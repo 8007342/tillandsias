@@ -1,0 +1,27 @@
+packets:
+- packet_id: opencode-lanes-show-thinking-tool-output-and-timestamps-by-default
+  order: 2823-myv4
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [forge, opencode, local-models, ux]
+  related: [2820-asm9, 2717-yus2]
+  owned_files: [images/default/entrypoint-forge-opencode.sh]
+  title: "the OpenCode and Local Models lanes open with thinking expanded, generic tool output shown and timestamps shown, and a user's own choice is kept"
+  context: |
+    Operator direction 2026-12-11 (yolanda session): "Please make sure the Local Models lane and OpenCode
+    lanes, have Expand Thinking in OpenCode Settings enabled by default, same for Show Generic Tool Output,
+    and Show Timestamps, all turned on by default. We want all those details visible by default."
+    OpenCode keeps these in ~/.local/state/opencode/kv.json (thinking_mode, timestamps,
+    generic_tool_output_visibility, tool_details_visibility). The Local Models entrypoint execs
+    entrypoint-forge-opencode.sh, so one seed covers both lanes. Implemented on yolanda in local 5c4ede0d4.
+  constraints:
+    - "seed only keys that are ABSENT; a user's hide/false is never overwritten"
+  exit_criteria:
+    - "a fresh state dir gets thinking_mode show, timestamps show, generic_tool_output_visibility true, tool_details_visibility true"
+    - "an existing kv.json with timestamps hide keeps hide"
+  unscoreable: "unpinnable-until-the-guard-exists: a litmus that runs the seed block against a temp HOME, written with the change"
+  notes: "size: XS. Filed by yolanda when 2717-yus2 landed, per coordinator 2026-12-12."
