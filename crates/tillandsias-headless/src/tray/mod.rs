@@ -1116,10 +1116,18 @@ fn spawn_lane_adoption() {
         let _ = std::thread::Builder::new()
             .name("lane-adoption".into())
             .spawn(|| {
-                loop {
-                    std::thread::sleep(crate::mcp_socket::LANE_ADOPT_TICK);
-                    crate::mcp_socket::adopt_marked_lanes();
-                }
+                // 2834-hr7z: woken by a lane marker being written, and once a
+                // minute for a dead owner; it was a 500 ms poll.
+                let (tx, rx) = std::sync::mpsc::channel();
+                crate::mcp_socket::serve_lane_adoption(
+                    &crate::mcp_socket::mcp_socket_base_dir(),
+                    tx,
+                    rx,
+                    || false,
+                    || {
+                        crate::mcp_socket::adopt_marked_lanes();
+                    },
+                );
             });
         // 2070-mtf9: name every lane an older launcher still serves, at
         // startup and then each minute, once per lane and build.

@@ -1796,9 +1796,86 @@ pub(crate) fn reserved_lane_from(value: Option<&str>) -> Option<LaneListenerKey>
 /// adoption tick binds the lane and rebinds it after any owner dies.
 pub(crate) const LANE_TRAY_MARKER: &str = "tray-owned";
 
-/// How often the tray's adoption tick looks for an unserved marked lane.
+/// How often the tray's adoption tick looked for an unserved marked lane, and
+/// still does when no file watcher can be set (2834-hr7z: the fallback only).
 #[cfg(feature = "tray")]
 pub(crate) const LANE_ADOPT_TICK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// 2834-hr7z: with a watcher, the adoption pass also runs this often, for the
+/// one case no file event announces: a marked lane's OWNER dying (its socket
+/// stays and refuses). A minute, never faster, under the polling-cadence
+/// ruling; it was the 500 ms tick, the idle tray's second CPU cost.
+#[cfg(feature = "tray")]
+pub(crate) const LANE_ADOPT_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 2834-hr7z: the adoption loop. Runs `adopt` when a lane's
+/// [`LANE_TRAY_MARKER`] is written under `base` (a launcher handing a lane to
+/// the tray), and every [`LANE_ADOPT_BACKSTOP`] for a dead owner. With no
+/// watcher it falls back to [`LANE_ADOPT_TICK`] and says so. Returns how many
+/// passes ran, for the test.
+///
+/// `stop` is read on each wake; a caller that must stop promptly sends on
+/// `wake_tx` after setting it. The tray's thread runs it with `|| false`.
+#[cfg(feature = "tray")]
+pub(crate) fn serve_lane_adoption(
+    base: &std::path::Path,
+    wake_tx: std::sync::mpsc::Sender<()>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+    stop: impl Fn() -> bool,
+    mut adopt: impl FnMut(),
+) -> u64 {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    let _ = fs::create_dir_all(base);
+    let tx = wake_tx.clone();
+    let top = base.to_path_buf();
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            // A CHANGE to a marker, or a lane dir appearing. Not the socket a
+            // bind creates beside the marker, so a pass does not wake the next.
+            //
+            // The lane dir counts too because a recursive inotify watch on a
+            // NEW subdirectory is added only after its create event arrives:
+            // a launcher that makes the dir and writes the marker at once
+            // writes before the watch exists, and that event is lost (the
+            // first run of the arm below). The dir's own create is never
+            // lost, and the pass it wakes reads whatever marker is there.
+            let change = matches!(
+                ev.kind,
+                EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+            );
+            if change
+                && ev.paths.iter().any(|p| {
+                    p.file_name().is_some_and(|n| n == LANE_TRAY_MARKER)
+                        || p.parent() == Some(top.as_path())
+                })
+            {
+                let _ = tx.send(());
+            }
+        }
+    })
+    .and_then(|mut w| w.watch(base, RecursiveMode::Recursive).map(|()| w));
+    let wait = match &watcher {
+        Ok(_) => LANE_ADOPT_BACKSTOP,
+        Err(e) => {
+            warn!(error = %e, base = %base.display(),
+                "2834-hr7z: no lane-marker watcher; lane adoption falls back to the 500 ms tick");
+            LANE_ADOPT_TICK
+        }
+    };
+    let mut passes = 0;
+    loop {
+        let _ = wake_rx.recv_timeout(wait);
+        while wake_rx.try_recv().is_ok() {}
+        if stop() {
+            break;
+        }
+        adopt();
+        passes += 1;
+    }
+    drop(watcher);
+    drop(wake_tx);
+    passes
+}
 
 /// Hand lane `(project, instance)` to the tray (see [`LANE_TRAY_MARKER`]).
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
@@ -2575,6 +2652,61 @@ esac
 
 #[cfg(test)]
 mod lane_adoption_tests {
+    /// 2834-hr7z, THE ARM. Lane adoption waits for a marker instead of
+    /// ticking: idle for 1 s it runs NO pass (the 500 ms tick ran one or two), and a
+    /// marker written under the base wakes it within 2 s. Red by mutation:
+    /// with the watcher's wait set back to LANE_ADOPT_TICK the idle count is 1.
+    #[cfg(feature = "tray")]
+    #[test]
+    fn lane_adoption_waits_for_a_marker_instead_of_ticking() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::time::{Duration, Instant};
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().join("mcp");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = tx.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let adopted = Arc::new(AtomicU64::new(0));
+        let h = {
+            let (base, stop, adopted) = (base.clone(), Arc::clone(&stop), Arc::clone(&adopted));
+            std::thread::spawn(move || {
+                super::serve_lane_adoption(
+                    &base,
+                    tx,
+                    rx,
+                    move || stop.load(Ordering::SeqCst),
+                    move || {
+                        adopted.fetch_add(1, Ordering::SeqCst);
+                    },
+                )
+            })
+        };
+        std::thread::sleep(Duration::from_secs(1));
+        let idle = adopted.load(Ordering::SeqCst);
+
+        let lane = base.join("p-default");
+        std::fs::create_dir_all(&lane).unwrap();
+        std::fs::write(lane.join(super::LANE_TRAY_MARKER), "p\ndefault\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while adopted.load(Ordering::SeqCst) == idle && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let after_marker = adopted.load(Ordering::SeqCst);
+
+        stop.store(true, Ordering::SeqCst);
+        waker.send(()).unwrap();
+        h.join().unwrap();
+        assert_eq!(
+            idle, 0,
+            "lane adoption ran {idle} passes in 1 s idle; it should wait for a marker (2834-hr7z)"
+        );
+        assert!(
+            after_marker > idle,
+            "a written lane marker did not wake lane adoption within 2 s"
+        );
+    }
+
     use super::*;
 
     /// ORDER 1901-8keq: each test runs under a SHORT `XDG_RUNTIME_DIR`, held
