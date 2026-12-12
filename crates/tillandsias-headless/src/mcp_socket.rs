@@ -1982,8 +1982,56 @@ pub(crate) fn parse_version_line(out: &str) -> Option<String> {
 /// prints. `None` when either cannot be read.
 pub(crate) fn installed_build_identity() -> Option<String> {
     let path = crate::self_exe::for_other_process().ok()?;
-    let bytes = fs::read(&path).ok()?;
-    let out = std::process::Command::new(&path)
+    // 2834-hr7z: the lane-freshness tick asks this every minute, and the
+    // answer changes only when the binary does. Reading and hashing the whole
+    // binary and running its --version each minute was most of the idle
+    // tray's remaining CPU (21 of 31 ticks in 300 s), so it is cached on the
+    // file's size, mtime and inode: one stat a minute while nothing changes.
+    static CACHE: BuildIdCache = BuildIdCache::new();
+    CACHE.get(&path, compute_build_identity)
+}
+
+/// 2834-hr7z: one cached answer of an expensive function of a file, kept
+/// while the file's size, mtime and inode are unchanged. Unreadable
+/// metadata is never cached: it computes every time, as before.
+pub(crate) struct BuildIdCache {
+    last: Mutex<Option<(BuildIdKey, Option<String>)>>,
+}
+
+type BuildIdKey = (u64, Option<std::time::SystemTime>, u64);
+
+impl BuildIdCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn get(
+        &self,
+        path: &std::path::Path,
+        compute: impl FnOnce(&std::path::Path) -> Option<String>,
+    ) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = fs::metadata(path) else {
+            return compute(path);
+        };
+        let key = (meta.len(), meta.modified().ok(), meta.ino());
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, v)) = last.as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let v = compute(path);
+        *last = Some((key, v.clone()));
+        v
+    }
+}
+
+fn compute_build_identity(path: &std::path::Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let out = std::process::Command::new(path)
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -2704,6 +2752,44 @@ mod lane_adoption_tests {
         assert!(
             after_marker > idle,
             "a written lane marker did not wake lane adoption within 2 s"
+        );
+    }
+
+    /// 2834-hr7z: the installed build identity is computed once per binary,
+    /// not once per lane-freshness tick. The expensive step (read, hash,
+    /// --version) runs again only when the file changes. Red by mutation:
+    /// a cache that never hits has run it twice by the first count, not once.
+    #[test]
+    fn the_build_identity_is_recomputed_only_when_the_binary_changes() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join("tillandsias");
+        std::fs::write(&bin, b"build one").unwrap();
+        let cache = super::BuildIdCache::new();
+        let runs = AtomicU32::new(0);
+        let compute = |p: &std::path::Path| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Some(String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned())
+        };
+        assert_eq!(cache.get(&bin, compute).as_deref(), Some("build one"));
+        assert_eq!(cache.get(&bin, compute).as_deref(), Some("build one"));
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            1,
+            "an unchanged binary was hashed again"
+        );
+        // A reinstall: a new file in its place (new inode, size, mtime).
+        let next = t.path().join("next");
+        std::fs::write(&next, b"build number two").unwrap();
+        std::fs::rename(&next, &bin).unwrap();
+        assert_eq!(
+            cache.get(&bin, compute).as_deref(),
+            Some("build number two")
+        );
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            2,
+            "a changed binary must be re-read"
         );
     }
 
