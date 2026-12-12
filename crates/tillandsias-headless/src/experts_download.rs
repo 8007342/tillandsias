@@ -16,6 +16,13 @@
 //! done here: any gated, research-only or other non-permissive terms; turning
 //! the Windows relay on by default.
 //!
+//! Pinned models (slice 2b): the blob already in the host Lemonade's HF hub
+//! cache ([`resolve_hf_hub`]) is done; otherwise Lemonade `/api/v1/pull`s it
+//! and `snapshots/*/<file>` must resolve to `blobs/<pinned sha>` at the pinned
+//! size, else the link and blob are removed, Lemonade is asked to
+//! `/api/v1/delete` it, and it is refused. Only when Lemonade does not answer
+//! does the direct downloader below fetch it, into that same HF layout.
+//!
 //! Behaviour: one download at a time (a flock, then a sequential loop);
 //! resumable (a `.part` file, continued with `Range`); the sha256 is checked
 //! when the pin table has one and a mismatch deletes the part; nothing is
@@ -252,6 +259,10 @@ pub(crate) struct Pin {
     pub bytes: u64,
     /// Lower-case hex; `None` when the pin table has no digest.
     pub sha256: Option<String>,
+    /// The Hugging Face repo (`org/name`) and the commit the pin was read at:
+    /// they name the HF cache entry (`models--org--name`, `snapshots/<rev>`).
+    pub repo: String,
+    pub revision: String,
 }
 
 /// One row of the shipped pin table: static, so it can be a `const`.
@@ -284,6 +295,8 @@ impl PinSpec {
             file: self.file.into(),
             bytes: self.bytes,
             sha256: Some(self.sha256.into()),
+            repo: self.repo.into(),
+            revision: self.revision.into(),
         }
     }
 }
@@ -517,28 +530,35 @@ pub(crate) fn fetch_pin(pin: &Pin, dir: &Path, fetch: &dyn RangeFetch) -> Verdic
     }
 }
 
-/// A model with no pin: ask the host Lemonade to pull it (it owns its model
-/// store and resumes its own partial downloads). Host and port are a seam.
+/// The host Lemonade: it owns its model store (the HF hub cache) and
+/// resumes its own partial downloads. Host and port are a seam.
 pub(crate) struct LemonadePull {
     pub host: String,
     pub port: u16,
 }
 
 impl LemonadePull {
-    fn pull(&self, model: &str) -> Verdict {
+    /// `POST /api/v1/pull`. `Err` is "Lemonade did not answer" (the direct
+    /// fallback applies); `Ok(code)` is its answer.
+    fn pull_raw(&self, model: &str) -> Result<u16, String> {
         let body = serde_json::json!({ "model_name": model }).to_string();
-        match crate::lemonade_host::http_call(
+        crate::lemonade_host::http_call(
             &self.host,
             self.port,
             "POST",
             "/api/v1/pull",
             Some(&body),
             Duration::from_secs(3600),
-        ) {
-            Ok((200, _)) => Verdict::Done {
+        )
+        .map(|(c, _)| c)
+    }
+
+    fn pull(&self, model: &str) -> Verdict {
+        match self.pull_raw(model) {
+            Ok(200) => Verdict::Done {
                 model: model.into(),
             },
-            Ok((c, _)) => Verdict::Failed {
+            Ok(c) => Verdict::Failed {
                 model: model.into(),
                 reason: format!("http-{c}"),
             },
@@ -547,6 +567,193 @@ impl LemonadePull {
                 reason: e.replace(':', "-"),
             },
         }
+    }
+
+    /// `POST /api/v1/delete` (lemonade-sdk `lemonade_client.cpp`
+    /// `{"model_name"}`). Best effort: a refused file is already gone from disk.
+    fn delete(&self, model: &str) {
+        let body = serde_json::json!({ "model_name": model }).to_string();
+        let _ = crate::lemonade_host::http_call(
+            &self.host,
+            self.port,
+            "POST",
+            "/api/v1/delete",
+            Some(&body),
+            Duration::from_secs(60),
+        );
+    }
+}
+
+// ------------------------------------------------------------ HF hub cache
+
+/// Where the host Lemonade keeps Hugging Face weights, first match wins:
+/// 1. the operator's Lemonade store (`TILLANDSIAS_LEMONADE_STORE`, else the
+///    one-line `$XDG_CONFIG_HOME/tillandsias/lemonade-store`): `<store>/hf/hub`
+///    (images/inference/lemonade-lane.sh: "hf/hub is the HF cache");
+/// 2. `HF_HUB_CACHE`;
+/// 3. `HF_HOME/hub`;
+/// 4. `XDG_CACHE_HOME/huggingface/hub`;
+/// 5. `HOME/.cache/huggingface/hub` (huggingface_hub's default).
+pub(crate) fn resolve_hf_hub(
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> Option<PathBuf> {
+    let get = |k: &str| env(k).filter(|v| !v.trim().is_empty());
+    let config = get("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| get("HOME").map(|h| PathBuf::from(h).join(".config")));
+    let store = get("TILLANDSIAS_LEMONADE_STORE").or_else(|| {
+        config
+            .as_ref()
+            .and_then(|c| read(&c.join("tillandsias").join("lemonade-store")))
+    });
+    if let Some(st) = store
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        && Path::new(&st).is_dir()
+    {
+        return Some(Path::new(&st).join("hf").join("hub"));
+    }
+    if let Some(h) = get("HF_HUB_CACHE") {
+        return Some(PathBuf::from(h));
+    }
+    if let Some(h) = get("HF_HOME") {
+        return Some(PathBuf::from(h).join("hub"));
+    }
+    if let Some(x) = get("XDG_CACHE_HOME") {
+        return Some(PathBuf::from(x).join("huggingface").join("hub"));
+    }
+    get("HOME").map(|h| {
+        PathBuf::from(h)
+            .join(".cache")
+            .join("huggingface")
+            .join("hub")
+    })
+}
+
+/// `<hub>/models--<org>--<name>`.
+pub(crate) fn repo_dir(hub: &Path, repo: &str) -> PathBuf {
+    hub.join(format!("models--{}", repo.replace('/', "--")))
+}
+
+/// The pinned blob is already in the cache, at the pinned size.
+pub(crate) fn blob_present(hub: &Path, pin: &Pin, sha: &str) -> bool {
+    fs::metadata(repo_dir(hub, &pin.repo).join("blobs").join(sha))
+        .map(|m| m.is_file() && m.len() == pin.bytes)
+        .unwrap_or(false)
+}
+
+/// Every `snapshots/*/<file>` for the pin.
+fn snapshot_links(hub: &Path, pin: &Pin) -> Vec<PathBuf> {
+    let snaps = repo_dir(hub, &pin.repo).join("snapshots");
+    fs::read_dir(snaps)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path().join(&pin.file))
+                .filter(|p| fs::symlink_metadata(p).is_ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// After a pull: some `snapshots/*/<file>` resolves to `blobs/<sha>` (or, where
+/// links are copies, hashes to it) at the pinned size.
+pub(crate) fn verify_hf(hub: &Path, pin: &Pin, sha: &str) -> bool {
+    snapshot_links(hub, pin).iter().any(|l| {
+        let Ok(real) = fs::canonicalize(l) else {
+            return false;
+        };
+        let size_ok = fs::metadata(&real)
+            .map(|m| m.len() == pin.bytes)
+            .unwrap_or(false);
+        let named = real.file_name().and_then(|n| n.to_str()) == Some(sha)
+            && real
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                == Some("blobs");
+        size_ok
+            && (named
+                || crate::imagegen_models::sha256_file(&real)
+                    .is_ok_and(|g| g.eq_ignore_ascii_case(sha)))
+    })
+}
+
+/// A refused pull: remove each snapshot link for the file and the blob it
+/// points at.
+fn purge_hf(hub: &Path, pin: &Pin) {
+    for l in snapshot_links(hub, pin) {
+        if let Ok(real) = fs::canonicalize(&l)
+            && real.starts_with(
+                repo_dir(hub, &pin.repo)
+                    .join("blobs")
+                    .canonicalize()
+                    .unwrap_or_default(),
+            )
+        {
+            let _ = fs::remove_file(&real);
+        }
+        let _ = fs::remove_file(&l);
+    }
+}
+
+/// The fallback when Lemonade does not answer: fetch into `blobs/<sha>`
+/// (resumable, sha-checked), then `snapshots/<rev>/<file>` -> the blob and
+/// `refs/main` = rev, the layout Lemonade reads.
+pub(crate) fn fetch_into_hf(hub: &Path, pin: &Pin, sha: &str, fetch: &dyn RangeFetch) -> Verdict {
+    let rd = repo_dir(hub, &pin.repo);
+    let blob_pin = Pin {
+        file: sha.to_string(),
+        ..pin.clone()
+    };
+    let v = fetch_pin(&blob_pin, &rd.join("blobs"), fetch);
+    if !matches!(v, Verdict::Done { .. }) {
+        return v;
+    }
+    let fail = |e: std::io::Error| Verdict::Failed {
+        model: pin.model.clone(),
+        reason: e.to_string().replace(':', "-"),
+    };
+    let snap = rd.join("snapshots").join(&pin.revision);
+    if let Err(e) = fs::create_dir_all(&snap).and_then(|_| fs::create_dir_all(rd.join("refs"))) {
+        return fail(e);
+    }
+    let link = snap.join(&pin.file);
+    let _ = fs::remove_file(&link);
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(Path::new("../../blobs").join(sha), &link);
+    #[cfg(not(unix))]
+    let linked = fs::hard_link(rd.join("blobs").join(sha), &link)
+        .or_else(|_| fs::copy(rd.join("blobs").join(sha), &link).map(|_| ()));
+    if let Err(e) = linked.and_then(|_| fs::write(rd.join("refs").join("main"), &pin.revision)) {
+        return fail(e);
+    }
+    v
+}
+
+/// A pinned model: blob present -> done; else Lemonade pull then verify
+/// (mismatch: purge, ask Lemonade to delete, refuse); Lemonade silent ->
+/// the direct fallback into the same layout.
+pub(crate) fn fetch_pinned(pin: &Pin, sha: &str, ctx: &Ctx) -> Verdict {
+    let model = pin.model.clone();
+    if blob_present(ctx.hf_hub, pin, sha) {
+        return Verdict::Done { model };
+    }
+    match ctx.lemonade.pull_raw(&pin.model) {
+        Ok(200) => {
+            if verify_hf(ctx.hf_hub, pin, sha) {
+                Verdict::Done { model }
+            } else {
+                purge_hf(ctx.hf_hub, pin);
+                ctx.lemonade.delete(&pin.model);
+                Verdict::RefusedShaMismatch { model }
+            }
+        }
+        Ok(c) => Verdict::Failed {
+            model,
+            reason: format!("http-{c}"),
+        },
+        Err(_) => fetch_into_hf(ctx.hf_hub, pin, sha, ctx.fetch),
     }
 }
 
@@ -558,6 +765,8 @@ pub(crate) struct Ctx<'a> {
     pub dir: &'a Path,
     pub fetch: &'a dyn RangeFetch,
     pub lemonade: &'a LemonadePull,
+    /// The host Lemonade's HF hub cache ([`resolve_hf_hub`]).
+    pub hf_hub: &'a Path,
 }
 
 /// For each needs-download candidate, in order and one at a time: admit, then
@@ -592,8 +801,8 @@ pub(crate) fn run(cands: &[Candidate], ctx: &Ctx) -> Vec<String> {
             }
             .token(),
         );
-        let v = match pin {
-            Some(p) => fetch_pin(p, ctx.dir, ctx.fetch),
+        let v = match pin.and_then(|p| p.sha256.as_deref().map(|s| (p, s))) {
+            Some((p, sha)) => fetch_pinned(p, sha, ctx),
             None => ctx.lemonade.pull(&c.id),
         };
         out.push(v.token());
@@ -642,6 +851,8 @@ fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
         port: crate::lemonade_host::PROBE_PORT,
     };
     let pins = shipped_pins();
+    let hub = resolve_hf_hub(&|k| std::env::var(k).ok(), &|p| fs::read_to_string(p).ok())
+        .unwrap_or_else(|| dir.join("hf-hub"));
     let ctx = Ctx {
         budget_mib,
         power: &OsPowerProbe,
@@ -649,6 +860,7 @@ fn run_real(budget_mib: u64, cands: &[Candidate]) -> Vec<String> {
         dir: &dir,
         fetch: &ByScheme,
         lemonade: &lemonade,
+        hf_hub: &hub,
     };
     run(cands, &ctx)
 }
@@ -850,7 +1062,24 @@ mod tests {
             file: format!("{model}.gguf"),
             bytes: body.len() as u64,
             sha256,
+            repo: format!("fake/{model}"),
+            revision: REV.into(),
         }
+    }
+
+    const REV: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// `<d>/hub/models--fake--<model>`.
+    fn rdir(d: &Path, model: &str) -> PathBuf {
+        repo_dir(&d.join("hub"), &format!("fake/{model}"))
+    }
+
+    /// The snapshot path Lemonade reads.
+    fn snap(d: &Path, model: &str) -> PathBuf {
+        rdir(d, model)
+            .join("snapshots")
+            .join(REV)
+            .join(format!("{model}.gguf"))
     }
 
     fn no_lemonade() -> LemonadePull {
@@ -873,6 +1102,7 @@ mod tests {
                 dir,
                 fetch: &HttpRange,
                 lemonade: &lem,
+                hf_hub: &dir.join("hub"),
             },
         )
     }
@@ -896,10 +1126,8 @@ mod tests {
                 "download:done:Fake-Embed-GGUF".to_string()
             ]
         );
-        assert_eq!(
-            fs::read(d.path().join("Fake-Embed-GGUF.gguf")).unwrap(),
-            body
-        );
+        // Lemonade did not answer: the fallback wrote the HF layout.
+        assert_eq!(fs::read(snap(d.path(), "Fake-Embed-GGUF")).unwrap(), body);
     }
 
     #[test]
@@ -970,7 +1198,7 @@ mod tests {
         let body = b"unknown-power-weights".to_vec();
         let (port, _) = registry(body.clone());
         let d = tempfile::tempdir().unwrap();
-        let p = pin("Fake-Embed-GGUF", port, &body, None);
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
         let out = go(
             &[cand("Fake-Embed-GGUF", "open:mit", 100)],
             &[p],
@@ -987,7 +1215,9 @@ mod tests {
         let body: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
         let (port, seen) = registry(body.clone());
         let d = tempfile::tempdir().unwrap();
-        fs::write(d.path().join("Fake-Embed-GGUF.gguf.part"), &body[..1234]).unwrap();
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(format!("{}.part", sha(&body))), &body[..1234]).unwrap();
         let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
         let out = go(
             &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
@@ -997,10 +1227,7 @@ mod tests {
         );
         assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
         assert_eq!(*seen.lock().unwrap(), vec!["1234".to_string()]);
-        assert_eq!(
-            fs::read(d.path().join("Fake-Embed-GGUF.gguf")).unwrap(),
-            body
-        );
+        assert_eq!(fs::read(snap(d.path(), "Fake-Embed-GGUF")).unwrap(), body);
     }
 
     #[test]
@@ -1024,8 +1251,9 @@ mod tests {
             out.last().unwrap(),
             "download:refused:sha-mismatch:Fake-Embed-GGUF"
         );
-        assert!(!d.path().join("Fake-Embed-GGUF.gguf").exists());
-        assert!(!d.path().join("Fake-Embed-GGUF.gguf.part").exists());
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        assert_eq!(fs::read_dir(&blobs).unwrap().count(), 0, "nothing kept");
+        assert!(fs::symlink_metadata(snap(d.path(), "Fake-Embed-GGUF")).is_err());
     }
 
     #[test]
@@ -1230,6 +1458,7 @@ mod tests {
                             dir: &dir2,
                             fetch: &HttpRange,
                             lemonade: &lem,
+                            hf_hub: &dir2.join("hub"),
                         },
                     )
                 },
@@ -1253,6 +1482,241 @@ mod tests {
         h.join().unwrap();
         let log: Vec<String> = log_rx.try_iter().collect();
         assert_eq!(log.last().unwrap(), "download:done:Fake-Embed-GGUF");
-        assert_eq!(fs::read(dir.join("Fake-Embed-GGUF.gguf")).unwrap(), body);
+        assert_eq!(fs::read(snap(&dir, "Fake-Embed-GGUF")).unwrap(), body);
+    }
+
+    // ------------------------------- slice 2b: pull through Lemonade, verify
+
+    /// A fake host Lemonade on `localhost`: `/api/v1/pull` writes `content`
+    /// into the HF layout the way huggingface_hub does (blob named by the
+    /// content's sha, snapshot symlink) and answers 200; `/api/v1/delete`
+    /// answers 200. Records `METHOD path` per request.
+    fn fake_lemonade(
+        hub: PathBuf,
+        model: &str,
+        content: Vec<u8>,
+    ) -> (LemonadePull, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("localhost:0").expect("bind localhost");
+        let port = l.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let model = model.to_string();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut s = s;
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; len];
+                let _ = s.read_exact(&mut body);
+                let line: Vec<&str> = head.lines().next().unwrap_or("").split(' ').collect();
+                let path = line.get(1).copied().unwrap_or("");
+                seen2.lock().unwrap().push(format!("{} {path}", line[0]));
+                if path == "/api/v1/pull" {
+                    let rd = repo_dir(&hub, &format!("fake/{model}"));
+                    let h = sha(&content);
+                    fs::create_dir_all(rd.join("blobs")).unwrap();
+                    fs::create_dir_all(rd.join("snapshots").join(REV)).unwrap();
+                    fs::write(rd.join("blobs").join(&h), &content).unwrap();
+                    let link = rd.join("snapshots").join(REV).join(format!("{model}.gguf"));
+                    let _ = fs::remove_file(&link);
+                    std::os::unix::fs::symlink(Path::new("../../blobs").join(&h), &link).unwrap();
+                }
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{\"status\":\"success\"}}"
+                );
+            }
+        });
+        (
+            LemonadePull {
+                host: "localhost".into(),
+                port,
+            },
+            seen,
+        )
+    }
+
+    fn go_with(lem: &LemonadePull, c: &[Candidate], pins: &[Pin], dir: &Path) -> Vec<String> {
+        let probe = Fixed(AC_UNMETERED);
+        run(
+            c,
+            &Ctx {
+                budget_mib: 4096,
+                power: &probe,
+                pins,
+                dir,
+                fetch: &HttpRange,
+                lemonade: lem,
+                hf_hub: &dir.join("hub"),
+            },
+        )
+    }
+
+    /// A pin whose URL nothing serves: a test that reaches it fails.
+    fn dead_pin(model: &str, body: &[u8]) -> Pin {
+        pin(model, 1, body, Some(sha(body)))
+    }
+
+    #[test]
+    fn arm13_pull_through_lemonade_then_verify_ok() {
+        let body = b"lemonade-pulled-weights".repeat(16);
+        let d = tempfile::tempdir().unwrap();
+        let (lem, seen) = fake_lemonade(d.path().join("hub"), "Fake-Embed-GGUF", body.clone());
+        let out = go_with(
+            &lem,
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[dead_pin("Fake-Embed-GGUF", &body)],
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(*seen.lock().unwrap(), vec!["POST /api/v1/pull"]);
+        assert_eq!(fs::read(snap(d.path(), "Fake-Embed-GGUF")).unwrap(), body);
+    }
+
+    #[test]
+    fn arm14_pull_then_sha_mismatch_removes_the_file_and_asks_lemonade_to_delete() {
+        let body = b"the-pinned-weights".to_vec();
+        let d = tempfile::tempdir().unwrap();
+        let (lem, seen) = fake_lemonade(
+            d.path().join("hub"),
+            "Fake-Embed-GGUF",
+            b"tampered-weights!!".to_vec(),
+        );
+        let out = go_with(
+            &lem,
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[dead_pin("Fake-Embed-GGUF", &body)],
+            d.path(),
+        );
+        assert_eq!(
+            out.last().unwrap(),
+            "download:refused:sha-mismatch:Fake-Embed-GGUF"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["POST /api/v1/pull", "POST /api/v1/delete"]
+        );
+        assert!(fs::symlink_metadata(snap(d.path(), "Fake-Embed-GGUF")).is_err());
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        assert_eq!(fs::read_dir(&blobs).unwrap().count(), 0, "blob removed");
+    }
+
+    #[test]
+    fn arm15_blob_already_present_is_done_without_a_pull() {
+        let body = b"already-here".to_vec();
+        let d = tempfile::tempdir().unwrap();
+        let blobs = rdir(d.path(), "Fake-Embed-GGUF").join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(sha(&body)), &body).unwrap();
+        let (lem, seen) = fake_lemonade(d.path().join("hub"), "Fake-Embed-GGUF", body.clone());
+        let out = go_with(
+            &lem,
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            &[dead_pin("Fake-Embed-GGUF", &body)],
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert!(seen.lock().unwrap().is_empty(), "Lemonade was asked");
+    }
+
+    #[test]
+    fn arm16_fallback_writes_the_hf_layout_lemonade_reads() {
+        let body = b"fallback-weights".repeat(40);
+        let (port, seen) = registry(body.clone());
+        let d = tempfile::tempdir().unwrap();
+        let p = pin("Fake-Embed-GGUF", port, &body, Some(sha(&body)));
+        // no_lemonade(): Lemonade does not answer.
+        let out = go(
+            &[cand("Fake-Embed-GGUF", "open:apache-2.0", 100)],
+            std::slice::from_ref(&p),
+            AC_UNMETERED,
+            d.path(),
+        );
+        assert_eq!(out.last().unwrap(), "download:done:Fake-Embed-GGUF");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let rd = rdir(d.path(), "Fake-Embed-GGUF");
+        assert_eq!(
+            fs::read_to_string(rd.join("refs").join("main")).unwrap(),
+            REV
+        );
+        let link = snap(d.path(), "Fake-Embed-GGUF");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::canonicalize(&link).unwrap(),
+            fs::canonicalize(rd.join("blobs").join(sha(&body))).unwrap()
+        );
+        // The "Lemonade-visible" check: the snapshot resolves to the pinned blob.
+        assert!(verify_hf(&d.path().join("hub"), &p, &sha(&body)));
+    }
+
+    #[test]
+    fn arm17_hf_hub_resolution_order() {
+        let d = tempfile::tempdir().unwrap();
+        let store = d.path().join("store");
+        fs::create_dir_all(&store).unwrap();
+        let st = store.to_string_lossy().to_string();
+        let env = |pairs: Vec<(&'static str, String)>| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())
+        };
+        let none = |_: &Path| None;
+        let all = env(vec![
+            ("TILLANDSIAS_LEMONADE_STORE", st.clone()),
+            ("HF_HUB_CACHE", "/c".into()),
+            ("HF_HOME", "/h".into()),
+            ("HOME", "/home/u".into()),
+        ]);
+        assert_eq!(
+            resolve_hf_hub(&all, &none),
+            Some(store.join("hf").join("hub"))
+        );
+        // The store from the config file when the env is unset.
+        let cfg = env(vec![("HOME", "/home/u".into())]);
+        let st2 = st.clone();
+        let read = move |p: &Path| {
+            (p == Path::new("/home/u/.config/tillandsias/lemonade-store"))
+                .then(|| format!("{st2}\n"))
+        };
+        assert_eq!(
+            resolve_hf_hub(&cfg, &read),
+            Some(store.join("hf").join("hub"))
+        );
+        let e = env(vec![
+            ("HF_HUB_CACHE", "/c".into()),
+            ("HF_HOME", "/h".into()),
+        ]);
+        assert_eq!(resolve_hf_hub(&e, &none), Some(PathBuf::from("/c")));
+        let e = env(vec![("HF_HOME", "/h".into()), ("HOME", "/home/u".into())]);
+        assert_eq!(resolve_hf_hub(&e, &none), Some(PathBuf::from("/h/hub")));
+        let e = env(vec![("HOME", "/home/u".into())]);
+        assert_eq!(
+            resolve_hf_hub(&e, &none),
+            Some(PathBuf::from("/home/u/.cache/huggingface/hub"))
+        );
+        // A store that is not a directory is ignored.
+        let e = env(vec![
+            ("TILLANDSIAS_LEMONADE_STORE", "/nonexistent-store".into()),
+            ("HOME", "/home/u".into()),
+        ]);
+        assert_eq!(
+            resolve_hf_hub(&e, &none),
+            Some(PathBuf::from("/home/u/.cache/huggingface/hub"))
+        );
     }
 }

@@ -16,7 +16,10 @@ description: >
   refused; the in-forge router still refuses /api/pull 403 host_owns_load;
   every shipped pin has a sha, a size and a permissive, ungated licence; the
   launch trigger runs in the background, plans, waits on the download lock and
-  re-checks only after a waiting state.
+  re-checks only after a waiting state; a pinned model is pulled through
+  Lemonade then verified in the HF cache (a mismatch is purged and deleted),
+  a present blob skips the pull, and the no-Lemonade fallback writes the HF
+  layout Lemonade reads.
 severity: high
 size: long
 
@@ -25,15 +28,15 @@ preconditions:
   - cargo is available in PATH
 
 critical_path:
-  - step: "twelve arms: the fake-registry fixture, the shipped pins, the launch trigger"
+  - step: "seventeen arms: the fake-registry fixture, the shipped pins, the launch trigger, pull-then-verify through a fake Lemonade, the HF cache layout"
     command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_download::tests 2>&1"
     timeout_ms: 900000
-    expected_behavior: "test result: ok. 12 passed"
+    expected_behavior: "test result: ok. 17 passed"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "test result: ok. 12 passed"
+  expected_log: "test result: ok. 17 passed"
   log_fields:
     spec: "inference-policy-router"
     test: "experts-permissive-auto-download"
