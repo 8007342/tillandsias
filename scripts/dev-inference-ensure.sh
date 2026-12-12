@@ -45,7 +45,7 @@
 #   blocked:install-failed:<detail>   e.g. runtime-download, pull-<model>, no-zstd
 #   blocked:not-ready-after:<seconds>s
 #   blocked:image-missing:build-inference   linux lane: no tillandsias-inference
-#                                           image — run ./build-inference.sh
+#                                           image — run scripts/build-image.sh inference
 #   blocked:container-start-failed:<cause> log=<path>
 #                                        linux lane: podman refused the container;
 #                                        <cause> is podman's last error line from
@@ -430,7 +430,7 @@ if [ "${1:-}" = "--probe-fallback" ]; then
     _pf_afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
     if [ "$_pf_rc" -eq 2 ]; then
         _pf_afford "the container fallback has no tillandsias-inference image on this host, so a host without a bare-metal engine would have no inference" \
-            "build it with ./build-inference.sh, then re-run --probe-fallback"
+            "build it with scripts/build-image.sh inference, then re-run --probe-fallback"
         # affordance-ok: the why and remedy printed just above carry this verdict's affordance
         echo "blocked:fallback:image-missing:build-inference"
         exit 1
@@ -479,7 +479,7 @@ if ! api_up; then
         ensure_container
         case "$?" in
             0) ;;
-            2) _afford "the container lane needs the tillandsias-inference image and this host has none" "build it with ./build-inference.sh, then re-run scripts/dev-inference-ensure.sh"; echo "blocked:image-missing:build-inference"; exit 1 ;;
+            2) _afford "the container lane needs the tillandsias-inference image and this host has none" "build it with scripts/build-image.sh inference, then re-run scripts/dev-inference-ensure.sh"; echo "blocked:image-missing:build-inference"; exit 1 ;;
             *)
                 _cause="$(tail -c +"$(( ${_log_mark:-0} + 1 ))" "$LOG" 2>/dev/null \
                     | grep -iE 'error|denied|no such|not found|failed' | tail -n 1 \
