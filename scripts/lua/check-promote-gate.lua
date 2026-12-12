@@ -1,7 +1,9 @@
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN XDG_CONFIG_HOME GH_CONFIG_DIR
--- @trace order:2296-pn45, order:2252-ck7h, spec:ci-release
+-- @trace order:2296-pn45, order:2252-ck7h, order:2802-uqt4, spec:ci-release
 --
 -- check-promote-gate.lua — may this exact release tag be promoted to stable? Only when
+-- (since 2802-uqt4 a pass ATTESTATION REF for the tag's commit counts as that platform's
+-- record; see the block above the verdict)
 -- each of linux, darwin and windows has a smoke PASS record for THAT tag in the ledger,
 -- and the land queue is idle (coordinator 2026-11-24, bundle landing phase 4).
 -- scripts/promote-stable.sh asks it; it promotes nothing and writes nothing.
@@ -113,6 +115,36 @@ for _, l in ipairs(text.lines(events)) do
         end
     end
 end
+-- THE ATTESTATION REFS (order 2802-uqt4, coordinator 2026-12-11: every platform judged by
+-- one source). check-smoke-attested.lua decides refs/attest/smoke/<darwin|msys|linux>/<commit>
+-- for the tag's commit, and promote-stable's evidence gate counts the same answer. A platform
+-- the decider passes counts as a pass here too, unless the latest ledger record for it is a
+-- fail: a recorded failure is a measurement, and a ref does not outvote it. Only the judged
+-- shapes count (ok rc 0, refused rc 1, each with a commit sha); anything else judged nothing.
+local ATT_NAME = { darwin = "darwin", msys = "windows", linux = "linux" }
+local ac, aout = run({ PLAN, "script", "run", "scripts/lua/check-smoke-attested.lua", "--", "--version", TAG })
+local alines = text.lines(aout)
+local alast = alines[#alines] or ""
+local apass, asha = {}, nil
+local okl, oksha = alast:match("^ok:smoke%-attested:(%x+):([%l,]+)$")
+if ac == 0 and okl then
+    asha = okl
+    for q in oksha:gmatch("[^,]+") do if ATT_NAME[q] then apass[ATT_NAME[q]] = q end end
+elseif ac == 1 then
+    local rsha, rbad = alast:match("^refused:smoke%-attested:(%x+):(.*)$")
+    if rsha then
+        asha = rsha
+        for q, p in pairs(ATT_NAME) do
+            if not (" " .. rbad .. " "):find(" " .. q .. "=", 1, true) then apass[p] = q end
+        end
+    end
+end
+for _, p in ipairs(PLATFORMS) do
+    if apass[p] and not (got[p] and got[p].v:match("^fail:")) then
+        got[p] = { ts = "attest", v = "pass", host = "refs/attest/smoke/" .. apass[p] .. "/" .. asha }
+    end
+end
+
 if got.malformed then bad[#bad + 1] = "record=malformed" end
 local good = {}
 for _, p in ipairs(PLATFORMS) do
@@ -132,7 +164,7 @@ if mc ~= 0 or not q then bad[#bad + 1] = "queue=unreadable"
 elseif q ~= "queue:idle" then bad[#bad + 1] = "queue=" .. q:sub(7) end
 
 if #bad > 0 then
-    out.line("  why: promotion needs a smoke PASS record per platform for exactly " .. TAG .. " on row " .. ROW .. ", an idle land queue and trunk's own ledger")
+    out.line("  why: promotion needs a smoke PASS per platform for exactly " .. TAG .. " (a pass attestation ref for its commit, or a smoke-record on row " .. ROW .. "), an idle land queue and trunk's own ledger")
     out.line("  remedy: run the missing smoke and append its smoke-record event (grammar in this script's header); update this checkout; wait for the queue. "
         .. "An unmeasured credential step blocks; the override needs the operator's recorded approval: --allow-unmeasured <platform> --approval <row>")
     verdict.emit("refused:promote-gate:" .. TAG .. ":" .. table.concat(bad, " "), 1)
