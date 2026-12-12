@@ -796,6 +796,7 @@ specs:
   - litmus:context-budget
   - litmus:macos-local-chat-profile
   - litmus:forge-start-router
+  - litmus:forge-opencode-router-cloud-mode
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command

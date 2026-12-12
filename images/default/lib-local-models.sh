@@ -287,8 +287,12 @@ const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
 # cloud subagents to OpenCode's config. Big Pickle is in the overlay; with an
 # OpenCode OpenAI login the latest Luna, Terra, Sol and Astra (and -fast) are
 # added. Login PRESENCE comes from `opencode auth list` (provider names only);
-# no credential is read here. The allowed list goes to the router's
-# OPENCODE_ROUTER_CLOUD_FILE. Fail soft: one note: line, return 0.
+# no credential is read here. The helper prints the config (line 1) and the
+# allowed list (`cloud-list:` lines); THIS shell writes the list to the
+# router's OPENCODE_ROUTER_CLOUD_FILE, the same default path the router reads.
+# The helper cannot: the file is in $TMPDIR, outside the repository root that
+# the runtime's fs.* is scoped to (order 2809-uwxq). Fail soft: one note: line,
+# return 0.
 opencode_cloud_agents_config() {
     local oc="$1" cfg="$2" lua="" c plan dir first
     local list="${OPENCODE_ROUTER_CLOUD_FILE:-${TMPDIR:-/tmp}/opencode-router-cloud.txt}"
@@ -301,12 +305,13 @@ opencode_cloud_agents_config() {
     timeout 20 "$oc" auth list </dev/null >"$dir/auth" 2>/dev/null || true
     timeout 20 "$oc" models openai </dev/null >"$dir/models" 2>/dev/null || true
     OPENCODE_CONFIG_FILE="$cfg" OPENCODE_AUTH_LIST_FILE="$dir/auth" OPENCODE_MODELS_FILE="$dir/models" \
-        OPENCODE_CLOUD_LIST_OUT="$list" "$plan" script run --helper "$lua" > "$cfg.tmp" 2>/dev/null || true
-    rm -rf "$dir"
-    IFS= read -r first < "$cfg.tmp" || first=""
+        "$plan" script run --helper "$lua" > "$dir/out" 2>/dev/null || true
+    IFS= read -r first < "$dir/out" || first=""
     case "$first" in
-        "{"*) mv -f "$cfg.tmp" "$cfg"; echo "note:cloud-agents:added ($(tr '\n' ' ' < "$list" 2>/dev/null))" ;;
-        *) rm -f "$cfg.tmp"; echo "note:cloud-agents:not-added (${first:-helper gave no output})" ;;
+        "{"*) printf '%s\n' "$first" > "$cfg.tmp" && mv -f "$cfg.tmp" "$cfg"
+              sed -n 's/^cloud-list://p' "$dir/out" > "$list.tmp" && mv -f "$list.tmp" "$list"
+              rm -rf "$dir"; echo "note:cloud-agents:added ($(tr '\n' ' ' < "$list" 2>/dev/null))" ;;
+        *) rm -rf "$dir"; echo "note:cloud-agents:not-added (${first:-helper gave no output})" ;;
     esac
     return 0
 }
