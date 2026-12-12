@@ -8689,7 +8689,7 @@ GPU1:
     /// something.
     ///
     /// The packet names scripts/test-capability-row-check.sh as the home for
-    /// this. It is not: that fixture drives check-capability-row.sh and tests
+    /// this. It is not: that fixture drives check-capability-row.lua and tests
     /// whether a row is PRESENT and FRESH, which is a different property from
     /// how a device is CLASSIFIED, and it cannot reach this decision without
     /// fabricating a sysfs tree for the Rust probe to walk. The discriminator

@@ -962,7 +962,7 @@ archive_check_log() {
     # would only flatten the rolling averages — not emitted). Best-effort by
     # timing_emit's own contract; the ~15ms spawn is noise on a minutes-long
     # phase (the microseconds bound applies to the 8s --check gate, whose
-    # phases batch through --emit-timing-batch instead).
+    # phases batch through metrics-emit timing-batch instead, 2804-rvnj).
     if [[ "$status" != "skipped" && "$_acl_dur" -gt 0 ]]; then
         local _acl_rc=0
         [[ "$status" == "fail" ]] && _acl_rc=1

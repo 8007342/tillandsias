@@ -1,0 +1,62 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: instant-prebuild-preexisting-reds
+    order: 2817-sbak
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [gate, litmus, ci-release]
+    related: [2815-heta, 2813-xihx]
+    title: "four instant pre-build litmus reds that predate 2815-heta (red on 9174b9b53)"
+    context: |
+      Found by 2815-heta's classification of the instant pre-build suite (memo, 2026-12-12, worktree with no target/,
+      only the runner variable set). Each is red on the pre-sweep tip 9174b9b53 too. First failing lines:
+        - litmus:uninstall-preserves-vm-image (app-lifecycle): "[STEP 4/5] ESCAPE HATCH STAYS HONEST: --wipe on macOS
+          does remove the VM image ... (timeout: 15s)" (passes when run alone; likely a timeout under load)
+        - litmus:gate-step-private-metrics-fallback (ci-release): "FAIL: 1 FOREIGN an id-less record in the shared path
+          does not refuse the clean step — got: rc=1"
+        - litmus:deciders-within-door-deadline (ci-release): "note: timeout=timeout runner=<plan-lane release binary>"
+        - litmus:ensure-toolbox-include-shape (dev-build): "[tillandsias-builder] Creating 'tillandsias-builder' toolbox
+          (first run)..." (it tries to create a toolbox that already exists, or runs inside one)
+    next_action: "take each in turn: reproduce alone, decide real versus host, fix or allowlist with a reason; one commit per litmus"
+    exit_criteria:
+      - "each of the four is green on memo or carries a typed skip naming the host condition"
+    verifiable_closure: "the instant pre-build suite on memo shows none of the four red"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M (four independent items). The full table is in the #2365 thread.
+    events:
+    - {type: filed, ts: "2026-12-12T04:34:08Z", host: memo, summary: "coordinator asked for the pre-existing reds as one row"}
+  - packet_id: instant-prebuild-flakes
+    order: 2817-p6v8
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [gate, litmus, flake]
+    related: [2815-heta, 2817-sbak]
+    title: "four instant pre-build litmuses that flip red and green between runs"
+    context: |
+      Found by 2815-heta's classification (memo, 2026-12-12). Each was red in the full suite run and green on a
+      single --test rerun:
+        - litmus:cycle-batch-triage-shape (ci-release): "FAIL: nix-less host lost capability-clean work too"
+        - litmus:selector-urgency-not-inert-shape (ci-release): "FAIL: urgency inert or missing ( vs )", with both sides
+          empty, which suggests a timing or contention read
+        - litmus:forge-plan-expert-build-shape (forge-environment-discoverability): step 10 cargo test rc=101; probably
+          a host cargo/linker failure outside the toolbox, not a flake
+        - litmus:plan-only-push-lane-shape (methodology-accountability): "FAIL: rc=1" at step 6 ACCEPT 767-iukh
+          (check-mo-full-attestations refused); red on a rerun too, so it may be real rather than a flake
+    next_action: "rerun each 10 times alone and 3 times inside the full suite; name the shared state or contention; fix, or reclassify into 2817-sbak when consistently red"
+    exit_criteria:
+      - "each is either deterministic green or moved to a real-bug row with its cause"
+    verifiable_closure: "10 consecutive green runs per litmus inside the instant suite on memo"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-12T04:34:08Z", host: memo, summary: "coordinator asked for the flakes as one row"}

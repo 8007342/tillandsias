@@ -1,10 +1,13 @@
--- @trace order:1223-wzc4, order:1931-66u5, order:2373-f26m
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+-- @trace order:1223-wzc4, order:1931-66u5, order:2373-f26m, order:2814-nxrf
 --
--- test-fleet-activity.lua — scripts/fleet-activity.sh names HOSTS by the address's domain,
+-- test-fleet-activity.lua — scripts/lua/fleet-activity.lua names HOSTS by the address's domain,
 -- buckets addresses that name none, and refuses rather than answering when it cannot look.
 -- Two worlds on purpose: a scratch repository, and the REAL one, because a hermetic world
 -- holds only what its author thought of (the first real run bucketed a live host whose
--- address ends .local). Ported from the .sh (2373-f26m).
+-- address ends .local). Ported from the .sh (2373-f26m). Since 2814-nxrf the subject is
+-- the Lua port, run by the plan binary: its refusals are refused: (exit 2) and its empty
+-- window skip:, where the .sh printed fail: and skipped:.
 --
 --   1 the root seam and --ref are honoured: the scratch repo's exactly 4 commits
 --   2 a shared provider is an unattributed BUCKET   3 and never a host row
@@ -20,11 +23,14 @@
 local fixture = require "common.fixture"
 local T = fixture.new("fleet-activity")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
-local CHECK = ROOT .. "/scripts/fleet-activity.sh"
-if not fs.exists("scripts/fleet-activity.sh") then T:skip("no-check-script") end
+local CHECK = "scripts/lua/fleet-activity.lua"
+if not fs.exists(CHECK) then T:skip("no-check-script") end
+-- Resolved HERE and handed down absolute: the subject's env drops TILLANDSIAS_*.
+local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+if RUNNER == "" then RUNNER = fixture.plan_binary() end
+if RUNNER == "" then T:skip("no-plan-binary") end
 local function activity(e, timeout_ms, ...)
-    local argv = { SH, CHECK }
+    local argv = { RUNNER, "script", "run", ROOT .. "/" .. CHECK, "--" }
     for _, a in ipairs({ ... }) do argv[#argv + 1] = a end
     argv.cwd, argv.env, argv.env_unset, argv.timeout_ms = ROOT, e, { "TILLANDSIAS_*" }, timeout_ms
     local r = T:run(argv)
@@ -82,14 +88,14 @@ local Q = T:git_repo("quiet")
 T:must{ "git", "-C", Q.abs, "commit", "-q", "--amend", "--no-edit", "--date", "2001-01-01T00:00:00Z", env_unset = { "GIT_*" },
     env = { GIT_COMMITTER_DATE = "2001-01-01T00:00:00Z" } }
 o = last(activity({ TILLANDSIAS_FLEET_ACTIVITY_ROOT = Q.abs }, 60000, "--ref", "HEAD", "--since", "1.seconds"))
-T:arm("5 an empty window is skipped, not zero hosts", o:find("^skipped:fleet%-activity:no%-commits:"), o)
+T:arm("5 an empty window is skipped, not zero hosts", o:find("^skip:fleet%-activity:no%-commits:"), o)
 o = last(activity(nil, 60000, "--ref", "refs/heads/no-such-ref-1223"))
-T:arm("6 an unresolvable ref refuses", o:find("^fail:fleet%-activity:bad%-ref:"), o)
+T:arm("6 an unresolvable ref refuses", o:find("^refused:fleet%-activity:bad%-ref:"), o)
 o = last(activity(nil, 10000, "--no-such-flag"))
-T:arm("7 an unknown argument examines nothing", o:find("^fail:fleet%-activity:unknown%-argument:"), o)
+T:arm("7 an unknown argument examines nothing", o:find("^refused:fleet%-activity:unknown%-argument:"), o)
 for _, flag in ipairs{ "--since", "--ref" } do
     local all, r = activity(nil, 10000, flag)
-    T:arm("7 " .. flag .. " with no value refuses and terminates", r.status == "exited" and last(all, r):find("^fail:fleet%-activity:missing%-value:"), tostring(r.status) .. " " .. all)
+    T:arm("7 " .. flag .. " with no value refuses and terminates", r.status == "exited" and last(all, r):find("^refused:fleet%-activity:missing%-value:"), tostring(r.status) .. " " .. all)
 end
 local newest = ct() or now
 local why = {}

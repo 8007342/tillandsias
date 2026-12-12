@@ -29,6 +29,8 @@ use tillandsias_plan::{
 // @trace order:984-i4k2
 #[path = "source_revision.rs"]
 mod source_revision;
+// ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
+mod metrics_emit;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -116,6 +118,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology",
     "methodology-ask",
     "metrics-log-path",
+    "metrics-emit",
     "wip-check-added",
     "methodology-index",
     "msg",
@@ -529,6 +532,9 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
+    "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
+    "                                     --emit-* writers, same bytes); always exits 0.\n",
     "           wip-check-added <fragment.yaml>...\n",
     "                                     ORDER 2806-gfdp: refuse added fragments that file a row at\n",
     "                                     in_progress past its host's WIP limit (the set-field count).\n",
@@ -1192,6 +1198,17 @@ fn cmd_ask(args: &[String], index: &Path) {
     // runtime substrate failing to come up is a hard error.
     let unknown_freshness =
         || tillandsias_plan::answer::Freshness::new("unknown".to_string(), "unknown".to_string());
+    // ORDER 2812-hm9s: spec_answer's `ask` answers the typed not-ready while
+    // the spec index is still being built.
+    if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(
+        tillandsias_plan::spec_index::resolve_dir().as_deref(),
+    ) {
+        println!(
+            "{}",
+            tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+        );
+        return;
+    }
     let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
         Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
         Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
@@ -6561,6 +6578,11 @@ fn main() {
     if args[0] == "policy" {
         run_policy(&args[1..]);
     }
+    // ORDER 2804-rvnj: early, like metrics-log-path: it reads no ledger, and a
+    // metrics write must never fail (or slow) the step it measures.
+    if args[0] == "metrics-emit" {
+        metrics_emit::run(&args[1..]);
+    }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
         if base.is_empty() {
@@ -6845,7 +6867,16 @@ fn main() {
             );
             std::process::exit(2);
         }
-        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+        let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
+        // ORDER 2812-hm9s: a build in progress answers the typed not-ready.
+        if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(resolved.as_deref()) {
+            println!(
+                "{}",
+                tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+            );
+            return;
+        }
+        let dir = match resolved {
             Some(d) => PathBuf::from(d),
             None => {
                 println!(
