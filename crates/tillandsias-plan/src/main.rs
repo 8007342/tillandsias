@@ -119,6 +119,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology-ask",
     "metrics-log-path",
     "metrics-emit",
+    "wip-check-added",
     "methodology-index",
     "msg",
     "next",
@@ -534,6 +535,9 @@ const USAGE: &str = concat!(
     "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
     "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
     "                                     --emit-* writers, same bytes); always exits 0.\n",
+    "           wip-check-added <fragment.yaml>...\n",
+    "                                     ORDER 2806-gfdp: refuse added fragments that file a row at\n",
+    "                                     in_progress past its host's WIP limit (the set-field count).\n",
     "           metrics-log-path <basename> [repo-root]\n",
     "                                     ORDER 1125-92xa. Where THIS BINARY would put a metrics log:\n",
     "                                     <checkout>/.cache/metrics/<basename>, falling back to /tmp when\n",
@@ -1523,6 +1527,33 @@ fn claim_story_of(
                 .map(|v| v.trim().to_string())
         })
         .filter(|v| !v.is_empty())
+}
+
+/// ORDER 2806-gfdp — the hosts that would exceed `cap` once the `added` rows
+/// (pid, order, host) are counted with what each host already `held` (loose,
+/// in_progress orders). Each refusal is (host, total, every order it would hold).
+fn wip_over_limit(
+    held: &std::collections::BTreeMap<String, Vec<String>>,
+    added: &[(String, String, String)],
+    cap: usize,
+) -> Vec<(String, usize, Vec<String>)> {
+    let mut by_host: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (_, order, host) in added {
+        by_host
+            .entry(host.as_str())
+            .or_default()
+            .push(order.clone());
+    }
+    let mut out = Vec::new();
+    for (host, new) in by_host {
+        let mut all = held.get(host).cloned().unwrap_or_default();
+        all.extend(new);
+        if all.len() > cap {
+            out.push((host.to_string(), all.len(), all));
+        }
+    }
+    out
 }
 
 /// ORDER 1367-2sbc — the WIP limit lives in ONE place, the methodology rule
@@ -9455,6 +9486,107 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                     std::process::exit(1);
                 }
             }
+        }
+        // ORDER 2806-gfdp — a row FILED at in_progress is a claim, so it meets
+        // the same WIP limit set-field enforces (1367-2sbc). The plan-only
+        // lane and the gate pass the fragments a push ADDS; see wip_over_limit.
+        "wip-check-added" => {
+            let frag_dir = fragments::fragment_dir(&index);
+            let (cap, cap_source) = wip_limit_of(&index);
+            let mut added: Vec<(String, String, String)> = Vec::new(); // (pid, order, host)
+            for path in &args[1..] {
+                let Ok(text) = std::fs::read_to_string(path) else {
+                    eprintln!("could-not-run:wip-check-added:unreadable:{path}");
+                    std::process::exit(2);
+                };
+                let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+                    continue;
+                };
+                let Some(pkts) = doc.get("packets").and_then(|v| v.as_sequence()) else {
+                    continue;
+                };
+                for pk in pkts {
+                    if pk.get("status").and_then(|v| v.as_str()) != Some("in_progress") {
+                        continue;
+                    }
+                    let Some(pid) = pk.get("packet_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let order = pk
+                        .get("order")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(pid)
+                        .to_string();
+                    // The claiming host: the fold's own lease (as set-field reads it), else
+                    // the row's own `claimed` event, else nothing to count against.
+                    let host = ledger
+                        .status_lease_of(pid)
+                        .map(|(h, _)| h.to_string())
+                        .or_else(|| {
+                            pk.get("events")
+                                .and_then(|e| e.as_sequence())
+                                .and_then(|ev| {
+                                    ev.iter().rev().find_map(|e| {
+                                        (e.get("type").and_then(|t| t.as_str()) == Some("claimed"))
+                                            .then(|| {
+                                                e.get("host")
+                                                    .and_then(|h| h.as_str())
+                                                    .map(str::to_string)
+                                            })
+                                            .flatten()
+                                    })
+                                })
+                        });
+                    if let Some(h) = host
+                        && claim_story_of(&ledger, &frag_dir, pid).is_none()
+                        && pk.get("story").is_none()
+                    {
+                        added.push((pid.to_string(), order, h));
+                    }
+                }
+            }
+            let added_pids: std::collections::BTreeSet<&str> =
+                added.iter().map(|a| a.0.as_str()).collect();
+            let mut held: std::collections::BTreeMap<String, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for p in &ledger.packets {
+                let Some(pid) = str_field(p, "packet_id") else {
+                    continue;
+                };
+                if added_pids.contains(pid) || str_field(p, "status") != Some("in_progress") {
+                    continue;
+                }
+                let Some((h, _)) = ledger.status_lease_of(pid) else {
+                    continue;
+                };
+                if claim_story_of(&ledger, &frag_dir, pid).is_some() {
+                    continue;
+                }
+                held.entry(h.to_string())
+                    .or_default()
+                    .push(str_field(p, "order").unwrap_or(pid).to_string());
+            }
+            let refusals = wip_over_limit(&held, &added, cap);
+            if refusals.is_empty() {
+                println!(
+                    "ok:wip-check-added:{} added in_progress row(s) within the limit {cap}",
+                    added.len()
+                );
+                return;
+            }
+            for (host, n, orders) in &refusals {
+                println!(
+                    "refused:wip-check-added:wip-limit:{n}/{cap} — {host} would hold {n} in_progress packet(s) outside a story: {} (2806-gfdp; the limit is {cap}, from {cap_source}).",
+                    orders.join(", ")
+                );
+            }
+            eprintln!(
+                "  why: a row filed directly at in_progress is a claim, and set-field refuses a claim past the WIP limit (1367-2sbc)"
+            );
+            eprintln!(
+                "  remedy: file the row at ready and claim it with set-field once a held packet is terminal or released (set-field --over-wip \"<why>\" records an override)"
+            );
+            std::process::exit(1);
         }
         "status" => {
             let Some(reference) = args.get(1) else {

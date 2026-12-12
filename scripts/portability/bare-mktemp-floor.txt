@@ -18,7 +18,6 @@ scripts/litmus-covering-specs.sh 3
 scripts/local-ci.sh 6
 scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
-scripts/select-work-batch.sh 4
 scripts/test-gate-stamp-memoization.sh 1
 scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1

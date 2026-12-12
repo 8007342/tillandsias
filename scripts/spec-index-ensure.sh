@@ -485,6 +485,42 @@ _refuse_unwritable() {
 # derivation applies to an explicit endpoint (967-xq5e).
 _stage_parent="${TILLANDSIAS_SPEC_INDEX_TMPDIR:-$INDEX_ROOT}"
 mkdir -p "$_stage_parent" 2>/dev/null || true
+
+# ── OWNERSHIP OF LOCK AND STAGING (order 2828-f77a) ─────────────────────────
+# The root lives on the per-project cache VOLUME, which outlives the forge. A
+# forge removed mid-build (podman rm -f: SIGKILL, no EXIT trap) leaves its
+# .build.lock and its staging dir behind, and the pid inside names a process in
+# a pid namespace that no longer exists. `kill -0` from the next forge then
+# asks about an unrelated pid — often alive (small container pids repeat) — so
+# the dead lock read `already-building` forever, no batch ever ran, and the
+# chunk store never grew (lenovinha 2026-12-12: reused=0 on every launch, four
+# leaked staging dirs). So each owner records host (uname -n: the container) +
+# pid, and the live builder touches its pid file after every batch. An owner is
+# stale when it is on THIS host and its pid is dead, or on another host and its
+# heartbeat is older than TILLANDSIAS_SPEC_INDEX_STALE_S (a live foreign builder
+# on a shared volume heartbeats well inside that; the default 900 s exceeds
+# the 300 s ceiling on one embed request).
+_SI_HOST="$(uname -n 2>/dev/null || echo unknown)"
+_si_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+_si_owner_stale() {
+    local d="$1" pid host ref age
+    pid="$(tr -d '[:space:]' < "$d/pid" 2>/dev/null)" || pid=""
+    host="$(tr -d '[:space:]' < "$d/host" 2>/dev/null)" || host=""
+    if [ -n "$pid" ] && [ "$host" = "$_SI_HOST" ]; then
+        kill -0 "$pid" 2>/dev/null && return 1
+        return 0
+    fi
+    ref="$d/pid"; [ -e "$ref" ] || ref="$d"
+    age=$(( $(date +%s) - $(_si_mtime "$ref") ))
+    [ "$age" -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ]
+}
+_si_claim() { printf '%s\n' "$$" > "$1/pid"; printf '%s\n' "$_SI_HOST" > "$1/host"; }
+for _si_d in "$_stage_parent"/.spec-index-ensure.*; do
+    [ -d "$_si_d" ] || continue
+    if _si_owner_stale "$_si_d"; then
+        rm -rf "$_si_d" && echo "spec-index: removed stale staging dir $_si_d (2828-f77a)" >&2
+    fi
+done
 work="$(mktemp -d "$_stage_parent/.spec-index-ensure.XXXXXX" 2>/dev/null)" || {
     # Fall back to the ambient TMPDIR rather than refusing: a host whose index
     # root is momentarily unwritable is worse off with no build at all than
@@ -493,6 +529,7 @@ work="$(mktemp -d "$_stage_parent/.spec-index-ensure.XXXXXX" 2>/dev/null)" || {
         _afford "no staging directory could be made under the index root or under TMPDIR, so nothing can be built" "free space or fix permissions on TMPDIR (or point TMPDIR at a writable directory), then re-run scripts/spec-index-ensure.sh"; echo "blocked:spec-index:no-tmpdir"; exit 1; }
     echo "spec-index: staging in ${TMPDIR:-/tmp} — could not create a staging dir under $_stage_parent (964-zedm)" >&2
 }
+_si_claim "$work"
 LOCK_DIR=""
 _cleanup() {
     rm -rf "$work"
@@ -628,9 +665,11 @@ fi
 # builders on one endpoint, which is exactly what this exists to prevent.
 LOCK_DIR="$INDEX_ROOT/.build.lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    # A stale lock from a killed builder must not wedge the index forever.
-    if [ -f "$LOCK_DIR/pid" ] && ! kill -0 "$(cat "$LOCK_DIR/pid" 2>/dev/null)" 2>/dev/null; then
-        rm -rf "$LOCK_DIR"
+    # A stale lock from a killed builder must not wedge the index forever
+    # (2828-f77a: dead here, or a foreign owner whose heartbeat stopped).
+    if _si_owner_stale "$LOCK_DIR"; then
+        echo "spec-index: reclaimed stale build lock (pid $(cat "$LOCK_DIR/pid" 2>/dev/null) on $(cat "$LOCK_DIR/host" 2>/dev/null || echo unknown-host)) (2828-f77a)" >&2
+        rm -rf "$LOCK_DIR" "$INDEX_ROOT/.build.progress"
         mkdir "$LOCK_DIR" 2>/dev/null || { LOCK_DIR=""; echo "skip:spec-index:locked"; exit 0; }
     else
         LOCK_DIR=""
@@ -638,7 +677,11 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
         exit 0
     fi
 fi
-printf '%s\n' "$$" > "$LOCK_DIR/pid"
+_si_claim "$LOCK_DIR"
+# 2828-f77a: progress from the moment the lock is held, so a reader in this
+# window answers not-ready:spec-index:building, never unsupported. The todo is
+# the whole corpus until the delta below narrows it.
+printf '0 %s %s %s\n' "$n_chunks" "$n_chunks" "$(date +%s)" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
 
 # DOUBLE-CHECK UNDER THE LOCK. Another builder may have published this exact
 # fingerprint between our miss above and our acquisition here; re-embedding it
@@ -829,6 +872,7 @@ _yield_to_gates() {
 # 2812-hm9s: the embed start, recorded as the 4th progress field so a reader
 # can estimate retry_after_s from the measured rate (done / elapsed).
 _embed_started="$(date +%s)"
+printf '0 %s %s %s\n' "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
 for part in "$work"/b/part-*; do
     [ -e "$part" ] || break
     _yield_to_gates
@@ -981,6 +1025,7 @@ for part in "$work"/b/part-*; do
     # Progress for readers (2810-m76n): "<done> <todo> <chunks> <started-epoch>" (2812-hm9s).
     _embed_done=$(( ${_embed_done:-0} + got ))
     printf '%s %s %s %s\n' "$_embed_done" "$n_todo" "$n_chunks" "$_embed_started" > "$INDEX_ROOT/.build.progress" 2>/dev/null || true
+    touch "$LOCK_DIR/pid" "$work/pid" 2>/dev/null || true   # heartbeat (2828-f77a)
     # 2810-m76n: persist this batch NOW, so a killed run keeps it.
     if [ -n "$STORE_DIR" ]; then
         _bdims="$(head -1 "$work/batch-vecs.jsonl" | awk '{ print gsub(/,/, ",") + 1 }')"

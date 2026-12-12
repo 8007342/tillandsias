@@ -1745,7 +1745,7 @@ distributed_work:
       `/meta-orchestration` calls on different agents and harnesses drain the
       plan in predictable chunks instead of scattering.
     authority: >
-      Operator directive 2026-08-09. Implemented by scripts/select-work-batch.sh
+      Operator directive 2026-08-09. Implemented by scripts/lua/select-work-batch.lua
       and consumed by skills/advance-work-from-plan and skills/meta-orchestration.
     the_tier_already_exists: >
       The layer between "release" and "packet" is `release_target:
@@ -1839,7 +1839,7 @@ distributed_work:
         security surfaces are opus. Size is the filer's estimate of
         judgment, not of hours; estimated_hours stays what it is.
       selection: >
-        A session STATES its tier (`select-work-batch.sh <role> --tier <t>`
+        A session STATES its tier (`select-work-batch.lua -- <role> --tier <t>`
         or TILLANDSIAS_MODEL_TIER); nothing is inferred from a model name.
         OPERATOR RULING 2026-09-27: "No size tags get Opus" — an UNTAGGED
         row's tier is opus. implementer_tier is a FLOOR: a caller at tier T
@@ -1937,7 +1937,7 @@ distributed_work:
           FIRST run the batch selector — it applies [[cycle_batch_triage]] and
           answers "what should THIS cycle take?", which flat ranking does not:
 
-            scripts/select-work-batch.sh <role> [--budget N] [--seed S]
+            tillandsias-plan script run scripts/lua/select-work-batch.lua -- <role> [--budget N] [--seed S]
 
           It emits one cohesive, minimax-ranked, budgeted batch drawn from a
           single epic (`release_target`), plus a `triage:` line reporting epic
@@ -1992,7 +1992,7 @@ distributed_work:
         gemini, ...) MUST prefer a ready packet tagged
         [harness-validation, <that harness>] over the general backlog — an
         OpenCode forge claims the OpenCode validation packet, never a random
-        platform packet. scripts/select-work-batch.sh implements this: the
+        platform packet. scripts/lua/select-work-batch.lua implements this: the
         affinity pick takes the batch HEAD (above the order-645 urgent slot —
         a validation forge that defers its own validation never validates its
         harness) and the header confesses it with `harness=<packet_id>`.
@@ -2020,7 +2020,7 @@ distributed_work:
         YES — a forge cycle MAY drain more than one plan packet. It drains as
         much of the batch as fits the 600s launch envelope, taken as ONE story.
         The bound is TIME, never a count. No budget NUMBER lives here:
-        scripts/select-work-batch.sh is the sole authority for all of them,
+        scripts/lua/select-work-batch.lua is the sole authority for all of them,
         forge and non-forge, defaults and TILLANDSIAS_CYCLE_BUDGET bounds.
       supersedes: >
         The static 1-packet-per-cycle limit on forge sessions; and (831-ezea)

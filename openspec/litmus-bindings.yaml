@@ -232,7 +232,7 @@ specs:
   - litmus:github-actions-budget
   - litmus:ci-release-toolchain-shape
   - litmus:bootstrap-sourced-allowlisted
-  - litmus:select-work-batch-parity
+  - litmus:select-work-batch
   - litmus:smoke-in-place-linux-lane
   - litmus:release-cosign-sign-retry
   - litmus:cycle-metrics-fixtures-pin-logs-shape
@@ -796,6 +796,7 @@ specs:
   - litmus:context-budget
   - litmus:macos-local-chat-profile
   - litmus:forge-start-router
+  - litmus:forge-opencode-router-cloud-mode
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -903,6 +904,7 @@ specs:
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
   - litmus:cycle-metrics-experts-parity
+  - litmus:credential-upstream-auth-parity
   - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
@@ -1550,6 +1552,7 @@ specs:
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
+  - litmus:spec-index-build-window
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   - litmus:experts-acceptance-a-retrieval

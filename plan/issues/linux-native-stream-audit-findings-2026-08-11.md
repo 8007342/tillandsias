@@ -134,3 +134,29 @@ Both children carry `release_target: socket-audit-master`,
 (no-poll-remains + subscribe-to-event + a litmus assertion). Filed in fragment
 `plan/index.d/20260811t045000z-156-audit-children-linux-mutable.yaml`, which also
 carries the `progress` event on packet 156. Packet 156 remains `ready`.
+
+## Trunk re-grade, 2026-12-12 (yoga, order 2829-we6q, trunk fe8bcdda4)
+
+The 2026-08-11 grades below were taken before orders 153/230/231 gave the
+headless vsock connection a long-lived reader and server-push topics. Re-read at
+trunk, **per transport**: the two transports now grade differently, and the old
+table blurred them. Paths are under `crates/tillandsias-headless/src/`. Line
+numbers are source claims at fe8bcdda4. Every PASS that rests on a measurement
+names its test.
+
+Measurement, yoga 2026-12-12:
+`scripts/with-tillandsias-builder.sh cargo test -p tillandsias-headless --features listen-vsock -- set_phase_pushes_vm_status_on_change slow_client_1000ms_lag_does_not_delay_fast_client pty_write_wedge_kills_session`
+gave `3 passed; 0 failed`.
+
+| SC | Headless vsock (`vsock_server.rs`) | Tray unix socket (`tray/mod.rs`) |
+|----|-----|-----|
+| SC-06 | **PASS.** One reader task per connection: it is spawned once at `:1302` and loops on `read_framed_envelope` until EOF or an error. | **PARTIAL, unchanged.** `handle_control_connection` (`:1187`) reads ONE envelope. Only `Hello` keeps the stream, as a broadcast subscriber. Request/reply variants are served on a fresh connection each. |
+| SC-08 | **PASS.** `'connection: loop` (`:1352`) runs until shutdown, EOF or a failed write. | **PARTIAL, unchanged.** Same site as SC-06. |
+| SC-09 | **PASS, was VIOLATED.** `VmStatusPush` is broadcast on every phase change. The test `set_phase_pushes_vm_status_on_change` (`:2715`) checks that the push is queued immediately, but NOT that it arrives on the wire within 500ms. The wire bound is measured by the SC-10 test. | **N/A.** The tray is the phase source, so it pushes nothing to itself. |
+| SC-10 | **PASS (measured).** `slow_client_1000ms_lag_does_not_delay_fast_client` (`:3675`): a client that stops reading for 1000ms does not delay a second client past 500ms. **Reading note:** each subscriber has its own `broadcast` receiver, capacity 16 (`:291`). A receiver that falls more than 16 frames behind SKIPS the missed frames (`Lagged`), and the next frame carries the full current state. The producer drops nothing; the slow consumer loses intermediate transitions by design. | **PASS (source claim, unmeasured), with a fairness gap.** `broadcast_control_envelope` (`:680`) writes to subscribers one after another, blocking, under one lock. Each write has a 5s deadline (`:650`, 832-me6z), and a subscriber that misses it is dropped with a warn. So a 1000ms-slow subscriber delays delivery to every subscriber after it by up to 1000ms. No test measures this. |
+| SC-15 | **PASS.** A failed write ends the connection (e.g. `:1393`), and a lagging receiver skips rather than blocking the producer. | **PASS.** The blocking write is the backpressure, and a dead or late peer is dropped from `retain` with a warn. |
+
+Still open for 156: SC-07, SC-11 and SC-14 (SC-14 relaxed 2026-12-05), plus
+the four-agent verification. The unix SC-06/SC-08 partial stays a deliberate
+non-child (see 2026-08-11 above). The unix SC-10 fairness gap has no row: it
+is a source reading, and a measurement should come before a row.

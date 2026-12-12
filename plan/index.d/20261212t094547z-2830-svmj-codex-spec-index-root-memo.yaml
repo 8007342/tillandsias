@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: codex-mcp-spec-index-root-not-forwarded
+    order: 2830-svmj
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [spec-index, codex, mcp, local-experts]
+    related: [2828-f77a, 2812-tyme, 2773-wubi]
+    title: "codex lane: forge-plan MCP never sees FORGE_SPEC_INDEX_ROOT, so experts_retrieve reads <checkout>/.cache/spec-index while the build writes the per-project cache"
+    context: |
+      Found while diagnosing 2828-f77a (lenovinha v56.12.12.1). Codex starts MCP servers with only HOME LANG PATH PWD SHLVL USER,
+      and images/default/config-overlay/codex/register-experts.sh:98-100 forwards nothing to forge-plan. The writer
+      (lib-common.sh _forge_spec_index_root_for_session, exported in the entrypoint shell) builds under
+      $TILLANDSIAS_PROJECT_CACHE/spec-index; the codex MCP child falls back to the checkout rung. Writer and reader split.
+    next_action: "forward FORGE_SPEC_INDEX_ROOT (and TILLANDSIAS_PROJECT_CACHE, FORGE_SPEC_INDEX_DIR when set) in the codex forge-plan MCP registration; check every other registration of forge-plan in codex config the same way"
+    exit_criteria:
+      - "in the codex lane the forge-plan MCP child names the same spec-index root as the launcher"
+    verifiable_closure: "fixture runs the real register-experts.sh into a scratch codex config, starts forge-plan with codex's stripped env plus the registered env, and asserts the resolved root equals the launcher's; negative control without the forward reproduces the checkout fallback"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS. Coordinator: take right after #2379.
+    events:
+    - {type: filed, ts: "2026-12-12T09:45:47Z", host: memo, summary: "codex MCP env strips FORGE_SPEC_INDEX_ROOT"}
+    - {type: claimed, ts: "2026-12-12T09:45:47Z", host: memo, summary: "memo claims"}

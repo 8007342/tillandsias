@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: router-owned-on-disk-embed-server
+    order: 2814-pxdi
+    title: "Host router spawns and supervises a llama-server --embedding for an on-disk embedder Lemonade cannot serve"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    release_target: forge-local-experts-milestone
+    unscoreable: "a second serving backend; closure is the forge's embed pair resolving to a router-owned server over an on-disk blob with no download"
+    context: |
+      Follow-up split from 2809-hhbn (memo + macuahuitl-fedora, 2026-12-11), belongs with 397 experts-tier-backends.
+      On macOS the host lemond runs as root and reads root's HF cache, so an embedder already in the user's HF cache or
+      ollama store shows downloaded=false and cannot be served by Lemonade without a pull. Option (d), routing the embed
+      lane to the user's ollama, is preferred and tried first; this row is the general answer: one owner (the router)
+      spawns llama-server --embedding over the pinned blob, with lifecycle, a port, and residency/eviction against the
+      main model. Never copy or hardlink the blob into root's cache (that is the operator's sudo decision by another route).
+    exit_criteria:
+      - "The router starts, supervises and stops a llama-server --embedding over a pinned on-disk blob, reports it resident in GET /v1/residency, and evicts it under memory pressure against the main model"
+      - "The forge's resolve_embed_pair reaches it by name (never a numeric address) and the on-disk-not-registered remedy stops appearing on that host"
