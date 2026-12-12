@@ -93,7 +93,7 @@ local function count(out, prefix)
     return n
 end
 
-local ONE = changes("one", { "scripts/rank-refusal-hits.sh" })
+local ONE = changes("one", { "scripts/lua/rank-refusal-hits.lua" })  -- 2811-9bwa: the .sh is retired
 local SLOW = changes("slow", { "scripts/lua/test-token-instrument.lua" })
 local GUARD = changes("guard", { "build.sh" })
 
