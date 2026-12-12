@@ -94,17 +94,24 @@ pub(crate) fn serve_conn(stream: UnixStream, digest: &Digest) {
 
 /// Accept connections until `stop()` says so. One connection at a time: the
 /// events are tiny and the digest has one writer.
+///
+/// 2834-hr7z: the accept BLOCKS. It used to be non-blocking with a 100 ms
+/// nap, ten wakeups a second on an idle tray (26 ticks in 300 s, measured on
+/// yoga 2026-12-12). `stop()` is read after each accept, so a caller that must
+/// stop it sets the flag and then connects once (the tests do). The tray's
+/// resident is detached and ends with the process.
 pub(crate) fn serve(listener: UnixListener, digest: Digest, stop: impl Fn() -> bool) {
-    let _ = listener.set_nonblocking(true);
+    let _ = listener.set_nonblocking(false);
     while !stop() {
         match listener.accept() {
             Ok((s, _)) => {
-                let _ = s.set_nonblocking(false);
+                if stop() {
+                    break;
+                }
                 serve_conn(s, &digest);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            // An accept ERROR (fd exhaustion, say) backs off rather than spin;
+            // this is the error path, not the idle one.
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     }
@@ -131,7 +138,10 @@ pub(crate) fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
             return;
         }
     };
-    std::thread::spawn(move || serve(listener, digest, stop));
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("curated-socket".to_string())
+        .spawn(move || serve(listener, digest, stop));
 }
 
 #[cfg(test)]
@@ -176,6 +186,8 @@ mod tests {
             .replace(r#""total":12"#, r#""total":12,"answer":"SECRET""#);
         let got = ask(&sock, &format!("{span}\n{bad}\n"));
         stop.store(true, Ordering::SeqCst);
+        // 2834-hr7z: the accept blocks; one connection wakes it to see stop.
+        let _ = std::os::unix::net::UnixStream::connect(&sock);
         h.join().unwrap();
         assert_eq!(got[0], "ok:curated-event:router.decision", "{got:?}");
         assert!(got[1].starts_with("refused:"), "{got:?}");
@@ -242,6 +254,8 @@ mod tests {
         );
 
         stop.store(true, Ordering::SeqCst);
+        // 2834-hr7z: the accept blocks; one connection wakes it to see stop.
+        let _ = std::os::unix::net::UnixStream::connect(&sock);
         h.join().unwrap();
         let body = std::fs::read_to_string(day_file).unwrap();
         assert_eq!(body.lines().count(), 2);

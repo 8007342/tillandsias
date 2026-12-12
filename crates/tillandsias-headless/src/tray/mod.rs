@@ -466,27 +466,31 @@ impl AsyncTaskExecutor {
             .map(|worker| {
                 let shutting_down = shutting_down.clone();
                 let receiver = receiver.clone();
-                std::thread::spawn(move || {
-                    let span = span!(Level::TRACE, "async_task_executor", worker);
-                    let _guard = span.enter();
+                // 2834-hr7z: named, so a /proc reading of the tray attributes it.
+                std::thread::Builder::new()
+                    .name(format!("tray-exec-{worker}"))
+                    .spawn(move || {
+                        let span = span!(Level::TRACE, "async_task_executor", worker);
+                        let _guard = span.enter();
 
-                    loop {
-                        let next = {
-                            let rx = match receiver.lock() {
-                                Ok(rx) => rx,
-                                Err(_) => break, // poisoned — bail this worker
+                        loop {
+                            let next = {
+                                let rx = match receiver.lock() {
+                                    Ok(rx) => rx,
+                                    Err(_) => break, // poisoned — bail this worker
+                                };
+                                rx.recv()
                             };
-                            rx.recv()
-                        };
-                        match next {
-                            // A task still queued at shutdown is dropped, not run.
-                            Ok(_) if shutting_down.load(Ordering::Acquire) => break,
-                            Ok(task) => task(),
-                            // Every sender is gone: the executor shut down.
-                            Err(mpsc::RecvError) => break,
+                            match next {
+                                // A task still queued at shutdown is dropped, not run.
+                                Ok(_) if shutting_down.load(Ordering::Acquire) => break,
+                                Ok(task) => task(),
+                                // Every sender is gone: the executor shut down.
+                                Err(mpsc::RecvError) => break,
+                            }
                         }
-                    }
-                })
+                    })
+                    .expect("spawn a tray executor worker")
             })
             .collect();
 
@@ -1524,24 +1528,30 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
     // @trace spec:signal-handling, spec:vm-provisioning-lifecycle
     let watcher_handle = phase_handle.clone();
     let watcher_shutdown = Arc::clone(&shutdown);
-    std::thread::spawn(move || {
-        watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
-    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("shutdown-watch".to_string())
+        .spawn(move || {
+            watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
+        });
 
-    std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            match incoming {
-                Ok(stream) => {
-                    let subscribers = subscribers.clone();
-                    let phase_handle = phase_handle.clone();
-                    std::thread::spawn(move || {
-                        handle_control_connection(stream, subscribers, phase_handle)
-                    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("control-accept".to_string())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                match incoming {
+                    Ok(stream) => {
+                        let subscribers = subscribers.clone();
+                        let phase_handle = phase_handle.clone();
+                        std::thread::spawn(move || {
+                            handle_control_connection(stream, subscribers, phase_handle)
+                        });
+                    }
+                    Err(err) => warn!(error = %err, "control socket accept failed"),
                 }
-                Err(err) => warn!(error = %err, "control socket accept failed"),
             }
-        }
-    });
+        });
 
     Ok(())
 }
