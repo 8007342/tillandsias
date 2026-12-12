@@ -1551,6 +1551,7 @@ specs:
   - litmus:spec-index-not-ready-while-building
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
+  - litmus:experts-acceptance-a-retrieval
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime
