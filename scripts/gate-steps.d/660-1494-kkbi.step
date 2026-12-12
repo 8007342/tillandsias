@@ -14,6 +14,7 @@ STEP_ERROR="rank-refusal-hits.lua no longer ranks bare refusals by recorded hits
 STEP_OK="bare refusals ranked by recorded hits"
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-11-22 darwin ok:rank-refusal-hits:6 arms (Lua port, at 462eaf018)"
 STEP_SECOND_REGIME="yolanda 2026-11-23 msys ok:rank-refusal-hits:6 arms (Lua port)"
+STEP_SECOND_REGIME="macbookair 2026-12-12 darwin ok:rank-refusal-hits:6 arms (driving scripts/lua/rank-refusal-hits.lua, 2811-9bwa, at 7983e87e8)"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
