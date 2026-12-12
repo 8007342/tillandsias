@@ -1,4 +1,4 @@
--- @trace spec:ci-release, order:783-jdeh, order:1142-wn2k, order:1415-my8j, order:2710-nyjs
+-- @trace spec:ci-release, order:2815-heta, order:783-jdeh, order:1142-wn2k, order:1415-my8j, order:2710-nyjs
 -- @env PATH HOME
 -- inputs: scripts/plan-binary-probe.sh lib/lua/common/
 --
@@ -24,6 +24,10 @@
 --   7-8 DRIVE    a drive-letter CARGO_TARGET_DIR stays absolute (1415-my8j; MSYS
 --                only, so elsewhere they skip by name)
 --   9 MUTANT     a probe that ignores CARGO_TARGET_DIR fails case 1
+--  10 RUNNER     no target/, TILLANDSIAS_SCRIPT_RUNNER_BIN runs: it resolves (2815-heta)
+--  11 RUNNER     it wins over a ./target/release candidate
+--  12 RUNNER     a runner failing capabilities falls through to ./target
+--  13 OVERRIDE   an explicit TILLANDSIAS_PLAN_BIN still wins over the runner
 --
 -- Verdict: ok:plan-binary-probe-fixture:<n> arms | violation:...
 
@@ -40,8 +44,9 @@ local function stub(d, rel, body)
     proc.run{ argv = { "chmod", "+x", d.abs .. "/" .. rel } }
 end
 -- The probe, sourced in a child shell at cwd with the given CARGO_TARGET_DIR.
-local function probe(cwd, ctd, snippet, probe_path)
+local function probe(cwd, ctd, snippet, probe_path, extra)
     local env = { PATH = "/usr/bin:/bin" }
+    for k, v in pairs(extra or {}) do env[k] = v end
     if ctd and ctd ~= "" then env.CARGO_TARGET_DIR = ctd end
     local r = T:run{ SH, "-s", cwd = cwd,
         stdin = ". '" .. (probe_path or PROBE) .. "'\n" .. (snippet or "resolve_plan_binary") .. "\n",
@@ -110,5 +115,22 @@ fs.write(M.rel .. "/plan-binary-probe.sh", mut)
 got = probe(F.abs .. "/checkout", F.abs .. "/cache/target", nil, M.abs .. "/plan-binary-probe.sh")
 T:arm("9 MUTANT a probe ignoring CARGO_TARGET_DIR fails case 1",
     mut ~= src and got == "", "applied=" .. tostring(mut ~= src) .. " got=" .. got)
+
+-- 10-13 RUNNER (2815-heta)
+local W = T:scratch("runner")
+fs.mkdir(W.rel .. "/checkout")
+stub(W, "lane/tillandsias-plan")
+local RUN = W.abs .. "/lane/tillandsias-plan"
+got = probe(W.abs .. "/checkout", nil, nil, nil, { TILLANDSIAS_SCRIPT_RUNNER_BIN = RUN })
+T:arm("10 RUNNER no target/, the runner build.sh handed down resolves (2815-heta)", got == RUN, got)
+stub(W, "checkout/target/release/tillandsias-plan")
+got = probe(W.abs .. "/checkout", nil, nil, nil, { TILLANDSIAS_SCRIPT_RUNNER_BIN = RUN })
+T:arm("11 RUNNER the runner wins over ./target/release", got == RUN, got)
+stub(W, "lane/stale-plan", "#!/usr/bin/env bash\nexit 1\n")
+got = probe(W.abs .. "/checkout", nil, nil, nil, { TILLANDSIAS_SCRIPT_RUNNER_BIN = W.abs .. "/lane/stale-plan" })
+T:arm("12 RUNNER a runner failing capabilities falls through to ./target", got:find("/checkout/target/release/tillandsias%-plan$") ~= nil, got)
+stub(W, "named/tillandsias-plan")
+got = probe(W.abs .. "/checkout", nil, nil, nil, { TILLANDSIAS_SCRIPT_RUNNER_BIN = RUN, TILLANDSIAS_PLAN_BIN = W.abs .. "/named/tillandsias-plan" })
+T:arm("13 OVERRIDE an explicit TILLANDSIAS_PLAN_BIN still wins over the runner", got == W.abs .. "/named/tillandsias-plan", got)
 
 T:finish()
