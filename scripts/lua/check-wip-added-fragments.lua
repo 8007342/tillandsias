@@ -35,7 +35,7 @@ end
 local function git(...) local a = { "git", "-C", ROOT }; for _, v in ipairs({ ... }) do a[#a + 1] = v end; return run(a) end
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if PLAN == "" then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.named_plan_binary() or nil end)() or "" end
 local has = false
 if PLAN ~= "" then
     for _, l in ipairs(split(run({ PLAN, "capabilities" }, 30000).stdout)) do

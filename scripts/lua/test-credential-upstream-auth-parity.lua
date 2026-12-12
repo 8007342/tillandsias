@@ -20,8 +20,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("credential-upstream-auth-parity")
 local ROOT = fixture.repo_root()
-local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
-if RUNNER == "" then RUNNER = fixture.plan_binary() end
+local RUNNER = fixture.plan_binary()
 if RUNNER == "" then T:skip("no-plan-binary") end
 local BASH = fixture.which("bash")
 if not BASH then T:skip("no-bash") end
