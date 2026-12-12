@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: expert-usage-log-refusal-class
+    order: 2840-98m2
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, telemetry, mcp]
+    related: [2839-asi9, 2812-hm9s, 1819-njan]
+    title: "forge-expert-usage.jsonl records the refusal class of each unsupported answer, so a post-mortem can tell no-index from out-of-coverage"
+    context: |
+      doris-windows 2026-12-12: one experts_retrieve "unsupported" came 38 s after the index went live (19:17:26Z). The
+      usage log keeps only ts/server/tool/outcome/confidence/citations, and the forge's /tmp was gone, so nobody could
+      tell whether it was the no-index ladder refusal or a corpus-bound refusal (out-of-coverage, no chunks in domain),
+      which expert_serve caches as deterministic.
+    next_action: "add a machine token field (e.g. refusal: no-index | not-ready | out-of-coverage | empty-domain | embed-unreachable | timeout | other) derived from the answer prefix, in every writer of forge-expert-usage.jsonl (mcp-usage-log.sh, forge-plan.sh, tillandsias-plan); never log the question or answer text"
+    exit_criteria:
+      - "each unsupported or not-ready usage line names its refusal class from a closed token set"
+    verifiable_closure: "fixture drives one answer of each class through the real writer and reads the token back; a planted unknown prefix maps to other; no question or answer text appears in the line"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: XS. Suggested by doris-windows.
+    events:
+    - {type: filed, ts: "2026-12-12T19:33:01Z", host: memo, summary: "doris: the usage log cannot tell no-index from out-of-coverage"}
