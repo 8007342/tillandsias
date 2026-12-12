@@ -43734,6 +43734,19 @@ mod mirror_seed_failure_tests {
             "images/git/entrypoint.sh no longer prints {GIT_MIRROR_SEED_FAILURE_MARKER:?}; the launcher would never surface a seed failure"
         );
     }
+
+    /// 2832-kbtq: the mirror's give-up datagram is what readiness parses.
+    #[test]
+    fn the_mirror_sends_the_not_ready_prefix_readiness_parses() {
+        // source-pin-ok: STATUS=not-ready: is the mirror->launcher interface (2832-kbtq)
+        let entry = include_str!("../../../images/git/entrypoint.sh");
+        let sent = format!("STATUS={}", tillandsias_podman::readiness::NOT_READY_PREFIX);
+        assert!(
+            entry.contains(&sent),
+            "images/git/entrypoint.sh no longer sends {sent:?}; a failed seed would wait out the 1205 s deadline again"
+        );
+        assert!(entry.contains("notify_not_ready \"$SEED_NOT_READY\""));
+    }
 }
 
 /// ORDER 1988-trkp (operator, first-hand 2026-11-04): a tray exit keeps

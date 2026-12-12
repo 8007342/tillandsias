@@ -841,10 +841,17 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
                 *"could not read Username"*|*"terminal prompts disabled"*|*"Authentication failed"*|*"Invalid username or password"*|*"error: 401"*|*"error: 403"*)
                     retry_msg "[git-mirror] Seed fetch failed: UPSTREAM AUTH REFUSED — the upstream demands credentials (private repository?) and none were accepted. This is NOT an empty upstream. Check the [vault-agent] log and the Vault GitHub token (GitHub Login). $FETCH_OUTPUT"
                     ;;
+                *"wrong version number"*|*"TLS connect error"*|*"SSL routines"*)
+                    # 2832-kbtq: TLS to the proxy failed; measured on v56.12.12.1 darwin
+                    # as 18 min of "wrong version number" behind a 1205 s silent gate.
+                    SEED_NOT_READY="seed-failed:tls-to-proxy:$(basename "$mirror")"
+                    retry_msg "[git-mirror] Seed fetch failed: TLS TO THE PROXY FAILED — the proxy answered something that is not TLS. Check tillandsias-proxy and this container's HTTPS_PROXY. $FETCH_OUTPUT"
+                    ;;
                 *)
                     retry_msg "[git-mirror] Seed fetch failed: $FETCH_OUTPUT"
                     ;;
             esac
+            [ -n "${SEED_NOT_READY:-}" ] || SEED_NOT_READY="seed-failed:$(basename "$mirror")"
         fi
         # The seed just wrote refs/heads/* into a repo whose HEAD may still
         # point at a branch upstream never had (unborn-HEAD defect). Repoint
@@ -938,6 +945,14 @@ notify_ready() {
         || echo "[tillandsias] READY=1 not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
 }
 
+# 2832-kbtq: the one other datagram: `STATUS=not-ready:<reason>` ends the
+# launcher's wait now (tillandsias-podman readiness NOT_READY_PREFIX).
+notify_not_ready() {
+    [ -n "$TILLANDSIAS_NOTIFY_SOCKET" ] || return 0
+    printf 'STATUS=not-ready:%s' "$1" | socat -t1 - "UNIX-SENDTO:$TILLANDSIAS_NOTIFY_SOCKET" 2>/dev/null \
+        || echo "[tillandsias] not-ready not delivered to $TILLANDSIAS_NOTIFY_SOCKET" >&2
+}
+
 # Ready means seeded: every mirror resolves HEAD and holds a concrete branch.
 # An unseeded mirror sends nothing; the launcher's deadline turns that into one
 # failed event with retry_after, never a forge cloning an empty mirror.
@@ -954,6 +969,10 @@ for mirror in "$GIT_SERVICE_ROOT"/*; do
 done
 if [ "$_mirrors_seeded" -eq 1 ] && [ "$_mirror_count" -gt 0 ]; then
     notify_ready "mirror seeded ($_mirror_count)"
+elif [ -n "${SEED_NOT_READY:-}" ]; then
+    # 2832-kbtq: the seed gave up, so say so now; the launcher fails at once with
+    # this reason instead of waiting out its deadline in silence.
+    notify_not_ready "$SEED_NOT_READY"
 fi
 
 # 1978-n8c6: the first discipline ref, now that READY is out (see the sweep).
