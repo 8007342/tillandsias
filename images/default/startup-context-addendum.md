@@ -36,7 +36,7 @@ answer with verifiable citations or a typed `unsupported: <reason>` refusal
 that names its own remedy — never raw-model prose. Available while the startup
 context above shows `experts_state=ready` (and, for `spec_answer` /
 expert-serve, the index + `inference_state` are up); the `expert_capability`
-tool and `scripts/check-mcp-expert-health.sh` say which answers this session
+tool and `scripts/lua/check-mcp-expert-health.lua` say which answers this session
 can give. On a typed refusal or a degraded `experts_state`, fall back to
 `plan/index.yaml` / `plan/loop_status.md` and SAY SO in your output
 (`mcp_first_read_path`: unavailable / verification / not exposed).
