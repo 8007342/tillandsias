@@ -1,4 +1,4 @@
--- inputs: scripts/lua/test-metrics-log-path-agreement.lua scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/check-mcp-expert-health.sh scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/lua/trace-coverage.lua lib/lua/common/trace_coverage.lua scripts/gate-steps.d/279-1455-d7hc.step plan/index.yaml openspec/litmus-tests/groundtruth/ crates/tillandsias-plan/
+-- inputs: scripts/lua/test-metrics-log-path-agreement.lua scripts/metrics-log-path.sh scripts/plan-binary-probe.sh scripts/lua/check-mcp-expert-health.lua scripts/lua/check-mcp-surface.lua scripts/cycle-metrics.sh scripts/lua/trace-coverage.lua lib/lua/common/trace_coverage.lua scripts/gate-steps.d/279-1455-d7hc.step plan/index.yaml openspec/litmus-tests/groundtruth/ crates/tillandsias-plan/
 -- preflight: serial — writes the fixed /tmp/tillandsias-timing.jsonl and counts lines of the fixed /tmp/forge-expert-usage.jsonl before and after a run
 -- @env PATH HOME TMPDIR
 -- @trace order:890-t9pu, order:1125-92xa, order:1209-hkcq, order:1096-p3tn, order:1455-d7hc, order:1807-shtg, order:2006-wahn
@@ -80,7 +80,8 @@ local function count(path, needle)
     end
     return c
 end
-local probe_decl = count("scripts/check-mcp-expert-health.sh", "metrics_default_log forge-expert-health.jsonl")
+-- The probe is Lua since 2826-xpwu: it asks the plan binary, as the surface reader does.
+local probe_decl = count("scripts/lua/check-mcp-expert-health.lua", "\"metrics-log-path\", \"forge-expert-health.jsonl\"")
 -- The surface reader is Lua since 2761-h4fg: it asks the plan binary (the Rust mirror arms 1b-1d hold equal).
 local surface_decl = count("scripts/lua/check-mcp-surface.lua", "\"metrics-log-path\", \"forge-expert-health.jsonl\"")
 -- The reporter resolves defaults at top level through _default_log_into (the refusal must stop it).

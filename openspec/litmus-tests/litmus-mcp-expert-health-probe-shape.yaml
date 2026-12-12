@@ -24,7 +24,7 @@ name: litmus:mcp-expert-health-probe-shape
 spec: meta-orchestration
 phase: pre-build
 description: >
-  Pin scripts/check-mcp-expert-health.sh: the falsifiable verdict grammar
+  Pin scripts/lua/check-mcp-expert-health.lua (ported from the .sh, 2826-xpwu): the falsifiable verdict grammar
   ^(ok:experts-healthy|down:<csv>|absent:not-registered|skip:<reason>)$, the
   healthy/down/partial/absent branches, tool-call probe depth with distinct
   handshake/tool-call stage tokens and launcher-fidelity recording, the health
@@ -35,15 +35,16 @@ severity: high
 size: instant
 
 preconditions:
-  - workspace contains scripts/check-mcp-expert-health.sh
+  - workspace contains scripts/lua/check-mcp-expert-health.lua and scripts/lua/test-mcp-expert-health.lua
   - workspace contains scripts/cycle-metrics.sh
   - workspace contains skills/meta-orchestration/SKILL.md
   - workspace contains methodology/distributed-work.yaml
   - shell utilities (grep, bash, jq, mktemp, awk) are available in PATH
 
 critical_path:
-  - step: "probe is executable and exposes its fixture mode"
-    command: "test -x scripts/check-mcp-expert-health.sh && grep -q 'fixture()' scripts/check-mcp-expert-health.sh && echo 'ok: probe-defined'"
+  - step: "probe and its fixture exist as Lua (2826-xpwu); the retired .sh is gone"
+    # missing-path-ok: scripts/check-mcp-expert-health.sh retired by 2826-xpwu; the step asserts its absence
+    command: "test -f scripts/lua/check-mcp-expert-health.lua && test -f scripts/lua/test-mcp-expert-health.lua && test ! -e scripts/check-mcp-expert-health.sh && echo 'ok: probe-defined'"
     timeout_ms: 3000
     expected_behavior: "ok: probe-defined"
 
@@ -54,12 +55,12 @@ critical_path:
     # seconds linux). See plan/issues/optimization/
     # mcp-health-fixture-windows-spawn-tax-2026-08-16.md before trimming
     # scenarios to buy the budget back.
-    command: "scripts/check-mcp-expert-health.sh fixture >/dev/null 2>&1 && echo 'ok: scenarios-pass' || { scripts/check-mcp-expert-health.sh fixture; exit 1; }"
+    command: "o=$(\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-mcp-expert-health.lua 2>&1); printf '%s\\n' \"$o\" | grep -qx 'ok: all mcp-expert-health scenarios passed' && echo 'ok: scenarios-pass' || { printf '%s\\n' \"$o\"; exit 1; }"
     timeout_ms: 180000
     expected_behavior: "ok: scenarios-pass"
 
   - step: "a registration naming no expected expert yields absent, not a false healthy"
-    command: "d=$(mktemp -d); printf '%s\\n' '{\"mcpServers\":{\"git-tools\":{\"command\":\"true\"}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" bash scripts/check-mcp-expert-health.sh); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 2 ] && [ \"$out\" = 'absent:not-registered' ] && echo 'ok: absent-not-healthy' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "d=$(mktemp -d); printf '%s\\n' '{\"mcpServers\":{\"git-tools\":{\"command\":\"true\"}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 2 ] && [ \"$out\" = 'absent:not-registered' ] && echo 'ok: absent-not-healthy' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 8000
     expected_behavior: "ok: absent-not-healthy"
 
@@ -67,7 +68,7 @@ critical_path:
     # `true` EXISTS and exits 0 — a `test -x`-style check would call it healthy.
     # Only speaking the MCP initialize handshake catches a server that starts and
     # never answers, which is the outage shape worth catching.
-    command: "d=$(mktemp -d); printf '%s\\n' '{\"mcpServers\":{\"forge-plan\":{\"command\":\"true\"},\"project-info\":{\"command\":\"true\"}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" TILLANDSIAS_MCP_PROBE_TIMEOUT=5 bash scripts/check-mcp-expert-health.sh); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: existing-but-mute-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "d=$(mktemp -d); printf '%s\\n' '{\"mcpServers\":{\"forge-plan\":{\"command\":\"true\"},\"project-info\":{\"command\":\"true\"}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" TILLANDSIAS_MCP_PROBE_TIMEOUT=5 \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: existing-but-mute-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 15000
     expected_behavior: "ok: existing-but-mute-is-down"
 
@@ -86,7 +87,7 @@ critical_path:
     # a bare-bash probe dies AT the handshake — so this one scenario pins both
     # the old regression and the new depth. The full healthy path lives in the
     # fixture scenarios, whose stand-ins serve the whole conversation.
-    command: "d=$(mktemp -d); f='{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}'; jq -cn --arg f \"$f\" '{mcpServers:{\"forge-plan\":{command:\"echo\",args:[$f]},\"project-info\":{command:\"echo\",args:[$f]}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" bash scripts/check-mcp-expert-health.sh); rc=$?; ok=1; [ \"$rc\" = 1 ] || ok=0; [ \"$out\" = 'down:forge-plan,project-info' ] || ok=0; grep -q '\"stage\":\"tool-call\"' \"$d/h.jsonl\" || ok=0; grep -q '\"stage\":\"handshake\"' \"$d/h.jsonl\" && ok=0; rm -rf \"$d\"; [ \"$ok\" = 1 ] && echo 'ok: args-honoured-and-handshake-only-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "d=$(mktemp -d); f='{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}'; jq -cn --arg f \"$f\" '{mcpServers:{\"forge-plan\":{command:\"echo\",args:[$f]},\"project-info\":{command:\"echo\",args:[$f]}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua); rc=$?; ok=1; [ \"$rc\" = 1 ] || ok=0; [ \"$out\" = 'down:forge-plan,project-info' ] || ok=0; grep -q '\"stage\":\"tool-call\"' \"$d/h.jsonl\" || ok=0; grep -q '\"stage\":\"handshake\"' \"$d/h.jsonl\" && ok=0; rm -rf \"$d\"; [ \"$ok\" = 1 ] && echo 'ok: args-honoured-and-handshake-only-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 8000
     expected_behavior: "ok: args-honoured-and-handshake-only-is-down"
 
@@ -96,12 +97,12 @@ critical_path:
     # so the probe tested a DIFFERENT environment than the sessions' servers.
     # Forced-OS seam + a stand-in launcher pin the rewrite and its JSONL record;
     # the healthy end-to-end path through the stand-in lives in the fixture.
-    command: "d=$(mktemp -d); printf '%s\\n' '#!/bin/sh' 'exit 1' > \"$d/fb\"; chmod +x \"$d/fb\"; jq -cn '{mcpServers:{\"forge-plan\":{command:\"bash\",args:[\"/nonexistent\"]},\"project-info\":{command:\"bash\",args:[\"/nonexistent\"]}}}' > \"$d/r.json\"; TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" TILLANDSIAS_MCP_PROBE_TIMEOUT=5 TILLANDSIAS_MCP_PROBE_OS=MINGW64_NT-litmus TILLANDSIAS_MCP_HARNESS_BASH=\"$d/fb\" bash scripts/check-mcp-expert-health.sh >/dev/null; ok=1; grep -q \"\\\"launcher\\\":\\\"$d/fb\\\"\" \"$d/h.jsonl\" || ok=0; rm -rf \"$d\"; [ \"$ok\" = 1 ] && echo 'ok: launcher-rewritten-and-recorded' || { echo 'FAIL: launcher record missing'; exit 1; }"
+    command: "d=$(mktemp -d); printf '%s\\n' '#!/bin/sh' 'exit 1' > \"$d/fb\"; chmod +x \"$d/fb\"; jq -cn '{mcpServers:{\"forge-plan\":{command:\"bash\",args:[\"/nonexistent\"]},\"project-info\":{command:\"bash\",args:[\"/nonexistent\"]}}}' > \"$d/r.json\"; TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" TILLANDSIAS_MCP_PROBE_TIMEOUT=5 TILLANDSIAS_MCP_PROBE_OS=MINGW64_NT-litmus TILLANDSIAS_MCP_HARNESS_BASH=\"$d/fb\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua >/dev/null; ok=1; grep -q \"\\\"launcher\\\":\\\"$d/fb\\\"\" \"$d/h.jsonl\" || ok=0; rm -rf \"$d\"; [ \"$ok\" = 1 ] && echo 'ok: launcher-rewritten-and-recorded' || { echo 'FAIL: launcher record missing'; exit 1; }"
     timeout_ms: 15000
     expected_behavior: "ok: launcher-rewritten-and-recorded"
 
   - step: "an outage leaves a durable down record in the health log"
-    command: "d=$(mktemp -d); printf '%s\\n' '{\"mcpServers\":{\"forge-plan\":{\"command\":\"false\"},\"project-info\":{\"command\":\"false\"}}}' > \"$d/r.json\"; TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" TILLANDSIAS_MCP_PROBE_TIMEOUT=5 bash scripts/check-mcp-expert-health.sh >/dev/null; n=$(grep -c '\"state\":\"down\"' \"$d/h.jsonl\"); rm -rf \"$d\"; [ \"$n\" = \"2\" ] && echo 'ok: outage-trace-durable' || { echo \"FAIL: down records=$n\"; exit 1; }"
+    command: "d=$(mktemp -d); printf '%s\\n' '{\"mcpServers\":{\"forge-plan\":{\"command\":\"false\"},\"project-info\":{\"command\":\"false\"}}}' > \"$d/r.json\"; TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" TILLANDSIAS_MCP_PROBE_TIMEOUT=5 \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua >/dev/null; n=$(grep -c '\"state\":\"down\"' \"$d/h.jsonl\"); rm -rf \"$d\"; [ \"$n\" = \"2\" ] && echo 'ok: outage-trace-durable' || { echo \"FAIL: down records=$n\"; exit 1; }"
     timeout_ms: 15000
     expected_behavior: "ok: outage-trace-durable"
 
@@ -110,12 +111,12 @@ critical_path:
     # draft accepted `grep -q '\"result\"'`, so a server REJECTING initialize
     # with an error frame containing that substring read as healthy — i.e. the
     # canonical registered-but-broken outage this probe exists to catch.
-    command: "d=$(mktemp -d); f='{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"init failed\",\"data\":\"no \\\"result\\\" available\"}}'; jq -cn --arg f \"$f\" '{mcpServers:{\"forge-plan\":{command:\"echo\",args:[$f]},\"project-info\":{command:\"echo\",args:[$f]}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" bash scripts/check-mcp-expert-health.sh); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: error-frame-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "d=$(mktemp -d); f='{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"init failed\",\"data\":\"no \\\"result\\\" available\"}}'; jq -cn --arg f \"$f\" '{mcpServers:{\"forge-plan\":{command:\"echo\",args:[$f]},\"project-info\":{command:\"echo\",args:[$f]}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: error-frame-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 10000
     expected_behavior: "ok: error-frame-is-down"
 
   - step: "ADVERSARIAL: a result missing the required InitializeResult fields is DOWN"
-    command: "d=$(mktemp -d); jq -cn '{mcpServers:{\"forge-plan\":{command:\"echo\",args:[\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"result\\\":{}}\"]},\"project-info\":{command:\"echo\",args:[\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"result\\\":null}\"]}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" bash scripts/check-mcp-expert-health.sh); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: schema-invalid-result-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "d=$(mktemp -d); jq -cn '{mcpServers:{\"forge-plan\":{command:\"echo\",args:[\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"result\\\":{}}\"]},\"project-info\":{command:\"echo\",args:[\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"result\\\":null}\"]}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: schema-invalid-result-is-down' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 10000
     expected_behavior: "ok: schema-invalid-result-is-down"
 
@@ -123,7 +124,7 @@ critical_path:
     # 741-na2c: `absent` must mean the environment has no such expert to lose.
     # Reporting it for a broken registration suppresses the alarm for exactly
     # the case where the registration is the thing that broke.
-    command: "d=$(mktemp -d); jq -cn '{mcpServers:{\"forge-plan\":{command:\"echo\",args:\"not-an-array\"},\"project-info\":{command:42}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" bash scripts/check-mcp-expert-health.sh); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: malformed-is-down-not-absent' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
+    command: "d=$(mktemp -d); jq -cn '{mcpServers:{\"forge-plan\":{command:\"echo\",args:\"not-an-array\"},\"project-info\":{command:42}}}' > \"$d/r.json\"; out=$(TILLANDSIAS_MCP_REGISTRATION=\"$d/r.json\" TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=\"$d/h.jsonl\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-mcp-expert-health.lua); rc=$?; rm -rf \"$d\"; [ \"$rc\" = 1 ] && [ \"$out\" = 'down:forge-plan,project-info' ] && echo 'ok: malformed-is-down-not-absent' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
     timeout_ms: 10000
     expected_behavior: "ok: malformed-is-down-not-absent"
 
@@ -135,7 +136,7 @@ critical_path:
     # that cannot distinguish code from the comment documenting its history is
     # not a pin. The adversarial steps above are the real behavioural guard;
     # this one keeps the jq predicate itself from being quietly hollowed out.
-    command: "grep -q 'result.protocolVersion' scripts/check-mcp-expert-health.sh && grep -q 'result.serverInfo.name' scripts/check-mcp-expert-health.sh && grep -q -- '--argjson id' scripts/check-mcp-expert-health.sh && grep -q 'notifications/initialized' scripts/check-mcp-expert-health.sh && grep -q 'tools/call' scripts/check-mcp-expert-health.sh && grep -q 'probe_tool_text_ok' scripts/check-mcp-expert-health.sh && echo 'ok: structural-validation'"
+    command: "S=scripts/lua/check-mcp-expert-health.lua; grep -q 'f.result.protocolVersion' $S && grep -q 'f.result.serverInfo, \"name\"' $S && grep -q 'base_ok(f, 1)' $S && grep -q 'notifications/initialized' $S && grep -q 'tools/call' $S && grep -q 'tool_text_ok' $S && echo 'ok: structural-validation'"
     timeout_ms: 3000
     expected_behavior: "ok: structural-validation"
 
@@ -157,12 +158,12 @@ critical_path:
     expected_behavior: "ok: unprobed-distinct-from-ok"
 
   - step: "the meta-orchestration skill runs the probe and marks it advisory"
-    command: "grep -q 'check-mcp-expert-health.sh' skills/meta-orchestration/SKILL.md && grep -q 'record, never block' skills/meta-orchestration/SKILL.md && echo 'ok: skill-wires-probe'"
+    command: "grep -q 'scripts/lua/check-mcp-expert-health.lua' skills/meta-orchestration/SKILL.md && grep -q 'record, never block' skills/meta-orchestration/SKILL.md && echo 'ok: skill-wires-probe'"
     timeout_ms: 3000
     expected_behavior: "ok: skill-wires-probe"
 
   - step: "the methodology fall-back rule gained a concrete referent"
-    command: "grep -q 'unavailable_record_where' methodology/distributed-work.yaml && grep -q 'check-mcp-expert-health.sh' methodology/distributed-work.yaml && echo 'ok: methodology-names-destination'"
+    command: "grep -q 'unavailable_record_where' methodology/distributed-work.yaml && grep -q 'scripts/lua/check-mcp-expert-health.lua' methodology/distributed-work.yaml && echo 'ok: methodology-names-destination'"
     timeout_ms: 3000
     expected_behavior: "ok: methodology-names-destination"
 
@@ -229,12 +230,12 @@ observability:
   log_fields:
     spec: "meta-orchestration"
     test: "mcp-expert-health-probe-shape"
-    artifact: "scripts/check-mcp-expert-health.sh + scripts/cycle-metrics.sh + skills/meta-orchestration/SKILL.md + methodology/distributed-work.yaml"
+    artifact: "scripts/lua/check-mcp-expert-health.lua + scripts/cycle-metrics.sh + skills/meta-orchestration/SKILL.md + methodology/distributed-work.yaml"
 
 rollback:
   on_failure: >
     The MCP expert health probe drifted. Restore
-    scripts/check-mcp-expert-health.sh emitting exactly one line matching
+    scripts/lua/check-mcp-expert-health.lua emitting exactly one line matching
     ^(ok:experts-healthy|down:[a-z0-9-]+(,[a-z0-9-]+)*|absent:not-registered|skip:[a-z0-9-]+)$
     with exit codes 0/1/2/3, keep it executable, keep server_command joining
     .command with .args (dropping .args reports healthy experts as down), keep
@@ -246,4 +247,4 @@ rollback:
     CONDITIONAL mcp_outage: line, and restore the probe references in
     skills/meta-orchestration/SKILL.md and methodology/distributed-work.yaml
     (unavailable_record_where).
-  command: "scripts/check-mcp-expert-health.sh fixture; grep -nE 'health=|mcp_outage:|mcp_health' scripts/cycle-metrics.sh | head -20"
+  command: "tillandsias-plan script run scripts/lua/test-mcp-expert-health.lua; grep -nE 'health=|mcp_outage:|mcp_health' scripts/cycle-metrics.sh | head -20"

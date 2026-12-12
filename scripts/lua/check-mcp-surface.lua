@@ -44,7 +44,7 @@
 -- on stdout too (the .sh: stderr only; both exit 2).
 --
 -- THE HEALTH-LOG PATH (1125-92xa, 890-t9pu): the reader and the writer
--- (check-mcp-expert-health.sh) must resolve one path. The .sh sourced
+-- (check-mcp-expert-health.lua) must resolve one path. The .sh sourced
 -- scripts/metrics-log-path.sh; the runner refuses a bash child, so this asks
 -- the plan binary's `metrics-log-path`, the Rust mirror of that rule which
 -- test-metrics-log-path-agreement.lua holds equal to it. When it cannot be

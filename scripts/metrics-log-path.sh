@@ -17,7 +17,7 @@
 #
 # The defect is a WRITER and a READER disagreeing about a path. Fixing it in one
 # script and not the others would have re-created it between the health PROBE
-# (`check-mcp-expert-health.sh`, writer) and the health REPORT
+# (`check-mcp-expert-health.lua`, writer) and the health REPORT
 # (`cycle-metrics.sh`, reader) — the same bug, one subsystem over. So the path
 # rule lives in exactly one file and every participant asks it.
 #
