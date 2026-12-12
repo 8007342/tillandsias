@@ -57,7 +57,11 @@ end
 
 local PLAN = nil
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
+if not PLAN or PLAN == "" then
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then PLAN = fx.named_plan_binary() end
+    if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end -- plan-bin-env-ok: copied into scratch trees without lib/lua/common
+end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.emit("ok:" .. NAME .. ":0 checked", 0,

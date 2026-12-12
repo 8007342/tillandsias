@@ -77,7 +77,7 @@ end
 local function health_log()
     local p = env.get("TILLANDSIAS_EXPERT_HEALTH_LOG") or ""
     if p ~= "" then return p end
-    local bin = require("common.fixture").named_plan_binary() or ""
+    local bin = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.named_plan_binary() or nil end)() or ""
     if bin == "" then bin = "target/release/tillandsias-plan" end
     local top = run({ "git", "rev-parse", "--show-toplevel" })
     local root = top.code == 0 and trim(top.stdout) or ""

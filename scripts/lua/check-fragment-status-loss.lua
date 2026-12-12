@@ -141,7 +141,7 @@ local PLAN
 for i = 1, #arg do
     if arg[i] == "--plan" then PLAN = arg[i + 1] end
 end
-if not PLAN or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
+if not PLAN or PLAN == "" then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.named_plan_binary() or nil end)() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.emit("violation:fragment-status-loss:0", 2,

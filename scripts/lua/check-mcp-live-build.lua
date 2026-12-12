@@ -67,10 +67,10 @@ local function read_file(p)
     return r.stdout or ""
 end
 
-local PLAN = require("common.fixture").named_plan_binary() or ""
+local PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.named_plan_binary() or nil end)() or ""
 if PLAN == "" then
     PLAN = ROOT .. "/target/release/tillandsias-plan"
-    if run({ "test", "-x", PLAN }).code ~= 0 then PLAN = require("common.fixture").plan_binary() end
+    if run({ "test", "-x", PLAN }).code ~= 0 then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or nil end)() end
 end
 -- `unknown` when the file is unreadable or no hash comes back: never a guess.
 local function build_id(file)
