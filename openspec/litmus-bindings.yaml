@@ -360,6 +360,7 @@ specs:
   - litmus:harness-refresh-lock-owner
   - litmus:agy-install-cached
   - litmus:opencode-render-probe-shape
+  - litmus:local-models-lane-takes-a-prompt
   - litmus:forge-project-trust-seeds-shape
   - litmus:forge-subagent-worktree-base-shape
   - litmus:forge-standalone-traceability
