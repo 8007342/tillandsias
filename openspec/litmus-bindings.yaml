@@ -909,6 +909,7 @@ specs:
   - litmus:credential-secret-service-parity
   - litmus:credential-store-note-parity
   - litmus:credential-stamp-parity
+  - litmus:credential-host-push-lane-parity
   - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
