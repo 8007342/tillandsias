@@ -1,0 +1,5 @@
+Task ctl-roman.
+
+Implement in `lib/lua/roman.lua`: `to_int(s)` converts a Roman numeral
+(I V X L C D M, with subtractive pairs such as IV and CM) to an integer, and
+`from_int(n)` converts 1..3999 to its canonical Roman numeral.

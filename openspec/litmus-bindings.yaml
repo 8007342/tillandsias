@@ -12,6 +12,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:accel-capability-probe-contract-shape
+  - litmus:check-capability-row
   - litmus:accel-envelope-reaches-the-forge
   - litmus:accel-envelope-carries-discrete-vram
   - litmus:imagegen-tier-ladder-from-the-envelope
@@ -199,6 +200,7 @@ specs:
   - litmus:gate-step-private-metrics-fallback
   - litmus:prebuilt-resolver-refuses-stale
   - litmus:promote-stable-refusals-carry-affordance
+  - litmus:promote-stable-attest-evidence
   - litmus:script-run-verb
   - litmus:release-preflight-latest-read-bounded
   - litmus:pilot-lua-ports
@@ -212,6 +214,7 @@ specs:
   - litmus:decider-retirement-shape
   - litmus:cosign-arrives-verified
   - litmus:scorable-obligation-splitter
+  - litmus:scorable-obligation-lua-parity
   - litmus:census-enforced-reachability-split
   - litmus:added-test-is-referenced-shape
   - litmus:unreferenced-slow-and-regime-fixtures-run
@@ -228,6 +231,10 @@ specs:
   - litmus:litmus-binding-truth
   - litmus:github-actions-budget
   - litmus:ci-release-toolchain-shape
+  - litmus:bootstrap-sourced-allowlisted
+  - litmus:select-work-batch-parity
+  - litmus:smoke-in-place-linux-lane
+  - litmus:release-cosign-sign-retry
   - litmus:cycle-metrics-fixtures-pin-logs-shape
   - litmus:runner-scratch-skips-sidecar-shape
   - litmus:seam-writer-canonical-lock-shape
@@ -772,6 +779,7 @@ specs:
   - litmus:forge-opencode-router-mode
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
+  - litmus:experts-rungs-no-host-names
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
   - litmus:capability-relay-disarm
@@ -784,8 +792,10 @@ specs:
   - litmus:router-decision-span
   - litmus:router-ab-verdict
   - litmus:router-turn-count
+  - litmus:router-tokenize-relay
   - litmus:context-budget
   - litmus:macos-local-chat-profile
+  - litmus:forge-start-router
   coverage_ratio: 100
   last_verified: '2026-07-28'
 - spec_id: init-command
@@ -892,6 +902,8 @@ specs:
   - litmus:cycle-flow-telemetry-shape
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
+  - litmus:cycle-metrics-experts-parity
+  - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
   - litmus:plan-compaction-format-preservation
@@ -920,11 +932,13 @@ specs:
   - litmus:forge-expert-base-guard-shape
   - litmus:e2e-eligibility-probe-shape
   - litmus:credential-channel-check-shape
+  - litmus:issue-citation-convention-lua-parity
   - litmus:committable-branch-guard-shape
   - litmus:ledger-node-claim-shape
   - litmus:opencode-prompt-e2e-shape
   - litmus:smoke-agent-prompt-is-minimal
   - litmus:smoke-gate-precedes-destruction
+  - litmus:e2e-step2-linux-shape
   - litmus:forge-liveness-probe-shape
   - litmus:forge-e2e-rate-limit-shape
   - litmus:codex-e2e-launch-parity
@@ -1168,6 +1182,7 @@ specs:
 - spec_id: spec-traceability
   status: active
   litmus_tests:
+  - litmus:pre-commit-openspec-ci-verdict
   - litmus:order-citations-trace-line-window
   - litmus:litmus-timeout-retry-shape
   - litmus:plan-next-names-a-stale-ledger-and-hides-rows-siblings-hold
@@ -1533,7 +1548,11 @@ specs:
   - litmus:experts-project-docs-rank-first
   - litmus:experts-qwen3-floor-calibrated
   - litmus:spec-index-step-reprobes-embed-endpoint
+  - litmus:spec-index-store-persists-across-forges
+  - litmus:spec-index-not-ready-while-building
   - litmus:forge-experts-image-binary
+  - litmus:experts-acceptance-a-frozen-set
+  - litmus:experts-acceptance-a-retrieval
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

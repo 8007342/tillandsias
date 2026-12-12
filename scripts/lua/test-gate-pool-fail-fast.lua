@@ -1,5 +1,5 @@
 -- @env PATH HOME XDG_RUNTIME_DIR TOOLBOX_PATH container
--- @trace order:2430-ffst
+-- @trace order:2430-ffst, order:2785-22yi
 --
 -- test-gate-pool-fail-fast.lua — under the gate-step POOL, a red ends the gate without paying for the
 -- rest of the pool, and TILLANDSIAS_GATE_STEP_ORDER starts the likeliest reds first.
@@ -11,6 +11,7 @@
 --   2 UNORDERED filename order still fails fast: the red is named before the whole pool ran
 --   3 GREEN     an all-green pool is unchanged: rc 0, every step ran
 --   4 KEEP-GOING --keep-going still runs every step and names the red
+--   5 WIDTH     the real gate's default pool width, derived from cores and MemAvailable (2785-22yi)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-gate-pool-fail-fast.lua
 -- Verdict: ok:gate-pool-fail-fast:<n> arms | violation:gate-pool-fail-fast:<n>-failed
@@ -81,5 +82,42 @@ T:arm("2 UNORDERED the red is still named, rc 1", rc == 1 and has(o, "step a fai
 rc, o, s, ran = gate(mixed, { kg = true, order = S.abs .. "/order" })
 T:arm("4 KEEP-GOING every step still runs and the red is named",
     rc == 1 and ran == 7 and has(o, "red-step:900-a.step:"), why(rc, s, ran, o))
+
+-- 5 WIDTH (2785-22yi): the real gate's default pool width is DERIVED from this
+-- host, never a flat number. build.sh's own _gs_derive_jobs, cut from the file
+-- (not a copy), is run against fake hosts: min(nproc-1, MemAvailable/floor-1),
+-- clamped to 1..4, and 1 whenever an input cannot be read.
+local src = fs.read("build.sh") or ""
+local fn = src:match("\n(_gs_derive_jobs%(%) {\n.-\n}\n)")
+local W = T:scratch("width")
+local function mi(name, kb)
+    fs.write(W.rel .. "/" .. name, kb and ("MemTotal: 1 kB\nMemAvailable:    " .. kb .. " kB\n") or "MemTotal: 1 kB\n")
+    return W.abs .. "/" .. name
+end
+local cases = {  -- nproc, meminfo, floor MB, expected width
+    { "12", mi("yoga", 9675288), "1024", "4", "cores and memory both allow more: capped at 4" },
+    { "2",  mi("floor", 2097152), "1024", "1", "a 2-core 2 GiB floor host runs serially" },
+    { "8",  mi("mem", 2097152),   "512",  "3", "memory, not cores, is the limit" },
+    { "3",  mi("cpu", 9675288),   "1024", "2", "cores, not memory, is the limit" },
+    { "1",  mi("one", 1048576),   "1024", "1", "below every limit still floors at 1" },
+    { "12", mi("none", nil),      "1024", "1", "no MemAvailable line gives 1" },
+    { "",   mi("yoga2", 9675288), "1024", "1", "an unreadable nproc gives 1" },
+    { "12", mi("yoga3", 9675288), "0",    "1", "a zero floor gives 1, not a division" },
+}
+local script = (fn or "") .. "\n"
+for _, c in ipairs(cases) do
+    script = script .. ("_gs_derive_jobs '%s' '%s' '%s'\n"):format(c[1], c[2], c[3])
+end
+fs.write(W.rel .. "/derive.sh", script)
+local dr = proc.run({ argv = { fixture.posix_shell(), W.abs .. "/derive.sh" }, timeout_ms = 30000 })
+local lines = text.lines(dr.stdout or "")
+local bad = {}
+for i, c in ipairs(cases) do
+    local w = (lines[i] or ""):match("^(%d+) ")
+    if w ~= c[4] then bad[#bad + 1] = c[5] .. ": want " .. c[4] .. " got [" .. tostring(lines[i]) .. "]" end
+end
+T:arm("5 WIDTH the default pool width is derived from cores and memory, 1..4, and 1 on any unreadable input",
+    fn ~= nil and #lines >= #cases and #bad == 0,
+    fn == nil and "build.sh has no _gs_derive_jobs() block" or table.concat(bad, " ; "))
 
 T:finish()

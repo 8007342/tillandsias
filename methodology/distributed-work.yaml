@@ -2226,7 +2226,7 @@ distributed_work:
         executable needed (TILLANDSIAS_ETC_HOSTNAME overrides the path for
         hermetic fixtures ONLY), else 5. the portable node-name probe
         tillandsias_node_name (hostname -s -> hostname -> uname -n ->
-        /etc/hostname), which is the SAME function mo-full-attest.sh's host
+        /etc/hostname), which is the SAME function mo-full-attest.lua's host
         label uses (743-mgf3) — one implementation, no drift.
       backend: >
         The harness lane: explicit argument to `id`, else TILLANDSIAS_AGENT
@@ -2250,7 +2250,7 @@ distributed_work:
     pinned_by: litmus:agent-identity-canonical-source-shape
     consumers:
       - "skills/advance-work-from-plan/SKILL.md §1.4 (Create Agent ID) and §3 (claim events)"
-      - "scripts/mo-full-attest.sh (shares tillandsias_node_name for its ledger host label)"
+      - "scripts/lua/mo-full-attest.lua (shares tillandsias_node_name for its ledger host label)"
 
   sibling_heads_up_protocol:
     rationale: >

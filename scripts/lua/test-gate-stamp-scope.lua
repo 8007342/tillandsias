@@ -79,12 +79,12 @@ function Repo:head(ref) return (self:git("ls-remote", "origin", ref):match("^%x+
 
 -- A throwaway repo with the real scripts, a bare origin and the real hook.
 local SCRIPTS = { "scripts/gate-stamp.sh", "scripts/hooks/pre-push-local-gate.sh", "scripts/plan-binary-probe.sh",
-    "scripts/check-scorable-obligation-added.sh", "scripts/plan-lane-paths.txt" }  -- 1069-5sp4: the lane runs it when present; 2716-dqxz: its path set
+    "scripts/lua/check-scorable-obligation-added.lua", "lib/lua/common/proc.lua", "scripts/plan-lane-paths.txt" }  -- 1069-5sp4: the lane runs it when present (Lua since 2790-nnae, so common.proc too); 2716-dqxz: its path set
 local function repo(tag)
     local d = T:scratch(tag)
     local R = setmetatable({ rel = d.rel, abs = d.abs, n = 0 }, Repo)
     local w = d.rel .. "/work"
-    for _, p in ipairs{ "scripts/hooks", "plan/index.d", "plan/loop_status.d", "crates/demo" } do fs.mkdir(w .. "/" .. p) end
+    for _, p in ipairs{ "scripts/hooks", "scripts/lua", "lib/lua/common", "plan/index.d", "plan/loop_status.d", "crates/demo" } do fs.mkdir(w .. "/" .. p) end
     T:must{ "git", "init", "-q", "-b", "main", d.abs .. "/work" }
     -- core.hooksPath is GLOBAL in a forge and replaces .git/hooks: pin it per repo.
     for k, v in pairs{ ["core.hooksPath"] = ".git/hooks", ["user.email"] = "f@t", ["user.name"] = "f", ["core.autocrlf"] = "false", ["commit.gpgsign"] = "false" } do

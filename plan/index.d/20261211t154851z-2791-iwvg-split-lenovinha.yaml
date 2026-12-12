@@ -1,0 +1,73 @@
+packets:
+  - packet_id: cycle-metrics-to-lua-slice-1-experts-mcp-and-expert-accuracy-lines
+    order: 2795-8mav
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T15:48:51Z'
+    title: |
+      cycle-metrics to Lua, slice 1: the experts:, experts_substitution:, mcp:, mcp_outage: and expert_accuracy: lines, with the bounded expert-usage window of #1213 (351c36183)
+    exit_criteria:
+      - 'lib/lua/metrics/experts.lua prints those lines; past TILLANDSIAS_EXPERT_USAGE_WINDOW_BYTES it reads the tail from the first whole line and appends window=tail:<bytes>'
+      - 'A parity fixture runs the Lua and scripts/cycle-metrics.sh over recorded logs (TILLANDSIAS_*_LOG seams) and finds the lines byte-identical, with every intended difference named in the fixture'
+    unscoreable: "slice of the staged cycle-metrics port; the closure is the parity fixture green in a litmus step"
+    notes: |
+      Child of 2791-iwvg (R7), split 2026-12-11: 1,720 lines and 56 referencing files do not fit one PR.
+      Each section becomes a lib/lua/metrics/<section>.lua module that the last slice composes.
+  - packet_id: cycle-metrics-to-lua-slice-2-flow-timing-centicolon-and-tokens-lines
+    order: 2796-cetj
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T15:48:51Z'
+    title: |
+      cycle-metrics to Lua, slice 2: the flow:, timing:, centicolon: and tokens: lines, plus the timing-log split guard
+    exit_criteria:
+      - 'lib/lua/metrics/flow.lua and timing.lua print those lines; the tokens top3 breaks ties by label (named difference from the awk for-in order)'
+      - 'A parity fixture runs the Lua and scripts/cycle-metrics.sh over recorded logs (TILLANDSIAS_*_LOG seams) and finds the lines byte-identical, with every intended difference named in the fixture'
+    unscoreable: "slice of the staged cycle-metrics port; the closure is the parity fixture green in a litmus step"
+    notes: |
+      Child of 2791-iwvg (R7), split 2026-12-11: 1,720 lines and 56 referencing files do not fit one PR.
+      Each section becomes a lib/lua/metrics/<section>.lua module that the last slice composes.
+  - packet_id: cycle-metrics-to-lua-slice-3-repeat-recur-skippable-plan-repo-and-verdict
+    order: 2797-6bei
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T15:48:51Z'
+    title: |
+      cycle-metrics to Lua, slice 3: the repeat:, recur:, skippable:, plan:, repo: and verdict: lines
+    exit_criteria:
+      - 'lib/lua/metrics/recurrence.lua and summary.lua print those lines'
+      - 'A parity fixture runs the Lua and scripts/cycle-metrics.sh over recorded logs (TILLANDSIAS_*_LOG seams) and finds the lines byte-identical, with every intended difference named in the fixture'
+    unscoreable: "slice of the staged cycle-metrics port; the closure is the parity fixture green in a litmus step"
+    notes: |
+      Child of 2791-iwvg (R7), split 2026-12-11: 1,720 lines and 56 referencing files do not fit one PR.
+      Each section becomes a lib/lua/metrics/<section>.lua module that the last slice composes.
+  - packet_id: cycle-metrics-to-lua-slice-4-compose-repoint-callers-and-home-the-emit-modes
+    order: 2798-sws2
+    status: ready
+    kind: port
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T15:48:51Z'
+    title: |
+      cycle-metrics to Lua, slice 4: scripts/lua/cycle-metrics.lua composes slices 1-3, every caller of the report runs it, and the --emit-* writers get a home (a plan-binary subcommand is likely: fs.write is repo-confined and /tmp is a valid log home)
+    exit_criteria:
+      - 'Every report caller runs the Lua; cycle-metrics.sh is deleted; the emit modes run from their new home'
+      - 'A parity fixture runs the Lua and scripts/cycle-metrics.sh over recorded logs (TILLANDSIAS_*_LOG seams) and finds the lines byte-identical, with every intended difference named in the fixture'
+    unscoreable: "slice of the staged cycle-metrics port; the closure is the parity fixture green in a litmus step"
+    notes: |
+      Child of 2791-iwvg (R7), split 2026-12-11: 1,720 lines and 56 referencing files do not fit one PR.
+      Each section becomes a lib/lua/metrics/<section>.lua module that the last slice composes.

@@ -26,7 +26,7 @@
 # by hand today, in the same order, with the same verdicts. This script resolves
 # the STATE_DIR — the one fumble that cost two hosts an exchange each — and
 # refuses at the first failure. It weakens no proof: the marker is still emitted
-# by `mo-full-attest.sh self`, which verifies remote convergence itself.
+# by `mo-full-attest.lua self`, which verifies remote convergence itself.
 #
 # usage: scripts/finalize-cycle.sh <branch> [commit-message-file]
 set -uo pipefail
@@ -68,6 +68,11 @@ _state_dir() {
 # that refused and what clears it, in the fleet's why/remedy shape.
 _afford() { printf '  why: %s\n  remedy: %s\n' "$1" "$2" >&2; }
 _step() { printf 'finalize: %s\n' "$1"; }
+# 2779-h9hn: the attestation runs as Lua (scripts/lua/mo-full-attest.lua)
+# through the one launcher. A runner that cannot run answers
+# could-not-run:lua-host:... at rc 3, which every caller below already
+# treats as a failure.
+_mofull() { ( . scripts/plan-binary-probe.sh && plan_lua_run scripts/lua/mo-full-attest.lua -- "$@" ); }
 
 SD="$(_state_dir)" || {
     _afford "this cycle never took a startup boundary snapshot, so nothing records what the tree looked like before its work" "report this cycle as landed but unattested; next cycle run scripts/meta-orchestration-worktree-guard.sh snapshot <dir> at Start Of Cycle, BEFORE any write"
@@ -141,11 +146,11 @@ scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
     echo "refused:finalize:boundary-verify-failed-post-land" >&2; exit 3; }
 
 _step "record the attestation (attests the now-landed WORK head)"
-rec="$(scripts/mo-full-attest.sh record 2>&1)"; rc=$?
+rec="$(_mofull record 2>&1)"; rc=$?
 printf '%s\n' "$rec"
 # ACCEPT BOTH DISPOSITIONS. This tested `^MO-FULL: COMPLETE` only, so a BLOCKED
 # cycle — a documented, first-class terminal disposition (meta-orchestration
-# SKILL.md:115, and mo-full-attest.sh:258 validates it explicitly) — was reported
+# SKILL.md:115, and mo-full-attest.lua:258 validates it explicitly) — was reported
 # as `record-failed` AFTER `record` had already appended a perfectly good ledger
 # line. MEASURED on macuahuitl 2026-09-06T06:44:49Z: rc=0, the line written, and
 # finalize refused anyway, leaving the ledger DIRTY with an unrecorded
@@ -156,7 +161,7 @@ printf '%s\n' "$rec"
 # and the failure mode punished the honest disposition: a cycle willing to say it
 # was blocked could not attest, while a cycle claiming COMPLETE sailed through.
 [ "$rc" -eq 0 ] && grep -qE <<<"$rec" '^MO-FULL: (COMPLETE|BLOCKED)' || {
-    _afford "mo-full-attest.sh record did not report MO-FULL: COMPLETE or BLOCKED, so no attestation line is proven written" "read the record output printed above. Before any re-run, check git status plan/mo-full-attestations.d: if a line for this head is already there, commit it instead of recording again (a second record appends a duplicate)"
+    _afford "mo-full-attest.lua record did not report MO-FULL: COMPLETE or BLOCKED, so no attestation line is proven written" "read the record output printed above. Before any re-run, check git status plan/mo-full-attestations.d: if a line for this head is already there, commit it instead of recording again (a second record appends a duplicate)"
     echo "refused:finalize:record-failed — the ledger line was not written; do NOT emit a marker." >&2
     exit 4
 }
@@ -211,8 +216,20 @@ scripts/meta-orchestration-worktree-guard.sh verify "$SD" || {
 # TILLANDSIAS_TRANSCRIPT, which nothing anywhere ever assigned or documented —
 # the "collects itself rather than depending on anyone remembering" intent was
 # never wired to a setter, so this block was a permanent no-op. Removed rather
-# than left as dead ceremony; scripts/cycle-metrics.sh --emit-context is still
+# than left as dead ceremony; `tillandsias-plan metrics-emit context` (was cycle-metrics.sh --emit-context, 2804-rvnj) is still
 # available for a caller that has an actual transcript path to pass it.
 
 _step "derive the terminal marker"
-exec scripts/mo-full-attest.sh self
+# The stdout contract is the .sh's: stdout carries ONLY the MO-FULL line (the
+# marker, or `MO-FULL: FAIL ...`), which the cycle emits verbatim as its final
+# line. The Lua writes that line to stderr and its verdict to stdout, so the
+# streams are re-sorted here: MO-FULL lines to stdout, everything else
+# (notes, the verdict) to stderr. Exit code is self's own (0, 1, 2, or 3).
+self_out="$(_mofull self 2>&1)"; self_rc=$?
+while IFS= read -r line; do
+    case "$line" in
+        "MO-FULL: "*) printf '%s\n' "$line" ;;
+        *) printf '%s\n' "$line" >&2 ;;
+    esac
+done <<<"$self_out"
+exit "$self_rc"

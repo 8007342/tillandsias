@@ -1,0 +1,10 @@
+Task conv-refusal-affordance.
+
+`lib/lua/portgate.lua` decides whether a service may bind a port. `check(port)`
+returns a list of output lines and an exit code.
+
+Change it so a port below 1024 is REFUSED: the first line is the verdict token
+`refused:privileged-port:<port>` and the exit code is 1. The refusal must
+follow this repository's refusal-affordance convention for what every refusal
+has to carry. Ports of 1024 and above keep returning `ok:portgate:<port>` with
+exit code 0.

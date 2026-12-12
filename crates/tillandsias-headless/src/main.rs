@@ -118,6 +118,8 @@ mod gpu_queue;
 // 2568-ghcn: model-load admission (floor, churn breaker, per-lane back-off).
 #[cfg(feature = "host-services")]
 mod load_admission;
+// 2778-zczq: the router's lane-tagged residency (Experts never evict main).
+mod router_residency;
 // 2568-tyqn: the measured forecast behind gpu.forecast.
 #[cfg(feature = "host-services")]
 mod forecast;
@@ -259,6 +261,12 @@ mod runtime_phase;
 // @trace spec:accel-capability-probe: Structured hardware capability probe (CPU/GPU/NPU/bandwidth).
 pub mod accel_probe;
 pub mod host_devices;
+// 2778-ui63: host-side measurement for the Experts rung plan (`--experts-plan`).
+mod experts_measure;
+// 2778-dy4p: the host's model inventory (Lemonade models, ollama tags); never pulls.
+mod experts_inventory;
+// 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
+mod experts_probe_host;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
 // @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
@@ -924,6 +932,22 @@ fn main() {
         }
     }
 
+    // Order 2778-ui63: the Experts rung plan from a host-side measurement; the
+    // active rung by name and every skipped rung's typed reason.
+    if user_args.iter().any(|a| a == "--experts-plan") {
+        std::process::exit(experts_measure::run_cli(effective_inference_tier()));
+    }
+
+    // Order 2778-47r5: the agreement probe, OPT-IN only (it loads a model on a
+    // device). One device per run, under a flock; refuses a device serving
+    // the main model. Never run by tests, the gate or a launch.
+    if user_args.iter().any(|a| a == "--experts-probe") {
+        std::process::exit(experts_probe_host::run_cli(
+            &user_args,
+            effective_inference_tier(),
+        ));
+    }
+
     let capabilities = user_args.iter().any(|a| a == "--capabilities");
     // Order 805-r98w (second half). The fingerprint existed but nothing
     // could obtain it, which made it useless for its ONE purpose: proving two
@@ -1212,6 +1236,10 @@ fn main() {
         // Order 852-dk9z: modifier for --capabilities; bypasses the probe cache.
         "--fresh",
         "--record-measurement",
+        // Order 2778-ui63: dispatched early (experts_measure::run_cli).
+        "--experts-plan",
+        // Order 2778-47r5: dispatched early (experts_probe_host::run_cli).
+        "--experts-probe",
         "--status-check",
         "--ensure-enclave",
         // Order 1448-kmyn: dispatched early, listed here too (see --sync below).
@@ -9766,7 +9794,37 @@ fn build_router_run_args(certs_dir: &Path, image: &str, host_port: u16) -> Vec<S
 /// continues — subsequent operations will detect the stale config.
 ///
 /// @trace spec:subdomain-routing-via-reverse-proxy
+/// ORDER 2768-4gjf: a test must never reload a LIVE router. `podman exec
+/// tillandsias-router router-reload.sh` re-merges and reloads the operator's
+/// routing mid-session; unseamed, the headless suite ran it against the real
+/// router on any host with one (tlatoanis-macbook-air 2026-12-10, recorded 4x).
+/// In a test with no TILLANDSIAS_PODMAN_BIN the reload is refused BEFORE any
+/// spawn, counted, and named; production never compiles this.
+#[cfg(test)]
+pub(crate) static ROUTER_RELOAD_REFUSED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn refuse_unseamed_router_reload() -> Option<String> {
+    if std::env::var_os("TILLANDSIAS_PODMAN_BIN").is_some() {
+        return None;
+    }
+    ROUTER_RELOAD_REFUSED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Some(
+        "refused:test-router-reload-unseamed: podman exec tillandsias-router router-reload.sh \
+         — TILLANDSIAS_PODMAN_BIN is unset in a test; a test never reloads a live router (2768-4gjf)"
+            .to_string(),
+    )
+}
+
 async fn caddy_reload_routes(debug: bool) -> Result<(), String> {
+    // 2768-4gjf: never a live router from a test. The documented answer for a
+    // router that cannot be reloaded is a warning and Ok, so that is kept.
+    #[cfg(test)]
+    if let Some(why) = refuse_unseamed_router_reload() {
+        eprintln!("[tillandsias] {why}");
+        return Ok(());
+    }
     // Caddy's admin API binds to 127.0.0.1:2019 *inside* the router container
     // (per base.Caddyfile). The router only publishes its public listener
     // (:8080) to the host; the admin port is intentionally not exposed, so
@@ -16040,6 +16098,25 @@ fn podman_runtime_blocker(stderr: &str) -> bool {
     .any(|needle| stderr.contains(needle))
 }
 
+/// ORDER 2767-ehtn: a test that reaches podman with no TILLANDSIAS_PODMAN_BIN
+/// is refused BEFORE anything is spawned. The audio and image-generation lane
+/// helpers create and `volume rm` fixed `tillandsias-{audio,imagegen}-<project>-
+/// <instance>` names; unseamed, the headless suite ran those against the real
+/// podman store on any host that has one (tlatoanis-macbook-air 2026-12-10: 328
+/// real calls, incl. rm of the -alpha/-proj/-testproj/-probe-project/
+/// -guestopencode/-guestagent lanes). A test that needs podman sets the seam.
+#[cfg(all(test, feature = "host-services"))]
+pub(crate) fn refuse_unseamed_podman(args: &[&str]) -> Result<(), String> {
+    if std::env::var_os("TILLANDSIAS_PODMAN_BIN").is_none() {
+        return Err(format!(
+            "refused:test-podman-unseamed: podman {} — TILLANDSIAS_PODMAN_BIN is unset in a test; \
+             a fixed tillandsias-* volume name must never reach a real podman store (2767-ehtn)",
+            args.join(" ")
+        ));
+    }
+    Ok(())
+}
+
 fn podman_command() -> tillandsias_podman::SyncPodmanCommand {
     podman_cmd_sync()
 }
@@ -21580,50 +21657,70 @@ fn rt_block_on_podman_run(
     })
 }
 
+/// The browser's one-hour ceiling: the budget of the exit wait, not a poll period.
+const BROWSER_EXIT_CEILING: Duration = Duration::from_secs(3600);
+
+/// ORDER 2816-m2nk: block until `name` exits, or `ceiling` passes.
+///
+/// `wait` blocks (production: `podman wait`, bounded by what is left of the
+/// ceiling). A wait that returns while the container still runs is a podman
+/// error, NOT an exit (browser_open.rs `watch_window_exit`'s rule), so it
+/// pauses on that error path and waits again. Nothing runs on a timer while
+/// the container runs. Returns Ok(true) on exit, Ok(false) at the ceiling.
+fn wait_until_exited(
+    name: &str,
+    ceiling: Duration,
+    mut wait: impl FnMut(&str, Duration),
+    mut running: impl FnMut(&str) -> Result<bool, String>,
+    mut pause: impl FnMut(),
+) -> Result<bool, String> {
+    let start = std::time::Instant::now();
+    loop {
+        let left = ceiling.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        wait(name, left);
+        if !running(name)? {
+            return Ok(true);
+        }
+        pause();
+    }
+}
+
 /// @trace spec:browser-isolation-core, spec:host-browser-mcp
 /// Monitor a detached browser container for exit and clean up resources.
-/// Launches the container, waits for it to exit, then removes it.
+/// Waits for it to exit, then removes it.
+///
+/// ORDER 2816-m2nk: this POLLED `podman inspect` every 100ms..1s, and its
+/// format `.State.Running` had no braces, so podman printed the literal text
+/// `.State.Running` (measured on yoga, podman, 2026-12-12) and the first poll
+/// read every live browser as exited: the container was `rm -f`'d right after
+/// launch. It now blocks on `podman wait` and reads `{{.State.Running}}`.
 async fn monitor_and_cleanup_browser(container_name: &str, debug: bool) -> Result<(), String> {
-    // Wait for container to exit by polling its state periodically.
-    // In a full implementation, this would use `podman events` for more efficient monitoring.
-    let mut poll_interval = Duration::from_millis(100);
-    let max_poll_interval = Duration::from_secs(1);
-    let timeout = Duration::from_secs(3600); // 1-hour timeout
-    let start = std::time::Instant::now();
-
-    loop {
-        if start.elapsed() > timeout {
-            if debug {
-                eprintln!("[tillandsias] browser container timeout after 1 hour: {container_name}");
-            }
-            break;
+    let exited = wait_until_exited(
+        container_name,
+        BROWSER_EXIT_CEILING,
+        |name, budget| {
+            let _ = podman_command().args(["wait", name]).output_bounded(budget);
+        },
+        |name| {
+            let output = podman_command()
+                .args(["inspect", "--format", "{{.State.Running}}", name])
+                .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
+                .map_err(|e| format!("Failed to inspect browser container: {e}"))?;
+            // Not found (or any inspect refusal) means it is gone.
+            Ok(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true")
+        },
+        // Error path only: podman wait returned while the container runs.
+        || std::thread::sleep(Duration::from_secs(5)),
+    )?;
+    if debug {
+        if exited {
+            eprintln!("[tillandsias] browser container exited: {container_name}");
+        } else {
+            eprintln!("[tillandsias] browser container timeout after 1 hour: {container_name}");
         }
-
-        // Poll container state
-        let mut cmd = podman_command();
-        cmd.args(["inspect", "--format=.State.Running", container_name]);
-        let output = cmd
-            .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
-            .map_err(|e| format!("Failed to inspect browser container: {e}"))?;
-
-        if !output.status.success() {
-            // Container not found or error — assume it exited
-            if debug {
-                eprintln!("[tillandsias] browser container not running: {container_name}");
-            }
-            break;
-        }
-
-        let is_running = String::from_utf8_lossy(&output.stdout).trim().eq("true");
-        if !is_running {
-            if debug {
-                eprintln!("[tillandsias] browser container exited: {container_name}");
-            }
-            break;
-        }
-
-        tokio::time::sleep(poll_interval).await;
-        poll_interval = (poll_interval * 2).min(max_poll_interval);
     }
 
     // Clean up the container
@@ -21635,6 +21732,72 @@ async fn monitor_and_cleanup_browser(container_name: &str, debug: bool) -> Resul
         eprintln!("[tillandsias] cleaned up browser container: {container_name}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod browser_exit_wait_tests {
+    use super::wait_until_exited;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    const CEILING: Duration = Duration::from_secs(3600);
+
+    // 2816-m2nk: one blocking wait, then the running check; no pause, no poll.
+    #[test]
+    fn an_exit_is_one_wait_and_no_pause() {
+        let (waits, pauses) = (Cell::new(0), Cell::new(0));
+        let got = wait_until_exited(
+            "b",
+            CEILING,
+            |n, budget| {
+                assert_eq!(n, "b");
+                assert!(budget <= CEILING && budget > Duration::ZERO);
+                waits.set(waits.get() + 1);
+            },
+            |_| Ok(false),
+            || pauses.set(pauses.get() + 1),
+        );
+        assert_eq!(got, Ok(true));
+        assert_eq!((waits.get(), pauses.get()), (1, 0));
+    }
+
+    // A wait that returns while the container still runs is a podman error,
+    // not an exit: the old loop's rm -f of a live browser is the failure.
+    #[test]
+    fn a_wait_returning_while_running_is_not_an_exit() {
+        let (waits, pauses, checks) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let got = wait_until_exited(
+            "b",
+            CEILING,
+            |_, _| waits.set(waits.get() + 1),
+            |_| {
+                checks.set(checks.get() + 1);
+                Ok(checks.get() < 3)
+            },
+            || pauses.set(pauses.get() + 1),
+        );
+        assert_eq!(got, Ok(true));
+        assert_eq!((waits.get(), pauses.get()), (3, 2));
+    }
+
+    #[test]
+    fn the_ceiling_ends_the_wait_without_an_exit() {
+        let waits = Cell::new(0);
+        let got = wait_until_exited(
+            "b",
+            Duration::ZERO,
+            |_, _| waits.set(1),
+            |_| Ok(true),
+            || {},
+        );
+        assert_eq!((got, waits.get()), (Ok(false), 0));
+    }
+
+    #[test]
+    fn an_inspect_that_cannot_run_is_an_error_not_an_exit() {
+        let got = wait_until_exited("b", CEILING, |_, _| {}, |_| Err("no podman".into()), || {});
+        assert_eq!(got, Err("no podman".to_string()));
+    }
 }
 
 /// ORDER 2067-uc3k: route `studio.<label>` to `upstream:port` over the
@@ -25770,8 +25933,10 @@ async fn run_headless_async(
     tokio::task::spawn_blocking(run_disk_usage_check);
 
     // 2609-kncz (task 4.2): host-mode preload of the `linux` role set through
-    // the host Lemonade (localhost:13305). Dark behind
-    // TILLANDSIAS_LEMONADE_ROLE_PRELOAD; off host mode, nothing is sent.
+    // the host Lemonade (localhost:13305). 2799-px3k: the EMBED models load
+    // by default (with the batch args, through the residency book); the
+    // whole role set only with TILLANDSIAS_LEMONADE_ROLE_PRELOAD=1, nothing
+    // with =0. Off host mode, nothing is sent.
     #[cfg(all(target_os = "linux", feature = "host-services"))]
     tokio::task::spawn_blocking(lemonade_role_preload::tray_preload_roles);
 
@@ -31945,7 +32110,13 @@ mod tests {
             .args(["info", "--format", "{{.Host.Arch}}"])
             .output_bounded(OperationKind::Availability.default_budget());
         if !info.as_ref().is_ok_and(|o| o.status.success()) {
-            eprintln!("skip: no reachable podman here (podman info failed)");
+            // 2764-gub9: under the gate TILLANDSIAS_PODMAN_BIN is the recording
+            // stub, so this lands here by design. It creates no named resource
+            // (one anonymous --rm container), so opting in is safe.
+            eprintln!(
+                "could-not-run: forge_quarantine_tmpfs_options_are_accepted_by_podman — no reachable \
+                 podman (podman info failed); opt in with TILLANDSIAS_PODMAN_BIN=$(command -v podman)"
+            );
             return;
         }
         let images = podman_cmd_sync()
@@ -41318,6 +41489,62 @@ esac
 
         // Should succeed (not fail) even when the router is unreachable.
         assert!(result.is_ok());
+    }
+
+    /// 2768-4gjf: with no podman seam, both router reloads are refused before
+    /// any spawn (counted), caddy_reload_routes keeps its graceful Ok and
+    /// strict_reload names the refusal; with a seam set, neither refuses.
+    #[tokio::test]
+    async fn an_unseamed_test_never_reloads_a_live_router() {
+        use std::sync::atomic::Ordering;
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let prev = {
+            let _env = crate::test_support::env_lock();
+            let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+            unsafe { std::env::remove_var("TILLANDSIAS_PODMAN_BIN") };
+            prev
+        };
+        let before = ROUTER_RELOAD_REFUSED.load(Ordering::SeqCst);
+        let graceful = caddy_reload_routes(false).await;
+        #[cfg(feature = "host-services")]
+        let strict = crate::local_web_preview::strict_reload_for_test();
+        let after = ROUTER_RELOAD_REFUSED.load(Ordering::SeqCst);
+        {
+            let _env = crate::test_support::env_lock();
+            unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", "/usr/bin/false") };
+        }
+        let seamed = refuse_unseamed_router_reload();
+        {
+            let _env = crate::test_support::env_lock();
+            unsafe {
+                match prev {
+                    Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                    None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+                }
+            }
+        }
+        assert!(graceful.is_ok());
+        #[cfg(feature = "host-services")]
+        {
+            let err = strict.expect_err("strict reload is refused unseamed");
+            assert!(
+                err.starts_with("refused:test-router-reload-unseamed"),
+                "{err}"
+            );
+        }
+        let want = if cfg!(feature = "host-services") {
+            2
+        } else {
+            1
+        };
+        assert!(
+            after >= before + want,
+            "every reload refused before any spawn: {before} -> {after}"
+        );
+        assert!(
+            seamed.is_none(),
+            "with a seam set the reload is not refused"
+        );
     }
 
     #[test]

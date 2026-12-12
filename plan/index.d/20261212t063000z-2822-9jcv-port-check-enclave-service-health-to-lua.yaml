@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-check-enclave-service-health-to-lua
+    order: 2822-9jcv
+    title: "check-enclave-service-health.sh ported to scripts/lua/check-enclave-service-health.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:enclave-service-health-shape"
+    context: |
+      Shell-to-lua debt, COUNTED population (check-*.sh), taken by yoga on a fleet pass 2026-12-12.
+      check-enclave-service-health.sh (798-tk7b) reports the enclave service set from podman ps/inspect and, with --act,
+      restarts a dead service under grace/cap/hold rules. Callers: cycle-preflight.sh (--act), test-enclave-service-health.lua
+      (gate step 130), test-enclave-remedy-covers-the-named-service.lua (gate step 395), check-enclave-expect-none-is-fixture-only.lua,
+      litmus:enclave-service-health-shape. The fixtures' fake podman reads its scenario from env, which the Lua runner
+      scrubs from children (2029-39bt), so the fake must read a scenario file instead.
+    exit_criteria:
+      - "scripts/lua/check-enclave-service-health.lua gives the .sh's stdout verdict and stderr lines on every fixture scenario, and on this host's live podman, measured side by side"
+      - "the fixtures drive the Lua with their fake podman reading a scenario file, and a mutant of the Lua reddens them"
+      - "cycle-preflight.sh and every other caller run the Lua; scripts/check-enclave-service-health.sh is deleted"

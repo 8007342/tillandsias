@@ -5,7 +5,8 @@
 -- the router PUSHES one ctx.first_turn event per process to the tray's curated
 -- metrics socket, built from its x-context-* values; counts and ids, never text.
 --   1 ONCE      set: an experts turn then three local turns give exactly ONE event
---   1b DECISION the three local turns give exactly three router.decision events (2722-eyvg)
+--   1b DECISION the three local turns give exactly three lane=chat router.decision events
+--               (2722-eyvg), the experts turn one lane=expert (2778-zczq)
 --   2 FIELDS    its keys are exactly the ctx.first_turn allowlist, and its tokens and
 --               chars equal the first local turn's x-context-tokens / -chars
 --   3 NOTEXT    the event line holds no prompt text, and every string is a token
@@ -136,8 +137,16 @@ for _, l in ipairs(all) do
 end
 arm("1 ONCE experts + three local turns give exactly one ctx.first_turn event", #sl == 1 and hdr("s-4local", "x-context-chars") ~= nil,
     "first_turn=" .. #sl .. " events=" .. #all .. " s.err=" .. rd("s.err"))
-arm("1b DECISION three local turns give exactly three router.decision events, and no other kind is sent",
-    #dl == 3 and #all == #sl + #dl, "router.decision=" .. #dl .. " events=" .. #all)
+-- 2778-zczq (FORGE-ROUTER-7): the experts turn has its own span, lane=expert.
+local lanes = {}
+for _, l in ipairs(dl) do
+    local ok, v = pcall(json.parse, l)
+    local lane = ok and type(v) == "table" and v.lane or "?"
+    lanes[lane] = (lanes[lane] or 0) + 1
+end
+arm("1b DECISION three local turns give three lane=chat router.decision events, the experts turn one lane=expert, and no other kind is sent",
+    #dl == 4 and lanes.chat == 3 and lanes.expert == 1 and #all == #sl + #dl,
+    "router.decision=" .. #dl .. " chat=" .. tostring(lanes.chat) .. " expert=" .. tostring(lanes.expert) .. " events=" .. #all)
 local ev = {}
 if #sl == 1 then local ok, v = pcall(json.parse, sl[1]); if ok and type(v) == "table" then ev = v end end
 local WANT = { "budget", "chars", "harness", "kind", "model", "over", "profile", "schema_chars", "schema_tokens",

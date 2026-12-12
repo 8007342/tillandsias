@@ -360,6 +360,23 @@ impl Arbiter {
             .as_deref()
             .and_then(parse_lemonade_health);
         holders.extend(lemonade.iter().flatten().map(LemonadeResident::to_json));
+        // 2778-zczq: the engines' live residents reconcile the router's book
+        // (lanes come from the router's spans; see router_residency).
+        let live: Option<Vec<(String, u64)>> =
+            (residents.is_some() || lemonade.is_some()).then(|| {
+                residents
+                    .iter()
+                    .flatten()
+                    .map(|r| (r.name.clone(), r.vram_bytes / (1024 * 1024)))
+                    .chain(lemonade.iter().flatten().map(|l| (l.name.clone(), 0)))
+                    .collect()
+            });
+        let residency = {
+            let book = crate::router_residency::residency();
+            let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
+            book.reconcile_live(live.as_deref());
+            book.status()
+        };
         holders.extend(crate::imagegen_warm::holder());
         serde_json::json!({
             "released_image_engine": released,
@@ -367,6 +384,8 @@ impl Arbiter {
             "inference_engine_answered": residents.is_some(),
             "lemonade_answered": lemonade.is_some(),
             "free_vram_gb": self.meter.free_bytes().map(gb),
+            // 2778-zczq: per-lane residents and the router's last refusal.
+            "residency": residency,
         })
     }
 
@@ -853,7 +872,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device and busy; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
@@ -1811,6 +1830,18 @@ mod tests {
         assert_eq!(s["holders"][0]["name"], "qwen2.5:14b", "{s}");
         assert_eq!(s["holders"][0]["kind"], "llm");
         assert!(s["free_vram_gb"].as_f64().is_some_and(|g| g < 3.0), "{s}");
+        assert!(
+            s["residency"]["main"].is_array() && s["residency"]["experts"].is_array(),
+            "2778-zczq: {s}"
+        );
+        // 2778-zczq live source: the engine's resident is in the book (the
+        // router never served it here, so its lane is unknown: listed as main).
+        assert!(
+            s["residency"]["main"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|r| r["model"] == "qwen2.5:14b")),
+            "2778-zczq: gpu.status residency is empty: {s}"
+        );
         assert!(
             a.unload_model("nope:1b")
                 .unwrap_err()

@@ -82,6 +82,11 @@ local function ask(paths, inputs, marker_on)
     argv.cwd = R.abs
     argv.env = { PATH = env.get("PATH"), HOME = env.get("HOME"), CHANGE_CLASS_ROOT = R.abs,
         TILLANDSIAS_FULL_GATE_MARKER = MARKER, TILLANDSIAS_CLASS_SELECTOR = "on" }
+    -- ORDER 2784-4rmj: drop every inherited TILLANDSIAS_* (and CHANGE_CLASS_*): the land
+    -- queue exports TILLANDSIAS_CLASS_BASE, a commit absent from this scratch repo, so the
+    -- rule could not diff, read no classes, and answered run (run 299: the PREMISE arm red
+    -- on the base too). The names this call sets in env still reach it.
+    argv.env_unset = { "TILLANDSIAS_*", "CHANGE_CLASS_*", "CARGO_TARGET_DIR" }
     local r = T:run(argv)
     return text.trim(r.stdout or ""), r
 end

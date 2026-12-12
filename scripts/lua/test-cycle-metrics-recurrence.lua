@@ -97,9 +97,16 @@ line("i2 repeat's names are sanitised", x, "repeat", "repeat: window=3h steps=4 
 line("i3 recur carries its own data", x, "recur", "recur: window=7d runs=20 steps=4 top3=com_ma:runs=5:total_ms=15000:avg_ms=3000:fail_pct=0,line_break:runs=5:total_ms=15000:avg_ms=3000:fail_pct=0,sp_ace:runs=5:total_ms=15000:avg_ms=3000:fail_pct=0 source=@")
 line("i4 so does skippable", x, "skippable", "skippable: window=7d candidates=4 floor_ms=2000 min_runs=5 top3=com_ma:runs=5:avg_ms=3000:fail_pct=0:saved_ms_upper=12000,line_break:runs=5:avg_ms=3000:fail_pct=0:saved_ms_upper=12000,sp_ace:runs=5:avg_ms=3000:fail_pct=0:saved_ms_upper=12000 source=@")
 local em = log("")
-run(em, nil, "--emit-timing", 'step=q"u\\o\\te', 'phase=p"h', "duration_ms=3000", "exit=0", "host=h\\x")
+-- 2804-rvnj: the record is written by `tillandsias-plan metrics-emit timing`.
+do
+    local pb = fixture.plan_binary()
+    if pb ~= "" and not fixture.is_abs(pb) then pb = ROOT .. "/" .. pb:gsub("^%./", "") end
+    if pb == "" then T:refuse("no-plan-binary", "i5 writes through tillandsias-plan metrics-emit") end
+    proc.run{ argv = { pb, "metrics-emit", "timing", 'step=q"u\\o\\te', 'phase=p"h', "duration_ms=3000", "exit=0", "host=h\\x" },
+        cwd = ROOT, env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_TIMING_LOG = em }, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+end
 local ok, j = pcall(json.parse, text.trim(fs.read(w.rel .. em:sub(#w.abs + 1))))
-eq("i5 --emit-timing strips quotes and backslashes", ok and tostring(j.step) .. "/" .. tostring(j.phase) .. "/" .. tostring(j.host) or "unreadable", "quote/ph/hx")
+eq("i5 metrics-emit timing strips quotes and backslashes", ok and tostring(j.step) .. "/" .. tostring(j.phase) .. "/" .. tostring(j.host) or "unreadable", "quote/ph/hx")
 
 line("j1 an unparseable --cycle-start is labelled, never widened", run(d, nil, "--cycle-start", "garbage"), "repeat", "repeat: window=since=garbage:unparsed steps=0 top3=- source=@")
 local bare = CS:sub(1, -2)

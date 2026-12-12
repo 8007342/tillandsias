@@ -1763,3 +1763,80 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert!(text(&r).contains("refused:lemonade-relay:delegate-unguarded"));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
 }
+
+/// The forge reads the host's role-map profile from /health, so guest and host
+/// use one profile; no profile leaves the body untouched.
+#[test]
+fn health_carries_the_host_profile_only_when_one_is_set() {
+    let body = r#"{"status":"ok","all_models_loaded":[]}"#.to_string();
+    let with = crate::health_with_profile(body.clone(), Some("windows-small"));
+    let v: serde_json::Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(v["tillandsias_profile"], "windows-small");
+    assert_eq!(v["status"], "ok");
+    assert_eq!(crate::health_with_profile(body.clone(), None), body);
+    assert_eq!(crate::health_with_profile(body.clone(), Some("")), body);
+    assert_eq!(
+        crate::health_with_profile("not json".into(), Some("x")),
+        "not json"
+    );
+}
+
+/// Order 2778-47r5: the result observer sees each relayed embed answer (the
+/// raw response, after the guest has it) with the model it named, and sees
+/// nothing for a route it does not watch.
+#[tokio::test]
+async fn the_result_observer_sees_each_embed_answer_with_its_model() {
+    struct Seen(std::sync::Mutex<Vec<(String, String, Vec<u8>)>>);
+    impl crate::ResultObserver for Seen {
+        fn observe(&self, route: &str, model: &str, raw: &[u8]) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((route.into(), model.into(), raw.to_vec()));
+        }
+    }
+    let seen = Arc::new(Seen(std::sync::Mutex::new(vec![])));
+    let admin = FakeEmbedAdmin::new(&[EMBED], true);
+    let mut f = embed_fixture(admin).await;
+    f.relay = Arc::new(
+        Arc::try_unwrap(f.relay)
+            .ok()
+            .unwrap()
+            .with_result_observer(seen.clone()),
+    );
+    let r = exchange(&f.relay, embed_request(&f.cred)).await;
+    assert_eq!(status(&r), 200, "{}", text(&r));
+    let got = seen.0.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, "/api/v1/embeddings");
+    assert_eq!(got[0].1, EMBED);
+    assert_eq!(got[0].2, r, "the observer sees what the guest got");
+    // GET /models is not watched
+    let m = exchange(
+        &f.relay,
+        with_preamble(&f.cred, b"GET /api/v1/models HTTP/1.1\r\nHost: x\r\n\r\n"),
+    )
+    .await;
+    assert_eq!(status(&m), 200);
+    assert_eq!(seen.0.lock().unwrap().len(), 1);
+}
+
+/// 2809-qnbf: `/api/v1/tokenize` stays OFF the allowlist. The router does not
+/// ask it over the relay (TILLANDSIAS_LEMONADE_TRANSPORT=relay: it counts
+/// locally, typed as an estimate), so the relay need not open a route whose
+/// model-binding and load semantics Lemonade does not document.
+#[test]
+fn tokenize_is_not_an_allowed_route() {
+    for m in ["POST", "GET"] {
+        assert!(
+            find_route(m, "/api/v1/tokenize").is_none(),
+            "{m} /api/v1/tokenize admitted"
+        );
+        assert!(
+            find_route(m, "/api/v1/detokenize").is_none(),
+            "{m} /api/v1/detokenize admitted"
+        );
+    }
+    let (path, _) = normalise_target("/api/v1/tokenize").expect("a plain path normalises");
+    assert!(find_route("POST", &path).is_none());
+}

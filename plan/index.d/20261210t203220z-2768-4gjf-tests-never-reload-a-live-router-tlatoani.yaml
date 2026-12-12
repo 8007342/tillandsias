@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air on the coordinator's ruling 2026-12-10 (a router reload is not harmless: it reloads the operator's routing mid-session).
+packets:
+  - packet_id: headless-tests-never-reload-a-live-router
+    order: 2768-4gjf
+    status: in_progress
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [testing, podman, router, safety]
+    related: [2767-ehtn, 2764-gub9, 880-tdwn]
+    title: "the headless unit tests ran podman exec tillandsias-router router-reload.sh against a LIVE router on any host with one"
+    context: |
+      Recorded 2026-12-10 on tlatoanis-macbook-air with a fake podman first on PATH: 4 'exec tillandsias-router /usr/local/bin/router-reload.sh' calls from the unseamed headless suite (caddy_reload_routes_handles_connection_error_gracefully and caddy_reload_routes_with_debug_enabled call caddy_reload_routes directly; local_web_preview::strict_reload runs after an inspect that sees a running router). On a host whose podman runs the enclave, that re-merges and reloads the operator's routing mid-session. On this Mac the host podman machine is stopped, so every real call failed to connect and nothing was reloaded here.
+    next_action: >-
+      This PR: in tests with TILLANDSIAS_PODMAN_BIN unset, caddy_reload_routes and strict_reload refuse before any spawn (counted, named); caddy_reload_routes keeps its documented graceful Ok. Then 2764-gub9's general recording stub.
+    exit_criteria:
+      - "Under a recording fake podman, the headless suite issues no exec of router-reload.sh."
+      - "A unit test pins both refusals by count and fails under a mutant that removes either guard."
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock an_unseamed_test_never_reloads_a_live_router"
+    notes: |
+      size: S
+      work ref: work/2768-4gjf.
+    events:
+    - {type: filed, ts: "2026-12-10T20:32:20Z", host: tlatoanis-macbook-air, summary: "filed on the coordinator's ruling: router reload next, ahead of the general fix"}
+    - {type: claimed, ts: "2026-12-10T20:32:20Z", host: tlatoanis-macbook-air, agent_id: macos-tlatoanis-macbook-air-claude-20261210t203220z, summary: "claimed; work ref work/2768-4gjf"}
+    - {type: note, ts: "2026-12-10T20:32:20Z", host: tlatoanis-macbook-air, summary: "guards in: recorded rerun shows 0 router-reload execs; suite 1703/1703 under the stub; the test is red under a mutant removing the caddy_reload_routes guard"}

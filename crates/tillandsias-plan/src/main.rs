@@ -29,6 +29,8 @@ use tillandsias_plan::{
 // @trace order:984-i4k2
 #[path = "source_revision.rs"]
 mod source_revision;
+// ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
+mod metrics_emit;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -116,6 +118,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology",
     "methodology-ask",
     "metrics-log-path",
+    "metrics-emit",
     "methodology-index",
     "msg",
     "next",
@@ -275,7 +278,7 @@ const USAGE: &str = concat!(
     "                                     the re-filing class, never semantic sameness). Does NOT\n",
     "                                     decide the pickup_role disjunct: both roles are printed\n",
     "                                     for the reader. Exit 0 with overlaps (ADVISORY, bar in\n",
-    "                                     scripts/check-arrival-routing.sh), 3 on a named fragment\n",
+    "                                     scripts/lua/check-arrival-routing.lua), 3 on a named fragment\n",
     "                                     the fold could not read.\n",
     "           next-order [prefix] [--quiet]\n",
     "                                     mint a COLLISION-FREE order token for a new packet.\n",
@@ -528,6 +531,9 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
+    "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
+    "                                     --emit-* writers, same bytes); always exits 0.\n",
     "           metrics-log-path <basename> [repo-root]\n",
     "                                     ORDER 1125-92xa. Where THIS BINARY would put a metrics log:\n",
     "                                     <checkout>/.cache/metrics/<basename>, falling back to /tmp when\n",
@@ -1188,6 +1194,17 @@ fn cmd_ask(args: &[String], index: &Path) {
     // runtime substrate failing to come up is a hard error.
     let unknown_freshness =
         || tillandsias_plan::answer::Freshness::new("unknown".to_string(), "unknown".to_string());
+    // ORDER 2812-hm9s: spec_answer's `ask` answers the typed not-ready while
+    // the spec index is still being built.
+    if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(
+        tillandsias_plan::spec_index::resolve_dir().as_deref(),
+    ) {
+        println!(
+            "{}",
+            tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+        );
+        return;
+    }
     let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
         Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
         Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
@@ -6530,6 +6547,11 @@ fn main() {
     if args[0] == "policy" {
         run_policy(&args[1..]);
     }
+    // ORDER 2804-rvnj: early, like metrics-log-path: it reads no ledger, and a
+    // metrics write must never fail (or slow) the step it measures.
+    if args[0] == "metrics-emit" {
+        metrics_emit::run(&args[1..]);
+    }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
         if base.is_empty() {
@@ -6814,7 +6836,16 @@ fn main() {
             );
             std::process::exit(2);
         }
-        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+        let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
+        // ORDER 2812-hm9s: a build in progress answers the typed not-ready.
+        if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(resolved.as_deref()) {
+            println!(
+                "{}",
+                tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+            );
+            return;
+        }
+        let dir = match resolved {
             Some(d) => PathBuf::from(d),
             None => {
                 println!(
@@ -6926,7 +6957,12 @@ fn main() {
         let cfg = tillandsias_plan::expert_serve::ServeConfig {
             port,
             root: root.clone(),
-            grounded: tillandsias_plan::pipeline::GroundedConfig::from_env(root),
+            // 2778-zczq: expert-serve's own model calls go through the Local
+            // Router on localhost:13306 when it answers, tagged lane=expert.
+            grounded: tillandsias_plan::pipeline::GroundedConfig {
+                router: tillandsias_plan::pipeline::RouterPolicy::Auto,
+                ..tillandsias_plan::pipeline::GroundedConfig::from_env(root)
+            },
             index_dir: None,
         };
         std::process::exit(tillandsias_plan::expert_serve::run_blocking(cfg));
@@ -8827,7 +8863,7 @@ fn main() {
             // string EQUALITY, nothing cleverer. It catches the re-filing class
             // (a finding written twice in the same words) and nothing else.
             // Stated as its own predicate token so a reader can never mistake
-            // it for semantic sameness — see scripts/check-arrival-routing.sh.
+            // it for semantic sameness — see scripts/lua/check-arrival-routing.lua.
             //
             // NEWLY DEFINED is decided by `origin_source_of`, not by the
             // fragment text: a `packets:` entry that RE-declares an existing

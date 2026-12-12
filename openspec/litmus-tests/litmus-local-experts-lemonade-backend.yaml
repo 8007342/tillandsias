@@ -24,7 +24,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "ok:local-experts-lemonade-backend:17 arms"
+  expected_log: "ok:local-experts-lemonade-backend:18 arms"
   log_fields:
     spec: "inference-policy-router"
     test: "local-experts-lemonade-backend"

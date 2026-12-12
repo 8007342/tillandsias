@@ -52,14 +52,30 @@ local function dir()
         -- raises for a name the consumer did not declare, so read TMPDIR
         -- without making every consumer declare it.
         if not ok then
-            local got, t = pcall(env.get, "TMPDIR")
-            local tmp = (got and t ~= nil and t ~= "") and t or "/tmp"
-            scratch.declare(tmp .. "/plan-shell")
+            -- 2801-i2bv: scratch.declare_temp declares temp_dir()/plan-shell,
+            -- the temp root declare accepts, with no env read. "/tmp" was that
+            -- root only on Linux; on macOS ($TMPDIR=/var/folders/...) it was
+            -- refused and every consumer run from another repo died. A plan
+            -- binary from before declare_temp keeps the old path.
+            if scratch.declare_temp then
+                scratch.declare_temp("plan-shell")
+            else
+                local got, t = pcall(env.get, "TMPDIR")
+                local tmp = (got and t ~= nil and t ~= "") and t or "/tmp"
+                scratch.declare(tmp .. "/plan-shell")
+            end
         end
     end
     -- a per-process leaf, so two scripts sharing a root cannot collide
     local leaf = "common-shell-" .. hash.sha256(tostring({}) .. tostring(os and os.time and os.time() or "")):sub(1, 12)
-    DIR = { rel = leaf, abs = scratch.mkdir(leaf) }
+    -- native Windows: scratch.mkdir answers a \\?\C:\... path, which bash cannot open (rc 127;
+    -- doris, msys 2026-12-11). The same rewrite as fixture.plain_path (2158-vrb7), inlined so
+    -- common.shell needs no other module.
+    local abs = scratch.mkdir(leaf)
+    local unc = type(abs) == "string" and abs:match("^\\\\%?\\UNC\\(.*)$")
+    local drv = type(abs) == "string" and abs:match("^\\\\%?\\(%a:.*)$")
+    if unc then abs = "//" .. unc:gsub("\\", "/") elseif drv then abs = drv:gsub("\\", "/") end
+    DIR = { rel = leaf, abs = abs }
     return DIR
 end
 

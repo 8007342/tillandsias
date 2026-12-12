@@ -1,10 +1,11 @@
 -- @env PATH HOME
--- inputs: Cargo.toml methodology/cheatsheets.yaml methodology/convergence.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/check-issue-citation-convention.sh scripts/lua/check-mo-full-attestations.lua scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/check-scorable-obligation-added.sh scripts/cycle-preflight.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/probe-remote-reachable.lua scripts/lua/test-gate-stamp-scope.lua scripts/mo-full-attest.sh scripts/plan-binary-probe.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/test-plan-only-lane-structural.sh scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
+-- inputs: Cargo.toml methodology/cheatsheets.yaml methodology/convergence.yaml plan/inbox/codex.md plan/index.yaml plan/mo-full-attestations.d/README.md README.md scripts/archive-plan-packets.sh scripts/attest-native-lint.sh scripts/lua/check-added-test-is-referenced.lua scripts/lua/check-append-vs-origin-fold.lua scripts/check-issue-citation-convention.sh scripts/lua/check-mo-full-attestations.lua scripts/check-plan-binary-current.sh scripts/lua/check-resumable-claim-dirt.lua scripts/lua/check-scorable-obligation-added.lua scripts/cycle-preflight.sh scripts/gate-stamp.sh scripts/hooks/pre-push-local-gate.sh scripts/hooks/pre-push-version-guard.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-added-fragments-parse.lua scripts/lua/check-carried-obligations.lua scripts/lua/check-fragment-status-loss.lua scripts/lua/check-fragment-ts-skew.lua scripts/lua/check-no-base64-script-injection.lua scripts/lua/check-portability-idioms.lua scripts/lua/check-windows-tray-clippy.lua scripts/lua/probe-remote-reachable.lua scripts/lua/test-gate-stamp-scope.lua scripts/lua/mo-full-attest.lua scripts/plan-binary-probe.sh scripts/promote-stable.sh scripts/release-freeze.sh scripts/release-preflight.sh scripts/remote-probe-judge.sh scripts/salvage-dirty-worktree.sh scripts/stage-image-cheatsheets.sh scripts/lua/sweep-salvage-refs.lua scripts/lua/test-plan-only-lane-structural.lua scripts/test-pre-push-empty-ref-list.sh scripts/unreferenced-grandfathered.txt scripts/with-wsl2-builder.sh lib/lua/common/ crates/tillandsias-plan/
 -- @trace order:977-448j, order:1069-5sp4, order:1071-adhj, order:1101-b5rc, order:1093-hzhi, order:2386-zxgc
 --
--- test-scorable-obligation-gate.lua — check-scorable-obligation-added.sh refuses a new packet that
+-- test-scorable-obligation-gate.lua — check-scorable-obligation-added refuses a new packet that
 -- says nothing about how it could be scored, and accepts a pin, a named command or an honest
--- unscoreable. Ported from the .sh of the same name (2386-zxgc). Each case is one scratch repository
+-- unscoreable. Ported from the .sh of the same name (2386-zxgc); the guard itself is Lua since
+-- 2790-nnae and runs on the plan binary's script runner. Each case is one scratch repository
 -- with the shipped guard.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-scorable-obligation-gate.lua
@@ -12,22 +13,24 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("scorable-obligation-gate")
-local SH = fixture.posix_shell()
-local GUARD = "scripts/check-scorable-obligation-added.sh"
+local PLAN = fixture.plan_binary()
+if PLAN == nil or PLAN == "" then T:refuse("no-plan-binary", "build tillandsias-plan or set TILLANDSIAS_PLAN_BIN") end
+local GUARD = "scripts/lua/check-scorable-obligation-added.lua"
 -- COMPOSED, so this file does not satisfy the guards it tests.
 local L, C = "lit" .. "mus", "cargo" .. " test"
 
 -- bodies: fragment name -> text. staged: leave them staged, not committed. The guard's whole output.
 local function guard(bodies, staged)
     local g = T:git_repo()
-    fs.mkdir(g.rel .. "/plan/index.d"); fs.mkdir(g.rel .. "/scripts")
+    fs.mkdir(g.rel .. "/plan/index.d"); fs.mkdir(g.rel .. "/scripts/lua"); fs.mkdir(g.rel .. "/lib/lua/common")
+    fs.write(g.rel .. "/lib/lua/common/proc.lua", fs.read("lib/lua/common/proc.lua"))
     fs.write(g.rel .. "/" .. GUARD, fs.read(GUARD))
     T:must{ "git", "-C", g.abs, "add", "-A" }; T:must{ "git", "-C", g.abs, "commit", "-qm", "base" }
     T:must{ "git", "-C", g.abs, "branch", "-q", "base-ref" }
     for name, body in pairs(bodies) do fs.write(g.rel .. "/plan/index.d/" .. name .. ".yaml", body) end
     T:must{ "git", "-C", g.abs, "add", "plan/index.d" }
     if not staged then T:must{ "git", "-C", g.abs, "commit", "-qm", "new" } end
-    local r = proc.run{ argv = { SH, GUARD, "base-ref" }, cwd = g.abs, env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 60000 }
+    local r = proc.run{ argv = { PLAN, "script", "run", GUARD, "--", "base-ref" }, cwd = g.abs, env = { PATH = env.get("PATH"), HOME = env.get("HOME") }, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 60000 }
     return ((r.stdout or "") .. (r.stderr or "")):gsub("\r", "")
 end
 -- The first ok:, violation: or skip: line.
@@ -69,7 +72,14 @@ end
 
 local code = {}
 for l in (fs.read("scripts/hooks/pre-push-local-gate.sh") .. "\n"):gmatch("([^\n]*)\n") do code[#code + 1] = (l:gsub("#.*$", "")) end
-T:arm("the plan-only lane runs the guard (1069-5sp4)", table.concat(code, "\n"):find("bash%s+[^|\n]*check%-scorable%-obligation%-added%.sh") ~= nil, "it does not")
+-- 2790-nnae: the guard is Lua; the hook runs it through `script run` in one helper both
+-- call sites (the plan-only lane and the full-gate path) use.
+local hook = table.concat(code, "\n")
+T:arm("the plan-only lane runs the guard (1069-5sp4)",
+    hook:find("script run scripts/lua/check%-scorable%-obligation%-added%.lua") ~= nil
+        and select(2, hook:gsub("_sc_rc=0; _scorable_obligation_run |%| _sc_rc=%$%?", "")) == 2
+        and select(2, hook:gsub('if %[%[ "%$_sc_rc" %-eq 3 %]%]; then', "")) == 2,
+    "it does not (both call sites run the helper, and both give could-not-run its own heading)")
 
 local DECL = row("repaired-row", "999-adhj", "    title: a row whose obligation arrives in a correction fragment\n")
 local function pair(corr) return { ["20260101t000000z-declaration"] = DECL, ["20260101t000001z-correction"] = corr } end
@@ -82,10 +92,15 @@ case("a correction with a prose closure does not satisfy it", "violation:scorabl
 
 local g = {}
 for l in (fs.read(GUARD) .. "\n"):gmatch("([^\n]*)\n") do
-    if not l:match("^%s*#") then g[#g + 1] = l end
+    if not l:match("^%s*%-%-") then g[#g + 1] = l end
 end
 g = table.concat(g, "\n")
-T:arm("the guard needs nothing built (1071-adhj)", not (text.contains(g, "tillandsias-plan") or text.contains(g, "resolve_plan_binary") or text.contains(g, "plan-binary-probe") or text.contains(g, "target/release")),
+-- 1071-adhj's intent: the guard folds the ledger ITSELF and never asks the plan binary for
+-- one, so a stale or half-built binary cannot change its answer. As a .sh it needed
+-- nothing built at all. As Lua (2790-nnae) the runner IS the plan binary, so that letter
+-- cannot hold; the intent can, and this arm pins it: no plan verb, no binary resolution.
+T:arm("the guard asks the plan binary for nothing but its runner (1071-adhj)",
+    not (text.contains(g, "tillandsias-plan") or text.contains(g, "resolve_plan_binary") or text.contains(g, "plan-binary-probe") or text.contains(g, "target/release")),
     "it reaches for the plan binary")
 
 local UNSC = row("staged-row-with-no-obligation", "1101-aaaa", "    title: nothing says how this could be scored\n")

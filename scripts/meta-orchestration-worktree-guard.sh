@@ -278,7 +278,7 @@ case "$mode" in
 
         # ORDER 974-uk95. A NEW CYCLE HAS RECORDED NOTHING YET.
         #
-        # `mo-full-attest.sh self` refuses a COMPLETE marker unless this cycle
+        # `mo-full-attest.lua self` refuses a COMPLETE marker unless this cycle
         # wrote a durable ledger record, and it decides that by reading the
         # stamp `record` leaves behind. Clearing it here is what makes the
         # question "did THIS cycle record" rather than "has this checkout ever
@@ -326,7 +326,7 @@ case "$mode" in
                     "if they are this cycle's own edits, commit them and verify again. If they were startup dirt, the cycle changed bytes it was not licensed to touch: put the startup bytes back (the boundary's startup/worktree.diff and index.diff hold them) or report it. Do not re-snapshot to clear this; that would baseline the change"
                 exit 1
             }
-        # Record WHICH head this verification observed. mo-full-attest.sh reads
+        # Record WHICH head this verification observed. mo-full-attest.lua reads
         # it and refuses to print a marker unless it names the HEAD being
         # attested, so a verification from an earlier cycle — or from before the
         # cycle's own commits — cannot stand in for this one.

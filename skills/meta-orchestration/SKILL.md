@@ -185,7 +185,7 @@ low-end hosts made the CPU bottlenecks visible. Until the counter in
   harness with no transcript. The typed form was:
 
   ```
-  scripts/cycle-metrics.sh --emit-tokens host=<h> cycle=<id> \
+  tillandsias-plan metrics-emit tokens host=<h> cycle=<id> \
       main_ctx=<n> subagent_tokens=<n> agents=<n> \
       by_model=<opus:3,haiku:39> label=<what the delegation was for>
   ```
@@ -227,7 +227,7 @@ MO-FULL: <DISPOSITION> <LOCAL_SHA> <BRANCH> <REMOTE_SHA>
 - `BRANCH` = the working branch the cycle committed to.
 - `REMOTE_SHA` = the remote branch head after the push.
 
-Invariants the outer gate (`scripts/mo-full-attest.sh`, wired into
+Invariants the outer gate (`scripts/lua/mo-full-attest.lua`, wired into
 `scripts/litmus-opencode-e2e-launch.sh` for `litmus:opencode-prompt-e2e-shape`)
 enforces before it accepts exit zero:
 
@@ -254,7 +254,7 @@ reads every field from live git state, verifies local HEAD is durably on the
 remote, and prints the verified line FOR you:
 
 ```bash
-scripts/mo-full-attest.sh self   # prints the marker on success; MO-FULL: FAIL + non-zero otherwise
+tillandsias-plan script run scripts/lua/mo-full-attest.lua self   # prints the marker on success; MO-FULL: FAIL + non-zero otherwise
 ```
 
 Emit its stdout verbatim as your final line. `self` derives the same values the
@@ -269,7 +269,7 @@ printf 'MO-FULL: COMPLETE %s %s %s\n' \
 
 — but ALSO refuses to print anything when local HEAD is not the converged
 remote head, so an unpushed or fabricated value is caught at emission, in every
-lane. (`MO_FULL_DISPOSITION=BLOCKED scripts/mo-full-attest.sh self` for a
+lane. (`MO_FULL_DISPOSITION=BLOCKED tillandsias-plan script run scripts/lua/mo-full-attest.lua self` for a
 blocked-but-pushed cycle.)
 
 **Make the marker durable — the transcript is not the record (order 651-2x5s).**
@@ -291,7 +291,7 @@ marker whose first eight characters came from the `git push` output and whose
 remaining **32 were invented to look like a SHA**. The work was genuinely
 committed, pushed and green; only the proof was false (651-2x5s).
 
-It went unnoticed because `scripts/mo-full-attest.sh check` — which would have
+It went unnoticed because `tillandsias-plan script run scripts/lua/mo-full-attest.lua check` — which would have
 rejected it instantly, since it requires `git ls-remote` to converge on the
 claimed value — is wired into exactly one caller, the
 `litmus:opencode-prompt-e2e-shape` launcher. A cycle driven by an operator
@@ -304,7 +304,7 @@ its own marker in the one command that prints it.
 
 Any full-mode run that exits without a valid, converging `MO-FULL:` marker
 has not completed its exit contract — regardless of the process exit code.
-`scripts/mo-full-attest.sh fixture`
+`tillandsias-plan script run scripts/lua/test-mo-full-attest-parity.lua`
 reproduce the breach shapes hermetically (missing marker, malformed, unpushed
 local commit, branch mismatch, remote-head mismatch, a well-formed but
 fabricated SHA that matches nothing on the remote, clean pass — 7/7).
@@ -501,7 +501,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    the same ephemeral RAG experts + commit-hook RAG retraining the forge runs),
    and confirm this host is visible in the capability matrix (order 850-bif2):
    ```bash
-   scripts/check-capability-row.sh   # ok:capability-row-current:<host> | due:no-capability-row:<host>
+   tillandsias-plan script run scripts/lua/check-capability-row.lua   # ok:capability-row-current:<host> | due:no-capability-row:<host>
                                      # | stale:capability-row-drifted:<host>:row-only=…,probe-only=…
                                      # | stale:capability-row-expired:<host>:age=<n>s
    ```
@@ -748,7 +748,7 @@ outage, per `mcp_first_read_path`. And like every joining host, pass your
 hostname as `--seed` to `select-work-batch.sh`.
 
 **Publish your capability row before you drain anything** (order 850-bif2).
-`scripts/check-capability-row.sh` answers whether the matrix can see you AND
+`scripts/lua/check-capability-row.lua` answers whether the matrix can see you AND
 whether what it sees is still true (order 889-ewvt); on `due:`, `stale:…drifted`
 or `stale:…expired` generate and commit a row with
 `scripts/host-capability-probe.sh --fragment` (Linux/macOS/forge loci; the
@@ -2221,7 +2221,7 @@ distinct — measure before you optimize:
   here, right after running `scripts/cycle-metrics.sh` for the handoff and before
   Finalization commits — best-effort, the emit never fails the cycle:
   ```bash
-  scripts/cycle-metrics.sh --emit-flow \
+  tillandsias-plan metrics-emit flow \
     host=<this-host> \
     batch_epic=<from select-work-batch `batch: epic=`> \
     batch_seed=<from `batch: seed=`> \
@@ -2619,11 +2619,11 @@ Before exit:
    # Expect the WORK head to appear, not the record commit's own head — the
    # ledger line attests the work and committing it moves HEAD, which is why
    # the terminal marker is re-derived one commit later.
-   scripts/mo-full-attest.sh record                                  # verify + append + print the marker
+   tillandsias-plan script run scripts/lua/mo-full-attest.lua record                                  # verify + append + print the marker
    git add plan/mo-full-attestations.d/ && git commit -m "record(mo-full): attest <branch> cycle"
    git push
    scripts/meta-orchestration-worktree-guard.sh verify "$boundary_dir"   # re-stamp the new head
-   scripts/mo-full-attest.sh self                                   # terminal marker at the head containing the record
+   tillandsias-plan script run scripts/lua/mo-full-attest.lua self                                   # terminal marker at the head containing the record
    ```
    Emit the FINAL `self` line verbatim as your final line — do not retype or
    edit it. If any step prints `MO-FULL: FAIL …` and exits non-zero, do NOT

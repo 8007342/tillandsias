@@ -26,7 +26,7 @@ name: litmus:cycle-flow-telemetry-shape
 spec: methodology-accountability
 phase: pre-build
 description: >
-  Execute scripts/cycle-metrics.sh --emit-flow and the flow reporter against a
+  Execute tillandsias-plan metrics-emit flow (was cycle-metrics.sh --emit-flow, 2804-rvnj) and the flow reporter against a
   fixture log and assert the per-cycle record grammar, that the flow: line
   computes a rolling average and a commits-per-completed overhead_ratio, and that
   an unwritable log path never fails the cycle.
@@ -44,7 +44,7 @@ critical_path:
   # telemetry logs: 19.0 s / 11.9 s on macuahuitl's 683,776-record timing log,
   # 262 ms on fixtures.
   - step: "--emit-flow appends one record carrying the pinned packet-flow grammar"
-    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; F=$(mktemp); TILLANDSIAS_CYCLE_FLOW_LOG=$F scripts/cycle-metrics.sh --emit-flow host=linux-mutable batch_epic=E batch_seed=42 batch_size=3 budget=3 claimed=3 completed=2 filed=1 commits=5 plan_open=118 plan_total=800 >/dev/null 2>&1; out=$(cat $F); rm -f $F; echo \"$out\" | jq -e 'has(\"ts\") and .host==\"linux-mutable\" and .batch_epic==\"E\" and .batch_seed==\"42\" and .batch_size==3 and .budget==3 and .claimed==3 and .completed==2 and .filed==1 and .commits==5 and .plan_open==118 and .plan_total==800' >/dev/null 2>&1 && echo 'ok: flow record grammar' || { echo \"observed=$out\"; echo 'fail: flow record grammar'; }"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; F=$(mktemp); TILLANDSIAS_CYCLE_FLOW_LOG=$F \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" metrics-emit flow host=linux-mutable batch_epic=E batch_seed=42 batch_size=3 budget=3 claimed=3 completed=2 filed=1 commits=5 plan_open=118 plan_total=800 >/dev/null 2>&1; out=$(cat $F); rm -f $F; echo \"$out\" | jq -e 'has(\"ts\") and .host==\"linux-mutable\" and .batch_epic==\"E\" and .batch_seed==\"42\" and .batch_size==3 and .budget==3 and .claimed==3 and .completed==2 and .filed==1 and .commits==5 and .plan_open==118 and .plan_total==800' >/dev/null 2>&1 && echo 'ok: flow record grammar' || { echo \"observed=$out\"; echo 'fail: flow record grammar'; }"
     timeout_ms: 10000
     expected_behavior: "ok: flow record grammar"
 
@@ -83,7 +83,7 @@ critical_path:
     expected_behavior: "ok: absent honest"
 
   - step: "a logging failure (unwritable flow log path) does NOT fail the cycle"
-    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; TILLANDSIAS_CYCLE_FLOW_LOG=/proc/1/nope-cannot-write.jsonl scripts/cycle-metrics.sh --emit-flow host=h completed=1 commits=2 >/dev/null 2>&1; rc=$?; if [ $rc -eq 0 ]; then echo 'ok: emit survives unwritable log'; else echo \"observed rc=$rc expected 0\"; echo 'fail: a metric must not fail the cycle it measures'; fi"
+    command: "export TILLANDSIAS_CONTEXT_LOG=/dev/null TILLANDSIAS_CYCLE_FLOW_LOG=/dev/null TILLANDSIAS_EXPERT_HEALTH_LOG=/dev/null TILLANDSIAS_EXPERT_USAGE_LOG=/dev/null TILLANDSIAS_TIMING_LOG=/dev/null TILLANDSIAS_TOKENS_LOG=/dev/null; TILLANDSIAS_CYCLE_FLOW_LOG=/proc/1/nope-cannot-write.jsonl \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" metrics-emit flow host=h completed=1 commits=2 >/dev/null 2>&1; rc=$?; if [ $rc -eq 0 ]; then echo 'ok: emit survives unwritable log'; else echo \"observed rc=$rc expected 0\"; echo 'fail: a metric must not fail the cycle it measures'; fi"
     timeout_ms: 10000
     expected_behavior: "ok: emit survives unwritable log"
 
@@ -141,5 +141,5 @@ failure_modes:
   - "commits_this_cycle counts merged-in sibling commits, inflating the overhead_ratio input on every platform branch that honors the pre-push merge gate"
 
 rollback:
-  on_failure: "inspect scripts/cycle-metrics.sh --emit-flow emitter and the flow: reporting block for grammar or arithmetic drift"
+  on_failure: "inspect tillandsias-plan metrics-emit flow (was cycle-metrics.sh --emit-flow, 2804-rvnj) emitter and the flow: reporting block for grammar or arithmetic drift"
   command: "F=$(mktemp); printf '{\"completed\":1,\"commits\":3}\\n{\"completed\":2,\"commits\":5}\\n' > $F; TILLANDSIAS_CYCLE_FLOW_LOG=$F scripts/cycle-metrics.sh --no-experts --experts-only 2>/dev/null | grep '^flow:'; rm -f $F"

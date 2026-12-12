@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-rank-refusal-hits-to-lua
+    order: 2811-9bwa
+    title: "rank-refusal-hits.sh ported to scripts/lua/rank-refusal-hits.lua and retired (shell-to-lua debt)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "gate-run fixture: scripts/lua/test-rank-refusal-hits.lua via gate step 660-1494-kkbi; no litmus binds it"
+    context: |
+      Shell-to-lua debt, taken by yoga on a fleet pass (2026-12-12). rank-refusal-hits.sh (108 lines, 1494-kkbi)
+      ranks the bare refusal sites the affordance audit lists by how often agents RECORD hitting them. It is a pure
+      data transform (grep -o, sort, uniq, awk) with a Lua fixture (test-rank-refusal-hits.lua, gate step
+      660-1494-kkbi, second regime on darwin and msys).
+    exit_criteria:
+      - "scripts/lua/rank-refusal-hits.lua gives the .sh's ranking byte for byte on the real corpus (with --audit-file and with the default audit), apart from the ok: prefix the runner requires on the summary verdict"
+      - "test-rank-refusal-hits.lua and gate step 660-1494-kkbi drive the Lua; scripts/rank-refusal-hits.sh is deleted"

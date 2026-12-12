@@ -1,0 +1,24 @@
+packets:
+  - packet_id: smoke-skill-has-a-linux-in-place-lane-and-pre-commit-openspec-ci-verdict-matches-its-exit
+    order: 2788-ruqk
+    status: ready
+    kind: fix
+    priority: p2
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T09:46:48Z'
+    title: |
+      Bundle of 2: the curl-install smoke skill gains its missing Linux in-place
+      lane (step 3 uses --status-check), and pre-commit-openspec stops printing
+      "0 blocking error(s) - FAILING CI MODE" over an exit 0
+    owned_files:
+      - skills/smoke-curl-install-and-test-e2e/SKILL.md
+      - scripts/hooks/pre-commit-openspec.sh
+    exit_criteria:
+      - 'skills/smoke-curl-install-and-test-e2e/SKILL.md has "### In-place (non-destructive): Linux" with the same numbered steps and evidence file names as the Windows and macOS lanes; step 3 is no reset, ready check by tillandsias --status-check'
+      - 'pre-commit-openspec.sh in CI mode prints FAILING CI MODE only when it exits 1 (ghost or zero-trace count > 0); notices alone print as not blocking (found by yoga)'
+      - 'A fixture arm drives the hook in CI mode with notices only and asserts the line and exit agree, plus a blocking case; a mutant restoring the old line is caught'
+    unscoreable: "unpinnable-until-the-guard-exists: the hook fixture and its litmus are written in the closing commit"
+    notes: |
+      Coordinator queue items 2 and 3 (macuahuitl-fedora, 2026-12-11), bundled.

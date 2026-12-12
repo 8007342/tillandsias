@@ -135,7 +135,7 @@ esac
 # scripts/agent-identity.sh already solved exactly this, as order 743-mgf3, for
 # exactly this reason — its `node-name` probe is hostname -s -> hostname ->
 # uname -n -> /etc/hostname, domain-stripped and lowercased with bash builtins,
-# and it is already shared with scripts/mo-full-attest.sh's host label. This
+# and it is already shared with scripts/lua/mo-full-attest.lua's host label. This
 # script simply never adopted it. Calling it is the fix; a second hand-rolled
 # chain would be a third copy to drift.
 #
@@ -273,7 +273,7 @@ for path in ${paths_to_stage[@]+"${paths_to_stage[@]}"}; do
     # TILLANDSIAS_SALVAGE_UNSTAGEABLE_GLOB: test-only seam (1146-8j7i). A
     # dangling symlink stages FINE on ext4 — the Git-for-Windows open()-ENOSYS failure
     # is a substrate quirk this host cannot reproduce — so the `symlink`
-    # fixture in test-salvage-net.sh forces one path to be unstageable
+    # fixture in scripts/lua/test-salvage-net.lua forces one path to be unstageable
     # through this glob instead of weakening what production actually tries.
     # Unset in production; never consulted unless the caller sets it.
     if [ -n "${TILLANDSIAS_SALVAGE_UNSTAGEABLE_GLOB:-}" ] \

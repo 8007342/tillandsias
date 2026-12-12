@@ -458,7 +458,7 @@ in-place section has the same steps and the same evidence file names:
 | 0 | resolve `SmokeTag` with the §0 step 2 block; refuse an empty or malformed tag | — |
 | 1 | install the release's own installer, pinned with `TILLANDSIAS_VERSION=<tag>` | `01-install.log`, `01-install-exit.txt`, `01-installer.sha256`, `01-artifact.sha256` |
 | 2 | `tray --version`; refuse unless it names the tag (bounded match) | `01-version.txt` |
-| 3 | no reset; wait for Ready (Windows: `--status-once` phase Ready with podman; macOS: `--provision` exit 0 and `--diagnose` `provisioned: true`), then `--diagnose --json` | `03-status-summary.txt`, `03-diagnose.json` |
+| 3 | no reset; wait for Ready (Windows: `--status-once` phase Ready with podman; macOS: `--provision` exit 0 and `--diagnose` `provisioned: true`; Linux: `--status-check` exit 0 and its `status-check completed` line), then `--diagnose --json` (Linux has none: `03-status-check.log` instead) | `03-status-summary.txt`, `03-diagnose.json` |
 | 4 | the forge lane with the SMOKE-AGENT-OK prompt; sign-in lines are never captured | `04-opencode.log` |
 | 5 | `credential-step.txt`: `carried over` unless a sign-in was observed in this run | `credential-step.txt` |
 | 6 | attest per §5a (`TILLANDSIAS_SMOKE_HOST=<host>` when `hostname -s` is not this host's name) | `05-attest.txt` |
@@ -682,6 +682,87 @@ Step 5 writes `credential-step.txt` with the same wording as Windows. Step 6 is
 `-p SHA256SUMS-macos`, not `-p SHA256SUMS` (whose awk finds nothing and stops
 the attest at "no RC sha or asset sha256").
 
+
+### In-place (non-destructive): Linux
+
+This section was missing until 2788-ruqk, so a Linux in-place run had no steps
+to follow and no step 3. The release's `install.sh` is pinned through
+`TILLANDSIAS_RELEASE_BASE` (it has no version variable) and installs to
+`~/.local/bin/tillandsias`. It verifies the download with `sha256sum -c` but
+prints no hex, so step 1 hashes the installed binary against the published
+`SHA256SUMS` line instead. Note that `install.sh` still runs its own SOFT
+`--reset-state` (containers and images go; Vault, keyring and downloads stay).
+That is the installer's normal path, not this lane's reset: this lane never
+runs `tillandsias-substrate-reset.lua`. Step 3 is `tillandsias --status-check`,
+which brings the stack up through a representative smoke and prints
+`status-check completed` on success. Run the §0 step 2 resolve block first, in
+the same shell, so `SMOKE_TAG` is set.
+
+```bash
+[ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash'; exit 2; }
+set -uo pipefail
+E=target/smoke-e2e
+# -1: archive the previous round, then date this one (directories move too, 2641-zbcu).
+if [ -d "$E" ] && [ -n "$(find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -print -quit)" ]; then
+    A="$E/_archived-$(date -u +%Y%m%dt%H%M%Sz)"; mkdir -p "$A"
+    find "$E" -mindepth 1 -maxdepth 1 ! -name '_archived-*' -exec mv {} "$A"/ \;
+fi
+mkdir -p "$E"
+# 0: the tag must already be resolved and well formed.
+printf '%s\n' "${SMOKE_TAG:-}" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+    || { echo "refused:in-place-linux:smoke-tag-empty-or-malformed ('${SMOKE_TAG:-}') — run the §0 step 2 resolve block"; exit 1; }
+V="${SMOKE_TAG#v}"
+printf 'run_start=%s\nlane=in-place\nsubject=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SMOKE_TAG" > "$E/00-run-start.txt"
+BASE="https://github.com/8007342/tillandsias/releases/download/$SMOKE_TAG"
+curl -fsSL "$BASE/SHA256SUMS" -o "$E/.sums" || { echo "refused:in-place-linux:no-sums"; exit 1; }
+sums_line() { awk -v n="$1" '$2 == n || $2 == "*" n' "$E/.sums" | head -1; }
+
+# 1: the installer, pinned; keep its log and both digests. The lock is §1's.
+curl -fsSL "$BASE/install.sh" -o "$E/.install.sh" || { echo "refused:in-place-linux:no-installer"; exit 1; }
+got="$(sha256sum "$E/.install.sh" | cut -d' ' -f1)"; pub="$(sums_line install.sh)"
+printf 'computed=%s\npublished=%s\n' "$got" "$pub" > "$E/01-installer.sha256"
+[ -n "$pub" ] && [ "${pub%% *}" = "$got" ] || { echo "refused:in-place-linux:installer-sha256-mismatch"; exit 1; }
+TILLANDSIAS_SMOKE_LOCK_LOG="$E/00-smoke-lock.log" \
+  "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" lock run --name release-smoke-e2e -- \
+  env TILLANDSIAS_RELEASE_BASE="$BASE" bash "$E/.install.sh" > "$E/01-install.log" 2>&1
+RC=$?; printf 'install_exit=%s\n' "$RC" > "$E/01-install-exit.txt"
+rm -f "$E/.install.sh"
+test -n "$RC" && test "$RC" -eq 0 || { echo "refused:in-place-linux:install-exit-$RC"; exit 1; }
+BIN="$HOME/.local/bin/tillandsias"; [ -x "$BIN" ] || BIN="$HOME/bin/tillandsias"
+ahex="$(sha256sum "$BIN" | cut -d' ' -f1)"; apub="$(sums_line tillandsias-linux-x86_64)"
+printf 'installed_binary=%s\npublished=%s\n' "$ahex" "${apub:-absent (SHA256SUMS names no tillandsias-linux-x86_64)}" > "$E/01-artifact.sha256"
+[ -n "$apub" ] && [ "${apub%% *}" = "$ahex" ] || { echo "refused:in-place-linux:artifact-sha256-mismatch"; exit 1; }
+rm -f "$E/.sums"
+
+# 2: the version, bounded so 56.9.12.2 never matches 56.9.12.20.
+"$BIN" --version > "$E/01-version.txt" 2>&1
+grep -qE "(^|[^0-9.])${V//./\\.}([^0-9.]|\$)" "$E/01-version.txt" || { echo "refused:in-place-linux:version-not-$SMOKE_TAG"; exit 1; }
+
+# 3: no reset. --status-check brings the stack up in place and must end on its
+#    own completion line. The Linux binary has no --diagnose, so the
+#    status-check log is this step's evidence in place of 03-diagnose.json.
+"$BIN" --status-check > "$E/03-status-check.log" 2>&1; SRC=$?
+done_line="$(grep -c '^status-check completed$' "$E/03-status-check.log")"
+printf 'status_check_exit=%s completed_line=%s\n' "$SRC" "$done_line" > "$E/03-status-summary.txt"
+[ "$SRC" = 0 ] && [ "$done_line" -ge 1 ] || { echo "refused:in-place-linux:not-ready ($(cat "$E/03-status-summary.txt"))"; exit 1; }
+```
+
+Step 4 is one forge lane through the installed binary, with the SMOKE-AGENT-OK
+prompt and `TILLANDSIAS_NO_TRAY=1`, as in §4. The log keeps NO sign-in line.
+A lane launch replaces any forge already running for this project:
+
+```bash
+P='Reply with exactly one line containing only SMOKE-AGENT-OK and nothing else.'
+env TILLANDSIAS_NO_TRAY=1 "$BIN" --cloud 8007342/tillandsias --opencode --prompt "$P" 2>&1 \
+  | grep -viE 'device|login|code|verif|token|auth' > "$E/04-opencode.log"
+LRC="${PIPESTATUS[0]}"; printf 'rc=%s\n' "$LRC" >> "$E/04-opencode.log"
+[ "$LRC" = 0 ] || { echo "refused:in-place-linux:lane-exit-$LRC"; exit 1; }
+```
+
+Then judge `04-opencode.log` with §4's answer check (this skill keeps exactly
+one). Step 5 writes `credential-step.txt` with the same wording as Windows.
+Step 6 is §5a with `--regime linux-x86_64` and the asset
+`tillandsias-linux-x86_64`, whose digest is in `SHA256SUMS`.
 ---
 
 ## 1 — Curl-install the latest release (DESTRUCTIVE — the installer resets local state)
@@ -1787,7 +1868,7 @@ before committable work":
   # ORDER 1190-swen, CORRECTED 2026-09-20. This greped `^MO-FULL: `
   # GENERICALLY and was WRONG: a guard-stopped cycle is SUPPOSED to emit
   # `MO-FULL: BLOCKED`. The meta-orchestration skill sanctions it explicitly
-  # (`MO_FULL_DISPOSITION=BLOCKED scripts/mo-full-attest.sh self`, and "BLOCKED
+  # (`MO_FULL_DISPOSITION=BLOCKED tillandsias-plan script run scripts/lua/mo-full-attest.lua self`, and "BLOCKED
   # is exempt: a cycle saying it did not finish must still be able to say so").
   # MEASURED on pirria 2026-09-20: a lane that behaved exactly as designed —
   # enclave up, `blocked:upstream-no-credential`, nothing claimed or pushed —

@@ -42,7 +42,7 @@
 #
 # ATTESTATION-LEDGER APPENDS (order 767-iukh): one carve-out to "new files
 # only" — per-host ledgers under plan/mo-full-attestations.d/ grow by APPEND
-# (mo-full-attest.sh record), so the Finalization bookkeeping commit arrives
+# (mo-full-attest.lua record), so the Finalization bookkeeping commit arrives
 # as a modification. It qualifies only when the pushed blob is a byte-exact
 # append-only extension of the remote blob, every added line satisfies the
 # attestation grammar with LOCAL_SHA == REMOTE_SHA, and
@@ -663,7 +663,7 @@ _lane_scoped_diff() { # remote_sha local_sha -> "<status>\t<path>" lines
 # defined here (the READER, consulted at push time) and in
 # scripts/check-plan-binary-current.sh (the WRITER, which mints the stamp
 # once it has independently confirmed — via the OLD, broader mtime check —
-# that the binary is current). scripts/test-plan-only-lane-structural.sh pins
+# that the binary is current). scripts/lua/test-plan-only-lane-structural.lua pins
 # that the two copies agree on the same input, so a drift between them fails
 # loudly instead of silently mis-scoring one side.
 _validator_surface_files() {
@@ -886,6 +886,27 @@ _plan_lane_path_admitted() {
     return 1
 }
 
+# ORDER 2790-nnae (stage 2 of the check-scorable-obligation-added port): the
+# checker is Lua, run by the plan binary this host resolves. Sets _sc_out to
+# the checker's combined output and returns its exit code. A host with no
+# binary that knows `script run` cannot ask, and the check is a HARD refusal
+# (977-448j), so it fails CLOSED when this push adds a plan fragment and is a
+# no-op (skip:no-new-packets, the checker's own answer) when it adds none.
+_scorable_obligation_run() {
+    local _sc_pb=""
+    _sc_pb="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _sc_pb=""
+    if [[ -n "$_sc_pb" ]] && grep -qx script <<<"$("$_sc_pb" capabilities 2>/dev/null)"; then
+        _sc_out="$("$_sc_pb" script run scripts/lua/check-scorable-obligation-added.lua 2>&1)"
+        return $?
+    fi
+    if [[ -n "$(git diff --name-only --diff-filter=A "${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}...HEAD" -- plan/index.d/ 2>/dev/null)" ]]; then
+        _sc_out="could-not-run:scorable-obligation:no-plan-binary-with-script-run — this push adds plan fragments and the checker is Lua; rebuild: cargo build --release -p tillandsias-plan"
+        return 3
+    fi
+    _sc_out="skip:no-new-packets"
+    return 0
+}
+
 attempt_plan_only_lane() {
     local -a files=() srcs=() bases=() issue_bases=()
     local att_seen=0
@@ -935,7 +956,7 @@ attempt_plan_only_lane() {
             case "$_lane_arm_path" in
                 plan/mo-full-attestations.d/?*.md)
                     # Order 767-iukh: the Finalization bookkeeping commit
-                    # (mo-full-attest.sh record) APPENDS to an existing
+                    # (mo-full-attest.lua record) APPENDS to an existing
                     # per-host attestation ledger, so it arrives as status
                     # 'M' — the one modification with a build-free
                     # verifiable closure: append-only extension of the
@@ -1632,7 +1653,7 @@ attempt_plan_only_lane() {
                     tail -c +"$((oldsz + 1))" "$blob" > "$added"
                 else
                     # Order 848-bx2q: a NEW per-host ledger begins with the
-                    # fixed '# '-comment header mo-full-attest.sh record
+                    # fixed '# '-comment header mo-full-attest.lua record
                     # writes, and the grammar below has no comment form — so a
                     # joining host's FIRST attestation always failed here and
                     # paid a full gate for the tool's own output (measured on
@@ -1847,7 +1868,7 @@ attempt_plan_only_lane() {
     # ANYWHERE ELSE FOR A PLAN-ONLY PUSH, and that is structural rather than an
     # authoring mistake.
     #
-    # check-scorable-obligation-added.sh reads ONE input: newly added
+    # check-scorable-obligation-added.lua reads ONE input: newly added
     # plan/index.d/*.yaml. It lives in build.sh's fast-refusal block (line ~1699).
     # But gate-stamp.sh:343 deliberately EXCLUDES plan/index.d/*.yaml from the
     # stamp hash (930-i6x4, "append-only ledger traffic the plan fast lane
@@ -1886,15 +1907,24 @@ attempt_plan_only_lane() {
     # The skip is NOTED, not silent: LANE_NOTES is printed in the push record
     # below, so "the guard did not run" is visible rather than absent — which is
     # the distinction this whole packet is about.
-    if [[ -f scripts/check-scorable-obligation-added.sh ]]; then
-        if ! out="$(bash scripts/check-scorable-obligation-added.sh 2>&1)"; then
+    if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
+        _sc_rc=0; _scorable_obligation_run || _sc_rc=$?
+        if [[ "$_sc_rc" -eq 3 ]]; then
+            # The CHECKER could not run; the fragments were not judged. A heading about a
+            # missing obligation here sent readers to edit a good fragment (doris, msys).
+            echo "plan-only lane: the scorable-obligation check COULD NOT RUN — nothing in this push was judged:" >&2
+            echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
+            echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+            return 1
+        fi
+        if [[ "$_sc_rc" -ne 0 ]]; then
             echo "plan-only lane: validation FAILED — check-scorable-obligation-added refused (977-448j):" >&2
-            echo "$out" | head -8 | sed 's/^/  /' >&2
+            echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
             echo "  A new packet must name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
             return 1
         fi
     else
-        LANE_NOTES+=("scripts/check-scorable-obligation-added.sh absent — scorable-obligation check skipped")
+        LANE_NOTES+=("scripts/lua/check-scorable-obligation-added.lua absent — scorable-obligation check skipped")
     fi
 
     # Order 767-iukh: when the push touches the attestation ledger, the
@@ -2435,17 +2465,25 @@ enforce_release_freeze "$_freeze_remote"
 # costs a fork on every push and refuses only what it should. Absence is a NOTED
 # skip, not a refusal, for the reason recorded in the lane: the branch fires only
 # in synthetic repos, and build.sh's fast refusal invokes the checker directly.
-if [[ -f scripts/check-scorable-obligation-added.sh ]]; then
-    if ! _scorable_out="$(bash scripts/check-scorable-obligation-added.sh 2>&1)"; then
+if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
+    _sc_rc=0; _scorable_obligation_run || _sc_rc=$?
+    if [[ "$_sc_rc" -eq 3 ]]; then
+        # The CHECKER could not run; the fragments were not judged (doris, msys 2026-12-11).
+        echo "${RED}✗ the scorable-obligation check COULD NOT RUN — nothing in this push was judged${RST}" >&2
+        echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
+        echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+        exit 1
+    fi
+    if [[ "$_sc_rc" -ne 0 ]]; then
         echo "${RED}✗ a packet in this push has no scorable obligation (977-448j)${RST}" >&2
-        echo "$_scorable_out" | head -8 | sed 's/^/  /' >&2
+        echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
         echo "  Name a litmus in verifiable_closure, or say 'unscoreable: <reason>'." >&2
         echo "  NOTE: a valid gate stamp does not cover this — the stamp excludes" >&2
         echo "  plan/index.d/*.yaml by design (930-i6x4), so it never re-ran the check." >&2
         exit 1
     fi
 else
-    echo "${YLW}note: scripts/check-scorable-obligation-added.sh absent — scorable-obligation check skipped${RST}" >&2
+    echo "${YLW}note: scripts/lua/check-scorable-obligation-added.lua absent — scorable-obligation check skipped${RST}" >&2
 fi
 
 
