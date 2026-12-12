@@ -1,7 +1,7 @@
 # ORDER 994-8r3w. The enclave services a provisioned host is expected to be
 # RUNNING, one container name per line.
 #
-# WHY THIS FILE EXISTS. scripts/check-enclave-service-health.sh enumerates
+# WHY THIS FILE EXISTS. scripts/lua/check-enclave-service-health.lua enumerates
 # `podman ps -a` and reports on what it finds. It has a correct absent-detection
 # loop driven by TILLANDSIAS_ENCLAVE_EXPECTED_SERVICES — and that variable
 # defaulted to empty and no production caller ever set it, so `absent=0` was not
