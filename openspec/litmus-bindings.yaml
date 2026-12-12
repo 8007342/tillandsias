@@ -1,3 +1,7 @@
+# Every litmus_tests list below is kept in BYTE ORDER (order 2793-69kq), so two PRs that
+# bind different litmus insert at different places and merge without a conflict.
+# Add an entry anywhere, then: tillandsias-plan script run scripts/lua/check-litmus-bindings-sorted.lua -- --fix
+# litmus:litmus-bindings-sorted refuses an unsorted list, a duplicate or a malformed entry.
 version: '1.0'
 description: Tillandsias Spec-to-Litmus Test Bindings Registry
 generated: '2026-05-03T12:36:39.186138'
@@ -245,6 +249,7 @@ specs:
   - litmus:land-verdict-through-a-pipe
   - litmus:litmus-binding-truth
   - litmus:litmus-bindings-reconciliation-shape
+  - litmus:litmus-bindings-sorted
   - litmus:litmus-expression-pinning-enforcement-shape
   - litmus:local-ci-check-catalog
   - litmus:local-ci-landed-guards
