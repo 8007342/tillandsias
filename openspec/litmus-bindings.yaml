@@ -12,7 +12,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:accel-capability-probe-contract-shape
-  - litmus:capability-row-lua-parity
+  - litmus:check-capability-row
   - litmus:accel-envelope-reaches-the-forge
   - litmus:accel-envelope-carries-discrete-vram
   - litmus:imagegen-tier-ladder-from-the-envelope

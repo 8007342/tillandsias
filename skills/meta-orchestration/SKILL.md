@@ -501,7 +501,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    the same ephemeral RAG experts + commit-hook RAG retraining the forge runs),
    and confirm this host is visible in the capability matrix (order 850-bif2):
    ```bash
-   scripts/check-capability-row.sh   # ok:capability-row-current:<host> | due:no-capability-row:<host>
+   tillandsias-plan script run scripts/lua/check-capability-row.lua   # ok:capability-row-current:<host> | due:no-capability-row:<host>
                                      # | stale:capability-row-drifted:<host>:row-only=…,probe-only=…
                                      # | stale:capability-row-expired:<host>:age=<n>s
    ```
@@ -748,7 +748,7 @@ outage, per `mcp_first_read_path`. And like every joining host, pass your
 hostname as `--seed` to `select-work-batch.sh`.
 
 **Publish your capability row before you drain anything** (order 850-bif2).
-`scripts/check-capability-row.sh` answers whether the matrix can see you AND
+`scripts/lua/check-capability-row.lua` answers whether the matrix can see you AND
 whether what it sees is still true (order 889-ewvt); on `due:`, `stale:…drifted`
 or `stale:…expired` generate and commit a row with
 `scripts/host-capability-probe.sh --fragment` (Linux/macOS/forge loci; the
