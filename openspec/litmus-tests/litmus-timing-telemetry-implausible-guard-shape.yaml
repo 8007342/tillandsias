@@ -19,7 +19,7 @@ preconditions:
 
 critical_path:
   - step: "AGGREGATION: a log containing an epoch-sized duration reports a SANE timing line (bad record excluded)"
-    command: "T=$(mktemp -d); printf '{\"step\":\"litmus-suite\",\"phase\":\"all\",\"duration_ms\":9308,\"exit\":0}\\n{\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":3745,\"exit\":0}\\n{\"step\":\"litmus-suite\",\"phase\":\"pre-build\",\"duration_ms\":1786481285460,\"exit\":1}\\n' > \"$T/timing.jsonl\"; out=$(TILLANDSIAS_TIMING_LOG=\"$T/timing.jsonl\" scripts/cycle-metrics.sh --no-experts 2>/dev/null | grep '^timing:'); rm -rf \"$T\"; echo \"$out\" | grep -q 'steps=2 ' && echo \"$out\" | grep -q 'litmus_ms_avg=9308' && ! echo \"$out\" | grep -q '1786481285460' && echo 'ok: implausible duration excluded, sane averages' || { echo \"FAIL: $out\"; exit 1; }"
+    command: "T=$(mktemp -d); printf '{\"step\":\"litmus-suite\",\"phase\":\"all\",\"duration_ms\":9308,\"exit\":0}\\n{\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":3745,\"exit\":0}\\n{\"step\":\"litmus-suite\",\"phase\":\"pre-build\",\"duration_ms\":1786481285460,\"exit\":1}\\n' > \"$T/timing.jsonl\"; out=$(TILLANDSIAS_TIMING_LOG=\"$T/timing.jsonl\" TILLANDSIAS_METRICS_SPLIT_TMP=\"$T\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/cycle-metrics.lua -- --no-experts 2>/dev/null | grep '^timing:'); rm -rf \"$T\"; echo \"$out\" | grep -q 'steps=2 ' && echo \"$out\" | grep -q 'litmus_ms_avg=9308' && ! echo \"$out\" | grep -q '1786481285460' && echo 'ok: implausible duration excluded, sane averages' || { echo \"FAIL: $out\"; exit 1; }"
     # Budget RESTORED to 20000 ms (1236-bmjh, yoga 2026-10-15). It was elevated
     # to 300000 ms on 2026-09-17, when scripts/cycle-metrics.sh took 29,908 ms
     # on a quiet host. What brought this step back: --no-experts skips the expert accuracy grade (order 1245, ~18 s on macuahuitl); the step still pays the plan scan (tillandsias-plan check over the live ledger), so it depends on the fold fix 964-tzmp too.
@@ -30,7 +30,7 @@ critical_path:
     expected_behavior: "ok: implausible duration excluded, sane averages"
 
   - step: "AGGREGATION POSITIVE CONTROL: an all-sane log reports the correct averages"
-    command: "T=$(mktemp -d); printf '{\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":4000,\"exit\":0}\\n{\"step\":\"litmus-suite\",\"phase\":\"all\",\"duration_ms\":6000,\"exit\":0}\\n' > \"$T/timing.jsonl\"; out=$(TILLANDSIAS_TIMING_LOG=\"$T/timing.jsonl\" scripts/cycle-metrics.sh --no-experts 2>/dev/null | grep '^timing:'); rm -rf \"$T\"; echo \"$out\" | grep -q 'build_check_ms_avg=4000' && echo \"$out\" | grep -q 'litmus_ms_avg=6000' && echo 'ok: sane averages reported' || { echo \"FAIL: $out\"; exit 1; }"
+    command: "T=$(mktemp -d); printf '{\"step\":\"build-check\",\"phase\":\"check\",\"duration_ms\":4000,\"exit\":0}\\n{\"step\":\"litmus-suite\",\"phase\":\"all\",\"duration_ms\":6000,\"exit\":0}\\n' > \"$T/timing.jsonl\"; out=$(TILLANDSIAS_TIMING_LOG=\"$T/timing.jsonl\" TILLANDSIAS_METRICS_SPLIT_TMP=\"$T\" \"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/cycle-metrics.lua -- --no-experts 2>/dev/null | grep '^timing:'); rm -rf \"$T\"; echo \"$out\" | grep -q 'build_check_ms_avg=4000' && echo \"$out\" | grep -q 'litmus_ms_avg=6000' && echo 'ok: sane averages reported' || { echo \"FAIL: $out\"; exit 1; }"
     timeout_ms: 20000
     expected_behavior: "ok: sane averages reported"
 
