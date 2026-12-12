@@ -542,6 +542,22 @@ function refuseExpert(res, message) {
   res.end(JSON.stringify({ error: { message, type } }));
 }
 // Fail-soft answer: an ordinary assistant turn, so OpenCode shows the reason.
+// The host relay's answer, in words an agent can act on, or null when the
+// status/body is not one of the relay's (then it is relayed unchanged).
+function relayExplanation(status, text, model) {
+  if (status === 403 && /refused:lemonade-relay:/.test(text)) {
+    const [head, ...rest] = String(text).trim().split("\n");
+    const hint = rest.join(" ").replace(/^hint:\s*/, "");
+    return `Router LemonadeLocal: the host refused ${model} (${head}).${hint ? " " + hint : ""}`;
+  }
+  if (status === 503) {
+    let b = null;
+    try { b = JSON.parse(text); } catch { return null; }
+    if (b?.error !== "busy") return null;
+    return `Router LemonadeLocal: the host is busy with ${model} (${b.reason}). ${b.hint ?? `Retry after ${b.retry_after_seconds}s.`}`;
+  }
+  return null;
+}
 function explain(res, payload, message, extra = {}) {
   // An Experts call never gets prose it could mistake for an answer.
   if (onExpertLane()) return fail(res, 502, message);
@@ -1063,6 +1079,13 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       span.outcome = "fit_fail";
       return overflowReply(res, overflowText(over.promptTokens, "counted by the server", over.ctx || Number(selected.context_length) || 0, selected.id),
         { ...countHeaders, ...metered.headers });
+    }
+    // A host-relay refusal (403) or busy answer (503) is a reason the agent can
+    // act on; relayed raw, OpenCode shows only "Forbidden". Answer it in words.
+    const relayed = relayExplanation(response.status, errText, selected.id);
+    if (relayed) {
+      span.outcome = response.status === 503 ? "busy" : "upstream_err";
+      return explain(res, payload, relayed, { "x-router-refusal": response.status === 503 ? "host-busy" : "host-refused", ...metered.headers });
     }
     response = new Response(errText, { status: response.status, headers: response.headers });
   }
