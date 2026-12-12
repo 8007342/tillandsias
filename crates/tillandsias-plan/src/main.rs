@@ -1188,6 +1188,14 @@ fn cmd_ask(args: &[String], index: &Path) {
     // runtime substrate failing to come up is a hard error.
     let unknown_freshness =
         || tillandsias_plan::answer::Freshness::new("unknown".to_string(), "unknown".to_string());
+    // ORDER 2812-hm9s: spec_answer's `ask` answers the typed not-ready while
+    // the spec index is still being built.
+    if let Some(token) = tillandsias_plan::spec_index::not_ready_for(
+        tillandsias_plan::spec_index::resolve_dir().as_deref(),
+    ) {
+        println!("{}", tillandsias_plan::spec_index::not_ready_json(&token, &query));
+        return;
+    }
     let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
         Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
         Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
@@ -6814,7 +6822,13 @@ fn main() {
             );
             std::process::exit(2);
         }
-        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+        let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
+        // ORDER 2812-hm9s: a build in progress answers the typed not-ready.
+        if let Some(token) = tillandsias_plan::spec_index::not_ready_for(resolved.as_deref()) {
+            println!("{}", tillandsias_plan::spec_index::not_ready_json(&token, &query));
+            return;
+        }
+        let dir = match resolved {
             Some(d) => PathBuf::from(d),
             None => {
                 println!(

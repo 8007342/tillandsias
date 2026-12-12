@@ -1,0 +1,29 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2812-hm9s
+#
+# Order 2812-hm9s: while a cold spec-index build ran, experts_retrieve answered
+# 'unsupported' with 0 citations (doris, 2026-12-12) — a ready-looking empty
+# result. tillandsias-plan (experts-retrieve, ask, expert-serve) and the
+# forge-plan MCP (experts_retrieve, spec_answer) now read <root>/.build.progress
+# (2810-m76n) and answer the typed not-ready:spec-index:building:<done>/<todo>.
+name: litmus:spec-index-not-ready-while-building
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  With a planted .build.progress under a live .build.lock, the real
+  tillandsias-plan experts-retrieve and the forge-plan MCP's experts_retrieve
+  and spec_answer answer not-ready:spec-index:building:5/20; a finished index
+  answers normally (negative control); a stale progress file with no lock,
+  older than the published current, is ignored.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-spec-index-not-ready-while-building.lua
+  - a runnable tillandsias-plan that knows `script` and `experts-retrieve`
+
+critical_path:
+  - step: "building, negative and stale arms all hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-spec-index-not-ready-while-building.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:spec-index-not-ready-while-building:8 arms"

@@ -346,6 +346,167 @@ impl SpecIndexEntry {
     }
 }
 
+// ── ORDER 2812-hm9s: typed not-ready while a build runs ─────────────────────
+//
+// scripts/spec-index-ensure.sh (2810-m76n) writes `<root>/.build.progress` as
+// "<done> <todo> <chunks>" while it embeds, under `<root>/.build.lock` (a dir
+// holding the builder's pid). A reader that sees a live build answers the
+// typed `not-ready:spec-index:building:<done>/<todo>` instead of the
+// ready-looking empty result doris measured (unsupported, 0 citations).
+//
+// A STALE progress file never blocks: with no lock dir, or a lock whose pid is
+// dead and whose progress is older than the published `current`, the file is a
+// leftover from a killed builder and is ignored (the same liveness rule the
+// builder itself applies to a stale lock).
+
+/// The machine-readable not-ready token.
+pub fn not_ready_token(done: u64, todo: u64) -> String {
+    format!("not-ready:spec-index:building:{done}/{todo}")
+}
+
+fn pid_alive(pid: &str) -> Option<bool> {
+    let pid = pid.trim();
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(false);
+    }
+    let proc_root = Path::new("/proc");
+    if proc_root.join("self").exists() {
+        Some(proc_root.join(pid).exists())
+    } else {
+        None // no way to tell here: treat as unknown
+    }
+}
+
+/// `Some((done, todo))` when `root` holds a LIVE build's progress.
+pub fn build_in_progress(root: &Path) -> Option<(u64, u64)> {
+    let progress = root.join(".build.progress");
+    let text = std::fs::read_to_string(&progress).ok()?;
+    let mut it = text.split_whitespace();
+    let done: u64 = it.next()?.parse().ok()?;
+    let todo: u64 = it.next()?.parse().ok()?;
+    let lock = root.join(".build.lock");
+    if !lock.is_dir() {
+        return None; // no builder holds the lock: a leftover
+    }
+    let live = match std::fs::read_to_string(lock.join("pid")) {
+        Err(_) => true, // lock just taken, pid not written yet
+        Ok(pid) => pid_alive(&pid).unwrap_or(true),
+    };
+    if live {
+        return Some((done, todo));
+    }
+    // The pid is not alive HERE, which may be another pid namespace (a
+    // builder in another container). Trust the progress only while it is
+    // newer than the published index.
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (mtime(&progress), mtime(&root.join("current"))) {
+        (Some(p), Some(c)) if p <= c => None,
+        (Some(_), None) | (Some(_), Some(_)) => Some((done, todo)),
+        _ => None,
+    }
+}
+
+/// The not-ready answer for a reader: the parent of the resolved serving dir
+/// when one resolved, else the first ladder root that holds a live build.
+pub fn not_ready_for(resolved: Option<&str>) -> Option<String> {
+    let roots: Vec<PathBuf> = match resolved {
+        Some(d) => Path::new(d).parent().map(PathBuf::from).into_iter().collect(),
+        None => {
+            let xdg = std::env::var("XDG_CACHE_HOME")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .or_else(|| std::env::var("HOME").ok().map(|h| format!("{h}/.cache")))
+                .map(|c| format!("{c}/tillandsias/spec-index"));
+            [
+                std::env::var("FORGE_SPEC_INDEX_ROOT").ok().filter(|v| !v.is_empty()),
+                repo_relative_root(),
+                xdg,
+            ]
+            .into_iter()
+            .flatten()
+            .map(PathBuf::from)
+            .collect()
+        }
+    };
+    roots
+        .iter()
+        .find_map(|r| build_in_progress(r))
+        .map(|(d, t)| not_ready_token(d, t))
+}
+
+/// The JSON answer every reader gives while not ready: a clear, non-empty
+/// message whose `answer` IS the token.
+pub fn not_ready_json(token: &str, query: &str) -> serde_json::Value {
+    serde_json::json!({
+        "confidence": "not-ready",
+        "answer": token,
+        "not_ready": token,
+        "why": "the spec index is still being built (scripts/spec-index-ensure.sh); an answer now would be empty, not a finding",
+        "remedy": "call again when the build finishes, or use search_code/grep_code meanwhile",
+        "query": query,
+        "citations": [],
+        "results": [],
+    })
+}
+
+#[cfg(test)]
+mod not_ready_tests {
+    use super::*;
+
+    fn root(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sidx-nr-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn live_lock_with_progress_is_not_ready() {
+        let r = root("live");
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
+        assert_eq!(build_in_progress(&r), Some((3, 10)));
+        let d = r.join("fp1");
+        assert_eq!(
+            not_ready_for(Some(d.to_str().unwrap())).as_deref(),
+            Some("not-ready:spec-index:building:3/10")
+        );
+    }
+
+    #[test]
+    fn finished_index_with_no_progress_is_ready() {
+        let r = root("done");
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        assert_eq!(build_in_progress(&r), None);
+    }
+
+    #[test]
+    fn progress_with_no_lock_is_ignored() {
+        let r = root("nolock");
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        assert_eq!(build_in_progress(&r), None);
+    }
+
+    #[test]
+    fn dead_pid_progress_older_than_current_is_ignored() {
+        let r = root("stale");
+        std::fs::write(r.join(".build.progress"), "3 10 40\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), "999999999").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        assert_eq!(build_in_progress(&r), None);
+    }
+
+    #[test]
+    fn not_ready_json_is_non_empty_and_typed() {
+        let v = not_ready_json(&not_ready_token(1, 2), "q");
+        assert_eq!(v["confidence"], "not-ready");
+        assert_eq!(v["answer"], "not-ready:spec-index:building:1/2");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
