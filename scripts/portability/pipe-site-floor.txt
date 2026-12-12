@@ -354,7 +354,6 @@ scripts scripts/ensure-cosign.sh 2
 scripts scripts/ensure-nvidia-cdi.sh 10
 scripts scripts/finalize-cycle.sh 3
 scripts scripts/fixtures/codex-mcp-stub.sh 2
-scripts scripts/fleet-activity.sh 5
 scripts scripts/fleet-heartbeat.sh 9
 scripts scripts/forge-diagnostics-annex.sh 3
 scripts scripts/forge-validate.sh 1
