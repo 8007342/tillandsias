@@ -77,7 +77,7 @@ local function emit_timing(step, t0, rc)
     -- 2804-rvnj: through `tillandsias-plan metrics-emit timing`; with no plan
     -- binary there is nothing to write with, and the verdict is unaffected.
     local bin = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-    if bin == "" then bin = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+    if bin == "" then bin = named_plan_bin() or "" end
     if bin == "" then log.raw("timing: record skipped: no plan binary yet (" .. step .. ")"); return end
     pcall(run, { bin, "metrics-emit", "timing",
         "step=" .. step, "phase=check", "duration_ms=" .. math.floor(dur),
