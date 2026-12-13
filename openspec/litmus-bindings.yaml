@@ -905,6 +905,7 @@ specs:
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
   - litmus:cycle-metrics-experts-parity
+  - litmus:credential-plaintext-store-parity
   - litmus:credential-upstream-auth-parity
   - litmus:credential-secret-service-parity
   - litmus:credential-store-note-parity
