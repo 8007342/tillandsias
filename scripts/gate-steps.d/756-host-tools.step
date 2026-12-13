@@ -7,8 +7,8 @@ STEP_DESC="Checking this host has the tools the gate needs (989-ykks)"
 STEP_LUA="scripts/lua/test-host-tools.lua"
 STEP_ERROR="a required host tool is missing, or a required-tool claim is unfalsifiable (989-ykks) — see the verdict above"
 STEP_OK="Host-tools check passed"
-# 2855-d4w3: BOTH records below were taken on the .sh; the PR holds (land:hold)
-# until a darwin and an msys host re-take them on the Lua.
+# 2855-d4w3: both records below were re-taken on the Lua port (darwin after the
+# msys path fix b0e9ba7bf), not carried over from the .sh.
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-13 darwin PASS host-tools 26/26 at 678c79081 (lua, fleet-run)"
 STEP_READS="scripts/check-host-tools.sh scripts/host-tools-spec.txt scripts/lua/test-host-tools.lua"
 STEP_SECOND_REGIME="doris 2026-12-13 msys PASS host-tools 23 arms at b0e9ba7bf (fleet-run)"
