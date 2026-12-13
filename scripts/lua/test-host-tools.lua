@@ -44,7 +44,6 @@ local CHECK = ROOT .. "/scripts/check-host-tools.sh"
 if not fs.exists("scripts/check-host-tools.sh") then T:refuse("no-check:" .. CHECK) end
 local SPEC_SRC = fs.read("scripts/host-tools-spec.txt") or T:refuse("no-spec:scripts/host-tools-spec.txt")
 
-local HOST_PATH = env.get("PATH") or "/usr/bin:/bin"
 local BASH = fixture.which("bash") or T:refuse("no-bash-on-PATH")
 
 local function run(argv, e)
@@ -53,6 +52,27 @@ end
 local UNAME = text.trim(run{ "uname", "-s" }.stdout or "")
 local MSYS = UNAME:match("^MINGW") or UNAME:match("^MSYS") or UNAME:match("^CYGWIN")
 local PLAT = (UNAME == "Darwin") and "macos" or (MSYS and "windows" or UNAME:lower())
+
+-- TWO SPELLINGS OF EVERY PATH ON MSYS (doris-windows, 2026-12-13). The runner
+-- is a native exe: its PATH is C:\...;... and its scratch is C:/..., which a
+-- bash PATH or a ':'-joined prefix list cannot hold (C: splits at the colon).
+-- The first msys run of this port read PATH natively, resolved nothing, built
+-- an empty farm, and the subject died on `dirname: command not found` with
+-- rc 0 (4 red arms). So: what a SHELL child reads (PATH, the prefix list)
+-- takes the POSIX spelling, from bash itself; what a NATIVE child reads (the
+-- plan runner) keeps the native one. Off MSYS both spellings are identical.
+local NATIVE_PATH = env.get("PATH") or "/usr/bin:/bin"
+local function P(abs) -- the POSIX spelling of an absolute path, for a shell child
+    if not MSYS then return abs end
+    local r = run{ "cygpath", "-u", abs }
+    return (r.code == 0 and text.trim(r.stdout or "") ~= "") and text.trim(r.stdout) or abs
+end
+local SH_PATH = NATIVE_PATH -- the PATH a shell child gets, in its own spelling
+if MSYS then
+    local r = proc.run{ argv = { "cygpath", "-u", "-p", NATIVE_PATH }, timeout_ms = 10000 }
+    if r.code ~= 0 or text.trim(r.stdout or "") == "" then T:refuse("cygpath-p-failed:" .. tostring(r.stderr)) end
+    SH_PATH = text.trim(r.stdout)
+end
 
 -- The spec rows: tool|kind|scope|platforms|prover|expect|why|remedy (2717-7v6d).
 local SPEC = {}
@@ -69,22 +89,30 @@ local function on(platforms, p) return ("," .. platforms .. ","):find("," .. p .
 -- run on the plan binary by ABSOLUTE path (the farm does not carry it).
 local PLAN_BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if not PLAN_BIN or PLAN_BIN == "" then PLAN_BIN = fixture.plan_binary() end
+-- Usable means absolute and it ANSWERS, never fs.exists: fs.* is confined to
+-- the repo, and a runner from another checkout (TILLANDSIAS_SCRIPT_RUNNER_BIN)
+-- sits outside it. On msys that refusal aborted the run (doris-windows).
+local RUNNER_OK = PLAN_BIN ~= "" and fixture.is_abs(PLAN_BIN)
+    and select(2, pcall(function() return proc.run{ argv = { PLAN_BIN, "--version" }, timeout_ms = 30000 }.code == 0 end)) == true
+local W = T:scratch()
 local function last_line(s)
     local last = ""
     for l in (s or ""):gmatch("[^\n]+") do last = l end
     return last
 end
-local function run_prover(prover, path)
+-- dir: a farm dir under scratch (nil = the host's PATH). A Lua prover runs on
+-- the native runner, so it gets the native spelling; a .sh gets the POSIX one.
+local function run_prover(prover, dir)
     local r
     if prover:match("%.lua$") then
-        r = run({ PLAN_BIN, "script", "run", ROOT .. "/scripts/" .. prover }, { PATH = path, TILLANDSIAS_SCRIPT_RUNNER_BIN = PLAN_BIN })
+        r = run({ PLAN_BIN, "script", "run", ROOT .. "/scripts/" .. prover },
+            { PATH = dir and (W.abs .. "/" .. dir) or NATIVE_PATH, TILLANDSIAS_SCRIPT_RUNNER_BIN = PLAN_BIN })
     else
-        r = run({ BASH, ROOT .. "/scripts/" .. prover }, { PATH = path })
+        r = run({ BASH, ROOT .. "/scripts/" .. prover }, { PATH = dir and P(W.abs .. "/" .. dir) or SH_PATH })
     end
     return last_line(r.stdout)
 end
 
-local W = T:scratch()
 local function mkdir(d) run{ "mkdir", "-p", W.abs .. "/" .. d } end
 local function rmrf(d) run{ "rm", "-rf", W.abs .. "/" .. d } end
 local function write_exec(rel, body)
@@ -110,7 +138,8 @@ local FARM_TOOLS = { "git", "jq", "cargo", "rustc", "rustup", "gh", "timeout", "
     "comm", "tr", "cut", "env", "bash", "sh" }
 local RESOLVED = {} -- tool -> path on this process's PATH, or false
 local function host_has(t)
-    if RESOLVED[t] == nil then RESOLVED[t] = fixture.which(t, HOST_PATH) or false end
+    -- No path argument: bash searches its OWN PATH, which is POSIX on msys.
+    if RESOLVED[t] == nil then RESOLVED[t] = fixture.which(t) or false end
     return RESOLVED[t] or nil
 end
 -- Build a farm of everything the checks might reach, minus the named tools.
@@ -122,13 +151,13 @@ local function farm(dir, skip)
         local p = not hide[t] and host_has(t)
         if p then link_tool(p, dir .. "/" .. t) end
     end
-    return W.abs .. "/" .. dir
+    return P(W.abs .. "/" .. dir)
 end
 local function in_farm(t, dir) return fixture.which(t, dir) ~= nil end
 local function check(argv_tail, e)
     local argv = { BASH, CHECK }
     for _, a in ipairs(argv_tail or {}) do argv[#argv + 1] = a end
-    local r = run(argv, e or { PATH = HOST_PATH })
+    local r = run(argv, e or { PATH = SH_PATH })
     return { rc = r.code, out = text.trim(r.stdout or ""), all = (r.stdout or "") .. (r.stderr or "") }
 end
 local function got(x) return "rc=" .. tostring(x.rc) .. " out=[" .. x.out .. "]" end
@@ -152,7 +181,7 @@ local absent_tool, absent_extra = "cargo", "cargo"
 if UNAME == "Darwin" then absent_tool, absent_extra = "timeout", "gtimeout" end
 local F1 = farm("farm", { absent_tool, absent_extra })
 mkdir("noprefix"); mkdir("empty")
-local NOPREFIX, EMPTY = W.abs .. "/noprefix", W.abs .. "/empty"
+local NOPREFIX, EMPTY = P(W.abs .. "/noprefix"), P(W.abs .. "/empty")
 local x = check({}, { PATH = F1, TILLANDSIAS_HOST_TOOL_PREFIXES = NOPREFIX })
 T:arm(string.format("a genuinely absent required tool is named, exit 1 (%s/%s)", PLAT, absent_tool),
     x.rc == 1 and x.out:match("^missing:host%-tools:" .. PLAT .. ":") ~= nil and has(x.out, absent_tool), got(x))
@@ -177,7 +206,7 @@ for _, row in ipairs(SPEC) do
             if row.prover:match("%.lua$") then
                 if not fs.exists("scripts/" .. row.prover) then
                     T:arm("prover for " .. row.tool .. " exists: " .. row.prover, false, "missing"); ready = false
-                elseif PLAN_BIN == "" or not fs.exists(PLAN_BIN) then
+                elseif not RUNNER_OK then
                     -- No runner is a FAIL, not a skip: both runs would print nothing, agree, and read as a precondition.
                     T:arm("a script runner resolves for the Lua prover " .. row.prover, false,
                         "remedy: cargo build --release -p tillandsias-plan, or set TILLANDSIAS_SCRIPT_RUNNER_BIN"); ready = false
@@ -186,10 +215,10 @@ for _, row in ipairs(SPEC) do
                 T:arm("prover for " .. row.tool .. " exists: " .. row.prover, false, "missing"); ready = false
             end
             if ready then
-                local ctl = run_prover(row.prover, HOST_PATH)
+                local ctl = run_prover(row.prover, nil)
                 -- coreutils ships both names; hiding one leaves the fallback in place.
-                local F2 = farm("f2", row.tool == "timeout" and { "timeout", "gtimeout" } or { row.tool })
-                local g = run_prover(row.prover, F2)
+                farm("f2", row.tool == "timeout" and { "timeout", "gtimeout" } or { row.tool })
+                local g = run_prover(row.prover, "f2")
                 if g:sub(1, #row.expect) == row.expect then
                     T:arm("without " .. row.tool .. ", " .. row.prover .. " reports " .. row.expect, true, g)
                 elseif g == ctl then
@@ -217,7 +246,7 @@ for _, t in ipairs(reqs) do
     local p = host_has(t)
     if p then link_tool(p, "offpath/" .. t) else have_all = false end
 end
-local OFFPATH = W.abs .. "/offpath"
+local OFFPATH = P(W.abs .. "/offpath")
 if have_all then
     local BARE = farm("bare", reqs)
     x = check({}, { PATH = BARE, TILLANDSIAS_HOST_TOOL_PREFIXES = OFFPATH })
@@ -257,7 +286,7 @@ if PLAT == "macos" and host_has("gtimeout") then
     local skip = {}
     for _, t in ipairs(reqs) do skip[#skip + 1] = t end
     skip[#skip + 1] = "gtimeout"
-    x = check({}, { PATH = farm("bare2", skip), TILLANDSIAS_HOST_TOOL_PREFIXES = W.abs .. "/gt" })
+    x = check({}, { PATH = farm("bare2", skip), TILLANDSIAS_HOST_TOOL_PREFIXES = P(W.abs .. "/gt") })
     T:arm("1004-x9ua: gtimeout alone satisfies the timeout requirement, as its consumer does", x.rc == 0, got(x))
 end
 
@@ -281,7 +310,7 @@ T:arm("1004-cp6p: a missing gate-scope tool still fails, exit 1",
 mkdir("rustupstub")
 write_exec("rustupstub/rustup", "#!/bin/sh\n# stub: reports ONE installed target, so the other declared triple is missing\n"
     .. '[ "$1" = target ] && { echo aarch64-unknown-linux-musl; exit 0; }\nexit 0\n')
-x = check({}, { PATH = W.abs .. "/rustupstub:" .. HOST_PATH })
+x = check({}, { PATH = P(W.abs .. "/rustupstub") .. ":" .. SH_PATH })
 if PLAT == "macos" then
     T:arm("1004-cp6p: a missing rustup target is reported, naming the triple", has(x.all, "x86_64-unknown-linux-musl"), x.all)
     T:arm("1004-cp6p: an installed rustup target is not reported missing",
@@ -341,8 +370,8 @@ for _, row in ipairs(SPEC) do
 end
 table.sort(platforms)
 local FORGE = env.get("TILLANDSIAS_HOST_KIND") == "forge"
-local HOME = env.get("HOME") or ""
-local CARGO_BIN = (env.get("CARGO_HOME") or (HOME .. "/.cargo")) .. "/bin"
+local HOME = P(env.get("HOME") or "")
+local CARGO_BIN = (env.get("CARGO_HOME") and P(env.get("CARGO_HOME")) or (HOME .. "/.cargo")) .. "/bin"
 for _, p in ipairs(platforms) do
     local declared, dset = 0, {}
     for _, row in ipairs(SPEC) do
@@ -359,7 +388,7 @@ for _, p in ipairs(platforms) do
         named = split_commas(gate_missing)
         mkdir("stub-" .. p)
         for _, m in ipairs(named) do write_exec("stub-" .. p .. "/" .. m, "#!/bin/sh\nexit 0\n") end
-        out = check({ "--platform", p }, { PATH = HOST_PATH, TILLANDSIAS_HOST_TOOL_PREFIXES = W.abs .. "/stub-" .. p .. ":" .. CARGO_BIN
+        out = check({ "--platform", p }, { PATH = SH_PATH, TILLANDSIAS_HOST_TOOL_PREFIXES = P(W.abs .. "/stub-" .. p) .. ":" .. CARGO_BIN
             .. ":" .. HOME .. "/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin" }).out
     end
     -- 1004-cp6p: the partition adds gate + tray-build present counts.
@@ -407,7 +436,7 @@ end
 mkdir("rprefix")
 write_exec("rprefix/rustup", '#!/bin/sh\n[ "$1 $2 $3" = "target list --installed" ] && printf "aarch64-unknown-linux-musl\\nx86_64-unknown-linux-musl\\n"\nexit 0\n')
 local NORUSTUP = farm("norustup", { "rustup" })
-x = check({ "--platform", "macos" }, { PATH = NORUSTUP, TILLANDSIAS_HOST_TOOL_PREFIXES = W.abs .. "/rprefix" })
+x = check({ "--platform", "macos" }, { PATH = NORUSTUP, TILLANDSIAS_HOST_TOOL_PREFIXES = P(W.abs .. "/rprefix") })
 T:arm("1123-99jc: installed musl targets with rustup off PATH but in a prefix read as present",
     not has(x.all, "MISSING (tray-build): aarch64-unknown-linux-musl") and not has(x.all, "MISSING (tray-build): x86_64-unknown-linux-musl"), x.all)
 x = check({ "--platform", "macos" }, { PATH = NORUSTUP, TILLANDSIAS_HOST_TOOL_PREFIXES = EMPTY })
@@ -415,7 +444,7 @@ T:arm("1123-99jc negative control: with no rustup anywhere the targets are missi
     has(x.all, "MISSING (tray-build): aarch64-unknown-linux-musl"), x.all)
 
 -- 8. FORGE EXEMPTION FOR OPENSSL (1080-4deb): ensure_ca_bundle early-returns on forge.
-x = check({ "--platform", "linux" }, { PATH = HOST_PATH, TILLANDSIAS_HOST_KIND = "forge" })
+x = check({ "--platform", "linux" }, { PATH = SH_PATH, TILLANDSIAS_HOST_KIND = "forge" })
 T:arm("forge host kind is exempt from openssl requirement", not has(x.out, "openssl"), got(x))
 
 if unverified > 0 then
