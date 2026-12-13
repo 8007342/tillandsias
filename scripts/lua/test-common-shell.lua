@@ -172,7 +172,20 @@ T:arm("K a consumer run from another repo with TMPDIR not /tmp runs its body", k
 -- measures this tree's shell.lua whatever checkout the binary would fall back to.
 T:must{ "mkdir", "-p", JR.abs .. "/lib/lua" }
 T:must{ "cp", "-R", ROOT .. "/lib/lua/common", JR.abs .. "/lib/lua/common" }
-fs.write(JD.rel .. "/legacy.lua", '-- @env PATH\nscratch.declare_temp = nil\nlocal sh = require "common.shell"\n' ..
+-- The legacy runtime is planted IN the script, so L holds whatever binary runs it
+-- (the gate's fresh build, the shared plan-lane build): declare_temp is removed,
+-- and declare refuses an absolute path outside /tmp as the pre-2801-i2bv
+-- declare did. A fresh binary's declare accepts temp_dir() (KT here), so
+-- removing declare_temp alone reached the body (rc=0 ok:l:ran in run316).
+fs.write(JD.rel .. "/legacy.lua", '-- @env PATH\nscratch.declare_temp = nil\n' ..
+    'local real_declare = scratch.declare\n' ..
+    'scratch.declare = function(p, ...)\n' ..
+    '    if type(p) == "string" and p:sub(1, 1) == "/" and p ~= "/tmp" and p:sub(1, 5) ~= "/tmp/" then\n' ..
+    '        error("scratch.declare: " .. p .. " is outside the repo and the temp root (legacy runtime)")\n' ..
+    '    end\n' ..
+    '    return real_declare(p, ...)\n' ..
+    'end\n' ..
+    'local sh = require "common.shell"\n' ..
     'local r = sh.run("l", "echo reached\\n")\nverdict.emit("ok:l:" .. tostring(r.outcome), 0)\n')
 local lr = proc.run{ argv = { PLAN, "script", "run", JD.abs .. "/legacy.lua" }, cwd = JR.abs,
     env = { PATH = env.get("PATH"), PWD = JR.abs, HOME = JR.abs, TMPDIR = KT.abs }, timeout_ms = 60000 }
