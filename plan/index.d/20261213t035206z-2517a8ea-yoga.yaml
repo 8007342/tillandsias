@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: credential-keyring-probes-stays-shell-helper
+    event:
+      type: note
+      ts: "2026-12-13T03:52:06Z"
+      agent_id: linux-yoga-claude-20261213t035206z
+      host: yoga
+      summary: |-
+        verifiable_closure correction: the guard's litmus is litmus:credential-channel-check-shape (scripts/lua/test-check-credential-channel.lua), not litmus:check-credential-channel as filed.
