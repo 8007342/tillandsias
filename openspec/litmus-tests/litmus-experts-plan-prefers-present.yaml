@@ -13,7 +13,7 @@ description: >
   embedder fills the embed role; a role nothing present fills still needs a
   download; --experts-download --dry-run shows no would-start for satisfied
   roles; with nothing present the plan is unchanged; a loaded main model is
-  kept; a measured claim ranks ahead of size; the embedder is kept beside a smaller main when the budget is tight (darwin figures), a budget that fits only the embedder follows the rung table, and with plenty of RAM the largest main is unchanged.
+  kept; a measured claim ranks ahead of size; the embedder is kept beside a smaller main when the budget is tight (darwin figures), a budget that fits only the embedder follows the rung table, and with plenty of RAM the largest main is unchanged; across a 4000-11000 MiB sweep main precedes every explainer (a present explainer is also a main candidate), and with no main no explainer is admitted.
 severity: high
 size: long
 
@@ -22,15 +22,15 @@ preconditions:
   - cargo is available in PATH
 
 critical_path:
-  - step: "twelve arms over a fake Lemonade model list"
+  - step: "fourteen arms over a fake Lemonade model list"
     command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_inventory::present_tests 2>&1"
     timeout_ms: 900000
-    expected_behavior: "test result: ok. 12 passed"
+    expected_behavior: "test result: ok. 14 passed"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "test result: ok. 12 passed"
+  expected_log: "test result: ok. 14 passed"
   log_fields:
     spec: "inference-policy-router"
     test: "experts-plan-prefers-present"

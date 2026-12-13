@@ -334,6 +334,29 @@ fn present_weights_mib(p: &PresentModel) -> Option<u64> {
 /// the result is the catalog unchanged.
 pub fn with_present(cat: &[Candidate], present: &[PresentModel]) -> Vec<Candidate> {
     let mut out = cat.to_vec();
+    // A present chat model the catalog names only as an explainer is also a
+    // main candidate, with the catalog's own figures: otherwise a host whose
+    // only present main is too large would admit that explainer and leave
+    // main none, although the same model fits as main.
+    let mut as_main: Vec<Candidate> = present
+        .iter()
+        .filter(|p| p.kind == PresentKind::Chat)
+        .filter(|p| {
+            !cat.iter()
+                .any(|c| c.role == CatalogRole::Main && c.id.eq_ignore_ascii_case(&p.id))
+        })
+        .filter_map(|p| {
+            cat.iter()
+                .find(|c| c.role == CatalogRole::Explainer && c.id.eq_ignore_ascii_case(&p.id))
+        })
+        .map(|c| Candidate {
+            role: CatalogRole::Main,
+            rung: None,
+            ..c.clone()
+        })
+        .collect();
+    as_main.sort_by(|a, b| b.weights_mib.cmp(&a.weights_mib).then(a.id.cmp(&b.id)));
+    as_main.dedup_by(|a, b| a.id == b.id);
     let mut extra: Vec<(&PresentModel, Candidate)> = present
         .iter()
         .filter(|p| !cat.iter().any(|c| c.id.eq_ignore_ascii_case(&p.id)))
@@ -370,6 +393,8 @@ pub fn with_present(cat: &[Candidate], present: &[PresentModel]) -> Vec<Candidat
             .then(ca.id.cmp(&cb.id))
     });
     out.extend(extra.into_iter().map(|(_, c)| c));
+    // After every other main: a larger present main still wins when it fits.
+    out.extend(as_main);
     out
 }
 
@@ -1305,7 +1330,17 @@ pub fn derive(
         embed_pick.map(|(c, dev, f)| place(&mut pools, "embedder", c, dev, f, &mut actions));
 
     let mut explainer = None;
-    let active = if embedder.is_none() {
+    let active = if main.is_none() && embedder.is_some() {
+        // 2844-8bbc: main takes precedence over every explainer. With no
+        // main (none present fits, or none is on disk), no explainer is
+        // admitted: the explainer rungs carry main's reason and the
+        // embedder alone answers at excerpts.
+        let r = main_reason.unwrap_or(Reason::DoesNotFit);
+        for rung in [Rung::ExplainLarge, Rung::ExplainSmall] {
+            rungs.push(unavailable(rung, r, None));
+        }
+        Rung::Excerpts
+    } else if embedder.is_none() {
         let any_embedder = by_role(CatalogRole::Embedder).any(|c| present(&c));
         let r = if any_embedder
             && by_role(CatalogRole::Embedder)

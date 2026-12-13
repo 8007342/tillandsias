@@ -326,3 +326,94 @@ fn arm9c_with_plenty_of_ram_the_largest_main_is_unchanged() {
         "Qwen3-Embedding-0.6B-GGUF"
     );
 }
+
+/// Order 2844-8bbc follow-up: the darwin inventory with a 9B main, the
+/// catalog embedder and both catalog explainers on disk.
+const DARWIN_9B: &str = r#"{"data":[
+ {"id":"Ternary-Bonsai-9B-GGUF","downloaded":true,"size":4082106368},
+ {"id":"Qwen3-Embedding-0.6B-GGUF","downloaded":true,"labels":["embeddings"],"size":979369984},
+ {"id":"Qwen3.5-2B-GGUF","downloaded":true,"size":1.3},
+ {"id":"Qwen3.5-0.8B-GGUF","downloaded":true,"size":0.76}
+]}"#;
+
+fn darwin_9b_catalog() -> Vec<tillandsias_core::experts_rungs::Candidate> {
+    HostInventory::from_bodies(Some(DARWIN_9B), None).catalog(&ProbeCache::new())
+}
+
+#[test]
+fn arm10a_main_precedes_explainers_across_the_ram_sweep() {
+    use tillandsias_core::experts_rungs::CatalogRole;
+    let cat = darwin_9b_catalog();
+    let on_disk = [
+        "Ternary-Bonsai-9B-GGUF",
+        "Qwen3.5-2B-GGUF",
+        "Qwen3.5-0.8B-GGUF",
+    ];
+    let min_of = |role: CatalogRole| {
+        cat.iter()
+            .filter(|c| c.role == role)
+            .filter(|c| role != CatalogRole::Main || on_disk.contains(&c.id.as_str()))
+            .filter(|c| role != CatalogRole::Embedder || c.id == "Qwen3-Embedding-0.6B-GGUF")
+            .map(|c| c.resident_mib(c.ctx_min, 1))
+            .min()
+            .unwrap()
+    };
+    let (main_min, embed_min) = (min_of(CatalogRole::Main), min_of(CatalogRole::Embedder));
+    let mut avail = 4000;
+    while avail <= 11000 {
+        let p = plan_of(&unified(16384, avail), Some(DARWIN_9B));
+        let line = format!("avail={avail}: {}", p.status_line());
+        if main_min + embed_min <= p.budget.ram_budget_mib {
+            assert!(p.main.is_some(), "{line}");
+            assert!(p.embedder.is_some(), "{line}");
+        }
+        if p.explainer.is_some() {
+            assert!(p.main.is_some(), "{line}");
+        }
+        avail += 250;
+    }
+    // The reported case: ~6000 MiB available yields a main, never main=none
+    // beside an explainer.
+    let p = plan_of(&unified(16384, 6000), Some(DARWIN_9B));
+    assert!(p.main.is_some(), "{}", p.status_line());
+}
+
+#[test]
+fn arm10b_with_no_main_no_explainer_is_admitted() {
+    use tillandsias_core::experts_rungs::{CatalogRole, Reason, Rung};
+    // Documented rule: with no main, the embedder alone answers (excerpts)
+    // and both explainer rungs carry main's reason. A budget that holds only
+    // the embedder:
+    let p = plan_of(&unified(16384, 1638 + 1000), Some(DARWIN_9B));
+    assert!(p.main.is_none(), "{}", p.status_line());
+    assert!(p.embedder.is_some());
+    assert!(p.explainer.is_none());
+    assert_eq!(p.active_rung, Rung::Excerpts);
+    // The guard itself, with the explainers withheld as main candidates (the
+    // shape before the fix): the 9B does not fit, the explainers would, and
+    // still none is admitted.
+    let cat: Vec<_> = darwin_9b_catalog()
+        .into_iter()
+        .filter(|c| c.role != CatalogRole::Main || c.id == "Ternary-Bonsai-9B-GGUF")
+        .collect();
+    let inv = HostInventory::from_bodies(Some(DARWIN_9B), None);
+    let cache = ProbeCache::new();
+    let versions = BTreeMap::new();
+    let probe = tillandsias_core::experts_probe::MeasuredProbe {
+        cache: &cache,
+        versions: &versions,
+    };
+    let p = derive(
+        &unified(16384, 6000),
+        &cat,
+        &probe,
+        &inv as &dyn ModelInventory,
+    )
+    .unwrap();
+    assert!(p.main.is_none(), "{}", p.status_line());
+    assert!(p.explainer.is_none(), "{}", p.status_line());
+    for rung in [Rung::ExplainLarge, Rung::ExplainSmall] {
+        let r = p.rungs.iter().find(|r| r.rung == rung).unwrap();
+        assert_eq!(r.reason, Some(Reason::DoesNotFit), "{}", p.status_line());
+    }
+}
