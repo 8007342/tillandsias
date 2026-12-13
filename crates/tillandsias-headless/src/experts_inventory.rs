@@ -28,12 +28,12 @@
 //! @trace order:2778-dy4p, order:2778-66qw, order:2809-hhbn, spec:inference-policy-router
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use tillandsias_core::experts_probe::ProbeCache;
 use tillandsias_core::experts_rungs::{
     Availability, Candidate, CatalogRole, ModelInventory, PresentKind, PresentModel,
     default_catalog, licence_admits, with_present,
 };
-use std::path::{Path, PathBuf};
 
 /// 2809-hhbn: a catalog model that may already be on disk under another tool's
 /// store. `sha256` pins the exact GGUF bytes, so an HF copy and an ollama copy
