@@ -13,7 +13,7 @@ description: >
   embedder fills the embed role; a role nothing present fills still needs a
   download; --experts-download --dry-run shows no would-start for satisfied
   roles; with nothing present the plan is unchanged; a loaded main model is
-  kept; a measured claim ranks ahead of size; the embedder is kept beside a smaller main when the budget is tight (darwin figures), a budget that fits only the embedder follows the rung table, and with plenty of RAM the largest main is unchanged; (2845-fkc3) a ±300 MiB wobble on the darwin figures keeps main and embedder, the download room keeps the room margin back, a real drop below need steps down at once, and an upgrade waits out the 300 s dwell; a resident explainer is kept inside the band, steps down alone (never crowding main or the embedder), is admitted only after the dwell, and --experts-plan reports each role kept, admitted or stepped-down without writing the plan memory.
+  kept; a measured claim ranks ahead of size; the embedder is kept beside a smaller main when the budget is tight (darwin figures), a budget that fits only the embedder follows the rung table, and with plenty of RAM the largest main is unchanged; (2845-fkc3) a ±300 MiB wobble on the darwin figures keeps main and embedder, the download room keeps the room margin back, a real drop below need steps down at once, and an upgrade waits out the 300 s dwell; a resident explainer is kept inside the band, steps down alone (never crowding main or the embedder), is admitted only after the dwell, and --experts-plan reports each role kept, admitted or stepped-down without writing the plan memory; (2844-8bbc) across a 4000-11000 MiB sweep main precedes every explainer (a present explainer is also a main candidate), and with no main no explainer is admitted.
 severity: high
 size: long
 
@@ -22,15 +22,15 @@ preconditions:
   - cargo is available in PATH
 
 critical_path:
-  - step: "twenty arms over a fake Lemonade model list"
+  - step: "twenty-two arms over a fake Lemonade model list"
     command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_inventory::present_tests 2>&1"
     timeout_ms: 900000
-    expected_behavior: "test result: ok. 20 passed"
+    expected_behavior: "test result: ok. 22 passed"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "test result: ok. 20 passed"
+  expected_log: "test result: ok. 22 passed"
   log_fields:
     spec: "inference-policy-router"
     test: "experts-plan-prefers-present"
