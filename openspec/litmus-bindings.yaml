@@ -569,6 +569,7 @@ specs:
   - litmus:generic-index-deterministic-subset
   - litmus:mcp-usage-telemetry-shape
   - litmus:mcp-transport-death-trace-shape
+  - litmus:usage-log-refusal-class-shape
   coverage_ratio: 80
   last_verified: '2026-08-10'
 - spec_id: forge-forward-compat
@@ -1556,6 +1557,7 @@ specs:
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
   - litmus:spec-index-build-window
+  - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   - litmus:experts-acceptance-a-retrieval
