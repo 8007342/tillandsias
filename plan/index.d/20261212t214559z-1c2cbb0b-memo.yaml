@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: experts-auto-download-permissive-models
+    event:
+      type: measured
+      ts: "2026-12-12T21:45:59Z"
+      agent_id: linux-memo-claude-20261212t001458z
+      host: memo
+      summary: |-
+        macbookair darwin 2026-12-12: with the operator's OK, Lemonade pulled Qwen3-Embedding-0.6B-GGUF (POST /api/v1/pull, 12 s). The blob at /Library/Application Support/lemonade/hub/models--Qwen--Qwen3-Embedding-0.6B-GGUF/snapshots/370f27d…/Qwen3-Embedding-0.6B-Q8_0.gguf has sha 06507c7b…e439 and size 639150592, matching the shipped pin exactly. The #2384 dry-run (32b369c9d) did not reach the cache check: blocked:experts-plan:no-memory-reading (/proc/meminfo is Linux-only).
