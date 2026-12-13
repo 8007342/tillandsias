@@ -426,6 +426,48 @@ _embed_default_model() {
         printf '%s\n' "${m:-nomic-embed-text}"
     fi
 }
+# ── embed_model_for_backend / embed_model_guard — ORDER 2844-7aax ───────────
+# The embed model is a property of the BACKEND, not a global default: a
+# Lemonade endpoint (*/api/v1, or a launcher-announced TILLANDSIAS_LEMONADE_URL
+# when no endpoint is set yet) takes a Lemonade id (an operator's non-ollama
+# TILLANDSIAS_EMBED_MODEL, else the role map's EMBED, else the benchmark
+# default); an ollama endpoint keeps nomic-embed-text. The model id keys the
+# chunk store (2810-m76n: sha256(model, prefix, dims, max_chars)), so a
+# different id is a different store and a full rebuild, never a mixed one:
+# vectors from Lemonade are never filed under the ollama name.
+#   embed_backend_for [endpoint]  -> lemonade|ollama
+#   embed_model_for_backend [endpoint] -> the model id for that backend
+#   embed_model_guard <endpoint> <model> -> rc 1 and the typed token
+#     refused:embed-model:ollama-name-on-lemonade:<model>
+#     when an ollama name (nomic-embed-text, or any name:tag) meets Lemonade.
+embed_backend_for() {
+    local ep="${1-${TILLANDSIAS_EMBED_ENDPOINT:-}}"
+    ep="${ep%/}"
+    if [ -z "$ep" ]; then
+        if [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ] || [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = relay ]; then
+            printf 'lemonade\n'
+        else
+            printf 'ollama\n'
+        fi
+        return 0
+    fi
+    _embed_backend_kind "$ep"
+}
+embed_model_for_backend() {
+    _embed_default_model "$(embed_backend_for "$@")"
+}
+embed_model_guard() {
+    local ep="${1:-}" m="${2:-}"
+    if [ "$(embed_backend_for "$ep")" = lemonade ]; then
+        case "$m" in
+            nomic-embed-text | *:*)
+                printf 'refused:embed-model:ollama-name-on-lemonade:%s\n' "$m"
+                return 1
+                ;;
+        esac
+    fi
+    printf 'ok:embed-model:%s:%s\n' "$(embed_backend_for "$ep")" "$m"
+}
 resolve_embed_pair() {
     local want="" c kind body model tried="" served_elsewhere=0 seen=" " ollama no_embedder=0
     want="$(embed_index_model "${1:-}")" || want=""

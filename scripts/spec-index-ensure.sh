@@ -371,7 +371,18 @@ else
     _sie_verdict="skip:embed-endpoint:helper-absent:$_sie_embed_lib"
 fi
 EMBED_EP="${TILLANDSIAS_EMBED_ENDPOINT:-}"
-EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+# ORDER 2844-7aax: the default follows the backend, and an ollama name is
+# never sent to (or keyed in the chunk store for) a Lemonade endpoint.
+if declare -F embed_model_for_backend >/dev/null 2>&1; then
+    EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-$(embed_model_for_backend "$EMBED_EP")}"
+    if ! _sie_guard="$(embed_model_guard "$EMBED_EP" "$EMBED_MODEL")"; then
+        _afford "the embed model is an ollama name but the endpoint is Lemonade, so every embed would 404 and the chunk store would be keyed under the wrong model" "unset TILLANDSIAS_EMBED_MODEL (the Lemonade id is derived) or set a Lemonade id such as Qwen3-Embedding-0.6B-GGUF"
+        echo "blocked:spec-index:$_sie_guard"
+        exit 1
+    fi
+else
+    EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-nomic-embed-text}"
+fi
 BATCH="${TILLANDSIAS_SPEC_INDEX_BATCH:-64}"
 # nomic-embed-text truncates past its context anyway; cutting here keeps one
 # oversized chunk from failing a whole batch and stalling the build.
