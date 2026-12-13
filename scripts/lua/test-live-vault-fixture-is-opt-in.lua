@@ -15,7 +15,7 @@
 --              called; it answers "no such container", so nothing real is
 --              stopped). Without this, a fixture that never runs scores arm 1.
 --   4 GUARD    preflight-fixtures-default-target.sh skips a fixture carrying
---              `# @live-fixture` by name, and the vault fixture carries it.
+--              `-- @live-fixture` by name, and the vault fixture carries it.
 --
 -- The opt-in variables are TILLANDSIAS_* and so pass through proc.run's scrub;
 -- every run sets them explicitly ("" is unset for the fixture's tests).
@@ -25,7 +25,10 @@
 local fixture = require "common.fixture"
 local T = fixture.new("live-vault-fixture-is-opt-in")
 local root = fixture.repo_root()
-local FX = "scripts/test-vault-shutdown-forwards-sigterm.sh"
+local FX = "scripts/lua/test-vault-shutdown-forwards-sigterm.lua"
+-- 2859-vktr: the fixture is Lua; it runs through this checkout's plan binary.
+local PLAN = fixture.plan_binary() or ""
+if PLAN == "" then T:refuse("no-plan-binary", "no runnable tillandsias-plan to run " .. FX .. " with") end
 local pass, failn = 0, 0
 local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end
 local function bad(m) out.line("FAIL: " .. m); failn = failn + 1 end
@@ -40,9 +43,9 @@ T:must{ "chmod", "+x", W.abs .. "/bin/podman" }
 -- enough on msys: Git's bash.exe prepends its own directories, and C:/ splits a
 -- colon-separated PATH at the drive. The inner `bash` inherits it as set.
 local function run_fixture(env)
-    return T:run{ fixture.posix_shell(), "-s", "--", W.abs .. "/bin", FX, cwd = root, env = env,
-        stdin = 'd="$1"\nif command -v cygpath >/dev/null 2>&1; then d="$(cygpath -u -- "$d")"; fi\n'
-            .. 'export PATH="$d:$PATH"\nexec bash "$2"\n' }
+    return T:run{ fixture.posix_shell(), "-s", "--", W.abs .. "/bin", FX, PLAN, cwd = root, env = env,
+        stdin = 'd="$1"; p="$3"\nif command -v cygpath >/dev/null 2>&1; then d="$(cygpath -u -- "$d")"; p="$(cygpath -u -- "$p")"; fi\n'
+            .. 'export PATH="$d:$PATH"\nexec "$p" script run "$2"\n' }
 end
 local function calls()
     if not fs.exists(rel .. "/podman.calls") then return 0 end
@@ -96,7 +99,7 @@ else bad("3 OPT-IN with the opt-in the fixture never reached podman — arm 1 wo
 -- 4
 local fx = fs.read(FX)
 local guard = fs.read("scripts/preflight-fixtures-default-target.sh")
-if fx:find("\n# @live-fixture ", 1, true)
+if fx:find("\n-- @live-fixture ", 1, true)
     and guard:find("grep -qE '^(#|--) @live-fixture '", 1, true) then
     ok("4 GUARD the vault fixture is marked @live-fixture and the changed-fixture guard skips that marker")
 else
