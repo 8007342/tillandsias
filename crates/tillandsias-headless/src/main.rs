@@ -43993,10 +43993,12 @@ mod mirror_seed_failure_tests {
         // source-pin-ok: STATUS=not-ready: is the mirror->launcher interface (2832-kbtq)
         let entry = include_str!("../../../images/git/entrypoint.sh");
         let sent = format!("STATUS={}", tillandsias_podman::readiness::NOT_READY_PREFIX);
+        // source-pin-ok: the mirror's sd_notify text is the interface readiness parses
         assert!(
             entry.contains(&sent),
             "images/git/entrypoint.sh no longer sends {sent:?}; a failed seed would wait out the 1205 s deadline again"
         );
+        // source-pin-ok: the seed-failure branch must call notify_not_ready (2832-kbtq)
         assert!(entry.contains("notify_not_ready \"$SEED_NOT_READY\""));
     }
 }
