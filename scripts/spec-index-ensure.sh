@@ -376,8 +376,7 @@ EMBED_EP="${TILLANDSIAS_EMBED_ENDPOINT:-}"
 if declare -F embed_model_for_backend >/dev/null 2>&1; then
     EMBED_MODEL="${TILLANDSIAS_EMBED_MODEL:-$(embed_model_for_backend "$EMBED_EP")}"
     if ! _sie_guard="$(embed_model_guard "$EMBED_EP" "$EMBED_MODEL")"; then
-        _afford "the embed model is an ollama name but the endpoint is Lemonade, so every embed would 404 and the chunk store would be keyed under the wrong model" "unset TILLANDSIAS_EMBED_MODEL (the Lemonade id is derived) or set a Lemonade id such as Qwen3-Embedding-0.6B-GGUF"
-        echo "blocked:spec-index:$_sie_guard"
+        _afford "the embed model is an ollama name but the endpoint is Lemonade, so every embed would 404 and the chunk store would be keyed under the wrong model" "unset TILLANDSIAS_EMBED_MODEL (the Lemonade id is derived) or set a Lemonade id such as Qwen3-Embedding-0.6B-GGUF"; echo "blocked:spec-index:$_sie_guard"
         exit 1
     fi
 else
