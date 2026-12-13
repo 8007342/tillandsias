@@ -44,6 +44,17 @@
 --           hashes to the frozen set-B sha (common/retrieval_set_b.lua).
 --   <path>  a set-B-format file elsewhere; held to the same frozen sha
 --   The fake-* and control modes cover set A only.
+-- CONFIGS (--config <name>; order 2808-zm4k slice 2): a named embedder setup
+--   from benchmarks/experts-retrieval-b/configs.yaml (--configs <path>): model,
+--   endpoint (by name), query_prefix, doc_prefix. The query prefix is put on
+--   queries only and the doc prefix on documents only. A config sets the model
+--   and endpoint; --model/--endpoint beside --config are refused. The result
+--   line and record carry config=<name> and the sha256 of each prefix, so
+--   readings under different prefixes cannot be mixed. An unknown name is
+--   refused (violation ...:unknown-config:<name>) before anything else runs.
+--   config-control   NEGATIVE CONTROL: an unknown config is refused by name,
+--                    and qwen3-embed-instruct's prefix is byte-equal to
+--                    QWEN3_EMBED_QUERY_PREFIX in crates/tillandsias-plan/src/spec_index.rs
 -- Knobs (flag, else env, else default):
 --   --endpoint  $EXPERTS_EMBED_ENDPOINT  http://localhost:13306/v1 (by NAME, never numeric)
 --   --model     $EXPERTS_EMBED_MODEL     qwen3-embedding-0.6b
@@ -90,6 +101,17 @@ local BATCH = tonumber(opt["batch"] or "32") or 32
 local ENDPOINT = (knob("endpoint", "EXPERTS_EMBED_ENDPOINT", DEFAULT_ENDPOINT)):gsub("/+$", "")
 local MODEL = knob("model", "EXPERTS_EMBED_MODEL", DEFAULT_MODEL)
 
+-- ── named configs (order 2808-zm4k slice 2) ───────────────────────────────
+local CONFIGS = opt["configs"] or "benchmarks/experts-retrieval-b/configs.yaml"
+local CONFIG = nil              -- the chosen config's name, or nil
+local QUERY_PREFIX, DOC_PREFIX = "", ""
+local DEVICE = nil
+local function load_configs(path)
+    local ok, doc = pcall(function() return yaml.parse(fs.read(path)) end)
+    if not ok or type(doc) ~= "table" or type(doc.configs) ~= "table" then return nil end
+    return doc.configs
+end
+
 local function say(line) io.stderr:write(line .. "\n") end
 local function done(kind, detail, code) verdict.emit(kind .. ":" .. NAME .. ":" .. detail, code) end
 local function refuse(detail, why, remedy)
@@ -135,6 +157,54 @@ local function endpoint_by_name(url)
     if not host then return false end
     if host:match("^[%d%.]+$") or host:find(":") then return false end
     return true
+end
+
+local function prefix_sha(p) return hash.sha256(p or "") end
+local function query_text(q) return QUERY_PREFIX .. q end
+local function doc_text(d) return DOC_PREFIX .. d end
+
+if opt["config"] and opt["config"] ~= "" then
+    local name = opt["config"]
+    local cfgs = load_configs(CONFIGS)
+    if not cfgs then
+        cannot("configs-unreadable", "could not read a `configs:` map from " .. CONFIGS, "restore the configs file or pass --configs <path>")
+    end
+    local c = cfgs[name]
+    if type(c) ~= "table" then
+        local names = {}
+        for k in pairs(cfgs) do names[#names + 1] = k end
+        table.sort(names)
+        refuse("unknown-config:" .. name, "no config named " .. name .. " in " .. CONFIGS,
+            "use one of: " .. table.concat(names, ", "))
+    end
+    if (opt["model"] and opt["model"] ~= "") or (opt["endpoint"] and opt["endpoint"] ~= "") then
+        refuse("config-and-override:" .. name, "--config sets the model and endpoint; --model/--endpoint beside it would make the record lie",
+            "drop --model/--endpoint, or add a new named config")
+    end
+    if type(c.model) ~= "string" or c.model == "" or type(c.endpoint) ~= "string" or c.endpoint == "" then
+        refuse("config-incomplete:" .. name, "config " .. name .. " needs a model and an endpoint", "fix " .. CONFIGS)
+    end
+    CONFIG, MODEL, ENDPOINT = name, c.model, c.endpoint:gsub("/+$", "")
+    QUERY_PREFIX, DOC_PREFIX = tostring(c.query_prefix or ""), tostring(c.doc_prefix or "")
+    DEVICE = c.device
+    if not endpoint_by_name(ENDPOINT) then
+        refuse("endpoint-not-a-name", "config " .. name .. " names a numeric endpoint (" .. ENDPOINT .. ")",
+            "name the router (e.g. " .. DEFAULT_ENDPOINT .. ") in " .. CONFIGS)
+    end
+end
+local function config_tag()
+    if not CONFIG then return "" end
+    return string.format(" config=%s query_prefix_sha=%s doc_prefix_sha=%s",
+        CONFIG, prefix_sha(QUERY_PREFIX):sub(1, 12), prefix_sha(DOC_PREFIX):sub(1, 12))
+end
+local function config_record(rec)
+    rec.config = CONFIG
+    rec.device = DEVICE
+    rec.query_prefix = QUERY_PREFIX
+    rec.doc_prefix = DOC_PREFIX
+    rec.query_prefix_sha256 = prefix_sha(QUERY_PREFIX)
+    rec.doc_prefix_sha256 = prefix_sha(DOC_PREFIX)
+    return rec
 end
 
 local function plan_bin()
@@ -227,12 +297,14 @@ local function score(label, fake)
         if not doc_index[c] then docs[#docs + 1] = c; doc_index[c] = #docs end
         if t.kind == "convention" then
             ids[#ids + 1] = id
-            queries[#ids] = fs.read(TASKS .. "/" .. id .. "/prompt.txt")
+            queries[#ids] = query_text(fs.read(TASKS .. "/" .. id .. "/prompt.txt"))
             gold_of[#ids] = doc_index[c]
         end
     end
     local qv, qms = embed(queries, label .. "-queries", fake)
-    local dv, dms = embed(docs, label .. "-corpus", fake)
+    local dtexts = {}
+    for j, d in ipairs(docs) do dtexts[j] = doc_text(d) end
+    local dv, dms = embed(dtexts, label .. "-corpus", fake)
     local n, hit1, hit3, rr, per = #ids, 0, 0, 0, {}
     for i, id in ipairs(ids) do
         local g = gold_of[i]
@@ -248,13 +320,13 @@ local function score(label, fake)
     end
     local m = { recall_at_1 = hit1 / n, recall_at_3 = hit3 / n, mrr = rr / n }
     local out = SCRATCH .. "/" .. label .. ".json"
-    fs.write(out, json.encode({
+    fs.write(out, json.encode(config_record({
         set_sha256 = sha, endpoint = fake and ("fake:" .. fake) or ENDPOINT, model = MODEL, n = n, docs = #docs,
         recall_at_1 = m.recall_at_1, recall_at_3 = m.recall_at_3, mrr = m.mrr,
         ms_per_embedding = (qms + dms) / (n + #docs), requested = requested, records = per,
-    }) .. "\n")
+    })) .. "\n")
     m.line = string.format("recall@1=%.3f recall@3=%.3f mrr=%.3f n=%d docs=%d model=%s set=%s",
-        m.recall_at_1, m.recall_at_3, m.mrr, n, #docs, MODEL, sha)
+        m.recall_at_1, m.recall_at_3, m.mrr, n, #docs, MODEL, sha) .. config_tag()
     m.out = out
     return m
 end
@@ -303,7 +375,7 @@ local function score_b(label)
         refuse("set-corpus:" .. idbad, "a set id does not resolve to its pinned chunk", "run experts-retrieval-b-set.lua corpus")
     end
     local queries = {}
-    for i, q in ipairs(set.questions) do queries[i] = q.question end
+    for i, q in ipairs(set.questions) do queries[i] = query_text(q.question) end
     local qv, qms = embed(queries, label .. "-queries", nil)
     local nq, nd = #queries, #chunks
     local sims = {}
@@ -313,7 +385,7 @@ local function score_b(label)
     while first <= nd do
         local last = math.min(first + BATCH - 1, nd)
         local texts = {}
-        for j = first, last do texts[#texts + 1] = chunks[j].text end
+        for j = first, last do texts[#texts + 1] = doc_text(chunks[j].text) end
         local dv, ms = embed(texts, label .. "-corpus-" .. first, nil)
         dms = dms + ms
         for k = 1, #texts do
@@ -339,14 +411,14 @@ local function score_b(label)
         per[#per + 1] = { id = q.id, rank = rank, gold_cosine = gold, decoys_at_or_above_gold = above }
     end
     local m = { recall_at_1 = hit1 / nq, recall_at_3 = hit3 / nq, mrr = rr / nq }
-    local out = SCRATCH .. "/" .. label .. "-B.json"
-    fs.write(out, json.encode({
+    local out = SCRATCH .. "/" .. label .. "-B" .. (CONFIG and ("-" .. CONFIG) or "") .. ".json"
+    fs.write(out, json.encode(config_record({
         set = "B", set_sha256 = sha, corpus_commit = set.corpus_commit, endpoint = ENDPOINT, model = MODEL,
         n = nq, docs = nd, recall_at_1 = m.recall_at_1, recall_at_3 = m.recall_at_3, mrr = m.mrr,
         ms_per_embedding = (qms + dms) / (nq + nd), batch = BATCH, requested = #requested, records = per,
-    }) .. "\n")
+    })) .. "\n")
     m.line = string.format("recall@1=%.3f recall@3=%.3f mrr=%.3f n=%d docs=%d model=%s set=%s",
-        m.recall_at_1, m.recall_at_3, m.mrr, nq, nd, MODEL, sha)
+        m.recall_at_1, m.recall_at_3, m.mrr, nq, nd, MODEL, sha) .. config_tag()
     m.out = out
     return m
 end
@@ -369,8 +441,49 @@ if mode == "dry" then
     end
     local set, sha = load_set_b()
     local decoys = SET_B.counts(set)
+    local probe = ""
+    if CONFIG then
+        -- The same query_text/doc_text that score_b uses, applied to the set's
+        -- first question and a sentinel document: which side got a prefix.
+        local q0, d0 = set.questions[1].question, "sentinel document"
+        local qp = query_text(q0) ~= q0 and query_text(q0):sub(-#q0) == q0
+        local dp = doc_text(d0) ~= d0
+        probe = string.format(" model=%s endpoint=%s query_prefixed=%s doc_prefixed=%s",
+            MODEL, ENDPOINT, qp and "yes" or "no", dp and "yes" or "no") .. config_tag()
+    end
     done("ok", string.format("dry:set=B n=%d docs=%s decoys=%d requests=0 set=%s",
-        #set.questions, tostring(set.corpus_chunks), decoys, sha), 0)
+        #set.questions, tostring(set.corpus_chunks), decoys, sha) .. probe, 0)
+end
+
+if mode == "config-control" then
+    local root = fixture.repo_root()
+    local r = proc.run {
+        argv = { plan_bin(), "script", "run", "scripts/lua/" .. NAME .. ".lua", "--", "dry", "--set", "B",
+            "--config", "no-such-config", "--configs", CONFIGS },
+        cwd = root, timeout_ms = 60000,
+    }
+    local first = (r.stdout or ""):match("^([^\n]*)") or ""
+    if not (r.status == "exited" and r.code == 1 and first == "violation:" .. NAME .. ":unknown-config:no-such-config") then
+        refuse("config-control:unknown-not-refused", "an unknown config was not refused by name (" .. first .. ", exit " .. tostring(r.code) .. ")",
+            "the --config lookup must refuse a missing name before anything runs")
+    end
+    local cfgs = load_configs(CONFIGS)
+    local src = fs.read("crates/tillandsias-plan/src/spec_index.rs")
+    local const = src:match('pub const QWEN3_EMBED_QUERY_PREFIX: &str = "(.-)";')
+    if not cfgs or not const then
+        cannot("config-control:no-source", "could not read " .. CONFIGS .. " or QWEN3_EMBED_QUERY_PREFIX", "restore both")
+    end
+    const = const:gsub("\\n", "\n")
+    local ins, raw = cfgs["qwen3-embed-instruct"], cfgs["qwen3-embed-raw"]
+    if not ins or ins.query_prefix ~= const or (ins.doc_prefix or "") ~= "" then
+        refuse("config-control:instruct-prefix-drift", "qwen3-embed-instruct's query_prefix is not QWEN3_EMBED_QUERY_PREFIX (or it has a doc prefix)",
+            "copy the prefix from crates/tillandsias-plan/src/spec_index.rs; documents stay bare")
+    end
+    if not raw or (raw.query_prefix or "") ~= "" or (raw.doc_prefix or "") ~= "" then
+        refuse("config-control:raw-has-prefix", "qwen3-embed-raw must carry no prefix on either side", "empty both prefixes")
+    end
+    done("ok", "config-control:unknown config refused by name; instruct prefix = QWEN3_EMBED_QUERY_PREFIX sha "
+        .. prefix_sha(const):sub(1, 12) .. "; raw carries none", 0)
 end
 
 if SET_NAME ~= "A" then
@@ -464,4 +577,4 @@ if mode == "name-control" then
 end
 
 cannot("unknown-mode:" .. tostring(mode), "the first argument names the mode",
-    "use score | dry | fake-oracle | fake-collapsed | tamper-control | name-control")
+    "use score | dry | fake-oracle | fake-collapsed | tamper-control | name-control | config-control")
