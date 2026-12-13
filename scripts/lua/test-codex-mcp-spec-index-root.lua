@@ -15,7 +15,7 @@
 --   1 the launcher repoints the root      2 forge-plan is registered with that root
 --   3 forge-plan.sh resolves the launcher's root   4 tillandsias-plan sees the build in it
 --   5 negative control: without the forward the reader falls to <checkout>/.cache/spec-index
---   6 no *TOKEN* *KEY* *SECRET* variable is forwarded to any server
+--   6 no *TOKEN* *KEY* *SECRET* variable, nor the planted TILLANDSIAS_PLANTED_MARKER, is forwarded
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-codex-mcp-spec-index-root.lua
 -- Verdict: ok:codex-mcp-spec-index-root:<n> arms | violation:... | skip:...:no-jq
@@ -77,7 +77,7 @@ local function launch(tag, register)
         "LIB=" .. ROOT .. "/images/default/lib-common.sh", "REGISTER=" .. register,
         "FORGE_SPEC_INDEX_ROOT=" .. w.abs .. "/durable", "TILLANDSIAS_PROJECT_CACHE=" .. CACHE,
         "TILLANDSIAS_CONTROL_SOCKET=/run/host/tillandsias-mcp/mcp.sock",
-        "GITHUB_TOKEN=fixture-token", "OPENAI_API_KEY=fixture-key", "TILLANDSIAS_SECRET=fixture-secret",
+        "GITHUB_TOKEN=fixture-token", "OPENAI_API_KEY=fixture-key", "TILLANDSIAS_PLANTED_MARKER=fixture-marker",
         "GH_TOKEN=fixture-token", "ANTHROPIC_API_KEY=fixture-key",
         SH, w.abs .. "/launch.sh", cwd = CHECKOUT, timeout_ms = 60000 }
     if r.status ~= "exited" or r.code ~= 0 then
@@ -162,7 +162,7 @@ local leaked = {}
 for name, e in pairs(envs) do
     for k in pairs(e) do
         local u = k:upper()
-        if u:find("TOKEN", 1, true) or u:find("KEY", 1, true) or u:find("SECRET", 1, true) then
+        if u:find("TOKEN", 1, true) or u:find("KEY", 1, true) or u:find("SECRET", 1, true) or u == "TILLANDSIAS_PLANTED_MARKER" then
             leaked[#leaked + 1] = name .. ":" .. k
         end
     end
