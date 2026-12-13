@@ -360,6 +360,7 @@ specs:
   - litmus:harness-refresh-lock-owner
   - litmus:agy-install-cached
   - litmus:opencode-render-probe-shape
+  - litmus:local-models-lane-takes-a-prompt
   - litmus:forge-project-trust-seeds-shape
   - litmus:forge-subagent-worktree-base-shape
   - litmus:forge-standalone-traceability
@@ -568,6 +569,7 @@ specs:
   - litmus:generic-index-deterministic-subset
   - litmus:mcp-usage-telemetry-shape
   - litmus:mcp-transport-death-trace-shape
+  - litmus:usage-log-refusal-class-shape
   coverage_ratio: 80
   last_verified: '2026-08-10'
 - spec_id: forge-forward-compat
@@ -905,6 +907,8 @@ specs:
   - litmus:cycle-metrics-recurrence-shape
   - litmus:cycle-metrics-experts-parity
   - litmus:credential-upstream-auth-parity
+  - litmus:credential-secret-service-parity
+  - litmus:credential-store-note-parity
   - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
@@ -1553,9 +1557,11 @@ specs:
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
   - litmus:spec-index-build-window
+  - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   - litmus:experts-acceptance-a-retrieval
+  - litmus:experts-retrieval-b-frozen-set
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

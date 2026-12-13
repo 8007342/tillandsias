@@ -1304,7 +1304,7 @@ read at the start of the day and of every cycle.
 Run at Start-Of-Cycle, alongside the guards above:
 
 ```bash
-scripts/check-mcp-expert-health.sh
+tillandsias-plan script run scripts/lua/check-mcp-expert-health.lua
 ```
 
 It speaks the MCP `initialize` handshake to each expected expert and prints

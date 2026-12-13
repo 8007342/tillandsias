@@ -1,0 +1,36 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:2839-asi9
+#
+# Order 2839-asi9: on doris-windows (2026-12-12, a fresh demon_attack Local
+# Models forge) experts_retrieve answered unsupported while
+# forge-expert-corpus.sh built a non-tillandsias project's index: that producer
+# took no lock and wrote no .build.progress, and a fresh forge has no
+# `current` until the first publish. It now takes the shared .build.lock with
+# owner pid + host and a per-batch heartbeat, writes spec-index-ensure.sh's
+# progress format from the lock until `current` is live, and publishes by
+# rename.
+name: litmus:forge-expert-corpus-build-window
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  The real forge-expert-corpus.sh with a fake chunker and a fake embedder, and
+  the real readers (tillandsias-plan experts-retrieve and forge-plan.sh's
+  spec_index_not_ready): held mid-batch both answer
+  not-ready:spec-index:building:2/6 with one retry_after_s; held before
+  publish both answer 6/6; after publish retrieved with no marker left; with
+  the marker lines stripped the mid-batch reader answers unsupported (negative
+  control); a dead owner's lock is reclaimed and a live one respected; the
+  progress format and owner convention match spec-index-ensure.sh.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-forge-expert-corpus-build-window.lua
+  - node, jq, git and curl on PATH, or the fixture answers skip
+  - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
+
+critical_path:
+  - step: "mid-batch, publish, published, negative, stale-lock and agreement arms all hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-forge-expert-corpus-build-window.lua"
+    timeout_ms: 240000
+    expected_behavior: "ok:forge-expert-corpus-build-window:6 arms"

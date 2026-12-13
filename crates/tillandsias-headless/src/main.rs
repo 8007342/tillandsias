@@ -12229,6 +12229,19 @@ fn build_opencode_forge_args(
             "{}:/home/forge/.cache/tillandsias-project:rw",
             forge_tool_cache_volume(project_name)
         ),
+        // ORDER 2812-tyme: the DURABLE spec-index tier, READ-ONLY, plus the
+        // env naming it — the same pair build_forge_agent_run_args_with_vault
+        // carries (order 801-a2by). Without it every OpenCode / OpenCode Web
+        // launch (yolanda's Windows case) ran with FORGE_SPEC_INDEX_ROOT unset
+        // and fell back to a cold index.
+        // @trace order:2812-tyme, spec:git-mirror-service
+        "-v".into(),
+        format!(
+            "{}:{FORGE_SPEC_INDEX_MOUNT}:ro",
+            forge_spec_index_volume(project_name)
+        ),
+        "--env".into(),
+        format!("FORGE_SPEC_INDEX_ROOT={FORGE_SPEC_INDEX_MOUNT}"),
         "--mount".into(),
         // 2007-uvtl: the cert-only trust DIRECTORY, read-only, so a CA
         // rotation reaches a running forge (a single-file bind kept the old
@@ -21092,8 +21105,29 @@ fn build_project_browser_spec_on(
     for device in accel_probe::browser_gpu_devices() {
         spec = spec.device(device);
     }
+    // 2842-kahu: on WSL2, the D3D12 GPU (all of it, or nothing).
+    spec = with_wsl_browser_gpu(spec, accel_probe::wsl_browser_gpu());
 
     Ok(spec)
+}
+
+/// ORDER 2842-kahu: add the WSL2 D3D12 delivery to a visible browser window.
+/// `None` (every non-WSL host) returns the spec untouched.
+fn with_wsl_browser_gpu(
+    mut spec: ContainerSpec,
+    wsl: Option<accel_probe::WslBrowserGpu>,
+) -> ContainerSpec {
+    let Some(wsl) = wsl else {
+        return spec;
+    };
+    for device in wsl.devices {
+        spec = spec.device(device);
+    }
+    for gid in wsl.gids {
+        spec = spec.group_add(gid);
+    }
+    spec.volume(WSL_HOST_TREE, WSL_HOST_TREE, MountMode::ReadOnly)
+        .env("LD_LIBRARY_PATH", format!("{WSL_HOST_TREE}/lib"))
 }
 
 /// Send `IssueWebSession` to the tray's control socket and block until the
@@ -24207,7 +24241,9 @@ fn build_forge_agent_run_args_with_vault(
     // when the parent is a background/e2e harness rather than a live terminal.
     // A prompt-driven CLAUDE run is the opposite: the prompt is the initial
     // message of an INTERACTIVE session, so it keeps its TTY.
-    let non_interactive_prompt = prompt.is_some() && matches!(mode, ForgeAgentMode::Codex);
+    // 2717-swpn: a prompted Local Models run is `opencode run`, non-interactive too.
+    let non_interactive_prompt =
+        prompt.is_some() && matches!(mode, ForgeAgentMode::Codex | ForgeAgentMode::LocalModels);
     let agent_container = forge_container_name_for_mode(project_name, mode);
     let mut spec = ContainerSpec::new(image)
         .name(agent_container.clone())
@@ -24452,6 +24488,18 @@ fn build_forge_agent_run_args_with_vault(
         && matches!(mode, ForgeAgentMode::Codex)
     {
         spec = spec.env("TILLANDSIAS_CODEX_PROMPT", prompt);
+        if delegated_json_requested(Some(prompt)) {
+            spec = spec.env("TILLANDSIAS_AGENT_RESULT_FORMAT", "json");
+        }
+    }
+    // 2717-swpn: a prompted Local Models run. entrypoint-forge-local-models.sh
+    // execs the OpenCode entrypoint with TILLANDSIAS_OPENCODE_LANE=local-models;
+    // its TILLANDSIAS_OPENCODE_PROMPT branch runs `opencode run` unattended with
+    // the local router as the default agent. No cloud credential reaches it.
+    if let Some(prompt) = prompt
+        && matches!(mode, ForgeAgentMode::LocalModels)
+    {
+        spec = spec.env("TILLANDSIAS_OPENCODE_PROMPT", prompt);
         if delegated_json_requested(Some(prompt)) {
             spec = spec.env("TILLANDSIAS_AGENT_RESULT_FORMAT", "json");
         }
@@ -24922,10 +24970,18 @@ fn run_forge_agent_cli_mode(
     //            so a coordinator can launch a sibling forge agent and
     //            direct it afterward.
     // Other lanes ignore a prompt; fail loud rather than silently drop it.
-    if prompt.is_some() && !matches!(mode, ForgeAgentMode::Codex | ForgeAgentMode::Claude) {
+    // 2717-swpn: Local Models — non-interactive `opencode run` on the host's
+    // local models only (the OpenCode entrypoint's prompt path).
+    if prompt.is_some()
+        && !matches!(
+            mode,
+            ForgeAgentMode::Codex | ForgeAgentMode::Claude | ForgeAgentMode::LocalModels
+        )
+    {
         return Err(format!(
             "{flag} does not support --prompt; \
-             use --claude --prompt, --codex --prompt, or --opencode --prompt"
+             use --claude --prompt, --codex --prompt, --opencode --prompt \
+             or --local-models --prompt"
         ));
     }
     let delegated = delegated_run_config(prompt)?;
@@ -29254,6 +29310,72 @@ mod tests {
         );
     }
 
+    /// ORDER 2842-kahu: a WSL2 browser window gets the D3D12 delivery whole,
+    /// and every other host's window argv is byte-identical to before.
+    ///
+    /// REGIME: pure, no IO, no host state.
+    #[test]
+    fn a_wsl_browser_window_gets_the_d3d12_gpu_and_others_are_unchanged() {
+        let base = || ContainerSpec::new("img").device("/dev/dri/renderD128");
+
+        // Negative arm: no WSL delivery, not one byte changes.
+        assert_eq!(
+            with_wsl_browser_gpu(base(), None).build_run_args(),
+            base().build_run_args()
+        );
+
+        let wsl =
+            accel_probe::wsl_browser_gpu_from(true, true, &[("/dev/dri/card0".to_string(), 39)]);
+        let args = with_wsl_browser_gpu(base(), wsl).build_run_args();
+        let pairs: Vec<(&str, &str)> = args
+            .windows(2)
+            .map(|w| (w[0].as_str(), w[1].as_str()))
+            .collect();
+        let joined = args.join(" ");
+        assert!(pairs.contains(&("--device", "/dev/dxg")), "{joined}");
+        assert!(pairs.contains(&("--device", "/dev/dri/card0")), "{joined}");
+        assert!(
+            pairs.contains(&("--device", "/dev/dri/renderD128")),
+            "{joined}"
+        );
+        assert!(args.iter().any(|a| a == "--group-add=39"), "{joined}");
+        assert!(
+            args.iter()
+                .any(|a| a.contains("/usr/lib/wsl:/usr/lib/wsl") && a.contains("ro")),
+            "the WSL tree is mounted read-only: {joined}"
+        );
+        assert!(
+            pairs.contains(&("--env", "LD_LIBRARY_PATH=/usr/lib/wsl/lib")),
+            "{joined}"
+        );
+    }
+
+    /// ORDER 2842-kahu: all or nothing (a half delivery crashes Chromium's GPU
+    /// process, measured), gids come from the nodes, root's gid 0 is never
+    /// added, and a shared gid is added once.
+    #[test]
+    fn the_wsl_browser_gpu_is_all_or_nothing_and_reads_its_gids() {
+        let cards = [
+            ("/dev/dri/card0".to_string(), 44),
+            ("/dev/dri/card1".to_string(), 44),
+            ("/dev/dri/card2".to_string(), 0),
+        ];
+        assert_eq!(accel_probe::wsl_browser_gpu_from(false, true, &cards), None);
+        assert_eq!(accel_probe::wsl_browser_gpu_from(true, false, &cards), None);
+        assert_eq!(accel_probe::wsl_browser_gpu_from(true, true, &[]), None);
+        let got = accel_probe::wsl_browser_gpu_from(true, true, &cards).unwrap();
+        assert_eq!(
+            got.devices,
+            vec![
+                "/dev/dxg",
+                "/dev/dri/card0",
+                "/dev/dri/card1",
+                "/dev/dri/card2"
+            ]
+        );
+        assert_eq!(got.gids, vec![44]);
+    }
+
     /// ORDER 793-zumy: the WSL2 dxg delivery, pinned as a pure function so
     /// every arm runs on every host — none of this is reachable on the CI
     /// machines that have neither /dev/dxg nor /usr/lib/wsl.
@@ -32350,6 +32472,165 @@ mod tests {
             !joined.contains("tillandsias-spec-index-alpha:/opt/tillandsias/spec-index:rw"),
             "the ephemeral tier must never get write access to the durable index; got: {joined}"
         );
+    }
+
+    /// ORDER 2812-tyme: the two spec-index mounts every forge lane must carry —
+    /// the DURABLE published index read-only plus `FORGE_SPEC_INDEX_ROOT`, and
+    /// the per-project cache volume read-write at the path #2358's chunk store
+    /// lives under. Returns the first missing piece so the negative control can
+    /// prove the check actually bites.
+    fn spec_index_mounts_missing(argv: &[String], project: &str) -> Option<String> {
+        let durable = format!("tillandsias-spec-index-{project}:/opt/tillandsias/spec-index:ro");
+        let env = "FORGE_SPEC_INDEX_ROOT=/opt/tillandsias/spec-index".to_string();
+        let cache =
+            format!("tillandsias-forge-cache-{project}:/home/forge/.cache/tillandsias-project:rw");
+        [durable, env, cache]
+            .into_iter()
+            .find(|want| !argv.iter().any(|a| a == want))
+    }
+
+    fn agent_lane_argv_2812(mode: ForgeAgentMode) -> Vec<String> {
+        let p = PathBuf::from("/tmp/project");
+        build_forge_agent_run_args_with_vault(
+            &p,
+            Some(&p),
+            None,
+            "alpha",
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            mode,
+            false,
+            None,
+            None,
+            false,
+            &test_cache_root(),
+        )
+    }
+
+    fn opencode_lane_argv_2812(mode: ForgeMode) -> Vec<String> {
+        let p = PathBuf::from("/tmp/project");
+        build_opencode_forge_args(
+            &p,
+            Some(&p),
+            None,
+            "alpha",
+            None,
+            None,
+            &PathBuf::from("/tmp/ca"),
+            "1.2.3",
+            mode,
+            None,
+            false,
+            false,
+        )
+    }
+
+    fn assert_lane_spec_index_mounts_2812(lane: &str, argv: &[String]) {
+        assert_eq!(
+            spec_index_mounts_missing(argv, "alpha"),
+            None,
+            "forge lane {lane} must mount the durable spec-index (ro) + FORGE_SPEC_INDEX_ROOT \
+             and the per-project cache volume (rw) (2812-tyme); got: {}",
+            argv.join(" ")
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_claude() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812("claude", &agent_lane_argv_2812(ForgeAgentMode::Claude));
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_codex() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812("codex", &agent_lane_argv_2812(ForgeAgentMode::Codex));
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_agent() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode (agent)",
+            &agent_lane_argv_2812(ForgeAgentMode::OpenCode),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_antigravity() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "antigravity",
+            &agent_lane_argv_2812(ForgeAgentMode::Antigravity),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_copilot() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "copilot",
+            &agent_lane_argv_2812(ForgeAgentMode::Copilot),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_local_models() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "local-models",
+            &agent_lane_argv_2812(ForgeAgentMode::LocalModels),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_maintenance() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "maintenance",
+            &agent_lane_argv_2812(ForgeAgentMode::Maintenance),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_cli() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode cli",
+            &opencode_lane_argv_2812(ForgeMode::Cli),
+        );
+    }
+
+    #[test]
+    fn spec_index_mounts_2812_lane_opencode_web() {
+        let _pseam = podman_false_seam();
+        assert_lane_spec_index_mounts_2812(
+            "opencode web",
+            &opencode_lane_argv_2812(ForgeMode::Web),
+        );
+    }
+
+    /// NEGATIVE CONTROL: strip each mount (and the env) from a real lane's argv
+    /// and the check must name exactly what is gone. Without this the lane
+    /// tests could pass vacuously.
+    #[test]
+    fn spec_index_mounts_2812_negative_control() {
+        let _pseam = podman_false_seam();
+        let argv = opencode_lane_argv_2812(ForgeMode::Cli);
+        assert_eq!(spec_index_mounts_missing(&argv, "alpha"), None);
+        for removed in [
+            "tillandsias-spec-index-alpha:/opt/tillandsias/spec-index:ro",
+            "FORGE_SPEC_INDEX_ROOT=/opt/tillandsias/spec-index",
+            "tillandsias-forge-cache-alpha:/home/forge/.cache/tillandsias-project:rw",
+        ] {
+            let stripped: Vec<String> = argv.iter().filter(|a| *a != removed).cloned().collect();
+            assert_eq!(
+                spec_index_mounts_missing(&stripped, "alpha").as_deref(),
+                Some(removed),
+                "removing {removed} must make the lane check fail"
+            );
+        }
     }
 
     #[test]
@@ -37653,6 +37934,64 @@ esac
                 .any(|a| a.starts_with("TILLANDSIAS_CODEX_PROMPT=")),
             "codex without a prompt must not inject a prompt env; args={no_prompt:?}"
         );
+    }
+
+    /// 2717-swpn: `--local-models --prompt` runs `opencode run` on local models
+    /// only — the prompt reaches the OpenCode entrypoint as
+    /// TILLANDSIAS_OPENCODE_PROMPT, without a TTY, and the CLI seam no longer
+    /// refuses it. Without a prompt the lane stays the interactive TUI.
+    #[test]
+    fn local_models_prompt_run_is_non_interactive_and_injects_the_opencode_prompt() {
+        let build = |prompt: Option<&str>| {
+            build_forge_agent_run_args_with_vault(
+                &PathBuf::from("/tmp/project"),
+                Some(&PathBuf::from("/tmp/project")),
+                None,
+                "alpha",
+                None,
+                &PathBuf::from("/tmp/ca"),
+                "1.2.3",
+                ForgeAgentMode::LocalModels,
+                false,
+                None,
+                prompt,
+                false,
+                &test_cache_root(),
+            )
+        };
+        let with_prompt = build(Some("start wrangler dev"));
+        assert!(
+            has_arg(
+                &with_prompt,
+                "TILLANDSIAS_OPENCODE_PROMPT=start wrangler dev"
+            ),
+            "local-models prompt must reach the OpenCode entrypoint; args={with_prompt:?}"
+        );
+        assert!(
+            !has_arg(&with_prompt, "--tty") && !has_arg(&with_prompt, "--interactive"),
+            "a prompted local-models run is non-interactive; args={with_prompt:?}"
+        );
+        let no_prompt = build(None);
+        assert!(
+            has_arg(&no_prompt, "--tty") && has_arg(&no_prompt, "--interactive"),
+            "local-models without a prompt stays the TUI; args={no_prompt:?}"
+        );
+        assert!(
+            !no_prompt
+                .iter()
+                .any(|a| a.starts_with("TILLANDSIAS_OPENCODE_PROMPT=")),
+            "no prompt, no prompt env; args={no_prompt:?}"
+        );
+        let refusal = run_forge_agent_cli_mode(
+            "/nonexistent",
+            false,
+            ForgeAgentMode::Antigravity,
+            "--antigravity",
+            Some("x"),
+            false,
+        )
+        .unwrap_err();
+        assert!(refusal.contains("--local-models --prompt"), "{refusal}");
     }
 
     /// The Codex forge entrypoint must run the non-interactive `codex exec`
