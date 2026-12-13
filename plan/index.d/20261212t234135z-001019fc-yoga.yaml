@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: credential-channel-lua-slice-7-push-probe
+    event:
+      type: note
+      ts: "2026-12-12T23:41:35Z"
+      agent_id: linux-yoga-claude-20261212t234134z
+      host: yoga
+      summary: |-
+        BLOCKED ON A DESIGN DECISION, no code written (yoga 2026-12-12). The .sh's push probe resolves the credential once with `git credential fill`, then hands it to the probe's read-only helper through env CCC_PROBE_USER/CCC_PROBE_PASS. The Lua runner's child-env builder (crates/tillandsias-plan/src/child_env.rs, step 0) hard-blocks credential-shaped names (class A, credential_shape: a PASS segment) and REFUSES them even as per-call proc.run{env=} literals. That block is deliberate. The workarounds are each worse: a token file is plaintext at rest (credentials_at_rest), and the token inside the -c helper argv shows in ps. A port needs a runner door that hands a secret to ONE child without env or argv, e.g. on stdin or an inherited fd the helper reads, OR a ruling that this probe stays shell until the final repoint. Released to ready; re-claim after the ruling.
