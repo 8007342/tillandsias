@@ -11,7 +11,7 @@ STEP_OK="Live vault fixture is opt-in"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut).
 STEP_READS="scripts/lua/test-live-vault-fixture-is-opt-in.lua scripts/lua/test-vault-shutdown-forwards-sigterm.lua scripts/preflight-fixtures-default-target.sh"
-# 2859-vktr: both records below were taken on the .sh fixture; re-take them on the Lua
-# (darwin and msys) before this lands. The PR carries land:hold until then.
+# 2859-vktr: both records below were re-taken on the Lua port at c109874e5, not
+# carried over from the .sh.
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-13 darwin ok:live-vault-fixture-is-opt-in:4 at c109874e5 (lua; arm2-no-live-vault-skip)"
 STEP_SECOND_REGIME="doris 2026-12-13 msys ok:live-vault-fixture-is-opt-in:4 at c109874e5 (lua; arm2-no-live-vault-skip)"
