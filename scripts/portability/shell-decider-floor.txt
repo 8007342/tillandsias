@@ -16,4 +16,3 @@ scripts/test-nix-toolbox.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-relay-preflight.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
-scripts/verify-version-monotonic.sh

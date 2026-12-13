@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: credential-channel-lua-slice-3-store-note
+    field: status
+    value: implemented
+    ts: "2026-12-12T18:45:28Z"
+    host: yoga
+
+events:
+  - packet_id: credential-channel-lua-slice-3-store-note
+    event:
+      type: progress
+      ts: "2026-12-12T18:45:28Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: work/2838-hhr4 @849f412f9 (PR #2390, stacked on #2389): litmus:credential-store-note-parity PASS 12/12 (11 worlds and a mutant); preflight refused=0
