@@ -246,22 +246,29 @@ The rule, Windows tray:
 
 1. **Measure.** Available physical memory from `GlobalMemoryStatusEx`
    (`ullAvailPhys`), read at the decision, never cached across decisions.
-   Lemonade's own resident set is added back for models it would evict, so a
-   swap is costed against what it frees.
-2. **Budget.** `budget = available - floor - margin`, where `floor` is the
-   reap floor and `margin` is the same room margin `2845-fkc3` defines (one
-   definition, read by both the experts planner and the tray).
+   Lemonade's resident set is added back only for models the plan actually
+   evicts, never for a loaded main (`2844-8bbc`); this is the planner's
+   `room_mib` (budget minus new residents).
+2. **Budget.** The tray calls the planner's budget function in
+   `tillandsias-core` (`experts_rungs`), which already subtracts the swap or
+   reap floor, and its `room_margin_mib(&Measurement)`, derived from the
+   existing swap floor and pool headroom. The tray writes no formula of its
+   own: computing `available - floor` locally and then reading the planner
+   budget would subtract the floor twice (memo review, 2026-12-12).
 3. **Pick.** The embedder is admitted first (Local Experts need it; it is
    small: 0.3-0.9 GB). Then the HOME model is the FIRST downloaded candidate in
    the role list, walking a size-ordered ladder, whose working set fits the
    remaining budget. Working set is the measured figure from the capability
    rows where one exists, else weights x 1.25 plus the ctx KV estimate,
    labelled unmeasured.
-4. **Hysteresis.** Keep the resident home model unless (a) the budget no
-   longer covers it plus margin, which forces a step down, or (b) a larger
-   downloaded rung fits with an extra margin AND has stayed fitting for
-   `upgrade_dwell_secs` (300). Step down immediately, step up slowly. This is
-   the same shape as `2845-fkc3`'s rule; the numbers are shared, not copied.
+4. **Hysteresis; the margin is the band.** Admit or step up at need + margin;
+   a step up also needs a strictly better rung that has fit at need + margin
+   for the shared dwell (300 s). KEEP the resident home model until room falls
+   below its need WITHOUT the margin, then step down at once. Requiring the
+   margin on the way down too would leave no band, and a 100 MiB wobble would
+   flip the model. This is `2845-fkc3`'s rule, not a copy of it. The planner
+   runs per launch, so it persists a "first fit at" timestamp beside its plan
+   cache and exposes it; the tray reads that or keeps its own in memory.
 5. **When.** Re-evaluated at tray start, on a load refusal, and when the
    return-home timer of section 4 fires. Event-driven: no polling loop.
 6. **Swap-ins.** A CODE/THINK swap-in (section 4) is admitted only if it fits

@@ -123,12 +123,13 @@ the same rules.
 
 On a host whose profile declares `llm_swap`, the tray SHALL choose the resident
 home model from the RAM available at decision time, not from a profile constant.
-The budget SHALL be available memory minus the host reap floor minus the room
-margin defined by the experts planner (`2845-fkc3`); the tray SHALL NOT define a
-second margin. The embedder SHALL be admitted before the home model. The home
-model SHALL be the highest rung of downloaded candidates that fits the remaining
-budget. The tray SHALL step down as soon as the resident model no longer fits and
-SHALL step up only after a larger rung has fit with margin for a dwell period.
+The budget and the room margin SHALL come from the experts planner's functions in
+`tillandsias-core` (`2845-fkc3`); the tray SHALL NOT define a second margin or
+subtract the floor itself. The embedder SHALL be admitted before the home model.
+A rung SHALL be admitted only at its need plus the margin. The tray SHALL keep the
+resident model until room falls below its need without the margin, and then step
+down at once. It SHALL step up only to a strictly better rung that has fit at need
+plus margin for the shared dwell period.
 No model SHALL be pulled to satisfy a rung.
 
 #### Scenario: A 15 GB host keeps the best present model beside the embedder
@@ -143,7 +144,7 @@ No model SHALL be pulled to satisfy a rung.
 
 #### Scenario: Memory pressure steps down immediately
 
-- **WHEN** available memory falls so the resident home model no longer fits with margin
+- **WHEN** available memory falls so the resident home model no longer fits (without margin)
 - **THEN** the tray loads the next smaller downloaded rung, and if none fits it keeps only the embedder
 
 #### Scenario: A swap-in that does not fit is refused, not sent to the cloud
