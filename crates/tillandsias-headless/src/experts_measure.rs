@@ -36,6 +36,64 @@ pub(crate) fn parse_meminfo(body: &str) -> Option<(u64, u64)> {
     Some((kib("MemTotal")? / 1024, kib("MemAvailable")? / 1024))
 }
 
+/// ORDER 2843-w5bq: darwin has no `/proc/meminfo`. Build the same two lines
+/// from `sysctl -n hw.memsize` (bytes) and `vm_stat` (pages), so
+/// [`parse_meminfo`] and everything after it is unchanged. Available is
+/// free + inactive + speculative pages: what macOS can hand out without
+/// swapping (wired, active and compressed are not). None when either input
+/// does not parse.
+pub(crate) fn darwin_meminfo(memsize: &str, vm_stat: &str) -> Option<String> {
+    let total = memsize.trim().parse::<u64>().ok().filter(|b| *b > 0)?;
+    let page = vm_stat
+        .lines()
+        .next()?
+        .split("page size of ")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()
+        .filter(|p| *p > 0)?;
+    let pages = |key: &str| -> Option<u64> {
+        vm_stat
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .and_then(|v| v.trim().trim_end_matches('.').parse::<u64>().ok())
+    };
+    let avail =
+        (pages("Pages free")? + pages("Pages inactive")? + pages("Pages speculative")?) * page;
+    Some(format!(
+        "MemTotal: {} kB\nMemAvailable: {} kB\n",
+        total / 1024,
+        avail.min(total) / 1024
+    ))
+}
+
+/// This side's memory as `/proc/meminfo` text: the file on Linux, the
+/// [`darwin_meminfo`] synthesis on macOS, empty when neither answers.
+fn read_meminfo_text() -> String {
+    if let Ok(body) = std::fs::read_to_string("/proc/meminfo") {
+        return body;
+    }
+    if cfg!(target_os = "macos") {
+        let run = |cmd: &str, args: &[&str]| {
+            std::process::Command::new(cmd)
+                .args(args)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        if let (Some(m), Some(v)) = (
+            run("/usr/sbin/sysctl", &["-n", "hw.memsize"]),
+            run("/usr/bin/vm_stat", &[]),
+        ) {
+            return darwin_meminfo(&m, &v).unwrap_or_default();
+        }
+    }
+    String::new()
+}
+
 /// One free-MiB figure per line of `nvidia-smi --query-gpu=memory.free
 /// --format=csv,noheader,nounits`, in device order.
 pub(crate) fn parse_nvidia_free(body: &str) -> Vec<u64> {
@@ -242,7 +300,7 @@ pub(crate) fn report_with(
 /// not be read.
 pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String>), i32> {
     let doc = crate::accel_probe::load_or_probe(tier);
-    let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let meminfo = read_meminfo_text();
     let nvidia = std::process::Command::new("nvidia-smi")
         .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
         .output()
@@ -272,7 +330,7 @@ pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String
         Some(m) => Ok((m, health)),
         None => {
             eprintln!(
-                "blocked:experts-plan:no-memory-reading (/proc/meminfo unreadable on this side)"
+                "blocked:experts-plan:no-memory-reading (neither /proc/meminfo nor sysctl+vm_stat answered on this side)"
             );
             Err(2)
         }
@@ -362,6 +420,28 @@ mod tests {
 
     const MEMINFO_13G: &str =
         "MemTotal:       13631488 kB\nMemFree:  1000 kB\nMemAvailable:    9728000 kB\n";
+
+    /// 2843-w5bq: captured text from a 16 GiB M-series Mac (2026-12-12).
+    const VM_STAT_16G: &str = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   388111.\nPages active:                                 134849.\nPages inactive:                               195071.\nPages speculative:                              1772.\nPages throttled:                                   0.\nPages wired down:                             174247.\n";
+
+    #[test]
+    fn darwin_meminfo_is_meminfo_shaped_and_parses() {
+        let text = darwin_meminfo("17179869184\n", VM_STAT_16G).expect("parses");
+        // (388111 + 195071 + 1772) * 16384 bytes = 9139 MiB available
+        assert_eq!(parse_meminfo(&text), Some((16384, 9139)));
+        assert_eq!(darwin_meminfo("", VM_STAT_16G), None);
+        assert_eq!(darwin_meminfo("17179869184", "no header\n"), None);
+        let no_inactive = VM_STAT_16G.replace("Pages inactive", "Pages gone");
+        assert_eq!(darwin_meminfo("17179869184", &no_inactive), None);
+    }
+
+    /// Runs only on a Mac: the live readers answer and the planner gets RAM.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_reads_real_memory() {
+        let (total, avail) = parse_meminfo(&read_meminfo_text()).expect("darwin memory");
+        assert!(total >= 1024 && avail <= total, "{total} {avail}");
+    }
 
     #[test]
     fn meminfo_and_nvidia_parse() {

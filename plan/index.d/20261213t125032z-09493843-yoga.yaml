@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-test-nix-toolbox-to-lua
+    field: status
+    value: implemented
+    ts: "2026-12-13T12:50:32Z"
+    host: yoga
+
+events:
+  - packet_id: port-test-nix-toolbox-to-lua
+    event:
+      type: progress
+      ts: "2026-12-13T12:50:32Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2415 work/2858-qdfp at 5590710de; Lua and .sh agree per arm on yoga and under two nix-toolbox mutants (arm 18, arm 11); arms 7-9 skipped by number on a toolbox-only host, unrun anywhere yet; litmus nix-capability-probe PASS
