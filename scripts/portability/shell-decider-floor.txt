@@ -12,7 +12,6 @@ scripts/test-gate-stamp-memoization.sh
 scripts/test-host-tools.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
-scripts/test-nix-toolbox.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
 scripts/test-relay-preflight.sh
 scripts/test-vault-shutdown-forwards-sigterm.sh
