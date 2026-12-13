@@ -1077,17 +1077,21 @@ pub fn run_cli(args: &[String]) -> i32 {
     };
     // 2834-hr7z: serve waits on lane events, so a signal must also WAKE it
     // or SIGTERM would wait up to a sweep. signal_hook's iterator runs on its
-    // own thread and blocks; it does not poll.
-    let waker = m.waker();
-    if let Ok(mut signals) = signal_hook::iterator::Signals::new([
-        signal_hook::consts::SIGTERM,
-        signal_hook::consts::SIGINT,
-    ]) {
-        std::thread::spawn(move || {
-            if signals.forever().next().is_some() {
-                let _ = waker.send(());
-            }
-        });
+    // own thread and blocks; it does not poll. Unix-only: signal_hook's
+    // iterator is configured out on Windows, where the stop flag alone ends it.
+    #[cfg(unix)]
+    {
+        let waker = m.waker();
+        if let Ok(mut signals) = signal_hook::iterator::Signals::new([
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGINT,
+        ]) {
+            std::thread::spawn(move || {
+                if signals.forever().next().is_some() {
+                    let _ = waker.send(());
+                }
+            });
+        }
     }
     m.serve(move || stop.load(std::sync::atomic::Ordering::SeqCst));
     0
