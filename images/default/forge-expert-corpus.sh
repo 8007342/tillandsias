@@ -29,10 +29,57 @@
 #         <root>/current. Content-addressed: an unchanged corpus is a 0-embed
 #         hit. The layout is spec-index-ensure.sh's (801-a2by), so the same
 #         readers (expert-serve, spec_answer) serve it.
+#
+# BUILD WINDOW (order 2839-asi9). A fresh forge has no `current` until the
+# first build publishes, and readers (experts_retrieve, spec_answer,
+# expert-serve) answered `unsupported` for the whole cold build (doris
+# 2026-12-12: the agent took the index to be missing and built its own). So
+# from taking <root>/.build.lock until `current` is live this writes
+# <root>/.build.progress in spec-index-ensure.sh's format
+#   "<done> <todo> <chunks> <started-epoch>"
+# and the lock carries the owner (pid + host, `uname -n`) with a per-batch
+# heartbeat (touch lock/pid), as 2828-f77a defined; a stale lock or staging
+# dir is reclaimed by the same rule. The readers then answer the typed
+# not-ready:spec-index:building:<done>/<todo> with retry_after_s. The format
+# and the owner convention are copied (this script ships in the image, the
+# other lives in the checkout); scripts/lua/test-forge-expert-corpus-build-window.lua
+# pins the two in agreement. Lines tagged `# 2839-asi9:marker` are the marker
+# writes; that fixture strips them for its negative control.
 # No jq (scripts/check-jq-callsite-ratchet.sh): node 22 is in the image.
 set -u
 
 FEC_IMAGE_CHEATSHEETS="${TILLANDSIAS_CHEATSHEETS_IMAGE:-/opt/cheatsheets-image}"
+
+# Owner convention of scripts/spec-index-ensure.sh (_si_owner_stale/_si_claim,
+# 2828-f77a): stale = on THIS host with a dead pid, or on another host with a
+# heartbeat older than TILLANDSIAS_SPEC_INDEX_STALE_S (default 900 s).
+FEC_HOST="$(uname -n 2>/dev/null || echo unknown)"
+FEC_LOCK=""
+FEC_WORK=""
+FEC_ROOT_DIR=""
+fec_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+fec_owner_stale() {
+    local d="$1" pid host ref age
+    pid="$(tr -d '[:space:]' < "$d/pid" 2>/dev/null)" || pid=""
+    host="$(tr -d '[:space:]' < "$d/host" 2>/dev/null)" || host=""
+    if [ -n "$pid" ] && [ "$host" = "$FEC_HOST" ]; then
+        kill -0 "$pid" 2>/dev/null && return 1
+        return 0
+    fi
+    ref="$d/pid"; [ -e "$ref" ] || ref="$d"
+    age=$(( $(date +%s) - $(fec_mtime "$ref") ))
+    [ "$age" -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ]
+}
+fec_claim() { printf '%s\n' "$$" > "$1/pid"; printf '%s\n' "$FEC_HOST" > "$1/host"; }
+# Runs on every exit, AFTER fec_build has published `current`: the marker
+# goes only once the index it announces is live.
+fec_cleanup() {
+    [ -n "$FEC_WORK" ] && rm -rf "$FEC_WORK"
+    [ -n "$FEC_LOCK" ] && rm -rf "$FEC_LOCK" "$FEC_ROOT_DIR/.build.progress"
+    return 0
+}
+trap fec_cleanup EXIT
+trap 'exit 143' TERM HUP INT
 
 fec_plan_bin() {
     local b
@@ -61,11 +108,14 @@ fec_root() {
 }
 
 # argv: endpoint model prefix maxchars batch chunks.jsonl vectors.jsonl
+#       [progress-file started-epoch heartbeat-file]
+# After each batch it rewrites the progress file ("<done> <todo> <chunks>
+# <started>") and touches the heartbeat (2839-asi9); an empty path skips it.
 # node:http, not fetch: undici's fetch died on this endpoint with
 # "AssertionError: assert(!this.paused)" after ~1,600 chunks (measured
 # 2026-12-06, node 22.23.1), so each batch is one plain non-keep-alive POST.
 FEC_EMBED_JS='
-const fs=require("fs"),http=require("http");const [ep,model,prefix,maxc,batch,cin,vout]=process.argv.slice(1);
+const fs=require("fs"),http=require("http");const [ep,model,prefix,maxc,batch,cin,vout,prog,started,beat]=process.argv.slice(1);
 const lines=fs.readFileSync(cin,"utf8").split("\n").filter(l=>l.trim());
 const texts=lines.map(l=>{let t="";try{t=JSON.parse(l).text||""}catch(e){}t=t.slice(0,+maxc);return prefix+(t.length?t:" ")});
 function post(body){return new Promise((ok,no)=>{const u=new URL(ep+"/embeddings");
@@ -77,7 +127,9 @@ r.on("timeout",()=>r.destroy(new Error("timeout")));r.on("error",no);r.end(body)
 for(let i=0;i<texts.length;i+=B){let tries=0;for(;;){try{
 const j=JSON.parse(await post(JSON.stringify({model,input:texts.slice(i,i+B)})));const d=(j.data||[]).sort((a,b)=>a.index-b.index);
 if(d.length!==Math.min(B,texts.length-i))throw new Error("got "+d.length+" vectors");
-for(const v of d)fs.writeSync(out,JSON.stringify(v.embedding)+"\n");break;
+for(const v of d)fs.writeSync(out,JSON.stringify(v.embedding)+"\n");
+const done=Math.min(i+B,texts.length);if(prog){try{fs.writeFileSync(prog+".tmp",done+" "+texts.length+" "+texts.length+" "+started+"\n");fs.renameSync(prog+".tmp",prog)}catch(e){}}
+if(beat){try{const t=new Date();fs.utimesSync(beat,t,t)}catch(e){}}break;
 }catch(e){if(++tries>=3){console.error("embed failed at chunk "+i+": "+e.message);process.exit(3)}await new Promise(s=>setTimeout(s,3000*tries))}}}
 fs.closeSync(out);console.log(texts.length)})();'
 
@@ -92,40 +144,80 @@ fec_build() {
     [ -n "$ep" ] && [ -n "$model" ] || { echo "skip:expert-corpus:no-embed-endpoint-or-model"; return 0; }
     command -v node >/dev/null 2>&1 || { echo "skip:expert-corpus:no-node"; return 0; }
     mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || { echo "skip:expert-corpus:index-root-unwritable:$root"; return 0; }
+    FEC_ROOT_DIR="$root"
+    # 2839-asi9: staging left by a forge removed mid-build is reclaimed by the
+    # owner rule (the lock and progress share the .build. prefix: not staging).
+    local d
+    for d in "$root"/.build.*; do
+        case "${d##*/}" in .build.lock | .build.progress | .build.progress.tmp) continue ;; esac
+        [ -d "$d" ] && fec_owner_stale "$d" && rm -rf "$d"
+    done
     work="$(mktemp -d "$root/.build.XXXXXX")" || { echo "skip:expert-corpus:no-staging"; return 0; }
+    FEC_WORK="$work"
+    fec_claim "$work"
     if ! "$plan" spec-index --root "$stage" --out "$work" >/dev/null 2>"$work/chunk.err"; then
-        echo "blocked:expert-corpus:chunker-failed:$(head -c 200 "$work/chunk.err")"; rm -rf "$work"; return 0
+        echo "blocked:expert-corpus:chunker-failed:$(head -c 200 "$work/chunk.err")"; return 0
     fi
     n="$(grep -c . "$work/chunks.jsonl" 2>/dev/null || echo 0)"
-    [ "$n" -gt 0 ] || { echo "skip:expert-corpus:empty-corpus:$stage"; rm -rf "$work"; return 0; }
+    [ "$n" -gt 0 ] || { echo "skip:expert-corpus:empty-corpus:$stage"; return 0; }
     fp="$({ cat "$work/chunks.jsonl"; printf '\n%s\n%s\n' "$model" "$prefix"; } | sha256sum | cut -c1-16)"
     entry="$root/$fp"
     if [ -s "$entry/vectors.jsonl" ] && [ -s "$entry/chunks.jsonl" ]; then
         printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
-        rm -rf "$work"; echo "ok:expert-corpus:fresh:$n:$entry"; return 0
+        echo "ok:expert-corpus:fresh:$n:$entry"; return 0
     fi
+    # ONE BUILDER PER ROOT, the same lock spec-index-ensure.sh takes: two
+    # builders on one root are two builders on one embed endpoint.
+    FEC_LOCK="$root/.build.lock"
+    if ! mkdir "$FEC_LOCK" 2>/dev/null; then
+        if fec_owner_stale "$FEC_LOCK"; then
+            echo "expert-corpus: reclaimed stale build lock (pid $(cat "$FEC_LOCK/pid" 2>/dev/null) on $(cat "$FEC_LOCK/host" 2>/dev/null || echo unknown-host)) (2839-asi9)" >&2
+            rm -rf "$FEC_LOCK" "$root/.build.progress"
+            mkdir "$FEC_LOCK" 2>/dev/null || { FEC_LOCK=""; echo "skip:expert-corpus:locked"; return 0; }
+        else
+            FEC_LOCK=""; echo "skip:expert-corpus:already-building"; return 0
+        fi
+    fi
+    fec_claim "$FEC_LOCK"
+    local started prog="" beat=""
+    started="$(date +%s)"
+    prog="$root/.build.progress" # 2839-asi9:marker
+    beat="$FEC_LOCK/pid" # 2839-asi9:marker
+    # Progress from the moment the lock is held (2828-f77a's rule), so a reader
+    # in the models probe or the first batch answers not-ready too.
+    printf '0 %s %s %s\n' "$n" "$n" "$started" > "$root/.build.progress" 2>/dev/null || true # 2839-asi9:marker
     # ORDER 2691-th2s: embed only with a model Lemonade serves. The index keys
     # on the model (fp above, .model below), so a wrong model would publish a
     # corpus no query path can use; refuse it, typed, and embed nothing.
     local served
     if ! served="$(curl -fsS -m 10 "$ep/models" 2>/dev/null)"; then
-        echo "blocked:expert-corpus:models-unreachable:$ep"; rm -rf "$work"; return 0
+        echo "blocked:expert-corpus:models-unreachable:$ep"; return 0
     fi
     if ! printf '%s' "$served" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch(e){process.exit(1)}
 process.exit((j.data||[]).some(x=>x&&x.id===process.argv[1])?0:1)})' "$model" 2>/dev/null; then
-        echo "refused:expert-corpus:embed-model-not-served:$model"; rm -rf "$work"; return 0
+        echo "refused:expert-corpus:embed-model-not-served:$model"; return 0
     fi
     if ! node -e "$FEC_EMBED_JS" "$ep" "$model" "$prefix" "${TILLANDSIAS_SPEC_INDEX_MAX_CHARS:-6000}" \
-        "${TILLANDSIAS_SPEC_INDEX_BATCH:-16}" "$work/chunks.jsonl" "$work/vectors.jsonl" >/dev/null 2>"$work/embed.err"; then
-        echo "blocked:expert-corpus:embed-failed:$(tail -c 300 "$work/embed.err" | tr '\n' ' ')"; rm -rf "$work"; return 0
+        "${TILLANDSIAS_SPEC_INDEX_BATCH:-16}" "$work/chunks.jsonl" "$work/vectors.jsonl" \
+        "$prog" "$started" "$beat" >/dev/null 2>"$work/embed.err"; then
+        echo "blocked:expert-corpus:embed-failed:$(tail -c 300 "$work/embed.err" | tr '\n' ' ')"; return 0
     fi
     printf '%s\n' "$model" > "$work/.model"
     printf '%s\n' "$prefix" > "$work/.prefix"
     printf '%s\n' "$fp" > "$work/.fingerprint"
     commit="$(git -C "$project" rev-parse HEAD 2>/dev/null)" && printf '%s\n' "$commit" > "$work/.commit"
-    rm -f "$work/chunk.err" "$work/embed.err"
-    rm -rf "$entry"; mv "$work" "$entry"
+    rm -f "$work/chunk.err" "$work/embed.err" "$work/pid" "$work/host"
+    # PUBLISH (2839-asi9). The entry is complete before it gets its name, and
+    # `current` flips by one rename. A same-fingerprint leftover (incomplete,
+    # or the fresh check above would have served it) is moved aside first, so
+    # no path ever names a half-written entry. The marker stays until the
+    # EXIT trap, i.e. until `current` names the new entry.
+    local old=""
+    if [ -e "$entry" ]; then old="$root/.build.old.$$"; mv "$entry" "$old" 2>/dev/null || { rm -rf "$entry"; old=""; }; fi
+    mv "$work" "$entry" || { echo "blocked:expert-corpus:publish-failed:$entry"; return 0; }
+    FEC_WORK=""
     printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
+    [ -n "$old" ] && rm -rf "$old"
     echo "ok:expert-corpus:built:$n:$entry"
 }
 

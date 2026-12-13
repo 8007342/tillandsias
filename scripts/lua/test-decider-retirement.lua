@@ -89,6 +89,8 @@ for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/inst
     "scripts/check-no-competing-gate.sh",
     -- 2763-gz9t: the plan binary hosts Lua (plan-binary-current); four release.yml jobs have no plan binary (release-asset-integrity).
     "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh",
+    -- 2853-zmvs: GH_TOKEN is env-blocked in the runner and 1903-djsq forbids killing a keyring client.
+    "scripts/check-credential-channel.sh",
     -- 2851-kzra: a keyring client is abandoned, never killed (1903-djsq), and the push probe's token is a name the runner refuses (2847-6u6c).
     "scripts/credential-keyring-probes.sh" } do want[#want + 1] = f end
 -- 2790-cj6j (triage R13): every file build.sh sources runs inside its bash process.

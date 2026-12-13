@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: never-erases-test-reaches-the-probe
+    order: 2852-izkb
+    title: "credential_probe_never_erases.rs no longer reaches the push probe: the plaintext store it seeds has been refused before any push since 2222-xjgu, so the test is green whatever the probe does"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    verifiable_closure: "litmus:credential-probe-never-erases"
+    context: |
+      Found by yoga 2026-12-13 while moving the probe (2851-kzra). the_guards_refused_probe_leaves_the_store_byte_identical
+      seeds <common-dir>/.gh-credentials and asserts the guard answers blocked:plaintext-credential-store with the store
+      byte-identical. Since 2222-xjgu that verdict comes from the store check that runs BEFORE any probe, so the
+      erase-on-401 property 1004-8p76 needs (a refused probe must not make git run credential reject against a store
+      helper) is no longer exercised. Runs in 0.02 s. Pin it where it now lives, the helper's _ccc_push_probe, with
+      the credential in a helper the probe can reach and no plaintext store at the arm under test.
+    exit_criteria:
+      - "an arm drives _ccc_push_probe (scripts/credential-keyring-probes.sh) against the 401 server with a logging store-like helper, and asserts the helper never receives erase or store"
+      - "a premise arm shows the probe ran (a request reached the 401 server), so the arm cannot pass on an early return"
+      - "a mutant that keeps the configured helper chain in the probe reddens the arm"
+      - "the test is bound as litmus:credential-probe-never-erases (today no litmus names credential_probe_never_erases.rs)"
