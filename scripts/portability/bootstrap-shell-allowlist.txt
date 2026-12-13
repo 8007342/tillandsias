@@ -115,6 +115,18 @@ scripts/setup-podman-registries.sh
 # end users verify a download with it, with no plan binary, under bash 3.2 on
 # macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
 scripts/verify.sh
+# ...nor the credential guard's keyring probes (2851-kzra), for two reasons, each an
+# operator-level boundary an agent does not move (coordinator rulings 2026-12-12):
+#  - a timed-out keyring client is ABANDONED, never killed: a killed one makes
+#    gnome-keyring-daemon abort and come back LOCKED (1903-djsq), and no Lua door
+#    leaves a timed-out child running (the proc.run deadline and scope close end the
+#    group, detach included; 2850-vh4j);
+#  - the push probe hands the resolved token to its get-only helper as CCC_PROBE_PASS,
+#    and the runner's child env hard-blocks credential-shaped names, per-call literals
+#    included, as a fail-closed gate; a file or argv carrier is worse (2847-6u6c).
+# The Lua guard calls this file through fixture.posix_shell() as a FILE, never
+# `bash -c`, so the token never crosses the Lua boundary.
+scripts/credential-keyring-probes.sh
 # ...nor the competing-gate detector, for two reasons: with-tillandsias-builder.sh
 # runs it before every cargo dispatch, including the one that BUILDS the plan
 # binary, so a Lua port would depend on what it gates; and its positive control
