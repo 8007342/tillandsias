@@ -326,3 +326,123 @@ fn arm9c_with_plenty_of_ram_the_largest_main_is_unchanged() {
         "Qwen3-Embedding-0.6B-GGUF"
     );
 }
+
+// ------------------------------------------- 2845-fkc3: margin and hysteresis
+
+fn steady(
+    m: &Measurement,
+    prev: &tillandsias_core::experts_rungs::PlanMemory,
+    now: u64,
+) -> (
+    tillandsias_core::experts_rungs::Plan,
+    tillandsias_core::experts_rungs::PlanMemory,
+) {
+    let inv = HostInventory::from_bodies(Some(DARWIN), None);
+    let cache = ProbeCache::new();
+    let versions = BTreeMap::new();
+    let probe = tillandsias_core::experts_probe::MeasuredProbe {
+        cache: &cache,
+        versions: &versions,
+    };
+    tillandsias_core::experts_rungs::derive_steady(
+        m,
+        &inv.catalog(&cache),
+        &probe,
+        &inv as &dyn ModelInventory,
+        prev,
+        now,
+    )
+    .unwrap()
+}
+
+fn pick(p: &tillandsias_core::experts_rungs::Plan) -> (Option<String>, Option<String>) {
+    (
+        p.main.as_ref().map(|x| x.model.clone()),
+        p.embedder.as_ref().map(|x| x.model.clone()),
+    )
+}
+
+/// The darwin host: 6522 MiB of RAM budget after the 1638 MiB floor.
+const DARWIN_AVAIL: u64 = 6522 + 1638;
+
+#[test]
+fn arm10a_a_300_mib_wobble_keeps_main_and_embedder() {
+    use tillandsias_core::experts_rungs::PlanMemory;
+    let (p0, mut mem) = steady(&unified(16384, DARWIN_AVAIL), &PlanMemory::default(), 0);
+    let want = pick(&p0);
+    assert!(want.0.is_some() && want.1.is_some(), "{}", p0.status_line());
+    // Without the memory, the low swing alone would have flipped the plan.
+    let (cold, _) = steady(
+        &unified(16384, DARWIN_AVAIL - 300),
+        &PlanMemory::default(),
+        0,
+    );
+    assert_ne!(pick(&cold), want, "{}", cold.status_line());
+    for (i, avail) in [DARWIN_AVAIL - 300, DARWIN_AVAIL + 300, DARWIN_AVAIL - 300]
+        .into_iter()
+        .enumerate()
+    {
+        let (p, m2) = steady(&unified(16384, avail), &mem, 60 * (i as u64 + 1));
+        assert_eq!(pick(&p), want, "avail {avail}: {}", p.status_line());
+        mem = m2;
+    }
+}
+
+#[test]
+fn arm10b_a_role_admitted_only_without_the_margin_gives_no_would_start() {
+    use tillandsias_core::experts_rungs::{ram_budget_mib, room_margin_mib};
+    let m = unified(16384, DARWIN_AVAIL);
+    let margin = room_margin_mib(&m);
+    // Derived from the floor and the pool headroom, not a new constant.
+    assert_eq!(margin, (ram_budget_mib(&m) / 10).max(256));
+    let inv = HostInventory::from_bodies(Some(DARWIN), None);
+    let (b, _) = plan_from(&m, &ProbeCache::new(), &BTreeMap::new(), &inv).unwrap();
+    let (p, _) = steady(&m, &Default::default(), 0);
+    assert_eq!(
+        b.room_mib + margin,
+        ram_budget_mib(&m) - p.budget.ram_new_resident_mib,
+        "the download room keeps the margin back"
+    );
+}
+
+#[test]
+fn arm10c_a_real_drop_below_need_steps_down_at_once() {
+    use tillandsias_core::experts_rungs::PlanMemory;
+    let (p0, mem) = steady(&unified(16384, DARWIN_AVAIL), &PlanMemory::default(), 0);
+    let need = p0.main.as_ref().unwrap().resident_mib + p0.embedder.as_ref().unwrap().resident_mib;
+    // Far below what the pair needs, even without the margin.
+    let low = unified(16384, need / 2 + 1024);
+    let (p, m2) = steady(&low, &mem, 1);
+    assert_ne!(pick(&p), pick(&p0), "{}", p.status_line());
+    assert_eq!((m2.main.clone(), m2.embedder.clone()), pick(&p));
+}
+
+#[test]
+fn arm10d_an_upgrade_waits_out_the_dwell() {
+    use tillandsias_core::experts_rungs::{PlanMemory, UPGRADE_DWELL_SECS};
+    // arm9a's figures: a smaller main beside the embedder.
+    let tight = unified(16384, 6735);
+    let (small, mem) = steady(&tight, &PlanMemory::default(), 0);
+    let big = unified(65536, 51200);
+    let (fresh, _) = steady(&big, &PlanMemory::default(), 0);
+    assert_ne!(
+        pick(&fresh),
+        pick(&small),
+        "the big host must offer an upgrade"
+    );
+    // Before the dwell: kept.
+    let (p, m1) = steady(&big, &mem, 1000);
+    assert_eq!(pick(&p), pick(&small));
+    let (p, m2) = steady(&big, &m1, 1000 + UPGRADE_DWELL_SECS - 1);
+    assert_eq!(pick(&p), pick(&small));
+    // After it: stepped up.
+    let (p, m3) = steady(&big, &m2, 1000 + UPGRADE_DWELL_SECS);
+    assert_eq!(pick(&p), pick(&fresh));
+    assert!(m3.candidate.is_none());
+    // Negative control: a candidate that stopped fitting restarts the dwell.
+    let (_, m1) = steady(&big, &mem, 1000);
+    let (_, gap) = steady(&tight, &m1, 1100);
+    assert!(gap.candidate.is_none());
+    let (p, _) = steady(&big, &gap, 1000 + UPGRADE_DWELL_SECS);
+    assert_eq!(pick(&p), pick(&small));
+}

@@ -199,6 +199,31 @@ fn demote_now(model: &str, fault: &RuntimeFault) {
     );
 }
 
+/// 2845-fkc3: the previous plan's main and embedder and any pending upgrade,
+/// beside the probe cache.
+pub(crate) fn plan_memory_path() -> PathBuf {
+    cache_path().with_file_name("experts-plan-memory.json")
+}
+
+pub(crate) fn load_plan_memory() -> tillandsias_core::experts_rungs::PlanMemory {
+    std::fs::read_to_string(plan_memory_path())
+        .map(|b| tillandsias_core::experts_rungs::PlanMemory::from_json(&b))
+        .unwrap_or_default()
+}
+
+/// Write the plan memory through a temporary file and a rename.
+pub(crate) fn save_plan_memory(
+    mem: &tillandsias_core::experts_rungs::PlanMemory,
+) -> Result<(), String> {
+    let path = plan_memory_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, mem.to_json()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
 /// Write the cache through a temporary file and a rename.
 pub(crate) fn save_cache(cache: &ProbeCache) -> Result<(), String> {
     let path = cache_path();
