@@ -157,3 +157,17 @@ scripts/plan-binary-probe.sh
 # Judges the remote-reachability probe inside build.sh --preflight; sourced beside
 # plan-binary-probe.sh into build.sh's own shell (2256-tt3v):
 scripts/remote-probe-judge.sh
+# ...nor the credential push probe of check-credential-channel.sh (_ccc_ro_git_args,
+# _ccc_push_probe, _ccc_probe_arm; 2847-6u6c). It resolves the token once with
+# `git credential fill` and hands it to the probe's get-only helper as
+# CCC_PROBE_USER/CCC_PROBE_PASS, and the runner's child env hard-blocks
+# credential-shaped names (child_env.rs step 0, class A), per-call literals
+# included. That block is a fail-closed gate; opening a door in it to finish a
+# port is the operator's call, not an agent's (coordinator ruling 2026-12-12,
+# option b). A file or argv carrier is worse (plaintext at rest; visible in ps).
+# NO PATH YET: the probe lives inside check-credential-channel.sh, which retires.
+# The final repoint moves these three functions, with _ccc_timeout and
+# _ccc_keyring_bounded, into scripts/credential-push-probe.sh, adds that path
+# here, and the Lua calls it through fixture.posix_shell() as a file (never
+# `bash -c`; check-archiver-ready-set.lua is the precedent). The token then never
+# crosses the Lua boundary: fill and probe run in that one shell.
