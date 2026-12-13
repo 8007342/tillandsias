@@ -1425,6 +1425,7 @@ specs:
   litmus_tests:
   - litmus:observability-convergence-shape
   - litmus:observability-convergence-script-shape
+  - litmus:centicolon-grader-attribution
   coverage_ratio: 75
   last_verified: '2026-05-31'
 - spec_id: observability-metrics
