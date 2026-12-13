@@ -11,4 +11,4 @@ STEP_OK="Host-tools check passed"
 # until a darwin and an msys host re-take them on the Lua.
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-13 darwin PASS host-tools 26/26 at 9f37eed74 (lua, fleet-run)"
 STEP_READS="scripts/check-host-tools.sh scripts/host-tools-spec.txt scripts/lua/test-host-tools.lua"
-STEP_SECOND_REGIME="yolanda 2026-11-23 msys PASS host-tools 20/20 at c9f4464cb (fleet-run)"
+STEP_SECOND_REGIME="doris 2026-12-13 msys PASS host-tools 23 arms at b0e9ba7bf (fleet-run)"
