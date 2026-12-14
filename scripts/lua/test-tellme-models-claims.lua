@@ -20,7 +20,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("tellme-models-claims")
-local SH = fixture.posix_shell()
+local shell = require "common.shell"
 local ROOT = fixture.repo_root()
 local SUBJECT = "images/default/cli/tellme"
 local src = fs.read(SUBJECT) or ""
@@ -51,7 +51,7 @@ local function tellme(args, capfile)
         tonumber = tonumber, tostring = tostring, type = type, pcall = pcall, error = error, utf8 = utf8,
         arg = { [0] = ROOT .. "/" .. SUBJECT, table.unpack(args) },
         io = { stdout = sink(so), stderr = sink(so), popen = function(c)
-            local r = proc.run({ argv = { SH, "-s" }, stdin = c .. "\n", env = e, timeout_ms = 60000 })
+            local r = shell.run("tellme-popen", c, { env = e, timeout_ms = 60000, strict = false })
             local s = r.stdout or ""
             return { read = function() local x = s; s = ""; return x end,
                 close = function() return r.code == 0 or nil, "exit", r.code end }
