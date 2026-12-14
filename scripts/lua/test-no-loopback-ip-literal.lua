@@ -4,9 +4,13 @@
 -- test-no-loopback-ip-literal.lua — drives check-no-loopback-ip-literal.lua
 -- against the live tree and against planted scratch trees.
 --
---   0 STALE: a binary not built from this tree's crates answers
---     could-not-run:no-loopback-ip-literal-fixture:stale-plan-binary (planted
---     skewed checkout as negative control); arm 11 never runs on a stale binary
+--   0 STALE: a binary not built from this tree's crates answers the named
+--     skip skip:no-loopback-ip-literal-fixture:stale-plan-binary (rc 0, NO arm
+--     runs, nothing is claimed passed); arm 0 proves the guard by planting a
+--     skewed checkout and asserting the child skips by that name with no arm
+--     output. A skip, not could-not-run: the landing queue runs before-gate
+--     litmus on its pre-refresh binary (2835-yu7t) and counted could-not-run
+--     red, evicting #2353 twice for a binary this very PR makes stale.
 --   1 the live images/default tree is clean
 --   2 NEGATIVE CONTROL: a planted 127.0.0.1 default in a .sh library fails
 --   3 NEGATIVE CONTROL: a planted 127.0.0.1 default in an extensionless cli fails
@@ -33,7 +37,7 @@
 --  Without python3, or where localhost is not ::1 first, 8-12 each pass as a
 --  named skip (skip:no-loopback-ip-literal-fixture:arms-8-12:<why>).
 --
--- Verdict: ok:no-loopback-ip-literal-fixture:13 | could-not-run:no-loopback-ip-literal-fixture:stale-plan-binary | violation:no-loopback-ip-literal-fixture:<n> failed
+-- Verdict: ok:no-loopback-ip-literal-fixture:13 | skip:no-loopback-ip-literal-fixture:stale-plan-binary | violation:no-loopback-ip-literal-fixture:<n> failed
 
 local root = require("common.fixture").repo_root()
 -- run 312 (macuahuitl) evicted this on arm 11: the old fallback chain was
@@ -81,7 +85,7 @@ if SKEW ~= "none" then
     proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }
     out.line("why: " .. (bin ~= "" and bin or "<no plan binary>") .. " " .. bin_version .. " was not built from this checkout's crates/tillandsias-plan (skew: " .. SKEW
         .. "), so arm 11 would test another client; remedy: toolbox run -c tillandsias-builder cargo build --release -p tillandsias-plan, then rerun")
-    verdict.could_not_run(NAME .. ":stale-plan-binary", "rebuild: cargo build --release -p tillandsias-plan")
+    verdict.emit("skip:" .. NAME .. ":stale-plan-binary", 0)
 end
 if SKEW_CHECKOUT then proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }; verdict.emit("ok:" .. NAME .. ":skew-none", 0) end
 do
@@ -93,8 +97,10 @@ do
     local child = proc.run{ argv = { bin, "script", "run", "scripts/lua/test-no-loopback-ip-literal.lua" }, cwd = root, timeout_ms = 120000,
         env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = bin, TILLANDSIAS_NLIL_SKEW_CHECKOUT = co } }
     local cout = child.stdout or ""
-    local fine = child.code == 3 and cout:find("could-not-run:" .. NAME .. ":stale-plan-binary", 1, true) ~= nil and not cout:find("[FAIL]", 1, true)
-    if fine then ok("0 STALE a binary built from other sources refuses could-not-run:" .. NAME .. ":stale-plan-binary, no arm runs")
+    local last = (cout:gsub("%s+$", "")):match("([^\n]*)$") or ""
+    local fine = child.code == 0 and last == "skip:" .. NAME .. ":stale-plan-binary"
+        and not cout:find("[FAIL]", 1, true) and not cout:find("[OK]", 1, true) and not cout:find("ok:" .. NAME, 1, true)
+    if fine then ok("0 STALE a binary built from other sources skips as skip:" .. NAME .. ":stale-plan-binary, no arm runs or passes")
     else bad("0 STALE negative control :: rc=" .. tostring(child.code) .. " " .. cout:sub(-300)) end
     proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }
 end

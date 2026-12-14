@@ -18,7 +18,10 @@ description: >
   with curl -6 as the non-fallback negative control; without python3, or
   where localhost is not ::1 first, 8-12 pass as a named skip
   (skip:no-loopback-ip-literal-fixture:arms-8-12:<why>). Pre-fix the guard
-  reports 6 literals.
+  reports 6 literals. A plan binary not built from this checkout's
+  crates skips the whole fixture as
+  skip:no-loopback-ip-literal-fixture:stale-plan-binary (no arm runs or
+  passes); arm 0 proves that guard against a planted skewed checkout.
 preconditions:
   - workspace contains scripts/lua/check-no-loopback-ip-literal.lua
   - workspace contains scripts/lua/test-no-loopback-ip-literal.lua
