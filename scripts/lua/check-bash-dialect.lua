@@ -75,9 +75,8 @@ local ALLOWLIST = {}   -- empty since 761-g36m's burndown; the branch is kept
 -- entry that matches nothing is reported, so the list can only shrink.
 -- key = "<path>|<rule>|<literal substring of the offending line>"
 local SITE_ALLOWLIST = {
-  -- a '\'-continued condition line: a trailing marker comment would end the continuation
-  ["scripts/check-archive-answerability.sh|stat-c|stat -f -c '%T' \"$REPO_ROOT\""] =
-    "GNU file-system-mode v9fs probe; BSD fails it to empty, which correctly reads as not-9P",
+  -- (2861-4m38: the one entry, check-archive-answerability.sh's v9fs stat probe,
+  -- left with the .sh; the Lua port runs the same `stat -f -c %T` as argv.)
 }
 local SITE_ALLOWLIST_HIT = {}
 for k, why in pairs(SITE_ALLOWLIST) do

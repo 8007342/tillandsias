@@ -324,7 +324,6 @@ scripts scripts/bump-version.sh 1
 scripts scripts/capture.sh 3
 scripts scripts/centicolon-grade.sh 2
 scripts scripts/change-class.sh 3
-scripts scripts/check-archive-answerability.sh 5
 scripts scripts/check-credential-channel.sh 15
 scripts scripts/check-host-tools.sh 105
 scripts scripts/check-issue-citation-convention.sh 8
