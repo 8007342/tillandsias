@@ -180,7 +180,11 @@ T:must{ "cp", "-R", ROOT .. "/lib/lua/common", JR.abs .. "/lib/lua/common" }
 fs.write(JD.rel .. "/legacy.lua", '-- @env PATH\nscratch.declare_temp = nil\n' ..
     'local real_declare = scratch.declare\n' ..
     'scratch.declare = function(p, ...)\n' ..
-    '    if type(p) == "string" and p:sub(1, 1) == "/" and p ~= "/tmp" and p:sub(1, 5) ~= "/tmp/" then\n' ..
+    -- Refuse every declare: the consumer repo has no target/plan-scratch (yet
+    -- a checkout under /tmp, as on the queue host in run318, accepted it and
+    -- never reached the fallback: ok:l:ran), and the pre-2801-i2bv runtime on
+    -- macOS (temp root $TMPDIR) refused /tmp/plan-shell too.
+    '    if type(p) == "string" then\n' ..
     '        error("scratch.declare: " .. p .. " is outside the repo and the temp root (legacy runtime)")\n' ..
     '    end\n' ..
     '    return real_declare(p, ...)\n' ..
