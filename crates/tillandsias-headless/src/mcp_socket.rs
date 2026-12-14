@@ -1796,9 +1796,86 @@ pub(crate) fn reserved_lane_from(value: Option<&str>) -> Option<LaneListenerKey>
 /// adoption tick binds the lane and rebinds it after any owner dies.
 pub(crate) const LANE_TRAY_MARKER: &str = "tray-owned";
 
-/// How often the tray's adoption tick looks for an unserved marked lane.
+/// How often the tray's adoption tick looked for an unserved marked lane, and
+/// still does when no file watcher can be set (2834-hr7z: the fallback only).
 #[cfg(feature = "tray")]
 pub(crate) const LANE_ADOPT_TICK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// 2834-hr7z: with a watcher, the adoption pass also runs this often, for the
+/// one case no file event announces: a marked lane's OWNER dying (its socket
+/// stays and refuses). A minute, never faster, under the polling-cadence
+/// ruling; it was the 500 ms tick, the idle tray's second CPU cost.
+#[cfg(feature = "tray")]
+pub(crate) const LANE_ADOPT_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 2834-hr7z: the adoption loop. Runs `adopt` when a lane's
+/// [`LANE_TRAY_MARKER`] is written under `base` (a launcher handing a lane to
+/// the tray), and every [`LANE_ADOPT_BACKSTOP`] for a dead owner. With no
+/// watcher it falls back to [`LANE_ADOPT_TICK`] and says so. Returns how many
+/// passes ran, for the test.
+///
+/// `stop` is read on each wake; a caller that must stop promptly sends on
+/// `wake_tx` after setting it. The tray's thread runs it with `|| false`.
+#[cfg(feature = "tray")]
+pub(crate) fn serve_lane_adoption(
+    base: &std::path::Path,
+    wake_tx: std::sync::mpsc::Sender<()>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+    stop: impl Fn() -> bool,
+    mut adopt: impl FnMut(),
+) -> u64 {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    let _ = fs::create_dir_all(base);
+    let tx = wake_tx.clone();
+    let top = base.to_path_buf();
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            // A CHANGE to a marker, or a lane dir appearing. Not the socket a
+            // bind creates beside the marker, so a pass does not wake the next.
+            //
+            // The lane dir counts too because a recursive inotify watch on a
+            // NEW subdirectory is added only after its create event arrives:
+            // a launcher that makes the dir and writes the marker at once
+            // writes before the watch exists, and that event is lost (the
+            // first run of the arm below). The dir's own create is never
+            // lost, and the pass it wakes reads whatever marker is there.
+            let change = matches!(
+                ev.kind,
+                EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+            );
+            if change
+                && ev.paths.iter().any(|p| {
+                    p.file_name().is_some_and(|n| n == LANE_TRAY_MARKER)
+                        || p.parent() == Some(top.as_path())
+                })
+            {
+                let _ = tx.send(());
+            }
+        }
+    })
+    .and_then(|mut w| w.watch(base, RecursiveMode::Recursive).map(|()| w));
+    let wait = match &watcher {
+        Ok(_) => LANE_ADOPT_BACKSTOP,
+        Err(e) => {
+            warn!(error = %e, base = %base.display(),
+                "2834-hr7z: no lane-marker watcher; lane adoption falls back to the 500 ms tick");
+            LANE_ADOPT_TICK
+        }
+    };
+    let mut passes = 0;
+    loop {
+        let _ = wake_rx.recv_timeout(wait);
+        while wake_rx.try_recv().is_ok() {}
+        if stop() {
+            break;
+        }
+        adopt();
+        passes += 1;
+    }
+    drop(watcher);
+    drop(wake_tx);
+    passes
+}
 
 /// Hand lane `(project, instance)` to the tray (see [`LANE_TRAY_MARKER`]).
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
@@ -1905,8 +1982,56 @@ pub(crate) fn parse_version_line(out: &str) -> Option<String> {
 /// prints. `None` when either cannot be read.
 pub(crate) fn installed_build_identity() -> Option<String> {
     let path = crate::self_exe::for_other_process().ok()?;
-    let bytes = fs::read(&path).ok()?;
-    let out = std::process::Command::new(&path)
+    // 2834-hr7z: the lane-freshness tick asks this every minute, and the
+    // answer changes only when the binary does. Reading and hashing the whole
+    // binary and running its --version each minute was most of the idle
+    // tray's remaining CPU (21 of 31 ticks in 300 s), so it is cached on the
+    // file's size, mtime and inode: one stat a minute while nothing changes.
+    static CACHE: BuildIdCache = BuildIdCache::new();
+    CACHE.get(&path, compute_build_identity)
+}
+
+/// 2834-hr7z: one cached answer of an expensive function of a file, kept
+/// while the file's size, mtime and inode are unchanged. Unreadable
+/// metadata is never cached: it computes every time, as before.
+pub(crate) struct BuildIdCache {
+    last: Mutex<Option<(BuildIdKey, Option<String>)>>,
+}
+
+type BuildIdKey = (u64, Option<std::time::SystemTime>, u64);
+
+impl BuildIdCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn get(
+        &self,
+        path: &std::path::Path,
+        compute: impl FnOnce(&std::path::Path) -> Option<String>,
+    ) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = fs::metadata(path) else {
+            return compute(path);
+        };
+        let key = (meta.len(), meta.modified().ok(), meta.ino());
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, v)) = last.as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let v = compute(path);
+        *last = Some((key, v.clone()));
+        v
+    }
+}
+
+fn compute_build_identity(path: &std::path::Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let out = std::process::Command::new(path)
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -2575,6 +2700,99 @@ esac
 
 #[cfg(test)]
 mod lane_adoption_tests {
+    /// 2834-hr7z, THE ARM. Lane adoption waits for a marker instead of
+    /// ticking: idle for 1 s it runs NO pass (the 500 ms tick ran one or two), and a
+    /// marker written under the base wakes it within 2 s. Red by mutation:
+    /// with the watcher's wait set back to LANE_ADOPT_TICK the idle count is 1.
+    #[cfg(feature = "tray")]
+    #[test]
+    fn lane_adoption_waits_for_a_marker_instead_of_ticking() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::time::{Duration, Instant};
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().join("mcp");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = tx.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let adopted = Arc::new(AtomicU64::new(0));
+        let h = {
+            let (base, stop, adopted) = (base.clone(), Arc::clone(&stop), Arc::clone(&adopted));
+            std::thread::spawn(move || {
+                super::serve_lane_adoption(
+                    &base,
+                    tx,
+                    rx,
+                    move || stop.load(Ordering::SeqCst),
+                    move || {
+                        adopted.fetch_add(1, Ordering::SeqCst);
+                    },
+                )
+            })
+        };
+        std::thread::sleep(Duration::from_secs(1));
+        let idle = adopted.load(Ordering::SeqCst);
+
+        let lane = base.join("p-default");
+        std::fs::create_dir_all(&lane).unwrap();
+        std::fs::write(lane.join(super::LANE_TRAY_MARKER), "p\ndefault\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while adopted.load(Ordering::SeqCst) == idle && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let after_marker = adopted.load(Ordering::SeqCst);
+
+        stop.store(true, Ordering::SeqCst);
+        waker.send(()).unwrap();
+        h.join().unwrap();
+        assert_eq!(
+            idle, 0,
+            "lane adoption ran {idle} passes in 1 s idle; it should wait for a marker (2834-hr7z)"
+        );
+        assert!(
+            after_marker > idle,
+            "a written lane marker did not wake lane adoption within 2 s"
+        );
+    }
+
+    /// 2834-hr7z: the installed build identity is computed once per binary,
+    /// not once per lane-freshness tick. The expensive step (read, hash,
+    /// --version) runs again only when the file changes. Red by mutation:
+    /// a cache that never hits has run it twice by the first count, not once.
+    #[test]
+    fn the_build_identity_is_recomputed_only_when_the_binary_changes() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join("tillandsias");
+        std::fs::write(&bin, b"build one").unwrap();
+        let cache = super::BuildIdCache::new();
+        let runs = AtomicU32::new(0);
+        let compute = |p: &std::path::Path| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Some(String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned())
+        };
+        assert_eq!(cache.get(&bin, compute).as_deref(), Some("build one"));
+        assert_eq!(cache.get(&bin, compute).as_deref(), Some("build one"));
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            1,
+            "an unchanged binary was hashed again"
+        );
+        // A reinstall: a new file in its place (new inode, size, mtime).
+        let next = t.path().join("next");
+        std::fs::write(&next, b"build number two").unwrap();
+        std::fs::rename(&next, &bin).unwrap();
+        assert_eq!(
+            cache.get(&bin, compute).as_deref(),
+            Some("build number two")
+        );
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            2,
+            "a changed binary must be re-read"
+        );
+    }
+
     use super::*;
 
     /// ORDER 1901-8keq: each test runs under a SHORT `XDG_RUNTIME_DIR`, held
