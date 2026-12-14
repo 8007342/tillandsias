@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-host-tools-to-lua
+    order: 2855-d4w3
+    title: "test-host-tools.sh ported to scripts/lua/test-host-tools.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "a gate step (756-host-tools) runs it; no litmus names it"
+    context: |
+      Shell-to-lua debt, COUNTED population (scripts/portability/shell-decider-floor.txt), taken by yoga on a fleet pass.
+      The fixture (989-ykks, 1004-x9ua, 1004-cp6p, 1123-99jc) builds symlink-farm PATHs to construct tool absence and
+      drives scripts/check-host-tools.sh and every prover host-tools-spec.txt names. It carries macOS-only arms (4c, 5d
+      positive, rustup targets) and an MSYS link path (2268-kvxh), and its gate step records darwin and msys runs of the
+      .sh. A port verified on linux alone cannot carry those records forward.
+    exit_criteria:
+      - "scripts/lua/test-host-tools.lua runs every arm of the .sh, and both give the same pass/fail per arm side by side on linux"
+      - "756-host-tools.step runs the Lua; its STEP_SECOND_REGIME records are re-taken on a darwin host and an msys host running the Lua, not carried over from the .sh"
+      - "scripts/test-host-tools.sh is deleted and leaves shell-decider-floor.txt"

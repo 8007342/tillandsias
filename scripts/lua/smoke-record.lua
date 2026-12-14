@@ -21,6 +21,13 @@
 -- Usage: tillandsias-plan script run scripts/lua/smoke-record.lua -- \
 --   --tag <tag> [--platform darwin|msys|linux]
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function refuse(why) verdict.emit("refused:smoke-record:" .. why, 2) end
 local O = {}
 local i = 1
@@ -80,7 +87,7 @@ local LINE = "smoke " .. NAME .. " " .. O.tag .. " " .. v .. " regime=" .. NAME 
 if #LINE > 100 then refuse("too-long:" .. #LINE .. ">100 (plan-events cuts it; shorten the regime or the fail slug)") end
 
 -- the row
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then local _, top = run({ "git", "rev-parse", "--show-toplevel" }); PLAN = top .. "/target/release/tillandsias-plan" end
 -- an absent binary must not read as an absent row

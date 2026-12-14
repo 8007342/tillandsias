@@ -29,6 +29,8 @@ use tillandsias_plan::{
 // @trace order:984-i4k2
 #[path = "source_revision.rs"]
 mod source_revision;
+// ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
+mod metrics_emit;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -116,6 +118,8 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology",
     "methodology-ask",
     "metrics-log-path",
+    "metrics-emit",
+    "wip-check-added",
     "methodology-index",
     "msg",
     "next",
@@ -528,6 +532,12 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
+    "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
+    "                                     --emit-* writers, same bytes); always exits 0.\n",
+    "           wip-check-added <fragment.yaml>...\n",
+    "                                     ORDER 2806-gfdp: refuse added fragments that file a row at\n",
+    "                                     in_progress past its host's WIP limit (the set-field count).\n",
     "           metrics-log-path <basename> [repo-root]\n",
     "                                     ORDER 1125-92xa. Where THIS BINARY would put a metrics log:\n",
     "                                     <checkout>/.cache/metrics/<basename>, falling back to /tmp when\n",
@@ -1188,6 +1198,17 @@ fn cmd_ask(args: &[String], index: &Path) {
     // runtime substrate failing to come up is a hard error.
     let unknown_freshness =
         || tillandsias_plan::answer::Freshness::new("unknown".to_string(), "unknown".to_string());
+    // ORDER 2812-hm9s: spec_answer's `ask` answers the typed not-ready while
+    // the spec index is still being built.
+    if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(
+        tillandsias_plan::spec_index::resolve_dir().as_deref(),
+    ) {
+        println!(
+            "{}",
+            tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+        );
+        return;
+    }
     let envelope = match tillandsias_plan::spec_index::SpecIndexEntry::load() {
         Err(e) => tillandsias_plan::answer::Envelope::unsupported(e, unknown_freshness()),
         Ok(entry) => match tillandsias_plan::lua_runtime::create_shared_runtime(&root) {
@@ -1506,6 +1527,33 @@ fn claim_story_of(
                 .map(|v| v.trim().to_string())
         })
         .filter(|v| !v.is_empty())
+}
+
+/// ORDER 2806-gfdp — the hosts that would exceed `cap` once the `added` rows
+/// (pid, order, host) are counted with what each host already `held` (loose,
+/// in_progress orders). Each refusal is (host, total, every order it would hold).
+fn wip_over_limit(
+    held: &std::collections::BTreeMap<String, Vec<String>>,
+    added: &[(String, String, String)],
+    cap: usize,
+) -> Vec<(String, usize, Vec<String>)> {
+    let mut by_host: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (_, order, host) in added {
+        by_host
+            .entry(host.as_str())
+            .or_default()
+            .push(order.clone());
+    }
+    let mut out = Vec::new();
+    for (host, new) in by_host {
+        let mut all = held.get(host).cloned().unwrap_or_default();
+        all.extend(new);
+        if all.len() > cap {
+            out.push((host.to_string(), all.len(), all));
+        }
+    }
+    out
 }
 
 /// ORDER 1367-2sbc — the WIP limit lives in ONE place, the methodology rule
@@ -6530,6 +6578,11 @@ fn main() {
     if args[0] == "policy" {
         run_policy(&args[1..]);
     }
+    // ORDER 2804-rvnj: early, like metrics-log-path: it reads no ledger, and a
+    // metrics write must never fail (or slow) the step it measures.
+    if args[0] == "metrics-emit" {
+        metrics_emit::run(&args[1..]);
+    }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
         if base.is_empty() {
@@ -6814,7 +6867,16 @@ fn main() {
             );
             std::process::exit(2);
         }
-        let dir = match index_dir.or_else(tillandsias_plan::spec_index::resolve_dir) {
+        let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
+        // ORDER 2812-hm9s: a build in progress answers the typed not-ready.
+        if let Some(progress) = tillandsias_plan::spec_index::not_ready_for(resolved.as_deref()) {
+            println!(
+                "{}",
+                tillandsias_plan::spec_index::not_ready_json(&progress, &query)
+            );
+            return;
+        }
+        let dir = match resolved {
             Some(d) => PathBuf::from(d),
             None => {
                 println!(
@@ -7410,21 +7472,30 @@ fn main() {
                 // run_retrieve and resolve_embed_pair do, #2217): the query
                 // prefix and the floor must belong to the model that wrote
                 // the vectors. The env only fills in for a markerless index.
-                let model = marker(".model")
-                    .or_else(|| {
-                        std::env::var("TILLANDSIAS_EMBED_MODEL")
-                            .ok()
-                            .filter(|s| !s.is_empty())
-                    })
-                    .unwrap_or_else(|| "nomic-embed-text".to_string());
+                let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "http://localhost:11434/v1".to_string());
+                // 2844-7aax: the fallback follows the backend (a Lemonade
+                // endpoint gets a Lemonade id), and an ollama name against
+                // Lemonade is refused by name rather than sent to 404.
+                let requested = marker(".model").or_else(|| {
+                    std::env::var("TILLANDSIAS_EMBED_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                });
+                let model = tillandsias_plan::spec_index::embed_model_for_endpoint(
+                    &base,
+                    requested.as_deref(),
+                )
+                .unwrap_or_else(|refusal| {
+                    eprintln!("error: {refusal} (endpoint {base})");
+                    std::process::exit(1);
+                });
                 let query_prefix = tillandsias_plan::spec_index::query_prefix_for(
                     &model,
                     marker(".prefix").as_deref(),
                 );
-                let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string());
                 let text = std::fs::read_to_string(&qf).unwrap_or_else(|e| {
                     eprintln!("error: read {}: {e}", qf.display());
                     std::process::exit(1);
@@ -9424,6 +9495,107 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                     std::process::exit(1);
                 }
             }
+        }
+        // ORDER 2806-gfdp — a row FILED at in_progress is a claim, so it meets
+        // the same WIP limit set-field enforces (1367-2sbc). The plan-only
+        // lane and the gate pass the fragments a push ADDS; see wip_over_limit.
+        "wip-check-added" => {
+            let frag_dir = fragments::fragment_dir(&index);
+            let (cap, cap_source) = wip_limit_of(&index);
+            let mut added: Vec<(String, String, String)> = Vec::new(); // (pid, order, host)
+            for path in &args[1..] {
+                let Ok(text) = std::fs::read_to_string(path) else {
+                    eprintln!("could-not-run:wip-check-added:unreadable:{path}");
+                    std::process::exit(2);
+                };
+                let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+                    continue;
+                };
+                let Some(pkts) = doc.get("packets").and_then(|v| v.as_sequence()) else {
+                    continue;
+                };
+                for pk in pkts {
+                    if pk.get("status").and_then(|v| v.as_str()) != Some("in_progress") {
+                        continue;
+                    }
+                    let Some(pid) = pk.get("packet_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let order = pk
+                        .get("order")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(pid)
+                        .to_string();
+                    // The claiming host: the fold's own lease (as set-field reads it), else
+                    // the row's own `claimed` event, else nothing to count against.
+                    let host = ledger
+                        .status_lease_of(pid)
+                        .map(|(h, _)| h.to_string())
+                        .or_else(|| {
+                            pk.get("events")
+                                .and_then(|e| e.as_sequence())
+                                .and_then(|ev| {
+                                    ev.iter().rev().find_map(|e| {
+                                        (e.get("type").and_then(|t| t.as_str()) == Some("claimed"))
+                                            .then(|| {
+                                                e.get("host")
+                                                    .and_then(|h| h.as_str())
+                                                    .map(str::to_string)
+                                            })
+                                            .flatten()
+                                    })
+                                })
+                        });
+                    if let Some(h) = host
+                        && claim_story_of(&ledger, &frag_dir, pid).is_none()
+                        && pk.get("story").is_none()
+                    {
+                        added.push((pid.to_string(), order, h));
+                    }
+                }
+            }
+            let added_pids: std::collections::BTreeSet<&str> =
+                added.iter().map(|a| a.0.as_str()).collect();
+            let mut held: std::collections::BTreeMap<String, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for p in &ledger.packets {
+                let Some(pid) = str_field(p, "packet_id") else {
+                    continue;
+                };
+                if added_pids.contains(pid) || str_field(p, "status") != Some("in_progress") {
+                    continue;
+                }
+                let Some((h, _)) = ledger.status_lease_of(pid) else {
+                    continue;
+                };
+                if claim_story_of(&ledger, &frag_dir, pid).is_some() {
+                    continue;
+                }
+                held.entry(h.to_string())
+                    .or_default()
+                    .push(str_field(p, "order").unwrap_or(pid).to_string());
+            }
+            let refusals = wip_over_limit(&held, &added, cap);
+            if refusals.is_empty() {
+                println!(
+                    "ok:wip-check-added:{} added in_progress row(s) within the limit {cap}",
+                    added.len()
+                );
+                return;
+            }
+            for (host, n, orders) in &refusals {
+                println!(
+                    "refused:wip-check-added:wip-limit:{n}/{cap} — {host} would hold {n} in_progress packet(s) outside a story: {} (2806-gfdp; the limit is {cap}, from {cap_source}).",
+                    orders.join(", ")
+                );
+            }
+            eprintln!(
+                "  why: a row filed directly at in_progress is a claim, and set-field refuses a claim past the WIP limit (1367-2sbc)"
+            );
+            eprintln!(
+                "  remedy: file the row at ready and claim it with set-field once a held packet is terminal or released (set-field --over-wip \"<why>\" records an override)"
+            );
+            std::process::exit(1);
         }
         "status" => {
             let Some(reference) = args.get(1) else {

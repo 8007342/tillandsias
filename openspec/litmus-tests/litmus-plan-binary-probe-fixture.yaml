@@ -16,7 +16,7 @@ preconditions:
   - the plan binary (resolve_plan_binary)
 
 critical_path:
-  - step: "the fixture: forge, negative control, host, relative, stale, locus order, drive letters (MSYS), mutant caught"
+  - step: "the fixture: forge, negative control, host, relative, stale, locus order, drive letters (MSYS), mutant caught, runner after the override and before target/"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-plan-binary-probe.lua 2>&1"
     timeout_ms: 60000
     expected_behavior: "ok:plan-binary-probe-fixture:"
@@ -24,7 +24,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:ci-release"
-  expected_log: "the plan-binary probe resolves by evidence across layouts"
+  expected_log: "the plan-binary probe resolves by evidence across layouts, and honours the runner build.sh hands down (TILLANDSIAS_SCRIPT_RUNNER_BIN) after the explicit override and before target/ (2815-heta, arms 10-13)"
   log_fields:
     spec: "ci-release"
     test: "plan-binary-probe-fixture"

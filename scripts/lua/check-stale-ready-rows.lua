@@ -44,6 +44,13 @@
 -- target/release/tillandsias-plan; with none the summary ends :no-plan-binary,
 -- exactly as the .sh did when plan-binary-probe found none.
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function nonempty(s) return s ~= nil and s ~= "" end
 local USAGE = "usage: check-stale-ready-rows.lua [--ref rev] [--orders-file file] [--repo dir] [--siblings 'ref ref'] [--trunk ref]"
 
@@ -81,7 +88,7 @@ if orders_file then
         end
     end
 else
-    local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+    local BIN = named_plan_bin()
     if not nonempty(BIN) then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     if not nonempty(BIN) and fs.exists("target/release/tillandsias-plan") then
         local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })

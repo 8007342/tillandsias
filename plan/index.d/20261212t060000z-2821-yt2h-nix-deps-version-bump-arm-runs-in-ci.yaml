@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: nix-deps-version-bump-arm-runs-in-ci
+    order: 2821-yt2h
+    title: "check-nix-deps-stability's version-bump arm (1993-cver) has never run in CI: make it runnable there, and report arm 1 separately"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    depends_on: [port-check-nix-deps-stability-to-lua]
+    unscoreable: "proved only by the release.yml step on the first daily cut after this lands (both arms ok, not skip:nix-deps-stability:version-bump-unrunnable); no local litmus can stand in for the Actions runner"
+    context: |
+      Filed by yoga 2026-12-12 at macuahuitl's request, from #2368's clean-container dry run.
+      The release.yml "Assert crane deps derivations are source-stable" step has always ended in
+      skip:nix-deps-stability:version-bump-unrunnable. Release run 48496728852 (2026-12-10) shows it from the .sh, and
+      a fresh nixos/nix container shows it from the Lua at 44cfa25b3. Cause, measured in that container: arm 2 runs
+      `cargo update --workspace --offline` after bump-version.sh, which fails (rc 101, crates.io index not cached) on
+      a fresh machine, and the release job never fetches crates. So arm 2 (1993-cver, a version bump must not move the
+      crane deps drv) has never run in CI. Arm 1 (source edit) passes there, but the final skip verdict hides that.
+      bump-version.sh alone succeeds there (rc 0; VERSION moves; Cargo.toml frozen, per 1993-cver).
+    exit_criteria:
+      - "arm 2 runs in the release job: by fetching or vendoring the index in that step, or by bumping VERSION without cargo update if crate versions are frozen and Cargo.lock cannot move (decide which, and say why)"
+      - "arm 1's result is reported on its own line or verdict, never inside an arm-2 skip"
+      - "measured in a clean container with the release step's commands before landing; the first daily cut is the CI proof"

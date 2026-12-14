@@ -261,7 +261,7 @@ doing local work. A host whose gh token went bad kept merging and porting for
 ### 2.0 — Run the batch selector FIRST (cycle triage)
 
 ```bash
-scripts/select-work-batch.sh <linux|macos|windows|any> [--budget N] [--seed S]
+tillandsias-plan script run scripts/lua/select-work-batch.lua -- <linux|macos|windows|any> [--budget N] [--seed S]
 # <role> is the PICKUP ROLE, not the host kind: a Silverblue host passes `linux`,
 # not `linux-immutable` (which the selector refuses as bad-role; pirria 2026-09-23).
 ```
@@ -454,7 +454,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     nothing may be appended or pushed.
 
     **This is the whole separation mechanism, and it is the ONLY one.**
-    `plan_next` / `plan_ready` / `select-work-batch.sh` filter to `unleased`,
+    `plan_next` / `plan_ready` / `select-work-batch.lua` filter to `unleased`,
     and *leased* means exactly `status: in_progress`. Nothing else — not a
     `claim` event, not a lease ID, not a work-queue line — hides a packet from
     another host.
@@ -1035,7 +1035,7 @@ status `ready`. The packet closes only when every agent named in
 0b. **Emit this cycle's flow record — EVERY cycle, on EVERY host.** Right after
     the metrics run above and before Finalization commits:
     ```bash
-    scripts/cycle-metrics.sh --emit-flow \
+    tillandsias-plan metrics-emit flow \
       host=<this-host> \
       batch_epic=<from select-work-batch `batch: epic=`> \
       batch_seed=<from `batch: seed=`> \

@@ -14,7 +14,7 @@
 --   11 a run killed mid-fold: the next run sweeps the extract it left (Unix and msys alike), 12 a normal run leaves none
 --   13 an ancestor sibling holds nothing, 14 in batch too           15 a diverged one does
 --   16 an override that fixes its own --index does not blind the fold
---   17 the selector's exit contract: --batch exits 1 held, 0 clean, 2 blind (select-work-batch.sh)
+--   17 the selector's exit contract: --batch exits 1 held, 0 clean, 2 blind (select-work-batch.lua)
 --   11 on msys: a caller deadline cuts a fold (no trap can run there), and the next run sweeps it
 --   18 the sweep: a dead owner and an old pid-less extract go; a live owner and a fresh one stay
 --
@@ -186,7 +186,7 @@ exe(w.rel .. "/indexed-plan", "#!/bin/sh\nexec \"" .. w.abs .. "/built/release/t
 x = check(w.abs .. "/indexed-plan", "export CARGO_TARGET_DIR='" .. w.abs .. "/built'\n")
 T:arm("16 an override that fixes its own --index does not blind the fold", says(x, 1, "claimed-elsewhere:SOME-PKT:osx-next"), x.why)
 
--- 17: the contract select-work-batch.sh branches on, from the real decider: 1 held, with the
+-- 17: the contract select-work-batch.lua branches on, from the real decider: 1 held, with the
 -- claimed-elsewhere:<id>:<branch> line its sed reads; 0 clean; 2 when it could not fold.
 local ST = "export TILLANDSIAS_XBRANCH_ANCESTOR_SKIP=0\n"
 local held, clean = check(HOLD, ST, "--batch", "SOME-PKT"), check(FREE, ST, "--batch", "SOME-PKT")

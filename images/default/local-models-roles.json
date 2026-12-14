@@ -24,6 +24,51 @@
       },
       "preload": ["gemma4-it-e4b-FLM", "Qwen3-Embedding-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "Qwen3.6-35B-A3B-MTP-GGUF"]
     },
+    "windows-small": {
+      "_why": "Low-power Windows host (yolanda: Ryzen AI 7 350, XDNA NPU + Radeon 860M, 15 GB; operator 2026-12-08). Home is Qwen3-4B-Instruct-2507-GGUF: the one chat model measured answering through the relay and the forge router on yolanda (2026-12-11, 'OK' in ~2.4 s). qwen3-it-4b-FLM (NPU) answered on 2026-12-08 but Lemonade answered 'Failed to load qwen3-it:4b model!' on 2026-12-11, so it is second until that is understood. Ternary-Bonsai-2.5-27B is not a role: its load failed (500) beside a running forge on 15 GB, and with no swap logic (2717-px7p) a CODE/THINK pick of it only produced busy answers. ROUTER, FAST and DELEGATE share one home list so first picks do not evict each other. EMBED stays Qwen3-Embedding-0.6B-GGUF, the model the expert index is built with. Selected by the tray below 48 GB (role_preload::windows_profile_for); the forge learns it from the relay /health.",
+      "max_resident": 2,
+      "chat_ctx_size": 8192,
+      "fat": [],
+      "roles": {
+        "ROUTER": [
+          "Qwen3-4B-Instruct-2507-GGUF",
+          "qwen3-it-4b-FLM",
+          "Qwen3-1.7B-GGUF"
+        ],
+        "DELEGATE": [
+          "Qwen3-4B-Instruct-2507-GGUF",
+          "qwen3-it-4b-FLM",
+          "Qwen3-1.7B-GGUF"
+        ],
+        "FAST": [
+          "Qwen3-4B-Instruct-2507-GGUF",
+          "qwen3-it-4b-FLM",
+          "Qwen3-1.7B-GGUF"
+        ],
+        "CODE": [
+          "Qwen3-4B-Instruct-2507-GGUF",
+          "qwen3-it-4b-FLM",
+          "Qwen3-1.7B-GGUF"
+        ],
+        "THINK": [
+          "Qwen3-4B-Instruct-2507-GGUF",
+          "qwen3-it-4b-FLM",
+          "Qwen3-1.7B-GGUF"
+        ],
+        "VISION": [],
+        "EMBED": [
+          "Qwen3-Embedding-0.6B-GGUF"
+        ],
+        "IMAGE": [],
+        "TTS": [],
+        "TRANSCRIBE": [],
+        "MUSIC": []
+      },
+      "preload": [
+        "Qwen3-Embedding-0.6B-GGUF",
+        "Qwen3-4B-Instruct-2507-GGUF"
+      ]
+    },
     "linux": {
       "_why": "memo-class host (iGPU, one GPU backend per container): at most 3 resident models (embed + router + one coder); a fourth evicts, and model churn froze an iGPU host. ROUTER and DELEGATE: Qwen3-4B-Instruct-2507-GGUF (memo's measurement; never gpt-oss-20b, which scored 0/10 on the 780M with a small max_tokens). The heavy coder is left unset until memo measures one: set OPENCODE_ROUTER_MODEL_CODE on the host.",
       "max_resident": 3,
@@ -116,7 +161,7 @@
     }
   },
   "small_model_capability": {
-    "_doc": "Order 2685-3eji: what each SMALL local model may be trusted with, as MEASURED by scripts/lua/bench-small-models.lua and recorded in cheatsheets/runtime/local-small-models-capability.md (one row per host x engine x model). roles = the router roles the measurement supports; realistic = the one line the CAP renderer puts into AGENTS.md and tellme. A model absent here has no measured capability and gets no claim. requires_backend gates the claim: the CAP renderer states `realistic` only when the forge's CAP reports that backend (llamacpp-prism-fork is NOT stock Lemonade or upstream llama.cpp; PQ2_0 does not load without it). measured_on names the engine build the rows came from. min_output_tokens, when present, is the output budget the claim was measured at: the renderer claims the role only where the route grants at least that many. This block does not choose models for any profile; profiles.*.roles still do.",
+    "_doc": "Order 2685-3eji: what each SMALL local model may be trusted with, as MEASURED by scripts/lua/bench-small-models.lua and recorded in cheatsheets/runtime/local-small-models-capability.md (one row per host x engine x model). roles = the router roles the measurement supports; realistic = the one line the CAP renderer puts into AGENTS.md and tellme. A model absent here has no measured capability and gets no claim. requires_backend gates the claim: the CAP renderer states `realistic` only when the forge's CAP reports that backend (llamacpp-prism-fork is NOT stock Lemonade or upstream llama.cpp; PQ2_0 does not load without it). measured_on names the engine build the rows came from. min_output_tokens, when present, is the output budget the claim was measured at: the renderer claims the role only where the route grants at least that many. lemonade_ids (order 2717-c77j) are the ids Lemonade lists for the SAME model family and size; the claim follows the measured quant and is never given to an id of another backend class (an -FLM NPU id gets no llama.cpp claim) nor to a different model (Qwen3-4B-Instruct-2507 is not Qwen3-4B). This block does not choose models for any profile; profiles.*.roles still do.",
     "Ternary-Bonsai-8B-PQ2_0": {
       "engine": "llama.cpp PrismML fork (PQ2_0)",
       "requires_backend": "llamacpp-prism-fork",
@@ -126,6 +171,7 @@
       "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
     },
     "Bonsai-8B-Q1_0": {
+      "lemonade_ids": ["Bonsai-8B-gguf"],
       "engine": "llama.cpp upstream b13056+ or PrismML fork",
       "requires_backend": "llamacpp",
       "measured_on": "upstream-b13056 and fork:ba8becb",
@@ -134,6 +180,7 @@
       "measured": "cheatsheets/runtime/local-small-models-capability.md#quick-reference--yoga-2026-12-07"
     },
     "Qwen3-4B-Q4_K_M": {
+      "lemonade_ids": ["Qwen3-4B-GGUF"],
       "engine": "llama.cpp upstream",
       "requires_backend": "llamacpp",
       "measured_on": "upstream-b13056",
@@ -143,6 +190,7 @@
       "measured": "cheatsheets/runtime/local-small-models-capability.md#output-cap-768-vs-4096-qwen3-thinking-on--yoga-igpu-2026-12-08"
     },
     "Qwen3-1.7B-Q8_0": {
+      "lemonade_ids": ["Qwen3-1.7B-GGUF"],
       "engine": "llama.cpp upstream",
       "requires_backend": "llamacpp",
       "measured_on": "upstream-b13056",

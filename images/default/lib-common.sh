@@ -1574,6 +1574,22 @@ if [ -r "$_tlc_embed_lib" ]; then
     trace_lifecycle "embed-endpoint" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
 fi
 unset _tlc_embed_lib
+# ORDER 2844-7aax: the default follows the backend. A Lemonade endpoint gets a
+# Lemonade id (embed_model_for_backend), and an inherited ollama name against
+# Lemonade is refused by name and replaced; nomic-embed-text stays the ollama
+# default only.
+if declare -F embed_model_guard >/dev/null 2>&1; then
+    if [ -n "${TILLANDSIAS_EMBED_MODEL:-}" ] \
+        && ! _tlc_guard="$(embed_model_guard "${TILLANDSIAS_EMBED_ENDPOINT:-}" "$TILLANDSIAS_EMBED_MODEL")"; then
+        trace_lifecycle "embed-model" "$_tlc_guard"
+        unset TILLANDSIAS_EMBED_MODEL
+    fi
+    unset _tlc_guard
+    if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
+        TILLANDSIAS_EMBED_MODEL="$(embed_model_for_backend "${TILLANDSIAS_EMBED_ENDPOINT:-}")"
+        export TILLANDSIAS_EMBED_MODEL
+    fi
+fi
 if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
     # The OLLAMA name — what the inference entrypoint pulls at startup
     # (919-vvyv D1) and what spec-index-ensure.sh embeds the corpus with.
@@ -2122,6 +2138,11 @@ ensure_forge_spec_index() {
         fi
         sleep 20
     done
+    # ORDER 2810-m76n: the per-chunk embedding store lives on the per-project
+    # cache volume (tillandsias-forge-cache-<project>, survives --rm), so the
+    # next forge reuses every chunk this one finished, even if it is killed
+    # mid-build. Keyed inside by embedder id + prefix + dims.
+    export TILLANDSIAS_SPEC_INDEX_STORE="${TILLANDSIAS_SPEC_INDEX_STORE:-${TILLANDSIAS_PROJECT_CACHE:-/home/forge/.cache/tillandsias-project}/spec-index-store}"
     rc=0
     if [ -n "$generic" ]; then
         verdict="$(bash "$generic" build "$project_dir" 2>>/tmp/forge-lifecycle.log)" || rc=$?

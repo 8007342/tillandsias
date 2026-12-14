@@ -28,7 +28,8 @@
         "properties": {
           "ctx": {"type": "integer", "minimum": 0, "description": "Per-model ctx_size from the role map, else the profile chat_ctx_size."},
           "synth_refusal_floor": {"type": "number", "minimum": 0, "maximum": 1, "description": "The synthesis refusal floor only (retrieve returns scores plus above_floor and never applies it). Per-model synth_refusal_floor from the role map, else 0.62."},
-          "fat": {"type": "boolean", "description": "In the profile fat list (one request in flight)."}
+          "fat": {"type": "boolean", "description": "In the profile fat list (one request in flight)."},
+          "claim": {"type": "object", "additionalProperties": false, "required": ["measured_as", "roles", "realistic", "measured"], "description": "2717-c77j: the measured small_model_capability claim matched by key or lemonade_ids; absent when unmeasured or another backend class.", "properties": {"measured_as": {"type": "string"}, "roles": {"type": "array", "items": {"type": "string"}}, "realistic": {"type": "string"}, "measured": {"type": "string"}}}
         }
       }
     },

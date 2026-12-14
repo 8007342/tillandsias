@@ -1,0 +1,18 @@
+# @trace order:2808-zm4k, spec:expert-serve-grounded-pipeline
+#
+# FREEZE record for retrieval set B, committed BEFORE any scored run and before
+# any reading of the set by an embedder or a lexical baseline (row 2808-zm4k
+# exit criterion 1). set_sha256 = sha256 of set.yaml's bytes. Verified by
+# `scripts/lua/experts-retrieval-b-set.lua` and litmus:experts-retrieval-b-frozen-set,
+# and pinned again in scripts/lua/experts-acceptance-a-retrieval.lua (--set B).
+# A changed set needs a new freeze row; never edit this sha to match.
+
+frozen_by: "order 2808-zm4k (memo), 2026-12-12"
+set_file: set.yaml
+set_sha256: 86cbd712b679f110f897076414a5483956040984e10b5ed32da1b8f5cd2995b9
+corpus_commit: 343f443686850cfa2f6502cc4fbc53b852019ceb
+corpus_chunks: 32826
+corpus_builder: "tillandsias-plan spec-index --root <git archive of corpus_commit> --out <dir>  (chunks.jsonl only; no embeddings)"
+questions: 49
+decoys: 158
+decoy_kinds: {other-spec: 56, cheatsheet: 50, same-file-sibling: 26, code: 21, project-doc: 4, methodology: 1}

@@ -1644,9 +1644,13 @@ to that pid signals `tee`, leaves the 30 s and the 137 exactly as they are, and
 **looks correct**. The tree (`1 bash / 10 vault / 11 tee`) is what separates
 the two, and it is not readable from the script's text.
 
-`scripts/test-vault-shutdown-forwards-sigterm.sh` is the standing single-
+`TILLANDSIAS_LIVE_VAULT_FIXTURE=1 tillandsias-plan script run
+scripts/lua/test-vault-shutdown-forwards-sigterm.lua` is the standing single-
 container form of this step for vault, and exits 3 (`could-not-run`) rather
-than 0 on a host with no provisioned enclave.
+than 0 on a host with no provisioned enclave. It leaves the vault exited
+(measured on yoga 2026-12-13: `podman start` cannot find the unseal key under
+`/run/user/<uid>/tillandsias/vault-unseal/`); recover with
+`tillandsias --ensure-enclave` from the build that made the running images.
 
 > **macOS and Windows.** The substrate is a Virtualization.framework VM and a
 > WSL2 distro, not host podman, so the loop above runs INSIDE the guest or not

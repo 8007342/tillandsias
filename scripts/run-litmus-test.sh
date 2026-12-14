@@ -2096,6 +2096,10 @@ run_litmus_test_file() {
     # exact shape — a suite reporting `1/1 executed, 100%, PASS` while two born-red
     # tests sat unobserved.
     local _t_pass=0 _t_skip=0 _t_advisory=0
+    # ORDER 2860-994d. The NAMES of the steps that asserted and held, \x1f-joined,
+    # for the per-test record: the file's verdict is not the step's, and the
+    # CentiColon grader attaches a requirement to the STEP that names it.
+    LITMUS_LAST_PASSED_STEPS=""
     for idx in "${!step_commands[@]}"; do
         local step_name="${step_names[$idx]}"
         local step_command="${step_commands[$idx]}"
@@ -2463,6 +2467,8 @@ run_litmus_test_file() {
 
         # Step matched expected behavior — surface success only after validation.
         _t_pass=$((_t_pass+1))
+        _lt_sn="${step_name//[$'\t\n\r\x1f']/ }"
+        LITMUS_LAST_PASSED_STEPS="${LITMUS_LAST_PASSED_STEPS:+${LITMUS_LAST_PASSED_STEPS}$'\x1f'}${_lt_sn}"
         printf ' %b[OK]%b\n' "${GREEN}" "${NC}" >&2
     done
 
@@ -2688,9 +2694,11 @@ run_tests_for_spec() {
         # symptom was output that stopped rather than output that complained.
         if run_litmus_test_file "$test_file" "$spec_id"; then _lt_verdict=0; else _lt_verdict=$?; fi
         # 1242-4x53: the per-test record carries HOW the test went and, for a
-        # failure, WHICH step. ADVISORY (3) counts as pass here as it does in
-        # the summary; a verdict SKIP (2) is recorded as skip, never as pass.
-        case "$_lt_verdict" in 0|3) _lt_status=pass ;; 2) _lt_status=skip ;; *) _lt_status=fail ;; esac
+        # failure, WHICH step. A verdict SKIP (2) is recorded as skip, never as
+        # pass. ORDER 2860-994d: an ADVISORY (3) is recorded as advisory, not
+        # pass — it still counts with passed in the summary, but a record that
+        # says pass is read as "every step held" by the CentiColon grader.
+        case "$_lt_verdict" in 0) _lt_status=pass ;; 3) _lt_status=advisory ;; 2) _lt_status=skip ;; *) _lt_status=fail ;; esac
         case "$_lt_verdict" in
             0)  _pt_rc=0
                 log_test_result "$spec_id" "$test_name" "PASS" "" ;;
@@ -2721,8 +2729,9 @@ run_tests_for_spec() {
             [[ "$_lt_status" == fail ]] && _lt_failed_step="$_LT_CUR_STEP"
             # 1395-88tp: fields 6/7 are the litmus FILE and the spec it ran
             # under, digested once for the whole suite at emission so the
-            # record names the bytes it ran against.
-            _PER_TEST_LOG="${_PER_TEST_LOG}${_pt_dur}	${test_name}	${_pt_rc}	${_lt_status}	${_lt_failed_step}	${test_file}	${spec_id}
+            # record names the bytes it ran against. 2860-994d: field 8 names
+            # the steps that asserted and held (\x1f-joined; `-` for none).
+            _PER_TEST_LOG="${_PER_TEST_LOG}${_pt_dur}	${test_name}	${_pt_rc}	${_lt_status}	${_lt_failed_step}	${test_file}	${spec_id}	${LITMUS_LAST_PASSED_STEPS:--}
 "
         fi
         if [[ "$_pt_rc" -ne 0 ]] && should_fail_fast_for_spec "$spec_id"; then
@@ -2892,13 +2901,18 @@ print_summary() {
                 -v root="$PROJECT_ROOT" \
                 -v regime="$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/^mingw.*/msys/; s/^msys.*/msys/; s/^cygwin.*/msys/')" \
                 'BEGIN { digests = ENVIRON["PT_DIGESTS"]; n = split(digests, dl, "\n"); for (i = 1; i <= n; i++) { h = dl[i]; f = dl[i]; sub(/[ \t].*$/, "", h); sub(/^[0-9a-f]+[ \t]+\*?/, "", f); if (h ~ /^[0-9a-f]+$/) dg[f] = h } }
-                 NF >= 3 { name = $2; sub(/^litmus:/, "", name); sp = root "/openspec/specs/" $7 "/spec.md"; printf "litmus:%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, phase, $1, $3, host, $4, $5, (($6 in dg) ? dg[$6] : ""), regime, $7, ((sp in dg) ? dg[sp] : "") }')"
+                 NF >= 3 { name = $2; sub(/^litmus:/, "", name); sp = root "/openspec/specs/" $7 "/spec.md"; printf "litmus:%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t%s\n", name, phase, $1, $3, host, $4, $5, (($6 in dg) ? dg[$6] : ""), regime, $7, ((sp in dg) ? dg[sp] : ""), ((NF >= 8 && $8 != "") ? $8 : "-") }')"
             # Rows went in and none came out: the producer failed. Say so —
             # the enclosing `2>/dev/null || true` is what hid the BSD case.
             if [[ -z "$_pt_rows" ]]; then
                 echo "could-not-run:litmus-per-test-records:producer-emitted-nothing ($(grep -c . <<<"$_PER_TEST_LOG") rows in)"
             else
-                printf '%s\n' "$_pt_rows" | bash "$PROJECT_ROOT/scripts/cycle-metrics.sh" --emit-timing-batch
+                # 2804-rvnj: through `tillandsias-plan metrics-emit timing-batch`.
+                if [[ -n "$LITMUS_PLAN_BIN" ]]; then
+                    printf '%s\n' "$_pt_rows" | "$LITMUS_PLAN_BIN" metrics-emit --root "$PROJECT_ROOT" timing-batch
+                else
+                    echo "timing: $(grep -c . <<<"$_pt_rows") litmus record(s) skipped: no plan binary yet"
+                fi
             fi
         } 2>/dev/null || true
         # `|| true`: under `set -eo pipefail`, head's early close SIGPIPEs
