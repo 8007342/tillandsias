@@ -85,6 +85,26 @@ resolve_embed_endpoint() {
     fi
 
     local _ree_candidate
+    # ORDER 2862-m7m2 (operator correction 2026-12-14): on Linux the launcher
+    # hands a forge the inference container's Lemonade,
+    # TILLANDSIAS_LEMONADE_URL=http://inference:13305/api/v1, with no relay
+    # transport. This source-time derivation ignored it and settled on the
+    # ollama candidate, so the entrypoint shell, and every MCP server it
+    # spawns, embedded with nomic-embed-text on ollama even while the enclave
+    # Lemonade served (macuahuitl). Probe it FIRST; a Lemonade that does not
+    # answer falls through to ollama with the reason kept in
+    # TILLANDSIAS_EMBED_LEMONADE_SKIPPED, never silently.
+    unset TILLANDSIAS_EMBED_LEMONADE_SKIPPED
+    if [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ] && [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" != "relay" ] \
+        && command -v curl >/dev/null 2>&1; then
+        if curl -fsS -m 3 -o /dev/null "${TILLANDSIAS_LEMONADE_URL%/}/models" 2>/dev/null; then
+            export TILLANDSIAS_EMBED_ENDPOINT="${TILLANDSIAS_LEMONADE_URL%/}"
+            TILLANDSIAS_EMBED_ENDPOINT_VERDICT="ok:embed-endpoint:derived:$TILLANDSIAS_EMBED_ENDPOINT"
+            printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
+            return 0
+        fi
+        export TILLANDSIAS_EMBED_LEMONADE_SKIPPED="enclave-lemonade-not-serving:${TILLANDSIAS_LEMONADE_URL%/}"
+    fi
     if [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" = "relay" ] && [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ]; then
         # ORDER 2576-embr: the launcher handed this forge the Lemonade relay
         # (2562-lxwr, only while a Windows tray armed it). lib-common.sh runs
@@ -163,8 +183,9 @@ resolve_embed_endpoint() {
 # (spec_index::query_prefix_for); documents get none. A Lemonade load of the
 # embedding model needs llamacpp_args "--parallel 1 -b 2048 -ub 2048" (see the
 # sheet): nothing here loads it explicitly.
-# Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Never probes,
-# never downloads a model, always returns 0.
+# Exports TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade|ollama. Probes only the
+# Linux enclave Lemonade URL (one bounded GET /models, 2862-m7m2); never
+# downloads a model, always returns 0.
 LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT="Qwen3-Embedding-0.6B-GGUF"
 # ORDER 2691-th2s: the embed model is DATA, the active profile's roles.EMBED[0]
 # in local-models-roles.json (the router's and CAP's source), never a value
@@ -207,6 +228,22 @@ local_experts_backend_env() {
             # (the inference image's lemond, order 2555-xx2m) takes the
             # Lemonade path; without one it stays on ollama, unchanged.
             [ -n "${TILLANDSIAS_LEMONADE_URL:-}" ] && { _leb_linux_lemonade=1; } || _leb_linux_lemonade=0
+            # ORDER 2862-m7m2 (operator correction 2026-12-14): on Linux the
+            # ONLY Lemonade is the inference container's, inference:13305 on
+            # the enclave. The launcher hands its URL unprobed, and that lane
+            # can be down (2555-xx2m: lemond could not fetch llama-server
+            # through the proxy). Probe it once, as resolve_embed_endpoint
+            # probes its candidate, so a dead lane falls back to ollama with a
+            # named reason instead of embedding against nothing. The relay
+            # (Windows/macOS) is not probed here: the tray owns it.
+            _leb_unavail=""
+            if [ "$_leb_linux_lemonade" = 1 ] && [ "${TILLANDSIAS_LEMONADE_TRANSPORT:-}" != relay ]; then
+                if ! command -v curl >/dev/null 2>&1; then
+                    _leb_linux_lemonade=0; _leb_unavail="enclave-lemonade-unprobed-no-curl"
+                elif ! curl -fsS -m 3 -o /dev/null "${TILLANDSIAS_LEMONADE_URL%/}/models" 2>/dev/null; then
+                    _leb_linux_lemonade=0; _leb_unavail="enclave-lemonade-not-serving"
+                fi
+            fi
             ;;
     esac
     case "${TILLANDSIAS_HOST_OS:-}:${_leb_linux_lemonade:-0}" in
@@ -217,11 +254,13 @@ local_experts_backend_env() {
             # ORDER 2862-m7m2: never a silent fallback. Name WHY there is no
             # Lemonade: the launcher's typed reason (2764-kezp), else the
             # Linux host is not in host mode (no TILLANDSIAS_LEMONADE_URL).
-            export TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON="${TILLANDSIAS_LEMONADE_UNAVAILABLE:-no-lemonade-url}"
+            export TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON="${_leb_unavail:-${TILLANDSIAS_LEMONADE_UNAVAILABLE:-no-lemonade-url}}"
             case "$TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON" in
-                no-lemonade-url) _leb_remedy="host-lemonade-not-in-host-mode:start-lemond-and-set-TILLANDSIAS_LEMONADE_HOST=1-on-the-host" ;;
+                no-lemonade-url) _leb_remedy="the-launcher-gave-no-TILLANDSIAS_LEMONADE_URL:check-TILLANDSIAS_NO_LOCAL_INFERENCE-and-lemonade=host-in-tillandsias-status-check" ;;
+                enclave-lemonade-not-serving) _leb_remedy="inference-container-lemond-down:podman-logs-tillandsias-inference-grep-lemonade" ;;
                 *) _leb_remedy="see-tillandsias-status-check" ;;
             esac
+            unset _leb_unavail
             printf 'ok:local-experts-backend:ollama:reason=%s:remedy=%s\n' \
                 "$TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON" "$_leb_remedy"
             unset _leb_remedy

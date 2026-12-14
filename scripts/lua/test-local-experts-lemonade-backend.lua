@@ -66,6 +66,12 @@
 --              any return (no-project-cloned, else building before the
 --              synchronous steps), and an absent state file renders a reason
 --              (not-built:never-started), never a bare degraded(not-built)
+--  22 ENCLAVE  (2862-m7m2, operator correction 2026-12-14) a Linux forge whose
+--              inference container's Lemonade serves gets backend=lemonade,
+--              URL inference:13305 and the role-map EMBED (linux 0.6B,
+--              linux-cuda 4B)
+--  23 ENCLAVEDOWN the same URL not serving: ollama, reason
+--              enclave-lemonade-not-serving, no numeric loopback literal
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-local-experts-lemonade-backend.lua
 -- Verdict: ok:local-experts-lemonade-backend:<n> arms | violation:local-experts-lemonade-backend:<n>-failed
@@ -94,6 +100,7 @@ local ABS = ROOT .. "/" .. REL
 fs.mkdir(REL)
 fs.write(REL .. "/drive.sh", table.concat({
     "#!/usr/bin/env bash",
+    'if [ -n "${FAKE_BIN:-}" ]; then b="$FAKE_BIN"; command -v cygpath >/dev/null 2>&1 && b="$(cygpath -u "$b")"; export PATH="$b:$PATH"; fi',
     '. "$1" || exit 3',
     'declare -F local_experts_backend_env >/dev/null || { echo "MISSING"; exit 4; }',
     'local_experts_backend_env >/dev/null',
@@ -158,7 +165,14 @@ arm("7 QWEN sheet names the 0.6B default, the 4B override and the embedding load
         and sheet:find("--parallel 1 -b 2048 -ub 2048", 1, true) ~= nil, "sheet rows")
 
 local IL = "http://inference:13305/api/v1"
-local ll = run({ "TILLANDSIAS_HOST_OS=Fedora Silverblue 45", "TILLANDSIAS_LEMONADE_URL=" .. IL,
+-- 2862-m7m2: the enclave Lemonade is probed; a fake curl stands in for a
+-- serving (exit 0) or silent (exit 7) inference container. No network.
+fs.mkdir(REL .. "/up"); fs.mkdir(REL .. "/down")
+fs.write(REL .. "/up/curl", "#!/usr/bin/env bash\nexit 0\n")
+fs.write(REL .. "/down/curl", "#!/usr/bin/env bash\nexit 7\n")
+proc.run({ argv = { "chmod", "+x", ABS .. "/up/curl", ABS .. "/down/curl" } })
+local UP, DOWN = "FAKE_BIN=" .. ABS .. "/up", "FAKE_BIN=" .. ABS .. "/down"
+local ll = run({ UP, "TILLANDSIAS_HOST_OS=Fedora Silverblue 45", "TILLANDSIAS_LEMONADE_URL=" .. IL,
     "TILLANDSIAS_EMBED_MODEL=nomic-embed-text" })
 arm("8 LINUXLEM Linux with a Lemonade URL embeds with Qwen3-Embedding-0.6B on lemond",
     ll.BACKEND == "lemonade" and ll.EMBED == IL and ll.EMODEL == "Qwen3-Embedding-0.6B-GGUF", ll.raw)
@@ -412,6 +426,27 @@ arm("21 NOTBUILT state written before every return; absent state names never-sta
         and body_of(lc, "forge_experts_state_line"):find("degraded(not-built:never-started)", 1, true) ~= nil
         and not lc:find(bare, 1, true) and not fpl:find(bare, 1, true),
     tostring(nopr) .. "/" .. tostring(ret1) .. "/" .. tostring(bld) .. "/" .. tostring(sync1))
+
+-- 2862-m7m2 (operator correction 2026-12-14): on Linux the only Lemonade is
+-- the inference container's. Serving -> lemonade, inference:13305, and the
+-- role map's EMBED for the profile (linux 0.6B, linux-cuda 4B: the router's
+-- choice, not a constant). Silent -> ollama with a named reason.
+local function role_embed(profile)
+    local ok2, rm = pcall(json.parse, rd("images/default/local-models-roles.json") or "")
+    local p = ok2 and type(rm) == "table" and (rm.profiles or {})[profile] or {}
+    return ((p.roles or {}).EMBED or {})[1]
+end
+local eu = run({ UP, "TILLANDSIAS_LEMONADE_URL=" .. IL, "OPENCODE_ROUTER_HOST_PROFILE=linux" })
+local ec = run({ UP, "TILLANDSIAS_LEMONADE_URL=" .. IL, "OPENCODE_ROUTER_HOST_PROFILE=linux-cuda" })
+arm("22 ENCLAVE the inference container's Lemonade serving: lemonade at inference:13305 with the role-map EMBED",
+    eu.BACKEND == "lemonade" and eu.EMBED == IL and eu.EMODEL == role_embed("linux")
+        and eu.EMODEL == "Qwen3-Embedding-0.6B-GGUF"
+        and ec.BACKEND == "lemonade" and ec.EMODEL == role_embed("linux-cuda") and ec.EMODEL ~= nil,
+    eu.raw .. "|" .. ec.raw)
+local ed = run({ DOWN, "TILLANDSIAS_LEMONADE_URL=" .. IL })
+arm("23 ENCLAVEDOWN not serving: ollama with reason enclave-lemonade-not-serving, no numeric loopback",
+    ed.BACKEND == "ollama" and ed.REASON == "enclave-lemonade-not-serving"
+        and not ed.raw:find("127" .. ".0.0.1", 1, true), ed.raw)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
