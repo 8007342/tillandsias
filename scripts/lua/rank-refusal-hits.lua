@@ -65,7 +65,7 @@ if audit_file ~= "" then
     audit = fs.read(rel(audit_file))
     if not audit then verdict.emit("could-not-run:rank-refusal-hits:audit-file-unreadable:" .. audit_file, 3) end
 else
-    local runner = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local runner = require("common.fixture").plan_binary()
     audit = ""
     if runner ~= "" then
         local r = cp.run{ argv = { runner, "script", "run", "scripts/lua/check-refusal-affordance-added.lua", "--", "--audit" },

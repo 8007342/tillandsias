@@ -25,7 +25,7 @@
 local root = text.trim(proc.run{ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 }.stdout or "")
 -- 2811-9bwa: the subject is scripts/lua/rank-refusal-hits.lua, run by the plan binary
 -- that runs this file (its own .sh is retired), so no bash is resolved.
-local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local RUNNER = require("common.fixture").plan_binary()
 if RUNNER == "" then verdict.emit("refused:rank-refusal-hits:no-plan-binary", 1) end
 local R = "scripts/lua/rank-refusal-hits.lua"
 local pass, failn = 0, 0
