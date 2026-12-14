@@ -1,5 +1,8 @@
-// @trace order:2848-iybw, order:2845-fkc3, spec:small-host-npu-local-models
+// @trace order:2848-iybw, order:2845-fkc3
 //
+//
+// Design: openspec/changes/small-host-npu-local-models/design.md section 9
+// (SMALL-HOST-4). Not a @trace: the change is not archived, so no spec yet.
 // ORDER 2848-iybw: on a low-RAM Windows host the tray picks the home model
 // beside the embedder from the RAM measured NOW, not from a constant.
 //
