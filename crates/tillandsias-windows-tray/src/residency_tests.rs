@@ -175,3 +175,25 @@ fn residency_swap_in_counts_only_the_replaced_home_as_room() {
     // ...but does when it replaces a resident 1.1 GB home.
     assert!(swap_fits(2_500, 1_100, &m));
 }
+
+#[test]
+fn residency_step_down_unloads_only_profile_chat_models_other_than_the_pick() {
+    let set = crate::role_preload::preload_set(crate::role_preload::ROLE_MAP_JSON, "windows-small")
+        .unwrap();
+    let resident: Vec<String> = [
+        "Qwen3-Embedding-0.6B-GGUF",
+        "Qwen3-4B-Instruct-2507-GGUF",
+        "someone-elses-model",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(
+        to_unload(&set, &resident, Some("Qwen3-1.7B-GGUF")),
+        ["Qwen3-4B-Instruct-2507-GGUF"]
+    );
+    assert!(
+        to_unload(&set, &resident, Some("Qwen3-4B-Instruct-2507-GGUF")).is_empty(),
+        "keep unloads nothing"
+    );
+}

@@ -224,9 +224,50 @@ impl tillandsias_lemonade_relay::RoomCheck for TrayRoom {
         let need = catalog_size_mib(model)?;
         let home = LAST.lock().unwrap_or_else(|p| p.into_inner()).clone()?.0;
         let home_need = home.as_deref().and_then(catalog_size_mib).unwrap_or(0);
-        Some(swap_fits(need, home_need, &measure_host(0)?))
+        let fits = swap_fits(need, home_need, &measure_host(0)?);
+        if !fits {
+            // A refusal is an event: re-pick now (RAM may have moved).
+            request_reevaluation(std::time::Duration::ZERO);
+        }
+        Some(fits)
     }
     fn report(&self) -> Option<(Option<String>, u64)> {
         LAST.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
+}
+
+/// The profile's chat ids resident now that are not the pick: the step-down
+/// (or step-up) unloads them. Only ids the plan owns (2844-8bbc); a model
+/// outside the profile is never touched.
+pub fn to_unload(
+    set: &crate::role_preload::PreloadSet,
+    resident: &[String],
+    home: Option<&str>,
+) -> Vec<String> {
+    resident
+        .iter()
+        .filter(|m| set.chat.contains(m) && Some(m.as_str()) != home)
+        .cloned()
+        .collect()
+}
+
+static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Re-evaluate once after `delay` (0: now): a load refusal, or the
+/// return-home timer after a dwell or a step-down. One pending at a time;
+/// no polling loop: a pick that is already the best schedules nothing.
+pub fn request_reevaluation(delay: std::time::Duration) {
+    use std::sync::atomic::Ordering;
+    if PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        PENDING.store(false, Ordering::SeqCst);
+        return;
+    };
+    rt.spawn(async move {
+        tokio::time::sleep(delay).await;
+        PENDING.store(false, Ordering::SeqCst);
+        crate::role_preload::tray_preload_roles().await;
+    });
 }

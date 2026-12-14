@@ -531,6 +531,23 @@ pub async fn fit_to_measured_ram(admin: &dyn EmbedAdmin, set: PreloadSet) -> Pre
         home = ?pick.home, why = pick.why, rejected = ?pick.rejected,
         "lemonade role preload: residency from measured RAM"
     );
+    for m in residency::to_unload(&set, &resident, pick.home.as_deref()) {
+        match admin.unload(&m).await {
+            Ok(()) => {
+                tracing::info!(model = %m, why = pick.why, "lemonade role preload: unloaded the previous home model")
+            }
+            Err(e) => {
+                tracing::warn!(model = %m, error = %e, "lemonade role preload: unload failed")
+            }
+        }
+    }
+    // Return-home timer: while a better rung was rejected or is dwelling,
+    // look again once after the dwell. At the best rung nothing is scheduled.
+    if pick.why == "dwell" || !pick.rejected.is_empty() {
+        residency::request_reevaluation(std::time::Duration::from_secs(
+            tillandsias_core::experts_rungs::UPGRADE_DWELL_SECS,
+        ));
+    }
     residency::trim_to(&set, pick.home.as_deref())
 }
 
