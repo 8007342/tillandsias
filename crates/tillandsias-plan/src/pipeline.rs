@@ -970,7 +970,8 @@ pub async fn run_grounded(
     cfg: &GroundedConfig,
     query: &str,
 ) -> Envelope {
-    let freshness = entry.freshness();
+    // 2870-3339: the entry's frame, aged against the forge's HEAD.
+    let freshness = entry.freshness().aged_against(&cfg.root);
     // 2778-zczq: through the Local Router when one answers.
     let (routed_cfg, route) = cfg.routed();
     let cfg = &routed_cfg;
@@ -1653,14 +1654,12 @@ pub fn run_retrieve(
     cfg: &GroundedConfig,
     query: &str,
 ) -> serde_json::Value {
-    let freshness = entry.freshness();
+    // 2870-3339: the entry's frame, aged against the forge's HEAD.
+    let freshness = entry.freshness().aged_against(&cfg.root);
     // 2778-zczq: the embedder goes through the Local Router when one answers.
     let (routed_cfg, route) = cfg.routed();
     let cfg = &routed_cfg;
-    let fresh = serde_json::json!({
-        "source_commit": freshness.source_commit(),
-        "indexed_at": freshness.indexed_at(),
-    });
+    let fresh = freshness.to_json();
     let unsupported = |reason: String, results: Vec<serde_json::Value>| {
         serde_json::json!({
             "confidence": "unsupported",
@@ -1669,6 +1668,7 @@ pub fn run_retrieve(
             "results": results,
             "freshness": fresh.clone(),
             "rag_source_commit": freshness.source_commit(),
+            "verify": crate::answer::VERIFY_REFUSAL_LINE,
         })
     };
     let Some(embed_base) = cfg.inference.embed_base.clone() else {
@@ -1800,6 +1800,7 @@ pub fn run_retrieve(
         "coverage_by_domain": coverage_by_domain,
         "freshness": fresh,
         "rag_source_commit": freshness.source_commit(),
+        "verify": crate::answer::VERIFY_ANSWER_LINE,
     });
     if let Some(r) = route {
         v["route"] = serde_json::json!(r);
@@ -3083,6 +3084,53 @@ mod tests {
                 "project"
             };
             assert_eq!(h["tier"], want, "{h}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ORDER 2870-3339: a retrieve answer carries indexed_at, source_commit,
+    /// an age against HEAD (typed token outside a repo) and the verify line,
+    /// on the retrieved path and on the refusal path alike.
+    #[test]
+    fn retrieve_answers_carry_age_and_the_verify_line() {
+        let root = fixture_root("retrieve-age-2870");
+        let entry = entry_with(
+            &root.join("entry"),
+            vec![chunk(0, "k0", "code", "src/a.rs")],
+            None,
+        );
+        let (synth, _) = counting_listener();
+        let cfg = cfg_with(
+            Some(embedding_stub("[1.0,0.0]")),
+            synth.clone(),
+            root.clone(),
+        );
+        let none = cfg_with(None, synth, root.clone());
+        let lines = [
+            crate::answer::VERIFY_ANSWER_LINE,
+            crate::answer::VERIFY_REFUSAL_LINE,
+        ];
+        for (v, want) in [
+            run_retrieve(&entry, &cfg, "x"),
+            run_retrieve(&entry, &none, "x"),
+        ]
+        .into_iter()
+        .zip(lines)
+        {
+            let want = if v["confidence"] == "unsupported" {
+                crate::answer::VERIFY_REFUSAL_LINE
+            } else {
+                want
+            };
+            assert!(v["freshness"]["indexed_at"].is_string(), "{v}");
+            assert!(v["freshness"]["source_commit"].is_string(), "{v}");
+            assert!(
+                v["freshness"]["age"]["commits_behind"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("unknown:")),
+                "{v}"
+            );
+            assert_eq!(v["verify"], want, "{v}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }
