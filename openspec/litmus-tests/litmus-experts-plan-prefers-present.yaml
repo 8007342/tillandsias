@@ -1,0 +1,40 @@
+# @trace spec:inference-policy-router, order:2844-8bbc, order:2773-wubi, order:2825-pfzq
+#
+# The experts plan ranks the models the host Lemonade already reports on disk
+# before any download candidate. Fixture: a fake /api/v1/models body; no
+# network, no real model. Negative control: a role nothing present fills
+# still yields needs-download and a dry-run would-start.
+name: litmus:experts-plan-prefers-present
+spec: inference-policy-router
+phase: pre-build
+description: >
+  A present fitting chat model becomes main with no download; a present model
+  too large for the budget is skipped for a smaller present one; a present
+  embedder fills the embed role; a role nothing present fills still needs a
+  download; --experts-download --dry-run shows no would-start for satisfied
+  roles; with nothing present the plan is unchanged; a loaded main model is
+  kept; a measured claim ranks ahead of size; the embedder is kept beside a smaller main when the budget is tight (darwin figures), a budget that fits only the embedder follows the rung table, and with plenty of RAM the largest main is unchanged; across a 4000-11000 MiB sweep main precedes every explainer (a present explainer is also a main candidate), and with no main no explainer is admitted.
+severity: high
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/experts_present_tests.rs
+  - cargo is available in PATH
+
+critical_path:
+  - step: "fourteen arms over a fake Lemonade model list"
+    command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- experts_inventory::present_tests 2>&1"
+    timeout_ms: 900000
+    expected_behavior: "test result: ok. 14 passed"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "test result: ok. 14 passed"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "experts-plan-prefers-present"
+
+rollback:
+  on_failure: "inspect with_present in crates/tillandsias-core/src/experts_rungs.rs and HostInventory::catalog in crates/tillandsias-headless/src/experts_inventory.rs"
+  command: "grep -n 'fn with_present\\|fn catalog\\|fn parse_lemonade_present' crates/tillandsias-core/src/experts_rungs.rs crates/tillandsias-headless/src/experts_inventory.rs"

@@ -452,7 +452,10 @@ for _, lane in ipairs(LANES) do
     local f = NEG_REL .. "/" .. lane.file
     if lane.how == "codex" then
         local s = fs.read(f)
-        fs.write(f, (s:gsub("\nforge%-plan\n", "\n")))
+        -- the whole server line, env forwards included (2830-svmj)
+        local stripped, n = s:gsub("\nforge%-plan[^\n]*\n", "\n")
+        if n ~= 1 then T:arm("setup: the codex server list has exactly one forge-plan line", false, "matched " .. n) end
+        fs.write(f, stripped)
     else
         local cfg = pj(fs.read(f))
         if lane.how == "opencode" then cfg.mcp["forge-plan"] = nil else cfg.mcpServers["forge-plan"] = nil end

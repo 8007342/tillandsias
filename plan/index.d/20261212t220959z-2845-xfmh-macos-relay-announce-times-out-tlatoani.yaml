@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: macos-relay-announce-times-out
+    order: 2845-xfmh
+    title: "macOS CLI lane: the Lemonade relay announce times out (5 s), so the forge never gets TILLANDSIAS_LEMONADE_URL"
+    status: ready
+    priority: p1
+    owner_host: macos
+    pickup_role: macos
+    release_target: forge-local-experts-milestone
+    unscoreable: "a transport fault; closure is an armed forge whose env carries TILLANDSIAS_LEMONADE_URL on a published release"
+    context: |
+      Measured 2026-12-12 on tlatoanis-macbook-air, v56.12.12.1, `TILLANDSIAS_LEMONADE_RELAY=1 tillandsias-tray --cloud
+      8007342/tillandsias --opencode`: `[opencode] lemonade relay announce: MacVz GuestTransport open timed out after 5s`;
+      the forge env had TILLANDSIAS_LEMONADE_UNAVAILABLE=relay-off and no TILLANDSIAS_LEMONADE_URL/TRANSPORT; Lemonade
+      held Qwen3-Embedding-0.6B-GGUF downloaded. Blocks 2764-kezp on the CLI lane.
+      FALSIFIED: "the guest serves one control-wire client at a time" (announce after the exec stream).
+      serve_listener_serves_a_second_client_while_the_first_stays_open passes against the real server.
+      A dev-tray reorder run could not reach the VM (Noise PSK refusal for a non-release build), so it was not measured.
+      Next suspects: the host-side VZ connect itself (5 s timeout in open_control_wire_stream), and the
+      ControlWireLanes fetch (LemonadeLanesRequest) in lemonade_relay.rs announce.
+    exit_criteria:
+      - "The timing out call is named, by a log line or a test that reproduces the 5 s timeout"
+      - "On a published release, an armed CLI forge's env carries TILLANDSIAS_LEMONADE_URL and resolve_embed_pair resolves through Lemonade"

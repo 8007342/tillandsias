@@ -5592,7 +5592,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # The release-runbook tag-order fixture moved to gate step 916-2262-bke7 (Lua).
 
     # ORDER 1140-i6ct. The HERMETIC half only. The live fixture
-    # (test-vault-shutdown-forwards-sigterm.sh) stops a real container and is
+    # (scripts/lua/test-vault-shutdown-forwards-sigterm.lua) stops a real container and is
     # deliberately NOT wired here — 1140-i6ct says in as many words that
     # wiring it would red every host whose image is behind trunk. This drives
     # its classifier with injected values, so it needs no podman and cannot
