@@ -782,6 +782,7 @@ specs:
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:experts-rungs-no-host-names
+  - litmus:experts-permissive-auto-download
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
   - litmus:capability-relay-disarm
@@ -1553,6 +1554,7 @@ specs:
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
+  - litmus:codex-mcp-spec-index-root
   - litmus:spec-index-build-window
   - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary

@@ -265,6 +265,8 @@ pub mod host_devices;
 mod experts_measure;
 // 2778-dy4p: the host's model inventory (Lemonade models, ollama tags); never pulls.
 mod experts_inventory;
+// 2825-pfzq: the host downloads permissive, fitting needs-download models (`--experts-download`).
+mod experts_download;
 // 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
 mod experts_probe_host;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
@@ -938,6 +940,15 @@ fn main() {
         std::process::exit(experts_measure::run_cli(effective_inference_tier()));
     }
 
+    // Order 2825-pfzq: download the permissive, fitting models the plan
+    // reports needs-download (host-side; machine tokens only).
+    if user_args.iter().any(|a| a == "--experts-download") {
+        std::process::exit(experts_download::run_cli(
+            effective_inference_tier(),
+            user_args.iter().any(|a| a == "--dry-run"),
+        ));
+    }
+
     // Order 2778-47r5: the agreement probe, OPT-IN only (it loads a model on a
     // device). One device per run, under a flock; refuses a device serving
     // the main model. Never run by tests, the gate or a launch.
@@ -1240,6 +1251,9 @@ fn main() {
         "--experts-plan",
         // Order 2778-47r5: dispatched early (experts_probe_host::run_cli).
         "--experts-probe",
+        // Order 2825-pfzq: dispatched early (experts_download::run_cli).
+        "--experts-download",
+        "--dry-run",
         "--status-check",
         "--ensure-enclave",
         // Order 1448-kmyn: dispatched early, listed here too (see --sync below).
@@ -26002,6 +26016,18 @@ async fn run_headless_async(
     let _ = std::thread::Builder::new()
         .name("warmth".into())
         .spawn(warmth::run_host);
+    // 2825-pfzq: in the background, measure, plan and download the
+    // permissive, fitting needs-download role models (one at a time, under
+    // the experts download lock). Never blocks launch; loads nothing, so the
+    // main model's load is untouched. On battery or metered it re-checks
+    // every 6 h, and again at the next launch. Off with
+    // TILLANDSIAS_EXPERTS_DOWNLOAD=0. Tokens go to the tracing log only.
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    let _ = experts_download::spawn_at_launch();
     // 2686-wvip (A1): the capability record (CAP) cache, Linux host only.
     // Reads the profile selector, the cached accel probe and the host-mode
     // decision; written atomically, 0444. Served as forge-plan://capability (A2).
@@ -44072,6 +44098,21 @@ mod mirror_seed_failure_tests {
             entry.contains(&format!("retry_msg \"{GIT_MIRROR_SEED_FAILURE_MARKER}")),
             "images/git/entrypoint.sh no longer prints {GIT_MIRROR_SEED_FAILURE_MARKER:?}; the launcher would never surface a seed failure"
         );
+    }
+
+    /// 2832-kbtq: the mirror's give-up datagram is what readiness parses.
+    #[test]
+    fn the_mirror_sends_the_not_ready_prefix_readiness_parses() {
+        // source-pin-ok: STATUS=not-ready: is the mirror->launcher interface (2832-kbtq)
+        let entry = include_str!("../../../images/git/entrypoint.sh");
+        let sent = format!("STATUS={}", tillandsias_podman::readiness::NOT_READY_PREFIX);
+        // source-pin-ok: the mirror's sd_notify text is the interface readiness parses
+        assert!(
+            entry.contains(&sent),
+            "images/git/entrypoint.sh no longer sends {sent:?}; a failed seed would wait out the 1205 s deadline again"
+        );
+        // source-pin-ok: the seed-failure branch must call notify_not_ready (2832-kbtq)
+        assert!(entry.contains("notify_not_ready \"$SEED_NOT_READY\""));
     }
 }
 
