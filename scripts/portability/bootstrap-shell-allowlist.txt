@@ -18,9 +18,11 @@ scripts/build-and-install-windows-local.ps1
 scripts/build-windows-tray.ps1
 scripts/clear-vault-host-credentials.ps1
 scripts/diagnose-windows.ps1
+scripts/extract-zip-entry.ps1
 scripts/install-windows.ps1
 scripts/measure-sc11-idle-cpu.ps1
 scripts/sign-windows-artifact.ps1
+scripts/test-extract-zip-entry.ps1
 scripts/test-sign-windows-artifact.ps1
 scripts/tray-diagnose.ps1
 # A PowerShell query the Windows capability probe runs with -File, because the command
