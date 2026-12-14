@@ -15,6 +15,8 @@
 --   6 CONTEXT   the startup context says "you are in a Tillandsias forge on host <name> (<os>), project
 --               <p>, lane <lane>; you push with git, not gh" (operator widening 2026-12-14)
 --   7 UNSET     without the variables it says host unknown (unknown), never a guess
+--   8 MCP       the forge-plan MCP server lists forge_host and one call returns the same line
+--   9 MCP UNSET without the variables forge_host says unknown
 --   5 PIN       the launcher pin and the decision rules this probe relies on exist in the
 --               launcher source (a probe of a variable nobody sets protects nothing)
 --
@@ -92,4 +94,32 @@ T:arm("6 CONTEXT: the startup context says it is a Tillandsias forge on host <na
 where, err = render({})
 T:arm("7 CONTEXT UNSET: an older launcher's forge reads host unknown (unknown), never a guess",
     where:find("on host unknown (unknown)", 1, true) ~= nil, "got: " .. where .. " " .. err)
+
+-- 8-9: the same fact from the forge-plan MCP server, as one no-argument tool call (forge_host).
+local SH = fixture.posix_shell()
+local function mcp(vars)
+    local e = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN,
+        TILLANDSIAS_PLAN_INDEX = ROOT .. "/plan/index.yaml" }
+    for k, x in pairs(vars) do e[k] = x end
+    local m = proc.run{ argv = { SH, ROOT .. "/images/default/config-overlay/mcp/forge-plan.sh" }, cwd = ROOT,
+        env_unset = { "TILLANDSIAS_*" }, env = e, timeout_ms = 60000,
+        stdin = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'
+            .. '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"forge_host","arguments":{}}}\n' }
+    local listed, said = false, ""
+    for l in (m.stdout or ""):gmatch("[^\r\n]+") do
+        local ok, j = pcall(json.parse, l)
+        if ok and j.id == 2 and j.result then
+            for _, t in ipairs(j.result.tools or {}) do listed = listed or t.name == "forge_host" end
+        elseif ok and j.id == 3 and j.result and j.result.content then said = j.result.content[1].text or "" end
+    end
+    return listed, said, (m.stderr or ""):sub(1, 300)
+end
+local listed, said, merr = mcp({ TILLANDSIAS_HOST_NAME = "macuahuitl", TILLANDSIAS_HOST_OS = "macos",
+    TILLANDSIAS_HOST_SOURCE = "name=input os=input", TILLANDSIAS_PROJECT = "tillandsias", TILLANDSIAS_AGENT = "local-models" })
+T:arm("8 MCP: forge-plan lists forge_host, and one call answers host, os, project, lane, git not gh",
+    listed and said == "host=macuahuitl os=macos source=name=input os=input; you are in a Tillandsias forge, project tillandsias, lane local-models; you push with git, not gh",
+    "listed=" .. tostring(listed) .. " said=" .. said .. " " .. merr)
+listed, said, merr = mcp({})
+T:arm("9 MCP UNSET: without the launcher's variables forge_host says unknown, never a guess",
+    said:sub(1, 27) == "host=unknown os=unknown sou", "said=" .. said .. " " .. merr)
 T:finish()

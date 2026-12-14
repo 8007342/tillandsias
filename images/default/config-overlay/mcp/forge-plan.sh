@@ -1616,6 +1616,7 @@ while IFS= read -r line; do
 [
                 {"name":"plan_check","description":"Run integrity + schema validation on the plan ledger (shell: tillandsias-plan check)","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_status","description":"Get the status line of a packet by id or order number; detail=true adds the claim-relevant fields (title, owned_files, unscoreable, verifiable_closure, exit_criteria, the effective next_action and the newest events), each capped (order 1386-xht9)","inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"detail":{"type":"boolean"}},"required":["reference"]}},
+                {"name":"forge_host","description":"Which host this forge runs on: host, os, how the launcher knew, project and lane (order 2863-wyby). Inside a forge HOSTNAME and uname name the container.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"discipline_show","description":"BRANCH DISCIPLINE (order 1443-w79y). The project's branch-discipline seed (.tillandsias/branch-discipline.yaml) as JSON: level (0 bare, 1 integration branch + PRs, 2 work refs), per-rule enforcement (advised|warn|enforced), default_branch, integration branch per platform, work_ref and salvage grammar, and the seed's sha256 digest. source=default level=0 means the project has no seed and nothing is refused.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_ready","description":"List ready packets, optionally filtered by pickup role","inputSchema":{"type":"object","properties":{"role":{"type":"string"}}}},
                 {"name":"plan_blocked_by","description":"List packets directly blocked by a given packet","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
@@ -1673,6 +1674,10 @@ TOOLS_JSON
                     else
                         result=$(plan_query "status" "$ref")
                     fi
+                    ;;
+                "forge_host")
+                    # ORDER 2863-wyby: the launcher's host facts, read, never derived.
+                    result="host=${TILLANDSIAS_HOST_NAME:-unknown} os=${TILLANDSIAS_HOST_OS:-unknown} source=${TILLANDSIAS_HOST_SOURCE:-unset}; you are in a Tillandsias forge, project ${TILLANDSIAS_PROJECT:-unknown}, lane ${TILLANDSIAS_AGENT:-unknown}; you push with git, not gh"
                     ;;
                 "discipline_show")
                     # Order 1443-w79y. Same JSON as `discipline show --json`;
