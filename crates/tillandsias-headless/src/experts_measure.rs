@@ -267,13 +267,64 @@ pub(crate) fn report_with(
     inventory: &crate::experts_inventory::HostInventory,
 ) -> (serde_json::Value, bool) {
     let probe = MeasuredProbe { cache, versions };
-    let probe_section = crate::experts_probe_host::report_section(cache, versions);
-    match derive(
+    let plan = derive(
         m,
         &inventory.catalog(cache),
         &probe,
         inventory as &dyn ModelInventory,
-    ) {
+    );
+    report_of(m, cache, versions, inventory, plan)
+}
+
+/// 2845-fkc3: the report of what launch would pick: [`derive_steady`] over
+/// the saved plan memory, READ-ONLY (the memory is never written here), with
+/// each role marked kept, admitted or stepped-down against the saved plan,
+/// and any upgrade still waiting out its dwell.
+pub(crate) fn report_steady(
+    m: &Measurement,
+    cache: &ProbeCache,
+    versions: &BTreeMap<String, DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
+    prev: &tillandsias_core::experts_rungs::PlanMemory,
+    now: u64,
+) -> (serde_json::Value, bool) {
+    use tillandsias_core::experts_rungs::{Pick, derive_steady, role_changes, room_margin_mib};
+    let probe = MeasuredProbe { cache, versions };
+    let cat = inventory.catalog(cache);
+    let r = derive_steady(m, &cat, &probe, inventory as &dyn ModelInventory, prev, now);
+    let steady = r.as_ref().ok().map(|(p, mem)| {
+        let roles: serde_json::Map<String, serde_json::Value> =
+            role_changes(&cat, prev, &Pick::of(p))
+                .iter()
+                .map(|(role, c)| (role.to_string(), c.token().into()))
+                .collect();
+        serde_json::json!({
+            "roles": roles,
+            "room_margin_mib": room_margin_mib(m),
+            "pending_upgrade": mem.candidate,
+            "pending_since": mem.first_fit_at,
+            "memory_written": false,
+        })
+    });
+    let (mut v, ok) = report_of(m, cache, versions, inventory, r.map(|(p, _)| p));
+    if let Some(s) = steady {
+        v["steady"] = s;
+    }
+    (v, ok)
+}
+
+fn report_of(
+    m: &Measurement,
+    cache: &ProbeCache,
+    versions: &BTreeMap<String, DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
+    plan: Result<
+        tillandsias_core::experts_rungs::Plan,
+        tillandsias_core::experts_rungs::MeasurementRefusal,
+    >,
+) -> (serde_json::Value, bool) {
+    let probe_section = crate::experts_probe_host::report_section(cache, versions);
+    match plan {
         Ok(p) => (
             serde_json::json!({
                 "status_line": p.status_line(),
@@ -348,7 +399,13 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
     let inventory = crate::experts_inventory::read_host_inventory();
-    let (v, ok) = report_with(&m, &cache, &versions, &inventory);
+    // 2845-fkc3: what launch would pick, read-only over the saved memory.
+    let prev = crate::experts_probe_host::load_plan_memory();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (v, ok) = report_steady(&m, &cache, &versions, &inventory, &prev, now);
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     if ok {
         0

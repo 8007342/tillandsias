@@ -856,6 +856,277 @@ pub fn swap_floor_mib(ram_total_mib: u64) -> u64 {
     (ram_total_mib * HEADROOM_PERCENT / 100).max(MIN_FLOOR_MIB)
 }
 
+/// Available RAM minus the reservation and the swap floor: the RAM pool's
+/// budget before any placement ([`Budget::ram_budget_mib`]).
+pub fn ram_budget_mib(m: &Measurement) -> u64 {
+    m.ram_available_mib
+        .min(m.ram_total_mib.saturating_sub(m.ram_reserved_mib))
+        .saturating_sub(swap_floor_mib(m.ram_total_mib))
+}
+
+/// 2845-fkc3: how long a strictly better (main, embedder) must keep fitting
+/// with the margin before the plan steps up to it.
+pub const UPGRADE_DWELL_SECS: u64 = 300;
+
+/// 2845-fkc3: the room a NEW admission must leave beyond its need. It is the
+/// pool headroom ([`HEADROOM_PERCENT`], the share a GPU pool already keeps
+/// back) applied to the RAM budget, which is what is left AFTER the swap
+/// floor, so the floor is not counted twice. It is never less than
+/// [`REDERIVE_GRAIN_MIB`], the noise the measurement key already ignores.
+/// Keeping a resident plan does not need it: the margin is the band.
+pub fn room_margin_mib(m: &Measurement) -> u64 {
+    (ram_budget_mib(m) * HEADROOM_PERCENT / 100).max(REDERIVE_GRAIN_MIB)
+}
+
+/// 2845-fkc3: what the planner remembers between launches.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanMemory {
+    /// The previous plan's main, embedder and explainer models.
+    #[serde(default)]
+    pub main: Option<String>,
+    #[serde(default)]
+    pub embedder: Option<String>,
+    #[serde(default)]
+    pub explainer: Option<String>,
+    /// A strictly better pick that fits with the margin, and when it was
+    /// first seen to (UNIX seconds).
+    #[serde(default)]
+    pub candidate: Option<Pick>,
+    #[serde(default)]
+    pub first_fit_at: Option<u64>,
+}
+
+impl PlanMemory {
+    pub fn from_json(s: &str) -> Self {
+        serde_json::from_str(s).unwrap_or_default()
+    }
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+    fn pick(&self) -> Pick {
+        Pick {
+            main: self.main.clone(),
+            embedder: self.embedder.clone(),
+            explainer: self.explainer.clone(),
+        }
+    }
+}
+
+/// The models a plan places, by role.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pick {
+    #[serde(default)]
+    pub main: Option<String>,
+    #[serde(default)]
+    pub embedder: Option<String>,
+    #[serde(default)]
+    pub explainer: Option<String>,
+}
+
+impl Pick {
+    pub fn of(p: &Plan) -> Self {
+        let id = |o: &Option<Placement>| o.as_ref().map(|x| x.model.clone());
+        Pick {
+            main: id(&p.main),
+            embedder: id(&p.embedder),
+            explainer: id(&p.explainer),
+        }
+    }
+    fn remember(&self) -> PlanMemory {
+        PlanMemory {
+            main: self.main.clone(),
+            embedder: self.embedder.clone(),
+            explainer: self.explainer.clone(),
+            candidate: None,
+            first_fit_at: None,
+        }
+    }
+}
+
+/// Rank of a model in its role, best first; none ranks last. An explainer
+/// ranks by its rung first (explain-large above explain-small).
+fn rank(cat: &[Candidate], role: CatalogRole, id: &Option<String>) -> usize {
+    id.as_ref().map_or(usize::MAX, |id| {
+        cat.iter()
+            .filter(|c| c.role == role)
+            .position(|c| &c.id == id)
+            .map(|i| {
+                let rung = cat
+                    .iter()
+                    .find(|c| c.role == role && &c.id == id)
+                    .and_then(|c| c.rung)
+                    .map_or(0, |r| r as usize);
+                rung * 100_000 + i
+            })
+            .unwrap_or(usize::MAX - 1)
+    })
+}
+
+fn ranks(cat: &[Candidate], p: &Pick) -> [usize; 3] {
+    [
+        rank(cat, CatalogRole::Main, &p.main),
+        rank(cat, CatalogRole::Embedder, &p.embedder),
+        rank(cat, CatalogRole::Explainer, &p.explainer),
+    ]
+}
+
+/// Whether `a` is strictly better than `b`, in the order main, embedder,
+/// explainer: a later role never outweighs an earlier one.
+fn better(cat: &[Candidate], a: &Pick, b: &Pick) -> bool {
+    ranks(cat, a) < ranks(cat, b)
+}
+
+/// 2845-fkc3: what launch did to one role, against the previous plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RoleChange {
+    /// The same model as the previous plan.
+    Kept,
+    /// A new model, or a better one, that fitted with the margin.
+    Admitted,
+    /// A worse model or none: the previous one no longer fitted.
+    SteppedDown,
+    /// No model, as before.
+    None,
+}
+
+impl RoleChange {
+    pub fn token(self) -> &'static str {
+        match self {
+            RoleChange::Kept => "kept",
+            RoleChange::Admitted => "admitted",
+            RoleChange::SteppedDown => "stepped-down",
+            RoleChange::None => "none",
+        }
+    }
+}
+
+/// Per role (`main`, `embedder`, `explainer`), what `now` is against `prev`.
+pub fn role_changes(
+    cat: &[Candidate],
+    prev: &PlanMemory,
+    now: &Pick,
+) -> [(&'static str, RoleChange); 3] {
+    let (pr, nr) = (ranks(cat, &prev.pick()), ranks(cat, now));
+    let was = prev.pick();
+    let ids = [
+        (&was.main, &now.main),
+        (&was.embedder, &now.embedder),
+        (&was.explainer, &now.explainer),
+    ];
+    let names = ["main", "embedder", "explainer"];
+    std::array::from_fn(|i| {
+        let (w, n) = ids[i];
+        let c = match (w, n) {
+            (None, None) => RoleChange::None,
+            _ if w == n => RoleChange::Kept,
+            _ if nr[i] < pr[i] => RoleChange::Admitted,
+            _ => RoleChange::SteppedDown,
+        };
+        (names[i], c)
+    })
+}
+
+/// `cat` with the main, embedder and explainer roles each limited to the one
+/// model `keep` names (none when it names none).
+fn limited(cat: &[Candidate], keep: &Pick) -> Vec<Candidate> {
+    cat.iter()
+        .filter(|c| {
+            let k = match c.role {
+                CatalogRole::Main => &keep.main,
+                CatalogRole::Embedder => &keep.embedder,
+                CatalogRole::Explainer => &keep.explainer,
+            };
+            k.as_ref() == Some(&c.id)
+        })
+        .cloned()
+        .collect()
+}
+
+/// 2845-fkc3: [`derive`] with a margin and hysteresis, pure over
+/// (measurement, previous memory, now).
+///
+/// - A new admission or a step up needs need + [`room_margin_mib`]: the
+///   fresh plan is derived with the margin taken out of available RAM.
+/// - The previous main, embedder and explainer are kept while they still fit
+///   WITHOUT the margin, placed in that order (main, then embedder, then the
+///   explainer), so keeping an explainer never crowds out the other two.
+///   When only the explainer no longer fits, it alone steps down; when main
+///   or the embedder no longer fits, the plan steps down to the fresh one at
+///   once.
+/// - A strictly better pick (main first, then embedder, then explainer)
+///   replaces the kept one only after it has kept fitting with the margin
+///   for [`UPGRADE_DWELL_SECS`].
+/// - A loaded main is never evicted: [`derive`] keeps it in either plan.
+pub fn derive_steady(
+    m: &Measurement,
+    cat: &[Candidate],
+    probe: &dyn AgreementProbe,
+    inventory: &dyn ModelInventory,
+    prev: &PlanMemory,
+    now: u64,
+) -> Result<(Plan, PlanMemory), MeasurementRefusal> {
+    let mut strict_m = m.clone();
+    strict_m.ram_available_mib = m
+        .ram_available_mib
+        .min(m.ram_total_mib.saturating_sub(m.ram_reserved_mib))
+        .saturating_sub(room_margin_mib(m));
+    let fresh = derive(&strict_m, cat, probe, inventory)?;
+    let fresh_pick = Pick::of(&fresh);
+    let prev_pick = prev.pick();
+    if prev_pick == Pick::default() {
+        return Ok((fresh, fresh_pick.remember()));
+    }
+    // Keep: only the previous models, no margin. First all three, then main
+    // and embedder alone (the explainer steps down by itself).
+    let mut held = None;
+    for keep in [
+        prev_pick.clone(),
+        Pick {
+            explainer: None,
+            ..prev_pick.clone()
+        },
+    ] {
+        let kept = derive(m, &limited(cat, &keep), probe, inventory)?;
+        if Pick::of(&kept) == keep {
+            held = Some((kept, keep));
+            break;
+        }
+    }
+    let Some((mut kept, kept_pick)) = held else {
+        // Main or the embedder is below need without the margin.
+        return Ok((fresh, fresh_pick.remember()));
+    };
+    // What the limited catalog cannot say, the fresh plan does.
+    if kept.main.is_none() {
+        kept.main_reason = fresh.main_reason;
+    }
+    if kept.explainer.is_none() {
+        for r in kept.rungs.iter_mut() {
+            if r.status == "unavailable"
+                && let Some(f) = fresh.rungs.iter().find(|f| f.rung == r.rung)
+                && f.status == "unavailable"
+            {
+                *r = f.clone();
+            }
+        }
+    }
+    if !better(cat, &fresh_pick, &kept_pick) {
+        return Ok((kept, kept_pick.remember()));
+    }
+    let since = match (&prev.candidate, prev.first_fit_at) {
+        (Some(c), Some(t)) if *c == fresh_pick => t,
+        _ => now,
+    };
+    if now.saturating_sub(since) >= UPGRADE_DWELL_SECS {
+        return Ok((fresh, fresh_pick.remember()));
+    }
+    let mut mem = kept_pick.remember();
+    mem.candidate = Some(fresh_pick);
+    mem.first_fit_at = Some(since);
+    Ok((kept, mem))
+}
+
 struct Pool {
     /// Device keys drawing from this pool, best first.
     devices: Vec<String>,
@@ -1094,10 +1365,7 @@ pub fn derive(
     let full_cat = cat;
     let cat = admitted.as_slice();
     let floor = swap_floor_mib(m.ram_total_mib);
-    let ram_budget = m
-        .ram_available_mib
-        .min(m.ram_total_mib.saturating_sub(m.ram_reserved_mib))
-        .saturating_sub(floor);
+    let ram_budget = ram_budget_mib(m);
 
     // Experts models already loaded are ours to re-plan: their memory returns
     // to the pool they sit on. Main (and unknown-lane) models are never touched.

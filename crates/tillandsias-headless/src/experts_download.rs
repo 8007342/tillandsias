@@ -1031,44 +1031,87 @@ pub(crate) fn plan_now(tier: &str) -> Result<(Budgets, Vec<Candidate>), i32> {
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
     let inventory = crate::experts_inventory::read_host_inventory();
-    plan_from(&m, &cache, &versions, &inventory)
+    // 2845-fkc3: the previous plan's main and embedder, beside the probe cache.
+    let prev = crate::experts_probe_host::load_plan_memory();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (b, cands, mem) = plan_from_steady(&m, &cache, &versions, &inventory, &prev, now)?;
+    if let Err(e) = crate::experts_probe_host::save_plan_memory(&mem) {
+        tracing::warn!(error = %e, "experts plan: could not save the plan memory");
+    }
+    Ok((b, cands))
 }
 
-/// Pure half of [`plan_now`] (the fixture seam, 2844-8bbc).
+/// Pure half of [`plan_now`] (the fixture seam, 2844-8bbc), with no memory.
+#[cfg(test)]
 pub(crate) fn plan_from(
     m: &tillandsias_core::experts_rungs::Measurement,
     cache: &tillandsias_core::experts_probe::ProbeCache,
     versions: &std::collections::BTreeMap<String, tillandsias_core::experts_probe::DeviceVersions>,
     inventory: &crate::experts_inventory::HostInventory,
 ) -> Result<(Budgets, Vec<Candidate>), i32> {
+    let none = tillandsias_core::experts_rungs::PlanMemory::default();
+    plan_from_steady(m, cache, versions, inventory, &none, 0).map(|(b, c, _)| (b, c))
+}
+
+/// Pure half of [`plan_now`] over the previous plan memory and the time
+/// (2845-fkc3). The room a download may take keeps the margin back, so a role
+/// that only fits without it is never fetched.
+pub(crate) fn plan_from_steady(
+    m: &tillandsias_core::experts_rungs::Measurement,
+    cache: &tillandsias_core::experts_probe::ProbeCache,
+    versions: &std::collections::BTreeMap<String, tillandsias_core::experts_probe::DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
+    prev: &tillandsias_core::experts_rungs::PlanMemory,
+    now: u64,
+) -> Result<
+    (
+        Budgets,
+        Vec<Candidate>,
+        tillandsias_core::experts_rungs::PlanMemory,
+    ),
+    i32,
+> {
     use tillandsias_core::experts_probe::MeasuredProbe;
-    use tillandsias_core::experts_rungs::{ModelInventory, derive};
+    use tillandsias_core::experts_rungs::{
+        ModelInventory, derive_steady, ram_budget_mib, room_margin_mib,
+    };
     // 2844-8bbc: present models rank before any download candidate.
     let catalog = inventory.catalog(cache);
     let probe = MeasuredProbe { cache, versions };
-    let plan = derive(m, &catalog, &probe, inventory as &dyn ModelInventory).map_err(|_| 3)?;
+    let (plan, mem) = derive_steady(
+        m,
+        &catalog,
+        &probe,
+        inventory as &dyn ModelInventory,
+        prev,
+        now,
+    )
+    .map_err(|_| 3)?;
     let gpu_mib = m
         .devices
         .iter()
         .filter_map(|d| d.vram_free_mib.or(d.vram_total_mib))
         .max()
         .unwrap_or(0);
-    let budget_mib = plan.budget.ram_budget_mib.max(gpu_mib);
+    let budget_mib = ram_budget_mib(m).max(gpu_mib);
     let cands: Vec<Candidate> = plan
         .needs_download
         .iter()
         .filter_map(|n| catalog.iter().find(|c| c.id == n.model).cloned())
         .collect();
-    let room_mib = plan
-        .budget
-        .ram_budget_mib
-        .saturating_sub(plan.budget.ram_new_resident_mib);
+    let room_mib = ram_budget_mib(m)
+        .saturating_sub(plan.budget.ram_new_resident_mib)
+        .saturating_sub(room_margin_mib(m));
     Ok((
         Budgets {
             fit_mib: budget_mib,
             room_mib,
         },
         cands,
+        mem,
     ))
 }
 
