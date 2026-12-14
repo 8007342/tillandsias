@@ -206,7 +206,6 @@ scripts/lua/test-tray-surface-parity-gate.lua
 scripts/lua/test-uninstall-confirms-before-destroying.lua
 scripts/lua/test-uninstall-keeps-models.lua
 scripts/lua/test-validator-surface-currency.lua
-scripts/lua/test-vault-shutdown-fixture-classifier.lua
 scripts/lua/test-warm-tier-model.lua
 scripts/lua/test-windows-host-capability-probe.lua
 scripts/lua/test-worktree-boundary-guard.lua
