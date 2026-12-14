@@ -558,6 +558,7 @@ specs:
   - litmus:forge-experts-stale-source-honesty
   - litmus:forge-experts-discoverability-shape
   - litmus:forge-experts-ephemerality-shape
+  - litmus:forge-facts-affordances
   - litmus:plan-answer-envelope-citability
   - litmus:citation-frame-and-caller-relation
   - litmus:methodology-path-query-citability

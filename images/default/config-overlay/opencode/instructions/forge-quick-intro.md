@@ -42,3 +42,27 @@ The host runs several small models at once. Split a task into 2–4 independent
 pieces and hand them to `lemon-*` subagents **in the same message** (several
 task calls at once), each with its own expert questions. Keep one editor per
 file; parallel helpers read, search, test and summarize.
+
+## Forge facts (each one cost a past agent many turns)
+
+@trace order:2870-5zz8
+
+- **No `gh`, no GitHub credential, by design.** Do not run `gh auth`, look for
+  tokens or try to open a pull request. Landing is: `git push origin
+  work/<order>`, then publish your `READY:` event to trunk with
+  `scripts/push-plan-fragments-to-trunk.sh`. The coordinator opens the PR and
+  the land queue gates and merges it. When the push and the READY event are on
+  origin, **report and stop**; do not wait in a loop for a RULING or LANDED.
+- **Where you are.** You are in a forge container, not on the host:
+  `$HOSTNAME` and `uname` name the container, and `hostname` is not
+  installed. `$TILLANDSIAS_HOST_KIND` says `forge`; the `forge_host` MCP tool
+  (where present) names the real host, OS, project and lane.
+- **`tillandsias-plan` is the toolbox.** `tillandsias-plan --help` lists every
+  command. Lua scripts need its sandbox: run them as `tillandsias-plan script
+  run scripts/lua/<x>.lua -- <args>`; plain `lua` cannot load `common.*`.
+- **The shell is already non-interactive.** Pagers, editors and credential
+  prompts are off (`GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, ...). Write plain
+  `git log`, `git commit -m`, with no `CI=true ...` prefix.
+- **The forge-sized gate is `./build.sh --floor`.** `./build.sh --check` can
+  fail here for reasons outside your change (the forge has no rustup, so the
+  toolchain pin is inert); record that as a finding and move on.

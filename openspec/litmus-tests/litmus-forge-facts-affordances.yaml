@@ -1,0 +1,33 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2870-5zz8
+#
+# Operator 2026-12-14: a local-model agent's forge transcript showed turns lost
+# to gh, `tillandsias-plan --help`, interactive-shell fears, `hostname` and
+# waiting after READY. The forge's OpenCode overlay and entrypoint answer each.
+name: litmus:forge-facts-affordances
+spec: forge-environment-discoverability
+phase: pre-build
+description: forge-quick-intro.md states the forge facts (no gh by design, READY then report and stop, hostname absent, tillandsias-plan --help and script run, non-interactive shell, --floor); entrypoint-forge-opencode.sh exports GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, GIT_PAGER, PAGER, GIT_EDITOR and GIT_MERGE_AUTOEDIT defaults; tillandsias-plan --help exits 0 listing its commands.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary)
+
+critical_path:
+  - step: "the forge states its facts and its shell is non-interactive"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-facts-affordances.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:forge-facts-affordances:3 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "forge facts stated"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "forge-facts-affordances"
+
+rollback:
+  on_failure: "read the FAIL arm: a fact left forge-quick-intro.md, an export left entrypoint-forge-opencode.sh, or tillandsias-plan --help stopped answering"
+  command: "tillandsias-plan script run scripts/lua/test-forge-facts-affordances.lua"
