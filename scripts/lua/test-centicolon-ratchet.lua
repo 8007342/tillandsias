@@ -44,7 +44,7 @@ fs.write(H.rel .. "/openspec/litmus-tests/unbound-grandfathered.txt", "")
 fs.write(H.rel .. "/openspec/litmus-tests/litmus-a.yaml", LITMUS)
 local litmus_hash = T:run{ SH, "-s", "--", H.abs .. "/openspec/litmus-tests/litmus-a.yaml", stdin = 'if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi\n' }
 local DIGEST = (litmus_hash.stdout or ""):match("^%x+")
-local function green() fs.write(W.rel .. "/log.jsonl", '{"ts":"2026-09-26T01:00:00Z","host":"fixture","step":"' .. L .. 'a-file","status":"pass","digest":"' .. DIGEST .. '","spec":"alpha","spec_digest":"' .. hash.sha256(fs.read(H.rel .. "/openspec/specs/alpha/spec.md")) .. '"}\n') end
+local function green() fs.write(W.rel .. "/log.jsonl", '{"ts":"2026-09-26T01:00:00Z","host":"fixture","step":"' .. L .. 'a-file","status":"pass","digest":"' .. DIGEST .. '","spec":"alpha","spec_digest":"' .. hash.sha256(fs.read(H.rel .. "/openspec/specs/alpha/spec.md")) .. '","passed_steps":["s"]}\n') end
 local function ungreen() fs.write(W.rel .. "/log.jsonl", "") end
 local function run(arg, script)
     local argv = { PLAN, "script", "run", script or ROOT .. "/scripts/lua/check-centicolon-ratchet.lua" }
