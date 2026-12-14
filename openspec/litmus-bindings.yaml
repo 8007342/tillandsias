@@ -190,6 +190,7 @@ specs:
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
   - litmus:stack-ledger-scoped-ratchet
+  - litmus:no-direct-plan-bin-env-ratchet
   - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
@@ -257,6 +258,7 @@ specs:
   - litmus:stable-channel-shape
   - litmus:promote-stable-enqueues-website-update
   - litmus:smoke-release-channel-shape
+  - litmus:windows-release-extract-without-unzip
   - litmus:cycle-batch-triage-shape
   - litmus:harness-affinity-selection-shape
   - litmus:capability-routing-shape
@@ -530,6 +532,7 @@ specs:
 - spec_id: forge-environment-discoverability
   status: active
   litmus_tests:
+  - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape
@@ -1426,6 +1429,7 @@ specs:
   litmus_tests:
   - litmus:observability-convergence-shape
   - litmus:observability-convergence-script-shape
+  - litmus:centicolon-grader-attribution
   coverage_ratio: 75
   last_verified: '2026-05-31'
 - spec_id: observability-metrics

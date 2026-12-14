@@ -1,0 +1,35 @@
+# @trace spec:forge-environment-discoverability, order:2836-yxxa, order:2717-c77j
+#
+# 2717-c77j puts each local model's MEASURED claim on the capability record
+# (models.*.claim). Nothing printed it, so a small model on a low-RAM forge was
+# never told what it can and cannot be handed. `tellme models` prints one line
+# per claimed model with its context bound, nothing for an unclaimed model.
+# Red before 2836-yxxa: tellme had no models subcommand.
+name: litmus:tellme-prints-model-claims
+spec: forge-environment-discoverability
+phase: pre-build
+description: tellme models prints one claim line per claimed model (id, context, roles, realistic text, source), none for unclaimed models, a no-claims note, and a nonzero no-record line
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains images/default/cli/tellme
+  - jq is available in PATH
+
+critical_path:
+  - step: "tellme models against fixture capability records: claim line shape, cardinality, no-role, no-claims, missing record"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-tellme-models-claims.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:tellme-models-claims:"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "ok:tellme-models-claims:5 arms"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "tellme-prints-model-claims"
+
+rollback:
+  on_failure: "inspect models_claims in images/default/cli/tellme"
+  command: "grep -n 'models_claims\\|2836-yxxa' images/default/cli/tellme"

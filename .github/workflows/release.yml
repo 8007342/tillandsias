@@ -962,7 +962,12 @@ jobs:
           cp "${ZIP}" tillandsias-windows-x64.zip
           # Also publish the bare tray exe for operators who want a single
           # portable file with no unzip step.
-          unzip -o -j "${ZIP}" 'tillandsias-tray.exe' -d .
+          # Not unzip: the windows runner image dropped it (v56.12.12.1, run
+          # 48952128698, exit 127). The helper uses .NET's ZipFile via pwsh,
+          # flattens like unzip -j, and refuses an absent or ambiguous entry
+          # (2828-wdvt; fixture scripts/test-extract-zip-entry.ps1).
+          command -v pwsh >/dev/null 2>&1 || { echo "pwsh not found: it is needed to extract tillandsias-tray.exe from ${ZIP} (scripts/extract-zip-entry.ps1)"; exit 127; }
+          pwsh -NoProfile -File ../scripts/extract-zip-entry.ps1 -Zip "${ZIP}" -Name 'tillandsias-tray.exe' -Dest .
           test -s tillandsias-tray.exe || { echo "zip carried no tillandsias-tray.exe"; exit 1; }
           # The packaging script writes SHA256SUMS-windows WITHOUT a trailing
           # newline. Appending straight onto that concatenates the first new

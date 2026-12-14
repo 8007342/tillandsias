@@ -431,8 +431,50 @@ plan_refresh_key() {
         done <<< "$deps"
         for f in Cargo.lock rust-toolchain.toml "$bin"; do [ -f "$f" ] && printf '%s\n' "$f"; done
     } > "$_RUNDIR/plan-refresh-inputs" || return 1
-    git hash-object --stdin-paths < "$_RUNDIR/plan-refresh-inputs" 2>/dev/null \
-        | git hash-object --stdin 2>/dev/null
+    # ORDER 2835-yu7t: AND THE TREES THE BINARY IS BUILT FROM. The dep-info is
+    # the LAST build's list, so a source the last build never read (a new module,
+    # a client crate the plan crate newly depends on, lib/lua/common) could not
+    # move the key and the refresh was skipped on a candidate that changed it.
+    # The tree ids of crates/ and lib/lua/common at HEAD (the merged candidate)
+    # close that: any change under either forces the refresh.
+    local blobs trees=""
+    blobs="$(git hash-object --stdin-paths < "$_RUNDIR/plan-refresh-inputs" 2>/dev/null)" || return 1
+    for f in crates lib/lua/common; do
+        trees="$trees$f $(git rev-parse -q --verify "HEAD:$f" 2>/dev/null || echo none)
+"
+    done
+    printf '%s\n%s' "$blobs" "$trees" | git hash-object --stdin 2>/dev/null
+}
+
+# ── ORDER 2835-yu7t: THE BINARY THAT JUDGES A CANDIDATE IS BUILT FROM IT ─────
+# Run314 evicted #2353 twice at the before-gate bound litmus with
+# could-not-run:stale-plan-binary: the binary that ran its fixtures carried
+# 0.1.0+<another tree's revision>. So before ANY bound litmus the binary's own
+# label (build-id, baked by build.rs) must equal the revision of the tree in
+# front of it (source-revision, the same hash computed at runtime over the
+# checkout). A mismatch refuses BY NAME, before a fixture runs, and evicts
+# nobody: it is this host's binary, not the candidate, that is wrong.
+#   refused:land-queue:plan-binary-skew:<want=tree>:<have=binary>
+# PLAN_LABEL_CHECK: 1 on, 0 off, empty (default) = on whenever PLAN_REFRESH is
+# (a queue that refreshes must prove the refresh took). PLAN_LABEL_BIN is the
+# binary asked; empty means $PLAN, the one the bound litmus runs under.
+PLAN_LABEL_CHECK="${TILLANDSIAS_LAND_QUEUE_PLAN_LABEL_CHECK-}"
+PLAN_LABEL_BIN="${TILLANDSIAS_LAND_QUEUE_PLAN_LABEL_BIN-}"
+plan_label_check_enabled() {
+    case "$PLAN_LABEL_CHECK" in 1) return 0 ;; 0) return 1 ;; esac
+    [ -n "$PLAN_REFRESH" ]
+}
+# plan_label_skew: 0 (and _pls_token set) when the binary is NOT this tree's.
+# A binary that cannot answer either question is skew too (unknown), never a pass.
+plan_label_skew() {
+    local bin="${PLAN_LABEL_BIN:-$PLAN}" want have
+    want="$("$bin" source-revision 2>/dev/null < /dev/null | head -n 1)"
+    have="$("$bin" build-id 2>/dev/null < /dev/null | head -n 1)"
+    want="${want##*+}"; have="${have##*+}"
+    want="${want//[^0-9A-Za-z]/}"; have="${have//[^0-9A-Za-z]/}"
+    if [ -n "$want" ] && [ "$want" = "$have" ]; then _pls_token=""; return 1; fi
+    _pls_token="refused:land-queue:plan-binary-skew:${want:-unknown}:${have:-unknown}"
+    return 0
 }
 
 delta_plan_only() {
@@ -799,9 +841,16 @@ bound_litmus_enabled() {
     [ -n "$BOUND_LITMUS" ] && { [ -n "${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS+x}" ] || [ -f scripts/lua/check-bound-prebuild-litmus.lua ]; }
 }
 # single_bound_litmus <when>: the single-path run (2723-zfsa). Returns 1 when it
-# evicted the candidate, 0 otherwise (ok, or could-not-run, which never evicts).
+# evicted the candidate, or (2835-yu7t) refused it for a plan binary not built
+# from its tree (skipped, never evicted); 0 otherwise (ok, or could-not-run).
 single_bound_litmus() {
     _lq_phase "$num" "$head" "bound-litmus-$1"
+    if plan_label_check_enabled && plan_label_skew; then
+        say "$_pls_token — #$num ($1): the plan binary was not built from this candidate's tree, so no bound litmus runs on it; not evicted; next candidate"
+        echo "  remedy: cargo build --release -p tillandsias-plan && bash scripts/check-plan-binary-current.sh, then run the queue again"
+        skipped=$((skipped + 1))
+        return 1
+    fi
     _blog="$_RUNDIR/pr-$num-bound-litmus.log"
     ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
     _brc=$?
@@ -1406,6 +1455,12 @@ train_diagnose() {
 train_bound_litmus() {
     local v i k="" cv tlog="$_RUNDIR/train-bound-litmus.log"
     local -a chain=()
+    # 2835-yu7t: never judge the union with a binary not built from it.
+    if plan_label_check_enabled && plan_label_skew; then
+        say "$_pls_token — train $ids ($1): the plan binary was not built from the union, so no bound litmus runs on it; nobody is evicted"
+        abandon plan-binary-skew
+        return 1
+    fi
     ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$tlog" 2>&1
     v="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog" | tail -n 1)"
     sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids $1/p" "$tlog"

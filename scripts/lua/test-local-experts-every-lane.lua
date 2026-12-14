@@ -395,7 +395,7 @@ fs.write(W.rel .. "/swap/proj/target/release/tillandsias-plan", table.concat({
 T:must{ "chmod", "+x", SW .. "/proj/target/release/tillandsias-plan" }
 local zq = { name = "experts_retrieve", arguments = { question = "how does the zorblax relay forward frames" } }
 local sw = drive(SRC_ABS .. "/mcp/forge-plan.sh", { cwd = SW .. "/proj", env = {
-        "unset TILLANDSIAS_PLAN_BIN TILLANDSIAS_PLAN_INDEX",
+        "unset TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_INDEX",
         "export HOME='" .. SW .. "/home' TILLANDSIAS_EXEC_ENV=runtime",
         "export TILLANDSIAS_EMBED_ENDPOINT='" .. ENDPOINT .. "'",
         "export TILLANDSIAS_REPO_ROOT='" .. PROJ .. "' TILLANDSIAS_INFERENCE_ENDPOINT='" .. ENDPOINT:gsub("/v1$", "") .. "'",
