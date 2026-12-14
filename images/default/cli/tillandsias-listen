@@ -144,11 +144,13 @@ def main(argv):
     rest = [a for a in argv if a != "--allow-tracked"]
     if len(rest) != 1 or rest[0].startswith("-"):
         sys.stderr.write(f"refused:{TOOL}:usage: tillandsias-listen DIR [--allow-tracked]\n")
+        sys.stderr.write("remedy: pass one directory of audio files instead, e.g. `tillandsias-listen ./candidates`\n")
         return 2
     try:
         return listen(rest[0], allow)
     except Refusal as r:
         sys.stderr.write(f"refused:{TOOL}:{r.reason}: {r.detail}\n")
+        sys.stderr.write(f"remedy: `{TOOL} --help` says what each reason means and what to run instead\n")
         return 2
 
 
