@@ -12,6 +12,9 @@
 --   2 SET       with them, one call prints host=<name> os=<os>
 --   3 HALF      a name without an OS still fails, naming only the OS
 --   4 UNKNOWN   the launcher's honest `unknown` is unmeasured, with its reason, never ok
+--   6 CONTEXT   the startup context says "you are in a Tillandsias forge on host <name> (<os>), project
+--               <p>, lane <lane>; you push with git, not gh" (operator widening 2026-12-14)
+--   7 UNSET     without the variables it says host unknown (unknown), never a guess
 --   5 PIN       the launcher pin and the decision rules this probe relies on exist in the
 --               launcher source (a probe of a variable nobody sets protects nothing)
 --
@@ -68,4 +71,25 @@ T:arm("5 PIN: both forge builders call the helper, and its rule tests exist",
         and hid:find("fn a_wsl2_guest_is_windows_and_never_linux", 1, true) ~= nil
         and hid:find("fn a_toolbox_node_name_is_never_the_host_name", 1, true) ~= nil,
     "builder calls=" .. calls)
+
+-- 6-7 (operator widening, 2026-12-14): the startup context every in-forge agent reads first says
+-- plainly that this IS a forge, on which host, for which project and lane, and that it pushes with
+-- git, not gh. Rendered by the real renderer from the real template.
+local function render(vars)
+    local e = { PATH = env.get("PATH"), HOME = env.get("HOME"),
+        STARTUP_CTX_TEMPLATE = ROOT .. "/images/default/lua/startup-context.md.tmpl",
+        project_name = "tillandsias", agent_name = "local-models" }
+    for k, x in pairs(vars) do e[k] = x end
+    local r = proc.run{ argv = { PLAN, "script", "run", "--helper", "images/default/lua/startup-context.lua", "--", "render" },
+        cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, env = e, timeout_ms = 60000 }
+    local out = (r.stdout or ""):gsub("\r", "")
+    return out:match("%*%*Where you are%*%*: ([^\n]*)") or "", (r.stderr or ""):sub(1, 300)
+end
+local where, err = render({ TILLANDSIAS_HOST_NAME = "macuahuitl", TILLANDSIAS_HOST_OS = "macos" })
+T:arm("6 CONTEXT: the startup context says it is a Tillandsias forge on host <name> (<os>), project, lane, git not gh",
+    where == "you are in a Tillandsias forge on host macuahuitl (macos), project tillandsias, lane local-models; you push with git, not gh.",
+    "got: " .. where .. " " .. err)
+where, err = render({})
+T:arm("7 CONTEXT UNSET: an older launcher's forge reads host unknown (unknown), never a guess",
+    where:find("on host unknown (unknown)", 1, true) ~= nil, "got: " .. where .. " " .. err)
 T:finish()
