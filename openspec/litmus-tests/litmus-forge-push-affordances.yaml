@@ -8,7 +8,7 @@
 name: litmus:forge-push-affordances
 spec: forge-environment-discoverability
 phase: pre-build
-description: the forge gh shim prints one push-lane line and exits 1 without reading input, the image links it ahead of /usr/bin/gh, and no forge refusal outside a shrink-only baseline lacks its alternative
+description: the forge gh shim prints one push-lane line and exits 1 without reading input, the image links it ahead of /usr/bin/gh, and no forge refusal outside a shrink-only baseline lacks its alternative; every top-level scripts/lua/*.lua is 100755 with the runner shebang and runs directly
 severity: medium
 size: instant
 
@@ -24,7 +24,7 @@ critical_path:
 observability:
   traces:
     - "@trace spec:forge-environment-discoverability"
-  expected_log: "ok:forge-push-affordances:4 arms"
+  expected_log: "ok:forge-push-affordances:6 arms"
   log_fields:
     spec: "forge-environment-discoverability"
     test: "forge-push-affordances"
