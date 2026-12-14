@@ -25166,6 +25166,9 @@ mod metrics_server;
 
 #[cfg(feature = "tray")]
 mod tray;
+// 2867-9nkg: the tray's Lemonade web client item.
+#[cfg(feature = "tray")]
+mod lemonade_web;
 
 // @trace spec:mcp-tool-socket (order 1713-1dnx: host-services, so the VM
 // guest's forges get a listener too)
