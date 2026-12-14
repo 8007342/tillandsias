@@ -135,6 +135,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "Lemonade local router (in-forge)",
       "options": {
+        "timeout": 1800000,
         "baseURL": "http://localhost:13306/v1"
       },
       "models": {

@@ -16,7 +16,8 @@
 --   4 BUSY       live: two 503 busy replies with retry_after, then success: the
 --                router waits and returns the model's answer
 --   5 BUSY-CAP   live: always busy: after 1 + 4 tries the answer says
---                "resource busy, try again"; no /load; /v1/route stays local
+--                "resource busy, try again" as a retryable 503 + Retry-After
+--                (2865-85zs); no /load; /v1/route stays local
 --   6 RESIDENT   live, linux: 3 models loaded and the CODE override not loaded:
 --                the router picks a loaded model instead of evicting one
 --   7 FORECAST   live: a forecast hook answering admit:false makes the router
@@ -194,7 +195,7 @@ else
     local _, _, o5, s5 = live(4, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     local _, _, o5b = live(5, "/v1/route", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     arm("5 BUSY-CAP always busy: 1+4 tries, a resource-busy answer, no /load, /v1/route stays local",
-        o5:find("resource busy, try again in a minute, and wait longer each time", 1, true) ~= nil and o5:find("HTTP/1.1 200", 1, true) ~= nil
+        o5:find("resource busy, try again in a minute, and wait longer each time", 1, true) ~= nil and o5:find("HTTP/1.1 503", 1, true) ~= nil and o5:lower():find("retry-after", 1, true) ~= nil
             and s5.chat == 5 and s5.load == 0 and o5b:find('"target":"local"', 1, true) ~= nil,
         "chat=" .. tostring(s5.chat) .. " load=" .. tostring(s5.load) .. " " .. o5 .. " ROUTE " .. o5b)
     local m6, _, o6 = live(6, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=linux",
@@ -219,7 +220,7 @@ else
     local _, _, o10, s10 = live(8, "/v1/chat/completions", CODE_TURN,
         with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm"))
     arm("10 POOL-FULL llm pool full (embedding pool empty), lemond never busy: busy answer, no judge/chat call, no eviction",
-        o10:find("resource busy, try again", 1, true) ~= nil and o10:find("HTTP/1.1 200", 1, true) ~= nil
+        o10:find("resource busy, try again", 1, true) ~= nil and o10:find("HTTP/1.1 503", 1, true) ~= nil and o10:lower():find("retry-after", 1, true) ~= nil
             and s10.chat == 0 and s10.judge == 0 and s10.evict == 0 and s10.load == 0,
         "chat=" .. tostring(s10.chat) .. " judge=" .. tostring(s10.judge) .. " evict=" .. tostring(s10.evict) .. " " .. o10)
     local m11, _, o11, s11 = live(9, "/v1/chat/completions", CODE_TURN,

@@ -18,7 +18,8 @@
 --               the config (lemonade_opencode_config leaves it in place)
 --   6 FAILSOFT  live: node runs the router against an unreachable Lemonade;
 --               /health answers, and a chat completion (plain and streamed)
---               is a 200 whose text says Lemonade is unreachable. Skipped
+--               is a 503 whose error says Lemonade is unreachable, so OpenCode
+--               retries it (2865-85zs; a 200 turn before). Skipped
 --               (named, not passed) when node is not on PATH.
 --   7 DEFAULTS  (order 2553-lxbn) the router names the benchmark-picked role
 --               defaults (cheatsheets/runtime/lemonade-role-model-benchmark.md),
@@ -130,12 +131,12 @@ else
     local o = r6.stdout or ""
     local plain = o:match("PLAIN:([^\n]*)") or ""
     local stream = o:match("STREAM:([^\n]*)") or ""
-    arm("6 FAILSOFT live: /health ok; plain and streamed completions are 200 and say Lemonade is unreachable",
+    arm("6 FAILSOFT live: /health ok; plain and streamed completions are a retryable 503 saying Lemonade is unreachable",
         o:find('HEALTH:{"status":"ok"', 1, true) ~= nil
-            and plain:find("HTTP200", 1, true) ~= nil and plain:find("Lemonade is unreachable", 1, true) ~= nil
-            and plain:find('"chat.completion"', 1, true) ~= nil
-            and stream:find("HTTP200", 1, true) ~= nil and stream:find("Lemonade is unreachable", 1, true) ~= nil
-            and stream:find("data: [DONE]", 1, true) ~= nil,
+            and plain:find("HTTP503", 1, true) ~= nil and plain:find("Lemonade is unreachable", 1, true) ~= nil
+            and plain:find('"error"', 1, true) ~= nil
+            and stream:find("HTTP503", 1, true) ~= nil and stream:find("Lemonade is unreachable", 1, true) ~= nil
+            and stream:find("data: [DONE]", 1, true) == nil,
         o .. (r6.stderr or ""))
 end
 
