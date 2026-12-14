@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:660-ryhn, spec:ci-release, order:2386-lrg1
 -- @env TMPDIR
 --

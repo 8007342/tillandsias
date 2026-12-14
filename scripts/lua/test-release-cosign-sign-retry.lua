@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2787-j53e, spec:ci-release
 -- inputs: .github/workflows/release.yml lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:1506-ssb5, order:1746-4q34, order:2368-efqj, openspec/changes/fleet-messaging-poc/specs/fleet-messaging/spec.md
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-as-only-runtime, order:2327-ahqf
 --
 -- test-forge-no-raw-podman.lua — the headless crate launches podman through the idiomatic layer

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, spec:tillandsias-vault, spec:podman-secrets-integration, order:2785-pn35
 -- @env PATH
 --

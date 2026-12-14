@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:448, spec:cheatsheet-tooling, order:2340-psb5
 -- @env PATH HOME
 --

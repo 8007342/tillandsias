@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env XDG_CONFIG_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS HOME USER PATH TILLANDSIAS_REPO_ROOT
 -- @trace order:856-s56y, order:2743-hqkg
 -- freshness: ported 2026-12-09 lenovinha (order 2743-hqkg) from scripts/install-cycle-timer.sh

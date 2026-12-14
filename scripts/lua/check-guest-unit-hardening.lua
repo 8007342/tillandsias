@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_GUEST_UNIT_ROOT
 -- @read-env TILLANDSIAS_GUEST_UNIT_ROOT
 -- @trace spec:vm-provisioning-lifecycle, spec:vsock-transport, order:1533-ew3n

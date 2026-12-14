@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1746-2szd, order:1649-xqet
 -- @env TILLANDSIAS_BROWSER_CLAIM_DOCS TILLANDSIAS_BROWSER_CLAIM_CONTAINERFILES
 --

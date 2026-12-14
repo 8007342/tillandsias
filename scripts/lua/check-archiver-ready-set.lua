@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2186-niam, order:831-ezea, order:911-m7js, order:923-ws3r, order:965-sxec, order:1074-96z9, order:2644-5mi4
 -- @env TILLANDSIAS_HOST_KIND TILLANDSIAS_HOST_ID HOSTNAME CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --

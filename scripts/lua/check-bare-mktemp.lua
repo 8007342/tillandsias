@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1619-7i9r
 -- @env TILLANDSIAS_BARE_MKTEMP_SCAN_DIR TILLANDSIAS_BARE_MKTEMP_FLOOR
 --

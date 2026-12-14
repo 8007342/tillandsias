@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2235-zkmx, order:2672-nn9p
 -- @env LANG
 --

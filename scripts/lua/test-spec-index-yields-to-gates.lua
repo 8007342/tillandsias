@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2286-5agy
 --
 -- test-spec-index-yields-to-gates.lua — a hook-started spec-index rebuild waits

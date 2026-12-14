@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:subdomain-routing-via-reverse-proxy, order:2380-psba
 -- @env PATH HOME
 --

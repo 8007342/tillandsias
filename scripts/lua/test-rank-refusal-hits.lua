@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1494-kkbi, order:1247-amcu, order:2245-pf7x
 --
 -- test-rank-refusal-hits.lua — the bare-refusal ranker orders by what agents

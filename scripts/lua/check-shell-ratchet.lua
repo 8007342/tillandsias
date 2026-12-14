@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1384-bxhk, order:1577-57u3, order:1624-bv73
 --
 -- check-shell-ratchet.lua — the Lua migration's forcing function and its score.

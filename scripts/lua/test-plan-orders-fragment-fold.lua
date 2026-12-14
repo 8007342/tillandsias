@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:methodology-accountability, order:832-q4mn, order:2400-prg4
 --
 -- test-plan-orders-fragment-fold.lua — `tillandsias-policy plan-orders` must check the FOLDED

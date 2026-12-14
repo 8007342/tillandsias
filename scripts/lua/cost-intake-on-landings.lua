@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2249-tif9, order:2256-mvmy
 --
 -- cost-intake-on-landings.lua — what the bundle intake gate would SELECT for

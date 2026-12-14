@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PIN_ENFORCE_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @trace spec:ci-release, order:634-39ik, order:2078-kmbx
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1286-4437, order:2469-qigv
 -- inputs: crates/tillandsias-headless/src/main.rs crates/tillandsias-plan/src/command_policy.rs

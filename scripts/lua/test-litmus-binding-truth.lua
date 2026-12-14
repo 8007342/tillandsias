@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1304-wbb2, order:1570-qutp, order:2387-lrg2, spec:ci-release
 --
 -- test-litmus-binding-truth.lua — a litmus bound under a block that is not its own `spec:`

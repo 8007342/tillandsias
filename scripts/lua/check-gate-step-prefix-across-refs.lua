@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1512-3afc, order:1628-re39, order:1629-xtfw
 -- @env PWD TILLANDSIAS_STEP_PREFIX_TRUNK TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_STEP_PREFIX_REFS TILLANDSIAS_STEP_PREFIX_WINDOW_DAYS
 --

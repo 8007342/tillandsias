@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2017-wtbr, spec:default-image
 -- @env PATH
 --

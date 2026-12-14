@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env HOME TILLANDSIAS_STUDIO_IMAGE TILLANDSIAS_STUDIO_MODELS
 -- @read-env TILLANDSIAS_STUDIO_IMAGE TILLANDSIAS_STUDIO_MODELS
 -- @trace order:1921-vkrr, order:1874-zry8

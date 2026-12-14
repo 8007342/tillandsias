@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1842-2q4g, spec:ci-release
 -- @env TILLANDSIAS_GHOST_TRACE_ROOT
 -- @read-env TILLANDSIAS_GHOST_TRACE_ROOT

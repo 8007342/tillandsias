@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1956-ecpb, order:1954-dvz9
 --
 -- test-licence-register-restricted.lua — the restricted licence register

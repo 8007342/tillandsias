@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_SALVAGE_ROOT TILLANDSIAS_SALVAGE_REMOTE TILLANDSIAS_CYCLE_STATE_DIR
 -- @trace order:874-w2gc, order:1148-3439, order:1173-a5ng
 --

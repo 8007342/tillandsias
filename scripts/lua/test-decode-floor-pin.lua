@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1647-fb52, order:793-a8e7, spec:inference-container
 -- @env PATH SystemRoot TEMP TMP USERPROFILE LOCALAPPDATA HOME
 --

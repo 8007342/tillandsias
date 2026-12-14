@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_SCRATCHPAD_DIR TMPDIR TILLANDSIAS_SCRATCH_NEED_MB TILLANDSIAS_HEADROOM_QUOTA_BIN TILLANDSIAS_HEADROOM_DF_BIN
 -- @trace order:915-wkm2, order:1738-wqmt
 --

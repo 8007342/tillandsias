@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1950-b4f3, spec:ci-release
 --
 -- check-release-one-cloud-build.lua — a release is ONE cloud build: the

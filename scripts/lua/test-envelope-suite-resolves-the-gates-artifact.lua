@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1179-yshc, order:2303-h6qe, spec:accel-capability-probe
 --
 -- test-envelope-suite-resolves-the-gates-artifact.lua — the envelope suite

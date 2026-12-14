@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1054-zvq4, order:2624-8gcd
 -- @env TILLANDSIAS_TERMINOLOGY_DICT TILLANDSIAS_LOCALE_DIR TILLANDSIAS_TERMINOLOGY_MEMO PATH
 --

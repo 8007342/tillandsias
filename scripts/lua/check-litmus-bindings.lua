@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-qutp, order:660-ryhn, order:1304-wbb2, order:958-b36m, order:1356-vv5m, spec:ci-release
 -- @env LITMUS_BINDINGS_ROOT TILLANDSIAS_LITMUS_BIND_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @read-env LITMUS_BINDINGS_ROOT

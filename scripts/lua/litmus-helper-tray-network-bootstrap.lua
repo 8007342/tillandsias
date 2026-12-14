@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR
 -- @trace spec:tray-network-bootstrap
 --

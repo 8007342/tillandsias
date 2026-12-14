@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:secret-rotation, spec:proxy-container, order:791-swxt, order:1247-cam7, order:2623-f35p
 -- @env PATH HOME TILLANDSIAS_CA_DIR
 --
