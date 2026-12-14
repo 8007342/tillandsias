@@ -1,5 +1,5 @@
 -- @trace order:2808-zm4k, spec:expert-serve-grounded-pipeline
--- @env TILLANDSIAS_PLAN_BIN
+-- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- experts-retrieval-b-set.lua — the freeze and corpus checks for retrieval set
 -- B (benchmarks/experts-retrieval-b/). It never embeds, never loads a model and
@@ -50,8 +50,7 @@ local function cannot(reason, why, remedy)
 end
 
 local function plan_bin()
-    local b = opt["plan-bin"] or env.get("TILLANDSIAS_PLAN_BIN")
-    if not b or b == "" then b = fixture.plan_binary() end
+    local b = opt["plan-bin"] or fixture.plan_binary()
     if not b or b == "" then
         cannot("no-plan-binary", "the corpus is rebuilt with `<plan-bin> spec-index`",
             "pass --plan-bin <path> or set TILLANDSIAS_PLAN_BIN")

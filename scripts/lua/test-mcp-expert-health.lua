@@ -18,8 +18,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("mcp-expert-health")
 local ROOT = fixture.repo_root()
-local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
-if RUNNER == "" then RUNNER = fixture.plan_binary() end
+local RUNNER = fixture.plan_binary()
 if RUNNER == "" then T:skip("no-plan-binary") end
 local SUBJECT = ROOT .. "/scripts/lua/check-mcp-expert-health.lua"
 local W = T:scratch()

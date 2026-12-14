@@ -60,8 +60,7 @@ for _, f in ipairs{ HELPER_SRC, GUARD_SRC } do
     if not fs.exists(f) then out.line("FAIL: missing " .. f); T:arm("setup: " .. f .. " present", false, "absent"); T:finish() end
 end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
-if PLAN == "" then PLAN = fixture.plan_binary() end
+local PLAN = fixture.plan_binary()
 if PLAN ~= "" and not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
 if PLAN == "" then
     out.line("skip:claims-fleet-visible:no-validator — no runnable tillandsias-plan on this host, so neither the helper's trunk-fold check nor the lane can validate")

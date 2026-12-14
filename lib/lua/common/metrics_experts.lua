@@ -192,13 +192,9 @@ function M.mcp_lines(body, note, ex, health_state, outages, health_log)
 end
 
 -- plan binary through the shared probe (859-b2zc), never an inline chain
+-- ORDER 2815-heta: one resolver -- common.fixture.plan_binary() ("" on miss).
 function M.plan_binary()
-    local shell = require "common.shell"
-    local r = shell.run("cycle-metrics-plan-binary", [==[
-. scripts/plan-binary-probe.sh
-resolve_plan_binary || true
-]==], { strict = false, timeout_ms = 60000 })
-    return text.trim(r.stdout or "")
+    return require("common.fixture").plan_binary()
 end
 
 function M.accuracy_line(no_experts)

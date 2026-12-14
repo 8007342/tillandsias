@@ -28,7 +28,7 @@ if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run("preflight-rebuilds-stale-plan-binary", "git rev-parse --show-toplevel did not answer")
 end
 local REAL = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if REAL == "" then REAL = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if REAL == "" then REAL = require("common.fixture").named_plan_binary() or "" end
 if REAL == "" then
     local ctd = env.get("CARGO_TARGET_DIR") or ""
     REAL = (ctd ~= "" and ctd or ROOT .. "/target") .. "/release/tillandsias-plan"

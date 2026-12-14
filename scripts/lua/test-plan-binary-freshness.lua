@@ -77,7 +77,7 @@ end
 -- (doubled slash), $2 the normalised one (for PATH), $3 the real root.
 fs.write("target/plan-scratch/freshness-case-" .. stamp .. ".sh", [[
 cd "$1" || exit 99
-unset CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN
+unset CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 PATH="$2/bin:$PATH"
 . "$3/scripts/plan-binary-probe.sh"
 out="$(ensure_fresh_plan_binary)"; rc=$?
@@ -85,7 +85,7 @@ printf '%s\nrc=%d\n' "$out" "$rc"
 ]])
 fs.write("target/plan-scratch/freshness-override-" .. stamp .. ".sh", [[
 cd "$1" || exit 99
-unset CARGO_TARGET_DIR
+unset CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN
 export TILLANDSIAS_PLAN_BIN="$2/target/release/tillandsias-plan"
 . "$3/scripts/plan-binary-probe.sh"
 o="$(ensure_fresh_plan_binary)"; rc=$?
@@ -185,7 +185,7 @@ proc.run{ argv = { "git", "push", "-q", "-u", "origin", "linux-next" }, cwd = WC
 local function lane_push()
     local head = text.trim(LG({ "rev-parse", "HEAD" }).stdout or "")
     local up = text.trim(LG({ "rev-parse", "origin/linux-next" }).stdout or "")
-    local r = proc.run{ argv = { "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR",
+    local r = proc.run{ argv = { "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR", "-u", "TILLANDSIAS_SCRIPT_RUNNER_BIN",
             "bash", "scripts/hooks/pre-push-local-gate.sh", "origin", LW .. "/bare.git" },
         cwd = WC, stdin = "refs/heads/linux-next " .. head .. " refs/heads/linux-next " .. up .. "\n",
         timeout_ms = 300000 }
