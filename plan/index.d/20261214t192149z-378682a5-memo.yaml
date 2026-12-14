@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-forges-reach-the-host-lemonade-through-the-tray-relay
+    event:
+      type: decision
+      ts: "2026-12-14T19:21:49Z"
+      agent_id: linux-memo-claude-20261214t192149z
+      host: memo
+      summary: |-
+        OPERATOR RULING 2026-12-14 via 2862-m7m2: host mode needs no opt-in; on whenever the host Lemonade answers /health, TILLANDSIAS_LEMONADE_HOST=0 opts out (design.md open question 1 resolved).
