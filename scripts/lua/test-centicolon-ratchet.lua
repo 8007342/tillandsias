@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:1395-ue3i, order:1670-gcwu, order:1528-gxzf, order:2362-2cfp
+-- @trace order:1395-ue3i, order:1670-gcwu, order:1528-gxzf, order:2362-2cfp, order:2860-wp5r
 --
 -- test-centicolon-ratchet.lua — the ADVISORY CentiColon R line: printed every run, warns only on a
 -- regression, reports added obligations as scope and recorded removals as retired, prints blocked:
@@ -12,6 +12,8 @@
 --   8 with a registry tombstone   9-10 a CRLF, mixed-whitespace snapshot reads the same
 --   11 an empty grade artifact is blocked   12 no corpus is blocked, never R=0
 --   13 an unmeasured grade is not a grade and never becomes the snapshot
+--   14 a loss is named on every run until restored (2860-wp5r)   15 restoring clears it
+--   16 control: a run with no loss still advances last.txt
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-centicolon-ratchet.lua
 -- Verdict: ok:centicolon-ratchet:<n> arms | violation:... | skip:centicolon-ratchet:...
@@ -79,6 +81,10 @@ spec("abc"); green(); x = run() -- the pass re-recorded against the edited spec 
 T:arm("5 an added requirement is scope, not a warning", says(x, " denominator=3 added=1 retired=0 lost=0 ", " regime=scope-added (advisory)") and #x.warns == 0, x.why)
 spec("ac"); green(); x = run()
 T:arm("6 one removed with no record is lost (vanished), by id", says(x, " retired=0 lost=1 ") and x.warned == lost(false, ID_B), x.why)
+-- 2860-wp5r: that loss now stays reported until it is restored or recorded, so
+-- record it (as a real removal would) before the next arm reads the baseline.
+fs.mkdir(H.rel .. "/openspec/changes/drop-b"); fs.write(H.rel .. "/openspec/changes/drop-b/proposal.md", "Removes requirement aaaa000b (Req b).\n")
+green(); run()
 fs.mkdir(H.rel .. "/openspec/changes/drop-c"); fs.write(H.rel .. "/openspec/changes/drop-c/proposal.md", "Removes requirement aaaa000c (Req c).\n")
 spec("a"); green(); x = run()
 T:arm("7 one removed with an openspec/changes record is retired", says(x, " retired=1 lost=0 ", " regime=retired (advisory)") and #x.warns == 0, x.why)
@@ -100,6 +106,20 @@ green(); run(); ungreen(); mangle(" \t"); x = run("--no-snapshot")
 T:arm("9 a CRLF, mixed-whitespace snapshot still shows a downgrade", says(x, " regime=lost (advisory)") and x.warned == lost(true, ID_A), x.why)
 green(); run(); mangle("\t"); x = run("--no-snapshot")
 T:arm("10 and is monotone when nothing changed", says(x, " regime=monotone (advisory)") and #x.warns == 0, x.why)
+
+-- 2860-wp5r: a loss must not become the next run's baseline. Three snapshotting
+-- runs with the credit still gone all name it; restoring it clears the warning.
+green(); run(); ungreen()
+local l1, l2, l3 = run(), run(), run()
+T:arm("14 a lost credit is reported on every run until restored, not once",
+    l1.warned == lost(true, ID_A) and l2.warned == lost(true, ID_A) and l3.warned == lost(true, ID_A)
+    and says(l3, " lost=1 ", " regime=lost (advisory)"), l1.warned .. " / " .. l2.warned .. " / " .. l3.warned)
+green(); x = run()
+T:arm("15 restoring the credit clears the loss", says(x, " lost=0 ", " regime=monotone (advisory)") and #x.warns == 0, x.why)
+spec("ab"); green(); x = run()
+T:arm("16 control: a run with no loss still advances last.txt (the added requirement is in it)",
+    says(x, " added=1 ", " lost=0 ") and text.contains(fs.read(LAST), ID_B), x.why)
+spec("a"); green(); run() -- b leaves again, retired by drop-b's record
 
 fs.mkdir(W.rel .. "/scripts/lua")
 fs.write(W.rel .. "/scripts/lua/check-centicolon-ratchet.lua", fs.read("scripts/lua/check-centicolon-ratchet.lua"))
