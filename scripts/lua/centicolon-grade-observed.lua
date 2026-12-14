@@ -1,5 +1,5 @@
 -- centicolon-grade-observed.lua — the Observing half of the CentiColon grader (order 1395-88tp).
--- @trace order:1395-88tp, order:1469-vhuk
+-- @trace order:1395-88tp, order:1469-vhuk, order:2860-994d
 --
 -- OBSERVING, never cached: its verdict depends on a run log, not on repo bytes
 -- alone. It reads two files the caller places inside the repository root:
@@ -19,6 +19,13 @@
 -- bytes counts for nothing; a later `fail` for the same bytes un-earns it; a
 -- `skip` earns nothing. Everything below the rung keeps its reason, so R is
 -- printed with its residue, never as a bare number.
+--
+-- STEP, not file (2860-994d): the record's status is the FILE's verdict, and a
+-- file passes with a skipped step beside a passing one, or records `advisory`
+-- for a step that only noted. A candidate is credited only when its own step is
+-- in the record's `passed_steps`; a step outside it is `step-not-asserted`, and
+-- a record with no `passed_steps` (an older producer) is `unmeasured-steps` —
+-- never credit, because it cannot say which steps held.
 
 -- Every LIST field is built with json.array() so an empty list encodes as []
 -- and never as {} (1398-3qiz). The fallback keeps an older binary working.
@@ -40,20 +47,24 @@ end
 -- that spec's digest. Missing either is unmeasured, never credit; another
 -- spec is the wrong subject; the obligation's own spec at other bytes is
 -- spec-changed (a green record for an older spec.md earns nothing).
-local function judge(rec, o)
+local function judge(rec, o, c)
     if type(rec.spec) ~= "string" or rec.spec == "" or type(rec.spec_digest) ~= "string" or rec.spec_digest == "" then
         return "unmeasured-provenance"
     end
     if rec.spec ~= o.spec then return "wrong-subject" end
     if rec.spec_digest ~= o.spec_digest then return "spec-changed" end
-    if rec.status == "pass" then return "green" end
     if rec.status == "fail" then return "failed" end
-    return "skipped"
+    if rec.status ~= "pass" and rec.status ~= "advisory" then return "skipped" end
+    if type(rec.passed_steps) ~= "table" then return "unmeasured-steps" end
+    for _, n in ipairs(rec.passed_steps) do
+        if n == c.step_name then return "green" end
+    end
+    return "step-not-asserted"
 end
 -- Across regimes and candidates the worst reason stands: a candidate is green
 -- only when EVERY regime that ran it is green, and a fail anywhere is named.
-local RANK = { unrun = 0, green = 1, skipped = 2, ["spec-changed"] = 3, ["unmeasured-provenance"] = 4,
-         ["wrong-subject"] = 5, failed = 6 }
+local RANK = { unrun = 0, green = 1, skipped = 2, ["step-not-asserted"] = 2, ["unmeasured-steps"] = 2,
+         ["spec-changed"] = 3, ["unmeasured-provenance"] = 4, ["wrong-subject"] = 5, failed = 6 }
 
 local function observe(arg)
     local parts = split(arg, "|")
@@ -79,7 +90,8 @@ local function observe(arg)
                     if not prev then per.order[#per.order + 1] = rg end
                     if not prev or ts > prev.ts or (ts == prev.ts and seq > prev.seq) then
                         per[rg] = { ts = ts, status = r.status, host = r.host, seq = seq,
-                                    regime = rg, spec = r.spec, spec_digest = r.spec_digest }
+                                    regime = rg, spec = r.spec, spec_digest = r.spec_digest,
+                                    passed_steps = r.passed_steps }
                     end
                     by[r.digest] = per
                     latest[r.step] = by
@@ -98,7 +110,7 @@ local function observe(arg)
                 local per = (latest[norm_name(c.litmus)] or {})[c.digest]
                 local verdict, at = nil, nil
                 for _, rg in ipairs(per and per.order or {}) do
-                    local v = judge(per[rg], o)
+                    local v = judge(per[rg], o, c)
                     if not verdict or RANK[v] > RANK[verdict] then verdict, at = v, per[rg] end
                 end
                 if verdict == "green" then

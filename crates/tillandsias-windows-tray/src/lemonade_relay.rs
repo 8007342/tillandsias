@@ -95,10 +95,15 @@ pub mod hv {
                         .with_lane_source(Arc::new(ControlWireLanes))
                         .with_embed_guard(Arc::new(admin))
                         // 2683-g4e6: bounded host-side chat loads, fat models one at a time.
-                        .with_chat_guard(Arc::new(ChatGuard::new(
-                            Arc::new(chat_admin),
-                            chat_policy,
-                        ))),
+                        .with_chat_guard(Arc::new({
+                            let g = ChatGuard::new(Arc::new(chat_admin), chat_policy);
+                            // 2848-iybw: the small profile refuses a swap-in that does not fit.
+                            if profile == "windows-small" {
+                                g.with_room_check(Arc::new(crate::residency::TrayRoom))
+                            } else {
+                                g
+                            }
+                        })),
                 )
             })
             .clone()
