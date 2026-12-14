@@ -68,6 +68,14 @@
 #     state it describes. That exact mistake was made writing this fix and was
 #     caught by scripts/test-embed-endpoint-derivation.sh on its first run. The
 #     verdict GLOBAL exists precisely so no caller ever needs the substitution.
+# ORDER 2862-m7m2: the forge lane, known even before an entrypoint exports
+# TILLANDSIAS_HOST_KIND: the forge image's home is /home/forge and the launcher
+# hands every forge FORGE_SPEC_INDEX_ROOT. A host checkout has neither.
+_embed_lane_is_forge() {
+    [ "${TILLANDSIAS_HOST_KIND:-}" = forge ] && return 0
+    [ -n "${TILLANDSIAS_HOST_KIND:-}" ] && return 1
+    [ "${HOME:-}" = /home/forge ] && [ -n "${FORGE_SPEC_INDEX_ROOT:-}" ]
+}
 resolve_embed_endpoint() {
     if [ -n "${TILLANDSIAS_EMBED_ENDPOINT:-}" ]; then
         TILLANDSIAS_EMBED_ENDPOINT_VERDICT="ok:embed-endpoint:explicit:$TILLANDSIAS_EMBED_ENDPOINT"
@@ -93,11 +101,15 @@ resolve_embed_endpoint() {
         # (lib-experts-probe.sh: "root url, no /v1"). The default differs by
         # lane: `inference` is the enclave service name and resolves only
         # inside it, so a host falls back to the loopback the dev inference
-        # container publishes (dev-inference-ensure.sh).
-        if [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ]; then
+        # container publishes (dev-inference-ensure.sh), BY NAME.
+        # ORDER 2862-m7m2: never a numeric loopback literal (macuahuitl's
+        # forge reported a derived numeric-loopback :11434 endpoint, because this ran
+        # at source time before the entrypoint exported HOST_KIND=forge; the
+        # entrypoints now export it before sourcing lib-common.sh).
+        if _embed_lane_is_forge; then
             _ree_candidate="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://inference:11434}"
         else
-            _ree_candidate="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://127.0.0.1:11434}"
+            _ree_candidate="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://localhost:11434}"
         fi
         _ree_candidate="${_ree_candidate%/}"
     fi
@@ -202,13 +214,24 @@ local_experts_backend_env() {
         *)
             unset _leb_linux_lemonade
             export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=ollama
-            printf 'ok:local-experts-backend:ollama\n'
+            # ORDER 2862-m7m2: never a silent fallback. Name WHY there is no
+            # Lemonade: the launcher's typed reason (2764-kezp), else the
+            # Linux host is not in host mode (no TILLANDSIAS_LEMONADE_URL).
+            export TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON="${TILLANDSIAS_LEMONADE_UNAVAILABLE:-no-lemonade-url}"
+            case "$TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON" in
+                no-lemonade-url) _leb_remedy="host-lemonade-not-in-host-mode:start-lemond-and-set-TILLANDSIAS_LEMONADE_HOST=1-on-the-host" ;;
+                *) _leb_remedy="see-tillandsias-status-check" ;;
+            esac
+            printf 'ok:local-experts-backend:ollama:reason=%s:remedy=%s\n' \
+                "$TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON" "$_leb_remedy"
+            unset _leb_remedy
             return 0
             ;;
     esac
     _leb_url="${TILLANDSIAS_LEMONADE_URL:-http://localhost:13305/api/v1}"
     _leb_url="${_leb_url%/}"
     export TILLANDSIAS_LOCAL_EXPERTS_BACKEND=lemonade
+    unset TILLANDSIAS_LOCAL_EXPERTS_BACKEND_REASON
     case "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-}" in
         ok:embed-endpoint:explicit:*) : ;;
         *) export TILLANDSIAS_EMBED_ENDPOINT="$_leb_url" ;;
@@ -473,7 +496,7 @@ resolve_embed_pair() {
     want="$(embed_index_model "${1:-}")" || want=""
     if [ -n "${OLLAMA_HOST:-}" ]; then
         ollama="${OLLAMA_HOST%/}"
-    elif [ "${TILLANDSIAS_HOST_KIND:-}" = forge ]; then
+    elif _embed_lane_is_forge; then
         ollama="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://inference:11434}"
     else
         ollama="${TILLANDSIAS_INFERENCE_ENDPOINT:-http://localhost:11434}"

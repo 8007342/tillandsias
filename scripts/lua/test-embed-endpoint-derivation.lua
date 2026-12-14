@@ -24,7 +24,7 @@
 --  11 (2576-embr) the #1839 relay env in the ENTRYPOINT ORDER (lib-common.sh is
 --     sourced before TILLANDSIAS_HOST_KIND=forge is exported) probes the relay
 --     URL and never 11434 — doris v56.12.3.1 logged
---     unreachable:embed-endpoint:http://127.0.0.1:11434/v1
+--     unreachable:embed-endpoint:http://localhost:11434/v1
 --  12 the same env with the relay answering derives the relay URL
 --  13 a Lemonade URL without TRANSPORT=relay (Linux lemond) keeps the old candidate
 --
@@ -58,7 +58,7 @@ local function check(name, want, e)
 end
 local o
 local function derived(url) return "ok:embed-endpoint:derived:" .. url .. "|" .. url end
-local LOOP = "http://127.0.0.1:11434/v1"
+local LOOP = "http://localhost:11434/v1" -- 2862-m7m2: a name, never a numeric loopback
 
 check("1 an explicit endpoint wins unprobed", "ok:embed-endpoint:explicit:http://explicit:1/v1|http://explicit:1/v1",
     { TILLANDSIAS_EMBED_ENDPOINT = "http://explicit:1/v1" })
@@ -73,7 +73,7 @@ check("6 an existing /v1 is not doubled", derived("http://host:9/v1"),
 check("7 OLLAMA_HOST is honoured", derived("http://olla:2/v1"),
     { OLLAMA_HOST = "http://olla:2", STUB_OK = "http://olla:2/v1/models" })
 
-local RELAY = "http://127.0.0.1:13305/api/v1"
+local RELAY = "http://localhost:13305/api/v1" -- 2718-nexe
 local RELAY_ENV = { TILLANDSIAS_LEMONADE_URL = RELAY, TILLANDSIAS_LEMONADE_TRANSPORT = "relay" }
 o = run("direct.sh", RELAY_ENV)
 T:arm("11 the relay env at source time probes the relay, never 11434",
