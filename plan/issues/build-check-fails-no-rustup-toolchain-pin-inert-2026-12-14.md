@@ -14,12 +14,17 @@
 The four `error:` lines are all the same two lints, reported once per compile unit
 (bin and bin-test):
 
-- `crates/tillandsias-headless/src/vault_bootstrap.rs:529:5` —
-  `error: this \`if\` guard returns a bool literal and is followed by another`
-  (`needless_bool`, denied by `-D warnings`). Clippy's own help: reduce to
+- `vault_bootstrap.rs` `is_running_in_vm`, at its `/etc/tillandsias/in-vm` marker
+  branch. Clippy names the site
+  `crates/tillandsias-headless/src/vault_bootstrap.rs:529:5` <!-- cite-ok: a verbatim clippy diagnostic, so it cannot be symbolised without destroying the quote; the durable symbol citation is just above -->
+  and reports `error: this \`if\` guard returns a bool literal and is followed by
+  another` (`needless_bool`, denied by `-D warnings`). Clippy's own help: reduce to
   `std::path::Path::new("/etc/tillandsias/in-vm").exists()`.
-- `crates/tillandsias-headless/src/exec_allowlist.rs:133:5` — same lint. Clippy's
-  help: `!(name.is_empty() || VERBATIM_ARGV_FORBIDDEN.contains(&name))`.
+- `exec_allowlist.rs` `verbatim_argv_is_allowed`, at its
+  `name.is_empty() || VERBATIM_ARGV_FORBIDDEN.contains(&name)` branch — same lint,
+  named by clippy as
+  `crates/tillandsias-headless/src/exec_allowlist.rs:133:5` <!-- cite-ok: a verbatim clippy diagnostic, so it cannot be symbolised without destroying the quote; the durable symbol citation is just above -->
+  whose help is `!(name.is_empty() || VERBATIM_ARGV_FORBIDDEN.contains(&name))`.
 - `error: could not compile \`tillandsias-headless\` (bin "tillandsias") due to 2 previous errors`
 - `error: could not compile \`tillandsias-headless\` (bin "tillandsias" test) due to 2 previous errors`
 
@@ -41,7 +46,8 @@ rustup at all**:
 - `rustc`, `cargo`, `cargo-clippy`, `clippy-driver` all resolve to `/usr/sbin/`
   Fedora system packages: `rustc 1.100.0 (0ef1bc386 2026-11-09)
   (Fedora 1.100.0-1.fc44)`, `clippy 0.1.100`.
-- `build.sh:155-160` only prepends `$HOME/.cargo/bin` to PATH *when present*, so a
+- `build.sh` only prepends `$HOME/.cargo/bin` to PATH *when that directory
+  exists* (its "Prefer a rustup-managed toolchain" block), so a
   rustup-less host is tolerated by design and silently falls through to whatever
   cargo is on PATH.
 
