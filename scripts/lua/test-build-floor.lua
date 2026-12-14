@@ -14,7 +14,7 @@
 -- Each sabotage asserts it changed what it meant to (a no-op sabotage reads
 -- exactly like a passing check).
 -- Verdict: ok:build-floor:10-arms (0) | violation:build-floor:<arm>:<why> (1)
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = require("common.fixture").named_plan_binary()
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local function run(argv, ms) return proc.run{ argv = argv, timeout_ms = ms or 60000 } end
 local root = text.trim(run({ "git", "rev-parse", "--show-toplevel" }, 5000).stdout or "")

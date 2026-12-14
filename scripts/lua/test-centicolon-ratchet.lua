@@ -35,14 +35,14 @@ local function spec(letters)
     for x in letters:gmatch(".") do s = s .. "### Requirement: Req " .. x .. "\n<!-- req-id: aaaa000" .. x .. " -->\n\n#### Scenario: Scenario " .. x .. "\n\n" end
     fs.write(H.rel .. "/openspec/specs/alpha/spec.md", s)
 end
-local LITMUS = "name: " .. L .. 'a-file\nspec: alpha\nphase: pre-build\nsize: instant\ncritical_path:\n  - step: "s"\n    requirement: aaaa000a\n    command: "true"\n    assert_exit: 0\n'
+local LITMUS = "name: " .. L .. 'a-file\nspec: alpha\nphase: pre-build\nsize: instant\ncritical_path:\n  - step: "s"\n    requirement: aaaa000a\n    scenario: \"Scenario a\"\n    command: "true"\n    assert_exit: 0\n'
 local function bindings(tail) fs.write(BIND, "version: '1.0'\nspecs:\n- spec_id: alpha\n  status: active\n  litmus_tests:\n  - " .. L .. "a-file\n" .. (tail or "")) end
 spec("ab"); bindings()
 fs.write(H.rel .. "/openspec/litmus-tests/unbound-grandfathered.txt", "")
 fs.write(H.rel .. "/openspec/litmus-tests/litmus-a.yaml", LITMUS)
-local hash = T:run{ SH, "-s", "--", H.abs .. "/openspec/litmus-tests/litmus-a.yaml", stdin = 'if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi\n' }
-local DIGEST = (hash.stdout or ""):match("^%x+")
-local function green() fs.write(W.rel .. "/log.jsonl", '{"ts":"2026-09-26T01:00:00Z","host":"fixture","step":"' .. L .. 'a-file","status":"pass","digest":"' .. DIGEST .. '"}\n') end
+local litmus_hash = T:run{ SH, "-s", "--", H.abs .. "/openspec/litmus-tests/litmus-a.yaml", stdin = 'if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi\n' }
+local DIGEST = (litmus_hash.stdout or ""):match("^%x+")
+local function green() fs.write(W.rel .. "/log.jsonl", '{"ts":"2026-09-26T01:00:00Z","host":"fixture","step":"' .. L .. 'a-file","status":"pass","digest":"' .. DIGEST .. '","spec":"alpha","spec_digest":"' .. hash.sha256(fs.read(H.rel .. "/openspec/specs/alpha/spec.md")) .. '"}\n') end
 local function ungreen() fs.write(W.rel .. "/log.jsonl", "") end
 local function run(arg, script)
     local argv = { PLAN, "script", "run", script or ROOT .. "/scripts/lua/check-centicolon-ratchet.lua" }
@@ -75,12 +75,12 @@ T:arm("3 --no-snapshot reports the loss and does not swallow it", #w1.warns == 1
 x = run()
 T:arm("4 a lost satisfaction warns by id and exits 0", says(x, " satisfied=0 ", " lost=1 ", " regime=lost (advisory)") and x.warned == lost(true, ID_A), x.why)
 green(); run()
-spec("abc"); x = run()
+spec("abc"); green(); x = run() -- the pass re-recorded against the edited spec (an old spec_digest is spec-changed)
 T:arm("5 an added requirement is scope, not a warning", says(x, " denominator=3 added=1 retired=0 lost=0 ", " regime=scope-added (advisory)") and #x.warns == 0, x.why)
-spec("ac"); x = run()
+spec("ac"); green(); x = run()
 T:arm("6 one removed with no record is lost (vanished), by id", says(x, " retired=0 lost=1 ") and x.warned == lost(false, ID_B), x.why)
 fs.mkdir(H.rel .. "/openspec/changes/drop-c"); fs.write(H.rel .. "/openspec/changes/drop-c/proposal.md", "Removes requirement aaaa000c (Req c).\n")
-spec("a"); x = run()
+spec("a"); green(); x = run()
 T:arm("7 one removed with an openspec/changes record is retired", says(x, " retired=1 lost=0 ", " regime=retired (advisory)") and #x.warns == 0, x.why)
 fs.mkdir(H.rel .. "/openspec/specs/beta")
 fs.write(H.rel .. "/openspec/specs/beta/spec.md", "status: active\n\n### Requirement: Beta one\n<!-- req-id: bbbb0001 -->\n\n#### Scenario: B1\n\n#### Scenario: B2\n")

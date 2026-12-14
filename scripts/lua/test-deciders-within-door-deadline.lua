@@ -45,11 +45,12 @@ local DIR = env.get("TILLANDSIAS_DOOR_DECIDER_DIR")
 if DIR == nil or DIR == "" then DIR = "scripts" end
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").named_plan_binary() end
 if (PLAN == nil or PLAN == "") and fs.exists("target/release/tillandsias-plan") then
     PLAN = fixture_abs("target/release/tillandsias-plan")
 end
-if PLAN == nil or PLAN == "" then PLAN = "tillandsias-plan" end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+if PLAN == "" then verdict.emit("could-not-run:deciders-within-door-deadline:no-plan-binary", 3) end
 local E = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 local function run(argv, ms) return proc.run({ argv = argv, env = E, timeout_ms = ms or 60000 }) end
 -- The bound the door applies: GNU `timeout`, or Homebrew's `gtimeout`. Probed

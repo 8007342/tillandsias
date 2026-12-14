@@ -1,0 +1,40 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2840-98m2
+name: litmus:usage-log-refusal-class-shape
+spec: forge-environment-discoverability
+phase: pre-build
+size: instant
+severity: high
+description: >
+  Every unsupported or not-ready line in forge-expert-usage.jsonl carries a
+  refusal token from a closed set (no-index, not-ready, out-of-coverage,
+  empty-domain, embed-unreachable, timeout, stale-index, other), derived by the
+  one classifier mcp_refusal_class in mcp-usage-log.sh and written through
+  forge-plan.sh's real record_expert_call; no question or answer text is logged.
+
+preconditions:
+  - workspace contains images/default/config-overlay/mcp/mcp-usage-log.sh
+  - workspace contains images/default/config-overlay/mcp/forge-plan.sh
+  - workspace contains scripts/lua/test-usage-log-refusal-class.lua
+
+critical_path:
+  - step: "one envelope per refusal class through the real writer reads its token back; an unknown prefix is other; no answer text in the line; the token list is closed"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-usage-log-refusal-class.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:usage-log-refusal-class:14 arms"
+
+observability:
+  traces:
+    - "@trace order:2840-98m2"
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: >
+    An unsupported or not-ready usage line gains "refusal":"<token>"; answered
+    lines are unchanged.
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "usage-log-refusal-class-shape"
+
+failure_modes:
+  - "a refusal line lands without its class, so a post-mortem cannot tell no-index from out-of-coverage"
+  - "a new refusal string from the Rust producers falls through to other unnoticed"
+  - "the question or answer text leaks into the usage log"

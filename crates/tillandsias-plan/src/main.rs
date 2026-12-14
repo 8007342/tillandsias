@@ -7472,21 +7472,30 @@ fn main() {
                 // run_retrieve and resolve_embed_pair do, #2217): the query
                 // prefix and the floor must belong to the model that wrote
                 // the vectors. The env only fills in for a markerless index.
-                let model = marker(".model")
-                    .or_else(|| {
-                        std::env::var("TILLANDSIAS_EMBED_MODEL")
-                            .ok()
-                            .filter(|s| !s.is_empty())
-                    })
-                    .unwrap_or_else(|| "nomic-embed-text".to_string());
+                let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "http://localhost:11434/v1".to_string());
+                // 2844-7aax: the fallback follows the backend (a Lemonade
+                // endpoint gets a Lemonade id), and an ollama name against
+                // Lemonade is refused by name rather than sent to 404.
+                let requested = marker(".model").or_else(|| {
+                    std::env::var("TILLANDSIAS_EMBED_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                });
+                let model = tillandsias_plan::spec_index::embed_model_for_endpoint(
+                    &base,
+                    requested.as_deref(),
+                )
+                .unwrap_or_else(|refusal| {
+                    eprintln!("error: {refusal} (endpoint {base})");
+                    std::process::exit(1);
+                });
                 let query_prefix = tillandsias_plan::spec_index::query_prefix_for(
                     &model,
                     marker(".prefix").as_deref(),
                 );
-                let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string());
                 let text = std::fs::read_to_string(&qf).unwrap_or_else(|e| {
                     eprintln!("error: read {}: {e}", qf.display());
                     std::process::exit(1);

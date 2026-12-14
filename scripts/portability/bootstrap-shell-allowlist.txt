@@ -115,6 +115,18 @@ scripts/setup-podman-registries.sh
 # end users verify a download with it, with no plan binary, under bash 3.2 on
 # macOS (2743-hqkg, macuahuitl ruling 2026-12-09).
 scripts/verify.sh
+# ...nor the credential guard's keyring probes (2851-kzra), for two reasons, each an
+# operator-level boundary an agent does not move (coordinator rulings 2026-12-12):
+#  - a timed-out keyring client is ABANDONED, never killed: a killed one makes
+#    gnome-keyring-daemon abort and come back LOCKED (1903-djsq), and no Lua door
+#    leaves a timed-out child running (the proc.run deadline and scope close end the
+#    group, detach included; 2850-vh4j);
+#  - the push probe hands the resolved token to its get-only helper as CCC_PROBE_PASS,
+#    and the runner's child env hard-blocks credential-shaped names, per-call literals
+#    included, as a fail-closed gate; a file or argv carrier is worse (2847-6u6c).
+# The Lua guard calls this file through fixture.posix_shell() as a FILE, never
+# `bash -c`, so the token never crosses the Lua boundary.
+scripts/credential-keyring-probes.sh
 # ...nor the competing-gate detector, for two reasons: with-tillandsias-builder.sh
 # runs it before every cargo dispatch, including the one that BUILDS the plan
 # binary, so a Lua port would depend on what it gates; and its positive control
@@ -132,6 +144,13 @@ scripts/check-plan-binary-current.sh
 # condition that reopens it: once every asset job has a plan binary, port it
 # (coordinator ruling 2026-12-10, 2763-gz9t).
 scripts/check-release-asset-integrity.sh
+# ...nor the credential guard, because one verdict must not span two runtimes
+# and its gh/keyring layer cannot leave shell: the runner's child_env step 0
+# hard-blocks GH_TOKEN (measured on yoga: Lua env.get sees nothing and a child's
+# printenv GH_TOKEN exits 1; 2847-6u6c, 2850-vh4j), and every proc.run deadline
+# kills the process group, which 1903-djsq forbids for a keyring client
+# (coordinator ruling 2026-12-13, 2853-zmvs; slices 1-3 removed unused).
+scripts/check-credential-channel.sh
 # ...nor any library build.sh SOURCES (2790-cj6j, triage R13). A sourced file
 # runs inside build.sh's own bash process, defining functions and variables it
 # reads, so it cannot become Lua while build.sh is bash, and several run before
