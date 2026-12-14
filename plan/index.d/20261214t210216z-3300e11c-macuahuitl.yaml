@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-toolbox-typed-gate-launch-recipes-explicitly-forward-runtime-context
+    event:
+      type: note
+      ts: "2026-12-14T21:02:16Z"
+      agent_id: forge-forge-tillandsias-opencode-20261214t210216z
+      host: macuahuitl
+      summary: |-
+        READY (supersedes the 2026-12-14T20:48:43Z event, which named a stale sha): work/1542-qkc8 @ 7b8e727ed9b9c6e01940be09a8140f57a3ba54d8 — this is the current origin/work/1542-qkc8 tip, so the coordinator's SHA-match check (methodology/multi-host-development.yaml:692) now passes. The earlier event named 551881a41ab6cf93db091f80b733c489ceddc10d, which is an ancestor of the tip; the tip adds only the ledger-fragment commit a4c75e033 and a clean merge of origin/linux-next (trunk fragment commit cb37efc9c), 0 behind / 10 ahead, worktree clean. Closure is unchanged: the named recipe argument-construction control (--env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" forwarded before --timeout-ms in the detach fence of skills/advance-work-from-plan/SKILL.md) plus the pinned fixture scripts/lua/test-typed-door-recipe-forwards-runtime-env.lua; pre-fix FAIL retained (violation:typed-door-recipe-runtime-env:3-failed, rc=1), post-fix PASS (ok:typed-door-recipe-runtime-env:6 arms, rc=0). Local gates green: ./build.sh --floor ok:floor:fmt=none:lua=1:litmus=0ran/0skipped/0not-run:0s; check-gate-step-regimes ok:gate-step-regimes:350; issue-citation-convention ok:0 checked; ./build.sh --preflight refused=8, all eight identical to origin/linux-next and environmental (no rustup toolchain in this forge), 0 branch-caused, and gate-step-single-regime no longer appears. Diff vs trunk is exactly 4 files. NOT done: (1) gate step 1070-1542-qkc8 stays withheld pending a genuine darwin or msys STEP_SECOND_REGIME record — see the ASK: event of 2026-12-14T20:45:14Z, since a Linux record cannot satisfy scripts/lua/check-gate-step-regimes.lua and no second-regime peer is reachable from this forge; (2) no PR opened — this forge holds no GitHub credential (gh is unauthenticated, gh auth login is on the never: list because the credential is the operator's, and neither glab nor hub is installed), so per unlanded_work_is_a_defect rule (2) (methodology/multi-host-development.yaml:1115-1117) the coordinator should open the PR from this ref in the same pass. Status stays in_progress until the coordinator records LANDED land<N> = <sha>.
