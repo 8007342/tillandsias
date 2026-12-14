@@ -33,9 +33,12 @@ The four `error:` lines are all the same two lints, reported once per compile un
 `if … { return true; } false` shape at both lines). The last commits touching them
 are `219a09df5` (1719-83po) and `8da69db29` (2568-yu6q), both older than this
 branch. `git diff --name-only origin/linux-next...HEAD` for `work/1542-qkc8` lists
-exactly three files — `skills/advance-work-from-plan/SKILL.md`,
-`scripts/lua/test-typed-door-recipe-forwards-runtime-env.lua`,
-`scripts/gate-steps.d/1070-1542-qkc8.step` — none of them Rust.
+exactly two files — `skills/advance-work-from-plan/SKILL.md` and
+`scripts/lua/test-typed-door-recipe-forwards-runtime-env.lua` — none of them
+Rust. (The gate step `scripts/gate-steps.d/1070-1542-qkc8.step` was filed
+alongside this finding and later withheld: `check-gate-step-regimes` refuses a
+Linux-only `STEP_SECOND_REGIME` record, and no darwin/msys host was reachable
+from this forge to supply a genuine one — see the ASK note event on 1542-qkc8.)
 
 **Why the lints fire here and not on the pinned compiler.** `rust-toolchain.toml`
 declares `channel = "1.99.0"` (order 1562-tc7p), and its own header says rustup
