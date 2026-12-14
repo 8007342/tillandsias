@@ -1897,3 +1897,61 @@ fn tokenize_is_not_an_allowed_route() {
     let (path, _) = normalise_target("/api/v1/tokenize").expect("a plain path normalises");
     assert!(find_route("POST", &path).is_none());
 }
+
+// ORDER 2848-iybw: a host room check refuses a swap-in that does not fit.
+struct Room(Option<bool>);
+impl crate::RoomCheck for Room {
+    fn fits(&self, _model: &str) -> Option<bool> {
+        self.0
+    }
+    fn report(&self) -> Option<(Option<String>, u64)> {
+        Some((Some("Qwen3-1.7B-GGUF".into()), 4_200))
+    }
+}
+
+#[tokio::test]
+async fn a_swap_in_larger_than_the_budget_is_pool_busy_low_memory_with_retry_after() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard =
+        ChatGuard::new(admin.clone(), chat_policy()).with_room_check(Arc::new(Room(Some(false))));
+    let b = busy_of(
+        guard
+            .admit("Qwen3-4B-Instruct-2507-GGUF")
+            .await
+            .err()
+            .expect("refused"),
+    );
+    assert_eq!(b.reason, "pool_busy:low-memory:Qwen3-4B-Instruct-2507-GGUF");
+    assert!(b.retry_after_secs >= 1);
+    assert!(admin.loads.lock().unwrap().is_empty(), "no load was sent");
+    // Negative control: with room (or no measurement) it loads.
+    for room in [Some(true), None] {
+        let admin = FakeChatAdmin::new(&[], true);
+        let guard =
+            ChatGuard::new(admin.clone(), chat_policy()).with_room_check(Arc::new(Room(room)));
+        assert!(
+            guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok(),
+            "{room:?}"
+        );
+        assert_eq!(admin.loads.lock().unwrap().len(), 1, "{room:?}");
+    }
+}
+
+#[test]
+fn health_carries_the_residency_pick_only_when_the_host_has_one() {
+    let body = r#"{"status":"ok"}"#.to_string();
+    let v: serde_json::Value = serde_json::from_str(&crate::health_with_residency(
+        body.clone(),
+        Some((Some("Qwen3-1.7B-GGUF".into()), 4_200)),
+    ))
+    .unwrap();
+    assert_eq!(v["tillandsias_home_model"], "Qwen3-1.7B-GGUF");
+    assert_eq!(v["tillandsias_budget_mib"], 4_200);
+    let v: serde_json::Value = serde_json::from_str(&crate::health_with_residency(
+        body.clone(),
+        Some((None, 900)),
+    ))
+    .unwrap();
+    assert!(v["tillandsias_home_model"].is_null(), "embedder only");
+    assert_eq!(crate::health_with_residency(body.clone(), None), body);
+}

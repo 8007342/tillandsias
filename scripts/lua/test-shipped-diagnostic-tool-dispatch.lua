@@ -133,7 +133,7 @@ end
 arm("8 both take the documented host-preferred / toolbox-fallback dispatch", #nodisp == 0, table.concat(nodisp, " "))
 
 -- 9: delegated to the one checker, never a second copy of the rule.
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if PLAN and PLAN:sub(1, 2) == "./" then PLAN = ROOT .. "/" .. PLAN:sub(3) end

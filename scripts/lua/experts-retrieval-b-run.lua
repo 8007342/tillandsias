@@ -1,5 +1,5 @@
 -- @trace order:2808-zm4k, spec:expert-serve-grounded-pipeline
--- @env HOME TILLANDSIAS_PLAN_BIN
+-- @env HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- experts-retrieval-b-run.lua — run ONE named retrieval-B scoring
 -- (experts-acceptance-a-retrieval.lua score --set B --config <name>) under the
@@ -63,7 +63,7 @@ do
         end
     end
 end
-local PLAN = o["plan-bin"] or env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = o["plan-bin"] or require("common.fixture").named_plan_binary()
 if not PLAN or PLAN == "" then cannot("no-plan-binary", "pass --plan-bin <path> or set TILLANDSIAS_PLAN_BIN") end
 
 local function first_line(s) return (s or ""):match("^([^\n]*)") or "" end
