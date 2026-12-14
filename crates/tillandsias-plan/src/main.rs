@@ -801,9 +801,7 @@ fn unknown_subcommand(name: &str) -> ! {
     if matches!(name, "--help" | "-h" | "help") {
         println!("{USAGE}");
         println!("this binary can do: {}", capability_tokens().join(", "));
-        println!(
-            "run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]"
-        );
+        println!("run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]");
         std::process::exit(0);
     }
     eprintln!(
