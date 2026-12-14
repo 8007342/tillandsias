@@ -88,7 +88,9 @@ for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/inst
     -- 2761-h4fg: runs before the plan binary exists; its control reads the wrapper env.
     "scripts/check-no-competing-gate.sh",
     -- 2763-gz9t: the plan binary hosts Lua (plan-binary-current); four release.yml jobs have no plan binary (release-asset-integrity).
-    "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh" } do want[#want + 1] = f end
+    "scripts/check-plan-binary-current.sh", "scripts/check-release-asset-integrity.sh",
+    -- 2853-zmvs: GH_TOKEN is env-blocked in the runner and 1903-djsq forbids killing a keyring client.
+    "scripts/check-credential-channel.sh" } do want[#want + 1] = f end
 -- 2790-cj6j (triage R13): every file build.sh sources runs inside its bash process.
 for _, f in ipairs({ "scripts/with-tillandsias-builder.sh", "scripts/with-wsl2-builder.sh", "scripts/with-nix-builder.sh",
     "scripts/common.sh", "scripts/timing-log.sh", "scripts/change-class.sh", "scripts/shared-target.sh",
