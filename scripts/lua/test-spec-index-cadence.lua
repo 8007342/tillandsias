@@ -157,7 +157,7 @@ local function hook(repo, args, extra)
     -- the ensure ran), then half a second for the timing record.
     fs.write(repo.rel .. "/.idx/wrap.sh", 'bash "$@"; D="$(dirname "$0")"; for _ in $(seq 40); do '
         .. '{ grep -q spec-index-cadence "$D/hook.log" 2>/dev/null || [ -f "$D/../.ensure-ran" ]; } && break; sleep 0.25; done; sleep 0.5\n')
-    local argv = { "bash", repo.abs .. "/.idx/wrap.sh", repo.abs .. "/scripts/hooks/post-commit-expert-refresh.sh" }
+    local argv = { fixture.posix_shell(), repo.abs .. "/.idx/wrap.sh", repo.abs .. "/scripts/hooks/post-commit-expert-refresh.sh" }
     for _, x in ipairs(args or {}) do argv[#argv + 1] = x end
     argv.cwd, argv.env, argv.env_unset, argv.timeout_ms = repo.abs, e, SCRUB, 60000
     T:run(argv)
