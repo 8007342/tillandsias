@@ -9,14 +9,15 @@ size: instant
 preconditions:
   - workspace contains scripts/extract-zip-entry.ps1
   - workspace contains scripts/test-extract-zip-entry.ps1
+  - workspace contains scripts/lua/test-windows-release-extract-without-unzip.lua
 
 critical_path:
   - step: "the alias step calls the pwsh helper and no unzip"
-    command: "awk '/Stage version-stable portable aliases/,/Install Cosign/' .github/workflows/release.yml | grep -v '^[[:space:]]*#' > /tmp/xze-step.txt; grep -Fq 'scripts/extract-zip-entry.ps1' /tmp/xze-step.txt && ! grep -Eq '(^|[;&|[:space:]])unzip([[:space:]]|$)' /tmp/xze-step.txt && echo 'ok: alias step without unzip'"
+    command: "tillandsias-plan script run scripts/lua/test-windows-release-extract-without-unzip.lua"
     timeout_ms: 3000
-    expected_behavior: "ok: alias step without unzip"
+    expected_behavior: "ok:windows-release-extract-without-unzip:"
 
   - step: "the helper extracts, flattens, overwrites and refuses absent/missing/ambiguous (pwsh hosts only)"
-    command: "if command -v pwsh >/dev/null 2>&1; then pwsh -NoProfile -File scripts/test-extract-zip-entry.ps1 | grep -E '^ok:extract-zip-entry:[0-9]+ arms$'; else echo 'ok:extract-zip-entry:skipped no pwsh on this host'; fi"
+    command: "if command -v pwsh >/dev/null 2>&1; then pwsh -NoProfile -File scripts/test-extract-zip-entry.ps1; else echo 'ok:extract-zip-entry:skipped no pwsh on this host'; fi"
     timeout_ms: 60000
     expected_behavior: "ok:extract-zip-entry:"
