@@ -727,8 +727,13 @@ Hard rules:
   # The gate script writes its OWN log (so the Monitor sees it grow), and the
   # agent door writes ONE JSON verdict to a separate status file (1260-2qgi).
   #   <script-file>:  exec ./build.sh --check > gate.log 2>&1
-  # linux
-  setsid nohup tillandsias-plan run --json --timeout-ms 5400000 -- bash <script-file> \
+  # linux — the --env is load-bearing: the typed door clears its environment,
+  # and toolbox/podman dies inside it without XDG_RUNTIME_DIR ("failed to
+  # initialize container tillandsias-builder", measured 2026-10-03, order
+  # 1542-qkc8). Pass the variable explicitly; never rely on what the door's
+  # inherited environment happens to carry — that policy has moved before.
+  setsid nohup tillandsias-plan run --json --env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
+      --timeout-ms 5400000 -- bash <script-file> \
       < /dev/null > gate.status 2>&1 &
   # macos — no setsid; disown detaches from the job table
   nohup tillandsias-plan run --json --timeout-ms 5400000 -- bash <script-file> \
