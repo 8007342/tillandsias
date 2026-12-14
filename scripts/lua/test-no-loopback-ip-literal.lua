@@ -64,23 +64,39 @@ local function bad(m) failn = failn + 1; out.line("  [FAIL] " .. m) end
 
 -- 0 STALE (#2353 in the landing queue): arm 11 drives the binary's Rust
 -- client, so a binary not built from THIS tree's crates/tillandsias-plan
--- measures other code (the queue's 0.1.0+71c3915dc lacked the localhost client
--- defaults and failed arm 11). Probe it first with the house skew probe
--- (lib-expert-capability.sh: build-id against source-revision, as
--- test-local-experts-every-lane.lua does) and refuse by name on a mismatch.
--- TILLANDSIAS_NLIL_SKEW_CHECKOUT points the probe at another checkout; arm 0
+-- measures other code. The test is the LAND QUEUE'S OWN label check
+-- (scripts/land-queue.sh plan_label_skew, 2835-yu7t): the binary's build-id
+-- (baked by build.rs) must equal its source-revision of this checkout's
+-- crates/tillandsias-plan, compared on the hash after the last `+`. A binary
+-- that cannot answer either is stale too (unknown), never fresh.
+-- It used to ask images/default/lib-expert-capability.sh for
+-- TILLANDSIAS_EXPERT_CAP_SKEW, which keys on MORE than the label (the
+-- capabilities set against capabilities.txt, and a /dev/shm build-in-flight
+-- state file: pending-build / relaunch-required) and fails OPEN when the
+-- helper cannot test the checkout (co="" leaves skew=none). Run 320 skipped a
+-- binary the queue had just proven current; run 321 let a stale
+-- target/release binary through to arm 11. One check, the queue's, ends both.
+-- TILLANDSIAS_NLIL_SKEW_CHECKOUT points the check at another checkout; arm 0
 -- uses it as the negative control.
 local NAME = "no-loopback-ip-literal-fixture"
 local SKEW_CHECKOUT = env.get("TILLANDSIAS_NLIL_SKEW_CHECKOUT")
 local srel = "target/plan-scratch/loopback-skew-" .. tostring(time.now_ms())
 proc.run{ argv = { "mkdir", "-p", root .. "/" .. srel } }
-fs.write(srel .. "/skew.sh", '. "$1"\ntillandsias_expert_capability "$2" "$3" >/dev/null 2>&1\nprintf %s "${TILLANDSIAS_EXPERT_CAP_SKEW:-<unset>}"\n')
-local SKEW = "no-plan-binary"
-if bin ~= "" then
-    local sr = proc.run{ argv = { fx.posix_shell(), root .. "/" .. srel .. "/skew.sh", root .. "/images/default/lib-expert-capability.sh", bin, SKEW_CHECKOUT or root },
-        env_unset = { "TILLANDSIAS_EXPERT_*" }, timeout_ms = 60000 }
-    SKEW = ((sr.stdout or ""):gsub("%s+$", ""))
+local function label(argv)
+    local r = proc.run{ argv = argv, stdin = "", timeout_ms = 30000 }
+    if r.status ~= "exited" or r.code ~= 0 then return "" end
+    local l = ((r.stdout or "") .. "\n"):match("^([^\n]*)") or ""
+    return ((l:match("([^+]*)$") or ""):gsub("[^%w]", ""))
 end
+local want, have = "", ""
+if bin ~= "" then
+    want = label({ bin, "source-revision", (SKEW_CHECKOUT or root) .. "/crates/tillandsias-plan" })
+    have = label({ bin, "build-id" })
+end
+local SKEW = (bin == "" and "no-plan-binary") or ((want ~= "" and want == have) and "none")
+    or ("want=" .. (want ~= "" and want or "unknown") .. ":have=" .. (have ~= "" and have or "unknown"))
+out.line("label: " .. (bin ~= "" and bin or "<no plan binary>") .. " build-id=" .. (have ~= "" and have or "unknown")
+    .. " source-revision=" .. (want ~= "" and want or "unknown") .. " skew=" .. SKEW)
 if SKEW ~= "none" then
     proc.run{ argv = { "rm", "-rf", root .. "/" .. srel } }
     out.line("why: " .. (bin ~= "" and bin or "<no plan binary>") .. " " .. bin_version .. " was not built from this checkout's crates/tillandsias-plan (skew: " .. SKEW
