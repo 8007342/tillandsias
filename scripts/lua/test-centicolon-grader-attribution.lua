@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:1469-vhuk, order:1395-88tp
+-- @trace order:1469-vhuk, order:1395-88tp, order:2860-994d
 --
 -- test-centicolon-grader-attribution.lua — the CentiColon graders credit only what a green run
 -- actually witnessed (1469-vhuk; the four counterexamples of
@@ -15,6 +15,11 @@
 --   3 SUBJECT      a pass naming spec beta (and an unrelated implementation) credits nothing: wrong-subject
 --   4 REGIME       Linux FAIL at 01:00Z then Windows PASS at 02:00Z: a stays failed, linux named
 --   N CONTROL      green with full provenance on both regimes still credits a
+--   (2860-994d, the REAL runner writes the records for 5-8)
+--   5 SKIPPED      a file passing with one skipped step does not credit the skipped step's scenario
+--   6 ADVISORY     an advisory step's scenario is not credited, and the record says advisory, not pass
+--   7, 8 CONTROL   the step that passed beside the skip / the advisory still credits its scenario
+--   9 LEGACY       a pass record naming no passed steps (an older producer) credits nothing
 --
 -- PRE-FIX RESULT (trunk 15c6d44e5): arms 1-4 FAIL, satisfied=2/2 R=0 in each, as the research doc
 -- measured; setup and N pass.
@@ -74,6 +79,7 @@ local function rec(f)
         digest = DL, regime = f.regime or "linux" }
     if not f.bare then r.spec = f.spec or "alpha"; r.spec_digest = f.spec_digest or DS end
     if f.impl then r.impl = f.impl end
+    if not f.legacy then r.passed_steps = f.passed or { "the step" } end
     return json.encode(r) .. "\n"
 end
 local function observe(log)
@@ -109,4 +115,67 @@ by, g, why = observe(rec{ regime = "linux", ts = T1 } .. rec{ regime = "windows"
 T:arm("N CONTROL: full provenance, green on every regime, still credits scenario a",
     sr(by[A_ID]) == "positively_tested/green",
     "satisfied=" .. tostring(g.satisfied) .. "/" .. tostring(g.denominator) .. " a=" .. sr(by[A_ID]) .. " " .. why)
+
+-- 5-8 (2860-994d): the REAL runner writes the record, then the grader reads it. Two more litmus
+-- files bound under alpha, each with one asserting step naming scenario a and one step naming
+-- scenario b that does not assert: in `two` it prints a named skip, in `three` a declared
+-- advisory. The runner runs from a copy of scripts/ rooted in the scratch, so the spec digest it
+-- records is the scratch spec's own and no provenance is grafted.
+-- PRE-FIX RESULT (trunk 368607ea8): arms 5 and 6 FAIL, b credited by its file's pass (two) and
+-- by its file's advisory-mapped-to-pass (three); 7 and 8 pass.
+local SH = fixture.posix_shell()
+T:must{ "cp", "-R", ROOT .. "/scripts/.", D.abs .. "/scripts/" }
+local function litfile(name, b_cmd)
+    return "name: " .. L .. name .. "\nspec: alpha\nphase: pre-build\nsize: instant\ncritical_path:\n"
+        .. '  - step: "asserts a"\n    requirement: aaaa0001\n    scenario: "Scenario a"\n    command: "echo held"\n    assert_exit: 0\n'
+        .. '  - step: "does not assert b"\n    requirement: aaaa0001\n    scenario: "Scenario b"\n    command: ' .. json.encode(b_cmd) .. "\n    assert_exit: 0\n"
+end
+local LIT2, LIT3 = "openspec/litmus-tests/litmus-two.yaml", "openspec/litmus-tests/litmus-three.yaml"
+fs.write(D.rel .. "/" .. LIT2, litfile("two", "echo skip:fixture-question-not-asked"))
+fs.write(D.rel .. "/" .. LIT3, litfile("three", "echo advisory:fixture-note"))
+fs.write(D.rel .. "/openspec/litmus-bindings.yaml", "version: '1.0'\nspecs:\n- spec_id: alpha\n  status: active\n  litmus_tests:\n  - "
+    .. L .. "one\n  - " .. L .. "two\n  - " .. L .. "three\n")
+st, e2 = pred("centicolon-grade-static", "cacheable", "out/obligations.json|" .. LIT .. "," .. LIT2 .. "," .. LIT3)
+if not st then T:refuse("static-grader-did-not-run-over-three-files", e2:sub(1, 400)) end
+fs.write(D.rel .. "/out/static.json", st)
+
+local function runner(only)
+    fs.write(D.rel .. "/openspec/litmus-bindings.yaml", "version: '1.0'\nspecs:\n- spec_id: alpha\n  status: active\n  litmus_tests:\n  - " .. L .. only .. "\n")
+    local r = T:run{ SH, D.abs .. "/scripts/run-litmus-test.sh", "alpha", "--phase", "pre-build", "--size", "instant", "--compact",
+        cwd = D.abs, timeout_ms = 120000, env_unset = { "TILLANDSIAS_*" },
+        env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_TIMING_LOG = D.abs .. "/out/timing-" .. only .. ".jsonl" } }
+    local o = (((r.stdout or "") .. (r.stderr or "")):gsub("\27%[[0-9;]*m", ""))
+    local lp = D.rel .. "/out/timing-" .. only .. ".jsonl"
+    local log = fs.exists(lp) and fs.read(lp) or ""
+    local recj
+    for line in (log .. "\n"):gmatch("([^\n]*)\n") do
+        local ok, j = pcall(json.parse, line)
+        if ok and type(j) == "table" and j.step == L .. only then recj = j end
+    end
+    return recj, log, o
+end
+local r2, log2, o2 = runner("two")
+local r3, log3, o3 = runner("three")
+T:arm("premise: the real runner wrote one record per file, naming the scratch spec with its digest",
+    r2 ~= nil and r3 ~= nil and r2.spec == "alpha" and r2.spec_digest == DS and r3.spec_digest == DS,
+    "two=" .. tostring(log2):sub(1, 300) .. " three=" .. tostring(log3):sub(1, 300) .. " runner=" .. o3:sub(-600))
+
+by, g, why = observe(log2)
+T:arm("5 SKIPPED STEP: the file's other step passed, and the skipped step's scenario b is NOT positively_tested",
+    by[B_ID] ~= nil and by[B_ID].state ~= "positively_tested",
+    "b=" .. sr(by[B_ID]) .. " status=" .. tostring(r2 and r2.status) .. " " .. why)
+T:arm("7 CONTROL: the step that passed beside the skip still credits scenario a",
+    sr(by[A_ID]) == "positively_tested/green", "a=" .. sr(by[A_ID]) .. " " .. why)
+
+by, g, why = observe(log3)
+T:arm("6 ADVISORY STEP: an advisory step's scenario b is NOT positively_tested",
+    by[B_ID] ~= nil and by[B_ID].state ~= "positively_tested" and r3 and r3.status == "advisory",
+    "b=" .. sr(by[B_ID]) .. " status=" .. tostring(r3 and r3.status) .. " " .. why)
+T:arm("8 CONTROL: the step that passed beside the advisory still credits scenario a",
+    sr(by[A_ID]) == "positively_tested/green", "a=" .. sr(by[A_ID]) .. " " .. why)
+
+by, g, why = observe(rec{ legacy = true })
+T:arm("9 LEGACY: a pass record from a producer that names no passed steps credits nothing: unmeasured-steps",
+    (g.satisfied == 0) and sr(by[A_ID]) == "traced/unmeasured-steps",
+    "satisfied=" .. tostring(g.satisfied) .. " a=" .. sr(by[A_ID]) .. " " .. why)
 T:finish()
