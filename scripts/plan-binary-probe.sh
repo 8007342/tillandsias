@@ -111,7 +111,15 @@ resolve_plan_binary() {
     # check-plan-binary-current.sh keeps in ~/.local/bin): lenovinha 2026-11-26,
     # three ci-release litmus red on one worktree only. Debug still answers when
     # nothing else runs. Fixture: test-plan-binary-probe-release-over-debug.lua.
+    #
+    # ORDER 2815-heta — THE RUNNER build.sh ALREADY RESOLVED, BEFORE ANY target/.
+    # _run_lua_decider hands every decider its runner as
+    # TILLANDSIAS_SCRIPT_RUNNER_BIN (1570-mxcg). A worktree with no target/ has
+    # no other candidate, and the litmus runner refused blocked:litmus-no-plan-
+    # binary while the decider beside it ran fine. Judged like every candidate
+    # here (it must answer `capabilities`), unlike the explicit override above.
     for candidate in \
+        ${TILLANDSIAS_SCRIPT_RUNNER_BIN:+"$TILLANDSIAS_SCRIPT_RUNNER_BIN"} \
         ${ctd:+"$ctd/release/tillandsias-plan"} \
         ${ctd:+"$ctd/release/tillandsias-plan.exe"} \
         ./target/release/tillandsias-plan \

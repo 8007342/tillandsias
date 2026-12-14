@@ -1,5 +1,5 @@
 -- @trace order:2685-8mn5, order:2677-iicq
--- @env PATH HOME TMPDIR EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN TILLANDSIAS_RETRIEVE_LEXICAL
+-- @env PATH HOME TMPDIR EXPERTS_ACCURACY_DIR EXPERTS_ACCURACY_RESULTS EXPERTS_ACCURACY_CORPUS EXPERTS_ACCURACY_SKIP_OK TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_PLAN_BIN TILLANDSIAS_RETRIEVE_LEXICAL TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- check-experts-accuracy.lua — C2 of the context-metering lane: does Local
 -- Experts retrieval surface the RIGHT file, and does it decline what nothing
@@ -53,11 +53,18 @@
 -- proc.run children get a scrubbed environment, so the endpoint, model and
 -- lexical switch are handed to experts-retrieve explicitly.
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local DIR = env.get("EXPERTS_ACCURACY_DIR") or ""
 if DIR == "" then DIR = "openspec/groundtruth/local-experts" end
 local RESULTS = env.get("EXPERTS_ACCURACY_RESULTS") or ""
 local ENDPOINT = env.get("TILLANDSIAS_EMBED_ENDPOINT") or ""
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = "target/release/tillandsias-plan" end
 
 local function cat(p)

@@ -153,7 +153,7 @@ fs.write(REL .. "/block-old.sh", a and (body:sub(1, a - 1) .. body:sub(b + 1)) o
 local function fresh(name)
     local r = proc.run({ argv = { fixture.posix_shell(), W .. "/" .. name, W .. "/fresh" }, timeout_ms = 60000,
         -- the runtime hands an ambient TILLANDSIAS_PLAN_BIN down; empty is unset to the probe
-        env = { PATH = "/usr/bin:/bin", HOME = W .. "/fresh", TILLANDSIAS_PLAN_BIN = "", CARGO_TARGET_DIR = "" } })
+        env = { PATH = "/usr/bin:/bin", HOME = W .. "/fresh", TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", CARGO_TARGET_DIR = "" } })
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
 local c1, o1 = fresh("block.sh")
