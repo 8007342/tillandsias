@@ -172,6 +172,12 @@ else
             kc == 0 and dc ~= 0, "pinned_rc=" .. tostring(kc) .. " unrooted_rc=" .. tostring(dc))
     end
     -- 9: the safety interlock. No flake.nix beside the copy, so deps never resolve.
+    -- s9 is its own git root: nix looks for flake.nix upward from the copy and
+    -- stops at a .git. The scratch sits under <repo>/target, so without this
+    -- the walk reaches the checkout's real flake.nix, deps resolve, and gc
+    -- collects (the .sh's mktemp dir in /tmp had no flake above it).
+    fs.mkdir(P("s9/scripts"))
+    T:must{ "git", "init", "-q", TMP .. "/s9" }
     fs.write(P("s9/scripts/nix-toolbox.sh"), SRC)
     local E9 = { TILLANDSIAS_NIX_CHROOT_STORE = TMP .. "/s9/store", TILLANDSIAS_NIX_STORE_CEILING_GIB = "0",
         __script = TMP .. "/s9/scripts/nix-toolbox.sh" }
@@ -356,4 +362,7 @@ do
 end
 
 if #skipped > 0 then out.line("note: rung=" .. outv .. " skipped arms " .. table.concat(skipped, ",") .. " (not counted)") end
+-- Nix leaves its scratch stores read-only; make them removable before the
+-- scratch is swept, or the sweep refuses and the verdict is lost.
+if HOST_NIX then T:run{ "chmod", "-R", "u+w", TMP } end
 T:finish()
