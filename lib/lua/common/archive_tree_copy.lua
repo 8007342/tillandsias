@@ -13,6 +13,8 @@
 -- field so a mutant can replace it.
 
 local fixture = require "common.fixture"
+local cp = require "common.proc"
+local shell = require "common.shell"
 local M = {}
 
 M.BUDGET_KB = 1024 * 1024 -- 1 GiB
@@ -27,10 +29,10 @@ local function run(argv, o)
     o = o or {}
     o.argv = argv
     o.timeout_ms = o.timeout_ms or 600000
-    return proc.run(o)
+    return cp.run(o)
 end
-local function is_link(p) return run{ "test", "-L", p }.code == 0 end
-local function exists(p) return run{ "test", "-e", p }.code == 0 end
+local function is_link(p) return run{ "test", "-L", p }.outcome == "ran" end
+local function exists(p) return run{ "test", "-e", p }.outcome == "ran" end
 
 -- ORDER 2187-9cws (regressed 1392-6tbs). An IGNORED symlink whose target does
 -- not exist here (a nix `result` left by another host or a WSL build) made MSYS
@@ -68,8 +70,11 @@ function M.copy(o)
     -- whose .git was 851 MB, 532 MB of it loose. git only READS an alternate.
     -- A .git that is a FILE (a linked worktree) is copied as before.
     local alt = ""
-    if run{ "test", "-d", root .. "/.git/objects" }.code == 0 then
-        alt = text.trim(run({ "pwd", "-P" }, { cwd = root .. "/.git/objects" }).stdout or "")
+    if run{ "test", "-d", root .. "/.git/objects" }.outcome == "ran" then
+        -- The physical path (symlinks resolved), in the spelling a native git
+        -- reads: MSYS answers /c/..., which native_path turns into C:/...
+        -- native-argv: pwd -P is the only symlink-resolving probe here; native_path() fixes the MSYS spelling
+        alt = fixture.native_path(text.trim(run({ "pwd", "-P" }, { cwd = root .. "/.git/objects" }).stdout or ""))
         prune[#prune + 1] = ".git/objects"
     end
 
@@ -97,7 +102,7 @@ function M.copy(o)
     local errs = {}
     local copied = false
     local probe = run{ "cp", "--reflink=auto", "--help" }
-    if not o.force_tar and (probe.code == 0 or text.contains(probe.stdout or "", "--reflink")) then
+    if not o.force_tar and (probe.outcome == "ran" or text.contains(probe.stdout or "", "--reflink")) then
         copied = true
         local ls = run{ "ls", "-A", root }
         for entry in (ls.stdout or ""):gmatch("[^\n]+") do
@@ -108,12 +113,12 @@ function M.copy(o)
                     for g in (run{ "ls", "-A", root .. "/.git" }.stdout or ""):gmatch("[^\n]+") do
                         if g ~= "objects" then
                             local r = run{ "cp", "-a", "--reflink=auto", root .. "/.git/" .. g, tree .. "/.git/" }
-                            if r.code ~= 0 then copied = false; errs[#errs + 1] = r.stderr or "" end
+                            if r.outcome ~= "ran" then copied = false; errs[#errs + 1] = r.stderr or "" end
                         end
                     end
                 else
                     local r = run{ "cp", "-a", "--reflink=auto", root .. "/" .. entry, tree .. "/" }
-                    if r.code ~= 0 then copied = false; errs[#errs + 1] = r.stderr or "" end
+                    if r.outcome ~= "ran" then copied = false; errs[#errs + 1] = r.stderr or "" end
                 end
             end
             if not copied then break end
@@ -123,12 +128,13 @@ function M.copy(o)
         -- Fallback: the original tar pipe. A nested entry the cp path could not
         -- copy fails over to here, where the prune list applies at every depth.
         run{ "find", tree, "-mindepth", "1", "-delete" }
-        local sh = { fixture.posix_shell(), "-s", "--", root, tree }
-        for _, e in ipairs(excl) do sh[#sh + 1] = e end
-        local r = run(sh, { stdin = 'r=$1; t=$2; shift 2\nset -o pipefail 2>/dev/null\n' ..
-            'tar -C "$r" "$@" -cf - . | tar -C "$t" -xf -\n' })
+        local args = { root, tree }
+        for _, e in ipairs(excl) do args[#args + 1] = e end
+        local r = shell.run("archive-tree-copy-tar",
+            'r=$1; t=$2; shift 2\ntar -C "$r" "$@" -cf - . | tar -C "$t" -xf -\n',
+            { args = args, timeout_ms = 600000 })
         errs[#errs + 1] = r.stderr or ""
-        if r.code ~= 0 then
+        if r.outcome ~= "ran" then
             run({ "tee", logd .. "/copy.err" }, { stdin = table.concat(errs, "") })
             return false, "tree-copy-failed:see-" .. logd .. "/copy.err"
         end
@@ -139,7 +145,7 @@ function M.copy(o)
     if alt ~= "" then
         local mk = run{ "mkdir", "-p", tree .. "/.git/objects/info", tree .. "/.git/objects/pack" }
         local wr = run({ "tee", tree .. "/.git/objects/info/alternates" }, { stdin = alt .. "\n" })
-        if mk.code ~= 0 or wr.code ~= 0 then return false, "tree-copy-failed:cannot-write-the-object-alternate" end
+        if mk.outcome ~= "ran" or wr.outcome ~= "ran" then return false, "tree-copy-failed:cannot-write-the-object-alternate" end
     end
     return true
 end

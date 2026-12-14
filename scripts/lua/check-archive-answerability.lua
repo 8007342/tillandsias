@@ -37,6 +37,8 @@
 -- detail lines after it. archive-plan-packets.sh --check reads the line.
 
 local fixture = require "common.fixture"
+local cp = require "common.proc"
+local shell = require "common.shell"
 local copy = require "common.archive_tree_copy"
 
 local NAME = "archive-answerability"
@@ -46,7 +48,7 @@ local function run(argv, o)
     o = o or {}
     o.argv = argv
     o.timeout_ms = o.timeout_ms or 600000
-    return proc.run(o)
+    return cp.run(o)
 end
 local function write(path, body) return run({ "tee", path }, { stdin = body }) end
 local function read(path) return run{ "cat", path }.stdout or "" end
@@ -66,7 +68,7 @@ end
 local WORK = env.get("TILLANDSIAS_ARCHIVE_CHECK_WORK") or ""
 if WORK == "" then
     local fstype = text.trim(run{ "stat", "-f", "-c", "%T", REPO_ROOT }.stdout or "")
-    if fstype == "v9fs" and run{ "test", "-w", "/root" }.code == 0 then
+    if fstype == "v9fs" and run{ "test", "-w", "/root" }.outcome == "ran" then
         local ck = (run({ "cksum" }, { stdin = REPO_ROOT }).stdout or ""):match("^(%d+)") or "0"
         WORK = "/root/.cache/tillandsias-archive-answerability-" .. ck
     else
@@ -74,7 +76,7 @@ if WORK == "" then
     end
 end
 local TREE, LOG = WORK .. "/tree", WORK .. "/log"
-if run{ "mkdir", "-p", WORK }.code ~= 0 then
+if run{ "mkdir", "-p", WORK }.outcome ~= "ran" then
     verdict.emit("fail:" .. NAME .. ":cannot-create-workdir:" .. WORK, 2)
 end
 
@@ -91,7 +93,7 @@ if fixture.which("flock") then
         "sh", MARK, RELEASE }, timeout_ms = 9000000 })
     local held = false
     for _ = 1, 18100 do
-        if run{ "test", "-e", MARK }.code == 0 then held = true; break end
+        if run{ "test", "-e", MARK }.outcome == "ran" then held = true; break end
         run{ "sleep", "0.1" }
     end
     if not held then
@@ -111,7 +113,7 @@ local function finish(line, code, detail)
 end
 
 run{ "rm", "-rf", TREE, LOG }
-if run{ "mkdir", "-p", TREE, LOG }.code ~= 0 then
+if run{ "mkdir", "-p", TREE, LOG }.outcome ~= "ran" then
     finish("fail:" .. NAME .. ":cannot-create-workdir:" .. WORK, 2)
 end
 
@@ -130,7 +132,7 @@ local ok, why = copy.copy{ root = REPO_ROOT, tree = TREE, log = LOG, work = WORK
 if not ok then KEEP = true; finish("fail:" .. NAME .. ":" .. why, 1) end
 phase("tree-copy")
 
-if run{ "test", "-f", TREE .. "/plan/index.yaml" }.code ~= 0 then
+if run{ "test", "-f", TREE .. "/plan/index.yaml" }.outcome ~= "ran" then
     finish("fail:" .. NAME .. ":copy-missing-plan-index", 1)
 end
 
@@ -149,14 +151,15 @@ end
 local function count_lines(s) local n = 0; for _ in (s or ""):gmatch("\n") do n = n + 1 end; return n end
 
 local before = ready("before")
-if before.code ~= 0 then KEEP = true; finish("fail:" .. NAME .. ":ready-listing-failed-before-sweep", 1) end
+if before.outcome ~= "ran" then KEEP = true; finish("fail:" .. NAME .. ":ready-listing-failed-before-sweep", 1) end
 phase("ready-before")
 
 -- The sweep, run in the copy by the copy's own archiver.
-local sweep = run({ fixture.posix_shell(), "-s" }, { cwd = TREE, timeout_ms = 1800000,
-    stdin = "export TILLANDSIAS_PLAN_BIN=" .. sq(PLAN_BIN) .. "\nexec ./scripts/archive-plan-packets.sh 2>&1\n" })
+local sweep = shell.run("answerability-sweep",
+    "export TILLANDSIAS_PLAN_BIN=" .. sq(PLAN_BIN) .. "\nexec ./scripts/archive-plan-packets.sh 2>&1\n",
+    { cwd = TREE, timeout_ms = 1800000 })
 write(LOG .. "/sweep.out", sweep.stdout or "")
-if sweep.code ~= 0 then KEEP = true; finish("fail:" .. NAME .. ":sweep-failed:see-" .. LOG .. "/sweep.out", 1) end
+if sweep.outcome ~= "ran" then KEEP = true; finish("fail:" .. NAME .. ":sweep-failed:see-" .. LOG .. "/sweep.out", 1) end
 local archived = 0
 for f in (run{ "ls", TREE .. "/plan/archive" }.stdout or ""):gmatch("[^\n]+") do
     if f:match("%.yaml$") then
@@ -169,7 +172,7 @@ end
 phase("sweep")
 
 local after = ready("after")
-if after.code ~= 0 then KEEP = true; finish("fail:" .. NAME .. ":ready-listing-failed-after-sweep", 1) end
+if after.outcome ~= "ran" then KEEP = true; finish("fail:" .. NAME .. ":ready-listing-failed-after-sweep", 1) end
 local nb, na = count_lines(before.stdout), count_lines(after.stdout)
 if (before.stdout or "") ~= (after.stdout or "") then
     local d = run{ "diff", "-u", WORK .. "/ready_before.txt", WORK .. "/ready_after.txt" }
@@ -191,8 +194,9 @@ for _, k in ipairs{ "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTFLAGS"
     local v = env.get(k)
     if v and v ~= "" then pre = pre .. "export " .. k .. "=" .. sq(v) .. "\n" end
 end
-local ct = run({ fixture.posix_shell(), "-s" }, { cwd = TREE, timeout_ms = 1800000,
-    stdin = pre .. "exec cargo test --offline -p tillandsias-plan --lib </dev/null 2>&1\n" })
+local ct = shell.run("answerability-suite",
+    pre .. "exec cargo test --offline -p tillandsias-plan --lib </dev/null 2>&1\n",
+    { cwd = TREE, timeout_ms = 1800000 })
 local cout = ct.stdout or ""
 write(LOG .. "/cargo-test.out", cout)
 phase("cargo-test")
@@ -205,11 +209,14 @@ for l in cout:gmatch("[^\n]+") do if l:match("^test result:") then summary = l e
 -- Every line, blank ones included: the failure detail window counts lines as sed does.
 local lines = {}
 for l in (cout:gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+-- A suite that timed out, was killed or had its capture clipped gave no whole
+-- answer: that is "never ran", exit 2, even if a summary line slipped through.
+if ct.outcome == "could-not-run" then summary = nil end
 if not summary then
     KEEP = true
     local tail = {}
     for i = math.max(1, #lines - 19), #lines do tail[#tail + 1] = lines[i] end
-    finish("fail:" .. NAME .. ":suite-did-not-run — cargo produced no 'test result:' line (rc=" .. tostring(ct.code) ..
+    finish("fail:" .. NAME .. ":suite-did-not-run — cargo produced no 'test result:' line (rc=" .. tostring(ct.code) .. (ct.outcome == "could-not-run" and (", " .. tostring(ct.why)) or "") ..
         "); this is a HARNESS failure, not an archival regression", 2, table.concat(tail, "\n"))
 end
 local passed = summary:match("result: %S+ (%d+) passed") or "?"
@@ -217,7 +224,7 @@ local failed = summary:match("passed; (%d+) failed") or "?"
 local total = "?"
 if passed ~= "?" and failed ~= "?" then total = tostring(tonumber(passed) + tonumber(failed)) end
 
-if ct.code ~= 0 then
+if ct.outcome ~= "ran" then
     local d = { "--- failing tests ---" }
     local n = 0
     for _, l in ipairs(lines) do
