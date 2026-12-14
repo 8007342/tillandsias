@@ -166,3 +166,12 @@ fn residency_ladder_is_downloaded_ids_only_in_profile_order() {
         "an uncosted id is not a rung"
     );
 }
+
+#[test]
+fn residency_swap_in_counts_only_the_replaced_home_as_room() {
+    let m = at(3_500);
+    // A 2.5 GB swap-in does not fit 3.5 GB available on its own...
+    assert!(!swap_fits(2_500, 0, &m));
+    // ...but does when it replaces a resident 1.1 GB home.
+    assert!(swap_fits(2_500, 1_100, &m));
+}

@@ -203,3 +203,30 @@ pub fn now_secs() -> u64 {
 #[cfg(test)]
 #[path = "residency_tests.rs"]
 mod tests;
+
+/// The last pick, for the relay's /health (home, budget MiB).
+pub static LAST: std::sync::Mutex<Option<(Option<String>, u64)>> = std::sync::Mutex::new(None);
+
+/// Would loading `need_mib` fit, the resident home added back (a swap-in
+/// replaces it; 2844-8bbc: nothing else is counted as room)? Admission needs
+/// the margin, like a step up.
+pub fn swap_fits(need_mib: u64, home_need_mib: u64, m_without_add_back: &Measurement) -> bool {
+    let mut m = m_without_add_back.clone();
+    m.ram_available_mib = (m.ram_available_mib + home_need_mib).min(m.ram_total_mib);
+    need_mib + room_margin_mib(&m) <= ram_budget_mib(&m)
+}
+
+/// The tray's room check for the relay's chat guard (windows-small only).
+pub struct TrayRoom;
+
+impl tillandsias_lemonade_relay::RoomCheck for TrayRoom {
+    fn fits(&self, model: &str) -> Option<bool> {
+        let need = catalog_size_mib(model)?;
+        let home = LAST.lock().unwrap_or_else(|p| p.into_inner()).clone()?.0;
+        let home_need = home.as_deref().and_then(catalog_size_mib).unwrap_or(0);
+        Some(swap_fits(need, home_need, &measure_host(0)?))
+    }
+    fn report(&self) -> Option<(Option<String>, u64)> {
+        LAST.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}

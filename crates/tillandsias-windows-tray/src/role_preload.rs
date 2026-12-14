@@ -523,6 +523,8 @@ pub async fn fit_to_measured_ram(admin: &dyn EmbedAdmin, set: PreloadSet) -> Pre
         let mut st = residency::STATE.lock().unwrap_or_else(|p| p.into_inner());
         residency::pick_home(&ladder, embed, &m, &mut st, residency::now_secs())
     };
+    *residency::LAST.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some((pick.home.clone(), pick.budget_mib));
     tracing::info!(
         available_mib = m.ram_available_mib, total_mib = m.ram_total_mib,
         budget_mib = pick.budget_mib, margin_mib = pick.margin_mib,
