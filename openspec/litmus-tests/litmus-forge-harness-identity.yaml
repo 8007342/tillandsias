@@ -43,6 +43,12 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: launch identity contract is durable"
 
+  # @trace order:2863-wyby — the forge is also told WHICH HOST it runs on.
+  - step: "a forge env without the host variables fails the probe; with them one call answers host=<name> os=<os> (2863-wyby)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-host-identity.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:forge-host-identity:5 arms"
+
 observability:
   traces:
     - "@trace spec:environment-runtime"
