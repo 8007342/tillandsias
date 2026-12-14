@@ -783,6 +783,7 @@ specs:
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:experts-rungs-no-host-names
+  - litmus:experts-permissive-auto-download
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
   - litmus:capability-relay-disarm
@@ -907,9 +908,6 @@ specs:
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
   - litmus:cycle-metrics-experts-parity
-  - litmus:credential-upstream-auth-parity
-  - litmus:credential-secret-service-parity
-  - litmus:credential-store-note-parity
   - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
@@ -1557,6 +1555,7 @@ specs:
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
+  - litmus:codex-mcp-spec-index-root
   - litmus:spec-index-build-window
   - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary

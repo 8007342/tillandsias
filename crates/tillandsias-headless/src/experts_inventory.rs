@@ -183,7 +183,7 @@ impl HostInventory {
             "present_on_disk": self.on_disk.iter()
                 .map(|h| format!("present-on-disk:{}:{}", h.source, h.path.display()))
                 .collect::<Vec<_>>(),
-            "pulls": "never: a missing model is needs-download until the operator decides",
+            "pulls": "host: a permissive model that fits downloads in the background; a gated or non-permissive one stays needs-download until the operator decides",
         })
     }
 }
