@@ -1,0 +1,34 @@
+# @trace spec:forge-environment-discoverability, order:2865-vqbj
+#
+# Operator 2026-12-14, from watching a local-model agent in a forge: forges hold
+# no GitHub token, yet gh was on PATH, so an agent reaching for it hung or met an
+# auth prompt; and refusals told it what failed but not what to do instead.
+# Red before 2865-vqbj: no gh shim was wired, and the forge CLIs' refusals
+# (tillandsias-cache/impact/listen/room/trust) and the push helper named no remedy.
+name: litmus:forge-push-affordances
+spec: forge-environment-discoverability
+phase: pre-build
+description: the forge gh shim prints one push-lane line and exits 1 without reading input, the image links it ahead of /usr/bin/gh, and no forge refusal outside a shrink-only baseline lacks its alternative
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains images/default/cli/gh
+
+critical_path:
+  - step: "gh shim line and exit for four argvs, Containerfile wiring, remedy-less refusal ratchet, scan cardinality"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-forge-push-affordances.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:forge-push-affordances:"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "ok:forge-push-affordances:4 arms"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "forge-push-affordances"
+
+rollback:
+  on_failure: "list the remedy-less refusals by file and line"
+  command: "FORGE_AFFORDANCES_LIST=1 tillandsias-plan script run scripts/lua/test-forge-push-affordances.lua"
