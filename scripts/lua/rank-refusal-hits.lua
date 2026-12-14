@@ -1,10 +1,10 @@
 -- @env PATH HOME TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
--- @trace order:1494-kkbi, order:1247-amcu, order:2808-cv8t
+-- @trace order:1494-kkbi, order:1247-amcu, order:2811-9bwa
 --
 -- rank-refusal-hits.lua — rank the BARE refusal verdict sites (no affordance) by
 -- how often agents ACTUALLY hit them, so 1247-amcu's conversion starts with the
 -- refusals that fire, not with the alphabet. Ported from scripts/rank-refusal-hits.sh
--- (2808-cv8t), which is retired.
+-- (2811-9bwa), which is retired.
 --
 -- WHERE "HOW OFTEN" COMES FROM, and why not gate logs. A green gate log is full of
 -- refusal tokens that FIXTURES provoke on purpose (every negative-control arm), so
