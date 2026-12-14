@@ -530,6 +530,7 @@ specs:
 - spec_id: forge-environment-discoverability
   status: active
   litmus_tests:
+  - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape
@@ -1426,6 +1427,7 @@ specs:
   litmus_tests:
   - litmus:observability-convergence-shape
   - litmus:observability-convergence-script-shape
+  - litmus:centicolon-grader-attribution
   coverage_ratio: 75
   last_verified: '2026-05-31'
 - spec_id: observability-metrics
