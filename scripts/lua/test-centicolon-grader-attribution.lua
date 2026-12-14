@@ -156,8 +156,9 @@ local function runner(only)
 end
 local r2, log2, o2 = runner("two")
 local r3, log3, o3 = runner("three")
-T:arm("premise: the real runner wrote one record per file, naming the scratch spec with its digest",
-    r2 ~= nil and r3 ~= nil and r2.spec == "alpha" and r2.spec_digest == DS and r3.spec_digest == DS,
+T:arm("premise: the real runner wrote one record per file, naming the scratch spec with its digest and its passed_steps (a runner that fell back to a plan binary older than 2860-994d drops the field)",
+    r2 ~= nil and r3 ~= nil and r2.spec == "alpha" and r2.spec_digest == DS and r3.spec_digest == DS
+        and type(r2.passed_steps) == "table" and type(r3.passed_steps) == "table",
     "two=" .. tostring(log2):sub(1, 300) .. " three=" .. tostring(log3):sub(1, 300) .. " runner=" .. o3:sub(-600))
 
 by, g, why = observe(log2)
