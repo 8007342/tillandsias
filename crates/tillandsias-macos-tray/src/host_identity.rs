@@ -150,6 +150,20 @@ mod tests {
         );
     }
 
+    /// The guest launcher reads its name input from `accel_probe::HOST_ID_ENV`
+    /// (2863-wyby `Evidence::gather`). A tray sending another name would leave
+    /// every forge on `unknown`; this crosses the two crates.
+    #[test]
+    fn the_name_input_is_the_one_the_guest_launcher_reads() {
+        let guest = include_str!("../../tillandsias-headless/src/accel_probe.rs");
+        let want = format!("pub const HOST_ID_ENV: &str = \"{HOST_ID_ENV}\";");
+        // source-pin-ok: the env NAME is the tray->guest interface; no shared crate carries it
+        assert!(
+            guest.contains(&want),
+            "the guest no longer reads {HOST_ID_ENV}"
+        );
+    }
+
     #[test]
     fn this_mac_resolves_a_name() {
         let pairs = env_pairs();
