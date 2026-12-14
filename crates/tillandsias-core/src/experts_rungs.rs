@@ -252,6 +252,152 @@ pub fn licence_admits(class: &str) -> bool {
     })
 }
 
+/// 2844-8bbc: the licence class of a present model that is not in the
+/// catalog. It is already on disk, so using it needs no licence decision; it
+/// is never a download candidate (its `download_bytes` is 0 and it is only
+/// ever planned when the inventory reports it on disk). A download still goes
+/// through [`licence_admits`].
+pub const ON_DISK_LICENCE: &str = "on-disk:present";
+
+fn admits_candidate(c: &Candidate) -> bool {
+    licence_admits(&c.licence) || c.licence == ON_DISK_LICENCE
+}
+
+/// 2844-8bbc: what a present model is for, from Lemonade's `type`/`labels`,
+/// else the catalog, else the name (`embed`, `rerank`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresentKind {
+    Chat,
+    Embedding,
+    /// Reranker, image, speech, ...: never a main or an embedder.
+    Other,
+}
+
+/// 2844-8bbc: one model the host's engine reports on disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentModel {
+    pub id: String,
+    pub kind: PresentKind,
+    /// The engine's reported size, when it reports one.
+    pub size_bytes: Option<u64>,
+    /// The best agreeing decode speed a probe record holds for this id.
+    pub measured_decode_tps: Option<f64>,
+}
+
+/// The weights estimate for a present model: the reported size, else the
+/// largest `<n>B` parameter count in its id at Q4 (~0.6 GiB per billion).
+/// `None` when neither is known: such a model is never planned, since its fit
+/// cannot be shown.
+fn present_weights_mib(p: &PresentModel) -> Option<u64> {
+    if let Some(b) = p.size_bytes.filter(|b| *b > 0) {
+        return Some(b.div_ceil(1024 * 1024));
+    }
+    let id = p.id.to_ascii_lowercase();
+    let bytes = id.as_bytes();
+    let mut best: Option<f64> = None;
+    for (i, ch) in bytes.iter().enumerate() {
+        if *ch != b'b' || i == 0 || !bytes[i - 1].is_ascii_digit() {
+            continue;
+        }
+        if bytes.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let mut j = i;
+        while j > 0 && (bytes[j - 1].is_ascii_digit() || bytes[j - 1] == b'.') {
+            j -= 1;
+        }
+        if j > 0 && bytes[j - 1].is_ascii_alphabetic() {
+            continue;
+        }
+        if let Ok(n) = id[j..i].parse::<f64>() {
+            best = Some(best.map_or(n, |b: f64| b.max(n)));
+        }
+    }
+    best.map(|n| (n * 0.6 * 1024.0).ceil() as u64)
+}
+
+/// 2844-8bbc: the catalog extended with the present models it does not name,
+/// for the main and embedder roles.
+///
+/// Ranking rule within a role (the order [`derive`] tries candidates in; it
+/// takes the first that is on disk and fits, so a model too large for the
+/// budget is passed over for the next):
+/// 1. catalog candidates, in catalog order (their rung): a present one wins;
+/// 2. then present models the catalog does not name that carry a measured
+///    claim (an agreeing probe record), fastest first;
+/// 3. then the rest, largest estimated size first, so the largest that fits
+///    the role's headroom is taken.
+///
+/// A present model of [`PresentKind::Other`], or with no size estimate, is
+/// never added. Catalog candidates keep their place, so with nothing present
+/// the result is the catalog unchanged.
+pub fn with_present(cat: &[Candidate], present: &[PresentModel]) -> Vec<Candidate> {
+    let mut out = cat.to_vec();
+    // A present chat model the catalog names only as an explainer is also a
+    // main candidate, with the catalog's own figures: otherwise a host whose
+    // only present main is too large would admit that explainer and leave
+    // main none, although the same model fits as main.
+    let mut as_main: Vec<Candidate> = present
+        .iter()
+        .filter(|p| p.kind == PresentKind::Chat)
+        .filter(|p| {
+            !cat.iter()
+                .any(|c| c.role == CatalogRole::Main && c.id.eq_ignore_ascii_case(&p.id))
+        })
+        .filter_map(|p| {
+            cat.iter()
+                .find(|c| c.role == CatalogRole::Explainer && c.id.eq_ignore_ascii_case(&p.id))
+        })
+        .map(|c| Candidate {
+            role: CatalogRole::Main,
+            rung: None,
+            ..c.clone()
+        })
+        .collect();
+    as_main.sort_by(|a, b| b.weights_mib.cmp(&a.weights_mib).then(a.id.cmp(&b.id)));
+    as_main.dedup_by(|a, b| a.id == b.id);
+    let mut extra: Vec<(&PresentModel, Candidate)> = present
+        .iter()
+        .filter(|p| !cat.iter().any(|c| c.id.eq_ignore_ascii_case(&p.id)))
+        .filter_map(|p| {
+            let weights = present_weights_mib(p)?;
+            let (role, kv, overhead, ctx) = match p.kind {
+                PresentKind::Chat => (CatalogRole::Main, 160, 400, (32768, 8192)),
+                PresentKind::Embedding => (CatalogRole::Embedder, 56, 100, (8192, 2048)),
+                PresentKind::Other => return None,
+            };
+            Some((
+                p,
+                Candidate {
+                    id: p.id.clone(),
+                    role,
+                    rung: None,
+                    quant: "present".into(),
+                    weights_mib: weights,
+                    kv_mib_per_1k: kv,
+                    overhead_mib: overhead,
+                    ctx_max: ctx.0,
+                    ctx_min: ctx.1,
+                    download_bytes: 0,
+                    licence: ON_DISK_LICENCE.into(),
+                },
+            ))
+        })
+        .collect();
+    extra.sort_by(|(a, ca), (b, cb)| {
+        let ka = a.measured_decode_tps.unwrap_or(-1.0);
+        let kb = b.measured_decode_tps.unwrap_or(-1.0);
+        kb.total_cmp(&ka)
+            .then(cb.weights_mib.cmp(&ca.weights_mib))
+            .then(ca.id.cmp(&cb.id))
+    });
+    out.extend(extra.into_iter().map(|(_, c)| c));
+    // After every other main: a larger present main still wins when it fits.
+    out.extend(as_main);
+    out
+}
+
 impl Candidate {
     pub fn resident_mib(&self, ctx: u64, parallel: u64) -> u64 {
         self.weights_mib + self.kv_mib_per_1k * ctx.div_ceil(1024) * parallel + self.overhead_mib
@@ -928,7 +1074,7 @@ pub fn derive(
     // a candidate. It is dropped here, before any ranking or fit, so the best
     // fit cannot be one; the plan names it with its licence class.
     let mut excluded: Vec<Excluded> = Vec::new();
-    for c in cat.iter().filter(|c| !licence_admits(&c.licence)) {
+    for c in cat.iter().filter(|c| !admits_candidate(c)) {
         if !excluded.iter().any(|e| e.model == c.id) {
             excluded.push(Excluded {
                 model: c.id.clone(),
@@ -942,7 +1088,7 @@ pub fn derive(
     }
     let admitted: Vec<Candidate> = cat
         .iter()
-        .filter(|c| licence_admits(&c.licence))
+        .filter(|c| admits_candidate(c))
         .cloned()
         .collect();
     let full_cat = cat;
@@ -1095,14 +1241,27 @@ pub fn derive(
         // Already loaded: kept, and its memory is already out of `available`.
         Some(loaded_placement("main", l, cat))
     } else {
-        // The main lane keeps its model (the first candidate that fits at
-        // all); only its context gives way, down to its own minimum, to leave
-        // room for the Experts' smallest set: explain-large, then
-        // explain-small, then the embedder alone (ZC-2, ZC-4).
+        // 2844-8bbc rule. The main lane is planned first (ZC-2) but must
+        // leave the embedder room, since every Experts rung above
+        // excerpts-lexical needs it. So the main candidate is chosen at two
+        // floors in turn: first the first candidate in rank order that fits
+        // beside the embedder's smallest resident, then (only when none does)
+        // the first that fits at all. A smaller main beside the embedder thus
+        // beats a larger one that crowds it out. Once chosen, the model keeps
+        // its place and only its context gives way, down to its own minimum,
+        // to leave room for explain-large, then explain-small, then the
+        // embedder alone (ZC-2, ZC-4): an explainer never downgrades main.
+        // When no main fits beside the embedder, main is still kept (it is
+        // not itself a rung) and the trade is recorded as the excerpts
+        // rung's `would-evict-main`. The margin is the existing one: the
+        // swap floor and the pool headroom.
         let levels = [embed_min + large_min, embed_min + small_min, embed_min, 0];
-        let pick = by_role(CatalogRole::Main)
-            .filter(present)
-            .find_map(|c| pools.fit_reserving(c, &[1], &levels).map(|f| (c, f)));
+        let pick = [embed_min, 0].iter().find_map(|&floor_r| {
+            let at: Vec<i64> = levels.iter().copied().filter(|l| *l >= floor_r).collect();
+            by_role(CatalogRole::Main)
+                .filter(present)
+                .find_map(|c| pools.fit_reserving(c, &[1], &at).map(|f| (c, f)))
+        });
         match pick {
             Some((c, f)) => {
                 let device = pools.list[f.0].devices[0].clone();
@@ -1150,7 +1309,7 @@ pub fn derive(
     let excluded_in = |role: CatalogRole, rung: Option<Rung>| {
         full_cat
             .iter()
-            .any(|c| c.role == role && c.rung == rung && !licence_admits(&c.licence))
+            .any(|c| c.role == role && c.rung == rung && !admits_candidate(c))
     };
 
     // Embedder decides between excerpts and excerpts-lexical.
@@ -1171,9 +1330,26 @@ pub fn derive(
         embed_pick.map(|(c, dev, f)| place(&mut pools, "embedder", c, dev, f, &mut actions));
 
     let mut explainer = None;
-    let active = if embedder.is_none() {
+    let active = if main.is_none() && embedder.is_some() {
+        // 2844-8bbc: main takes precedence over every explainer. With no
+        // main (none present fits, or none is on disk), no explainer is
+        // admitted: the explainer rungs carry main's reason and the
+        // embedder alone answers at excerpts.
+        let r = main_reason.unwrap_or(Reason::DoesNotFit);
+        for rung in [Rung::ExplainLarge, Rung::ExplainSmall] {
+            rungs.push(unavailable(rung, r, None));
+        }
+        Rung::Excerpts
+    } else if embedder.is_none() {
         let any_embedder = by_role(CatalogRole::Embedder).any(|c| present(&c));
-        let r = if any_embedder {
+        let r = if any_embedder
+            && by_role(CatalogRole::Embedder)
+                .filter(present)
+                .any(|c| pools.fit(c, &[1], main_bonus, 0).is_some())
+        {
+            // 2844-8bbc: the main lane holds the room the embedder needs.
+            Reason::WouldEvictMain
+        } else if any_embedder {
             Reason::DoesNotFit
         } else if by_role(CatalogRole::Embedder).next().is_none()
             && excluded_in(CatalogRole::Embedder, None)
@@ -1188,7 +1364,9 @@ pub fn derive(
         rungs.push(unavailable(
             Rung::Excerpts,
             r,
-            by_role(CatalogRole::Embedder).next().map(|c| c.id.clone()),
+            by_role(CatalogRole::Embedder)
+                .find(|c| c.licence != ON_DISK_LICENCE)
+                .map(|c| c.id.clone()),
         ));
         Rung::ExcerptsLexical
     } else {
@@ -1303,7 +1481,7 @@ pub fn derive(
     let size_of = |id: &str| cat.iter().find(|c| c.id == id).map(|c| c.download_bytes);
     if main.is_none()
         && main_reason == Some(Reason::NeedsDownload)
-        && let Some(c) = by_role(CatalogRole::Main).next()
+        && let Some(c) = by_role(CatalogRole::Main).find(|c| c.licence != ON_DISK_LICENCE)
     {
         needs_download.push(NeedsDownload {
             role: "main".into(),
