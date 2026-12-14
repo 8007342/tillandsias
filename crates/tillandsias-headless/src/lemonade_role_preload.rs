@@ -805,7 +805,14 @@ pub(crate) fn tray_preload_roles() -> RolePreload {
         _ => preload_set(ROLE_MAP_JSON, &profile),
     };
     let set = match set {
-        Ok(s) => s,
+        // 2825-pfzq: a model the download could not verify is never loaded.
+        Ok(mut s) => {
+            crate::experts_download::drop_unverified(
+                [&mut s.models, &mut s.chat, &mut s.pin],
+                &crate::experts_download::unverified_dir(),
+            );
+            s
+        }
         Err(e) => {
             tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");
             return RolePreload::Unavailable(e);

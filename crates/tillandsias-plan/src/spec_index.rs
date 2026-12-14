@@ -206,6 +206,71 @@ fn is_read_only(path: &std::path::Path) -> bool {
 pub const QWEN3_EMBED_QUERY_PREFIX: &str = "Instruct: Given a question about this project, retrieve the relevant spec, code or documentation passage
 Query: ";
 
+/// ORDER 2844-7aax. The Lemonade embed default (lib-embed-endpoint.sh's
+/// LOCAL_EXPERTS_LEMONADE_EMBED_MODEL_DEFAULT, order 2557-qemb).
+pub const LEMONADE_EMBED_MODEL_DEFAULT: &str = "Qwen3-Embedding-0.6B-GGUF";
+/// The ollama embed default; valid only against an ollama backend.
+pub const OLLAMA_EMBED_MODEL_DEFAULT: &str = "nomic-embed-text";
+
+/// The embedding backend an endpoint names: Lemonade serves `/api/v1`,
+/// everything else is OpenAI-shaped ollama (`/v1`). Same rule as
+/// lib-embed-endpoint.sh `_embed_backend_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedBackend {
+    Lemonade,
+    Ollama,
+}
+
+impl EmbedBackend {
+    pub fn of(endpoint: &str) -> Self {
+        if endpoint.trim_end_matches('/').ends_with("/api/v1") {
+            Self::Lemonade
+        } else {
+            Self::Ollama
+        }
+    }
+}
+
+/// An ollama model name (`nomic-embed-text`, or any `name:tag`) against a
+/// Lemonade endpoint. Typed: [`std::fmt::Display`] is the refusal token
+/// `refused:embed-model:ollama-name-on-lemonade:<model>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OllamaNameOnLemonade(pub String);
+
+impl std::fmt::Display for OllamaNameOnLemonade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "refused:embed-model:ollama-name-on-lemonade:{}", self.0)
+    }
+}
+
+fn is_ollama_name(model: &str) -> bool {
+    model == OLLAMA_EMBED_MODEL_DEFAULT || model.contains(':')
+}
+
+/// ORDER 2844-7aax. The embed model for `endpoint`: `requested` (the index's
+/// `.model`, else TILLANDSIAS_EMBED_MODEL) when given, else the backend's
+/// default. An ollama name against Lemonade is refused by name, never sent:
+/// Lemonade 404s it, and the model id keys the chunk store (2810-m76n), so a
+/// Lemonade vector filed under the ollama name would share a store with real
+/// nomic vectors. A changed id is a new store key and a full rebuild.
+pub fn embed_model_for_endpoint(
+    endpoint: &str,
+    requested: Option<&str>,
+) -> Result<String, OllamaNameOnLemonade> {
+    let backend = EmbedBackend::of(endpoint);
+    match requested.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) if backend == EmbedBackend::Lemonade && is_ollama_name(m) => {
+            Err(OllamaNameOnLemonade(m.to_string()))
+        }
+        Some(m) => Ok(m.to_string()),
+        None => Ok(match backend {
+            EmbedBackend::Lemonade => LEMONADE_EMBED_MODEL_DEFAULT,
+            EmbedBackend::Ollama => OLLAMA_EMBED_MODEL_DEFAULT,
+        }
+        .to_string()),
+    }
+}
+
 /// The prefix a query against an index embedded by `model` must carry.
 /// Qwen3-Embedding always takes its instruction (its documents are bare);
 /// nomic-style entries embedded with a document prefix take `search_query: `;
@@ -623,6 +688,49 @@ mod not_ready_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embed_model_follows_the_backend_2844_7aax() {
+        use super::*;
+        // A Lemonade-backed lane resolves a Lemonade id.
+        assert_eq!(
+            embed_model_for_endpoint("http://inference:13305/api/v1", None).unwrap(),
+            "Qwen3-Embedding-0.6B-GGUF"
+        );
+        assert_eq!(
+            embed_model_for_endpoint(
+                "http://localhost:13305/api/v1/",
+                Some("nomic-embed-text-v1-GGUF")
+            )
+            .unwrap(),
+            "nomic-embed-text-v1-GGUF"
+        );
+        // An ollama-backed lane keeps nomic-embed-text.
+        assert_eq!(
+            embed_model_for_endpoint("http://inference:11434/v1", None).unwrap(),
+            "nomic-embed-text"
+        );
+        assert_eq!(
+            embed_model_for_endpoint("http://localhost:11434/v1", Some("nomic-embed-text"))
+                .unwrap(),
+            "nomic-embed-text"
+        );
+        // A planted ollama name against a (fake) Lemonade is refused by name.
+        let e = embed_model_for_endpoint("http://localhost:13305/api/v1", Some("nomic-embed-text"))
+            .unwrap_err();
+        assert_eq!(e, OllamaNameOnLemonade("nomic-embed-text".into()));
+        assert_eq!(
+            e.to_string(),
+            "refused:embed-model:ollama-name-on-lemonade:nomic-embed-text"
+        );
+        assert!(
+            embed_model_for_endpoint(
+                "http://localhost:13305/api/v1",
+                Some("nomic-embed-text:latest")
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn query_prefix_follows_the_index_model() {
         // 2557-qemb: Qwen3-Embedding gets its instruction, nomic keeps search_query:.

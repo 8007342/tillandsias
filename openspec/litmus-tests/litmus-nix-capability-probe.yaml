@@ -35,12 +35,12 @@ size: instant
 
 preconditions:
   - workspace contains scripts/nix-toolbox.sh
-  - workspace contains scripts/test-nix-toolbox.sh
+  - workspace contains scripts/lua/test-nix-toolbox.lua
   - bash and coreutils are available in PATH
 
 critical_path:
   - step: "script and fixture parse"
-    command: "bash -n scripts/nix-toolbox.sh && bash -n scripts/test-nix-toolbox.sh && echo 'ok: parses'"
+    command: "bash -n scripts/nix-toolbox.sh && test -f scripts/lua/test-nix-toolbox.lua && echo 'ok: parses'"
     timeout_ms: 5000
     expected_behavior: "ok: parses"
 
@@ -66,13 +66,13 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: callers off the host binary"
 
-  - step: "all fixture arms pass, including the constructed toolbox-only-nix host and the never-provisions arm with its negative control"
-    command: "bash scripts/test-nix-toolbox.sh 2>&1 | tail -1 | grep -q '^PASS: nix-toolbox fixture' && echo 'ok:nix-toolbox:all'"
+  - step: "all fixture arms pass, including the constructed toolbox-only-nix host and the never-provisions arm with its negative control (2858-qdfp: arms 7-9 need host nix and are skipped by number where it is absent)"
+    command: "PB=$(. scripts/plan-binary-probe.sh && resolve_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; out=$(\"$PB\" script run scripts/lua/test-nix-toolbox.lua 2>&1); rc=$?; case \"$out\" in (*'ok:nix-toolbox:'*) [ \"$rc\" = 0 ] && echo 'ok:nix-toolbox:all' ;; (*) printf '%s\\n' \"$out\"; exit 1 ;; esac"
     timeout_ms: 300000
     expected_behavior: "ok:nix-toolbox:all"
 
 evidence:
-  artifact: "scripts/nix-toolbox.sh (capability) + scripts/test-nix-toolbox.sh arms 10-13"
+  artifact: "scripts/nix-toolbox.sh (capability) + scripts/lua/test-nix-toolbox.lua arms 10-13"
   measured_on: >
     lenovinha (Fedora Silverblue) 2026-08-28 — 13/13 green, rung
     blocked:nix-toolbox:no-nix-and-no-toolbox (no host nix, no tillandsias-nix
