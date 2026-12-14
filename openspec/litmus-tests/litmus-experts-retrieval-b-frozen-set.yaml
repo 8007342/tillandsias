@@ -1,0 +1,95 @@
+# @trace spec:expert-serve-grounded-pipeline, order:2808-zm4k
+name: litmus:experts-retrieval-b-frozen-set
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  Order 2808-zm4k. Retrieval set B (benchmarks/experts-retrieval-b/set.yaml),
+  the harder successor to set A: 49 questions over the full spec-index chunk
+  corpus, each with one answer chunk and at least two near-duplicate decoys.
+  It is FROZEN by sha256 in its own commit before any scored run. Five arms:
+  the set parses, keeps its structural rules and hashes to the frozen sha;
+  every answer and decoy id resolves at its pinned path and content_hash in
+  the corpus rebuilt at corpus_commit (CPU chunker only, no embedding); a
+  one-byte tamper is refused (negative control); a planted answer-as-decoy is
+  refused (negative control); and the retrieval scorer accepts --set B in its
+  dry mode with no endpoint and no request. No model is downloaded, loaded or
+  called.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains benchmarks/experts-retrieval-b/set.yaml
+  - workspace contains benchmarks/experts-retrieval-b/manifest.yaml
+  - workspace contains scripts/lua/experts-retrieval-b-set.lua
+  - workspace contains lib/lua/common/retrieval_set_b.lua
+  - workspace contains benchmarks/experts-retrieval-b/configs.yaml
+  - workspace contains scripts/lua/experts-retrieval-b-run.lua
+
+critical_path:
+  - step: "the set parses, obeys the structural rules and hashes to the frozen sha the manifest records"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- verify --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:verify:49 questions, 158 decoys, set 86cbd712b679f110f897076414a5483956040984e10b5ed32da1b8f5cd2995b9"
+
+  - step: "every answer and decoy id exists in the chunk corpus at corpus_commit, at its pinned path and content_hash"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- corpus --plan-bin \"$P\""
+    timeout_ms: 600000
+    expected_behavior: "ok:experts-retrieval-b-set:corpus:207 ids resolve at 343f4436 (32826 chunks)"
+
+  - step: "negative control: a one-byte tamper of a copy of the set is refused (set-not-frozen)"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- tamper-control --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-retrieval-b-set:tamper-control:a one-byte change to set B is refused"
+
+  - step: "negative control: a question that lists its own answer as a decoy is refused"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- overlap-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-retrieval-b-set:overlap-control:a planted answer-as-decoy is refused"
+
+  - step: "the retrieval scorer accepts --set B in dry mode: freeze-checked, no corpus build, no endpoint, no request"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- dry --set B"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:dry:set=B n=49 docs=32826 decoys=158 requests=0 set=86cbd712b679f110f897076414a5483956040984e10b5ed32da1b8f5cd2995b9"
+
+  - step: "config qwen3-embed-raw resolves in dry mode and prefixes neither queries nor documents"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- dry --set B --config qwen3-embed-raw"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:dry:set=B n=49 docs=32826 decoys=158 requests=0 set=86cbd712b679f110f897076414a5483956040984e10b5ed32da1b8f5cd2995b9 model=qwen3-embedding-0.6b endpoint=http://localhost:13306/v1 query_prefixed=no doc_prefixed=no config=qwen3-embed-raw query_prefix_sha=e3b0c44298fc doc_prefix_sha=e3b0c44298fc"
+
+  - step: "config qwen3-embed-instruct resolves in dry mode and prefixes queries only"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- dry --set B --config qwen3-embed-instruct"
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:dry:set=B n=49 docs=32826 decoys=158 requests=0 set=86cbd712b679f110f897076414a5483956040984e10b5ed32da1b8f5cd2995b9 model=qwen3-embedding-0.6b endpoint=http://localhost:13306/v1 query_prefixed=yes doc_prefixed=no config=qwen3-embed-instruct query_prefix_sha=6033ba037c2f doc_prefix_sha=e3b0c44298fc"
+
+  - step: "negative control: an unknown config is refused by name; the instruct prefix is the spec index's QWEN3_EMBED_QUERY_PREFIX"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-acceptance-a-retrieval.lua -- config-control --plan-bin \"$P\""
+    timeout_ms: 60000
+    expected_behavior: "ok:experts-acceptance-a-retrieval:config-control:unknown config refused by name; instruct prefix = QWEN3_EMBED_QUERY_PREFIX sha 6033ba037c2f; raw carries none"
+
+  - step: "negative control: the run wrapper refuses at once when the bench lock is held, and starts no scoring"
+    command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-run.lua -- lock-control --plan-bin \"$P\""
+    timeout_ms: 120000
+    expected_behavior: "ok:experts-retrieval-b-run:lock-control:a held lock is refused in"
+
+observability:
+  traces:
+    - "@trace spec:expert-serve-grounded-pipeline"
+  expected_log: "ok:experts-retrieval-b-set:"
+  log_fields:
+    spec: "expert-serve-grounded-pipeline"
+    test: "experts-retrieval-b-frozen-set"
+    artifact: "benchmarks/experts-retrieval-b/ + scripts/lua/experts-retrieval-b-set.lua + lib/lua/common/retrieval_set_b.lua"
+
+rollback:
+  on_failure: >
+    verify red: the set changed or the manifest disagrees; restore set.yaml from
+    its freeze commit — a new set is a new freeze row, never an edit of the
+    pinned sha. corpus red: the chunker's output at corpus_commit moved (ids,
+    paths or content hashes), so the set no longer names the chunks it was
+    drawn from; re-freeze under a new row. tamper-control red: verify no longer
+    hashes every byte. overlap-control red: check_structure lost the
+    answer-is-a-decoy rule. dry red: the scorer's --set B path broke. config arms red: configs.yaml
+    moved or query_text/doc_text put a prefix on the wrong side; restore the
+    file (a changed prefix is a new named config, never an edit). lock-control
+    red: the wrapper waited or ran the scorer under a held lock.
+  command: "P=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" && \"$P\" script run scripts/lua/experts-retrieval-b-set.lua -- verify --plan-bin \"$P\""

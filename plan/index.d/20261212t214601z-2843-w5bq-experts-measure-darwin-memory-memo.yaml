@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-measure-darwin-memory
+    order: 2843-w5bq
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, darwin, experts-measure]
+    related: [2825-pfzq, 2773-wubi]
+    title: "experts planner reads memory only from /proc/meminfo, so on macOS --experts-plan and --experts-download refuse blocked:experts-plan:no-memory-reading"
+    context: |
+      macbookair darwin 2026-12-12, #2384 at 32b369c9d: `tillandsias --experts-download --dry-run` exited rc=2 with
+      blocked:experts-plan:no-memory-reading (/proc/meminfo unreadable on this side), before any cache check. --experts-plan
+      failed the same way earlier. crates/tillandsias-headless/src/experts_measure.rs parses /proc/meminfo only.
+      So zero-config Local Experts (2773-wubi) cannot plan or download on a Mac host at all.
+    next_action: "add a darwin memory source in experts_measure.rs: total from sysctl hw.memsize, available from vm_stat (free+inactive+speculative pages × page size) or host_statistics64; cfg(target_os = \"macos\"), with a parser unit-tested on captured text; Windows: GlobalMemoryStatusEx (or file it separately); keep the typed refusal when no source answers"
+    exit_criteria:
+      - "on darwin, --experts-plan answers a plan and --experts-download --dry-run reaches dry:cache"
+    verifiable_closure: "unit tests parse captured sysctl/vm_stat output; macbookair runs --experts-download --dry-run and sees dry:cache:/Library/Application Support/lemonade/hub:lemonade:readable:read-only plus dry:download:done for Qwen3-Embedding-0.6B-GGUF (blob already verified against the pin)"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. Found by macbookair while checking #2384.
+    events:
+    - {type: filed, ts: "2026-12-12T21:46:01Z", host: memo, summary: "darwin planner has no memory source"}
