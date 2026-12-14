@@ -488,6 +488,50 @@ pub async fn preload_roles(
     }
 }
 
+/// ORDER 2848-iybw: trim `set` to the embedder plus the home rung that fits
+/// the RAM available now. Any read that fails leaves `set` as it was.
+pub async fn fit_to_measured_ram(admin: &dyn EmbedAdmin, set: PreloadSet) -> PreloadSet {
+    use crate::residency;
+    let downloaded = match admin
+        .models_raw()
+        .await
+        .map(|b| parse_downloaded_models(&b))
+    {
+        Ok(Ok(d)) => d,
+        _ => return set,
+    };
+    let resident = admin.loaded_models().await.unwrap_or_default();
+    let size = residency::catalog_size_mib;
+    // The plan's own residents count as room; never a model it does not own.
+    let add_back: u64 = set
+        .models
+        .iter()
+        .filter(|m| resident.contains(m))
+        .filter_map(|m| size(m))
+        .sum();
+    let Some(m) = residency::measure_host(add_back) else {
+        return set;
+    };
+    let embed: u64 = set
+        .models
+        .iter()
+        .filter(|id| !set.chat.contains(id))
+        .filter_map(|id| size(id))
+        .sum();
+    let ladder = residency::ladder_for(&set, &downloaded, size);
+    let pick = {
+        let mut st = residency::STATE.lock().unwrap_or_else(|p| p.into_inner());
+        residency::pick_home(&ladder, embed, &m, &mut st, residency::now_secs())
+    };
+    tracing::info!(
+        available_mib = m.ram_available_mib, total_mib = m.ram_total_mib,
+        budget_mib = pick.budget_mib, margin_mib = pick.margin_mib,
+        home = ?pick.home, why = pick.why, rejected = ?pick.rejected,
+        "lemonade role preload: residency from measured RAM"
+    );
+    residency::trim_to(&set, pick.home.as_deref())
+}
+
 /// The tray's run against host Lemonade: the windows profile, default
 /// pacing, a load-sized timeout. Result to tray.log.
 pub async fn tray_preload_roles() -> RolePreload {
@@ -503,6 +547,13 @@ pub async fn tray_preload_roles() -> RolePreload {
     };
     let mut admin = crate::lemonade_models::HttpAdmin::tray_default();
     admin.timeout = Duration::from_secs(180);
+    // ORDER 2848-iybw: on the small profile the home model follows the RAM
+    // measured now (margin and dwell from 2845-fkc3), not a constant list.
+    let set = if enabled && profile == "windows-small" {
+        fit_to_measured_ram(&admin, set).await
+    } else {
+        set
+    };
     let sleep: Sleeper = Box::new(|d| Box::pin(tokio::time::sleep(d)));
     let got = preload_roles(enabled, &admin, &set, &Backoff::default(), &sleep).await;
     tracing::info!(result = ?got, "lemonade role preload");

@@ -134,3 +134,35 @@ fn residency_steps_up_only_after_the_dwell() {
         (Some("Qwen3-4B-Instruct-2507-GGUF"), "step-up")
     );
 }
+
+#[test]
+fn residency_trim_keeps_the_embedder_and_only_the_picked_home() {
+    let set = crate::role_preload::preload_set(crate::role_preload::ROLE_MAP_JSON, "windows-small")
+        .unwrap();
+    let embed = "Qwen3-Embedding-0.6B-GGUF".to_string();
+    assert!(set.models.contains(&embed));
+    let t = trim_to(&set, Some("Qwen3-1.7B-GGUF"));
+    assert_eq!(t.models, vec![embed.clone(), "Qwen3-1.7B-GGUF".to_string()]);
+    assert_eq!(trim_to(&set, None).models, vec![embed]);
+}
+
+#[test]
+fn residency_ladder_is_downloaded_ids_only_in_profile_order() {
+    let set = crate::role_preload::preload_set(crate::role_preload::ROLE_MAP_JSON, "windows-small")
+        .unwrap();
+    let dl = vec![
+        "Qwen3-1.7B-GGUF".to_string(),
+        "Qwen3-4B-Instruct-2507-GGUF".to_string(),
+    ];
+    let l = ladder_for(&set, &dl, |_| Some(1));
+    let ids: Vec<&str> = l.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-1.7B-GGUF"],
+        "nothing pulled; preference order kept"
+    );
+    assert!(
+        ladder_for(&set, &dl, |_| None).is_empty(),
+        "an uncosted id is not a rung"
+    );
+}

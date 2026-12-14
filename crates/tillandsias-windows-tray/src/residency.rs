@@ -114,6 +114,92 @@ pub fn pick_home(
     }
 }
 
+/// The ladder: the profile's chat ids in preference order, downloaded only,
+/// costed by `size_mib` (an id with no size cannot be costed and is not a
+/// rung).
+pub fn ladder_for(
+    set: &crate::role_preload::PreloadSet,
+    downloaded: &[String],
+    size_mib: impl Fn(&str) -> Option<u64>,
+) -> Vec<Rung> {
+    set.chat
+        .iter()
+        .filter(|id| downloaded.contains(id))
+        .filter_map(|id| {
+            size_mib(id).map(|need_mib| Rung {
+                id: id.clone(),
+                need_mib,
+            })
+        })
+        .collect()
+}
+
+/// The preload set trimmed to the pick: every non-chat id (the embedder)
+/// stays; of the chat ids only the picked home is loaded.
+pub fn trim_to(
+    set: &crate::role_preload::PreloadSet,
+    home: Option<&str>,
+) -> crate::role_preload::PreloadSet {
+    let mut out = set.clone();
+    out.models = set
+        .models
+        .iter()
+        .filter(|m| !set.chat.contains(m))
+        .cloned()
+        .collect();
+    if let Some(h) = home {
+        out.models.push(h.to_string());
+    }
+    out
+}
+
+/// Download size from the Lemonade catalog, in MiB (the row's costing rule
+/// until the NPU benchmark measures working sets).
+pub fn catalog_size_mib(id: &str) -> Option<u64> {
+    tillandsias_core::local_models::catalog()
+        .into_iter()
+        .find(|e| e.id == id)
+        .map(|e| (e.size_gb * 1e9 / (1u64 << 20) as f64).ceil() as u64)
+}
+
+/// This host's RAM now, host-side, with `add_back_mib` (the plan's own
+/// residents) counted as available.
+#[cfg(target_os = "windows")]
+pub fn measure_host(add_back_mib: u64) -> Option<Measurement> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: m is a properly sized, initialised MEMORYSTATUSEX.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    let total = m.ullTotalPhys >> 20;
+    Some(Measurement {
+        vantage: tillandsias_core::experts_rungs::Vantage::Host,
+        ram_total_mib: total,
+        ram_available_mib: ((m.ullAvailPhys >> 20) + add_back_mib).min(total),
+        ram_reserved_mib: 0,
+        devices: vec![],
+        loaded: vec![],
+    })
+}
+#[cfg(not(target_os = "windows"))]
+pub fn measure_host(_add_back_mib: u64) -> Option<Measurement> {
+    None
+}
+
+/// The tray's state across evaluations (start, load refusal, return-home).
+pub static STATE: std::sync::Mutex<ResidencyState> = std::sync::Mutex::new(ResidencyState {
+    home: None,
+    better_since: None,
+});
+
+/// Seconds since the first evaluation (monotonic).
+pub fn now_secs() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs()
+}
+
 #[cfg(test)]
 #[path = "residency_tests.rs"]
 mod tests;
