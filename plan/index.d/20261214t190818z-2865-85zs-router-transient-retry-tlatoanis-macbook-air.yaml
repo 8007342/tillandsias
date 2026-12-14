@@ -1,0 +1,27 @@
+packets:
+  - packet_id: local-models-router-transient-failures-retry
+    order: 2865-85zs
+    status: in_progress
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-models, opencode, router]
+    title: "Local Models router answers transient failures (busy, unreachable, reset, host 503/429) with a real 503/429 + Retry-After so OpenCode retries"
+    context: |
+      Operator 2026-12-14 via macuahuitl: long Local Models tasks stop on a busy host or a timeout.
+      images/default/opencode-router.mjs routed busy (after its 2/4/8/16 s back-off), unreachable,
+      reset and the relay's host-busy 503 through explain(), an HTTP 200 assistant turn, so OpenCode
+      saw a finished turn and its own retry (429/5xx, Retry-After) never ran. Permanent refusals
+      (no capable model, over budget, host 403) keep explain(); the Experts lane is unchanged.
+    next_action: "work/2865-85zs: transient() in the router, fixture arms per class, provider timeout in the opencode overlay, cheatsheet citing the opencode source."
+    exit_criteria:
+      - "busy, unreachable and reset answer 503 (429 when rate-limited) with Retry-After and an OpenAI-shaped error"
+      - "a host 403 refusal still answers a 200 assistant turn"
+      - "the fixture's transient arms fail on the router before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-router-transient-retry.lua"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus-forge-router-transient-retry.yaml lands with the fix on work/2865-85zs"
+    events:
+    - {type: filed, ts: "2026-12-14T19:08:18Z", host: tlatoanis-macbook-air, summary: "operator row via macuahuitl 2026-12-14"}
+    - {type: claim, ts: "2026-12-14T19:08:18Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}
