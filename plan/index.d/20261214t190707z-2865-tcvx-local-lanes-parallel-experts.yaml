@@ -1,0 +1,31 @@
+packets:
+  - packet_id: local-lanes-small-parallelism-and-frequent-expert-queries
+    order: 2865-tcvx
+    status: implemented
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    release_target: forge-local-experts-milestone
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [opencode, local-models, local-experts]
+    title: "Local lanes: small parallelism (2-4 sub-agents in flight) and frequent Local Expert queries, plus a forge-quick-intro onboarding path"
+    context: |
+      Operator direction 2026-12-14 (relayed by macuahuitl): watching a local-model OpenCode agent the GPU was not at
+      full load, RAM/swap/NPU idle, long solo turns. Wanted: (1) coding agents query experts_retrieve / expert_capability
+      often (before editing a file, before choosing a rule, when unsure); (2) orchestrating agents delegate whole tasks
+      to sub-agents, 2-4 in flight, each also asking the experts; (3) a ~1-page forge-quick-intro (assigned row ->
+      work/<order> -> git push, where to ask). Delivered as the forge's OpenCode agent/sub-agent definitions and system
+      prompt (images/default/config-overlay/opencode + the router role map), not prose.
+    next_action: "Rewrite the lemon-* agent prompts and add forge-quick-intro.md to the instructions list; pin with a Lua fixture; measure before/after."
+    measurement: "before/after on one local-lane task (time to first commit, expert queries per turn, peak GPU/NPU) scheduled by macuahuitl on the operator's local lane after the cut (coordinator 2026-12-14); exit criterion 3 stays open until recorded"
+    exit_criteria:
+      - "every local lemon-* agent prompt names when to call forge-plan_experts_retrieve / expert_capability, and the orchestrating ones fan out 2-4 task calls; a fixture pins it"
+      - "forge-quick-intro.md (~1 page) is first in the opencode instructions list"
+      - "one local-lane task measured before and after: time to first commit, expert queries per turn, peak GPU/NPU"
+    verifiable_closure: "litmus:opencode-local-lanes-parallel-experts"
+    events:
+    - {type: filed, ts: "2026-12-14T19:07:07Z", host: doris, summary: "operator direction 2026-12-14 via macuahuitl"}
+    - {type: claim, ts: "2026-12-14T19:07:07Z", host: doris, summary: "claimed by doris at filing"}
+    - {type: implemented, ts: "2026-12-14T19:12:12Z", host: doris, summary: "forge-quick-intro.md first in instructions; Router LemonadeLocal (had no prompt) + lemon-delegate/router/coder ask experts before edits/rules/when unsure and fan out 2-4 in one message; fixture 12 arms, red 10-failed on the old overlay"}

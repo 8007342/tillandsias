@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-bound-litmus-plan-arg
+    field: status
+    value: completed
+    ts: "2026-12-15T17:02:33Z"
+    host: memo
+
+events:
+  - packet_id: land-queue-bound-litmus-plan-arg
+    event:
+      type: completed
+      ts: "2026-12-15T17:02:33Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2441 merged 9d8d2a120: land-queue passes the refreshed plan binary to bound litmus via --plan-bin, never exported; arms 14j/14k/14l

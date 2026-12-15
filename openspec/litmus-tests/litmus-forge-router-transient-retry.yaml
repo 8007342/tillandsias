@@ -1,0 +1,34 @@
+# @trace spec:inference-policy-router
+# @trace order:2865-85zs
+#
+# Operator 2026-12-14: Local Models long tasks must survive a busy host or a
+# timeout. The router answered every transient failure with an HTTP 200
+# "try again" assistant turn, which OpenCode reads as a finished turn, so its
+# own retry never ran. Red on linux-next before 2865-85zs (arms 1-5 failed).
+name: litmus:forge-router-transient-retry
+spec: inference-policy-router
+phase: pre-build
+description: The forge router answers busy, rate-limited, reset and unreachable Lemonade with a real 503 (429 when rate-limited) carrying Retry-After and an OpenAI-shaped error, so OpenCode retries; a host 403 refusal stays a 200 assistant turn; the OpenCode overlay gives the lemonade-router provider a 30-minute request timeout.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH and the plan binary (resolve_plan_binary); a stub Lemonade on loopback, no network
+
+critical_path:
+  - step: "transient failures are retryable HTTP errors; permanent refusals stay prose; the provider timeout is long"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-transient-retry.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-transient-retry:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "eight arms: BUSY, RATE, RESET, UNREACHABLE, STREAM, REFUSED, OK, TIMEOUT"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-transient-retry"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is transient() and explain() in images/default/opencode-router.mjs, and the lemonade-router provider options in images/default/config-overlay/opencode/config.json"
+  command: "grep -nE 'function transient|function explain|RETRY_AFTER_S' images/default/opencode-router.mjs"

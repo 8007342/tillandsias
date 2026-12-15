@@ -31,6 +31,7 @@ carry-forward-check
 carry-forward-check-batch
 check
 check-mo-full-attestations
+check-shell-ratchet
 # close: order 531 ran a forge whose checkout was a pre-expert `main` snapshot,
 closure-evidence-check
 collect

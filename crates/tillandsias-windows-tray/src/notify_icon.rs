@@ -5281,7 +5281,8 @@ pub(crate) fn launch_pty(intent: &PtyIntent, project: Option<&str>) -> Result<()
     let argv = if matches!(intent, PtyIntent::GithubLogin) {
         vec!["/usr/local/lib/tillandsias/github-login.sh".to_string()]
     } else {
-        spec.argv.clone()
+        // 2869-gbh4: the guest launcher learns which Windows host it runs on.
+        crate::host_identity::with_env_prefix(&crate::host_identity::env_pairs(), spec.argv.clone())
     };
     let distro = crate::wsl_lifecycle::DISTRO_NAME;
     let title = terminal_title(intent, project);
