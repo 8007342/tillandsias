@@ -82,7 +82,7 @@ end
 -- `cheatsheet` for howto, `all` for free-form about. Only when the port does
 -- not answer does tellme drop to the keyword-grep fallback, and it labels that
 -- answer UNGROUNDED.
-local EXPERT_URL = (env("TELLME_EXPERT_URL") or ("http://127.0.0.1:" .. (env("TILLANDSIAS_EXPERT_SERVE_PORT") or "11436")))
+local EXPERT_URL = (env("TELLME_EXPERT_URL") or ("http://localhost:" .. (env("TILLANDSIAS_EXPERT_SERVE_PORT") or "11436")))
     :gsub("/$", "")
 
 -- The plan binary reads the reply (`json get`, a jq subset — no new jq call
