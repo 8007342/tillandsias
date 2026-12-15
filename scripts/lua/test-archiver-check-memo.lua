@@ -27,7 +27,7 @@ local M = MD.abs .. "/memo"
 
 for _, d in ipairs{ "scripts/lua", "plan/index.d", "plan/archive" } do fs.mkdir(SC.rel .. "/" .. d) end
 for _, s in ipairs{ "lua/archiver-check-memo.lua", "plan-binary-probe.sh", "archive-plan-packets.sh",
-    "archive-plan-packets.lua", "archive-plan-packets.rb", "check-archive-answerability.sh",
+    "archive-plan-packets.lua", "archive-plan-packets.rb", "lua/check-archive-answerability.lua",
     "native-scratch-dir.sh" } do
     if fs.exists("scripts/" .. s) then fs.write(SC.rel .. "/scripts/" .. s, fs.read("scripts/" .. s)) end
 end
@@ -76,7 +76,7 @@ T:arm("digest is a sha256", #hex == 64, d1)
 local W = T:scratch("shared")
 for _, d in ipairs{ "scripts/lua", "plan/index.d", "plan/archive", "bin" } do fs.mkdir(W.rel .. "/" .. d) end
 for _, s in ipairs{ "lua/archiver-check-memo.lua", "plan-binary-probe.sh", "archive-plan-packets.sh",
-    "archive-plan-packets.lua", "archive-plan-packets.rb", "check-archive-answerability.sh",
+    "archive-plan-packets.lua", "archive-plan-packets.rb", "lua/check-archive-answerability.lua",
     "native-scratch-dir.sh" } do
     if fs.exists("scripts/" .. s) then fs.write(W.rel .. "/scripts/" .. s, fs.read("scripts/" .. s)) end
 end

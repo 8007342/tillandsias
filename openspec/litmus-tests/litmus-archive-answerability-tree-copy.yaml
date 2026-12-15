@@ -31,5 +31,5 @@ observability:
     test: "archive-answerability-tree-copy"
 
 rollback:
-  on_failure: "read the FAIL lines; the block is BEGIN-TREE-COPY..END-TREE-COPY in scripts/check-archive-answerability.sh"
-  command: "grep -n 'BEGIN-TREE-COPY\\|2187-9cws\\|END-TREE-COPY' scripts/check-archive-answerability.sh"
+  on_failure: "read the FAIL lines; the copy is lib/lua/common/archive_tree_copy.lua (the BEGIN-TREE-COPY block of the retired .sh, 2861-4m38)"
+  command: "grep -n '2187-9cws\\|2390-kivc\\|964-js34' lib/lua/common/archive_tree_copy.lua"

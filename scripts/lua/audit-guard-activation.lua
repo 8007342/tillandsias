@@ -79,7 +79,7 @@ local SURFACES = {
     "methodology.yaml",
     "methodology",
     -- SECOND-LEVEL INVOKERS, listed explicitly ON PURPOSE (see the header):
-    -- check-archive-answerability.sh <- archive-plan-packets.sh (2026-08-21)
+    -- check-archive-answerability.lua <- archive-plan-packets.sh (2026-08-21; Lua since 2861-4m38)
     "scripts/archive-plan-packets.sh",
     -- 1194-davi: an advisory run from the LAND path, which a land that adopts
     -- a valid stamp (1174-u5wp) reaches without any gate.
