@@ -467,7 +467,7 @@ experts_state_line() {
             fi
             ;;
         degraded:*) printf 'degraded(%s)\n' "${state#degraded:}" ;;
-        *) printf 'degraded(not-built)\n' ;;
+        *) printf 'degraded(not-built:never-started)\n' ;;
     esac
 }
 
@@ -499,7 +499,7 @@ binary_missing_error() {
             printf '  NOT APPLICABLE: this project has no crates/tillandsias-plan, so there is no\n'
             printf '  plan expert to build. The forge-plan MCP server has nothing to serve here.\n'
             ;;
-        'degraded(not-built)')
+        'degraded(not-built'*)
             printf '  The expert build never started in this container (no project clone in this\n'
             printf '  lane, or the launch predates the build step). Build it by hand from the\n'
             printf '  checkout: cargo build --release -p tillandsias-plan &&\n'
@@ -629,7 +629,7 @@ plan_answer_envelope() {
             'degraded(no-plan-crate)')
                 hint="NOT APPLICABLE: this project has no crates/tillandsias-plan, so there is no plan expert here."
                 ;;
-            'degraded(not-built)')
+            'degraded(not-built'*)
                 hint="The expert build never started in this container. Build it by hand: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}"
                 ;;
             *)

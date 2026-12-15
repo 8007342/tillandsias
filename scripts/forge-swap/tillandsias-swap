@@ -10,7 +10,9 @@
 #   start <id>   create /var/swap/tillandsias-<id>, label it, swapon -p 10
 #   stop <id>    swapoff + rm
 #   reap         rm every tillandsias-* file that /proc/swaps does not list
-#   gc           stop every active instance whose tray lease is no longer held
+#   gc           stop every active instance whose tray lease is no longer held,
+#                then swapoff + rm every ACTIVE $SWAP_DIR/tillandsias-<id> whose
+#                unit is gone and whose lease is not held (2866-reqn)
 #
 # THE INSTANCE STRING IS OPAQUE. It must match [A-Za-z0-9-]{1,64}; size,
 # directory and priority come from the root-owned config, never from <id>, so
@@ -102,19 +104,38 @@ cmd_reap() {
 # life of its launch. If the lock can be taken, the tray is gone (kill -9,
 # crash): stop the instance. A user-manager BindsTo= cannot reach a system
 # unit, which is why the lease exists (design §9.1).
+lease_held() {
+    local lease held=1
+    for lease in $LEASE_GLOB/swap-"$1".lease; do
+        [ -e "$lease" ] || continue
+        flock -n "$lease" true 2>/dev/null || held=0
+    done
+    return "$held"
+}
+
 cmd_gc() {
-    local unit id lease held n=0
+    local unit id f n=0 o=0 units
     while read -r unit _; do
         id="${unit#tillandsias-swap@}"; id="${id%.service}"
         valid_id "$id" >/dev/null || continue
-        held=0
-        for lease in $LEASE_GLOB/swap-"$id".lease; do
-            [ -e "$lease" ] || continue
-            flock -n "$lease" true 2>/dev/null || held=1
-        done
-        if [ "$held" = 0 ]; then "$SYSTEMCTL" stop "$unit" && n=$((n + 1)); fi
+        if ! lease_held "$id"; then "$SYSTEMCTL" stop "$unit" && n=$((n + 1)); fi
     done < <("$SYSTEMCTL" list-units 'tillandsias-swap@*' --state=active --no-legend --plain 2>/dev/null)
-    echo "ok:swap-gc:stopped=$n"
+    # 2866-reqn: an ACTIVE swapfile whose unit is already gone (unit removed,
+    # daemon-reload, crashed stop) is invisible to the loop above and to reap
+    # (which skips active files): 17 forges leaked ~270 GB this way. Every unit
+    # systemd still knows in ANY state counts as live; so does a held lease.
+    # Only "$SWAP_DIR/tillandsias-<valid id>" is ever considered.
+    units="$("$SYSTEMCTL" list-units 'tillandsias-swap@*' --all --no-legend --plain 2>/dev/null)" || { echo "refused:swap-gc:list-units:stopped=$n"; return 4; }
+    while read -r f _; do
+        case "$f" in "$SWAP_DIR"/tillandsias-*) ;; *) continue ;; esac
+        id="${f#"$SWAP_DIR"/tillandsias-}"
+        valid_id "$id" >/dev/null || continue
+        awk -v u="tillandsias-swap@$id.service" '$1 == u { found = 1 } END { exit !found }' <<<"$units" && continue
+        lease_held "$id" && continue
+        swapoff "$f" || { echo "refused:swapoff:$f"; continue; }
+        rm -f "$f" && o=$((o + 1))
+    done < <(awk 'NR > 1 { print $1 }' "$PROC_SWAPS")
+    echo "ok:swap-gc:stopped=$n:orphans=$o"
 }
 
 case "${1:-}" in
