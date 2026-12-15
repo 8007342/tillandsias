@@ -5960,6 +5960,9 @@ inject_startup_context() {
         _push_machine="${_push_machine:-}" \
         _seed="${_seed:-}" \
         TILLANDSIAS_CONTROL_SOCKET="${TILLANDSIAS_CONTROL_SOCKET:-}" \
+        TILLANDSIAS_HOST_NAME="${TILLANDSIAS_HOST_NAME:-}" \
+        TILLANDSIAS_HOST_OS="${TILLANDSIAS_HOST_OS:-}" \
+        TILLANDSIAS_HOST_SOURCE="${TILLANDSIAS_HOST_SOURCE:-}" \
         TILLANDSIAS_INFERENCE_TIER="${TILLANDSIAS_INFERENCE_TIER:-}" \
         version="${version:-}" \
         _startup_ctx render > "$ctx_file"; then
