@@ -1,0 +1,35 @@
+# Follow-up of 2863-wyby: the part of "a forge is told which host it runs on"
+# that needs a macOS or Windows host. Filed by yoga 2026-12-14.
+packets:
+  - packet_id: macos-and-windows-trays-pass-their-host-identity-into-the-guest
+    order: 2869-gbh4
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, launcher, tray, identity, macos, windows]
+    related: [2863-wyby]
+    title: "The macOS and Windows trays pass their real host name and OS into the guest, so a forge there reads host=<name> os=macos|windows instead of unknown"
+    context: |
+      2863-wyby (#2425) made the launcher set TILLANDSIAS_HOST_NAME / _OS / _SOURCE on every forge,
+      from inputs first (the launcher's own TILLANDSIAS_HOST_ID / TILLANDSIAS_HOST_OS), then from
+      evidence that refuses to guess. In a tray's guest the launcher cannot see the operator's
+      machine: WSL2 is recognised as windows but its node name is the distro's, and the macOS VM is
+      marked guest-of-tray by --listen-vsock, so both report name (and on macOS, os) as unknown.
+      Nothing in crates/tillandsias-macos-tray or crates/tillandsias-windows-tray passes
+      TILLANDSIAS_HOST_ID or TILLANDSIAS_HOST_OS across today.
+    next_action: >-
+      In each tray, resolve the host's short name (the same normalisation as the fleet chain:
+      domain stripped, lowercased) and its OS, and pass them as TILLANDSIAS_HOST_ID and
+      TILLANDSIAS_HOST_OS into every headless lane launch in the guest (PtyOpen env or the lane's
+      env), so host_identity::decide takes them as inputs. Measure in a real forge with
+      `tillandsias-plan script run scripts/lua/probe-forge-host.lua` or the forge_host MCP tool.
+    exit_criteria:
+      - "a forge launched by the macOS tray answers ok:forge-host:host=<mac name> os=macos source=name=input os=input"
+      - "a forge launched by the Windows tray answers ok:forge-host:host=<windows name> os=windows source=name=input os=input"
+    verifiable_closure: "probe-forge-host.lua output from a real forge on each platform, quoted in the closing event"
+    unscoreable: "needs a live macOS and a live Windows tray; the shared decision rules are already pinned by host_identity.rs tests and litmus:forge-harness-identity"
+    notes: "size: S per tray. Not Local Models work: a forge affordance."
+    events:
+    - {type: filed, ts: "2026-12-14T14:00:00Z", host: yoga, summary: "2863-wyby follow-up: tray propagation needs a macOS and a Windows host"}
