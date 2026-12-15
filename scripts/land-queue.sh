@@ -205,6 +205,11 @@ PLAN_LANE_CHECK="${TILLANDSIAS_LAND_QUEUE_PLAN_LANE_CHECK-\"\$PLAN\" check}"
 HOST_DOOR="${TILLANDSIAS_LAND_QUEUE_HOST_DOOR-\"\$PLAN\" script run scripts/lua/land-queue-host-door.lua}"
 # ORDER 2723-zfsa: the pre-build litmus bound to a candidate's changed paths, run
 # after a green gate. Empty disables it (fixtures that gate a scratch repo).
+# ORDER 2868-26c2: every run is handed `--plan-bin "$PLAN"` after `--`, the binary
+# this queue resolved, refreshed and label-checked (2835-yu7t), as an ARGUMENT
+# to that one invocation, so its fixtures never resolve a stale target/release
+# binary. Never exported: an exported TILLANDSIAS_PLAN_BIN once leaked from one
+# queue unit into the next and evicted 2 PRs; gate units get a clean env.
 BOUND_LITMUS="${TILLANDSIAS_LAND_QUEUE_BOUND_LITMUS-\"\$PLAN\" script run --timeout 40m scripts/lua/check-bound-prebuild-litmus.lua}"
 SIDECAR_STAGE="${TILLANDSIAS_LAND_QUEUE_SIDECAR_STAGE-[ -e images/router/tillandsias-router-sidecar ] || bash scripts/build-sidecar.sh}"
 # ORDER 2118-tpmy: before an evicted:<test> red evicts, the bare trunk is gated
@@ -852,7 +857,7 @@ single_bound_litmus() {
         return 1
     fi
     _blog="$_RUNDIR/pr-$num-bound-litmus.log"
-    ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
+    ( _gate_clean_env; eval "$BOUND_LITMUS -- --plan-bin \"\$PLAN\" \"\$base_sha\" HEAD" ) < /dev/null > "$_blog" 2>&1
     _brc=$?
     _bv="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$_blog" | tail -n 1)"
     sed -n "s/^\(bound-litmus: selected=.*\)/\1 #$num $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 #$num $1/p" "$_blog"
@@ -1461,7 +1466,7 @@ train_bound_litmus() {
         abandon plan-binary-skew
         return 1
     fi
-    ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\$union\"" ) < /dev/null > "$tlog" 2>&1
+    ( _gate_clean_env; eval "$BOUND_LITMUS -- --plan-bin \"\$PLAN\" \"\$base\" \"\$union\"" ) < /dev/null > "$tlog" 2>&1
     v="$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog" | tail -n 1)"
     sed -n "s/^\(bound-litmus: selected=.*\)/\1 train $ids $1/p; s/^\(skip:bound-prebuild-litmus:.*\)/\1 train $ids $1/p" "$tlog"
     case "$v" in
@@ -1475,7 +1480,7 @@ train_bound_litmus() {
             if [ "$i" -eq $((${#chain[@]} - 1)) ]; then cv=red
             else
                 git checkout -q --detach "${chain[$i]}" 2>/dev/null || { k=unjudged; break; }
-                ( _gate_clean_env; eval "$BOUND_LITMUS -- \"\$base\" \"\${chain[\$i]}\"" ) < /dev/null > "$tlog.member-$i" 2>&1
+                ( _gate_clean_env; eval "$BOUND_LITMUS -- --plan-bin \"\$PLAN\" \"\$base\" \"\${chain[\$i]}\"" ) < /dev/null > "$tlog.member-$i" 2>&1
                 case "$(grep -E '^(ok|violation|could-not-run):bound-prebuild-litmus' "$tlog.member-$i" | tail -n 1)" in
                     violation:*) cv=red ;; ok:*) cv=green ;; *) cv=unjudged ;;
                 esac
