@@ -62,6 +62,20 @@ set -uo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$REPO_ROOT" || exit 0
 
+# ORDER 2871-k7rd: the PUSH-side spec-index trigger. This gate runs last in the
+# composed pre-push, so its exit 0 is the push going ahead; only then, and only
+# on a host that opted into host experts (the same resolver the post-commit
+# body is gated by), the spec-index section of the post-commit body runs in the
+# background with --on-push. Never blocks or fails the push.
+_si_on_push() {
+    [ "$1" = 0 ] || return 0
+    ( [ -f "$REPO_ROOT/scripts/dev-host-experts.sh" ] && . "$REPO_ROOT/scripts/dev-host-experts.sh"
+      [ -n "${TILLANDSIAS_HOST_EXPERTS:-}" ] || exit 0
+      bash "$REPO_ROOT/scripts/hooks/post-commit-expert-refresh.sh" --on-push ) </dev/null >/dev/null 2>&1 &
+    return 0
+}
+trap '_si_on_push $?' EXIT
+
 # ORDER 1592-idmu: freeze the diff-scoped guards' base before anything here can
 # fetch. A fetch moves origin/linux-next for every worktree, and a guard that
 # then diffs against it reads trunk's newer fixes as this push removing them.

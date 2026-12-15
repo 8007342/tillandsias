@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: macos-and-windows-trays-pass-their-host-identity-into-the-guest
+    field: next_action
+    value: |-
+      In each tray, resolve the host's short name (the same normalisation as the fleet chain: domain stripped, lowercased) and its OS, and pass them as TILLANDSIAS_HOST_ID and TILLANDSIAS_HOST_OS into every headless lane launch in the guest (PtyOpen env or the lane's env), so host_identity::decide takes them as inputs. Measure in a real forge with `tillandsias-plan script run scripts/lua/probe-forge-host.lua` or the forge_host MCP tool.
+
+      [2026-12-15T05:27:11Z yolanda] Both halves on #2434 (work/2869-gbh4 @3254f8be2). Closure: the post-land smoke on a bigger host runs probe-forge-host.lua in a real forge on macOS and on Windows and quotes ok:forge-host:host=<name> os=macos|windows source=name=input os=input.
+    ts: "2026-12-15T05:27:11Z"
+    host: yolanda
+
+events:
+  - packet_id: macos-and-windows-trays-pass-their-host-identity-into-the-guest
+    event:
+      type: note
+      ts: "2026-12-15T05:27:11Z"
+      host: yolanda
+      summary: |-
+        coordinator relay 2026-12-15: closure probe goes to post-land smoke

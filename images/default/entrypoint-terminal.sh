@@ -9,6 +9,10 @@
 # 2004-in3v: the start of the forge-entry-total span (bash 5 in the image).
 FORGE_ENTRY_T0_US="${EPOCHREALTIME//[.,]/}"
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 
 # @trace spec:forge-git-identity-anonymization
@@ -16,7 +20,6 @@ source /usr/local/lib/tillandsias/lib-common.sh
 # the prepare-commit-msg hook is a no-op unless an agent session is active.
 export TILLANDSIAS_AGENT_NAME=""
 export TILLANDSIAS_GENERATED_BY="tool=terminal"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so user can read git cloning errors before terminal closes
