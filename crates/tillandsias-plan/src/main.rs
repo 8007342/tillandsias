@@ -31,6 +31,9 @@ use tillandsias_plan::{
 mod source_revision;
 // ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
 mod metrics_emit;
+mod shell_ratchet;
+// ORDER 2872-79zg: check-bash-dialect.lua, ported in slices.
+mod bash_dialect;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -119,6 +122,8 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology-ask",
     "metrics-log-path",
     "metrics-emit",
+    "check-shell-ratchet",
+    "check-bash-dialect",
     "wip-check-added",
     "methodology-index",
     "msg",
@@ -532,6 +537,12 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           check-bash-dialect\n",
+    "                                     ORDER 2872-79zg: the bash-3.2 / BSD-tool dialect check (was\n",
+    "                                     scripts/lua/check-bash-dialect.lua, now a shim): same verdicts, exit 0/1/3.\n",
+    "           check-shell-ratchet [--dump-floors]\n",
+    "                                     ORDER 2872-847h: the shell ratchet (was scripts/lua/check-shell-ratchet.lua,\n",
+    "                                     now a shim): same verdict lines and exit codes 0/1/3.\n",
     "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
     "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
     "                                     --emit-* writers, same bytes); always exits 0.\n",
@@ -793,6 +804,17 @@ fn usage() -> ! {
 /// dump where it asked for an answer, and the capability probe in
 /// images/default/lib-expert-capability.sh loses its negative control.
 fn unknown_subcommand(name: &str) -> ! {
+    // ORDER 2870-5zz8: `--help`, `-h` and `help` are asking, not mistyping. A
+    // local-model agent in a forge ran `tillandsias-plan --help`, got "unknown
+    // subcommand '--help'" with rc 2 and spent turns working out the tool.
+    // Answer on stdout with rc 0; every other unknown name keeps the named
+    // failure below.
+    if matches!(name, "--help" | "-h" | "help") {
+        println!("{USAGE}");
+        println!("this binary can do: {}", capability_tokens().join(", "));
+        println!("run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]");
+        std::process::exit(0);
+    }
     eprintln!(
         "error: unknown subcommand '{name}' — this tillandsias-plan was built from sources \
          that do not provide it."
@@ -1278,7 +1300,10 @@ const CALLER_HEAD_ENV: &str = "TILLANDSIAS_CALLER_HEAD";
 /// exists.
 fn stamp_frame(envelope: answer::Envelope, root: &Path) -> answer::Envelope {
     let commit = envelope.freshness().source_commit().to_string();
-    let envelope = envelope.with_default_citation_commit(&commit);
+    // 2870-3339: every emitted answer states its age against this HEAD.
+    let envelope = envelope
+        .with_default_citation_commit(&commit)
+        .with_age_against(root);
     let Ok(caller_head) = std::env::var(CALLER_HEAD_ENV) else {
         return envelope;
     };
@@ -6582,6 +6607,16 @@ fn main() {
     // metrics write must never fail (or slow) the step it measures.
     if args[0] == "metrics-emit" {
         metrics_emit::run(&args[1..]);
+    }
+    // ORDER 2872-847h: the shell ratchet, ported from Lua. Early: it reads the
+    // tree and the floor files' git history, never the ledger.
+    // ORDER 2872-79zg: the dialect check, ported from Lua. Early: it reads
+    // the tree, never the ledger.
+    if args[0] == "check-bash-dialect" {
+        bash_dialect::run(&args[1..]);
+    }
+    if args[0] == "check-shell-ratchet" {
+        shell_ratchet::run(&args[1..]);
     }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");

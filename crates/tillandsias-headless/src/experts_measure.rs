@@ -405,7 +405,9 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let (v, ok) = report_steady(&m, &cache, &versions, &inventory, &prev, now);
+    let (mut v, ok) = report_steady(&m, &cache, &versions, &inventory, &prev, now);
+    // 2656-qc8s: whether the N (Intel NPU, OpenVINO) placement row applies.
+    v["npu_placement"] = crate::npu_placement::host_report();
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     if ok {
         0

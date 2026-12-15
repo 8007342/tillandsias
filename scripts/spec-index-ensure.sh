@@ -1099,7 +1099,19 @@ if [ "$n_reused" -gt 0 ] && [ "$_sample" -gt 0 ]; then
         _got="$(curl -fsS --max-time 120 "$EMBED_EP/embeddings" -H 'Content-Type: application/json' \
             -d "$_probe" 2>/dev/null | jq -c '.data[0].embedding' 2>/dev/null)"
         [ -n "$_got" ] && [ "$_got" != null ] || continue   # endpoint hiccup: not a mis-join
-        if [ "$_got" != "$_cached" ]; then
+        # 2869-6ken: SAME VECTOR, NOT SAME BYTES. A GPU embedder can return the
+        # same chunk's vector differing in the last bits from how it was built
+        # (macuahuitl 2026-12-14, nomic-embed-text on CUDA: published vs re-embed
+        # cosine 0.999991), and the byte compare refused every delta there, so
+        # the index went stale. A mis-join sits far lower (0.17-0.55 measured on
+        # both hosts), so cosine >= 0.999 with equal length keeps the net.
+        if ! awk -v a="$_got" -v b="$_cached" -v min="${TILLANDSIAS_SPEC_INDEX_IDENTITY_MIN_COS:-0.999}" 'BEGIN {
+                gsub(/[][ ]/, "", a); gsub(/[][ ]/, "", b)
+                n = split(a, x, ","); m = split(b, y, ",")
+                if (n != m || n == 0) exit 1
+                for (i = 1; i <= n; i++) { d += x[i] * y[i]; p += x[i] * x[i]; q += y[i] * y[i] }
+                if (p <= 0 || q <= 0) exit 1
+                exit !(d / sqrt(p * q) >= min + 0) }'; then
             # affordance-ok: the stderr block right after this verdict says why it refused and what to do
             echo "blocked:spec-index:delta-identity-mismatch-at-chunk-$_line"
             echo "  a REUSED vector is not the embedding of the chunk it was paired with;" >&2

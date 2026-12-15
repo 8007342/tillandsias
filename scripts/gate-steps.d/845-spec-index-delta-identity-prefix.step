@@ -3,7 +3,7 @@
 # the build's document prefix. Without it every prefixed delta refused
 # (delta-identity-mismatch-at-chunk-5 on doris, 2026-12-07), so no forge could
 # reuse its persisted index. Hermetic: stub chunker and stub /embeddings.
-STEP_DESC="Checking the spec-index delta identity sample embeds with the document prefix (2685-wtgt)"
+STEP_DESC="Checking the spec-index delta identity sample embeds with the document prefix and compares by cosine (2685-wtgt, 2869-6ken)"
 STEP_LUA="scripts/lua/test-spec-index-delta-identity-uses-doc-prefix.lua"
 STEP_ERROR="the spec-index delta identity sample does not embed like the build (2685-wtgt) — see the arm lines above"
 STEP_OK="Spec-index delta identity sample matches the build"

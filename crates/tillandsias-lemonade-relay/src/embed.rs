@@ -27,6 +27,12 @@ pub trait EmbedAdmin: Send + Sync {
     fn health_raw(&self) -> BoxFuture<'_, io::Result<Vec<u8>>> {
         Box::pin(async { Err(io::Error::other("health unsupported")) })
     }
+    /// Unload one resident model (`POST /api/v1/unload`). Host-side only:
+    /// order 2848-iybw steps the small-profile home model down. The relay
+    /// never forwards a forge unload (ruling (b)).
+    fn unload(&self, _model: &str) -> BoxFuture<'_, io::Result<()>> {
+        Box::pin(async { Err(io::Error::other("unload unsupported")) })
+    }
 }
 
 /// `all_models_loaded[].model_name` from a Lemonade `/health` body.

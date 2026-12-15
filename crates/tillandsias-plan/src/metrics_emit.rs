@@ -284,7 +284,8 @@ fn timing_batch() {
             strip(col(4))
         };
         let mut extra = String::new();
-        if matches!(col(5), "pass" | "fail" | "skip") {
+        // 2860-994d: `advisory` is its own status, never folded into pass.
+        if matches!(col(5), "pass" | "fail" | "skip" | "advisory") {
             extra += &format!(",\"status\":\"{}\"", col(5));
         }
         if is_digits(col(6)) {
@@ -312,6 +313,27 @@ fn timing_batch() {
         }
         if is_digits(col(11)) {
             extra += &format!(",\"wall_ms\":{}", col(11));
+        }
+        // 2860-994d: the steps that asserted and held, \x1f-joined; `-` is
+        // the runner's "none". Absent column = an older producer, no field.
+        if !col(12).is_empty() {
+            let names: Vec<String> = if col(12) == "-" {
+                Vec::new()
+            } else {
+                col(12)
+                    .split('\u{1f}')
+                    .filter(|n| !n.is_empty())
+                    .map(|n| {
+                        n.chars()
+                            .map(|c| if c.is_control() { '_' } else { c })
+                            .collect()
+                    })
+                    .collect()
+            };
+            extra += &format!(
+                ",\"passed_steps\":{}",
+                serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string())
+            );
         }
         extra += &runf;
         out += &format!(

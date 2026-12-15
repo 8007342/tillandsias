@@ -15,6 +15,9 @@
 --     and creates nothing, and stop refuses a traversal id;
 --   5 the polkit rule, evaluated by node over fixture (action, subject) pairs;
 --   6 gc stops exactly the instances whose lease is not held;
+--   6b gc swapoffs and removes an ACTIVE tillandsias-* swapfile whose unit is
+--     gone and whose lease is not held (2866-reqn), and keeps one with a unit,
+--     one with a held lease, and any non-tillandsias swap;
 --   7 the §9.6 size policy;
 --   8-12 --swap on writes what the installer writes, a second on changes nothing,
 --     off removes every installed path and the per-launch swapfile, the removal
@@ -171,17 +174,70 @@ if has_tool("flock") then
     if not held then
         T:arm("6 premise: the held lease is held", false, "flock -n acquired it")
     else
+        -- An empty fake /proc/swaps and a scratch SWAP_DIR: gc's orphan pass
+        -- (2866-reqn) must never see this host's real swaps.
+        fs.write(W.rel .. "/swaps-empty", "Filename\tType\tSize\tUsed\tPriority\n")
         local o = helper({ "gc" }, { TILLANDSIAS_SWAP_SYSTEMCTL = W.abs .. "/systemctl",
-            TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/run/*/tillandsias" })
+            TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/run/*/tillandsias",
+            TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/swaps-empty", SWAP_DIR = W.abs .. "/swap6" })
         local log = {}
         for l in ((fs.exists(W.rel .. "/systemctl.log") and fs.read(W.rel .. "/systemctl.log") or "") .. ""):gmatch("([^\n]+)") do log[#log + 1] = l end
         table.sort(log)
         local stopped = table.concat(log, ",")
         T:arm("6 gc stops the unheld and the lease-less instance, keeps the held one",
-            stopped == "stop tillandsias-swap@free-2.service,stop tillandsias-swap@gone-3.service" and o == "ok:swap-gc:stopped=2",
+            stopped == "stop tillandsias-swap@free-2.service,stop tillandsias-swap@gone-3.service" and o == "ok:swap-gc:stopped=2:orphans=0",
             "out=" .. o .. " stopped=[" .. stopped .. "]")
     end
     holder:kill()
+
+    -- ── 6b (2866-reqn): an ACTIVE swapfile whose unit is gone is collected ──
+    -- 17 codex-worker forges left ~270 GB of active swapfiles after their units
+    -- were gone: gc only stopped listed units and reap skips active files.
+    -- Fake /proc/swaps, stub systemctl and swapoff (PATH), scratch SWAP_DIR and
+    -- lease dir; rm is real but only ever reaches the scratch dir.
+    local SD, SB = W.abs .. "/swap6b", W.abs .. "/stub6b"
+    T:must{ "mkdir", "-p", SD, SB, W.abs .. "/run6b/1000/tillandsias" }
+    for _, n in ipairs({ "tillandsias-orph-6", "tillandsias-live-4", "tillandsias-lease-5", "other.swap" }) do
+        fs.write(W.rel .. "/swap6b/" .. n, "x")
+    end
+    fs.write(W.rel .. "/swaps6b", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
+        .. SD .. "/tillandsias-orph-6 file 8388604 1024 10\n"
+        .. SD .. "/tillandsias-live-4 file 8388604 1024 10\n"
+        .. SD .. "/tillandsias-lease-5 file 8388604 1024 10\n"
+        .. SD .. "/other.swap file 8388604 0 -2\n"
+        .. "/dev/zram0 partition 8388604 0 100\n")
+    fs.write(W.rel .. "/stub6b/systemctl", "#!/bin/sh\nif [ \"$1\" = list-units ]; then\n"
+        .. "  echo 'tillandsias-swap@live-4.service loaded active exited x'\n  exit 0\nfi\n"
+        .. "echo \"$*\" >> \"" .. W.abs .. "/systemctl6b.log\"\n")
+    fs.write(W.rel .. "/stub6b/swapoff", "#!/bin/sh\necho \"$*\" >> \"" .. W.abs .. "/swapoff6b.log\"\n")
+    T:must{ "chmod", "+x", SB .. "/systemctl", SB .. "/swapoff" }
+    -- orph-6's tray crashed: its lease file exists but is not held
+    fs.write(W.rel .. "/run6b/1000/tillandsias/swap-orph-6.lease", "")
+    fs.write(W.rel .. "/run6b/1000/tillandsias/swap-lease-5.lease", "")
+    local lease5 = W.abs .. "/run6b/1000/tillandsias/swap-lease-5.lease"
+    local holder5 = proc.spawn{ argv = { "flock", lease5, "sleep", "60" }, env = { PATH = PATH }, timeout_ms = 90000 }
+    local held5 = false
+    for _ = 1, 10 do
+        if select(2, run({ "flock", "-n", lease5, "true" })) ~= 0 then held5 = true; break end
+        run({ "sleep", "0.2" })
+    end
+    if not held5 then
+        T:arm("6b premise: lease-5 is held", false, "flock -n acquired it")
+    else
+        local o = helper({ "gc" }, { PATH = SB .. ":" .. PATH, TILLANDSIAS_SWAP_SYSTEMCTL = SB .. "/systemctl",
+            TILLANDSIAS_SWAP_LEASE_GLOB = W.abs .. "/run6b/*/tillandsias",
+            TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/swaps6b", SWAP_DIR = SD })
+        local offs = fs.exists(W.rel .. "/swapoff6b.log") and text.trim(fs.read(W.rel .. "/swapoff6b.log")) or ""
+        T:arm("6b gc swapoffs and removes the active orphan (no unit, lease not held)",
+            o:match(":orphans=1$") ~= nil and offs:find(SD .. "/tillandsias-orph-6", 1, true) ~= nil and not exists(SD .. "/tillandsias-orph-6"),
+            "out=" .. o .. " swapoff=[" .. offs .. "]")
+        T:arm("6b negative control: gc only swapoffs the orphan (live unit, held lease, other swaps untouched)",
+            offs == SD .. "/tillandsias-orph-6", "swapoff=[" .. offs .. "]")
+        T:arm("6b negative control: the live-unit, held-lease and non-tillandsias files are kept",
+            exists(SD .. "/tillandsias-live-4") and exists(SD .. "/tillandsias-lease-5") and exists(SD .. "/other.swap"),
+            "out=" .. o)
+    end
+    holder5:kill()
 else skp("flock absent: gc unverified here") end
 
 -- ── 7: size policy (§9.6) ─────────────────────────────────────────────────

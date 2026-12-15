@@ -18,9 +18,11 @@ scripts/build-and-install-windows-local.ps1
 scripts/build-windows-tray.ps1
 scripts/clear-vault-host-credentials.ps1
 scripts/diagnose-windows.ps1
+scripts/extract-zip-entry.ps1
 scripts/install-windows.ps1
 scripts/measure-sc11-idle-cpu.ps1
 scripts/sign-windows-artifact.ps1
+scripts/test-extract-zip-entry.ps1
 scripts/test-sign-windows-artifact.ps1
 scripts/tray-diagnose.ps1
 # A PowerShell query the Windows capability probe runs with -File, because the command
@@ -176,3 +178,9 @@ scripts/plan-binary-probe.sh
 # Judges the remote-reachability probe inside build.sh --preflight; sourced beside
 # plan-binary-probe.sh into build.sh's own shell (2256-tt3v):
 scripts/remote-probe-judge.sh
+# The git merge driver tillandsias-floor (ensure-hooks.sh sets it): its only job is the
+# fallback to `git merge-file` when scripts/lua/merge-floor-min.lua cannot run, chiefly
+# because there is no plan binary. A Lua port is hosted by that binary, so it would fail
+# exactly then, and git would keep our side with no conflict markers (coordinator
+# 2026-12-14, 2872-fusw).
+scripts/merge-floor-driver.sh

@@ -124,6 +124,7 @@ pub enum AdmitError {
 pub struct ChatGuard {
     admin: Arc<dyn EmbedAdmin>,
     policy: ChatPolicy,
+    room: Option<Arc<dyn RoomCheck>>,
     inflight: Arc<Mutex<HashMap<String, usize>>>,
     loading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -148,9 +149,21 @@ impl ChatGuard {
         Self {
             admin,
             policy,
+            room: None,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             loading: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// ORDER 2848-iybw: refuse a load that does not fit the RAM measured now.
+    pub fn with_room_check(mut self, room: Arc<dyn RoomCheck>) -> Self {
+        self.room = Some(room);
+        self
+    }
+
+    /// The host's residency pick for /health (home model, budget MiB).
+    pub fn residency(&self) -> Option<(Option<String>, u64)> {
+        self.room.as_ref().and_then(|r| r.report())
     }
 
     /// The role-map profile the host runs (see [`ChatPolicy::profile`]).
@@ -269,6 +282,11 @@ impl ChatGuard {
             if self.resident(model).await? {
                 return Ok(());
             }
+            if let Some(room) = self.room.as_ref()
+                && room.fits(model) == Some(false)
+            {
+                return Err(self.busy(format!("pool_busy:low-memory:{model}")));
+            }
             tracing::info!(%model, ctx = ?self.policy.ctx_size, "lemonade relay: preloading a role chat model");
             self.admin
                 .load(chat_load_body_with_args(
@@ -340,4 +358,12 @@ pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
         ChatPolicy::from_profile(roles, ctx, fat),
         format!("role map profile {profile}"),
     )
+}
+
+/// ORDER 2848-iybw: the host's view of RAM for a chat load. `fits` is None
+/// when the host cannot say (no measurement, uncosted model): the load goes
+/// ahead as before. `report` is projected into the relay's `/health`.
+pub trait RoomCheck: Send + Sync {
+    fn fits(&self, model: &str) -> Option<bool>;
+    fn report(&self) -> Option<(Option<String>, u64)>;
 }
