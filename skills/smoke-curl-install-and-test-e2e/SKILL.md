@@ -2113,8 +2113,17 @@ other step was green. `fail:<slug>` means anything red, where `<slug>` is the
 not an unqualified PASS (above), so it attests as `fail:signatures-unverified`.
 
 **3. Write and push the ref.** The RC is the tag's commit. The asset sha256 is the
-`SHA256SUMS` line for the asset that §1 installed. Set `SMOKE_ASSET` to its
-name as listed in `SHA256SUMS`. Set `SMOKE_REGIME` to this host's regime slug
+sums line for the asset that §1 installed, read from THAT platform's sums file:
+`SMOKE_SUMS=SHA256SUMS` on Linux, `SHA256SUMS-windows` on Windows,
+`SHA256SUMS-macos` on macOS. The Windows zip is not listed in plain
+`SHA256SUMS`, so reading that file yields an empty digest (2873-b67c). Set
+`SMOKE_ASSET` to the asset's exact versioned name, e.g.
+`tillandsias-tray-<ver>-windows-x64.zip`. Match it by exact name and refuse
+unless exactly one line matches: the sums file also lists an unversioned alias
+with the same digest, and a looser match returns two hashes, which
+`attest-smoke.lua` refuses as `bad-asset-sha256`. Set
+`TILLANDSIAS_SMOKE_HOST=<host>` when `hostname -s` is not this host's fleet
+name (yolanda's is not), or the script refuses `no-host`. Set `SMOKE_REGIME` to this host's regime slug
 (`[A-Za-z0-9._-]+`, e.g. `darwin-arm64`, `linux-x86_64`, `msys-x64`). The
 promote gate's smoke record reads it back from the ref's `regime.txt`
 (2300-j4cv), so it is never retyped.
@@ -2137,8 +2146,12 @@ by deleting the ref. The script refuses three cases:
 [ -n "${BASH_VERSION:-}" ] || { echo 'FAIL: run this block under bash — PIPESTATUS is a bash array and zsh expands it empty'; exit 2; }
 git fetch -q origin "refs/tags/${SMOKE_TAG}:refs/tags/${SMOKE_TAG}"
 SMOKE_RC_SHA="$(git rev-parse "${SMOKE_TAG}^{commit}")"
-SMOKE_ASSET_SHA256="$(gh release download "$SMOKE_TAG" -p SHA256SUMS -O - | awk -v a="$SMOKE_ASSET" '$2 == a || $2 == "*" a { print $1 }')"
+test -n "${SMOKE_SUMS:-}" || { echo 'FAIL: set SMOKE_SUMS (SHA256SUMS, SHA256SUMS-windows or SHA256SUMS-macos) — do not attest'; exit 2; }
+gh release download "$SMOKE_TAG" -p "$SMOKE_SUMS" -O target/smoke-e2e/.sums-attest --clobber || { echo "FAIL: no $SMOKE_SUMS — do not attest"; exit 2; }
+SMOKE_ASSET_SHA256="$(awk -v a="$SMOKE_ASSET" '$2 == a || $2 == "*" a { print $1 }' target/smoke-e2e/.sums-attest)"
+rm -f target/smoke-e2e/.sums-attest
 test -n "$SMOKE_RC_SHA" && test -n "$SMOKE_ASSET_SHA256" || { echo 'FAIL: no RC sha or asset sha256 — do not attest'; exit 2; }
+[ "$(printf '%s\n' "$SMOKE_ASSET_SHA256" | wc -l)" -eq 1 ] || { echo "FAIL: more than one $SMOKE_SUMS line names $SMOKE_ASSET — do not attest"; exit 2; }
 test -n "${SMOKE_REGIME:-}" || { echo 'FAIL: set SMOKE_REGIME (e.g. darwin-arm64) — do not attest'; exit 2; }
 ./target/release/tillandsias-plan script run scripts/lua/attest-smoke.lua -- \
     --sha "$SMOKE_RC_SHA" --tag "$SMOKE_TAG" --asset-sha256 "$SMOKE_ASSET_SHA256" \
@@ -2150,9 +2163,14 @@ ATTEST_RC=${PIPESTATUS[0]}; test -n "$ATTEST_RC" && test "$ATTEST_RC" -eq 0
 ```powershell
 git fetch -q origin "refs/tags/${SmokeTag}:refs/tags/${SmokeTag}"
 $SmokeRcSha = (git rev-parse "${SmokeTag}^{commit}").Trim()
-$sums = gh release download $SmokeTag -p SHA256SUMS -O -
-$SmokeAssetSha256 = ($sums | Where-Object { ($_ -split '\s+')[1] -in @($SmokeAsset, "*$SmokeAsset") } | ForEach-Object { ($_ -split '\s+')[0] })
+# The Windows zip is listed only in SHA256SUMS-windows (2873-b67c).
+$sums = gh release download $SmokeTag -p SHA256SUMS-windows -O -
+$hits = @($sums | Where-Object { ($_ -split '\s+')[1] -in @($SmokeAsset, "*$SmokeAsset") } | ForEach-Object { ($_ -split '\s+')[0] })
+if ($hits.Count -ne 1) { throw "expected exactly one SHA256SUMS-windows line for $SmokeAsset, got $($hits.Count) — do not attest" }
+$SmokeAssetSha256 = $hits[0]
 if (-not $SmokeRcSha -or -not $SmokeAssetSha256) { throw 'no RC sha or asset sha256 — do not attest' }
+# yolanda's hostname is not its fleet name; attest-smoke refuses no-host without this.
+if (-not $env:TILLANDSIAS_SMOKE_HOST) { throw 'set $env:TILLANDSIAS_SMOKE_HOST (e.g. yolanda) — do not attest' }
 if (-not $SmokeRegime) { throw 'set $SmokeRegime (e.g. msys-x64) — do not attest' }
 .\target\release\tillandsias-plan.exe script run scripts/lua/attest-smoke.lua -- `
     --sha $SmokeRcSha --tag $SmokeTag --asset-sha256 $SmokeAssetSha256 `
