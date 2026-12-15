@@ -1,4 +1,4 @@
--- @trace order:2725-mghs, order:2723-zfsa, order:748-tkjx, spec:ci-release
+-- @trace order:2725-mghs, order:2868-26c2, order:2723-zfsa, order:748-tkjx, spec:ci-release
 --
 -- check-bound-prebuild-litmus.lua — run the pre-build litmus tests bound to the
 -- files a candidate changes, and refuse on a red.
@@ -14,7 +14,8 @@
 -- either match tier, whose binding is `bound` and whose `phase:` is pre-build.
 -- Each runs alone: run-litmus-test.sh <spec> --test <test> --phase pre-build.
 --
--- Usage: tillandsias-plan script run scripts/lua/check-bound-prebuild-litmus.lua -- <base> [<head>]
+-- Usage: tillandsias-plan script run scripts/lua/check-bound-prebuild-litmus.lua -- [--plan-bin <path>] <base> [<head>]
+--   --plan-bin is passed to every run-litmus-test.sh run (2868-26c2).
 --   <head> defaults to HEAD. The changed set is `git diff --name-only <base> <head>`.
 --   TILLANDSIAS_BOUND_LITMUS_LIST=1 lists the selection and runs nothing.
 -- Verdicts (stdout, last line):
@@ -32,7 +33,18 @@
 -- TILLANDSIAS_BOUND_LITMUS_COVERING replaces scripts/litmus-covering-specs.sh (fixtures; an absolute path).
 -- @env PATH TILLANDSIAS_BOUND_LITMUS_LIST TILLANDSIAS_BOUND_LITMUS_BUDGET_S TILLANDSIAS_BOUND_LITMUS_RUNNER TILLANDSIAS_BOUND_LITMUS_NO_CACHE TILLANDSIAS_BOUND_LITMUS_CACHE_TTL_S TILLANDSIAS_BOUND_LITMUS_CACHE_DIR TILLANDSIAS_BOUND_LITMUS_COVERING
 
-local base, head = (arg or {})[1], (arg or {})[2] or "HEAD"
+-- ORDER 2868-26c2: `--plan-bin <path>` first names the plan binary the caller
+-- refreshed and label-checked (the land queue's $PLAN); it reaches each
+-- run-litmus-test.sh run as the same flag, never through this process's env.
+local argv0 = arg or {}
+local PLAN_BIN, ai = nil, 1
+if argv0[1] == "--plan-bin" then
+    PLAN_BIN, ai = argv0[2], 3
+    if not PLAN_BIN or PLAN_BIN == "" or not fs.exists(PLAN_BIN) then
+        verdict.could_not_run("bound-prebuild-litmus", "--plan-bin names no file: " .. tostring(PLAN_BIN))
+    end
+end
+local base, head = argv0[ai], argv0[ai + 1] or "HEAD"
 if not base or base == "" then
     verdict.could_not_run("bound-prebuild-litmus", "no base ref given")
 end
@@ -153,8 +165,9 @@ end
 local RUNNER = env.get("TILLANDSIAS_BOUND_LITMUS_RUNNER") or "scripts/run-litmus-test.sh"
 local function run_one(p, cwd, timeout_ms)
     -- native-argv: the land queue runs this on its Linux host only (2723-zfsa)
-    local r = proc.run({ argv = { "bash", RUNNER, p.spec, "--test", p.test, "--phase", "pre-build", "--compact" },
-        cwd = cwd, timeout_ms = timeout_ms })
+    local rargv = { "bash", RUNNER, p.spec, "--test", p.test, "--phase", "pre-build", "--compact" }
+    if PLAN_BIN then rargv[#rargv + 1] = "--plan-bin"; rargv[#rargv + 1] = PLAN_BIN end
+    local r = proc.run({ argv = rargv, cwd = cwd, timeout_ms = timeout_ms })
     -- the runner prints its Test Verdicts tally on STDERR
     local o = ((r.stdout or "") .. "\n" .. (r.stderr or "")):gsub("\27%[[%d;]*m", "")
     local passed, advisory, failed = o:match("Test Verdicts: passed=(%d+) advisory=(%d+) skipped=%d+ not%-run=%d+ failed=(%d+)")

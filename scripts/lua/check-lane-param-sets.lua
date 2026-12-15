@@ -1,5 +1,5 @@
 -- @env
--- @trace order:2722-eyvg, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2656-qc8s, spec:inference-policy-router
 --
 -- check-lane-param-sets.lua — do the inference lane and the role map agree on
 -- what each resident model runs with? (lane A, exit criterion A3, of openspec
@@ -15,7 +15,10 @@
 --   - a resident line's args map to fields that are no param_set's fields;
 --   - a resident arg is not in FLAGS below (a new arg must be named first);
 --   - a preloaded model has no param_set, or a param_set has no resident line;
---   - a chat model's ctx_size is not the profile's chat_ctx_size.
+--   - a chat model's ctx_size is not the profile's chat_ctx_size;
+--   - (2656-qc8s) the placement block's N row (Intel NPU, OpenVINO) names a
+--     param_set, or a param_set's backend is not llama.cpp: the lane's
+--     resident args are llama.cpp args, and an N placement is not one of them.
 -- It reads no environment: the file pair is the whole input.
 --
 -- canonical form and id (shared with crates/tillandsias-metrics/src/param_set.rs
@@ -179,6 +182,14 @@ local function check(lane_text, roles)
     for m in pairs(by_model) do
         if not resident[m] then bad("param_set for " .. m .. " has no resident line in the lane") end
     end
+    -- 2656-qc8s: the N row is OpenVINO's; it never borrows a llama.cpp param_set.
+    local n = ((roles.placement or {}).rows or {}).N
+    if n and n.param_set ~= nil then bad("placement row N names a param_set; OpenVINO runs no llama.cpp args") end
+    for key, fields in pairs(sets) do
+        if tostring(fields.backend or ""):sub(1, 9) ~= "llamacpp:" then
+            bad("param_set " .. key .. " backend " .. tostring(fields.backend) .. " is not llama.cpp")
+        end
+    end
     return problems, #lines
 end
 
@@ -226,6 +237,15 @@ local controls = {
         return l, r end },
     { "a treatment for a model with no default (2737-a5zp)", function(l, r)
         local f = { _treatment = true, model = "No-Such-Model", backend = BACKEND, ctx_size = 4096, np = 2 }
+        r.profiles[PROFILE].param_sets[id_of(f)] = f
+        return l, r end },
+    { "the N placement row names a param_set (2656-qc8s)", function(l, r)
+        r.placement = r.placement or { rows = {} }
+        r.placement.rows.N = r.placement.rows.N or {}
+        r.placement.rows.N.param_set = "88d93c6a3ea5"
+        return l, r end },
+    { "an openvino param_set in the cuda profile (2656-qc8s)", function(l, r)
+        local f = { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = "openvino:npu", ctx_size = 65536 }
         r.profiles[PROFILE].param_sets[id_of(f)] = f
         return l, r end },
 }
