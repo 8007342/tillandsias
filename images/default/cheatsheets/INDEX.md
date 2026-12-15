@@ -14,10 +14,11 @@ Curated reference for tools, languages, and runtimes shipped with the Tillandsia
 
 ## agents
 
-- claude-code.md                   — Running Claude Code inside the forge, understanding its CLI, passing model flag… [bundled, unverified]
-- forge-tooling-language.md        — choosing the language for a script, helper or tool you write inside a forge [pull-on-demand: project-committed]
-- opencode.md                      — Launching web-based visual IDE, running OpenCode CLI, debugging web sessions, p… [bundled, unverified]
-- openspec.md                      — Creating/applying/archiving OpenSpec changes, understanding the artifact lifecy… [bundled, unverified]
+- claude-code.md                         — Running Claude Code inside the forge, understanding its CLI, passing model flag… [bundled, unverified]
+- forge-tooling-language.md              — choosing the language for a script, helper or tool you write inside a forge [pull-on-demand: project-committed]
+- opencode-provider-retry-and-timeout.md — Use this when a provider OpenCode talks to (the forge's Local Models router, [bundled, unverified]
+- opencode.md                            — Launching web-based visual IDE, running OpenCode CLI, debugging web sessions, p… [bundled, unverified]
+- openspec.md                            — Creating/applying/archiving OpenSpec changes, understanding the artifact lifecy… [bundled, unverified]
 
 ## algorithms
 
