@@ -484,7 +484,10 @@ arm("ARM 14i: a planted binary labelled with another tree is refused BY NAME bef
 -- an argument, never an export. The queue's binary is pinned through a scratch
 -- CARGO_TARGET_DIR (the probe's first searched arm) with every named override
 -- scrubbed, so the expected path is known and nothing named reaches the queue.
-local okn, named = pcall(fixture.named_plan_binary)
+-- plan_binary(), not named_plan_binary(): with nothing named (the default-target
+-- preflight's stripped regime) it probes the checkout's own binary, absolute, so
+-- arm 14l's leakroot copy, which has no target/, still gets one (2868-26c2).
+local okn, named = pcall(fixture.plan_binary)
 if not okn then named = nil end
 local PB_SCRUB = { "TILLANDSIAS_PLAN_BIN", "TILLANDSIAS_SCRIPT_RUNNER_BIN", "CARGO_TARGET_DIR" }
 local function pb_run(name, order, queue)
