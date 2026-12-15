@@ -3759,7 +3759,7 @@ impl DbusMenuIface {
                 .task_executor
                 .spawn_task(move || {
                     let serving = crate::lemonade_web::menu_visible(
-                        crate::lemonade_web::serving_source_now(),
+                        crate::lemonade_web::container_serving_now(),
                     );
                     let changed = {
                         let mut state = state_handle.lock().expect("tray state lock");
