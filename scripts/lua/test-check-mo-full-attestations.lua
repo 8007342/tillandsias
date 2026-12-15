@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:2764-phiz, order:742-ye7w, order:651-2x5s
+-- @trace order:2872-ntxp, order:2764-phiz, order:742-ye7w, order:651-2x5s
 --
 -- test-check-mo-full-attestations.lua — PARITY while both exist (order
 -- 2764-phiz, PR 1 of 2). Runs scripts/check-mo-full-attestations.sh and
@@ -14,6 +14,12 @@
 -- no ref, a commit not reachable from the branch it names. And one arm on the
 -- REAL tree, where the roster note is exercised too.
 --
+-- EQUIVALENCE (2872-ntxp): the check is now the plan binary's
+-- check-mo-full-attestations subcommand, and LUA a shim that execs it. Every
+-- scenario also runs the Lua it replaced, frozen at FROZEN, and one arm per
+-- scenario requires identical stdout and exit code. EQUIV-CONTROL shows a
+-- planted one-byte difference is caught by the same comparison.
+--
 -- Verdict: ok:mo-full-attestations-parity:<n> arms | violation:...:<n>-failed
 
 local fixture = require "common.fixture"
@@ -24,6 +30,11 @@ local SH = fixture.which("bash")
 if not SH then T:skip("no-bash (the .sh under parity is bash)") end
 local LUA = ROOT .. "/scripts/lua/check-mo-full-attestations.lua"
 local SH_REL = "scripts/check-mo-full-attestations.sh"
+local FROZEN = ROOT .. "/scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua"
+if not fs.exists("scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua") then T:refuse("no-frozen-lua", FROZEN) end
+-- the EQUIV decision, a function so EQUIV-CONTROL can feed it a planted pair
+local function same(x, y) return x.code == y.code and x.out == y.out end
+local equiv_seen = {}
 
 local old_src, old_from = nil, "worktree"
 if fs.exists(SH_REL) then old_src = fs.read(SH_REL) else
@@ -93,16 +104,21 @@ local function both()
     end
     local a = T:run{ SH, REPO .. "/scripts/check-mo-full-attestations.sh", cwd = REPO, env = e, timeout_ms = 60000 }
     local b = T:run{ PLAN, "script", "run", LUA, cwd = REPO, env = le, timeout_ms = 60000 }
-    return { code = a.code, out = text.trim(a.stdout or "") }, { code = b.code, out = text.trim(b.stdout or "") }
+    local c = T:run{ PLAN, "script", "run", FROZEN, cwd = REPO, env = le, timeout_ms = 60000 }
+    return { code = a.code, out = text.trim(a.stdout or "") }, { code = b.code, out = text.trim(b.stdout or "") },
+        { code = c.code, out = text.trim(c.stdout or "") }
 end
 local n = 0
 local function case(name, want_ok)
     n = n + 1
-    local a, b = both()
+    local a, b, c = both()
+    equiv_seen[#equiv_seen + 1] = { b = b, c = c }
     local got_ok = b.code == 0 and b.out:sub(1, 23) == "ok:mo-full-attestations"
     T:arm(n .. " " .. name .. ": " .. (want_ok and "passes" or "refused"), got_ok == want_ok, "lua rc=" .. tostring(b.code) .. " out=" .. b.out)
     T:arm(n .. " " .. name .. " (parity with the .sh at " .. old_from .. ")", a.out == b.out and a.code == b.code,
         "sh rc=" .. tostring(a.code) .. " [" .. a.out .. "] | lua rc=" .. tostring(b.code) .. " [" .. b.out .. "]")
+    T:arm(n .. " " .. name .. " (EQUIV: the subcommand matches the frozen Lua)", same(b, c),
+        "subcommand rc=" .. tostring(b.code) .. " [" .. b.out .. "] | frozen Lua rc=" .. tostring(c.code) .. " [" .. c.out .. "]")
 end
 
 local A, B = string.rep("0", 39) .. "1", string.rep("0", 39) .. "2"
@@ -173,4 +189,13 @@ if fs.exists(SH_REL) then
         "sh [" .. text.trim(ra.stdout or "") .. "] | lua [" .. text.trim(rb.stdout or "") .. "]")
 end
 T:arm("real tree: the Lua passes the committed ledgers", rb.code == 0, text.trim(rb.stdout or ""))
+local rc_ = T:run{ PLAN, "script", "run", FROZEN, cwd = ROOT, env = ENV, timeout_ms = 120000 }
+T:arm("real tree: EQUIV, the subcommand matches the frozen Lua (roster note included)",
+    same({ code = rb.code, out = text.trim(rb.stdout or "") }, { code = rc_.code, out = text.trim(rc_.stdout or "") }),
+    "subcommand [" .. text.trim(rb.stdout or "") .. "] | frozen [" .. text.trim(rc_.stdout or "") .. "]")
+-- EQUIV-CONTROL: one byte of one recorded subcommand verdict changed must fail same()
+local p1 = equiv_seen[1]
+local planted = { code = p1.b.code, out = (p1.b.out:sub(1, 1) == "o" and "O" or "o") .. p1.b.out:sub(2) }
+T:arm("EQUIV-CONTROL: a planted one-byte change to the subcommand's verdict is caught", #equiv_seen >= 20 and not same(planted, p1.c),
+    #equiv_seen .. " scenarios recorded")
 T:finish()
