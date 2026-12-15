@@ -269,6 +269,8 @@ mod experts_inventory;
 mod experts_download;
 // 2778-47r5: the agreement-probe cache, versions, and the opt-in `--experts-probe`.
 mod experts_probe_host;
+// 2656-qc8s: the Intel NPU (OpenVINO) signal and the role map's N placement row.
+mod npu_placement;
 // @trace spec:inference-engine-slots: Engine slot abstraction and backend pinning.
 pub mod engine_slots;
 // @trace spec:inference-policy-router: Workload-class policy router and fallback chains.
