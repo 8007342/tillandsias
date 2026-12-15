@@ -2,7 +2,8 @@
 -- Operator direction 2026-12-14: local lanes use small parallelism and ask the
 -- Local Experts much more. Pins the forge's OpenCode overlay (DATA the agents
 -- read as their system prompt), not prose:
---   1 forge-quick-intro.md is FIRST in the instructions, about one page, and
+--   1 forge-quick-intro.md comes right after the five stable onboarding
+--     files (methodology.md stays instructions[0], spec forge-opencode-onboarding), about one page, and
 --     names the flow (work/<order>, git push) and where to ask
 --   2 every local working agent asks the experts before editing a file, before
 --     choosing a rule and when unsure, with retrieve + capability tools enabled
@@ -27,7 +28,8 @@ local function has(s, needle) return type(s) == "string" and s:find(needle, 1, t
 
 -- 1 the onboarding page
 local first = cfg.instructions and cfg.instructions[1] or ""
-T:arm("1a forge-quick-intro.md is the first instruction", first:match("/forge%-quick%-intro%.md$") ~= nil, first)
+local sixth = cfg.instructions and cfg.instructions[6] or ""
+T:arm("1a methodology.md stays first and forge-quick-intro.md is sixth, right after the five stable files", first:match("/methodology%.md$") ~= nil and sixth:match("/forge%-quick%-intro%.md$") ~= nil, first .. " | " .. sixth)
 local lines = 0
 for _ in (intro .. "\n"):gmatch("[^\n]*\n") do lines = lines + 1 end
 T:arm("1b the intro exists and is about one page (<= 70 lines)", intro ~= "" and lines <= 70, "lines=" .. lines)
