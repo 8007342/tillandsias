@@ -1,4 +1,4 @@
--- @trace order:1580-8hra, order:1384-bxhk, order:1624-bv73
+-- @trace order:2872-847h, order:1580-8hra, order:1384-bxhk, order:1624-bv73
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-shell-ratchet.lua — scripts/lua/check-shell-ratchet.lua counts the
@@ -30,6 +30,8 @@
 --   9 STALE      deleting a floored decider without dropping its floor lines is
 --                refused as stale-floor, the remedy naming --dump-floors;
 --                dropping the lines is accepted (1577-57u3)
+--  10 EQUIV      every run above also ran the frozen Lua (2872-847h): identical
+--                stdout and rc, and a planted one-byte change is caught
 --
 -- WHY ARMS 3, 4 AND 6 WERE RED ON TRUNK (1580-8hra, measured): one real tree
 -- file. openspec/litmus-tests/litmus-reset-state-contract.yaml piped a
@@ -100,12 +102,36 @@ end
 local function wr(dir, rel, content) fs.write(REL .. "/" .. dir .. "/" .. rel, content) end
 local function rd(dir, rel) return fs.read(REL .. "/" .. dir .. "/" .. rel) end
 local function rm(dir, rel) must(run({ "rm", "-f", W .. "/" .. dir .. "/" .. rel }), "rm " .. rel) end
-local function ratchet(dir, ...)
-    local argv = { PLAN, "script", "run", RATCHET }
-    local extra = { ... }
+-- EQUIVALENCE (2872-847h): the ratchet is now the plan binary's
+-- check-shell-ratchet subcommand, and RATCHET a shim that execs it. Every
+-- ratchet() call below ALSO runs the Lua it replaced, frozen byte for byte at
+-- FROZEN, on the same scratch tree, and records both (stdout, rc). The EQUIV arm
+-- at the end requires every pair identical.
+local FROZEN = ROOT .. "/scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua"
+local pairs_seen = {}
+local function run_ratchet(script, dir, extra)
+    local argv = { PLAN, "script", "run", script }
     if #extra > 0 then argv[#argv + 1] = "--"; for _, a in ipairs(extra) do argv[#argv + 1] = a end end
-    local r = run(argv, { cwd = W .. "/" .. dir, env = { TILLANDSIAS_REPO_ROOT = W .. "/" .. dir } })
+    local r = run(argv, { cwd = W .. "/" .. dir,
+        env = { TILLANDSIAS_REPO_ROOT = W .. "/" .. dir, TILLANDSIAS_SCRIPT_RUNNER_BIN = PLAN } })
     return (r.status == "exited" and r.code or -1), (r.stdout or ""), (r.stderr or "")
+end
+local function ratchet(dir, ...)
+    local extra = { ... }
+    local rc, o, e = run_ratchet(RATCHET, dir, extra)
+    local frc, fo = run_ratchet(FROZEN, dir, extra)
+    pairs_seen[#pairs_seen + 1] = { what = dir .. " " .. table.concat(extra, " "), rc = rc, out = o, frc = frc, fout = fo }
+    return rc, o, e
+end
+-- The EQUIV arm's decision, a function so its negative control can feed it a
+-- planted difference: nil when every pair matches, else the first mismatch.
+local function first_mismatch(list)
+    for _, p in ipairs(list) do
+        if p.rc ~= p.frc or p.out ~= p.fout then
+            return p.what .. ": subcommand rc=" .. p.rc .. " [" .. p.out .. "] vs frozen Lua rc=" .. p.frc .. " [" .. p.fout .. "]"
+        end
+    end
+    return nil
 end
 local function has_line(s, want) for _, l in ipairs(text.lines(s)) do if l == want then return true end end return false end
 local function grep(s, re) for _, l in ipairs(text.lines(s)) do if text.is_match(l, re) then return l end end return nil end
@@ -275,6 +301,21 @@ check("STALE: deleting " .. sv .. " without lowering its floor is refused as sta
     st_rc == 1 and has_line(st_o, "violation:shell-ratchet:stale-floor:" .. sv) and st_e:find("--dump-floors", 1, true) ~= nil
         and rc == 0 and grep(o, [[^ok:shell-ratchet:]]) ~= nil,
     "stale rc=" .. st_rc .. " out=[" .. st_o .. "]; lowered rc=" .. rc .. " out=[" .. o .. "]")
+
+-- ── ARM 10: EQUIVALENCE with the frozen Lua (2872-847h) ─────────────────────
+if not fs.exists("scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua") then
+    verdict.could_not_run("shell-ratchet-fixture", "the frozen Lua is missing: " .. FROZEN)
+end
+local mism = first_mismatch(pairs_seen)
+check("EQUIV: on all " .. #pairs_seen .. " runs above, tillandsias-plan check-shell-ratchet prints the frozen Lua's stdout and exit code",
+    #pairs_seen >= 15 and mism == nil, mism or ("only " .. #pairs_seen .. " runs recorded"))
+-- Negative control: one byte of one subcommand stdout changed must be caught.
+local planted = {}
+for i, p in ipairs(pairs_seen) do planted[i] = { what = p.what, rc = p.rc, out = p.out, frc = p.frc, fout = p.fout } end
+local pick = planted[1]
+pick.out = (pick.out:sub(1, 1) == "o" and "O" or "o") .. pick.out:sub(2)
+check("EQUIV-CONTROL: a planted one-byte change to the subcommand's stdout makes the equivalence decision fail",
+    first_mismatch(planted) ~= nil, "the planted difference in [" .. pick.what .. "] was not detected")
 
 run({ "rm", "-rf", W })
 
