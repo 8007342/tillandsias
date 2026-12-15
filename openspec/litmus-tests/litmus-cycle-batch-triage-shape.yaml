@@ -83,7 +83,7 @@ critical_path:
     # is the seeded path by design, so it is a skip rather than a failure.
     command: "out=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>/dev/null | head -1); if ! printf '%s' \"$out\" | grep -q ' route=rank:'; then echo 'ok: default-routing n/a (host is not ordinal-routed)'; exit 0; fi; a=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>/dev/null | head -1); b=$(TILLANDSIAS_HOST_TIER=general $(. scripts/plan-binary-probe.sh && resolve_plan_binary) script run scripts/lua/select-work-batch.lua -- linux 2>/dev/null | head -1); if [ \"$a\" != \"$b\" ]; then echo 'FAIL: default pick is not stable'; exit 1; fi; printf '%s' \"$a\" | grep -q ' route=rank:' || { echo 'FAIL: default run lost its rank routing — the seed override leaked into the default path'; exit 1; }; echo 'ok: default still routes by rank'"
     timeout_ms: 60000
-    expected_behavior: "ok: default still routes by rank"
+    success_pattern: "ok: default still routes by rank|ok: default-routing n/a"
 
   - step: "An explicit-seed run reports NO route= field (949-uv5k)"
     # The pick did not come from rank, so claiming rank in the machine-readable
