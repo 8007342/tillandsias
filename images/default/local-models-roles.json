@@ -160,6 +160,16 @@
       "evict_order": ["MUSIC", "IMAGE", "TTS", "VISION", "CODE", "ROUTER"]
     }
   },
+  "placement": {
+    "_doc": "Order 2656-qc8s: the device rows a role may be placed on, in preference order N (NPU), I (iGPU), G (GPU), C (CPU), the order crates/tillandsias-core/src/experts_rungs.rs preference() uses. A row applies when its requires token is present; crates/tillandsias-headless/src/npu_placement.rs gives npu:intel:openvino only for an intel_vpu accel device with its /dev/accel node AND a host Lemonade system-info that lists an OpenVINO recipe backend on the NPU, else a named reason (no-accel-class, amd-npu-not-openvino, no-intel-npu, intel-npu-device-node-missing, openvino-npu-engine-missing). The router owns load and pull: this block names no model to download, and the N row names no llama.cpp param_set (scripts/lua/check-lane-param-sets.lua). An AMD XDNA NPU is not an N row here: its FLM ids live in the windows profiles.",
+    "order": ["N", "I", "G", "C"],
+    "rows": {
+      "N": {"device": "npu", "requires": "npu:intel:openvino", "engine": "openvino", "roles": ["ROUTER", "EMBED"], "_why": "Exit criteria of 2656-qc8s: the router and embedder serve from an Intel NPU through OpenVINO. OpenVINO needs OpenVINO-format models (GGUF does not apply); no model id is pinned until one is measured on an Intel-NPU host."},
+      "I": {"device": "igpu", "requires": "igpu", "engine": "llamacpp"},
+      "G": {"device": "gpu", "requires": "gpu", "engine": "llamacpp"},
+      "C": {"device": "cpu", "requires": "cpu", "engine": "llamacpp"}
+    }
+  },
   "small_model_capability": {
     "_doc": "Order 2685-3eji: what each SMALL local model may be trusted with, as MEASURED by scripts/lua/bench-small-models.lua and recorded in cheatsheets/runtime/local-small-models-capability.md (one row per host x engine x model). roles = the router roles the measurement supports; realistic = the one line the CAP renderer puts into AGENTS.md and tellme. A model absent here has no measured capability and gets no claim. requires_backend gates the claim: the CAP renderer states `realistic` only when the forge's CAP reports that backend (llamacpp-prism-fork is NOT stock Lemonade or upstream llama.cpp; PQ2_0 does not load without it). measured_on names the engine build the rows came from. min_output_tokens, when present, is the output budget the claim was measured at: the renderer claims the role only where the route grants at least that many. lemonade_ids (order 2717-c77j) are the ids Lemonade lists for the SAME model family and size; the claim follows the measured quant and is never given to an id of another backend class (an -FLM NPU id gets no llama.cpp claim) nor to a different model (Qwen3-4B-Instruct-2507 is not Qwen3-4B). This block does not choose models for any profile; profiles.*.roles still do.",
     "Ternary-Bonsai-8B-PQ2_0": {

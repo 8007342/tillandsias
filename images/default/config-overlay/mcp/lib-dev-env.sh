@@ -19,7 +19,7 @@
 #                         the tillandsias-inference container, the endpoint is
 #                         `http://inference:11434`, and this hook DOES NOTHING.
 #   dev (bare metal)    — the expert servers own their own dependency: the
-#                         endpoint defaults to loopback 127.0.0.1:11434 and the
+#                         endpoint defaults to loopback localhost:11434 and the
 #                         IDEMPOTENT ensure (scripts/dev-inference-ensure.sh —
 #                         reuse-if-running, start-if-stopped, launch-if-missing,
 #                         never duplicate) is fired ONCE, in the background, at
