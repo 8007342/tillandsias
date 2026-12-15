@@ -30,6 +30,7 @@ capability-matrix
 carry-forward-check
 carry-forward-check-batch
 check
+check-bash-dialect
 check-mo-full-attestations
 check-shell-ratchet
 # close: order 531 ran a forge whose checkout was a pre-expert `main` snapshot,

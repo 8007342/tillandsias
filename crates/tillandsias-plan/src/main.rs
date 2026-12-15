@@ -31,6 +31,8 @@ use tillandsias_plan::{
 mod source_revision;
 // ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
 mod metrics_emit;
+// ORDER 2872-79zg: check-bash-dialect.lua, ported in slices.
+mod bash_dialect;
 mod mo_full_attestations;
 mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
@@ -121,6 +123,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology-ask",
     "metrics-log-path",
     "metrics-emit",
+    "check-bash-dialect",
     "check-mo-full-attestations",
     "check-shell-ratchet",
     "wip-check-added",
@@ -536,6 +539,9 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           check-bash-dialect\n",
+    "                                     ORDER 2872-79zg: the bash-3.2 / BSD-tool dialect check (was\n",
+    "                                     scripts/lua/check-bash-dialect.lua, now a shim): same verdicts, exit 0/1/3.\n",
     "           check-mo-full-attestations [--host <label>]\n",
     "                                     ORDER 2872-ntxp: the MO-FULL ledger check (was scripts/lua/\n",
     "                                     check-mo-full-attestations.lua, now a shim); same verdict lines, exit 0/1.\n",
@@ -6606,6 +6612,11 @@ fn main() {
     // metrics write must never fail (or slow) the step it measures.
     if args[0] == "metrics-emit" {
         metrics_emit::run(&args[1..]);
+    }
+    // ORDER 2872-79zg: the dialect check, ported from Lua. Early: it reads
+    // the tree, never the ledger.
+    if args[0] == "check-bash-dialect" {
+        bash_dialect::run(&args[1..]);
     }
     // ORDER 2872-ntxp: the MO-FULL ledger check, ported from Lua. Early: it
     // reads plan/mo-full-attestations.d and git, never the ledger index.
