@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-nix-toolbox-to-lua
+    order: 2858-qdfp
+    title: "test-nix-toolbox.sh ported to scripts/lua/test-nix-toolbox.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:nix-capability-probe"
+    context: |
+      Shell-to-lua debt, COUNTED population (scripts/portability/shell-decider-floor.txt), taken by yoga on a fleet pass.
+      The fixture (736-mcy3, 795-h8er, 799-tb7q, 799-nx4r, 1421-3pd6, 1247-ngc5) drives scripts/nix-toolbox.sh through
+      twenty arms, most of them worlds of fake toolbox/podman/nix binaries. Arms 7-9 need a HOST nix: on a host whose nix
+      lives only in the toolbox (yoga, rung=toolbox) the .sh skips them and still prints 20/20, so its count claims arms
+      that never ran there. litmus:nix-capability-probe runs it.
+    exit_criteria:
+      - "scripts/lua/test-nix-toolbox.lua runs every arm of the .sh, and both give the same pass/fail per arm side by side on linux, including under a mutant of nix-toolbox.sh"
+      - "an arm whose premise is absent on the host (no host nix for 7-9) is reported skipped by number, never counted as passed"
+      - "litmus:nix-capability-probe runs the Lua; scripts/test-nix-toolbox.sh is deleted and leaves shell-decider-floor.txt and pipe-site-floor.txt"

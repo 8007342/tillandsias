@@ -2,7 +2,6 @@
 # they ignore TMPDIR, so the preflight door's per-guard TMPDIR sweep never sees them.
 # May only DESCEND: give the site a "${TMPDIR:-/tmp}/<name>.XXXXXX" template and lower its line.
 scripts/build-macos-tray.sh 1
-scripts/check-mcp-expert-health.sh 1
 scripts/check-plan-binary-current.sh 1
 scripts/check-release-asset-integrity.sh 1
 scripts/cycle-preflight.sh 1
@@ -19,9 +18,7 @@ scripts/litmus-covering-specs.sh 3
 scripts/local-ci.sh 6
 scripts/nix-build-container.sh 2
 scripts/preflight-fixtures-default-target.sh 1
-scripts/select-work-batch.sh 4
 scripts/test-gate-stamp-memoization.sh 1
-scripts/test-vault-shutdown-forwards-sigterm.sh 1
 scripts/test-wsl-builder-kill-reaches-guest.sh 1
 scripts/update-convergence-dashboard.sh 2
 scripts/validate-traces.sh 1

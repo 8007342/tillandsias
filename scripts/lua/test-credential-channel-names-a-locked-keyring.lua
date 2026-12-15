@@ -68,7 +68,9 @@ x = guard("unlocked")
 T:arm("3 an unlocked collection is unknown, with no lock claim", says(x, UNKNOWN) and not text.contains(x.out:lower(), "is locked"), x.why)
 x = guard("bare-notimeout", 0)
 T:arm("9 with no timeout(1) a healthy gh is not an absent channel", not says(x, MISSING) and (x.out:match("^blocked:") or x.out:match("^ok:") or x.out:match("^unverified:")) ~= nil, x.why)
-local src = fs.read(GUARD):gsub("\r", "")
+-- The guard AND the probes it sources (2851-kzra): a Locked read moved into the helper is
+-- the same defect.
+local src = (fs.read(GUARD) .. "\n" .. (fs.read("scripts/credential-keyring-probes.sh") or "")):gsub("\r", "")
 local back = {}
 for l in (src .. "\n"):gmatch("([^\n]*)\n") do
     if l:find("get%-property[^|]*Locked") then back[#back + 1] = l end

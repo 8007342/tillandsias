@@ -1821,6 +1821,63 @@ async fn the_result_observer_sees_each_embed_answer_with_its_model() {
     assert_eq!(seen.0.lock().unwrap().len(), 1);
 }
 
+/// Agents read refusals at runtime: the machine token stays the first line,
+/// and a `hint:` line says what to do instead (here, the routes that exist).
+#[test]
+fn a_route_refusal_keeps_its_token_line_and_names_the_routes_that_exist() {
+    let r = String::from_utf8(
+        crate::Refusal::with(403, "route-not-allowed", "/api/v1/tokenize").response(),
+    )
+    .unwrap();
+    let body = r.split("\r\n\r\n").nth(1).unwrap();
+    let mut lines = body.lines();
+    assert_eq!(
+        lines.next(),
+        Some("refused:lemonade-relay:route-not-allowed:/api/v1/tokenize")
+    );
+    let hint = lines.next().unwrap();
+    assert!(hint.starts_with("hint: "), "{hint}");
+    assert!(hint.contains("POST /api/v1/chat/completions"), "{hint}");
+}
+
+/// A failed load says not to retry the same model; a loading model says when.
+#[test]
+fn busy_answers_carry_a_next_step_hint_by_reason() {
+    let r = String::from_utf8(busy_response(&LoadBusy {
+        reason: "load_floor:preload-failed:Big: catalog answered Some(500)".into(),
+        retry_after_secs: 5,
+    }))
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert!(
+        v["hint"]
+            .as_str()
+            .unwrap()
+            .contains("rather than retrying the same model")
+    );
+    assert!(crate::busy_hint("load_floor:preloading:M", 7).contains("after 7s"));
+    assert!(crate::busy_hint("pool_busy:inflight:M", 3).contains("smaller role model"));
+}
+
+/// The not-a-role refusal names the models the agent may use instead and the
+/// router, so it can switch without asking anyone.
+#[tokio::test]
+async fn a_not_a_role_hint_lists_the_role_models_and_the_router() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard = ChatGuard::new(admin.clone(), chat_policy());
+    let hint = guard.refusal_hint("not-a-role", "Bonsai-8B-gguf").await;
+    let roles = chat_policy().roles;
+    assert!(!roles.is_empty());
+    for m in &roles {
+        assert!(hint.contains(m.as_str()), "{m} missing from {hint}");
+    }
+    assert!(hint.contains("model=auto"), "{hint}");
+    assert!(
+        !hint.contains("Bonsai-8B-gguf, "),
+        "the refused model is not offered back: {hint}"
+    );
+}
+
 /// 2809-qnbf: `/api/v1/tokenize` stays OFF the allowlist. The router does not
 /// ask it over the relay (TILLANDSIAS_LEMONADE_TRANSPORT=relay: it counts
 /// locally, typed as an estimate), so the relay need not open a route whose
@@ -1839,4 +1896,62 @@ fn tokenize_is_not_an_allowed_route() {
     }
     let (path, _) = normalise_target("/api/v1/tokenize").expect("a plain path normalises");
     assert!(find_route("POST", &path).is_none());
+}
+
+// ORDER 2848-iybw: a host room check refuses a swap-in that does not fit.
+struct Room(Option<bool>);
+impl crate::RoomCheck for Room {
+    fn fits(&self, _model: &str) -> Option<bool> {
+        self.0
+    }
+    fn report(&self) -> Option<(Option<String>, u64)> {
+        Some((Some("Qwen3-1.7B-GGUF".into()), 4_200))
+    }
+}
+
+#[tokio::test]
+async fn a_swap_in_larger_than_the_budget_is_pool_busy_low_memory_with_retry_after() {
+    let admin = FakeChatAdmin::new(&[], true);
+    let guard =
+        ChatGuard::new(admin.clone(), chat_policy()).with_room_check(Arc::new(Room(Some(false))));
+    let b = busy_of(
+        guard
+            .admit("Qwen3-4B-Instruct-2507-GGUF")
+            .await
+            .err()
+            .expect("refused"),
+    );
+    assert_eq!(b.reason, "pool_busy:low-memory:Qwen3-4B-Instruct-2507-GGUF");
+    assert!(b.retry_after_secs >= 1);
+    assert!(admin.loads.lock().unwrap().is_empty(), "no load was sent");
+    // Negative control: with room (or no measurement) it loads.
+    for room in [Some(true), None] {
+        let admin = FakeChatAdmin::new(&[], true);
+        let guard =
+            ChatGuard::new(admin.clone(), chat_policy()).with_room_check(Arc::new(Room(room)));
+        assert!(
+            guard.admit("Qwen3-4B-Instruct-2507-GGUF").await.is_ok(),
+            "{room:?}"
+        );
+        assert_eq!(admin.loads.lock().unwrap().len(), 1, "{room:?}");
+    }
+}
+
+#[test]
+fn health_carries_the_residency_pick_only_when_the_host_has_one() {
+    let body = r#"{"status":"ok"}"#.to_string();
+    let v: serde_json::Value = serde_json::from_str(&crate::health_with_residency(
+        body.clone(),
+        Some((Some("Qwen3-1.7B-GGUF".into()), 4_200)),
+    ))
+    .unwrap();
+    assert_eq!(v["tillandsias_home_model"], "Qwen3-1.7B-GGUF");
+    assert_eq!(v["tillandsias_budget_mib"], 4_200);
+    let v: serde_json::Value = serde_json::from_str(&crate::health_with_residency(
+        body.clone(),
+        Some((None, 900)),
+    ))
+    .unwrap();
+    assert!(v["tillandsias_home_model"].is_null(), "embedder only");
+    assert_eq!(crate::health_with_residency(body.clone(), None), body);
 }

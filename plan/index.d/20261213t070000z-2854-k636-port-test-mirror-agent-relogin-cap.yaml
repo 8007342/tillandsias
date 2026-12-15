@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-mirror-agent-relogin-cap-to-lua
+    order: 2854-k636
+    title: "test-mirror-agent-relogin-cap.sh ported to scripts/lua/test-mirror-agent-relogin-cap.lua and retired (shell-to-lua)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:mirror-agent-relogin-cap"
+    context: |
+      Shell-to-lua debt, taken by yoga on a fleet pass. The fixture (2568-k3yk) drives images/git/vault-agent-bootstrap.sh
+      against a stub Agent through thirteen arms (capped, uncapped control, outage, sealed, mixed, reset, unknown, redacted,
+      withheld, quiet control, signal, valid, config). Its only caller is litmus:mirror-agent-relogin-cap, run on the host.
+      Measured on yoga: the runner passes VAULT_TOKEN_FILE / VAULT_SECRET_ID_FILE / VAULT_ROLE_ID_FILE to a child, but
+      refuses the stub's LEAK_SECRET name (class A credential-shape), so the port renames that stub variable. The stub and
+      the bootstrap stay shell (the bootstrap is the subject; the stub stands in for the vault binary).
+    exit_criteria:
+      - "scripts/lua/test-mirror-agent-relogin-cap.lua runs every arm of the .sh, and both pass side by side on the same host and tree"
+      - "a mutant bootstrap that never caps (cap ignored) reddens the capped arm"
+      - "litmus:mirror-agent-relogin-cap runs the Lua; scripts/test-mirror-agent-relogin-cap.sh is deleted"

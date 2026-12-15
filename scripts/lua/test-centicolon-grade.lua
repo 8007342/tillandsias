@@ -51,7 +51,7 @@ local OTHER = ("0"):rep(64)
 local logs = T:scratch()
 local function rec(status, digest, ts, spec)
     return '{"ts":"' .. ts .. '","host":"fixture","step":"' .. L .. 'a-file","phase":"pre-build","duration_ms":1,"exit":0,"status":"' .. status .. '","digest":"' .. digest
-        .. '","regime":"linux","spec":"alpha","spec_digest":"' .. (spec or DS) .. '"}\n'
+        .. '","regime":"linux","spec":"alpha","spec_digest":"' .. (spec or DS) .. '","passed_steps":["the step"]}\n'
 end
 local T1, T2 = "2026-09-26T01:00:00Z", "2026-09-26T02:00:00Z"
 -- opts: dir (TILLANDSIAS_CENTICOLON_DIR), plan

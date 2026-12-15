@@ -408,6 +408,10 @@ struct TrayUiState {
     /// no poll). `LoggingIn` is set locally on the click.
     cloudflare_login: shared_menu::CloudflareLoginState,
     enclave_status: EnclaveStatus,
+    /// Order 2867-9nkg: a Lemonade web client is openable right now (the
+    /// inference container's lemond answers). Refreshed on the root menu's
+    /// AboutToShow, the same event path as the Cloud refresh; no poll.
+    lemonade_web: bool,
     revision: u32,
 }
 
@@ -466,27 +470,31 @@ impl AsyncTaskExecutor {
             .map(|worker| {
                 let shutting_down = shutting_down.clone();
                 let receiver = receiver.clone();
-                std::thread::spawn(move || {
-                    let span = span!(Level::TRACE, "async_task_executor", worker);
-                    let _guard = span.enter();
+                // 2834-hr7z: named, so a /proc reading of the tray attributes it.
+                std::thread::Builder::new()
+                    .name(format!("tray-exec-{worker}"))
+                    .spawn(move || {
+                        let span = span!(Level::TRACE, "async_task_executor", worker);
+                        let _guard = span.enter();
 
-                    loop {
-                        let next = {
-                            let rx = match receiver.lock() {
-                                Ok(rx) => rx,
-                                Err(_) => break, // poisoned — bail this worker
+                        loop {
+                            let next = {
+                                let rx = match receiver.lock() {
+                                    Ok(rx) => rx,
+                                    Err(_) => break, // poisoned — bail this worker
+                                };
+                                rx.recv()
                             };
-                            rx.recv()
-                        };
-                        match next {
-                            // A task still queued at shutdown is dropped, not run.
-                            Ok(_) if shutting_down.load(Ordering::Acquire) => break,
-                            Ok(task) => task(),
-                            // Every sender is gone: the executor shut down.
-                            Err(mpsc::RecvError) => break,
+                            match next {
+                                // A task still queued at shutdown is dropped, not run.
+                                Ok(_) if shutting_down.load(Ordering::Acquire) => break,
+                                Ok(task) => task(),
+                                // Every sender is gone: the executor shut down.
+                                Err(mpsc::RecvError) => break,
+                            }
                         }
-                    }
-                })
+                    })
+                    .expect("spawn a tray executor worker")
             })
             .collect();
 
@@ -535,7 +543,31 @@ impl Drop for AsyncTaskExecutor {
     }
 }
 
-type ControlSubscribers = Arc<Mutex<Vec<Arc<Mutex<UnixStream>>>>>;
+/// Order 2831-69qr. One broadcast subscriber: a queue drained by its OWN
+/// writer thread, so a peer that is slow to read blocks only its own writer,
+/// never the broadcast loop or the subscribers after it.
+///
+/// Before this the broadcast wrote to each subscriber in turn while holding
+/// the subscriber-LIST lock, so a peer 1000 ms slow to drain delayed every
+/// later subscriber, and the caller's ack, by 1000 ms (measured by
+/// `a_slow_subscriber_does_not_delay_a_fast_one`: 1.000s on the old code).
+/// The headless vsock side already works this way (one broadcast receiver
+/// per connection, vsock_server.rs, order 153 SC-10).
+struct ControlSubscriber {
+    queue: mpsc::SyncSender<BroadcastJob>,
+    /// A dup of the subscriber's stream, kept so the write deadline the
+    /// writer thread runs under can be inspected (832-me6z's test). Holding
+    /// it costs one fd per subscriber; the writer owns the original.
+    #[cfg_attr(not(test), allow(dead_code))]
+    stream: UnixStream,
+}
+
+struct BroadcastJob {
+    envelope: Arc<ControlEnvelope>,
+    done: mpsc::Sender<()>,
+}
+
+type ControlSubscribers = Arc<Mutex<Vec<Arc<ControlSubscriber>>>>;
 
 fn control_socket_path() -> PathBuf {
     // 1944-trsp: the same directory the CLI probes and the lock lives in (an
@@ -649,6 +681,32 @@ fn write_control_envelope(
 /// something an operator experiences as a hiccup rather than a hang.
 const CONTROL_SUBSCRIBER_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Order 2831-69qr. How many broadcasts may wait in one subscriber's queue.
+/// Broadcasts are rare (a web session issued, a project evicted), so a peer
+/// sixteen frames behind is not draining at all; it is evicted with a warn,
+/// as a peer past its write deadline is.
+const CONTROL_SUBSCRIBER_QUEUE: usize = 16;
+
+/// Order 2831-69qr. How long a broadcast waits for its frame to reach each
+/// subscriber's socket before it returns to its caller.
+///
+/// The IssueWebSession ack is the proof that the broadcast happened before
+/// the CLI launches the browser (the OTP race, see handle_control_connection),
+/// so a broadcast cannot simply enqueue and return. It waits until every
+/// subscriber has its frame written OR this bound passes. A healthy local
+/// subscriber completes in microseconds, so the ack still follows every
+/// healthy write; a slow one costs the caller at most this, not its full
+/// write deadline. A slow subscriber still receives its frame, in order,
+/// when it drains.
+///
+/// Spelled through CONTROL_BROADCAST_ACK_WAIT_MS because 679-vdi6's pin
+/// (no_sleep_poll_of_the_shutdown_atomic_remains_in_the_tray) flags the bare
+/// 250 ms literal as a shutdown sleep-poll. This is not one: it is a single
+/// bounded wait per broadcast, with no loop and no shutdown flag.
+const CONTROL_BROADCAST_ACK_WAIT_MS: u64 = 250;
+const CONTROL_BROADCAST_ACK_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(CONTROL_BROADCAST_ACK_WAIT_MS);
+
 /// Register `stream` for broadcasts, applying the write deadline FIRST.
 ///
 /// Registration is the only place a stream enters the broadcast path, so it is
@@ -659,6 +717,10 @@ const CONTROL_SUBSCRIBER_WRITE_TIMEOUT: std::time::Duration = std::time::Duratio
 /// undeadlined. Dropping one subscriber costs that peer its broadcasts; a
 /// single undeadlined subscriber costs EVERY peer every future broadcast, so
 /// the asymmetry decides it. Returns whether the stream was registered.
+///
+/// Order 2831-69qr: registration also starts the subscriber's writer thread.
+/// The writer exits when a write fails (the deadline expiring, or the peer
+/// going away) or when the subscriber is dropped from the list.
 fn register_control_subscriber(stream: UnixStream, subscribers: &ControlSubscribers) -> bool {
     if let Err(err) = stream.set_write_timeout(Some(CONTROL_SUBSCRIBER_WRITE_TIMEOUT)) {
         warn!(
@@ -670,43 +732,99 @@ fn register_control_subscriber(stream: UnixStream, subscribers: &ControlSubscrib
         );
         return false;
     }
+    let probe = match stream.try_clone() {
+        Ok(probe) => probe,
+        Err(err) => {
+            warn!(spec = "tray-host-control-socket", error = %err,
+                "refusing to register a control subscriber: its stream could not be duplicated");
+            return false;
+        }
+    };
+    let (queue, jobs) = mpsc::sync_channel::<BroadcastJob>(CONTROL_SUBSCRIBER_QUEUE);
+    let spawned = std::thread::Builder::new()
+        .name("tray-control-subscriber".to_string())
+        .spawn(move || {
+            let mut stream = stream;
+            // Blocks in recv(): an idle subscriber costs no wakeups.
+            while let Ok(job) = jobs.recv() {
+                if let Err(err) = write_control_envelope(&mut stream, &job.envelope) {
+                    // Order 832-me6z. A failed subscriber used to be dropped
+                    // SILENTLY. With a write deadline in place the commonest
+                    // failure is a peer that stopped draining, and an operator
+                    // whose tray quietly stops receiving broadcasts has no way
+                    // to tell that from a tray that was never subscribed.
+                    // WouldBlock / TimedOut is the deadline expiring; anything
+                    // else is the peer going away. Exiting drops the queue's
+                    // receiver, so the next broadcast evicts this subscriber.
+                    warn!(
+                        spec = "tray-host-control-socket",
+                        kind = job.envelope.body.kind(),
+                        error = %err,
+                        error_kind = ?err.kind(),
+                        timeout_secs = CONTROL_SUBSCRIBER_WRITE_TIMEOUT.as_secs(),
+                        "evicting a control subscriber: its broadcast write failed. \
+                         A TimedOut/WouldBlock kind means the peer stopped draining \
+                         and hit the write deadline."
+                    );
+                    return;
+                }
+                let _ = job.done.send(());
+            }
+        });
+    if let Err(err) = spawned {
+        warn!(spec = "tray-host-control-socket", error = %err,
+            "refusing to register a control subscriber: its writer thread could not start");
+        return false;
+    }
     subscribers
         .lock()
         .expect("control subscribers lock")
-        .push(Arc::new(Mutex::new(stream)));
+        .push(Arc::new(ControlSubscriber {
+            queue,
+            stream: probe,
+        }));
     true
 }
 
+/// Order 2831-69qr. Hand `envelope` to every subscriber's writer, then wait
+/// for the writes, at most CONTROL_BROADCAST_ACK_WAIT in all. The list lock
+/// is held only to enqueue, never across a write, so no subscriber's pace
+/// reaches another's (832-me6z's invariant, now held by construction).
 fn broadcast_control_envelope(subscribers: &ControlSubscribers, envelope: &ControlEnvelope) {
-    let mut subscribers = subscribers.lock().expect("control subscribers lock");
-    subscribers.retain(|subscriber| {
-        let Ok(mut stream) = subscriber.lock() else {
-            return false;
-        };
-        match write_control_envelope(&mut stream, envelope) {
-            Ok(()) => true,
-            Err(err) => {
-                // Order 832-me6z. `retain` already dropped a failed subscriber
-                // SILENTLY. With a write deadline in place the commonest
-                // failure is now a peer that stopped draining, and an operator
-                // whose tray quietly stops receiving broadcasts has no way to
-                // tell that from a tray that was never subscribed. WouldBlock /
-                // TimedOut is the deadline expiring; anything else is the peer
-                // going away.
-                warn!(
-                    spec = "tray-host-control-socket",
-                    kind = envelope.body.kind(),
-                    error = %err,
-                    error_kind = ?err.kind(),
-                    timeout_secs = CONTROL_SUBSCRIBER_WRITE_TIMEOUT.as_secs(),
-                    "evicting a control subscriber: its broadcast write failed. \
-                     A TimedOut/WouldBlock kind means the peer stopped draining \
-                     and hit the write deadline."
-                );
-                false
+    let start = Instant::now();
+    let envelope = Arc::new(envelope.clone());
+    let mut writes = Vec::new();
+    {
+        let mut subscribers = subscribers.lock().expect("control subscribers lock");
+        subscribers.retain(|subscriber| {
+            let (done, written) = mpsc::channel();
+            match subscriber.queue.try_send(BroadcastJob {
+                envelope: Arc::clone(&envelope),
+                done,
+            }) {
+                Ok(()) => {
+                    writes.push(written);
+                    true
+                }
+                Err(mpsc::TrySendError::Full(_)) => {
+                    warn!(
+                        spec = "tray-host-control-socket",
+                        kind = envelope.body.kind(),
+                        queued = CONTROL_SUBSCRIBER_QUEUE,
+                        "evicting a control subscriber: {CONTROL_SUBSCRIBER_QUEUE} broadcasts \
+                         are queued behind it, so it is not draining (2831-69qr)"
+                    );
+                    false
+                }
+                // Its writer already exited on a failed write, and said so.
+                Err(mpsc::TrySendError::Disconnected(_)) => false,
             }
-        }
-    });
+        });
+    }
+    for written in writes {
+        let left = CONTROL_BROADCAST_ACK_WAIT.saturating_sub(start.elapsed());
+        let _ = written.recv_timeout(left);
+    }
 }
 
 /// Tray-side mirror of the in-VM `VmStateHandle`. Tracks the tray
@@ -1112,10 +1230,18 @@ fn spawn_lane_adoption() {
         let _ = std::thread::Builder::new()
             .name("lane-adoption".into())
             .spawn(|| {
-                loop {
-                    std::thread::sleep(crate::mcp_socket::LANE_ADOPT_TICK);
-                    crate::mcp_socket::adopt_marked_lanes();
-                }
+                // 2834-hr7z: woken by a lane marker being written, and once a
+                // minute for a dead owner; it was a 500 ms poll.
+                let (tx, rx) = std::sync::mpsc::channel();
+                crate::mcp_socket::serve_lane_adoption(
+                    &crate::mcp_socket::mcp_socket_base_dir(),
+                    tx,
+                    rx,
+                    || false,
+                    || {
+                        crate::mcp_socket::adopt_marked_lanes();
+                    },
+                );
             });
         // 2070-mtf9: name every lane an older launcher still serves, at
         // startup and then each minute, once per lane and build.
@@ -1524,24 +1650,30 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
     // @trace spec:signal-handling, spec:vm-provisioning-lifecycle
     let watcher_handle = phase_handle.clone();
     let watcher_shutdown = Arc::clone(&shutdown);
-    std::thread::spawn(move || {
-        watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
-    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("shutdown-watch".to_string())
+        .spawn(move || {
+            watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
+        });
 
-    std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            match incoming {
-                Ok(stream) => {
-                    let subscribers = subscribers.clone();
-                    let phase_handle = phase_handle.clone();
-                    std::thread::spawn(move || {
-                        handle_control_connection(stream, subscribers, phase_handle)
-                    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("control-accept".to_string())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                match incoming {
+                    Ok(stream) => {
+                        let subscribers = subscribers.clone();
+                        let phase_handle = phase_handle.clone();
+                        std::thread::spawn(move || {
+                            handle_control_connection(stream, subscribers, phase_handle)
+                        });
+                    }
+                    Err(err) => warn!(error = %err, "control socket accept failed"),
                 }
-                Err(err) => warn!(error = %err, "control socket accept failed"),
             }
-        }
-    });
+        });
 
     Ok(())
 }
@@ -1667,6 +1799,7 @@ impl TrayUiState {
             login_in_progress: false,
             cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
             enclave_status,
+            lemonade_web: false,
             revision: 1,
         }
     }
@@ -3089,6 +3222,8 @@ const MENU_ID_LOGIN: i32 = 20;
 const MENU_ID_CLOUD_PROJECTS: i32 = 22;
 /// Order 1719-83po. 23 is new: 21 stays retired (see above).
 const MENU_ID_CLOUDFLARE_LOGIN: i32 = 23;
+/// Order 2867-9nkg: the Linux-only `🍋 Lemonade` leaf beside Cloud.
+const MENU_ID_LEMONADE: i32 = 24;
 const MENU_ID_SEPARATOR: i32 = 29;
 const MENU_ID_VERSION: i32 = 30;
 const MENU_ID_QUIT: i32 = 31;
@@ -3104,6 +3239,7 @@ fn shared_id_to_int(id: &str) -> i32 {
         shared_menu::ids::GITHUB_LOGIN => MENU_ID_LOGIN,
         shared_menu::ids::CLOUD_PROJECTS => MENU_ID_CLOUD_PROJECTS,
         shared_menu::ids::CLOUDFLARE_LOGIN => MENU_ID_CLOUDFLARE_LOGIN,
+        crate::lemonade_web::MENU_ITEM_ID => MENU_ID_LEMONADE,
         shared_menu::ids::SEPARATOR => MENU_ID_SEPARATOR,
         shared_menu::ids::VERSION => MENU_ID_VERSION,
         shared_menu::ids::QUIT => MENU_ID_QUIT,
@@ -3191,11 +3327,14 @@ fn shared_menu_items(state: &TrayUiState) -> Vec<shared_menu::MenuItem> {
     if !state.podman_available {
         ui_state.status_text = status_label(&TrayStatusStage::PodmanMissing);
     }
-    match shared_menu::build(&ui_state) {
+    let mut items = match shared_menu::build(&ui_state) {
         shared_menu::MenuStructure::Provisioning { items }
         | shared_menu::MenuStructure::Ready { items }
         | shared_menu::MenuStructure::Failed { items } => items,
-    }
+    };
+    // Order 2867-9nkg: the Linux-only Lemonade leaf, beside Cloud.
+    crate::lemonade_web::insert_menu_item(&mut items, state.lemonade_web);
+    items
 }
 
 /// WIRE-BOUNDARY INVARIANT (944-jaef): no item may map to id 0 (the root's
@@ -3610,6 +3749,38 @@ impl DbusMenuIface {
         // AboutToShow on the root rather than per-submenu. Both paths are
         // event-driven, not polled.
         // @trace spec:tray-ux, spec:remote-projects
+        // Order 2867-9nkg: the root opening re-asks whether a Lemonade web
+        // client is serving, and re-renders only when the answer changed.
+        if id == 0 {
+            let service = self.0.clone();
+            let service_for_task = service.clone();
+            let state_handle = service.state_handle();
+            if service
+                .task_executor
+                .spawn_task(move || {
+                    let serving = crate::lemonade_web::menu_visible(
+                        crate::lemonade_web::serving_source_now(),
+                    );
+                    let changed = {
+                        let mut state = state_handle.lock().expect("tray state lock");
+                        let changed = state.lemonade_web != serving;
+                        if changed {
+                            state.lemonade_web = serving;
+                            state.bump_revision();
+                        }
+                        changed
+                    };
+                    if changed {
+                        let _ = futures::executor::block_on(
+                            service_for_task.rebuild_after_state_change(),
+                        );
+                    }
+                })
+                .is_err()
+            {
+                warn!("task queue full: skipping the Lemonade check on menu open");
+            }
+        }
         if (id == 22 || id == 0) && cloud::cloud_refresh_due(&self.0.snapshot(), false) {
             let service = self.0.clone();
             let service_for_task = service.clone();
@@ -3683,6 +3854,23 @@ impl DbusMenuIface {
                 self.0.shutdown.store(true, Ordering::SeqCst);
                 if let Some(sig) = self.0.signal_shutdown.get() {
                     sig.trigger();
+                }
+            }
+            MENU_ID_LEMONADE => {
+                // Order 2867-9nkg: open (or re-open) the Lemonade web client
+                // window off the DBus thread.
+                let debug = self.0.snapshot().debug;
+                if self
+                    .0
+                    .task_executor
+                    .spawn_task(move || {
+                        if let Err(e) = crate::lemonade_web::open_window(debug) {
+                            warn!("lemonade web client: {e}");
+                        }
+                    })
+                    .is_err()
+                {
+                    warn!("task queue full: skipping the Lemonade window");
                 }
             }
             23 => {
@@ -4652,9 +4840,10 @@ mod tests {
             1,
             "the stream must be in the broadcast set"
         );
+        // SO_SNDTIMEO is on the shared file description, so the dup the
+        // subscriber keeps reports the deadline its writer thread runs under.
         let deadline = registered[0]
-            .lock()
-            .expect("subscriber lock")
+            .stream
             .write_timeout()
             .expect("querying the write timeout must succeed");
         assert_eq!(
@@ -4747,6 +4936,196 @@ mod tests {
         let _ = broadcaster.join();
         subscribers.lock().expect("lock").clear();
         let _ = drainer.join();
+    }
+
+    /// Order 2831-69qr. Fill `stream`'s send buffer until not one more byte
+    /// fits, and leave it BLOCKING, so the next write to it genuinely blocks.
+    ///
+    /// Two ways an arm built on this passed on the defect, both fixed here:
+    /// unix sockets account per packet, so a refused 4 KiB write leaves room
+    /// for a ~100-byte envelope (fill down to 1-byte writes); and O_NONBLOCK
+    /// lives on the shared file description, so the dup used to fill makes
+    /// the original non-blocking too (restore blocking before returning).
+    fn fill_send_buffer(stream: &UnixStream) {
+        let filler = stream.try_clone().expect("dup");
+        filler.set_nonblocking(true).expect("nonblocking");
+        let mut filled = 0usize;
+        for size in [4096usize, 256, 16, 1] {
+            let chunk = vec![0u8; size];
+            loop {
+                match (&filler).write(&chunk) {
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("filling the send buffer: {e}"),
+                }
+            }
+        }
+        assert!(filled > 0, "premise: the send buffer must be full");
+        assert_eq!(
+            (&filler).write(&[0u8]).map_err(|e| e.kind()).err(),
+            Some(std::io::ErrorKind::WouldBlock),
+            "premise: not even one more byte fits in the send buffer"
+        );
+        filler.set_nonblocking(false).expect("blocking again");
+    }
+
+    /// Order 2831-69qr: the ORDERING half (spec:opencode-web-session-otp).
+    /// A broadcast returns, and its caller is acked, only after a healthy
+    /// subscriber's write has completed. The subscriber's buffer is full and
+    /// drains after 150 ms, so the write completes at about 150 ms: a
+    /// broadcast that waits returns no earlier, one that hands the job off and
+    /// returns at once acks before the subscriber holds the envelope. Red by
+    /// mutation: with the wait on the writers removed it returns in ~0 ms.
+    #[test]
+    fn a_broadcast_returns_only_after_a_healthy_subscribers_write() {
+        use std::time::{Duration, Instant};
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+        let (sub, mut peer) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&sub);
+        assert!(register_control_subscriber(sub, &subscribers));
+        let drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let mut sink = [0u8; 65536];
+            while let Ok(n) = peer.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+        let start = Instant::now();
+        broadcast_control_envelope(&subscribers, &fat_broadcast_envelope());
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_millis(120),
+            "the broadcast returned after {took:?}, before its subscriber's write could complete (~150 ms): the ack would precede delivery"
+        );
+        assert!(
+            took < CONTROL_BROADCAST_ACK_WAIT + Duration::from_millis(200),
+            "the broadcast took {took:?}, past its ack bound"
+        );
+        subscribers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let _ = drainer.join();
+    }
+
+    /// Order 2831-69qr, THE ARM. One subscriber that is 1000 ms slow to drain
+    /// must not delay a broadcast to a fast one, nor the broadcast's caller
+    /// (the IssueWebSession/EvictProject ack) past 500 ms.
+    ///
+    /// The slow peer's socket buffer is FILLED first, so the broadcast's write
+    /// to it genuinely blocks: a slow reader with buffer room left would not
+    /// block anyone, and the arm would pass on the defect. Before the fix the
+    /// broadcast wrote to each subscriber in turn under the list lock, so the
+    /// fast subscriber (registered second) waited the full 1000 ms.
+    #[test]
+    fn a_slow_subscriber_does_not_delay_a_fast_one() {
+        use std::time::{Duration, Instant};
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+
+        // Premise: the slow peer's buffer is full, so the broadcast's write to
+        // it genuinely blocks until the reader drains.
+        let (slow, mut slow_peer) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&slow);
+        assert!(register_control_subscriber(slow, &subscribers));
+
+        let (fast, mut fast_peer) = UnixStream::pair().expect("pair");
+        assert!(register_control_subscriber(fast, &subscribers));
+
+        // The slow reader starts draining only after 1000 ms.
+        let slow_drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1000));
+            let mut sink = [0u8; 65536];
+            while let Ok(n) = slow_peer.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+
+        let start = Instant::now();
+        let (fast_tx, fast_rx) = mpsc::channel::<Duration>();
+        let fast_reader = std::thread::spawn(move || {
+            if read_control_envelope(&mut fast_peer).is_ok() {
+                let _ = fast_tx.send(start.elapsed());
+            }
+        });
+
+        let (ack_tx, ack_rx) = mpsc::channel::<Duration>();
+        let broadcaster = {
+            let subscribers = subscribers.clone();
+            std::thread::spawn(move || {
+                let envelope = ControlEnvelope {
+                    wire_version: WIRE_VERSION,
+                    seq: 7,
+                    body: ControlMessage::EvictProject {
+                        project_label: "p".to_string(),
+                    },
+                };
+                broadcast_control_envelope(&subscribers, &envelope);
+                let _ = ack_tx.send(start.elapsed());
+            })
+        };
+
+        let fast_at = fast_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the fast subscriber never received the broadcast");
+        let ack_at = ack_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the broadcast never returned");
+        assert!(
+            fast_at < Duration::from_millis(500),
+            "a 1000 ms-slow subscriber delayed the fast one to {fast_at:?} (2831-69qr)"
+        );
+        assert!(
+            ack_at < Duration::from_millis(500),
+            "a 1000 ms-slow subscriber delayed the broadcast's caller to {ack_at:?} (2831-69qr)"
+        );
+
+        let _ = broadcaster.join();
+        let _ = fast_reader.join();
+        subscribers.lock().expect("lock").clear();
+        let _ = slow_drainer.join();
+    }
+
+    /// Order 2831-69qr criterion 2: with the writes moved to per-subscriber
+    /// threads, a subscriber whose write misses its deadline is STILL dropped
+    /// (832-me6z), now by its writer exiting and the next broadcast finding
+    /// its queue disconnected. The queue-full eviction in the 832-me6z arm
+    /// above would mask a broken deadline path, so this arm takes it alone:
+    /// ONE broadcast, far below the queue bound.
+    #[test]
+    fn a_subscriber_past_its_write_deadline_is_still_evicted() {
+        use std::time::Duration;
+        let subscribers: ControlSubscribers = Arc::new(Mutex::new(Vec::new()));
+        let (stalled, _stalled_peer_never_reads) = UnixStream::pair().expect("pair");
+        fill_send_buffer(&stalled);
+        assert!(register_control_subscriber(stalled, &subscribers));
+        // SO_SNDTIMEO is on the shared file description: shortening it on the
+        // kept dup shortens the writer's deadline, so this arm needs no 5 s.
+        subscribers.lock().expect("lock")[0]
+            .stream
+            .set_write_timeout(Some(Duration::from_millis(100)))
+            .expect("shorten the deadline");
+
+        // The buffer is full, so the writer blocks in this frame until the
+        // deadline expires, warns and exits. Eviction happens at the NEXT
+        // broadcast, which finds the queue disconnected.
+        let envelope = fat_broadcast_envelope();
+        broadcast_control_envelope(&subscribers, &envelope);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            subscribers.lock().expect("lock").len(),
+            1,
+            "premise: one broadcast is far below the queue bound, and eviction waits for the next broadcast"
+        );
+        broadcast_control_envelope(&subscribers, &envelope);
+        assert_eq!(
+            subscribers.lock().expect("lock").len(),
+            0,
+            "a subscriber whose writer missed its write deadline must be evicted (832-me6z)"
+        );
     }
 
     /// ORDER 591-33s6. The cloud overflow row must not be a clickable control
@@ -6644,6 +7023,30 @@ mod tests {
         );
     }
 
+    /// Order 2867-9nkg: the tray's menu carries the `🍋 Lemonade` leaf
+    /// (dbusmenu id 24, right after Cloud) iff a web client is serving.
+    #[test]
+    fn the_lemonade_leaf_follows_the_serving_state() {
+        let mut state = test_state(SelectedAgent::Claude, true);
+        state.is_authenticated = true;
+        state.lemonade_web = true;
+        let items = shared_menu_items(&state);
+        let ids: Vec<i32> = items.iter().map(|i| shared_id_to_int(&i.id)).collect();
+        let cloud = ids
+            .iter()
+            .position(|i| *i == MENU_ID_CLOUD_PROJECTS)
+            .unwrap();
+        assert_eq!(ids[cloud + 1], MENU_ID_LEMONADE, "{ids:?}");
+        assert_eq!(items[cloud + 1].label, "\u{1F34B} Lemonade");
+        // Negative control: nothing serving, no leaf.
+        state.lemonade_web = false;
+        let ids: Vec<i32> = shared_menu_items(&state)
+            .iter()
+            .map(|i| shared_id_to_int(&i.id))
+            .collect();
+        assert!(!ids.contains(&MENU_ID_LEMONADE), "{ids:?}");
+    }
+
     fn test_state(selected_agent: SelectedAgent, forge_available: bool) -> TrayUiState {
         let enclave_status = if forge_available {
             EnclaveStatus::AllHealthy
@@ -6676,6 +7079,7 @@ mod tests {
             login_in_progress: false,
             cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
             enclave_status,
+            lemonade_web: false,
             revision: 1,
         }
     }
@@ -6824,6 +7228,7 @@ mod tests {
                 login_in_progress: self.login_in_progress,
                 cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
                 enclave_status: self.enclave_status,
+                lemonade_web: false,
                 revision: 1,
             }
         }

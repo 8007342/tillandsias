@@ -285,7 +285,17 @@ record_expert_call() {
     # must not fail the tool call. `server=forge-plan` tags this row so
     # cycle-metrics can attribute it per server; the confidence/citations
     # trailer is preserved for this file's existing consumers.
-    mcp_log_usage "forge-plan" "$_rec_tool" "$_rec_outcome" "" "$_rec_conf" "${_rec_cites:-0}"
+    # 2840-98m2: the refusal class is a token from the shared classifier; the
+    # answer text itself is never passed to the writer.
+    _rec_refusal=""
+    case "$_rec_conf" in
+        unsupported | not-ready)
+            if command -v mcp_refusal_class >/dev/null 2>&1; then
+                _rec_refusal="$(mcp_refusal_class "$_rec_result")"
+            fi
+            ;;
+    esac
+    mcp_log_usage "forge-plan" "$_rec_tool" "$_rec_outcome" "" "$_rec_conf" "${_rec_cites:-0}" "$_rec_refusal"
     return 0
 }
 
