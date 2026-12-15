@@ -798,6 +798,17 @@ fn usage() -> ! {
 /// dump where it asked for an answer, and the capability probe in
 /// images/default/lib-expert-capability.sh loses its negative control.
 fn unknown_subcommand(name: &str) -> ! {
+    // ORDER 2870-5zz8: `--help`, `-h` and `help` are asking, not mistyping. A
+    // local-model agent in a forge ran `tillandsias-plan --help`, got "unknown
+    // subcommand '--help'" with rc 2 and spent turns working out the tool.
+    // Answer on stdout with rc 0; every other unknown name keeps the named
+    // failure below.
+    if matches!(name, "--help" | "-h" | "help") {
+        println!("{USAGE}");
+        println!("this binary can do: {}", capability_tokens().join(", "));
+        println!("run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]");
+        std::process::exit(0);
+    }
     eprintln!(
         "error: unknown subcommand '{name}' — this tillandsias-plan was built from sources \
          that do not provide it."

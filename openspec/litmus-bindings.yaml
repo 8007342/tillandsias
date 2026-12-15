@@ -558,6 +558,7 @@ specs:
   - litmus:forge-experts-stale-source-honesty
   - litmus:forge-experts-discoverability-shape
   - litmus:forge-experts-ephemerality-shape
+  - litmus:forge-facts-affordances
   - litmus:plan-answer-envelope-citability
   - litmus:citation-frame-and-caller-relation
   - litmus:methodology-path-query-citability
@@ -785,6 +786,7 @@ specs:
   - litmus:local-experts-lemonade-backend
   - litmus:forge-embed-model-backend
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-transient-retry
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:experts-rungs-no-host-names

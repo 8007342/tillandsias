@@ -311,6 +311,19 @@ fi
 export TERM="${TERM:-xterm-256color}"
 export COLORTERM="${COLORTERM:-truecolor}"
 export FORCE_COLOR="${FORCE_COLOR:-3}"
+# ── Non-interactive tool shells (order 2870-5zz8) ───────────────────────────
+# The agent's bash tool has no TTY to answer a pager, an editor or a credential
+# prompt. A local-model agent prefixed ~every git command with
+# `CI=true GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat GIT_EDITOR=: ...` out
+# of fear of hanging. Set them once here so its commands stay short. Each keeps
+# a value that arrived from outside.
+export GIT_TERMINAL_PROMPT="${GIT_TERMINAL_PROMPT:-0}"
+export GCM_INTERACTIVE="${GCM_INTERACTIVE:-never}"
+export GIT_PAGER="${GIT_PAGER:-cat}"
+export PAGER="${PAGER:-cat}"
+export GIT_EDITOR="${GIT_EDITOR:-:}"
+export GIT_MERGE_AUTOEDIT="${GIT_MERGE_AUTOEDIT:-no}"
+export DEBIAN_FRONTEND="${DEBIAN_FRONTEND:-noninteractive}"
 # One-line renderer self-diagnostic: size/colors/terminfo say instantly whether a
 # still-degraded render is a WIDTH problem (screen-on-serial winsize not seeding
 # the guest) or a MISSING-TERMINFO problem (ncurses-term absent in the image).
