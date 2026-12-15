@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: vault-handover-wait-parks-on-its-stage
+    field: status
+    value: implemented
+    ts: "2026-12-15T23:05:49Z"
+    host: yoga
+
+events:
+  - packet_id: vault-handover-wait-parks-on-its-stage
+    event:
+      type: progress
+      ts: "2026-12-15T23:05:49Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2451 work/2878-rh2t@b7cb7e841: headless suite 1879 passed 0 failed; notify removed -> wake test fails; bound litmus 21/21; preflight rc=0 partial refused=0. Not exercised on a live first boot. #2068 closed as superseded.
