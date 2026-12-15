@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2080-8i25
 --
 -- check-workspace-members-used.lua — every workspace member earns its place,

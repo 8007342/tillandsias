@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR RUSTUP_HOME CARGO_HOME
 -- @trace spec:podman-orchestration, spec:litmus-framework, order:443, order:666-qbjd
 --

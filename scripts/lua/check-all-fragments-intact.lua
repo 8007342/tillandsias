@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1527-v7cy, order:1500-gu5r, order:846-idhn, order:746-htj9
 -- @env TILLANDSIAS_FRAGMENT_SCAN_ROOT
 -- @read-env TILLANDSIAS_FRAGMENT_SCAN_ROOT

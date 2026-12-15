@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2417-jzhh
 --
 -- test-listed-read-reader.lua: common.listed_read.reader, which the census

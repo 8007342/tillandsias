@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace spec:observability-convergence, order:2066-obsv, order:2372-snfs
 --

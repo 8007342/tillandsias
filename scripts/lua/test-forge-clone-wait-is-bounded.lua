@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:777-k88g, order:777-i7hf, order:2312-d2gf, spec:git-mirror-service
 --
 -- test-forge-clone-wait-is-bounded.lua — the forge clone gives up, says why, and

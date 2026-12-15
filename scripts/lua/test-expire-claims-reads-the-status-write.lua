@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1198-7q95, order:2375-ch7i
 --
 -- test-expire-claims-reads-the-status-write.lua — the expiry sweep ages and attributes a

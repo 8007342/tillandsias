@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_SLICE_BOUND_ROOT
 -- @read-env TILLANDSIAS_SLICE_BOUND_ROOT
 -- @trace spec:ci-release

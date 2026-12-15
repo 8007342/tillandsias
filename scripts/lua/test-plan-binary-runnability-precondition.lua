@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX
 -- @trace order:1058-fenk, order:1060-6fx7, order:2212-2m8s, order:2253-j2at
 --

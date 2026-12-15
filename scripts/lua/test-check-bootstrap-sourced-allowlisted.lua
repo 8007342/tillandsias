@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2790-cj6j
 -- inputs: scripts/lua/check-bootstrap-sourced-allowlisted.lua build.sh scripts/portability/bootstrap-shell-allowlist.txt lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME

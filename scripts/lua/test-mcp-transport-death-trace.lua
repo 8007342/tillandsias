@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH TMPDIR
 -- @trace order:757-qwqz, spec:forge-environment-discoverability, order:2379-p5dq
 --

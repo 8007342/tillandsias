@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_ORDER_CITATIONS_ROOT
 -- @read-env TILLANDSIAS_ORDER_CITATIONS_ROOT
 -- @trace order:1234-zade, order:2321-feiw, order:2704-s7k5, order:2720-xw65, spec:spec-traceability

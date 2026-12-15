@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1260-4a59, order:2400-prg4, spec:ci-release
 --
 -- test-plan-lane-agreeing-deletion.lua — the plan-only lane must treat a path ABSENT ON

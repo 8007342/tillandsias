@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:observability-convergence, order:2708-itkj
 -- @env PATH HOME DASHBOARD_FILE
 --

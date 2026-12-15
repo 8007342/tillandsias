@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH SystemRoot SYSTEMROOT windir
 -- @trace order:1059-ry6t, order:2361-y7pf
 --

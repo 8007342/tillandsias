@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:2828-wdvt
 -- The release workflow's "Stage version-stable portable aliases" step extracts
 -- tillandsias-tray.exe with scripts/extract-zip-entry.ps1 (pwsh + .NET

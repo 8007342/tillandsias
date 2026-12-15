@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2775-rq38
 --
 -- check-raw-shell-sites-ratchet.lua — SHRINK-ONLY list of scripts/lua files that

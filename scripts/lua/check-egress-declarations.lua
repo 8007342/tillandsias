@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:proxy-container, order:2041-jb57
 -- @env TILLANDSIAS_IMAGES_DIR
 -- @env TILLANDSIAS_STUDIO_REGISTRY_JSON

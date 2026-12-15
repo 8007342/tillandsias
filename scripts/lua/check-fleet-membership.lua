@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_HOST_KIND TILLANDSIAS_PROJECT TILLANDSIAS_PROVIDER_LIMIT_STATE JOIN_FLEET_ROOT JOIN_FLEET_GIT_DIR JOIN_FLEET_PROBES
 -- @trace order:1311-ajpm, order:1317-9ugn, order:1255-s4im, order:846-idhn, order:1957-msjs, order:2392-dn3f, spec:methodology-accountability
 --

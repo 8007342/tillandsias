@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR USER XDG_RUNTIME_DIR TILLANDSIAS_CONSECUTIVE_LAUNCHER TILLANDSIAS_CONSECUTIVE_LANE_LOG TILLANDSIAS_CONSECUTIVE_OUT
 -- @trace order:767-qrbv, spec:meta-orchestration
 --

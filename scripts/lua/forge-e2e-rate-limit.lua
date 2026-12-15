@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_E2E_RATE_WINDOW_S TILLANDSIAS_E2E_RATE_DIR TILLANDSIAS_E2E_FORCE
 -- @trace spec:meta-orchestration
 --

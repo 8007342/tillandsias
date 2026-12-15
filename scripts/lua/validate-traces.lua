@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:spec-traceability, spec:methodology-accountability, gap:OBS-004, spec:spec-trace-coverage-threshold
 --
 -- validate-traces.lua — Lua port of scripts/validate-traces.sh (same argv, same stderr lines,

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:1181-bkem, spec:app-lifecycle, order:2367-d5gx
 --

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1154-6big, order:850-bif2, spec:accel-capability-probe
 -- @env PATH HOME
 --

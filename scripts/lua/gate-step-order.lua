@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_TIMING_LOG
 -- @read-env TILLANDSIAS_TIMING_LOG
 -- @trace order:2430-ffst

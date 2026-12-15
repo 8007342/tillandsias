@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1191-vrjf, order:2232-k8jc
 --
 -- The dashboard renderer's output must be BYTE-IDENTICAL whatever numeric

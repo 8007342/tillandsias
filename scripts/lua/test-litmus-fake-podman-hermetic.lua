@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:litmus-framework, order:611-kqpf, order:797-p2xa, order:1096-p3tn, order:2399-lrg3
 -- @env PATH HOME TMPDIR
 --

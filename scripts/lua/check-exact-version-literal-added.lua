@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:968-uhzg, spec:methodology-accountability, order:2066-obsv
 -- @env TILLANDSIAS_EXACT_VERSION_BASE TILLANDSIAS_GATE_DIFF_BASE
 --

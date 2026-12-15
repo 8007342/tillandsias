@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1446-xqi6, order:1446-664f, order:1442-wyf9, order:1788-qlwq, order:2356-d66j, spec:branch-discipline
 --
 -- test-discipline-install-hooks.lua — hook templates embedded in the plan binary, installed

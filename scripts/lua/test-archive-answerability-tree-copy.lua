@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2187-9cws, order:1392-6tbs, order:964-js34
 --
 -- test-archive-answerability-tree-copy.lua — the answerability tree copy

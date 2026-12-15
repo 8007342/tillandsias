@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1908-9q4c
 --
 -- test-glossary-retired-synonyms.lua — pins

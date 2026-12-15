@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2080-zcur, order:2084-senw, order:2158-vrb7
 --
 -- test-common-fixture.lua — the shared Lua test kit resolves through the

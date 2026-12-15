@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- preflight: gate-only — runs scripts/lua/test-tool-materialize.lua several times (nested toolbox arms); 29 s uncapped on yoga 2026-09-29
 -- @env PATH HOME TMPDIR USER LANG XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS TILLANDSIAS_HOST_KIND
 -- @trace order:1269-gfdi, spec:ci-release, order:1300-q7eq, order:2185-tmls, order:2626-yzqe

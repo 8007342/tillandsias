@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1162-qbrx, order:2375-ch7i
 --
 -- test-gate-step-prefix-allocation.lua — a gate-step prefix the integrate took is

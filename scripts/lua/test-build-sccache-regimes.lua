@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1916-dvlp, order:1804-sccl
 --
 -- test-build-sccache-regimes.lua — build.sh's sccache block (between the

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:804-bpke, spec:app-lifecycle, order:2109-umac
 --
 -- test-uninstall-preserves-vm.lua — fixture for the shipped uninstaller's
