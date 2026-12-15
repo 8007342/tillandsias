@@ -4740,7 +4740,7 @@ fn resolve_host_id() -> (String, String) {
 /// nothing wrong in the tree. Taking the input here deletes the shared global
 /// from the tests instead of scheduling around it; production reads the
 /// environment exactly once, in `resolve_host_id`.
-fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
+pub(crate) fn resolve_host_id_from(input: Option<&str>) -> (String, String) {
     if let Some(v) = input
         && let Some(id) = normalize_node_name(v)
     {
