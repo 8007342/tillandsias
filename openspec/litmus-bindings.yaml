@@ -784,6 +784,7 @@ specs:
   - litmus:local-experts-lemonade-backend
   - litmus:forge-embed-model-backend
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-transient-retry
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:experts-rungs-no-host-names
