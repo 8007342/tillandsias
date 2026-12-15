@@ -275,6 +275,7 @@ specs:
   - litmus:fragment-ts-skew
   - litmus:preflight-front-door
   - litmus:preflight-declarations-host-sed
+  - litmus:no-loopback-ip-literal
   - litmus:preflight-runs-or-names-the-capability
   - litmus:litmus-expression-pinning-enforcement-shape
   - litmus:litmus-bindings-reconciliation-shape
@@ -558,6 +559,7 @@ specs:
   - litmus:forge-experts-stale-source-honesty
   - litmus:forge-experts-discoverability-shape
   - litmus:forge-experts-ephemerality-shape
+  - litmus:forge-facts-affordances
   - litmus:plan-answer-envelope-citability
   - litmus:citation-frame-and-caller-relation
   - litmus:methodology-path-query-citability
@@ -779,11 +781,13 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
   - litmus:local-experts-lemonade-backend
   - litmus:forge-embed-model-backend
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-transient-retry
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:experts-rungs-no-host-names

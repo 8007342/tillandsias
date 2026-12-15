@@ -92,7 +92,9 @@ for _, f in ipairs{ "build.sh", "launch.sh", "scripts/install.sh", "scripts/inst
     -- 2853-zmvs: GH_TOKEN is env-blocked in the runner and 1903-djsq forbids killing a keyring client.
     "scripts/check-credential-channel.sh",
     -- 2851-kzra: a keyring client is abandoned, never killed (1903-djsq), and the push probe's token is a name the runner refuses (2847-6u6c).
-    "scripts/credential-keyring-probes.sh" } do want[#want + 1] = f end
+    "scripts/credential-keyring-probes.sh",
+    -- 2872-fusw: the merge driver's fallback for when merge-floor-min.lua cannot run (no plan binary).
+    "scripts/merge-floor-driver.sh" } do want[#want + 1] = f end
 -- 2790-cj6j (triage R13): every file build.sh sources runs inside its bash process.
 for _, f in ipairs({ "scripts/with-tillandsias-builder.sh", "scripts/with-wsl2-builder.sh", "scripts/with-nix-builder.sh",
     "scripts/common.sh", "scripts/timing-log.sh", "scripts/change-class.sh", "scripts/shared-target.sh",

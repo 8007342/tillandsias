@@ -14,6 +14,10 @@
 # 2004-in3v: the start of the forge-entry-total span (bash 5 in the image).
 FORGE_ENTRY_T0_US="${EPOCHREALTIME//[.,]/}"
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 
 # @trace gap:ON-008
@@ -26,7 +30,6 @@ load_agent_profile   # lib-common; 1517-p83m (the /opt path never existed)
 # Agent attribution for git commit trailers.
 export TILLANDSIAS_AGENT_NAME="OpenCode"
 export TILLANDSIAS_GENERATED_BY="tool=opencode"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so the popup terminal stays open long enough to
