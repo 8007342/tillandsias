@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2574-lmrc, order:2587-rbsy, spec:inference-policy-router
+-- @trace order:2574-lmrc, order:2587-rbsy, order:2656-qc8s, spec:inference-policy-router
 --
 -- test-local-models-role-map.lua — the Local Models router (operator direction
 -- 2026-12-04): a per-host role map as DATA, an NPU router on Windows, the big
@@ -39,6 +39,12 @@
 --                router does not read that as free capacity
 --  14 DOWNSIZED  live (2690-4e6h): Lemonade 2026.50.7's "downsized" status is
 --                loaded and serving; "loading" is still in flight
+--  15 PLACEMENT  static (2656-qc8s): the role map's placement block orders
+--                N, I, G, C (NPU, iGPU, GPU, CPU); the N row requires
+--                npu:intel:openvino on the openvino engine and names no model
+--                to pull (the router owns load and pull). Negative controls on
+--                in-memory copies (order swapped, N on an AMD token, N with a
+--                llama.cpp engine, N pinning a model) must each be refused.
 --  The fake's /health is the real 2026.48.3 entry shape (model_name, type,
 --  slot_pool, is_busy, is_streaming, pinned, status, backend_url).
 -- Red before 2574-lmrc; arms 10-11 red before 2587-rbsy. Without node the live arms
@@ -109,6 +115,38 @@ arm("9 WIRED the router start passes the host profile; the image ships the role 
     lib:find("OPENCODE_ROUTER_HOST_PROFILE", 1, true) ~= nil
         and cf:find("local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json", 1, true) ~= nil,
     "lib/Containerfile")
+
+-- 15 placement (static, 2656-qc8s)
+local function placement_problems(m)
+    local pb = (m or {}).placement or {}
+    local rows, probs = pb.rows or {}, {}
+    if table.concat(pb.order or {}, ",") ~= "N,I,G,C" then probs[#probs + 1] = "order is not N,I,G,C" end
+    local n = rows.N or {}
+    if n.device ~= "npu" then probs[#probs + 1] = "N device is not npu" end
+    if n.requires ~= "npu:intel:openvino" then probs[#probs + 1] = "N requires " .. tostring(n.requires) end
+    if n.engine ~= "openvino" then probs[#probs + 1] = "N engine " .. tostring(n.engine) end
+    if n.models ~= nil or n.preload ~= nil or n.pull ~= nil then probs[#probs + 1] = "N names a model to load or pull" end
+    for _, id in ipairs({ "I", "G", "C" }) do
+        if not (rows[id] or {}).requires then probs[#probs + 1] = id .. " has no requires" end
+    end
+    return probs
+end
+local pctl = {
+    { "order swapped", function(m) m.placement.order = { "I", "N", "G", "C" } end },
+    { "N on an AMD token", function(m) m.placement.rows.N.requires = "npu:amd:fastflowlm" end },
+    { "N on llama.cpp", function(m) m.placement.rows.N.engine = "llamacpp" end },
+    { "N pins a model", function(m) m.placement.rows.N.models = { "Some-OV-Model" } end },
+}
+local pmissed = {}
+for _, c in ipairs(pctl) do
+    local m = pj(rd("images/default/local-models-roles.json"))
+    if m.placement and m.placement.rows and m.placement.rows.N then c[2](m) end
+    if #placement_problems(m) == 0 then pmissed[#pmissed + 1] = c[1] end
+end
+local pprobs = placement_problems(map)
+arm("15 PLACEMENT order N,I,G,C; N requires npu:intel:openvino on openvino and pulls nothing; 4 negative controls refused",
+    #pprobs == 0 and #pmissed == 0,
+    table.concat(pprobs, ", ") .. (#pmissed > 0 and (" controls not caught: " .. table.concat(pmissed, ", ")) or ""))
 
 -- live arms
 -- A missing router is the tree's fault (FAIL). A missing node is the host's
