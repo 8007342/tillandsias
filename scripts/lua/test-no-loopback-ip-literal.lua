@@ -183,7 +183,10 @@ fs.write(rel .. "/v4/drive.sh", table.concat({
     "echo first6=1",
     "curl -fsS -m 3 -o /dev/null \"http://localhost:$P/v1/models\" && echo curl=1 || echo curl=0",
     "(exec 3<>\"/dev/tcp/localhost/$P\") 2>/dev/null && echo devtcp=1 || echo devtcp=0",
-    "TILLANDSIAS_EMBED_ENDPOINT=\"http://localhost:$P/v1\" \"$bin\" experts-probe 2>&1 | grep -q 'embeddings endpoint answers' && echo plan=1 || echo plan=0",
+    -- l1=ready|no-index both mean /models answered; only the index differs by
+    -- host (run 326: macuahuitl publishes one, so the no-spec-index advice
+    -- this used to grep never printed). unreachable still fails.
+    "TILLANDSIAS_EMBED_ENDPOINT=\"http://localhost:$P/v1\" \"$bin\" experts-probe 2>&1 | grep -Eq '^experts_probe: .* l1=(ready|no-index) ' && echo plan=1 || echo plan=0",
     "curl -6 -fsS -m 3 -o /dev/null \"http://localhost:$P/v1/models\" 2>/dev/null && echo pinned=1 || echo pinned=0",
     "kill $pid 2>/dev/null; wait $pid 2>/dev/null; exit 0",
 }, "\n") .. "\n")
