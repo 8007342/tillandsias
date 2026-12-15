@@ -8,7 +8,6 @@ scripts/check-plan-binary-current.sh
 scripts/check-release-asset-integrity.sh
 scripts/check-yaml-reader-availability.sh
 scripts/test-gate-stamp-memoization.sh
-scripts/test-host-tools.sh
 scripts/test-macos-vsock-inference-closure.sh
 scripts/test-nix-cache-service.sh
 scripts/test-pending-capability-row-does-not-wedge.sh
