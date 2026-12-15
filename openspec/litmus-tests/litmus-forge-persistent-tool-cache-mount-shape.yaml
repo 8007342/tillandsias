@@ -43,10 +43,18 @@ critical_path:
     timeout_ms: 3000
     expected_behavior: "ok: positive mount test present"
 
+  # ORDER 2812-tyme: every forge lane (agent builder AND the OpenCode CLI/Web
+  # builder) carries this cache volume rw plus the durable spec-index ro and
+  # FORGE_SPEC_INDEX_ROOT; one unit test per lane plus a negative control.
+  - step: "every forge lane pins the cache + durable spec-index mounts (2812-tyme)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/check-spec-index-mounts-2812.lua"
+    timeout_ms: 3000
+    expected_behavior: "ok: all-lanes-spec-index-mounts-pinned"
+
 observability:
   traces:
     - "@trace spec:forge-cache-dual"
-  expected_log: "forge persistent per-project tool-cache named volume mount pinned (survives --rm, no host-$HOME surface)"
+  expected_log: "5 arms: forge persistent per-project tool-cache named volume mount pinned (survives --rm, no host-$HOME surface), and on every lane alongside the durable spec-index (2812-tyme)"
   log_fields:
     spec: "forge-cache-dual"
     test: "forge-persistent-tool-cache-mount-shape"

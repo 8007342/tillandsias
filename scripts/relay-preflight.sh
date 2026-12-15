@@ -123,7 +123,7 @@ RP_SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/relay-preflight-self.XXXXXX")" || RP_SNAP
 RP_REEXEC="${TILLANDSIAS_RELAY_PREFLIGHT_REEXEC:-}"
 RP_REEXEC_ORIG_REF="${TILLANDSIAS_RELAY_PREFLIGHT_ORIG_REF:-}"
 # Consumed, never inherited: every fixture and decider below is a child, and
-# a relay-preflight a fixture runs (test-relay-preflight.sh) that inherits the
+# a relay-preflight a fixture runs (test-relay-preflight.lua) that inherits the
 # marker skips its own fetch/merge and judges the bare base. Measured
 # 2026-10-10 relaying 1577-568c: 5 of that fixture's 10 arms red under relay,
 # 10/10 standalone.

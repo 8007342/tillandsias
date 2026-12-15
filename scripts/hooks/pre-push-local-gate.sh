@@ -62,6 +62,20 @@ set -uo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$REPO_ROOT" || exit 0
 
+# ORDER 2871-k7rd: the PUSH-side spec-index trigger. This gate runs last in the
+# composed pre-push, so its exit 0 is the push going ahead; only then, and only
+# on a host that opted into host experts (the same resolver the post-commit
+# body is gated by), the spec-index section of the post-commit body runs in the
+# background with --on-push. Never blocks or fails the push.
+_si_on_push() {
+    [ "$1" = 0 ] || return 0
+    ( [ -f "$REPO_ROOT/scripts/dev-host-experts.sh" ] && . "$REPO_ROOT/scripts/dev-host-experts.sh"
+      [ -n "${TILLANDSIAS_HOST_EXPERTS:-}" ] || exit 0
+      bash "$REPO_ROOT/scripts/hooks/post-commit-expert-refresh.sh" --on-push ) </dev/null >/dev/null 2>&1 &
+    return 0
+}
+trap '_si_on_push $?' EXIT
+
 # ORDER 1592-idmu: freeze the diff-scoped guards' base before anything here can
 # fetch. A fetch moves origin/linux-next for every worktree, and a guard that
 # then diffs against it reads trunk's newer fixes as this push removing them.
@@ -1539,6 +1553,7 @@ attempt_plan_only_lane() {
     # Per-file validation runs against the PUSHED blob (git show <sha>:<path>),
     # not the worktree — the lane vouches for the bytes the remote receives.
     local tmp i blob added oldblob oldsz newsz _tag _disp _lsha _branch _rsha
+    local -a wip_files=()
     tmp="$(mktemp -d)" || {
         echo "plan-only lane: not applicable — mktemp failed (full gate required)" >&2
         return 1
@@ -1574,6 +1589,8 @@ attempt_plan_only_lane() {
                         echo "plan-only lane: validation FAILED — ${files[$i]} does not parse to a YAML mapping (full gate required)" >&2
                         rm -rf "$tmp"; return 1
                     fi
+                    # 2806-gfdp: kept for the WIP check after the loop.
+                    cp "$blob" "$tmp/wip-$i.yaml" && wip_files+=("$tmp/wip-$i.yaml")
                 elif [[ $have_yq -eq 1 ]]; then
                     # Retained only as a transitional tier for a host that has yq
                     # but no built binary. It enforces the SAME two checks, so
@@ -1694,6 +1711,20 @@ attempt_plan_only_lane() {
                 ;;
         esac
     done
+    # ORDER 2806-gfdp: a row FILED at in_progress is a claim, so it meets the
+    # same WIP limit set-field enforces (1367-2sbc). Measured on yoga
+    # 2026-12-11: a fragment filed a sixth in_progress row past the limit of 5
+    # and this lane accepted it. A could-not-run fails closed like the checks
+    # above.
+    if [[ ${#wip_files[@]} -gt 0 ]]; then
+        local wip_out wip_rc=0
+        wip_out="$("$plan_bin" wip-check-added "${wip_files[@]}" 2>&1)" || wip_rc=$?
+        if [[ $wip_rc -ne 0 ]]; then
+            printf '%s\n' "$wip_out" >&2
+            echo "plan-only lane: validation FAILED — an added fragment files a claim past the WIP limit (2806-gfdp)" >&2
+            rm -rf "$tmp"; return 1
+        fi
+    fi
     rm -rf "$tmp"
 
     # Fragment schema over the folded ledger, plus the fold-discard trap check.

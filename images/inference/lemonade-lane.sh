@@ -43,6 +43,16 @@ case "$(uname -m)" in
     aarch64 | arm64) LEMONADE_ARCH="arm64"; LEMONADE_SHA256="9cf51f6ac84ef3c4616fa5ebf5a11744e0d670fb127fbab4501f4c8498e87dcf" ;;
     *)               LEMONADE_ARCH="";      LEMONADE_SHA256="" ;;
 esac
+# lemond's web app (order 2874-i4tf): lemond serves its browser UI at / ONLY
+# when resources/web-app exists beside the binary at start (upstream
+# src/cpp/server/core/web_ui.cpp registers the / route behind an fs::exists),
+# and the embeddable tarball above ships no web-app. The release's Fedora rpm
+# of the SAME version carries it at /opt/share/lemonade-server/resources/web-app;
+# the bundle is JS/CSS/fonts, identical across arches, so one pinned rpm serves
+# both. Apache-2.0, a public release asset, no credentials.
+LEMONADE_WEBAPP_ASSET="${LEMONADE_WEBAPP_ASSET:-lemonade-server-${LEMONADE_VERSION}-fc44.x86_64.rpm}"
+LEMONADE_WEBAPP_SHA256="${LEMONADE_WEBAPP_SHA256:-a586a7c412a88b195cc973ff767c36a8b0d73d3e05c85b1d6142ce7d6d27c070}"
+LEMONADE_RELEASE_BASE="${LEMONADE_RELEASE_BASE:-https://github.com/lemonade-sdk/lemonade/releases/download/v${LEMONADE_VERSION}}"
 LEMONADE_TOOLS="${LEMONADE_TOOLS:-${OLLAMA_MODELS:-/home/ollama/.ollama/models/}.tools/lemonade/$LEMONADE_VERSION}"
 LEMONADE_BIN="${LEMONADE_BIN:-$LEMONADE_TOOLS/lemond}"
 LEMONADE_PORT="${LEMONADE_PORT:-13305}"
@@ -63,7 +73,7 @@ tillandsias_lemonade_install() {
     _tli_tmp="$(mktemp -d 2>/dev/null)" || { echo "[inference] lemonade: not started — no temp dir" >&2; return 1; }
     _tli_name="lemonade-embeddable-${LEMONADE_VERSION}-ubuntu-${LEMONADE_ARCH}"
     if ! curl -fsSL --retry 2 -o "$_tli_tmp/lemonade.tar.gz" \
-        "https://github.com/lemonade-sdk/lemonade/releases/download/v${LEMONADE_VERSION}/${_tli_name}.tar.gz"; then
+        "${LEMONADE_RELEASE_BASE}/${_tli_name}.tar.gz"; then
         echo "[inference] lemonade: not started — download of $LEMONADE_VERSION failed (ollama is unaffected)" >&2
         rm -rf "$_tli_tmp"; return 1
     fi
@@ -82,6 +92,43 @@ tillandsias_lemonade_install() {
     echo "[inference] lemonade: engine $LEMONADE_VERSION/$LEMONADE_ARCH verified (sha256 ok) and installed into the model volume" >&2
 }
 
+# Fetch, verify, then unpack lemond's web app into resources/web-app beside
+# the binary. Separate from the engine install so a volume that already holds
+# the engine (every host before 2874-i4tf) gains the web app on next start.
+# A refusal logs one line and returns non-zero; lemond still starts, API-only,
+# and the tray's Lemonade item stays hidden (it requires GET / = text/html).
+tillandsias_lemonade_webapp_install() {
+    _tlw_dir="${LEMONADE_BIN%/*}/resources/web-app"
+    [ -f "$_tlw_dir/index.html" ] && return 0
+    if [ -z "$LEMONADE_WEBAPP_SHA256" ] || ! command -v sha256sum >/dev/null 2>&1; then
+        echo "[inference] lemonade: web app not installed reason=webapp-integrity-refused:no-verifier" >&2
+        return 1
+    fi
+    _tlw_tmp="$(mktemp -d 2>/dev/null)" || { echo "[inference] lemonade: web app not installed — no temp dir" >&2; return 1; }
+    if ! curl -fsSL --retry 2 -o "$_tlw_tmp/webapp.rpm" "${LEMONADE_RELEASE_BASE}/${LEMONADE_WEBAPP_ASSET}"; then
+        echo "[inference] lemonade: web app not installed — download of $LEMONADE_WEBAPP_ASSET failed" >&2
+        rm -rf "$_tlw_tmp"; return 1
+    fi
+    _tlw_got="$(sha256sum "$_tlw_tmp/webapp.rpm" 2>/dev/null | cut -d" " -f1)"
+    if [ "$_tlw_got" != "$LEMONADE_WEBAPP_SHA256" ]; then
+        echo "[inference] lemonade: web app not installed — digest mismatch for $LEMONADE_WEBAPP_ASSET reason=webapp-integrity-refused:payload-digest-mismatch" >&2
+        rm -rf "$_tlw_tmp"; return 1
+    fi
+    if ! mkdir -p "$_tlw_tmp/x" \
+        || ! rpm2archive < "$_tlw_tmp/webapp.rpm" | tar -xzf - -C "$_tlw_tmp/x" ./opt/share/lemonade-server/resources/web-app \
+        || [ ! -f "$_tlw_tmp/x/opt/share/lemonade-server/resources/web-app/index.html" ]; then
+        echo "[inference] lemonade: web app not installed — cannot unpack $LEMONADE_WEBAPP_ASSET" >&2
+        rm -rf "$_tlw_tmp"; return 1
+    fi
+    rm -rf "$_tlw_dir"
+    if ! mkdir -p "${_tlw_dir%/*}" || ! mv "$_tlw_tmp/x/opt/share/lemonade-server/resources/web-app" "$_tlw_dir"; then
+        echo "[inference] lemonade: web app not installed — cannot place it in $_tlw_dir" >&2
+        rm -rf "$_tlw_tmp" "$_tlw_dir"; return 1
+    fi
+    rm -rf "$_tlw_tmp"
+    echo "[inference] lemonade: web app $LEMONADE_VERSION verified (sha256 ok) and installed beside lemond" >&2
+}
+
 tillandsias_lemonade_lane() {
     if [ "${TILLANDSIAS_LEMONADE:-1}" = "0" ]; then
         echo "[inference] lemonade: off (TILLANDSIAS_LEMONADE=0)" >&2
@@ -95,6 +142,7 @@ tillandsias_lemonade_lane() {
     # subshell execs lemond, so the job supervise.sh signals IS lemond.
     (
         tillandsias_lemonade_install || exit 0
+        tillandsias_lemonade_webapp_install || true
         tillandsias_lemonade_provision &
         echo "[inference] lemonade: starting — forges reach http://inference:${LEMONADE_PORT}/api/v1" >&2
         HF_HOME="$LEMONADE_ROOT/hf" exec "$LEMONADE_BIN" \

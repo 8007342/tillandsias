@@ -115,7 +115,7 @@ end
 -- The plan binary: TILLANDSIAS_PLAN_BIN, else target/release — never PATH.
 -- Returns the path, or nil plus a reason when it does not run or lacks `arm`.
 function M.plan(arm)
-    local p = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local p = require("common.fixture").named_plan_binary() or ""
     if p == "" then p = "target/release/tillandsias-plan" end
     local r = proc.run{ argv = { p, "capabilities" }, timeout_ms = 30000 }
     if r.status ~= "exited" or r.code ~= 0 then return nil, "no-runnable-plan-binary" end

@@ -1,5 +1,5 @@
 -- @trace order:2699-7r59, order:824-6qxh
--- @env PATH HOME TILLANDSIAS_INFERENCE_ENDPOINT
+-- @env PATH HOME TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
 -- inject-negatives.lua — clone an index and append "declined alternative"
 -- chunks. Ported from scripts/refusal-calibration/inject-negatives.sh.

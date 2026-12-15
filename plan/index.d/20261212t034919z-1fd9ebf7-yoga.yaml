@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-native-stream-audit
+    event:
+      type: note
+      ts: "2026-12-12T03:49:19Z"
+      agent_id: linux-yoga-claude-20261212t034919z
+      host: yoga
+      summary: |-
+        SC-01 per-site read (yoga, trunk 9497289d6, 2026-12-12): 42 tokio::time::sleep sites in crates/tillandsias-headless/src (9 files, not 7), read site by site.
+        - Test code (no verdict needed): tray/mod.rs 6413/6422; the linux_relay_tests.rs and pty_handler.rs tests; vsock_server.rs 3693..4386; local_web_preview.rs 2809/2826; main.rs 29628. tray/mod.rs 8457 is a test fake.
+        - Justified (select timer arm or shutdown backstop, not a poll): tray/mod.rs 925 (coalesced flush); lemonade_lane.rs 519; pty_handler.rs 843 (SIGTERM grace); vsock_server.rs 780/947/1061 (SHUTDOWN_BACKSTOP); main.rs 19505 (deadline), 26509.
+        - Error-path backoff (accept error, retry, or a stream restart): vsock_server.rs 748, 956, 1073; main.rs 9855, 19756, 25627; vault_bootstrap.rs 5391 (comment says it is not a readiness poll).
+        - Documented and deferred: main.rs 25555 and vsock_server.rs 712 (podman readiness during Starting; 690-xeda: no guest event source); main.rs 25379 (login sentinel 2s tick, active session only; 690-xeda file-watch dependency decision).
+        - SC-01 letter breach, bounded and documented: vsock_server.rs 2173 serve_ready_stream sleeps 1s up to 8x for the Vault handover, on the first request only (slowdown audit 2026-07-23).
+        - Readiness polls of a service with no event source, bounded: local_web_preview.rs 1974 (30s), main.rs 8290 (inference), 18003 (ssh-lane sidecar 30s), 9980 (router inspect 20x250ms; podman wait --condition=running could replace it), 26785 (shutdown stop check).
+        - DEFECT, fixed in 2816-m2nk (PR on work/2816-m2nk): main.rs monitor_and_cleanup_browser polled inspect for an hour. Its format printed the literal `.State.Running`, so it rm -f'd every detached browser at launch.
+        - Linux N/A: main.rs 26526 (cfg not(unix)).
+        Remaining for 156: SC-06..SC-11, SC-14 and SC-15, and the four-agent verification.

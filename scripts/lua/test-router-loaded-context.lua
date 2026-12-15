@@ -14,6 +14,10 @@
 --   4 SMALL  a 35B resident at 32768 is believed: the turn moves
 --   5 THINK  a short turn goes to the 35B, the first THINK model
 --   6 OTHER  a model outside the role map keeps the context /models prints
+--   7 RELAY  through the host relay (TILLANDSIAS_LEMONADE_TRANSPORT=relay) a
+--            model that is neither a role model nor resident is never picked:
+--            the relay would refuse it 403 not-a-role (yolanda 2026-12-11).
+--            Arm 3 is its control: the same turn direct goes to Wide-Other.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-loaded-context.lua
 -- Verdict: ok:router-loaded-context:<n> arms | violation:router-loaded-context:<n>-failed
@@ -60,8 +64,13 @@ fs.write(REL .. "/drive.mjs", table.concat({
     '  body: JSON.stringify({ model: "think", messages: [{ role: "user", content: "x".repeat((tokens - 2048) * 3) }] }) }); return ((await x.text()).match(/SERVED:([\\w-]+)/) || [])[1] || "none"; };',
     'const out = { warm: await turn(40000, [["Warm-35B", 65536]]), cold: await turn(40000, [["Narrow-Other", 32768]]), over: await turn(70000, [["Warm-35B", 65536]]),',
     '  small: await turn(40000, [["Warm-35B", 32768]]), think: await turn(3000, [["Warm-35B", 65536]]) };',
-    'MODELS.splice(0, 2); out.other = await turn(40000, [["Cold-27B", 65536]]);',
-    'console.log(JSON.stringify(out)); r.kill(); stub.close(); process.exit(0);',
+    'r.kill(); const rp2 = rp + 1; const r2 = spawn(process.execPath, [router], { env: { ...env, OPENCODE_ROUTER_PORT: String(rp2), TILLANDSIAS_LEMONADE_TRANSPORT: "relay" }, stdio: "ignore" });',
+    'const at2 = `http://localhost:${rp2}`; for (let i = 0; i < 80; i++) { try { if ((await fetch(at2 + "/health")).ok) break; } catch {} await new Promise(s => setTimeout(s, 100)); }',
+    'loaded = [["Warm-35B", 65536]]; const x2 = await fetch(at2 + "/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(20000), headers: { "content-type": "application/json" },',
+    '  body: JSON.stringify({ model: "think", messages: [{ role: "user", content: "x".repeat((70000 - 2048) * 3) }] }) }); out.relay = ((await x2.text()).match(/SERVED:([\\w-]+)/) || [])[1] || "none"; r2.kill();',
+    'MODELS.splice(0, 2); const r3 = spawn(process.execPath, [router], { env, stdio: "ignore" }); for (let i = 0; i < 80; i++) { try { if ((await fetch(at + "/health")).ok) break; } catch {} await new Promise(s => setTimeout(s, 100)); }',
+    'out.other = await turn(40000, [["Cold-27B", 65536]]); r3.kill();',
+    'console.log(JSON.stringify(out)); stub.close(); process.exit(0);',
 }, "\n") .. "\n")
 
 local base = 20000 + (time.now_ms() % 15000)
@@ -77,6 +86,7 @@ arm("3 OVER a turn past the loaded context moves", r.over == "Wide-Other", r.ove
 arm("4 SMALL a model resident with a smaller context is believed", r.small == "Cold-27B", r.small)
 arm("5 THINK a short turn goes to the first THINK model", r.think == "Warm-35B", r.think)
 arm("6 OTHER a model outside the role map keeps what /models prints", r.other == "Wide-Other", r.other)
+arm("7 RELAY through the relay a non-role, non-resident model is never picked", r.relay ~= nil and r.relay ~= "Wide-Other", r.relay)
 
 proc.run({ argv = { "rm", "-rf", ABS } })
 if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end

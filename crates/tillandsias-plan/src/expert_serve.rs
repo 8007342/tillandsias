@@ -213,6 +213,17 @@ struct ServerState {
 }
 
 impl ServerState {
+    /// ORDER 2812-hm9s: the typed not-ready token while the spec index this
+    /// server would serve is still being built; `None` when ready (or when a
+    /// leftover progress file is stale).
+    fn not_ready(&self) -> Option<crate::spec_index::BuildProgress> {
+        let dir = match &self.cfg.index_dir {
+            Some(d) => Some(d.to_string_lossy().into_owned()),
+            None => crate::spec_index::resolve_dir(),
+        };
+        crate::spec_index::not_ready_for(dir.as_deref())
+    }
+
     /// Re-resolve and (re)load the served entry. Cheap when nothing moved:
     /// the cache is keyed on the resolved dir + chunks.jsonl mtime.
     async fn entry(&self) -> Result<(Arc<SpecIndexEntry>, IndexRevision), String> {
@@ -359,6 +370,25 @@ pub fn retrieve_completion_json(id: u64, v: &serde_json::Value) -> serde_json::V
     })
 }
 
+/// ORDER 2812-hm9s: the not-ready completion. The message content is the
+/// not-ready JSON (its `answer` is the token), never empty; the same object
+/// rides under `tillandsias_not_ready`.
+pub fn not_ready_completion_json(id: u64, model: &str, v: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("expert-serve-{id}"),
+        "object": "chat.completion",
+        "created": epoch_now(),
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": v.to_string()},
+            "finish_reason": "stop",
+        }],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        "tillandsias_not_ready": v,
+    })
+}
+
 /// The non-streaming completion. `rag_source_commit` is the served entry's
 /// own frame (the envelope's freshness commit — 801-g9nn), NEVER this
 /// process's HEAD; `tillandsias_envelope` carries the full ratified envelope
@@ -376,6 +406,7 @@ pub fn completion_json(id: u64, model: &str, envelope: &Envelope) -> serde_json:
         }],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         "rag_source_commit": envelope.freshness().source_commit(),
+        "verify": envelope.verify_line(),
         "tillandsias_envelope": envelope,
     });
     // ORDER 2778-rds6 (R12): one answer, and metadata saying who answered,
@@ -411,6 +442,7 @@ pub fn sse_body(id: u64, model: &str, envelope: &Envelope) -> String {
     );
     let mut stop = base(serde_json::json!({}), serde_json::json!("stop"));
     stop["rag_source_commit"] = serde_json::json!(envelope.freshness().source_commit());
+    stop["verify"] = serde_json::json!(envelope.verify_line());
     if let Some(by) = envelope.answered_by() {
         stop["answered_by"] = serde_json::json!(by);
     }
@@ -625,6 +657,20 @@ async fn route(
                 .await;
             };
 
+            // ORDER 2812-hm9s: a build in progress answers the typed
+            // not-ready on every model, never a ready-looking empty result.
+            if let Some(progress) = state.not_ready() {
+                let id = state.counter.fetch_add(1, Ordering::SeqCst);
+                let v = crate::spec_index::not_ready_json(&progress, &query);
+                return write_response(
+                    stream,
+                    200,
+                    "application/json",
+                    &not_ready_completion_json(id, &model, &v).to_string(),
+                )
+                .await;
+            }
+
             // Hybrid lane Y2 (order 2677-iicq): `retrieve` answers with
             // the scored excerpts themselves and never reaches a chat model.
             if model == RETRIEVE_MODEL_ID {
@@ -639,7 +685,10 @@ async fn route(
                 .await;
             }
 
-            let envelope = answer_query(&state, &model, &query).await;
+            // 2870-3339: every served answer states its age against HEAD.
+            let envelope = answer_query(&state, &model, &query)
+                .await
+                .with_age_against(&state.cfg.root);
             let id = state.counter.fetch_add(1, Ordering::SeqCst);
             if stream_requested {
                 write_response(
@@ -1015,6 +1064,62 @@ mod tests {
         ] {
             assert!(!is_bare_follow_up(q), "{q:?} should be standalone");
         }
+    }
+
+    // ── not-ready while building (2812-hm9s) ────────────────────────────────
+
+    fn nr_root(tag: &str) -> tempfile::TempDir {
+        let d = tempfile::Builder::new()
+            .prefix(&format!("es-nr-{tag}-"))
+            .tempdir()
+            .unwrap();
+        std::fs::create_dir_all(d.path().join("fp1")).unwrap();
+        d
+    }
+
+    #[test]
+    fn expert_serve_answers_typed_not_ready_while_a_build_runs() {
+        let t = nr_root("live");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "128 4096 32850\n").unwrap();
+        std::fs::create_dir(r.join(".build.lock")).unwrap();
+        std::fs::write(r.join(".build.lock/pid"), std::process::id().to_string()).unwrap();
+        let mut st = cache_state(1);
+        st.cfg.index_dir = Some(r.join("fp1"));
+        let progress = st.not_ready().expect("a live build is not ready");
+        assert_eq!(
+            crate::spec_index::not_ready_token(progress.done, progress.todo),
+            "not-ready:spec-index:building:128/4096"
+        );
+        let v = crate::spec_index::not_ready_json(&progress, "q");
+        let c = not_ready_completion_json(7, "retrieve", &v);
+        let content = c["choices"][0]["message"]["content"].as_str().unwrap();
+        assert!(
+            content.contains("not-ready:spec-index:building:128/4096"),
+            "{content}"
+        );
+        assert_eq!(c["tillandsias_not_ready"]["confidence"], "not-ready");
+    }
+
+    #[test]
+    fn expert_serve_finished_index_is_ready() {
+        let t = nr_root("done");
+        let r = t.path();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        let mut st = cache_state(1);
+        st.cfg.index_dir = Some(r.join("fp1"));
+        assert_eq!(st.not_ready(), None);
+    }
+
+    #[test]
+    fn expert_serve_ignores_a_stale_progress_with_no_lock() {
+        let t = nr_root("stale");
+        let r = t.path();
+        std::fs::write(r.join(".build.progress"), "1 2 3\n").unwrap();
+        std::fs::write(r.join("current"), "fp1\n").unwrap();
+        let mut st = cache_state(1);
+        st.cfg.index_dir = Some(r.join("fp1"));
+        assert_eq!(st.not_ready(), None);
     }
 
     // ── answer cache (1819-njan) ────────────────────────────────────────────

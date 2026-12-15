@@ -66,7 +66,7 @@ local function tokens(transcript, since)
     return f, r.stdout or ""
 end
 local function emit(log, extra, args)
-    local argv = { SH, CM, "--emit-tokens", "--from-transcript" }
+    local argv = { PLAN, "metrics-emit", "tokens", "--from-transcript" }
     for _, a in ipairs(args) do argv[#argv + 1] = a end
     argv.cwd, argv.env, argv.env_unset, argv.timeout_ms = ROOT, with(extra), UNSET, 120000
     argv.env.TILLANDSIAS_TOKENS_LOG = log

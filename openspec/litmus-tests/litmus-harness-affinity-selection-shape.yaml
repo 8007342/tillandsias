@@ -15,13 +15,13 @@ description: >
   it (harness=<packet_id>); with no matching ready packet, a non-tag-shaped
   agent name, or a non-forge host, selection falls back to the normal batch
   untouched (never idle). Fixture-proven end to end against
-  scripts/select-work-batch.sh via the TILLANDSIAS_PLAN_BIN seam. The live
+  scripts/lua/select-work-batch.lua via the TILLANDSIAS_PLAN_BIN seam. The live
   signal depends on the launch profile actually exporting TILLANDSIAS_AGENT
   (order 570); until that lands the affinity branch is exercised only by this
   fixture.
 
 preconditions:
-  - workspace contains scripts/select-work-batch.sh
+  - workspace contains scripts/lua/select-work-batch.lua
   - workspace contains scripts/lua/test-harness-affinity-selection.lua
   - target/release/tillandsias-plan is built (cargo build --release -p tillandsias-plan)
 

@@ -38,6 +38,13 @@
 --     could-not-run: keeps the meaning — undecided, exit 3, never a pass)
 --   could-not-run:<reason>                                              exit 3
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local ENV = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 local function run(argv, cwd)
     return proc.run({ argv = argv, cwd = cwd, env = ENV, timeout_ms = 120000 })
@@ -69,8 +76,9 @@ rel_plan = rel_plan:gsub("/+$", "")
 local abs_plan = ROOT .. "/" .. rel_plan
 
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
-if PLAN == nil or PLAN == "" then PLAN = "tillandsias-plan" end
+if PLAN == nil or PLAN == "" then PLAN = named_plan_bin() end
+if PLAN == nil or PLAN == "" then PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() end
+if PLAN == "" then say("could-not-run:no-plan-binary:set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN", 3) end
 
 -- order -> packet_id, through the fold (the status row's third column).
 local pid = nil

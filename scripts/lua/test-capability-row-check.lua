@@ -1,7 +1,7 @@
--- @env PATH HOME
+-- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:859-b2zc, spec:accel-capability-probe, order:2311-xca3
 --
--- test-capability-row-check.lua — check-capability-row.sh resolves a host WITHOUT a `hostname`
+-- test-capability-row-check.lua — check-capability-row.lua resolves a host WITHOUT a `hostname`
 -- binary, and refuses to publish an EPHEMERAL identity. Ported from the .sh of the same name
 -- (2311-xca3); same nine arms. `hostname -s || hostname` answered host-unresolvable in every
 -- forge and WSL distro, none of which ships it, so the gate never prompted them.
@@ -17,6 +17,10 @@
 local fixture = require "common.fixture"
 local T = fixture.new("capability-row-check")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
+-- 2807-srgq: the subject is the Lua, run by the REAL plan binary; inside the harness
+-- TILLANDSIAS_PLAN_BIN names the stub that serves the matrix, so the runner is an argument.
+local RUNNER = fixture.plan_binary()
+if not RUNNER or RUNNER == "" then T:refuse("no-plan-binary: set TILLANDSIAS_PLAN_BIN or build target/release/tillandsias-plan") end
 local d = T:scratch()
 fs.mkdir(d.rel .. "/bin")
 fs.write(d.rel .. "/bin/hostname", "#!/usr/bin/env bash\nexit 1\n")
@@ -36,15 +40,15 @@ T:must{ "chmod", "+x", d.abs .. "/bin/hostname", d.abs .. "/bin/stub-plan" }
 -- Every identity variable is unset first: this process may itself be a forge, and the gate's
 -- own TILLANDSIAS_* reach a child (2305-zm8j). Arguments are NAME=value for this case alone.
 local SCRIPT = [==[
-W=$PWD S=$1; shift
+W=$PWD R=$1 S=$2; shift 2
 for v in $(compgen -v TILLANDSIAS_); do unset "$v"; done
 export PATH="$W/bin:$PATH" TILLANDSIAS_CAPABILITY_LIVE_UNRUNNABLE=1
 export TILLANDSIAS_PLAN_BIN="$W/bin/stub-plan" TILLANDSIAS_FORGE_CONTEXT="$W/no-forge-context"
 for kv in "$@"; do export "${kv%%=*}=${kv#*=}"; done
-exec bash "$S" </dev/null 2>/dev/null
+exec "$R" script run "$S" </dev/null 2>/dev/null
 ]==]
 local function run(...)
-    local r = proc.run{ argv = { SH, "-s", "--", ROOT .. "/scripts/check-capability-row.sh", ... }, cwd = d.abs, stdin = SCRIPT, timeout_ms = 60000 }
+    local r = proc.run{ argv = { SH, "-s", "--", RUNNER, ROOT .. "/scripts/lua/check-capability-row.lua", ... }, cwd = d.abs, stdin = SCRIPT, timeout_ms = 60000 }
     return text.trim(r.stdout or "") .. "|" .. tostring(r.code)
 end
 local function ck(name, want, ...)

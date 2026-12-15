@@ -38,6 +38,13 @@
 --        (<n> always equals the number of suspect lines), then the verdict
 --        ok:landed-but-open:<n> (skip:landed-but-open:<why> when it cannot run).
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local function summary0(why)
     out.line("summary:landed-but-open:0 could-not-run=" .. why)
     verdict.emit("skip:landed-but-open:" .. why, 0)
@@ -85,9 +92,10 @@ if STATUS_FILE ~= "" then
     local sf = proc.run({ argv = { "cat", STATUS_FILE }, timeout_ms = 30000 })
     for _, l in ipairs(text.lines(sf.stdout or "")) do add_status_line(l) end
 else
-    local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+    local BIN = named_plan_bin()
     if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
-    if BIN == nil or BIN == "" then BIN = "tillandsias-plan" end
+    if BIN == nil or BIN == "" then BIN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() end
+    if BIN == "" then summary0("no-plan-binary") end
     local q = proc.run({ argv = { BIN, "query", "--json", "--limit", "1000000" }, cwd = ROOT, timeout_ms = 300000 })
     if q.code ~= 0 or q.stdout == nil or q.stdout == "" then summary0("no-plan-binary") end
     local rows = json.parse(q.stdout)

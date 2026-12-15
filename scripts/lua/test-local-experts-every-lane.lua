@@ -395,7 +395,7 @@ fs.write(W.rel .. "/swap/proj/target/release/tillandsias-plan", table.concat({
 T:must{ "chmod", "+x", SW .. "/proj/target/release/tillandsias-plan" }
 local zq = { name = "experts_retrieve", arguments = { question = "how does the zorblax relay forward frames" } }
 local sw = drive(SRC_ABS .. "/mcp/forge-plan.sh", { cwd = SW .. "/proj", env = {
-        "unset TILLANDSIAS_PLAN_BIN TILLANDSIAS_PLAN_INDEX",
+        "unset TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_INDEX",
         "export HOME='" .. SW .. "/home' TILLANDSIAS_EXEC_ENV=runtime",
         "export TILLANDSIAS_EMBED_ENDPOINT='" .. ENDPOINT .. "'",
         "export TILLANDSIAS_REPO_ROOT='" .. PROJ .. "' TILLANDSIAS_INFERENCE_ENDPOINT='" .. ENDPOINT:gsub("/v1$", "") .. "'",
@@ -452,7 +452,10 @@ for _, lane in ipairs(LANES) do
     local f = NEG_REL .. "/" .. lane.file
     if lane.how == "codex" then
         local s = fs.read(f)
-        fs.write(f, (s:gsub("\nforge%-plan\n", "\n")))
+        -- the whole server line, env forwards included (2830-svmj)
+        local stripped, n = s:gsub("\nforge%-plan[^\n]*\n", "\n")
+        if n ~= 1 then T:arm("setup: the codex server list has exactly one forge-plan line", false, "matched " .. n) end
+        fs.write(f, stripped)
     else
         local cfg = pj(fs.read(f))
         if lane.how == "opencode" then cfg.mcp["forge-plan"] = nil else cfg.mcpServers["forge-plan"] = nil end

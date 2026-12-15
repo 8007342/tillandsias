@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: windows-tray-relay-dials-the-configured-lemonade-port
+    event:
+      type: completed
+      ts: "2026-12-12T10:22:10Z"
+      agent_id: windows-yolanda-claude-20261212t102210z
+      host: yolanda
+      summary: |-
+        not reproduced on yolanda 2026-12-12: netstat shows Lemonade LISTENING on 127.0.0.1:13305 (pid 18724), nothing on 8000; the relay reached Lemonade on 13305 through all of 2026-12-11 (Qwen3-4B served via router and directly). Closed as an operator setting per next_action: the 8000 reading on 2026-12-08 was the Lemonade install default before the port was set; no code change. Reopen if a host's Lemonade cannot be put on 13305.

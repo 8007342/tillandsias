@@ -1,4 +1,4 @@
--- @trace order:2710-q7tg
+-- @trace order:2710-q7tg, order:2863-wyby
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-startup-context-template.lua — .forge-startup-context.md, now rendered
@@ -7,7 +7,7 @@
 -- git: the parent of the commit that added the template).
 --
 --   1 PREMISE  the pre-port heredoc and the new render block were both found
---   2 SET      every one of the 40 values set (with $, `, \ and a newline in
+--   2 SET      every one of the 43 values set (with $, `, \ and a newline in
 --              them): the two renders agree line for line, Generated aside
 --   2b EDITS   each TEMPLATE_EDITS entry (a deliberate post-port template edit)
 --              applies to the old heredoc exactly once per render
@@ -28,7 +28,7 @@ local ROOT = text.trim(top.stdout or "")
 if top.status ~= "exited" or top.code ~= 0 or ROOT == "" then
     verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer")
 end
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").named_plan_binary() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" and fs.exists("target/release/tillandsias-plan") then PLAN = ROOT .. "/target/release/tillandsias-plan" end
 if PLAN == "" then verdict.could_not_run(NAME, "no plan binary to run the helper (set TILLANDSIAS_PLAN_BIN)") end
@@ -80,12 +80,12 @@ if added ~= "" then
 end
 local old_doc = pre and block(pre, '    cat > "$ctx_file" <<CONTEXT_EOF', "CONTEXT_EOF") or ""
 
-arm("1 PREMISE the new render block (40 values) and wrapper were extracted",
-    new_call:find("_startup_ctx render", 1, true) ~= nil and select(2, new_call:gsub('="%${', "")) == 40
+arm("1 PREMISE the new render block (43 values) and wrapper were extracted",
+    new_call:find("_startup_ctx render", 1, true) ~= nil and select(2, new_call:gsub('="%${', "")) == 43
         and new_wrap:find("startup-context.md.tmpl", 1, true) ~= nil,
     #new_call .. "/" .. #new_wrap)
 
--- the 40 names, read from the template itself
+-- the 43 names, read from the template itself
 local NAMES, seen = {}, {}
 for n in fs.read(TMPL):gmatch("%$%{?([A-Za-z_][A-Za-z0-9_]*)") do
     if n ~= "STARTUP_CTX_GENERATED" and not seen[n] then seen[n] = true; NAMES[#NAMES + 1] = n end
@@ -130,6 +130,13 @@ local TEMPLATE_EDITS = {
     -- router's needs-download report and leaves the download to the operator.
     { [[Use cloud models, or pull one yourself (\`curl http://inference:11434/api/pull -d '{"name":"qwen2.5:0.5b"}'\`).]],
       [[Use cloud models meanwhile. Never download or load a model from the forge: the host owns load and download. A model the router wants and the host lacks is reported by the router as needs-download (with its size): see \`tillandsias --experts-plan\` on the host, and \`GET /v1/residency\` on the router for what is resident. The operator decides whether to download it.]] },
+    -- 2863-wyby: the context opens by saying this is a forge and on which host.
+    { "# Forge Startup Context\n\n",
+      "# Forge Startup Context\n\n" .. [[
+**Where you are**: you are in a Tillandsias forge on host ${TILLANDSIAS_HOST_NAME:-unknown} (${TILLANDSIAS_HOST_OS:-unknown}), project ${project_name}, lane ${agent_name}; you push with git, not gh.
+> This is a container, not the host: \`HOSTNAME\`, \`uname\` and \`/etc/os-release\` describe the forge. The host facts above come from the launcher (\`host_source=${TILLANDSIAS_HOST_SOURCE:-unset}\`); \`unknown\` means it could not tell, so do not guess. One call re-reads them: \`tillandsias-plan script run scripts/lua/probe-forge-host.lua\` (order 2863-wyby).
+
+]] },
 }
 local edits_applied = {}
 local function apply_template_edits(doc)

@@ -1,5 +1,8 @@
 # Forge Startup Context
 
+**Where you are**: you are in a Tillandsias forge on host ${TILLANDSIAS_HOST_NAME:-unknown} (${TILLANDSIAS_HOST_OS:-unknown}), project ${project_name}, lane ${agent_name}; you push with git, not gh.
+> This is a container, not the host: `HOSTNAME`, `uname` and `/etc/os-release` describe the forge. The host facts above come from the launcher (`host_source=${TILLANDSIAS_HOST_SOURCE:-unset}`); `unknown` means it could not tell, so do not guess. One call re-reads them: `tillandsias-plan script run scripts/lua/probe-forge-host.lua` (order 2863-wyby).
+
 **Project**: ${project_name}
 **Startup branch**: ${branch} — `base_state=${_base_state}`
 > Note: Branch is a startup snapshot; agents may switch branches during orchestration.

@@ -1,10 +1,19 @@
 -- @env PATH HOME
--- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4
+-- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg
 --
 -- test-check-bash-dialect.lua — check-bash-dialect.lua refuses what bash 3.2 or BSD tools cannot
 -- run, passes the portable form beside it, and honours a named exemption. Ported from the .sh of the
 -- same name (2377-znx4). Each arm is one scratch script; the last group asks this host's sed whether the
 -- refused and the passed spellings are what the rules say.
+--
+-- EQUIVALENCE (2872-79zg): check-bash-dialect.lua is now a shim over the plan
+-- binary's check-bash-dialect subcommand, ported in slices. Every check() below
+-- ALSO runs the Lua it replaced, frozen at FROZEN, on the same scratch files, and
+-- the EQUIV arms at the end require identical stdout, stderr and rc: over this
+-- fixture corpus (a refused and a passed body for every rule), over one corpus
+-- holding every refused body at once, and over the real tree. EQUIV-CONTROL
+-- shows that a planted one-byte difference is caught. STRIPPED and STALE-BINARY
+-- pin the shim's binary lookup and its frozen-Lua fallback, each with a control.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-check-bash-dialect.lua
 -- Verdict: ok:check-bash-dialect-fixture:<n> arms | violation:...
@@ -14,18 +23,50 @@ local T = fixture.new("check-bash-dialect-fixture")
 local SH, PLAN, ROOT = fixture.posix_shell(), fixture.plan_binary(), fixture.repo_root()
 if PLAN == "" then T:refuse("no-plan-binary") end
 local CLEAN = "ok:bash-dialect-clean"
+local FROZEN = "scripts/lua/testdata/frozen-lua/check-bash-dialect.lua"
+local equiv = {}   -- { what, rc, out, err, frc, fout, ferr } per check()
+local function both(what, e)
+    local function one(argv)
+        local r = proc.run{ argv = argv, cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
+        return r, (r.status == "exited" and r.code or -1)
+    end
+    local r, rc = one({ PLAN, "script", "run", "scripts/lua/check-bash-dialect.lua" })
+    local f, frc = one({ PLAN, "script", "run", FROZEN })
+    -- the subcommand itself, so a shim that fell back to the frozen Lua (a
+    -- stale binary) cannot make the comparison trivial
+    local d, drc = one({ PLAN, "check-bash-dialect" })
+    for _, x in ipairs({ { "shim", r, rc }, { "subcommand", d, drc } }) do
+        equiv[#equiv + 1] = { what = what .. " (" .. x[1] .. ")", rc = x[3], out = x[2].stdout or "", err = x[2].stderr or "",
+            frc = frc, fout = f.stdout or "", ferr = f.stderr or "" }
+    end
+    return r
+end
+-- nil when every pair matches, else the first mismatch (a function, so the
+-- control can feed it a planted difference)
+local function first_mismatch(list)
+    for _, p in ipairs(list) do
+        if p.rc ~= p.frc or p.out ~= p.fout or p.err ~= p.ferr then
+            return p.what .. ": shim rc=" .. p.rc .. " [" .. p.out:sub(1, 200) .. "] vs frozen rc=" .. p.frc .. " [" .. p.fout:sub(1, 200) .. "]"
+                .. (p.err ~= p.ferr and (" stderr differs: [" .. p.err:sub(1, 300) .. "] vs [" .. p.ferr:sub(1, 300) .. "]") or "")
+        end
+    end
+    return nil
+end
 local function check(files, how)
-    local d, list = T:scratch(), {}
+    local d, list, names = T:scratch(), {}, {}
     for n, b in pairs(files) do
         fs.write(d.rel .. "/" .. n, "#!/usr/bin/env bash\n" .. b)
         list[#list + 1] = d.abs .. "/" .. n
+        names[#names + 1] = n
     end
     local e = { PATH = env.get("PATH"), HOME = env.get("HOME") }
     if how == "files" then e.TILLANDSIAS_DIALECT_SCAN_FILES = table.concat(list, "\n") else e.TILLANDSIAS_DIALECT_SCAN_DIR = d.abs end
-    local r = proc.run{ argv = { PLAN, "script", "run", "scripts/lua/check-bash-dialect.lua" }, cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+    local r = both(table.concat(names, ","), e)
     return { rc = r.code, out = text.trim(r.stdout or ""), why = "rc=" .. tostring(r.code) .. " " .. (r.stdout or ""):sub(1, 200) .. (r.stderr or ""):sub(1, 300) }
 end
+local REFUSED = {}
 local function refused(name, body)
+    REFUSED[#REFUSED + 1] = body
     local x = check{ ["x.sh"] = body }
     T:arm(name .. " is refused", x.rc == 1 and x.out == "blocked:bash4-unguarded:1", x.why)
 end
@@ -100,6 +141,64 @@ refused("stat -f -c", 't="$(' .. ST .. ' -f -c %T "$d" 2>/dev/null)" || t=""\n')
 passes("stat -c with a BSD fallback", 'm="$(' .. ST .. ' -c %Y "$d" 2>/dev/null || ' .. ST .. ' -f %m "$d" 2>/dev/null)"\nif ! mode="$(' .. ST .. " -c '%a' \"$f\" 2>/dev/null)\"; then\n    mode=\"$(" .. ST .. " -f '%Lp' \"$f\")\"\nfi\n")
 passes("stat -c with its fallback in the same function", '_mt() {\n  local m\n  m="$(' .. ST .. ' -c %Y "$1" 2>/dev/null)" && { echo "$m"; return; }\n  :\n  :\n  :\n  :\n  ' .. ST .. ' -f %m "$1"\n}\n')
 passes("stat -c with its marker and a reason", 't="$(' .. ST .. ' -c %a /dev/net/tun 2>/dev/null)" # stat-c: ok (linux-only device probe)\n')
+
+-- ── EQUIV (2872-79zg) ──────────────────────────────────────────────────────
+do
+    local all = {}
+    for i, b in ipairs(REFUSED) do all[("r%02d.sh"):format(i)] = b end
+    all["clean.sh"] = "echo ok\n"
+    local x = check(all)
+    T:arm("scan: every refused body at once counts each file once", x.out == "blocked:bash4-unguarded:" .. #REFUSED, x.why)
+    both("real tree", { PATH = env.get("PATH"), HOME = env.get("HOME") })
+end
+local mm = first_mismatch(equiv)
+T:arm("EQUIV: shim and frozen Lua agree (stdout, stderr, rc) on all " .. #equiv .. " runs (fixtures, every refused body at once, real tree)", mm == nil, mm or "")
+local tree = equiv[#equiv]
+T:arm("EQUIV: the real-tree pair ran and judged", tree.what == "real tree (subcommand)" and tree.out:find("bash-dialect", 1, true) ~= nil, tree.out)
+local planted = { { what = "planted", rc = tree.rc, out = tree.out, err = tree.err, frc = tree.frc, fout = tree.fout .. "x", ferr = tree.ferr } }
+T:arm("EQUIV-CONTROL: a planted one-byte stdout difference is caught", first_mismatch(planted) ~= nil, "first_mismatch passed a planted difference")
+
+-- ── the shim's two protections (2872-79zg, as 2872-847h) ──────────────────
+-- STRIPPED: no binary named, the shim finds the one beside its checkout (same
+-- verdict); control: a scratch copy of the shim, beside no target/, is
+-- could-not-run:bash-dialect:no-plan-binary. STALE-BINARY: a binary answering
+-- "unknown subcommand" makes the shim run the frozen Lua (same verdict);
+-- control: the scratch copy, no frozen file beside it, is
+-- could-not-run:bash-dialect:stale-binary.
+do
+    local corpus = T:scratch()
+    fs.write(corpus.rel .. "/x.sh", "#!/usr/bin/env bash\n" .. LOWER)
+    local co = T:scratch()   -- a checkout with the shim and no target/
+    fs.mkdir(co.rel .. "/scripts/lua")
+    fs.write(co.rel .. "/scripts/lua/check-bash-dialect.lua", fs.read("scripts/lua/check-bash-dialect.lua"))
+    local SHIM, COPY = ROOT .. "/scripts/lua/check-bash-dialect.lua", co.abs .. "/scripts/lua/check-bash-dialect.lua"
+    -- the copy runs rooted in its own scratch repo, so no probe finds this checkout's target/
+    T:run{ "git", "init", "-q", co.abs }
+    local function shim(script, over)
+        local e = { HOME = env.get("HOME"), PATH = env.get("PATH"), TILLANDSIAS_DIALECT_SCAN_DIR = corpus.abs }
+        local cwd = ROOT
+        if script == COPY then cwd = co.abs; e.TILLANDSIAS_REPO_ROOT = co.abs end
+        for k, v in pairs(over) do e[k] = v end
+        local r = proc.run{ argv = { PLAN, "script", "run", script }, cwd = cwd, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
+        return (r.status == "exited" and r.code or -1), text.trim(r.stdout or ""), (r.stderr or "")
+    end
+    local WANT = "blocked:bash4-unguarded:1"
+    local STRIP = { TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", CARGO_TARGET_DIR = "", PATH = "/usr/bin:/bin" }
+    local s_rc, s_o = shim(SHIM, STRIP)
+    local n_rc, n_o = shim(COPY, STRIP)
+    T:arm("STRIPPED: with no plan binary named, the shim uses the one beside its checkout (same verdict); its scratch copy, beside no target/, is could-not-run",
+        s_rc == 1 and s_o == WANT and n_rc == 3 and n_o == "could-not-run:bash-dialect:no-plan-binary",
+        "stripped rc=" .. s_rc .. " [" .. s_o .. "]; control rc=" .. n_rc .. " [" .. n_o .. "]")
+    local fake = T:scratch()
+    fs.write(fake.rel .. "/stale-plan", "#!/bin/sh\nif [ \"$1\" = check-bash-dialect ]; then echo \"error: unknown subcommand 'check-bash-dialect'\" >&2; exit 2; fi\nexec \"" .. PLAN .. "\" \"$@\"\n")
+    T:run{ "chmod", "+x", fake.abs .. "/stale-plan" }
+    local FAKE = { TILLANDSIAS_SCRIPT_RUNNER_BIN = fake.abs .. "/stale-plan" }
+    local b_rc, b_o, b_e = shim(SHIM, FAKE)
+    local c_rc, c_o = shim(COPY, FAKE)
+    T:arm("STALE-BINARY: a binary without the subcommand makes the shim run the frozen Lua (same verdict); with no frozen file it is could-not-run:bash-dialect:stale-binary",
+        b_rc == 1 and b_o == WANT and c_rc == 3 and c_o == "could-not-run:bash-dialect:stale-binary",
+        "fallback rc=" .. b_rc .. " [" .. b_o .. "] err=[" .. b_e:sub(1, 200) .. "]; control rc=" .. c_rc .. " [" .. c_o .. "]")
+end
 
 -- The host's own sed. A red spelling that BSD sed accepts means the rule is wrong.
 local r = T:run{ SH, "-s", stdin = [==[

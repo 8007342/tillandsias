@@ -482,7 +482,7 @@ while :; do
     # fragments write a status, so a run that flipped one locally and carries
     # zero is visible. It is a stderr note rather than a new field on the ok:
     # line, because consumers match that line's `:<n>` suffix
-    # (test-claims-fleet-visible.sh strips `${sha%:1}`), and an extra field
+    # (test-claims-fleet-visible.lua matches `:1$`), and an extra field
     # would silently break them.
     _sw=0
     while IFS= read -r p; do

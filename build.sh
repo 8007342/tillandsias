@@ -395,11 +395,11 @@ _CLASS_SET_MEMO=""      # computed once per run; empty until first asked
 # by scripts/lua/scan-cargo-test-repo-roots.lua --list (headless + its path-dep
 # closure), and gate step 954 runs that scanner's --check so a new embedded or
 # read path cannot be missed here. Every uncertainty in the scan WIDENS this.
-_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
+_CARGO_FEATURE_TEST_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:.claude/CLAUDE.md path:.claude/CLAUDE.md/** path:.codex path:.codex/** path:.config path:.config/** path:.gemini/GEMINI.md path:.gemini/GEMINI.md/** path:.tillandsias path:.tillandsias/** path:assets path:assets/** path:cloud path:cloud/** path:docs/cheatsheets/github-credential-tools.md path:images path:images/** path:lib/chart.umd.js path:lib/chart.umd.js/** path:lib/highlight.min.css path:lib/highlight.min.css/** path:lib/highlight.min.js path:lib/highlight.min.js/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:observatorium path:observatorium/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:research path:research/** path:scripts/build-image.sh path:scripts/build-macos-tray.sh path:scripts/check-credential-channel.sh path:scripts/credential-keyring-probes.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/generate-repo-key.sh path:scripts/manage-cache.sh path:scripts/nix-cache-service.sh path:scripts/provider-limit-relay.sh path:scripts/run-observatorium.sh path:scripts/lua/check-lane-param-sets.lua path:scripts/lua/check-model-licence-register.lua path:scripts/lua/test-cloudflare-login.lua path:lib/lua/common/*.lua path:scripts/lua/test-cloudflare-oauth-core.lua path:scripts/lua/test-cloudflare-token-rotation.lua path:scripts/test-support/podman-mock.sh path:scripts/test-support/secret-tool-fake.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools path:tools/**"
 # ORDER 2440-8893: what the two clippy passes COMPILE IN, in the selector's grammar, GENERATED by
 # scripts/lua/scan-cargo-test-repo-roots.lua --list --workspace --compile-only (include*! targets, build.rs
 # reads). Run-time reads are not clippy's input; step 954 --checks this list (a gap refuses).
-_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/fleet-activity.sh path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
+_CARGO_CLIPPY_INPUTS="rust path:Cargo.toml path:scripts/lua/testdata/param-set/vectors.json path:scripts/lua/testdata/router-ab-verdict/bootstrap.json path:scripts/lua/testdata/router-tunings/** path:Cargo.lock path:rust-toolchain.toml path:.cargo/** path:assets path:assets/** path:cheatsheets/runtime/forge-constraints.md path:cloud/coordinator/test/fixtures/client-ops.json path:images path:images/** path:licences/acknowledgements/adefossez-htdemucs.yaml path:licences/acknowledgements/cc-by-4-0--google-deepmind-representations4d.yaml path:licences/acknowledgements/corridor-key-licence-2-0--nikopueringer-corridorkey2-0.yaml path:licences/acknowledgements/mit--ruicheng-moge-2-vitb-normal.yaml path:licences/acknowledgements/nvidia-open-model-license--nvidia-c-radiov4-so400m.yaml path:locales path:locales/** path:openspec/changes/studio-asset-pipeline/contract/examples/gatekeeper-v3.character-frames.json path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl path:openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl path:plan/fleet/services.yaml path:research path:research/** path:scripts/build-and-install-windows-local.ps1 path:scripts/build-image.sh path:scripts/clear-vault-host-credentials.ps1 path:scripts/lua/fleet-activity.lua path:scripts/forge-swap/50-tillandsias-swap.rules path:scripts/forge-swap/swap.conf path:scripts/forge-swap/tillandsias-swap path:scripts/forge-swap/tillandsias-swap-gc.service path:scripts/forge-swap/tillandsias-swap-gc.timer path:scripts/forge-swap/tillandsias-swap@.service path:scripts/install-macos.sh path:scripts/install-windows.ps1 path:scripts/lua/check-model-licence-register.lua path:scripts/manage-cache.sh path:scripts/run-observatorium.sh path:skills path:skills/** path:tests/fixtures/recipe-basic/Recipefile path:tests/fixtures/recipe-basic/Recipefile/** path:tests/fixtures/recipe-basic/manifest.toml path:tests/fixtures/recipe-basic/manifest.toml/** path:tools/trace-viewer/index.html"
 
 _class_set_once() {
     [ -n "$_CLASS_SET_MEMO" ] && return 0
@@ -1595,6 +1595,17 @@ _phase_report() {
 _phase_emit_timing() {
     _phase_close
     [[ -n "$_PHASE_LOG" ]] || return 0
+    # ORDER 2804-rvnj: the records go through `tillandsias-plan metrics-emit
+    # timing-batch` (the bytes cycle-metrics.sh --emit-timing-batch wrote). A
+    # build before any plan binary exists names the skip instead of a silent gap.
+    local _pe_bin
+    _pe_bin="$(cd "$SCRIPT_DIR" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _pe_bin=""
+    case "$_pe_bin" in ./*) _pe_bin="$SCRIPT_DIR/${_pe_bin#./}" ;; esac
+    if [[ -z "$_pe_bin" ]]; then
+        printf 'timing: %s phase record(s) skipped: no plan binary yet\n' "$(printf '%s' "$_PHASE_LOG" | grep -c .)" >&2
+        _PHASE_LOG=""
+        return 0
+    fi
     {
         printf '%s' "$_PHASE_LOG" | awk -F'\t' \
             -v host="${TILLANDSIAS_HOST_ID:-$(hostname 2>/dev/null || echo unknown)}" '
@@ -1614,7 +1625,7 @@ _phase_emit_timing() {
                 if ($2 >= 0) { dur = $2; prov = "build" } else { dur = $1; prov = "build-span" }
                 # 1915-gtph: column 12 carries the wall clock (span) as wall_ms.
                 printf "step:%s\t%s\t%s\t0\t%s\t\t\t\t\t\t\t%s\n", name, prov, dur, host, $1
-            }' | bash "$SCRIPT_DIR/scripts/cycle-metrics.sh" --emit-timing-batch
+            }' | "$_pe_bin" metrics-emit --root "$SCRIPT_DIR" timing-batch
     } 2>/dev/null || true
     # Consume on flush: combined dispatches (--ci-full --install) flush once
     # per stage, so a later flush emits only the phases closed since this one.
@@ -5581,7 +5592,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # The release-runbook tag-order fixture moved to gate step 916-2262-bke7 (Lua).
 
     # ORDER 1140-i6ct. The HERMETIC half only. The live fixture
-    # (test-vault-shutdown-forwards-sigterm.sh) stops a real container and is
+    # (scripts/lua/test-vault-shutdown-forwards-sigterm.lua) stops a real container and is
     # deliberately NOT wired here — 1140-i6ct says in as many words that
     # wiring it would red every host whose image is behind trunk. This drives
     # its classifier with injected values, so it needs no podman and cannot
@@ -5683,7 +5694,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # once prompted it.
     _step "Checking capability-row host resolution (859-b2zc)..."
     if ! _run_lua_decider "scripts/lua/test-capability-row-check.lua" 2>&1; then
-        _error "check-capability-row.sh cannot resolve a host without \`hostname\` — the forge goes silent again"
+        _error "check-capability-row cannot resolve a host without \`hostname\` — the forge goes silent again"
         exit 1
     fi
     _info "Capability-row host-resolution fixture passed"
@@ -5706,13 +5717,14 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _info "Probe stale-candidate refusal fixture passed"
 
     # Order 889-ewvt. The guard above proves the host can NAME itself. This one
-    # proves the row it publishes is still TRUE: check-capability-row.sh printed
+    # proves the row it publishes is still TRUE: check-capability-row printed
     # `ok:capability-row-reported:yoga` all night over a row advertising an
     # ollama engine the host did not have, and that false row routed the
     # authoritative release gate to a host that could not run it. A missing row
     # routes nothing; a false row routes confidently and wrongly.
     _step "Checking capability-row truth dimension (889-ewvt)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/check-capability-row.sh" fixture 2>&1; then
+    # 2807-srgq: the .sh's built-in `fixture` mode is now a Lua behaviour fixture.
+    if ! _run_lua_decider "scripts/lua/test-check-capability-row.lua" 2>&1; then
         _error "the capability-row truth fixture broke — a stale row can be consumed as a current fact again"
         exit 1
     fi
@@ -5778,7 +5790,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    # Order 823-u3k9. check-mcp-expert-health.sh launches its OWN server from
+    # Order 823-u3k9. check-mcp-expert-health.lua launches its OWN server from
     # the registration, so it validates the FILE and reads green by construction
     # over a long-lived process running pre-fix code — measured on macuahuitl
     # 2026-08-18, where 799-j4xd's fix was in the file and not in the server the
@@ -6598,6 +6610,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Added-fragment parse check passed"
 
+    # ORDER 2806-gfdp: a fragment that FILES a row at in_progress is a claim, and
+    # meets the same WIP limit set-field enforces (1367-2sbc). The plan-only lane
+    # asks the same question per pushed fragment; this is the gated path's half.
+    _step "Checking that fragments added by this change file no claim past the WIP limit..."
+    if ! _run_lua_decider "scripts/lua/check-wip-added-fragments.lua" 2>&1; then
+        _error "this change files a row at in_progress past its host's WIP limit (the held orders are named above)"
+        _afford "a row filed at in_progress is a claim, and set-field refuses a claim past the limit (1367-2sbc)" \
+            "file the row at ready and claim it with set-field once a held packet is terminal or released"
+        exit 1
+    fi
+    _info "Added-fragment WIP check passed"
+
     # Order 1473-scdq: the Rust half of the rule above. A NEWLY ADDED Rust test
     # may not pin a literal in source text read by include_str! (or a window
     # cut from it) without a negative control or a reasoned `source-pin-ok:`.
@@ -6627,6 +6651,19 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
     _info "SIGPIPE verdict-pipeline enforcement passed"
+
+    # Order 2815-heta. ONE resolver reads TILLANDSIAS_PLAN_BIN:
+    # common.fixture.plan_binary(), which also reads the runner this function
+    # hands every decider (TILLANDSIAS_SCRIPT_RUNNER_BIN, 1570-mxcg). A script
+    # reading the variable itself falls back to target/release and spawns a
+    # missing path in a worktree with no target/ (2813-xihx). Whole-tree: the
+    # sweep left zero direct readers outside a reasoned allowlist.
+    _step "Checking for direct TILLANDSIAS_PLAN_BIN readers (2815-heta)..."
+    if ! _run_lua_decider "scripts/lua/check-no-direct-plan-bin-env.lua" 2>&1; then
+        _error "a Lua script reads TILLANDSIAS_PLAN_BIN directly (2815-heta); use common.fixture.plan_binary() — the site and the remedy are printed above"
+        exit 1
+    fi
+    _info "plan-binary resolver enforcement passed"
 
     # Order 1470-v67y (1247-amcu criterion 1). Refuse a NEWLY ADDED refusal
     # verdict (refused:/blocked:/violation:) that ships without its

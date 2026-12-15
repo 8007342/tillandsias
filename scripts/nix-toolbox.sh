@@ -66,7 +66,7 @@
 #   blocked:nix-store-gc:<unresolved-deps|nix-unusable|collection-failed>
 #
 # The `ensure` line is UNCHANGED and stays byte-identical — callers and
-# scripts/test-nix-toolbox.sh match it anchored. Cold/warm is reported by
+# scripts/lua/test-nix-toolbox.lua match it anchored. Cold/warm is reported by
 # `store-status --deps` rather than bolted onto `ensure`, because deciding it
 # honestly costs a flake evaluation and `ensure` must stay cheap.
 #
@@ -151,7 +151,7 @@ daemon_live() {
 }
 
 # ORDER 934-7jd4: the probes CAPTURE why they failed instead of discarding it.
-# The blocked:* verdict grammar is pinned (test-nix-toolbox.sh) and unchanged;
+# The blocked:* verdict grammar is pinned (lua/test-nix-toolbox.lua) and unchanged;
 # the cause travels as a `detail:` line on STDERR beside it. Diagnosing a
 # swallowed cause cost an evening on 2026-08-29: the real reason was
 # "nix: command not found" inside the builder toolbox, and every verdict said
@@ -218,7 +218,7 @@ ensure_toolbox() {
     # could be. It reads as a transient, repairable fault and sends the reader
     # to podman logs that do not exist.
     #
-    # The pinned verdict grammar (test-nix-toolbox.sh) is deliberately
+    # The pinned verdict grammar (lua/test-nix-toolbox.lua) is deliberately
     # untouched; the cause travels beside it on stderr, which is exactly what
     # the `detail:` channel was built for.
     if ! command -v toolbox >/dev/null 2>&1; then
@@ -270,7 +270,7 @@ ensure_toolbox_nix() {
 }
 
 # 1247-amcu: the why and remedy for a blocked rung, on stderr beside the pinned
-# blocked:nix-toolbox:<reason> verdict (test-nix-toolbox.sh pins stdout only).
+# blocked:nix-toolbox:<reason> verdict (lua/test-nix-toolbox.lua pins stdout only).
 # The detail:nix-toolbox:* lines resolve_rung already printed carry the cause.
 _rung_afford() { # <reason>
     case "$1" in

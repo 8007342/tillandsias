@@ -1,4 +1,4 @@
--- @trace order:1580-8hra, order:1384-bxhk, order:1624-bv73
+-- @trace order:2872-847h, order:1580-8hra, order:1384-bxhk, order:1624-bv73
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-shell-ratchet.lua — scripts/lua/check-shell-ratchet.lua counts the
@@ -30,6 +30,12 @@
 --   9 STALE      deleting a floored decider without dropping its floor lines is
 --                refused as stale-floor, the remedy naming --dump-floors;
 --                dropping the lines is accepted (1577-57u3)
+--  10 EQUIV      every run above also ran the frozen Lua (2872-847h): identical
+--                stdout and rc, and a planted one-byte change is caught
+--  11 STRIPPED   no binary named: the shim finds the one beside its checkout;
+--                control: beside no target/, could-not-run
+--  12 STALE-BIN  a binary without the subcommand: the frozen Lua runs instead;
+--                control: frozen file gone, could-not-run:stale-binary
 --
 -- WHY ARMS 3, 4 AND 6 WERE RED ON TRUNK (1580-8hra, measured): one real tree
 -- file. openspec/litmus-tests/litmus-reset-state-contract.yaml piped a
@@ -55,7 +61,7 @@ end
 
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("shell-ratchet-fixture", "no plan binary named (--plan, TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")
@@ -100,12 +106,36 @@ end
 local function wr(dir, rel, content) fs.write(REL .. "/" .. dir .. "/" .. rel, content) end
 local function rd(dir, rel) return fs.read(REL .. "/" .. dir .. "/" .. rel) end
 local function rm(dir, rel) must(run({ "rm", "-f", W .. "/" .. dir .. "/" .. rel }), "rm " .. rel) end
-local function ratchet(dir, ...)
-    local argv = { PLAN, "script", "run", RATCHET }
-    local extra = { ... }
+-- EQUIVALENCE (2872-847h): the ratchet is now the plan binary's
+-- check-shell-ratchet subcommand, and RATCHET a shim that execs it. Every
+-- ratchet() call below ALSO runs the Lua it replaced, frozen byte for byte at
+-- FROZEN, on the same scratch tree, and records both (stdout, rc). The EQUIV arm
+-- at the end requires every pair identical.
+local FROZEN = ROOT .. "/scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua"
+local pairs_seen = {}
+local function run_ratchet(script, dir, extra)
+    local argv = { PLAN, "script", "run", script }
     if #extra > 0 then argv[#argv + 1] = "--"; for _, a in ipairs(extra) do argv[#argv + 1] = a end end
-    local r = run(argv, { cwd = W .. "/" .. dir, env = { TILLANDSIAS_REPO_ROOT = W .. "/" .. dir } })
+    local r = run(argv, { cwd = W .. "/" .. dir,
+        env = { TILLANDSIAS_REPO_ROOT = W .. "/" .. dir, TILLANDSIAS_SCRIPT_RUNNER_BIN = PLAN } })
     return (r.status == "exited" and r.code or -1), (r.stdout or ""), (r.stderr or "")
+end
+local function ratchet(dir, ...)
+    local extra = { ... }
+    local rc, o, e = run_ratchet(RATCHET, dir, extra)
+    local frc, fo = run_ratchet(FROZEN, dir, extra)
+    pairs_seen[#pairs_seen + 1] = { what = dir .. " " .. table.concat(extra, " "), rc = rc, out = o, frc = frc, fout = fo }
+    return rc, o, e
+end
+-- The EQUIV arm's decision, a function so its negative control can feed it a
+-- planted difference: nil when every pair matches, else the first mismatch.
+local function first_mismatch(list)
+    for _, p in ipairs(list) do
+        if p.rc ~= p.frc or p.out ~= p.fout then
+            return p.what .. ": subcommand rc=" .. p.rc .. " [" .. p.out .. "] vs frozen Lua rc=" .. p.frc .. " [" .. p.fout .. "]"
+        end
+    end
+    return nil
 end
 local function has_line(s, want) for _, l in ipairs(text.lines(s)) do if l == want then return true end end return false end
 local function grep(s, re) for _, l in ipairs(text.lines(s)) do if text.is_match(l, re) then return l end end return nil end
@@ -275,6 +305,55 @@ check("STALE: deleting " .. sv .. " without lowering its floor is refused as sta
     st_rc == 1 and has_line(st_o, "violation:shell-ratchet:stale-floor:" .. sv) and st_e:find("--dump-floors", 1, true) ~= nil
         and rc == 0 and grep(o, [[^ok:shell-ratchet:]]) ~= nil,
     "stale rc=" .. st_rc .. " out=[" .. st_o .. "]; lowered rc=" .. rc .. " out=[" .. o .. "]")
+
+-- ── ARMS 11-12: the shim's two protections (2872-847h) ────────────────────────
+-- Run outside ratchet(): neither is the subcommand, so neither is an EQUIV pair.
+seed("s11")
+local function shim_run(script, env_over)
+    local e = { TILLANDSIAS_REPO_ROOT = W .. "/s11" }
+    for k, v in pairs(env_over) do e[k] = v end
+    local r = run({ PLAN, "script", "run", script }, { cwd = W .. "/s11", env = e })
+    return (r.status == "exited" and r.code or -1), text.trim(r.stdout or ""), (r.stderr or "")
+end
+local _, base_o = run_ratchet(RATCHET, "s11", {})
+base_o = text.trim(base_o)
+local STRIP = { TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", CARGO_TARGET_DIR = "", PATH = "/usr/bin:/bin" }
+-- 11 STRIPPED: no binary named anywhere, so the shim finds the one beside its
+-- own checkout. Control: the scratch copy of the shim, whose checkout (s11)
+-- has no target/, finds nothing and says could-not-run, never ok.
+local st_rc2, st_o2 = shim_run(RATCHET, STRIP)
+local nc_rc, nc_o = shim_run(W .. "/s11/" .. RATCHET_REL, STRIP)
+check("STRIPPED: with no plan binary named, the shim uses the one beside its checkout and gives the same verdict; its scratch copy, beside no target/, is could-not-run",
+    st_rc2 == 0 and st_o2 == base_o and base_o ~= "" and nc_rc == 3 and nc_o == "could-not-run:shell-ratchet:no-plan-binary",
+    "stripped rc=" .. st_rc2 .. " [" .. st_o2 .. "] want [" .. base_o .. "]; control rc=" .. nc_rc .. " [" .. nc_o .. "]")
+-- 12 STALE: a binary that answers "unknown subcommand" for check-shell-ratchet
+-- (and runs everything else as the real one) makes the shim run the frozen
+-- Lua, with the same verdict. Control: the scratch copy of the shim, its frozen
+-- file deleted, says could-not-run:shell-ratchet:stale-binary.
+local FAKE = W .. "/stale-plan"
+fs.write(REL .. "/stale-plan", "#!/bin/sh\nif [ \"$1\" = check-shell-ratchet ]; then echo \"error: unknown subcommand 'check-shell-ratchet'\" >&2; exit 2; fi\nexec \"" .. PLAN .. "\" \"$@\"\n")
+must(run({ "chmod", "+x", FAKE }), "chmod the stale binary")
+local sb_rc, sb_o, sb_e = shim_run(RATCHET, { TILLANDSIAS_SCRIPT_RUNNER_BIN = FAKE })
+rm("s11", "scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua")
+local sn_rc, sn_o = shim_run(W .. "/s11/" .. RATCHET_REL, { TILLANDSIAS_SCRIPT_RUNNER_BIN = FAKE })
+check("STALE-BINARY: a binary without the subcommand makes the shim run the frozen Lua (same verdict); with the frozen file gone it is could-not-run:shell-ratchet:stale-binary",
+    sb_rc == 0 and sb_o == base_o and sn_rc == 3 and sn_o == "could-not-run:shell-ratchet:stale-binary",
+    "fallback rc=" .. sb_rc .. " [" .. sb_o .. "] want [" .. base_o .. "] err=[" .. sb_e:sub(1, 200) .. "]; control rc=" .. sn_rc .. " [" .. sn_o .. "]")
+
+-- ── ARM 10: EQUIVALENCE with the frozen Lua (2872-847h) ─────────────────────
+if not fs.exists("scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua") then
+    verdict.could_not_run("shell-ratchet-fixture", "the frozen Lua is missing: " .. FROZEN)
+end
+local mism = first_mismatch(pairs_seen)
+check("EQUIV: on all " .. #pairs_seen .. " runs above, tillandsias-plan check-shell-ratchet prints the frozen Lua's stdout and exit code",
+    #pairs_seen >= 15 and mism == nil, mism or ("only " .. #pairs_seen .. " runs recorded"))
+-- Negative control: one byte of one subcommand stdout changed must be caught.
+local planted = {}
+for i, p in ipairs(pairs_seen) do planted[i] = { what = p.what, rc = p.rc, out = p.out, frc = p.frc, fout = p.fout } end
+local pick = planted[1]
+pick.out = (pick.out:sub(1, 1) == "o" and "O" or "o") .. pick.out:sub(2)
+check("EQUIV-CONTROL: a planted one-byte change to the subcommand's stdout makes the equivalence decision fail",
+    first_mismatch(planted) ~= nil, "the planted difference in [" .. pick.what .. "] was not detected")
 
 run({ "rm", "-rf", W })
 

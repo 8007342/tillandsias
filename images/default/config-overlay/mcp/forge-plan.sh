@@ -272,6 +272,11 @@ record_expert_call() {
                     *"experts state:"* | *"binary"*) _rec_outcome="degraded" ;;
                 esac
                 ;;
+            not-ready)
+                # 2812-hm9s: the spec index is still building; the expert
+                # could not run yet, which is the degraded outcome.
+                _rec_outcome="degraded"
+                ;;
         esac
     fi
 
@@ -280,7 +285,17 @@ record_expert_call() {
     # must not fail the tool call. `server=forge-plan` tags this row so
     # cycle-metrics can attribute it per server; the confidence/citations
     # trailer is preserved for this file's existing consumers.
-    mcp_log_usage "forge-plan" "$_rec_tool" "$_rec_outcome" "" "$_rec_conf" "${_rec_cites:-0}"
+    # 2840-98m2: the refusal class is a token from the shared classifier; the
+    # answer text itself is never passed to the writer.
+    _rec_refusal=""
+    case "$_rec_conf" in
+        unsupported | not-ready)
+            if command -v mcp_refusal_class >/dev/null 2>&1; then
+                _rec_refusal="$(mcp_refusal_class "$_rec_result")"
+            fi
+            ;;
+    esac
+    mcp_log_usage "forge-plan" "$_rec_tool" "$_rec_outcome" "" "$_rec_conf" "${_rec_cites:-0}" "$_rec_refusal"
     return 0
 }
 
@@ -452,7 +467,7 @@ experts_state_line() {
             fi
             ;;
         degraded:*) printf 'degraded(%s)\n' "${state#degraded:}" ;;
-        *) printf 'degraded(not-built)\n' ;;
+        *) printf 'degraded(not-built:never-started)\n' ;;
     esac
 }
 
@@ -484,7 +499,7 @@ binary_missing_error() {
             printf '  NOT APPLICABLE: this project has no crates/tillandsias-plan, so there is no\n'
             printf '  plan expert to build. The forge-plan MCP server has nothing to serve here.\n'
             ;;
-        'degraded(not-built)')
+        'degraded(not-built'*)
             printf '  The expert build never started in this container (no project clone in this\n'
             printf '  lane, or the launch predates the build step). Build it by hand from the\n'
             printf '  checkout: cargo build --release -p tillandsias-plan &&\n'
@@ -614,7 +629,7 @@ plan_answer_envelope() {
             'degraded(no-plan-crate)')
                 hint="NOT APPLICABLE: this project has no crates/tillandsias-plan, so there is no plan expert here."
                 ;;
-            'degraded(not-built)')
+            'degraded(not-built'*)
                 hint="The expert build never started in this container. Build it by hand: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}"
                 ;;
             *)
@@ -1019,10 +1034,61 @@ mcp_embed_pair() {
 # header (pipeline::EXPERT_LANE_HEADER).
 FP_EXPERT_LANE_HEADER="X-Tillandsias-Lane: expert"
 
+# ORDER 2812-hm9s: spec_index_not_ready <root> <question>. While
+# scripts/spec-index-ensure.sh is building (it writes <root>/.build.progress as
+# "<done> <todo> <chunks> <started-epoch>" under <root>/.build.lock), print the typed not-ready
+# JSON and return 0; otherwise print nothing and return 1. A stale progress file
+# never blocks: no lock dir, or a dead lock pid with progress no newer than the
+# published `current`, is a killed builder's leftover. Same rule as
+# tillandsias_plan::spec_index::build_in_progress.
+spec_index_not_ready() {
+    local root="$1" question="${2:-}" done todo _chunks started _rest pid live=0 token written retry=""
+    [ -n "$root" ] && [ -r "$root/.build.progress" ] || return 1
+    read -r done todo _chunks started _rest < "$root/.build.progress" 2>/dev/null || return 1
+    case "$done:$todo" in *[!0-9:]* | :* | *:) return 1 ;; esac
+    [ -d "$root/.build.lock" ] || return 1
+    if [ ! -f "$root/.build.lock/pid" ]; then
+        live=1
+    else
+        pid="$(tr -d '[:space:]' < "$root/.build.lock/pid" 2>/dev/null)"
+        case "$pid" in
+            '' | *[!0-9]*) live=0 ;;
+            *) if [ -d /proc/self ]; then [ -d "/proc/$pid" ] && live=1; else live=1; fi ;;
+        esac
+    fi
+    if [ "$live" != 1 ]; then
+        # Another pid namespace may hold the builder: trust the progress only
+        # while it is newer than the published index.
+        [ -e "$root/current" ] && ! [ "$root/.build.progress" -nt "$root/current" ] && return 1
+    fi
+    # retry_after_s = (todo - done) / rate, rate = done / (progress mtime -
+    # started-at, the 4th field). Omitted when no rate is measured yet.
+    case "$started" in
+        '' | *[!0-9]*) ;;
+        *)
+            written="$(date -r "$root/.build.progress" +%s 2>/dev/null)" || written=""
+            case "$written" in
+                '' | *[!0-9]*) ;;
+                *) if [ "$done" -gt 0 ] && [ "$written" -gt "$started" ]; then
+                       retry=$(( ( (todo > done ? todo - done : 0) * (written - started) + done - 1 ) / done ))
+                   fi ;;
+            esac ;;
+    esac
+    token="not-ready:spec-index:building:${done}/${todo}"
+    jq -cn --arg t "$token" --arg q "$question" --argjson d "$done" --argjson n "$todo" --arg r "$retry" \
+        '{confidence: "not-ready", answer: $t, not_ready: $t, done: $d, todo: $n,
+          query: $q, citations: [], results: []}
+         + (if $r == "" then {} else {retry_after_s: ($r | tonumber)} end)'
+    return 0
+}
+
 experts_retrieve_envelope() {
     local question="$1" sidx
     if [ -n "$PLAN_BIN" ] && [ -z "$question" ]; then
         unsupported_envelope "no question was supplied"
+        return 0
+    fi
+    if [ -n "$question" ] && spec_index_not_ready "$(sed -n 1p <<< "$(_tillandsias_spec_index_paths)")" "$question"; then
         return 0
     fi
     if [ -z "$PLAN_BIN" ]; then
@@ -1067,6 +1133,11 @@ spec_answer_envelope() {
     SPEC_INDEX_ROOT="$(_tillandsias_spec_index_paths | sed -n 1p)"
     SPEC_INDEX_DIR="$(_tillandsias_spec_index_paths | sed -n 2p)"
     local question="$1"
+    # ORDER 2812-hm9s: a build in progress is a typed not-ready, decided
+    # before the embed pair (whose refusal would read as "unsupported").
+    if [ -n "$question" ] && spec_index_not_ready "$SPEC_INDEX_ROOT" "$question"; then
+        return 0
+    fi
     [ -n "$PLAN_BIN" ] || PLAN_BIN="$(resolve_plan_bin)"
     local embed_ep embed_model pair_refusal=""
     # ORDER 2749-mune: endpoint and model as ONE decision. On failure nothing
@@ -1545,6 +1616,7 @@ while IFS= read -r line; do
 [
                 {"name":"plan_check","description":"Run integrity + schema validation on the plan ledger (shell: tillandsias-plan check)","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_status","description":"Get the status line of a packet by id or order number; detail=true adds the claim-relevant fields (title, owned_files, unscoreable, verifiable_closure, exit_criteria, the effective next_action and the newest events), each capped (order 1386-xht9)","inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"detail":{"type":"boolean"}},"required":["reference"]}},
+                {"name":"forge_host","description":"Which host this forge runs on: host, os, how the launcher knew, project and lane (order 2863-wyby). Inside a forge HOSTNAME and uname name the container.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"discipline_show","description":"BRANCH DISCIPLINE (order 1443-w79y). The project's branch-discipline seed (.tillandsias/branch-discipline.yaml) as JSON: level (0 bare, 1 integration branch + PRs, 2 work refs), per-rule enforcement (advised|warn|enforced), default_branch, integration branch per platform, work_ref and salvage grammar, and the seed's sha256 digest. source=default level=0 means the project has no seed and nothing is refused.","inputSchema":{"type":"object","properties":{}}},
                 {"name":"plan_ready","description":"List ready packets, optionally filtered by pickup role","inputSchema":{"type":"object","properties":{"role":{"type":"string"}}}},
                 {"name":"plan_blocked_by","description":"List packets directly blocked by a given packet","inputSchema":{"type":"object","properties":{"reference":{"type":"string"}},"required":["reference"]}},
@@ -1602,6 +1674,10 @@ TOOLS_JSON
                     else
                         result=$(plan_query "status" "$ref")
                     fi
+                    ;;
+                "forge_host")
+                    # ORDER 2863-wyby: the launcher's host facts, read, never derived.
+                    result="host=${TILLANDSIAS_HOST_NAME:-unknown} os=${TILLANDSIAS_HOST_OS:-unknown} source=${TILLANDSIAS_HOST_SOURCE:-unset}; you are in a Tillandsias forge, project ${TILLANDSIAS_PROJECT:-unknown}, lane ${TILLANDSIAS_AGENT:-unknown}; you push with git, not gh"
                     ;;
                 "discipline_show")
                     # Order 1443-w79y. Same JSON as `discipline show --json`;

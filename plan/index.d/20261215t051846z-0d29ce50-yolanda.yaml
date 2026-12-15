@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: small-host-design-9a-cites-the-landed-margin-and-floor
+    field: status
+    value: completed
+    ts: "2026-12-15T05:18:46Z"
+    host: yolanda
+
+events:
+  - packet_id: small-host-design-9a-cites-the-landed-margin-and-floor
+    event:
+      type: completed
+      ts: "2026-12-15T05:18:46Z"
+      host: yolanda
+      summary: |-
+        status 'completed' with evidence_refs: #2423 merged f365b4ca115d5a912ddfb9e2dcee04776af77850; design.md 9a

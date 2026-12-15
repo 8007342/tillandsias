@@ -278,7 +278,7 @@ agent_observability_protocol:
         line: "flow: cycles=<n> avg_completed_per_cycle=<x> avg_commits_per_cycle=<y> overhead_ratio=<commits-per-completed|-> source=<path|absent>"
         question: "Does work-done-per-cycle outrun the fixed per-cycle overhead as batches grow?"
         source: "per-host JSONL at ${TILLANDSIAS_CYCLE_FLOW_LOG:-/tmp/tillandsias-cycle-flow.jsonl}, one record per cycle"
-        emitter: "scripts/cycle-metrics.sh --emit-flow host=<h> batch_epic=<id> batch_seed=<s> batch_size=<n> budget=<n> claimed=<n> completed=<n> filed=<n> commits=<n> plan_open=<n> plan_total=<n>"
+        emitter: "tillandsias-plan metrics-emit flow host=<h> batch_epic=<id> batch_seed=<s> batch_size=<n> budget=<n> claimed=<n> completed=<n> filed=<n> commits=<n> plan_open=<n> plan_total=<n>"
         rule: >
           Packet 682-epud. The greedier-batching decision (682-yiz7) asks whether
           LARGER batches per cycle amortize the fixed meta-orchestration overhead;
@@ -293,7 +293,7 @@ agent_observability_protocol:
         line: "timing: steps=<n> build_check_ms_avg=<x> litmus_ms_avg=<y> slowest=<step>:<ms> source=<path|absent>"
         question: "Where does the cycle's wall-clock go — what is the bottleneck?"
         source: "per-host JSONL at ${TILLANDSIAS_TIMING_LOG:-/tmp/tillandsias-timing.jsonl}, one record per timed heavy step"
-        emitter: "scripts/cycle-metrics.sh --emit-timing step=<name> phase=<name> duration_ms=<n> exit=<n> host=<h>"
+        emitter: "tillandsias-plan metrics-emit timing step=<name> phase=<name> duration_ms=<n> exit=<n> host=<h>"
         record_grammar: '{"ts":<utc>,"host":<h>,"step":<name>,"phase":<name>,"duration_ms":<n>,"exit":<n>}'
         rule: >
           Packet 682-emvg. "Time spent building, testing" is the most likely

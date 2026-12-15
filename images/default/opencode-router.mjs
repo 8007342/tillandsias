@@ -542,6 +542,22 @@ function refuseExpert(res, message) {
   res.end(JSON.stringify({ error: { message, type } }));
 }
 // Fail-soft answer: an ordinary assistant turn, so OpenCode shows the reason.
+// The host relay's answer, in words an agent can act on, or null when the
+// status/body is not one of the relay's (then it is relayed unchanged).
+function relayExplanation(status, text, model) {
+  if (status === 403 && /refused:lemonade-relay:/.test(text)) {
+    const [head, ...rest] = String(text).trim().split("\n");
+    const hint = rest.join(" ").replace(/^hint:\s*/, "");
+    return `Router LemonadeLocal: the host refused ${model} (${head}).${hint ? " " + hint : ""}`;
+  }
+  if (status === 503) {
+    let b = null;
+    try { b = JSON.parse(text); } catch { return null; }
+    if (b?.error !== "busy") return null;
+    return `Router LemonadeLocal: the host is busy with ${model} (${b.reason}). ${b.hint ?? `Retry after ${b.retry_after_seconds}s.`}`;
+  }
+  return null;
+}
 function explain(res, payload, message, extra = {}) {
   // An Experts call never gets prose it could mistake for an answer.
   if (onExpertLane()) return fail(res, 502, message);
@@ -562,6 +578,24 @@ function explain(res, payload, message, extra = {}) {
     choices: [{ index: 0, message: { role: "assistant", content: message }, finish_reason: "stop" }],
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
 }
+// 2865-85zs (operator 2026-12-14): a TRANSIENT failure (busy after the
+// back-off above, Lemonade unreachable/reset/timed out, the host relay busy)
+// answers a real 503 (429 when the host rate-limited) with Retry-After and an
+// OpenAI-shaped error, so OpenCode's own retry (exponential, honours
+// Retry-After) runs and a long task survives. explain()'s 200 assistant turn
+// read as a finished turn and the session stopped. PERMANENT refusals (no
+// capable model, over budget, host 403) keep explain(). The Experts lane is
+// unchanged: it keeps refuseExpert()/explain()'s typed 502.
+const RETRY_AFTER_S = 30;
+function transient(res, payload, status, message, retryAfterS = RETRY_AFTER_S, extra = {}) {
+  if (onExpertLane()) return explain(res, payload, message, extra);
+  if (res.headersSent) return res.destroy();
+  const after = Math.max(1, Math.round(Number(retryAfterS) || RETRY_AFTER_S));
+  res.writeHead(status, { ...jsonHeaders, "cache-control": "no-store", "retry-after": String(after),
+    "x-local-route-model": "none", ...extra });
+  res.end(JSON.stringify({ error: { message, type: status === 429 ? "rate_limit_error" : "server_error",
+    code: status === 429 ? "rate_limited" : "local_model_unavailable", retry_after: after } }));
+}
 const unreachable = cause => `Router LemonadeLocal cannot route: Lemonade is unreachable at ${upstream} (${cause}). ` +
   "Start Lemonade Server on the host and make sure the Tillandsias relay is on (TILLANDSIAS_LEMONADE_RELAY=1, then restart the tray), then ask again. " +
   "Build and Plan still work on their own models.";
@@ -570,14 +604,16 @@ class Unreachable extends Error {}
 // rate-limited host-side (the tray's load limiter, memo's work). A busy reply (503 or
 // 429, or an error typed busy) is waited out: 2, 4, 8, 16 s, each wait the
 // reply's retry_after when it gives one, capped at 16 s. After the last wait
-// the turn gets a plain "resource busy, try again" answer. The router NEVER
+// the turn gets a real 503/429 with Retry-After (2865-85zs). The router NEVER
 // forces a load (it has no /load path at all, and the relay denies one) and
 // NEVER turns a busy local turn into a cloud one.
-class Busy extends Error {}
+class Busy extends Error {
+  constructor(message, status = 503) { super(message); this.status = status; }
+}
 const BACKOFF_S = [2, 4, 8, 16];
 const BACKOFF_CAP_S = 16;
 const backoffUnit = () => Number(process.env.OPENCODE_ROUTER_BACKOFF_UNIT_MS || 1000);
-const busyText = why => `Local model resource busy, try again in a moment (${why}). ` +
+const busyText = why => `Local model resource busy, try again in a minute, and wait longer each time (${why}). ` +
   "The host is loading or serving another model; Local Models waits for it and never evicts a model or falls back to the cloud.";
 function busyRetryAfter(r, body) {
   if (r.status !== 503 && r.status !== 429) {
@@ -602,7 +638,7 @@ async function upstreamFetch(url, init, signal, perTryMs = 0) {
     try { body = JSON.parse(text); } catch {}
     const after = busyRetryAfter(r, body);
     if (after === null) return new Response(text, { status: r.status, headers: r.headers });
-    if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`);
+    if (attempt >= backoffTries()) throw new Busy(`HTTP ${r.status} after ${attempt + 1} tries`, r.status === 429 ? 429 : 503);
     const wait = Math.min(after >= 0 ? after : BACKOFF_S[attempt], BACKOFF_CAP_S);
     await sleep(wait * backoffUnit(), signal);
   }
@@ -747,6 +783,17 @@ async function inventory(signal) {
   // prints Lemonade's default for an idle model, whatever the host would load.
   const h = lastHealthForLimits = await residency(signal);
   const hosted = new Set([...Object.values(PROFILE.roles).flat(), ...PROFILE.preload]);
+  // Through the host relay (transport=relay) only this profile's role models load (it refuses any other
+  // with 403 not-a-role) and serves whatever is already resident, so a model
+  // outside both is never a candidate: picking it only turns into a refusal.
+  if (hosted.size && process.env.TILLANDSIAS_LEMONADE_TRANSPORT === "relay") {
+    const servable = chat.filter(m => hosted.has(m.id) || h?.loaded.some(l => l.id === m.id));
+    servable.catalog = catalog;
+    servable.excluded = chat.filter(m => !servable.includes(m)).map(m => m.id);
+    chat.length = 0;
+    chat.push(...servable);
+    chat.excluded = servable.excluded;
+  }
   for (const m of chat) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
@@ -838,7 +885,17 @@ const OUTPUT_RESERVE = 2048;
 const estimateTokens = chars => Math.ceil(chars / 3);
 const sessionCal = new Map();
 let lastCal = null;
-let tokenizeOffered = null;
+// 2809-qnbf (yolanda-windows gap 4): over the Windows relay
+// (TILLANDSIAS_LEMONADE_TRANSPORT=relay) /api/v1/tokenize is not an allowed
+// route; Lemonade does not proxy llama-server's /tokenize, and its model-binding
+// and load semantics are undocumented, so the relay keeps it closed. The router
+// therefore never asks it there: the turn is counted locally (session
+// calibration, else ceil(chars/3)), typed exact:false, never presented as exact.
+// Elsewhere one refusal is remembered for the process, and concurrent turns share
+// one in-flight ask, so a refusal never repeats per turn.
+const TOKENIZE_OVER_RELAY = process.env.TILLANDSIAS_LEMONADE_TRANSPORT === "relay";
+let tokenizeOffered = TOKENIZE_OVER_RELAY ? false : null;
+let tokenizeProbe = null;
 function learnCalibration(model, chars, promptTokens) {
   if (!(promptTokens > 0) || !(chars > 0)) return;
   const cpt = chars / promptTokens;
@@ -851,6 +908,16 @@ function turnText(payload) {
 }
 async function tokenize(payload, model, signal) {
   if (tokenizeOffered === false) return 0;
+  // Until the first answer, concurrent turns wait on the one probe.
+  if (tokenizeOffered === null && tokenizeProbe) {
+    await tokenizeProbe.catch(() => {});
+    if (tokenizeOffered === false) return 0;
+  }
+  const ask = askTokenize(payload, model, signal);
+  if (tokenizeOffered === null) tokenizeProbe = ask;
+  return ask;
+}
+async function askTokenize(payload, model, signal) {
   try {
     const r = await fetch(`${upstream}/tokenize`, { method: "POST", headers: jsonHeaders,
       signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
@@ -955,7 +1022,7 @@ async function route(req, res, payload, controller) {
     if (e instanceof Busy) {
       span.outcome = "busy";
       if (onExpertLane()) return refuseExpert(res, e.message);
-      return explain(res, payload, busyText(e.message));
+      return transient(res, payload, e.status === 429 ? 429 : 503, busyText(e.message));
     }
     span.outcome = controller.signal.aborted ? "cancelled" : "upstream_err";
     throw e;
@@ -980,10 +1047,12 @@ async function selectTurn(res, payload, controller, span) {
   try {
     models = await inventory(controller.signal);
   } catch (e) {
-    if (e instanceof Unreachable) return void explain(res, payload, unreachable(e.message));
+    if (e instanceof Unreachable) return void transient(res, payload, 503, unreachable(e.message));
     throw e;
   }
-  if (!models.length) return void explain(res, payload, "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
+  if (!models.length) return void explain(res, payload, models.excluded?.length
+    ? `Router LemonadeLocal cannot route: none of this host's ${PROFILE.name} profile role models (${[...new Set(Object.values(PROFILE.roles).flat())].join(", ")}) is downloaded in Lemonade, and the downloaded ones (${models.excluded.join(", ")}) are not role models the host relay will load. Download a role model on the host, or ask the operator to set OPENCODE_ROUTER_HOST_PROFILE to a profile that lists a downloaded model.`
+    : "Router LemonadeLocal cannot route: Lemonade answered but lists no downloaded local chat model. Download one in Lemonade on the host, then ask again.");
   const images = hasImages(payload.messages);
   const tools = Array.isArray(payload.tools) && payload.tools.length > 0;
   const text = [...payload.messages].reverse().find(m => m.role === "user");
@@ -1054,7 +1123,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     }) ?? await send();
   } catch (e) {
     if (controller.signal.aborted || e instanceof Busy) throw e;
-    return explain(res, payload, unreachable(e.cause?.code || e.message));
+    return transient(res, payload, 503, unreachable(e.cause?.code || e.message));
   }
   if (!response.ok) {
     const errText = await response.text();
@@ -1063,6 +1132,18 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       span.outcome = "fit_fail";
       return overflowReply(res, overflowText(over.promptTokens, "counted by the server", over.ctx || Number(selected.context_length) || 0, selected.id),
         { ...countHeaders, ...metered.headers });
+    }
+    // A host-relay refusal (403) or busy answer (503) is a reason the agent can
+    // act on; relayed raw, OpenCode shows only "Forbidden". Answer it in words.
+    const relayed = relayExplanation(response.status, errText, selected.id);
+    if (relayed) {
+      span.outcome = response.status === 503 ? "busy" : "upstream_err";
+      if (response.status === 503) {
+        let after = RETRY_AFTER_S;
+        try { after = Number(JSON.parse(errText)?.retry_after_seconds) || after; } catch {}
+        return transient(res, payload, 503, relayed, after, { "x-router-refusal": "host-busy", ...metered.headers });
+      }
+      return explain(res, payload, relayed, { "x-router-refusal": "host-refused", ...metered.headers });
     }
     response = new Response(errText, { status: response.status, headers: response.headers });
   }

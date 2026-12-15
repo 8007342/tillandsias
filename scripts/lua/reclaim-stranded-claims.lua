@@ -45,6 +45,13 @@
 --   refused:reclaim-stranded-claims:missing-value:<flag>|bad-ttl:<v>|usage             exit 2
 -- (The .sh's refused-missing-jq is gone: it never used jq.)
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local P = "reclaim-stranded-claims"
 local USAGE = "usage: reclaim-stranded-claims.lua [--apply] [--ttl-hours N] [--now EPOCH]"
 
@@ -82,8 +89,8 @@ local function answers(bin)
     return ok and r.status == "exited" and r.code == 0
 end
 local PLAN
-for _, c in ipairs{ env.get("TILLANDSIAS_PLAN_BIN") or "", env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "",
-                    "target/release/tillandsias-plan", "tillandsias-plan" } do
+for _, c in ipairs{ named_plan_bin() or "", env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "",
+                    "target/release/tillandsias-plan", (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)() } do
     if c ~= "" and answers(c) then PLAN = c; break end
 end
 if not PLAN then cnr("no-plan-binary") end
