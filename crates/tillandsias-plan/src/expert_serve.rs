@@ -406,6 +406,7 @@ pub fn completion_json(id: u64, model: &str, envelope: &Envelope) -> serde_json:
         }],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         "rag_source_commit": envelope.freshness().source_commit(),
+        "verify": envelope.verify_line(),
         "tillandsias_envelope": envelope,
     });
     // ORDER 2778-rds6 (R12): one answer, and metadata saying who answered,
@@ -441,6 +442,7 @@ pub fn sse_body(id: u64, model: &str, envelope: &Envelope) -> String {
     );
     let mut stop = base(serde_json::json!({}), serde_json::json!("stop"));
     stop["rag_source_commit"] = serde_json::json!(envelope.freshness().source_commit());
+    stop["verify"] = serde_json::json!(envelope.verify_line());
     if let Some(by) = envelope.answered_by() {
         stop["answered_by"] = serde_json::json!(by);
     }
@@ -683,7 +685,10 @@ async fn route(
                 .await;
             }
 
-            let envelope = answer_query(&state, &model, &query).await;
+            // 2870-3339: every served answer states its age against HEAD.
+            let envelope = answer_query(&state, &model, &query)
+                .await
+                .with_age_against(&state.cfg.root);
             let id = state.counter.fetch_add(1, Ordering::SeqCst);
             if stream_requested {
                 write_response(

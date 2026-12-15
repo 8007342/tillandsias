@@ -1294,7 +1294,10 @@ const CALLER_HEAD_ENV: &str = "TILLANDSIAS_CALLER_HEAD";
 /// exists.
 fn stamp_frame(envelope: answer::Envelope, root: &Path) -> answer::Envelope {
     let commit = envelope.freshness().source_commit().to_string();
-    let envelope = envelope.with_default_citation_commit(&commit);
+    // 2870-3339: every emitted answer states its age against this HEAD.
+    let envelope = envelope
+        .with_default_citation_commit(&commit)
+        .with_age_against(root);
     let Ok(caller_head) = std::env::var(CALLER_HEAD_ENV) else {
         return envelope;
     };
