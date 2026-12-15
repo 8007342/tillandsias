@@ -30,12 +30,20 @@ local function declared(n)
     if ok and type(v) == "string" and v ~= "" then return v end
     return nil
 end
+-- The frozen Lua's order: the shared resolver when lib/lua/common/fixture.lua
+-- loads, else TILLANDSIAS_PLAN_BIN read directly (the plan-only lane litmus runs
+-- this from a scratch repo that copies only mofull_host/git/proc/shell, so
+-- common.fixture is absent and the lane names the binary only there), then the
+-- runner. 2872-ntxp: without the direct read the lane refused no-plan-binary.
 local function named_plan_binary()
     local ok, fx = pcall(require, "common.fixture")
-    if ok then return fx.named_plan_binary() end
-    return nil
+    if ok then
+        local b = fx.named_plan_binary()
+        if b then return b end
+    end
+    return declared("TILLANDSIAS_PLAN_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua/common/fixture.lua is absent
 end
-local PLAN = declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or named_plan_binary() or ""
+local PLAN = named_plan_binary() or declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 -- the frozen Lua's own fallback order: the checkout's builds
 for _, p in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
     if PLAN == "" and fs.exists(p) then PLAN = p end

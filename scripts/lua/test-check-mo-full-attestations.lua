@@ -18,7 +18,8 @@
 -- check-mo-full-attestations subcommand, and LUA a shim that execs it. Every
 -- scenario also runs the Lua it replaced, frozen at FROZEN, and one arm per
 -- scenario requires identical stdout and exit code. EQUIV-CONTROL shows a
--- planted one-byte difference is caught by the same comparison.
+-- planted one-byte difference is caught by the same comparison. LANE-SHAPED
+-- EQUIV repeats it in the plan-only lane's stripped scratch repo.
 --
 -- Verdict: ok:mo-full-attestations-parity:<n> arms | violation:...:<n>-failed
 
@@ -193,6 +194,44 @@ local rc_ = T:run{ PLAN, "script", "run", FROZEN, cwd = ROOT, env = ENV, timeout
 T:arm("real tree: EQUIV, the subcommand matches the frozen Lua (roster note included)",
     same({ code = rb.code, out = text.trim(rb.stdout or "") }, { code = rc_.code, out = text.trim(rc_.stdout or "") }),
     "subcommand [" .. text.trim(rb.stdout or "") .. "] | frozen [" .. text.trim(rc_.stdout or "") .. "]")
+-- LANE-SHAPED EQUIV (2872-ntxp, PR #2447 eviction): the plan-only push lane
+-- runs the shim from a scratch repo that copies ONLY the shim and the
+-- mofull_host/git/proc/shell common modules — no common.fixture, no target/ —
+-- with TILLANDSIAS_PLAN_BIN as the sole name for the binary, and a RELATIVE
+-- script path. The shim once ignored TILLANDSIAS_PLAN_BIN there and refused
+-- could-not-run:mo-full-attestations:no-plan-binary on an append-only extension.
+local LN = T:scratch("lane")
+local LREPO = LN.abs .. "/repo"
+T:run{ "git", "init", "-q", "-b", "main", LREPO, env = ENV }
+for _, d in ipairs{ "scripts", "scripts/lua", "scripts/lua/testdata", "scripts/lua/testdata/frozen-lua", "lib", "lib/lua", "lib/lua/common", "plan", "plan/mo-full-attestations.d" } do
+    fs.mkdir(LN.rel .. "/repo/" .. d)
+end
+fs.write(LN.rel .. "/repo/scripts/lua/check-mo-full-attestations.lua", fs.read("scripts/lua/check-mo-full-attestations.lua"))
+fs.write(LN.rel .. "/repo/scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua", fs.read("scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua"))
+for _, mod in ipairs{ "mofull_host", "git", "proc", "shell" } do
+    fs.write(LN.rel .. "/repo/lib/lua/common/" .. mod .. ".lua", fs.read("lib/lua/common/" .. mod .. ".lua"))
+end
+local LE = { PATH = ENV.PATH, HOME = ENV.HOME, GIT_CONFIG_NOSYSTEM = "1", MO_FULL_HOST = "fixture-nonledger-host",
+    TILLANDSIAS_PLAN_BIN = PLAN, TILLANDSIAS_SCRIPT_RUNNER_BIN = "" }
+local LEDGER_REL = LN.rel .. "/repo/plan/mo-full-attestations.d/fixturehost.md"
+local function lane(name, body, want_ok)
+    fs.write(LEDGER_REL, body)
+    local b = T:run{ PLAN, "script", "run", "scripts/lua/check-mo-full-attestations.lua", cwd = LREPO, env = LE, timeout_ms = 60000 }
+    local c = T:run{ PLAN, "script", "run", "scripts/lua/testdata/frozen-lua/check-mo-full-attestations.lua", cwd = LREPO, env = LE, timeout_ms = 60000 }
+    local bo, co = { code = b.code, out = text.trim(b.stdout or "") }, { code = c.code, out = text.trim(c.stdout or "") }
+    local ok = bo.code == 0 and bo.out:sub(1, 23) == "ok:mo-full-attestations"
+    T:arm("lane " .. name .. ": " .. (want_ok and "accepted" or "refused") .. " by the shim (no common.fixture, TILLANDSIAS_PLAN_BIN only)",
+        ok == want_ok and not bo.out:find("could-not-run", 1, true),
+        "shim rc=" .. tostring(bo.code) .. " [" .. bo.out .. "] " .. text.trim(b.stderr or ""))
+    T:arm("lane " .. name .. " (EQUIV: the shim's subcommand matches the frozen Lua, stdout and rc)", same(bo, co),
+        "shim rc=" .. tostring(bo.code) .. " [" .. bo.out .. "] | frozen rc=" .. tostring(co.code) .. " [" .. co.out .. "]")
+end
+local LBASE = H1 .. m("COMPLETE", A, "main", A)
+lane("base-ledger", LBASE, true)
+lane("append-only-extension", LBASE .. "\n" .. H2 .. m("COMPLETE", B, "main", B), true)
+lane("NEGATIVE modified-existing-marker", H1 .. m("COMPLETE", A, "main", B) .. "\n" .. H2 .. m("COMPLETE", B, "main", B), false)
+lane("NEGATIVE deleted-existing-marker", H1 .. "\n" .. H2 .. m("COMPLETE", B, "main", B), false)
+
 -- EQUIV-CONTROL: one byte of one recorded subcommand verdict changed must fail same()
 local p1 = equiv_seen[1]
 local planted = { code = p1.b.code, out = (p1.b.out:sub(1, 1) == "o" and "O" or "o") .. p1.b.out:sub(2) }
