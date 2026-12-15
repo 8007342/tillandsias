@@ -21,6 +21,9 @@ description: >
   the ratchet is the plan binary's check-shell-ratchet subcommand, and every run
   also runs the frozen Lua it replaced: EQUIV requires identical stdout and exit
   code, and EQUIV-CONTROL shows a planted one-byte difference is caught.
+  STRIPPED and STALE-BINARY pin the shim: with no binary named it finds the
+  one beside its checkout, and with a binary that predates the subcommand it
+  runs the frozen Lua; each has a negative control.
 severity: high
 size: quick
 
@@ -35,7 +38,7 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: shell-ratchet-fixture-present"
 
-  - step: "the twelve arms hold"
+  - step: "the fourteen arms hold"
     command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-shell-ratchet.lua"
     timeout_ms: 600000
-    expected_behavior: "ok:shell-ratchet-fixture:12"
+    expected_behavior: "ok:shell-ratchet-fixture:14"

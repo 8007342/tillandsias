@@ -32,6 +32,10 @@
 --                dropping the lines is accepted (1577-57u3)
 --  10 EQUIV      every run above also ran the frozen Lua (2872-847h): identical
 --                stdout and rc, and a planted one-byte change is caught
+--  11 STRIPPED   no binary named: the shim finds the one beside its checkout;
+--                control: beside no target/, could-not-run
+--  12 STALE-BIN  a binary without the subcommand: the frozen Lua runs instead;
+--                control: frozen file gone, could-not-run:stale-binary
 --
 -- WHY ARMS 3, 4 AND 6 WERE RED ON TRUNK (1580-8hra, measured): one real tree
 -- file. openspec/litmus-tests/litmus-reset-state-contract.yaml piped a
@@ -301,6 +305,40 @@ check("STALE: deleting " .. sv .. " without lowering its floor is refused as sta
     st_rc == 1 and has_line(st_o, "violation:shell-ratchet:stale-floor:" .. sv) and st_e:find("--dump-floors", 1, true) ~= nil
         and rc == 0 and grep(o, [[^ok:shell-ratchet:]]) ~= nil,
     "stale rc=" .. st_rc .. " out=[" .. st_o .. "]; lowered rc=" .. rc .. " out=[" .. o .. "]")
+
+-- ── ARMS 11-12: the shim's two protections (2872-847h) ────────────────────────
+-- Run outside ratchet(): neither is the subcommand, so neither is an EQUIV pair.
+seed("s11")
+local function shim_run(script, env_over)
+    local e = { TILLANDSIAS_REPO_ROOT = W .. "/s11" }
+    for k, v in pairs(env_over) do e[k] = v end
+    local r = run({ PLAN, "script", "run", script }, { cwd = W .. "/s11", env = e })
+    return (r.status == "exited" and r.code or -1), text.trim(r.stdout or ""), (r.stderr or "")
+end
+local _, base_o = run_ratchet(RATCHET, "s11", {})
+base_o = text.trim(base_o)
+local STRIP = { TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", CARGO_TARGET_DIR = "", PATH = "/usr/bin:/bin" }
+-- 11 STRIPPED: no binary named anywhere, so the shim finds the one beside its
+-- own checkout. Control: the scratch copy of the shim, whose checkout (s11)
+-- has no target/, finds nothing and says could-not-run, never ok.
+local st_rc2, st_o2 = shim_run(RATCHET, STRIP)
+local nc_rc, nc_o = shim_run(W .. "/s11/" .. RATCHET_REL, STRIP)
+check("STRIPPED: with no plan binary named, the shim uses the one beside its checkout and gives the same verdict; its scratch copy, beside no target/, is could-not-run",
+    st_rc2 == 0 and st_o2 == base_o and base_o ~= "" and nc_rc == 3 and nc_o == "could-not-run:shell-ratchet:no-plan-binary",
+    "stripped rc=" .. st_rc2 .. " [" .. st_o2 .. "] want [" .. base_o .. "]; control rc=" .. nc_rc .. " [" .. nc_o .. "]")
+-- 12 STALE: a binary that answers "unknown subcommand" for check-shell-ratchet
+-- (and runs everything else as the real one) makes the shim run the frozen
+-- Lua, with the same verdict. Control: the scratch copy of the shim, its frozen
+-- file deleted, says could-not-run:shell-ratchet:stale-binary.
+local FAKE = W .. "/stale-plan"
+fs.write(REL .. "/stale-plan", "#!/bin/sh\nif [ \"$1\" = check-shell-ratchet ]; then echo \"error: unknown subcommand 'check-shell-ratchet'\" >&2; exit 2; fi\nexec \"" .. PLAN .. "\" \"$@\"\n")
+must(run({ "chmod", "+x", FAKE }), "chmod the stale binary")
+local sb_rc, sb_o, sb_e = shim_run(RATCHET, { TILLANDSIAS_SCRIPT_RUNNER_BIN = FAKE })
+rm("s11", "scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua")
+local sn_rc, sn_o = shim_run(W .. "/s11/" .. RATCHET_REL, { TILLANDSIAS_SCRIPT_RUNNER_BIN = FAKE })
+check("STALE-BINARY: a binary without the subcommand makes the shim run the frozen Lua (same verdict); with the frozen file gone it is could-not-run:shell-ratchet:stale-binary",
+    sb_rc == 0 and sb_o == base_o and sn_rc == 3 and sn_o == "could-not-run:shell-ratchet:stale-binary",
+    "fallback rc=" .. sb_rc .. " [" .. sb_o .. "] want [" .. base_o .. "] err=[" .. sb_e:sub(1, 200) .. "]; control rc=" .. sn_rc .. " [" .. sn_o .. "]")
 
 -- ── ARM 10: EQUIVALENCE with the frozen Lua (2872-847h) ─────────────────────
 if not fs.exists("scripts/lua/testdata/frozen-lua/check-shell-ratchet.lua") then

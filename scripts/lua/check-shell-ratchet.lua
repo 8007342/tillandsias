@@ -17,7 +17,10 @@
 -- through. It prefers the runner that is running it (TILLANDSIAS_SCRIPT_RUNNER_BIN,
 -- which build.sh sets for every STEP_LUA), since that binary is the one known
 -- to carry the subcommand; a stale named binary would not. A binary without
--- the subcommand prints no verdict, and the shim says so (could-not-run).
+-- the subcommand answers "unknown subcommand"; the shim then runs the frozen
+-- Lua with the same binary, so a hand run with a stale binary still judges
+-- the tree. In a stripped regime (no binary named) it looks beside its own
+-- checkout first, as check-mo-full-attestations.lua does (2872-ntxp).
 
 local function named_plan_binary()
     local ok, fx = pcall(require, "common.fixture")
@@ -37,7 +40,19 @@ local function probed_plan_binary()
     if ok then local p = fx.plan_binary(); if p and p ~= "" then return p end end
     return nil
 end
-local PLAN = declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or named_plan_binary() or probed_plan_binary()
+-- The checkout this script lives in, when arg[0] is absolute: a fixture's
+-- scratch repo has no target/, and fs.exists refuses a path outside its root,
+-- so test(1) is asked instead.
+local function beside_checkout()
+    local co = ((arg or {})[0] or ""):match("^(.*)/scripts/lua/[^/]+%.lua$")
+    if not (co and (co:sub(1, 1) == "/" or co:match("^%a:[/\\]"))) then return nil end
+    for _, p in ipairs({ co .. "/target/release/tillandsias-plan", co .. "/target/debug/tillandsias-plan" }) do
+        local t = proc.run{ argv = { "test", "-x", p }, timeout_ms = 5000 }
+        if t.status == "exited" and t.code == 0 then return p end
+    end
+    return nil
+end
+local PLAN = declared("TILLANDSIAS_SCRIPT_RUNNER_BIN") or named_plan_binary() or beside_checkout() or probed_plan_binary()
 if not PLAN or PLAN == "" then
     log.raw("[check-shell-ratchet] no plan binary named (TILLANDSIAS_SCRIPT_RUNNER_BIN or TILLANDSIAS_PLAN_BIN): the ratchet is the plan binary's check-shell-ratchet subcommand (2872-847h)")
     verdict.emit("could-not-run:shell-ratchet:no-plan-binary", 3)
@@ -54,6 +69,22 @@ local r = proc.run(spec)
 if r.status ~= "exited" then
     log.raw("[check-shell-ratchet] " .. PLAN .. " check-shell-ratchet did not exit (" .. tostring(r.status) .. "): " .. (r.stderr or ""))
     verdict.emit("could-not-run:shell-ratchet:subcommand-" .. tostring(r.status), 3)
+end
+if text.trim(r.stdout or "") == "" and (r.stderr or ""):find("unknown subcommand", 1, true) then
+    -- a binary older than 2872-847h: run the frozen Lua with it
+    local script = (arg or {})[0] or ""
+    local frozen = (script:match("^(.*)/[^/]+$") or "scripts/lua") .. "/testdata/frozen-lua/check-shell-ratchet.lua"
+    local t = proc.run{ argv = { "test", "-f", frozen }, cwd = spec.cwd, timeout_ms = 5000 }
+    if not (t.status == "exited" and t.code == 0) then
+        log.raw("[check-shell-ratchet] " .. PLAN .. " predates the check-shell-ratchet subcommand and the frozen fallback " .. frozen .. " is absent: rebuild the plan binary")
+        verdict.emit("could-not-run:shell-ratchet:stale-binary", 3)
+    end
+    local fargv = { PLAN, "script", "run", frozen }
+    if #arg > 0 then fargv[#fargv + 1] = "--"; for i = 1, #arg do fargv[#fargv + 1] = arg[i] end end
+    r = proc.run{ argv = fargv, cwd = spec.cwd, env = spec.env, timeout_ms = 300000 }
+    if r.status ~= "exited" then
+        verdict.emit("could-not-run:shell-ratchet:fallback-" .. tostring(r.status), 3)
+    end
 end
 for _, l in ipairs(text.lines(r.stderr or "")) do log.raw(l) end
 local lines = text.lines(r.stdout or "")
