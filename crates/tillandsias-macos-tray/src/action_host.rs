@@ -1943,6 +1943,8 @@ async fn run_pty_attach(
         Ok(mut o) => {
             // 1955-cfhf: the guest child's environment is exactly `env`.
             o.env.extend(extra_env);
+            // 2869-gbh4: the forge learns which Mac it runs on.
+            o.env.extend(crate::host_identity::env_pairs());
             o
         }
         Err(refused) => {

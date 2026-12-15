@@ -1978,7 +1978,10 @@ WantedBy=multi-user.target
         // tillandsias-headless main.rs.
         let gpu_env =
             inference_gpu_unit_line(std::env::var("TILLANDSIAS_INFERENCE_GPU").ok().as_deref());
-        let headless_unit = headless_unit_text(gpu_env);
+        // 2869-gbh4: the vsock daemon launches lanes opened over the control
+        // wire, so it carries this host's name and OS as launcher inputs.
+        let identity_env = crate::host_identity::unit_env_lines(&crate::host_identity::env_pairs());
+        let headless_unit = headless_unit_text(&format!("{gpu_env}{identity_env}"));
         self.wsl_root_write(
             "/etc/systemd/system/tillandsias-headless.service",
             &headless_unit,

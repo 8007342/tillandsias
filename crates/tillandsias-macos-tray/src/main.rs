@@ -29,6 +29,9 @@ mod diagnose;
 mod guest_binary;
 #[cfg(target_os = "macos")]
 mod guest_exec_relay;
+// 2869-gbh4: this Mac's name and OS, passed to every forge the tray launches.
+#[cfg(target_os = "macos")]
+mod host_identity;
 #[cfg(target_os = "macos")]
 mod installation_uuid;
 // 2714-v64k: the forge -> host Lemonade relay (opt-in TILLANDSIAS_LEMONADE_RELAY=1).
