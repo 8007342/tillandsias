@@ -797,11 +797,44 @@ async function inventory(signal) {
   for (const m of chat) {
     const now = h?.loaded.find(l => l.id === m.id)?.ctx;
     if (now > 0) m.context_length = now;
-    else if (PROFILE.chat_ctx_size && hosted.has(m.id)) m.context_length = PROFILE.chat_ctx_size;
+    // 2875-3w9v: a model's own param_set ctx_size, else the profile's.
+    else if (hosted.has(m.id) && (seqShape(m.id).ctx || PROFILE.chat_ctx_size)) m.context_length = seqShape(m.id).ctx || PROFILE.chat_ctx_size;
   }
   return chat;
 }
 const outputLimit = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2875-3w9v: what ONE sequence of a model can hold, which is what OpenCode's
+// limit.context must say so it compacts BEFORE lemond refuses. A model's
+// ctx_size is the server's whole KV pool. Without --kv-unified llama-server
+// splits it evenly: each of -np N slots gets ctx/N. With --kv-unified the N
+// slots share one pool, so a sequence can grow past ctx/N only while its
+// siblings are small. The advertised share is its own slot plus
+// SEQ_SPARE_SLOTS siblings' slots, less SEQ_HEADROOM_PERCENT for the siblings'
+// growth (the same 10% experts_rungs::HEADROOM_PERCENT keeps on a GPU pool),
+// never above ctx: linux-cuda's Qwen4-35B-A3B (131072, np 4, unified) says
+// 58982, comfortably above OpenCode's ~42.3k first turn, while 131072/4 =
+// 32768 would refuse that turn outright; its Qwen3-4B (32768) says 14745. One
+// slot is the whole pool, as before. A model with no ctx keeps today's limit.
+const SEQ_SPARE_SLOTS = 1, SEQ_HEADROOM_PERCENT = 10;
+function seqLimit(ctx, np, unified) {
+  ctx = Math.floor(Number(ctx) || 0);
+  if (ctx <= 0) return 0;
+  const n = Math.max(1, Math.floor(Number(np) || 1));
+  if (n === 1) return ctx;
+  if (!unified) return Math.floor(ctx / n);
+  return Math.min(ctx, Math.floor(ctx / n * (1 + SEQ_SPARE_SLOTS) * (100 - SEQ_HEADROOM_PERCENT) / 100));
+}
+// A model's server shape from the role map: its default (not _treatment)
+// param_set, else the --parallel / -np and --kv-unified of its llamacpp_args.
+function seqShape(id) {
+  for (const f of Object.values(PROFILE.param_sets || {})) {
+    if (f && f.model === id && f._treatment !== true)
+      return { ctx: Number(f.ctx_size) || 0, np: Number(f.np) || 1, unified: f.kv_unified === 1 };
+  }
+  const a = String(PROFILE.llamacpp_args?.[id] ?? "");
+  const np = Number(a.match(/(?:^|\s)(?:--parallel|-np)[\s=]+(\d+)(?:\s|$)/)?.[1]) || 1;
+  return { ctx: 0, np, unified: /(?:^|\s)(?:--kv-unified|-kvu)(?:\s|$)/.test(a) };
+}
 async function limits(signal) {
   let models = [];
   try { models = await inventory(signal); } catch (e) { if (signal.aborted) throw e; }
@@ -810,8 +843,11 @@ async function limits(signal) {
   const per = {};
   for (const m of models) {
     const ctx = Number(m.context_length) || 0;
-    if (ctx > 0) per[m.id] = { context: ctx, output: outputLimit(ctx),
-      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && PROFILE.chat_ctx_size ? "profile" : "models" };
+    if (!(ctx > 0)) continue;
+    const shape = seqShape(m.id);
+    const seq = seqLimit(ctx, shape.np, shape.unified);
+    per[m.id] = { context: seq, output: outputLimit(seq), ctx_size: ctx, np: shape.np, kv_unified: shape.unified,
+      source: loaded.get(m.id) > 0 ? "live" : hosted.has(m.id) && (shape.ctx || PROFILE.chat_ctx_size) ? "profile" : "models" };
   }
   const roleCtx = Object.entries(per).filter(([id]) => hosted.has(id)).map(([, v]) => v);
   const pool = roleCtx.length ? roleCtx : Object.values(per);
