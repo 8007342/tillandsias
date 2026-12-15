@@ -1,0 +1,26 @@
+packets:
+  - packet_id: forge-push-affordances-gh-shim-and-named-alternatives
+    order: 2865-vqbj
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    owner_host: yolanda
+    pickup_role: windows
+    capability_tags: [forge, image, refusals]
+    title: "Forge push affordances: a gh shim that names the push lane, and every forge refusal names its alternative"
+    context: |
+      Operator 2026-12-14, from watching a local-model agent in a forge (relayed by macuahuitl-fedora).
+      Forges have no GitHub token by design, yet the image ships gh, so an agent that reaches for gh hangs
+      or gets an auth prompt. (a) A gh shim prints one line and exits non-zero:
+      "no gh needed here: commit, then git push origin HEAD:work/<order>; the coordinator opens the PR".
+      (b) Forge refusal strings (refused:...) that carry no remedy:/instead line get one.
+    next_action: "Ship images/default/cli/gh ahead of /usr/bin/gh; add remedies; Lua fixture with a shim arm and a remedy-less-refusal arm."
+    exit_criteria:
+      - "gh in the forge prints the one line, exits non-zero, never prompts"
+      - "no refused: emitter under images/default lacks a remedy/instead line within its window"
+    verifiable_closure: "scripts/lua/test-forge-push-affordances.lua"
+    unscoreable: "the fixture is the verifier; image rebuild needed to observe the shim live"
+    events:
+    - {type: filed, ts: "2026-12-14T15:00:00Z", host: yolanda, summary: "filed from coordinator relay of operator direction 2026-12-14"}
+    - {type: claim, ts: "2026-12-14T15:00:01Z", host: yolanda, summary: "claimed by yolanda at filing"}

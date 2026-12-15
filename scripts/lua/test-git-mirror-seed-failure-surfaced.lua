@@ -10,7 +10,7 @@
 --   1 MARKER    the marker the launcher searches for
 --               (GIT_MIRROR_SEED_FAILURE_MARKER, main.rs) is the one
 --               images/git/entrypoint.sh prints (`retry_msg "<marker> ..."`), in
---               BOTH of the mirror's failure arms
+--               ALL THREE of the mirror's failure arms
 --   2 GATE      adopted_mirror_outcome (the one probe of a mirror another
 --               launch started, 1922-unwt) reads the mirror log (.log_tail) and
 --               calls last_seed_failure for its failed outcome
@@ -48,7 +48,7 @@ local function judge(main_src, entry_src)
         return nil, 0, 0, 0, why
     end
     local arms = count(entry_src, 'retry_msg "' .. marker)
-    if arms < 2 then why[#why + 1] = "entrypoint.sh prints [" .. marker .. "] in " .. arms .. " arms (want both: auth-refused and generic)" end
+    if arms < 3 then why[#why + 1] = "entrypoint.sh prints [" .. marker .. "] in " .. arms .. " arms (want all three: auth-refused, tls-to-proxy (2832-kbtq) and generic)" end
     local body = main_src:match("\n(async fn adopted_mirror_outcome%(.-\n})\n") or ""
     local calls = count(body, "last_seed_failure(&tail.lines)")
     local logs = count(body, ".log_tail(container_name")
@@ -60,7 +60,7 @@ end
 
 local main_src, entry_src = fs.read(MAIN) or "", fs.read(ENTRY) or ""
 local marker, arms, calls, logs, why = judge(main_src, entry_src)
-if marker and arms >= 2 then ok("1: the mirror prints the launcher's marker [" .. marker .. "] in " .. arms .. " failure arms")
+if marker and arms >= 3 then ok("1: the mirror prints the launcher's marker [" .. marker .. "] in " .. arms .. " failure arms")
 else bad("1: " .. table.concat(why, "; ")) end
 if calls >= 1 and logs >= 1 then
     ok("2: the adopted-mirror refusal reads the mirror log and surfaces its seed failure (" .. calls .. " call)")
@@ -71,9 +71,9 @@ local one_arm = marker and entry_src:gsub('retry_msg "' .. marker:gsub("%p", "%%
 local _, m_arms = judge(main_src, one_arm)
 local one_call = main_src:gsub("last_seed_failure%(&tail%.lines%)", "last_seed_failure_removed(&tail.lines)", 1)
 local _, _, m_calls = judge(one_call, entry_src)
--- Today there are exactly two arms and one call, so stripping one of each
+-- Today there are exactly three arms (2832-kbtq added tls-to-proxy) and one call, so stripping one of each
 -- drops below the floor; if either grows, this arm says so instead of passing.
-if marker and m_arms == arms - 1 and m_arms < 2 and m_calls == calls - 1 and m_calls < 1 then
+if marker and m_arms == arms - 1 and m_arms < 3 and m_calls == calls - 1 and m_calls < 1 then
     ok("3: a failure arm without the marker and a gate body without the call are each refused (" .. m_arms .. " arm, " .. m_calls .. " calls)")
 else
     bad("3: mutants were not refused, or the floor moved (arms " .. tostring(arms) .. "->" .. tostring(m_arms)

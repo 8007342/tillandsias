@@ -190,6 +190,7 @@ specs:
   - litmus:plan-binary-rebuild-while-running
   - litmus:gate-step-declared-inputs-are-mutation-proven
   - litmus:stack-ledger-scoped-ratchet
+  - litmus:no-direct-plan-bin-env-ratchet
   - litmus:stale-plan-binary-remedy-names-the-host-rebuild
   - litmus:release-is-one-cloud-build
   - litmus:build-floor
@@ -257,6 +258,7 @@ specs:
   - litmus:stable-channel-shape
   - litmus:promote-stable-enqueues-website-update
   - litmus:smoke-release-channel-shape
+  - litmus:windows-release-extract-without-unzip
   - litmus:cycle-batch-triage-shape
   - litmus:harness-affinity-selection-shape
   - litmus:capability-routing-shape
@@ -273,6 +275,7 @@ specs:
   - litmus:fragment-ts-skew
   - litmus:preflight-front-door
   - litmus:preflight-declarations-host-sed
+  - litmus:no-loopback-ip-literal
   - litmus:preflight-runs-or-names-the-capability
   - litmus:litmus-expression-pinning-enforcement-shape
   - litmus:litmus-bindings-reconciliation-shape
@@ -530,6 +533,7 @@ specs:
 - spec_id: forge-environment-discoverability
   status: active
   litmus_tests:
+  - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape
   - litmus:forge-environment-discoverability-shape
@@ -555,6 +559,7 @@ specs:
   - litmus:forge-experts-stale-source-honesty
   - litmus:forge-experts-discoverability-shape
   - litmus:forge-experts-ephemerality-shape
+  - litmus:forge-facts-affordances
   - litmus:plan-answer-envelope-citability
   - litmus:citation-frame-and-caller-relation
   - litmus:methodology-path-query-citability
@@ -569,6 +574,7 @@ specs:
   - litmus:generic-index-deterministic-subset
   - litmus:mcp-usage-telemetry-shape
   - litmus:mcp-transport-death-trace-shape
+  - litmus:usage-log-refusal-class-shape
   coverage_ratio: 80
   last_verified: '2026-08-10'
 - spec_id: forge-forward-compat
@@ -638,6 +644,7 @@ specs:
   litmus_tests:
   - litmus:gh-auth-script-smoke
   - litmus:gh-auth-script-shape
+  - litmus:credential-probe-never-erases
   coverage_ratio: 67
   last_verified: '2026-05-29'
 - spec_id: git-mirror-service
@@ -774,13 +781,18 @@ specs:
   - litmus:inference-policy-router-invariants-shape
   - litmus:inference-policy-router-implementation
   - litmus:local-models-role-map
+  - litmus:opencode-local-lanes-parallel-experts
   - litmus:render-surfaces-from-cap
   - litmus:local-models-experts-context
   - litmus:local-experts-lemonade-backend
+  - litmus:forge-embed-model-backend
   - litmus:forge-opencode-router-mode
+  - litmus:forge-router-transient-retry
   - litmus:lemonade-warmth-linux-shape
   - litmus:capability-record-shape
   - litmus:experts-rungs-no-host-names
+  - litmus:experts-permissive-auto-download
+  - litmus:experts-plan-prefers-present
   - litmus:capability-resource-served
   - litmus:capability-relay-and-refresh
   - litmus:capability-relay-disarm
@@ -905,9 +917,6 @@ specs:
   - litmus:build-test-timing-telemetry-shape
   - litmus:cycle-metrics-recurrence-shape
   - litmus:cycle-metrics-experts-parity
-  - litmus:credential-upstream-auth-parity
-  - litmus:credential-secret-service-parity
-  - litmus:credential-store-note-parity
   - litmus:cycle-metrics-flow-parity
   - litmus:order-id-collision-free
   - litmus:ledger-fragment-convergence
@@ -1424,6 +1433,7 @@ specs:
   litmus_tests:
   - litmus:observability-convergence-shape
   - litmus:observability-convergence-script-shape
+  - litmus:centicolon-grader-attribution
   coverage_ratio: 75
   last_verified: '2026-05-31'
 - spec_id: observability-metrics
@@ -1555,10 +1565,13 @@ specs:
   - litmus:spec-index-step-reprobes-embed-endpoint
   - litmus:spec-index-store-persists-across-forges
   - litmus:spec-index-not-ready-while-building
+  - litmus:codex-mcp-spec-index-root
   - litmus:spec-index-build-window
+  - litmus:forge-expert-corpus-build-window
   - litmus:forge-experts-image-binary
   - litmus:experts-acceptance-a-frozen-set
   - litmus:experts-acceptance-a-retrieval
+  - litmus:experts-retrieval-b-frozen-set
   coverage_ratio: 100
   last_verified: '2026-08-28'
 - spec_id: command-runtime

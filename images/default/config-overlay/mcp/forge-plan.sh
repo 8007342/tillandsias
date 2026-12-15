@@ -285,7 +285,17 @@ record_expert_call() {
     # must not fail the tool call. `server=forge-plan` tags this row so
     # cycle-metrics can attribute it per server; the confidence/citations
     # trailer is preserved for this file's existing consumers.
-    mcp_log_usage "forge-plan" "$_rec_tool" "$_rec_outcome" "" "$_rec_conf" "${_rec_cites:-0}"
+    # 2840-98m2: the refusal class is a token from the shared classifier; the
+    # answer text itself is never passed to the writer.
+    _rec_refusal=""
+    case "$_rec_conf" in
+        unsupported | not-ready)
+            if command -v mcp_refusal_class >/dev/null 2>&1; then
+                _rec_refusal="$(mcp_refusal_class "$_rec_result")"
+            fi
+            ;;
+    esac
+    mcp_log_usage "forge-plan" "$_rec_tool" "$_rec_outcome" "" "$_rec_conf" "${_rec_cites:-0}" "$_rec_refusal"
     return 0
 }
 
@@ -457,7 +467,7 @@ experts_state_line() {
             fi
             ;;
         degraded:*) printf 'degraded(%s)\n' "${state#degraded:}" ;;
-        *) printf 'degraded(not-built)\n' ;;
+        *) printf 'degraded(not-built:never-started)\n' ;;
     esac
 }
 
@@ -489,7 +499,7 @@ binary_missing_error() {
             printf '  NOT APPLICABLE: this project has no crates/tillandsias-plan, so there is no\n'
             printf '  plan expert to build. The forge-plan MCP server has nothing to serve here.\n'
             ;;
-        'degraded(not-built)')
+        'degraded(not-built'*)
             printf '  The expert build never started in this container (no project clone in this\n'
             printf '  lane, or the launch predates the build step). Build it by hand from the\n'
             printf '  checkout: cargo build --release -p tillandsias-plan &&\n'
@@ -619,7 +629,7 @@ plan_answer_envelope() {
             'degraded(no-plan-crate)')
                 hint="NOT APPLICABLE: this project has no crates/tillandsias-plan, so there is no plan expert here."
                 ;;
-            'degraded(not-built)')
+            'degraded(not-built'*)
                 hint="The expert build never started in this container. Build it by hand: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}"
                 ;;
             *)

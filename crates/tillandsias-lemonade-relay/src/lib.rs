@@ -607,6 +607,23 @@ pub fn health_with_profile(projected: String, profile: Option<&str>) -> String {
     }
 }
 
+/// ORDER 2848-iybw: the host's residency pick as `tillandsias_home_model`
+/// (null: embedder only) and `tillandsias_budget_mib`. None, or a body that
+/// is not a JSON object: unchanged.
+pub fn health_with_residency(projected: String, pick: Option<(Option<String>, u64)>) -> String {
+    let Some((home, budget)) = pick else {
+        return projected;
+    };
+    match serde_json::from_str::<serde_json::Value>(&projected) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("tillandsias_home_model".into(), home.into());
+            m.insert("tillandsias_budget_mib".into(), budget.into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => projected,
+    }
+}
+
 pub fn project_health(body: &[u8]) -> Result<String, String> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|e| format!("bad /health json: {e}"))?;
@@ -1301,6 +1318,10 @@ impl Relay {
                     let body = health_with_profile(
                         body,
                         self.chat_guard.as_ref().and_then(|g| g.profile()),
+                    );
+                    let body = health_with_residency(
+                        body,
+                        self.chat_guard.as_ref().and_then(|g| g.residency()),
                     );
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -2021,7 +2042,8 @@ async fn dial_worker<D, F, S>(
 pub mod chat;
 pub mod embed;
 pub use chat::{
-    AdmitError, ChatGuard, ChatPermit, ChatPolicy, chat_load_body, chat_load_body_with_args,
+    AdmitError, ChatGuard, ChatPermit, ChatPolicy, RoomCheck, chat_load_body,
+    chat_load_body_with_args,
 };
 
 #[cfg(test)]

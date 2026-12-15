@@ -1574,6 +1574,22 @@ if [ -r "$_tlc_embed_lib" ]; then
     trace_lifecycle "embed-endpoint" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
 fi
 unset _tlc_embed_lib
+# ORDER 2844-7aax: the default follows the backend. A Lemonade endpoint gets a
+# Lemonade id (embed_model_for_backend), and an inherited ollama name against
+# Lemonade is refused by name and replaced; nomic-embed-text stays the ollama
+# default only.
+if declare -F embed_model_guard >/dev/null 2>&1; then
+    if [ -n "${TILLANDSIAS_EMBED_MODEL:-}" ] \
+        && ! _tlc_guard="$(embed_model_guard "${TILLANDSIAS_EMBED_ENDPOINT:-}" "$TILLANDSIAS_EMBED_MODEL")"; then
+        trace_lifecycle "embed-model" "$_tlc_guard"
+        unset TILLANDSIAS_EMBED_MODEL
+    fi
+    unset _tlc_guard
+    if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
+        TILLANDSIAS_EMBED_MODEL="$(embed_model_for_backend "${TILLANDSIAS_EMBED_ENDPOINT:-}")"
+        export TILLANDSIAS_EMBED_MODEL
+    fi
+fi
 if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
     # The OLLAMA name — what the inference entrypoint pulls at startup
     # (919-vvyv D1) and what spec-index-ensure.sh embeds the corpus with.
@@ -1599,7 +1615,12 @@ fi
 #   stale-source   the binary built + installed but its compiled `capabilities`
 #                  surface lacks `answer` (or predates the order-569 probe) — the
 #                  checkout predates the expert crate (order 531)
-#   not-built      no build was ever started in this container
+#   no-project-cloned  a non-project session: start_forge_experts_async had
+#                  nothing to build (ORDER 2862-m7m2: written, never implied)
+#   not-built:never-started  RENDERED only, never written: no state file at
+#                  all, so start_forge_experts_async never ran in this
+#                  container (the lane skipped clone_project_from_mirror, or
+#                  the state dir differs between the entrypoint and the reader)
 _forge_experts_set_state() {
     local state="$1" reason="${2:-}"
     mkdir -p "$FORGE_EXPERTS_STATE_DIR" 2>/dev/null || return 0
@@ -1618,7 +1639,7 @@ _forge_experts_set_state() {
 # forge_experts_state_line — render the pinned grammar on stdout.
 # Consumed by inject_startup_context and by the forge-plan MCP wrapper's
 # error text. Always succeeds; an unreadable/absent state file renders
-# `degraded(not-built)` rather than an empty or ambiguous string.
+# `degraded(not-built:never-started)` rather than an empty or ambiguous string.
 forge_experts_state_line() {
     local state="" started=0 now=0 elapsed=0
     if [ -r "$FORGE_EXPERTS_STATE_DIR/state" ]; then
@@ -1647,7 +1668,8 @@ forge_experts_state_line() {
             printf 'degraded(%s)\n' "${state#degraded:}"
             ;;
         *)
-            printf 'degraded(not-built)\n'
+            # ORDER 2862-m7m2: say WHY, never a bare not-built.
+            printf 'degraded(not-built:never-started)\n'
             ;;
     esac
     return 0
@@ -1745,7 +1767,7 @@ generic_project_state_line() {
             printf 'degraded(%s)\n' "${state#degraded:}"
             ;;
         *)
-            printf 'degraded(not-built)\n'
+            printf 'degraded(not-built:never-started)\n'
             ;;
     esac
     return 0
@@ -1890,8 +1912,16 @@ forge_experts_use_image_binary() {
 start_forge_experts_async() {
     if [ -z "${TILLANDSIAS_PROJECT:-}" ] && [ -z "${TILLANDSIAS_PROJECT_PATH:-}" ]; then
         # Non-project session: nothing was cloned, so there is nothing to build.
+        # ORDER 2862-m7m2: the state is WRITTEN before every return, so the
+        # experts line names this instead of an unexplained not-built.
+        _forge_experts_set_state degraded no-project-cloned
+        _generic_project_set_state degraded no-project-cloned
         return 0
     fi
+    # ORDER 2862-m7m2: building is recorded FIRST, before the synchronous
+    # steps below, so no later step can leave the state file unwritten.
+    _forge_experts_set_state building
+    _generic_project_set_state building
     # Order 919-vvyv (D2): the spec-index root decision must run HERE, in the
     # entrypoint shell, so the harness and every MCP server it spawns inherit
     # the same FORGE_SPEC_INDEX_ROOT the backgrounded builder writes to. An
@@ -1907,8 +1937,6 @@ start_forge_experts_async() {
     [ -n "$_fgh_project_dir" ] || _fgh_project_dir="$PWD"
     install_project_guard_hooks "$_fgh_project_dir" || true
     unset _fgh_project_dir
-    _forge_experts_set_state building
-    _generic_project_set_state building
     (
         discover_generic_project >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 2683-3q5h: the image's tillandsias-plan serves unless the
@@ -2337,9 +2365,9 @@ start_expert_serve_fail_soft() {
     esac
     # Something already on the port (an earlier lane, a manual server) is a
     # working endpoint, not an error.
-    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/localhost/${port}") 2>/dev/null; then
         # fd 3 lived only in the probe subshell; nothing leaks here.
-        trace_lifecycle "expert-serve" "skipped (already-listening): 127.0.0.1:${port} is already served"
+        trace_lifecycle "expert-serve" "skipped (already-listening): localhost:${port} is already served"
         return 0
     fi
     # The server's lifetime is stdin EOF (deliberate: `</dev/null` keeps the
@@ -2356,7 +2384,7 @@ start_expert_serve_fail_soft() {
     TILLANDSIAS_EMBED_ENDPOINT="${TILLANDSIAS_EMBED_ENDPOINT:-}" \
         nohup bash -c "tail -f /dev/null | '$bin' expert-serve --port '$port' --root '$project_dir'" \
         >>/tmp/forge-lifecycle.log 2>&1 &
-    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on 127.0.0.1:${port} (root ${project_dir}, pid $!)"
+    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on localhost:${port} (root ${project_dir}, pid $!)"
     return 0
 }
 

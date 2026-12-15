@@ -14,6 +14,11 @@
 --   1 NO-PREFIX  control: a delta without a prefix reuses and verifies
 --   2 PREFIX     the same delta with a prefix reuses and verifies (the bug)
 --   3 WRONG      a reused vector that is not its chunk's is still refused
+--   4 NEAR       2869-6ken: a reused vector equal to its chunk's in all but the
+--                last bits (cosine 0.99999) is ACCEPTED — measured on macuahuitl
+--                2026-12-14, pub~single 0.999991 on nomic-embed-text/CUDA, and the
+--                byte compare refused every delta there, so the index went stale
+--   5 DIMS       a reused vector of another length is refused, never compared
 --
 -- Hermetic: the REAL scripts/spec-index-ensure.sh runs from a scratch
 -- checkout; the chunker (TILLANDSIAS_PLAN_BIN) and curl are stubs. The stub
@@ -90,6 +95,9 @@ local function build(idx, chunk_text, prefix)
     return (r.stdout or "") .. (r.stderr or "")
 end
 
+-- tamper: "wrong" swaps chunk 2's vector for another; "near" nudges its
+-- checksum component by 1 (relative 1e-9: the last-bits drift of a GPU
+-- embedder); "dims" appends a component.
 local function delta(idx, prefix, tamper)
     local o1 = build(idx, FIRST, prefix)
     if not o1:find("ok:spec-index:built:6", 1, true) then return "first build: " .. o1 end
@@ -97,7 +105,11 @@ local function delta(idx, prefix, tamper)
         local cur = text.trim(fs.read(W.rel .. "/" .. idx .. "/current") or "")
         local vp = W.rel .. "/" .. idx .. "/" .. cur .. "/vectors.jsonl"
         local v = text.lines(fs.read(vp) or "")
-        v[2] = "[1,1]"
+        if tamper == "wrong" then v[2] = "[1,1]"
+        elseif tamper == "near" then
+            local a, b = v[2]:match("^%[(%d+),(%d+)%]$")
+            v[2] = "[" .. a .. "," .. tostring(math.tointeger(tonumber(b) + 1)) .. "]"
+        elseif tamper == "dims" then v[2] = v[2]:gsub("%]$", ",0]") end
         fs.write(vp, table.concat(v, "\n") .. "\n")
     end
     return build(idx, SECOND, prefix)
@@ -109,7 +121,13 @@ T:arm("1 NO-PREFIX a delta without a prefix reuses and verifies",
 o = delta("idx-prefix", "search_document: ")
 T:arm("2 PREFIX a delta with a document prefix reuses and verifies",
     o:find("reused=6 embed=1", 1, true) and o:find("identity-verified=5", 1, true) and o:find("ok:spec-index:built:7", 1, true), o)
-o = delta("idx-wrong", "search_document: ", true)
+o = delta("idx-wrong", "search_document: ", "wrong")
 T:arm("3 WRONG a reused vector that is not its chunk's is refused",
+    o:find("blocked:spec-index:delta-identity-mismatch-at-chunk-2", 1, true) ~= nil, o)
+o = delta("idx-near", "search_document: ", "near")
+T:arm("4 NEAR a reused vector within cosine 0.999 of its chunk's re-embed is accepted (2869-6ken)",
+    o:find("identity-verified=5", 1, true) and o:find("ok:spec-index:built:7", 1, true), o)
+o = delta("idx-dims", "search_document: ", "dims")
+T:arm("5 DIMS a reused vector of another length is refused",
     o:find("blocked:spec-index:delta-identity-mismatch-at-chunk-2", 1, true) ~= nil, o)
 T:finish()

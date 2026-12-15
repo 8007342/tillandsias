@@ -42,6 +42,10 @@ if [ "${TILLANDSIAS_FORGE_MSG_DRY_RUN:-}" = "1" ]; then
     exit 0
 fi
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 # shellcheck source=codex-safe-state.sh
 source /usr/local/lib/tillandsias/codex-safe-state.sh
@@ -56,7 +60,6 @@ load_agent_profile   # lib-common; 1517-p83m (the /opt path never existed)
 # Agent attribution for git commit trailers.
 export TILLANDSIAS_AGENT_NAME="OpenAI Codex"
 export TILLANDSIAS_GENERATED_BY="tool=codex"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so the popup terminal stays open long enough to

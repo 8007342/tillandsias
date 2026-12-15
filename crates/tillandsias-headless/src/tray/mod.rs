@@ -408,6 +408,10 @@ struct TrayUiState {
     /// no poll). `LoggingIn` is set locally on the click.
     cloudflare_login: shared_menu::CloudflareLoginState,
     enclave_status: EnclaveStatus,
+    /// Order 2867-9nkg: a Lemonade web client is openable right now (the
+    /// inference container's lemond answers). Refreshed on the root menu's
+    /// AboutToShow, the same event path as the Cloud refresh; no poll.
+    lemonade_web: bool,
     revision: u32,
 }
 
@@ -466,27 +470,31 @@ impl AsyncTaskExecutor {
             .map(|worker| {
                 let shutting_down = shutting_down.clone();
                 let receiver = receiver.clone();
-                std::thread::spawn(move || {
-                    let span = span!(Level::TRACE, "async_task_executor", worker);
-                    let _guard = span.enter();
+                // 2834-hr7z: named, so a /proc reading of the tray attributes it.
+                std::thread::Builder::new()
+                    .name(format!("tray-exec-{worker}"))
+                    .spawn(move || {
+                        let span = span!(Level::TRACE, "async_task_executor", worker);
+                        let _guard = span.enter();
 
-                    loop {
-                        let next = {
-                            let rx = match receiver.lock() {
-                                Ok(rx) => rx,
-                                Err(_) => break, // poisoned — bail this worker
+                        loop {
+                            let next = {
+                                let rx = match receiver.lock() {
+                                    Ok(rx) => rx,
+                                    Err(_) => break, // poisoned — bail this worker
+                                };
+                                rx.recv()
                             };
-                            rx.recv()
-                        };
-                        match next {
-                            // A task still queued at shutdown is dropped, not run.
-                            Ok(_) if shutting_down.load(Ordering::Acquire) => break,
-                            Ok(task) => task(),
-                            // Every sender is gone: the executor shut down.
-                            Err(mpsc::RecvError) => break,
+                            match next {
+                                // A task still queued at shutdown is dropped, not run.
+                                Ok(_) if shutting_down.load(Ordering::Acquire) => break,
+                                Ok(task) => task(),
+                                // Every sender is gone: the executor shut down.
+                                Err(mpsc::RecvError) => break,
+                            }
                         }
-                    }
-                })
+                    })
+                    .expect("spawn a tray executor worker")
             })
             .collect();
 
@@ -1222,10 +1230,18 @@ fn spawn_lane_adoption() {
         let _ = std::thread::Builder::new()
             .name("lane-adoption".into())
             .spawn(|| {
-                loop {
-                    std::thread::sleep(crate::mcp_socket::LANE_ADOPT_TICK);
-                    crate::mcp_socket::adopt_marked_lanes();
-                }
+                // 2834-hr7z: woken by a lane marker being written, and once a
+                // minute for a dead owner; it was a 500 ms poll.
+                let (tx, rx) = std::sync::mpsc::channel();
+                crate::mcp_socket::serve_lane_adoption(
+                    &crate::mcp_socket::mcp_socket_base_dir(),
+                    tx,
+                    rx,
+                    || false,
+                    || {
+                        crate::mcp_socket::adopt_marked_lanes();
+                    },
+                );
             });
         // 2070-mtf9: name every lane an older launcher still serves, at
         // startup and then each minute, once per lane and build.
@@ -1634,24 +1650,30 @@ fn start_control_socket_server(shutdown: Arc<ShutdownLatch>) -> Result<(), Strin
     // @trace spec:signal-handling, spec:vm-provisioning-lifecycle
     let watcher_handle = phase_handle.clone();
     let watcher_shutdown = Arc::clone(&shutdown);
-    std::thread::spawn(move || {
-        watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
-    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("shutdown-watch".to_string())
+        .spawn(move || {
+            watcher_handle.watch_shutdown_and_mark_stopping_blocking(watcher_shutdown);
+        });
 
-    std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            match incoming {
-                Ok(stream) => {
-                    let subscribers = subscribers.clone();
-                    let phase_handle = phase_handle.clone();
-                    std::thread::spawn(move || {
-                        handle_control_connection(stream, subscribers, phase_handle)
-                    });
+    // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
+    let _ = std::thread::Builder::new()
+        .name("control-accept".to_string())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                match incoming {
+                    Ok(stream) => {
+                        let subscribers = subscribers.clone();
+                        let phase_handle = phase_handle.clone();
+                        std::thread::spawn(move || {
+                            handle_control_connection(stream, subscribers, phase_handle)
+                        });
+                    }
+                    Err(err) => warn!(error = %err, "control socket accept failed"),
                 }
-                Err(err) => warn!(error = %err, "control socket accept failed"),
             }
-        }
-    });
+        });
 
     Ok(())
 }
@@ -1777,6 +1799,7 @@ impl TrayUiState {
             login_in_progress: false,
             cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
             enclave_status,
+            lemonade_web: false,
             revision: 1,
         }
     }
@@ -3199,6 +3222,8 @@ const MENU_ID_LOGIN: i32 = 20;
 const MENU_ID_CLOUD_PROJECTS: i32 = 22;
 /// Order 1719-83po. 23 is new: 21 stays retired (see above).
 const MENU_ID_CLOUDFLARE_LOGIN: i32 = 23;
+/// Order 2867-9nkg: the Linux-only `🍋 Lemonade` leaf beside Cloud.
+const MENU_ID_LEMONADE: i32 = 24;
 const MENU_ID_SEPARATOR: i32 = 29;
 const MENU_ID_VERSION: i32 = 30;
 const MENU_ID_QUIT: i32 = 31;
@@ -3214,6 +3239,7 @@ fn shared_id_to_int(id: &str) -> i32 {
         shared_menu::ids::GITHUB_LOGIN => MENU_ID_LOGIN,
         shared_menu::ids::CLOUD_PROJECTS => MENU_ID_CLOUD_PROJECTS,
         shared_menu::ids::CLOUDFLARE_LOGIN => MENU_ID_CLOUDFLARE_LOGIN,
+        crate::lemonade_web::MENU_ITEM_ID => MENU_ID_LEMONADE,
         shared_menu::ids::SEPARATOR => MENU_ID_SEPARATOR,
         shared_menu::ids::VERSION => MENU_ID_VERSION,
         shared_menu::ids::QUIT => MENU_ID_QUIT,
@@ -3301,11 +3327,14 @@ fn shared_menu_items(state: &TrayUiState) -> Vec<shared_menu::MenuItem> {
     if !state.podman_available {
         ui_state.status_text = status_label(&TrayStatusStage::PodmanMissing);
     }
-    match shared_menu::build(&ui_state) {
+    let mut items = match shared_menu::build(&ui_state) {
         shared_menu::MenuStructure::Provisioning { items }
         | shared_menu::MenuStructure::Ready { items }
         | shared_menu::MenuStructure::Failed { items } => items,
-    }
+    };
+    // Order 2867-9nkg: the Linux-only Lemonade leaf, beside Cloud.
+    crate::lemonade_web::insert_menu_item(&mut items, state.lemonade_web);
+    items
 }
 
 /// WIRE-BOUNDARY INVARIANT (944-jaef): no item may map to id 0 (the root's
@@ -3720,6 +3749,38 @@ impl DbusMenuIface {
         // AboutToShow on the root rather than per-submenu. Both paths are
         // event-driven, not polled.
         // @trace spec:tray-ux, spec:remote-projects
+        // Order 2867-9nkg: the root opening re-asks whether a Lemonade web
+        // client is serving, and re-renders only when the answer changed.
+        if id == 0 {
+            let service = self.0.clone();
+            let service_for_task = service.clone();
+            let state_handle = service.state_handle();
+            if service
+                .task_executor
+                .spawn_task(move || {
+                    let serving = crate::lemonade_web::menu_visible(
+                        crate::lemonade_web::container_serving_now(),
+                    );
+                    let changed = {
+                        let mut state = state_handle.lock().expect("tray state lock");
+                        let changed = state.lemonade_web != serving;
+                        if changed {
+                            state.lemonade_web = serving;
+                            state.bump_revision();
+                        }
+                        changed
+                    };
+                    if changed {
+                        let _ = futures::executor::block_on(
+                            service_for_task.rebuild_after_state_change(),
+                        );
+                    }
+                })
+                .is_err()
+            {
+                warn!("task queue full: skipping the Lemonade check on menu open");
+            }
+        }
         if (id == 22 || id == 0) && cloud::cloud_refresh_due(&self.0.snapshot(), false) {
             let service = self.0.clone();
             let service_for_task = service.clone();
@@ -3793,6 +3854,23 @@ impl DbusMenuIface {
                 self.0.shutdown.store(true, Ordering::SeqCst);
                 if let Some(sig) = self.0.signal_shutdown.get() {
                     sig.trigger();
+                }
+            }
+            MENU_ID_LEMONADE => {
+                // Order 2867-9nkg: open (or re-open) the Lemonade web client
+                // window off the DBus thread.
+                let debug = self.0.snapshot().debug;
+                if self
+                    .0
+                    .task_executor
+                    .spawn_task(move || {
+                        if let Err(e) = crate::lemonade_web::open_window(debug) {
+                            warn!("lemonade web client: {e}");
+                        }
+                    })
+                    .is_err()
+                {
+                    warn!("task queue full: skipping the Lemonade window");
                 }
             }
             23 => {
@@ -6945,6 +7023,30 @@ mod tests {
         );
     }
 
+    /// Order 2867-9nkg: the tray's menu carries the `🍋 Lemonade` leaf
+    /// (dbusmenu id 24, right after Cloud) iff a web client is serving.
+    #[test]
+    fn the_lemonade_leaf_follows_the_serving_state() {
+        let mut state = test_state(SelectedAgent::Claude, true);
+        state.is_authenticated = true;
+        state.lemonade_web = true;
+        let items = shared_menu_items(&state);
+        let ids: Vec<i32> = items.iter().map(|i| shared_id_to_int(&i.id)).collect();
+        let cloud = ids
+            .iter()
+            .position(|i| *i == MENU_ID_CLOUD_PROJECTS)
+            .unwrap();
+        assert_eq!(ids[cloud + 1], MENU_ID_LEMONADE, "{ids:?}");
+        assert_eq!(items[cloud + 1].label, "\u{1F34B} Lemonade");
+        // Negative control: nothing serving, no leaf.
+        state.lemonade_web = false;
+        let ids: Vec<i32> = shared_menu_items(&state)
+            .iter()
+            .map(|i| shared_id_to_int(&i.id))
+            .collect();
+        assert!(!ids.contains(&MENU_ID_LEMONADE), "{ids:?}");
+    }
+
     fn test_state(selected_agent: SelectedAgent, forge_available: bool) -> TrayUiState {
         let enclave_status = if forge_available {
             EnclaveStatus::AllHealthy
@@ -6977,6 +7079,7 @@ mod tests {
             login_in_progress: false,
             cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
             enclave_status,
+            lemonade_web: false,
             revision: 1,
         }
     }
@@ -7125,6 +7228,7 @@ mod tests {
                 login_in_progress: self.login_in_progress,
                 cloudflare_login: shared_menu::CloudflareLoginState::Unknown,
                 enclave_status: self.enclave_status,
+                lemonade_web: false,
                 revision: 1,
             }
         }

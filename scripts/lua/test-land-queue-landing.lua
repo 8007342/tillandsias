@@ -1,6 +1,6 @@
--- @trace order:1316-bnzt, order:2398-zvug, spec:ci-release
+-- @trace order:1316-bnzt, order:2868-26c2, order:2398-zvug, order:2835-yu7t, spec:ci-release
 -- inputs: build.sh .gitignore methodology/convergence.yaml methodology/multi-host-development.yaml scripts/allocate-gate-step-prefix.sh scripts/attest-native-lint.sh scripts/build-sidecar.sh scripts/change-class.sh scripts/lua/check-native-lint-attested.lua scripts/check-plan-binary-current.sh scripts/gate-changed.sh scripts/gate-stamp.sh scripts/land-on-platform-branch.sh scripts/land-queue.sh scripts/lib-freeze-paths.sh scripts/lua/check-carried-obligations.lua scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua scripts/lua/test-land-queue-eviction-comment.lua scripts/plan-binary-probe.sh scripts/release-freeze.sh lib/lua/common/ crates/tillandsias-plan/
--- @env PATH HOME TMPDIR
+-- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-land-queue-landing.lua — scripts/land-queue.sh, arms 1-13 of the former
 -- scripts/test-land-queue.sh (split by arm group, 2398-zvug): the landing
@@ -438,6 +438,103 @@ arm("ARM 14g: a bound litmus out of budget before the gate is could-not-run: not
     line(out, "^could%-not%-run:bound%-litmus:#1 rc=3 could%-not%-run:bound%-prebuild%-litmus:litmus%-budget:9%-unrun") and has(out, "(before-gate)")
     and has(out, "land:1 ") and not has(out, "evict:land-queue:1") and gates == 1 and bl_runs == 1,
     "gates=" .. gates .. " bl_runs=" .. bl_runs .. " " .. out)
+
+-- ──────────────────────────────────────────────────────────── ARM 14h/14i
+-- ORDER 2835-yu7t: THE PLAN BINARY IS REFRESHED, AND PROVEN TO BE THE
+-- CANDIDATE'S, BEFORE ANY BOUND LITMUS. Run314 evicted #2353 twice with
+-- could-not-run:stale-plan-binary: its fixtures ran under a binary labelled with
+-- another tree's revision. The refresh, the label probe (build-id vs
+-- source-revision) and the bound litmus each append to one order log.
+local function label_stub(S0, want, have, olog)
+    local p = S0.dir .. "/plan-label"
+    L:write(p, "#!/usr/bin/env bash\ncase \"$1\" in\n  source-revision) echo '0.1.0+" .. want .. "' ;;\n"
+        .. "  build-id) echo label >> " .. q(olog) .. "; echo '0.1.0+" .. have .. "' ;;\n  *) exit 2 ;;\nesac\n", true)
+    return p
+end
+local function label_run(name, order, want, have)
+    local S0 = L:scaffold(name)
+    L:candidate(S0, order, name .. ".txt", "L")
+    L:prs(S0, { { 1, "work/" .. order } })
+    L:gate(S0, "echo gated >> @GATE_LOG@\nexit 0\n")
+    local olog = S0.dir .. "/order.log"
+    L:must(": > " .. q(olog))
+    local o = L:run_queue(S0, {
+        PLAN_REFRESH_CMD = "echo refresh >> " .. q(olog),
+        BOUND_LITMUS_CMD = bl_stub(S0, "echo litmus >> " .. olog .. "\necho 'ok:bound-prebuild-litmus:1 ran'\nexit 0\n"),
+        extra = { TILLANDSIAS_LAND_QUEUE_PLAN_LABEL_BIN = label_stub(S0, want, have, olog) } })
+    return S0, o, text.trim(L:read(olog)), LQ.nlines(L:read(S0.GATE_LOG))
+end
+local S14h, o14h, ord14h, g14h = label_run("arm14h", "1408-hhhh", "1111222233334444", "1111222233334444")
+arm("ARM 14h (control): with a binary labelled with the candidate's own revision the order is refresh, label, litmus, and the candidate LANDS",
+    ord14h == "refresh\nlabel\nlitmus" and has(o14h, "land:1 ") and g14h == 1 and not has(o14h, "plan-binary-skew"),
+    "order=[" .. ord14h .. "] gates=" .. g14h .. " " .. o14h)
+local S14i, o14i, ord14i, g14i = label_run("arm14i", "1409-iiii", "1111222233334444", "9999888877776666")
+arm("ARM 14i: a planted binary labelled with another tree is refused BY NAME before any bound litmus or gate runs, and nobody is evicted",
+    line(o14i, "^refused:land%-queue:plan%-binary%-skew:1111222233334444:9999888877776666 ") and ord14i == "refresh\nlabel"
+        and g14i == 0 and not has(o14i, "land:1 ") and not has(o14i, "evict:land-queue:1")
+        and not has(L:read(S14i.GH_COMMENTS), "evicted"),
+    "order=[" .. ord14i .. "] gates=" .. g14i .. " " .. o14i)
+
+-- ──────────────────────────────────────────────────────────── ARM 14j/14k/14l
+-- ORDER 2868-26c2: THE BOUND LITMUS RUNS ON THE QUEUE'S OWN PLAN BINARY, HANDED
+-- TO IT AS AN ARGUMENT, AND NO LATER UNIT INHERITS IT. #2353 was evicted in
+-- run321 because a fixture resolved a stale target/release binary instead of the
+-- one the queue had refreshed and label-checked. An exported TILLANDSIAS_PLAN_BIN
+-- once leaked from one queue unit into the next and evicted 2 PRs, so the fix is
+-- an argument, never an export. The queue's binary is pinned through a scratch
+-- CARGO_TARGET_DIR (the probe's first searched arm) with every named override
+-- scrubbed, so the expected path is known and nothing named reaches the queue.
+-- plan_binary(), not named_plan_binary(): with nothing named (the default-target
+-- preflight's stripped regime) it probes the checkout's own binary, absolute, so
+-- arm 14l's leakroot copy, which has no target/, still gets one (2868-26c2).
+local okn, named = pcall(fixture.plan_binary)
+if not okn then named = nil end
+local PB_SCRUB = { "TILLANDSIAS_PLAN_BIN", "TILLANDSIAS_SCRIPT_RUNNER_BIN", "CARGO_TARGET_DIR" }
+local function pb_run(name, order, queue)
+    local S0 = L:scaffold(name)
+    L:candidate(S0, order, name .. ".txt", "P")
+    L:prs(S0, { { 1, "work/" .. order } })
+    local glog = S0.dir .. "/gate-env.log"
+    L:gate(S0, "echo \"gate:${TILLANDSIAS_PLAN_BIN-UNSET}\" >> " .. q(glog) .. "\necho gated >> @GATE_LOG@\nexit 0\n")
+    local blog = S0.dir .. "/bl-argv.log"
+    local extra, want = {}, nil
+    if named and named ~= "" then
+        local ct = S0.dir .. "/ct"
+        want = ct .. "/release/tillandsias-plan"
+        L:must("mkdir -p " .. q(ct .. "/release") .. " && ln -s " .. q(named) .. " " .. q(want))
+        extra.CARGO_TARGET_DIR = ct
+    end
+    local saved = L.QUEUE
+    if queue then L.QUEUE = queue end
+    local o = L:run_queue(S0, { unset = PB_SCRUB, extra = extra,
+        BOUND_LITMUS_CMD = bl_stub(S0, "printf 'argv:%s\\n' \"$*\" >> " .. q(blog)
+            .. "\necho \"env:${TILLANDSIAS_PLAN_BIN-UNSET}\" >> " .. q(blog)
+            .. "\necho 'ok:bound-prebuild-litmus:1 ran'\nexit 0\n") })
+    L.QUEUE = saved
+    return o, L:read(blog), L:read(glog), want
+end
+-- the predicate arm 14k asserts and arm 14l proves can fail
+local function gate_env_clean(glog) return line(glog, "^gate:UNSET$") ~= nil and not has(glog, "gate:/") end
+local o14j, bl14j, g14j, want14j = pb_run("arm14j", "1410-jjjj")
+local pb14j = (bl14j or ""):match("argv:%-%- %-%-plan%-bin (%S+) ")
+arm("ARM 14j: the bound-litmus step receives the queue's plan binary as an ARGUMENT (--plan-bin <path>, before the base), not in its env",
+    pb14j ~= nil and fixture.is_abs(pb14j) and (want14j == nil or pb14j == want14j)
+        and line(bl14j, "^env:UNSET$") ~= nil and has(o14j, "land:1 "),
+    "want=" .. tostring(want14j) .. " bl=[" .. tostring(bl14j) .. "] " .. o14j)
+arm("ARM 14k: the gate unit that runs AFTER the bound litmus in the same queue process has no TILLANDSIAS_PLAN_BIN",
+    gate_env_clean(g14j) and LQ.nlines(g14j) == 1, "gate-env=[" .. tostring(g14j) .. "]")
+-- 14l: the leak shape, planted. A copy of the queue whose root links every other
+-- script back to the real ones, with `export TILLANDSIAS_PLAN_BIN="$PLAN"` after
+-- the binary is resolved: arm 14k's predicate must go false on it.
+local leak = L.TMP.abs .. "/leakroot"
+L:must("mkdir -p " .. q(leak .. "/scripts") .. " && for f in " .. q(L.ROOT .. "/scripts") .. "/*; do ln -s \"$f\" "
+    .. q(leak .. "/scripts") .. "/; done && rm -f " .. q(leak .. "/scripts/land-queue.sh"))
+local qsrc = L:read(L.QUEUE) or ""
+local planted, nplant = qsrc:gsub('(\ncase "%$PLAN" in /%*%) ;; [^\n]*\n)', '%1export TILLANDSIAS_PLAN_BIN="$PLAN"\n', 1)
+L:write(leak .. "/scripts/land-queue.sh", planted, true)
+local o14l, _, g14l = pb_run("arm14l", "1411-llll", leak .. "/scripts/land-queue.sh")
+arm("ARM 14l (negative control): a queue with the leak shape planted (export TILLANDSIAS_PLAN_BIN) FAILS arm 14k's predicate — the arm can see a leak",
+    nplant == 1 and has(o14l, "land:1 ") and not gate_env_clean(g14l), "planted=" .. nplant .. " gate-env=[" .. tostring(g14l) .. "] " .. o14l)
 
 -- ──────────────────────────────────────────────────────────── ARM 15
 -- ORDER 2767-kiah (R5): THE CITATIONS DOOR, AT THE MERGE, BEFORE THE GATE.
