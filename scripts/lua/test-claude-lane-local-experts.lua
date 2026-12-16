@@ -20,9 +20,9 @@
 -- Verdict: ok:claude-lane-local-experts:<n> arms | violation:...
 
 local fixture = require "common.fixture"
+local shell = require "common.shell"
 local T = fixture.new("claude-lane-local-experts")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
 local PB = fixture.plan_binary()
 if PB == "" then T:skip("no-plan-binary") end
 
@@ -42,10 +42,16 @@ T:arm("1 WIRED forge-plan in mcp.json; guidance names the three tools", has_serv
 -- 2
 local function lane(guide_abs)
     local d = T:scratch("lane")
-    T:run{ SH, "-s", cwd = d.abs, timeout_ms = 60000,
-        env_unset = { "TILLANDSIAS_*" },
-        env = { HOME = d.abs, TILLANDSIAS_FORGE_GUIDANCE = guide_abs },
-        stdin = '. "' .. ROOT .. '/images/default/config-overlay/mcp/agent-profile.sh"\n' }
+    -- strict = false: agent-profile.sh is sourced into login shells and is
+    -- not written for set -u. Every other TILLANDSIAS_* is dropped so only
+    -- the guidance path is in play.
+    shell.run("link-guidance", [[
+for v in $(compgen -e); do
+    case "$v" in TILLANDSIAS_FORGE_GUIDANCE) ;; TILLANDSIAS_*) unset "$v" ;; esac
+done
+. "$1/images/default/config-overlay/mcp/agent-profile.sh"
+]], { args = { ROOT }, cwd = d.abs, timeout_ms = 60000, strict = false,
+        env = { HOME = d.abs, TILLANDSIAS_FORGE_GUIDANCE = guide_abs } })
     fs.write(d.rel .. "/claude.json", json.encode({ mcpServers = { ["forge-plan"] = {
         type = "stdio", command = ROOT .. "/images/default/config-overlay/mcp/forge-plan.sh", args = {} } } }))
     return d
