@@ -349,7 +349,6 @@ scripts scripts/ensure-nvidia-cdi.sh 10
 scripts scripts/finalize-cycle.sh 3
 scripts scripts/fixtures/codex-mcp-stub.sh 2
 scripts scripts/fleet-heartbeat.sh 9
-scripts scripts/freshness-inventory.sh 16
 scripts scripts/gate-stamp.sh 34
 scripts scripts/generate-repo-key.sh 6
 scripts scripts/hash-image-sources.sh 3

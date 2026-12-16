@@ -982,9 +982,11 @@ log_info "CI phase: ${CI_PHASE}"
 # source for /meta-orchestration and /advance-work-from-plan — not a gate.
 # Gating requires explicit The Tlatoāni approval (bar_raise_governance).
 
-if [[ -x "scripts/freshness-inventory.sh" ]]; then
+if [[ -f "scripts/lua/freshness-inventory.lua" ]]; then
     log_section "FRESHNESS advisory flagging (non-gating)"
-    _fresh_report="$(scripts/freshness-inventory.sh 2>/dev/null || true)"
+    # Lua since 2899-pgj3. A report with no coverage line is a run that gave no
+    # verdict: archived could-not-run, never as "no stale components".
+    _fresh_report="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && plan_lua_run scripts/lua/freshness-inventory.lua 2>/dev/null || true)"
     _fresh_total="$(printf '%s\n' "$_fresh_report" | grep -E '^freshness-inventory:' | grep -oE '[0-9]+ components' | grep -oE '[0-9]+')"
     _fresh_stamped="$(printf '%s\n' "$_fresh_report" | grep -E '^freshness-inventory:' | grep -oE '[0-9]+ stamped' | grep -oE '[0-9]+')"
     _fresh_cov="$(printf '%s\n' "$_fresh_report" | grep -E '^freshness-coverage:' | grep -oE '[0-9]+(\.[0-9]+)?%')"
@@ -1007,9 +1009,14 @@ if [[ -x "scripts/freshness-inventory.sh" ]]; then
         done <<< "$_fresh_flagged"
         log_info "Disposition via /meta-orchestration freshness-audit class: refreshed|updated|obsoleted (discard-over-repair bias)."
     else
-        log_info "No stale components flagged (all stamped components are fresh)."
+        [[ -z "$_fresh_cov" ]] || log_info "No stale components flagged (all stamped components are fresh)."
     fi
-    archive_check_log "freshness-advisory" "pass" /dev/null
+    if [[ -n "$_fresh_cov" ]]; then
+        archive_check_log "freshness-advisory" "pass" /dev/null
+    else
+        log_info "FRESHNESS inventory gave no report: $(printf '%s\n' "$_fresh_report" | tail -1) (advisory, archived could-not-run)"
+        archive_check_log "freshness-advisory" "could-not-run" /dev/null
+    fi
 else
     log_skip "FRESHNESS inventory script not found (advisory step skipped)"
     archive_check_log "freshness-advisory" "skipped"

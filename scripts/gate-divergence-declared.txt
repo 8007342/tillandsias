@@ -35,7 +35,7 @@ scripts/lua/convergence-log-path.lua            infra      the check-log index p
 scripts/build-sidecar.sh                       infra      builder, not a check
 scripts/run-litmus-test.sh                     infra      the litmus runner; see the litmus note below
 scripts/update-convergence-dashboard.sh        infra      reporter, writes a dashboard
-scripts/freshness-inventory.sh                 infra      advisory report, already non-blocking
+scripts/lua/freshness-inventory.lua            infra      advisory report, already non-blocking
 scripts/hooks/pre-commit-openspec.sh           infra      a commit hook; runs earlier, not a gate step
 
 # The litmus suite. DELIBERATE, and the one exclusion with its reasoning already

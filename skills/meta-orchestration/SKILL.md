@@ -1493,7 +1493,7 @@ useful, efficient, sound, and complete?* — and end in exactly one disposition:
 (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with same-commit
 removal of dependents). Apply the **discard-over-repair bias**: discard a stale
 component rather than repair it when a fresh implementation would be better.
-`scripts/freshness-inventory.sh` emits the coverage report + top stale
+`tillandsias-plan script run scripts/lua/freshness-inventory.lua` emits the coverage report + top stale
 components each `./build.sh --ci` run; the report grammar is pinned by
 `litmus:freshness-inventory-shape`. A freshness audit is a valid reduction step
 on its own and counts toward burndown.
