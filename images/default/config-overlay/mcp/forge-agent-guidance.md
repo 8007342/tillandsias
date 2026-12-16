@@ -8,6 +8,18 @@
 
 These notes apply to every project in this forge. Your project's own instructions come first wherever they disagree.
 
+## Local Experts: ask them first
+
+<!-- tillandsias:local-experts (order 2886-j7yf) -->
+This forge runs Local Experts on this computer. They are the fastest way to build context, so ask them before you grep or read whole files. They are tools of the `forge-plan` MCP server (in Claude `mcp__forge-plan__<tool>`, in OpenCode `forge-plan_<tool>`):
+
+- `experts_retrieve`: cited excerpts for one standalone question that names the file, function, spec or rule. Trust only hits with `above_floor: true`, and read the cited span before you act on it.
+- `spec_answer`: one spec requirement, answered with citations.
+- `methodology_ask`: one project rule or workflow question.
+- `expert_capability`: call it once at the start to see which answers this session can give.
+
+On `unsupported:` or `not-ready:`, say so and fall back to reading the files. Never guess. `not-ready:` carries `retry_after_s`.
+
 ## Tooling language: Lua > Rust > Go
 
 When you write a script, a helper or a tool for this project, use Lua first, then Rust, then Go. Use Python only when a library you need forces it. All three are always installed here: `lua` (5.4, with `lfs` and `lpeg`), `cargo` and `rustc`, and `go`. Python, Perl and the others stay installed, so a project that already uses them still works.

@@ -8,7 +8,8 @@
 --   1 the lane's Claude config (~/.claude.json) registers forge-plan
 --   2 that server's tools/list names experts_retrieve, spec_answer and
 --     methodology_ask (asked over stdio, the way Claude Code asks)
---   3 ~/.claude/CLAUDE.md carries the Local Experts block
+--   3 ~/.claude/CLAUDE.md (linked to forge-agent-guidance.md by
+--     link_forge_agent_guidance) carries the Local Experts section
 --
 -- Usage: tillandsias-plan script run scripts/lua/probe-lane-experts-tools.lua
 -- Overrides (a fixture's scratch lane): LANE_CLAUDE_CONFIG, LANE_CLAUDE_MEMORY,
@@ -59,7 +60,7 @@ end
 
 -- 3: the instruction block.
 local okm, mem = pcall(fs.read, opts.memory)
-if not okm or not mem:find("<!-- tillandsias:local-experts:begin", 1, true) then
+if not okm or not mem:find("<!-- tillandsias:local-experts ", 1, true) then
     missing[#missing + 1] = "memory:no-local-experts-block(" .. opts.memory .. ")"
 end
 

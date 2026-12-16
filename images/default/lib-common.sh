@@ -4804,30 +4804,6 @@ seed_claude_pretooluse_hook() {
     trace_lifecycle "config" "claude PreToolUse Bash bridge seeded (forge)"
 }
 
-# @trace order:2886-j7yf
-# The Claude lane's Local Experts block: the overlay's local-experts.md, kept
-# between its begin/end markers in ~/.claude/CLAUDE.md (user memory, which
-# Claude Code loads in every project and in sub-agents). Replaced in place on
-# every launch so the text follows the image; the operator's own lines outside
-# the markers are kept. Forge-only. The forge-plan MCP server itself comes from
-# config-overlay/claude/mcp.json (apply_claude_config_overlay).
-seed_claude_local_experts_block() {
-    [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
-    local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
-    local block="$overlay_root/claude/local-experts.md"
-    local memory="${CLAUDE_MEMORY_FILE:-$HOME/.claude/CLAUDE.md}"
-    local rc=0
-    [ -f "$block" ] || return 0
-    AGENT_SEED_OVERLAY="$block" _agent_seed_write "$memory" md-block || rc=$?
-    case "$rc" in
-        0) ;;
-        4) return 0 ;;
-        3) trace_lifecycle "config" "claude local-experts block invalid; CLAUDE.md NOT seeded"; return 1 ;;
-        *) return 1 ;;
-    esac
-    trace_lifecycle "config" "claude Local Experts block seeded into CLAUDE.md (forge)"
-}
-
 # @trace order:2017-wtbr
 # Sub-agent worktrees start from the session's HEAD, not the remote default.
 # Claude Code's default worktree.baseRef ("fresh") branches from origin/HEAD,

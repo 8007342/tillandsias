@@ -4,11 +4,11 @@
 # Operator 2026-12-16 (Local Experts everywhere): a Claude Code forge lane gets
 # the forge-plan Experts tools the opencode lane has, plus an instruction block,
 # and a check that lists the tools from inside the lane. Red on linux-next
-# before 2886-j7yf (4/4 arms failed).
+# before 2886-j7yf (arms 1 and 3 failed; 2 is the premise).
 name: litmus:claude-lane-local-experts
 spec: forge-environment-discoverability
 phase: pre-build
-description: The Claude forge lane registers the forge-plan MCP server, seeds a Local Experts block into ~/.claude/CLAUDE.md (replaced in place, operator lines kept), and probe-lane-experts-tools.lua lists experts_retrieve, spec_answer and methodology_ask over stdio and refuses a lane without the block.
+description: The Claude forge lane registers the forge-plan MCP server; forge-agent-guidance.md, linked as every harness's user-level instructions (~/.claude/CLAUDE.md among them), has a Local Experts section naming experts_retrieve, spec_answer and methodology_ask; probe-lane-experts-tools.lua lists those tools over stdio from inside a lane and refuses a lane whose guidance lacks the section.
 severity: medium
 size: instant
 
@@ -19,16 +19,16 @@ critical_path:
   - step: "the Claude lane is wired to the Local Experts and the in-lane probe lists the tools"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-claude-lane-local-experts.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:claude-lane-local-experts:4 arms"
+    expected_behavior: "ok:claude-lane-local-experts:3 arms"
 
 observability:
   traces:
     - "@trace spec:forge-environment-discoverability"
-  expected_log: "four arms: WIRED, SEED, BAD, PROBE"
+  expected_log: "three arms: WIRED, LINK, PROBE"
   log_fields:
     spec: "forge-environment-discoverability"
     test: "claude-lane-local-experts"
 
 rollback:
-  on_failure: "read the FAIL lines; the code is seed_claude_local_experts_block in images/default/lib-common.sh, md-block in images/default/lua/agent-config-seed.lua, and scripts/lua/probe-lane-experts-tools.lua"
-  command: "grep -n 'seed_claude_local_experts_block\\|md-block' images/default/lib-common.sh images/default/lua/agent-config-seed.lua images/default/entrypoint-forge-claude.sh"
+  on_failure: "read the FAIL lines; the text is the Local Experts section of images/default/config-overlay/mcp/forge-agent-guidance.md, the link is link_forge_agent_guidance in agent-profile.sh, the probe is scripts/lua/probe-lane-experts-tools.lua"
+  command: "grep -n 'tillandsias:local-experts' images/default/config-overlay/mcp/forge-agent-guidance.md"

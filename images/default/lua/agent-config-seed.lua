@@ -31,11 +31,6 @@
 --   codex-trust <dir>         the `[projects."<dir>"]` table to append, or keep
 --   mcp-merge                 the overlay's .mcpServers merged (jq `*`) into the
 --                             file's; the overlay itself for a fresh file
---   md-block                  (2886-j7yf) the overlay is a Markdown block
---                             between `<!-- tillandsias:<name>:begin ...-->` and
---                             `<!-- tillandsias:<name>:end -->` lines; the file
---                             (a CLAUDE.md) with that block replaced in place,
---                             or appended when absent; keep when identical
 --
 -- One deliberate difference from jq: json.encode writes keys in byte order,
 -- where jq kept the file's order. The VALUES are the same; the fixture
@@ -244,30 +239,6 @@ elseif mode == "mcp-merge" then
     end
     d.mcpServers = merge(cur, ov.mcpServers)
     emit(d)
-elseif mode == "md-block" then
-    local block = read(env.get("AGENT_SEED_OVERLAY"))
-    block = block and block:gsub("%s+$", "") or ""
-    local name = block:match("^<!%-%- tillandsias:([%w%-]+):begin")
-    if not name or not block:find("<!-- tillandsias:" .. name .. ":end -->", 1, true) then
-        print("bad-overlay")
-        return
-    end
-    local cur = read(env.get("AGENT_SEED_FILE")) or ""
-    local b_at = cur:find("<!-- tillandsias:" .. name .. ":begin", 1, true)
-    local end_mark = "<!-- tillandsias:" .. name .. ":end -->"
-    local e_at = b_at and cur:find(end_mark, b_at, true)
-    local out
-    if b_at and e_at then
-        if cur:sub(b_at, e_at + #end_mark - 1) == block then
-            print("keep")
-            return
-        end
-        out = cur:sub(1, b_at - 1) .. block .. cur:sub(e_at + #end_mark)
-    else
-        local head = cur:gsub("%s+$", "")
-        out = head == "" and block or (head .. "\n\n" .. block)
-    end
-    io.write(out:gsub("%s+$", "") .. "\n")
 else
-    error("agent-config-seed.lua: usage: first-run | bypass <key> | worktree-base | claude-trust <dir> | agy-trust <dir> | pretooluse | codex-trust <dir> | mcp-merge | md-block")
+    error("agent-config-seed.lua: usage: first-run | bypass <key> | worktree-base | claude-trust <dir> | agy-trust <dir> | pretooluse | codex-trust <dir> | mcp-merge")
 end
