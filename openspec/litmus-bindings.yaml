@@ -535,6 +535,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:experts-retrieve-exact-mode
+  - litmus:claude-lane-local-experts
   - litmus:no-index-refusal-names-remedy
   - litmus:experts-config-data-ranks
   - litmus:tellme-prints-model-claims
