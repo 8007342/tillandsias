@@ -2152,17 +2152,17 @@ Only `linux_mutable` performs global coordination:
    based on `origin/linux-next` (a `work/<order>` ref or the coordinator's
    own checkout), with npm on PATH (host or `tillandsias-builder`):
    ```bash
-   scripts/openspec-pin.sh check    # ok:openspec-pin-current:<v> | due:openspec-bump:<pin>-><latest> | unknown:…
-   scripts/openspec-pin.sh bump     # only on due: (or `bump --to <v>` to re-level at the current pin)
-   scripts/openspec-pin.sh drift    # must print ok:openspec-generated-matches-pin before committing
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- check    # ok:openspec-pin-current:<v> | due:openspec-bump:<pin>-><latest> | unknown:…
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- bump     # only on due: (or `bump --to <v>` to re-level at the current pin)
+   tillandsias-plan script run scripts/lua/openspec-pin.lua -- drift    # must print ok:openspec-generated-matches-pin before committing
    ```
    `bump` installs the new version into a version-keyed cache, runs
    `openspec update --force` with an ISOLATED openspec config (the profile is
    derived from the committed workflows, never from the machine running it),
-   writes the pin, and never commits. On `bumped:openspec:<old>-><new>:<n>-paths`,
+   writes the pin, and never commits. On `ok:openspec-bumped:<old>-><new>:<n>-paths`,
    commit everything it changed as ONE change, subject
    `chore(openspec): bump CLI <old> -> <new>`, and land it like any work ref.
-   On `review:openspec-bump:…`, stop and read stderr. It names either
+   On `blocked:openspec-bump-review:…`, stop and read stderr. It names either
    generated files that still disagree with the pin, or a superseded copy the
    CLI left behind instead of overwriting (1.13.2: "Left 11 files in .codex/
    that differ from the copy in .agents/"). Remove only the copy the CLI names

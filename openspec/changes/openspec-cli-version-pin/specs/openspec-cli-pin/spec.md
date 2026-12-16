@@ -6,12 +6,12 @@
 
 The repository SHALL record the openspec CLI version that generated its
 committed `/opsx` commands and `openspec-*` skills in `openspec/cli-version`,
-as a single dotted numeric version. `scripts/openspec-pin.sh drift` SHALL
+as a single dotted numeric version. `scripts/lua/openspec-pin.lua drift` SHALL
 report every tracked generated skill whose `generatedBy` disagrees with it.
 
 #### Scenario: generated sets agree with the pin
 - **WHEN** every tracked `*/skills/openspec-*/SKILL.md` carries `generatedBy` equal to `openspec/cli-version`
-- **THEN** `scripts/openspec-pin.sh drift` SHALL print `ok:openspec-generated-matches-pin:<version>:<count>` and exit 0
+- **THEN** `scripts/lua/openspec-pin.lua drift` SHALL print `ok:openspec-generated-matches-pin:<version>:<count>` and exit 0
 
 #### Scenario: a generated set is at another version
 - **WHEN** any tracked generated skill carries a different `generatedBy`
@@ -51,12 +51,12 @@ set in ONE change, using an openspec configuration isolated from the machine
 running it. No other path SHALL move the committed generated sets.
 
 #### Scenario: a newer release is published
-- **WHEN** `scripts/openspec-pin.sh check` prints `due:openspec-bump:<pin>-><latest>`
+- **WHEN** `scripts/lua/openspec-pin.lua check` prints `due:openspec-bump:<pin>-><latest>`
 - **THEN** `bump` SHALL install `<latest>` into a version-keyed cache, run `openspec update --force` with a fresh `XDG_CONFIG_HOME`, write the pin, and print `bumped:openspec:<pin>-><latest>:<n>-paths` without committing
 
 #### Scenario: the bump needs a human decision
 - **WHEN** the regeneration leaves drift, writes outside the generated surface, or the CLI reports a superseded copy it did not overwrite
-- **THEN** `bump` SHALL print `review:openspec-bump:<old>-><new>:<reason>`, exit 6, and name the paths on stderr
+- **THEN** `bump` SHALL print `blocked:openspec-bump-review:<old>-><new>:<reason>`, exit 3, and name the paths on stderr
 
 #### Scenario: the tree is dirty
 - **WHEN** `bump` starts on a tree with any status-visible change

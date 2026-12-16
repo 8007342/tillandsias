@@ -28,9 +28,9 @@ background harness refresher never moves it to `@latest`. Projects without a
 pin get `@latest`. The pin moves only through the coordinator's deliberate
 bump, which regenerates the committed `/opsx` sets in one change:
 ```bash
-scripts/openspec-pin.sh check   # due:openspec-bump:<pin>-><latest> when npm has newer
-scripts/openspec-pin.sh bump    # isolated config, writes the pin, never commits
-scripts/openspec-pin.sh drift   # every tracked generatedBy == the pin
+tillandsias-plan script run scripts/lua/openspec-pin.lua -- check   # due:openspec-bump:<pin>-><latest> when npm has newer
+tillandsias-plan script run scripts/lua/openspec-pin.lua -- bump    # isolated config, writes the pin, never commits
+tillandsias-plan script run scripts/lua/openspec-pin.lua -- drift   # every tracked generatedBy == the pin
 ```
 The older `$CACHE/openspec` and `/home/forge/.tools/openspec` install channels
 are retired; nothing installs there.
