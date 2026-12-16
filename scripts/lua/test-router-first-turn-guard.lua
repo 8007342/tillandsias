@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2875-3w9v, spec:inference-policy-router
+-- @trace order:2875-3w9v, order:2882-23cm, spec:inference-policy-router
 --
 -- test-router-first-turn-guard.lua — no OpenCode agent's resolved local model
 -- has a per-sequence limit below OpenCode's first turn. Coordinator review of
@@ -29,6 +29,26 @@
 --   5 POSITIVE  the router's own classification call on linux-cuda still goes
 --               to Qwen3-4B-Instruct-2507-GGUF
 --   6 REROUTE   linux-cuda fast and delegate turns are served by Qwen4-35B-A3B
+-- Order 2882-23cm (slim first turn; first_turn_tokens is now per profile when the
+-- profile names a first_turn_prompt). The overlay config plus local-build and
+-- local-plan goes through opencode_first_turn_prompt (images/default/
+-- opencode-first-turn.mjs, the forge's own launch step) for each profile; it
+-- MEASURES every local agent's first turn (ceil(chars/3) + 2048): agent prompt,
+-- instruction files, skills listing, each enabled MCP server's live tools/list
+-- and the project's AGENTS.md; OpenCode's own prompt and built-in tool schemas
+-- from images/default/opencode-first-turn.json.
+--   7 FITS      windows-small and linux name a slim prompt; for each the worst
+--               local agent x1.10 <= its best agent model and <= its
+--               first_turn_tokens; experts_retrieve is the ONLY forge-plan tool
+--               the local agents keep; nothing unmeasured; nothing dropped
+--   8 NEGSLIM   windows-small's slim prompt with the full instruction files put
+--               back (nothing to drop): first-turn-over-budget:unfixable
+--   9 FULL      every profile with no first_turn_prompt (linux-cuda, windows,
+--               macos, macos-large) keeps the config byte-identical, 9 files
+--  10 AGENTS-BIG    a planted project AGENTS.md over the slack: the note
+--               first-turn-over-budget:<n>, a drop_order piece dropped, fits
+--  11 AGENTS-SMALL  a small one: no note, no drop
+--  12 UNFIXABLE     an impossible one: first-turn-over-budget:unfixable:<n>
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-first-turn-guard.lua
 -- Verdict: ok:router-first-turn-guard:<n> arms | violation:router-first-turn-guard:<n>-failed
@@ -53,8 +73,8 @@ fs.mkdir(REL)
 
 fs.write(REL .. "/drive.mjs", [==[
 import http from "node:http"; import { spawn, execFile } from "node:child_process"; import { promisify } from "node:util"; import { lookup } from "node:dns/promises";
-import { readFileSync, writeFileSync } from "node:fs";
-const [router, lib, rolesPath, dir, basePort] = process.argv.slice(2);
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+const [router, lib, rolesPath, dir, basePort, root] = process.argv.slice(2);
 const MAP = JSON.parse(readFileSync(rolesPath, "utf8"));
 const FT = Number(MAP.first_turn_tokens) || 0;
 const CHAT_ROLES = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
@@ -118,11 +138,59 @@ async function profileRun(file, name, agents = ["auto", "fast", "delegate", "cod
   const c = JSON.parse(readFileSync(cfg, "utf8"));
   const lem = Object.fromEntries(Object.entries(c.provider.lemonade.models).map(([k, m]) => [k, { id: m.id || k, context: m.limit?.context ?? 0 }]));
   const limits = Object.fromEntries(chat.map(id => [id, lim.models?.[id]?.context ?? 0]));
-  return { name, exempt: p.first_turn_exempt || "", limits, served: Object.fromEntries(Object.entries(served).map(([a, id]) => [a, { id, limit: limits[id] ?? 0 }])),
+  return { name, ft: Number(p.first_turn_tokens) || FT, prompt: p.first_turn_prompt || "", exempt: p.first_turn_exempt || "", limits, served: Object.fromEntries(Object.entries(served).map(([a, id]) => [a, { id, limit: limits[id] ?? 0 }])),
     lemonade: lem, note, classify: [...new Set(classifyModels)] };
 }
 const out = { ft: FT, profiles: [] };
 for (const name of Object.keys(MAP.profiles)) out.profiles.push(await profileRun(rolesPath, name));
+// order 2882-23cm: MEASURE each profile's generated first-turn prompt through
+// the forge's own step (opencode_first_turn_prompt -> opencode-first-turn.mjs):
+// the overlay config plus the local-build/local-plan agents lua/local-models.lua
+// adds, the tree's overlay, skills/ and MCP servers, and a project directory
+// whose AGENTS.md the arms plant.
+async function promptRun(name, opts = {}) {
+  const cfg = JSON.parse(readFileSync(`${root}/images/default/config-overlay/opencode/config.json`, "utf8"));
+  cfg.agent["local-build"] = { model: "lemonade/local-router", mode: "primary" };
+  cfg.agent["local-plan"] = { model: "lemonade/local-router", mode: "primary", tools: { write: false, edit: false, bash: false } };
+  const tag = `${name}-${port++}`;
+  const file = `${dir}/prompt-${tag}.json`, proj = `${dir}/proj-${tag}`, meas = `${dir}/measure-${tag}.json`;
+  mkdirSync(proj, { recursive: true });
+  if (opts.agentsMd) writeFileSync(`${proj}/AGENTS.md`, opts.agentsMd);
+  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  const before = readFileSync(file, "utf8");
+  const env = { ...process.env, OPENCODE_ROUTER_ROLES_FILE: opts.roles || rolesPath, OPENCODE_ROUTER_HOST_PROFILE: name,
+    OC_OVERLAY: `${root}/images/default/config-overlay`, OC_SKILLS: `${root}/skills`, OC_PROJECT: proj, OC_MEASURE_OUT: meas,
+    TILLANDSIAS_LIFECYCLE_LOG: `${dir}/lifecycle.log` };
+  delete env.TILLANDSIAS_SCRIPT_RUNNER_BIN;
+  const note = (await promisify(execFile)("bash", ["-c", 'source "$1"; opencode_first_turn_prompt "$2"', "_", lib, file], { encoding: "utf8", env })).stdout.trim();
+  let m = {}; try { m = JSON.parse(readFileSync(meas, "utf8")); } catch {}
+  const gen = JSON.parse(readFileSync(file, "utf8"));
+  const local = Object.values(gen.agent).filter(a => /^lemonade/.test(a?.model || ""));
+  const experts = gen.mcp?.["forge-plan"]?.enabled !== false && local.length > 0
+    && local.every(a => a.permission?.["forge-plan_experts_retrieve"] !== "deny")
+    && local.every(a => a.permission?.["forge-plan_plan_next"] === "deny");
+  return { name, note, unchanged: readFileSync(file, "utf8") === before, instructions: (gen.instructions || []).length,
+    worst: m.worst || {}, budget: m.budget || 0, dropped: m.dropped || [], experts, experts_any: gen.mcp?.["forge-plan"]?.enabled !== false };
+}
+out.prompts = [];
+out.experts_exempt = Object.fromEntries(Object.entries(MAP.profiles).map(([n, p]) => [n, MAP.first_turn_prompts?.[p.first_turn_prompt]?.experts_exempt || ""]));
+for (const name of Object.keys(MAP.profiles)) out.prompts.push(await promptRun(name));
+// The cost of the one Local Experts tool on each slim tier: the same prompt with it denied.
+const noExp = JSON.parse(readFileSync(rolesPath, "utf8"));
+for (const fp of Object.values(noExp.first_turn_prompts)) if (fp && fp.mcp_only) fp.mcp_only["forge-plan"] = [];
+writeFileSync(`${dir}/roles-noexperts.json`, JSON.stringify(noExp));
+out.noexperts = {};
+for (const name of ["linux"]) out.noexperts[name] = (await promptRun(name, { roles: `${dir}/roles-noexperts.json` })).worst.tokens || 0;
+// Negative control: slim-8k with the full instruction files put back (and nothing to drop).
+const neg = JSON.parse(readFileSync(rolesPath, "utf8"));
+neg.first_turn_prompts["slim-8k"].instructions = JSON.parse(readFileSync(`${root}/images/default/config-overlay/opencode/config.json`, "utf8")).instructions;
+neg.first_turn_prompts["slim-8k"].drop_order = [];
+writeFileSync(`${dir}/roles-negslim.json`, JSON.stringify(neg));
+out.negslim = await promptRun("windows-small", { roles: `${dir}/roles-negslim.json` });
+// The project's AGENTS.md at launch: big (over the slack), small, impossible.
+out.big = await promptRun("windows-small", { agentsMd: "# Project rules\n" + "Keep every change small and tested before it is pushed.\n".repeat(40) });
+out.small = await promptRun("windows-small", { agentsMd: "# Project\nUse cargo.\n" });
+out.huge = await promptRun("windows-small", { agentsMd: "x".repeat(60000) });
 // Negative control: the same role map without first_turn_tokens (no reroute).
 const bare = JSON.parse(readFileSync(rolesPath, "utf8")); delete bare.first_turn_tokens;
 writeFileSync(`${dir}/roles-noreroute.json`, JSON.stringify(bare));
@@ -132,7 +200,7 @@ console.log(JSON.stringify(out)); process.exit(0);
 
 local base = 20000 + (time.now_ms() % 15000)
 local run = proc.run({ argv = { "node", ABS .. "/drive.mjs", ROOT .. "/images/default/opencode-router.mjs", ROOT .. "/images/default/lib-local-models.sh",
-    ROOT .. "/images/default/local-models-roles.json", ABS, tostring(base) }, timeout_ms = 300000 })
+    ROOT .. "/images/default/local-models-roles.json", ABS, tostring(base), ROOT }, timeout_ms = 300000 })
 local okj, r = pcall(json.parse, (run.stdout or ""):match("{.*}") or "")
 if not okj or type(r) ~= "table" then
     verdict.could_not_run(NAME, "the driver gave no result: rc=" .. tostring(run.code) .. " " .. (run.stderr or ""):sub(1, 300))
@@ -144,6 +212,7 @@ if FT <= 0 then verdict.could_not_run(NAME, "images/default/local-models-roles.j
 local function guard(p)
     local bad = {}
     if p.exempt ~= "" then return bad end
+    local FT = tonumber(p.ft) or FT
     for agent, s in pairs(p.served) do
         if (tonumber(s.limit) or 0) < FT then bad[#bad + 1] = p.name .. ":" .. agent .. "->" .. s.id .. "(" .. tostring(s.limit) .. ")" end
     end
@@ -154,6 +223,7 @@ local function guard(p)
     return bad
 end
 local function fits_any(p)
+    local FT = tonumber(p.ft) or FT
     for _, v in pairs(p.limits) do if (tonumber(v) or 0) >= FT then return true end end
     return false
 end
@@ -193,6 +263,65 @@ arm("5 POSITIVE the router's own classification call on linux-cuda goes to the 4
 arm("6 REROUTE linux-cuda fast and delegate turns are served by Qwen4-35B-A3B",
     (cuda.served.fast or {}).id == "Qwen4-35B-A3B-GGUF" and (cuda.served.delegate or {}).id == "Qwen4-35B-A3B-GGUF",
     tostring((cuda.served.fast or {}).id) .. " " .. tostring((cuda.served.delegate or {}).id))
+
+-- order 2882-23cm: each profile's MEASURED first turn fits its best agent model.
+local function best(p)
+    local b = 0
+    for _, v in pairs(p.limits or {}) do if (tonumber(v) or 0) > b then b = tonumber(v) end end
+    return b
+end
+local by = {}
+for _, p in ipairs(r.profiles) do by[p.name] = p end
+local fit_bad, full_bad, slim_seen = {}, {}, 0
+local MAPX = r.experts_exempt or {}
+for _, q in ipairs(r.prompts or {}) do
+    local p = by[q.name] or {}
+    local w = q.worst or {}
+    local need = math.ceil((tonumber(w.tokens) or 0) * 1.10)
+    out.line("prompt: " .. q.name .. " " .. ((p.prompt or "") ~= "" and p.prompt or "full") .. " worst=" .. tostring(w.agent) .. " "
+        .. tostring(w.tokens) .. " tokens (budget " .. tostring(q.budget) .. ", x1.10 = " .. need .. ") best-model=" .. best(p)
+        .. " first_turn_tokens=" .. tostring(p.ft) .. " experts=" .. tostring(q.experts) .. " instructions=" .. tostring(q.instructions))
+    if (p.prompt or "") ~= "" then
+        slim_seen = slim_seen + 1
+        local ne = tonumber((r.noexperts or {})[q.name])
+        if ne then out.line("experts: " .. q.name .. " forge-plan_experts_retrieve (with the MCP-resource tools it brings) costs " .. ((tonumber(w.tokens) or 0) - ne) .. " tokens of the first turn") end
+        if type(w.unmeasured) == "table" and #w.unmeasured > 0 then fit_bad[#fit_bad + 1] = q.name .. ":unmeasurable:" .. table.concat(w.unmeasured, ",") end
+        if need > best(p) then fit_bad[#fit_bad + 1] = q.name .. ":" .. need .. ">" .. best(p) end
+        if (tonumber(p.ft) or 0) < need or (tonumber(p.ft) or 0) > best(p) then
+            fit_bad[#fit_bad + 1] = q.name .. ":first_turn_tokens " .. tostring(p.ft) .. " not in [" .. need .. "," .. best(p) .. "]"
+        end
+        if #(q.dropped or {}) > 0 then fit_bad[#fit_bad + 1] = q.name .. ":dropped-with-no-project-file" end
+        local exempt = ((MAPX or {})[q.name] or "")
+        if exempt ~= "" then
+            if q.experts_any or not exempt:find("^experts%-retrieve%-does%-not%-fit:") then fit_bad[#fit_bad + 1] = q.name .. ":experts_exempt-but-" .. (q.experts_any and "forge-plan-on" or "reason-unnamed") end
+        elseif not q.experts then fit_bad[#fit_bad + 1] = q.name .. ":experts_retrieve-not-the-only-forge-plan-tool" end
+    elseif not q.unchanged or (tonumber(q.instructions) or 0) < 9 then
+        full_bad[#full_bad + 1] = q.name .. ":changed=" .. tostring(not q.unchanged) .. ":instructions=" .. tostring(q.instructions)
+    end
+end
+arm("7 FITS windows-small and linux: measured first turn x1.10 fits the best agent model and first_turn_tokens; experts_retrieve the only forge-plan tool, or a named experts_exempt",
+    #fit_bad == 0 and slim_seen >= 2 and (by["windows-small"] or {}).prompt == "slim-8k" and (by["linux"] or {}).prompt == "slim-32k",
+    table.concat(fit_bad, " ") .. " slim=" .. slim_seen)
+local ng = r.negslim or {}
+arm("8 NEGSLIM windows-small with the full instruction files put back: over budget, unfixable with nothing to drop",
+    (tonumber((ng.worst or {}).tokens) or 0) > (tonumber(ng.budget) or 0) and (ng.note or ""):find("first-turn-over-budget:unfixable:", 1, true) ~= nil,
+    tostring((ng.worst or {}).tokens) .. " " .. tostring(ng.note))
+arm("9 FULL a profile with no first_turn_prompt (linux-cuda, ...) keeps the full prompt byte-identical",
+    #full_bad == 0 and by["linux-cuda"] ~= nil and (by["linux-cuda"].prompt or "") == "", table.concat(full_bad, " "))
+local function shown(q) return tostring((q.worst or {}).tokens) .. "/" .. tostring(q.budget) .. " dropped=" .. table.concat(q.dropped or {}, ",") .. " | " .. tostring(q.note) end
+local big, small, huge = r.big or {}, r.small or {}, r.huge or {}
+out.line("agents-md: big " .. shown(big))
+out.line("agents-md: small " .. shown(small))
+out.line("agents-md: huge " .. shown(huge))
+arm("10 AGENTS-BIG a big project AGENTS.md says first-turn-over-budget:<n>, drops a piece, and the result fits",
+    (big.note or ""):find("note:first%-turn%-over%-budget:%d") ~= nil and #(big.dropped or {}) > 0
+        and (tonumber((big.worst or {}).tokens) or 1e9) <= (tonumber(big.budget) or 0) and not (big.note or ""):find("unfixable", 1, true),
+    shown(big))
+arm("11 AGENTS-SMALL a small project AGENTS.md changes nothing: no note, no drop, fits",
+    not (small.note or ""):find("over-budget", 1, true) and #(small.dropped or {}) == 0
+        and (tonumber((small.worst or {}).tokens) or 1e9) <= (tonumber(small.budget) or 0), shown(small))
+arm("12 UNFIXABLE an impossible project AGENTS.md says first-turn-over-budget:unfixable:<n>",
+    (huge.note or ""):find("first%-turn%-over%-budget:unfixable:%d") ~= nil, shown(huge))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")

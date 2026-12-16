@@ -1,4 +1,4 @@
-// @trace order:2872-79zg, order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
+// @trace order:2872-79zg, order:2872-q4dl, order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
 //
 // `tillandsias-plan check-bash-dialect`: the bash-3.2 / BSD-tool dialect
 // check, ported from scripts/lua/check-bash-dialect.lua (frozen, byte for
@@ -20,7 +20,9 @@
 // embedded), once over the same population; it returns per-file records, and
 // this verb prints its own lines for a file, then the delegate's. Slice 1: the
 // skeleton (env, population, bootstrap count, scan refusals, summary, verdict)
-// and the MAIN group. Slice 3 removes the delegate.
+// and the MAIN group. Slice 2 (2872-q4dl): the regex groups gnu-date, gnu-du,
+// gnu-sed, bash4-builtin, procsub-source, empty-array and awk-v. Slice 3
+// removes the delegate.
 
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -50,6 +52,13 @@ const ALLOWLIST: &[&str] = &[];
 
 const M_UNGUARDED_HITS: &str = "[check-bash-dialect] UNGUARDED bash-4-ism in '$f' (first hits):";
 const M_ALLOW_NOTE: &str = "[check-bash-dialect] note: '$base' is allowlisted but carries no bash-4-ism any more — shrink the allowlist (761-g36m burndown)";
+const M_GNUDATE: &str = "[check-bash-dialect] UNEXEMPTED GNU-date-ism in '$f' (BSD date succeeds with garbage output — exit-code guards cannot catch it):";
+const M_GNUDU: &str = "[check-bash-dialect] UNEXEMPTED GNU-du-ism in '$f' (BSD du REFUSES -b, so the substitution is empty and a '|| n=0' fallback silently becomes the answer):";
+const M_GNUSED: &str = r"[check-bash-dialect] UNEXEMPTED GNU-sed class in '$f' (BSD sed does not implement \S \s \w \b \d and does NOT error — the substitution silently leaves the input unchanged, so the consumer gets the whole line; see 803-bqte):";
+const M_BASH4: &str = "[check-bash-dialect] UNEXEMPTED bash-4 builtin in '$f' (mapfile/readarray/read -N do not exist in bash 3.2; darwin errors and then reports a violation against a healthy tree; see 1055-6yp8):";
+const M_PROCSUB: &str = r#"[check-bash-dialect] SOURCED process substitution in '$f' (bash 3.2 — the only bash macOS ships — sources NOTHING from '. <(cmd)' and returns 0, so the consumer reads an empty variable; redded every macOS gate via 1349-53h6 arm5, see 1373-sr9g). Use eval "$(cmd)":"#;
+const M_EMPTYARR: &str = r#"[check-bash-dialect] EMPTY-ARRAY expansion under set -u in '$f' (bash 3.2 — the only bash macOS ships — dies with 'unbound variable' on an EMPTY array here, while bash 4.4+ expands to nothing, so this is invisible on linux/windows and fatal on darwin; broke 747-knbp 2026-08-30). Use ${arr[@]+"${arr[@]}"}:"#;
+const M_AWKV: &str = r#"[check-bash-dialect] MULTI-LINE awk -v value in '$f' (BSD awk — the awk macOS ships — rejects a newline in a -v assignment with 'newline in string' and prints nothing; the program splits this variable on "\n", so it IS multi-line. Silent on darwin, and fully silent under 2>/dev/null or || true; 1399-wtpq). Pass it via the environment: NAME="$var" awk '... ENVIRON["NAME"] ...':"#;
 const M_SUMMARY: &str = "[check-bash-dialect] $unguarded file(s) carry bash-4-only constructs with no BASH_VERSINFO refusal guard and no allowlist entry. Either write the script bash-3.2-clean (see agent-identity.sh's case-table lowercase) or add an early exit-nonzero version refusal. Do NOT extend the allowlist — it is a burndown list (761-g36m).";
 const M_ALLOW_LEFT: &str = "[check-bash-dialect] $allowlisted_hits allowlisted legacy carrier(s) remain (761-g36m burndown)";
 const M_SCAN_MULTI: &str = "[check-bash-dialect] TILLANDSIAS_DIALECT_SCAN_FILES names ONE path (file or directory); got: '$TILLANDSIAS_DIALECT_SCAN_FILES'";
@@ -324,6 +333,165 @@ fn run_delegate(root: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&r.stdout).into_owned())
 }
 
+// ── slice 2 (2872-q4dl): the regex groups after MAIN ───────────────────────
+
+/// grep -n over the code lines: (1-based line, "<n>:<code line>").
+fn grep_n(code: &[&str], re: &Regex) -> Vec<(usize, String)> {
+    code.iter()
+        .enumerate()
+        .filter(|(_, l)| re.is_match(l))
+        .map(|(i, l)| (i + 1, format!("{}:{l}", i + 1)))
+        .collect()
+}
+
+/// The groups gnu-date .. awk-v, compiled once per run.
+struct Groups {
+    gnudate: Regex,
+    gnudate_near: Regex,
+    gnudu: Regex,
+    gnudu_near: Regex,
+    gnused: Regex,
+    bash4: Regex,
+    procsub: Regex,
+    emptyarr: Regex,
+    set_u: Regex,
+    emptyarr_name: Regex,
+    comment_line: Regex,
+    awkv: Regex,
+}
+
+impl Groups {
+    fn new() -> Groups {
+        let re = |p: &str| Regex::new(p).expect("slice-2 pattern");
+        Groups {
+            gnudate: re(PAT_GNUDATE),
+            gnudate_near: re(r"date( +-[A-Za-z-]+)* +-(v|j|jf|r|f)"),
+            gnudu: re(PAT_GNUDU),
+            gnudu_near: re(r"du( +-[A-Za-z-]+)* +-[A-Za-z]*(k|m|h)"),
+            gnused: re(PAT_GNUSED),
+            bash4: re(PAT_BASH4),
+            procsub: re(PAT_PROCSUB_SOURCE),
+            emptyarr: re(PAT_EMPTYARR),
+            set_u: re(r"^set -[a-z]*u"),
+            emptyarr_name: re(r#"in *"\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\}""#),
+            comment_line: re(r"^[[:space:]]*#"),
+            awkv: re(r#"-v[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)="?\$"#),
+        }
+    }
+
+    /// The Lua's exempt_filter: a hit is dropped when its raw line carries the
+    /// literal marker, or when `near` matches it or one of the next two lines.
+    fn exempt(
+        raw: &[&str],
+        code: &[&str],
+        re: &Regex,
+        lit: &str,
+        near: Option<&Regex>,
+    ) -> Vec<String> {
+        grep_n(code, re)
+            .into_iter()
+            .filter(|(n, _)| {
+                let skip = near.is_some_and(|nr| {
+                    raw[n - 1..(n + 2).min(raw.len())]
+                        .iter()
+                        .any(|l| nr.is_match(l))
+                });
+                !skip && !raw[n - 1].contains(lit)
+            })
+            .map(|h| h.1)
+            .collect()
+    }
+
+    /// The Lua's awkv_sites: a `-v name=$...` whose name is split on "\n"
+    /// within the next 20 lines.
+    fn awkv_sites(&self, raw: &[&str]) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, s) in raw.iter().enumerate() {
+            if self.comment_line.is_match(s) || s.contains("# awk-v-multiline: ok") {
+                continue;
+            }
+            for c in self.awkv.captures_iter(s) {
+                let m = c.get(1).map_or("", |m| m.as_str());
+                let split = format!("split({m},");
+                let hi = (i + 20).min(raw.len() - 1);
+                if raw[i..=hi]
+                    .iter()
+                    .any(|l| l.contains(&split) && l.contains(r#""\n""#))
+                {
+                    out.push(format!("{}:{m}", i + 1));
+                }
+            }
+        }
+        out
+    }
+
+    /// Every group in the Lua's order; true when one refused the file.
+    fn judge(
+        &self,
+        f: &str,
+        src: &str,
+        raw: &[&str],
+        code: &[&str],
+        err: &mut Vec<String>,
+    ) -> bool {
+        let mut bad = false;
+        let mut report = |msg: &str, hits: Vec<String>, err: &mut Vec<String>| {
+            if !hits.is_empty() {
+                err.push(sub(msg, &[("f", f)]));
+                err.extend(hits.into_iter().take(3));
+                bad = true;
+            }
+        };
+        let ex =
+            |re: &Regex, lit: &str, near: Option<&Regex>| Self::exempt(raw, code, re, lit, near);
+        report(
+            M_GNUDATE,
+            ex(&self.gnudate, "# gnu-date: ok", Some(&self.gnudate_near)),
+            err,
+        );
+        report(
+            M_GNUDU,
+            ex(&self.gnudu, "# gnu-du: ok", Some(&self.gnudu_near)),
+            err,
+        );
+        report(M_GNUSED, ex(&self.gnused, "# gnu-sed: ok", None), err);
+        report(M_BASH4, ex(&self.bash4, "# bash4: ok", None), err);
+        report(
+            M_PROCSUB,
+            ex(&self.procsub, "# procsub-source: ok", None),
+            err,
+        );
+        let mut ea = Vec::new();
+        if src.lines().any(|l| self.set_u.is_match(l)) {
+            for h in ex(&self.emptyarr, "# maybe-empty: ok", None) {
+                let arr = self
+                    .emptyarr_name
+                    .captures_iter(&h)
+                    .last()
+                    .and_then(|c| c.get(1))
+                    .map_or("", |m| m.as_str())
+                    .to_string();
+                if arr.is_empty() {
+                    continue;
+                }
+                let assigned = Regex::new(&format!(r"^[[:space:]]*{arr}=\(\)"))
+                    .is_ok_and(|r| src.lines().any(|l| r.is_match(l)));
+                if assigned {
+                    ea.push(h);
+                }
+            }
+        }
+        report(M_EMPTYARR, ea, err);
+        let av: Vec<String> = self
+            .awkv_sites(raw)
+            .into_iter()
+            .map(|s| format!("  {f}:{s}"))
+            .collect();
+        report(M_AWKV, av, err);
+        bad
+    }
+}
+
 // ── the decision ────────────────────────────────────────────────────────────
 
 pub(crate) fn decide(
@@ -456,6 +624,7 @@ pub(crate) fn decide(
     let main =
         Regex::new(&[PAT_EXPANSION, PAT_BUILTIN, PAT_ASSOC, PAT_PRINTF_T].join("|")).expect("MAIN");
     let guard_re = Regex::new(r"BASH_VERSINFO|# bash-dialect: dual").expect("guard");
+    let g = Groups::new();
 
     let (mut unguarded, mut allowlisted_hits) = (0usize, 0usize);
     for (i, f) in files.iter().enumerate() {
@@ -468,14 +637,13 @@ pub(crate) fn decide(
             && !base.starts_with("test-check-bash-dialect")
         {
             let guard = src.lines().take(40).any(|l| guard_re.is_match(l));
-            let hits: Vec<String> = lines_of(src)
+            let raw = lines_of(src);
+            // the Lua's code_lines: each line cut at its first '#'
+            let code: Vec<&str> = raw
                 .iter()
-                .enumerate()
-                .filter_map(|(n, l)| {
-                    let code = l.find('#').map_or(*l, |p| &l[..p]);
-                    main.is_match(code).then(|| format!("{}:{code}", n + 1))
-                })
+                .map(|l| l.find('#').map_or(*l, |p| &l[..p]))
                 .collect();
+            let hits: Vec<String> = grep_n(&code, &main).into_iter().map(|h| h.1).collect();
             if !hits.is_empty() {
                 if guard {
                 } else if allowlisted {
@@ -487,6 +655,9 @@ pub(crate) fn decide(
                 }
             } else if allowlisted {
                 o.stderr.push(sub(M_ALLOW_NOTE, &[("base", base)]));
+            }
+            if g.judge(f, src, &raw, &code, &mut o.stderr) {
+                file_bad = true;
             }
         }
         let (lines, bad) = &delegated.files[i];
@@ -578,8 +749,10 @@ mod tests {
         };
         let o = decide(&d, &Env::default(), &del);
         assert_eq!(o.verdict, "blocked:bash4-unguarded:2");
-        assert_eq!(o.stderr[3], "later rule");
-        assert_eq!(o.stderr[4], "note");
+        // MAIN's header and hit, then the ported bash4-builtin group's
+        assert!(o.stderr[3].contains("UNEXEMPTED bash-4 builtin"));
+        assert_eq!(o.stderr[5], "later rule");
+        assert_eq!(o.stderr[6], "note");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -617,6 +790,56 @@ mod tests {
             ("could-not-run:bash-dialect:delegate-population", 3)
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Slice 2: each group names its positive, honours its exemption, and
+    /// prints after MAIN in the Lua's order.
+    #[test]
+    fn slice2_groups_name_positives_and_honour_exemptions() {
+        let g = Groups::new();
+        let judge = |src: &str| {
+            let raw = lines_of(src);
+            let code: Vec<&str> = raw
+                .iter()
+                .map(|l| l.find('#').map_or(*l, |p| &l[..p]))
+                .collect();
+            let mut err = Vec::new();
+            let bad = g.judge("s/x.sh", src, &raw, &code, &mut err);
+            (bad, err)
+        };
+        for (pos, head) in [
+            ("t=$(date +%s%3N)\n", "GNU-date-ism"),
+            ("n=$(du -sb d)\n", "GNU-du-ism"),
+            ("sed 's/\\s//' f\n", "GNU-sed class"),
+            ("read -r -N 3 x\n", "bash-4 builtin"),
+            ("source <(printf X=1)\n", "SOURCED process substitution"),
+            (
+                "set -u\nl=()\nfor f in \"${l[@]}\"; do :; done\n",
+                "EMPTY-ARRAY",
+            ),
+            (
+                "awk -v t=\"$x\" 'BEGIN { split(t, T, \"\\n\") }'\n",
+                "MULTI-LINE awk -v",
+            ),
+        ] {
+            let (bad, err) = judge(pos);
+            assert!(bad, "{pos}");
+            assert!(
+                err[0].contains(head) && err[0].contains("'s/x.sh'"),
+                "{err:?}"
+            );
+        }
+        assert_eq!(
+            judge("t=$(date +%s%3N) # gnu-date: ok (x)\n"),
+            (false, vec![])
+        );
+        assert_eq!(judge("du -sb d\ndu -sk d\n"), (false, vec![]));
+        assert_eq!(
+            judge("l=()\nfor f in \"${l[@]}\"; do :; done\n"),
+            (false, vec![])
+        );
+        let (_, err) = judge("awk -v t=\"$x\" 'BEGIN { split(t, T, \"\\n\") }'\n");
+        assert_eq!(err[1], "  s/x.sh:1:t");
     }
 
     #[test]
