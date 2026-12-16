@@ -13,7 +13,7 @@
 #
 #   "producer LATENCY decides it"   INCOMPLETE — latency is one route. A FAST
 #     producer with an early match and a large unwritten remainder races the
-#     same way with no I/O slowness at all (macneo, litmus-covering-specs.sh).
+#     same way with no I/O slowness at all (macneo, litmus-covering-specs.lua).
 #   "MSYS never delivers SIGPIPE"   FALSE — it does, above ~168,894 B.
 #   "the pipe buffers differ"       FALSE — capacity is exactly 65,536 B on
 #     every locus measured: Fedora 20-core, two WSL2 distros, and MSYS.
