@@ -171,7 +171,8 @@ function loadProfile() {
       const map = JSON.parse(readFileSync(file, "utf8"));
       const p = map.profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
-        first_turn_tokens: Number(map.first_turn_tokens) || 0, first_turn_exempt: p.first_turn_exempt || "",
+        // order 2882-23cm: a profile with a slim first_turn_prompt carries its own first_turn_tokens.
+        first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0, first_turn_exempt: p.first_turn_exempt || "",
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
         param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [] };
     } catch {}

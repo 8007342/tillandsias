@@ -175,6 +175,10 @@ COPY lib-local-models.sh /usr/local/lib/tillandsias/lib-local-models.sh
 COPY opencode-router.mjs /usr/local/lib/tillandsias/opencode-router.mjs
 # 2574-lmrc: the per-host role map the router reads beside itself.
 COPY local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json
+# 2882-23cm: the slim first-turn step (applies a small tier's first_turn_prompt,
+# measures the first turn with the project's AGENTS.md, drops pieces to fit).
+COPY opencode-first-turn.mjs /usr/local/lib/tillandsias/opencode-first-turn.mjs
+COPY opencode-first-turn.json /usr/local/lib/tillandsias/opencode-first-turn.json
 
 # ── Entrypoints ────────────────────────────────────────────────
 COPY entrypoint.sh /usr/local/bin/tillandsias-entrypoint.sh

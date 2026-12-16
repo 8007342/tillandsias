@@ -177,6 +177,9 @@ forge_step_done auth-check
 # latest OpenAI Luna/Terra/Sol/Astra only with an OpenAI login. After the auth
 # check so `opencode auth list` sees the login. Never fails the launch.
 opencode_cloud_agents_config "$OC_BIN" /home/forge/.config/opencode/config.json
+# @trace order:2882-23cm: the slim first-turn prompt of a small tier (role map
+# first_turn_prompt), after every agent exists. Other tiers: unchanged.
+opencode_first_turn_prompt /home/forge/.config/opencode/config.json
 
 trace_lifecycle "entrypoint" "opencode ready"
 
