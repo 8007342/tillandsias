@@ -1,0 +1,24 @@
+packets:
+  - packet_id: model-provenance-trailers-and-telemetry-design
+    order: 2886-qv5i
+    status: ready
+    kind: design
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [forge, git-hooks, inference-policy-router, telemetry]
+    title: "Record which models made each commit, plan row, OpenSpec change and diagnostics entry (forge-written trailers plus local telemetry), so local and cloud models can be compared on speed and accuracy"
+    context: |
+      Operator direction 2026-12-16 via macuahuitl: design first, no implementation until the operator OKs it.
+      The forge prepare-commit-msg hook writes only Generated-By tool=<x>; the model is never recorded.
+      Reference: tlatoani.net c8cc245 (2026-12-15), Local Models lane (Router LemonadeLocal -> lemon-coder on
+      Qwen4-35B-A3B), no model trailer. Design: plan/issues/model-provenance-design-2026-12-16.md.
+    next_action: "Operator reviews plan/issues/model-provenance-design-2026-12-16.md and OKs or amends it; then slice 1 (helper plus Model:/Lane: trailers, red-first fixture replaying c8cc245)."
+    exit_criteria:
+      - "the operator has OKed the design doc (recorded as an event on this row)"
+      - "slices 1-4 are filed as their own rows after the OK"
+    unscoreable: "design-only row; nothing executable until the operator OKs it"
+    events:
+    - {type: filed, ts: "2026-12-16T04:52:03Z", host: doris, summary: "design doc written at coordinator's request (operator direction 2026-12-16); awaiting operator OK"}
