@@ -26,14 +26,13 @@
 -- Static refusals are warn:centicolon-grade: lines before the verdict; the
 -- grade is still computed.
 
+local kit = require("common.fixture")
 local LUA = (arg[0] or "scripts/lua/centicolon-grade.lua"):gsub("/[^/]+$", "")
 local function setting(name)
     local v = env.get(name) or ""
     return v ~= "" and v or nil
 end
--- The caller's binary, else the one running this script; one older than
--- 2884-shbl does not say which it is, so it is looked up.
-local PLAN = setting("TILLANDSIAS_PLAN_BIN") or arg[-1] or require("common.fixture").plan_binary()
+local PLAN = kit.plan_binary()
 
 local function blocked(reason, why, remedy)
     log.raw("  why: " .. why)
@@ -46,7 +45,7 @@ if PLAN == "" then
         "cargo build --release -p tillandsias-plan, or set TILLANDSIAS_PLAN_BIN to an existing binary")
 end
 
-local ROOT = setting("TILLANDSIAS_REPO_ROOT") or require("common.fixture").repo_root()
+local ROOT = setting("TILLANDSIAS_REPO_ROOT") or kit.repo_root()
 ROOT = ROOT:gsub("(.)/+$", "%1")
 local OUT = setting("TILLANDSIAS_CENTICOLON_DIR") or "target/centicolon"
 if OUT == ROOT then OUT = "."
