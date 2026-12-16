@@ -5960,6 +5960,9 @@ inject_startup_context() {
         _push_machine="${_push_machine:-}" \
         _seed="${_seed:-}" \
         TILLANDSIAS_CONTROL_SOCKET="${TILLANDSIAS_CONTROL_SOCKET:-}" \
+        TILLANDSIAS_HOST_NAME="${TILLANDSIAS_HOST_NAME:-}" \
+        TILLANDSIAS_HOST_OS="${TILLANDSIAS_HOST_OS:-}" \
+        TILLANDSIAS_HOST_SOURCE="${TILLANDSIAS_HOST_SOURCE:-}" \
         TILLANDSIAS_INFERENCE_TIER="${TILLANDSIAS_INFERENCE_TIER:-}" \
         version="${version:-}" \
         _startup_ctx render > "$ctx_file"; then
@@ -6088,6 +6091,10 @@ show_banner() {
     echo "  $banner_forge"
     echo "  $banner_project $(basename "$(pwd)")"
     echo "  $banner_agent $agent_name"
+    # ORDER 2863-wyby: say plainly where this is. The launcher sets the host
+    # facts; inside the forge every local clue names the container.
+    echo "  host: ${TILLANDSIAS_HOST_NAME:-unknown} (${TILLANDSIAS_HOST_OS:-unknown})"
+    echo "  You are in a Tillandsias forge; you push with git, not gh."
     echo "========================================"
     echo ""
 }

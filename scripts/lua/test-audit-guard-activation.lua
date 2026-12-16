@@ -101,8 +101,11 @@ if PINNED then
     local luav = line_of(lua_out, [[^(ok|violation):guard-activation:]]) or ""
     local sh_counts = shv:gsub("^guard%-activation: ", "")
     local lua_counts = luav:gsub("^[a-z]+:guard%-activation:", "")
+    -- The .sh guard population only shrinks (shell-decider-floor.txt), so this
+    -- floor asks for a non-vacuous set, not a size: 10 broke when 2861-4m38
+    -- retired check-archive-answerability.sh and left 9.
     check("PARITY: same status for each .sh guard as the pinned .sh",
-        n >= 10 and sh_set == lua_set,
+        n >= 5 and sh_set == lua_set,
         "guards=" .. n .. " sets-equal=" .. tostring(sh_set == lua_set) .. " .sh=[" .. shv .. "] port=[" .. luav .. "]")
 else
     check("PARITY (skip: the pre-port .sh is unreachable in this clone's history)", true, "")

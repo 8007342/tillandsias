@@ -1,5 +1,5 @@
 # @trace spec:ci-release
-# @trace order:1384-bxhk, order:1580-8hra, order:2872-847h
+# @trace order:1384-bxhk, order:1580-8hra, order:2872-847h, order:2877-k55a
 #
 # Order 1384-bxhk: the Lua migration's forcing function and score. An available
 # seam with no forcing function stays at one adopter (902-5bf9). The ratchet
@@ -21,7 +21,9 @@ description: >
   the ratchet is the plan binary's check-shell-ratchet subcommand, and every run
   also runs the frozen Lua it replaced: EQUIV requires identical stdout and exit
   code, and EQUIV-CONTROL shows a planted one-byte difference is caught.
-  STRIPPED and STALE-BINARY pin the shim: with no binary named it finds the
+  STRIPPED (a named skip when no binary sits beside the checkout, with a
+  STRIPPED-CONTROL that always runs it in a scratch checkout holding one) and
+  STALE-BINARY pin the shim: with no binary named it finds the
   one beside its checkout, and with a binary that predates the subcommand it
   runs the frozen Lua; each has a negative control.
 severity: high
@@ -38,7 +40,11 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: shell-ratchet-fixture-present"
 
-  - step: "the fourteen arms hold"
+  # 2877-k55a: 14 arms in a fresh worktree (no plan binary beside the checkout:
+  # STRIPPED prints skip:stripped-arm:no-plan-binary-beside-checkout and is not
+  # counted), 15 with one beside it. STRIPPED-CONTROL runs in both.
+  - step: "the fourteen arms hold (fifteen with a plan binary beside the checkout)"
     command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-shell-ratchet.lua"
     timeout_ms: 600000
-    expected_behavior: "ok:shell-ratchet-fixture:14"
+    success_pattern: "^ok:shell-ratchet-fixture:1[45]$"
+    failure_pattern: "^(violation|FAIL)"

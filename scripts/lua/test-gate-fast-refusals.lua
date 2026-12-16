@@ -24,12 +24,13 @@ local fixture = require "common.fixture"
 local T = fixture.new("gate-fast-refusals")
 local ROOT = fixture.repo_root()
 -- The chmod victim is a shell guard that stays shell (bootstrap-allowlisted);
--- it was check-litmus-pin-claims.sh until 2706-pxc6 ported that to Lua.
-local VICTIM = "scripts/check-issue-citation-convention.sh"
+-- it was check-litmus-pin-claims.sh until 2706-pxc6 ported that to Lua, then
+-- check-issue-citation-convention.sh until 2800-fxsm did the same.
+local VICTIM = "scripts/check-no-competing-gate.sh"
 if not fs.exists(VICTIM) then T:skip("victim-absent:" .. VICTIM) end
-local HOISTED = { "check-issue-citation-convention" }  -- check-scorable-obligation-added: Lua since 2790-nnae
+local HOISTED = {}  -- check-scorable-obligation-added: Lua since 2790-nnae; check-issue-citation-convention: 2800-fxsm
 -- Hoisted Lua guards: _run_lua_decider refuses with no binary, so they can fail on a cold tree.
-local HOISTED_LUA = { "check-litmus-pin-claims", "check-script-exec-bits", "check-scorable-obligation-added" }  -- exec-bits: Lua since 2754-yygq; scorable: 2790-nnae
+local HOISTED_LUA = { "check-litmus-pin-claims", "check-script-exec-bits", "check-scorable-obligation-added", "check-issue-citation-convention" }  -- exec-bits: Lua since 2754-yygq; scorable: 2790-nnae; citation: 2800-fxsm
 
 local all = {}
 for l in (fs.read("build.sh") .. "\n"):gmatch("([^\n]*)\n") do all[#all + 1] = l end

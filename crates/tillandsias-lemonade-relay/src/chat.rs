@@ -32,6 +32,10 @@ pub struct ChatPolicy {
     /// The profile's `chat_ctx_size`. `None` sends no ctx_size, so Lemonade's
     /// saved per-model options (recipe_options.json) apply untouched.
     pub ctx_size: Option<u32>,
+    /// 2875-3w9v: a model's own ctx_size from its default (not `_treatment`)
+    /// param_set, which overrides `ctx_size` for that model (linux-cuda:
+    /// Qwen4-35B-A3B at 131072, Qwen3-4B at 32768).
+    pub model_ctx: BTreeMap<String, u32>,
     /// Models that take one in-flight request (the profile's `fat` list).
     pub fat: BTreeSet<String>,
     /// Per-model llama.cpp server args from the profile (order 2708-mmnv), e.g.
@@ -60,12 +64,18 @@ impl ChatPolicy {
         Self {
             roles,
             ctx_size,
+            model_ctx: BTreeMap::new(),
             fat,
             llamacpp_args: BTreeMap::new(),
             profile: None,
             retry_after_secs: 5,
             load_wait: Duration::from_secs(110),
         }
+    }
+
+    /// The ctx_size `model` is loaded with: its own, else the profile's.
+    pub fn ctx_for(&self, model: &str) -> Option<u32> {
+        self.model_ctx.get(model).copied().or(self.ctx_size)
     }
 
     /// How many answers one lane may have in flight on `model` (2753-q6mt,
@@ -287,11 +297,11 @@ impl ChatGuard {
             {
                 return Err(self.busy(format!("pool_busy:low-memory:{model}")));
             }
-            tracing::info!(%model, ctx = ?self.policy.ctx_size, "lemonade relay: preloading a role chat model");
+            tracing::info!(%model, ctx = ?self.policy.ctx_for(model), "lemonade relay: preloading a role chat model");
             self.admin
                 .load(chat_load_body_with_args(
                     model,
-                    self.policy.ctx_size,
+                    self.policy.ctx_for(model),
                     self.policy.llamacpp_args.get(model).map(String::as_str),
                 ))
                 .await
@@ -322,7 +332,7 @@ impl ChatGuard {
 /// The chat guard's policy from one role-map profile (order 2683-g4e6), shared by
 /// every host relay (Linux headless, the macOS tray, order 2714-v64k): roles = its
 /// `preload` plus every model its `roles` lists; ctx = its `chat_ctx_size` (None if
-/// absent); fat = its `fat` list (empty if absent). An unreadable map or a missing
+/// absent), overridden per model by a default param_set's ctx_size (2875-3w9v); fat = its `fat` list (empty if absent). An unreadable map or a missing
 /// profile gives an empty role set, so the guard loads nothing (resident models are
 /// still served). Returns the policy and a note on where it came from.
 pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
@@ -354,10 +364,28 @@ pub fn chat_policy_from(role_map: &str, profile: &str) -> (ChatPolicy, String) {
         .and_then(|c| c.as_u64())
         .and_then(|n| u32::try_from(n).ok());
     let fat = strings(p.get("fat"));
-    (
-        ChatPolicy::from_profile(roles, ctx, fat),
-        format!("role map profile {profile}"),
-    )
+    let mut policy = ChatPolicy::from_profile(roles, ctx, fat);
+    // 2875-3w9v: per-model ctx from each default param_set.
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let model = f.get("model").and_then(|m| m.as_str());
+        let c = f
+            .get("ctx_size")
+            .and_then(|c| c.as_u64())
+            .filter(|c| *c > 0)
+            .and_then(|n| u32::try_from(n).ok());
+        if let (Some(m), Some(c)) = (model, c) {
+            policy.model_ctx.insert(m.to_string(), c);
+        }
+    }
+    (policy, format!("role map profile {profile}"))
 }
 
 /// ORDER 2848-iybw: the host's view of RAM for a chat load. `fits` is None

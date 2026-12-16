@@ -240,6 +240,11 @@ opencode_router_start() {
 # reached by name on localhost; when the router does not answer in time, from
 # the role map's chat_ctx_size for this profile (STATIC). Output is a quarter
 # of the context, at most 8192. Prints one note: line; never fails the launch.
+# ORDER 2875-3w9v: limit.context is per model, what ONE sequence gets (the
+# router's seqLimit, mirrored in the static path below): ctx/np without
+# --kv-unified; with it, the own slot plus one spare sibling slot less 10%
+# headroom, at most ctx (131072, np 4, unified -> 58982); np 1 -> ctx. The
+# static path reads each model's ctx/np/kv_unified from its default param_set.
 opencode_router_limits() {
     local cfg="$1" roles="" c
     [ -f "$cfg" ] || { echo "note:opencode-limits:no-config:$cfg"; return 0; }
@@ -252,6 +257,13 @@ opencode_router_limits() {
 const fs = require("fs");
 const env = process.env;
 const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
+// 2875-3w9v: seqLimit of images/default/opencode-router.mjs, same constants.
+const seq = (ctx, np, unified) => {
+  ctx = Math.floor(Number(ctx) || 0); if (ctx <= 0) return 0;
+  const n = Math.max(1, Math.floor(Number(np) || 1)); if (n === 1) return ctx;
+  if (!unified) return Math.floor(ctx / n);
+  return Math.min(ctx, Math.floor(ctx / n * 2 * 90 / 100));
+};
 (async () => {
   let lim = null;
   const until = Date.now() + Number(env.OC_WAIT_MS);
@@ -263,10 +275,19 @@ const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
     if (!lim) await new Promise(s => setTimeout(s, 250));
   }
   if (!lim) {
-    let ctx = 0;
-    try { ctx = Number(JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8")).profiles?.[env.OC_PROFILE]?.chat_ctx_size) || 0; } catch (_) {}
+    let ctx = 0, p = {}, map = {};
+    try { map = JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8")); p = map.profiles?.[env.OC_PROFILE] || {}; ctx = Number(p.chat_ctx_size) || 0; } catch (_) {}
     if (!ctx) { console.log("note:opencode-limits:not-set (the router did not answer /v1/limits and the role map names no chat_ctx_size)"); return; }
-    lim = { context: ctx, output: out(ctx), source: "static-profile", models: {} };
+    const models = {};
+    for (const f of Object.values(p.param_sets || {})) {
+      if (!f || f._treatment === true || !f.model) continue;
+      const c = seq(Number(f.ctx_size) || ctx, f.np, f.kv_unified === 1);
+      if (c > 0) models[f.model] = { context: c, output: out(c) };
+    }
+    const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;
+    // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
+    lim = { context: top, output: out(top), source: "static-profile", models, bare: ctx,
+      first_turn_tokens: Number(map.first_turn_tokens) || 0 };
   }
   const cfg = JSON.parse(fs.readFileSync(env.OC_CFG, "utf8"));
   const prov = cfg.provider || {};
@@ -275,14 +296,48 @@ const out = ctx => Math.max(1024, Math.min(8192, Math.floor(ctx / 4)));
     const models = prov[name]?.models || {};
     for (const [key, m] of Object.entries(models)) {
       const own = lim.models?.[m.id || key];
-      const ctx = own?.context || lim.context;
+      const ctx = own?.context || (name === "lemonade" && lim.bare) || lim.context;
       m.limit = { context: ctx, output: own?.output || out(ctx) };
       n++;
     }
   }
+  // 2875-3w9v: a lemonade model whose limit is below first_turn_tokens (the
+  // role map constant: OpenCode first turn ~42.3k, coordinator-measured
+  // 2026-12-15, plus 10%) is not offered to OpenCode at all, and local-router
+  // (the local-build/local-plan agents) is repointed to the widest model, so
+  // no agent can pick a model that overflows on turn one. When no model
+  // reaches it, nothing is dropped and the note names why.
+  let floor = Number(lim.first_turn_tokens) || 0, code = [];
+  try {
+    const rm = JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8"));
+    if (!floor) floor = Number(rm.first_turn_tokens) || 0;
+    code = rm.profiles?.[env.OC_PROFILE]?.roles?.CODE || [];
+  } catch (_) {}
+  const lem = prov.lemonade?.models || {};
+  const dropped = [];
+  let firstTurn = "off";
+  if (floor) {
+    const keys = Object.keys(lem);
+    const fits = keys.filter(k => (lem[k].limit?.context || 0) >= floor);
+    if (!fits.length) firstTurn = "no-model-reaches-first-turn";
+    else {
+      firstTurn = "ok";
+      // The main model: the CODE role first fitting model, else the widest.
+      const widest = code.map(id => fits.find(k => (lem[k].id || k) === id)).find(Boolean) ||
+        fits.slice().sort((a, b) => lem[b].limit.context - lem[a].limit.context || a.localeCompare(b))[0];
+      for (const k of keys) {
+        if (fits.includes(k)) continue;
+        if (k === "local-router") {
+          const w = lem[widest];
+          lem[k] = { ...lem[k], id: w.id || widest, name: "local-router -> " + (w.id || widest) + " (Lemonade, local)", limit: { ...w.limit } };
+          dropped.push(k + ":rerouted");
+        } else { delete lem[k]; dropped.push(k); }
+      }
+    }
+  }
   fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
-  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source})`);
+  console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
 })().catch(e => console.log(`note:opencode-limits:not-set (${e.message})`));
 ' 2>/dev/null || echo "note:opencode-limits:not-set (config unreadable)"
     return 0

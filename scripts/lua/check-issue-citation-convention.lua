@@ -2,11 +2,11 @@
 -- @env TILLANDSIAS_ISSUE_CITATION_DIR TILLANDSIAS_ISSUE_CITATION_BASE TILLANDSIAS_ISSUE_CITATION_HEAD TILLANDSIAS_GATE_DIFF_BASE
 --
 -- check-issue-citation-convention.lua — refuse NEWLY ADDED `file.rs:123` line
--- citations in plan/issues/. STAGE 1 of porting check-issue-citation-convention.sh
--- (2800-fxsm): it runs BESIDE the .sh, which is still what the gate and the
--- pre-push hook call; scripts/lua/test-issue-citation-convention-lua-parity.lua
--- runs both on the same scenarios and requires the same verdict, exit code and
--- stderr. Stage 2 switches the callers once a second platform has run the parity.
+-- citations in plan/issues/. PORTED from check-issue-citation-convention.sh
+-- (2800-fxsm), which is retired: the gate (build.sh), the pre-push hook's
+-- plan-only lane and relay-preflight run this. Its cases are in
+-- scripts/lua/test-issue-citation-convention.lua (the stage-1 parity fixture).
+-- An issues-only push therefore needs a plan binary (coordinator ruling (a)).
 --
 -- WHY (order 881-29me, measured on yoga 2026-08-25): six of six `file:line`
 -- citations in one audit pointed at unrelated code, all IN RANGE, so a "file
@@ -86,7 +86,13 @@ if not head then
         if f ~= "" then
             local c = run({ "cat", ROOT .. "/" .. f }, 30000)
             if c.truncated then refuse_truncated(f) end
-            if okr(c) then body[#body + 1] = c.stdout or "" end
+            -- doris (msys, 2800-fxsm): a failed read used to be SKIPPED, so the file counted as
+            -- clean. A document this check cannot read is one it cannot vouch for: refuse.
+            if not okr(c) then
+                verdict.emit("violation:issue-citation-unreadable:1", 1,
+                    "  error: could not read untracked " .. f .. " (" .. tostring(c.status) .. " rc=" .. tostring(c.code) .. ") — refusing to report it clean")
+            end
+            body[#body + 1] = c.stdout or ""
         end
     end
 end

@@ -369,6 +369,7 @@ specs:
   - litmus:forge-standalone-traceability
   - litmus:forge-tool-affordances
   - litmus:forge-diagnostics-e2e
+  - litmus:forge-diagnostics-annex
   - litmus:default-image-containerfile-shape
   - litmus:forge-lib-copies
   - litmus:forge-languages
@@ -757,6 +758,7 @@ specs:
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
   - litmus:inference-engine-payload-and-tuning
+  - litmus:inference-lemonade-web-app-provisioned
   coverage_ratio: 85
   last_verified: '2026-07-29'
 - spec_id: inference-engine-slots
@@ -805,6 +807,8 @@ specs:
   - litmus:router-decision-span
   - litmus:router-ab-verdict
   - litmus:router-turn-count
+  - litmus:router-seq-limit
+  - litmus:router-first-turn-guard
   - litmus:router-tokenize-relay
   - litmus:context-budget
   - litmus:macos-local-chat-profile
@@ -946,7 +950,6 @@ specs:
   - litmus:forge-expert-base-guard-shape
   - litmus:e2e-eligibility-probe-shape
   - litmus:credential-channel-check-shape
-  - litmus:issue-citation-convention-lua-parity
   - litmus:committable-branch-guard-shape
   - litmus:ledger-node-claim-shape
   - litmus:opencode-prompt-e2e-shape
