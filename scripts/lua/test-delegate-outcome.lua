@@ -118,6 +118,8 @@ is("4d a relative pattern is read from the checkout", "rel", "outcome:finished-w
 fs.write(D.rel .. "/state/old.rec", "id=old\norder=o-1\nalive_cmd=false\nledger_glob=\nfiled=no\n")
 is("4e an empty glob in a record means no token", "old", "outcome:died-without-outcome old o-1")
 
+register("none", "false", "missing/*.yaml")
+is("4h a ledger with no files yet means no token", "none", "outcome:died-without-outcome none o-1")
 stub("grep", "echo unreadable >&2; exit 2")
 register("g", "false", LED)
 is("4f a ledger that cannot be read is not a death", "g", "could-not-run:delegate-outcome:ledger-read", 3)
