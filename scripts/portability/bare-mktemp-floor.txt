@@ -5,7 +5,6 @@ scripts/build-macos-tray.sh 1
 scripts/check-plan-binary-current.sh 1
 scripts/check-release-asset-integrity.sh 1
 scripts/cycle-preflight.sh 1
-scripts/e2e-preflight.sh 1
 scripts/freshness-inventory.sh 3
 scripts/generate-repo-key.sh 1
 scripts/hooks/pre-push-local-gate.sh 2

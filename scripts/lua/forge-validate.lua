@@ -69,7 +69,7 @@ else
         workspace = { "cargo", "check", "--workspace" },
         headless = { "cargo", "test", "-p", "tillandsias-headless", "--bin", "tillandsias", "--no-fail-fast" },
         services = { plan, "script", "run", "scripts/lua/check-forge-service-health.lua" },
-        eligibility = { sh, "scripts/e2e-preflight.sh", "eligibility" },
+        eligibility = { plan, "script", "run", "--helper", "scripts/lua/e2e-preflight.lua", "--", "eligibility" },
     }
 end
 
