@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2891-v9mr
+#
+# Operator question 2026-12-16 (coordinator-assigned): per-class turn knobs in
+# the forge router, default-off. Falsified: with the router of linux-next
+# 864d4e324 (before 2891-v9mr) as the "after" router, arms CONTROL, BUDGET,
+# SEQFIT, EVENT and OTEL fail (5 of 7). DEFAULTS passes, which is the point:
+# the shipped role map leaves every upstream body byte-identical. CLIENT passes
+# too: a client's own fields always passed through untouched.
+name: litmus:router-turn-knobs
+spec: inference-policy-router
+phase: pre-build
+description: "The router applies per-class turn knobs from the role map's turn_knobs only when set: chat_template_kwargs.enable_thinking, reasoning_budget_tokens (per request at llama.cpp b12973, never with thinking off), a max_tokens cap (a client's smaller value wins), and fit_by_seq (fit against the per-sequence limit). With the shipped map every upstream body is byte-identical to the router before 2891-v9mr. router.decision carries class, thinking, reasoning_budget, max_tokens, est_ctx, seq_limit, tokens_in, tokens_out, latency_ms, ts_ms, provider and model_version, inside curated.rs, with a gen_ai.* OpenTelemetry map."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (build.sh runs the live arms through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary), bash and git history holding 864d4e324; a stub Lemonade on localhost, no network
+
+critical_path:
+  - step: "defaults byte-identical, knobs applied per class, budget per request, seq-limit fit, decision-event fields and OTel map"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-turn-knobs.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:router-turn-knobs:7 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms DEFAULTS, CONTROL, CLIENT, BUDGET, SEQFIT, EVENT, OTEL"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-turn-knobs"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is knobsFor()/applyKnobs()/fitsFor()/decisionEvent()/OTEL_MAP in images/default/opencode-router.mjs and turn_knobs in images/default/local-models-roles.json"
+  command: "grep -nE 'function knobsFor|function applyKnobs|FIT_BY_SEQ|OTEL_MAP' images/default/opencode-router.mjs"

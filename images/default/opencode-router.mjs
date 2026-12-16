@@ -173,13 +173,82 @@ function loadProfile() {
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
         first_turn_tokens: Number(map.first_turn_tokens) || 0, first_turn_exempt: p.first_turn_exempt || "",
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
-        param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [] };
+        param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [],
+        turn_knobs: p.turn_knobs ?? map.turn_knobs ?? {} };
     } catch {}
   }
   console.error(`Lemonade router: no role map profile "${name}"; using the built-in defaults`);
   return { name: "default", roles: {}, max_resident: 0, preload: [], context_budget: 0 };
 }
 const PROFILE = loadProfile();
+// Per-class turn knobs (2891-v9mr). DATA in the role map: turn_knobs (top level,
+// or a profile's own, which replaces it) = { fit_by_seq, classes: { <ROLE>:
+// { thinking, reasoning_budget, max_tokens } } }. Every knob is off unless the
+// role map sets it (null and absent are off), so with the shipped map the body
+// sent upstream is byte-identical to the one sent before this order.
+// What the pinned stack accepts PER REQUEST (measured, not assumed): Lemonade
+// v2026.50.5 bundles llama.cpp b12973 (src/cpp/resources/backend_versions.json:
+// 494-500) and forwards the whole chat body to llama-server (llamacpp_server.cpp:
+// 788-793 non-streamed, 1088-1106 streamed), touching only top-level
+// enable_thinking/thinking (thinking_controls.cpp:96-104) and copying
+// max_completion_tokens to max_tokens when max_tokens is absent (json_utils.cpp:103-107).
+// At b12973, tools/server:
+//   thinking         chat_template_kwargs.enable_thinking, per request
+//                    (server-common.cpp:1637-1651; a string value is refused there);
+//   reasoning_budget reasoning_budget_tokens (alias thinking_budget_tokens), per
+//                    request, applied only when the template has thinking end tags
+//                    (server-common.cpp:1683-1697, server-schema.cpp:355-357);
+//                    --reasoning-budget (common/arg.cpp:3803) is only its default;
+//   max_tokens       n_predict, aliases max_tokens / max_completion_tokens, per
+//                    request (server-schema.cpp:46-50).
+// A client's own value always wins over a knob (max_tokens: the smaller wins).
+// fit_by_seq: a model fits a turn when its PER-SEQUENCE limit (seqLimit, the
+// same number /v1/limits advertises) holds the estimated need, not its whole
+// KV pool. Off: the pool, as before.
+const TURN_KNOBS = PROFILE.turn_knobs && typeof PROFILE.turn_knobs === "object" ? PROFILE.turn_knobs : {};
+const FIT_BY_SEQ = TURN_KNOBS.fit_by_seq === true;
+function knobsFor(role) {
+  const k = TURN_KNOBS.classes?.[role];
+  if (!k || typeof k !== "object") return {};
+  const out = {};
+  if (typeof k.thinking === "boolean") out.thinking = k.thinking;
+  if (Number.isInteger(k.reasoning_budget) && k.reasoning_budget >= 0) out.reasoning_budget = k.reasoning_budget;
+  if (Number.isInteger(k.max_tokens) && k.max_tokens > 0) out.max_tokens = k.max_tokens;
+  return out;
+}
+// Applies the knobs to the outgoing body (mutated) and records on the span what
+// the turn ran with, knob or client: thinking, reasoningBudget, maxTokens.
+const MAX_TOKEN_KEYS = ["max_tokens", "max_completion_tokens", "n_predict"];
+function applyKnobs(body, knobs, span) {
+  const kw = body.chat_template_kwargs && typeof body.chat_template_kwargs === "object" && !Array.isArray(body.chat_template_kwargs)
+    ? body.chat_template_kwargs : null;
+  if (typeof kw?.enable_thinking === "boolean") span.thinking = kw.enable_thinking;
+  else if (knobs.thinking !== undefined) {
+    body.chat_template_kwargs = { ...(kw ?? {}), enable_thinking: knobs.thinking };
+    span.thinking = knobs.thinking;
+  }
+  const own = Number.isInteger(body.reasoning_budget_tokens) ? body.reasoning_budget_tokens
+    : Number.isInteger(body.thinking_budget_tokens) ? body.thinking_budget_tokens : undefined;
+  if (own !== undefined) span.reasoningBudget = own;
+  else if (knobs.reasoning_budget !== undefined && span.thinking !== false) {
+    body.reasoning_budget_tokens = knobs.reasoning_budget;
+    span.reasoningBudget = knobs.reasoning_budget;
+  }
+  const set = MAX_TOKEN_KEYS.filter(k => Number.isInteger(body[k]) && body[k] >= 0);
+  if (knobs.max_tokens !== undefined) {
+    if (set.length) for (const k of set) body[k] = Math.min(body[k], knobs.max_tokens);
+    else body.max_tokens = knobs.max_tokens;
+  }
+  const caps = MAX_TOKEN_KEYS.filter(k => Number.isInteger(body[k]) && body[k] >= 0).map(k => body[k]);
+  if (caps.length) span.maxTokens = Math.min(...caps);
+}
+// The provenance version of a Lemonade model: the quant after the last ":" of its
+// checkpoint (unsloth/...-GGUF:Q4_K_M -> Q4_K_M), else "unknown", never inferred
+// from the id (plan/issues/model-provenance-design-2026-12-16.md, "Unknown values").
+function modelVersion(m) {
+  const v = String(m?.checkpoint ?? "").split(":").pop();
+  return m?.checkpoint && String(m.checkpoint).includes(":") && /^[A-Za-z0-9._+-]{1,64}$/.test(v) ? v : "unknown";
+}
 // param_set (2722-eyvg, lane A of router-adaptive-runtime-and-ab-testing): every
 // runtime parameter a resident model runs with, declared in the role map's
 // profiles.<p>.param_sets. Its id is computed HERE from the fields, never read
@@ -363,13 +432,28 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "lane", "role", "model", "model_digest", "candidates", "rejected_fit", "rejected_busy", "pinned_role",
   "tokens", "budget", "over", "param_set", "params_source", "np", "ctx", "kv_unified", "batch", "ubatch",
   "tune_session", "tune_project", "tune_host", "exp", "arm", "warm", "cold_load_ms",
-  "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome"]);
+  "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
+  "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
+  "tokens_in", "tokens_out", "latency_ms"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
   return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
     pinned: false, outcome: "upstream_err" };
 }
 const count = n => Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+// 2891-v9mr: router.decision -> OpenTelemetry span attributes, 1:1. gen_ai.*
+// where the semantic conventions name the thing; tillandsias.* where they do not.
+// The span's start is ts_ms, its duration latency_ms, its trace id trace.
+// model_version joins the model-provenance record: <provider>/<model>@<model_version>
+// is the Model: trailer token of plan/issues/model-provenance-design-2026-12-16.md.
+export const OTEL_MAP = {
+  provider: "gen_ai.provider.name", model: "gen_ai.request.model", lane: "gen_ai.operation.name",
+  max_tokens: "gen_ai.request.max_tokens", tokens_in: "gen_ai.usage.input_tokens",
+  tokens_out: "gen_ai.usage.output_tokens", outcome: "error.type", session: "gen_ai.conversation.id",
+  model_version: "tillandsias.model.version", class: "tillandsias.router.class", role: "tillandsias.router.role",
+  thinking: "tillandsias.request.thinking", reasoning_budget: "tillandsias.request.reasoning_budget_tokens",
+  est_ctx: "tillandsias.router.est_ctx", seq_limit: "tillandsias.router.seq_limit", param_set: "tillandsias.router.param_set"
+};
 function decisionEvent(span) {
   const ps = PARAM_SETS.get(span.model);
   const f = ps?.fields ?? {};
@@ -387,7 +471,15 @@ function decisionEvent(span) {
     tune_project: tuningDigest("project"), tune_host: tuningDigest("host"),
     queue_wait: count(span.queueWait), ttft: count(span.ttft), total: count(total) ?? 0,
     tok_out: count(span.tokOut), tok_s_x100: span.tokOut && gen > 0 ? count(span.tokOut * 100000 / gen) : undefined,
-    outcome: span.outcome };
+    outcome: span.outcome,
+    // 2891-v9mr: the per-turn decision, named for OpenTelemetry (see OTEL_MAP).
+    ts_ms: count(span.t0), provider: span.model !== "-" && span.lane !== "expert" ? "lemonade" : undefined,
+    model_version: span.model !== "-" ? curatedToken(span.modelVersion || "unknown") : undefined,
+    class: span.class ? curatedToken(span.class) : undefined,
+    thinking: typeof span.thinking === "boolean" ? span.thinking : undefined,
+    reasoning_budget: count(span.reasoningBudget), max_tokens: count(span.maxTokens),
+    est_ctx: count(span.estCtx), seq_limit: count(span.seqLimit),
+    tokens_in: count(span.tokIn), tokens_out: count(span.tokOut), latency_ms: count(total) ?? 0 };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
   return ev;
 }
@@ -1049,7 +1141,7 @@ function overflowOf(status, text) {
 }
 function fitsFor(tools, need) {
   return m => (!tools || m.labels.includes("tool-calling")) &&
-    (!m.context_length || m.context_length >= need);
+    (!m.context_length || (FIT_BY_SEQ ? agentLimit(m) : m.context_length) >= need);
 }
 function pick(models, task, images, tools, need, pinnedRole = null) {
   const fits = fitsFor(tools, need);
@@ -1138,7 +1230,11 @@ async function selectTurn(res, payload, controller, span) {
   span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
   const count = await countTurn(payload, chars, models, controller.signal);
   const countHeaders = { "x-context-count-tokens": String(count.tokens), "x-context-count-source": count.source };
-  let need = count.tokens + OUTPUT_RESERVE;
+  // 2891-v9mr: the class's output cap, when the role map sets one, is the reserve.
+  const knobs = onExpertLane() ? {} : knobsFor(span.role);
+  let need = count.tokens + (knobs.max_tokens ?? OUTPUT_RESERVE);
+  span.class = pinned ? `pinned:${pinned}` : named ? "expert" : task;
+  span.estCtx = need;
   span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, need)(m)).length;
   span.rejectedFit = models.length - span.candidates;
   let selected = named ?? pick(models, task, images, tools, need, pinnedFor);
@@ -1160,6 +1256,8 @@ async function selectTurn(res, payload, controller, span) {
   }
   selected = await pickResident(selected, models, fitsFor(tools, need), models.catalog ?? models, controller.signal);
   span.model = selected.id;
+  span.modelVersion = modelVersion(selected);
+  if (Number(selected.context_length) > 0) span.seqLimit = agentLimit(selected);
   const metered = meter(payload, selected.id);
   span.metered = metered;
   dumpFirstTurn(payload, selected.id, metered);
@@ -1171,10 +1269,11 @@ async function selectTurn(res, payload, controller, span) {
       "Start a new session, trim the conversation, or use fewer tools, then ask again.", metered.headers);
   }
   await admitted(selected.id, controller.signal);
-  return { selected, models, task, metered, countHeaders, chars };
+  return { selected, models, task, metered, countHeaders, chars, knobs };
 }
-async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars }, queued) {
+async function sendTurn(res, payload, controller, span, { selected, models, task, metered, countHeaders, chars, knobs }, queued) {
   const body = { ...payload, model: selected.id };
+  applyKnobs(body, knobs, span);
   let sent;
   const send = () => {
     sent = Date.now();
@@ -1245,6 +1344,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
       const m = tail.match(/"completion_tokens"\s*:\s*(\d+)/g);
       if (m) span.tokOut = Number(m[m.length - 1].match(/(\d+)$/)[1]);
       const p = tail.match(/"prompt_tokens"\s*:\s*(\d+)/g);
+      if (p) span.tokIn = Number(p[p.length - 1].match(/(\d+)$/)[1]);
       if (p && response.ok) learnCalibration(selected.id, chars, Number(p[p.length - 1].match(/(\d+)$/)[1]));
       tail = "";
     });
@@ -1451,6 +1551,10 @@ async function delegate(res, payload, controller, span) {
   span.ttft = Date.now() - startedAt; // non-streamed: the whole answer is the first byte
   const used = text.match(/"completion_tokens"\s*:\s*(\d+)/g);
   if (used) span.tokOut = Number(used[used.length - 1].match(/(\d+)$/)[1]);
+  const fed = text.match(/"prompt_tokens"\s*:\s*(\d+)/g);
+  if (fed) span.tokIn = Number(fed[fed.length - 1].match(/(\d+)$/)[1]);
+  span.class = `delegate:${role}`;
+  if (Number.isInteger(body.max_tokens)) span.maxTokens = body.max_tokens;
   emitDelegateOutcome(role, model, r.status, startedAt, HINTS_ON);
   if (r.status === 503 || r.status === 429) span.outcome = "busy";
   else if (r.status === 403 && /not-resident/.test(text)) span.outcome = "fit_fail";
