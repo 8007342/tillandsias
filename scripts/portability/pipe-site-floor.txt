@@ -338,7 +338,6 @@ scripts scripts/cycle-checkout-lock.sh 6
 scripts scripts/cycle-metrics.sh 119
 scripts scripts/cycle-preflight.sh 5
 scripts scripts/delegate-outcome.sh 3
-scripts scripts/derive-host-identity.sh 13
 scripts scripts/dev-host-experts.sh 2
 scripts scripts/dev-inference-ensure.sh 16
 scripts scripts/diagnose-macos-provision.sh 3
