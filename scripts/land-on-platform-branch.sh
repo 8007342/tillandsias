@@ -625,15 +625,16 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # problem, which is unmeasurable once it starts because the evidence of a
     # bypass is the absence of a run.
     #
-    # NO NEW MACHINERY: scripts/litmus-covering-specs.sh is 748-tkjx's own
+    # NO NEW MACHINERY: scripts/lua/litmus-covering-specs.lua is 748-tkjx's own
     # reverse map, built for exactly this question. Only the asking was missing.
     # Counterfactual against real history rather than a chosen input: for
     # 4fc7be930's changed paths it names litmus:guest-container-metrics-wire-shape,
     # the arm that was actually red.
-    if [ -x "$ROOT/scripts/litmus-covering-specs.sh" ]; then
+    _lcs_bin="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _lcs_bin=""
+    if [ -n "$_lcs_bin" ] && [ -f "$ROOT/scripts/lua/litmus-covering-specs.lua" ]; then
         _lcs_changed="$(git diff --name-only "origin/$BRANCH...HEAD" 2>/dev/null)"
         if [ -n "$_lcs_changed" ]; then
-            _lcs_out="$(printf '%s\n' "$_lcs_changed" | xargs -r bash "$ROOT/scripts/litmus-covering-specs.sh" 2>/dev/null)" || true
+            _lcs_out="$(printf '%s\n' "$_lcs_changed" | xargs -r "$_lcs_bin" script run "$ROOT/scripts/lua/litmus-covering-specs.lua" -- 2>/dev/null)" || true
             _lcs_specs="$(printf '%s\n' "$_lcs_out" | awk -F'\t' '$2 ~ /^spec:/ {print $2}' | sort -u | grep -c . || true)"
             if [ "${_lcs_specs:-0}" -gt 0 ]; then
                 echo "land: NOTICE — ${_lcs_specs} litmus spec(s) assert on the files you are pushing, and ./build.sh --check ran NONE of them (748-tkjx, 1201-9it2):"

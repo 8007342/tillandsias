@@ -42,7 +42,7 @@ scripts/hooks/pre-commit-openspec.sh           infra      a commit hook; runs ea
 # written down. build.sh:2252 records the cost argument and, in the same comment,
 # the failure it creates: "a green gate plus the spec you happened to run can
 # both pass over another spec's broken pin. Measured twice." The mitigation it
-# shipped, scripts/litmus-covering-specs.sh, is a reverse map an editor may
+# shipped, scripts/lua/litmus-covering-specs.lua, is a reverse map an editor may
 # consult — and nothing makes anyone consult it. That gap is 1087-h2z9's fourth
 # exit criterion, not a reason to reverse the exclusion.
 scripts/lua/test-litmus-runner-reports-rc.lua excluded   litmus-suite adjacent; the suite is out of --check by 748-tkjx

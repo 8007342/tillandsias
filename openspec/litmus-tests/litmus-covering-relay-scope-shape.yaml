@@ -1,6 +1,6 @@
 # @trace order:1437-yfuh
 #
-# Pins `litmus-covering-specs.sh --relay-scope <base>`: the run/deferred split a
+# Pins `litmus-covering-specs.lua --relay-scope <base>`: the run/deferred split a
 # relay uses in place of running every covering spec (T4 of
 # plan/issues/efficiency-trims-design-2026-09-27.md). Six synthetic arms pin
 # the rules; two real-corpus arms pin that the 2026-09-27 relay catches
@@ -18,17 +18,12 @@ severity: high
 size: instant
 
 preconditions:
-  - workspace contains scripts/litmus-covering-specs.sh
+  - workspace contains scripts/lua/litmus-covering-specs.lua
   - workspace contains scripts/lua/test-litmus-covering-relay-scope.lua
-  - shell utilities (bash, awk, sort, mktemp) are available in PATH
+  - shell utilities (sh, git, find) are available in PATH
 
 critical_path:
-  - step: "the tool parses"
-    command: "bash -n scripts/litmus-covering-specs.sh && echo 'ok: relay-scope-parses'"
-    timeout_ms: 3000
-    expected_behavior: "ok: relay-scope-parses"
-
   - step: "the rule arms, the no-phase arms and the two catch arms"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-litmus-covering-relay-scope.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:litmus-covering-relay-scope:14 arms"
+    expected_behavior: "ok:litmus-covering-relay-scope:30 arms"

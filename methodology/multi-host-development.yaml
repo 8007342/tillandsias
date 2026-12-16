@@ -841,7 +841,7 @@ multi_host_development:
         lands, the hand-typed list in skills/join-the-fleet section 3 is
         the sequence, and check-issue-citation-convention is part of it.
       scoped_covering_litmus: >
-        Per relay, `litmus-covering-specs.sh --relay-scope origin/linux-next`
+        Per relay, `litmus-covering-specs.lua --relay-scope origin/linux-next`
         (1437-yfuh) partitions the covering set deterministically: RUN every
         bound spec with a DECLARED match on a touched path and every bound
         command-mention match of size instant or quick; DEFER, by name and

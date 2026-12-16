@@ -2349,8 +2349,8 @@ Before exit:
    BEFORE the gate rather than after the next host finds the red:
 
    ```bash
-   scripts/litmus-covering-specs.sh --run --changed      # the specs to re-run
-   scripts/litmus-covering-specs.sh <path>...            # one file, with detail
+   tillandsias-plan script run scripts/lua/litmus-covering-specs.lua -- --run --changed   # the specs to re-run
+   tillandsias-plan script run scripts/lua/litmus-covering-specs.lua -- <path>...        # one file, with detail
    ```
 
    `./build.sh --check` runs NO litmus (deliberate — the suite is minutes, and
