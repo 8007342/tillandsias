@@ -1,7 +1,7 @@
--- @trace order:2282-peuy, order:917-6iwv
+-- @trace order:2282-peuy, order:917-6iwv, order:2888-8r8n
 --
 -- test-expert-accuracy-record-shape.lua — the negative controls of
--- record-expert-accuracy.sh. A repeat of "rate=100%" beside "expert answered
+-- record-expert-accuracy.lua. A repeat of "rate=100%" beside "expert answered
 -- nothing" is a regression (911-m7js): a number that cannot tell "answered
 -- correctly" from "was never asked" is worse than none.
 --   1 nothing graded is a null rate, never 0 and never 100
@@ -10,6 +10,7 @@
 --   4 the estimated rate is null, never inferred from the validated one
 --   5 a fixture-sourced record is labelled source=fixture
 --   6 the record names a resolved host
+--   7 its timestamp is YYYY-MM-DDTHH:MM:SSZ
 -- The grader line is supplied through the subject's own seam: a stale index-dir
 -- override does NOT force a skip (lenovinha 2026-09-04, still graded 33/33).
 --
@@ -17,13 +18,15 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("test-expert-accuracy-record-shape")
-local REC = "scripts/record-expert-accuracy.sh"
+local REC = "scripts/lua/record-expert-accuracy.lua"
+local PLAN = fixture.plan_binary()
+if PLAN == "" then T:refuse("no-plan-binary") end
 if not pcall(fs.read, REC) then T:refuse("script-missing", REC) end
 
 local function record(line)
-    local r = T:run{ fixture.posix_shell(), REC, "--dry-run", cwd = fixture.repo_root(),
+    local r = T:run{ PLAN, "script", "run", REC, "--", "--dry-run", cwd = fixture.repo_root(),
         env = { TILLANDSIAS_EXPERT_ACCURACY_GRADE_LINE = line } }
-    local body = text.trim(r.stdout or "")
+    local body = text.lines(r.stdout or "")[1] or "" -- the record; the verdict line follows
     local good, rec = pcall(json.parse, body)
     return body, good and type(rec) == "table" and rec or {}
 end
@@ -52,4 +55,6 @@ T:arm("4 estimated accuracy is null", has(b, '"estimated_rate_pct":null'), b)
 T:arm("5 a fixture-sourced record is labelled", has(b, '"source":"fixture"'), b)
 T:arm("6 the record names a resolved host",
     type(rec.host) == "string" and rec.host ~= "" and rec.host ~= "unknown", rec.host)
+T:arm("7 the timestamp is ISO 8601 with separators",
+    tostring(rec.ts):find("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%dZ$") ~= nil, rec.ts)
 T:finish()
