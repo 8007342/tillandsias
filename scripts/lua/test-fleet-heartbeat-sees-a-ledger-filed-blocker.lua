@@ -1,10 +1,10 @@
 -- @env PATH HOME
--- @trace order:1196-5hva, spec:observability-metrics
+-- @trace order:1196-5hva, order:2901-25p5, spec:observability-metrics
 --
--- test-fleet-heartbeat-sees-a-ledger-filed-blocker.lua — fleet-heartbeat.sh sorts hosts into
+-- test-fleet-heartbeat-sees-a-ledger-filed-blocker.lua — fleet-heartbeat.lua sorts hosts into
 -- healthy/wedged/blocked/dead, and the names are instructions: WEDGED means "adjudicate its
--- worktree", BLOCKED means "read the record it filed". Ported from the .sh of the same name; same
--- arms, same lines, same verdict line.
+-- worktree", BLOCKED means "read the record it filed". Arms 1-9 are the .sh fixture's (its
+-- subject became Lua in 2901-25p5); 10-21 reach the other buckets and the ledger's corners.
 --
 -- TWO DEFECTS, both covered (1196-5hva):
 --   1. the blocked source was a `- Status: blocked` line in plan/issues markdown, unreachable
@@ -24,11 +24,10 @@
 local fixture = require "common.fixture"
 local T = fixture.new("fleet-heartbeat-ledger-blocker")
 local ROOT = fixture.repo_root()
-local SCRIPT = "scripts/fleet-heartbeat.sh"
+local SCRIPT = "scripts/lua/fleet-heartbeat.lua"
 if not fs.exists(SCRIPT) then verdict.emit("skip:fleet-heartbeat:script absent", 3) end
-local BASH = fixture.which("bash")
-if not BASH or BASH == "" then verdict.emit("skip:fleet-heartbeat:no bash", 3) end
-local SUBJECT, PROBE = fs.read(SCRIPT), fs.read("scripts/plan-binary-probe.sh")
+local PB = fixture.plan_binary()
+if PB == "" then verdict.emit("could-not-run:fleet-heartbeat:no-plan-binary", 3) end
 
 local pass, fail = 0, 0
 local function ok(s) pass = pass + 1; out.line("  PASS  " .. s) end
@@ -40,21 +39,22 @@ local function probe_lines(s)
     return table.concat(t, "\n")
 end
 
-local OLD_ISO = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 40 * 3600)
+local function iso(hours) return os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - math.floor(hours * 3600)) end
+local OLD_ISO = iso(40)
 local GIT_ENV_UNSET = { "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL" }
 
 -- scaffold(name, blocked): a repo whose host `probe` attested LONG ago and committed JUST NOW,
 -- the alive-and-failing shape that lands in the wedged branch.
-local function scaffold(name, blocked)
+-- author: who commits just now (probe by default). fail: the stub subcommand that exits 1.
+local function scaffold(name, blocked, author, fail)
     local d = T:scratch(name)
-    for _, p in ipairs{ "scripts", "plan/index.d", "plan/issues", "plan/mo-full-attestations.d" } do fs.mkdir(d.rel .. "/" .. p) end
-    fs.write(d.rel .. "/scripts/fleet-heartbeat.sh", SUBJECT)
-    fs.write(d.rel .. "/scripts/plan-binary-probe.sh", PROBE)
+    for _, p in ipairs{ "plan/index.d", "plan/issues", "plan/mo-full-attestations.d" } do fs.mkdir(d.rel .. "/" .. p) end
     fs.write(d.rel .. "/plan/mo-full-attestations.d/probe.md", "## " .. OLD_ISO .. "\nattested\n")
     -- A stub plan binary: the roster, the capability matrix, and the folded blocked set.
     fs.write(d.rel .. "/plan-stub", table.concat({
         "#!/usr/bin/env bash",
         'case "$*" in',
+        "  " .. (fail or "never-a-subcommand") .. "*) exit 1 ;;",
         [[  *"capability-matrix --hosts"*) printf 'probe\tcpu\tnone\n' ;;]],
         [[  *"capability-matrix"*)         printf 'host:probe\tlocus:bare-metal\tkind:linux\tderived_tier:cpu\n  schedulable: cpu/container/ollama\n' ;;]],
         [[  *"query --status blocked"*)    printf '%s\n' ']] .. (blocked or "") .. [[' ;;]],
@@ -63,10 +63,10 @@ local function scaffold(name, blocked)
     }, "\n") .. "\n")
     T:must{ "chmod", "+x", d.abs .. "/plan-stub" }
     T:must{ "git", "init", "-q", d.abs }
-    T:must{ "git", "-C", d.abs, "config", "user.email", "probe@probe" }
-    T:must{ "git", "-C", d.abs, "config", "user.name", "probe" }
+    T:must{ "git", "-C", d.abs, "config", "user.email", (author or "probe") .. "@fixture" }
+    T:must{ "git", "-C", d.abs, "config", "user.name", author or "probe" }
     T:must{ "git", "-C", d.abs, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty",
-        "-m", "recent activity by probe", env_unset = GIT_ENV_UNSET }
+        "-m", "recent activity", env_unset = GIT_ENV_UNSET }
     return d
 end
 
@@ -78,14 +78,11 @@ local function add_ledger_block(d, packet_id, order, token)
         "\n    status: blocked\n    blocked_by: " .. token .. '\n    ts: "2026-09-15T00:00:00Z"\n')
 end
 
-local function run_hb(d, stub)
-    local spec = { BASH, "scripts/fleet-heartbeat.sh", cwd = d.abs, timeout_ms = 120000 }
-    if stub == false then
-        spec.env, spec.env_unset = { PATH = "/usr/bin:/bin" }, { "TILLANDSIAS_PLAN_BIN" }
-    else
-        spec.env = { TILLANDSIAS_PLAN_BIN = d.abs .. "/plan-stub" }
-    end
-    return T:run(spec).stdout or ""
+local function run_hb(d, extra)
+    local e = { TILLANDSIAS_PLAN_BIN = d.abs .. "/plan-stub" }
+    for k, v in pairs(extra or {}) do e[k] = v end
+    local r = T:run{ PB, "script", "run", ROOT .. "/" .. SCRIPT, cwd = d.abs, env = e, timeout_ms = 120000 }
+    return r.stdout or "", r.code
 end
 
 out.line("arm 1 — a LEDGER-filed blocker, on a host that is alive and committing, reads BLOCKED")
@@ -131,12 +128,14 @@ local OUT5 = run_hb(D)
 if has(OUT5, "BLOCKED") then ok("the markdown record is still honoured beside the ledger")
 else bad("the original blocked source regressed: " .. probe_lines(OUT5)) end
 
-out.line("arm 6 — NEGATIVE CONTROL: with NO plan binary, the ledger source is OFF")
-D = scaffold("nobinary", "")
+out.line("arm 6 — NEGATIVE CONTROL: when the ledger cannot be folded, the ledger source is OFF and says so")
+D = scaffold("nofold", "42-abcd", nil, "query")
 add_ledger_block(D, "some-packet", "42-abcd", "kind:linux")
-local OUT6 = run_hb(D, false)
+local OUT6, CODE6 = run_hb(D)
 if has(OUT6, "BLOCKED") then bad("invented a blocker with no way to fold the ledger — unverifiable fragments must not be believed")
-else ok("ledger source disabled without a plan binary; markdown source stands alone") end
+elseif CODE6 == 1 and has(OUT6, "degraded:fleet-heartbeat:0/1/0/0/0:ledger-not-read") then
+    ok("ledger source disabled, and the verdict names it; markdown source stands alone")
+else bad("an unread ledger was not named: " .. OUT6) end
 
 out.line("arm 7 — a HOST NAME in blocked_by also matches (operator: use both, CRDT style)")
 D = scaffold("hostname_tok", "42-abcd")
@@ -166,6 +165,97 @@ add_ledger_block(D, "some-packet", "42-abcd", "schedulable:cpu")
 local OUT9 = run_hb(D)
 if has(OUT9, "BLOCKED") then ok("schedulable: matched — the matcher reads whatever vocabulary the matrix publishes")
 else bad("only kind: matched, so the vocabulary is effectively hardcoded: " .. probe_lines(OUT9)) end
+
+local function expect(label, o, ...)
+    for _, want in ipairs({ ... }) do
+        if not has(o, want) then bad(label .. ": no '" .. want .. "' in " .. o); return end
+    end
+    ok(label)
+end
+local function attest(d, host, hours) fs.write(d.rel .. "/plan/mo-full-attestations.d/" .. host .. ".md", "## " .. iso(90) .. "\nx\n## " .. iso(hours) .. "\nx\n") end
+local function fragment(d, n, body) fs.write(d.rel .. "/plan/index.d/" .. n .. ".yaml", body) end
+local function event(id, ts) return "events:\n  - packet_id: p\n    ts: \"" .. ts .. "\"\n    agent_id: " .. id .. "\n" end
+
+out.line("arm 10 — the healthy bucket, from the NEWEST attestation in the file")
+D = scaffold("healthy", "")
+attest(D, "probe", 5.5)
+expect("attested 5h30m ago is healthy", run_hb(D), "probe                    5h30m\n", "ok:fleet-heartbeat:1/0/0/0/0")
+expect("the window is configurable", run_hb(D, { TILLANDSIAS_HEARTBEAT_SILENT_MINS = "60" }), "WEDGED, alive and failing", ":0/1/0/0/0")
+
+out.line("arm 11 — attesting with its own record still open stays healthy and names the record (872-c9nd)")
+fs.write(D.rel .. "/plan/issues/probe-wedge.md", "- Status: blocked\n")
+expect("open record beside a healthy host", run_hb(D), "still OPEN: plan/issues/probe-wedge.md", "ok:fleet-heartbeat:1/0/0/0/0")
+
+out.line("arm 12 — no attestation and no activity is dead, or BLOCKED when it filed why")
+D = scaffold("dead", "", "somebody")
+expect("silent with no record is dead", run_hb(D), "40h00m  <-- SILENT", ":0/0/0/1/0")
+fs.write(D.rel .. "/plan/issues/probe-wedge.md", "- Status: done\n")
+expect("a closed record explains nothing", run_hb(D), ":0/0/0/1/0")
+fs.write(D.rel .. "/plan/issues/probe-wedge.md", "- status: Blocked on x\n")
+expect("silent with an open record is blocked", run_hb(D), "40h00m  <-- BLOCKED (it said so): plan/issues/probe-wedge.md", ":0/0/1/0/0")
+
+out.line("arm 13 — a declared ledger event is activity when git authorship names nobody (872-k4pv)")
+D = scaffold("declared", "", "somebody")
+fragment(D, "a", event("linux-probe-claude-20261216t000000z", iso(2)))
+expect("declared two hours ago is WEDGED", run_hb(D), "BUT ACTIVE 2h00m ago  <-- WEDGED", ":0/1/0/0/0")
+fragment(D, "a", event("linux-probex-claude-20261216t000000z", iso(2)) .. "    note: agent_id of linux-probe-claude-1\n")
+expect("a longer name and a prose mention declare nothing", run_hb(D), ":0/0/0/1/0")
+
+out.line("arm 14 — a host that never attested is never, active or not")
+D = scaffold("never", "")
+T:must{ "rm", "-f", D.abs .. "/plan/mo-full-attestations.d/probe.md" }
+expect("active", run_hb(D), "ALIVE, NOT ATTESTING", ":0/0/0/0/1")
+
+out.line("arm 15 — a host in the attestations but not in the matrix is still reported")
+D = scaffold("offmatrix", "")
+attest(D, "stranger", 1)
+fs.write(D.rel .. "/plan/mo-full-attestations.d/README.md", "about\n")
+local OUT15 = run_hb(D)
+expect("stranger is listed", OUT15, "stranger                 1h00m\n", "ok:fleet-heartbeat:1/1/0/0/0")
+if has(OUT15, "README") then bad("README.md was read as a host") else ok("README.md is not a host") end
+
+out.line("arm 16 — a later correction of blocked_by wins, whichever file it is in")
+D = scaffold("lww", "42-abcd")
+add_ledger_block(D, "some-packet", "42-abcd", "probe")
+fragment(D, "00-correction", 'events:\n  - packet_id: some-packet\n    field: blocked_by\n    value: other-box\n    ts: "2026-09-16T00:00:00Z"\n')
+expect("the newer value names another host", run_hb(D), "WEDGED", ":0/1/0/0/0")
+fragment(D, "00-correction", 'events:\n  - packet_id: some-packet\n    field: blocked_by\n    value: "other-box, kind:linux"\n    ts: "2026-09-16T00:00:00Z"\n')
+expect("one of several tokens is enough", run_hb(D), "ledger packet 42-abcd (blocked_by: kind:linux)")
+
+out.line("arm 17 — the base ledger and a [list] are read too")
+D = scaffold("base", "42-abcd")
+fs.write(D.rel .. "/plan/index.yaml", "packets:\n  - packet_id: some-packet\n    order: 42-abcd\n    blocked_by: [9999-zzzz, tier:cpu]\n")
+expect("named from plan/index.yaml", run_hb(D), "ledger packet 42-abcd (blocked_by: tier:cpu)", ":0/0/1/0/0")
+
+out.line("arm 18 — no host at all is could-not-run, not 0/0/0/0/0")
+D = scaffold("nohosts", "", nil, "capability-matrix")
+T:must{ "rm", "-f", D.abs .. "/plan/mo-full-attestations.d/probe.md" }
+local OUT18, CODE18 = run_hb(D)
+if CODE18 == 3 and has(OUT18, "could-not-run:fleet-heartbeat:no-hosts") and not has(OUT18, "0/0/0/0/0") then ok("refused to count nobody")
+else bad("an empty roster was counted: " .. OUT18) end
+
+out.line("arm 19 — ages are right across a year start and a leap day")
+D = scaffold("dates", "", "somebody")
+for stamp, at in pairs({ ["2026-01-15T00:00:00Z"] = 1768435200, ["2024-02-29T12:00:00Z"] = 1709208000, ["2024-03-01T00:00:00Z"] = 1709251200 }) do
+    fs.write(D.rel .. "/plan/mo-full-attestations.d/probe.md", "## " .. stamp .. "\n")
+    local before = (os.time() - at) // 3600
+    local o = run_hb(D)
+    local after = (os.time() - at) // 3600
+    if has(o, " " .. before .. "h") or has(o, " " .. after .. "h") then ok(stamp) else bad(stamp .. " wanted " .. before .. "h: " .. o) end
+end
+
+out.line("arm 20 — the later of commit and event is the activity")
+D = scaffold("both", "")
+T:must{ "git", "-C", D.abs, "-c", "commit.gpgsign=false", "commit", "-q", "--amend", "--allow-empty", "-m", "old",
+    env = { GIT_COMMITTER_DATE = iso(30) }, env_unset = GIT_ENV_UNSET }
+expect("an old commit alone is dead", run_hb(D), ":0/0/0/1/0")
+fragment(D, "a", event("linux-probe-claude-20261216t000000z", iso(3)))
+expect("a newer event counts", run_hb(D), "BUT ACTIVE 3h00m ago", ":0/1/0/0/0")
+
+out.line("arm 21 — another host's issue record explains nothing here")
+D = scaffold("otherrecord", "")
+fs.write(D.rel .. "/plan/issues/stranger-wedge.md", "- Status: blocked\n")
+expect("still WEDGED", run_hb(D), "WEDGED", ":0/1/0/0/0")
 
 out.line("")
 out.line("fleet-heartbeat ledger blocker: " .. pass .. " passed, " .. fail .. " failed")
