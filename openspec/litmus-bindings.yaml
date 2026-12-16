@@ -534,6 +534,7 @@ specs:
 - spec_id: forge-environment-discoverability
   status: active
   litmus_tests:
+  - litmus:experts-retrieve-exact-mode
   - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape

@@ -1084,6 +1084,25 @@ spec_index_not_ready() {
 
 experts_retrieve_envelope() {
     local question="$1" sidx
+    # ORDER 2886-v3eh: mode / max_results / expand, validated here so a bad
+    # value is a typed refusal, never a word appended to the question.
+    local mode="${2:-}" max_results="${3:-}" expand="${4:-}"
+    local -a shape=()
+    case "$mode" in
+        ""|survey|exact) ;;
+        *) unsupported_envelope "mode must be exact or survey (got ${mode})"; return 0 ;;
+    esac
+    case "$expand" in
+        ""|section|chunk) ;;
+        *) unsupported_envelope "expand must be section or chunk (got ${expand})"; return 0 ;;
+    esac
+    if [ -n "$max_results" ] && ! [[ "$max_results" =~ ^[1-8]$ ]]; then
+        unsupported_envelope "max_results must be 1..8 (got ${max_results})"
+        return 0
+    fi
+    [ -n "$mode" ] && shape+=(--mode "$mode")
+    [ -n "$max_results" ] && shape+=(--max-results "$max_results")
+    [ -n "$expand" ] && shape+=(--expand "$expand")
     if [ -n "$PLAN_BIN" ] && [ -z "$question" ]; then
         unsupported_envelope "no question was supplied"
         return 0
@@ -1093,6 +1112,10 @@ experts_retrieve_envelope() {
     fi
     if [ -z "$PLAN_BIN" ]; then
         unsupported_envelope "no tillandsias-plan binary resolved — why: experts_retrieve runs tillandsias-plan experts-retrieve; remedy: cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}, then call again (this server re-resolves the binary per call) — experts state: $(experts_state_line)"
+        return 0
+    fi
+    if [ "${#shape[@]}" -gt 0 ] && [ -n "$(capability_gap "experts-retrieve-exact")" ]; then
+        unsupported_envelope "this tillandsias-plan (${PLAN_BIN}) predates mode/max_results/expand (2886-v3eh) — remedy: install a current one (cargo build --release -p tillandsias-plan && install -m0755 target/release/tillandsias-plan ${PLAN_BIN_CANONICAL}), or call again without mode, max_results and expand for a survey answer — experts state: $(experts_state_line)"
         return 0
     fi
     if [ -n "$(capability_gap "experts-retrieve")" ]; then
@@ -1106,7 +1129,7 @@ experts_retrieve_envelope() {
             return 0
         fi
     fi
-    "$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" -- "$question" 2>/dev/null \
+    "$PLAN_BIN" experts-retrieve --root "${TILLANDSIAS_REPO_ROOT:-.}" ${shape[@]+"${shape[@]}"} -- "$question" 2>/dev/null \
         || unsupported_envelope "tillandsias-plan experts-retrieve exited non-zero — why: the binary failed after the embed pair resolved (${TILLANDSIAS_EMBED_ENDPOINT:-?} ${TILLANDSIAS_EMBED_MODEL:-?}); remedy: run tillandsias-plan experts-retrieve -- <question> by hand and fix what it prints — experts state: $(experts_state_line)"
     return 0
 }
@@ -1629,7 +1652,7 @@ while IFS= read -r line; do
                 {"name":"methodology_path","description":"METHODOLOGY EXPERT (L0). Look up a YAML path in methodology.yaml and methodology/**/*.yaml and return the matched block plus a resolvable file:line, in the same CITED envelope as plan_answer. Query by full dotted path (methodology.runtime_language_policy.tlatoani_hard_no_python.rule), by path suffix (forge_cycle_budget.rule), or with * wildcards. An unknown path returns confidence=unsupported with zero citations — never the nearest key, never a guess.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"e.g. \"forge_cycle_budget.rule\", \"bar_raise_governance.authority\", \"multi_host_development.pull_merge_cadence.pre_push_gate.rule\""}},"required":["path"]}},
                 {"name":"methodology_ask","description":"METHODOLOGY EXPERT (L0). Route a canonical discipline question to its YAML path and answer it in the CITED envelope. Deterministic routing only: a question matching no route, or two routes, is refused as confidence=unsupported and the refusal lists the routed forms so you can re-ask methodology_path directly. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"may a forge cycle drain two packets?\", \"may I embed a script in base64?\", \"who may raise the scan bar?\", \"what happens to a dead mechanism with a live intent?\", \"which branch does macOS checkpoint to?\""}},"required":["question"]}},
                 {"name":"spec_answer","description":"FAT SPEC EXPERT (L1 RAG, orders 547/548). Answer a cross-cutting question about the whole spec corpus (openspec/specs + cheatsheets + methodology, ~950k tokens — too big for any context) as the same CITED envelope {answer, citations[], freshness, confidence=retrieved}. Retrieves the top spec sections (cosine over a local embedding index), synthesizes prose grounded ONLY in them, and keeps ONLY citations the answer actually used — verify with `tillandsias-plan verify-answer`. Use for JOIN-across-specs questions the deterministic plan/methodology experts refuse; those single-node lookups still go to plan_answer/methodology_ask. Fail-soft: returns confidence=unsupported (never a guess) when the index or an inference endpoint is unavailable, or when nothing retrieved scores above the coverage floor (out-of-corpus refusal, orders 821-73es/920-pxg6; TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR / TILLANDSIAS_RETRIEVE_MIN_SCORE tune it). Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"how does the forge stay isolated from the host and control outbound network access?\", \"which specs govern async inference launch?\", \"how do the browser isolation specs interact with the enclave CA?\""}},"required":["question"]}},
-                {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane, order 2677-iicq). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. relevance.verdict=no_relevant_hit means nothing cleared the index embedder's refusal floor (coverage names the floor and its source): the excerpts are listed anyway as the nearest chunks, not answers; do not cite them, follow relevance.remedy and fall back to search_code/grep_code. A hit is trustworthy only when above_floor is true. When any hit clears the floor, results list the above-floor hits first by score across tiers, then the below-floor ones (above_floor=false, kept as nearest chunks); each hit names its tier (project or cheatsheet) and ordering says which order applied. Use this first to gain context instead of grepping; read the cited span before acting on it. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\".","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"where does expert-serve decide when to shut down?\", \"how does the selector drop packets held on a sibling branch?\""}},"required":["question"]}},
+                {"name":"experts_retrieve","description":"RETRIEVE-ONLY LOCAL EXPERT (hybrid lane, order 2677-iicq). For a cloud agent: the top scored excerpts for a question, from the local embedding index over specs, code, cheatsheets and methodology, with NO local-model synthesis. Returns {confidence, results[{path, line_start, line_end, key, kind, score, above_floor, excerpt}], freshness, rag_source_commit}; excerpts total at most 6000 chars. relevance.verdict=no_relevant_hit means nothing cleared the index embedder's refusal floor (coverage names the floor and its source): the excerpts are listed anyway as the nearest chunks, not answers; do not cite them, follow relevance.remedy and fall back to search_code/grep_code. A hit is trustworthy only when above_floor is true. When any hit clears the floor, results list the above-floor hits first by score across tiers, then the below-floor ones (above_floor=false, kept as nearest chunks); each hit names its tier (project or cheatsheet) and ordering says which order applied. Use this first to gain context instead of grepping; read the cited span before acting on it. Send a STANDALONE question naming the file, function, spec or concept, not \"what about that?\". TARGETED QUERY (order 2886-v3eh): when you know WHICH thing you want, pass mode=exact. You get ONE result (the best above-floor hit, its whole section in result.text, uncut), or confidence=ambiguous with at most 3 candidate names (path#key) to pick from and ask again, or a typed unsupported: when nothing clears the floor. Never a long list. Use the default mode=survey to explore; max_results caps it.","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"e.g. \"where does expert-serve decide when to shut down?\", \"how does the selector drop packets held on a sibling branch?\""},"mode":{"type":"string","enum":["survey","exact"],"description":"survey (default): up to max_results scored excerpts. exact: exactly this one, full detail."},"max_results":{"type":"integer","minimum":1,"maximum":8,"description":"survey only: at most this many results (default 8)."},"expand":{"type":"string","enum":["section","chunk"],"description":"exact only: section (default) returns the hit's whole section; chunk returns the hit alone."}},"required":["question"]}},
                 {"name":"plan_decompose","description":"ADVERSARIAL DECOMPOSITION (order 920-pxg6). Decompose a natural-language query into adversarial prompt variants for concurrent hallucination-reducing dispatch. Returns a JSON array of {prompt, kind} pairs. Consumer is unaware this happens — transparent black box.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"The natural-language query to decompose, e.g. \"how does the plan expert work\""}},"required":["query"]}},
                 {"name":"plan_collect","description":"COLLECTION DEDUP (order 920-pxg6). Collect and deduplicate validated adversarial inference responses (first-wins seen-set dedup). Reads a JSON array of response objects from stdin, returns the collected envelope. All validated responses survive — no confidence threshold, no merging.","inputSchema":{"type":"object","properties":{"responses":{"type":"array","description":"Array of validated response objects with answer, citations, confidence, query_kind, source_prompt, why, affordances, why_not fields"}},"required":["responses"]}},
                 {"name":"expert_capability","description":"ORDER 569. Answer three questions about this session's expert WITHOUT reading source: what can I use RIGHT NOW, what would be available if this forge were RELAUNCHED (i.e. what the mounted checkout's sources provide), and is my current work therefore BLOCKED pending a relaunch. Returns the pinned machine line `expert_capability: now=<csv|none|stale-binary> after_relaunch=<csv|none> skew=<none|pending-build|relaunch-required|relaunch-regresses> blocked_capabilities=<csv|-> lost_on_relaunch=<csv|->` plus the one-sentence action. Read `skew` first: `pending-build` means WAIT AND RETRY (the async launch build will deliver it in this session); `relaunch-required` means retrying is FUTILE and you must relaunch the forge or rebuild by hand. Call this whenever an expert tool returns confidence=unsupported — it distinguishes 'the plan has no answer' from 'this binary cannot answer'.","inputSchema":{"type":"object","properties":{}}},
@@ -1898,7 +1921,14 @@ TOOLS_JSON
                     if [ -n "$PLAN_BIN" ]; then
                         question=$("$PLAN_BIN" json get -r '.question // ""' <<< "$args") || question=""
                     fi
-                    result=$(experts_retrieve_envelope "$question")
+                    # 2886-v3eh: the targeted-query shape (all optional).
+                    r_mode="" r_max="" r_expand=""
+                    if [ -n "$PLAN_BIN" ]; then
+                        r_mode=$("$PLAN_BIN" json get -r '.mode // ""' <<< "$args") || r_mode=""
+                        r_max=$("$PLAN_BIN" json get -r '.max_results // ""' <<< "$args") || r_max=""
+                        r_expand=$("$PLAN_BIN" json get -r '.expand // ""' <<< "$args") || r_expand=""
+                    fi
+                    result=$(experts_retrieve_envelope "$question" "$r_mode" "$r_max" "$r_expand")
                     ;;
                 "expert_capability")
                     # Order 569. Takes no arguments on purpose: the answer is a
