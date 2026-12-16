@@ -31,9 +31,10 @@ use tillandsias_plan::{
 mod source_revision;
 // ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
 mod metrics_emit;
-mod shell_ratchet;
 // ORDER 2872-79zg: check-bash-dialect.lua, ported in slices.
 mod bash_dialect;
+mod mo_full_attestations;
+mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
 #[path = "validator_surface.rs"]
@@ -122,8 +123,9 @@ const DISPATCH_ARMS: &[&str] = &[
     "methodology-ask",
     "metrics-log-path",
     "metrics-emit",
-    "check-shell-ratchet",
     "check-bash-dialect",
+    "check-mo-full-attestations",
+    "check-shell-ratchet",
     "wip-check-added",
     "methodology-index",
     "msg",
@@ -540,6 +542,9 @@ const USAGE: &str = concat!(
     "           check-bash-dialect\n",
     "                                     ORDER 2872-79zg: the bash-3.2 / BSD-tool dialect check (was\n",
     "                                     scripts/lua/check-bash-dialect.lua, now a shim): same verdicts, exit 0/1/3.\n",
+    "           check-mo-full-attestations [--host <label>]\n",
+    "                                     ORDER 2872-ntxp: the MO-FULL ledger check (was scripts/lua/\n",
+    "                                     check-mo-full-attestations.lua, now a shim); same verdict lines, exit 0/1.\n",
     "           check-shell-ratchet [--dump-floors]\n",
     "                                     ORDER 2872-847h: the shell ratchet (was scripts/lua/check-shell-ratchet.lua,\n",
     "                                     now a shim): same verdict lines and exit codes 0/1/3.\n",
@@ -6608,13 +6613,18 @@ fn main() {
     if args[0] == "metrics-emit" {
         metrics_emit::run(&args[1..]);
     }
-    // ORDER 2872-847h: the shell ratchet, ported from Lua. Early: it reads the
-    // tree and the floor files' git history, never the ledger.
     // ORDER 2872-79zg: the dialect check, ported from Lua. Early: it reads
     // the tree, never the ledger.
     if args[0] == "check-bash-dialect" {
         bash_dialect::run(&args[1..]);
     }
+    // ORDER 2872-ntxp: the MO-FULL ledger check, ported from Lua. Early: it
+    // reads plan/mo-full-attestations.d and git, never the ledger index.
+    if args[0] == "check-mo-full-attestations" {
+        mo_full_attestations::run(&args[1..]);
+    }
+    // ORDER 2872-847h: the shell ratchet, ported from Lua. Early: it reads the
+    // tree and the floor files' git history, never the ledger.
     if args[0] == "check-shell-ratchet" {
         shell_ratchet::run(&args[1..]);
     }
