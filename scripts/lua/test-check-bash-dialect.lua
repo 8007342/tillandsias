@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2877-k55a
+-- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2877-k55a, order:2884-shbl
 --
 -- test-check-bash-dialect.lua — check-bash-dialect.lua refuses what bash 3.2 or BSD tools cannot
 -- run, passes the portable form beside it, and honours a named exemption. Ported from the .sh of the
@@ -14,9 +14,10 @@
 -- holding every refused body at once, and over the real tree. EQUIV-CONTROL
 -- shows that a planted one-byte difference is caught. STRIPPED and STALE-BINARY
 -- pin the shim's binary lookup and its frozen-Lua fallback, each with a control.
--- With no plan binary beside this checkout (a fresh worktree) STRIPPED prints
--- skip:stripped-arm:no-plan-binary-beside-checkout and is not counted;
--- STRIPPED-CONTROL always runs it in a scratch checkout holding the binary (2877-k55a).
+-- STRIPPED needs no binary beside any checkout: the shim runs the runner
+-- itself, arg[-1] (2884-shbl), so 2877-k55a's skip is gone; STRIPPED-SELF-
+-- CONTROL hides or bogs that self-path (no-plan-binary), and STRIPPED-CONTROL
+-- keeps the shared lookup's target/ rung honest.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-check-bash-dialect.lua
 -- Verdict: ok:check-bash-dialect-fixture:<n> arms | violation:...
@@ -167,8 +168,8 @@ local planted = { { what = "planted", rc = tree.rc, out = tree.out, err = tree.e
 T:arm("EQUIV-CONTROL: a planted one-byte stdout difference is caught", first_mismatch(planted) ~= nil, "first_mismatch passed a planted difference")
 
 -- ── the shim's two protections (2872-79zg, as 2872-847h) ──────────────────
--- STRIPPED: no binary named, the shim finds the one beside its checkout (same
--- verdict); control: a scratch copy of the shim, beside no target/, is
+-- STRIPPED: no binary named, the shim runs the runner itself (same verdict),
+-- its lib-less copy too; control: self-path hidden or bogus is
 -- could-not-run:bash-dialect:no-plan-binary. STALE-BINARY: a binary answering
 -- "unknown subcommand" makes the shim run the frozen Lua (same verdict);
 -- control: the scratch copy, no frozen file beside it, is
@@ -192,37 +193,39 @@ do
     end
     local WANT = "blocked:bash4-unguarded:1"
     local STRIP = { TILLANDSIAS_PLAN_BIN = "", TILLANDSIAS_SCRIPT_RUNNER_BIN = "", CARGO_TARGET_DIR = "", PATH = "/usr/bin:/bin" }
-    local function stripped_decision(s_rc, s_o, n_rc, n_o)
-        return s_rc == 1 and s_o == WANT and n_rc == 3 and n_o == "could-not-run:bash-dialect:no-plan-binary"
+    local NO_BIN = "could-not-run:bash-dialect:no-plan-binary"
+    -- 2884-shbl: the runner's self-path (arg[-1]) hidden or bogus, planted
+    -- right after a shim copy's header
+    local function plant_self(src, value)
+        return (src:gsub("\nlocal ", "\narg[-1] = " .. value .. "\nlocal ", 1))
     end
-    local function binary_beside(dir)
-        for _, p in ipairs({ dir .. "/target/release/tillandsias-plan", dir .. "/target/debug/tillandsias-plan" }) do
-            local t = proc.run{ argv = { "test", "-x", p }, timeout_ms = 5000 }
-            if t.status == "exited" and t.code == 0 then return p end
-        end
-        return nil
-    end
+    -- STRIPPED (2884-shbl): nothing named, no target/ beside the copy, no
+    -- lib/lua in it: the shim and its copy run the runner itself (arg[-1]).
+    -- No skip: a fresh worktree is exactly what this arm runs.
+    local s_rc, s_o = shim(SHIM, STRIP)
     local n_rc, n_o = shim(COPY, STRIP)
-    -- 2877-k55a: a fresh worktree has no plan binary beside it, so the arm has
-    -- nothing to find: a named, visible arm-level skip, never a red and never a
-    -- build here (a build would hide the state being reported).
-    if binary_beside(ROOT) then
-        local s_rc, s_o = shim(SHIM, STRIP)
-        T:arm("STRIPPED: with no plan binary named, the shim uses the one beside its checkout (same verdict); its scratch copy, beside no target/, is could-not-run",
-            stripped_decision(s_rc, s_o, n_rc, n_o),
-            "stripped rc=" .. s_rc .. " [" .. s_o .. "]; control rc=" .. n_rc .. " [" .. n_o .. "]")
-    else
-        out.line("skip:stripped-arm:no-plan-binary-beside-checkout")
-    end
-    -- STRIPPED-CONTROL: the skip is no way out. A scratch checkout WITH this
-    -- binary at target/release: the intact shim copy passes the STRIPPED
-    -- decision, and the copy with its lookup planted broken fails it.
+    T:arm("STRIPPED: with no plan binary named and none beside either checkout, the shim and its lib-less scratch copy run the runner itself (arg[-1]) and give the real verdict",
+        s_rc == 1 and s_o == WANT and n_rc == 1 and n_o == WANT,
+        "stripped rc=" .. s_rc .. " [" .. s_o .. "]; copy rc=" .. n_rc .. " [" .. n_o .. "]")
+    local copy_src = fs.read(co.rel .. "/scripts/lua/check-bash-dialect.lua")
+    fs.write(co.rel .. "/scripts/lua/check-bash-dialect.lua", plant_self(copy_src, "nil"))
+    local h_rc, h_o = shim(COPY, STRIP)
+    fs.write(co.rel .. "/scripts/lua/check-bash-dialect.lua", plant_self(copy_src, '"/nonexistent/tillandsias-plan"'))
+    local g_rc, g_o = shim(COPY, STRIP)
+    fs.write(co.rel .. "/scripts/lua/check-bash-dialect.lua", copy_src)
+    T:arm("STRIPPED-SELF-CONTROL: with the runner's self-path hidden or bogus, the stripped copy is could-not-run:bash-dialect:no-plan-binary",
+        plant_self(copy_src, "nil") ~= copy_src and h_rc == 3 and h_o == NO_BIN and g_rc == 3 and g_o == NO_BIN,
+        "hidden rc=" .. h_rc .. " [" .. h_o .. "]; bogus rc=" .. g_rc .. " [" .. g_o .. "]")
+    -- STRIPPED-CONTROL (2877-k55a, kept): the shared lookup's tail. A scratch
+    -- checkout with lib/lua (common.fixture loads) and this binary at
+    -- target/release, the self-path hidden: found (same verdict); binary
+    -- removed: no-plan-binary.
     local cb = T:scratch()
     fs.mkdir(cb.rel .. "/scripts/lua")
     T:run{ "git", "init", "-q", cb.abs }
+    T:run{ "cp", "-R", ROOT .. "/lib", cb.abs .. "/lib" }
     T:run{ "mkdir", "-p", cb.abs .. "/target/release" }
     T:run{ "cp", PLAN, cb.abs .. "/target/release/tillandsias-plan" }
-    local src = fs.read("scripts/lua/check-bash-dialect.lua")
     local CB = cb.abs .. "/scripts/lua/check-bash-dialect.lua"
     local function shim_in(over)
         local e = { HOME = env.get("HOME"), PATH = env.get("PATH"), TILLANDSIAS_DIALECT_SCAN_DIR = corpus.abs, TILLANDSIAS_REPO_ROOT = cb.abs }
@@ -230,15 +233,13 @@ do
         local r = proc.run{ argv = { PLAN, "script", "run", CB }, cwd = cb.abs, env = e, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
         return (r.status == "exited" and r.code or -1), text.trim(r.stdout or "")
     end
-    fs.write(cb.rel .. "/scripts/lua/check-bash-dialect.lua", src)
+    fs.write(cb.rel .. "/scripts/lua/check-bash-dialect.lua", plant_self(fs.read("scripts/lua/check-bash-dialect.lua"), "nil"))
     local i_rc, i_o = shim_in(STRIP)
-    local broken = src:gsub("/target/release/tillandsias%-plan", "/target/planted-broken/tillandsias-plan")
-        :gsub("/target/debug/tillandsias%-plan", "/target/planted-broken/tillandsias-plan")
-    fs.write(cb.rel .. "/scripts/lua/check-bash-dialect.lua", broken)
+    T:run{ "rm", "-f", cb.abs .. "/target/release/tillandsias-plan" }
     local b2_rc, b2_o = shim_in(STRIP)
-    T:arm("STRIPPED-CONTROL: with a binary beside a checkout the STRIPPED decision runs and passes; with the shim's lookup planted broken it fails",
-        broken ~= src and stripped_decision(i_rc, i_o, n_rc, n_o) and not stripped_decision(b2_rc, b2_o, n_rc, n_o),
-        "intact rc=" .. i_rc .. " [" .. i_o .. "]; broken rc=" .. b2_rc .. " [" .. b2_o .. "]; planted=" .. tostring(broken ~= src))
+    T:arm("STRIPPED-CONTROL: with the self-path hidden, common.fixture's lookup finds the binary in the checkout's target/ (same verdict); with it removed, could-not-run:bash-dialect:no-plan-binary",
+        i_rc == 1 and i_o == WANT and b2_rc == 3 and b2_o == NO_BIN,
+        "intact rc=" .. i_rc .. " [" .. i_o .. "]; removed rc=" .. b2_rc .. " [" .. b2_o .. "]")
     local fake = T:scratch()
     fs.write(fake.rel .. "/stale-plan", "#!/bin/sh\nif [ \"$1\" = check-bash-dialect ]; then echo \"error: unknown subcommand 'check-bash-dialect'\" >&2; exit 2; fi\nexec \"" .. PLAN .. "\" \"$@\"\n")
     T:run{ "chmod", "+x", fake.abs .. "/stale-plan" }
