@@ -1,7 +1,7 @@
--- @trace order:732-z8ef, order:756-2jnj, order:1561-47a8, order:2360-ud6i, spec:default-image
+-- @trace order:732-z8ef, order:756-2jnj, order:1561-47a8, order:2360-ud6i, order:2885-2nfw, spec:default-image
 --
--- test-forge-validate.lua — scripts/forge-validate.sh classifies PASS, SKIP and FAIL
--- deterministically, over stub checks. Ported from the .sh (2360-ud6i).
+-- test-forge-validate.lua — scripts/lua/forge-validate.lua classifies PASS, SKIP and FAIL
+-- deterministically, over stub checks.
 --
 --   1 a skipped and an eligible e2e row
 --   2 every check failing: each row names its own verdict or exit code
@@ -9,15 +9,17 @@
 --   4 ABSENT is not failed: with no push route no push ran, so it is a SKIP (it once
 --     printed FAIL exit:1 for a push nothing attempted)
 --   5 check-forge-service-health.lua passes a healthy forge and names a down service
+--   6 a failed check's own output reaches stderr, a passing one's does not
+--   7 the caller's cargo, proxy and vault settings reach a check
 --
 -- Verdict: ok:forge-validate:<n> arms | violation:forge-validate:<n>-failed
 
 local fixture = require "common.fixture"
 local T = fixture.new("forge-validate")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
 local PLAN = fixture.plan_binary()
 if PLAN == "" then T:refuse("no-plan-binary") end
+if not fixture.is_abs(PLAN) then PLAN = ROOT .. "/" .. PLAN:gsub("^%./", "") end
 local W = T:scratch()
 
 local n = 0
@@ -31,9 +33,16 @@ local function stubs(t)
     end
     return W.abs .. "/c" .. n
 end
-local function validate(t)
-    local r = T:run{ SH, "scripts/forge-validate.sh", cwd = ROOT, env = { FORGE_VALIDATE_CHECK_DIR = stubs(t) }, env_unset = { "TILLANDSIAS_*" } }
-    return r.code, text.trim(r.stdout or "")
+-- The rows, with the verdict line that must agree with the SUMMARY checked and dropped.
+local function validate(t, extra)
+    local e = { FORGE_VALIDATE_CHECK_DIR = stubs(t) }
+    for k, v in pairs(extra or {}) do e[k] = v end
+    local r = T:run{ PLAN, "script", "run", "scripts/lua/forge-validate.lua", cwd = ROOT, env = e, env_unset = { "TILLANDSIAS_*" } }
+    local o = r.stdout or ""
+    local failed = tonumber(o:match("\nSUMMARY [^\n]*fail=(%d+)\n"))
+    local tail = failed == 0 and "\nok:forge-validate:no-failures\n" or "\nviolation:forge-validate:" .. tostring(failed) .. "-failed\n"
+    if o:sub(-#tail) == tail then o = o:sub(1, -#tail - 1) end
+    return r.code, o, r.stderr or ""
 end
 local function base(over)
     local t = { credential = { "ok:fixture" }, push = { "dry-run fixture passed" }, workspace = { "workspace fixture passed" },
@@ -62,6 +71,16 @@ ck("3 a blocked credential is surfaced verbatim", base{ credential = { "blocked:
 local t = base(); t.push = nil
 ck("4 an absent push route is a SKIP and does not fail the profile", t, true,
     rows("PASS credential-channel ok:fixture", "SKIP push-route-dry-run skip:no-branch-to-push", WORK, HEAD, SVC, "PASS e2e-eligibility eligible", "SUMMARY pass=4 skip=2 fail=0"))
+
+local _, _, e6 = validate(base{ headless = { "headless says why", 7 } })
+T:arm("6 only the failed check's output reaches stderr",
+    text.contains(e6, "headless stdout:\nheadless says why") and not text.contains(e6, "workspace fixture passed"), e6)
+
+local envdir = { CARGO_HOME = "/fx/cargo", RUSTUP_HOME = "/fx/rustup", HTTPS_PROXY = "http://fx:3128", VAULT_ADDR = "https://fx:8200" }
+local probe = base{ workspace = { "x' \"$CARGO_HOME|$RUSTUP_HOME|$HTTPS_PROXY|$VAULT_ADDR\" '", 3 } }
+local _, _, e7 = validate(probe, envdir)
+T:arm("7 the caller's cargo, proxy and vault settings reach a check",
+    text.contains(e7, "/fx/cargo|/fx/rustup|http://fx:3128|https://fx:8200"), e7)
 
 local function health(services)
     local r = T:run{ PLAN, "script", "run", "scripts/lua/check-forge-service-health.lua", cwd = ROOT, env_unset = { "TILLANDSIAS_*" },
