@@ -1,7 +1,6 @@
 # The .sh deciders allowed to exist (1384-bxhk). May only SHRINK.
 scripts/check-credential-channel.sh
 scripts/check-host-tools.sh
-scripts/check-issue-citation-convention.sh
 scripts/check-nix-deps-stability.sh
 scripts/check-no-competing-gate.sh
 scripts/check-plan-binary-current.sh

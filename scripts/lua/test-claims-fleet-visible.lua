@@ -145,11 +145,12 @@ must{ "mkdir", "-p", "scripts/hooks", "scripts/lua", "plan/index.d", "plan/loop_
 -- that does not exist.
 local COPY = { GUARD_SRC, "scripts/plan-lane-paths.txt", HELPER_SRC,
     "scripts/plan-binary-probe.sh", "scripts/gate-stamp.sh", "scripts/common.sh",
-    "scripts/check-issue-citation-convention.sh", "scripts/agent-identity.sh",
-    -- PORTED to Lua (1525-c6jm, 1570-mxcg, 2223-afpl, 2710-dr38, 2790-nnae): the lane runs them through the runner
+    "scripts/agent-identity.sh",
+    -- PORTED to Lua (1525-c6jm, 1570-mxcg, 2223-afpl, 2710-dr38, 2790-nnae, 2800-fxsm): the lane runs them through the runner
     "scripts/lua/check-no-base64-script-injection.lua", "scripts/lua/check-fragment-status-loss.lua",
     "scripts/lua/check-added-fragments-parse.lua", "scripts/lua/check-fragment-ts-skew.lua",
     "scripts/lua/check-append-vs-origin-fold.lua", "scripts/lua/check-scorable-obligation-added.lua",
+    "scripts/lua/check-issue-citation-convention.lua",
     -- 2417-jzhh: a checkout carries the library its checkers require
     "lib/lua/common/listed_read.lua", "lib/lua/common/proc.lua" }
 for _, f in ipairs(COPY) do

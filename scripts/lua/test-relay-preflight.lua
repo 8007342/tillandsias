@@ -104,12 +104,15 @@ end
 -- The deciders relay-preflight.sh calls, by their own relative location, so
 -- they judge the SCRATCH tree, never this checkout's.
 local DECIDER_SH = { "timing-log.sh", "plan-binary-probe.sh", "preflight-fixtures-default-target.sh",
-    "check-issue-citation-convention.sh", "litmus-covering-specs.sh" }
+    "litmus-covering-specs.sh",
+    -- arm 9 touches this check-*.sh to make a ref DUE; relay-preflight never runs it (2800-fxsm)
+    "check-no-competing-gate.sh" }
 local DECIDER_LUA = { "check-bash-dialect", "check-script-exec-bits", "check-refusal-affordance-added",
     "check-carried-obligations", "check-gate-step-regimes", "check-no-python-scripts",
     "check-added-fragments-parse", "check-rust-source-pin-added", "check-added-test-is-referenced",
     "check-jq-callsite-ratchet", "check-plan-binary-probe-usage", "check-sigpipe-verdict-pipelines-added",
-    "check-litmus-pin-claims", "check-scorable-obligation-added", "trace-coverage" }
+    "check-litmus-pin-claims", "check-scorable-obligation-added", "trace-coverage",
+    "check-issue-citation-convention" }
 
 -- seed(d): relay-preflight.sh and every decider it calls, one base commit on linux-next.
 local function seed(d)
@@ -330,25 +333,26 @@ do
 end
 
 -- ── arm 8: a ref that DELETES a decider and repoints the tool (1522-ey4h) ────
--- The retired decider is a .sh, as a real port's is: deleting one pays the
--- shell-to-lua carried obligation, so arms 9-10's switch does not refuse it.
+-- No .sh decider is left in the check- area since 2800-fxsm, so this deletes
+-- preflight-fixtures-default-target.sh: outside the check-/test-/verify-/guard-
+-- area it is not DUE, so arms 9-10's switch has no reason to refuse the ref.
 local CLONE_H = P("clone-h")
 clone(BASE_BARE, CLONE_H)
 do
     git(CLONE_H.abs, "checkout", "-qb", "work/port")
-    git(CLONE_H.abs, "rm", "-q", "scripts/check-issue-citation-convention.sh")
-    -- sed -e 's/ check-issue-citation-convention / /' -e '/^        check-issue-citation-convention) /d', line by line.
+    git(CLONE_H.abs, "rm", "-q", "scripts/preflight-fixtures-default-target.sh")
+    -- sed -e 's/ preflight-fixtures-default-target / /' -e '/^        preflight-fixtures-default-target) /d', line by line.
     local src = fs.read(CLONE_H.rel .. "/scripts/relay-preflight.sh")
     local kept, n_sub, n_del = {}, 0, 0
     for _, l in ipairs(lines_of(src)) do
-        local l2, k = l:gsub(" check%-issue%-citation%-convention ", " ", 1)
+        local l2, k = l:gsub(" preflight%-fixtures%-default%-target ", " ", 1)
         n_sub = n_sub + k
-        if l2:match("^        check%-issue%-citation%-convention%) ") then n_del = n_del + 1
+        if l2:match("^        preflight%-fixtures%-default%-target%) ") then n_del = n_del + 1
         else kept[#kept + 1] = l2 end
     end
     if kept[#kept] == "" then kept[#kept] = nil end
     fs.write(CLONE_H.rel .. "/scripts/relay-preflight.sh", table.concat(kept, "\n") .. "\n")
-    commit_all(CLONE_H, "port: retire check-issue-citation-convention and repoint the tool")
+    commit_all(CLONE_H, "port: retire preflight-fixtures-default-target and repoint the tool")
     git(CLONE_H.abs, "checkout", "-q", "linux-next")
     local rc, out, err = run(CLONE_H, "work/port", "--base", "origin/linux-next")
     T:arm("arm8: a ref deleting a decider passes; the merged copy of the tool re-executed and ran (1522-ey4h)",
@@ -368,7 +372,7 @@ local CLONE_W = P("clone-w")
 clone(BASE_BARE, CLONE_W)
 do
     git(CLONE_W.abs, "checkout", "-qb", "work/silent")
-    local p = CLONE_W.rel .. "/scripts/check-issue-citation-convention.sh"
+    local p = CLONE_W.rel .. "/scripts/check-no-competing-gate.sh"
     fs.write(p, fs.read(p) .. "\n# touched\n")
     commit_all(CLONE_W, "touch a decider, pay nothing")
     git(CLONE_W.abs, "checkout", "-qb", "work/waived")

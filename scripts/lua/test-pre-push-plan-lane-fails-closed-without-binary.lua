@@ -17,7 +17,8 @@
 --         missing instrument, and no "checks skipped" note
 --   arm2  NEGATIVE CONTROL: with a current, runnable binary the fast lane still accepts
 --         (named-skipped when this checkout's binary is absent or stale, 2217-ab8h)
---   arm3  an issues-only push with no binary is still accepted (the refusal is scoped)
+--   arm3  an issues-only push with no binary is REFUSED too, naming the remedy (coordinator
+--         ruling (a), 2800-fxsm: the citation check is Lua, and no shell fallback is kept)
 --
 -- yq is a STUB on purpose (the hook's two calls only): the arm tests what happens AFTER
 -- the yq tier passes. The scratch repo pins core.hooksPath (a global one would replace
@@ -56,9 +57,11 @@ G("config", "core.hooksPath", ".git/hooks")
 for _, d in ipairs{ "scripts/hooks", "scripts/lua", "plan/issues", "plan/index.d" } do fs.mkdir(WCR .. "/" .. d) end
 T:must{ "cp", ROOT .. "/" .. GUARD_REL, WC .. "/" .. GUARD_REL }
 T:must{ "cp", ROOT .. "/scripts/plan-lane-paths.txt", WC .. "/scripts/plan-lane-paths.txt" }  -- 2716-dqxz
--- check-issue-citation-convention.sh is needed by arm 3: without it an issues-only push
+-- the citation check is needed by arm 3: without it an issues-only push
 -- is refused for a DIFFERENT missing validator.
-for _, f in ipairs{ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" } do
+-- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+T:must{ "cp", ROOT .. "/scripts/lua/check-issue-citation-convention.lua", WC .. "/scripts/lua/" }
+for _, f in ipairs{ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" } do
     if fs.exists("scripts/" .. f) then T:must{ "cp", ROOT .. "/scripts/" .. f, WC .. "/scripts/" .. f } end
 end
 if fs.exists("scripts/lua/check-fragment-status-loss.lua") then
@@ -165,7 +168,9 @@ T:must{ "rm", "-f", WC .. "/plan/index.d/20260912t000000z-arm1.yaml" }
 fs.write(WCR .. "/plan/issues/arm3-note.md", "a capture\n")
 G("add", "-A"); G("commit", "-q", "-m", "arm3: an issues-only push")
 local rc3, o3 = push(NOPLAN_ENV, NOPLAN_UNSET)
-T:arm("arm3 an issues-only push is still accepted with no plan binary (refusal stays scoped)", rc3 == 0,
+T:arm("arm3 an issues-only push with no plan binary is REFUSED, naming cycle-preflight.sh (2800-fxsm ruling (a))",
+    rc3 ~= 0 and o3:find("no runnable tillandsias-plan to run check-issue-citation-convention", 1, true) ~= nil
+    and o3:find("scripts/cycle-preflight.sh", 1, true) ~= nil,
     "rc=" .. tostring(rc3) .. ": " .. o3:sub(1, 400))
 
 T:finish()
