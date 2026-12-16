@@ -6928,7 +6928,7 @@ fn main() {
                     "{}",
                     serde_json::json!({
                         "confidence": "unsupported",
-                        "answer": "unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds one",
+                        "answer": format!("unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — {}", tillandsias_plan::spec_index::no_index_remedy()),
                         "query": query,
                         "results": [],
                     })
