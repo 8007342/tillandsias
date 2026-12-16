@@ -40,8 +40,9 @@
 #   ^refused:promote-gate:<tag>$                  a smoke record is missing, or the queue is busy
 #   ^refused:(no-evidence|no-release|bad-tag|missing-target|demote-verify-failed
 #            |promote-commit-unresolvable|stable-tag-not-moved|stable-tag-unverified):.*$
-#   ^refused:promote-stable:attest-fetch-failed:(no-origin|fetch-rc<n>)$
-#                                                 origin's attest refs could not be fetched
+#   ^refused:promote-stable:attest-fetch-failed:fetch-rc<n>$
+#                                                 origin exists but its attest refs could not be fetched
+#                                                 (no origin at all: stderr `note: attest-fetch skipped: no origin`)
 #                                                 refusal (exit 1)
 #
 # --dry-run RUNS EVERY GATE AND MUTATES NOTHING (order 864-8tqv). It exists
@@ -361,15 +362,21 @@ EOF
 # also asked read-only by check-promote-gate.lua and by fixtures that build refs in
 # scratch repos, and a decider that reaches the network is no longer a pure judge.
 # It uses the origin remote exactly as configured (no credentials are added). A fetch
-# that fails refuses by name: judging stale refs is the bug this replaces.
+# that fails refuses by name: judging stale refs is the bug this replaces. It runs here,
+# right before the attestation judgement, after the tag and release checks, so their
+# named refusals keep precedence; a checkout with no origin skips it (noted on stderr).
 _af_rc=0
 _af_url="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null)" || _af_rc=$?
 if [ "$_af_rc" -ne 0 ] || [ -z "$_af_url" ]; then
-    _afford "this checkout has no origin remote, so the peers' smoke attest refs cannot be fetched and local refs may be stale" "add the project's origin remote (git remote add origin <url>), then re-run"; echo "refused:promote-stable:attest-fetch-failed:no-origin"; exit 1
-fi
-_af_err="$(git -C "$REPO_ROOT" fetch -q --no-tags origin '+refs/attest/smoke/*:refs/attest/smoke/*' 2>&1)" || _af_rc=$?
-if [ "$_af_rc" -ne 0 ]; then
-    _afford "git fetch of refs/attest/smoke/* from origin failed (rc $_af_rc): ${_af_err%%$'\n'*}" "check that origin is reachable (git ls-remote origin 'refs/attest/smoke/*'), then re-run"; echo "refused:promote-stable:attest-fetch-failed:fetch-rc$_af_rc"; exit 1
+    # No origin configured: nothing to fetch FROM, so this is not a failed fetch. Say so
+    # and judge the local refs (a sandbox or an offline clone); the refusal is kept for an
+    # origin that exists and cannot be read.
+    echo "note: attest-fetch skipped: no origin" >&2
+else
+    _af_err="$(git -C "$REPO_ROOT" fetch -q --no-tags origin '+refs/attest/smoke/*:refs/attest/smoke/*' 2>&1)" || _af_rc=$?
+    if [ "$_af_rc" -ne 0 ]; then
+        _afford "git fetch of refs/attest/smoke/* from origin failed (rc $_af_rc): ${_af_err%%$'\n'*}" "check that origin is reachable (git ls-remote origin 'refs/attest/smoke/*'), then re-run"; echo "refused:promote-stable:attest-fetch-failed:fetch-rc$_af_rc"; exit 1
+    fi
 fi
 
 _sa_plan="${TILLANDSIAS_PLAN_BIN:-$(command -v tillandsias-plan || true)}"

@@ -26,6 +26,8 @@
 --                  (the bug, reproduced: this is what the tree before 2876-kqhn answered)
 --  11 UNREACHABLE  origin points at a path that does not exist -> refused:promote-stable:attest-fetch-failed,
 --                  never a no-evidence verdict judged on stale refs
+--  12 NO-ORIGIN    no origin remote at all, local pass refs -> stderr notes the skip, local refs judged:
+--                  would-promote (absence of an origin is not a failed fetch)
 --
 -- Every world has a scratch bare origin, because promote-stable now fetches the attest refs from it.
 --
@@ -72,12 +74,14 @@ end
 local function world(tag, subject, origin_url)
     local R = T:git_repo(tag)
     local url = origin_url
-    if not url then
+    if url == false then
+        -- no origin remote at all
+    elseif not url then
         local O = T:scratch(tag .. "-origin.git")
         T:must{ "git", "init", "-q", "--bare", O.abs }
         url = O.abs
     end
-    T:must{ "git", "-C", R.abs, "remote", "add", "origin", url }
+    if url then T:must{ "git", "-C", R.abs, "remote", "add", "origin", url } end
     fs.mkdir(R.rel .. "/scripts"); fs.mkdir(R.rel .. "/scripts/lua"); fs.mkdir(R.rel .. "/plan"); fs.mkdir(R.rel .. "/plan/issues")
     fs.write(R.rel .. "/scripts/promote-stable.sh", subject or SUBJECT)
     fs.write(R.rel .. "/scripts/lua/check-smoke-attested.lua", DECIDER)
@@ -177,7 +181,7 @@ T:arm("9 ORIGIN-ONLY pass refs only on origin -> fetched, would-promote",
     empty9 and c9 == 0 and v9 == "would-promote:" .. TAG and a9:find("attestation ref", 1, true) ~= nil and clean(a9), v9)
 
 -- 10: the same world without the fetch is the reported bug
-local nofetch, n10 = SUBJECT:gsub("\n_af_err=[^\n]*\n", "\n_af_err=; : \n", 1)
+local nofetch, n10 = SUBJECT:gsub("\n(%s*)_af_err=[^\n]*\n", "\n%1_af_err=; : \n", 1)
 local R10, empty10 = origin_only("nofetch", nofetch)
 local c10, v10 = promote(R10)
 T:arm("10 NO-FETCH arm 9's world without the fetch -> refused missing all three", n10 == 1 and empty10 and c10 == 1
@@ -188,8 +192,16 @@ local GONE = T:scratch("gone")
 local R11, s11 = world("unreachable", nil, GONE.abs .. "/no-such-origin.git")
 for _, p in ipairs{ "darwin", "msys", "linux" } do attest(R11, p, s11, "pass") end
 local c11, v11, a11 = promote(R11)
-T:arm("11 UNREACHABLE origin -> refused:promote-stable:attest-fetch-failed, not a verdict",
+T:arm("11 UNREACHABLE origin exists but cannot be read -> refused:promote-stable:attest-fetch-failed, not a verdict",
     c11 == 1 and v11:match("^refused:promote%-stable:attest%-fetch%-failed:fetch%-rc%d+$") ~= nil
     and a11:find("why:", 1, true) ~= nil and clean(a11), v11)
+
+-- 12
+local R12, s12 = world("noorigin", nil, false)
+for _, p in ipairs{ "darwin", "msys", "linux" } do attest(R12, p, s12, "pass") end
+local c12, v12, a12 = promote(R12)
+T:arm("12 NO-ORIGIN no origin remote -> fetch skipped with a note, local refs judged, would-promote",
+    c12 == 0 and v12 == "would-promote:" .. TAG and a12:find("note: attest-fetch skipped: no origin", 1, true) ~= nil
+    and a12:find("attest-fetch-failed", 1, true) == nil and clean(a12), v12)
 
 T:finish()
