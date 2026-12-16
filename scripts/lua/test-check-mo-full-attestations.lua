@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:2872-ntxp, order:2764-phiz, order:742-ye7w, order:651-2x5s
+-- @trace order:2884-shbl, order:2872-ntxp, order:2764-phiz, order:742-ye7w, order:651-2x5s
 --
 -- test-check-mo-full-attestations.lua — PARITY while both exist (order
 -- 2764-phiz, PR 1 of 2). Runs scripts/check-mo-full-attestations.sh and
@@ -231,6 +231,39 @@ lane("base-ledger", LBASE, true)
 lane("append-only-extension", LBASE .. "\n" .. H2 .. m("COMPLETE", B, "main", B), true)
 lane("NEGATIVE modified-existing-marker", H1 .. m("COMPLETE", A, "main", B) .. "\n" .. H2 .. m("COMPLETE", B, "main", B), false)
 lane("NEGATIVE deleted-existing-marker", H1 .. "\n" .. H2 .. m("COMPLETE", B, "main", B), false)
+
+-- STRIPPED (2884-shbl): the lane's scratch repo (no common.fixture, no
+-- target/) with NOTHING named: every TILLANDSIAS_* unset. The shim runs the
+-- runner itself (arg[-1]) and gives the same verdict as the named lane run.
+-- STRIPPED-SELF-CONTROL: that self-path hidden, then bogus, planted after the
+-- shim copy's header, is could-not-run:mo-full-attestations:no-plan-binary.
+do
+    local SE = { PATH = ENV.PATH, HOME = ENV.HOME, GIT_CONFIG_NOSYSTEM = "1", MO_FULL_HOST = "fixture-nonledger-host" }
+    local SHIM_REL = LN.rel .. "/repo/scripts/lua/check-mo-full-attestations.lua"
+    local function srun()
+        local r = T:run{ PLAN, "script", "run", "scripts/lua/check-mo-full-attestations.lua", cwd = LREPO, env = SE,
+            env_unset = { "TILLANDSIAS_*" }, timeout_ms = 60000 }
+        return { code = r.code, out = text.trim(r.stdout or "") }, text.trim(r.stderr or "")
+    end
+    fs.write(LEDGER_REL, LBASE)
+    local named = T:run{ PLAN, "script", "run", "scripts/lua/check-mo-full-attestations.lua", cwd = LREPO, env = LE, timeout_ms = 60000 }
+    local want = { code = named.code, out = text.trim(named.stdout or "") }
+    local got, gerr = srun()
+    T:arm("STRIPPED: with every TILLANDSIAS_* unset, no common.fixture and no target/, the shim runs the runner itself (arg[-1]) and gives the named lane's verdict",
+        same(got, want) and want.code == 0 and not got.out:find("could-not-run", 1, true),
+        "stripped rc=" .. tostring(got.code) .. " [" .. got.out .. "] " .. gerr .. " | named rc=" .. tostring(want.code) .. " [" .. want.out .. "]")
+    local src = fs.read(SHIM_REL)
+    local function plant(v) return (src:gsub("\nlocal ", "\narg[-1] = " .. v .. "\nlocal ", 1)) end
+    fs.write(SHIM_REL, plant("nil"))
+    local hid = srun()
+    fs.write(SHIM_REL, plant('"/nonexistent/tillandsias-plan"'))
+    local bog = srun()
+    fs.write(SHIM_REL, src)
+    local NO_BIN = "could-not-run:mo-full-attestations:no-plan-binary"
+    T:arm("STRIPPED-SELF-CONTROL: with the runner's self-path hidden or bogus, the stripped shim is could-not-run:mo-full-attestations:no-plan-binary",
+        plant("nil") ~= src and hid.code == 3 and hid.out == NO_BIN and bog.code == 3 and bog.out == NO_BIN,
+        "hidden rc=" .. tostring(hid.code) .. " [" .. hid.out .. "]; bogus rc=" .. tostring(bog.code) .. " [" .. bog.out .. "]")
+end
 
 -- EQUIV-CONTROL: one byte of one recorded subcommand verdict changed must fail same()
 local p1 = equiv_seen[1]
