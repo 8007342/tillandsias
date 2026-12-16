@@ -1,0 +1,24 @@
+packets:
+  - packet_id: carried-obligations-one-ref-query
+    order: 2911-fmid
+    title: "check-carried-obligations asks git about every work ref one process at a time"
+    status: ready
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-carried-obligations.lua
+      - scripts/lua/test-carried-obligations.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      Measured on yoga 2026-12-16 in the builder toolbox: 0.2 s on a clean trunk, 70 to 72 s
+      on a branch whose commit makes a backlog due (work/2910-k2ny), in each of five runs.
+      taken_items() runs git merge-base --is-ancestor once or twice for each of 807
+      origin/work refs, then three more git calls for each ref left over.
+      git for-each-ref --no-merged=origin/linux-next answers the first question for all refs
+      in 67 ms and leaves 119. A timing taken on the trunk cannot see this cost.
+    exit_criteria:
+      - "On a branch that makes a backlog due, the check's stdout, stderr and exit code are unchanged, and the PR states its time before and after."
+      - "The diverged, own-ref, stacked-ref and closed-PR arms of test-carried-obligations.lua stay green, and a mutant that drops the HEAD exclusion is red."
