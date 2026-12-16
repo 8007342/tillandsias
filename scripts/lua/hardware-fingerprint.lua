@@ -41,7 +41,7 @@ local SCHEMA = "hwfp-v1"
 -- fact (WSL2 reports the /dev/dxg path, native Windows may report nothing).
 local FIELDS = { "cpu_model", "cpu_physical", "cpu_logical", "gpu_model", "npu_vendor", "npu_node", "ram_class_gb" }
 
--- Verdict functions do not stop a script, so a refusal unwinds to the bottom.
+-- A refusal unwinds to the one verdict call at the bottom.
 local function refuse(reason, why) error({ line = "refused:" .. reason, why = why }, 0) end
 
 -- JSON null, false and absent all mean "not recorded".
