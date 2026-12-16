@@ -222,6 +222,9 @@ opencode_router_start() {
         elif [ "${TILLANDSIAS_INFERENCE_TIER:-}" = gpu-cuda ]; then profile=linux-cuda
         else profile=linux; fi
     fi
+    # order 2882-23cm: the config steps after this one (opencode_router_limits,
+    # opencode_first_turn_prompt) read the same profile.
+    export OPENCODE_ROUTER_HOST_PROFILE="$profile"
     # 2694-na4q: OPENCODE_ROUTER_METER_DUMP passes through by value; unset or empty writes nothing.
     # 2703-fjbp: OPENCODE_ROUTER_METRICS_SOCKET (the tray's curated metrics socket, set by the forge builder) passes through the same way.
     OPENCODE_ROUTER_PORT="$port" TILLANDSIAS_LEMONADE_URL="$base" OPENCODE_ROUTER_HOST_PROFILE="$profile" \
@@ -287,7 +290,7 @@ const seq = (ctx, np, unified) => {
     const top = Math.max(0, ...Object.values(models).map(v => v.context)) || ctx;
     // bare: a lemonade model with no param_set keeps the old limit, chat_ctx_size.
     lim = { context: top, output: out(top), source: "static-profile", models, bare: ctx,
-      first_turn_tokens: Number(map.first_turn_tokens) || 0 };
+      first_turn_tokens: Number(p.first_turn_tokens) || Number(map.first_turn_tokens) || 0 };
   }
   const cfg = JSON.parse(fs.readFileSync(env.OC_CFG, "utf8"));
   const prov = cfg.provider || {};
@@ -310,7 +313,8 @@ const seq = (ctx, np, unified) => {
   let floor = Number(lim.first_turn_tokens) || 0, code = [];
   try {
     const rm = JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8"));
-    if (!floor) floor = Number(rm.first_turn_tokens) || 0;
+    // order 2882-23cm: a slim profile own first_turn_tokens wins over the top-level one.
+    if (!floor) floor = Number(rm.profiles?.[env.OC_PROFILE]?.first_turn_tokens) || Number(rm.first_turn_tokens) || 0;
     code = rm.profiles?.[env.OC_PROFILE]?.roles?.CODE || [];
   } catch (_) {}
   const lem = prov.lemonade?.models || {};
@@ -340,6 +344,56 @@ const seq = (ctx, np, unified) => {
   console.log(`note:opencode-limits:set (${n} models, context ${lim.context}, output ${lim.output || out(lim.context)}, source ${lim.source}, first-turn ${firstTurn}${floor ? " " + floor : ""}${dropped.length ? ", not-agent " + dropped.join(" ") : ""})`);
 })().catch(e => console.log(`note:opencode-limits:not-set (${e.message})`));
 ' 2>/dev/null || echo "note:opencode-limits:not-set (config unreadable)"
+    return 0
+}
+
+# ORDER 2882-23cm (slim first turn): OpenCode's first turn in a forge is ~40k
+# tokens (agent prompt, nine instruction files, the skills listing, the MCP
+# tool schemas, the built-in tools). On a tier whose best local model takes
+# less per sequence (windows-small 8192, linux 32768) every local agent
+# overflowed on turn one. The role map names, per profile, a first_turn_prompt
+# (first_turn_prompts in local-models-roles.json); this applies it to
+# <config.json>: replace the instruction files, disable the named MCP servers,
+# deny the named built-in tools on the LOCAL agents (model lemonade*), and give
+# those agents the profile's short prompt. A profile with no first_turn_prompt
+# (linux-cuda, windows, macos, macos-large) is left byte-identical.
+# scripts/lua/test-router-first-turn-guard.lua runs THIS function and measures
+# the result against each profile's best agent model. One note: line; never fails.
+opencode_first_turn_prompt() {
+    local cfg="$1" roles="" c
+    [ -f "$cfg" ] || { echo "note:first-turn-prompt:no-config:$cfg"; return 0; }
+    command -v node >/dev/null 2>&1 || { echo "note:first-turn-prompt:not-set (no node)"; return 0; }
+    for c in "${OPENCODE_ROUTER_ROLES_FILE:-}" "${BASH_SOURCE[0]%/*}/local-models-roles.json" /usr/local/lib/tillandsias/local-models-roles.json; do
+        if [ -n "$c" ] && [ -r "$c" ]; then roles="$c"; break; fi
+    done
+    OC_CFG="$cfg" OC_ROLES="$roles" OC_PROFILE="${OPENCODE_ROUTER_HOST_PROFILE:-}" node -e '
+const fs = require("fs");
+const env = process.env;
+let map = {};
+try { map = JSON.parse(fs.readFileSync(env.OC_ROLES, "utf8")); } catch (_) {}
+const name = map.profiles?.[env.OC_PROFILE]?.first_turn_prompt;
+if (!name) { console.log(`note:first-turn-prompt:full (profile ${env.OC_PROFILE || "-"})`); process.exit(0); }
+const fp = map.first_turn_prompts?.[name];
+if (!fp) { console.log(`note:first-turn-prompt:not-set (profile ${env.OC_PROFILE} names ${name}, which first_turn_prompts does not define)`); process.exit(0); }
+const cfg = JSON.parse(fs.readFileSync(env.OC_CFG, "utf8"));
+if (Array.isArray(fp.instructions)) cfg.instructions = fp.instructions.slice();
+for (const m of fp.mcp_off || []) if (cfg.mcp?.[m]) cfg.mcp[m].enabled = false;
+const local = [];
+for (const [k, a] of Object.entries(cfg.agent || {})) {
+  if (!a || typeof a.model !== "string" || !/^lemonade/.test(a.model)) continue;
+  local.push(k);
+  if (fp.deny?.length) {
+    const p = (a.permission && typeof a.permission === "object") ? a.permission : {};
+    for (const t of fp.deny) p[t] = "deny";
+    a.permission = p;
+  }
+  const prompt = fp.local_prompt?.[k] ?? fp.local_prompt?.["*"];
+  if (typeof prompt === "string") a.prompt = prompt;
+}
+fs.writeFileSync(env.OC_CFG + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
+fs.renameSync(env.OC_CFG + ".tmp", env.OC_CFG);
+console.log(`note:first-turn-prompt:${name} (profile ${env.OC_PROFILE}, ${(cfg.instructions || []).length} instruction files, mcp off ${(fp.mcp_off || []).join(",") || "-"}, deny ${(fp.deny || []).join(",") || "-"} on ${local.length} local agents)`);
+' 2>/dev/null || echo "note:first-turn-prompt:not-set (config unreadable)"
     return 0
 }
 

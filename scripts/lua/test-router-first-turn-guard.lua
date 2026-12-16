@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2875-3w9v, spec:inference-policy-router
+-- @trace order:2875-3w9v, order:2882-23cm, spec:inference-policy-router
 --
 -- test-router-first-turn-guard.lua — no OpenCode agent's resolved local model
 -- has a per-sequence limit below OpenCode's first turn. Coordinator review of
@@ -29,6 +29,20 @@
 --   5 POSITIVE  the router's own classification call on linux-cuda still goes
 --               to Qwen3-4B-Instruct-2507-GGUF
 --   6 REROUTE   linux-cuda fast and delegate turns are served by Qwen4-35B-A3B
+-- Order 2882-23cm (slim first turn; first_turn_tokens is now per profile when the
+-- profile names a first_turn_prompt). The overlay config plus local-build and
+-- local-plan goes through opencode_first_turn_prompt for each profile and every
+-- local agent's first turn is MEASURED (ceil(chars/3) + 2048): agent prompt,
+-- instruction files, skills listing and each enabled MCP server's live
+-- tools/list from the tree; OpenCode's own prompt and built-in tool schemas
+-- from openspec/groundtruth/context/opencode-first-turn.json.
+--   7 FITS      windows-small and linux name a slim prompt; for each slim
+--               profile the worst local agent x1.10 <= its best agent model and
+--               <= its first_turn_tokens (which must cover it); nothing unmeasured
+--   8 NEGSLIM   windows-small's slim prompt with the full instruction files put
+--               back no longer fits 8192: caught
+--   9 FULL      every profile with no first_turn_prompt (linux-cuda, windows,
+--               macos, macos-large) keeps the config byte-identical, 9 files
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-router-first-turn-guard.lua
 -- Verdict: ok:router-first-turn-guard:<n> arms | violation:router-first-turn-guard:<n>-failed
@@ -53,8 +67,8 @@ fs.mkdir(REL)
 
 fs.write(REL .. "/drive.mjs", [==[
 import http from "node:http"; import { spawn, execFile } from "node:child_process"; import { promisify } from "node:util"; import { lookup } from "node:dns/promises";
-import { readFileSync, writeFileSync } from "node:fs";
-const [router, lib, rolesPath, dir, basePort] = process.argv.slice(2);
+import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+const [router, lib, rolesPath, dir, basePort, root] = process.argv.slice(2);
 const MAP = JSON.parse(readFileSync(rolesPath, "utf8"));
 const FT = Number(MAP.first_turn_tokens) || 0;
 const CHAT_ROLES = ["ROUTER", "DELEGATE", "FAST", "CODE", "THINK", "VISION"];
@@ -118,11 +132,77 @@ async function profileRun(file, name, agents = ["auto", "fast", "delegate", "cod
   const c = JSON.parse(readFileSync(cfg, "utf8"));
   const lem = Object.fromEntries(Object.entries(c.provider.lemonade.models).map(([k, m]) => [k, { id: m.id || k, context: m.limit?.context ?? 0 }]));
   const limits = Object.fromEntries(chat.map(id => [id, lim.models?.[id]?.context ?? 0]));
-  return { name, exempt: p.first_turn_exempt || "", limits, served: Object.fromEntries(Object.entries(served).map(([a, id]) => [a, { id, limit: limits[id] ?? 0 }])),
+  return { name, ft: Number(p.first_turn_tokens) || FT, prompt: p.first_turn_prompt || "", exempt: p.first_turn_exempt || "", limits, served: Object.fromEntries(Object.entries(served).map(([a, id]) => [a, { id, limit: limits[id] ?? 0 }])),
     lemonade: lem, note, classify: [...new Set(classifyModels)] };
 }
 const out = { ft: FT, profiles: [] };
 for (const name of Object.keys(MAP.profiles)) out.profiles.push(await profileRun(rolesPath, name));
+// order 2882-23cm: MEASURE each profile's generated first-turn prompt. The config is
+// the overlay plus the local-build/local-plan agents lua/local-models.lua adds,
+// put through opencode_first_turn_prompt (the forge's own step) for the profile.
+// Forge pieces are measured from the tree: agent prompts, instruction files,
+// the skills listing (skills/, which the image copies to /opt/skills) and each enabled MCP server's live
+// tools/list; OpenCode's own pieces come from the pinned capture.
+const FX = JSON.parse(readFileSync(`${root}/openspec/groundtruth/context/opencode-first-turn.json`, "utf8"));
+const esc = t => JSON.stringify(t).length - 2;
+const overlay = p => p.replace("/home/forge/.config-overlay/", `${root}/images/default/config-overlay/`);
+const mcpChars = {};
+for (const server of ["forge-plan", "project-info", "git-tools", "host-browser"]) {
+  const init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"guard","version":"1"}}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n';
+  const env = { ...process.env, PROJECT_ROOT: root }; delete env.TILLANDSIAS_SCRIPT_RUNNER_BIN; delete env.TILLANDSIAS_CONTROL_SOCKET;
+  let n = null;
+  try {
+    const r = await new Promise(res => { const c = execFile("bash", [`${root}/images/default/config-overlay/mcp/${server}.sh`], { env, timeout: 60000, maxBuffer: 1 << 24 }, (e, so) => res(so || "")); c.stdin.end(init); });
+    const line = r.split("\n").find(l => l.includes('"tools":['));
+    const tools = line ? JSON.parse(line).result.tools : null;
+    if (tools?.length) n = JSON.stringify(tools.map(t => ({ type: "function", function: { name: `${server}_${t.name}`, description: t.description || "",
+      parameters: { ...t.inputSchema, additionalProperties: t.inputSchema?.additionalProperties ?? false } } }))).length;
+  } catch {}
+  mcpChars[server] = n; // null: the server could not answer offline (host-browser is tray-served)
+}
+let skillChars = FX.skills_header_chars;
+for (const d of readdirSync(`${root}/skills`, { withFileTypes: true })) {
+  if (!d.isDirectory()) continue;
+  let md = ""; try { md = readFileSync(`${root}/skills/${d.name}/SKILL.md`, "utf8"); } catch { continue; }
+  const fm = (md.match(/^---\n([\s\S]*?)\n---/) || [])[1] || "";
+  const desc = (fm.match(/^description:\s*(.*)$/m) || [])[1] || "";
+  skillChars += esc(`  <skill>\n    <name>${d.name}</name>\n    <description>${desc.replace(/^["']|["']$/g, "")}</description>\n    <location>/home/forge/.config/opencode/skills/${d.name}/SKILL.md</location>\n  </skill>\n`);
+}
+function measureAgent(cfg, name) {
+  const a = cfg.agent[name], perm = (a.permission && typeof a.permission === "object") ? a.permission : {};
+  const off = t => perm[t] === "deny" || a.tools?.[t] === false;
+  let sys = (typeof a.prompt === "string" ? esc(a.prompt) : FX.base_prompt_chars) + FX.envelope_chars;
+  for (const f of cfg.instructions || []) sys += esc(`Instructions from: ${f}\n${readFileSync(overlay(f), "utf8")}\n`);
+  let tools = 0, unmeasured = [];
+  for (const [t, c] of Object.entries(FX.builtin_tool_chars)) if (!off(t)) tools += c;
+  if (!off("skill")) sys += skillChars;
+  const on = Object.entries(cfg.mcp || {}).filter(([, m]) => m.enabled !== false).map(([k]) => k);
+  if (on.length) tools += FX.mcp_resource_tool_chars;
+  for (const k of on) { if (mcpChars[k] == null) unmeasured.push(k); else tools += mcpChars[k]; }
+  const chars = sys + FX.messages_overhead_chars + tools;
+  return { agent: name, chars, tokens: Math.ceil(chars / 3) + 2048, unmeasured };
+}
+async function promptRun(name, mutate) {
+  const cfg = JSON.parse(readFileSync(`${root}/images/default/config-overlay/opencode/config.json`, "utf8"));
+  cfg.agent["local-build"] = { model: "lemonade/local-router", mode: "primary" };
+  cfg.agent["local-plan"] = { model: "lemonade/local-router", mode: "primary", tools: { write: false, edit: false, bash: false } };
+  const file = `${dir}/prompt-${name}-${port++}.json`;
+  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  const before = readFileSync(file, "utf8");
+  const env = { ...process.env, OPENCODE_ROUTER_ROLES_FILE: rolesPath, OPENCODE_ROUTER_HOST_PROFILE: name }; delete env.TILLANDSIAS_SCRIPT_RUNNER_BIN;
+  const note = (await promisify(execFile)("bash", ["-c", 'source "$1"; opencode_first_turn_prompt "$2"', "_", lib, file], { encoding: "utf8", env })).stdout.trim();
+  const gen = JSON.parse(readFileSync(file, "utf8"));
+  if (mutate) mutate(gen);
+  const agents = Object.keys(gen.agent).filter(k => /^lemonade/.test(gen.agent[k]?.model || "")).map(k => measureAgent(gen, k));
+  const worst = agents.reduce((m, x) => x.tokens > m.tokens ? x : m, { tokens: 0 });
+  return { name, note, unchanged: readFileSync(file, "utf8") === before, instructions: (gen.instructions || []).length, worst, agents };
+}
+out.mcp = mcpChars; out.skills_chars = skillChars;
+out.prompts = [];
+for (const name of Object.keys(MAP.profiles)) out.prompts.push(await promptRun(name));
+// Negative control: the slim windows-small prompt with the full instruction files put back.
+const full = JSON.parse(readFileSync(`${root}/images/default/config-overlay/opencode/config.json`, "utf8")).instructions;
+out.negslim = await promptRun("windows-small", g => { g.instructions = full.slice(); });
 // Negative control: the same role map without first_turn_tokens (no reroute).
 const bare = JSON.parse(readFileSync(rolesPath, "utf8")); delete bare.first_turn_tokens;
 writeFileSync(`${dir}/roles-noreroute.json`, JSON.stringify(bare));
@@ -132,7 +212,7 @@ console.log(JSON.stringify(out)); process.exit(0);
 
 local base = 20000 + (time.now_ms() % 15000)
 local run = proc.run({ argv = { "node", ABS .. "/drive.mjs", ROOT .. "/images/default/opencode-router.mjs", ROOT .. "/images/default/lib-local-models.sh",
-    ROOT .. "/images/default/local-models-roles.json", ABS, tostring(base) }, timeout_ms = 300000 })
+    ROOT .. "/images/default/local-models-roles.json", ABS, tostring(base), ROOT }, timeout_ms = 300000 })
 local okj, r = pcall(json.parse, (run.stdout or ""):match("{.*}") or "")
 if not okj or type(r) ~= "table" then
     verdict.could_not_run(NAME, "the driver gave no result: rc=" .. tostring(run.code) .. " " .. (run.stderr or ""):sub(1, 300))
@@ -144,6 +224,7 @@ if FT <= 0 then verdict.could_not_run(NAME, "images/default/local-models-roles.j
 local function guard(p)
     local bad = {}
     if p.exempt ~= "" then return bad end
+    local FT = tonumber(p.ft) or FT
     for agent, s in pairs(p.served) do
         if (tonumber(s.limit) or 0) < FT then bad[#bad + 1] = p.name .. ":" .. agent .. "->" .. s.id .. "(" .. tostring(s.limit) .. ")" end
     end
@@ -154,6 +235,7 @@ local function guard(p)
     return bad
 end
 local function fits_any(p)
+    local FT = tonumber(p.ft) or FT
     for _, v in pairs(p.limits) do if (tonumber(v) or 0) >= FT then return true end end
     return false
 end
@@ -193,6 +275,51 @@ arm("5 POSITIVE the router's own classification call on linux-cuda goes to the 4
 arm("6 REROUTE linux-cuda fast and delegate turns are served by Qwen4-35B-A3B",
     (cuda.served.fast or {}).id == "Qwen4-35B-A3B-GGUF" and (cuda.served.delegate or {}).id == "Qwen4-35B-A3B-GGUF",
     tostring((cuda.served.fast or {}).id) .. " " .. tostring((cuda.served.delegate or {}).id))
+
+-- order 2882-23cm: each profile's MEASURED first turn fits its best agent model.
+local function best(p)
+    local b = 0
+    for _, v in pairs(p.limits) do if (tonumber(v) or 0) > b then b = tonumber(v) end end
+    return b
+end
+local by = {}
+for _, p in ipairs(r.profiles) do by[p.name] = p end
+local fit_bad, full_bad, slim_seen = {}, {}, 0
+do
+    local m = {}
+    for _, k in ipairs({ "forge-plan", "project-info", "git-tools", "host-browser" }) do
+        local v = (r.mcp or {})[k]
+        m[#m + 1] = k .. "=" .. (type(v) == "number" and tostring(v) or "unmeasured")
+    end
+    out.line("measured: skills-listing=" .. tostring(r.skills_chars) .. " chars, mcp schema chars " .. table.concat(m, " "))
+end
+for _, q in ipairs(r.prompts or {}) do
+    local p = by[q.name] or {}
+    local w = q.worst or {}
+    local need = math.ceil((tonumber(w.tokens) or 0) * 1.10)
+    out.line("prompt: " .. q.name .. " " .. (p.prompt ~= "" and p.prompt or "full") .. " worst=" .. tostring(w.agent) .. " "
+        .. tostring(w.tokens) .. " tokens (x1.10 = " .. need .. ") best-model=" .. best(p) .. " first_turn_tokens=" .. tostring(p.ft)
+        .. " instructions=" .. tostring(q.instructions))
+    if p.prompt ~= nil and p.prompt ~= "" then
+        slim_seen = slim_seen + 1
+        if #(w.unmeasured or {}) > 0 then fit_bad[#fit_bad + 1] = q.name .. ":unmeasurable:" .. table.concat(w.unmeasured, ",") end
+        if need > best(p) then fit_bad[#fit_bad + 1] = q.name .. ":" .. need .. ">" .. best(p) end
+        if (tonumber(p.ft) or 0) < need or (tonumber(p.ft) or 0) > best(p) then
+            fit_bad[#fit_bad + 1] = q.name .. ":first_turn_tokens " .. tostring(p.ft) .. " not in [" .. need .. "," .. best(p) .. "]"
+        end
+    elseif not q.unchanged or (tonumber(q.instructions) or 0) < 9 then
+        full_bad[#full_bad + 1] = q.name .. ":changed=" .. tostring(not q.unchanged) .. ":instructions=" .. tostring(q.instructions)
+    end
+end
+arm("7 FITS every slim profile's measured first turn x1.10 fits its best agent model and its own first_turn_tokens",
+    #fit_bad == 0 and slim_seen >= 2 and by["windows-small"] and by["windows-small"].prompt ~= "" and by["linux"] and by["linux"].prompt ~= "",
+    table.concat(fit_bad, " ") .. " slim=" .. slim_seen)
+local ng = (r.negslim or {}).worst or {}
+local ngneed = math.ceil((tonumber(ng.tokens) or 0) * 1.10)
+arm("8 NEGSLIM windows-small with the full instruction files put back no longer fits: caught",
+    ngneed > best(by["windows-small"] or { limits = {} }), tostring(ng.tokens) .. " tokens")
+arm("9 FULL a profile with no first_turn_prompt (linux-cuda, ...) keeps the full prompt byte-identical",
+    #full_bad == 0 and by["linux-cuda"] ~= nil and (by["linux-cuda"].prompt or "") == "", table.concat(full_bad, " "))
 
 if #failed > 0 then
     out.line("remedy: agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh; a profile no model can serve names why in first_turn_exempt")
