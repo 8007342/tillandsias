@@ -40,11 +40,11 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: shell-ratchet-fixture-present"
 
-  # 2877-k55a: 14 arms in a fresh worktree (no plan binary beside the checkout:
-  # STRIPPED prints skip:stripped-arm:no-plan-binary-beside-checkout and is not
-  # counted), 15 with one beside it. STRIPPED-CONTROL runs in both.
-  - step: "the fourteen arms hold (fifteen with a plan binary beside the checkout)"
+  # 2884-shbl: 16 arms everywhere. STRIPPED no longer skips in a fresh
+  # worktree (the shim runs the runner itself, arg[-1]); STRIPPED-SELF-CONTROL
+  # (self-path hidden or bogus: no-plan-binary) is new; STRIPPED-CONTROL stays.
+  - step: "the sixteen arms hold, in a fresh worktree too"
     command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && TILLANDSIAS_PLAN_BIN=\"$P\" \"$P\" script run scripts/lua/test-shell-ratchet.lua"
     timeout_ms: 600000
-    success_pattern: "^ok:shell-ratchet-fixture:1[45]$"
+    success_pattern: "^ok:shell-ratchet-fixture:16$"
     failure_pattern: "^(violation|FAIL)"

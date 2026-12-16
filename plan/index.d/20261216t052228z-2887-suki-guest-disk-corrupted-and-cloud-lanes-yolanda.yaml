@@ -1,0 +1,75 @@
+packets:
+  - packet_id: windows-tray-never-unregisters-a-guest-with-a-corrupted-disk
+    order: 2887-suki
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: yolanda
+    pickup_role: windows
+    capability_tags: [windows, rust, tray]
+    title: "Windows tray would unregister a guest whose disk WSL reports corrupted, because the error is on stdout"
+    context: |
+      Observed on yolanda 2026-12-15: wsl.exe -d tillandsias exits 127 with
+      Wsl/Service/CreateInstance/WSL_E_DISK_CORRUPTED on STDOUT and an empty stderr. distro_exec_probe
+      (wsl_lifecycle.rs) passes stderr only to classify_nonzero_distro_exec, so with a sane WSL service the result is
+      DistroFailure, then ReprovisionDamaged, then wsl --unregister, which deletes the VHDX and any unpushed work in it.
+      Read from code; the tray was not restarted to prove it. C: was full around the time the guest died
+      (0x80070070 in the event log), which is the likely cause of the corruption, not a proven one.
+    next_action: "classify both streams; WSL_E_DISK_CORRUPTED is its own class that never unregisters and is refused with a named reason telling the user to free disk space"
+    exit_criteria:
+      - "a unit test pins the stdout-only WSL_E_DISK_CORRUPTED shape and gives a non-destructive decision on both attempts"
+      - "the refusal names the corrupted disk and tells the user to free disk space"
+      - "a real distro failure with a sane service still reprovisions"
+    unscoreable: "unpinnable-until-the-guard-exists: the wsl_probe_policy.rs unit test for the stdout-only WSL_E_DISK_CORRUPTED shape lands in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-16T05:22:28Z", host: yolanda, summary: "found while checking whether a tray restart was safe"}
+    - {type: claim, ts: "2026-12-16T05:22:28Z", host: yolanda, summary: "claimed by yolanda at filing"}
+  - packet_id: antigravity-forge-lane-launches-and-has-the-local-experts
+    order: 2887-77e9
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [forge, linux]
+    related: [2763-q2jq, 1852-9r4h]
+    title: "Antigravity forge lane is reported broken: reproduce, fix, and check the Local Experts in the real lane"
+    context: |
+      Operator report relayed by the coordinator 2026-12-16; not reproduced yet. yolanda cannot run a forge; the
+      coordinator runs the live repro on macuahuitl. 2763-q2jq already pins forge-plan and experts_retrieve for this
+      lane's overlay in scripts/lua/test-local-experts-every-lane.lua, but not in a live agy session.
+    next_action: "launch the lane on a forge and record the first failing line and its source (image install, auth handoff, entrypoint, or agent version)"
+    exit_criteria:
+      - "the first failing line and its source are recorded, and what is in our code is fixed in one PR"
+      - "a live agy session lists experts_retrieve, spec_answer and methodology_ask from forge-plan"
+      - "the session is given the forge quick intro"
+      - "any sign-in or licence step is reported to the operator, never done by an agent"
+    unscoreable: "needs a live signed-in forge lane; the hermetic part is already pinned by scripts/lua/test-local-experts-every-lane.lua (2763-q2jq)"
+    events:
+    - {type: filed, ts: "2026-12-16T05:22:28Z", host: yolanda, summary: "operator report via coordinator"}
+  - packet_id: codex-forge-lane-launches-and-has-the-local-experts
+    order: 2887-emzv
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: linux
+    capability_tags: [forge, linux]
+    related: [2763-q2jq, 2830-svmj, 1959-q638]
+    title: "Codex forge lane is suspected broken: reproduce, fix, and check the Local Experts in the real lane"
+    context: |
+      Operator suspicion relayed by the coordinator 2026-12-16; not reproduced yet. yolanda cannot run a forge; the
+      coordinator runs the live repro on macuahuitl. register-experts.sh is fail-soft, so a failed registration shows
+      only in /tmp/forge-lifecycle.log; the 2763-q2jq fixture drives it with a fake codex CLI.
+    next_action: "launch the lane on a forge and record the first failing line and its source (image install, auth handoff, entrypoint, or agent version); read /tmp/forge-lifecycle.log"
+    exit_criteria:
+      - "the first failing line and its source are recorded, and what is in our code is fixed in one PR"
+      - "a live codex session lists experts_retrieve, spec_answer and methodology_ask from forge-plan"
+      - "the session is given the forge quick intro"
+      - "any sign-in or licence step is reported to the operator, never done by an agent"
+    unscoreable: "needs a live signed-in forge lane; the hermetic part is already pinned by scripts/lua/test-local-experts-every-lane.lua (2763-q2jq)"
+    events:
+    - {type: filed, ts: "2026-12-16T05:22:28Z", host: yolanda, summary: "operator report via coordinator"}
