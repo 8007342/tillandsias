@@ -33,8 +33,8 @@ need to cooperate, and it cannot forge or omit them by accident.
 
 ```
 Generated-By: tool=opencode lane=local
-Model: lemonade/Qwen4-35B-A3B@Q4_K_M role=lemon-coder turns=14
-Model: lemonade/Qwen3-4B@unknown role=router turns=3
+Model: lemonade/Qwen4-35B-A3B@Q4_K_M agent=lemon-coder lane=local turns=14
+Model: lemonade/Qwen3-4B@unknown agent=router lane=local turns=3
 Lane: local
 ```
 
@@ -164,10 +164,18 @@ shape fits it.
 3. **Telemetry.** Post-commit JSONL and the outcome join.
 4. **Router.** Reducer and router tie-break, under its own design review.
 
-## Open questions for the operator
+## Operator answers (2026-12-16, relayed by coordinator macuahuitl)
 
-- Should `Lane: mixed` also name the share, e.g. `local=0.8` by tokens?
-- Should the `Model:` lines be kept when the commit is squashed at landing?
-  The proposal is that the landing queue concatenates them, deduplicated.
-- Default: on for every forge project, or only Tillandsias until slice 3 is
-  proven?
+1. No proportions. Each model involved gets its own `Model:` line, which may be a
+   little verbose: `<provider>/<model>@<version>`, then `role=` or `agent=`, then
+   `lane=`. One aggregate `Lane: local|cloud|mixed` line follows. Few models are
+   expected per commit.
+2. Keep the lines on squash. The landing queue concatenates the `Model:` lines and
+   removes duplicates.
+3. This is part of the FORGE methodology, so it applies to every project worked in a
+   Tillandsias forge, not only to Tillandsias. It ships through the forge's
+   methodology and instructions overlay and through the image's
+   `prepare-commit-msg` hook. The opt-out stays per project.
+
+Slice 1 measures OpenCode's session store. For Claude Code, the model id comes
+from its own environment and transcript.
