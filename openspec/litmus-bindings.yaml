@@ -653,6 +653,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:mirror-ca-trust-watch
+  - litmus:host-push-cert
   - litmus:git-image-ca-bind-styles
   - litmus:mirror-coordinator-bump
   - litmus:forge-seed-branch-resolution-shape
