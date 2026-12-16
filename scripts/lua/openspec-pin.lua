@@ -17,12 +17,13 @@
 -- Usage: tillandsias-plan script run scripts/lua/openspec-pin.lua -- <command>
 --   pin              print the pinned version
 --   check            is npm's latest newer than the pin?
---   drift            does every tracked generatedBy match the pin?
+--   drift            does every tracked generatedBy match the pin, and is every
+--                    local note of openspec/cli-overlay.md in its file?
 --   install [V]      install V (default: pin) into a version-keyed cache and
 --                    print the binary
 --   bump [--to V]    install V (default: npm latest), run `openspec update
---                    --force` with an ISOLATED openspec config, write the pin,
---                    verify; never commits
+--                    --force` with an ISOLATED openspec config, put the local
+--                    notes back, write the pin, verify; never commits
 --
 -- Verdicts (the last stdout line; detail on stderr):
 --   pin:     <version>, then ok:openspec-pin:<version>          0
@@ -36,6 +37,7 @@
 --   bump:    ok:openspec-bumped:<old>-><new>:<n>-paths          0  commit it as ONE change
 --            blocked:openspec-bump-review:<old>-><new>:<reason> 3  tree left for review
 --            refused:openspec-bump:<reason>                     1  nothing changed
+--   any:     refused:openspec-overlay:malformed                 1
 --   absent:openspec-pin (2) from all but `install V` and `bump` when no pin exists.
 -- The .sh exited 4 for absent, 5 for due, 3 for drift and 6 for review, and said
 -- `bumped:` and `review:`; the script runner allows none of those pairs.
@@ -108,7 +110,39 @@ local function latest_version()
     return c == 0 and is_version(v) and v or nil
 end
 
--- The number of tracked generated skills, and the ones not at `pin`.
+-- LOCAL NOTES. `openspec update` rewrites every generated file whole, so a note
+-- added to one by hand is lost at the next bump (the 1878-2cwt disk-preflight
+-- note, 2896-6x5s). openspec/cli-overlay.md keeps them beside the pin:
+--     <!-- overlay: <generated file> -->
+--     <the note>
+--     <!-- /overlay -->
+local function overlays()
+    local o = (run{ "cat", ROOT .. "/openspec/cli-overlay.md" }):gsub("\r", "")
+    local t, opened = {}, select(2, ("\n" .. o):gsub("\n<!%-%- overlay:", ""))
+    for path, note in ("\n" .. o):gmatch("\n<!%-%- overlay: (%S+) %-%->\n(.-)\n<!%-%- /overlay %-%->") do
+        if not note:find("<!-- overlay:", 1, true) then t[#t + 1] = { path = path, note = note } end
+    end
+    if #t ~= opened then
+        refuse("refused:openspec-overlay:malformed", "openspec/cli-overlay.md opens " .. opened .. " blocks and " .. #t .. " of them are well formed, so a local note could be lost",
+            "write each block as <!-- overlay: PATH -->, the note, <!-- /overlay -->, each marker alone on its line")
+    end
+    return t
+end
+local function has_note(body, note) return ("\n" .. body:gsub("\r", "") .. "\n"):find("\n" .. note .. "\n", 1, true) ~= nil end
+-- Below the frontmatter, where the hand-written note was. A file that is gone or
+-- has no frontmatter is left alone; drift() then names it.
+local function apply_overlays()
+    for _, v in ipairs(overlays()) do
+        local body, c = run{ "cat", ROOT .. "/" .. v.path }
+        if c == 0 and not has_note(body, v.note) then
+            local _, e = body:find("^%-%-%-\r?\n.-\n%-%-%-\r?\n")
+            if e then fs.write(v.path, body:sub(1, e) .. "\n" .. v.note .. "\n" .. body:sub(e + 1)) end
+        end
+    end
+end
+
+-- The number of tracked generated skills, and what disagrees: a skill not at
+-- `pin`, or a file without its local note.
 local function drift(pin)
     local argv = { "git", "-C", ROOT, "ls-files", "-z", "--" }
     for _, d in ipairs(LOCI) do argv[#argv + 1] = d .. "/skills/openspec-*/SKILL.md" end
@@ -123,6 +157,9 @@ local function drift(pin)
             if v then break end
         end
         if v ~= pin then bad[#bad + 1] = "  " .. f .. " generatedBy=" .. ((v or "") ~= "" and v or "none") end
+    end
+    for _, v in ipairs(overlays()) do
+        if not has_note((run{ "cat", ROOT .. "/" .. v.path }), v.note) then bad[#bad + 1] = "  " .. v.path .. " lacks its note from openspec/cli-overlay.md" end
     end
     return n, bad
 end
@@ -197,6 +234,7 @@ local function bump(args)
         refuse("refused:openspec-bump:not-a-version:" .. to, "the --to value is not a semver X.Y.Z",
             "pass bump --to X.Y.Z, for example the version npm view @fission-ai/openspec version prints")
     end
+    overlays() -- malformed refuses here, before anything is written
     local bin = install(to, "refused:openspec-bump:openspec-install:")
 
     local cfg = SCRATCH .. "/config"
@@ -212,6 +250,7 @@ local function bump(args)
         for _, l in ipairs(said) do if l ~= "" then log.raw("  update: " .. l) end end
         review("update-exit-" .. rc)
     end
+    apply_overlays()
     local changed, stray = changed_paths(), false
     for _, p in ipairs(changed) do
         if not in_surface(p) then stray = true; log.raw("  outside the generated surface: " .. p) end

@@ -2159,7 +2159,9 @@ Only `linux_mutable` performs global coordination:
    `bump` installs the new version into a version-keyed cache, runs
    `openspec update --force` with an ISOLATED openspec config (the profile is
    derived from the committed workflows, never from the machine running it),
-   writes the pin, and never commits. On `ok:openspec-bumped:<old>-><new>:<n>-paths`,
+   puts the local notes of `openspec/cli-overlay.md` back (a note written only
+   into a generated file is lost at a bump), writes the pin, and never commits.
+   On `ok:openspec-bumped:<old>-><new>:<n>-paths`,
    commit everything it changed as ONE change, subject
    `chore(openspec): bump CLI <old> -> <new>`, and land it like any work ref.
    On `blocked:openspec-bump-review:…`, stop and read stderr. It names either

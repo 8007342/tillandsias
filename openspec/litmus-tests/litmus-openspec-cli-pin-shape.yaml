@@ -26,7 +26,7 @@ critical_path:
   - step: "pin, check, drift, bump and the forge-side pinned install (hermetic stubs)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-openspec-pin.lua 2>&1"
     timeout_ms: 120000
-    expected_behavior: "ok:openspec-pin:37 arms"
+    expected_behavior: "ok:openspec-pin:46 arms"
 
   - step: "the live tree's generated skills match the pin"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/openspec-pin.lua -- drift"

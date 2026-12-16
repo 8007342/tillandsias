@@ -15,7 +15,7 @@ report every tracked generated skill whose `generatedBy` disagrees with it.
 
 #### Scenario: a generated set is at another version
 - **WHEN** any tracked generated skill carries a different `generatedBy`
-- **THEN** `drift` SHALL print `drift:openspec-generated:<version>:<count>`, exit 3, and name each file with its version on stderr
+- **THEN** `drift` SHALL print `drift:openspec-generated:<version>:<count>`, exit 1, and name each file with its version on stderr
 
 ### Requirement: A forge runs the project's pinned openspec
 
@@ -52,7 +52,12 @@ running it. No other path SHALL move the committed generated sets.
 
 #### Scenario: a newer release is published
 - **WHEN** `scripts/lua/openspec-pin.lua check` prints `due:openspec-bump:<pin>-><latest>`
-- **THEN** `bump` SHALL install `<latest>` into a version-keyed cache, run `openspec update --force` with a fresh `XDG_CONFIG_HOME`, write the pin, and print `bumped:openspec:<pin>-><latest>:<n>-paths` without committing
+- **THEN** `bump` SHALL install `<latest>` into a version-keyed cache, run `openspec update --force` with a fresh `XDG_CONFIG_HOME`, write the pin, and print `ok:openspec-bumped:<pin>-><latest>:<n>-paths` without committing
+
+#### Scenario: a generated file carries a local note
+- **WHEN** `openspec/cli-overlay.md` holds a note for a generated file and `bump` regenerates that file
+- **THEN** the note SHALL be present below the file's frontmatter after the bump
+- **AND** `drift` SHALL report, and exit 1 on, any file without its note
 
 #### Scenario: the bump needs a human decision
 - **WHEN** the regeneration leaves drift, writes outside the generated surface, or the CLI reports a superseded copy it did not overwrite
