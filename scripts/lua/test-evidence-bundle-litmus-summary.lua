@@ -1,4 +1,4 @@
--- @trace spec:dev-build, order:1596-ivhr, order:2708-itkj
+-- @trace spec:dev-build, order:1596-ivhr, order:2708-itkj, order:2894-nn6s
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-evidence-bundle-litmus-summary.lua — PORTED from
@@ -17,6 +17,10 @@
 --               prose FAIL token, so arm 1's logs report a failure
 --   5 DASHBOARD the evidence keys of an existing dashboard are rewritten in place,
 --               its other keys and their order untouched (2708-itkj)
+--   6 TRACES    the bundle's traces-coverage.json carries the error and warning
+--               counts the validator itself reports (2894-nn6s)
+--   7 NO RUN    a validator that cannot run fails the bundle with exit 2 and no
+--               tarball, instead of being recorded as a PASS
 --
 -- The parser arms ask scripts/lua/generate-evidence-bundle.lua itself (the .sh
 -- until 2708-itkj), through its --litmus-count-fixture=<log:log:...> mode; its
@@ -117,6 +121,9 @@ else
     proc.run({ argv = { "tee", W[3] }, stdin = "PASS:  1\nFAIL:  0\n" })
     local r = proc.run({ argv = { PLAN, "script", "run", SUBJECT, "--", "--reuse-ci-results", S .. "/out" },
         env = { DASHBOARD_FILE = DASH }, timeout_ms = 1800000 })
+    local nosub, n7 = src:gsub("/scripts/lua/validate%-traces%.lua", "/scripts/lua/no-such-validator.lua")
+    fs.write(REL .. "/norun.lua", nosub)
+    local r7 = proc.run({ argv = { PLAN, "script", "run", S .. "/norun.lua", "--", "--reuse-ci-results", S .. "/out7" }, timeout_ms = 1800000 })
     for _, f in ipairs(W) do proc.run({ argv = { "rm", "-f", f } }) end
     local d = fs.read(REL .. "/dash.json") or ""
     local okp, v = pcall(json.parse, d)
@@ -126,6 +133,20 @@ else
         and v.zeta == 1 and zi and pi and ai and zi < pi and pi < ai then
         ok("DASHBOARD the evidence keys are rewritten in place, other keys and their order kept")
     else bad("DASHBOARD rc=" .. tostring(r.code) .. " " .. d:sub(1, 300)) end
+
+    local v6 = proc.run({ argv = { PLAN, "script", "run", "scripts/lua/validate-traces.lua" }, timeout_ms = 1800000 })
+    local we, ww = (v6.stdout or ""):match("validate%-traces:errors=(%d+),warnings=(%d+)")
+    local tj = proc.run({ argv = { "tar", "xzOf", okp and type(v) == "table" and v.evidence_bundle_path or "/none", "traces-coverage.json" } })
+    local okt, t = pcall(json.parse, tj.stdout or "")
+    if we and okt and type(t) == "table" and t.errors == tonumber(we) and t.warnings == tonumber(ww)
+        and t.status == (we == "0" and "PASS" or "FAIL") and t.validator == "validate-traces.lua" then
+        ok("TRACES recorded as the validator reports them: errors=" .. we .. " warnings=" .. ww)
+    else bad("TRACES want errors=" .. tostring(we) .. " warnings=" .. tostring(ww) .. ", got " .. (tj.stdout or ""):sub(1, 200)) end
+
+    local left = #text.lines(text.trim(proc.run({ argv = { "ls", "-1", S .. "/out7" } }).stdout or ""))
+    if n7 == 1 and r7.code == 2 and has(r7.stdout or "", "could-not-run:evidence-bundle:validate-traces") and left == 0 then
+        ok("NO RUN a validator that cannot run fails the bundle (exit 2, no tarball)")
+    else bad("NO RUN applied=" .. n7 .. " rc=" .. tostring(r7.code) .. " files=" .. left .. " " .. (r7.stdout or ""):sub(-200)) end
 end
 
 proc.run({ argv = { "rm", "-rf", S } })

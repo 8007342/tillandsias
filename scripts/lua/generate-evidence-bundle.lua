@@ -1,5 +1,5 @@
--- @trace spec:observability-convergence, order:2708-itkj
--- @env PATH HOME DASHBOARD_FILE
+-- @trace spec:observability-convergence, order:2708-itkj, order:2894-nn6s
+-- @env PATH HOME DASHBOARD_FILE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- =============================================================================
 -- Tillandsias — Evidence Bundle Generator (Lua port of
@@ -25,7 +25,7 @@
 -- Exit Codes:
 --   0 = bundle created successfully
 --   1 = cargo test failed
---   2 = trace validation failed
+--   2 = trace validation did not run (trace errors it FINDS are recorded, not fatal)
 --   3 = output directory creation failed
 --
 -- Ported faithfully: the litmus PASS/FAIL counting (a `FIELD: n` summary is
@@ -200,8 +200,16 @@ info("Tests completed: " .. suites .. " suites passed")
 
 -- ── traces ───────────────────────────────────────────────────────────────────
 info("Validating trace coverage...")
-local to = merged({ SH, ROOT .. "/scripts/validate-traces.sh" }, 1800000)
+local PLAN = require("common.fixture").plan_binary() or ""
+local to = PLAN ~= "" and merged({ PLAN, "script", "run", ROOT .. "/scripts/lua/validate-traces.lua" }, 1800000)
+    or "no tillandsias-plan binary"
 local trace_out = to:gsub("\n$", "")
+-- The status below is PASS when no ERROR: line was printed, and a validator that
+-- never ran prints none. Its own verdict line is the evidence that it finished.
+if not ("\n" .. trace_out):find("\n%a+:validate%-traces:errors=%d+,warnings=%d+") then
+    cleanup(); errl("Trace validation did not run: " .. trace_out:sub(-400))
+    verdict.emit("could-not-run:evidence-bundle:validate-traces", 2)
+end
 local terr, twarn = 0, 0
 for _, l in ipairs(lines(trace_out)) do
     if l:sub(1, 6) == "ERROR:" then terr = terr + 1 end
@@ -209,7 +217,7 @@ for _, l in ipairs(lines(trace_out)) do
 end
 write(STAGING .. "/traces-coverage.json", table.concat({
     "{",
-    '  "validator": "validate-traces.sh",',
+    '  "validator": "validate-traces.lua",',
     '  "timestamp": "' .. now_iso() .. '",',
     '  "errors": ' .. terr .. ",",
     '  "warnings": ' .. twarn .. ",",
