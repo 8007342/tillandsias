@@ -230,8 +230,10 @@ impl ServerState {
         let dir = match &self.cfg.index_dir {
             Some(d) => d.clone(),
             None => PathBuf::from(crate::spec_index::resolve_dir().ok_or_else(|| {
-                "no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds and publishes one (801-a2by)"
-                    .to_string()
+                format!(
+                    "no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) (801-a2by) — {}",
+                    crate::spec_index::no_index_remedy()
+                )
             })?),
         };
         let mtime = std::fs::metadata(dir.join("chunks.jsonl"))

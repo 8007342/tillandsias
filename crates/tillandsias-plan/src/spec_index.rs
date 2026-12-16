@@ -55,6 +55,25 @@ pub fn resolve_from(
     None
 }
 
+/// ORDER 2889-t2mk. What to do when no rung names a usable index, for the
+/// kind of host asking. macuahuitl's 2026-12-16 trial got
+/// `unsupported: no usable index` on a dev host and had to find
+/// `scripts/dev-host-experts.sh --enable` by hand: a dev host never builds
+/// the index until it is declared one (685-yidq). In a forge the launcher
+/// builds and publishes it, so the remedy there is a relaunch.
+pub fn no_index_remedy() -> String {
+    no_index_remedy_for(std::env::var("TILLANDSIAS_HOST_KIND").ok().as_deref())
+}
+
+/// [`no_index_remedy`] for an explicit host kind (`forge`, or anything else).
+pub fn no_index_remedy_for(host_kind: Option<&str>) -> String {
+    if host_kind == Some("forge") {
+        "remedy: relaunch the forge (the launcher builds and publishes the spec index; on a cold host the first build takes minutes and answers not-ready: meanwhile), or run scripts/spec-index-ensure.sh inside it".to_string()
+    } else {
+        "remedy: on a development host run scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh (the first declares this host a dev environment so the index is built and refreshed; the second builds it now)".to_string()
+    }
+}
+
 /// ORDER 879-gidx. Resolve the spec index the way the canonical shell ladder
 /// does (801-a2by: explicit dir, forge dir, forge root, podman volume, XDG),
 /// VALIDATING every rung. `None` means no rung names a usable index — the
@@ -729,6 +748,19 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// ORDER 2889-t2mk: the no-index remedy names the step for the host kind.
+    #[test]
+    fn the_no_index_remedy_is_host_aware() {
+        let dev = no_index_remedy_for(None);
+        assert!(
+            dev.contains("scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh"),
+            "{dev}"
+        );
+        let forge = no_index_remedy_for(Some("forge"));
+        assert!(forge.starts_with("remedy: relaunch the forge"), "{forge}");
+        assert_ne!(dev, forge);
     }
 
     #[test]
