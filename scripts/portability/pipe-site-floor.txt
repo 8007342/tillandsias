@@ -381,7 +381,6 @@ scripts scripts/plan-binary-probe.sh 7
 scripts scripts/preflight-fixtures-default-target.sh 3
 scripts scripts/promote-stable.sh 11
 scripts scripts/push-plan-fragments-to-trunk.sh 19
-scripts scripts/record-expert-accuracy.sh 4
 scripts scripts/relay-preflight.sh 13
 scripts scripts/release-freeze.sh 8
 scripts scripts/release-preflight-local.sh 1
