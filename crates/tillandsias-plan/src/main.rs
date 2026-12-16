@@ -2388,7 +2388,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
 ///   host linux,           requires linux-mutable   -> FALSE
 ///
 /// Separators are normalised because the fleet spells one role three ways:
-/// packets use hyphens, scripts/host-capability-probe.sh emits underscores,
+/// packets use hyphens, scripts/lua/host-capability-probe.lua emits underscores,
 /// and the worker skill's host table passes a bare platform.
 fn role_satisfies(requirement: &str, host_role: &str) -> bool {
     let req = requirement.trim().to_ascii_lowercase().replace('_', "-");
@@ -2623,7 +2623,7 @@ fn query_packets<'a>(
             //
             // SEPARATORS ARE NORMALISED because the fleet spells the same role
             // three ways: packets use hyphens (`linux-mutable`),
-            // scripts/host-capability-probe.sh emits underscores
+            // scripts/lua/host-capability-probe.lua emits underscores
             // (`linux_immutable`), and the worker skill's host table passes the
             // bare platform. Both spellings happened to give the right answer
             // here by coincidence of substring matching; folding `_` to `-`
@@ -13052,7 +13052,7 @@ mod tests {
     }
 
     /// The fleet spells one role three ways — packets hyphenate,
-    /// host-capability-probe.sh underscores, the skill passes a bare platform.
+    /// host-capability-probe.lua underscores, the skill passes a bare platform.
     /// Agreement must be deliberate rather than a coincidence of substring
     /// matching.
     #[test]

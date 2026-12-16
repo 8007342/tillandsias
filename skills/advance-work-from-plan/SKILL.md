@@ -180,7 +180,7 @@ doing local work. A host whose gh token went bad kept merging and porting for
     **PASS YOUR PRECISE ROLE TO THE SELECTOR, not just the platform** (order
     1115-yvrq). On Linux, say `linux-immutable` or `linux-mutable` — a
     read-only `/usr` (Fedora Silverblue, bootc) is immutable; anything you can
-    `dnf install` into is mutable. `scripts/host-capability-probe.sh` reports
+    `dnf install` into is mutable. `scripts/lua/host-capability-probe.lua` reports
     it if you are unsure.
 
     `pickup_role` on a packet means **REQUIRES**, not authored-on (coordinator
