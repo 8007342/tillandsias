@@ -6,6 +6,8 @@
     {"fields": {"backend": "llamacpp:cuda", "b": 2048, "np": 4, "kv_unified": 1, "model": "Qwen3-4B-Instruct-2507-GGUF", "ctx_size": 65536, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0"},
      "canonical": "b=2048\nbackend=llamacpp:cuda\nctk=q8_0\nctv=q8_0\nctx_size=65536\nfa=on\nkv_unified=1\nmodel=Qwen3-4B-Instruct-2507-GGUF\nnp=4\nub=512", "id": "88d93c6a3ea5"},
     {"fields": {"backend": "llamacpp:cuda", "b": 2048, "np": 1, "kv_unified": 1, "model": "Qwen3-4B-Instruct-2507-GGUF", "ctx_size": 65536, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0"},
-     "canonical": "b=2048\nbackend=llamacpp:cuda\nctk=q8_0\nctv=q8_0\nctx_size=65536\nfa=on\nkv_unified=1\nmodel=Qwen3-4B-Instruct-2507-GGUF\nnp=1\nub=512", "id": "2c4b763fafa0"}
+     "canonical": "b=2048\nbackend=llamacpp:cuda\nctk=q8_0\nctv=q8_0\nctx_size=65536\nfa=on\nkv_unified=1\nmodel=Qwen3-4B-Instruct-2507-GGUF\nnp=1\nub=512", "id": "2c4b763fafa0"},
+    {"fields": {"backend": "llamacpp:cuda", "b": 2048, "np": 1, "kv_unified": 1, "model": "Qwen3-4B-Instruct-2507-GGUF", "ctx_size": 32768, "ub": 512, "fa": "on", "ctk": "q8_0", "ctv": "q8_0"},
+     "canonical": "b=2048\nbackend=llamacpp:cuda\nctk=q8_0\nctv=q8_0\nctx_size=32768\nfa=on\nkv_unified=1\nmodel=Qwen3-4B-Instruct-2507-GGUF\nnp=1\nub=512", "id": "b68e3fc418de"}
   ]
 }

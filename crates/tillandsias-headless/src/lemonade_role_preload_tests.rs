@@ -121,6 +121,28 @@ fn linux_profile_is_the_role_set() {
     assert!(s.chat.contains(&CHAT.to_string()));
 }
 
+/// 2875-3w9v: on linux-cuda each chat model loads at its own param_set
+/// ctx_size, so a reload after an eviction keeps the 4B at 32768 and the main
+/// model at 131072; a chat model with no param_set takes chat_ctx_size.
+#[test]
+fn linux_cuda_loads_each_chat_model_at_its_own_ctx() {
+    let s = preload_set(ROLE_MAP_JSON, "linux-cuda").unwrap();
+    assert_eq!(s.chat_ctx_size, 131_072);
+    let body = |id: &str| -> serde_json::Value {
+        serde_json::from_str(&load_body_with(id, &s, None)).unwrap()
+    };
+    assert_eq!(body(CHAT)["ctx_size"], 32_768);
+    assert_eq!(body("Qwen4-35B-A3B-GGUF")["ctx_size"], 131_072);
+    assert_eq!(body("Qwen3.6-35B-A3B-MTP-GGUF")["ctx_size"], 131_072);
+    // A treatment entry never overrides the default's ctx.
+    let json = r#"{"profiles":{"t":{"max_resident":2,"chat_ctx_size":8192,"preload":["m"],
+        "roles":{"FAST":["m"]},"param_sets":{"x":{"model":"m","ctx_size":4096},
+        "y":{"_treatment":true,"model":"m","ctx_size":65536}}}}}"#;
+    let t = preload_set(json, "t").unwrap();
+    assert_eq!(t.ctx_for("m"), 4096);
+    assert_eq!(t.ctx_for("other"), 8192);
+}
+
 #[test]
 fn gate_flag_off_never_asks_host_mode() {
     let r = gate(None, || panic!("host mode must not be probed"));

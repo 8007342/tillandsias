@@ -1,5 +1,5 @@
 -- @env
--- @trace order:2722-eyvg, order:2656-qc8s, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2656-qc8s, order:2875-3w9v, spec:inference-policy-router
 --
 -- check-lane-param-sets.lua — do the inference lane and the role map agree on
 -- what each resident model runs with? (lane A, exit criterion A3, of openspec
@@ -15,7 +15,11 @@
 --   - a resident line's args map to fields that are no param_set's fields;
 --   - a resident arg is not in FLAGS below (a new arg must be named first);
 --   - a preloaded model has no param_set, or a param_set has no resident line;
---   - a chat model's ctx_size is not the profile's chat_ctx_size;
+--   - (2875-3w9v) a chat model's lane ctx_size is not its own param_set's
+--     ctx_size (per-model ctx: linux-cuda runs Qwen4 at 131072 and Qwen3-4B at
+--     32768); the MAIN chat model (the first CODE model the profile preloads)
+--     is not at the profile's chat_ctx_size; or any chat model is above it
+--     (chat_ctx_size is the ceiling a model without its own ctx loads at);
 --   - (2656-qc8s) the placement block's N row (Intel NPU, OpenVINO) names a
 --     param_set, or a param_set's backend is not llama.cpp: the lane's
 --     resident args are llama.cpp args, and an N placement is not one of them.
@@ -160,6 +164,18 @@ local function check(lane_text, roles)
     if not lines then bad(LANE .. " has no TILLANDSIAS_LEMONADE_CUDA_RESIDENT_DEFAULT='...'"); return problems, 0 end
     local resident = {}
     local chat = chat_models(profile)
+    local ctx_of = {}
+    for _, fields in pairs(sets) do
+        if fields.model and fields._treatment ~= true then ctx_of[fields.model] = fields.ctx_size end
+    end
+    -- The main chat model: the first CODE model the profile preloads.
+    local main
+    local pre = {}
+    for _, m in ipairs(profile.preload or {}) do pre[m] = true end
+    for _, m in ipairs((profile.roles or {}).CODE or {}) do
+        if pre[m] then main = m; break end
+    end
+    if not main then bad("no preloaded CODE model: the main chat model is unknown") end
     for _, l in ipairs(lines) do
         local f, why = lane_fields(l)
         if not f then bad(why) else
@@ -170,8 +186,17 @@ local function check(lane_text, roles)
             elseif id ~= want then
                 bad(f.model .. ": lane args hash to " .. tostring(id) .. ", role map param_set is " .. want)
             end
-            if chat[f.model] and tonumber(profile.chat_ctx_size) ~= tonumber(f.ctx_size) then
-                bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is not chat_ctx_size " .. tostring(profile.chat_ctx_size))
+            local own = ctx_of[f.model]
+            if own and tonumber(own) ~= tonumber(f.ctx_size) then
+                bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is not its param_set ctx_size " .. tostring(own))
+            end
+            if chat[f.model] then
+                local cap = tonumber(profile.chat_ctx_size)
+                if f.model == main and cap ~= tonumber(f.ctx_size) then
+                    bad(f.model .. " (main chat model): lane ctx_size " .. tostring(f.ctx_size) .. " is not chat_ctx_size " .. tostring(profile.chat_ctx_size))
+                elseif not cap or (tonumber(f.ctx_size) or 0) > cap then
+                    bad(f.model .. ": lane ctx_size " .. tostring(f.ctx_size) .. " is above chat_ctx_size " .. tostring(profile.chat_ctx_size))
+                end
             end
         end
     end
@@ -216,6 +241,19 @@ local function in_body(l, pat, rep)
     if not body then return l end
     return pre .. (body:gsub(pat, rep, 1)) .. post
 end
+-- Re-key one model's default param_set after a field change, so only the
+-- lane/role-map agreement (not a stale key) can catch it.
+local function rekey(r, model, field, v)
+    local sets = r.profiles[PROFILE].param_sets
+    for k, f in pairs(sets) do
+        if f.model == model and f._treatment ~= true then
+            sets[k] = nil
+            f[field] = v
+            sets[id_of(f)] = f
+            return
+        end
+    end
+end
 local controls = {
     { "lane --parallel 4 -> 1 on the 4B", function(l, r)
         return in_body(l, "(Qwen3%-4B%-Instruct%-2507%-GGUF|[^\n]-)%-%-parallel 4", "%1--parallel 1"), r end },
@@ -231,6 +269,18 @@ local controls = {
         return l, r end },
     { "chat_ctx_size disagrees with the lane", function(l, r)
         r.profiles[PROFILE].chat_ctx_size = 32768; return l, r end },
+    { "lane 4B ctx 32768 -> 65536 (2875-3w9v)", function(l, r)
+        return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|65536|"), r end },
+    { "lane Qwen4 ctx 131072 -> 65536 (2875-3w9v)", function(l, r)
+        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|131072|", "Qwen4-35B-A3B-GGUF|65536|"), r end },
+    { "role map 4B ctx back to 65536, re-keyed, lane unchanged (2875-3w9v)", function(l, r)
+        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 65536); return l, r end },
+    { "main model at 65536 in lane and role map, chat_ctx_size 131072 (2875-3w9v)", function(l, r)
+        rekey(r, "Qwen4-35B-A3B-GGUF", "ctx_size", 65536)
+        return in_body(l, "Qwen4%-35B%-A3B%-GGUF|131072|", "Qwen4-35B-A3B-GGUF|65536|"), r end },
+    { "4B above chat_ctx_size in lane and role map (2875-3w9v)", function(l, r)
+        rekey(r, "Qwen3-4B-Instruct-2507-GGUF", "ctx_size", 262144)
+        return in_body(l, "Qwen3%-4B%-Instruct%-2507%-GGUF|32768|", "Qwen3-4B-Instruct-2507-GGUF|262144|"), r end },
     { "a treatment keyed by a stale id (2737-a5zp)", function(l, r)
         r.profiles[PROFILE].param_sets["000000000000"] =
             { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = BACKEND, ctx_size = 65536, np = 2 }
@@ -242,7 +292,7 @@ local controls = {
     { "the N placement row names a param_set (2656-qc8s)", function(l, r)
         r.placement = r.placement or { rows = {} }
         r.placement.rows.N = r.placement.rows.N or {}
-        r.placement.rows.N.param_set = "88d93c6a3ea5"
+        r.placement.rows.N.param_set = "b3a7cfb8f14e"
         return l, r end },
     { "an openvino param_set in the cuda profile (2656-qc8s)", function(l, r)
         local f = { _treatment = true, model = "Qwen3-4B-Instruct-2507-GGUF", backend = "openvino:npu", ctx_size = 65536 }

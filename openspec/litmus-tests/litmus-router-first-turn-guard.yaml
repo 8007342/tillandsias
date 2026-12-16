@@ -1,0 +1,36 @@
+# @trace spec:inference-policy-router
+# @trace order:2875-3w9v
+#
+# Coordinator review of #2450 (2026-12-15), ruling (c)+(a): linux-cuda's
+# Qwen3-4B advertises 14745, below OpenCode's ~42.3k first turn, so an agent
+# routed to it overflows on turn one. Falsified: with first_turn_tokens removed
+# from the role map (the guard's own NEGATIVE arm runs exactly that), a
+# linux-cuda delegate turn lands on the 4B and the guard flags it; with the
+# router and lib-local-models.sh of 90e46a9da, AGENTS, CONFIG, EXEMPT and REROUTE fail.
+name: litmus:router-first-turn-guard
+spec: inference-policy-router
+phase: pre-build
+description: "No OpenCode agent model has a per-sequence limit below first_turn_tokens (images/default/local-models-roles.json: ~42.3k coordinator-measured 2026-12-15, plus 10% = 46530), over every profile of the role map: agent turns (auto/fast/delegate/code/think) reroute to the main model, opencode_router_limits drops such models from the lemonade provider and repoints local-router; the router's own classification call still uses the small model; a profile where no model reaches the first turn names why in first_turn_exempt."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live; build.sh runs them through the tillandsias-builder toolbox when the host has none); the plan binary (resolve_plan_binary) and bash; a stub Lemonade reached by name on localhost, no network
+
+critical_path:
+  - step: "every profile: agent models at or above the first turn, generated config, named exemptions, no-reroute negative control, classify stays on the 4B"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-first-turn-guard.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-first-turn-guard:6 arms"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-first-turn-guard"
+
+rollback:
+  on_failure: "read the FAIL and map: lines; the code is agentModels() in images/default/opencode-router.mjs and the first-turn block of opencode_router_limits in images/default/lib-local-models.sh"
+  command: "grep -nE 'function agentModels|first_turn_tokens|first_turn_exempt' images/default/opencode-router.mjs images/default/lib-local-models.sh"
