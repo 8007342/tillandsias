@@ -51,9 +51,10 @@ local function cleanup() proc.run{ argv = { "find", W, "-delete" }, timeout_ms =
 fs.write(rel .. "/resolve.sh", ". scripts/plan-binary-probe.sh && resolve_plan_binary 2>/dev/null\n")
 local V = text.trim(proc.run{ argv = { SH, W .. "/resolve.sh" } }.stdout or "")
 if V:sub(1, 2) == "./" then V = root .. "/" .. V:sub(3) end
-if V == "" and not proc.run{ argv = { "yq", "--version" } }.ok then
+-- 2800-fxsm: the lane needs the plan binary for plan/issues too; yq is no substitute.
+if V == "" then
     cleanup()
-    log.raw("skip:plan-lane-after-merge:no-validator — no runnable tillandsias-plan and no yq, so the lane cannot validate fragments on this host; the acceptance arms would fail on tooling, not behaviour")
+    log.raw("skip:plan-lane-after-merge:no-validator — no runnable tillandsias-plan, so the lane cannot validate fragments on this host; the acceptance arms would fail on tooling, not behaviour")
     out.line("plan-lane-after-merge: 0 passed, 0 failed (skipped)")
     verdict.skip("plan-lane-after-merge:no-validator")
 end

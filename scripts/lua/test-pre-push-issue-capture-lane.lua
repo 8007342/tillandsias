@@ -139,19 +139,17 @@ if found_but_broken then
     cleanup()
     verdict.could_not_run("issue-capture-lane", "the plan binary resolved but did not run: " .. found_but_broken)
 end
-if probe == "" and not proc.run{ argv = { "yq", "--version" } }.ok then
+-- 2800-fxsm: a plan/issues push needs the plan binary (the citation check is Lua),
+-- so yq is no substitute any more. The refusal without one is pinned by
+-- test-pre-push-plan-lane-fails-closed-without-binary.lua.
+if probe == "" then
     cleanup()
     log.raw("skip:issue-capture-lane:no-validator — " .. (why ~= "" and why or "no runnable tillandsias-plan")
-        .. " and no yq, so the lane cannot validate fragments here; the acceptance arms would fail on tooling, not behaviour")
+        .. ", so the lane refuses every plan/issues push here; the acceptance arms would fail on tooling, not behaviour")
     out.line("issue-capture-lane: 0 passed, 0 failed (skipped)")
     verdict.skip("issue-capture-lane:no-validator")
 end
-if probe == "" then
-    log.raw("skip:plan-binary-not-runnable-here:" .. (why ~= "" and why or "no runnable tillandsias-plan resolved"))
-    log.raw("  The lane skips ledger validation without a runnable binary, so the")
-    log.raw("  scratch base is not load-bearing and the arms below still mean what")
-    log.raw("  they say. This is host state, not a lane defect (1058-fenk).")
-elseif proc.run{ argv = { probe, "--index", "plan/index.yaml", "check" }, cwd = WC, env = HENV }.ok then
+if proc.run{ argv = { probe, "--index", "plan/index.yaml", "check" }, cwd = WC, env = HENV }.ok then
     ok("PRECONDITION: the scratch base ledger folds")
     -- 2800-fxsm: the hook in the scratch tree resolves its own binary, and with no
     -- CARGO_TARGET_DIR (the default-target regime) it finds none: hand the one

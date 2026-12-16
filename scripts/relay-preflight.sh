@@ -391,7 +391,7 @@ _run_decider() { # name -> sets DEC_OUT, returns rc
         # PROJECT_ROOT for another tree, so pin THIS one.
         check-bash-dialect)
             _lua_runner "$name" || return 3
-            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" "$_lb" script run "$SELF_DIR/lua/check-bash-dialect.lua" ;;
+            _cap env TILLANDSIAS_REPO_ROOT="$ROOT" TILLANDSIAS_SCRIPT_RUNNER_BIN="$_lb" "$_lb" script run "$SELF_DIR/lua/check-bash-dialect.lua" ;;
         # 1577-568c: the landing switch. A merged change that touches a
         # carried-obligation backlog's area and neither pays an item nor
         # carries a `Carried-Waiver:` trailer refuses here, as the land queue

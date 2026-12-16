@@ -93,9 +93,9 @@ for k, v in pairs(base) do argv[#argv + 1] = k .. "=" .. v end
 for _, x in ipairs({ RUNNER, "script", "run", W .. "/" .. FIXTURE }) do argv[#argv + 1] = x end
 local r = run(argv, { cwd = W })
 local o = (r.stdout or "") .. (r.stderr or "")
--- Either named skip is the property: absent validator (1060-6fx7) or unusable binary.
+-- The named skip is the property; since 2800-fxsm an unusable binary is an absent validator (1060-6fx7).
 arm("1 an unlinkable binary produces a NAMED skip",
-    o:find("skip:plan-binary-not-runnable-here", 1, true) ~= nil or o:find("skip:issue-capture-lane:no-validator", 1, true) ~= nil,
+    o:find("skip:issue-capture-lane:no-validator", 1, true) ~= nil,
     o:sub(-600))
 arm("2 the skip carries the linker's own message", o:find("GLIBC_2.44", 1, true) ~= nil)
 arm("3 the precondition does not fail on an unlinkable binary",
