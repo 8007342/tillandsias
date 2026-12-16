@@ -117,6 +117,7 @@ test('Lua inventory requires existing literal targets and deduplicates aliases w
 });
 test('fresh collection preserves obligation rows, scope identity and grade evidence digest', () => {
   const root = mkdtempSync(join(tmpdir(), 'observatorium-obligations-'));
+  const old = process.env.TILLANDSIAS_PLAN_BIN;
   try {
     execFileSync('git', ['init', '-q', root]);
     mkdirSync(join(root, 'scripts'));
@@ -125,7 +126,8 @@ test('fresh collection preserves obligation rows, scope identity and grade evide
         {id: 'cc:aaaa:a', req_id: 'aaaa', spec: 'alpha', state: 'positively_tested', reason: 'green', host: 'fixture', regime: 'linux'},
         {id: 'cc:bbbb:b', req_id: 'bbbb', spec: 'alpha', state: 'traced', reason: 'unrun'},
       ]};
-    const setGrade = value => writeFileSync(join(root, 'scripts/centicolon-grade.sh'), `mkdir -p "$TILLANDSIAS_CENTICOLON_DIR"\ncat > "$TILLANDSIAS_CENTICOLON_DIR/grade.json" <<'GRADE'\n${JSON.stringify(value)}\nGRADE\n`);
+    const setGrade = value => writeFileSync(join(root, 'scripts/fake-plan'), `#!/bin/sh\nmkdir -p "$TILLANDSIAS_CENTICOLON_DIR"\ncat > "$TILLANDSIAS_CENTICOLON_DIR/grade.json" <<'GRADE'\n${JSON.stringify(value)}\nGRADE\n`, {mode: 0o755});
+    process.env.TILLANDSIAS_PLAN_BIN = join(root, 'scripts/fake-plan');
     setGrade(grade);
     execFileSync('git', ['-C', root, 'add', '.']);
     execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture']);
@@ -140,5 +142,7 @@ test('fresh collection preserves obligation rows, scope identity and grade evide
     assert.equal(invalid.current.residual.value, null);
     assert.deepEqual(invalid.details.obligations, []);
     assert.match(invalid.current.residual.reason, /duplicate obligation/);
-  } finally { rmSync(root, {recursive: true, force: true}); }
+  } finally {
+    if (old === undefined) delete process.env.TILLANDSIAS_PLAN_BIN; else process.env.TILLANDSIAS_PLAN_BIN = old;
+    rmSync(root, {recursive: true, force: true}); }
 });

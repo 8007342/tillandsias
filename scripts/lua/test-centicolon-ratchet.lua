@@ -125,7 +125,7 @@ fs.mkdir(W.rel .. "/scripts/lua")
 fs.write(W.rel .. "/scripts/lua/check-centicolon-ratchet.lua", fs.read("scripts/lua/check-centicolon-ratchet.lua"))
 local PORT = W.abs .. "/scripts/lua/check-centicolon-ratchet.lua"
 local function graded(artifact, says_)
-    fs.write(W.rel .. "/scripts/centicolon-grade.sh", "#!/usr/bin/env bash\nmkdir -p \"$TILLANDSIAS_REPO_ROOT/target/centicolon\"\nprintf '%s' '" .. artifact .. "' >\"$TILLANDSIAS_REPO_ROOT/target/centicolon/grade.json\"\nprintf '%s\\n' '" .. says_ .. "'\n")
+    fs.write(W.rel .. "/scripts/lua/centicolon-grade.lua", ("fs.mkdir('target/centicolon')\nfs.write('target/centicolon/grade.json', %q)\nout.line(%q)\nverdict.ok('fake')\n"):format(artifact, says_))
     return run(nil, PORT)
 end
 local OKV = "ok:centicolon-grade:R=1 satisfied=1 denominator=1 declared=0 traced=0 positively_tested=1 records=1"
