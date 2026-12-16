@@ -373,7 +373,7 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 # process here. The launcher is `tillandsias`. So every match `-f` could produce
 # on a Linux host was a FALSE one — an editor, a grep, a CI shell, or the agent
 # command running the uninstall — and the ladder then sent it SIGTERM and
-# SIGKILL. scripts/e2e-preflight.sh condemns this exact form by name, with a
+# SIGKILL. scripts/lua/e2e-preflight.lua condemns this exact form by name, with a
 # measurement: its own first draft "reported PRESENT against its own invoking
 # shell". That warning never travelled the two files to here.
 #
