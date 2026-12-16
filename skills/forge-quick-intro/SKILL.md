@@ -21,6 +21,7 @@ Immediately bootstrap a new agent's awareness of the Forge environment. Instead 
 - **Heavy work waits its turn:** run builds, test suites and batches through `queue.submit` on `host-browser` (an argv and a class), not as a bare command; a job outside the queue can stall every project on this computer. Make each job idempotent and bundle it into pieces of about 30 minutes that are safe to rerun from the start (`idempotent: true`). Wait with `watch.wait`, never a sleep loop.
 - **Vocabulary:** `methodology/glossary.yaml` is binding: use its terms, and ask `methodology_ask "what does <term> mean"` when a word is unclear.
 - **Project status:** ask, don't grep — forge-plan MCP tools (`plan_answer`, `plan_next`, `plan_status`, `methodology_ask`, `spec_answer`) or Local Experts mode (grounded `expert-serve`). Check `.forge-startup-context.md`'s `experts_state` / `expert_capability` lines first; when degraded or unsupported, the `plan/` files are the recorded fallback.
+- **Local Experts first, sub-agents too (2886-b77f):** they are the fastest way to build context. Hand a sub-agent a question, not your context: tell it "ask the Local Experts for <X>" and let it build its own context.
 
 **Directive:**
 Assume all standard modern development tools are in your `PATH`. When instructed to "build an app" or "compile a project", proceed immediately to coding and executing rather than searching the file system for the compiler binary. Commit and push all progress before concluding your session.
