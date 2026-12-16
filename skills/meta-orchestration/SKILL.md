@@ -496,7 +496,7 @@ On a durable bare-metal DEVELOPMENT host (not an ephemeral forge):
    `scripts/test-nix-cache-service.sh` — order 801-kqme; serves the persistent
    795-h8er store to the enclave so a disposable forge lands warm without any
    host path being mounted into it), reap defunct delegate handles
-   (`delegate-outcome.sh sweep`), verify the
+   (`tillandsias-plan script run scripts/lua/delegate-outcome.lua -- sweep`), verify the
    dev-environment expert containers are up + fresh (`dev_environment_experts` —
    the same ephemeral RAG experts + commit-hook RAG retraining the forge runs),
    and confirm this host is visible in the capability matrix (order 850-bif2):
