@@ -535,6 +535,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:no-index-refusal-names-remedy
+  - litmus:experts-config-data-ranks
   - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape
