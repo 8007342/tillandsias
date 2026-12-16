@@ -20,6 +20,8 @@ This forge runs Local Experts on this computer. They are the fastest way to buil
 
 On `unsupported:` or `not-ready:`, say so and fall back to reading the files. Never guess. `not-ready:` carries `retry_after_s`.
 
+**Sub-agents ask too (order 2886-b77f).** Hand a sub-agent a question, not your context: tell it "ask the Local Experts for <X>" and let it build its own context. Passing your whole context down is slower and costs the sub-agent its own budget.
+
 ## Tooling language: Lua > Rust > Go
 
 When you write a script, a helper or a tool for this project, use Lua first, then Rust, then Go. Use Python only when a library you need forces it. All three are always installed here: `lua` (5.4, with `lfs` and `lpeg`), `cargo` and `rustc`, and `go`. Python, Perl and the others stay installed, so a project that already uses them still works.
