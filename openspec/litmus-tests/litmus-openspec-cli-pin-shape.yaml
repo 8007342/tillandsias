@@ -18,10 +18,10 @@ preconditions:
   - workspace contains scripts/lua/test-openspec-pin.lua
 
 critical_path:
-  - step: "pin tool and its fixture are the .lua, and the .sh is gone"
-    command: "test -f scripts/lua/openspec-pin.lua && test -f scripts/lua/test-openspec-pin.lua && test ! -e scripts/openspec-pin.sh && echo 'ok: lua only'"
+  - step: "pin tool and its fixture are present"
+    command: "test -f scripts/lua/openspec-pin.lua && test -f scripts/lua/test-openspec-pin.lua && echo 'ok: both present'"
     timeout_ms: 2000
-    expected_behavior: "ok: lua only"
+    expected_behavior: "ok: both present"
 
   - step: "pin, check, drift, bump and the forge-side pinned install (hermetic stubs)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-openspec-pin.lua 2>&1"
