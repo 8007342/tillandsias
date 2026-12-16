@@ -1,7 +1,7 @@
 -- @trace order:2710-q7tg, spec:cheatsheets-license-tiered, spec:default-image
 -- @class observing
 -- @env STARTUP_CTX_SRC STARTUP_CTX_ROOT STARTUP_CTX_INDEX STARTUP_CTX_PULL STARTUP_CTX_GITIGNORE STARTUP_CTX_TEMPLATE
--- @env _accel_envelope agent_name _base_detail _base_head _base_state branch _cap_advice _cap_line _disk_line _experts_elapsed _expert_sources _experts_reason _experts_state _experts_status FORGE_EXPERTS_STATE_DIR _hook_line _inference_count _inference_reason _inference_state _inference_status _inference_warm _lane_state _ledger_lag_h _ledger_newest _model_warm_line _pe_advice _pe_line _project_experts_elapsed _project_experts_reason _project_experts_state _project_experts_status project_name _push_branch_line _push_branch_machine _push_line _push_machine _seed TILLANDSIAS_CONTROL_SOCKET TILLANDSIAS_INFERENCE_TIER version
+-- @env TILLANDSIAS_HOST_NAME TILLANDSIAS_HOST_OS TILLANDSIAS_HOST_SOURCE _accel_envelope agent_name _base_detail _base_head _base_state branch _cap_advice _cap_line _disk_line _experts_elapsed _expert_sources _experts_reason _experts_state _experts_status FORGE_EXPERTS_STATE_DIR _hook_line _inference_count _inference_reason _inference_state _inference_status _inference_warm _lane_state _ledger_lag_h _ledger_newest _model_warm_line _pe_advice _pe_line _project_experts_elapsed _project_experts_reason _project_experts_state _project_experts_status project_name _push_branch_line _push_branch_machine _push_line _push_machine _seed TILLANDSIAS_CONTROL_SOCKET TILLANDSIAS_INFERENCE_TIER version
 -- @read-env STARTUP_CTX_SRC STARTUP_CTX_ROOT STARTUP_CTX_INDEX STARTUP_CTX_PULL STARTUP_CTX_GITIGNORE STARTUP_CTX_TEMPLATE
 --
 -- startup-context.lua — the text bodies of lib-common.sh's cheatsheet and

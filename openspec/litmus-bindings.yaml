@@ -757,6 +757,7 @@ specs:
   - litmus:inference-model-preload-policy
   - litmus:inference-model-warm-timing
   - litmus:inference-engine-payload-and-tuning
+  - litmus:inference-lemonade-web-app-provisioned
   coverage_ratio: 85
   last_verified: '2026-07-29'
 - spec_id: inference-engine-slots

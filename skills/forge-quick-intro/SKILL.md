@@ -8,6 +8,8 @@ description: Jumpstarts an agent's awareness of the pre-configured Forge environ
 **Purpose:**
 Immediately bootstrap a new agent's awareness of the Forge environment. Instead of wasting tokens exploring the environment to see what compilers and tools are installed, agents should read this brief intro.
 
+**Where you are:** you are in a Tillandsias forge: a container, not the host. `HOSTNAME`, `uname` and `/etc/os-release` describe the container. The host you run on, its OS, the project and your lane are one call away: the `forge_host` tool on the forge-plan MCP server, or `tillandsias-plan script run scripts/lua/probe-forge-host.lua`. The same line opens `.forge-startup-context.md`. `unknown` means the launcher could not tell, so do not guess. You push with git, not gh.
+
 **The Forge Environment is fully loaded. You DO NOT need to install or search for these tools. They are ready to use:**
 - **Compilers & Languages:** Rust, Cargo, Java (OpenJDK), Python 3, Node.js, Go, Dart, and Flutter.
 - **Web & Browsers:** The forge has **no browser binary** (no Chrome, Chromium or Firefox), by design. Browser windows open on the HOST: call `browser.open {"url": "http://<service>.<project>.localhost/"}` on the `host-browser` MCP server, and add `"dev": true` to debug your own lane's page over CDP. If host-browser is unreachable, check the page with `curl -fsS http://<service>.$TILLANDSIAS_PROJECT.localhost/` and give the user that URL to open. Playwright fetches its own browsers per project (`npx playwright install`).
