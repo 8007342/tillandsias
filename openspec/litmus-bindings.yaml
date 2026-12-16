@@ -534,6 +534,7 @@ specs:
 - spec_id: forge-environment-discoverability
   status: active
   litmus_tests:
+  - litmus:no-index-refusal-names-remedy
   - litmus:experts-config-data-ranks
   - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
@@ -653,6 +654,7 @@ specs:
   status: active
   litmus_tests:
   - litmus:mirror-ca-trust-watch
+  - litmus:host-push-cert
   - litmus:git-image-ca-bind-styles
   - litmus:mirror-coordinator-bump
   - litmus:forge-seed-branch-resolution-shape

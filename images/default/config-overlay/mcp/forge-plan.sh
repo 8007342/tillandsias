@@ -1241,7 +1241,11 @@ spec_answer_envelope() {
         elif [ ! -s "$SPEC_INDEX_ROOT/current" ]; then
             _si_note=" NOTE: the durable index root ${SPEC_INDEX_ROOT} exists but publishes no 'current' pointer, so no entry has finished building there yet."
         fi
-        unsupported_envelope "the spec RAG index is not built at ${SPEC_INDEX_DIR} (need chunks.jsonl + vectors.jsonl; durable root ${SPEC_INDEX_ROOT}). Build it: scripts/spec-index-ensure.sh (orders 552, 760-hzi4, 801-a2by).${_si_note}"
+        # 2889-t2mk: the remedy names the step for THIS kind of host (the same
+        # text as spec_index::no_index_remedy in the binary).
+        local _si_remedy="remedy: on a development host run scripts/dev-host-experts.sh --enable && scripts/spec-index-ensure.sh (the first declares this host a dev environment so the index is built and refreshed; the second builds it now)"
+        [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] && _si_remedy="remedy: relaunch the forge (the launcher builds and publishes the spec index; on a cold host the first build takes minutes and answers not-ready: meanwhile), or run scripts/spec-index-ensure.sh inside it"
+        unsupported_envelope "the spec RAG index is not built at ${SPEC_INDEX_DIR} (need chunks.jsonl + vectors.jsonl; durable root ${SPEC_INDEX_ROOT}; orders 552, 760-hzi4, 801-a2by) — ${_si_remedy}.${_si_note}"
         return 0
     fi
     if [ -z "$embed_ep" ]; then
