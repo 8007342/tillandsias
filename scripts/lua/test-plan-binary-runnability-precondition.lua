@@ -62,7 +62,10 @@ run({ "cp", ROOT .. "/scripts/plan-lane-paths.txt", W .. "/scripts/plan-lane-pat
 -- The fixture requires common.fixture -> common.verdict, resolved under the
 -- scratch checkout's lib/lua (2253-j2at).
 run({ "cp", "-R", ROOT .. "/lib/lua/common", W .. "/lib/lua/" })
-for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh", "check-issue-citation-convention.sh" }) do
+-- 2800-fxsm: the hook runs the citation check as Lua, from the fake tree's scripts/lua/.
+run({ "mkdir", "-p", W .. "/scripts/lua" })
+run({ "cp", ROOT .. "/scripts/lua/check-issue-citation-convention.lua", W .. "/scripts/lua/" })
+for _, f in ipairs({ "plan-binary-probe.sh", "gate-stamp.sh", "common.sh" }) do
     run({ "cp", ROOT .. "/scripts/" .. f, W .. "/scripts/" })
 end
 -- The unlinkable ELF in pirria's shape: present, executable, dead on exec (127).
@@ -90,9 +93,9 @@ for k, v in pairs(base) do argv[#argv + 1] = k .. "=" .. v end
 for _, x in ipairs({ RUNNER, "script", "run", W .. "/" .. FIXTURE }) do argv[#argv + 1] = x end
 local r = run(argv, { cwd = W })
 local o = (r.stdout or "") .. (r.stderr or "")
--- Either named skip is the property: absent validator (1060-6fx7) or unusable binary.
+-- The named skip is the property; since 2800-fxsm an unusable binary is an absent validator (1060-6fx7).
 arm("1 an unlinkable binary produces a NAMED skip",
-    o:find("skip:plan-binary-not-runnable-here", 1, true) ~= nil or o:find("skip:issue-capture-lane:no-validator", 1, true) ~= nil,
+    o:find("skip:issue-capture-lane:no-validator", 1, true) ~= nil,
     o:sub(-600))
 arm("2 the skip carries the linker's own message", o:find("GLIBC_2.44", 1, true) ~= nil)
 arm("3 the precondition does not fail on an unlinkable binary",
@@ -105,6 +108,9 @@ local cenv = { PATH = env.get("PATH"), HOME = env.get("HOME") }
 for _, k in ipairs({ "TILLANDSIAS_PLAN_BIN", "TOOLBOX_PATH", "container", "TILLANDSIAS_SKIP_TOOLBOX" }) do
     local v = env.get(k); if v and v ~= "" then cenv[k] = v end
 end
+-- 2800-fxsm: hand the runner resolved above down by absolute path; with no caller
+-- override (the default-target regime) the control otherwise had no plan binary.
+if not cenv.TILLANDSIAS_PLAN_BIN then cenv.TILLANDSIAS_PLAN_BIN = RUNNER end
 local c = run({ RUNNER, "script", "run", ROOT .. "/" .. FIXTURE }, { cwd = ROOT, env = cenv })
 local co = (c.stdout or "") .. (c.stderr or "")
 arm("5 CONTROL: a runnable binary still folds the base and runs the ledger arms",
