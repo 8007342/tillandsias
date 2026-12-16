@@ -34,7 +34,7 @@ local function world()
     T:must{ "cp", "-R", ROOT .. "/lib/lua/common", d.abs .. "/lib/lua/" }
     fs.write(d.rel .. "/" .. ANNEX, fs.read(ANNEX))
     fs.write(d.rel .. "/scripts/lua/distill-forge-diagnostics.lua",
-        'fs.write("distilled", table.concat(arg, " ")) verdict.ok("distill-stub")\n')
+        [[fs.write("distilled", table.concat(arg, " ")) verdict.ok("distill-stub")]])
     fs.write(d.rel .. "/" .. PROMPT, "probe one\nprobe two\n\n")
     -- The stub records its launch, then behaves as ./mode says.
     fs.write(d.rel .. "/bin/tillandsias", "#!/usr/bin/env bash" .. [[
