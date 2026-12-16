@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2877-k55a, order:2884-shbl
+-- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2872-q4dl, order:2877-k55a, order:2884-shbl
 --
 -- test-check-bash-dialect.lua — check-bash-dialect.lua refuses what bash 3.2 or BSD tools cannot
 -- run, passes the portable form beside it, and honours a named exemption. Ported from the .sh of the
@@ -11,7 +11,9 @@
 -- ALSO runs the Lua it replaced, frozen at FROZEN, on the same scratch files, and
 -- the EQUIV arms at the end require identical stdout, stderr and rc: over this
 -- fixture corpus (a refused and a passed body for every rule), over one corpus
--- holding every refused body at once, and over the real tree. EQUIV-CONTROL
+-- holding every refused body at once, and over the real tree, read ONCE into a
+-- scratch snapshot that every side is rooted at (2872-q4dl; SNAPSHOT-CONTROL),
+-- with one EQUIV[<group>] arm per rule group slice 2 ported. EQUIV-CONTROL
 -- shows that a planted one-byte difference is caught. STRIPPED and STALE-BINARY
 -- pin the shim's binary lookup and its frozen-Lua fallback, each with a control.
 -- STRIPPED needs no binary beside any checkout: the shim runs the runner
@@ -151,19 +153,118 @@ passes("stat -c with a BSD fallback", 'm="$(' .. ST .. ' -c %Y "$d" 2>/dev/null 
 passes("stat -c with its fallback in the same function", '_mt() {\n  local m\n  m="$(' .. ST .. ' -c %Y "$1" 2>/dev/null)" && { echo "$m"; return; }\n  :\n  :\n  :\n  :\n  ' .. ST .. ' -f %m "$1"\n}\n')
 passes("stat -c with its marker and a reason", 't="$(' .. ST .. ' -c %a /dev/net/tun 2>/dev/null)" # stat-c: ok (linux-only device probe)\n')
 
+-- ── EQUIV per ported group (2872-q4dl) ────────────────────────────────────
+-- One positive and one negative per slice-2 group, through check(), so the
+-- shim, the subcommand and the frozen Lua all judge them; the arms below read
+-- those runs back by group.
+local DU = "d" .. "u"
+local GROUPS = {
+    { "gnu-date", "UNEXEMPTED GNU-date-ism", 't="$(date +%s%3N)"\necho "$t"\n', 'd="$(date -u +%Y)"\necho "$d"\n' },
+    { "gnu-du", "UNEXEMPTED GNU-du-ism", 'n="$(' .. DU .. ' -sb "$d" | cut -f1)"\necho "$n"\n', DU .. ' -sk "$d"\n' },
+    { "gnu-sed", "UNEXEMPTED GNU-sed class", S .. " 's/\\s\\+//' \"$1\"\n", S .. " 's/[[:space:]]*//' \"$1\"\n" },
+    { "bash4-builtin", "UNEXEMPTED bash-4 builtin", 'read -r -N 3 x < "$1"\necho "$x"\n', 'read -r -n 3 x < "$1"\necho "$x"\n' },
+    { "procsub-source", "SOURCED process substitution", "source <(printf X=1)\n", 'eval "$(printf X=1)"\n' },
+    { "empty-array", "EMPTY-ARRAY expansion under set -u", HEAD .. 'for f in "${file_list[@]}"; do echo "$f"; done\n',
+        HEAD .. 'for f in ${file_list[@]+"${file_list[@]}"}; do echo "$f"; done\n' },
+    { "awk-v", "MULTI-LINE awk -v value", A .. " -v t=\"$tags\" 'BEGIN { n = split(t, T, \"\\n\") }'\n",
+        "T=\"$tags\" " .. A .. " 'BEGIN { n = split(ENVIRON[\"T\"], L, \"\\n\") }'\n" },
+}
+local group_runs = {}
+for _, g in ipairs(GROUPS) do
+    local from = #equiv + 1
+    check{ ["pos.sh"] = g[3], ["neg.sh"] = g[4] }
+    group_runs[g[1]] = { from = from, to = #equiv }
+end
+
+-- ── one snapshot of the population (2872-q4dl) ────────────────────────────
+-- Each side used to walk the real tree itself, so a guard running in parallel
+-- that added or removed a .sh between the frozen run and the shim's split the
+-- populations (yoga: 168 vs 167). snapshot() reads the population ONCE (the
+-- scripts/*.sh and scripts/*/*.sh the checker walks, build.sh, the images/
+-- tree and the bootstrap allowlist) into a scratch root, and every side is
+-- rooted there through TILLANDSIAS_REPO_ROOT, which the runner and the
+-- subcommand both honour. src is "" for the real tree, or "<rel>/".
+local function snapshot(src)
+    local snap, judged = T:scratch(), 0
+    local function copy(rel)
+        local ok, body = pcall(fs.read, src .. rel)
+        if not ok or body == nil then return false end
+        local dir = rel:match("^(.*)/[^/]+$")
+        if dir then fs.mkdir(snap.rel .. "/" .. dir) end
+        fs.write(snap.rel .. "/" .. rel, body)
+        return true
+    end
+    for _, top in ipairs{ "scripts", "images" } do
+        local ok, all = pcall(fs.walk, src .. top, { suffix = ".sh" })
+        for _, f in ipairs(ok and all or {}) do
+            local rel = f:sub(#src + 1)
+            local depth = select(2, rel:gsub("/", ""))
+            if top == "images" then copy(rel)
+            elseif depth <= 2 and copy(rel) then judged = judged + 1 end
+        end
+    end
+    if copy("build.sh") then judged = judged + 1 end
+    copy("scripts/portability/bootstrap-shell-allowlist.txt")
+    return snap, judged
+end
+local function population(argv, root)
+    local r = proc.run{ argv = argv, cwd = ROOT, env = { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_REPO_ROOT = root },
+        env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
+    return (r.stderr or ""):match("population=%d+") or ("none: " .. (r.stdout or ""):sub(1, 120))
+end
+-- SNAPSHOT-CONTROL: a .sh added to the live tree between the frozen run and
+-- the subcommand's leaves a snapshot's two populations equal; the same
+-- addition between two runs over the LIVE tree splits them (so the control
+-- can see a split at all).
+do
+    local live = T:scratch()
+    fs.mkdir(live.rel .. "/scripts")
+    fs.write(live.rel .. "/scripts/a.sh", "#!/usr/bin/env bash\necho ok\n")
+    local snap = snapshot(live.rel .. "/")
+    local p_frozen = population({ PLAN, "script", "run", FROZEN }, snap.abs)
+    fs.write(live.rel .. "/scripts/b.sh", "#!/usr/bin/env bash\necho ok\n")
+    local p_sub = population({ PLAN, "check-bash-dialect" }, snap.abs)
+    local l_frozen = population({ PLAN, "script", "run", FROZEN }, live.abs)
+    fs.write(live.rel .. "/scripts/c.sh", "#!/usr/bin/env bash\necho ok\n")
+    local l_sub = population({ PLAN, "check-bash-dialect" }, live.abs)
+    T:arm("SNAPSHOT-CONTROL: a file added between the two runs does not split a snapshot's populations, and does split two live walks",
+        p_frozen == "population=1" and p_sub == p_frozen and l_frozen == "population=2" and l_sub == "population=3",
+        "snapshot " .. p_frozen .. " / " .. p_sub .. "; live " .. l_frozen .. " / " .. l_sub)
+end
+
 -- ── EQUIV (2872-79zg) ──────────────────────────────────────────────────────
+local snap_n
 do
     local all = {}
     for i, b in ipairs(REFUSED) do all[("r%02d.sh"):format(i)] = b end
     all["clean.sh"] = "echo ok\n"
     local x = check(all)
     T:arm("scan: every refused body at once counts each file once", x.out == "blocked:bash4-unguarded:" .. #REFUSED, x.why)
-    both("real tree", { PATH = env.get("PATH"), HOME = env.get("HOME") })
+    local snap
+    snap, snap_n = snapshot("")
+    both("real tree", { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_REPO_ROOT = snap.abs })
 end
 local mm = first_mismatch(equiv)
 T:arm("EQUIV: shim and frozen Lua agree (stdout, stderr, rc) on all " .. #equiv .. " runs (fixtures, every refused body at once, real tree)", mm == nil, mm or "")
 local tree = equiv[#equiv]
-T:arm("EQUIV: the real-tree pair ran and judged", tree.what == "real tree (subcommand)" and tree.out:find("bash-dialect", 1, true) ~= nil, tree.out)
+T:arm("EQUIV: the real-tree pair ran and judged one snapshot of " .. snap_n .. " files",
+    tree.what == "real tree (subcommand)" and tree.out:find("bash-dialect", 1, true) ~= nil
+        and tree.err:find("population=" .. snap_n .. " ", 1, true) ~= nil and tree.ferr:find("population=" .. snap_n .. " ", 1, true) ~= nil,
+    tree.out .. " " .. tree.err:sub(1, 120))
+local function count(s, lit) local n, at = 0, 1; while true do local a, b = s:find(lit, at, true); if not a then return n end; n, at = n + 1, b + 1 end end
+for _, g in ipairs(GROUPS) do
+    local runs, sub_mm = group_runs[g[1]], {}
+    for k = runs.from, runs.to do sub_mm[#sub_mm + 1] = equiv[k] end
+    local m = first_mismatch(sub_mm)
+    local named, hdr = true, g[2]:gsub("%-", "%%-")
+    for _, p in ipairs(sub_mm) do
+        named = named and p.err:find(hdr .. " in '[^']*/pos%.sh'") ~= nil and p.err:find(hdr .. " in '[^']*/neg%.sh'") == nil
+    end
+    local tn, fn = count(tree.err, g[2]), count(tree.ferr, g[2])
+    T:arm("EQUIV[" .. g[1] .. "]: shim, subcommand and frozen Lua agree on its positive (named) and negative (not named), and on the real-tree snapshot (" .. tn .. " finding(s))",
+        m == nil and named and tn == fn,
+        (m or "") .. (named and "" or " positive not named or negative named") .. " tree " .. tn .. " vs frozen " .. fn)
+end
 local planted = { { what = "planted", rc = tree.rc, out = tree.out, err = tree.err, frc = tree.frc, fout = tree.fout .. "x", ferr = tree.ferr } }
 T:arm("EQUIV-CONTROL: a planted one-byte stdout difference is caught", first_mismatch(planted) ~= nil, "first_mismatch passed a planted difference")
 
