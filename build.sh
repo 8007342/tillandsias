@@ -5046,7 +5046,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    # ORDER 1234-zade. `@trace order:<id>` had no resolver: validate-traces.sh
+    # ORDER 1234-zade. `@trace order:<id>` had no resolver: validate-traces.lua
     # detects ghost traces for `spec:` and never looks at `order:`, though the
     # documented annotation carries both. Order UNIQUENESS was gated among filed
     # packets and order EXISTENCE was not, so ten fabricated citations landed in
