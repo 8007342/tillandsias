@@ -544,7 +544,7 @@ Three rules learned on 2026-09-13, each from a wasted cycle:
     path, and the coordinator caused it.
 
     The guard has ONE production caller in the whole tree
-    (`scripts/forge-validate.sh`) and is otherwise a manual step named only in
+    (`scripts/lua/forge-validate.lua`) and is otherwise a manual step named only in
     the meta-orchestration skill. `scripts/cycle-preflight.sh` does NOT run it —
     it only mentions it in a comment explaining why it does not duplicate the
     message. So a host that never enters the loop never runs it at all.
