@@ -806,6 +806,7 @@ specs:
   - litmus:router-ab-verdict
   - litmus:router-turn-count
   - litmus:router-seq-limit
+  - litmus:router-first-turn-guard
   - litmus:router-tokenize-relay
   - litmus:context-budget
   - litmus:macos-local-chat-profile

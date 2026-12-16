@@ -168,8 +168,10 @@ function loadProfile() {
     new URL("./local-models-roles.json", import.meta.url), "/usr/local/lib/tillandsias/local-models-roles.json"].filter(Boolean);
   for (const file of candidates) {
     try {
-      const p = JSON.parse(readFileSync(file, "utf8")).profiles?.[name];
+      const map = JSON.parse(readFileSync(file, "utf8"));
+      const p = map.profiles?.[name];
       if (p) return { name, roles: p.roles || {}, max_resident: Number(p.max_resident) || 0, preload: p.preload || [],
+        first_turn_tokens: Number(map.first_turn_tokens) || 0, first_turn_exempt: p.first_turn_exempt || "",
         context_budget: Number(p.context_budget) || 0, chat_ctx_size: Number(p.chat_ctx_size) || 0,
         param_sets: p.param_sets || {}, llamacpp_args: p.llamacpp_args || {}, fat: p.fat || [] };
     } catch {}
@@ -854,7 +856,12 @@ async function limits(signal) {
   let context = Math.max(0, ...pool.map(v => v.context));
   let source = pool.find(v => v.context === context)?.source ?? "none";
   if (!context && PROFILE.chat_ctx_size) { context = PROFILE.chat_ctx_size; source = "profile"; }
-  return { profile: PROFILE.name, context, output: context ? outputLimit(context) : 0, source, models: per };
+  // 2875-3w9v: below first_turn_tokens a model is not an agent model (agent: false).
+  const floor = PROFILE.first_turn_tokens || 0;
+  const anyFits = Object.values(per).some(v => v.context >= floor);
+  for (const v of Object.values(per)) v.agent = !floor || !anyFits || v.context >= floor;
+  return { profile: PROFILE.name, context, output: context ? outputLimit(context) : 0, source, models: per,
+    first_turn_tokens: floor, first_turn_exempt: PROFILE.first_turn_exempt || "" };
 }
 function contentText(content) {
   if (typeof content === "string") return content;
@@ -986,6 +993,28 @@ async function countTurn(payload, chars, models, signal) {
 }
 // The widest model that meets the turn's image/tool needs, for a turn the count
 // cannot place: the server judges it.
+// 2875-3w9v (coordinator ruling (c)+(a)): a model whose per-sequence limit is
+// below the role map's first_turn_tokens (OpenCode's measured ~42.3k first turn
+// plus 10%) is never an OpenCode agent model: it would overflow on turn one.
+// Agent turns choose among the models at or above it; the small model keeps
+// only the router's own short classification call (classify(), which asks
+// upstream directly). When NO model reaches it (a profile with
+// first_turn_exempt), the list is left as it was: nothing better exists.
+function agentLimit(m) {
+  const shape = seqShape(m.id);
+  return seqLimit(Number(m.context_length) || 0, shape.np, shape.unified);
+}
+function agentModels(models) {
+  const floor = PROFILE.first_turn_tokens || 0;
+  if (!floor) return models;
+  const ok = models.filter(m => !(Number(m.context_length) > 0) || agentLimit(m) >= floor);
+  if (!ok.length) return models;
+  ok.catalog = models.catalog ?? models;
+  ok.excluded = models.excluded;
+  ok.rerouted = models.filter(m => !ok.includes(m)).map(m => m.id);
+  ok.all = models; // the classify judge is chosen from these, not only agent models
+  return ok;
+}
 function widestCapable(models, images, tools) {
   return models.filter(m => (!images || m.labels.includes("vision")) && (!tools || m.labels.includes("tool-calling")))
     .sort((a, b) => (Number(b.context_length) || 0) - (Number(a.context_length) || 0) || a.id.localeCompare(b.id))[0] ?? null;
@@ -1098,6 +1127,13 @@ async function selectTurn(res, payload, controller, span) {
   // model the host lists is served as named (still behind the residency bound).
   const named = onExpertLane() ? models.find(m => m.id === payload.model) ?? null : null;
   const task = pinned ?? (named ? "THINK" : await classify(models, contentText(text?.content), controller.signal));
+  // 2875-3w9v: classify() above may ask the small model; the turn itself goes
+  // only to a model whose per-sequence limit holds OpenCode's first turn.
+  if (!named) models = agentModels(models);
+  // A pinned role whose every model was rerouted (linux-cuda FAST/DELEGATE on
+  // the 4B) goes to the main model: the CODE role's first fitting model.
+  let pinnedFor = pinned;
+  if (pinned && models.rerouted?.length && !roleModels(pinned).some(id => models.some(m => m.id === id))) pinnedFor = "CODE";
   span.pinned = pinned !== null;
   span.role = pinned ?? (images ? "VISION" : task === "FAST" ? "FAST" : task === "CODE" ? "CODE" : "THINK");
   const count = await countTurn(payload, chars, models, controller.signal);
@@ -1105,7 +1141,7 @@ async function selectTurn(res, payload, controller, span) {
   let need = count.tokens + OUTPUT_RESERVE;
   span.candidates = models.filter(m => (!images || m.labels.includes("vision")) && fitsFor(tools, need)(m)).length;
   span.rejectedFit = models.length - span.candidates;
-  let selected = named ?? pick(models, task, images, tools, need, pinned);
+  let selected = named ?? pick(models, task, images, tools, need, pinnedFor);
   if (!selected) {
     const widest = widestCapable(models, images, tools);
     if (!widest) {
@@ -1188,7 +1224,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
     "content-type": response.headers.get("content-type") || "application/json",
     "x-local-route-model": selected.id,
     "x-local-route-class": task,
-    "x-local-route-judge": judgeFor(models)?.id ?? "none",
+    "x-local-route-judge": judgeFor(models.all ?? models)?.id ?? "none",
     "x-local-route-profile": PROFILE.name,
     ...metered.headers,
     ...countHeaders,
@@ -1292,6 +1328,8 @@ async function routeOnly(res, payload, controller) {
   const task = messages.length ? await classify(models, contentText(text?.content), controller.signal) : "COMPLEX";
   const chars = JSON.stringify(messages).length + JSON.stringify(payload?.tools ?? []).length;
   const routeTools = Array.isArray(payload?.tools) && payload.tools.length > 0;
+  // 2875-3w9v: the suggestion is an agent model, so never one below the first turn.
+  models = agentModels(models);
   const count = await countTurn({ messages, tools: payload?.tools }, chars, models, controller.signal);
   let selected = pick(models, task, hasImages(messages), routeTools, count.tokens + OUTPUT_RESERVE);
   // 2765-6kud: an uncertain count goes to the widest capable model; the server judges.
