@@ -34,7 +34,7 @@ scripts/timing-log.sh                          infra      sourced library
 scripts/lua/convergence-log-path.lua            infra      the check-log index path rule (888-vgs8): a resolver both gates' writers and readers ask, not a check
 scripts/build-sidecar.sh                       infra      builder, not a check
 scripts/run-litmus-test.sh                     infra      the litmus runner; see the litmus note below
-scripts/update-convergence-dashboard.sh        infra      reporter, writes a dashboard
+scripts/lua/update-convergence-dashboard.lua  infra      reporter, writes a dashboard
 scripts/freshness-inventory.sh                 infra      advisory report, already non-blocking
 scripts/hooks/pre-commit-openspec.sh           infra      a commit hook; runs earlier, not a gate step
 

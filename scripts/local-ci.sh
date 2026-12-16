@@ -1860,7 +1860,7 @@ fi
 # ============================================================================
 
 log_section "CentiColon Dashboard Generation"
-if [[ -f "scripts/update-convergence-dashboard.sh" ]]; then
+if [[ -f "scripts/lua/update-convergence-dashboard.lua" ]]; then
     # Order 495 (preflight-evidence-dirties-forge-gate): route the generated
     # dashboards under target/ (gitignored) so this gate never dirties the
     # tracked checkout that the post-build forge gate's dirty-start guard
@@ -1869,10 +1869,11 @@ if [[ -f "scripts/update-convergence-dashboard.sh" ]]; then
     # still wins. No dashboard is committed (2066-obsv retired
     # docs/convergence/centicolon-dashboard.*), so the renderer's own default
     # is target/ too; the explicit redirect stays for callers that set none.
+    . scripts/plan-binary-probe.sh
     if MD_OUT="${MD_OUT:-$REPO_ROOT/target/convergence/centicolon-dashboard.md}" \
         JSON_OUT="${JSON_OUT:-$REPO_ROOT/target/convergence/centicolon-dashboard.json}" \
         SUMMARY_OUT="${SUMMARY_OUT:-$REPO_ROOT/target/convergence/summary.md}" \
-        bash scripts/update-convergence-dashboard.sh 2>&1 | tee /tmp/convergence-dashboard.log; then
+        plan_lua_run scripts/lua/update-convergence-dashboard.lua 2>&1 | tee /tmp/convergence-dashboard.log; then
         log_pass "CentiColon dashboard regenerated"
         archive_check_log "convergence-dashboard" "pass" /tmp/convergence-dashboard.log
     else

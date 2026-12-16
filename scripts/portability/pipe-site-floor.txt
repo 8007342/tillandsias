@@ -400,7 +400,6 @@ scripts scripts/tillandsias-cycle-driver.sh 2
 scripts scripts/timing-log.sh 4
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
-scripts scripts/update-convergence-dashboard.sh 32
 scripts scripts/validate-traces.sh 17
 scripts scripts/verify-version-monotonic.sh 2
 scripts scripts/with-nix-builder.sh 4
