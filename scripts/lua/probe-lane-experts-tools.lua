@@ -43,7 +43,7 @@ if server then
     local req = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe-lane-experts-tools","version":"1"}}}\n'
         .. '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
         .. '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'
-    local r = proc.run{ argv = { "bash", server }, stdin = req, timeout_ms = 60000 }
+    local r = proc.run{ argv = { require("common.fixture").posix_shell(), server }, stdin = req, timeout_ms = 60000 }
     for _, l in ipairs(text.lines(r.stdout or "")) do
         local ok, d = pcall(json.parse, l)
         if ok and type(d) == "table" and d.id == 2 and type(d.result) == "table" then
