@@ -84,7 +84,7 @@ rc, o = run(W)
 local skips = get(W, DIAG .. "/cycle-skips.log")
 T:arm("3 DEDUP: the same prompt launches nothing and notes the first raw log",
     rc == 0 and launches(W) == 1 and has(o, "dedup skip — first raw log this cycle: " .. (raw or "?"))
-        and skips:match("^%S+ skip: prompt " .. (sha or "?"):sub(1, 12) .. " already captured this cycle %-> ") ~= nil
+        and skips:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%dZ skip: prompt " .. (sha or "?"):sub(1, 12) .. " already captured this cycle %-> ") ~= nil
         and select(2, skips:gsub("\n", "")) == 1,
     "launches=" .. launches(W) .. " skips=[" .. skips .. "] " .. o)
 

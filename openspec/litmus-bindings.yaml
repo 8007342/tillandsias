@@ -536,6 +536,7 @@ specs:
   litmus_tests:
   - litmus:claude-lane-local-experts
   - litmus:local-experts-first-guidance
+  - litmus:experts-config-data-ranks
   - litmus:tellme-prints-model-claims
   - litmus:tillandsias-doctor-names-every-fault
   - litmus:mcp-plan-resolver-pinning-shape

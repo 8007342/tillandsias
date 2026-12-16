@@ -41,7 +41,10 @@ local DISTILL = "scripts/lua/distill-forge-diagnostics.lua"
 local CAPTURE_BYTES = 64 * 1024 * 1024
 
 local function say(s) out.line("[forge-annex] " .. s) end
-local function now() return (time.iso_utc():upper()) end  -- the .sh spelled T and Z in capitals
+-- The runner's clock answers 20261216t055000z; the skip log is 2026-12-16T05:50:00Z.
+local function now()
+    return (time.iso_utc():gsub("^(%d%d%d%d)(%d%d)(%d%d)t(%d%d)(%d%d)(%d%d)z$", "%1-%2-%3T%4:%5:%6Z"))
+end
 local function read(p) return fs.exists(p) and fs.read(p) or "" end
 
 -- "<sha> <log>" -> sha, log; an empty or absent marker is no marker.
