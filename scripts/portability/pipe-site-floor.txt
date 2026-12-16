@@ -397,7 +397,6 @@ scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
 scripts scripts/test-support/secret-tool-fake.sh 1
 scripts scripts/tillandsias-cycle-driver.sh 2
-scripts scripts/tillandsias-host-push-cert.sh 2
 scripts scripts/timing-log.sh 4
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2

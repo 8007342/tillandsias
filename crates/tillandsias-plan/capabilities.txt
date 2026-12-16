@@ -55,6 +55,7 @@ expert-serve
 experts-expand
 experts-probe
 experts-retrieve
+experts-retrieve-exact
 expire-claims
 # does not remove the capability — it makes the expert UNDER-report itself, and
 # file are checked against each other BEHAVIOURALLY by

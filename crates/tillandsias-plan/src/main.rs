@@ -447,12 +447,17 @@ const USAGE: &str = concat!(
     "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
     "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
     "                                     typed stale: refusal when the index has moved on.\n",
-    "           experts-retrieve [--root D] [--index-dir D] <question...>\n",
+    "           experts-retrieve [--root D] [--index-dir D] [--mode exact|survey]\n",
+    "                            [--max-results N] [--expand section|chunk] <question...>\n",
     "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
     "                                     cloud agent: top-k {path, lines, key, kind, tier, score,\n",
     "                                     above_floor, excerpt} above-floor first + freshness,\n",
     "                                     excerpts <= 6000 chars, typed unsupported: (scores\n",
-    "                                     kept) under the floor, zero chat calls.\n",
+    "                                     kept) under the floor, zero chat calls. ORDER\n",
+    "                                     2886-v3eh: --mode exact answers ONE section in full\n",
+    "                                     (--expand chunk: the chunk alone), or ambiguous: with\n",
+    "                                     <= 3 names, never a list; --max-results caps survey.\n",
+    "                                     Capability token: experts-retrieve-exact.\n",
     "           expert-serve [--port N] [--root D]\n",
     "                                     ORDER 920-pxg6. OpenAI-compatible loopback front-end\n",
     "                                     over the SAME grounded pipeline: 127.0.0.1:11436 by\n",
@@ -6887,6 +6892,7 @@ fn main() {
         let mut root = root_for(&index);
         let mut index_dir: Option<String> = None;
         let mut words: Vec<String> = Vec::new();
+        let (mut mode, mut max_results, mut expand) = (None, None, None);
         let mut i = 1;
         while i < args.len() {
             match args[i].as_str() {
@@ -6900,16 +6906,39 @@ fn main() {
                     i += 1;
                     index_dir = args.get(i).cloned();
                 }
+                // ORDER 2886-v3eh: targeted queries.
+                "--mode" => {
+                    i += 1;
+                    mode = args.get(i).cloned();
+                }
+                "--max-results" => {
+                    i += 1;
+                    max_results = args.get(i).cloned();
+                }
+                "--expand" => {
+                    i += 1;
+                    expand = args.get(i).cloned();
+                }
                 "--" => {}
                 w => words.push(w.to_string()),
             }
             i += 1;
         }
+        const RETRIEVE_USAGE: &str = "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] [--mode exact|survey] [--max-results N] [--expand section|chunk] <question...>";
+        let opts = match tillandsias_plan::pipeline::RetrieveOptions::parse(
+            mode.as_deref(),
+            max_results.as_deref(),
+            expand.as_deref(),
+        ) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("{e}\n{RETRIEVE_USAGE}");
+                std::process::exit(2);
+            }
+        };
         let query = words.join(" ");
         if query.trim().is_empty() {
-            eprintln!(
-                "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] <question...>"
-            );
+            eprintln!("{RETRIEVE_USAGE}");
             std::process::exit(2);
         }
         let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
@@ -6928,7 +6957,7 @@ fn main() {
                     "{}",
                     serde_json::json!({
                         "confidence": "unsupported",
-                        "answer": "unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds one",
+                        "answer": format!("unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — {}", tillandsias_plan::spec_index::no_index_remedy()),
                         "query": query,
                         "results": [],
                     })
@@ -6949,7 +6978,7 @@ fn main() {
         let cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root);
         println!(
             "{}",
-            tillandsias_plan::pipeline::run_retrieve(&entry, &cfg, &query)
+            tillandsias_plan::pipeline::run_retrieve_with(&entry, &cfg, &query, &opts)
         );
         return;
     }

@@ -1,0 +1,35 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2886-b77f
+#
+# Operator 2026-12-16 (Local Experts everywhere): the Local Experts are THE
+# fastest way to build context; agents and sub-agents ask them first, and a
+# parent tells a sub-agent "ask the Local Experts for <X>" instead of passing
+# its context down. Measured as expert queries per turn from lane logs. Red on
+# linux-next before 2886-b77f (3/3 arms failed).
+name: litmus:local-experts-first-guidance
+spec: forge-environment-discoverability
+phase: pre-build
+description: The forge guidance every harness loads, both forge quick intros, the in-forge-delegation methodology and every opencode agent prompt carry the "ask the Local Experts for <X>" delegation line; expert-queries-per-turn.lua counts only forge-plan expert tools per non-experts router turn (or EQPT_TURNS), and reports could-not-run, never 0.00, with no usage log or no turns.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); synthetic logs in a scratch dir, no forge, no network
+
+critical_path:
+  - step: "the guidance is on every surface and the metric counts what it says"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-local-experts-first-guidance.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:local-experts-first-guidance:3 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "three arms: SURFACES, METRIC, UNMEASURED"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "local-experts-first-guidance"
+
+rollback:
+  on_failure: "read the FAIL lines; arm 1 names the surface missing the line, arms 2-3 are scripts/lua/expert-queries-per-turn.lua"
+  command: "grep -rn 'ask the Local Experts for' images/default/config-overlay skills/forge-quick-intro methodology/in-forge-delegation.yaml"
