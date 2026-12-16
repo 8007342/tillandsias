@@ -27,7 +27,7 @@ local SERVER = ROOT .. "/images/default/config-overlay/mcp/forge-plan.sh"
 local function mcp(calls)
     local lines = { '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}' }
     for _, c in ipairs(calls) do lines[#lines + 1] = json.encode(c) end
-    local r = T:run{ "bash", SERVER, cwd = ROOT, timeout_ms = 120000, stdin = table.concat(lines, "\n") .. "\n",
+    local r = T:run{ fixture.posix_shell(), SERVER, cwd = ROOT, timeout_ms = 120000, stdin = table.concat(lines, "\n") .. "\n",
         env = { TILLANDSIAS_PLAN_BIN = PB } }
     local by = {}
     for _, l in ipairs(text.lines(r.stdout or "")) do
