@@ -36,11 +36,12 @@
 --              refused:delegate-outcome:local-record:<why>   1  bad token or failed append
 --              could-not-run:delegate-outcome:<reason>       3  no process probe or no write
 --
--- A custom --alive-cmd runs under sh with the script runner's environment: an
+-- A custom --alive-cmd runs under bash with the script runner's environment: an
 -- allowlist, not the caller's whole environment.
 
 local fixture = require "common.fixture"
 local argv_batch = require "common.argv_batch"
+local shell = require "common.shell"
 
 local ROOT = fixture.repo_root()
 local function setting(name, default)
@@ -125,8 +126,8 @@ end
 -- an empty glob, or one that matches nothing, means no token (690-2kwd).
 local function find_token(id, glob)
     if text.trim(glob) == "" then return nil end
-    local _, listing = run({ fixture.posix_shell(), "-s", "--", glob },
-        'for f in $1; do [ -f "$f" ] && printf "%s\\n" "$f"; done\n')
+    local listing = shell.must("ledger-files", 'for f in $1; do if [ -f "$f" ]; then printf "%s\\n" "$f"; fi; done',
+        { args = { glob }, cwd = ROOT })
     local files = {}
     for f in lines(listing) do files[#files + 1] = f end
     if #files == 0 then return nil end
@@ -163,10 +164,10 @@ local function is_alive(cmd, id)
     -- Records written before 943-3xyf hold the literal `pgrep -f <id>`, which
     -- matched the shell that ran it; they get the fixed probe too.
     if cmd == "" or cmd == ":default:" or cmd == "pgrep -f " .. id then return default_alive(id) end
-    -- On stdin: the runner refuses a shell's -c, and a refusal is not a death.
-    local code = run({ fixture.posix_shell("sh"), "-s" }, "(\n" .. cmd .. "\n) </dev/null >/dev/null 2>&1\n")
-    if code == -1 then cannot("process-probe", "the --alive-cmd could not be run or did not finish; the delegate's liveness is unknown") end
-    return code == 0
+    -- Not strict: the command is the caller's, written for a plain shell.
+    local r = shell.run("alive-cmd", cmd, { cwd = ROOT, strict = false, timeout_ms = 60000 })
+    if r.status ~= "exited" then cannot("process-probe", "the --alive-cmd could not be run or did not finish; the delegate's liveness is unknown") end
+    return r.code == 0
 end
 
 -- One registered run's disposition, printed as its outcome line.
