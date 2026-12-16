@@ -536,6 +536,7 @@ specs:
   litmus_tests:
   - litmus:experts-retrieve-exact-mode
   - litmus:claude-lane-local-experts
+  - litmus:local-experts-first-guidance
   - litmus:no-index-refusal-names-remedy
   - litmus:experts-config-data-ranks
   - litmus:tellme-prints-model-claims
