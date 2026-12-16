@@ -345,7 +345,6 @@ scripts scripts/diagnose-macos-provision.sh 3
 scripts scripts/drain-queue.sh 8
 scripts scripts/e2e-preflight.sh 9
 scripts scripts/e2e-step2-macos.sh 3
-scripts scripts/ensure-cosign.sh 2
 scripts scripts/ensure-nvidia-cdi.sh 10
 scripts scripts/finalize-cycle.sh 3
 scripts scripts/fixtures/codex-mcp-stub.sh 2
@@ -398,7 +397,6 @@ scripts scripts/test-support/litmus-fake-podman-guard.sh 1
 scripts scripts/test-support/podman-mock.sh 25
 scripts scripts/test-support/secret-tool-fake.sh 1
 scripts scripts/tillandsias-cycle-driver.sh 2
-scripts scripts/tillandsias-host-push-cert.sh 2
 scripts scripts/timing-log.sh 4
 scripts scripts/tray-diagnose.sh 1
 scripts scripts/uninstall.sh 2
