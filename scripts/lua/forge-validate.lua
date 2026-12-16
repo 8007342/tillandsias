@@ -60,15 +60,16 @@ if stubs ~= "" then
     -- An ABSENT push stub models a detached HEAD, where no push route exists.
     if not proc.run{ argv = { "test", "-x", stubs .. "/push" } }.ok then command.push = nil end
 else
-    local plan = require("common.fixture").plan_binary()
+    local kit = require("common.fixture")
+    local plan, sh = kit.plan_binary(), kit.posix_shell()
     local branch = run{ "git", "symbolic-ref", "--quiet", "--short", "HEAD" }.verdict
     command = {
-        credential = { "bash", "scripts/check-credential-channel.sh" },
+        credential = { sh, "scripts/check-credential-channel.sh" },
         push = branch ~= "" and { "git", "push", "--dry-run", "origin", "HEAD:refs/heads/" .. branch } or nil,
         workspace = { "cargo", "check", "--workspace" },
         headless = { "cargo", "test", "-p", "tillandsias-headless", "--bin", "tillandsias", "--no-fail-fast" },
         services = { plan, "script", "run", "scripts/lua/check-forge-service-health.lua" },
-        eligibility = { "bash", "scripts/e2e-preflight.sh", "eligibility" },
+        eligibility = { sh, "scripts/e2e-preflight.sh", "eligibility" },
     }
 end
 
