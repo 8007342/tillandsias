@@ -1,0 +1,229 @@
+packets:
+  - packet_id: pqc-control-channel-real-psk
+    order: 2933-eyjw
+    status: ready
+    kind: security
+    priority: p1
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Control-channel Noise PSK is derived from the public release binary; use a real 256-bit secret"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Generate a per-install 256-bit PSK held in the keyring/tmpfs and delivered on the provisioning path; then plan a hybrid KEM step"
+    exit_criteria:
+      - "a peer holding only the release binary cannot complete the handshake"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-installer-signature-verify
+    order: 2933-n2g4
+    status: ready
+    kind: security
+    priority: p1
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Installers verify only a same-origin SHA256SUMS; verify a release signature"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Add ML-DSA signature verification to install.sh and the macOS/Windows installers (depends on 2933-565z key)"
+    exit_criteria:
+      - "a release missing .mldsa.sig is refused before any binary is replaced"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-git-lane-openssh-pq-kex
+    order: 2933-31vi
+    status: ready
+    kind: security
+    priority: p1
+    size: S
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Git lane sshd runs alpine:3.20 OpenSSH with KEX unpinned"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Move the git lane image to OpenSSH >=10.6p2 and pin mlkem768x25519-sha256 on sshd and the client"
+    exit_criteria:
+      - "an SSH client offering only curve25519-sha256 fails key exchange with the git lane"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-rustls-aws-lc-rs-hybrid
+    order: 2933-5ev3
+    status: ready
+    kind: security
+    priority: p1
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Rust TLS is rustls 0.21 + ring with no PQ group; move to rustls 0.23 + aws-lc-rs"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Upgrade reqwest/rustls to 0.23 with aws-lc-rs (C dep approved 2026-12-17); offer X25519MLKEM768 first; fix the IPv6-first connect hang"
+    exit_criteria:
+      - "a handshake to a PQ-capable server negotiates X25519MLKEM768"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-openbao-trial
+    order: 2933-l4ll
+    status: ready
+    kind: security
+    priority: p2
+    size: L
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Vault 1.18 has no PQ listener groups, PKI or transit; trial OpenBao 2.7"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Build an OpenBao 2.7 image behind the same bootstrap; rebuild (not migrate) the store; set tls_key_exchange_preferences"
+    exit_criteria:
+      - "an enclave client offering X25519MLKEM768 negotiates it with the secret store"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-enclave-ca-ml-dsa
+    order: 2933-icq4
+    status: ready
+    kind: security
+    priority: p2
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Enclave CA and leaves are RSA-2048 via the openssl CLI; move to ML-DSA"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Generate the enclave chain with ML-DSA (OpenSSL 3.5+ in the toolbox/image) and verify with rustls aws-lc-rs; drop danger_accept_invalid_certs"
+    exit_criteria:
+      - "the enclave root certificate's key algorithm is ML-DSA"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-ssh-mldsa-certs-sshsig
+    order: 2933-pzdg
+    status: ready
+    kind: security
+    priority: p2
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "SSH CA certs and SSHSIG approvals are ed25519; move to ssh-mldsa44-ed25519"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Move the file-based SSH CA and Linux approval keys to ssh-mldsa44-ed25519 (OpenSSH 10.6p2+); keep FIDO2 classical until upstream"
+    exit_criteria:
+      - "a lane certificate's signature type is ssh-mldsa44-ed25519"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-macos-secure-enclave-ml-dsa
+    order: 2933-lnx4
+    status: ready
+    kind: security
+    priority: p2
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "macOS approval key is Secure Enclave P-256; move to SecureEnclave.MLDSA65"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Use CryptoKit SecureEnclave ML-DSA on macOS 26+, falling back to P-256 below"
+    exit_criteria:
+      - "a macOS 26 approval signature verifies as ML-DSA"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-release-dual-signing
+    order: 2933-565z
+    status: ready
+    kind: security
+    priority: p2
+    size: M
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Releases are signed only with cosign (ECDSA P-256); add a detached ML-DSA signature"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Sign each artifact with ML-DSA in release.yml (key in the workflow secret store) and compile the public key into an in-binary verifier"
+    exit_criteria:
+      - "a tampered artifact is refused by the in-binary verifier"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-sha384-hkdf
+    order: 2933-pk90
+    status: ready
+    kind: security
+    priority: p3
+    size: S
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Hashes and HKDF are SHA-256 throughout; move to SHA-384/512 where CNSA applies"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "List each SHA-256 site in the inventory and move key-derivation and signature digests to SHA-384/512"
+    exit_criteria:
+      - "no key-derivation site uses HKDF-SHA256"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-delete-gpg-repo-key
+    order: 2933-mnus
+    status: ready
+    kind: security
+    priority: p3
+    size: S
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Legacy GPG RSA-4096 repo-key mode in generate-repo-key.sh is unused; delete it"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Remove the GPG mode and its docs"
+    exit_criteria:
+      - "generate-repo-key.sh has no gpg invocation"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}
+  - packet_id: pqc-track-upstream-blockers
+    order: 2933-2z5x
+    status: ready
+    kind: security
+    priority: p3
+    size: S
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [cryptography, post-quantum]
+    related: [2933-pqcr]
+    title: "Track vendor-blocked PQ items (cosign v4, image signing, GitHub, Hello/TPM/FIDO2, MTC, SecP384r1MLKEM1024) with re-check dates"
+    context: |
+      PQC audit 2026-12-17 (plan/issues/post-quantum-readiness-2026-12-17.md; openspec change post-quantum-readiness).
+    next_action: "Record each blocker in the inventory with its re-check date (2027-03-01 / 2027-06-01)"
+    exit_criteria:
+      - "the inventory check reports an overdue blocker by name"
+    unscoreable: "unpinnable-until-the-guard-exists: the packet writes its refusal arm (the exit criterion) red against today's code first, then names it in verifiable_closure"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:15Z", host: macuahuitl, summary: "PQC audit 2026-12-17"}

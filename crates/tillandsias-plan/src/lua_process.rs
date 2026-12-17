@@ -1264,6 +1264,7 @@ impl Host {
             "run",
             lua.create_function(move |lua, spec: LuaTable| {
                 host.outside_callback()?;
+                let allow = super::proc_allow_truncated(&spec)?;
                 let snapshot = validate_proc(spec, "proc.run", false)?;
                 host.outside_callback()?;
                 match authorize_proc(lua, snapshot, "proc.run")? {
@@ -1276,7 +1277,10 @@ impl Host {
                         if let Ok(output) = &result {
                             host.record_terminal(output, wall_ms);
                         }
-                        proc_result_to_lua(lua, &argv, result, wall_ms)
+                        super::refuse_truncated(
+                            proc_result_to_lua(lua, &argv, result, wall_ms)?,
+                            allow,
+                        )
                     }
                 }
             })?,

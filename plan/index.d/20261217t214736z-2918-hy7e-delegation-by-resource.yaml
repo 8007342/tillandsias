@@ -1,0 +1,22 @@
+packets:
+  - packet_id: delegation-by-resource
+    order: 2918-hy7e
+    status: ready
+    kind: feature
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: any
+    capability_tags: [local-experts, local-models, inference-policy-router, gpu]
+    related: [2918-wpqb, 2094-65yz]
+    title: "Delegation by resource: the big model orchestrates, sub-agents run on the NPU/CPU small models with a slim prompt that fits 8192 tokens, and the orchestrator yields the GPU while a render runs"
+    context: |
+      Packet of openspec/changes/resource-aware-agents (design 2918-wpqb). Measure before code: the first task is the probe in tasks.md.
+    next_action: "Measure a slim sub-agent prompt against the NPU 4B's 8192 tokens (exit criterion 1), starting from windows-small's slim-8k."
+    exit_criteria:
+      - "a DELEGATE sub-agent's first turn is at most 8192 tokens by the router's counter and is served by the NPU 4B"
+    verifiable_closure: "a router fixture: a delegate turn with the slim prompt lands on qwen3-it-4b-FLM, not Qwen4"
+    unscoreable: "not yet built; closure is the red-first test named in exit_criteria"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:35Z", host: doris, summary: "packet of 2918-wpqb"}
