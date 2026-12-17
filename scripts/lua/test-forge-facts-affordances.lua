@@ -36,6 +36,33 @@ for _, v in ipairs{ "GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "GIT_PAGER", "PAGE
 end
 T:arm("2 the entrypoint exports non-interactive defaults, outside values kept", #gaps == 0, table.concat(gaps, ","))
 
+-- 4: every overlay file the OpenCode config or a first_turn_prompt names is
+-- copied to that path by the image (2921-xsns: none of the instructions were).
+local function uncopied(containerfile)
+    local dests = {}
+    for src, dst in containerfile:gmatch("\nCOPY config%-overlay/(%S+) /home/forge/%.config%-overlay/(%S+)") do
+        if src == dst then dests[#dests + 1] = dst end
+    end
+    local out, seen = {}, 0
+    for _, f in ipairs{ "config-overlay/opencode/config.json", "local-models-roles.json" } do
+        for p in fs.read("images/default/" .. f):gmatch('"/home/forge/%.config%-overlay/([^"]+)"') do
+            seen = seen + 1
+            local ok = false
+            for _, d in ipairs(dests) do
+                if p == d or (d:sub(-1) == "/" and p:sub(1, #d) == d) then ok = true end
+            end
+            if not ok or not fs.exists("images/default/config-overlay/" .. p) then out[#out + 1] = p end
+        end
+    end
+    return out, seen
+end
+local cf = fs.read("images/default/Containerfile"):gsub("\r\n", "\n")
+local bad, seen = uncopied(cf)
+T:arm("4 the image installs every overlay file OpenCode is pointed at", #bad == 0 and seen >= 12, seen .. " named; missing " .. table.concat(bad, ","))
+local cut = cf:gsub("COPY config%-overlay/opencode/instructions/ /home/forge/%.config%-overlay/[^\n]*\n", "")
+bad = uncopied(cut)
+T:arm("5 MUTATION without the instructions copy arm 4 fails", cut ~= cf and #bad >= 9, tostring(#bad))
+
 local plan = fixture.plan_binary()
 if plan == "" then T:refuse("no-plan-binary") end
 local r = T:run{ plan, "--help", timeout_ms = 30000 }

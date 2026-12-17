@@ -804,7 +804,7 @@ fn a_small_windows_host_takes_windows_small_and_an_explicit_profile_wins() {
 }
 
 #[test]
-fn the_windows_small_policy_starts_on_the_measured_4b_and_offers_no_27b() {
+fn the_windows_small_policy_starts_on_the_npu_4b_and_offers_no_27b() {
     let p = chat_policy(ROLE_MAP_JSON, "windows-small").expect("windows-small profile");
     assert_eq!(p.profile.as_deref(), Some("windows-small"));
     let b27 = "Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0";
@@ -821,9 +821,5 @@ fn the_windows_small_policy_starts_on_the_measured_4b_and_offers_no_27b() {
     );
     assert!(p.roles.contains("qwen3-it-4b-FLM"), "{:?}", p.roles);
     let s = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
-    assert!(
-        s.models.iter().any(|m| m == "Qwen3-4B-Instruct-2507-GGUF"),
-        "{:?}",
-        s.models
-    );
+    assert_eq!(s.models, ["Qwen3-Embedding-0.6B-GGUF", "qwen3-it-4b-FLM"]);
 }
