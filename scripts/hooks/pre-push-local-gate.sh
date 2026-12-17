@@ -335,7 +335,7 @@ while read -r _l _ls _remote_ref _rs; do
             ;;
         refs/attest/native-lint/*)
             # NATIVE-LINT ATTESTATION REFS (order 2112-nlrf). Written by
-            # scripts/attest-native-lint.sh --ref after its clippy run passes: a
+            # scripts/lua/attest-native-lint.lua --ref after its clippy run passes: a
             # PARENTLESS commit whose tree IS the linted crate subtree, named for
             # that subtree's sha. It is not a branch and moves no branch, so the
             # tree stamp measures the wrong subject. Exempt ONLY when the pushed

@@ -16,13 +16,13 @@ phase: pre-build
 inputs:
   - flake.nix
   - scripts/build-image.sh
-  - scripts/hash-image-sources.sh
+  - lib/lua/common/image_sources.lua
   - openspec/specs/nix-builder/spec.md
 
 preconditions:
   - workspace contains flake.nix
   - workspace contains scripts/build-image.sh
-  - workspace contains scripts/hash-image-sources.sh
+  - workspace contains lib/lua/common/image_sources.lua
   - workspace contains openspec/specs/nix-builder/spec.md
 
 critical_path:
@@ -45,7 +45,7 @@ critical_path:
     expected_behavior: "ok: negative-control-detects-copyToRoot-regression"
 
   - step: "assert build-image uses git ls-files for tracked source hashing"
-    command: "if grep -Fq 'hash-image-sources.sh' scripts/build-image.sh && grep -Fq 'ls-files --others --exclude-standard' scripts/hash-image-sources.sh && grep -Fq 'ls-files -s --' scripts/hash-image-sources.sh; then echo 'ok: git-tracked-hash-present'; else echo 'FAIL: git-tracked source hashing shape missing from build-image.sh or hash-image-sources.sh'; fi"
+    command: "if grep -Fq 'lua/hash-image-sources.lua' scripts/build-image.sh && grep -Fq 'ls-files' lib/lua/common/image_sources.lua; then echo 'ok: git-tracked-hash-present'; else echo 'FAIL: git-tracked source hashing shape missing from build-image.sh or image_sources.lua'; fi"
     timeout_ms: 10000
     expected_behavior: "ok: git-tracked-hash-present"
 

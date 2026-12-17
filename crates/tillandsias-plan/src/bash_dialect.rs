@@ -1,4 +1,4 @@
-// @trace order:2872-79zg, order:2872-q4dl, order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
+// @trace order:2872-79zg, order:2872-q4dl, order:2926-q637, order:2927-8rnm, order:761-g36m, order:1582-c32p, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
 //
 // `tillandsias-plan check-bash-dialect`: the bash-3.2 / BSD-tool dialect
 // check, ported from scripts/lua/check-bash-dialect.lua (frozen, byte for
@@ -10,26 +10,21 @@
 //   blocked:bash4-unguarded:<n>                exit 1
 //   blocked:bash-dialect:scan-empty            exit 1
 //   blocked:bash-dialect:scan-files-multiple   exit 1
-//   could-not-run:bash-dialect:<why>           exit 3 (no repo root; delegate failed)
+//   could-not-run:bash-dialect:<why>           exit 3 (no repo root)
 //
-// PORTED IN SLICES (2872-79zg). The Lua prints, per file, its rule groups in a
-// fixed order: MAIN, gnu-date, gnu-du, gnu-sed, bash4-builtin, procsub-source,
-// empty-array, awk-v, case-in-$( ) (two passes), sed-brace/sed-i/stat-c; then
-// the images/ case pass and the site-allowlist notes. A slice ports a PREFIX of
-// that order here. The rest runs in DELEGATE (bash_dialect_unported.lua,
-// embedded), once over the same population; it returns per-file records, and
-// this verb prints its own lines for a file, then the delegate's. Slice 1: the
-// skeleton (env, population, bootstrap count, scan refusals, summary, verdict)
-// and the MAIN group. Slice 2 (2872-q4dl): the regex groups gnu-date, gnu-du,
-// gnu-sed, bash4-builtin, procsub-source, empty-array and awk-v. Slice 3
-// removes the delegate.
+// PORTED IN SLICES (2872-79zg), in the Lua's per-file order: MAIN, gnu-date,
+// gnu-du, gnu-sed, bash4-builtin, procsub-source, empty-array, awk-v,
+// case-in-$( ) (two passes), sed-brace/sed-i/stat-c; then the images/ case
+// pass and the site-allowlist notes. Slice 1: the skeleton (env, population,
+// bootstrap count, scan refusals, summary, verdict) and MAIN. Slice 2
+// (2872-q4dl): the regex groups gnu-date .. awk-v. Slice 3 (2926-q637): both
+// case-in-$( ) passes and the images/ pass. Slice 4 (2927-8rnm): sed-brace,
+// sed-i, stat-c and the site-allowlist notes; the embedded Lua delegate that
+// ran the unported groups is gone, so the whole check is this file.
 
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use regex::Regex;
-
-const DELEGATE: &str = include_str!("bash_dialect_unported.lua");
 
 const PAT_EXPANSION: &str = r"\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(,,|\^\^)";
 const PAT_BUILTIN: &str = r"(^|[^A-Za-z0-9_])(mapfile|readarray)([^A-Za-z0-9_]|$)";
@@ -73,7 +68,7 @@ pub(crate) struct Outcome {
 
 pub(crate) fn run(_args: &[String]) -> ! {
     let o = match repo_root() {
-        Some(root) => decide(&root, &Env::from_process(), &run_delegate),
+        Some(root) => decide(&root, &Env::from_process()),
         None => Outcome {
             stderr: vec![
                 "[check-bash-dialect] no repository root (set TILLANDSIAS_REPO_ROOT, or run inside a checkout)"
@@ -236,103 +231,6 @@ fn sub(t: &str, kv: &[(&str, &str)]) -> String {
     pass(&a, &Regex::new(r"\$\{([A-Za-z_]+)\}").unwrap())
 }
 
-// ── the delegate (unported rule groups) ────────────────────────────────────
-
-/// The delegate's records, split per file.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct Delegated {
-    pub population: usize,
-    /// per file (index 0 = file 1): its diagnostic lines and whether it is bad
-    pub files: Vec<(Vec<String>, bool)>,
-    /// the epilogue's lines and how many of its files were bad
-    pub epilogue: (Vec<String>, usize),
-}
-
-pub(crate) fn parse_delegate(stdout: &str) -> Result<Delegated, String> {
-    let mut d = Delegated::default();
-    let mut in_epilogue = false;
-    let mut saw_verdict = false;
-    for l in stdout.lines() {
-        if let Some(n) = l.strip_prefix("P\t") {
-            d.population = n
-                .parse()
-                .map_err(|_| format!("bad population record '{l}'"))?;
-        } else if let Some(n) = l.strip_prefix("F\t") {
-            let i: usize = n.parse().map_err(|_| format!("bad file record '{l}'"))?;
-            if in_epilogue || i != d.files.len() + 1 {
-                return Err(format!("file record {i} out of order"));
-            }
-            d.files.push((Vec::new(), false));
-        } else if l == "E" {
-            in_epilogue = true;
-        } else if l == "B" {
-            if in_epilogue {
-                d.epilogue.1 += 1;
-            } else if let Some(f) = d.files.last_mut() {
-                f.1 = true;
-            } else {
-                return Err("bad record before any file".into());
-            }
-        } else if let Some(s) = l.strip_prefix("L\t") {
-            if in_epilogue {
-                d.epilogue.0.push(s.to_string());
-            } else if let Some(f) = d.files.last_mut() {
-                f.0.push(s.to_string());
-            } else {
-                return Err("diagnostic before any file".into());
-            }
-        } else if l == "ok:bash-dialect-unported" {
-            saw_verdict = true;
-        } else {
-            return Err(format!("unexpected delegate line '{l}'"));
-        }
-    }
-    if !saw_verdict || !in_epilogue {
-        return Err("the delegate printed no epilogue or no verdict".into());
-    }
-    Ok(d)
-}
-
-/// Run the embedded delegate under this binary's own `script run`.
-fn run_delegate(root: &Path) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!(
-        "check-bash-dialect-unported-{}-{nanos}.lua",
-        std::process::id()
-    ));
-    std::fs::write(&path, DELEGATE).map_err(|e| format!("{}: {e}", path.display()))?;
-    let r = Command::new(exe)
-        .arg("script")
-        .arg("run")
-        .arg(&path)
-        .current_dir(root)
-        .env("TILLANDSIAS_REPO_ROOT", root)
-        .stdin(Stdio::null())
-        .output();
-    let _ = std::fs::remove_file(&path);
-    let r = r.map_err(|e| format!("spawn: {e}"))?;
-    if r.status.code() != Some(0) {
-        return Err(format!(
-            "rc {:?}: {} {}",
-            r.status.code(),
-            String::from_utf8_lossy(&r.stdout)
-                .lines()
-                .last()
-                .unwrap_or(""),
-            String::from_utf8_lossy(&r.stderr)
-                .lines()
-                .take(5)
-                .collect::<Vec<_>>()
-                .join(" | ")
-        ));
-    }
-    Ok(String::from_utf8_lossy(&r.stdout).into_owned())
-}
-
 // ── slice 2 (2872-q4dl): the regex groups after MAIN ───────────────────────
 
 /// grep -n over the code lines: (1-based line, "<n>:<code line>").
@@ -492,13 +390,978 @@ impl Groups {
     }
 }
 
+// ── slice 3 (2926-q637): the case-in-$( ) passes ───────────────────────────
+
+const M_CASEINCS: &str = "[check-bash-dialect] UNPARENTHESISED case pattern inside $( ) in '$f' (bash 3.2 — the only bash macOS ships — ends the substitution at the pattern's ')' and the script does not parse; quoted \"$( )\" passes bash -n, then yields EMPTY or the rest of the line as the value; redded every Mac gate via 84f37ff24, 1413-8bee). Write EVERY arm as (pat), or call a function through $(f):";
+
+/// Lua's `%s`, on a byte.
+fn lua_space_b(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// The Lua's `%f[%w_]word%f[^%w_]`: `word` as a whole ASCII word.
+fn has_word(s: &str, word: &str) -> bool {
+    let w = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let b = s.as_bytes();
+    s.match_indices(word)
+        .any(|(p, _)| (p == 0 || !w(b[p - 1])) && b.get(p + word.len()).is_none_or(|c| !w(*c)))
+}
+
+/// The case-in-$( ) passes (case_in_cs_sites, ml_case_sites), compiled once.
+struct CaseInCs {
+    comment: Regex,
+    esac: Regex,
+    case_line: Regex,
+    arm_tok: Regex,
+    close_paren: Regex,
+    cs_eol: Regex,
+    in_word: Regex,
+    blank: Regex,
+    paren_arm: Regex,
+    case_any: Regex,
+    heredoc: Regex,
+}
+
+const CASE_MARKER: &str = "# case-in-cs: ok";
+
+impl CaseInCs {
+    fn new() -> CaseInCs {
+        let re = |p: &str| Regex::new(p).expect("slice-3 pattern");
+        CaseInCs {
+            comment: re(r"^[[:space:]]*#"),
+            esac: re(r"^[[:space:]]*esac([[:space:];)]|$)"),
+            case_line: re(r"^[[:space:]]*case[[:space:]].*[[:space:]]in[[:space:]]*$"),
+            arm_tok: re(r"^[[:space:]]*[^([:space:]#][^[:space:]]*\)"),
+            close_paren: re(r"^[[:space:]]*\)"),
+            cs_eol: re(PAT_CS_EOL),
+            in_word: re(r"[[:space:]]in([[:space:]]|$)"),
+            blank: re(r"^[[:space:]]*$"),
+            paren_arm: re(r"^[[:space:]]*\([^)]*\)"),
+            case_any: re(r"(^|[;&|(]|[[:space:]])case[[:space:]].*[[:space:]]in([[:space:]]|$)"),
+            heredoc: re("<<(-?)[ \t\n\x0b\x0c\r]*['\"]?([A-Za-z_][A-Za-z0-9_]*)"),
+        }
+    }
+
+    /// The Lua's arms_bad: an arm after `in` that does not open with '('.
+    fn arms_bad(t: &str) -> bool {
+        t.split(";;").any(|seg| {
+            let seg = seg.trim_start_matches(lua_space);
+            !(seg.is_empty() || seg.starts_with("esac") || seg.starts_with(')'))
+                && !seg.starts_with('(')
+        })
+    }
+
+    /// An arm token on a line inside an open case: its line when unparenthesised.
+    fn arm_site(&self, s: &str) -> Option<(bool, usize)> {
+        self.arm_tok.find(s).map(|m| {
+            let tok = m.as_str();
+            (!tok.contains("$(") && !tok.contains('='), m.end())
+        })
+    }
+
+    /// The Lua's case_in_cs_sites: a `$(` and its case on ONE line, or a line
+    /// ending in `$(` followed by a `case … in` line.
+    fn sites(&self, raw: &[&str]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let (mut in_case, mut cs_open) = (0usize, false);
+        for (idx, s) in raw.iter().enumerate() {
+            let nr = idx + 1;
+            if self.comment.is_match(s) || s.contains(CASE_MARKER) {
+                continue;
+            }
+            if in_case > 0 {
+                if self.esac.is_match(s) {
+                    in_case -= 1;
+                    if in_case == 0 {
+                        cs_open = false;
+                    }
+                } else if self.case_line.is_match(s) {
+                    in_case += 1;
+                } else if let Some((true, _)) = self.arm_site(s) {
+                    out.push(nr);
+                }
+                continue;
+            }
+            if cs_open && self.close_paren.is_match(s) {
+                cs_open = false;
+            }
+            if cs_open && self.case_line.is_match(s) {
+                in_case = 1;
+                continue;
+            }
+            if self.cs_eol.is_match(s) {
+                cs_open = true;
+                continue;
+            }
+            let b = s.as_bytes();
+            let mut at = 0usize; // byte offset of `rest` in s
+            while let Some(p) = s[at..].find("$(") {
+                at += p + 2;
+                let rest = &b[at..];
+                let (mut cpos, mut depth) = (None, 1i32);
+                let mut k = 0usize;
+                while k < rest.len() && depth > 0 {
+                    match rest[k] {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        b'c' if rest.len() >= k + 5
+                            && &rest[k..k + 4] == b"case"
+                            && lua_space_b(rest[k + 4])
+                            && (k == 0
+                                || matches!(rest[k - 1], b';' | b'&' | b'|' | b'(')
+                                || lua_space_b(rest[k - 1])) =>
+                        {
+                            cpos = Some(at + k + 5);
+                            break;
+                        }
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if let Some(c) = cpos {
+                    let after = &s[c..];
+                    if let Some(m) = self.in_word.find(after) {
+                        let tail = &after[m.end()..];
+                        if self.blank.is_match(tail) {
+                            in_case = 1;
+                            break;
+                        }
+                        if Self::arms_bad(tail) {
+                            out.push(nr);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The Lua's cs_scan: carry the shell context stack across one line
+    /// (N top / C `$(` / P `(` / S '…' / D "…").
+    fn cs_scan(s: &[u8], st: &mut Vec<u8>) {
+        let (mut i, l, mut prev) = (0usize, s.len(), b' ');
+        let at = |k: usize, lit: &[u8]| s.get(k..k + lit.len()) == Some(lit);
+        while i < l {
+            let top = *st.last().expect("N frame");
+            let next = if top == b'S' {
+                s[i..].iter().position(|&c| c == b'\'')
+            } else {
+                s[i..]
+                    .iter()
+                    .position(|c| matches!(c, b'\\' | b'\'' | b'"' | b'#' | b'$' | b'(' | b')'))
+            };
+            let Some(j) = next.map(|n| n + i) else { break };
+            if j > i {
+                prev = s[j - 1];
+                i = j;
+            }
+            let c = s[i];
+            if top == b'S' {
+                if c == b'\'' {
+                    st.pop();
+                }
+                i += 1;
+            } else if c == b'\\' {
+                i += 2;
+            } else if top == b'D' {
+                if c == b'"' {
+                    st.pop();
+                    i += 1;
+                } else if at(i, b"$((") {
+                    st.extend(*b"PP");
+                    i += 3;
+                } else if at(i, b"$(") {
+                    st.push(b'C');
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else if c == b'\'' {
+                st.push(b'S');
+                i += 1;
+            } else if c == b'"' {
+                st.push(b'D');
+                i += 1;
+            } else if c == b'#' && (lua_space_b(prev) || matches!(prev, b';' | b'&' | b'|' | b'('))
+            {
+                break;
+            } else if at(i, b"$((") {
+                st.extend(*b"PP");
+                i += 3;
+            } else if at(i, b"$(") {
+                st.push(b'C');
+                i += 2;
+            } else if c == b'(' {
+                st.push(b'P');
+                i += 1;
+            } else {
+                if c == b')' && (top == b'C' || top == b'P') {
+                    st.pop();
+                }
+                i += 1;
+            }
+            prev = c;
+        }
+    }
+
+    /// The Lua's ml_case_sites (1582-c32p): a case inside a `$(` left open at
+    /// the end of a line, with heredoc bodies skipped.
+    fn ml_sites(&self, raw: &[&str]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut st: Vec<u8> = vec![b'N'];
+        let (mut hd, mut hd_dash, mut in_case): (Option<String>, bool, usize) = (None, false, 0);
+        for (idx, s0) in raw.iter().enumerate() {
+            let nr = idx + 1;
+            if let Some(h) = &hd {
+                let t = if hd_dash {
+                    s0.trim_start_matches('\t')
+                } else {
+                    s0
+                };
+                if t == h {
+                    hd = None;
+                }
+                continue;
+            }
+            let mut s: String = (*s0).to_string();
+            let top = *st.last().expect("N frame");
+            let mut skip_scan = false;
+            if (top == b'C' || top == b'P')
+                && st.contains(&b'C')
+                && !self.comment.is_match(&s)
+                && !s.contains(CASE_MARKER)
+            {
+                if in_case > 0 {
+                    if self.esac.is_match(&s) {
+                        in_case -= 1;
+                        skip_scan = true;
+                    } else if self.case_line.is_match(&s) {
+                        in_case += 1;
+                        skip_scan = true;
+                    } else if let Some((bad, end)) = self.arm_site(&s) {
+                        if bad {
+                            out.push(nr);
+                        }
+                        s = s[end..].to_string();
+                    } else if let Some(m) = self.paren_arm.find(&s) {
+                        s = s[m.end()..].to_string();
+                    }
+                } else if let Some(m) = self.case_any.find(&s) {
+                    // s:sub(1, a): through the match's first byte (ASCII)
+                    let a = m.start() + 1;
+                    if !s[..a].contains(['\'', '"']) {
+                        let tail = &s[m.end()..];
+                        if self.blank.is_match(tail) {
+                            in_case = 1;
+                            skip_scan = true;
+                        } else {
+                            if Self::arms_bad(tail) {
+                                out.push(nr);
+                            }
+                            let rest = tail.find("esac").map_or("", |e| &tail[e + 4..]);
+                            s = format!("{}{rest}", &s[..a]);
+                        }
+                    }
+                }
+            }
+            if !skip_scan {
+                Self::cs_scan(s.as_bytes(), &mut st);
+                let top = *st.last().expect("N frame");
+                if s.contains("<<")
+                    && !s.contains("<<<")
+                    && top != b'S'
+                    && top != b'D'
+                    && let Some(c) = self.heredoc.captures(&s)
+                {
+                    hd = Some(c[2].to_string());
+                    hd_dash = &c[1] == "-";
+                }
+            }
+        }
+        out
+    }
+
+    /// Both passes over one file, as the per-file loop and the images/ pass
+    /// print them: the one-line sites, then the open-`$(` ones not already named.
+    fn report(f: &str, sites: &[usize], err: &mut Vec<String>) -> bool {
+        if sites.is_empty() {
+            return false;
+        }
+        err.push(sub(M_CASEINCS, &[("f", f)]));
+        err.extend(sites.iter().take(3).map(|n| format!("  {f}:{n}")));
+        true
+    }
+}
+
+// ── slice 4 (2927-8rnm): sed-brace, sed-i, stat-c (1553-x8js) ─────────────
+//
+// Line-based, like the rules above: a command word is found at a COMMAND
+// POSITION (line start, after | ; & ( { ` ! or a keyword) outside quotes, so a
+// string that MENTIONS "sed -i" is not an invocation. Its words are then read
+// with shell quoting; a quoted script left open joins the following lines.
+// Expansions ($x, ${x}, $(..)) read as '1': the rules judge the literal
+// structure, never a value only known at run time. Everything here works on
+// bytes with the Lua's 1-based indices shifted to 0-based, one for one.
+
+const M_SEDBRACE: &str = "[check-bash-dialect] UNTERMINATED sed brace group in '$f' (BSD sed — the sed macOS ships — requires ';' or a newline before EVERY '}', including one closing a nested group; '{p}', '{n;s#a#b#}', '{s/x/y/}' and '{{p;}}' are fatal there: sed prints 'extra characters at the end of ... command', writes NOTHING, and a '> file' redirection leaves an EMPTY file that a cmp-only mutation check reads as a real mutation; 1545-qdb5, 1553-x8js). Write '{p;}', '{n;s#a#b#;}', '{{p;};}':";
+const M_SEDI: &str = "[check-bash-dialect] SUFFIXLESS sed -i in '$f' (BSD sed takes the NEXT argument as the backup suffix, so 'sed -i EXPR file' reads the file name as the script and fails, or edits nothing; 'sed -i \"\" ...' is the BSD spelling and GNU reads the empty string as the script; 1127-waxf, 1553-x8js). Write 'sed EXPR f > f.tmp && mv f.tmp f', or 'sed -i.bak EXPR f && rm -f f.bak':";
+const M_STATC: &str = "[check-bash-dialect] GNU-only stat -c in '$f' with no BSD 'stat -f' fallback in the same expression or function (BSD stat has no -c: it errors, the substitution is EMPTY, and a '|| echo \"\"' or a regex guard turns that into a quiet wrong answer — e.g. an orphaned lease never aged; 1553-x8js). Add '|| stat -f <bsd-format>' or use an mf_* helper from scripts/litmus-stdlib.sh:";
+const M_SITE_NOTE: &str = "[check-bash-dialect] note: site allowlist entry '$key' matched nothing any more — shrink SITE_ALLOWLIST (1553-x8js burndown)";
+
+/// 1553-x8js: SITE allowlist for the sed-brace / sed-i / stat-c rules, for a
+/// site that is justified Linux-only or owned elsewhere and must not be edited
+/// here. A line-level marker ('# stat-c: ok (reason)', '# sed-i: ok (reason)',
+/// '# sed-brace: ok (reason)') is the house pattern when the file may be
+/// edited; this table is for when it may not. Every entry carries a reason,
+/// and an entry that matches nothing is reported, so the list can only shrink.
+/// (key, reason), key = "<path>|<rule>|<literal substring of the offending
+/// line>". Empty since 2861-4m38 (its one entry left with the retired .sh).
+const SITE_ALLOWLIST: &[(&str, &str)] = &[];
+
+const CMD_KEYWORDS: &[&[u8]] = &[
+    b"then", b"do", b"else", b"if", b"elif", b"while", b"until", b"xargs", b"command", b"exec",
+    b"time", b"env", b"!",
+];
+
+fn is_w(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+fn find_byte(s: &[u8], b: u8, from: usize) -> Option<usize> {
+    s.get(from..)?
+        .iter()
+        .position(|c| *c == b)
+        .map(|p| p + from)
+}
+
+/// The Lua's command_sites: positions just past each `word` that starts a
+/// command on line s (the Lua's j, 0-based).
+fn command_sites(s: &[u8], word: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut ctx: Vec<u8> = vec![b'n']; // n(one) / s(ingle) / d(ouble) / '('
+    let l = s.len();
+    let (mut i, mut tokstart) = (0usize, true);
+    let mut prevtok: Vec<u8> = Vec::new();
+    let starts_cs = |i: usize| s.get(i..i + 2) == Some(b"$(");
+    while i < l {
+        let c = s[i];
+        let q = *ctx.last().expect("ctx base");
+        if q == b's' {
+            if c == b'\'' {
+                *ctx.last_mut().expect("ctx base") = b'n';
+            }
+            i += 1;
+        } else if c == b'\\' {
+            i += 2;
+        } else if q == b'd' {
+            if c == b'"' {
+                *ctx.last_mut().expect("ctx base") = b'n';
+                i += 1;
+            } else if starts_cs(i) {
+                ctx.push(b'n');
+                ctx.push(b'(');
+                tokstart = true;
+                prevtok = b"(".to_vec();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if c == b'\'' {
+            *ctx.last_mut().expect("ctx base") = b's';
+            tokstart = false;
+            i += 1;
+        } else if c == b'"' {
+            *ctx.last_mut().expect("ctx base") = b'd';
+            tokstart = false;
+            i += 1;
+        } else if c == b'#' && tokstart {
+            break;
+        } else if c == b')' && ctx.len() >= 2 && ctx[ctx.len() - 2] == b'(' {
+            ctx.pop();
+            ctx.pop();
+            tokstart = false;
+            prevtok = b")".to_vec();
+            i += 1;
+        } else if starts_cs(i) {
+            ctx.push(b'(');
+            ctx.push(b'n');
+            tokstart = true;
+            prevtok = b"(".to_vec();
+            i += 2;
+        } else if b"|;&({`".contains(&c) {
+            tokstart = true;
+            prevtok = vec![c];
+            i += 1;
+        } else if c == b' ' || c == b'\t' {
+            tokstart = true;
+            i += 1;
+        } else if tokstart {
+            let mut j = i;
+            while j < l && !b" \t|;&(){}`'\"<>".contains(&s[j]) {
+                j += 1;
+            }
+            let tok = &s[i..j];
+            // tok:match("([^/]+)$") or tok
+            let bare = match tok.iter().rposition(|c| *c == b'/') {
+                Some(p) if p + 1 < tok.len() => &tok[p + 1..],
+                _ => tok,
+            };
+            let assignment = prevtok
+                .first()
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+                && prevtok
+                    .iter()
+                    .position(|c| !is_w(*c))
+                    .is_some_and(|p| prevtok[p] == b'=');
+            let atcmd = prevtok.is_empty()
+                || prevtok.first().is_some_and(|c| b"|;&({`".contains(c))
+                || CMD_KEYWORDS.contains(&prevtok.as_slice())
+                || assignment;
+            // tok:find("^[%w_./-]*/" .. word .. "$")
+            let pathed = tok.len() > word.len()
+                && tok.ends_with(word)
+                && tok[tok.len() - word.len() - 1] == b'/'
+                && tok[..tok.len() - word.len() - 1]
+                    .iter()
+                    .all(|c| is_w(*c) || b"./-".contains(c));
+            if bare == word && atcmd && (bare == tok || pathed) {
+                out.push(j);
+            }
+            prevtok = tok.to_vec();
+            tokstart = false;
+            if j == i {
+                j = i + 1;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// One shell word: its unquoted value and whether any of it was quoted.
+#[derive(Debug, Clone, PartialEq)]
+struct Word {
+    v: Vec<u8>,
+    q: bool,
+}
+
+/// `$(...)` from the '$' at i: the index just past its balancing ')' (or the end).
+fn skip_cs(t: &[u8], i: usize) -> usize {
+    let (mut depth, mut k) = (0i64, i + 1);
+    loop {
+        match t.get(k) {
+            Some(b'(') => depth += 1,
+            Some(b')') => depth -= 1,
+            _ => {}
+        }
+        k += 1;
+        if depth == 0 || k >= t.len() {
+            return k;
+        }
+    }
+}
+
+/// The Lua's shell_words: the words from position p of the joined text t, and
+/// whether a quote was left open.
+fn shell_words(t: &[u8], p: usize) -> (Vec<Word>, bool) {
+    let mut words = Vec::new();
+    let (mut i, l) = (p, t.len());
+    let at = |k: usize| t.get(k).copied();
+    while i < l {
+        while i < l
+            && (t[i] == b' ' || t[i] == b'\t' || (t[i] == b'\\' && at(i + 1) == Some(b'\n')))
+        {
+            i += if t[i] == b'\\' { 2 } else { 1 };
+        }
+        if i >= l {
+            break;
+        }
+        let c = t[i];
+        if b"|;&)\n<>`#".contains(&c) {
+            break;
+        }
+        if c.is_ascii_digit() {
+            let k = i + t[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if matches!(at(k), Some(b'<' | b'>')) {
+                break;
+            }
+        }
+        let (mut v, mut quoted, start) = (Vec::new(), false, i);
+        while i < l {
+            let c = t[i];
+            if c == b'\'' {
+                let Some(e) = find_byte(t, b'\'', i + 1) else {
+                    return (words, true);
+                };
+                v.extend_from_slice(&t[i + 1..e]);
+                quoted = true;
+                i = e + 1;
+            } else if c == b'"' {
+                quoted = true;
+                i += 1;
+                loop {
+                    if i >= l {
+                        return (words, true);
+                    }
+                    let d = t[i];
+                    let nx = at(i + 1);
+                    if d == b'"' {
+                        i += 1;
+                        break;
+                    } else if d == b'\\' && nx.is_some_and(|x| b"\\\"$`\n".contains(&x)) {
+                        if nx != Some(b'\n') {
+                            v.push(t[i + 1]);
+                        }
+                        i += 2;
+                    } else if d == b'$' && nx == Some(b'{') {
+                        v.push(b'1');
+                        i = find_byte(t, b'}', i).map_or(l, |e| e + 1);
+                    } else if d == b'$' && nx == Some(b'(') {
+                        v.push(b'1');
+                        i = skip_cs(t, i);
+                    } else if d == b'$' && nx.is_some_and(|x| is_w(x) || b"@#?*!-".contains(&x)) {
+                        let rest = &t[i + 1..];
+                        let n = if rest[0].is_ascii_alphabetic() || rest[0] == b'_' {
+                            rest.iter().take_while(|c| is_w(**c)).count()
+                        } else {
+                            1
+                        };
+                        v.push(b'1');
+                        i += 1 + n;
+                    } else {
+                        v.push(d);
+                        i += 1;
+                    }
+                }
+            } else if c == b'\\' {
+                if let Some(x) = at(i + 1) {
+                    v.push(x);
+                }
+                i += 2;
+            } else if c == b'$' && at(i + 1) == Some(b'{') {
+                v.push(b'1');
+                i = find_byte(t, b'}', i).map_or(l, |e| e + 1);
+            } else if c == b'$' && at(i + 1) == Some(b'(') {
+                v.push(b'1');
+                i = skip_cs(t, i);
+            } else if b" \t|;&()\n<>`".contains(&c) {
+                break;
+            } else {
+                v.push(c);
+                i += 1;
+            }
+        }
+        if i == start {
+            // a bare '(' here: the Lua loops forever; stop instead
+            break;
+        }
+        words.push(Word { v, q: quoted });
+    }
+    (words, false)
+}
+
+/// The words of each invocation of `word` on raw line n (joining up to 30
+/// following lines while a quote is left open).
+fn invocations(raw: &[&str], n: usize, word: &[u8]) -> Vec<Vec<Word>> {
+    let mut out = Vec::new();
+    for p in command_sites(raw[n].as_bytes(), word) {
+        let mut t = raw[n].as_bytes().to_vec();
+        let mut last = n;
+        let (mut words, mut open) = shell_words(&t, p);
+        while open && last < (n + 30).min(raw.len() - 1) {
+            last += 1;
+            t.push(b'\n');
+            t.extend_from_slice(raw[last].as_bytes());
+            (words, open) = shell_words(&t, p);
+        }
+        if !open {
+            out.push(words);
+        }
+    }
+    out
+}
+
+/// sed's argv: (scripts, the -i suffix if any, `-i ''` with the empty suffix
+/// as the next word).
+fn sed_argv(words: &[Word]) -> (Vec<Vec<u8>>, Option<Vec<u8>>, bool) {
+    let (mut scripts, mut inplace, mut empty_next, mut explicit) = (Vec::new(), None, false, false);
+    let mut operands: Vec<Vec<u8>> = Vec::new();
+    let next = |k: usize| words.get(k + 1).map(|w| w.v.clone()).unwrap_or_default();
+    let mut k = 0;
+    while k < words.len() {
+        let w = &words[k].v;
+        if w == b"--" {
+            operands.extend(words[k + 1..].iter().map(|w| w.v.clone()));
+            break;
+        } else if w.starts_with(b"--in-place") {
+            inplace = Some(w.strip_prefix(b"--in-place=").unwrap_or(b"").to_vec());
+        } else if w.starts_with(b"--expression=") {
+            scripts.push(w[13..].to_vec());
+            explicit = true;
+        } else if w == b"--expression" {
+            scripts.push(next(k));
+            explicit = true;
+            k += 1;
+        } else if w.starts_with(b"--") {
+        } else if w.len() >= 2 && w[0] == b'-' && !words[k].q {
+            for j in 1..w.len() {
+                let rest = &w[j + 1..];
+                match w[j] {
+                    b'i' => {
+                        inplace = Some(rest.to_vec());
+                        if rest.is_empty()
+                            && words.get(k + 1).is_some_and(|n| n.v.is_empty() && n.q)
+                        {
+                            empty_next = true;
+                        }
+                        break;
+                    }
+                    b'e' => {
+                        if rest.is_empty() {
+                            scripts.push(next(k));
+                            k += 1;
+                        } else {
+                            scripts.push(rest.to_vec());
+                        }
+                        explicit = true;
+                        break;
+                    }
+                    b'f' => {
+                        if rest.is_empty() {
+                            k += 1;
+                        }
+                        explicit = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            operands.push(w.clone());
+        }
+        k += 1;
+    }
+    if !explicit && let Some(o) = operands.into_iter().next() {
+        scripts.push(o);
+    }
+    (scripts, inplace, empty_next)
+}
+
+/// Does a sed script hold a '}' (or nested '}') not preceded by ';' or a
+/// newline? BSD-fatal. Returns the offending fragment.
+fn sed_brace_defect(s: &[u8]) -> Option<&[u8]> {
+    let l = s.len();
+    let at = |k: usize| s.get(k).copied();
+    let (mut i, mut term) = (0usize, true);
+    let nl_from = |k: usize| find_byte(s, b'\n', k).unwrap_or(l);
+    // i points just past the opening delimiter
+    let read_delimited = |i: &mut usize, delim: Option<u8>| {
+        while *i < l {
+            let c = s[*i];
+            if c == b'\\' {
+                *i += 2;
+            } else if Some(c) == delim {
+                *i += 1;
+                return;
+            } else {
+                *i += 1;
+            }
+        }
+    };
+    let flags = |i: &mut usize| {
+        while matches!(at(*i), Some(b'I' | b'M')) {
+            *i += 1;
+        }
+    };
+    let address = |i: &mut usize| -> bool {
+        match at(*i) {
+            Some(c) if c.is_ascii_digit() => {
+                while at(*i).is_some_and(|c| c.is_ascii_digit() || c == b'~') {
+                    *i += 1;
+                }
+            }
+            Some(b'$') => *i += 1,
+            Some(b'+' | b'~') => {
+                *i += 1;
+                while at(*i).is_some_and(|c| c.is_ascii_digit()) {
+                    *i += 1;
+                }
+            }
+            Some(b'/') => {
+                *i += 1;
+                read_delimited(i, Some(b'/'));
+                flags(i);
+            }
+            Some(b'\\') if *i + 1 < l => {
+                let d = at(*i + 1);
+                *i += 2;
+                read_delimited(i, d);
+                flags(i);
+            }
+            _ => return false,
+        }
+        true
+    };
+    while i < l {
+        let c = s[i];
+        if c == b' ' || c == b'\t' {
+            i += 1;
+        } else if c == b';' || c == b'\n' {
+            term = true;
+            i += 1;
+        } else if c == b'}' {
+            if !term {
+                return Some(&s[i.saturating_sub(12)..=i]);
+            }
+            term = false;
+            i += 1;
+        } else {
+            if address(&mut i) {
+                while at(i) == Some(b' ') {
+                    i += 1;
+                }
+                if at(i) == Some(b',') {
+                    i += 1;
+                    while at(i) == Some(b' ') {
+                        i += 1;
+                    }
+                    address(&mut i);
+                }
+            }
+            while matches!(at(i), Some(b' ' | b'!')) {
+                i += 1;
+            }
+            let Some(c) = at(i) else { break };
+            match c {
+                b'{' => {
+                    term = true;
+                    i += 1;
+                }
+                // an address before '}' is malformed anyway; judged above
+                b'}' => {}
+                b'#' => i = nl_from(i),
+                b's' | b'y' => {
+                    let d = at(i + 1);
+                    i += 2;
+                    read_delimited(&mut i, d);
+                    read_delimited(&mut i, d);
+                    if c == b's' {
+                        while at(i).is_some_and(|c| b"gpiIeEmM".contains(&c) || c.is_ascii_digit())
+                        {
+                            i += 1;
+                        }
+                        if at(i) == Some(b'w') {
+                            i = nl_from(i);
+                        }
+                    }
+                    term = false;
+                }
+                b'a' | b'i' | b'c' => {
+                    // text runs to the end of the line (and on, while lines end in '\')
+                    let mut e = i;
+                    i = loop {
+                        match find_byte(s, b'\n', e + 1) {
+                            Some(p) if s[p - 1] == b'\\' => e = p,
+                            Some(p) => break p,
+                            None => break l,
+                        }
+                    };
+                    term = false;
+                }
+                b'b' | b't' | b'T' | b':' => {
+                    let mut e = i + 1;
+                    while e < l && s[e] != b';' && s[e] != b'\n' {
+                        e += 1;
+                    }
+                    if s[i + 1..e].contains(&b'}') {
+                        return Some(&s[i..e]);
+                    }
+                    i = e;
+                    term = false;
+                }
+                b'r' | b'R' | b'w' | b'W' => {
+                    i = nl_from(i);
+                    term = false;
+                }
+                _ => {
+                    i += 1;
+                    term = false;
+                    if matches!(c, b'q' | b'Q' | b'l' | b'L') {
+                        while matches!(at(i), Some(b'0'..=b'9' | b' ')) {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// stat invocations on raw line n: (any GNU -c/--format/--printf, any BSD -f
+/// format — a '-f' NOT followed by '-c', which is GNU's file-system mode).
+fn stat_kinds(raw: &[&str], n: usize) -> (bool, bool) {
+    let (mut gnu, mut bsd) = (false, false);
+    for words in invocations(raw, n, b"stat") {
+        for (k, w) in words.iter().enumerate() {
+            let v = &w.v;
+            if v.starts_with(b"--format") || v.starts_with(b"--printf") {
+                gnu = true;
+            } else if v.len() >= 2 && v[0] == b'-' && v[1].is_ascii_alphabetic() && !w.q {
+                let f = v[1..].iter().position(|c| *c == b'f').map(|p| p + 1);
+                let cpos = v[1..].iter().position(|c| *c == b'c').map(|p| p + 1);
+                if let Some(c) = cpos
+                    && f.is_none_or(|f| f > c)
+                {
+                    gnu = true;
+                }
+                if let Some(f) = f {
+                    let nxt: &[u8] = if f + 1 < v.len() {
+                        &v[f + 1..]
+                    } else {
+                        words.get(k + 1).map_or(b"", |w| w.v.as_slice())
+                    };
+                    if nxt.starts_with(b"-c") || nxt.starts_with(b"--format") {
+                        gnu = true;
+                    } else {
+                        bsd = true;
+                    }
+                }
+            }
+        }
+    }
+    (gnu, bsd)
+}
+
+/// The sed/stat rules' compiled patterns.
+struct X8js {
+    func_head: Regex,
+    func_kw: Regex,
+    stat_gnu: Regex,
+    marker_sedi: Regex,
+    marker_brace: Regex,
+    marker_statc: Regex,
+}
+
+impl X8js {
+    fn new() -> X8js {
+        let re = |p: &str| Regex::new(p).expect("slice-4 pattern");
+        // Lua's %s, ASCII
+        const S: &str = r"[ \t\n\x0B\x0C\r]";
+        let marker = |name: &str| re(&format!(r"#[[:space:]]*{name}: ok \(.*[^[:space:]].*\)"));
+        X8js {
+            func_head: re(&format!(
+                r"^({S}*)[A-Za-z_][A-Za-z0-9_:\-]*{S}*\(\){S}*\{{?{S}*$"
+            )),
+            func_kw: re(&format!(r"^({S}*)function{S}+[A-Za-z_][A-Za-z0-9_:\-]*")),
+            stat_gnu: re(&format!(r"stat{S}.*(-[A-Za-z]*c|--format|--printf)")),
+            marker_sedi: marker("sed-i"),
+            marker_brace: marker("sed-brace"),
+            marker_statc: marker("stat-c"),
+        }
+    }
+
+    /// Lines (h, e) of the function enclosing line n; None at top level.
+    fn enclosing_function(&self, raw: &[&str], n: usize) -> Option<(usize, usize)> {
+        for h in (0..=n).rev() {
+            let c = self
+                .func_head
+                .captures(raw[h])
+                .or_else(|| self.func_kw.captures(raw[h]));
+            if let Some(c) = c {
+                let ind = c.get(1).map_or("", |m| m.as_str());
+                for (e, l) in raw.iter().enumerate().skip(h + 1) {
+                    if l.strip_prefix(ind).is_some_and(|r| r.starts_with('}')) {
+                        if e >= n {
+                            return Some((h, e));
+                        }
+                        break;
+                    }
+                }
+                return None;
+            }
+        }
+        None
+    }
+
+    /// The Lua's x8js_sites: (sed-brace, sed-i, stat-c) hits as "<n>:<line>".
+    fn sites(
+        &self,
+        f: &str,
+        raw: &[&str],
+        hits: &mut std::collections::HashSet<&'static str>,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let fkey = f.strip_prefix("./").unwrap_or(f);
+        let (mut brace, mut sedi, mut statc) = (Vec::new(), Vec::new(), Vec::new());
+        let mut allowed = |rule: &str, line: &str| {
+            for (k, _) in SITE_ALLOWLIST {
+                let mut parts = k.splitn(3, '|');
+                let (kf, kr, lit) = (parts.next(), parts.next(), parts.next());
+                if kf == Some(fkey) && kr == Some(rule) && lit.is_some_and(|l| line.contains(l)) {
+                    hits.insert(k);
+                    return true;
+                }
+            }
+            false
+        };
+        let mut cache: std::collections::HashMap<usize, (bool, bool)> = Default::default();
+        let mut kinds = |n: usize| *cache.entry(n).or_insert_with(|| stat_kinds(raw, n));
+        for (n, line) in raw.iter().enumerate() {
+            if line.trim_start_matches(lua_space).starts_with('#') {
+                continue;
+            }
+            if has_word(line, "sed") {
+                for words in invocations(raw, n, b"sed") {
+                    let (scripts, inplace, empty_next) = sed_argv(&words);
+                    if inplace.is_some_and(|ip| ip.is_empty() || empty_next)
+                        && !self.marker_sedi.is_match(line)
+                        && !allowed("sed-i", line)
+                    {
+                        sedi.push(format!("{}:{line}", n + 1));
+                    }
+                    // several -e scripts are ONE script joined by newlines, as sed reads them
+                    let sc = scripts.join(&b'\n');
+                    if let Some(bad) = sc.contains(&b'}').then(|| sed_brace_defect(&sc)).flatten()
+                        && !self.marker_brace.is_match(line)
+                        && !allowed("sed-brace", line)
+                    {
+                        brace.push(format!(
+                            "{}:{line}   <-- '{}'",
+                            n + 1,
+                            String::from_utf8_lossy(bad)
+                        ));
+                    }
+                }
+            }
+            if has_word(line, "stat")
+                && self.stat_gnu.is_match(line)
+                && kinds(n).0
+                && !self.marker_statc.is_match(line)
+                && !allowed("stat-c", line)
+            {
+                let (lo, hi) = (n.saturating_sub(3), (n + 3).min(raw.len() - 1));
+                let bsd_on = |j: usize, kinds: &mut dyn FnMut(usize) -> (bool, bool)| {
+                    raw[j].contains("stat") && kinds(j).1
+                };
+                let mut found = (lo..=hi).any(|j| bsd_on(j, &mut kinds));
+                if !found && let Some((fh, fe)) = self.enclosing_function(raw, n) {
+                    found = (fh..=fe).any(|j| bsd_on(j, &mut kinds));
+                }
+                if !found {
+                    statc.push(format!("{}:{line}", n + 1));
+                }
+            }
+        }
+        (brace, sedi, statc)
+    }
+}
+
 // ── the decision ────────────────────────────────────────────────────────────
 
-pub(crate) fn decide(
-    root: &Path,
-    env: &Env,
-    delegate: &dyn Fn(&Path) -> Result<String, String>,
-) -> Outcome {
+pub(crate) fn decide(root: &Path, env: &Env) -> Outcome {
     let mut o = Outcome::default();
     let blocked = |mut o: Outcome, v: &str| {
         o.verdict = v.to_string();
@@ -578,28 +1441,6 @@ pub(crate) fn decide(
         return blocked(o, "blocked:bash-dialect:scan-empty");
     }
 
-    let delegated = match delegate(root).and_then(|s| parse_delegate(&s)) {
-        Ok(d) if d.population == files.len() && d.files.len() == files.len() => d,
-        Ok(d) => {
-            o.stderr.push(format!(
-                "[check-bash-dialect] the unported-rules delegate read a population of {} files, this verb {} (2872-79zg)",
-                d.population,
-                files.len()
-            ));
-            o.verdict = "could-not-run:bash-dialect:delegate-population".into();
-            o.code = 3;
-            return o;
-        }
-        Err(e) => {
-            o.stderr.push(format!(
-                "[check-bash-dialect] the unported-rules delegate failed (2872-79zg): {e}"
-            ));
-            o.verdict = "could-not-run:bash-dialect:delegate".into();
-            o.code = 3;
-            return o;
-        }
-    };
-
     // ── per file ──
     let trigger = Regex::new(
         &("(?m)".to_string()
@@ -625,16 +1466,24 @@ pub(crate) fn decide(
         Regex::new(&[PAT_EXPANSION, PAT_BUILTIN, PAT_ASSOC, PAT_PRINTF_T].join("|")).expect("MAIN");
     let guard_re = Regex::new(r"BASH_VERSINFO|# bash-dialect: dual").expect("guard");
     let g = Groups::new();
+    let cs = CaseInCs::new();
+    let x8 = X8js::new();
+    let mut site_hits = std::collections::HashSet::new();
 
     let (mut unguarded, mut allowlisted_hits) = (0usize, 0usize);
-    for (i, f) in files.iter().enumerate() {
+    for f in &files {
         let base = f.rsplit('/').next().unwrap_or(f);
         let allowlisted = ALLOWLIST.contains(&base);
-        let src = read(root, f).filter(|s| allowlisted || trigger.is_match(s));
+        let full = read(root, f);
+        let src = full
+            .as_deref()
+            .filter(|s| allowlisted || trigger.is_match(s));
+        let judged =
+            base != "check-bash-dialect.sh" && !base.starts_with("test-check-bash-dialect");
         let mut file_bad = false;
-        if let Some(src) = src.as_deref()
-            && base != "check-bash-dialect.sh"
-            && !base.starts_with("test-check-bash-dialect")
+        let mut cc_seen: Vec<usize> = Vec::new();
+        if let Some(src) = src
+            && judged
         {
             let guard = src.lines().take(40).any(|l| guard_re.is_match(l));
             let raw = lines_of(src);
@@ -659,15 +1508,73 @@ pub(crate) fn decide(
             if g.judge(f, src, &raw, &code, &mut o.stderr) {
                 file_bad = true;
             }
+            cc_seen = cs.sites(&raw);
+            if CaseInCs::report(f, &cc_seen, &mut o.stderr) {
+                file_bad = true;
+            }
         }
-        let (lines, bad) = &delegated.files[i];
-        o.stderr.extend(lines.iter().cloned());
-        if file_bad || *bad {
+        // 1582-c32p: the open-$( case pass reads every file that has a `case`
+        // and a `$(`, whatever the TRIGGER said, and names only lines the
+        // one-line pass did not already name.
+        if let Some(full) = full.as_deref()
+            && judged
+            && has_word(full, "case")
+            && full.contains("$(")
+        {
+            let extra: Vec<usize> = cs
+                .ml_sites(&lines_of(full))
+                .into_iter()
+                .filter(|n| !cc_seen.contains(n))
+                .collect();
+            if CaseInCs::report(f, &extra, &mut o.stderr) {
+                file_bad = true;
+            }
+        }
+        // 1553-x8js: the sed/stat rules read EVERY file, whatever the TRIGGER said.
+        if let Some(full) = full.as_deref()
+            && judged
+            && (has_word(full, "sed") || has_word(full, "stat"))
+        {
+            let (xb, xi, xs) = x8.sites(f, &lines_of(full), &mut site_hits);
+            for (msg, hits) in [(M_SEDBRACE, xb), (M_SEDI, xi), (M_STATC, xs)] {
+                if !hits.is_empty() {
+                    o.stderr.push(sub(msg, &[("f", f)]));
+                    o.stderr.extend(hits.into_iter().take(3));
+                    file_bad = true;
+                }
+            }
+        }
+        if file_bad {
             unguarded += 1;
         }
     }
-    o.stderr.extend(delegated.epilogue.0.iter().cloned());
-    unguarded += delegated.epilogue.1;
+    // 1582-c32p: images/**/*.sh are read for the case-in-$( ) rule ONLY (a
+    // library a host SOURCES is parsed by /bin/bash 3.2 on a Mac).
+    if !scan_dir_set {
+        for f in walk(root, "images", ".sh").unwrap_or_default() {
+            let Some(src) = read(root, &f) else { continue };
+            if !(has_word(&src, "case") && src.contains("$(")) {
+                continue;
+            }
+            let raw = lines_of(&src);
+            let mut cc = cs.sites(&raw);
+            for n in cs.ml_sites(&raw) {
+                if !cc.contains(&n) {
+                    cc.push(n);
+                }
+            }
+            if CaseInCs::report(&f, &cc, &mut o.stderr) {
+                unguarded += 1;
+            }
+        }
+    }
+    if !scan_dir_set {
+        for (k, _) in SITE_ALLOWLIST {
+            if !site_hits.contains(k) {
+                o.stderr.push(sub(M_SITE_NOTE, &[("key", k)]));
+            }
+        }
+    }
 
     if unguarded > 0 {
         o.stderr
@@ -701,17 +1608,6 @@ mod tests {
         d
     }
 
-    /// A delegate that reports `n` clean files.
-    fn clean(n: usize) -> impl Fn(&Path) -> Result<String, String> {
-        move |_| {
-            let mut s = format!("P\t{n}\n");
-            for i in 1..=n {
-                s += &format!("F\t{i}\n");
-            }
-            Ok(s + "E\nok:bash-dialect-unported\n")
-        }
-    }
-
     #[test]
     fn main_group_refuses_an_unguarded_expansion_and_passes_a_guarded_one() {
         let d = scratch("main");
@@ -725,7 +1621,7 @@ mod tests {
             "#!/bin/bash\n[ \"${BASH_VERSINFO[0]}\" -lt 4 ] && exit 3\necho \"${x^^}\"\n",
         )
         .unwrap();
-        let o = decide(&d, &Env::default(), &clean(2));
+        let o = decide(&d, &Env::default());
         assert_eq!(o.verdict, "blocked:bash4-unguarded:1");
         assert_eq!(o.code, 1);
         assert_eq!(o.stderr[0], "population=2 bootstrap=0");
@@ -738,56 +1634,24 @@ mod tests {
     }
 
     #[test]
-    fn delegate_lines_follow_the_files_own_and_its_bad_flag_counts() {
-        let d = scratch("merge");
-        std::fs::write(d.join("scripts/a.sh"), "mapfile -t x < f\n").unwrap();
-        let del = |_: &Path| {
-            Ok(
-                "P\t1\nF\t1\nL\tlater rule\nB\nE\nL\tnote\nB\nok:bash-dialect-unported\n"
-                    .to_string(),
-            )
-        };
-        let o = decide(&d, &Env::default(), &del);
-        assert_eq!(o.verdict, "blocked:bash4-unguarded:2");
-        // MAIN's header and hit, then the ported bash4-builtin group's
-        assert!(o.stderr[3].contains("UNEXEMPTED bash-4 builtin"));
-        assert_eq!(o.stderr[5], "later rule");
-        assert_eq!(o.stderr[6], "note");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn scan_refusals_never_run_the_delegate() {
+    fn scan_refusals() {
         let d = scratch("empty");
-        let never = |_: &Path| -> Result<String, String> { panic!("delegate ran") };
         let env = Env {
             scan_files: Some("a b".into()),
             ..Env::default()
         };
         assert_eq!(
-            decide(&d, &env, &never).verdict,
+            decide(&d, &env).verdict,
             "blocked:bash-dialect:scan-files-multiple"
         );
         let env = Env {
             scan_dir: Some("nowhere".into()),
             ..Env::default()
         };
-        let o = decide(&d, &env, &never);
+        let o = decide(&d, &env);
         assert_eq!(
             (o.verdict.as_str(), o.code),
             ("blocked:bash-dialect:scan-empty", 1)
-        );
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn a_population_mismatch_is_could_not_run() {
-        let d = scratch("pop");
-        std::fs::write(d.join("scripts/a.sh"), "echo ok\n").unwrap();
-        let o = decide(&d, &Env::default(), &clean(2));
-        assert_eq!(
-            (o.verdict.as_str(), o.code),
-            ("could-not-run:bash-dialect:delegate-population", 3)
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -840,6 +1704,80 @@ mod tests {
         );
         let (_, err) = judge("awk -v t=\"$x\" 'BEGIN { split(t, T, \"\\n\") }'\n");
         assert_eq!(err[1], "  s/x.sh:1:t");
+    }
+
+    /// Slice 3: the one-line pass, the open-$( pass (heredocs and quotes
+    /// skipped), and the images/ pass, counted after the per-file loop.
+    #[test]
+    fn slice3_case_in_cs_passes() {
+        let cs = CaseInCs::new();
+        let one = |src: &str| cs.sites(&lines_of(src));
+        let ml = |src: &str| cs.ml_sites(&lines_of(src));
+        assert_eq!(one("x=$(case \"$1\" in /*) a ;; *) r ;; esac)\n"), vec![1]);
+        assert!(one("x=$(case \"$1\" in (/*) a ;; (*) r ;; esac)\n").is_empty());
+        assert_eq!(
+            one("x=$(\n  case \"$1\" in\n    /*) a ;;\n  esac\n)\n"),
+            vec![3]
+        );
+        assert!(one("x=$(case \"$1\" in /*) a ;; esac) # case-in-cs: ok (f)\n").is_empty());
+        let open = "v=\"$(git log | while read -r a b; do\n  case \"$a\" in o | h) continue ;; esac\ndone)\"\n";
+        assert!(one(open).is_empty());
+        assert_eq!(ml(open), vec![2]);
+        assert!(ml(&open.replace("in o | h)", "in (o | h)")).is_empty());
+        // a heredoc body and a single-quoted $( never open one
+        assert!(ml("cat <<EOF\nv=$(git x |\n  case a in b) ;; esac\nEOF\n").is_empty());
+        assert!(ml("awk '$(x\n  case a in b) ;; esac\n'\n").is_empty());
+        assert!(has_word("a case b", "case") && !has_word("cases", "case"));
+
+        let d = scratch("images");
+        std::fs::write(d.join("scripts/a.sh"), "echo ok\n").unwrap();
+        std::fs::create_dir_all(d.join("images/x")).unwrap();
+        std::fs::write(d.join("images/x/p.sh"), open).unwrap();
+        let o = decide(&d, &Env::default());
+        assert_eq!(o.verdict, "blocked:bash4-unguarded:1");
+        assert!(o.stderr[1].contains("inside $( ) in 'images/x/p.sh'"));
+        assert_eq!(o.stderr[2], "  images/x/p.sh:2");
+        let env = Env {
+            scan_dir: Some("scripts".into()),
+            ..Env::default()
+        };
+        assert_eq!(decide(&d, &env).verdict, "ok:bash-dialect-clean");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Slice 4: sed-brace, sed-i and stat-c name their positives, honour
+    /// their markers, and read shell words rather than mentions.
+    #[test]
+    fn slice4_sed_and_stat_rules() {
+        let x = X8js::new();
+        let mut hits = std::collections::HashSet::new();
+        let mut run = |src: &str| x.sites("s/x.sh", &lines_of(src), &mut hits);
+        let (b, _, _) = run("sed -n '/a/{p}' f\n");
+        assert_eq!(b, vec!["1:sed -n '/a/{p}' f   <-- '/a/{p}'"]);
+        assert!(run("sed -n '/a/{p;}' f\n").0.is_empty());
+        assert!(run("sed -n '/a/{\np\n}' f\n").0.is_empty());
+        assert!(
+            run("sed -n '/a/{p}' f # sed-brace: ok (gnu only)\n")
+                .0
+                .is_empty()
+        );
+        assert_eq!(run("sed -n '/a/{p}' f # sed-brace: ok\n").0.len(), 1);
+        assert_eq!(run("sed -i 's/a/b/' f\n").1, vec!["1:sed -i 's/a/b/' f"]);
+        assert_eq!(run("sed -i '' 's/a/b/' f\n").1.len(), 1);
+        assert!(
+            run("sed -i.bak 's/a/b/' f\necho \"sed -i x\"\n")
+                .1
+                .is_empty()
+        );
+        assert_eq!(run("m=$(stat -c %Y f || echo '')\n").2.len(), 1);
+        assert!(run("m=$(stat -c %Y f || stat -f %m f)\n").2.is_empty());
+        assert!(
+            run("f() {\n  stat -c %Y \"$1\"\n  :\n  :\n  :\n  :\n  stat -f %m \"$1\"\n}\n")
+                .2
+                .is_empty()
+        );
+        assert_eq!(run("t=$(stat -f -c %T d)\n").2.len(), 1);
+        assert!(SITE_ALLOWLIST.iter().all(|(_, why)| !why.trim().is_empty()));
     }
 
     #[test]

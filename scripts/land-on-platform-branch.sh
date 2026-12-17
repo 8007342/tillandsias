@@ -305,7 +305,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # gate compiles the macOS tray as STUBS and cannot lint it (measured: a
     # Linux clippy for aarch64-apple-darwin dies in ring's build script), so a
     # relayed useless_format reddened trunk for every Mac. The check requires
-    # an attestation from scripts/attest-native-lint.sh for the exact content
+    # an attestation from scripts/lua/attest-native-lint.lua for the exact content
     # being landed, and its verdict says it was attested, not re-run here.
     if [ -f scripts/lua/check-native-lint-attested.lua ]; then
         _nl_rc=0
@@ -322,7 +322,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
             _nl_verdict="$(grep -m1 -E '^(refused|could-not-run):' <<<"$_nl_out")" || _nl_verdict="$_nl_out"
             echo "refused:land:native-lint — ${_nl_verdict%%$'\n'*}" >&2
             _afford "this change touches a cfg-gated platform crate that this gate cannot lint, and no host attested a native lint of this content (1235-rfub)" \
-                "on the crate's platform, run scripts/attest-native-lint.sh on this ref, push it, then re-run; with no such host awake the land waits, or re-run with TILLANDSIAS_NATIVE_LINT_UNATTESTED=\"<reason>\" to land it as debt recorded on the landed history"
+                "on the crate's platform, run tillandsias-plan script run scripts/lua/attest-native-lint.lua on this ref, push it, then re-run; with no such host awake the land waits, or re-run with TILLANDSIAS_NATIVE_LINT_UNATTESTED=\"<reason>\" to land it as debt recorded on the landed history"
             exit 9
         fi
         # The named override: land, but write the debt into the landed history.
