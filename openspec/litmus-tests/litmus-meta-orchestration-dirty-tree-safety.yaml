@@ -67,7 +67,7 @@ critical_path:
     # See plan/issues/hash-image-sources-fixture-windows-portability-2026-08-16.md.
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-hash-image-sources.lua 2>&1"
     timeout_ms: 90000
-    expected_behavior: "ok:hash-image-sources:12 arms"
+    expected_behavior: "ok:hash-image-sources:16 arms"
 
 observability:
   traces:

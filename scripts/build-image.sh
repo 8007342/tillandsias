@@ -345,18 +345,65 @@ _remove_stale_image_tags() {
 _remove_stale_hashes
 
 IMAGE_DIR="${CONTAINERFILE%/*}"
+# 2924-5j9m: the source hash with no plan binary: a checkout where nothing is
+# built yet. The same value as lib/lua/common/image_sources.lua, which says why
+# each part is hashed; test-hash-image-sources.lua arm 13 holds the two equal.
+# A git that fails is refused in both, never read as an empty list.
+_hash_sources_without_plan() { # <image> <image dir> <root>
+    local root="$3" rel="${2#"$3"/}" list line meta mode type f p sha=(sha256sum)
+    local dirs=("$rel") copied=() manifest=("layer-policy:squash-new")
+    command -v sha256sum >/dev/null 2>&1 || sha=(shasum -a 256)
+    if [[ "$1" == forge ]]; then
+        copied=(skills cheatsheets cheatsheet-sources)
+        dirs+=("${copied[@]}")
+    fi
+    if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        list="$(git -C "$root" ls-files --others --exclude-standard -- "${dirs[@]}")" || return 1
+        [[ -z "$list" ]] || { echo "untracked image source files: $list" >&2; return 1; }
+        if [[ ${#copied[@]} -gt 0 ]]; then
+            list="$(git -C "$root" ls-files --others --ignored --exclude-standard -- "${copied[@]}")" || return 1
+            [[ -z "$list" ]] || { echo "ignored files would be copied into the image: $list" >&2; return 1; }
+        fi
+        list="$(git -C "$root" -c core.quotePath=false ls-files -s -- "${dirs[@]}")" || return 1
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            meta="${line%%$'\t'*}"; rel="${line#*$'\t'}"; mode="${meta%% *}"; meta="${meta#* }"
+            case "$mode" in 120000) type=symlink ;; 100755|100644) type=file ;; *) type="" ;; esac
+            if [[ -z "$type" || "$rel" == \"* ]]; then echo "unsupported image source: $line" >&2; return 1; fi
+            p="$("${sha[@]}" < <(printf '%s' "$rel"))" || return 1
+            manifest+=("${p%% *}:$type:$mode:${meta%% *}")
+        done <<<"$list"
+    else
+        for rel in "${dirs[@]}"; do
+            [[ -d "$root/$rel" ]] || continue
+            while IFS= read -r -d '' f; do
+                mode="$(stat -c '%a' "$f" 2>/dev/null)" || mode="$(stat -f '%Lp' "$f")" || return 1
+                p="$("${sha[@]}" < <(printf '%s' "${f#"$root"/}"))" || return 1
+                if [[ -L "$f" ]]; then type=symlink; line="$("${sha[@]}" < <(readlink "$f"))" || return 1
+                else type=file; line="$("${sha[@]}" <"$f")" || return 1; fi
+                manifest+=("${p%% *}:$type:$mode:${line%% *}")
+            done < <(find "$root/$rel" \( -type f -o -type l \) -print0)
+        done
+    fi
+    [[ ${#manifest[@]} -gt 1 ]] || { echo "no source files for image $1" >&2; return 1; }
+    p="$("${sha[@]}" < <(LC_ALL=C sort < <(printf '%s\n' "${manifest[@]}")))" || return 1
+    printf '%s\n' "${p%% *}"
+}
+
 _hash_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _hash_plan=""
 case "$_hash_plan" in ./*) _hash_plan="$ROOT/${_hash_plan#./}" ;; esac
-if [[ -z "$_hash_plan" ]]; then
-    _error "no tillandsias-plan binary runs here, and the image's source hash needs it"
-    _error "  remedy: cargo build --release -p tillandsias-plan (on an immutable host through scripts/with-tillandsias-builder.sh), then re-run"
+_hash_rc=0
+if [[ -n "$_hash_plan" ]]; then
+    CURRENT_HASH="$("$_hash_plan" script run "$SCRIPT_DIR/lua/hash-image-sources.lua" -- "$IMAGE_NAME" "$IMAGE_DIR" "$ROOT")" || _hash_rc=$?
+    CURRENT_HASH="${CURRENT_HASH##*ok:image-sources:}"
+else
+    CURRENT_HASH="$(_hash_sources_without_plan "$IMAGE_NAME" "$IMAGE_DIR" "$ROOT")" || _hash_rc=$?
+fi
+if [[ "$_hash_rc" -ne 0 || -z "$CURRENT_HASH" ]]; then
+    _error "the sources of image $IMAGE_NAME could not be hashed, so nothing was built: ${CURRENT_HASH##*$'\n'}"
+    _error "  remedy: fix the cause printed above, then re-run"
     exit 1
 fi
-CURRENT_HASH="$("$_hash_plan" script run "$SCRIPT_DIR/lua/hash-image-sources.lua" -- "$IMAGE_NAME" "$IMAGE_DIR" "$ROOT")" || {
-    _error "the sources of image $IMAGE_NAME could not be hashed: ${CURRENT_HASH##*$'\n'}"
-    exit 1
-}
-CURRENT_HASH="${CURRENT_HASH##*ok:image-sources:}"
 
 if [[ -z "$FLAG_TAG" ]]; then
     IMAGE_CANONICAL_TAG="${IMAGE_LABEL_PREFIX}:${CURRENT_HASH}"

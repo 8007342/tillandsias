@@ -20,6 +20,9 @@
 --               it answered no-sources, which became the image's tag (2924-5j9m)
 --  11 NONE      an image directory with no source files is refused, not hashed
 --  12 PLAIN     outside git the files are hashed themselves: the value the .sh gave
+--  13 NO PLAN   build-image.sh's own hash, for a checkout with no plan binary, is
+--               the same value for every image here and for a plain tree, and
+--               refuses what the Lua refuses. The function is taken from the script.
 --
 -- Arms 4 and 5 compare with the hash taken BEFORE arm 3, as the .sh did, but
 -- arm 3's staged mode stays in the index there, so either would pass on the mode
@@ -111,7 +114,42 @@ put("images/default/Containerfile", "FROM scratch\ngenuinely new line\n")
 git("add", "images/default/Containerfile")
 local real = hash()
 T:arm("9 CONTROL a real staged change moves it", real ~= base, real)
+local block, open = {}, false
+for _, l in ipairs(text.lines(fs.read("scripts/build-image.sh"))) do
+    if l:find("^_hash_sources_without_plan%(%)") then open = true end
+    if open then block[#block + 1] = l; if l == "}" then break end end
+end
+if #block < 10 then T:refuse("no-fallback", "build-image.sh has no _hash_sources_without_plan") end
+block = "set -euo pipefail\n" .. table.concat(block, "\n") .. '\n_hash_sources_without_plan "$@"\n'
+local function bare(root, name, dir)
+    local r = T:run{ fixture.posix_shell(), "-s", "--", name, root .. "/images/" .. dir, root, stdin = block, timeout_ms = 120000 }
+    return r.code, text.trim(r.stdout or ""), r.stderr or ""
+end
+local n13, bad13 = 0, {}
+local function same(root, name, dir)
+    local c1, h1, e1 = hash_rc(root, name, dir)
+    local c2, h2, e2 = bare(root, name, dir)
+    n13 = n13 + 1
+    if c1 ~= 0 or c2 ~= 0 or h1 ~= h2 then bad13[#bad13 + 1] = name .. ": " .. c1 .. " " .. h1 .. e1 .. " / " .. c2 .. " " .. h2 .. e2 end
+end
+for _, l in ipairs(text.lines(T:must{ "git", "-C", ROOT, "ls-files", "images/*/Containerfile" }.stdout)) do
+    local d = l:match("^images/([^/]+)/Containerfile$")
+    if d then same(ROOT, d == "default" and "forge" or d, d) end
+end
+put("skills/meta/caf\195\169 x.md", "a name git quotes\n"); git("add", "skills")
+same(R.abs, "forge", "default")
+T:arm("13 NO PLAN build-image.sh's own hash is the same for every image", n13 > 10 and #bad13 == 0, n13 .. " compared; " .. table.concat(bad13, " | "))
+put("skills/meta/untracked.md", "x\n")
+local u1, _, ue = bare(R.abs, "forge", "default")
+T:must({ "rm", R.abs .. "/skills/meta/untracked.md" })
+put("skills/meta/ignored.tmp", "x\n")
+local u2 = bare(R.abs, "forge", "default")
+T:must({ "rm", R.abs .. "/skills/meta/ignored.tmp" })
+T:arm("13 NO PLAN an untracked or ignored skill is refused there too", u1 ~= 0 and u2 ~= 0 and ue:find("untracked.md", 1, true), tostring(u1) .. " " .. tostring(u2) .. ue)
+
 fs.write(R.rel .. "/.git/index", "garbage")
+local gc, go = bare(R.abs, "forge", "default")
+T:arm("13 NO PLAN a git that cannot list is refused there too, never no-sources", gc ~= 0 and go == "", tostring(gc) .. " " .. go)
 local o, e
 rc, o, e = hash_rc(R.abs)
 T:arm("10 GIT a git that cannot list the sources is refused", rc == 1 and o == "refused:image-sources:forge" and e:find("git ls-files failed", 1, true), tostring(rc) .. " " .. o .. e)
@@ -131,4 +169,8 @@ T:must{ "chmod", "755", O.abs .. "/images/x/b.bin" }
 T:must{ "chmod", "644", O.abs .. "/images/x/sub/a b" }
 rc, o, e = hash_rc(O.abs, "x", "x")
 T:arm("12 PLAIN outside git the bytes and modes are hashed, as before", rc == 0 and o == "6822cceeccb61a51131474257c4a5baaaf92d0050b0789b4bf113a7ba1d1a666", tostring(rc) .. " " .. o .. e)
+T:must{ "ln", "-s", "b.bin", O.abs .. "/images/x/l" }
+n13, bad13 = 0, {}
+same(O.abs, "x", "x")
+T:arm("13 NO PLAN a plain tree, with a link and raw bytes, hashes the same", #bad13 == 0, table.concat(bad13, " | "))
 T:finish()
