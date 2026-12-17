@@ -719,18 +719,21 @@ fn the_chat_policy_comes_from_the_windows_profile() {
         !p.roles.contains("Qwen3-Embedding-0.6B-GGUF"),
         "the embedder is not a chat role"
     );
-    assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"), "{:?}", p.fat);
+    assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.fat);
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
 }
 
-/// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
-/// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
+/// 2708-uk9j had added Qwen3.8-27B-ThinkingCoder to THINK as a fat swap-in
+/// (operator 2026-12-08). 2918-evwy (operator 2026-12-17): one big model on
+/// doris; a swap-in evicted Qwen4 live and a turn produced nothing, so the
+/// windows chat policy admits Qwen4 as its only fat model.
 #[test]
-fn the_windows_chat_policy_admits_the_27b_thinker_as_a_fat_swap_in() {
+fn the_windows_chat_policy_has_qwen4_as_its_only_big_model() {
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
-    let m = "Qwen3.8-27B-ThinkingCoder";
-    assert!(p.roles.contains(m), "{:?}", p.roles);
-    assert!(p.fat.contains(m), "{:?}", p.fat);
+    for m in ["Qwen3.8-27B-ThinkingCoder", "Qwen3.6-35B-A3B-MTP-GGUF"] {
+        assert!(!p.roles.contains(m), "{m}: {:?}", p.roles);
+    }
+    assert_eq!(p.fat.iter().collect::<Vec<_>>(), ["Qwen4-35B-A3B-GGUF"]);
 }
 
 // ── Per-model llamacpp_args (order 2708-mmnv) ───────────────────────────────
@@ -831,12 +834,12 @@ fn the_windows_small_policy_starts_on_the_npu_4b_and_offers_no_27b() {
 /// 16 tok/s with MTP drafts), Qwen3.6 behind it; it is a fat model and the
 /// one 35B the profile preloads.
 #[test]
-fn the_windows_coder_is_qwen4_with_qwen36_behind_it() {
+fn the_windows_coder_is_qwen4_alone() {
     let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
     let w = &roles["profiles"]["windows"];
     for role in ["CODE", "THINK"] {
         assert_eq!(w["roles"][role][0], "Qwen4-35B-A3B-GGUF", "{role}");
-        assert_eq!(w["roles"][role][1], "Qwen3.6-35B-A3B-MTP-GGUF", "{role}");
+        assert_eq!(w["roles"][role].as_array().unwrap().len(), 1, "{role}");
     }
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
     assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.fat);
