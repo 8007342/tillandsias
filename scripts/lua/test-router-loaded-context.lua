@@ -1,5 +1,5 @@
 -- @env PATH
--- @trace order:2755-6zuw, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2755-6zuw, spec:inference-policy-router
 --
 -- test-router-loaded-context.lua — a turn fits a model by the context the HOST
 -- loads it with, not the idle default Lemonade's /models prints. doris
@@ -52,6 +52,8 @@ fs.write(REL .. "/drive.mjs", table.concat({
     '  const json = v => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };',
     '  if (req.url.endsWith("/models")) return json({ data: MODELS });',
     '  if (req.url.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: loaded.map(([model_name, ctx_size]) => ({ model_name, type: "llm", status: "ready", recipe_options: { ctx_size } })) });',
+    '  // 2935-w5e4: free memory for the cold-load guard: room for any of these, so the arms test the context alone.',
+    '  if (req.url.endsWith("/system-info")) return json({ devices: { gpu: { free_vram_gb: 200 } } });',
     '  json({ model: JSON.parse(raw).model, choices: [{ message: { role: "assistant", content: "SERVED:" + JSON.parse(raw).model } }] }); }); });',
     'await new Promise(r => stub.listen(Number(basePort), "127.0.0.1", r));',
     'const rp = Number(basePort) + 1;',

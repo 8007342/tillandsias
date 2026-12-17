@@ -1,0 +1,214 @@
+-- @env PATH
+-- @trace order:2935-w5e4, spec:inference-policy-router
+--
+-- test-router-resident-guard.lua — operator incident 2026-12-17 21:38 on
+-- macuahuitl (linux-cuda, A5000 24.5 GB): with Qwen4-35B-A3B, the 4B router
+-- and the embedder resident, the forge router (opencode-router.mjs) sent a turn
+-- to Qwen3.6-35B-A3B-MTP-GGUF. Its mmproj OOMed the GPU, lemond evicted every
+-- model and reloaded Qwen3.6 at its default ctx 32768, the next 80278-token
+-- turn got 400 exceed_context, OpenCode hard-stopped, and the embedder was gone.
+-- A stub Lemonade on an OS-assigned localhost port; each scenario runs a fresh
+-- router with a minimal explicit env (no inherited OPENCODE_ROUTER_* or
+-- TILLANDSIAS_*), started only once the stub listens, ready once /health answers.
+--   1 OVERFLOW    a turn past the resident large model's ctx, with a second
+--                 large model downloaded but not resident: refused (400
+--                 context_length_exceeded), nothing sent upstream
+--   2 NO-SECOND   an image turn whose only vision model is a second large
+--                 model: served by the resident large model, images stripped,
+--                 note router:vision-unavailable-resident-only; never loads
+--   3 BUSY        the primary answers busy twice: retried on the primary, the
+--                 non-resident large fallback is never asked
+--   4 SMALL-NOFIT a small non-resident FAST model bigger than the free VRAM is
+--                 never loaded; the resident model serves
+--   5 EVICT-ALL   only the stray large model is resident: it is unloaded and
+--                 the profile's preload (embedder included) is /loaded at ctx
+--   6 WRONG-CTX   the main model resident at the wrong ctx is reloaded at the
+--                 profile's ctx
+--   7 RETRY-OK    a 500 then a 200 is served after a back-off; router.decision
+--                 logs attempt, backoff_ms and retry_reason
+--   8 EXHAUSTED   a persistent 500 ends in a named 503 refusal
+--                 (upstream-retries-exhausted) after exactly N+1 tries
+--   9 STREAM      control: a stream cut after its first bytes is never retried
+--  10 IDENTICAL   control: nothing failing, the upstream body is byte-identical
+--                 to the client's with the model set, and no load/unload is sent
+-- Arms 1, 2, 4, 5, 6, 7 and 8 are red on linux-next before 2935-w5e4.
+--
+-- Usage: tillandsias-plan script run scripts/lua/test-router-resident-guard.lua
+-- Verdict: ok:router-resident-guard:<n> arms | violation:router-resident-guard:<n>-failed
+
+local NAME = "router-resident-guard"
+local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
+local ROOT = text.trim(top.stdout or "")
+if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
+
+local passed, failed = 0, {}
+local function arm(name, cond, got)
+    if cond then passed = passed + 1; out.line("ok:   " .. name)
+    else out.line("FAIL: " .. name .. " — got: " .. tostring(got)); failed[#failed + 1] = name end
+end
+
+local node = proc.run({ argv = { "node", "--version" }, timeout_ms = 15000 })
+if node.code ~= 0 then verdict.could_not_run(NAME, "node not on PATH (every arm is live)") end
+
+local REL = "target/plan-scratch/router-resident-guard-" .. tostring(time.now_ms())
+local ABS = ROOT .. "/" .. REL
+fs.mkdir(REL)
+
+fs.write(REL .. "/drive.mjs", [==[
+import http from "node:http"; import net from "node:net"; import { spawn } from "node:child_process";
+import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
+const [router, dir, PATH] = process.argv.slice(2);
+const CAT = [
+  { id: "Small-4B", size: 3, labels: ["chat", "tool-calling"], recipe: "llamacpp", context_length: 32768 },
+  { id: "Big-A", size: 20, labels: ["chat", "tool-calling", "reasoning"], recipe: "llamacpp", context_length: 32768 },
+  { id: "Big-B", size: 21, labels: ["chat", "tool-calling", "vision", "reasoning"], recipe: "llamacpp", context_length: 262144 },
+  { id: "Mid-6B", size: 6, labels: ["chat", "tool-calling"], recipe: "llamacpp", context_length: 32768 },
+  { id: "Emb", size: 4, labels: ["embeddings"], recipe: "llamacpp", context_length: 8192 }
+].map(m => ({ ...m, downloaded: true }));
+const profile = (o = {}) => ({ max_resident: 3, chat_ctx_size: 131072, preload: ["Small-4B", "Emb", "Big-A"],
+  roles: { ROUTER: ["Small-4B"], FAST: ["Small-4B"], DELEGATE: ["Small-4B"], CODE: ["Big-A"], THINK: ["Big-A"], VISION: [], EMBED: ["Emb"], ...(o.roles || {}) },
+  param_sets: { a: { model: "Small-4B", ctx_size: 32768 }, b: { model: "Emb", ctx_size: 8192 }, c: { model: "Big-A", ctx_size: o.bigCtx ?? 131072 } } });
+const loadedOf = (bigCtx = 131072) => [
+  { model_name: "Small-4B", type: "llm", status: "ready", recipe_options: { ctx_size: 32768 } },
+  { model_name: "Emb", type: "embedding", status: "ready", recipe_options: { ctx_size: 8192 } },
+  { model_name: "Big-A", type: "llm", status: "ready", recipe_options: { ctx_size: bigCtx } }];
+let S;
+const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {
+  const json = (v, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(v)); };
+  const u = req.url;
+  if (u.endsWith("/models")) return json({ data: CAT });
+  if (u.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: S.loaded });
+  if (u.endsWith("/system-info")) return json({ devices: { gpu: { free_vram_gb: 2 } } });
+  if (u.endsWith("/tokenize")) return json({ error: "no" }, 404);
+  if (u.endsWith("/unload")) { const b = JSON.parse(raw); S.calls.push({ op: "unload", model: b.model_name }); S.loaded = S.loaded.filter(l => l.model_name !== b.model_name); return json({ ok: true }); }
+  if (u.endsWith("/load")) { const b = JSON.parse(raw); S.calls.push({ op: "load", model: b.model_name, ctx: b.ctx_size ?? null });
+    S.loaded = S.loaded.filter(l => l.model_name !== b.model_name).concat([{ model_name: b.model_name, type: b.model_name === "Emb" ? "embedding" : "llm", status: "ready", recipe_options: { ctx_size: b.ctx_size } }]);
+    return json({ ok: true }); }
+  if (u.endsWith("/chat/completions")) {
+    const b = JSON.parse(raw); S.calls.push({ op: "chat", model: b.model }); S.bodies.push(raw);
+    const step = S.chat.length ? S.chat.shift() : S.chatDefault;
+    if (step === "busy") return json({ error: { message: "busy", type: "busy" }, retry_after: 0 }, 503, { "retry-after": "0" });
+    if (step === "500") return json({ error: { message: "llama-server exited", type: "server_error" } }, 500);
+    if (step === "cut") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"choices":[{"delta":{"content":"par"}}]}\n\n'); return setTimeout(() => res.socket.destroy(), 50); }
+    return json({ model: b.model, choices: [{ message: { role: "assistant", content: "SERVED:" + b.model }, finish_reason: "stop" }] });
+  }
+  json({ error: "unknown " + u }, 404); }); });
+await new Promise(r => stub.listen(0, "localhost", r));
+const sport = stub.address().port;
+const freePort = () => new Promise(r => { const s = net.createServer().listen(0, "localhost", () => { const p = s.address().port; s.close(() => r(p)); }); });
+let n = 0;
+async function scenario(prof, st, payload, extraEnv = {}) {
+  n++; const d = `${dir}/s${n}`; mkdirSync(`${d}/home`, { recursive: true });
+  writeFileSync(`${d}/roles.json`, JSON.stringify({ profiles: { cuda: prof } }));
+  S = { loaded: st.loaded, chat: [...(st.chat || [])], chatDefault: st.chatDefault || "ok", calls: [], bodies: [] };
+  for (let tries = 0; tries < 5; tries++) {
+    const rp = await freePort(); let err = "";
+    const env = { PATH, HOME: `${d}/home`, TMPDIR: `${d}/home`, LANG: "C.UTF-8", OPENCODE_ROUTER_PORT: String(rp),
+      TILLANDSIAS_LEMONADE_URL: `http://localhost:${sport}/api/v1`, OPENCODE_ROUTER_HOST_PROFILE: "cuda",
+      OPENCODE_ROUTER_ROLES_FILE: `${d}/roles.json`, OPENCODE_ROUTER_CLOUD_FILE: `${d}/cloud.none`,
+      OPENCODE_ROUTER_CONTEXT_BUDGET: "900000", OPENCODE_ROUTER_BACKOFF_UNIT_MS: "1", OPENCODE_ROUTER_RETRY_ATTEMPTS: "3",
+      OPENCODE_ROUTER_DECISION_FILE: `${d}/decisions.ndjson`, ...extraEnv };
+    const p = spawn(process.execPath, [router], { env, stdio: ["ignore", "ignore", "pipe"] });
+    p.stderr.on("data", c => err += c);
+    let up = false;
+    for (let i = 0; i < 150 && p.exitCode === null; i++) { try { if ((await fetch(`http://localhost:${rp}/health`)).ok) { up = true; break; } } catch {} await new Promise(s => setTimeout(s, 100)); }
+    if (!up || /EADDRINUSE/.test(err)) { p.kill(); continue; }
+    let r = { status: 0 };
+    try {
+      const x = await fetch(`http://localhost:${rp}/v1/chat/completions`, { method: "POST", signal: AbortSignal.timeout(30000),
+        headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+      r = { status: x.status, refusal: x.headers.get("x-router-refusal"), model: x.headers.get("x-local-route-model") };
+      try { const t = await x.text(); let j = null; try { j = JSON.parse(t); } catch {}
+        r.code = j?.error?.code ?? null; r.msg = (j?.error?.message ?? "").slice(0, 300); r.content = j?.choices?.[0]?.message?.content ?? null;
+      } catch (e) { r.bodyErr = String(e.message || e); }
+    } catch (e) { r.err = String(e.message || e); }
+    await new Promise(s => setTimeout(s, 300));
+    p.kill();
+    let decisions = []; try { decisions = readFileSync(`${d}/decisions.ndjson`, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch {}
+    return { ...r, calls: S.calls, bodies: S.bodies.map(b => b.slice(0, 2000)), decisions };
+  }
+  return { status: -1, calls: [], bodies: [], decisions: [] };
+}
+const msg = (content) => ({ model: "think", messages: [{ role: "user", content }] });
+const big = "x".repeat(180000); // ~60k tokens by chars/3
+const outv = {};
+outv.overflow = await scenario(profile({ bigCtx: 32768 }), { loaded: loadedOf(32768) }, msg(big));
+outv.vision = await scenario(profile(), { loaded: loadedOf() }, { model: "think", messages: [{ role: "user", content: [
+  { type: "text", text: "what is in this picture" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] }] });
+outv.busy = await scenario(profile({ roles: { CODE: ["Big-A", "Big-B"], THINK: ["Big-A", "Big-B"] } }), { loaded: loadedOf(), chat: ["busy", "busy"] }, msg("hello"));
+outv.small = await scenario(profile({ roles: { FAST: ["Mid-6B"] } }), { loaded: loadedOf() }, { ...msg("hello"), model: "fast" });
+outv.evict = await scenario(profile(), { loaded: [{ model_name: "Big-B", type: "llm", status: "ready", recipe_options: { ctx_size: 32768 } }] }, msg("hello"));
+outv.wrongctx = await scenario(profile(), { loaded: loadedOf(32768) }, msg("hello"));
+outv.retry = await scenario(profile(), { loaded: loadedOf(), chat: ["500"] }, msg("hello"));
+outv.exhausted = await scenario(profile(), { loaded: loadedOf(), chatDefault: "500" }, msg("hello"));
+outv.stream = await scenario(profile(), { loaded: loadedOf(), chat: ["cut"] }, { ...msg("hello"), stream: true });
+const plain = msg("hello");
+outv.identical = await scenario(profile(), { loaded: loadedOf() }, plain);
+outv.identical.expected = JSON.stringify({ ...plain, model: "Big-A" });
+console.log(JSON.stringify(outv)); stub.close(); process.exit(0);
+]==])
+
+local run = proc.run({ argv = { "env", "-i", "PATH=" .. (env.get("PATH") or "/usr/bin:/bin"), "node", ABS .. "/drive.mjs",
+    ROOT .. "/images/default/opencode-router.mjs", ABS, env.get("PATH") or "/usr/bin:/bin" }, timeout_ms = 300000 })
+local okj, r = pcall(json.parse, (run.stdout or ""):match("{.*}") or "")
+if not okj or type(r) ~= "table" then
+    verdict.could_not_run(NAME, "the driver gave no result: rc=" .. tostring(run.code) .. " " .. (run.stderr or ""):sub(1, 300))
+end
+
+local function show(t) return type(t) == "table" and json.encode(t) or tostring(t) end
+local function ops(t, op, model)
+    local c = 0
+    for _, x in ipairs((t or {}).calls or {}) do
+        if x.op == op and (model == nil or x.model == model) then c = c + 1 end
+    end
+    return c
+end
+local function loadOf(t, model)
+    for _, x in ipairs((t or {}).calls or {}) do if x.op == "load" and x.model == model then return x end end
+    return nil
+end
+local function lastDecision(t)
+    local d = (t or {}).decisions or {}
+    return d[#d] or {}
+end
+
+local o = r.overflow
+arm("1 OVERFLOW a turn past the resident ctx is refused (400 context_length_exceeded), nothing sent",
+    o.status == 400 and o.code == "context_length_exceeded" and ops(o, "chat") == 0 and ops(o, "load") == 0, show(o))
+local v = r.vision
+arm("2 NO-SECOND an image turn stays on the resident large model, images stripped, no second large model, no load",
+    v.status == 200 and ops(v, "chat", "Big-B") == 0 and ops(v, "chat", "Big-A") == 1 and ops(v, "load") == 0
+        and not tostring((v.bodies or {})[1] or ""):find("image_url", 1, true)
+        and lastDecision(v).note == "router:vision-unavailable-resident-only", show(v))
+local b = r.busy
+arm("3 BUSY a busy primary is retried; the non-resident large fallback is never asked",
+    b.status == 200 and ops(b, "chat", "Big-A") == 3 and ops(b, "chat", "Big-B") == 0 and ops(b, "load") == 0, show(b))
+local s = r.small
+arm("4 SMALL-NOFIT a small model bigger than the free VRAM is never loaded; the resident model serves",
+    s.status == 200 and ops(s, "chat", "Mid-6B") == 0 and ops(s, "load") == 0 and ops(s, "chat") == 1, show(s))
+local e = r.evict
+local el, ee = loadOf(e, "Big-A"), loadOf(e, "Emb")
+arm("5 EVICT-ALL the stray large model is unloaded; the profile's models and the embedder are re-loaded at ctx",
+    ops(e, "unload", "Big-B") == 1 and el ~= nil and el.ctx == 131072 and ee ~= nil and ee.ctx == 8192
+        and ops(e, "chat", "Big-B") == 0 and e.status == 200, show(e))
+local w = r.wrongctx
+local wl = loadOf(w, "Big-A")
+arm("6 WRONG-CTX the main model at the wrong ctx is re-loaded at the profile's ctx",
+    ops(w, "unload", "Big-A") == 1 and wl ~= nil and wl.ctx == 131072 and w.status == 200, show(w))
+local t = r.retry
+local td = lastDecision(t)
+arm("7 RETRY-OK a 500 then a 200 is served; router.decision logs attempt, backoff_ms and retry_reason",
+    t.status == 200 and ops(t, "chat") == 2 and td.attempt == 1 and type(td.backoff_ms) == "number" and td.retry_reason == "5xx", show(t))
+local x = r.exhausted
+arm("8 EXHAUSTED a persistent 500 is a named 503 refusal after exactly 4 tries",
+    x.status == 503 and x.refusal == "upstream-retries-exhausted" and ops(x, "chat") == 4
+        and tostring(x.msg or ""):find("refused:upstream-retries-exhausted", 1, true) ~= nil, show(x))
+local st = r.stream
+arm("9 STREAM control: a stream cut after its first bytes is not retried", ops(st, "chat") == 1, show(st))
+local i = r.identical
+arm("10 IDENTICAL control: nothing failing, the body is byte-identical and nothing is loaded",
+    i.status == 200 and (i.bodies or {})[1] == i.expected and ops(i, "load") == 0 and ops(i, "unload") == 0, show(i))
+
+proc.run({ argv = { "rm", "-rf", ABS } })
+if #failed > 0 then verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1) end
+verdict.emit("ok:" .. NAME .. ":" .. passed .. " arms", 0)
