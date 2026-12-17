@@ -157,7 +157,7 @@ proximity:
       per_release_summary: "target/convergence/summary.md"
       canonical_signature: "target/convergence/centicolon-signature.jsonl"
     renderer:
-      command: "scripts/update-convergence-dashboard.sh"
+      command: "scripts/lua/update-convergence-dashboard.lua"
       inputs:
         - "target/convergence/centicolon-signature.jsonl"
       outputs:

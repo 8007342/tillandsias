@@ -4318,7 +4318,7 @@ openspec_pin_marker() {
 # same prefix the foreground `openspec init` used, and nothing recorded which
 # version generated the committed /opsx sets — so every openspec release first
 # appeared as launch dirt. The pin moves only through the coordinator's
-# deliberate bump (scripts/openspec-pin.sh bump; skills/meta-orchestration).
+# deliberate bump (scripts/lua/openspec-pin.lua bump; skills/meta-orchestration).
 #
 # One prefix, one writer policy: the pinned version is installed into the same
 # global npm prefix every shell rc puts first on PATH (a side prefix would lose

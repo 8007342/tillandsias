@@ -103,6 +103,7 @@ const DISPATCH_ARMS: &[&str] = &[
     "expert-serve",
     "experts-expand",
     "experts-retrieve",
+    "experts-retrieve-exact",
     "expire-claims",
     "plan-events",
     "fragment-event-packets",
@@ -6888,11 +6889,17 @@ fn main() {
         cmd_ask(&args, &index);
         return;
     }
-    if args[0] == "experts-retrieve" {
+    // `experts-retrieve-exact` is the capability token for targeted queries
+    // (2886-v3eh) and dispatches as `experts-retrieve --mode exact`, so the
+    // declared token is a real subcommand (capabilities.txt contract, 569).
+    if args[0] == "experts-retrieve" || args[0] == "experts-retrieve-exact" {
         let mut root = root_for(&index);
         let mut index_dir: Option<String> = None;
         let mut words: Vec<String> = Vec::new();
         let (mut mode, mut max_results, mut expand) = (None, None, None);
+        if args[0] == "experts-retrieve-exact" {
+            mode = Some("exact".to_string());
+        }
         let mut i = 1;
         while i < args.len() {
             match args[i].as_str() {

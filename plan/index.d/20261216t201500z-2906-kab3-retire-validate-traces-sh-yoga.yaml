@@ -1,0 +1,23 @@
+packets:
+  - packet_id: retire-validate-traces-sh
+    order: 2906-kab3
+    title: "Retire scripts/validate-traces.sh, whose Lua port already exists"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/validate-traces.sh
+      - scripts/lua/validate-traces.lua
+      - scripts/lua/generate-evidence-bundle.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      Order 2622-vtrc ported the validator to scripts/lua/validate-traces.lua and moved
+      local-ci.sh to it, but left the shell script in place. Two implementations of one
+      rule can drift, and scripts/lua/generate-evidence-bundle.lua still runs the shell one.
+    exit_criteria:
+      - "Both versions are compared in every mode on this tree, and any difference is named or removed."
+      - "The evidence bundle runs the Lua validator, with an arm for a run that finds errors and one for a run that gives no verdict."
+      - "scripts/validate-traces.sh and its floor lines are gone, and no live document tells a reader to run it."

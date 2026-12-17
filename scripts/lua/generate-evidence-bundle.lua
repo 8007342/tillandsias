@@ -1,4 +1,4 @@
--- @trace spec:observability-convergence, order:2708-itkj
+-- @trace spec:observability-convergence, order:2708-itkj, order:2894-nn6s
 -- @env PATH HOME DASHBOARD_FILE
 --
 -- =============================================================================
@@ -25,7 +25,7 @@
 -- Exit Codes:
 --   0 = bundle created successfully
 --   1 = cargo test failed
---   2 = trace validation failed
+--   2 = trace validation failed: the validator gave no verdict (errors it finds are recorded, not fatal)
 --   3 = output directory creation failed
 --
 -- Ported faithfully: the litmus PASS/FAIL counting (a `FIELD: n` summary is
@@ -200,16 +200,19 @@ info("Tests completed: " .. suites .. " suites passed")
 
 -- ── traces ───────────────────────────────────────────────────────────────────
 info("Validating trace coverage...")
-local to = merged({ SH, ROOT .. "/scripts/validate-traces.sh" }, 1800000)
+local to = merged({ require("common.fixture").shim_plan_binary(), "script", "run", ROOT .. "/scripts/lua/validate-traces.lua" }, 1800000)
 local trace_out = to:gsub("\n$", "")
-local terr, twarn = 0, 0
-for _, l in ipairs(lines(trace_out)) do
-    if l:sub(1, 6) == "ERROR:" then terr = terr + 1 end
-    if l:sub(1, 5) == "WARN:" then twarn = twarn + 1 end
+-- The counts are the validator's own verdict. Counting its ERROR: lines recorded a
+-- validator that never ran as PASS, with 0 errors (2894-nn6s).
+local terr, twarn = ("\n" .. trace_out .. "\n"):match("\n%l+:validate%-traces:errors=(%d+),warnings=(%d+)\n")
+if not terr then
+    cleanup(); errl("The trace validator gave no verdict: " .. trace_out:sub(-300))
+    verdict.emit("could-not-run:evidence-bundle:trace-validation", 2)
 end
+terr, twarn = tonumber(terr), tonumber(twarn)
 write(STAGING .. "/traces-coverage.json", table.concat({
     "{",
-    '  "validator": "validate-traces.sh",',
+    '  "validator": "validate-traces.lua",',
     '  "timestamp": "' .. now_iso() .. '",',
     '  "errors": ' .. terr .. ",",
     '  "warnings": ' .. twarn .. ",",

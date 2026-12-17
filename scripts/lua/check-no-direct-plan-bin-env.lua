@@ -95,13 +95,16 @@ local function bare_spawn(line)
     end
     return false
 end
+-- 2910-k2ny: READ needs the variable's name and every BARE pattern the quoted binary name.
+local scan = require "common.line_scan"
+local NEEDS = { "TILLANDSIAS_PLAN_BIN", "tillandsias-plan\"", "tillandsias-plan'" }
 local checked, sites, bare = 0, {}, {}
 for _, f in ipairs(files) do
     local path = ROOT == "." and f or (ROOT .. "/" .. f)
     local ok, body = pcall(fs.read, path)
     if ok and type(body) == "string" then
         checked = checked + 1
-        if not ALLOW[f] then
+        if not ALLOW[f] and scan.may_contain(body, NEEDS) then
             local n = 0
             for line in (body:gsub("\r", "") .. "\n"):gmatch("([^\n]*)\n") do
                 n = n + 1

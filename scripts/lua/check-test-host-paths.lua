@@ -45,10 +45,13 @@ local function host_read(l)
     return l:find("MetricsSampler::new()", 1, true) ~= nil
 end
 
+-- 2910-k2ny: what host_read needs on the line; a file with none of them has no site.
+local scan = require "common.line_scan"
+local NEEDS = { "\"/proc/", "\"/sys/", "\"/dev/", "MetricsSampler::new()" }
 local bad = {}
 for _, f in ipairs(files) do
     local ok, body = pcall(fs.read, f)
-    if ok and body then
+    if ok and body and scan.may_contain(body, NEEDS) then
         local whole = f:find("/tests/", 1, true) ~= nil
         -- A stack of open regions: each records the brace depth it opened at and its kind.
         local depth, regions, pending = 0, {}, {}

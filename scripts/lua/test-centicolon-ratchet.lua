@@ -121,11 +121,12 @@ T:arm("16 control: a run with no loss still advances last.txt (the added require
     says(x, " added=1 ", " lost=0 ") and text.contains(fs.read(LAST), ID_B), x.why)
 spec("a"); green(); run() -- b leaves again, retired by drop-b's record
 
-fs.mkdir(W.rel .. "/scripts/lua")
+fs.mkdir(W.rel .. "/scripts/lua"); fs.mkdir(W.rel .. "/lib/lua")
+T:must{ "cp", "-R", ROOT .. "/lib/lua/common", W.abs .. "/lib/lua/" }
 fs.write(W.rel .. "/scripts/lua/check-centicolon-ratchet.lua", fs.read("scripts/lua/check-centicolon-ratchet.lua"))
 local PORT = W.abs .. "/scripts/lua/check-centicolon-ratchet.lua"
 local function graded(artifact, says_)
-    fs.write(W.rel .. "/scripts/centicolon-grade.sh", "#!/usr/bin/env bash\nmkdir -p \"$TILLANDSIAS_REPO_ROOT/target/centicolon\"\nprintf '%s' '" .. artifact .. "' >\"$TILLANDSIAS_REPO_ROOT/target/centicolon/grade.json\"\nprintf '%s\\n' '" .. says_ .. "'\n")
+    fs.write(W.rel .. "/scripts/lua/centicolon-grade.lua", ("fs.mkdir('target/centicolon')\nfs.write('target/centicolon/grade.json', %q)\nout.line(%q)\nverdict.ok('fake')\n"):format(artifact, says_))
     return run(nil, PORT)
 end
 local OKV = "ok:centicolon-grade:R=1 satisfied=1 denominator=1 declared=0 traced=0 positively_tested=1 records=1"

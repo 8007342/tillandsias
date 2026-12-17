@@ -77,6 +77,40 @@ local on_disk = tonumber(text.trim(T:must{ SH, "-s", cwd = ROOT,
 T:arm("6 on this checkout it completes and its denominator is the spec directories", rc == 0 and on_disk > 0
     and j.total_active_specs == on_disk and j.coverage_percentage ~= nil, "on disk " .. on_disk .. " rc=" .. tostring(rc) .. " " .. o:sub(1, 400))
 
+-- 8 (2907-tdwy) annotations in Lua: a comment counts, a quoted string is data.
+local function lua_tree(tag, files)
+    local abs = synth(tag, src)
+    local rel = abs:sub(#ROOT + 2)
+    fs.mkdir(rel .. "/scripts/lua"); fs.mkdir(rel .. "/lib/lua/common")
+    for path, body in pairs(files) do fs.write(rel .. "/" .. path, body) end
+    return abs
+end
+local function phase1(root)
+    local r = T:run({ PLAN, "script", "run", root .. "/scripts/validate-traces.lua", "--", "--root", root,
+        cwd = ROOT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 300000 })
+    return (r.stdout or "") .. (r.stderr or "")
+end
+local ORPHAN = "orphaned spec 'uncovered-spec'"
+for i, path in ipairs{ "scripts/lua/tool.lua", "lib/lua/common/tool.lua" } do
+    local root = lua_tree("lua" .. i, { [path] = "-- " .. MARK:gsub("spec:$", "") .. "order:1-aaaa, spec" .. ":uncovered-spec\nreturn 1\n" })
+    rc, o, j = coverage("90", root)
+    T:arm("8 a spec annotated only in " .. path .. " is covered", rc == 0 and j.specs_with_traces == 2, o)
+    o = phase1(root)
+    T:arm("8 and is not orphaned", text.contains(o, "validate-traces: ") and not text.contains(o, ORPHAN), o)
+end
+do
+    local root = lua_tree("quoted", { ["scripts/lua/test-x.lua"] = 'local a = "# ' .. MARK .. 'uncovered-spec"\nlocal b = "# ' .. MARK .. 'invented-spec"\n' })
+    rc, o, j = coverage("50", root)
+    T:arm("9 a name quoted in a Lua string does not cover its spec", rc == 0 and j.specs_with_traces == 1, o)
+    o = phase1(root)
+    T:arm("9 and is neither an annotation nor a ghost", text.contains(o, ORPHAN) and not text.contains(o, "invented-spec"), o)
+    root = lua_tree("found", { ["scripts/lua/x.lua"] = "-- " .. MARK .. "invented-spec\n-- " .. MARK .. "covered-spec — why\n-- " .. MARK .. "uncovered-spec-two\n" })
+    o = phase1(root)
+    T:arm("10 a ghost in a Lua comment is an error", text.contains(o, "ERROR: ghost trace 'spec:invented-spec'"), o)
+    T:arm("10 and a malformed one is reported by line", o:find("em%-dash note: [^\n]*scripts/lua/x%.lua:2") ~= nil, o)
+    T:arm("10 and a longer name does not cover a shorter one", text.contains(o, ORPHAN), o)
+end
+
 -- MUTATION
 local function mutant(name, from, to)
     local a, b = src:find(from, 1, true)

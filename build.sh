@@ -5046,7 +5046,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
         exit 1
     fi
 
-    # ORDER 1234-zade. `@trace order:<id>` had no resolver: validate-traces.sh
+    # ORDER 1234-zade. `@trace order:<id>` had no resolver: validate-traces.lua
     # detects ghost traces for `spec:` and never looks at `order:`, though the
     # documented annotation carries both. Order UNIQUENESS was gated among filed
     # packets and order EXISTENCE was not, so ten fabricated citations landed in
@@ -5859,7 +5859,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # and 921-vtf4 found three tests red back to af745f3fd on 2026-08-28. This
     # fixture pins the reverse map that lets an editor ask what to re-run.
     _step "Checking the file -> covering-litmus-specs query (748-tkjx)..."
-    if ! _run bash "$SCRIPT_DIR/scripts/litmus-covering-specs.sh" fixture 2>&1; then
+    if ! _run_lua_decider "scripts/lua/test-litmus-covering-relay-scope.lua" 2>&1; then
         _error "the litmus coverage query broke — an editor of a shared file cannot learn which specs cover it"
         exit 1
     fi

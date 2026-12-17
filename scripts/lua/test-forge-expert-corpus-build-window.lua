@@ -72,7 +72,11 @@ fi
 exec "$REAL_PLAN" "$@"
 ]=])
 -- readers.sh <tag>: both real readers, answers recorded under out/<tag>.*
+-- FEC_IN_READER: the Rust reader itself runs `git rev-parse HEAD` (freshness
+-- age), so without it the post-publish "after" read re-fires the publish hook
+-- and overwrites publish.* with an answer taken after `current` flipped.
 fs.write(W.rel .. "/readers.sh", [=[#!/usr/bin/env bash
+export FEC_IN_READER=1
 "$REAL_PLAN" experts-retrieve -- "what is the build window" > "$OUT/$1.rust" 2>/dev/null
 bash "$W/shell-reader.sh" > "$OUT/$1.shell" 2>/dev/null
 exit 0
@@ -81,7 +85,7 @@ exit 0
 -- runs the readers there. Everything else is the real git.
 fs.write(W.rel .. "/bin/git", [=[#!/usr/bin/env bash
 case "$*" in *"rev-parse HEAD"*)
-  [ "${HOLD_PUBLISH:-}" = 1 ] && bash "$W/readers.sh" publish
+  [ "${HOLD_PUBLISH:-}" = 1 ] && [ -z "${FEC_IN_READER:-}" ] && bash "$W/readers.sh" publish
   echo 0123456789abcdef0123456789abcdef01234567; exit 0 ;;
 esac
 exec "$REAL_GIT" "$@"

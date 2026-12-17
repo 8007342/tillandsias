@@ -3878,7 +3878,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
         // NVIDIA dGPU was invisible to the matrix — and hardcoded vendor
         // "amd" for whatever it hit. /sys/class/drm/card*/device carries the
         // real vendor id and driver, so nothing here substring-matches prose
-        // (the comp-ATI-ble trap; see scripts/derive-host-identity.sh).
+        // (the comp-ATI-ble trap; see lib/lua/common/host_identity.lua).
         let rocm_gfx = rocm_gfx_present();
         let kfd = Path::new("/dev/kfd").exists();
         let intel_rt = intel_compute_runtime_present();

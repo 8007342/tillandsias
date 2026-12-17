@@ -13,7 +13,7 @@
 Every **public function, trait, struct, and enum in `src-tauri/src/`** must have an `@trace` annotation in one of three permitted formats. This is enforced by Phase 2 of the Monotonic Reduction CI validator:
 
 ```bash
-bash scripts/validate-traces.sh --enforce-presence
+tillandsias-plan script run scripts/lua/validate-traces.lua -- --enforce-presence
 ```
 
 ### When does CI require @trace?
@@ -133,7 +133,7 @@ pub fn ensure_podman_available() -> Result<(), String> {
 **Step 4: Run the validator locally:**
 
 ```bash
-bash scripts/validate-traces.sh --enforce-presence
+tillandsias-plan script run scripts/lua/validate-traces.lua -- --enforce-presence
 ```
 
 If your function is listed, you're done. If not, check:

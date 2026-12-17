@@ -77,9 +77,9 @@ critical_path:
     timeout_ms: 300000
   - step: "skills have a single source"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-skills-single-source.lua 2>&1"
-    expected_behavior: "ok:skills-single-source-fixture:15 arms"
+    expected_behavior: "ok:skills-single-source-fixture:17 arms"
     assert_exit: 0
-    assert_output_contains: "ok:skills-single-source-fixture:15 arms"
+    assert_output_contains: "ok:skills-single-source-fixture:17 arms"
     timeout_ms: 120000
   - step: "smoke evidence dir is fresh per run"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-smoke-evidence-dir-is-fresh.lua 2>&1"
