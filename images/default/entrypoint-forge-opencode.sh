@@ -392,6 +392,21 @@ if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ] \
     exit 75
 fi
 if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
+    # 2918-9caj: the Local Models lane runs the prompt on the agent and model
+    # its config names (--agent/--model, opencode 1.19.6 `run`); otherwise
+    # OpenCode's own default (build · big-pickle) wins. A cloud model under
+    # --local-models is refused before anything runs. Other lanes: unchanged.
+    oc_lane_args=()
+    if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+        if ! _oc_sel="$(local_models_run_selection /home/forge/.config/opencode/config.json)"; then
+            echo "$_oc_sel"
+            trace_lifecycle "exec" "$_oc_sel (2918-9caj)"
+            exit 78
+        fi
+        { IFS= read -r _oc_agent; IFS= read -r _oc_model; } <<<"$_oc_sel"
+        [ -n "$_oc_agent" ] && oc_lane_args+=(--agent "$_oc_agent")
+        oc_lane_args+=(--model "$_oc_model")
+    fi
     # 2609-pqts: the guard's verdict on the lane log, measured, not inferred.
     forge_print_credential_guard_verdict "${PROJECT_DIR:-$PWD}"
     trace_lifecycle "exec" "launching prompted opencode run (supervised, 767-nkkq)"
@@ -404,7 +419,7 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
         /usr/local/bin/opencode-tool-start-follower &
     fi
     exec /usr/local/bin/harness-supervisor opencode \
-        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
+        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then
     trace_lifecycle "exec" "launching unattended opencode run (supervised, 767-nkkq)"
     # Execute the unattended loop run command.
