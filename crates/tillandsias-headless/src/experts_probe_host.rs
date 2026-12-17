@@ -500,6 +500,7 @@ mod tests {
             },
             prefill_tps: Some(1.0),
             decode_tps: None,
+            p90_ms: None,
             measured_at: "t".into(),
         });
         let v = |d: &str| {
@@ -587,6 +588,7 @@ mod tests {
             },
             prefill_tps: Some(900.0),
             decode_tps: None,
+            p90_ms: None,
             measured_at: "t".into(),
         });
         let embedder_device = |c: &ProbeCache| {

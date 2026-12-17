@@ -736,6 +736,7 @@ mod measured {
             },
             prefill_tps: speed.0,
             decode_tps: speed.1,
+            p90_ms: None,
             measured_at: "2026-12-11T00:00:00Z".into(),
         }
     }
@@ -839,6 +840,75 @@ mod measured {
             "drv-1",
         );
         assert_eq!(at(&p.explainer), format!("{LARGE}@gpu0"));
+    }
+
+    /// 2918-exrb: a record with a measured p90 per-prompt wall time.
+    fn rec_p90(
+        m: &Measurement,
+        device: &str,
+        model: &str,
+        prefill: f64,
+        p90_ms: f64,
+    ) -> ProbeRecord {
+        let mut r = rec(m, device, model, true, (Some(prefill), None));
+        r.p90_ms = Some(p90_ms);
+        r
+    }
+
+    #[test]
+    fn a_small_model_within_its_slo_goes_to_the_cpu_not_the_gpu() {
+        // 2918-exrb: RAM is plentiful, VRAM scarce. The GPU is measured far
+        // faster, but the CPU's p90 meets the embedder SLO (100 ms), so the
+        // embedder takes system RAM and leaves the GPU to the main model.
+        let m = a5000_npu();
+        let p = measured_plan(
+            &m,
+            vec![
+                rec_p90(&m, "gpu0", EMB, 9000.0, 20.0),
+                rec_p90(&m, "cpu", EMB, 400.0, 58.0),
+            ],
+            "drv-1",
+        );
+        assert_eq!(at(&p.embedder), format!("{EMB}@cpu"));
+    }
+
+    #[test]
+    fn a_small_model_over_its_slo_on_the_cpu_keeps_the_gpu() {
+        let m = a5000_npu();
+        let p = measured_plan(
+            &m,
+            vec![
+                rec_p90(&m, "gpu0", EMB, 9000.0, 20.0),
+                rec_p90(&m, "cpu", EMB, 40.0, 250.0),
+            ],
+            "drv-1",
+        );
+        assert_eq!(at(&p.embedder), format!("{EMB}@gpu0"));
+    }
+
+    #[test]
+    fn within_the_slo_an_npu_still_beats_the_cpu() {
+        let m = a5000_npu();
+        let p = measured_plan(
+            &m,
+            vec![
+                rec_p90(&m, "npu0", EMB, 300.0, 80.0),
+                rec_p90(&m, "cpu", EMB, 400.0, 58.0),
+            ],
+            "drv-1",
+        );
+        assert_eq!(at(&p.embedder), format!("{EMB}@npu0"));
+    }
+
+    #[test]
+    fn a_record_written_before_p90_reads_as_unmeasured() {
+        let m = a5000_npu();
+        let r = rec(&m, "cpu", EMB, true, (Some(400.0), None));
+        let mut v: serde_json::Value = serde_json::to_value(&r).unwrap();
+        assert!(v.get("p90_ms").is_none(), "None is not written");
+        v.as_object_mut().unwrap().remove("p90_ms");
+        let back: ProbeRecord = serde_json::from_value(v).unwrap();
+        assert_eq!(back.p90_ms, None);
     }
 
     #[test]
