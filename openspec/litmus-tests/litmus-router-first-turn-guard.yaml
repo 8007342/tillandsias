@@ -30,12 +30,12 @@ critical_path:
   - step: "every profile: agent models at or above the first turn, generated config, named exemptions, no-reroute negative control, classify stays on the 4B, measured slim prompts fit, full prompt unchanged elsewhere, project AGENTS.md big (deferred to the pointer)/small/impossible at launch, the pointer per tier, the router never truncates"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-first-turn-guard.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:router-first-turn-guard:15 arms"
+    expected_behavior: "ok:router-first-turn-guard:17 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE, FITS, NEGSLIM, FULL, AGENTS-BIG, AGENTS-SMALL, UNFIXABLE, POINTER-EXPERTS, POINTER-CONTROL, NO-TRUNCATION"
+  expected_log: "arms AGENTS, CONFIG, EXEMPT, NEGATIVE, POSITIVE, REROUTE, FITS, NEGSLIM, FULL, AGENTS-BIG, AGENTS-SMALL, UNFIXABLE, POINTER-EXPERTS, POINTER-CONTROL, NO-TRUNCATION, SLIM-TOOLS, MISSING-FILE"
   log_fields:
     spec: "inference-policy-router"
     test: "router-first-turn-guard"
