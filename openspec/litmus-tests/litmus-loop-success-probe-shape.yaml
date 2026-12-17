@@ -1,0 +1,35 @@
+# @trace spec:opencode-web-session-otp, order:2920-uhht
+name: litmus:loop-success-probe-shape
+spec: opencode-web-session-otp
+phase: pre-build
+description: >
+  scripts/lua/loop-success-probe.lua reads the tray's OpenCode Web event log and
+  says whether the launch came up. It judges the latest launch only, accepts a
+  stack launched without a local inference container, and names what is missing
+  when it times out.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-loop-success-probe.lua
+
+critical_path:
+  - step: "ok, failed and timeout on logs written the way the tray writes them, a rerun and a stack without inference included"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-loop-success-probe.lua"
+    timeout_ms: 120000
+    expected_behavior: "ok:loop-success-probe-fixture:"
+
+observability:
+  traces:
+    - "@trace spec:opencode-web-session-otp"
+  expected_log: "ok:loop-success-probe-fixture:"
+  log_fields:
+    spec: "opencode-web-session-otp"
+    test: "loop-success-probe-shape"
+    artifact: "scripts/lua/loop-success-probe.lua"
+
+rollback:
+  on_failure: >
+    A stack that came up reported as a timeout, or a broken one reported as ok
+    because the launch before it worked, is the defect.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-loop-success-probe.lua"
