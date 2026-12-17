@@ -9,7 +9,7 @@
 -- the router's fast/delegate picks) would overflow on turn one. Ruling (c)+(a):
 -- the 4B serves only the router's own short classification call; an agent
 -- whose model is below first_turn_tokens (images/default/local-models-roles.json,
--- the ONE place: ~42.3k coordinator-measured 2026-12-15, plus 10% = 46530) is
+-- the ONE place: ~42.3k coordinator-measured 2026-12-15, plus 10% = 46530; 2917-tgbj: plus the nine instruction files, 65304) is
 -- rerouted to a model at or above it.
 --
 -- Live, over EVERY profile of the real role map, against a stub Lemonade reached
