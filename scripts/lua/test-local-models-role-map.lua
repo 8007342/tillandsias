@@ -9,8 +9,8 @@
 --   1 DATA       images/default/local-models-roles.json: windows ROUTER starts
 --                with an FLM (NPU) model, no profile's ROUTER is gpt-oss, linux
 --                max_resident <= 3 with CODE unset, preload within max_resident
---   2 PROFILE    live, windows: the judge is gemma4-it-e4b-FLM and a CODE turn
---                goes to Qwen3.6-35B-A3B-MTP-GGUF
+--   2 PROFILE    live, windows: the judge is qwen3-it-4b-FLM and a CODE turn
+--                goes to Qwen4-35B-A3B-GGUF
 --   3 NO-FLM     live, windows, no FLM listed: the judge falls back to
 --                Qwen3-4B-Instruct-2507-GGUF (never gpt-oss)
 --   4 BUSY       live: two 503 busy replies with retry_after, then success: the
@@ -88,7 +88,7 @@ end
 if not (tonumber(lin.max_resident) and tonumber(lin.max_resident) <= 3) then bad1[#bad1 + 1] = "linux max_resident" end
 if #list(lin, "CODE") ~= 0 then bad1[#bad1 + 1] = "linux CODE set" end
 if list(lin, "ROUTER")[1] ~= "Qwen3-4B-Instruct-2507-GGUF" then bad1[#bad1 + 1] = "linux ROUTER" end
-if list(win, "CODE")[1] ~= "Qwen3.6-35B-A3B-MTP-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
+if list(win, "CODE")[1] ~= "Qwen4-35B-A3B-GGUF" then bad1[#bad1 + 1] = "windows CODE" end
 arm("1 DATA per-host role map: NPU router on windows, no gpt-oss router, linux <= 3 resident", not table.is_empty(P) and #bad1 == 0,
     table.concat(bad1, ", "))
 
@@ -243,16 +243,16 @@ kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
         return low:match("x%-local%-route%-model: ([^\n]*)") or "", low:match("x%-local%-route%-judge: ([^\n]*)") or "",
             o, pj(o:match("STATS:([^\n]*)") or "")
     end
-    local WIN = "gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
+    local WIN = "qwen3-it-4b-FLM,gemma4-it-e4b-FLM,Qwen3-4B-Instruct-2507-GGUF,Qwen4-35B-A3B-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF,Qwen3.5-4B-MTP-GGUF"
     local m2, j2, o2 = live(1, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN })
-    arm("2 PROFILE windows: NPU judge gemma4-it-e4b-FLM, CODE -> Qwen3.6-35B-A3B-MTP-GGUF",
-        j2 == "gemma4-it-e4b-flm" and m2 == "qwen3.6-35b-a3b-mtp-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
+    arm("2 PROFILE windows: NPU judge qwen3-it-4b-FLM, CODE -> Qwen4-35B-A3B-GGUF",
+        j2 == "qwen3-it-4b-flm" and m2 == "qwen4-35b-a3b-gguf", "j=" .. j2 .. " m=" .. m2 .. " " .. o2)
     local _, j3, o3 = live(2, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows",
         "FAKE_MODELS=Qwen3-4B-Instruct-2507-GGUF,Qwen3.6-35B-A3B-MTP-GGUF,gpt-oss-20b-mxfp4-GGUF" })
     arm("3 NO-FLM windows without an FLM model: judge Qwen3-4B-Instruct-2507-GGUF", j3 == "qwen3-4b-instruct-2507-gguf", "j=" .. j3 .. " " .. o3)
     local m4, _, o4, s4 = live(3, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=2" })
     arm("4 BUSY two busy replies then success: the router backs off and returns the answer",
-        o4:find("served-by:Qwen3.6-35B-A3B-MTP-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
+        o4:find("served-by:Qwen4-35B-A3B-GGUF", 1, true) ~= nil and s4.chat == 3, "chat=" .. tostring(s4.chat) .. " " .. o4)
     local _, _, o5, s5 = live(4, "/v1/chat/completions", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     local _, _, o5b = live(5, "/v1/route", CODE_TURN, { "OPENCODE_ROUTER_HOST_PROFILE=windows", "FAKE_MODELS=" .. WIN, "FAKE_BUSY=always" })
     arm("5 BUSY-CAP always busy: 1+4 tries, a resource-busy answer, no /load, /v1/route stays local",
@@ -286,7 +286,7 @@ kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
     local m11, _, o11, s11 = live(9, "/v1/chat/completions", CODE_TURN,
         with(POOL, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm"))
     arm("11 POOL-FREE one free llm slot: the CODE pick is sent and served, nothing evicted",
-        m11 == "qwen3.6-35b-a3b-mtp-gguf" and s11.chat == 1 and s11.evict == 0,
+        m11 == "qwen4-35b-a3b-gguf" and s11.chat == 1 and s11.evict == 0,
         "m=" .. m11 .. " chat=" .. tostring(s11.chat) .. " evict=" .. tostring(s11.evict) .. " " .. o11)
     -- 12: the doris shape, every pool -1 (unlimited): the role map's max_resident
     -- (windows 5) bounds the llm pool; -1 is never read as zero.
@@ -298,7 +298,7 @@ kill "$fpid" $rpid 2>/dev/null; wait 2>/dev/null; exit 0
         with(W12, "FAKE_LOADED=Busy-A-GGUF:llm,Busy-B-GGUF:llm,Busy-C-GGUF:llm,Qwen3-Embedding-0.6B-GGUF:embedding"))
     arm("12 UNLIMITED max_models all -1: max_resident 5 bounds llm (5 loaded: busy, no call); 3 loaded: sent",
         o12:find("resource busy, try again", 1, true) ~= nil and s12.chat == 0 and s12.judge == 0
-            and m12b == "qwen3.6-35b-a3b-mtp-gguf" and s12b.chat == 1,
+            and m12b == "qwen4-35b-a3b-gguf" and s12b.chat == 1,
         "chat=" .. tostring(s12.chat) .. " judge=" .. tostring(s12.judge) .. " m=" .. m12b .. " " .. o12 .. o12b)
     -- 13: a failed load empties all_models_loaded; the empty list right after a
     -- full one is not free capacity (busy, no call).

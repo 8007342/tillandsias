@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2872-q4dl, order:2926-q637, order:2877-k55a, order:2884-shbl
+-- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2872-q4dl, order:2926-q637, order:2927-8rnm, order:2877-k55a, order:2884-shbl
 --
 -- test-check-bash-dialect.lua — check-bash-dialect.lua refuses what bash 3.2 or BSD tools cannot
 -- run, passes the portable form beside it, and honours a named exemption. Ported from the .sh of the
@@ -13,7 +13,8 @@
 -- fixture corpus (a refused and a passed body for every rule), over one corpus
 -- holding every refused body at once, and over the real tree, read ONCE into a
 -- scratch snapshot that every side is rooted at (2872-q4dl; SNAPSHOT-CONTROL),
--- with one EQUIV[<group>] arm per rule group slices 2 and 3 ported (slice 3,
+-- with one EQUIV[<group>] arm per rule group slices 2-4 ported (slice 4,
+-- 2927-8rnm: sed-brace, sed-i, stat-c, the delegate gone; slice 3,
 -- 2926-q637: both case-in-$( ) passes, and the images/ pass, which only a run
 -- with no scan dir reads, over a scratch root of its own). EQUIV-CONTROL
 -- shows that a planted one-byte difference is caught. STRIPPED and STALE-BINARY
@@ -175,6 +176,10 @@ local GROUPS = {
     { "case-in-cs-open", "UNPARENTHESISED case pattern inside $( )",
         'v="$(git log | while read -r a b; do\n  ' .. C .. ' "$a" in origin | origin/HEAD) continue ;; esac\ndone)"\n',
         'v="$(git log | while read -r a b; do\n  ' .. C .. ' "$a" in (origin | origin/HEAD) continue ;; esac\ndone)"\n' },
+    -- slice 4 (2927-8rnm)
+    { "sed-brace", "UNTERMINATED sed brace group", S .. " -n '1{/a/{p;}}' \"$1\"\n", S .. " -n '1{/a/{p;};}' \"$1\"\n" },
+    { "sed-i", "SUFFIXLESS sed -i", S .. " -i 's/a/b/' \"$f\"\n", S .. " -i.bak 's/a/b/' \"$f\" && rm -f \"$f.bak\"\n" },
+    { "stat-c", "GNU-only stat -c", 'm="$(' .. ST .. ' -c %Y "$d" 2>/dev/null || echo \'\')"\n', 'm="$(' .. ST .. ' -c %Y "$d" 2>/dev/null || ' .. ST .. ' -f %m "$d")"\n' },
 }
 local group_runs = {}
 for _, g in ipairs(GROUPS) do
@@ -277,11 +282,13 @@ end
 -- a scratch tree of its own (a clean scripts/a.sh, a positive and a negative
 -- under images/) rather than run through check().
 do
+    local OPEN
+    for _, g in ipairs(GROUPS) do if g[1] == "case-in-cs-open" then OPEN = g end end
     local r = T:scratch()
     fs.mkdir(r.rel .. "/scripts"); fs.mkdir(r.rel .. "/images/x")
     fs.write(r.rel .. "/scripts/a.sh", "#!/usr/bin/env bash\necho ok\n")
-    fs.write(r.rel .. "/images/x/pos.sh", "#!/usr/bin/env bash\n" .. GROUPS[#GROUPS][3])
-    fs.write(r.rel .. "/images/x/neg.sh", "#!/usr/bin/env bash\n" .. GROUPS[#GROUPS][4])
+    fs.write(r.rel .. "/images/x/pos.sh", "#!/usr/bin/env bash\n" .. OPEN[3])
+    fs.write(r.rel .. "/images/x/neg.sh", "#!/usr/bin/env bash\n" .. OPEN[4])
     local from = #equiv + 1
     both("images", { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_REPO_ROOT = r.abs })
     local runs = {}
