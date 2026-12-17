@@ -1,4 +1,4 @@
-// @trace order:2872-79zg, order:2872-q4dl, order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
+// @trace order:2872-79zg, order:2872-q4dl, order:2926-q637, order:761-g36m, order:1582-c32p, order:1055-6yp8, order:1374-4u6i, order:1384-ddua, order:1553-x8js
 //
 // `tillandsias-plan check-bash-dialect`: the bash-3.2 / BSD-tool dialect
 // check, ported from scripts/lua/check-bash-dialect.lua (frozen, byte for
@@ -22,7 +22,9 @@
 // skeleton (env, population, bootstrap count, scan refusals, summary, verdict)
 // and the MAIN group. Slice 2 (2872-q4dl): the regex groups gnu-date, gnu-du,
 // gnu-sed, bash4-builtin, procsub-source, empty-array and awk-v. Slice 3
-// removes the delegate.
+// (2926-q637): both case-in-$( ) passes and the images/ case pass, which this
+// verb prints before the delegate's epilogue (the site-allowlist notes).
+// Slice 4 ports sed-brace/sed-i/stat-c and removes the delegate.
 
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -492,6 +494,310 @@ impl Groups {
     }
 }
 
+// ── slice 3 (2926-q637): the case-in-$( ) passes ───────────────────────────
+
+const M_CASEINCS: &str = "[check-bash-dialect] UNPARENTHESISED case pattern inside $( ) in '$f' (bash 3.2 — the only bash macOS ships — ends the substitution at the pattern's ')' and the script does not parse; quoted \"$( )\" passes bash -n, then yields EMPTY or the rest of the line as the value; redded every Mac gate via 84f37ff24, 1413-8bee). Write EVERY arm as (pat), or call a function through $(f):";
+
+/// Lua's `%s`, on a byte.
+fn lua_space_b(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// The Lua's `%f[%w_]word%f[^%w_]`: `word` as a whole ASCII word.
+fn has_word(s: &str, word: &str) -> bool {
+    let w = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let b = s.as_bytes();
+    s.match_indices(word)
+        .any(|(p, _)| (p == 0 || !w(b[p - 1])) && b.get(p + word.len()).is_none_or(|c| !w(*c)))
+}
+
+/// The case-in-$( ) passes (case_in_cs_sites, ml_case_sites), compiled once.
+struct CaseInCs {
+    comment: Regex,
+    esac: Regex,
+    case_line: Regex,
+    arm_tok: Regex,
+    close_paren: Regex,
+    cs_eol: Regex,
+    in_word: Regex,
+    blank: Regex,
+    paren_arm: Regex,
+    case_any: Regex,
+    heredoc: Regex,
+}
+
+const CASE_MARKER: &str = "# case-in-cs: ok";
+
+impl CaseInCs {
+    fn new() -> CaseInCs {
+        let re = |p: &str| Regex::new(p).expect("slice-3 pattern");
+        CaseInCs {
+            comment: re(r"^[[:space:]]*#"),
+            esac: re(r"^[[:space:]]*esac([[:space:];)]|$)"),
+            case_line: re(r"^[[:space:]]*case[[:space:]].*[[:space:]]in[[:space:]]*$"),
+            arm_tok: re(r"^[[:space:]]*[^([:space:]#][^[:space:]]*\)"),
+            close_paren: re(r"^[[:space:]]*\)"),
+            cs_eol: re(PAT_CS_EOL),
+            in_word: re(r"[[:space:]]in([[:space:]]|$)"),
+            blank: re(r"^[[:space:]]*$"),
+            paren_arm: re(r"^[[:space:]]*\([^)]*\)"),
+            case_any: re(r"(^|[;&|(]|[[:space:]])case[[:space:]].*[[:space:]]in([[:space:]]|$)"),
+            heredoc: re("<<(-?)[ \t\n\x0b\x0c\r]*['\"]?([A-Za-z_][A-Za-z0-9_]*)"),
+        }
+    }
+
+    /// The Lua's arms_bad: an arm after `in` that does not open with '('.
+    fn arms_bad(t: &str) -> bool {
+        t.split(";;").any(|seg| {
+            let seg = seg.trim_start_matches(lua_space);
+            !(seg.is_empty() || seg.starts_with("esac") || seg.starts_with(')'))
+                && !seg.starts_with('(')
+        })
+    }
+
+    /// An arm token on a line inside an open case: its line when unparenthesised.
+    fn arm_site(&self, s: &str) -> Option<(bool, usize)> {
+        self.arm_tok.find(s).map(|m| {
+            let tok = m.as_str();
+            (!tok.contains("$(") && !tok.contains('='), m.end())
+        })
+    }
+
+    /// The Lua's case_in_cs_sites: a `$(` and its case on ONE line, or a line
+    /// ending in `$(` followed by a `case … in` line.
+    fn sites(&self, raw: &[&str]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let (mut in_case, mut cs_open) = (0usize, false);
+        for (idx, s) in raw.iter().enumerate() {
+            let nr = idx + 1;
+            if self.comment.is_match(s) || s.contains(CASE_MARKER) {
+                continue;
+            }
+            if in_case > 0 {
+                if self.esac.is_match(s) {
+                    in_case -= 1;
+                    if in_case == 0 {
+                        cs_open = false;
+                    }
+                } else if self.case_line.is_match(s) {
+                    in_case += 1;
+                } else if let Some((true, _)) = self.arm_site(s) {
+                    out.push(nr);
+                }
+                continue;
+            }
+            if cs_open && self.close_paren.is_match(s) {
+                cs_open = false;
+            }
+            if cs_open && self.case_line.is_match(s) {
+                in_case = 1;
+                continue;
+            }
+            if self.cs_eol.is_match(s) {
+                cs_open = true;
+                continue;
+            }
+            let b = s.as_bytes();
+            let mut at = 0usize; // byte offset of `rest` in s
+            while let Some(p) = s[at..].find("$(") {
+                at += p + 2;
+                let rest = &b[at..];
+                let (mut cpos, mut depth) = (None, 1i32);
+                let mut k = 0usize;
+                while k < rest.len() && depth > 0 {
+                    match rest[k] {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        b'c' if rest.len() >= k + 5
+                            && &rest[k..k + 4] == b"case"
+                            && lua_space_b(rest[k + 4])
+                            && (k == 0
+                                || matches!(rest[k - 1], b';' | b'&' | b'|' | b'(')
+                                || lua_space_b(rest[k - 1])) =>
+                        {
+                            cpos = Some(at + k + 5);
+                            break;
+                        }
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if let Some(c) = cpos {
+                    let after = &s[c..];
+                    if let Some(m) = self.in_word.find(after) {
+                        let tail = &after[m.end()..];
+                        if self.blank.is_match(tail) {
+                            in_case = 1;
+                            break;
+                        }
+                        if Self::arms_bad(tail) {
+                            out.push(nr);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The Lua's cs_scan: carry the shell context stack across one line
+    /// (N top / C `$(` / P `(` / S '…' / D "…").
+    fn cs_scan(s: &[u8], st: &mut Vec<u8>) {
+        let (mut i, l, mut prev) = (0usize, s.len(), b' ');
+        let at = |k: usize, lit: &[u8]| s.get(k..k + lit.len()) == Some(lit);
+        while i < l {
+            let top = *st.last().expect("N frame");
+            let next = if top == b'S' {
+                s[i..].iter().position(|&c| c == b'\'')
+            } else {
+                s[i..]
+                    .iter()
+                    .position(|c| matches!(c, b'\\' | b'\'' | b'"' | b'#' | b'$' | b'(' | b')'))
+            };
+            let Some(j) = next.map(|n| n + i) else { break };
+            if j > i {
+                prev = s[j - 1];
+                i = j;
+            }
+            let c = s[i];
+            if top == b'S' {
+                if c == b'\'' {
+                    st.pop();
+                }
+                i += 1;
+            } else if c == b'\\' {
+                i += 2;
+            } else if top == b'D' {
+                if c == b'"' {
+                    st.pop();
+                    i += 1;
+                } else if at(i, b"$((") {
+                    st.extend(*b"PP");
+                    i += 3;
+                } else if at(i, b"$(") {
+                    st.push(b'C');
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else if c == b'\'' {
+                st.push(b'S');
+                i += 1;
+            } else if c == b'"' {
+                st.push(b'D');
+                i += 1;
+            } else if c == b'#' && (lua_space_b(prev) || matches!(prev, b';' | b'&' | b'|' | b'('))
+            {
+                break;
+            } else if at(i, b"$((") {
+                st.extend(*b"PP");
+                i += 3;
+            } else if at(i, b"$(") {
+                st.push(b'C');
+                i += 2;
+            } else if c == b'(' {
+                st.push(b'P');
+                i += 1;
+            } else {
+                if c == b')' && (top == b'C' || top == b'P') {
+                    st.pop();
+                }
+                i += 1;
+            }
+            prev = c;
+        }
+    }
+
+    /// The Lua's ml_case_sites (1582-c32p): a case inside a `$(` left open at
+    /// the end of a line, with heredoc bodies skipped.
+    fn ml_sites(&self, raw: &[&str]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut st: Vec<u8> = vec![b'N'];
+        let (mut hd, mut hd_dash, mut in_case): (Option<String>, bool, usize) = (None, false, 0);
+        for (idx, s0) in raw.iter().enumerate() {
+            let nr = idx + 1;
+            if let Some(h) = &hd {
+                let t = if hd_dash {
+                    s0.trim_start_matches('\t')
+                } else {
+                    s0
+                };
+                if t == h {
+                    hd = None;
+                }
+                continue;
+            }
+            let mut s: String = (*s0).to_string();
+            let top = *st.last().expect("N frame");
+            let mut skip_scan = false;
+            if (top == b'C' || top == b'P')
+                && st.contains(&b'C')
+                && !self.comment.is_match(&s)
+                && !s.contains(CASE_MARKER)
+            {
+                if in_case > 0 {
+                    if self.esac.is_match(&s) {
+                        in_case -= 1;
+                        skip_scan = true;
+                    } else if self.case_line.is_match(&s) {
+                        in_case += 1;
+                        skip_scan = true;
+                    } else if let Some((bad, end)) = self.arm_site(&s) {
+                        if bad {
+                            out.push(nr);
+                        }
+                        s = s[end..].to_string();
+                    } else if let Some(m) = self.paren_arm.find(&s) {
+                        s = s[m.end()..].to_string();
+                    }
+                } else if let Some(m) = self.case_any.find(&s) {
+                    // s:sub(1, a): through the match's first byte (ASCII)
+                    let a = m.start() + 1;
+                    if !s[..a].contains(['\'', '"']) {
+                        let tail = &s[m.end()..];
+                        if self.blank.is_match(tail) {
+                            in_case = 1;
+                            skip_scan = true;
+                        } else {
+                            if Self::arms_bad(tail) {
+                                out.push(nr);
+                            }
+                            let rest = tail.find("esac").map_or("", |e| &tail[e + 4..]);
+                            s = format!("{}{rest}", &s[..a]);
+                        }
+                    }
+                }
+            }
+            if !skip_scan {
+                Self::cs_scan(s.as_bytes(), &mut st);
+                let top = *st.last().expect("N frame");
+                if s.contains("<<")
+                    && !s.contains("<<<")
+                    && top != b'S'
+                    && top != b'D'
+                    && let Some(c) = self.heredoc.captures(&s)
+                {
+                    hd = Some(c[2].to_string());
+                    hd_dash = &c[1] == "-";
+                }
+            }
+        }
+        out
+    }
+
+    /// Both passes over one file, as the per-file loop and the images/ pass
+    /// print them: the one-line sites, then the open-`$(` ones not already named.
+    fn report(f: &str, sites: &[usize], err: &mut Vec<String>) -> bool {
+        if sites.is_empty() {
+            return false;
+        }
+        err.push(sub(M_CASEINCS, &[("f", f)]));
+        err.extend(sites.iter().take(3).map(|n| format!("  {f}:{n}")));
+        true
+    }
+}
+
 // ── the decision ────────────────────────────────────────────────────────────
 
 pub(crate) fn decide(
@@ -625,16 +931,22 @@ pub(crate) fn decide(
         Regex::new(&[PAT_EXPANSION, PAT_BUILTIN, PAT_ASSOC, PAT_PRINTF_T].join("|")).expect("MAIN");
     let guard_re = Regex::new(r"BASH_VERSINFO|# bash-dialect: dual").expect("guard");
     let g = Groups::new();
+    let cs = CaseInCs::new();
 
     let (mut unguarded, mut allowlisted_hits) = (0usize, 0usize);
     for (i, f) in files.iter().enumerate() {
         let base = f.rsplit('/').next().unwrap_or(f);
         let allowlisted = ALLOWLIST.contains(&base);
-        let src = read(root, f).filter(|s| allowlisted || trigger.is_match(s));
+        let full = read(root, f);
+        let src = full
+            .as_deref()
+            .filter(|s| allowlisted || trigger.is_match(s));
+        let judged =
+            base != "check-bash-dialect.sh" && !base.starts_with("test-check-bash-dialect");
         let mut file_bad = false;
-        if let Some(src) = src.as_deref()
-            && base != "check-bash-dialect.sh"
-            && !base.starts_with("test-check-bash-dialect")
+        let mut cc_seen: Vec<usize> = Vec::new();
+        if let Some(src) = src
+            && judged
         {
             let guard = src.lines().take(40).any(|l| guard_re.is_match(l));
             let raw = lines_of(src);
@@ -659,11 +971,52 @@ pub(crate) fn decide(
             if g.judge(f, src, &raw, &code, &mut o.stderr) {
                 file_bad = true;
             }
+            cc_seen = cs.sites(&raw);
+            if CaseInCs::report(f, &cc_seen, &mut o.stderr) {
+                file_bad = true;
+            }
+        }
+        // 1582-c32p: the open-$( case pass reads every file that has a `case`
+        // and a `$(`, whatever the TRIGGER said, and names only lines the
+        // one-line pass did not already name.
+        if let Some(full) = full.as_deref()
+            && judged
+            && has_word(full, "case")
+            && full.contains("$(")
+        {
+            let extra: Vec<usize> = cs
+                .ml_sites(&lines_of(full))
+                .into_iter()
+                .filter(|n| !cc_seen.contains(n))
+                .collect();
+            if CaseInCs::report(f, &extra, &mut o.stderr) {
+                file_bad = true;
+            }
         }
         let (lines, bad) = &delegated.files[i];
         o.stderr.extend(lines.iter().cloned());
         if file_bad || *bad {
             unguarded += 1;
+        }
+    }
+    // 1582-c32p: images/**/*.sh are read for the case-in-$( ) rule ONLY (a
+    // library a host SOURCES is parsed by /bin/bash 3.2 on a Mac).
+    if !scan_dir_set {
+        for f in walk(root, "images", ".sh").unwrap_or_default() {
+            let Some(src) = read(root, &f) else { continue };
+            if !(has_word(&src, "case") && src.contains("$(")) {
+                continue;
+            }
+            let raw = lines_of(&src);
+            let mut cc = cs.sites(&raw);
+            for n in cs.ml_sites(&raw) {
+                if !cc.contains(&n) {
+                    cc.push(n);
+                }
+            }
+            if CaseInCs::report(&f, &cc, &mut o.stderr) {
+                unguarded += 1;
+            }
         }
     }
     o.stderr.extend(delegated.epilogue.0.iter().cloned());
@@ -840,6 +1193,45 @@ mod tests {
         );
         let (_, err) = judge("awk -v t=\"$x\" 'BEGIN { split(t, T, \"\\n\") }'\n");
         assert_eq!(err[1], "  s/x.sh:1:t");
+    }
+
+    /// Slice 3: the one-line pass, the open-$( pass (heredocs and quotes
+    /// skipped), and the images/ pass, counted after the per-file loop.
+    #[test]
+    fn slice3_case_in_cs_passes() {
+        let cs = CaseInCs::new();
+        let one = |src: &str| cs.sites(&lines_of(src));
+        let ml = |src: &str| cs.ml_sites(&lines_of(src));
+        assert_eq!(one("x=$(case \"$1\" in /*) a ;; *) r ;; esac)\n"), vec![1]);
+        assert!(one("x=$(case \"$1\" in (/*) a ;; (*) r ;; esac)\n").is_empty());
+        assert_eq!(
+            one("x=$(\n  case \"$1\" in\n    /*) a ;;\n  esac\n)\n"),
+            vec![3]
+        );
+        assert!(one("x=$(case \"$1\" in /*) a ;; esac) # case-in-cs: ok (f)\n").is_empty());
+        let open = "v=\"$(git log | while read -r a b; do\n  case \"$a\" in o | h) continue ;; esac\ndone)\"\n";
+        assert!(one(open).is_empty());
+        assert_eq!(ml(open), vec![2]);
+        assert!(ml(&open.replace("in o | h)", "in (o | h)")).is_empty());
+        // a heredoc body and a single-quoted $( never open one
+        assert!(ml("cat <<EOF\nv=$(git x |\n  case a in b) ;; esac\nEOF\n").is_empty());
+        assert!(ml("awk '$(x\n  case a in b) ;; esac\n'\n").is_empty());
+        assert!(has_word("a case b", "case") && !has_word("cases", "case"));
+
+        let d = scratch("images");
+        std::fs::write(d.join("scripts/a.sh"), "echo ok\n").unwrap();
+        std::fs::create_dir_all(d.join("images/x")).unwrap();
+        std::fs::write(d.join("images/x/p.sh"), open).unwrap();
+        let o = decide(&d, &Env::default(), &clean(1));
+        assert_eq!(o.verdict, "blocked:bash4-unguarded:1");
+        assert!(o.stderr[1].contains("inside $( ) in 'images/x/p.sh'"));
+        assert_eq!(o.stderr[2], "  images/x/p.sh:2");
+        let env = Env {
+            scan_dir: Some("scripts".into()),
+            ..Env::default()
+        };
+        assert_eq!(decide(&d, &env, &clean(1)).verdict, "ok:bash-dialect-clean");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

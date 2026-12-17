@@ -177,7 +177,7 @@ arm("11 MUTATION spec-index-ensure without the image rule (pre-2683) takes the c
 -- 12/13 THE STAGER LEAVES NO UNTRACKED IMAGE SOURCE (land run 268): record_source_commit, cut
 -- from scripts/build-forge-plan-bin.sh, runs in a scratch checkout carrying this tree's real
 -- .gitignore, next to the other files the stager (and flake.nix stagePlanBin) writes under
--- images/. `git status --porcelain images/` must be empty, or hash-image-sources.sh refuses
+-- images/. `git status --porcelain images/` must be empty, or hash-image-sources.lua refuses
 -- every later candidate on the landing host. The negative control drops the ignore line.
 local STAGER_SRC = "\n" .. fs.read("scripts/build-forge-plan-bin.sh"):gsub("\r\n", "\n")
 local RSC = (function()
