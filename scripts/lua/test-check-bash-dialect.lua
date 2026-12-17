@@ -1,5 +1,5 @@
 -- @env PATH HOME
--- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2872-q4dl, order:2877-k55a, order:2884-shbl
+-- @trace order:761-g36m, order:1055-6yp8, order:1374-4u6i, order:1553-x8js, order:2377-znx4, order:2872-79zg, order:2872-q4dl, order:2926-q637, order:2927-8rnm, order:2877-k55a, order:2884-shbl
 --
 -- test-check-bash-dialect.lua — check-bash-dialect.lua refuses what bash 3.2 or BSD tools cannot
 -- run, passes the portable form beside it, and honours a named exemption. Ported from the .sh of the
@@ -13,7 +13,10 @@
 -- fixture corpus (a refused and a passed body for every rule), over one corpus
 -- holding every refused body at once, and over the real tree, read ONCE into a
 -- scratch snapshot that every side is rooted at (2872-q4dl; SNAPSHOT-CONTROL),
--- with one EQUIV[<group>] arm per rule group slice 2 ported. EQUIV-CONTROL
+-- with one EQUIV[<group>] arm per rule group slices 2-4 ported (slice 4,
+-- 2927-8rnm: sed-brace, sed-i, stat-c, the delegate gone; slice 3,
+-- 2926-q637: both case-in-$( ) passes, and the images/ pass, which only a run
+-- with no scan dir reads, over a scratch root of its own). EQUIV-CONTROL
 -- shows that a planted one-byte difference is caught. STRIPPED and STALE-BINARY
 -- pin the shim's binary lookup and its frozen-Lua fallback, each with a control.
 -- STRIPPED needs no binary beside any checkout: the shim runs the runner
@@ -168,6 +171,15 @@ local GROUPS = {
         HEAD .. 'for f in ${file_list[@]+"${file_list[@]}"}; do echo "$f"; done\n' },
     { "awk-v", "MULTI-LINE awk -v value", A .. " -v t=\"$tags\" 'BEGIN { n = split(t, T, \"\\n\") }'\n",
         "T=\"$tags\" " .. A .. " 'BEGIN { n = split(ENVIRON[\"T\"], L, \"\\n\") }'\n" },
+    -- slice 3 (2926-q637)
+    { "case-in-cs", "UNPARENTHESISED case pattern inside $( )", ONE, "x=$(" .. C .. ' "$1" in (/*) echo a ;; (*) echo r ;; esac)\n' },
+    { "case-in-cs-open", "UNPARENTHESISED case pattern inside $( )",
+        'v="$(git log | while read -r a b; do\n  ' .. C .. ' "$a" in origin | origin/HEAD) continue ;; esac\ndone)"\n',
+        'v="$(git log | while read -r a b; do\n  ' .. C .. ' "$a" in (origin | origin/HEAD) continue ;; esac\ndone)"\n' },
+    -- slice 4 (2927-8rnm)
+    { "sed-brace", "UNTERMINATED sed brace group", S .. " -n '1{/a/{p;}}' \"$1\"\n", S .. " -n '1{/a/{p;};}' \"$1\"\n" },
+    { "sed-i", "SUFFIXLESS sed -i", S .. " -i 's/a/b/' \"$f\"\n", S .. " -i.bak 's/a/b/' \"$f\" && rm -f \"$f.bak\"\n" },
+    { "stat-c", "GNU-only stat -c", 'm="$(' .. ST .. ' -c %Y "$d" 2>/dev/null || echo \'\')"\n', 'm="$(' .. ST .. ' -c %Y "$d" 2>/dev/null || ' .. ST .. ' -f %m "$d")"\n' },
 }
 local group_runs = {}
 for _, g in ipairs(GROUPS) do
@@ -256,7 +268,7 @@ for _, g in ipairs(GROUPS) do
     local runs, sub_mm = group_runs[g[1]], {}
     for k = runs.from, runs.to do sub_mm[#sub_mm + 1] = equiv[k] end
     local m = first_mismatch(sub_mm)
-    local named, hdr = true, g[2]:gsub("%-", "%%-")
+    local named, hdr = true, g[2]:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
     for _, p in ipairs(sub_mm) do
         named = named and p.err:find(hdr .. " in '[^']*/pos%.sh'") ~= nil and p.err:find(hdr .. " in '[^']*/neg%.sh'") == nil
     end
@@ -264,6 +276,31 @@ for _, g in ipairs(GROUPS) do
     T:arm("EQUIV[" .. g[1] .. "]: shim, subcommand and frozen Lua agree on its positive (named) and negative (not named), and on the real-tree snapshot (" .. tn .. " finding(s))",
         m == nil and named and tn == fn,
         (m or "") .. (named and "" or " positive not named or negative named") .. " tree " .. tn .. " vs frozen " .. fn)
+end
+-- EQUIV[case-in-cs-images] (2926-q637): images/**/*.sh are read for the
+-- case rule only, and only when no scan dir is named, so this pair is rooted at
+-- a scratch tree of its own (a clean scripts/a.sh, a positive and a negative
+-- under images/) rather than run through check().
+do
+    local OPEN
+    for _, g in ipairs(GROUPS) do if g[1] == "case-in-cs-open" then OPEN = g end end
+    local r = T:scratch()
+    fs.mkdir(r.rel .. "/scripts"); fs.mkdir(r.rel .. "/images/x")
+    fs.write(r.rel .. "/scripts/a.sh", "#!/usr/bin/env bash\necho ok\n")
+    fs.write(r.rel .. "/images/x/pos.sh", "#!/usr/bin/env bash\n" .. OPEN[3])
+    fs.write(r.rel .. "/images/x/neg.sh", "#!/usr/bin/env bash\n" .. OPEN[4])
+    local from = #equiv + 1
+    both("images", { PATH = env.get("PATH"), HOME = env.get("HOME"), TILLANDSIAS_REPO_ROOT = r.abs })
+    local runs = {}
+    for k = from, #equiv do runs[#runs + 1] = equiv[k] end
+    local m, named = first_mismatch(runs), #runs == 2
+    for _, p in ipairs(runs) do
+        named = named and p.out:find("blocked:bash4-unguarded:1", 1, true) ~= nil
+            and p.err:find("UNPARENTHESISED case pattern inside $( ) in 'images/x/pos.sh'", 1, true) ~= nil
+            and p.err:find("images/x/neg.sh", 1, true) == nil
+    end
+    T:arm("EQUIV[case-in-cs-images]: shim, subcommand and frozen Lua agree on an images/ positive (named, counted) and negative (not named)",
+        m == nil and named, (m or "") .. (named and "" or " positive not named or negative named: " .. (runs[1] and runs[1].err:sub(1, 300) or "")))
 end
 local planted = { { what = "planted", rc = tree.rc, out = tree.out, err = tree.err, frc = tree.frc, fout = tree.fout .. "x", ferr = tree.ferr } }
 T:arm("EQUIV-CONTROL: a planted one-byte stdout difference is caught", first_mismatch(planted) ~= nil, "first_mismatch passed a planted difference")
