@@ -345,7 +345,18 @@ _remove_stale_image_tags() {
 _remove_stale_hashes
 
 IMAGE_DIR="${CONTAINERFILE%/*}"
-CURRENT_HASH="$("$SCRIPT_DIR/hash-image-sources.sh" "$IMAGE_NAME" "$IMAGE_DIR" "$ROOT")"
+_hash_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _hash_plan=""
+case "$_hash_plan" in ./*) _hash_plan="$ROOT/${_hash_plan#./}" ;; esac
+if [[ -z "$_hash_plan" ]]; then
+    _error "no tillandsias-plan binary runs here, and the image's source hash needs it"
+    _error "  remedy: cargo build --release -p tillandsias-plan (on an immutable host through scripts/with-tillandsias-builder.sh), then re-run"
+    exit 1
+fi
+CURRENT_HASH="$("$_hash_plan" script run "$SCRIPT_DIR/lua/hash-image-sources.lua" -- "$IMAGE_NAME" "$IMAGE_DIR" "$ROOT")" || {
+    _error "the sources of image $IMAGE_NAME could not be hashed: ${CURRENT_HASH##*$'\n'}"
+    exit 1
+}
+CURRENT_HASH="${CURRENT_HASH##*ok:image-sources:}"
 
 if [[ -z "$FLAG_TAG" ]]; then
     IMAGE_CANONICAL_TAG="${IMAGE_LABEL_PREFIX}:${CURRENT_HASH}"

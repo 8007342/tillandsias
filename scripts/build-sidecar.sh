@@ -144,7 +144,7 @@ _sha256() {
 # rebuilds, never fewer, so it cannot introduce a stale artifact.
 #
 # Manifest shape (path, type, mode, content) then sort-then-hash mirrors
-# scripts/hash-image-sources.sh, the repo's existing source-digest idiom, so a
+# lib/lua/common/image_sources.lua, the repo's existing source-digest idiom, so a
 # rename, a mode flip, or an added/removed file all move the digest.
 sidecar_input_digest() {
     local manifest=() f rel mode content musl_installed
