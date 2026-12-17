@@ -398,7 +398,7 @@ mod tests {
             "est_ctx": 44359, "seq_limit": 58982, "tokens_in": 42311, "tokens_out": 256,
             "latency_ms": 9120, "reasoning_tokens": 812, "budget_exhausted": false,
             "tool_args_valid": true, "repeated_call": false, "cache_n": 41000, "prompt_n": 1311,
-            "cache_ratio_x100": 96
+            "cache_ratio_x100": 96, "prefix_stable": true, "prefix_common_bytes": 48211
         });
         let mut ev = ev;
         for (k, v) in turn.as_object().unwrap() {
