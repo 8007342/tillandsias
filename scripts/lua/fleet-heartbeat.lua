@@ -1,49 +1,51 @@
--- @trace order:856-s56y, order:864-t4nq, order:864-w7rc, order:872-c9nd, order:872-k4pv, order:1196-5hva, order:2901-25p5
+-- @trace order:856-s56y, order:864-t4nq, order:864-w7rc, order:872-c9nd, order:872-k4pv, order:1196-5hva, order:2901-25p5, order:2902-fhfa
 -- @env PATH HOME TILLANDSIAS_HEARTBEAT_SILENT_MINS TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
--- fleet-heartbeat.lua — each host's liveness, telling a DEAD terminal from a host
--- that is alive and failing every cycle. (Port of scripts/fleet-heartbeat.sh.)
+-- fleet-heartbeat.lua — which hosts are working, and what to do about the others.
 --
 -- The bucket names are instructions:
---   healthy  attested within the window                     nothing to do
---   WEDGED   no attestation, but recent activity            adjudicate its worktree
---   BLOCKED  no attestation, and it filed what is wrong     read that record
---   dead     no attestation, no activity, no record         restart it
---   never    has never attested
--- A dirty-start refusal never attests, so attestation age alone calls a wedged host
--- "silent": yoga read that way for ten hours on 2026-08-24 while it pushed a record
--- of its own wedge.
+--   healthy  active within the window, no open record       nothing to do
+--   BLOCKED  it filed what is wrong, active or not          read that record
+--   WEDGED   quiet, and a row it claimed is still open      adjudicate its worktree
+--   dead     quiet, with no record and no open claim        restart it
+--   never    no signal in the last 180 days
 --
--- Two orderings matter:
---   * a host that still COMMITS is asked for its record before it is called WEDGED;
---     filing what blocked you is itself a commit (1196-5hva);
---   * a host that ATTESTS keeps its healthy bucket, with its open record beside it:
---     a wedge once "ended" when a fresh clone destroyed the work (872-c9nd).
+-- ACTIVITY is the newest of four signals, each of which names the host (2902-fhfa):
+--   plan commit    a subject `plan(<host>): ...`, on any ref
+--   commit author  the host's name in the author; some hosts commit under a shared one
+--   ledger write   the `host:` beside a field correction (set-field writes it)
+--   ledger event   an agent_id, <platform>-<workstation>-<backend>-<timestamp>, so the
+--                  host is what follows exactly one component (872-k4pv)
+-- Attestations (plan/mo-full-attestations.d) were the first signal here. Hosts stopped
+-- writing them, so every one read WEDGED or dead while working; now a file there only
+-- puts a host on the list, and its age means nothing.
 --
--- ACTIVITY is the later of two signals: a commit by that name, and a ledger event
--- whose agent_id declares it. Git authorship is incidental: one host never matched
--- it, so it could only ever read dead (872-k4pv). The declared identity is
--- <platform>-<workstation>-<backend>-<timestamp>, so the host is what follows
--- exactly one component.
+-- WHAT THIS CANNOT SEE: a host that writes every cycle, lands nothing and files nothing
+-- reads healthy. Filing your own wedge is a commit too, so activity proves a host is
+-- alive and never that its work lands. File the record; it is what makes it BLOCKED.
 --
 -- AN OPEN RECORD is a plan/issues/*<host>*.md with `- Status: blocked`, or a ledger
 -- packet whose `blocked_by:` names the host or a capability it answers to (kind:,
 -- locus:, tier:, schedulable:, from the capability matrix). Both token kinds count
 -- (operator, 2026-09-15); a token nobody answers to matches nothing. The fragment
 -- only attributes: whether the packet is STILL blocked is asked of the folded ledger.
+-- An OPEN CLAIM works the same way: the fragment names the last host to set the row
+-- in_progress, and the folded ledger says whether it still is.
 --
 -- Output: one line per host, then
 --   ok:fleet-heartbeat:<healthy>/<wedged>/<blocked>/<dead>/<never>
 --   degraded:fleet-heartbeat:<the same counts>:ledger-not-read      (exit 1)
---       the blocked set or the matrix could not be read, so a host that filed its
---       blocker in the ledger may read WEDGED or dead above
+--       a source named above on stderr could not be read, so a host may read healthy,
+--       WEDGED or dead above for want of it
 --   could-not-run:fleet-heartbeat:no-hosts                          (exit 3)
+--
+-- TILLANDSIAS_HEARTBEAT_SILENT_MINS: the window, 1440 (24 h) unless set.
 --
 -- Usage: tillandsias-plan script run scripts/lua/fleet-heartbeat.lua
 
 local fixture = require "common.fixture"
 local ATTEST_DIR, ISSUES, FRAGMENTS = "plan/mo-full-attestations.d", "plan/issues", "plan/index.d"
-local SILENT = (tonumber(env.get("TILLANDSIAS_HEARTBEAT_SILENT_MINS") or "") or 360) * 60
+local SILENT = (tonumber(env.get("TILLANDSIAS_HEARTBEAT_SILENT_MINS") or "") or 1440) * 60
 local NOW = os.time()
 local ISO = "20%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%dZ"
 
@@ -88,7 +90,7 @@ local function add(host)
     if host and not on_roster[host] then on_roster[host] = true; roster[#roster + 1] = host end
 end
 for line in (plan("capability-matrix", "--hosts") or ""):gmatch("[^\n]+") do add(line:match("^(%S+)")) end
--- A host missing from the matrix may still have attested.
+-- A host that attested once may be missing from the matrix.
 for _, n in ipairs(names(ATTEST_DIR, ".md")) do if n ~= "README.md" then add(n:sub(1, -4)) end end
 table.sort(roster)
 if #roster == 0 then
@@ -118,55 +120,72 @@ for line in (plan("capability-matrix") or ""):gmatch("[^\n]+") do
     end
 end
 
--- The packets blocked NOW. With no answer the ledger is not a source at all: an
--- immutable fragment cannot say whether its block was lifted.
-local still_blocked = {}
-for line in (plan("query", "--status", "blocked", "--limit", "1000000") or ""):gmatch("[^\n]+") do
-    local order = line:match("^(%S+)")
-    if order then still_blocked[order] = true end
+-- The packets in a status NOW. With no answer the ledger is not a source at all: an
+-- immutable fragment cannot say whether its block was lifted, or its claim closed.
+local function orders_now(status)
+    local got = {}
+    for line in (plan("query", "--status", status, "--limit", "1000000") or ""):gmatch("[^\n]+") do
+        local order = line:match("^(%S+)")
+        if order then got[order] = true end
+    end
+    return got
 end
+local still_blocked, still_claimed = orders_now("blocked"), orders_now("in_progress")
 
--- ── one pass over the ledger: who declared activity, and who blocks on whom ──
-local declared = {}            -- host -> newest ts it declared
+-- ── one pass over the ledger: who wrote, who claimed, and who blocks on whom ──
+local active = {}              -- host -> { at = epoch, by = signal }
 local blocked_by = {}          -- packet_id -> { ts, tokens }
+local claimed_by = {}          -- packet_id -> { ts, host } of the newest status correction
 local order_of = {}            -- packet_id -> order
 local function scalar(line) return (line:match("^[^:]*:%s*(.-)%s*$")) end
+local function bare(line) return (scalar(line):gsub('"', "")) end
+
+local function saw(host, at, by)
+    if on_roster[host] and at and at > (active[host] and active[host].at or 0) then active[host] = { at = at, by = by } end
+end
 
 local function read_activity(body)
-    local hosts, newest = {}, ""
+    local ids, newest = {}, ""
     for line in body:gmatch("[^\n]+") do
         local id = line:match("^%s*agent_id:%s*[a-z0-9_]+%-(.*)$")
-        if id then hosts[#hosts + 1] = id end
+        if id then ids[#ids + 1] = id end
         local ts = line:match('^%s*ts:%s*"?(' .. ISO .. ")")
         if ts and ts > newest then newest = ts end
     end
-    if newest == "" then return end
-    for _, id in ipairs(hosts) do
+    for _, id in ipairs(ids) do
         for _, h in ipairs(roster) do
-            if starts(id, h .. "-") and newest > (declared[h] or "") then declared[h] = newest end
+            if starts(id, h .. "-") then saw(h, epoch(newest), "ledger event") end
         end
     end
 end
 
-local function read_blockers(body)
-    local pid, by, ts, is_field
+local function read_items(body)
+    local pid, by, ts, field, value, host
     local function flush()
-        if pid and by and by ~= "" then
+        if not pid then return end
+        if field == "blocked_by" then by = value end
+        if by and by ~= "" then
             local old = blocked_by[pid]
             if not old or (ts or "") >= old.ts then blocked_by[pid] = { ts = ts or "", tokens = by } end
+        end
+        if field and host and ts then
+            saw(host, epoch(ts), "ledger write")
+            local old = claimed_by[pid]
+            if field == "status" and (not old or ts >= old.ts) then claimed_by[pid] = { ts = ts, host = host } end
         end
     end
     for line in body:gmatch("[^\n]+") do
         local key = line:match("^%s*%-?%s*([%w_]+):")
         if key == "packet_id" and line:find("^%s*%-") then
             flush()
-            pid, by, ts, is_field = scalar(line), nil, nil, false
+            pid, by, ts, field, value, host = scalar(line), nil, nil, nil, nil, nil
         elseif line:find("^%s*%-") then -- another list item's first key names no field here
         elseif key == "order" and pid then order_of[pid] = scalar(line)
-        elseif key == "ts" then ts = scalar(line):gsub('"', "")
+        elseif key == "ts" then ts = bare(line)
         elseif key == "blocked_by" then by = scalar(line)
-        elseif key == "field" then is_field = scalar(line):gsub('"', "") == "blocked_by"
-        elseif key == "value" and is_field then by = scalar(line); is_field = false
+        elseif key == "field" then field = bare(line)
+        elseif key == "value" and field then value = value or scalar(line)
+        elseif key == "host" then host = bare(line)
         end
     end
     flush()
@@ -175,9 +194,9 @@ end
 for _, n in ipairs(names(FRAGMENTS, ".yaml")) do
     local body = fs.read(FRAGMENTS .. "/" .. n)
     if body:find("agent_id:", 1, true) then read_activity(body) end
-    if body:find("blocked_by", 1, true) or body:find("order:", 1, true) then read_blockers(body) end
+    if body:find("blocked_by", 1, true) or body:find("order:", 1, true) or body:find("field:", 1, true) then read_items(body) end
 end
-if fs.exists("plan/index.yaml") then read_blockers(fs.read("plan/index.yaml")) end
+if fs.exists("plan/index.yaml") then read_items(fs.read("plan/index.yaml")) end
 
 local ledger = {}              -- { order, token }, for packets blocked now
 for pid, b in pairs(blocked_by) do
@@ -188,25 +207,31 @@ for pid, b in pairs(blocked_by) do
 end
 table.sort(ledger, function(a, b) return a[1] .. " " .. a[2] < b[1] .. " " .. b[2] end)
 
--- ── per host ────────────────────────────────────────────────────────────────
-local function last_attested(host)
-    local path, newest = ATTEST_DIR .. "/" .. host .. ".md", ""
-    if not fs.exists(path) then return nil end
-    for line in fs.read(path):gmatch("[^\n]+") do
-        local ts = line:match("^## (" .. ISO .. ")")
-        if ts and ts > newest then newest = ts end
+local claims = {}              -- host -> the orders it claimed that are still in progress
+for pid, c in pairs(claimed_by) do
+    local order = order_of[pid] or pid
+    if still_claimed[order] then
+        claims[c.host] = claims[c.host] or {}
+        table.insert(claims[c.host], order)
     end
-    return epoch(newest)
 end
 
-local function last_active(host)
-    local r = proc.run({ argv = { "git", "log", "--all", "--author=" .. host, "-1", "--format=%ct" }, timeout_ms = 120000 })
-    local commit = r.code == 0 and tonumber(((r.stdout or ""):match("^%d+"))) or nil
-    local event = epoch(declared[host])
-    if commit and event then return math.max(commit, event) end
-    return commit or event
+-- ── one pass over the commits of every ref ──────────────────────────────────
+do
+    local r = proc.run({ argv = { "git", "log", "--all", "--since=180 days ago", "--format=%ct%x09%an <%ae>%x09%s" }, timeout_ms = 120000 })
+    if r.status ~= "exited" or r.code ~= 0 or r.truncated then
+        unread[#unread + 1] = "git log: " .. (r.truncated and "output cut short" or r.status == "exited" and "exit " .. r.code or tostring(r.status))
+    end
+    for at, author, subject in (r.stdout or ""):gmatch("(%d+)\t([^\t\n]*)\t([^\n]*)") do
+        local named = subject:match("^plan%(([^)]+)%)")
+        if named then saw(named, tonumber(at), "plan commit") end
+        for _, h in ipairs(roster) do
+            if author:find(h, 1, true) then saw(h, tonumber(at), "commit author") end
+        end
+    end
 end
 
+-- ── per host ────────────────────────────────────────────────────────────────
 local issues = names(ISSUES, ".md")
 local function open_record(host)
     for _, n in ipairs(issues) do
@@ -222,56 +247,37 @@ local function open_record(host)
     return nil
 end
 
-local healthy, wedged, blocked, dead, never, stale_record = 0, 0, 0, 0, 0, 0
+local healthy, wedged, blocked, dead, never = 0, 0, 0, 0, 0
 for _, host in ipairs(roster) do
-    local attested, active = last_attested(host), last_active(host)
-    local a_age, c_age = attested and NOW - attested, active and NOW - active
-    local recent = c_age and c_age < SILENT
-    local say
-    if not a_age then
+    local sign, rec, held = active[host], open_record(host), claims[host]
+    local age = sign and NOW - sign.at
+    local say = sign and ("%s ago (%s)"):format(human(age), sign.by) or "no signal in 180 days"
+    if rec then
+        blocked = blocked + 1
+        say = say .. "  <-- BLOCKED (it said so): " .. rec
+    elseif not sign then
         never = never + 1
-        say = recent and "NEVER ATTESTED but active " .. human(c_age) .. " ago  <-- ALIVE, NOT ATTESTING"
-            or "NEVER ATTESTED, no recent commits"
+    elseif age <= SILENT then
+        healthy = healthy + 1
+    elseif held then
+        wedged = wedged + 1
+        table.sort(held)
+        say = say .. ("  <-- WEDGED, quiet with %d claimed row(s) still open: %s%s"):format(#held,
+            table.concat(held, " ", 1, math.min(#held, 3)), #held > 3 and " ..." or "")
     else
-        local rec = open_record(host)
-        if a_age <= SILENT then
-            healthy = healthy + 1
-            say = human(a_age)
-            if rec then
-                stale_record = stale_record + 1
-                say = say .. "  <-- attesting, but its own blocker is still OPEN: " .. rec
-            end
-        elseif recent and c_age < a_age then
-            say = "attested " .. human(a_age) .. " ago BUT ACTIVE " .. human(c_age) .. " ago  <-- "
-            if rec then
-                blocked = blocked + 1
-                say = say .. "BLOCKED, alive and failing (it said so): " .. rec
-            else
-                wedged = wedged + 1
-                say = say .. "WEDGED, alive and failing"
-            end
-        elseif rec then
-            blocked = blocked + 1
-            say = human(a_age) .. "  <-- BLOCKED (it said so): " .. rec
-        else
-            dead = dead + 1
-            say = human(a_age) .. "  <-- SILENT, no activity either (likely a dead terminal)"
-        end
+        dead = dead + 1
+        say = say .. "  <-- SILENT, nothing open (likely a dead terminal)"
     end
     out.line(("%-24s %s"):format(host, say))
 end
 
-if stale_record > 0 then
-    log.raw("  A host can ATTEST and still be blocked: its record outlives the symptom.\n"
-        .. "  Either close the record or say why the block persists (872-c9nd).")
-end
 if wedged + blocked > 0 then
-    log.raw("  A WEDGED or BLOCKED host needs its WORKTREE adjudicated, not a restart.\n"
-        .. "  Read the record it filed about itself; it usually names the unblock path.")
+    log.raw("  BLOCKED: read the record it filed; it usually names the unblock path.\n"
+        .. "  WEDGED: adjudicate its worktree before a restart, or close the claim.")
 end
 local counts = table.concat({ healthy, wedged, blocked, dead, never }, "/")
 if #unread > 0 then
-    log.raw("fleet-heartbeat: the ledger was not consulted for blockers: " .. table.concat(unread, "; "))
+    log.raw("fleet-heartbeat: not read: " .. table.concat(unread, "; "))
     verdict.emit("degraded:fleet-heartbeat:" .. counts .. ":ledger-not-read", 1)
 end
 verdict.ok("fleet-heartbeat", counts)

@@ -71,21 +71,24 @@ o = report({
     ["bare.sh"] = record(day(0), "refreshed", ""),
     ["html.sh"] = record(day(0), "obsoleted", "<!-- # "),
     ["html2.sh"] = record(day(0), "refreshed", "<!-- "),
+    ["lua.sh"] = record(day(0), "refreshed", "-- "),
+    ["lua3.sh"] = record(day(0), "refreshed", "--- "),
     ["first.sh"] = "#!/bin/sh\n" .. record(day(-2), "updated") .. record(day(-9)),
     ["prose.sh"] = "# see the freshness: record below\n" .. record(day(-3)),
 })
-T:arm("every leader of the grammar is a stamp", has(o, "freshness-inventory: 8 components, 8 stamped, 0 unstamped"), o)
+T:arm("every leader of the grammar is a stamp", has(o, "freshness-inventory: 10 components, 10 stamped, 0 unstamped"), o)
 T:arm("the first record in a file wins", has(o, "freshness-stamp: first.sh updated " .. day(-2) .. " t"), o)
 T:arm("a line that only mentions freshness: does not hide the record", has(o, "freshness-stamp: prose.sh refreshed " .. day(-3) .. " t"), o)
 T:arm("with everything stamped, the oldest stamp is next", has(o, "freshness-next: prose.sh source=stale seed=s"), o)
 o = report({
     ["word.sh"] = record(day(0), "checked"),
     ["quoted.sh"] = 'echo "' .. record(day(0)),
+    ["code.sh"] = "local n = 1 " .. record(day(0), "refreshed", "-- "),
     ["alpha.sh"] = record("yesterday"),
     ["ok.sh"] = record(day(0)),
 })
 T:arm("an unknown verdict, a quoted record and a worded date are not stamps",
-    has(o, "freshness-inventory: 4 components, 1 stamped, 3 unstamped"), o)
+    has(o, "freshness-inventory: 5 components, 1 stamped, 4 unstamped"), o)
 
 o = report({ ["timed.sh"] = record(day(-DAYS - 1) .. "T10:00:00Z") })
 T:arm("a record dated to the second is aged by its day", has(o, "freshness-stale: timed.sh " .. (DAYS + 1) .. " refreshed " .. day(-DAYS - 1) .. "T10:00:00Z"), o)
@@ -156,6 +159,21 @@ fs.write(repo.rel .. "/target/freshness-inventory.last", "3 2026-01-01\n")
 o = in_repo()
 T:arm("a cache with no total gives no invented denominator change", has(o, "freshness-coverage: 22.2% (2/9 delta=-1)")
     and says(o, "freshness-target: scope=a-ruled-scope excluded=1 denominator_delta=unknown "), o)
+-- 2900-88fw: Lua, under scripts/ and lib/lua/ only.
+put("scripts/lua/new.lua", "return 1\n")
+put("lib/lua/common/old.lua", record(day(-8), "updated", "-- "))
+put("lib/other/no.lua", "return 1\n")
+T:must{ "git", "-C", repo.abs, "add", "scripts/lua/new.lua", "lib" }
+o = in_repo()
+T:arm("an unstamped .lua lowers coverage and a stamped one counts as stamped", has(o, "freshness-unstamped: scripts/lua/new.lua")
+    and has(o, "freshness-stamp: lib/lua/common/old.lua updated " .. day(-8) .. " t") and has(o, "freshness-coverage: 27.3% (3/11 delta=+1)")
+    and says(o, "freshness-target: scope=a-ruled-scope excluded=1 denominator_delta=+2 "), o)
+T:arm("a .lua with an old stamp is stale", has(o, "freshness-stale: lib/lua/common/old.lua 8 updated " .. day(-8)), o)
+T:arm("a .lua outside the two trees is not a component", not text.contains(o, "lib/other/no.lua"), o)
+T:must{ "git", "-C", repo.abs, "rm", "-q", "--cached", "lib/lua/common/old.lua" }
+o = in_repo()
+T:arm("an unstamped .lua alone takes 2/9 to 2/10", has(o, "freshness-coverage: 20.0% (2/10 delta=-1)"), o)
+T:must{ "git", "-C", repo.abs, "rm", "-q", "--cached", "scripts/lua/new.lua" }
 T:must{ "rm", "-f", repo.abs .. "/scripts/stray.sh" }
 o, code = in_repo()
 T:arm("a tracked file that is gone from disk is not a component", code == 0 and has(o, "freshness-inventory: 8 components, 2 stamped, 6 unstamped"), o)

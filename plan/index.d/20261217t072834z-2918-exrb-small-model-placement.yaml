@@ -1,0 +1,27 @@
+packets:
+  - packet_id: small-resident-models-placed-off-gpu-by-measurement
+    order: 2918-exrb
+    status: ready
+    kind: design
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [local-experts, inference-policy-router, npu, telemetry]
+    related: [2886-qv5i, 2891-v9mr, 2778-47r5, 2825-pfzq]
+    title: "Place the small resident models (4B classifier, embedder) on the NPU or CPU from system RAM when measured p90 meets the class SLO and the agreement probe passes; unload/reload from gen_ai.* usage"
+    context: |
+      Operator direction 2026-12-16 via macuahuitl: RAM is cheap, VRAM is scarce. Measured 2026-12-17 on doris
+      (experts-probe-v1 prompts, 80 requests each): 4B classifier CPU p90 0.658 s = iGPU 0.660 s, exact agreement;
+      NPU build (amd rai 1.9.0 int4) p90 1.577 s and FAILS agreement; embedder 0.6B CPU p90 58 ms vs iGPU 52 ms,
+      cosine 0.9996. No permissive NPU embedder exists (embed-gemma is Gemma terms). Design and evidence:
+      plan/issues/small-model-placement-design-2026-12-17.md, plan/evidence/2918-exrb-small-model-placement-2026-12-17/.
+    next_action: "Slice 2: p90_ms and load_s in the probe record plus the SLO rule in AgreementProbe::speed_admits, red-first. Slice 3 (unload/reload from router.decision gen_ai.* events) waits for #2472."
+    exit_criteria:
+      - "the probe record carries p90_ms and load_s per (device, model), and placement admits a device only when p90 <= class SLO and agreement passed"
+      - "unload/reload decisions cite the gen_ai.* numbers that triggered them; nothing unloads on a timer alone"
+      - "a discrete-GPU host repeats the measurement"
+    unscoreable: "design row; slice 2 brings the fixture"
+    events:
+    - {type: filed, ts: "2026-12-17T07:28:34Z", host: doris, summary: "design plus slice-1 measurement at coordinator's request (operator direction 2026-12-16)"}
