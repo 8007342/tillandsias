@@ -5,7 +5,7 @@
 # (2737-n8n7). Its live property, that no removed ZeroClaw/NanoClaw component
 # is still reachable from a build or image selector, is pinned by the step
 # "Req Retired image selectors" in litmus:default-image-containerfile-shape
-# (scripts/build-image.sh and scripts/hash-image-sources.sh grep clean).
+# (scripts/build-image.sh and lib/lua/common/image_sources.lua grep clean).
 # Remaining mentions are historical records and a fixture project name.
 phase: retired
 status: retired

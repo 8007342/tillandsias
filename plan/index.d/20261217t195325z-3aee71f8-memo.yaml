@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-check-bash-dialect-slice3-case-in-cs
+    field: status
+    value: completed
+    ts: "2026-12-17T19:53:25Z"
+    host: memo
+
+events:
+  - packet_id: port-check-bash-dialect-slice3-case-in-cs
+    event:
+      type: completed
+      ts: "2026-12-17T19:53:25Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2515 merged 1b2102b0e: case-in-$( ) groups ported to Rust; EQUIV 81/81 plus differential fuzz byte-identical; 0.36s to 0.15s
