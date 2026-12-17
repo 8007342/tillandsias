@@ -176,7 +176,10 @@ for _, p in ipairs(tracked) do
             local src = read(p)
             if src then
                 checked = checked + 1
-                local v = src:match("SPDX%-License%-Identifier:%s*([%w%.%-%+ ]+)")
+                -- 2914-dfpp: the plain search first. Nearly every file lacks the tag, and the
+                -- pattern is retried at each of its bytes.
+                local v = src:find("SPDX-License-Identifier:", 1, true)
+                    and src:match("SPDX%-License%-Identifier:%s*([%w%.%-%+ ]+)")
                 if v then
                     v = text.trim(v)
                     if v:sub(1, 7) ~= "GPL-3.0" then refuse(p, "spdx-header-not-gpl:" .. v) end
