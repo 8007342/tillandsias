@@ -512,3 +512,22 @@ console.log("note:local-models:offline-defaults model=lemonade-router/auto small
 ' 2>/dev/null || echo "note:local-models:offline-defaults-not-set (config unreadable)"
     return 0
 }
+
+# ORDER 2918-9caj: what the PROMPTED `opencode run` of the Local Models lane
+# runs on. The config already says it (local_models_offline_defaults wrote
+# model and default_agent), but `opencode run` without --agent/--model ran
+# OpenCode's own default (build · big-pickle) anyway. Reads the SAME values
+# from the config, never hardcodes them. Prints the agent (may be empty) on
+# line 1 and the model on line 2. A model that is not local (lemonade-router/*
+# or lemonade/*) is refused, never silently run on the cloud: prints
+# refused:local-models:cloud-model-selected:<model> and returns 1.
+local_models_run_selection() {
+    local cfg="$1" sel="" agent="" model=""
+    sel="$(jq -r '(.default_agent // "" | tostring), (.model // "" | tostring)' "$cfg" 2>/dev/null)" || sel=""
+    { IFS= read -r agent; IFS= read -r model; } <<<"$sel" || true
+    case "$model" in
+        lemonade-router/?*|lemonade/?*) ;;
+        *) echo "refused:local-models:cloud-model-selected:${model:--}"; return 1 ;;
+    esac
+    printf '%s\n%s\n' "$agent" "$model"
+}
