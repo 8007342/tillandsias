@@ -819,6 +819,7 @@ specs:
   - litmus:router-decision-span
   - litmus:router-delegate
   - litmus:router-experts-passthrough
+  - litmus:router-prefix-stable
   - litmus:router-first-turn-guard
   - litmus:router-meter-dump
   - litmus:router-runtime-hints

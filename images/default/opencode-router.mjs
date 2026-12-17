@@ -262,6 +262,34 @@ function toolEvidence(messages, span) {
   const prev = new Set((asst[asst.length - 2]?.tool_calls ?? []).map(key));
   span.repeatedCall = last.tool_calls.some(c => prev.has(key(c)));
 }
+// 2938-qxq6: prompt-prefix stability, the router's f_sim. A llama-server slot
+// reuses its KV cache only up to the first byte where a turn's prompt differs
+// from what the slot last held, so every turn is serialised the way the chat
+// template walks it (tools, then each message in order) and compared, per
+// model, against the last PREFIX_KEEP turns (one per slot of an np 4 lane: a
+// task subagent's turns interleave with the main session's). prefix_common_bytes
+// is the longest byte-identical prefix with any of them; prefix_stable is true
+// when one of them is a whole prefix of this turn (append-only). No text kept
+// beyond those few strings in memory; nothing but the two numbers leaves.
+const PREFIX_KEEP = 4;
+const prefixSeen = new Map();
+function promptSerial(body) {
+  return [JSON.stringify(body.tools ?? []), ...(Array.isArray(body.messages) ? body.messages : []).map(m => JSON.stringify(m))].join("\n");
+}
+function prefixTrack(body, span) {
+  const cur = promptSerial(body);
+  const seen = prefixSeen.get(body.model) ?? [];
+  let best = 0, stable = false;
+  for (const prev of seen) {
+    const n = Math.min(prev.length, cur.length);
+    let i = 0;
+    while (i < n && prev.charCodeAt(i) === cur.charCodeAt(i)) i++;
+    if (i === prev.length) stable = true;
+    best = Math.max(best, Buffer.byteLength(cur.slice(0, i)));
+  }
+  if (seen.length) { span.prefixCommon = best; span.prefixStable = stable; }
+  prefixSeen.set(body.model, [cur, ...seen.filter(s => s !== cur)].slice(0, PREFIX_KEEP));
+}
 // The provenance version of a Lemonade model: the quant after the last ":" of its
 // checkpoint (unsloth/...-GGUF:Q4_K_M -> Q4_K_M), else "unknown", never inferred
 // from the id (plan/issues/model-provenance-design-2026-12-16.md, "Unknown values").
@@ -455,7 +483,8 @@ const DECISION_FIELDS = new Set(["v", "kind", "session", "trace", "span", "paren
   "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
   "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
   "tokens_in", "tokens_out", "latency_ms",
-  "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100"]);
+  "reasoning_tokens", "budget_exhausted", "tool_args_valid", "repeated_call", "cache_n", "prompt_n", "cache_ratio_x100",
+  "prefix_stable", "prefix_common_bytes"]);
 const TEXT_FIELDS = /^(prompt|answer|body|content|contents|messages|message|text|query|question|excerpt|completion|system|input)$/i;
 function newSpan() {
   return { t0: Date.now(), trace: `t-${randomBytes(6).toString("hex")}`, role: "-", model: "-", candidates: 0,
@@ -512,7 +541,9 @@ function decisionEvent(span) {
     repeated_call: typeof span.repeatedCall === "boolean" ? span.repeatedCall : undefined,
     cache_n: count(span.cacheN), prompt_n: count(span.promptN),
     cache_ratio_x100: span.cacheN !== undefined && span.promptN !== undefined && span.cacheN + span.promptN > 0
-      ? count(Math.round(span.cacheN * 100 / (span.cacheN + span.promptN))) : undefined };
+      ? count(Math.round(span.cacheN * 100 / (span.cacheN + span.promptN))) : undefined,
+    prefix_stable: typeof span.prefixStable === "boolean" ? span.prefixStable : undefined,
+    prefix_common_bytes: count(span.prefixCommon) };
   for (const k of Object.keys(ev)) if (ev[k] === undefined) delete ev[k];
   return ev;
 }
@@ -1345,6 +1376,7 @@ async function sendTurn(res, payload, controller, span, { selected, models, task
   const body = { ...payload, model: selected.id };
   applyKnobs(body, knobs, span);
   toolEvidence(body.messages, span);
+  prefixTrack(body, span);
   let sent;
   const send = () => {
     sent = Date.now();

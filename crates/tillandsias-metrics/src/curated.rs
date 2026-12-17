@@ -217,6 +217,9 @@ const ROUTER_DECISION: &[Field] = &[
     opt("cache_n", Ty::Count),
     opt("prompt_n", Ty::Count),
     opt("cache_ratio_x100", Ty::Count),
+    // 2938-qxq6: prompt-prefix stability against the model's recent turns.
+    opt("prefix_stable", Ty::Bool),
+    opt("prefix_common_bytes", Ty::Count),
 ];
 
 fn schema_for(kind: &str) -> Option<&'static [Field]> {
